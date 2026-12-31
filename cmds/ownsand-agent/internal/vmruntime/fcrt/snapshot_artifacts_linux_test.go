@@ -17,6 +17,7 @@ import (
 )
 
 func TestJailedSnapshotRoundTrip(t *testing.T) {
+	t.Parallel()
 	instance := bareRuntime(Options{})
 	jail := filepath.Join(t.TempDir(), jailDir)
 	if err := os.Mkdir(jail, 0o755); err != nil {

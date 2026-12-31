@@ -65,6 +65,7 @@ func requirePendingKey(t *testing.T, st *store.Store) []byte {
 // call and never answers ends it with the enrollment deadline, keeps the
 // pending key on disk, and that a retry sends the same public key.
 func TestEnrollTimesOut(t *testing.T) {
+	t.Parallel()
 	const timeout = 300 * time.Millisecond
 	cp, st, client := stalledEnrollSetup(t, timeout)
 
@@ -95,6 +96,7 @@ func TestEnrollTimesOut(t *testing.T) {
 // context ends the call long before the enrollment deadline, with the
 // caller's error and not the timeout error, and keeps the pending key.
 func TestEnrollCallerCancellationEndsRequest(t *testing.T) {
+	t.Parallel()
 	const waitLimit = 10 * time.Second
 	cp, st, client := newEnrollFixture(t)
 	client.AuthTimeout = time.Hour
@@ -204,6 +206,7 @@ func awaitEnrollResult(t *testing.T, result <-chan enrollResult, what string) en
 // deadline, not as the enrollment timeout. The deadline passes only after the
 // call reached the control plane.
 func TestEnrollEarlierCallerDeadlineWins(t *testing.T) {
+	t.Parallel()
 	cp, st, client := newEnrollFixture(t)
 	client.AuthTimeout = time.Hour
 	hold := cp.HoldNextEnroll()
@@ -230,6 +233,7 @@ func TestEnrollEarlierCallerDeadlineWins(t *testing.T) {
 // answer deadline_exceeded before the client's own timers fire, so the
 // caller's context can still be live when the error arrives.
 func TestEnrollDeadlineClassification(t *testing.T) {
+	t.Parallel()
 	serverDeadline := connect.NewError(connect.CodeDeadlineExceeded, errors.New("deadline exceeded"))
 	other := connect.NewError(connect.CodeUnavailable, errors.New("down"))
 
@@ -339,6 +343,7 @@ func requireRetryEnrolls(t *testing.T, cp *testcp.Server, st *store.Store, clien
 // arrives after the caller cancelled completes nothing and ends with the
 // caller's error, and that a retry then enrolls with the pending key.
 func TestEnrollRejectsReplyAfterCancellation(t *testing.T) {
+	t.Parallel()
 	cp, st, client := newEnrollFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -356,6 +361,7 @@ func TestEnrollRejectsReplyAfterCancellation(t *testing.T) {
 // deadline that is shorter than the enrollment deadline. The deadline passes
 // only after the call reached the fake, which then answers.
 func TestEnrollRejectsReplyAfterCallerDeadline(t *testing.T) {
+	t.Parallel()
 	cp, st, client := newEnrollFixture(t)
 	client.AuthTimeout = time.Hour
 	ctx := newControlledDeadlineContext(t, time.Now().Add(30*time.Minute))
@@ -387,6 +393,7 @@ func TestEnrollRejectsReplyAfterCallerDeadline(t *testing.T) {
 // that arrives after the enrollment deadline ended the call completes
 // nothing and ends with ErrEnrollTimeout.
 func TestEnrollRejectsReplyAfterEnrollmentDeadline(t *testing.T) {
+	t.Parallel()
 	cp, st, client := newEnrollFixture(t)
 	client.AuthTimeout = 100 * time.Millisecond
 	client.Agent = lateReplyAgent{client.Agent, func(ctx context.Context) { <-ctx.Done() }}
@@ -452,6 +459,7 @@ func requireOnTimeRetryReusesKey(t *testing.T, st *store.Store, client *cpclient
 // with the caller's deadline, not the enrollment timeout, and a retry
 // enrolls with the pending key.
 func TestEnrollRejectsReplyAtCallerDeadline(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		st, client := enrollAtDeadlineFixture(t, time.Hour)
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -470,6 +478,7 @@ func TestEnrollRejectsReplyAtCallerDeadline(t *testing.T) {
 // enrollment deadline: a reply at exactly the deadline instant completes
 // nothing and ends with ErrEnrollTimeout.
 func TestEnrollRejectsReplyAtEnrollmentDeadline(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		st, client := enrollAtDeadlineFixture(t, 30*time.Second)
 
@@ -487,6 +496,7 @@ func TestEnrollRejectsReplyAtEnrollmentDeadline(t *testing.T) {
 // deadline that is not after the clock and no error yet. The enrollment
 // deadline is classified like the timer-published one.
 func TestEnrollRejectsReplyAtDeadlineBeforeTimer(t *testing.T) {
+	t.Parallel()
 	t.Run("elapsed deadline without error", func(t *testing.T) {
 		ctx := newControlledDeadlineContext(t, time.Now().Add(-time.Second))
 		if ctx.Err() != nil || !enrollDeadlineElapsed(ctx) {
@@ -518,6 +528,7 @@ func TestEnrollRejectsReplyAtDeadlineBeforeTimer(t *testing.T) {
 // readable error, keeps the pending key, and that a retry with a complete
 // reply enrolls with the same key and stores both IDs.
 func TestEnrollRejectsReplyWithoutOrganizationID(t *testing.T) {
+	t.Parallel()
 	cp, st, client := newEnrollFixture(t)
 	cp.ConsumeEnrollToken()
 	cp.OmitNextEnrollOrganizationID()
@@ -566,6 +577,7 @@ func TestEnrollRejectsReplyWithoutOrganizationID(t *testing.T) {
 // agent.json that cannot be read ends enrollment with an error that names the
 // file, before the key write and before any Enroll call.
 func TestEnrollRejectsUnreadableAgentStateBeforeRPC(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		write func(t *testing.T, path string)
@@ -607,6 +619,7 @@ func TestEnrollRejectsUnreadableAgentStateBeforeRPC(t *testing.T) {
 // TestEnrollAllowsAbsentOrEmptyAgentState is the control: no agent.json and an
 // empty object both enroll.
 func TestEnrollAllowsAbsentOrEmptyAgentState(t *testing.T) {
+	t.Parallel()
 	for _, content := range []string{"", "{}"} {
 		t.Run("content="+content, func(t *testing.T) {
 			cp, st, client := newEnrollFixture(t)

@@ -94,6 +94,7 @@ func buildGuestHelper(ctx context.Context, goCommand, output string, timeout tim
 }
 
 func TestParseProcessList(t *testing.T) {
+	t.Parallel()
 	got, err := parseProcessList([]byte("    1     0     1\n 4242  4000  4242\n\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +111,7 @@ func TestParseProcessList(t *testing.T) {
 }
 
 func TestWalkGroups(t *testing.T) {
+	t.Parallel()
 	procs := []process{
 		{pid: 10, ppid: 1, pgid: 10},   // helper (root)
 		{pid: 11, ppid: 10, pgid: 10},  // helper thread-like child in the helper group
@@ -545,6 +547,7 @@ func createSandbox(t *testing.T, rt *Runtime) vmruntime.VM {
 // sandbox, which run in process groups of their own, and leave the worker of
 // a second sandbox alone.
 func TestLifecycleSignalsReachExecWorkers(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	a := createSandbox(t, rt)
 	b := createSandbox(t, rt)
@@ -612,6 +615,7 @@ func TestLifecycleSignalsReachExecWorkers(t *testing.T) {
 // TestDeleteRunningSandboxKillsExecWorkers covers Delete without a prior
 // pause.
 func TestDeleteRunningSandboxKillsExecWorkers(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	v := createSandbox(t, rt)
 	shell, sleeper := startWorker(t, v)
@@ -632,6 +636,7 @@ func TestDeleteRunningSandboxKillsExecWorkers(t *testing.T) {
 // test asserts the order of the signals, and still checks that the workers
 // that already run die.
 func TestDeleteNeverContinuesHelperBeforeKill(t *testing.T) {
+	t.Parallel()
 	for _, paused := range []bool{false, true} {
 		name := "running"
 		if paused {
@@ -674,6 +679,7 @@ func TestDeleteNeverContinuesHelperBeforeKill(t *testing.T) {
 // TestPauseFailureContinuesHelper checks rollback and retry after a helper
 // stop confirmation or worker enumeration fails.
 func TestPauseFailureContinuesHelper(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []string{"helper stop", "worker enumeration"} {
 		t.Run(stage, func(t *testing.T) {
 			rt := newRuntime(t)
@@ -737,6 +743,7 @@ func TestPauseFailureContinuesHelper(t *testing.T) {
 // ran again would be recorded as paused, and its exec timeouts could kill the
 // stopped workers. A retry of Resume must continue the whole sandbox.
 func TestResumeFailureKeepsSandboxStopped(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	v := createSandbox(t, rt)
 	shell, sleeper := startWorker(t, v)
@@ -770,6 +777,7 @@ func TestResumeFailureKeepsSandboxStopped(t *testing.T) {
 }
 
 func TestParseProcStatState(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		data string
@@ -793,6 +801,7 @@ func TestParseProcStatState(t *testing.T) {
 }
 
 func TestStateIsStopped(t *testing.T) {
+	t.Parallel()
 	for _, state := range []byte("TtZXx") {
 		if !stateIsStopped(state) {
 			t.Errorf("stateIsStopped(%q) = false; want true", state)
@@ -847,7 +856,7 @@ func TestPSStopped(t *testing.T) {
 	})
 }
 
-func TestPSStoppedDeadlineRetainsCompletedFailure(t *testing.T) {
+func TestPSStoppedDeadlineRetainsCompletedFailure(t *testing.T) { //nolint:paralleltest // Not parallel: installPSFixture changes the process environment.
 	installPSFixture(t, "exit 2")
 	out, probeErr := exec.Command("ps").Output()
 	// Model the deadline firing after ps exits but before its result is checked.
@@ -911,6 +920,7 @@ func installPSFixture(t *testing.T, script string) {
 // is not stopped, a SIGSTOP stops it, a SIGCONT runs it again, and a reaped
 // process counts as stopped. On macOS only the `ps` reader runs.
 func TestHelperStoppedObservesRealHelper(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	m := createSandbox(t, rt)
 	h, err := rt.lookup(m.SandboxID())
@@ -969,6 +979,7 @@ func TestHelperStoppedObservesRealHelper(t *testing.T) {
 // keep running during pending helper observations and that Pause lists them
 // only after the observer confirms the helper has stopped.
 func TestPauseEnumeratesOnlyAfterHelperIsObservedStopped(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	m := createSandbox(t, rt)
 	shell, sleeper := startWorker(t, m)
@@ -1045,6 +1056,7 @@ func observeLateStop(ctx context.Context, _ int) (bool, error) {
 // TestPauseRollsBackWhenHelperDoesNotStop checks that Pause rejects a late
 // stopped state, leaves the workers running, and continues the helper.
 func TestPauseRollsBackWhenHelperDoesNotStop(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	m := createSandbox(t, rt)
 	shell, sleeper := startWorker(t, m)
@@ -1082,6 +1094,7 @@ func TestPauseRollsBackWhenHelperDoesNotStop(t *testing.T) {
 // TestDeleteFailsWhenHelperDoesNotStop checks that a late stopped state leaves
 // the sandbox tracked and its processes alive, so Delete can retry.
 func TestDeleteFailsWhenHelperDoesNotStop(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	m := createSandbox(t, rt)
 	shell, sleeper := startWorker(t, m)
@@ -1272,6 +1285,7 @@ exec "$PROCESSRT_TEST_PS" "$@"
 const sharedStopDeadlineWindow = 2 * time.Second
 
 func TestWaitHelperStoppedSharesDeadline(t *testing.T) {
+	t.Parallel()
 	t.Run("local", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
@@ -1293,7 +1307,7 @@ func TestWaitHelperStoppedSharesDeadline(t *testing.T) {
 	})
 }
 
-func TestWaitHelperStoppedReportsPSFailureAtCallerDeadline(t *testing.T) {
+func TestWaitHelperStoppedReportsPSFailureAtCallerDeadline(t *testing.T) { //nolint:paralleltest // Not parallel: installPSFixture changes the process environment.
 	installPSFixture(t, "exit 2")
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
@@ -1346,6 +1360,7 @@ func testSharedHelperStopDeadline(t *testing.T, ctx context.Context, wait, want 
 // stopped without any observation, because the observation would address a
 // process ID that another process can hold.
 func TestWaitHelperStoppedExitedHelper(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	m := createSandbox(t, rt)
 	h := killHelperAndWait(t, rt, m)
@@ -1366,6 +1381,7 @@ func TestWaitHelperStoppedExitedHelper(t *testing.T) {
 // that exits while the runtime waits for its stop ends the wait without an
 // error.
 func TestWaitHelperStoppedEndsWhenHelperExitsDuringWait(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	m := createSandbox(t, rt)
 	h, err := rt.lookup(m.SandboxID())
@@ -1393,6 +1409,7 @@ func TestWaitHelperStoppedEndsWhenHelperExitsDuringWait(t *testing.T) {
 // but a pause of a dead helper must fail without a rollback that reports an
 // uncertain state.
 func TestPauseFailsWhenHelperExitsDuringStopWait(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	m := createSandbox(t, rt)
 	h, err := rt.lookup(m.SandboxID())
@@ -1422,6 +1439,7 @@ func TestPauseFailsWhenHelperExitsDuringStopWait(t *testing.T) {
 // that keeps failing ends in a timeout error that names the cause, and that a
 // canceled context ends the wait at once.
 func TestWaitHelperStoppedReportsObservationError(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	m := createSandbox(t, rt)
 	h, err := rt.lookup(m.SandboxID())
@@ -1508,6 +1526,7 @@ func bystanderAsReusedGroup(t *testing.T, h *vm) int {
 // operating system may have given that process ID to another process group,
 // and that they report the exited helper instead of a raw ESRCH.
 func TestExitedHelperReceivesNoSignal(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	v := createSandbox(t, rt)
 	h := killHelperAndWait(t, rt, v)
@@ -1552,6 +1571,7 @@ func TestExitedHelperReceivesNoSignal(t *testing.T) {
 // listing that finds them must not use the canceled context, because the
 // workers would lose their only handle when the helper dies.
 func TestDeleteWithCanceledContextKillsWorkers(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	v := createSandbox(t, rt)
 	shell, sleeper := startWorker(t, v)
@@ -1579,6 +1599,7 @@ func TestDeleteWithCanceledContextKillsWorkers(t *testing.T) {
 // exec workers returns an error, keeps the sandbox tracked, leaves the helper
 // alive, and that a retry kills the workers and the helper.
 func TestDeleteRetryAfterListingFailure(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	v := createSandbox(t, rt)
 	shell, sleeper := startWorker(t, v)
@@ -1628,6 +1649,7 @@ func TestDeleteRetryAfterListingFailure(t *testing.T) {
 // kills the discovered groups before it reports the error. The helper stays
 // stopped and tracked, and a retry with a readable listing completes.
 func TestDeleteKillsWorkersWithUnreadableGroupMember(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	v := createSandbox(t, rt)
 	shell, sleeper := startWorker(t, v)
@@ -1906,7 +1928,7 @@ func runFailedReadinessFixtureWith(t *testing.T, binary string, opts failedReadi
 // tick only when the sandbox stays tracked, so the first attempt must finish
 // the cleanup itself. The helper was never handed out, so
 // it has no exec workers that the listing would have to find.
-func TestFailedStartCleanupDoesNotNeedProcessListing(t *testing.T) {
+func TestFailedStartCleanupDoesNotNeedProcessListing(t *testing.T) { //nolint:paralleltest // Not parallel: runFailedReadinessFixture changes the process environment.
 	script := filepath.Join(t.TempDir(), "silent-guest")
 	if err := os.WriteFile(script, []byte(silentHelperScript), 0o755); err != nil {
 		t.Fatal(err)
@@ -2038,7 +2060,7 @@ func assertFailedCreateLeftNothing(t *testing.T, f *failedReadinessFixture, laun
 // and Create is still pending after the join budget. The fixture reports both
 // the startup timeout and the pending Create, keeps the runtime and the
 // private TMPDIR owned until Create has finished, and then finds nothing left.
-func TestFailedStartFixtureReportsPendingCreate(t *testing.T) {
+func TestFailedStartFixtureReportsPendingCreate(t *testing.T) { //nolint:paralleltest // Not parallel: stalledHelper changes the process environment.
 	script, launched := stalledHelper(t)
 	hold := make(chan struct{})
 	release := sync.OnceFunc(func() { close(hold) })
@@ -2123,7 +2145,7 @@ func helperProcessesOf(t *testing.T, dir string) []string {
 // TestCanceledSnapshotRestoreStartsNoHelper checks that a restore that is
 // canceled during the snapshot copy, or right after it, returns the context
 // error, removes the partial sandbox directory and starts no helper.
-func TestCanceledSnapshotRestoreStartsNoHelper(t *testing.T) {
+func TestCanceledSnapshotRestoreStartsNoHelper(t *testing.T) { //nolint:paralleltest // Not parallel: privateShortTMPDIR changes the process environment.
 	for _, tc := range []struct {
 		name  string
 		files int
@@ -2179,7 +2201,7 @@ type errFuncContext struct {
 
 func (c errFuncContext) Err() error { return c.errFunc() }
 
-func TestFailedCreateSocketDirectoryCleanup(t *testing.T) {
+func TestFailedCreateSocketDirectoryCleanup(t *testing.T) { //nolint:paralleltest // Not parallel: testFailedCreateSocketDirectoryCleanup changes the process environment.
 	if runtime.GOOS != "darwin" {
 		t.Skip("the process runtime uses filesystem sockets on macOS")
 	}
@@ -2440,7 +2462,7 @@ func (fx *restoreFixture) awaitResult(b restoreBudgets) (createResult, error) {
 // copies the snapshot disk, starts the helper and returns only when the helper
 // is ready: Create stays blocked while the helper has started but does not
 // answer readiness, and succeeds after it does.
-func TestSnapshotRestoreStartsAndWaitsForGuest(t *testing.T) {
+func TestSnapshotRestoreStartsAndWaitsForGuest(t *testing.T) { //nolint:paralleltest // Not parallel: newRestoreFixture changes the process environment.
 	fx := newRestoreFixture(t, 5)
 	fx.openHold()
 
@@ -2571,6 +2593,7 @@ func TestRelativeSandboxDirectoryKeepsHelperRecordsOutsideRoot(t *testing.T) {
 // sandbox whose directory is too long for a unix socket path inside it, and
 // that Delete removes the socket directory with the sandbox.
 func TestSocketOutsideLongSandboxDirectory(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	m := createSandbox(t, rt)
 	v, err := rt.lookup(m.SandboxID())
@@ -2647,6 +2670,7 @@ func mustNotExist(t *testing.T, path string) {
 // Delete and a Delete of an ID without a directory succeed, and that sibling
 // sandboxes stay.
 func TestDeleteUntrackedRemovesSandboxFiles(t *testing.T) {
+	t.Parallel()
 	vmsDir := t.TempDir()
 	// The earlier agent process created the sandbox with a real helper.
 	earlier := newRuntimeWithVMsDir(t, vmsDir)
@@ -2687,6 +2711,7 @@ func TestDeleteUntrackedRemovesSandboxFiles(t *testing.T) {
 // not know the sandbox directories keeps the earlier no-op for an untracked
 // sandbox.
 func TestDeleteUntrackedWithoutVMsDirKeepsFiles(t *testing.T) {
+	t.Parallel()
 	vmsDir := t.TempDir()
 	id := "0192f4b6-7c3a-7def-8abc-000000000001"
 	dir := writeSandboxFiles(t, vmsDir, id)
@@ -2700,6 +2725,7 @@ func TestDeleteUntrackedWithoutVMsDirKeepsFiles(t *testing.T) {
 // TestDeleteUntrackedRejectsPathLikeIDs checks that an ID with more than one
 // path element cannot address a directory outside the sandbox directories.
 func TestDeleteUntrackedRejectsPathLikeIDs(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	vmsDir := filepath.Join(base, "vms")
 	if err := os.Mkdir(vmsDir, 0o700); err != nil {
@@ -2724,6 +2750,7 @@ func TestDeleteUntrackedRejectsPathLikeIDs(t *testing.T) {
 // records (macOS keeps the socket outside the sandbox directory), and ignores
 // a record that does not name a socket directory.
 func TestDeleteUntrackedRemovesRecordedSocketDirectory(t *testing.T) {
+	t.Parallel()
 	vmsDir := t.TempDir()
 	socketDir, err := os.MkdirTemp(t.TempDir(), socketDirPrefix)
 	if err != nil {
@@ -2757,6 +2784,7 @@ func TestDeleteUntrackedRemovesRecordedSocketDirectory(t *testing.T) {
 }
 
 func TestDeleteUntrackedRetainsUnreadableSocketDirectoryRecord(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("socket record read must run without root privileges")
 	}
@@ -2820,6 +2848,7 @@ func TestDeleteUntrackedRetainsUnreadableSocketDirectoryRecord(t *testing.T) {
 }
 
 func TestDeleteRetainsSocketDirectoryRecordOnRemovalFailure(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("socket directory removal must run without root privileges")
 	}
@@ -2890,6 +2919,7 @@ func TestDeleteRetainsSocketDirectoryRecordOnRemovalFailure(t *testing.T) {
 // TestRecordSocketDirNoopWithoutSocketDirectory checks that a sandbox with an
 // abstract socket (Linux) gets no record file.
 func TestRecordSocketDirNoopWithoutSocketDirectory(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "sb")
 	if err := recordSocketDir(dir, ""); err != nil {
 		t.Fatal(err)
@@ -2901,6 +2931,7 @@ func TestRecordSocketDirNoopWithoutSocketDirectory(t *testing.T) {
 // tracked sandbox, including one whose helper exited, so that its files do
 // not outlive the agent process.
 func TestCloseRemovesSandboxWhoseHelperExited(t *testing.T) {
+	t.Parallel()
 	vmsDir := t.TempDir()
 	rt := newRuntimeWithVMsDir(t, vmsDir)
 	id, err := uuidv7.NewString()

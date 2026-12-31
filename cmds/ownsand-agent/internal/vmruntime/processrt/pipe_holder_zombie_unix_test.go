@@ -17,6 +17,7 @@ import (
 // succeeds for it, and holderGone must still report it as gone, while a
 // running process is not gone.
 func TestHolderGoneTreatsAZombieAsGone(t *testing.T) {
+	t.Parallel()
 	cmd := exec.Command("sleep", "30")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

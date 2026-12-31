@@ -129,6 +129,7 @@ func (f *keyReplacementFixture) assertNotCached() {
 // The replacement COMMIT reaches PostgreSQL but its reply is lost. The RPC
 // fails, the new key is durable and the previous client must not survive.
 func TestKeyReplacementEvictsOwnSandClientAfterLostCommitReply(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		expected bool
@@ -159,6 +160,7 @@ func TestKeyReplacementEvictsOwnSandClientAfterLostCommitReply(t *testing.T) {
 // A lookup that read the previous revision before the commit must not put its
 // client into the cache after the replacement evicted it.
 func TestKeyReplacementStopsInFlightLookupAfterLostCommitReply(t *testing.T) {
+	t.Parallel()
 	f := newKeyReplacementFixture(t)
 	release := func() { close(f.factory.release) }
 	defer func() {
@@ -197,6 +199,7 @@ func TestKeyReplacementStopsInFlightLookupAfterLostCommitReply(t *testing.T) {
 // outcome stays unknown. The instance cannot keep the previous client, because
 // the replacement can still commit.
 func TestKeyReplacementEvictsOwnSandClientWhenCommitOutcomeUnknown(t *testing.T) {
+	t.Parallel()
 	f := newKeyReplacementFixture(t)
 	f.warm()
 	const gate = "hashtext('ownsand-key-replacement-gate')"
@@ -233,6 +236,7 @@ func TestKeyReplacementEvictsOwnSandClientWhenCommitOutcomeUnknown(t *testing.T)
 // Controls: an acknowledged replacement evicts the previous client, and a
 // rolled-back replacement keeps the client of the still current revision.
 func TestKeyReplacementCacheAfterAcknowledgedAndRolledBackCommit(t *testing.T) {
+	t.Parallel()
 	t.Run("acknowledged", func(t *testing.T) {
 		f := newKeyReplacementFixture(t)
 		f.warm()

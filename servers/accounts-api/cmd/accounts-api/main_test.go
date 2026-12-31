@@ -145,6 +145,7 @@ func newTestLogger() *slog.Logger {
 }
 
 func TestAwaitServeReturnsServeErrorWhenContextIsAlreadyCancelled(t *testing.T) {
+	t.Parallel()
 	acceptErr := errors.New("accept failed")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -161,6 +162,7 @@ func TestAwaitServeReturnsServeErrorWhenContextIsAlreadyCancelled(t *testing.T) 
 }
 
 func TestAwaitServeIgnoresErrServerClosed(t *testing.T) {
+	t.Parallel()
 	serveErr := make(chan error, 1)
 	serveErr <- http.ErrServerClosed
 
@@ -170,6 +172,7 @@ func TestAwaitServeIgnoresErrServerClosed(t *testing.T) {
 }
 
 func TestAwaitServeIgnoresErrServerClosedAfterShutdown(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	serveErr := make(chan error, 1)
@@ -181,6 +184,7 @@ func TestAwaitServeIgnoresErrServerClosedAfterShutdown(t *testing.T) {
 }
 
 func TestServeReturnsServeErrorBeforeShutdown(t *testing.T) {
+	t.Parallel()
 	acceptErr := errors.New("accept failed")
 
 	err := serve(context.Background(), noStop, &http.Server{}, failingListener{Listener: newTestListener(t), err: acceptErr}, newTestLogger(), time.Second)
@@ -190,6 +194,7 @@ func TestServeReturnsServeErrorBeforeShutdown(t *testing.T) {
 }
 
 func TestServePublicListenerFailureCancelsRequestAtDrainDeadline(t *testing.T) {
+	t.Parallel()
 	const timeout = 200 * time.Millisecond
 	acceptErr := errors.New("public accept failed permanently")
 	listener := newTestListener(t)
@@ -236,6 +241,7 @@ func TestServePublicListenerFailureCancelsRequestAtDrainDeadline(t *testing.T) {
 }
 
 func TestServeIgnoresErrServerClosed(t *testing.T) {
+	t.Parallel()
 	srv := &http.Server{}
 	// Closing before Serve makes Serve return http.ErrServerClosed.
 	if err := srv.Close(); err != nil {
@@ -248,6 +254,7 @@ func TestServeIgnoresErrServerClosed(t *testing.T) {
 }
 
 func TestServeCleanShutdownReturnsNil(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// Create the listener on the test goroutine: newTestListener calls t.Fatalf,
@@ -347,6 +354,7 @@ func awaitHandlerStarted(started <-chan struct{}, requestErr <-chan error, done 
 }
 
 func TestServeDrainsInFlightRequestWithoutCancellingItsContext(t *testing.T) {
+	t.Parallel()
 	const waitTimeout = 5 * time.Second
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -443,6 +451,7 @@ func TestServeDrainsInFlightRequestWithoutCancellingItsContext(t *testing.T) {
 }
 
 func TestServeCancelsRequestContextOnlyAfterShutdownDeadline(t *testing.T) {
+	t.Parallel()
 	const timeout = 200 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -527,6 +536,7 @@ func serveThroughNewServer(t *testing.T, handler http.HandlerFunc) (clientErr er
 }
 
 func TestNewServerSetsErrorLog(t *testing.T) {
+	t.Parallel()
 	srv := newServer(http.NotFoundHandler(), newTestLogger())
 	if srv.ErrorLog == nil {
 		t.Fatal("ErrorLog is nil; net/http would write plain text to stderr")
@@ -537,6 +547,7 @@ func TestNewServerSetsErrorLog(t *testing.T) {
 }
 
 func TestNewServerSetsBoundedTimeouts(t *testing.T) {
+	t.Parallel()
 	srv := newServer(http.NotFoundHandler(), newTestLogger())
 	if srv.ReadTimeout != 30*time.Second {
 		t.Errorf("ReadTimeout = %v, want 30s", srv.ReadTimeout)
@@ -923,6 +934,7 @@ func (l *readDeadlineListener) assertReadTimeout(t *testing.T, limit, minimum ti
 }
 
 func TestNewServerClosesConnectionWithStalledRequestBody(t *testing.T) {
+	t.Parallel()
 	const headerTimeout = 200 * time.Millisecond
 	const requestTimeout = 300 * time.Millisecond
 	const waitLimit = 10 * requestTimeout
@@ -952,6 +964,7 @@ func TestNewServerClosesConnectionWithStalledRequestBody(t *testing.T) {
 }
 
 func TestNewServerClosesIdleKeepAliveConnection(t *testing.T) {
+	t.Parallel()
 	const timeout = 300 * time.Millisecond
 	const waitLimit = 10 * timeout
 	for _, tc := range []struct {
@@ -1051,6 +1064,7 @@ func TestNewServerClosesIdleKeepAliveConnection(t *testing.T) {
 }
 
 func TestNewServerLogsHandlerPanicAsStructuredError(t *testing.T) {
+	t.Parallel()
 	// The panic value must not be http.ErrAbortHandler, which net/http does not log.
 	clientErr, _, records := serveThroughNewServer(t, func(http.ResponseWriter, *http.Request) {
 		panic("boom")
@@ -1072,6 +1086,7 @@ func TestNewServerLogsHandlerPanicAsStructuredError(t *testing.T) {
 }
 
 func TestNewServerLogsSuperfluousWriteHeaderAsStructuredError(t *testing.T) {
+	t.Parallel()
 	clientErr, status, records := serveThroughNewServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.WriteHeader(http.StatusTeapot)
@@ -1095,6 +1110,7 @@ func TestNewServerLogsSuperfluousWriteHeaderAsStructuredError(t *testing.T) {
 }
 
 func TestNewServerKeepsErrAbortHandlerSilent(t *testing.T) {
+	t.Parallel()
 	clientErr, _, records := serveThroughNewServer(t, func(http.ResponseWriter, *http.Request) {
 		panic(http.ErrAbortHandler)
 	})
@@ -1173,6 +1189,7 @@ func requestRecords(t *testing.T, logs *syncBuffer) []map[string]any {
 // client cannot produce for "OPTIONS *", to a server built by newServer. Each
 // request must get the expected response and exactly one http_request record.
 func TestNewServerLogsEveryRequestShape(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		request     string
@@ -1255,6 +1272,7 @@ func TestNewServerLogsEveryRequestShape(t *testing.T) {
 // at most 4 KiB keeps the connection reusable, a larger one closes it even
 // though the handler runs behind the request logger's response writer wrapper.
 func TestNewServerGeneralOptionsBodyIsBounded(t *testing.T) {
+	t.Parallel()
 	const bodyLimit = 4 << 10
 
 	t.Run("small body keeps the connection", func(t *testing.T) {

@@ -55,7 +55,7 @@ func runCapturingStderr(t *testing.T, args []string, processors ...sdklog.Proces
 	return code, string(out)
 }
 
-func TestRunRejectsInvalidLogLevel(t *testing.T) {
+func TestRunRejectsInvalidLogLevel(t *testing.T) { //nolint:paralleltest // Not parallel: replaces os.Stderr.
 	for _, level := range []string{"ınfo", "ınfo+1", "info+1", "warn-2", "İNFO", "verbose"} {
 		// An invalid level must stop run before it starts a listener. If a
 		// level wrongly passes validation, run reaches the invalid clock
@@ -73,7 +73,7 @@ func TestRunRejectsInvalidLogLevel(t *testing.T) {
 	}
 }
 
-func TestRunAcceptsASCIICaseFoldedLogLevel(t *testing.T) {
+func TestRunAcceptsASCIICaseFoldedLogLevel(t *testing.T) { //nolint:paralleltest // Not parallel: replaces os.Stderr.
 	// An invalid clock mode makes run return 2 right after the level check,
 	// so the test reaches the step after level parsing without starting a
 	// listener.
@@ -91,7 +91,7 @@ func TestRunAcceptsASCIICaseFoldedLogLevel(t *testing.T) {
 	}
 }
 
-func TestRunWriteRecordDirectoryFailureOmitsPath(t *testing.T) {
+func TestRunWriteRecordDirectoryFailureOmitsPath(t *testing.T) { //nolint:paralleltest // Not parallel: replaces os.Stderr.
 	const marker = "private-guest-state"
 	stateDir := filepath.Join(t.TempDir(), marker)
 	if err := os.Mkdir(stateDir, 0o700); err != nil {
@@ -423,6 +423,7 @@ func shortSocketDir(t *testing.T) string {
 }
 
 func TestSecondHelperDoesNotTouchStateOfRunningHelper(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	sockDir := shortSocketDir(t)
 	sock1 := filepath.Join(sockDir, "a.sock")
@@ -494,6 +495,7 @@ func TestSecondHelperDoesNotTouchStateOfRunningHelper(t *testing.T) {
 // hook receives the fixed message instead of standard error, that the log
 // never opens, and that the message omits the rejected value.
 func TestRunReportsInvalidLogLevelThroughTheHook(t *testing.T) {
+	t.Parallel()
 	const sentinel = "sentinel-level"
 	var messages []string
 	opened := false
@@ -524,6 +526,7 @@ func TestRunReportsInvalidLogLevelThroughTheHook(t *testing.T) {
 // parse, that the parser writes nothing to standard error, that the log
 // never opens, and that the message omits the rejected argument and path.
 func TestRunReportsArgumentParseFailuresThroughTheHook(t *testing.T) {
+	t.Parallel()
 	const sentinel = "sentinel-argument"
 	for name, args := range map[string][]string{
 		"unknown flag":      {"--" + sentinel, "--state-dir", "private-state-sentinel"},
@@ -555,7 +558,7 @@ func TestRunReportsArgumentParseFailuresThroughTheHook(t *testing.T) {
 // TestRunKeepsTheParserOutputWithoutTheArgumentsHook checks that a
 // foreground run still reports a flag that does not parse on standard
 // error and returns 2.
-func TestRunKeepsTheParserOutputWithoutTheArgumentsHook(t *testing.T) {
+func TestRunKeepsTheParserOutputWithoutTheArgumentsHook(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: it replaces the process standard error.
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -579,6 +582,7 @@ func TestRunKeepsTheParserOutputWithoutTheArgumentsHook(t *testing.T) {
 // TestRunLogsInvalidClockModeThroughTheServiceLog checks the clock error
 // record of a run with a log output, also at the error level.
 func TestRunLogsInvalidClockModeThroughTheServiceLog(t *testing.T) {
+	t.Parallel()
 	for _, level := range []string{"info", "error"} {
 		var buf bytes.Buffer
 		code := run(context.Background(), []string{"--clock", "sentinel-clock", "--log-level", level, "--state-dir", "private-state-sentinel"},

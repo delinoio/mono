@@ -24,6 +24,7 @@ import (
 )
 
 func TestServiceLogSetupFailurePreservesExitCode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		prepare   func(*testing.T, string)
@@ -73,6 +74,7 @@ func TestServiceLogSetupFailurePreservesExitCode(t *testing.T) {
 }
 
 func TestServiceLogFailureOmitsUnknownCause(t *testing.T) {
+	t.Parallel()
 	err := &logSetupError{operation: openGuestLog, cause: errors.New("private state path")}
 	if got := serviceLogFailure(err); got != "could not open guest.log" {
 		t.Fatalf("unexpected diagnostic %q", got)
@@ -114,6 +116,7 @@ func TestOpenServiceLogPreparesWindowsState(t *testing.T) {
 // FILE_SHARE_DELETE (the share mode of os.Open) on the archive makes the
 // rename of the log fail with a sharing violation. It needs no elevation.
 func TestOpenServiceLogKeepsArchiveHeldByAnotherHandle(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, logFile)
 	archive := path + ".1"
@@ -387,6 +390,7 @@ func (f *executeFixture) noStatus(t *testing.T, d time.Duration) {
 }
 
 func TestServiceHeldStartupDoesNotReportRunning(t *testing.T) {
+	t.Parallel()
 	f := startExecute(t, func(ctx context.Context, _ runHooks) int {
 		<-ctx.Done()
 		return 0
@@ -416,6 +420,7 @@ func TestServiceHeldStartupDoesNotReportRunning(t *testing.T) {
 }
 
 func TestServiceStartupFailureReturnsItsExitCodeWithoutRunning(t *testing.T) {
+	t.Parallel()
 	f := startExecute(t, func(context.Context, runHooks) int { return 3 })
 	r := f.finish(t)
 	if !r.specific || r.code != 3 {
@@ -437,6 +442,7 @@ func TestServiceStartupFailureReturnsItsExitCodeWithoutRunning(t *testing.T) {
 // request that already reached the handler cancels the startup and ends the
 // service cleanly.
 func TestServiceInjectedStopDuringStartupEndsTheStartup(t *testing.T) {
+	t.Parallel()
 	cancelled := make(chan struct{})
 	f := startExecute(t, func(ctx context.Context, _ runHooks) int {
 		<-ctx.Done()
@@ -461,6 +467,7 @@ func TestServiceInjectedStopDuringStartupEndsTheStartup(t *testing.T) {
 }
 
 func TestServiceStopWaitsForTheHelperToReturn(t *testing.T) {
+	t.Parallel()
 	released := make(chan struct{})
 	f := startExecute(t, func(ctx context.Context, hooks runHooks) int {
 		hooks.ready()
@@ -493,6 +500,7 @@ func TestServiceStopWaitsForTheHelperToReturn(t *testing.T) {
 // process exit status. A helper that fails by itself keeps its code (see
 // TestServiceHelperFailureWithoutStopKeepsItsExitCode).
 func TestServiceAcceptedStopExitsZeroWhenTheHelperFailsWhileStopping(t *testing.T) {
+	t.Parallel()
 	for _, ready := range []bool{false, true} {
 		for _, cmd := range []svc.Cmd{svc.Stop, svc.Shutdown} {
 			t.Run(fmt.Sprintf("ready=%v/cmd=%v", ready, cmd), func(t *testing.T) {
@@ -656,6 +664,7 @@ var interrogateEcho = svc.Status{State: svc.StartPending, CheckPoint: 99}
 // never wait for the test and the test never waits for the helper behind
 // Execute.
 func TestServiceAcceptedStopWinsOverHelperFailure(t *testing.T) {
+	t.Parallel()
 	for _, ready := range []bool{false, true} {
 		for _, cmd := range []svc.Cmd{svc.Stop, svc.Shutdown} {
 			t.Run(fmt.Sprintf("ready=%v/cmd=%v", ready, cmd), func(t *testing.T) {
@@ -762,6 +771,7 @@ func runAcceptedStopIteration(t *testing.T, i int, ready bool, cmd svc.Cmd) {
 }
 
 func TestServiceHelperFailureWithoutStopKeepsItsExitCode(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	releaseHelper := func() { releaseOnce.Do(func() { close(release) }) }
@@ -788,6 +798,7 @@ func TestServiceHelperFailureWithoutStopKeepsItsExitCode(t *testing.T) {
 }
 
 func TestTakePendingStop(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		queued  []svc.Cmd
@@ -823,6 +834,7 @@ func TestTakePendingStop(t *testing.T) {
 }
 
 func TestServiceInterrogateEchoesTheCurrentStatus(t *testing.T) {
+	t.Parallel()
 	f := startExecute(t, func(ctx context.Context, _ runHooks) int {
 		<-ctx.Done()
 		return 0
@@ -875,6 +887,7 @@ func TestServiceReportsInvalidLogLevelAndKeepsExitCode(t *testing.T) {
 // state path, leave the state directory untouched and return code 2 even
 // when the Event Log write fails.
 func TestServiceReportsArgumentParseFailureAndKeepsExitCode(t *testing.T) {
+	t.Parallel()
 	const sentinel = "sentinel-argument"
 	state := filepath.Join(t.TempDir(), "private-state")
 	var events []string

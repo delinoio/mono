@@ -56,6 +56,7 @@ func logAttrs(r slog.Record) map[string]any {
 }
 
 func TestListenerConnectFailureLogsCause(t *testing.T) {
+	t.Parallel()
 	config, err := pgxpool.ParseConfig("postgres://test@127.0.0.1:1/test?connect_timeout=1")
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +86,7 @@ func TestListenerConnectFailureLogsCause(t *testing.T) {
 // A stream can pass Ready just before a loss and subscribe just after the loss
 // signal. The signal of the next LISTEN must reach it.
 func TestSubscriptionAfterTheLossSignal(t *testing.T) {
+	t.Parallel()
 	d, gate := dbtest.GateListen(t, dbtest.New(t), events.Channel)
 	logs := &logRecordHandler{records: make(chan slog.Record, 32)}
 	hub := events.NewHub(d, slog.New(logs))
@@ -181,6 +183,7 @@ func TestSubscriptionAfterTheLossSignal(t *testing.T) {
 }
 
 func TestListenerShutdownDoesNotLogFailure(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	logs := &logRecordHandler{records: make(chan slog.Record, 8)}
 	hub := events.NewHub(d, slog.New(logs))

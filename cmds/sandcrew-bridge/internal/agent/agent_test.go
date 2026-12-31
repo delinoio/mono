@@ -72,6 +72,7 @@ func waitDone(t *testing.T, a *ACPAgent) {
 }
 
 func TestDoneWaitsForTheRemainingOutput(t *testing.T) {
+	t.Parallel()
 	stdout, stdoutWriter := io.Pipe()
 	_, stdin := io.Pipe()
 	go func() {
@@ -90,7 +91,7 @@ func TestDoneWaitsForTheRemainingOutput(t *testing.T) {
 	}
 }
 
-func TestDoneAfterTheDrainTimeout(t *testing.T) {
+func TestDoneAfterTheDrainTimeout(t *testing.T) { //nolint:paralleltest // Not parallel: replaces drainTimeout.
 	old := drainTimeout
 	drainTimeout = 20 * time.Millisecond
 	defer func() { drainTimeout = old }()
@@ -104,6 +105,7 @@ func TestDoneAfterTheDrainTimeout(t *testing.T) {
 }
 
 func TestExecProcessKeepsOutputAfterTheExit(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("uses sh")
 	}
@@ -167,6 +169,7 @@ func (h *errorHandler) ProtocolError(err error) {
 }
 
 func TestAConnectionFailureStopsTheAgent(t *testing.T) {
+	t.Parallel()
 	// One message larger than the reader limit.
 	stdout := io.MultiReader(strings.NewReader(`{"jsonrpc":"2.0","method":"session/update","params":"`), io.LimitReader(repeatReader('a'), 65<<20))
 	_, stdin := io.Pipe()
@@ -245,7 +248,7 @@ func (r *errThenReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
-func TestDoneClosesStdout(t *testing.T) {
+func TestDoneClosesStdout(t *testing.T) { //nolint:paralleltest // Not parallel: replaces drainTimeout.
 	lines := strings.Repeat(updateLine+"\n", 10)
 	tests := []struct {
 		name   string

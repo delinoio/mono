@@ -176,6 +176,7 @@ func requireShutdownPending(t *testing.T, done <-chan error) {
 }
 
 func TestServeDrainsAfterPublicListenerFailure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		cancelFirst bool
@@ -292,6 +293,7 @@ func TestServeDrainsAfterPublicListenerFailure(t *testing.T) {
 // handling, and that the first signal during that drain restores it exactly once
 // while the drain is still held open.
 func TestServerRestoresSignalsOnFirstSignalAfterPublicListenerFailure(t *testing.T) {
+	t.Parallel()
 	listener := &acceptFailureListener{
 		Listener: shutdownTestListener(t), fail: make(chan struct{}),
 		closed: make(chan struct{}), err: errors.New("permanent public accept error"),
@@ -349,6 +351,7 @@ func TestServerRestoresSignalsOnFirstSignalAfterPublicListenerFailure(t *testing
 }
 
 func TestServerShutdownRetainsPublicAcceptFailure(t *testing.T) {
+	t.Parallel()
 	acceptErr := errors.New("permanent public accept error")
 	closeErr := errors.New("public listener cleanup failed")
 	flushErr := errors.New("final usage flush failed")
@@ -443,6 +446,7 @@ func TestServerShutdownRetainsPublicAcceptFailure(t *testing.T) {
 }
 
 func TestServerShutdownAfterMetricsFailureOrSignal(t *testing.T) {
+	t.Parallel()
 	type shutdownOrder int
 	const (
 		metricsOnly shutdownOrder = iota
@@ -620,6 +624,7 @@ func TestServerShutdownAfterMetricsFailureOrSignal(t *testing.T) {
 }
 
 func TestServerShutdownRetainsMetricsAcceptFailure(t *testing.T) {
+	t.Parallel()
 	acceptErr := errors.New("permanent metrics accept error")
 	publicCloseErr := errors.New("public listener close failed")
 	metricsCloseErr := errors.New("metrics listener close failed")
@@ -738,6 +743,7 @@ func TestServerShutdownRetainsMetricsAcceptFailure(t *testing.T) {
 // Accept error, so the Close error must survive whether that failure or a
 // termination signal starts the shutdown, and it must appear exactly once.
 func TestServerShutdownRetainsListenerCloseFailure(t *testing.T) {
+	t.Parallel()
 	acceptErr := errors.New("permanent listener accept error")
 	closeErr := errors.New("listener close failed")
 	for _, listenerName := range []string{"public", "metrics"} {

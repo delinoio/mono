@@ -12,6 +12,7 @@ import (
 )
 
 func TestSafeText(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"plain 한글 　x":   "plain 한글 　x",
 		"a\nb\r\tc":     `a\nb\r\tc`,
@@ -27,6 +28,7 @@ func TestSafeText(t *testing.T) {
 }
 
 func TestLogHandlerEscapesAndFilters(t *testing.T) {
+	t.Parallel()
 	var b bytes.Buffer
 	l := slog.New(NewLogHandler(&b, false, slog.LevelInfo)).With("id", "a\nb")
 	l.Debug("hidden")
@@ -41,6 +43,7 @@ type shortWriter struct{}
 func (shortWriter) Write(p []byte) (int, error) { return len(p) - 1, nil }
 
 func TestStickyWriterReportsAShortWrite(t *testing.T) {
+	t.Parallel()
 	w := &StickyWriter{W: shortWriter{}}
 	_, _ = w.Write([]byte("abc"))
 	if !errors.Is(w.Err, io.ErrShortWrite) {

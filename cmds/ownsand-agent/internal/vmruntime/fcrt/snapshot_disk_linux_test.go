@@ -34,7 +34,7 @@ func legacySnapshotFixture(t *testing.T, mode string, actualGiB, recordedGiB, re
 // A request that matches the recorded size but not the actual capacity of a
 // legacy snapshot disk fails as an unsupported resource, before the runtime
 // starts a process, copies the disk or attempts a memory restore.
-func TestCreateRejectsRequestBelowSnapshotDiskCapacity(t *testing.T) {
+func TestCreateRejectsRequestBelowSnapshotDiskCapacity(t *testing.T) { //nolint:paralleltest // Not parallel: legacySnapshotFixture changes the process environment.
 	f := legacySnapshotFixture(t, loadResumeAndDrop, 2, 1, 1)
 	_, err := f.r.Create(context.Background(), f.spec)
 	sizeErr, ok := errors.AsType[*vmruntime.DiskSizeError](err)
@@ -58,7 +58,7 @@ func TestCreateRejectsRequestBelowSnapshotDiskCapacity(t *testing.T) {
 
 // A request at the actual capacity cold-boots the legacy snapshot with its
 // data, and a request above it grows the disk to the requested size.
-func TestCreateColdBootsSnapshotAtAndAboveDiskCapacity(t *testing.T) {
+func TestCreateColdBootsSnapshotAtAndAboveDiskCapacity(t *testing.T) { //nolint:paralleltest // Not parallel: legacySnapshotFixture changes the process environment.
 	for _, requestGiB := range []int64{2, 3} {
 		t.Run(fmt.Sprintf("request_%dgib", requestGiB), func(t *testing.T) {
 			f := legacySnapshotFixture(t, loadFail, 2, 1, requestGiB)
@@ -90,7 +90,7 @@ func TestCreateColdBootsSnapshotAtAndAboveDiskCapacity(t *testing.T) {
 
 // A correctly recorded snapshot keeps the memory-restore attempt: the check
 // does not reject a request equal to the actual capacity.
-func TestCreateKeepsMemoryRestoreWhenRecordMatchesDiskCapacity(t *testing.T) {
+func TestCreateKeepsMemoryRestoreWhenRecordMatchesDiskCapacity(t *testing.T) { //nolint:paralleltest // Not parallel: legacySnapshotFixture changes the process environment.
 	f := legacySnapshotFixture(t, loadFail, 2, 2, 2)
 	_, err := f.r.Create(context.Background(), f.spec)
 	if err == nil || errors.Is(err, vmruntime.ErrUnsupported) {

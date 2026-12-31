@@ -12,6 +12,7 @@ import (
 )
 
 func TestWriteFileAtomicReplacesContent(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "status.json")
 	for _, content := range []string{"first", "second, longer than the first"} {
 		if err := WriteFileAtomic(path, []byte(content), 0o600); err != nil {
@@ -32,6 +33,7 @@ func TestWriteFileAtomicReplacesContent(t *testing.T) {
 }
 
 func TestPublishSnapshotCanceledContextKeepsRecordStaged(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	s, err := Open(t.TempDir())
 	if err != nil {

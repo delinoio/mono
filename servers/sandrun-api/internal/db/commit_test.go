@@ -19,6 +19,7 @@ import (
 )
 
 func TestAfterCommitSavepoints(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := t.Context()
 	conn, err := d.Pool.Acquire(ctx)
@@ -91,6 +92,7 @@ func markTransaction(ctx context.Context, tx pgx.Tx) error {
 // exactly once when the transaction committed and never when it aborted or was
 // rejected.
 func TestAfterCommitUncertainCommit(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	url := dbtest.NewURL(t)
 	cfg, err := pgxpool.ParseConfig(url)

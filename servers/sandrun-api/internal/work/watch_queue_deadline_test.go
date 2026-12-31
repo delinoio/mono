@@ -23,6 +23,7 @@ func (r *watchDeadlineRecorder) SetWriteDeadline(at time.Time) error {
 }
 
 func TestWatchQueueWriteDeadline(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := &Handler{watch: WatchQueueTiming{Lifetime: watchLifetime, WriteGrace: watchWriteGrace}}
 		start := time.Now()

@@ -13,6 +13,7 @@ import (
 )
 
 func TestReceiptCountBackfill(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	url := dbfixture.Fixture{EnvVar: "GATEWAY_API_TEST_DATABASE_URL", NamePrefix: "gateway_db_"}.NewEmptyURL(t)
 	before, err := pgxpool.New(ctx, url)

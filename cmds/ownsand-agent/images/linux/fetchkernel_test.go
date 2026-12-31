@@ -219,6 +219,7 @@ func (k *kernelFetch) requireNoLeftovers() {
 }
 
 func TestFetchKernelSinglePublishesReadableKernel(t *testing.T) {
+	t.Parallel()
 	k := newKernelFetch(t)
 	body := k.body("good", fetchKernelBody)
 	if out, err := k.run(body); err != nil {
@@ -231,6 +232,7 @@ func TestFetchKernelSinglePublishesReadableKernel(t *testing.T) {
 }
 
 func TestFetchKernelPublishesAtPathsWithNewlines(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		outDir     string
@@ -258,6 +260,7 @@ func TestFetchKernelPublishesAtPathsWithNewlines(t *testing.T) {
 }
 
 func TestFetchKernelReplacesAnOlderKernelWithALongName(t *testing.T) {
+	t.Parallel()
 	for _, length := range []int{239, 240, 255} {
 		t.Run(strconv.Itoa(length), func(t *testing.T) {
 			k := newKernelFetch(t)
@@ -280,6 +283,7 @@ func TestFetchKernelReplacesAnOlderKernelWithALongName(t *testing.T) {
 }
 
 func TestFetchKernelRejectsDirectoryDestination(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name          string
 		wantDownloads int
@@ -336,6 +340,7 @@ func TestFetchKernelRejectsDirectoryDestination(t *testing.T) {
 }
 
 func TestFetchKernelOverlappingFetchesUseOwnStagingFiles(t *testing.T) {
+	t.Parallel()
 	k := newKernelFetch(t)
 	body := k.body("good", fetchKernelBody)
 	barrier := t.TempDir()
@@ -373,6 +378,7 @@ func TestFetchKernelOverlappingFetchesUseOwnStagingFiles(t *testing.T) {
 // While a fetch with the right download overlaps one with a wrong download,
 // the wrong one must fail without touching what the other one publishes.
 func TestFetchKernelFailedFetchNeverReplacesAKernelAnotherFetchPublished(t *testing.T) {
+	t.Parallel()
 	k := newKernelFetch(t)
 	good := k.body("good", fetchKernelBody)
 	bad := k.body("bad", []byte("wrong bytes"))
@@ -385,6 +391,7 @@ func TestFetchKernelFailedFetchNeverReplacesAKernelAnotherFetchPublished(t *test
 }
 
 func TestFetchKernelVerificationFailureLeavesAnExistingKernel(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		body     []byte
@@ -412,6 +419,7 @@ func TestFetchKernelVerificationFailureLeavesAnExistingKernel(t *testing.T) {
 }
 
 func TestFetchKernelChecksumMismatchPublishesNothing(t *testing.T) {
+	t.Parallel()
 	k := newKernelFetch(t)
 	body := k.body("bad", []byte("wrong bytes"))
 	if out, err := k.run(body); err == nil {
@@ -424,6 +432,7 @@ func TestFetchKernelChecksumMismatchPublishesNothing(t *testing.T) {
 }
 
 func TestFetchKernelFailedDownloadLeavesAnExistingKernel(t *testing.T) {
+	t.Parallel()
 	k := newKernelFetch(t)
 	older := []byte("an older kernel")
 	k.seed(older)
@@ -437,6 +446,7 @@ func TestFetchKernelFailedDownloadLeavesAnExistingKernel(t *testing.T) {
 }
 
 func TestFetchKernelCancelsActiveDownload(t *testing.T) {
+	t.Parallel()
 	for _, tc := range downloadInterruptions {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -560,6 +570,7 @@ func requireInterruptedDownload(t *testing.T, cmd *exec.Cmd, stub string, signal
 // handlers against reading $! before any background job exists, which aborts
 // Bash 3.2 under set -u.
 func TestFetchKernelInterruptedDuringStageCreationLeavesNoStage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		signal syscall.Signal
@@ -662,6 +673,7 @@ func TestFetchKernelInterruptedDuringStageCreationLeavesNoStage(t *testing.T) {
 }
 
 func TestFetchKernelRejectsOtherArchitecturesBeforeDownloading(t *testing.T) {
+	t.Parallel()
 	k := newKernelFetch(t)
 	body := k.body("good", fetchKernelBody)
 	out, err := k.run(body, "STUB_ARCH=aarch64")
@@ -678,6 +690,7 @@ func TestFetchKernelRejectsOtherArchitecturesBeforeDownloading(t *testing.T) {
 }
 
 func TestFetchKernelRequiresExactlyOneArgument(t *testing.T) {
+	t.Parallel()
 	k := newKernelFetch(t)
 	cmd := exec.Command("bash", k.script)
 	out, err := cmd.CombinedOutput()

@@ -63,7 +63,7 @@ func checkReceived(t *testing.T, collector *holdingCollector, want ...string) {
 	}
 }
 
-func TestReporterRepeatedShutdown(t *testing.T) {
+func TestReporterRepeatedShutdown(t *testing.T) { //nolint:paralleltest // Not parallel: newRepeatShutdownReporter changes the process environment.
 	reporter, collector := newRepeatShutdownReporter(t)
 	reporter.client.CaptureMessage("accepted", nil, nil)
 	for i := range 3 {
@@ -87,7 +87,7 @@ func TestReporterRepeatedShutdown(t *testing.T) {
 
 // TestReporterOverlappingShutdown checks a call whose flush fails because an
 // overlapping call closed the client after it sent the reports.
-func TestReporterOverlappingShutdown(t *testing.T) {
+func TestReporterOverlappingShutdown(t *testing.T) { //nolint:paralleltest // Not parallel: newRepeatShutdownReporter changes the process environment.
 	reporter, collector := newRepeatShutdownReporter(t)
 	reporter.client.CaptureMessage("accepted", nil, nil)
 
@@ -109,7 +109,7 @@ func TestReporterOverlappingShutdown(t *testing.T) {
 	checkReceived(t, collector, "accepted")
 }
 
-func TestRepeatedShutdownRecordsNoDeadline(t *testing.T) {
+func TestRepeatedShutdownRecordsNoDeadline(t *testing.T) { //nolint:paralleltest // Not parallel: clearResourceEnv changes the process environment.
 	clearResourceEnv(t)
 	clearOTLPEnv(t)
 	clearSentryEnv(t)

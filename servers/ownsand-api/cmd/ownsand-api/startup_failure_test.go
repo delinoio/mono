@@ -34,6 +34,7 @@ import (
 // are injected, so the Windows rule is covered on Linux and the Unix rule on
 // Windows.
 func TestIsAddressInUseErrno(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		errno syscall.Errno
@@ -63,6 +64,7 @@ func bindError(errno syscall.Errno) error {
 }
 
 func TestClassifyBindErrorForWrappedErrno(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		err  error
@@ -96,6 +98,7 @@ func TestClassifyBindErrorForWrappedErrno(t *testing.T) {
 // (EADDRINUSE on Unix, Winsock 10048 on Windows) that the classifier must
 // recognize, for HTTP and for STUN.
 func TestClassifyRealBindCollisions(t *testing.T) {
+	t.Parallel()
 	tcp, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -124,6 +127,7 @@ func TestClassifyRealBindCollisions(t *testing.T) {
 }
 
 func TestLogServerExitedCarriesTheReasonAndTheError(t *testing.T) {
+	t.Parallel()
 	record := func(err error) map[string]any {
 		t.Helper()
 		var buf bytes.Buffer
@@ -259,7 +263,7 @@ func TestStartupPreservesBindAndCleanupErrors(t *testing.T) {
 	}
 }
 
-func TestStartupRejectsMalformedDatabaseURL(t *testing.T) {
+func TestStartupRejectsMalformedDatabaseURL(t *testing.T) { //nolint:paralleltest // Not parallel: replaces shutdownRecordWait.
 	const helper = "OWNSAND_TEST_MALFORMED_DATABASE_URL_PROCESS"
 	if os.Getenv(helper) == "1" {
 		runStartupMain()
@@ -325,7 +329,7 @@ type serverExitLog struct {
 	Reason  string `json:"startup_failure_reason"`
 }
 
-func TestStartupExitOTLP(t *testing.T) {
+func TestStartupExitOTLP(t *testing.T) { //nolint:paralleltest // Not parallel: replaces shutdownRecordWait.
 	switch mode := os.Getenv(exitProcessEnv); mode {
 	case "main":
 		runStartupMain()

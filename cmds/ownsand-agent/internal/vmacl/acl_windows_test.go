@@ -12,6 +12,7 @@ import (
 )
 
 func TestStripVMGroupWrite(t *testing.T) {
+	t.Parallel()
 	group, err := windows.StringToSid(GroupSID)
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +57,7 @@ func TestStripVMGroupWrite(t *testing.T) {
 }
 
 func TestRemoveWorkersClearsInheritedEntries(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	worker, err := windows.StringToSid("S-1-5-83-1-1-2-3-4")
 	if err != nil {

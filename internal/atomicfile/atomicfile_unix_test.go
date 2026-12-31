@@ -12,7 +12,7 @@ import (
 )
 
 // Not parallel: syscall.Umask changes the umask of the whole process.
-func TestWriteFileSetsModeDespiteUmask(t *testing.T) {
+func TestWriteFileSetsModeDespiteUmask(t *testing.T) { //nolint:paralleltest // Not parallel: see above.
 	old := syscall.Umask(0o077)
 	t.Cleanup(func() { syscall.Umask(old) })
 	dir := t.TempDir()

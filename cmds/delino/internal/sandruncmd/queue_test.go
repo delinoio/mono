@@ -20,6 +20,7 @@ import (
 )
 
 func TestRequestCancel(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.srv.AddRequest(&sandrunv1.Request{RequestId: "r1", OrganizationId: f.org, State: sandrunv1.RequestState_REQUEST_STATE_QUEUED, Kind: sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB})
 	if r := f.run("", "--org", f.org, "request", "cancel", "r1"); r.code != 0 {
@@ -52,6 +53,7 @@ func (f pagedRequestsFixture) ListRequests(_ context.Context, req *connect.Reque
 }
 
 func TestRequestListMergesPages(t *testing.T) {
+	t.Parallel()
 	const (
 		queued  = sandrunv1.RequestState_REQUEST_STATE_QUEUED
 		running = sandrunv1.RequestState_REQUEST_STATE_RUNNING

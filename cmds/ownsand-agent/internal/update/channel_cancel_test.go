@@ -62,6 +62,7 @@ func (c cancelAfterArtifactWrite) Err() error {
 }
 
 func TestUpdateChannelCancellationBeforePublication(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		running    string
@@ -118,6 +119,7 @@ func TestUpdateChannelCancellationBeforePublication(t *testing.T) {
 }
 
 func TestUpdateChannelCancellationAfterPublication(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	u, inst, restarts := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -153,6 +155,7 @@ func TestUpdateChannelCancellationAfterPublication(t *testing.T) {
 }
 
 func TestCanceledUpdatePreservesNewerQueuedArtifact(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	u, inst, restarts := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 	closing := make(chan struct{})

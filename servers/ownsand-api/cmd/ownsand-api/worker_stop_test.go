@@ -55,6 +55,7 @@ func (l *eventLog) list() []string {
 // returns holds neither the HTTP drain nor the deferred stop past the shared
 // deadline, for a signal and for a listener failure.
 func TestShutdownProceedsPastStalledWorker(t *testing.T) {
+	t.Parallel()
 	const timeout = 300 * time.Millisecond
 	for _, tc := range []struct {
 		name            string
@@ -152,6 +153,7 @@ func TestShutdownProceedsPastStalledWorker(t *testing.T) {
 // the cancellation finish their last work before the public drain and the
 // usage finish, with no timeout.
 func TestShutdownCooperativeWorkersStopBeforeDrain(t *testing.T) {
+	t.Parallel()
 	var events eventLog
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
@@ -203,6 +205,7 @@ func TestShutdownCooperativeWorkersStopBeforeDrain(t *testing.T) {
 // TestWorkerStopSharesOneDeadline checks that the two calls wait at most the
 // timeout together and report it once.
 func TestWorkerStopSharesOneDeadline(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var logs bytes.Buffer
 		var workers sync.WaitGroup
@@ -231,6 +234,7 @@ func TestWorkerStopSharesOneDeadline(t *testing.T) {
 // does not observe its context, as when a stuck metering worker holds the
 // flush lock, ends the usage finish shortly after its window.
 func TestFinishUsageBoundedWhenFinalFlushHangs(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		defer close(release)
@@ -252,6 +256,7 @@ func TestFinishUsageBoundedWhenFinalFlushHangs(t *testing.T) {
 // TestCloseDatabaseBoundedAfterAbandonedWorkers checks that only a run that
 // abandoned workers stops waiting for the database close.
 func TestCloseDatabaseBoundedAfterAbandonedWorkers(t *testing.T) {
+	t.Parallel()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for _, tc := range []struct {
 		name   string

@@ -44,6 +44,7 @@ func (e *env) fallbackRuntime() vmruntime.Runtime {
 // a live record live and a failed-create cleanup pending. A later capable
 // runtime then completes both.
 func TestFallbackRuntimeRestartKeepsUnfinishedCleanup(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	live := e.create(time.Hour, time.Hour).GetSandboxId()
 	failed := retainedFailedCreate(t, e, true)
@@ -79,6 +80,7 @@ func TestFallbackRuntimeRestartKeepsUnfinishedCleanup(t *testing.T) {
 // With no runtime files on disk, the fallback runtime confirms the cleanup,
 // so a failed create does not stay pending forever.
 func TestFallbackRuntimeCompletesCleanupWithoutFiles(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	failed := retainedFailedCreate(t, e, true)
 	if err := os.RemoveAll(e.st.Path(store.VMsDir, failed)); err != nil {

@@ -24,6 +24,7 @@ import (
 )
 
 func TestLogStatsEmitsNonemptySamples(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var logs bytes.Buffer
 		s := New(slog.New(slog.NewJSONHandler(&logs, nil)), 2048, 8192)
@@ -95,6 +96,7 @@ func bindingRequestWithUnknownRequired(count int) *pionstun.Message {
 // The smallest accepted burst must admit every response the server builds:
 // the limiter drops a response larger than the whole burst.
 func TestResponsesFitMinimumBurst(t *testing.T) {
+	t.Parallel()
 	plain := pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest, pionstun.Fingerprint)
 	unknown := pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest,
 		pionstun.RawAttribute{Type: 0x0030, Value: []byte{1, 2, 3, 4}}, pionstun.Fingerprint)
@@ -131,6 +133,7 @@ func TestResponsesFitMinimumBurst(t *testing.T) {
 }
 
 func TestResponsesFitMinimumBurstOverUDP(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		count    int
@@ -211,6 +214,7 @@ func waitForServeShutdown(pc net.PacketConn, done <-chan error, timeout time.Dur
 }
 
 func TestBindingResponseCarriesSourceAddress(t *testing.T) {
+	t.Parallel()
 	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -321,6 +325,7 @@ func (c *fakePacketConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *fakePacketConn) SetWriteDeadline(time.Time) error { return nil }
 
 func TestServeRejectsInvalidDatagramLengths(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		pc := newFakePacketConn()
 		s := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), 1024, 4096)
@@ -377,6 +382,7 @@ func TestServeRejectsInvalidDatagramLengths(t *testing.T) {
 // dropped, and a different source still gets a response. A single global
 // bucket would drop the second source and fail this test.
 func TestRateLimitPerSource(t *testing.T) {
+	t.Parallel()
 	pc := newFakePacketConn()
 	// A budget of about two responses and almost no refill.
 	s := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), 1, 100)
@@ -418,6 +424,7 @@ func TestRateLimitPerSource(t *testing.T) {
 }
 
 func TestServeCountsSendFailuresAndKeepsAnswering(t *testing.T) {
+	t.Parallel()
 	pc := newFakePacketConn()
 	pc.failWrites = 1
 	s := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), 2048, 8192)
@@ -457,6 +464,7 @@ func waitForOutcomes(stats func() (int64, int64, int64), want int64, timeout tim
 }
 
 func TestRejectsNonBinding(t *testing.T) {
+	t.Parallel()
 	if _, err := Respond([]byte("hello"), &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 5}); err == nil {
 		t.Fatal("garbage answered")
 	}
@@ -467,6 +475,7 @@ func TestRejectsNonBinding(t *testing.T) {
 }
 
 func TestRespondRequiresExactDatagramLength(t *testing.T) {
+	t.Parallel()
 	src := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 4000}
 	req := pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest, pionstun.Fingerprint)
 	for _, tc := range []struct {
@@ -488,6 +497,7 @@ func TestRespondRequiresExactDatagramLength(t *testing.T) {
 }
 
 func TestRejectsReservedHeaderBits(t *testing.T) {
+	t.Parallel()
 	src := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 5}
 	// Changing the header would also invalidate a request fingerprint.
 	req := pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest)
@@ -511,6 +521,7 @@ func TestRejectsReservedHeaderBits(t *testing.T) {
 }
 
 func TestServeCountsReservedHeaderBitsInvalid(t *testing.T) {
+	t.Parallel()
 	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -562,6 +573,7 @@ func TestServeCountsReservedHeaderBitsInvalid(t *testing.T) {
 }
 
 func TestRespondAcceptsValidAndOmittedFingerprints(t *testing.T) {
+	t.Parallel()
 	src := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 5}
 	for name, req := range map[string]*pionstun.Message{
 		"valid fingerprint":   pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest, pionstun.Fingerprint),
@@ -595,6 +607,7 @@ func TestRespondAcceptsValidAndOmittedFingerprints(t *testing.T) {
 }
 
 func TestRespondRejectsInvalidFingerprints(t *testing.T) {
+	t.Parallel()
 	src := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 5}
 	unknown := pionstun.RawAttribute{Type: 0x0030}
 	mismatched := func(attrs ...pionstun.Setter) []byte {
@@ -637,6 +650,7 @@ func TestRespondRejectsInvalidFingerprints(t *testing.T) {
 }
 
 func TestUnknownRequiredAttributesGet420(t *testing.T) {
+	t.Parallel()
 	src := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 5}
 	build := func(types ...pionstun.AttrType) *pionstun.Message {
 		setters := []pionstun.Setter{pionstun.TransactionID, pionstun.BindingRequest}
@@ -684,6 +698,7 @@ func TestUnknownRequiredAttributesGet420(t *testing.T) {
 }
 
 func TestUnknownRequiredErrorUsesByteBudget(t *testing.T) {
+	t.Parallel()
 	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -716,6 +731,7 @@ func TestUnknownRequiredErrorUsesByteBudget(t *testing.T) {
 // MESSAGE-INTEGRITY-SHA256 when MESSAGE-INTEGRITY is absent) are ignored,
 // so an unknown required attribute there must not trigger a 420.
 func TestUnknownRequiredAfterIntegrityBoundaryIgnored(t *testing.T) {
+	t.Parallel()
 	src := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 5}
 	unknownAttr := pionstun.RawAttribute{Type: 0x0030, Value: []byte{1, 2, 3, 4}}
 	integrity := pionstun.RawAttribute{Type: pionstun.AttrMessageIntegrity, Value: make([]byte, 20)}

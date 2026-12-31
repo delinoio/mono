@@ -110,6 +110,7 @@ func (f *fixture) ok(stdin string, args ...string) result {
 }
 
 func TestUsageErrors(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	for _, args := range [][]string{
 		{}, {"nope"}, {"org"}, {"org", "nope"}, {"--output", "yaml", "org", "list"},
@@ -137,6 +138,7 @@ func TestUsageErrors(t *testing.T) {
 }
 
 func TestRootTerminatorUsageAndHelp(t *testing.T) {
+	t.Parallel()
 	const (
 		execUsage   = "usage: delino sandrun session exec [flags] <session-id> -- <command> [arguments]"
 		statusUsage = "usage: delino sandrun status [flags]"
@@ -188,6 +190,7 @@ func TestRootTerminatorUsageAndHelp(t *testing.T) {
 }
 
 func TestRootTerminatorKeepsGlobalOptions(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	const procedure = sandrunv1connect.OrganizationServiceListOrganizationsProcedure
 	for i, args := range [][]string{
@@ -237,6 +240,7 @@ func (h argumentCaptureExec) ExecDevSession(ctx context.Context, req *connect.Re
 }
 
 func TestRootTerminatorExecGuestArguments(t *testing.T) {
+	t.Parallel()
 	const sessionID = "019abcde-1234-7abc-8def-012345abcdef"
 	f := newFixture(t)
 	requests := make(chan *sandrunv1.ExecDevSessionRequest, 1)
@@ -277,6 +281,7 @@ func TestRootTerminatorExecGuestArguments(t *testing.T) {
 }
 
 func TestUsageErrorColor(t *testing.T) {
+	t.Parallel()
 	const (
 		rootError   = "sandrun: flag provided but not defined: -unknown"
 		subError    = "org list: flag provided but not defined: -unknown"
@@ -344,6 +349,7 @@ func TestUsageErrorColor(t *testing.T) {
 // Every command shows its operands in its help, and the usage error for
 // missing or extra operands shows the same synopsis.
 func TestOperandUsageMatchesHelp(t *testing.T) {
+	t.Parallel()
 	synopses := map[string]string{
 		"api-key revoke":                     "<api-key-id>",
 		"github runner-groups":               "<installation-id>",
@@ -424,6 +430,7 @@ func TestOperandUsageMatchesHelp(t *testing.T) {
 }
 
 func TestCredentialPrecedenceAndErrors(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.ok("", "--org", f.org, "session", "list")
 	if f.srv.LastCredential() != sandruntest.CredentialAccessToken {
@@ -478,6 +485,7 @@ func TestCredentialPrecedenceAndErrors(t *testing.T) {
 }
 
 func TestOutputFormats(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := f.ok("", "org", "list")
 	if !strings.Contains(r.stdout, "NAME") && !strings.Contains(r.stdout, "name") || !strings.Contains(r.stdout, "acme") {
@@ -517,6 +525,7 @@ func TestOutputFormats(t *testing.T) {
 }
 
 func TestListHeaderColorModes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		command   string
 		header    string
@@ -554,6 +563,7 @@ func TestListHeaderColorModes(t *testing.T) {
 }
 
 func TestConcurrentSessionListHeaders(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.env[EnvOrganization] = f.org
 	delete(f.env, EnvNoColor)
@@ -571,6 +581,7 @@ func TestConcurrentSessionListHeaders(t *testing.T) {
 }
 
 func TestEmptyJSONLists(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := f.ok("", "--output", "json", "--org", f.org, "api-key", "list")
 	if r.stdout != "{\"api_keys\":[]}\n" || r.stderr != "" {
@@ -587,6 +598,7 @@ func TestEmptyJSONLists(t *testing.T) {
 }
 
 func TestJSONListIncludesAllPages(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	handler := connect.NewUnaryHandler(sandrunv1connect.OrganizationServiceListOrganizationsProcedure,
 		func(_ context.Context, req *connect.Request[sandrunv1.ListOrganizationsRequest]) (*connect.Response[sandrunv1.ListOrganizationsResponse], error) {
@@ -629,6 +641,7 @@ func TestJSONListIncludesAllPages(t *testing.T) {
 }
 
 func TestRunEscapesConnectErrorMessage(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.env[EnvOrganization] = f.org
 	f.srv.Fail(sandrunv1connect.DevSessionServiceGetDevSessionProcedure,
@@ -661,6 +674,7 @@ func (tr *countingTransport) assertNoRequests(t *testing.T) {
 
 // The sign-in belongs to the top level of delino. The former commands name it.
 func TestSignInCommandsMoved(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	for _, name := range []string{"login", "logout"} {
 		if r := f.run("", name); r.code != ExitUsage || !strings.Contains(r.stderr, "run 'delino "+name+"'") {
@@ -672,6 +686,7 @@ func TestSignInCommandsMoved(t *testing.T) {
 // An API key needs no stored sign-in, and a canceled command that needs one
 // sends no request.
 func TestCommandSetupSendsNoRequest(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	tr := &countingTransport{}
 	f.httpClient = &http.Client{Transport: tr}
@@ -688,6 +703,7 @@ func TestCommandSetupSendsNoRequest(t *testing.T) {
 }
 
 func TestAccountsCommandsAreAbsent(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	tr := &countingTransport{}
 	f.httpClient = &http.Client{Transport: tr}

@@ -61,6 +61,7 @@ func awaitServe(t *testing.T, done <-chan error) {
 // the fallback path from answering nor keep Serve from returning within the
 // join bound.
 func TestServeAnswersWhilePktinfoWarningSinkBlocks(t *testing.T) {
+	t.Parallel()
 	h := newBlockingHandler()
 	release := sync.OnceFunc(func() { close(h.release) })
 	// Runs after the Serve cleanup, so a failed test leaves no blocked goroutine.
@@ -97,6 +98,7 @@ func TestServeAnswersWhilePktinfoWarningSinkBlocks(t *testing.T) {
 // With a working sink, the warning is logged once, and Serve has written it by
 // the time it returns, also when it is canceled right away.
 func TestServeLogsPktinfoWarningBeforeItReturns(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	s := New(slog.New(slog.NewJSONHandler(&out, nil)), 2048, 8192)
 	target, cancel, done := startWithoutPktinfo(t, s)

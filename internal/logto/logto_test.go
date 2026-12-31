@@ -19,6 +19,7 @@ import (
 )
 
 func TestPollTokenStates(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		responses []string
 		want      error
@@ -60,6 +61,7 @@ func TestPollTokenStates(t *testing.T) {
 const expiryUpperBound = 4 * time.Second
 
 func TestPollTokenExpiresDuringIntervalWait(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -84,6 +86,7 @@ func TestPollTokenExpiresDuringIntervalWait(t *testing.T) {
 }
 
 func TestPollTokenCancelsPendingRequestAtDeadline(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{}, 1)
 	cancelled := make(chan struct{}, 1)
 	release := make(chan struct{})
@@ -123,6 +126,7 @@ func TestPollTokenCancelsPendingRequestAtDeadline(t *testing.T) {
 }
 
 func TestPollTokenSlowDownPastDeadlineSendsNoRequest(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -148,6 +152,7 @@ func TestPollTokenSlowDownPastDeadlineSendsNoRequest(t *testing.T) {
 }
 
 func TestPollTokenCallerEndsStayDistinctFromExpiry(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -177,6 +182,7 @@ func TestPollTokenCallerEndsStayDistinctFromExpiry(t *testing.T) {
 // The expiry deadline bounds only the device grant: the caller context stays
 // usable for the refresh grant after the code lifetime has passed.
 func TestPollTokenDeadlineDoesNotBoundTheCallerContext(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"access_token":"a","refresh_token":"r","expires_in":60}`)
 	}))
@@ -200,6 +206,7 @@ func TestPollTokenDeadlineDoesNotBoundTheCallerContext(t *testing.T) {
 // A device authorization without a positive expires_in falls back to a
 // 10-minute lifetime; it must not expire at once.
 func TestPollTokenWithoutExpiresInKeepsPolling(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if requests.Add(1) < 2 {
@@ -223,6 +230,7 @@ func TestPollTokenWithoutExpiresInKeepsPolling(t *testing.T) {
 // time of the response: expires_in seconds later, or 10 minutes later when
 // expires_in is not positive.
 func TestStartDeviceAuthorizationRecordsResponseRelativeDeadline(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		expiresIn int
@@ -253,6 +261,7 @@ func TestStartDeviceAuthorizationRecordsResponseRelativeDeadline(t *testing.T) {
 // A device authorization whose deadline passed before the polling started
 // returns ErrExpired at once and sends no token request.
 func TestPollTokenAlreadyExpiredSendsNoRequest(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -278,6 +287,7 @@ func TestPollTokenAlreadyExpiredSendsNoRequest(t *testing.T) {
 // the polling (the caller blocks while it writes the sign-in prompt) counts
 // against the code lifetime.
 func TestPollTokenCountsTimeSinceAuthorizationResponse(t *testing.T) {
+	t.Parallel()
 	var tokenRequests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/oidc/device/auth" {
@@ -313,6 +323,7 @@ func TestPollTokenCountsTimeSinceAuthorizationResponse(t *testing.T) {
 // virtual time, so the timing assertions are exact and cannot flake on a slow
 // runner.
 func TestPollTokenCancelsPendingRequestAtResponseRelativeDeadline(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var requests atomic.Int32
 		var requestCtx atomic.Value
@@ -359,6 +370,7 @@ func TestPollTokenCancelsPendingRequestAtResponseRelativeDeadline(t *testing.T) 
 // An earlier cancellation or deadline of the caller still returns the caller
 // error, also when the authorization is already expired or a deadline is set.
 func TestPollTokenCallerEndsWinOverResponseRelativeDeadline(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -396,6 +408,7 @@ func TestPollTokenCallerEndsWinOverResponseRelativeDeadline(t *testing.T) {
 }
 
 func TestRefreshTokenLifetime(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, lifetime string
 		want           int64
@@ -493,6 +506,7 @@ func TestOAuthResponseBodyLimit(t *testing.T) {
 }
 
 func TestOAuthErrorDiagnostics(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -527,6 +541,7 @@ func TestOAuthErrorDiagnostics(t *testing.T) {
 }
 
 func TestValidate(t *testing.T) {
+	t.Parallel()
 	for _, cfg := range []Config{
 		{AppID: "a"},
 		{Endpoint: "https://auth.example"},
@@ -582,6 +597,7 @@ func TestValidate(t *testing.T) {
 // A sign-in for several APIs names each resource in the device
 // authorization, and each refresh names exactly one.
 func TestDeviceAuthorizationNamesEveryResource(t *testing.T) {
+	t.Parallel()
 	var forms []url.Values
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()

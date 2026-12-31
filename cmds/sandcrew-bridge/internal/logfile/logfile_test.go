@@ -11,6 +11,7 @@ import (
 )
 
 func TestRotatesWithOnePreviousFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "bridge.log")
 	f, err := Open(path, 10)

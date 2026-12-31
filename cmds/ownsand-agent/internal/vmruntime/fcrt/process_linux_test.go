@@ -291,6 +291,7 @@ func (f *fixture) exists(path string) bool {
 }
 
 func TestParseStartTime(t *testing.T) {
+	t.Parallel()
 	// The command name contains spaces and parentheses; field 22 is 98765.
 	stat := "1234 (fire) (cracker )) S 1 1234 1234 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 98765 1000 100 18446744073709551615"
 	got, err := parseStartTime(stat)
@@ -305,6 +306,7 @@ func TestParseStartTime(t *testing.T) {
 }
 
 func TestLinuxProcsReadsProcTree(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	write := func(rel, content string) {
 		p := filepath.Join(root, rel)
@@ -362,6 +364,7 @@ func TestProcEntryGone(t *testing.T) {
 }
 
 func TestVerifyLaunchMatrix(t *testing.T) {
+	t.Parallel()
 	const id = "sb1"
 	cases := []struct {
 		name   string
@@ -438,6 +441,7 @@ func TestVerifyLaunchMatrix(t *testing.T) {
 // A process that fails the proof is never signalled by Delete, and the skip
 // is logged with its reason; the leftover directory is still removed.
 func TestDeleteSkipsUnverifiedProcess(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		setup  func(f *fixture)
 		reason launchSkipReason
@@ -477,6 +481,7 @@ func TestDeleteSkipsUnverifiedProcess(t *testing.T) {
 // A verified orphan is killed; while it survives the bounded wait Delete
 // fails and keeps the directory, and a repeated Delete finishes.
 func TestDeleteOrphanWaitsForExit(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dir, p := f.orphan("sb1", 10)
 	p.immortal = true
@@ -506,6 +511,7 @@ func TestDeleteOrphanWaitsForExit(t *testing.T) {
 }
 
 func TestStopForResetWaitsForOwnedProcess(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dir, owned := f.orphan("sb1", 10)
 	foreign := f.host.add(11, &fakeProc{start: 4243, args: fcArgs("sb1"), alive: true})
@@ -536,6 +542,7 @@ func TestStopForResetWaitsForOwnedProcess(t *testing.T) {
 }
 
 func TestStopForResetPreservesUnverifiedLaunchRecord(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dir, owned := f.orphan("sb1", 10)
 	f.host.openErr = syscall.EMFILE
@@ -555,6 +562,7 @@ func TestStopForResetPreservesUnverifiedLaunchRecord(t *testing.T) {
 // record, so that a retry can still prove ownership. Running reports the
 // failure instead of hiding the VM.
 func TestVerificationErrorsKeepVMState(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(h *fakeHost){
 		"process handle cannot be opened": func(h *fakeHost) { h.openErr = syscall.EMFILE },
 		"command line cannot be read":     func(h *fakeHost) { h.cmdlineErr = syscall.EACCES },
@@ -595,6 +603,7 @@ func TestVerificationErrorsKeepVMState(t *testing.T) {
 // for it, so that one damaged record does not stop the restart reconciliation
 // of the other sandboxes. Once the record is valid again, a retry succeeds.
 func TestDeleteKeepsStateForUninterpretableRecord(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"malformed JSON":       "garbage",
 		"unknown version":      `{"version":99,"sandbox_id":"sb1","pid":10,"boot_id":"boot-a","start_time":4242}`,
@@ -651,6 +660,7 @@ func TestDeleteKeepsStateForUninterpretableRecord(t *testing.T) {
 // A valid record of a process that ended is cleaned up as before, and an
 // repeated Delete of the then absent sandbox succeeds.
 func TestDeleteCleansUpRecordOfEndedProcess(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dir, p := f.orphan("sb1", 10)
 	p.alive = false
@@ -666,6 +676,7 @@ func TestDeleteCleansUpRecordOfEndedProcess(t *testing.T) {
 }
 
 func TestDeleteAbsentVMIsIdempotent(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	for i := 0; i < 2; i++ {
 		if err := f.r.Delete(context.Background(), "nothing"); err != nil {
@@ -712,6 +723,7 @@ func (f *fixture) trackedVM(id string, pid int) (*vm, chan struct{}) {
 }
 
 func TestDeleteTrackedWaitsForExit(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	v, exited := f.trackedVM("sb1", 321)
 	var mu sync.Mutex
@@ -768,6 +780,7 @@ func TestDeleteTrackedWaitsForExit(t *testing.T) {
 // A tracked child that already ended is not signalled: its PID may name
 // another process once the wait goroutine reaped it.
 func TestStopDoesNotSignalExitedChild(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	v, exited := f.trackedVM("sb1", 321)
 	close(exited)
@@ -778,6 +791,7 @@ func TestStopDoesNotSignalExitedChild(t *testing.T) {
 }
 
 func TestRunningListsOnlyVerifiedOrphans(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.orphan("verified", 10)
 	f.host.add(11, &fakeProc{start: 1, args: fcArgs("norecord"), alive: true})
@@ -800,6 +814,7 @@ func TestRunningListsOnlyVerifiedOrphans(t *testing.T) {
 }
 
 func TestRunningFailsWhenVMDirectoryCannotBeListed(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	// A regular file in place of the directory makes ReadDir fail with
 	// ENOTDIR, an operational error that is not "does not exist".
@@ -814,6 +829,7 @@ func TestRunningFailsWhenVMDirectoryCannotBeListed(t *testing.T) {
 }
 
 func TestWriteLaunchRecord(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dir, _ := f.orphan("sb1", 10)
 	st, err := os.Stat(filepath.Join(dir, launchRecordFile))
@@ -1111,6 +1127,7 @@ func TestProbePidfdOpenClassifiesErrors(t *testing.T) {
 // and Delete kills it through its pidfd and waits for the exit, while a
 // process that merely carries the same --id convention stays untouched.
 func TestRealProcessOrphanCleanup(t *testing.T) {
+	t.Parallel()
 	requireOrphanCleanupPrerequisites(t)
 	bin := helperBinary(t)
 	vms := t.TempDir()
@@ -1159,6 +1176,7 @@ func TestRealProcessOrphanCleanup(t *testing.T) {
 }
 
 func TestRealProcessReset(t *testing.T) {
+	t.Parallel()
 	requireOrphanCleanupPrerequisites(t)
 	bin := helperBinary(t)
 	stateDir := t.TempDir()
@@ -1290,6 +1308,7 @@ func TestStartProcessRecordsLaunchAndStopKillsChild(t *testing.T) {
 // treat the VM as ended. An exit of the handle's process is visible through
 // the handle, while the lookups still show the recorded process.
 func TestMismatchedProcessHandleIsNotVerified(t *testing.T) {
+	t.Parallel()
 	const id = "sb1"
 	f := newFixture(t)
 	dir, recorded := f.orphan(id, 10)
@@ -1328,6 +1347,7 @@ func TestMismatchedProcessHandleIsNotVerified(t *testing.T) {
 // The kernel reports a process of a pidfd as existing until it is reaped, and
 // as gone afterwards.
 func TestPidfdReportsReapedProcess(t *testing.T) {
+	t.Parallel()
 	requireOrphanCleanupPrerequisites(t)
 	cmd := exec.Command("sleep", "60")
 	if err := cmd.Start(); err != nil {

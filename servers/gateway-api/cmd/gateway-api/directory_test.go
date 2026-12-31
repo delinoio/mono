@@ -47,6 +47,7 @@ func (directory testDirectory) Check(_ context.Context, user, org string) (produ
 func (testDirectory) Activate(context.Context, string, string) error { return nil }
 
 func TestDirectoryWorkspaces(t *testing.T) {
+	t.Parallel()
 	const org = "01977670-155b-7000-a000-000000000001"
 	const admin = "01977670-155b-7000-a000-000000000002"
 	const member = "01977670-155b-7000-a000-000000000003"

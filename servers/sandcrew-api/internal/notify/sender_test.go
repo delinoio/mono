@@ -59,6 +59,7 @@ func decrypt(t *testing.T, receiver *ecdh.PrivateKey, auth, body []byte) []byte 
 }
 
 func TestPush(t *testing.T) {
+	t.Parallel()
 	receiver, _ := ecdh.P256().GenerateKey(rand.Reader)
 	auth := make([]byte, 16)
 	rand.Read(auth)
@@ -107,6 +108,7 @@ func TestPush(t *testing.T) {
 }
 
 func TestDelivery(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := dbtest.New(t)
 	org, id := dbtest.Session(t, d)
@@ -204,7 +206,7 @@ func captureLogs(t *testing.T) func() []map[string]any {
 	}
 }
 
-func TestDroppedNotificationRecords(t *testing.T) {
+func TestDroppedNotificationRecords(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	for _, test := range []struct {
 		name string
 		step string
@@ -280,7 +282,7 @@ func TestDroppedNotificationRecords(t *testing.T) {
 	}
 }
 
-func TestDeliveryRecords(t *testing.T) {
+func TestDeliveryRecords(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	d := dbtest.New(t)
 	_, id := dbtest.Session(t, d)
 	ring, _ := secrets.ParseKeys("key:" + encoding.EncodeToString(make([]byte, 32)))
@@ -397,7 +399,7 @@ func TestDeliveryRecords(t *testing.T) {
 	}
 }
 
-func TestInterruptedDeliveryRecords(t *testing.T) {
+func TestInterruptedDeliveryRecords(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	d := dbtest.New(t)
 	_, id := dbtest.Session(t, d)
 	ring, _ := secrets.ParseKeys("key:" + encoding.EncodeToString(make([]byte, 32)))

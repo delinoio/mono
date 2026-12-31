@@ -11,6 +11,7 @@ import (
 )
 
 func TestCapture(t *testing.T) {
+	t.Parallel()
 	ch := make(chan map[string]any, 10)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any

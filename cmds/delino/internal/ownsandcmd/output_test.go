@@ -38,6 +38,7 @@ func hasRecordLine(out, want string) bool {
 // integer in full decimal form. A float64 would print 1e+06 from one million
 // upward.
 func TestPrintFieldsIntegersUseDecimalForm(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		msg  proto.Message
@@ -78,6 +79,7 @@ func TestPrintFieldsIntegersUseDecimalForm(t *testing.T) {
 }
 
 func TestPrintFieldsSortsKeys(t *testing.T) {
+	t.Parallel()
 	msg := &ownsandv1.Device{
 		DeviceId: "d",
 		Limits:   &ownsandv1.DeviceLimits{VcpuCount: 1000000, VcpuOvercommitPercent: 100},
@@ -133,6 +135,7 @@ var errDiskFull = errors.New("write failed: no space left on device")
 // with 1 and the writer error on standard error when standard output rejects
 // the result, as it does in JSON mode.
 func TestTextResultWriteErrorExitsWithError(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		setup func(r *runner)
@@ -179,6 +182,7 @@ func (f confirmationTransport) RoundTrip(req *http.Request) (*http.Response, err
 }
 
 func TestMutationConfirmation(t *testing.T) {
+	t.Parallel()
 	const org = "018f8f11-2222-7333-8444-555555555555"
 	const resource = "018f8f11-2222-7333-8444-666666666666"
 
@@ -330,6 +334,7 @@ func runOwnerBillingStatus(t *testing.T, stdout io.Writer, suspended bool, forma
 }
 
 func TestBillingStatusUsageTextWriteErrors(t *testing.T) {
+	t.Parallel()
 	const freshness = "Usage from the last 5 to 10 minutes may not be included yet."
 	for _, tc := range []struct {
 		name, marker, preceding string
@@ -373,6 +378,7 @@ func TestBillingStatusUsageTextWriteErrors(t *testing.T) {
 }
 
 func TestBillingStatusUsageJSONWriteError(t *testing.T) {
+	t.Parallel()
 	var control bytes.Buffer
 	if code, stderr := runOwnerBillingStatus(t, &control, false, "json"); code != ExitOK || stderr != "" {
 		t.Fatalf("control exit = %d, stderr = %q", code, stderr)
@@ -406,6 +412,7 @@ func TestBillingStatusUsageJSONWriteError(t *testing.T) {
 // TestTextListKeepsNextPageHint checks that a successful list prints the table
 // on standard output and the next page hint on standard error.
 func TestTextListKeepsNextPageHint(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	res := r.run("api-key", "list", "--no-color")
 	if res.code != ExitOK {
@@ -420,6 +427,7 @@ func TestTextListKeepsNextPageHint(t *testing.T) {
 }
 
 func TestTextListEscapesNextPageToken(t *testing.T) {
+	t.Parallel()
 	const token = "next\x1b\x07\n\r\t\x7f\u0085\u202e\U000e0001"
 	const escaped = `next\x1b\x07\n\r\t\x7f\x85\u202e\U000e0001`
 	r := newRunner(t)
@@ -448,6 +456,7 @@ func TestTextListEscapesNextPageToken(t *testing.T) {
 }
 
 func TestTextListNextPageHintWriteErrorExitsWithError(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	var stdout bytes.Buffer
 	stderr := &failingWriter{err: errDiskFull}
@@ -460,6 +469,7 @@ func TestTextListNextPageHintWriteErrorExitsWithError(t *testing.T) {
 }
 
 func TestTextListShortWriteSuppressesNextPageHint(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	stdout := outputWriterFunc(func(p []byte) (int, error) { return len(p) - 1, nil })
 	var stderr bytes.Buffer
@@ -472,6 +482,7 @@ func TestTextListShortWriteSuppressesNextPageHint(t *testing.T) {
 }
 
 func TestPrintTableReturnsEveryWriteError(t *testing.T) {
+	t.Parallel()
 	headers := []string{"ID", "NAME"}
 	rows := [][]string{{"1", "one"}, {"only one cell"}, {"2", "two"}, {"3", "three"}}
 	a := &app{}
@@ -510,6 +521,7 @@ func TestPrintTableReturnsEveryWriteError(t *testing.T) {
 }
 
 func TestPrintTableAlignment(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		headers []string
@@ -607,6 +619,7 @@ func TestPrintTableAlignment(t *testing.T) {
 
 // TestDisplayWidth checks the two-cell emoji model of displayWidth.
 func TestDisplayWidth(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		in   string
@@ -688,6 +701,7 @@ func TestDisplayWidth(t *testing.T) {
 // TestDisplayWidthWidensEveryVariationBase checks that every character with a
 // registered emoji variation sequence takes two cells with U+FE0F.
 func TestDisplayWidthWidensEveryVariationBase(t *testing.T) {
+	t.Parallel()
 	count := 0
 	for r := rune(0); r <= utf8.MaxRune; r++ {
 		if !term.IsEmojiVariationBase(r) {
@@ -705,6 +719,7 @@ func TestDisplayWidthWidensEveryVariationBase(t *testing.T) {
 
 // TestPrintFieldsReturnsWriteError checks the error of a record write.
 func TestPrintFieldsReturnsWriteError(t *testing.T) {
+	t.Parallel()
 	a := &app{}
 	w := &failingWriter{failAfter: 1, err: errDiskFull}
 	if err := a.printFields(w, &ownsandv1.Resources{VcpuCount: 1, MemoryMib: 2, DiskGib: 3}); !errors.Is(err, errDiskFull) {
@@ -719,6 +734,7 @@ func TestPrintFieldsReturnsWriteError(t *testing.T) {
 // record exits with status 1 and reports a short write in both formats, and
 // that an explicit write error stays visible.
 func TestRecordShortWriteFailsCommand(t *testing.T) {
+	t.Parallel()
 	for _, format := range []string{"text", "json"} {
 		for _, short := range []bool{true, false} {
 			wantErr := errDiskFull
@@ -751,6 +767,7 @@ func TestRecordShortWriteFailsCommand(t *testing.T) {
 // still reaches standard output when the fields on standard error fail, and
 // that the failure is still reported.
 func TestPrintSecretWritesSecretWhenStderrFails(t *testing.T) {
+	t.Parallel()
 	meta := &ownsandv1.ApiKey{ApiKeyId: "id", Name: "ci"}
 	for _, failAfter := range []int{0, 1} { // the first field write fails, or a later write fails
 		var out bytes.Buffer
@@ -836,6 +853,7 @@ func (w *lineSignalWriter) String() string {
 // blocked, and that standard error then receives only the fields and the
 // warning.
 func TestPrintSecretWritesStdoutBeforeBlockedStderr(t *testing.T) {
+	t.Parallel()
 	meta := &ownsandv1.ApiKey{ApiKeyId: "id", Name: "ci"}
 	stdout := newLineSignalWriter()
 	stderr := newGatedStderr()
@@ -889,6 +907,7 @@ func TestPrintSecretWritesStdoutBeforeBlockedStderr(t *testing.T) {
 // TestSecretCommandWritesStdoutBeforeBlockedStderr runs a secret command with
 // a blocked standard error and checks the exit status after the release.
 func TestSecretCommandWritesStdoutBeforeBlockedStderr(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	stdout := newLineSignalWriter()
 	stderr := newGatedStderr()
@@ -924,6 +943,7 @@ func TestSecretCommandWritesStdoutBeforeBlockedStderr(t *testing.T) {
 
 // TestSecretCommandWriteErrors runs a secret command with a failing stream.
 func TestSecretCommandWriteErrors(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	var out bytes.Buffer
 	code := r.runWriters(&out, &failingWriter{failAfter: 0, err: errDiskFull}, "api-key", "create", "--name", "ci")
@@ -956,6 +976,7 @@ func (w *shortWriter) Write(p []byte) (int, error) {
 // standard output fails the command in text mode, still prints the fields and
 // the warning on standard error, and leaves JSON mode and a good writer alone.
 func TestSecretShortWriteFailsCommand(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		args   []string
@@ -1005,6 +1026,7 @@ func (f outputWriterFunc) Write(p []byte) (int, error) {
 }
 
 func TestStickyWriterKeepsFirstError(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	wrappedCalls := 0
 	unexpectedErr := errors.New("unexpected wrapped write")
@@ -1043,6 +1065,7 @@ func TestStickyWriterKeepsFirstError(t *testing.T) {
 // TestStickyWriterTreatsShortWriteAsError checks that a short count with a nil
 // error becomes io.ErrShortWrite and that the writer drops every later write.
 func TestStickyWriterTreatsShortWriteAsError(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	w := &term.StickyWriter{W: outputWriterFunc(func(p []byte) (int, error) {
 		calls++
@@ -1062,6 +1085,7 @@ func TestStickyWriterTreatsShortWriteAsError(t *testing.T) {
 // TestWriteJSONShortWrite checks that writeJSON reports a short write and
 // writes the value and its newline in one call.
 func TestWriteJSONShortWrite(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	err := writeJSON(outputWriterFunc(func(p []byte) (int, error) {
 		calls++
@@ -1077,6 +1101,7 @@ func TestWriteJSONShortWrite(t *testing.T) {
 }
 
 func TestErrorAndWarningLinesEscapeControlCharacters(t *testing.T) {
+	t.Parallel()
 	const value = "café\x1b\x07\n\r\t\x7f\u0085\u202e\U000e0001\xff"
 	const escaped = "café\\x1b\\x07\\n\\r\\t\\x7f\\x85\\u202e\\U000e0001\\xff"
 	for _, color := range []bool{false, true} {
@@ -1097,6 +1122,7 @@ func TestErrorAndWarningLinesEscapeControlCharacters(t *testing.T) {
 }
 
 func TestSafeText(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, in, want string }{
 		{"empty", "", ""},
 		{"ascii and space", "a b~", "a b~"},
@@ -1129,6 +1155,7 @@ var hostileLabels = map[string]string{
 }
 
 func TestPrintFieldsEscapesControlCharacters(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	a := &app{}
 	if err := a.printFields(&buf, &ownsandv1.Sandbox{SandboxId: "id", Labels: hostileLabels}); err != nil {
@@ -1147,6 +1174,7 @@ func TestPrintFieldsEscapesControlCharacters(t *testing.T) {
 }
 
 func TestPrintTableEscapesCells(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	a := &app{}
 	rows := [][]string{{"1", "a\nb\tc\x1b[0m", "x"}, {"2", "plain 한국어", "y"}}
@@ -1179,6 +1207,7 @@ func assertNoControlBytes(t *testing.T, s string) {
 // control plane with hostile strings: text mode shows only escapes, and
 // --output json keeps the exact values.
 func TestTextOutputEscapesServerStrings(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	r.f.labels = hostileLabels
 	res := r.run("sandbox", "get", r.f.sb, "--no-color")
@@ -1239,6 +1268,7 @@ func TestTextOutputEscapesServerStrings(t *testing.T) {
 // the color codes surround only the level. Each field has its own hostile
 // text, so a missing field or moved color code fails the exact line match.
 func TestLogHandlerEscapesRecordText(t *testing.T) {
+	t.Parallel()
 	const (
 		message  = "msg\x1b]0;PWNED-MSG\x07\x1b[2K\rforged\nerror: fake"
 		boundKey = "bkey\x1b[31mBOUNDKEY\r\x07"
@@ -1281,6 +1311,7 @@ func TestLogHandlerEscapesRecordText(t *testing.T) {
 }
 
 func TestConfirmationEscapesLineBreaks(t *testing.T) {
+	t.Parallel()
 	var stderr bytes.Buffer
 	a := app{env: Env{Stderr: &stderr}, fmt: FormatText}
 	if err := a.printDone(&ownsandv1.DeleteSnapshotResponse{}, "Deleted snapshot ABC\nforged."); err != nil {

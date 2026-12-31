@@ -135,7 +135,7 @@ func TestProgramFindOrder(t *testing.T) {
 	}
 }
 
-func TestProgramVersion(t *testing.T) {
+func TestProgramVersion(t *testing.T) { //nolint:paralleltest // Not parallel: byoatest.Use changes the process environment.
 	p := program(byoatest.Use(t, "version"))
 	got := p.Inspect(t.Context())
 	if got.State != byoav1.InstallState_INSTALL_STATE_INSTALLED || got.Version != "1.2.3" {
@@ -179,7 +179,7 @@ func start(t *testing.T, name string) *agent.Process {
 	return process
 }
 
-func TestEndOfProcessEndsChildren(t *testing.T) {
+func TestEndOfProcessEndsChildren(t *testing.T) { //nolint:paralleltest // Not parallel: start changes the process environment.
 	for name, stop := range map[string]func(*agent.Process){
 		"stubborn": func(p *agent.Process) { p.Kill(agent.StopCancelFailed) },
 		"careless": func(p *agent.Process) { p.Stop(agent.StopFinished) },
@@ -202,7 +202,7 @@ func TestEndOfProcessEndsChildren(t *testing.T) {
 	}
 }
 
-func TestConn(t *testing.T) {
+func TestConn(t *testing.T) { //nolint:paralleltest // Not parallel: start changes the process environment.
 	var before atomic.Int32
 	conn := agent.NewConn(start(t, "rpc"), "", func(message agent.Incoming) {
 		if message.Method == "before" {
@@ -235,7 +235,7 @@ func TestConn(t *testing.T) {
 	<-conn.Closed()
 }
 
-func TestCallEndsWithItsContextDuringWrite(t *testing.T) {
+func TestCallEndsWithItsContextDuringWrite(t *testing.T) { //nolint:paralleltest // Not parallel: start changes the process environment.
 	conn := agent.NewConn(start(t, "deaf"), "", func(agent.Incoming) {})
 	large := strings.Repeat("x", 8<<20)
 	for range 3 {
@@ -249,7 +249,7 @@ func TestCallEndsWithItsContextDuringWrite(t *testing.T) {
 	}
 }
 
-func TestBlockedInputEndsProcess(t *testing.T) {
+func TestBlockedInputEndsProcess(t *testing.T) { //nolint:paralleltest // Not parallel: start changes the process environment.
 	defer agent.SetWriteTimeout(50 * time.Millisecond)()
 	conn := agent.NewConn(start(t, "deaf"), "", func(agent.Incoming) {})
 	err := conn.Call(t.Context(), "large", strings.Repeat("x", 8<<20), nil)
@@ -259,7 +259,7 @@ func TestBlockedInputEndsProcess(t *testing.T) {
 	<-conn.Exited()
 }
 
-func TestReplyHasNullResult(t *testing.T) {
+func TestReplyHasNullResult(t *testing.T) { //nolint:paralleltest // Not parallel: start changes the process environment.
 	var conn *agent.Conn
 	ready := make(chan struct{})
 	conn = agent.NewConn(start(t, "rpc"), "2.0", func(message agent.Incoming) {
@@ -276,7 +276,7 @@ func TestReplyHasNullResult(t *testing.T) {
 	}
 }
 
-func TestFollow(t *testing.T) {
+func TestFollow(t *testing.T) { //nolint:paralleltest // Not parallel: byoatest.Use changes the process environment.
 	path := byoatest.Use(t, "login")
 	var lines []string
 	if err := agent.Follow(t.Context(), path, nil, func(line string) { lines = append(lines, line) }); err != nil {
@@ -319,7 +319,7 @@ func acquire(t *testing.T, pool *agent.Pool[*connection], fresh bool) (*connecti
 	return c, release
 }
 
-func TestPoolReplacesOnlyIdleConnections(t *testing.T) {
+func TestPoolReplacesOnlyIdleConnections(t *testing.T) { //nolint:paralleltest // Not parallel: newPool changes the process environment.
 	pool := newPool(t)
 	first, releaseFirst := acquire(t, pool, false)
 	busy, releaseBusy := acquire(t, pool, true)
@@ -370,7 +370,7 @@ func TestPoolReplacesOnlyIdleConnections(t *testing.T) {
 	}
 }
 
-func TestPoolStopsIdleConnection(t *testing.T) {
+func TestPoolStopsIdleConnection(t *testing.T) { //nolint:paralleltest // Not parallel: byoatest.Use changes the process environment.
 	p := program(byoatest.Use(t, "version"))
 	executable, _ := p.Find()
 	p.Version(t.Context(), executable)

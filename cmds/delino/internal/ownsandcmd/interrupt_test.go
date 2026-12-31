@@ -388,6 +388,7 @@ func TestSandboxCreateWaitCancellation(t *testing.T) {
 }
 
 func TestFileWriteInterruptedWhileReadingStandardInput(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	res := runInterrupted(t, r, "--no-color", "file", "write", r.f.sb, "/tmp/x")
 	if res.code != ExitInterrupted {
@@ -405,6 +406,7 @@ func TestFileWriteInterruptedWhileReadingStandardInput(t *testing.T) {
 }
 
 func TestCtxReaderPassesDataAndEOF(t *testing.T) {
+	t.Parallel()
 	cr := newCtxReader(context.Background(), strings.NewReader("abc"))
 	got, err := io.ReadAll(cr)
 	if err != nil || string(got) != "abc" {
@@ -453,6 +455,7 @@ func requireCanceledRead(t *testing.T, done <-chan readResult, phase string) {
 }
 
 func TestCtxReaderReturnsTheContextErrorWhileBlocked(t *testing.T) {
+	t.Parallel()
 	stdin := blockedStdin(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -478,6 +481,7 @@ func (r *pipeReadRecorder) Read(buf []byte) (int, error) {
 // After Read returned for the context, a late result of the abandoned read
 // must not reach the caller's buffer.
 func TestCtxReaderDoesNotWriteToTheCallerBufferAfterCancellation(t *testing.T) {
+	t.Parallel()
 	pr, pw := io.Pipe()
 	t.Cleanup(func() { _ = pw.Close(); _ = pr.Close() })
 	received := make(chan string, 1)

@@ -50,6 +50,7 @@ func summarize(o *connObserver) []pendingSummary {
 }
 
 func TestObserverParsesRequestSequences(t *testing.T) {
+	t.Parallel()
 	get := func(path string) string { return "GET " + path + " HTTP/1.1\r\nHost: t\r\n\r\n" }
 	post := func(path string) string {
 		return "POST " + path + " HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n"
@@ -211,6 +212,7 @@ func TestObserverParsesRequestSequences(t *testing.T) {
 }
 
 func TestObserverBoundsHeadSize(t *testing.T) {
+	t.Parallel()
 	o, _ := newTestObserver()
 	o.feed([]byte("GET /a HTTP/1.1\r\nHost: t\r\n"))
 	// A header section larger than net/http accepts, fed in small reads.
@@ -233,6 +235,7 @@ func TestObserverBoundsHeadSize(t *testing.T) {
 }
 
 func TestObserverAcceptsHeadAtTheNetHTTPLimit(t *testing.T) {
+	t.Parallel()
 	o, _ := newTestObserver()
 	prefix := "GET /big HTTP/1.1\r\nHost: t\r\nX-Fill: "
 	suffix := "\r\n\r\n"
@@ -257,6 +260,7 @@ func headOfSize(path string, size int, extra string) string {
 }
 
 func TestObserverBoundsFollowUpHeadSize(t *testing.T) {
+	t.Parallel()
 	const (
 		first     = "GET /first HTTP/1.1\r\nHost: t\r\n\r\n"
 		followUp  = "/follow"
@@ -292,6 +296,7 @@ func TestObserverBoundsFollowUpHeadSize(t *testing.T) {
 }
 
 func TestObserverBoundsPendingRequests(t *testing.T) {
+	t.Parallel()
 	o, _ := newTestObserver()
 	request := []byte("GET / HTTP/1.1\r\nHost: t\r\n\r\n")
 	for range maxPendingRequests + 10 {
@@ -303,6 +308,7 @@ func TestObserverBoundsPendingRequests(t *testing.T) {
 }
 
 func TestObserverBoundsChunkedScratch(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		body string
@@ -326,6 +332,7 @@ func TestObserverBoundsChunkedScratch(t *testing.T) {
 }
 
 func TestHandlerDequeuesPendingRequests(t *testing.T) {
+	t.Parallel()
 	o, _ := newTestObserver()
 	o.feed([]byte("GET /a HTTP/1.1\r\nHost: t\r\n\r\nGET /b HTTP/1.1\r\nHost: t\r\n\r\n"))
 	o.handlerStarted()
@@ -346,6 +353,7 @@ func TestHandlerDequeuesPendingRequests(t *testing.T) {
 const expectationFailedResponse = "HTTP/1.1 417 Expectation Failed\r\nConnection: close\r\nContent-Length: 0\r\nDate: Thu, 05 Nov 2026 00:00:00 GMT\r\n\r\n"
 
 func TestClaimRejection(t *testing.T) {
+	t.Parallel()
 	const badRequest = "GET /bad HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
 	const badRequestHTTP10 = "GET /bad HTTP/1.0\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
 	for _, tc := range []struct {
@@ -422,6 +430,7 @@ func TestClaimRejection(t *testing.T) {
 }
 
 func TestUnsupportedExpect(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		values []string
 		want   bool
@@ -610,7 +619,7 @@ func requireNoObserverGoroutine(t *testing.T, point string) {
 // starts when the connection is observed and ends when it closes is therefore
 // found while the connection is open, and unrelated goroutines of the process
 // do not change the result.
-func TestObservedConnForwardsTrafficUnchanged(t *testing.T) {
+func TestObservedConnForwardsTrafficUnchanged(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -772,6 +781,7 @@ func acceptObservedPair(t *testing.T) (conn, client net.Conn) {
 // its own watchdog, so a wrapper that drops the deadline fails the test at the
 // watchdog bound and not at the package timeout.
 func TestObservedConnStalledReadFailsWithTimeout(t *testing.T) {
+	t.Parallel()
 	conn, client := acceptObservedPair(t)
 
 	got, err := readWithWatchdog(conn, 50*time.Millisecond, stalledReadWatchdog)
@@ -802,6 +812,7 @@ func TestObservedConnStalledReadFailsWithTimeout(t *testing.T) {
 }
 
 func TestConnContextPairsOnlyObservedConnections(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	plain, other := net.Pipe()
@@ -817,6 +828,7 @@ func TestConnContextPairsOnlyObservedConnections(t *testing.T) {
 }
 
 func TestParseDirectErrorResponse(t *testing.T) {
+	t.Parallel()
 	const headers = "\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n"
 	for _, tc := range []struct {
 		name       string
@@ -852,6 +864,7 @@ func TestParseDirectErrorResponse(t *testing.T) {
 }
 
 func TestRejectionReasonFor(t *testing.T) {
+	t.Parallel()
 	for status, want := range map[int]RejectionReason{
 		400: RejectionMalformedRequest,
 		431: RejectionHeaderTooLarge,
@@ -869,6 +882,7 @@ func TestRejectionReasonFor(t *testing.T) {
 const directBadRequest = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n400 Bad Request"
 
 func TestClaimDirectRejection(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		setup  func(o *connObserver)
@@ -920,6 +934,7 @@ func TestClaimDirectRejection(t *testing.T) {
 }
 
 func TestNoteReadTimeout(t *testing.T) {
+	t.Parallel()
 	const postRequest = "POST / HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n"
 	now := time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -992,6 +1007,7 @@ func TestNoteReadTimeout(t *testing.T) {
 // TestNoteReadTimeoutFourByteRule checks when a keep-alive connection starts
 // the header read after a successful request.
 func TestNoteReadTimeoutFourByteRule(t *testing.T) {
+	t.Parallel()
 	const get = "GET / HTTP/1.1\r\nHost: t\r\n\r\n"
 	now := time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -1023,6 +1039,7 @@ func TestNoteReadTimeoutFourByteRule(t *testing.T) {
 }
 
 func TestRejectionStart(t *testing.T) {
+	t.Parallel()
 	clock := time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)
 	o, _ := newTestObserver()
 	o.now = func() time.Time { return clock }
@@ -1055,6 +1072,7 @@ func TestRejectionStart(t *testing.T) {
 // a request whose first bytes arrived together with the previous request is not
 // moved by a later byte of the same request.
 func TestRejectionStartOfAnAlreadyBufferedPartialRequest(t *testing.T) {
+	t.Parallel()
 	const get = "GET / HTTP/1.1\r\nHost: t\r\n\r\n"
 	origin := time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -1111,6 +1129,7 @@ func TestRejectionStartOfAnAlreadyBufferedPartialRequest(t *testing.T) {
 // byte must not move it. Skipped bytes that arrive after the handler, or none,
 // leave the start unchanged.
 func TestLeadingCRLFDuringTheHandlerKeepsTheRejectionStart(t *testing.T) {
+	t.Parallel()
 	const post = "POST / HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n"
 	origin := time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -1174,6 +1193,7 @@ func TestLeadingCRLFDuringTheHandlerKeepsTheRejectionStart(t *testing.T) {
 // TestHeaderTimeoutWaitsForNetHTTP checks that the write or close determines
 // the outcome of a pending timeout at a line boundary.
 func TestHeaderTimeoutWaitsForNetHTTP(t *testing.T) {
+	t.Parallel()
 	origin := time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)
 	// pendingObserver records a timeout for a head that arrived at origin.
 	pendingObserver := func(t *testing.T, head string) *connObserver {
@@ -1261,6 +1281,7 @@ func TestHeaderTimeoutWaitsForNetHTTP(t *testing.T) {
 // with status 0 and the start of the request, when net/http reports the
 // connection closed without a 400.
 func TestConnStateLogsAPendingHeaderTimeoutWhenTheConnectionCloses(t *testing.T) {
+	t.Parallel()
 	origin := time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)
 	clock := origin
 	client, serverSide := net.Pipe()
@@ -1303,6 +1324,7 @@ func TestConnStateLogsAPendingHeaderTimeoutWhenTheConnectionCloses(t *testing.T)
 // observer after the handler finished, so a start stamped from them would lie
 // between the end of the handler and the first byte of the rejected request.
 func TestRejectionStartIgnoresDrainedBodyBytes(t *testing.T) {
+	t.Parallel()
 	const head = "POST /a HTTP/1.1\r\nHost: t\r\n"
 	origin := time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -1390,6 +1412,7 @@ func TestRejectionStartIgnoresDrainedBodyBytes(t *testing.T) {
 }
 
 func TestLogRejectedRecordShape(t *testing.T) {
+	t.Parallel()
 	o, logs := newTestObserver()
 	clock := time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)
 	o.now = func() time.Time { return clock.Add(1500 * time.Millisecond) }
@@ -1410,6 +1433,7 @@ func TestLogRejectedRecordShape(t *testing.T) {
 }
 
 func TestConnStateEndsTheResponseOnIdle(t *testing.T) {
+	t.Parallel()
 	client, serverSide := net.Pipe()
 	defer client.Close()
 	defer serverSide.Close()
@@ -1769,6 +1793,7 @@ func countRecords(logs *lockedBuffer, msg string) int {
 // connection already past the handler call, so it must not be logged as a
 // rejection next to the request's own http_request record.
 func TestHandlerResponseBytesAreNeverARejection(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		body string
@@ -1998,6 +2023,7 @@ func pipelinedEarlyClaimDeviations(snapshots []string) []string {
 // writes apart. Both cases run with the heads in one read and in separate
 // chunks, which the fixture merges before the observer sees them.
 func TestPipelinedRejectionIsClaimedByTheRejectionWrite(t *testing.T) {
+	t.Parallel()
 	for _, split := range []bool{false, true} {
 		name := "heads as TCP delivers them"
 		if split {
@@ -2030,6 +2056,7 @@ func TestPipelinedRejectionIsClaimedByTheRejectionWrite(t *testing.T) {
 // observer must still log the request once. The HTTP/1.1 form, which carries
 // Connection: close, is the control.
 func TestObservedHTTP10ExpectationFailedWithoutKeepAlives(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name            string
 		version         string
@@ -2149,6 +2176,7 @@ func requestRecords(t *testing.T, logs *lockedBuffer) []requestRecord {
 // later 417 with its own request. With the field left false, net/http answers
 // "OPTIONS *" itself, the observer keeps its entry queued and the 417 is lost.
 func TestObservedOptionsStarRequestThenUnsupportedExpect(t *testing.T) {
+	t.Parallel()
 	addr, logs, closed := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
@@ -2217,6 +2245,7 @@ func TestObservedOptionsStarRequestThenUnsupportedExpect(t *testing.T) {
 // observer must not claim those bytes: net/http never read or answered the
 // Expect request when the handler closes the connection.
 func TestHandlerExpectationFailedIsNotClaimedAsARejection(t *testing.T) {
+	t.Parallel()
 	const (
 		teapot  = "GET /teapot HTTP/1.1\r\nHost: t\r\n\r\n"
 		missing = "GET /missing HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
@@ -2329,6 +2358,7 @@ func TestHandlerExpectationFailedIsNotClaimedAsARejection(t *testing.T) {
 // Windows then discards the response that the client has not read yet, and
 // the client reads nothing.
 func TestLeadingCRLFAfterAPostKeepsTheConnectionObserved(t *testing.T) {
+	t.Parallel()
 	const (
 		post   = "POST /post HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n"
 		get    = "GET /get HTTP/1.1\r\nHost: t\r\n\r\n"
@@ -2507,6 +2537,7 @@ func readUntilServerClose(t *testing.T, reader io.Reader) []byte {
 // the observer's head buffer is empty (the bytes were skipped). The same stall
 // without the extra bytes is the keep-alive wait and is not logged.
 func TestLeadingCRLFAfterAPostThenStallIsAHeaderReadTimeout(t *testing.T) {
+	t.Parallel()
 	const (
 		headerTimeout = 200 * time.Millisecond
 		post          = "POST /post HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n"
@@ -2600,6 +2631,7 @@ func (f firedTimer) String() string {
 // which only fires when every goroutine of the bubble is blocked, fails the
 // test with a message when the connection never closes.
 func TestStallWithFewerThanFourHeadBytesIsNotAHeaderReadTimeout(t *testing.T) {
+	t.Parallel()
 	const (
 		idleTimeout   = 200 * time.Millisecond
 		headerTimeout = 1200 * time.Millisecond
@@ -2714,6 +2746,7 @@ func TestStallWithFewerThanFourHeadBytesIsNotAHeaderReadTimeout(t *testing.T) {
 // distinct virtual times and the assertion is exact. A duration measured from
 // any other of these instants differs from the expected one.
 func TestLeadingCRLFDuringTheHandlerKeepsTheRejectedRequestStart(t *testing.T) {
+	t.Parallel()
 	const (
 		post = "POST /slow HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n"
 		// Virtual gaps between the instants of the connection. They are all
@@ -2805,6 +2838,7 @@ func TestLeadingCRLFDuringTheHandlerKeepsTheRejectedRequestStart(t *testing.T) {
 }
 
 func TestConnStateMarksOnlyObservedHijackedConnections(t *testing.T) {
+	t.Parallel()
 	client, serverSide := net.Pipe()
 	defer client.Close()
 	defer serverSide.Close()
@@ -3038,6 +3072,7 @@ func requireWireResponses(t *testing.T, stream []byte, wantStatuses []int, wantR
 // testing/synctest bubble over net.Pipe connections, so every gap, deadline and
 // duration is virtual time and the assertions are exact.
 func TestDrainedRequestBodyDoesNotMoveRejectionStart(t *testing.T) {
+	t.Parallel()
 	const (
 		// gap separates the head of the POST, its body and the rejected
 		// request. A duration that counts the drained body is at least gap
@@ -3174,6 +3209,7 @@ func describeStreamEnd(err error) string {
 // request, and the observer must keep parsing the connection: the request that
 // follows is logged, and so is a stall after it.
 func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
+	t.Parallel()
 	const headerTimeout = 300 * time.Millisecond
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", "0")

@@ -29,6 +29,7 @@ import (
 )
 
 func TestSelectEdition(t *testing.T) {
+	t.Parallel()
 	list := []wimImage{
 		{4, "Windows Server 2025 Datacenter Evaluation (Desktop Experience)"},
 		{1, "Windows Server 2025 Standard Evaluation"},
@@ -98,6 +99,7 @@ func TestSelectEdition(t *testing.T) {
 }
 
 func TestParseImageList(t *testing.T) {
+	t.Parallel()
 	one, err := parseImageList([]byte(`{"ImageIndex":1,"ImageName":"Windows 11 Pro"}` + "\r\n"))
 	if err != nil || len(one) != 1 || one[0].Name != "Windows 11 Pro" {
 		t.Fatalf("single image %+v %v", one, err)
@@ -112,6 +114,7 @@ func TestParseImageList(t *testing.T) {
 }
 
 func TestGuestMinimums(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, installationType, version string
 		wantCPUs                        int32
@@ -142,6 +145,7 @@ func TestGuestMinimums(t *testing.T) {
 }
 
 func TestGuestMinimumsLogsAnUnparseableServerCoreVersion(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	_, mem := guestMinimums(slog.New(slog.NewTextHandler(&logs, nil)), "Server Core", "unknown")
 	if mem != 1024 || !strings.Contains(logs.String(), "unknown") {
@@ -158,6 +162,7 @@ func TestGuestMinimumsLogsAnUnparseableServerCoreVersion(t *testing.T) {
 // boundaries and the memory that the build writes to the image metadata (the
 // minimum, not the build VM memory) for Server Core 2025 and 2022.
 func TestResolveBuildResourcesAtTheServerCoreMinimum(t *testing.T) {
+	t.Parallel()
 	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
 	tests := []struct {
 		name, version string
@@ -195,6 +200,7 @@ func TestResolveBuildResourcesAtTheServerCoreMinimum(t *testing.T) {
 }
 
 func TestRandomPassword(t *testing.T) {
+	t.Parallel()
 	// The documented length, written here so that a change of passwordLength
 	// fails this test.
 	const wantLength = 24
@@ -228,6 +234,7 @@ func TestRandomPassword(t *testing.T) {
 }
 
 func TestUnattendXML(t *testing.T) {
+	t.Parallel()
 	const password = "Ab3#secret-test-value"
 	b, err := unattendXML(unattendSettings{Language: "en-US", Password: password})
 	if err != nil {
@@ -308,6 +315,7 @@ func TestUnattendXML(t *testing.T) {
 // its log events, the generated SetupComplete.cmd and every other log line
 // never carry the password. It needs no Windows image, elevation or VM.
 func TestBuildLogsHoldNoPassword(t *testing.T) {
+	t.Parallel()
 	const password = "Synthetic-Pw-9f3a1c7e!"
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -385,6 +393,7 @@ func TestBuildLogsHoldNoPassword(t *testing.T) {
 }
 
 func TestInstallSetupFilesRejectsJunction(t *testing.T) {
+	t.Parallel()
 	const password = "Synthetic-Pw-9f3a1c7e!"
 	const answerPath = `Windows\Panther\unattend.xml`
 	guestPath := filepath.Join(t.TempDir(), "ownsand-guest.exe")
@@ -461,6 +470,7 @@ func TestInstallSetupFilesRejectsJunction(t *testing.T) {
 }
 
 func TestSetupCompleteCmd(t *testing.T) {
+	t.Parallel()
 	s := setupCompleteCmd()
 	for _, want := range []string{
 		`sc.exe create ownsand-guest binPath= "\"C:\Program Files\OwnSand\ownsand-guest.exe\" --listen hvsock://00000400-facb-11e6-bd58-64006a7986d3 --grow-disk" start= auto obj= LocalSystem`,
@@ -483,6 +493,7 @@ func TestSetupCompleteCmd(t *testing.T) {
 }
 
 func TestDiskpartScript(t *testing.T) {
+	t.Parallel()
 	want := []string{
 		"select disk 3",
 		"clean",
@@ -678,7 +689,7 @@ func TestStartFirstBootVM(t *testing.T) {
 
 // An incompatible host fails the builder selection and Build before the
 // destination lock, staging or the images directory is touched.
-func TestWindowsBuilderRejectsIncompatibleHosts(t *testing.T) {
+func TestWindowsBuilderRejectsIncompatibleHosts(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: it replaces the package-level probe.
 	for _, tc := range []struct {
 		name        string

@@ -19,6 +19,7 @@ import (
 const customBuildVersion = "custom-build"
 
 func TestUnparsableRunningVersionInstallsPinnedTarget(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	busy.Store(true)
@@ -39,6 +40,7 @@ func TestUnparsableRunningVersionInstallsPinnedTarget(t *testing.T) {
 }
 
 func TestUnparsableRunningVersionKeepsVerification(t *testing.T) {
+	t.Parallel()
 	// A manifest that an untrusted key signed still fails with no install.
 	r := newRelease(t, nil)
 	otherPub, _, err := ed25519.GenerateKey(rand.Reader)
@@ -59,6 +61,7 @@ func TestUnparsableRunningVersionKeepsVerification(t *testing.T) {
 }
 
 func TestUnparsableRunningVersionRejectsInvalidTarget(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	// A target equal to the unparsable running string is still invalid.
@@ -77,6 +80,7 @@ func TestUnparsableRunningVersionRejectsInvalidTarget(t *testing.T) {
 }
 
 func TestLowerVersionLogNeedsSuccessfulComparison(t *testing.T) {
+	t.Parallel()
 	const lowerLog = "agent update installs a lower version"
 	for _, tc := range []struct {
 		name, running string

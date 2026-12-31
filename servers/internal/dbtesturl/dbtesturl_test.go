@@ -16,8 +16,7 @@ import (
 // caller's environment would fail these synthetic single-host fixtures that
 // have no explicit port. pgx ignores an empty value. t.Setenv restores all
 // four variables when the test ends.
-// Not parallel: t.Setenv forbids t.Parallel, and this package is outside the
-// paralleltest list in .golangci.yml.
+// Callers must run serially because t.Setenv changes the process environment.
 func isolatePGServiceEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("PGSERVICE", "")
@@ -26,7 +25,7 @@ func isolatePGServiceEnv(t *testing.T) {
 	t.Setenv("PGPORT", "")
 }
 
-func TestChild(t *testing.T) {
+func TestChild(t *testing.T) { //nolint:paralleltest // Not parallel: isolatePGServiceEnv changes the process environment.
 	isolatePGServiceEnv(t)
 	const name = "fixture_test_0011223344556677"
 	cases := []struct {
@@ -136,7 +135,7 @@ func TestChild(t *testing.T) {
 	}
 }
 
-func TestChildErrorOmitsCredentials(t *testing.T) {
+func TestChildErrorOmitsCredentials(t *testing.T) { //nolint:paralleltest // Not parallel: isolatePGServiceEnv changes the process environment.
 	isolatePGServiceEnv(t)
 	for _, admin := range []string{
 		"postgresql://fixture:secret-pw@[::1",

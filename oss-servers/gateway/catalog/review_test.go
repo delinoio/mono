@@ -48,6 +48,7 @@ func pending(t *testing.T, s *State, input string) []PriceReview {
 }
 
 func TestReferencePrecedence(t *testing.T) {
+	t.Parallel()
 	var s State
 	full := Update{ID: "m", InputUSD: "4", OutputUSD: "20", CachedUSD: "1", CacheWriteUSD: "5", Context: 1000, Features: []string{"tools"}, Deprecated: true}
 	attach(&s, referenceOf(day, "vendor", full, Update{ID: "idle", InputUSD: "1"}), Metered)
@@ -106,6 +107,7 @@ func TestReferencePrecedence(t *testing.T) {
 }
 
 func TestPartialProviderImageFeaturesPreserveReferenceFeatures(t *testing.T) {
+	t.Parallel()
 	want := []string{"streaming", "tools", "structured_outputs", "reasoning", "images"}
 	for _, providerFirst := range []bool{false, true} {
 		var s State
@@ -145,6 +147,7 @@ func TestPartialProviderImageFeaturesPreserveReferenceFeatures(t *testing.T) {
 }
 
 func TestIndexWithdrawsReferenceModels(t *testing.T) {
+	t.Parallel()
 	var s State
 	attach(&s, referenceOf(day, "vendor", Update{ID: "gone", InputUSD: "1"}, Update{ID: "manual", InputUSD: "1", Context: 10}), Metered)
 	s.Adopt("w", "p", "gone")
@@ -159,6 +162,7 @@ func TestIndexWithdrawsReferenceModels(t *testing.T) {
 }
 
 func TestReconcileChangedVendor(t *testing.T) {
+	t.Parallel()
 	var s State
 	attach(&s, referenceOf(day, "vendor", Update{ID: "m", InputUSD: "1"}), Metered)
 	s.Adopt("w", "p", "m")
@@ -175,6 +179,7 @@ func TestReconcileChangedVendor(t *testing.T) {
 }
 
 func TestZeroReferencePrice(t *testing.T) {
+	t.Parallel()
 	zero := Update{ID: "m", InputUSD: "0", OutputUSD: "0", CachedUSD: "0", Context: 10}
 	for kind, want := range map[Kind]string{Metered: "", Subscription: "0"} {
 		var s State
@@ -209,6 +214,7 @@ func TestZeroReferencePrice(t *testing.T) {
 }
 
 func TestSuspicious(t *testing.T) {
+	t.Parallel()
 	base := Rates{InputUSD: "4", OutputUSD: "20", CachedUSD: "0.4", CacheWriteUSD: "5"}
 	with := func(change func(*Rates)) Rates { r := base; change(&r); return r }
 	for name, tc := range map[string]struct {
@@ -249,6 +255,7 @@ func TestSuspicious(t *testing.T) {
 }
 
 func TestPriceReview(t *testing.T) {
+	t.Parallel()
 	var s State
 	now := day
 	sync := func(input, output string) Model {
@@ -320,6 +327,7 @@ func TestPriceReview(t *testing.T) {
 }
 
 func TestPriceReviewWithManualRate(t *testing.T) {
+	t.Parallel()
 	var s State
 	sync := func(at time.Time, u Update) Model {
 		t.Helper()
@@ -352,6 +360,7 @@ func TestPriceReviewWithManualRate(t *testing.T) {
 }
 
 func TestReferencePriceReview(t *testing.T) {
+	t.Parallel()
 	var s State
 	adopt := func(at time.Time, u Update) Model {
 		t.Helper()
@@ -383,6 +392,7 @@ func TestReferencePriceReview(t *testing.T) {
 }
 
 func TestHistoryBound(t *testing.T) {
+	t.Parallel()
 	var s State
 	for i := range maxHistory + 20 {
 		price := "1"
@@ -399,6 +409,7 @@ func TestHistoryBound(t *testing.T) {
 }
 
 func TestStateHoldsNoCatalog(t *testing.T) {
+	t.Parallel()
 	var s State
 	s.Attach(EmbeddedReference(), func(string) map[string]Mapping { return map[string]Mapping{"p": {"openrouter", Metered}} })
 	raw, err := json.Marshal(s)
@@ -408,6 +419,7 @@ func TestStateHoldsNoCatalog(t *testing.T) {
 }
 
 func TestEditDuringFailedSync(t *testing.T) {
+	t.Parallel()
 	var s State
 	attach(&s, referenceOf(day, "vendor", Update{ID: "listed", InputUSD: "1"}), Metered)
 	for _, id := range []string{"listed", "manual"} {

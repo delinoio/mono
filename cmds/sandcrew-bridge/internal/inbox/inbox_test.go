@@ -14,6 +14,7 @@ import (
 )
 
 func TestNotifyReportsRenamedFiles(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	box, err := New(filepath.Join(stateDir, "inbox"))
 	if err != nil {
@@ -54,6 +55,7 @@ func TestNotifyReportsRenamedFiles(t *testing.T) {
 }
 
 func TestNotifyReportsLossWhenTheDirectoryIsReplaced(t *testing.T) {
+	t.Parallel()
 	skipWhereRenamingTheWatchedDirectoryIsSilent(t)
 	stateDir := t.TempDir()
 	box, err := New(filepath.Join(stateDir, "inbox"))
@@ -108,6 +110,7 @@ func TestNotifyReportsLossWhenTheDirectoryIsReplaced(t *testing.T) {
 }
 
 func TestNotifyReportsLossWhenTheDirectoryIsRemoved(t *testing.T) {
+	t.Parallel()
 	box, err := New(filepath.Join(t.TempDir(), "inbox"))
 	if err != nil {
 		t.Fatal(err)
@@ -128,6 +131,7 @@ func TestNotifyReportsLossWhenTheDirectoryIsRemoved(t *testing.T) {
 }
 
 func TestEnsureCreatesTheMissingDirectory(t *testing.T) {
+	t.Parallel()
 	box, err := New(filepath.Join(t.TempDir(), "inbox"))
 	if err != nil {
 		t.Fatal(err)
@@ -164,6 +168,7 @@ func skipWhereRenamingTheWatchedDirectoryIsSilent(t *testing.T) {
 // TestLostReportsASilentlyDroppedWatch removes the watch without an event,
 // as kqueue does when it reports a rename together with a write.
 func TestLostReportsASilentlyDroppedWatch(t *testing.T) {
+	t.Parallel()
 	box, err := New(filepath.Join(t.TempDir(), "inbox"))
 	if err != nil {
 		t.Fatal(err)
@@ -189,6 +194,7 @@ func TestLostReportsASilentlyDroppedWatch(t *testing.T) {
 }
 
 func TestReadRejectsADirectory(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "entry.json")
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)

@@ -422,6 +422,7 @@ func (b *imageBuild) requireNoStage() {
 }
 
 func TestSuccessfulBuildPreservesAnExistingGuestFile(t *testing.T) {
+	t.Parallel()
 	for _, arch := range []string{"amd64", "arm64"} {
 		t.Run(arch, func(t *testing.T) {
 			b := newImageBuild(t)
@@ -444,6 +445,7 @@ func TestSuccessfulBuildPreservesAnExistingGuestFile(t *testing.T) {
 }
 
 func TestSuccessfulBuildUsesTheRequestedOutputDirectory(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name        string
 		outputName  string
@@ -555,6 +557,7 @@ func TestSuccessfulBuildResolvesRelativeOutputDirectory(t *testing.T) {
 }
 
 func TestSuccessfulBuildLeavesNoGuestFileWhenThereWasNone(t *testing.T) {
+	t.Parallel()
 	b := newImageBuild(t)
 	if out, err := b.run("amd64"); err != nil {
 		t.Fatalf("build failed: %v\n%s", err, out)
@@ -564,6 +567,7 @@ func TestSuccessfulBuildLeavesNoGuestFileWhenThereWasNone(t *testing.T) {
 }
 
 func TestRootfsContainerReadsTheGuestFromAReadOnlyStage(t *testing.T) {
+	t.Parallel()
 	b := newImageBuild(t)
 	b.seedGuest([]byte("pre-existing"))
 	if out, err := b.run("arm64"); err != nil {
@@ -639,6 +643,7 @@ func rootfsScriptHasGuestBinary(args []string) bool {
 }
 
 func TestRootfsContainerReceivesTheGuestLicense(t *testing.T) {
+	t.Parallel()
 	b := newImageBuild(t)
 	if out, err := b.run("amd64"); err != nil {
 		t.Fatalf("build failed: %v\n%s", err, out)
@@ -659,6 +664,7 @@ func TestRootfsContainerReceivesTheGuestLicense(t *testing.T) {
 }
 
 func TestBuildKeepsTheStageOfAnotherRun(t *testing.T) {
+	t.Parallel()
 	b := newImageBuild(t)
 	// A build that runs at once in the same output directory owns a stage
 	// directory of its own; this build must neither reuse nor remove it.
@@ -685,6 +691,7 @@ func TestBuildKeepsTheStageOfAnotherRun(t *testing.T) {
 }
 
 func TestFailedStepsPreserveThePreviousOutputs(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name          string
 		env           string
@@ -769,6 +776,7 @@ func (b *imageBuild) installKernelBuilder() {
 }
 
 func TestSuccessfulBuildWithKernelPublicationInPrivateStage(t *testing.T) {
+	t.Parallel()
 	b := newImageBuild(t)
 	b.installKernelBuilder()
 	b.seedImage("amd64")
@@ -890,6 +898,7 @@ func TestFullAndStandaloneKernelPublicationsShareLock(t *testing.T) {
 }
 
 func TestFailedStepsRejectKernelChecksumFailure(t *testing.T) {
+	t.Parallel()
 	b := newImageBuild(t)
 	b.installKernelBuilder()
 	b.seedImage("amd64")
@@ -907,6 +916,7 @@ func TestFailedStepsRejectKernelChecksumFailure(t *testing.T) {
 // A failure after the nested root file system build must not leave a nested
 // success line in the output, and the failing status must reach the caller.
 func TestFailureAfterRootfsBuildPrintsNoSuccessLine(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		env         string
@@ -947,6 +957,7 @@ func TestFailureAfterRootfsBuildPrintsNoSuccessLine(t *testing.T) {
 // The successful full build prints one summary after publication: the nested
 // root file system and kernel builders stay quiet.
 func TestSuccessfulFullBuildPrintsOnlyThePublicationSummary(t *testing.T) {
+	t.Parallel()
 	b := newImageBuild(t)
 	b.installRootfsBuilder()
 	b.installKernelBuilder()
@@ -967,6 +978,7 @@ func TestSuccessfulFullBuildPrintsOnlyThePublicationSummary(t *testing.T) {
 }
 
 func TestFailedFirstBuildLeavesNoOutputs(t *testing.T) {
+	t.Parallel()
 	for _, env := range []string{"STUB_GO_STATUS=7", "STUB_DOCKER_STATUS=23", "STUB_KERNEL_STATUS=9"} {
 		t.Run(env, func(t *testing.T) {
 			b := newImageBuild(t)
@@ -981,6 +993,7 @@ func TestFailedFirstBuildLeavesNoOutputs(t *testing.T) {
 }
 
 func TestPublicationFailureRollsBackAndAllowsRetry(t *testing.T) {
+	t.Parallel()
 	realMV, err := exec.LookPath("mv")
 	if err != nil {
 		t.Fatal(err)
@@ -1039,6 +1052,7 @@ exec "$STUB_REAL_MV" "$@"
 }
 
 func TestPublicationRejectsADirectoryAtAnOutputPath(t *testing.T) {
+	t.Parallel()
 	b := newImageBuild(t)
 	config := filepath.Join(b.out, "vmlinux.config")
 	if err := os.MkdirAll(config, 0o755); err != nil {
@@ -1210,6 +1224,7 @@ func startPausedPublisher(t *testing.T, b *imageBuild, blockHelper bool) *paused
 }
 
 func TestPublicationLockReleasesAfterPublisherIsKilled(t *testing.T) {
+	t.Parallel()
 	b := newImageBuild(t)
 	b.seedImage("amd64")
 	realCP, err := exec.LookPath("cp")
@@ -1272,6 +1287,7 @@ func TestPublicationLockReleasesAfterPublisherIsKilled(t *testing.T) {
 }
 
 func TestPublicationLockOutlivesWrapperDuringMutation(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"publish", "restore", "remove"} {
 		t.Run(operation, func(t *testing.T) {
 			b := newImageBuild(t)
@@ -1349,6 +1365,7 @@ exec "$STUB_REAL_RM" "$@"
 }
 
 func TestPublicationHangupWaitsForRenameAndRollsBack(t *testing.T) {
+	t.Parallel()
 	b := newImageBuild(t)
 	b.seedImage("amd64")
 	const move = `#!/usr/bin/env bash
@@ -1463,6 +1480,7 @@ func killPublisher(t *testing.T, holder *exec.Cmd) {
 }
 
 func TestPublicationRejectsLegacyLockDirectory(t *testing.T) {
+	t.Parallel()
 	b := newImageBuild(t)
 	b.seedImage("amd64")
 	lock := b.lockPath()
@@ -1486,6 +1504,7 @@ func TestPublicationRejectsLegacyLockDirectory(t *testing.T) {
 }
 
 func TestPublicationRejectsSymbolicLinkAtLockPath(t *testing.T) {
+	t.Parallel()
 	b := newImageBuild(t)
 	b.seedImage("amd64")
 	if err := os.Symlink("vmlinux", b.lockPath()); err != nil {
@@ -1519,6 +1538,7 @@ func TestRootfsFailsBeforeDockerWhenOutputDirectoryHasCarriageReturn(t *testing.
 // Docker must receive literal host paths: a colon would split a -v value, and
 // a comma or double quote would split a --mount value unless it is quoted.
 func TestRootfsContainerMountsHostPathsWithSpecialCharacters(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, dir string
 		// outParent, when set, is a directory name below the fixture

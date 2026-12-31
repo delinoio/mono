@@ -19,6 +19,7 @@ import (
 )
 
 func TestPauseNewWorkSurvivesRestartAndKeepsCurrentWork(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	start := func() *Agent {

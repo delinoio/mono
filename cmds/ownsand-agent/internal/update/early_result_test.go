@@ -13,6 +13,7 @@ import (
 )
 
 func TestEarlyUpdateResults(t *testing.T) {
+	t.Parallel()
 	const running = "1.0.0"
 	for _, tc := range []struct {
 		name, target, wantTarget, wantError string

@@ -13,6 +13,7 @@ import (
 // TestGatewayMAC checks that the gateway keeps the address that the guest of a
 // restored memory state knows, and gets an address of its own without one.
 func TestGatewayMAC(t *testing.T) {
+	t.Parallel()
 	link, err := netpolicy.LinkFor(1)
 	if err != nil {
 		t.Fatal(err)

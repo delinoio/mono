@@ -14,6 +14,7 @@ import (
 )
 
 func TestLauncherRecoversInterruptedPayloadPublication(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		moveOld    bool
@@ -60,6 +61,7 @@ func TestLauncherRecoversInterruptedPayloadPublication(t *testing.T) {
 }
 
 func TestLauncherRetriesRecordingCommittedPayload(t *testing.T) {
+	t.Parallel()
 	for _, point := range []string{"payload-", "run-", payloadSelection} {
 		t.Run(point, func(t *testing.T) {
 			payloads := Payloads{Dir: t.TempDir(), Write: store.WriteFileAtomic}
@@ -125,6 +127,7 @@ func assertPayloadBytes(t *testing.T, path string, want []byte) {
 }
 
 func TestPrunePrunesAbandonedStagingFiles(t *testing.T) {
+	t.Parallel()
 	payloads := Payloads{Dir: t.TempDir(), Write: store.WriteFileAtomic}
 	if err := payloads.Initialize([]byte("prior executable")); err != nil {
 		t.Fatal(err)
@@ -231,6 +234,7 @@ func limitedVolume(watched string, writes *[]string) func(string, []byte, fs.Fil
 }
 
 func TestPrepareRemovesStaleStagingBeforeRecoveryWrites(t *testing.T) {
+	t.Parallel()
 	payloads := Payloads{Dir: t.TempDir(), Write: store.WriteFileAtomic}
 	a, b := []byte("prior executable"), []byte("new executable")
 	running, next := publishPayload(t, payloads, a, b)
@@ -275,6 +279,7 @@ func TestPrepareRemovesStaleStagingBeforeRecoveryWrites(t *testing.T) {
 }
 
 func TestPrepareKeepsFilesWhenRecoveryStillFails(t *testing.T) {
+	t.Parallel()
 	payloads := Payloads{Dir: t.TempDir(), Write: store.WriteFileAtomic}
 	running, next := publishPayload(t, payloads, []byte("prior executable"), []byte("new executable"))
 	stale := writeAged(t, payloads.Dir, ".run-"+next.Digest+".exe.new.tmp-9", time.Hour)
@@ -310,6 +315,7 @@ func TestPrepareKeepsFilesWhenRecoveryStillFails(t *testing.T) {
 }
 
 func TestPrepareRestoreRemovesStagedExecutableOnlyWhenTheWriteFails(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// occupant names the file that keeps the volume full.
@@ -374,6 +380,7 @@ func TestPrepareRestoreRemovesStagedExecutableOnlyWhenTheWriteFails(t *testing.T
 }
 
 func TestPruneStagingKeepsVersionedPayloads(t *testing.T) {
+	t.Parallel()
 	payloads := Payloads{Dir: t.TempDir(), Write: store.WriteFileAtomic}
 	running, next := publishPayload(t, payloads, []byte("prior executable"), []byte("new executable"))
 	obsolete := digestBytes([]byte("obsolete executable"))
@@ -410,6 +417,7 @@ func TestPruneStagingKeepsVersionedPayloads(t *testing.T) {
 }
 
 func TestPruneRemovesAbandonedSelectionFiles(t *testing.T) {
+	t.Parallel()
 	payloads := Payloads{Dir: t.TempDir(), Write: store.WriteFileAtomic}
 	running, next := publishPayload(t, payloads, []byte("prior executable"), []byte("new executable"))
 	selected, err := payloads.Recover()

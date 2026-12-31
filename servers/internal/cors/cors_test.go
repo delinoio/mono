@@ -9,6 +9,7 @@ import (
 )
 
 func TestHandler(t *testing.T) {
+	t.Parallel()
 	const console = "https://console.example.org"
 	const allowed = "Authorization, Content-Type, Connect-Protocol-Version, Connect-Timeout-Ms, " +
 		"Connect-Content-Encoding, Connect-Accept-Encoding, Grpc-Timeout, X-Grpc-Web, X-User-Agent"

@@ -10,6 +10,7 @@ import (
 )
 
 func TestPipeSecurityAllowsOnlySystemAndDesktopOwner(t *testing.T) {
+	t.Parallel()
 	const principal = "S-1-5-21-123-456-789-1001"
 	raw, err := pipeSecurity(principal)
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 )
 
 func TestHostFacts(t *testing.T) {
+	t.Parallel()
 	if HostOS() == 0 || Arch() == 0 || LogicalCPUs() < 1 {
 		t.Fatal("host facts missing")
 	}
@@ -21,6 +22,7 @@ func TestHostFacts(t *testing.T) {
 }
 
 func TestFreeDiskBytesProbeError(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "missing", "child")
 	if free, err := FreeDiskBytes(dir); err == nil || free != 0 {
 		t.Fatalf("free disk for a missing directory = %d, %v, want zero and a probe error", free, err)
@@ -28,6 +30,7 @@ func TestFreeDiskBytesProbeError(t *testing.T) {
 }
 
 func TestAvailBytes(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		bavail uint64
@@ -56,6 +59,7 @@ func TestAvailBytes(t *testing.T) {
 }
 
 func TestClampFreeBytes(t *testing.T) {
+	t.Parallel()
 	// Windows supplies the caller-available count in bytes.
 	for _, tc := range []struct {
 		count uint64
@@ -74,6 +78,7 @@ func TestClampFreeBytes(t *testing.T) {
 }
 
 func TestWithUNCTrailingSeparator(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		dir  string

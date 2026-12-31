@@ -20,7 +20,7 @@ import (
 
 // TestRequestSpans checks the spans of the production handler. Neither request
 // reaches the database.
-func TestRequestSpans(t *testing.T) {
+func TestRequestSpans(t *testing.T) { //nolint:paralleltest // Not parallel: requesttracetest.Check changes the process environment.
 	status := requesttracetest.Check(t, "ownsand-api", ownsandv1connect.OrganizationServiceListOrganizationsProcedure,
 		func(provider trace.TracerProvider) http.Handler {
 			a, err := app.New(app.Options{
@@ -40,6 +40,7 @@ func TestRequestSpans(t *testing.T) {
 }
 
 func TestNewRejectsMissingAccounts(t *testing.T) {
+	t.Parallel()
 	if _, err := app.New(app.Options{}); err == nil {
 		t.Fatal("started without Accounts dependencies")
 	}

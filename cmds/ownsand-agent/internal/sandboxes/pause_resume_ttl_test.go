@@ -22,6 +22,7 @@ func (o *outbox) outboxLen() int {
 // precedence over a pause or resume when the deadline passes while the new
 // record is saved. The within-TTL case is the control.
 func TestPauseResumeRechecksMaxTTLAfterSave(t *testing.T) {
+	t.Parallel()
 	for _, pause := range []bool{true, false} {
 		for _, tc := range []struct {
 			name       string

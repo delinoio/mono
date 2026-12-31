@@ -66,6 +66,7 @@ func holdExecDeadline(t *testing.T, s *Server, want time.Duration) (deliver func
 }
 
 func TestExecDeadlineDuringOutputDrain(t *testing.T) {
+	t.Parallel()
 	s := New()
 	t.Cleanup(s.Close)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -117,6 +118,7 @@ func TestExecDeadlineDuringOutputDrain(t *testing.T) {
 }
 
 func TestExecGroupCancellation(t *testing.T) {
+	t.Parallel()
 	for _, stop := range []string{"deadline", "server close"} {
 		t.Run(stop, func(t *testing.T) {
 			s := New()
@@ -174,10 +176,12 @@ func TestExecGroupCancellation(t *testing.T) {
 }
 
 func TestCloseDuringExecOutputDrain(t *testing.T) {
+	t.Parallel()
 	testCloseDuringExecOutputDrain(t, false)
 }
 
 func TestCloseRacesExecOutputDrainCompletion(t *testing.T) {
+	t.Parallel()
 	testCloseDuringExecOutputDrain(t, true)
 }
 
@@ -251,6 +255,7 @@ func testCloseDuringExecOutputDrain(t *testing.T, raceCompletion bool) {
 }
 
 func TestExecDeadlineSkipsExitedGroupLeader(t *testing.T) {
+	t.Parallel()
 	pids := newExecGroupPIDFile(t, t.TempDir())
 	cmd := newExecCommand(t.Context(), []string{"/bin/sh", "-c", execGroupSetup + "; exit 0"}, map[string]string{"PID_FILE": pids.path})
 	group := new(execGroup)
@@ -426,6 +431,7 @@ func startDrainingExec(t *testing.T, ctx context.Context, s *Server, client sand
 }
 
 func TestDeleteDuringExecOutputDrain(t *testing.T) {
+	t.Parallel()
 	for _, scope := range []string{"dev session", "organization"} {
 		t.Run(scope, func(t *testing.T) {
 			s := New()

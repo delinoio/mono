@@ -8,6 +8,7 @@ import (
 )
 
 func TestContentRulesDenyAudioOutput(t *testing.T) {
+	t.Parallel()
 	blocked := Event{Rule: "content.audio_output", Outcome: "blocked"}
 	for _, p := range []Policy{email, block} {
 		events, err := AudioOutput(denied, p)

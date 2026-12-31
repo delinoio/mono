@@ -35,6 +35,7 @@ func (e *env) settle() {
 }
 
 func TestCreateRepeats(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	req := e.creation("hello")
 	c := e.as(alice)
@@ -64,6 +65,7 @@ func TestCreateRepeats(t *testing.T) {
 }
 
 func TestConcurrentCreate(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	e.fake.Before("CreateDevSession", func(context.Context, sandrunfake.Call) error { time.Sleep(100 * time.Millisecond); return nil })
 	req := e.creation("hello")
@@ -101,6 +103,7 @@ func TestConcurrentCreate(t *testing.T) {
 }
 
 func TestCreateValidation(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	foreign := call(t, e.as(bob).creds.SetSessionSecret, &pb.SetSessionSecretRequest{OrganizationId: e.org, Name: "B", Value: "v"}).Secret.SessionSecretId
 	for name, change := range map[string]func(*pb.CreateSessionRequest){
@@ -125,6 +128,7 @@ func TestCreateValidation(t *testing.T) {
 }
 
 func TestCreateRejected(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	for msg, want := range map[string]string{
 		"the per-user dev session limit of the organization is reached": "You have reached the session limit of this organization. Delete a session or ask an administrator.",
@@ -150,6 +154,7 @@ func TestCreateRejected(t *testing.T) {
 }
 
 func TestLostReplyIsAdopted(t *testing.T) {
+	t.Parallel()
 	for _, by := range []string{"job", "retry"} {
 		t.Run(by, func(t *testing.T) {
 			e := newEnv(t).setup()
@@ -197,6 +202,7 @@ func TestLostReplyIsAdopted(t *testing.T) {
 
 // An adopted dev session that already ended ends the session.
 func TestAdoptEnded(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	e.fake.After("CreateDevSession", lost)
 	req := e.creation("hello")
@@ -209,6 +215,7 @@ func TestAdoptEnded(t *testing.T) {
 }
 
 func TestLostRequestIsRepeated(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	e.fake.Before("CreateDevSession", func(context.Context, sandrunfake.Call) error { return lost(sandrunfake.Call{}) })
 	req := e.creation("hello")
@@ -230,6 +237,7 @@ func TestLostRequestIsRepeated(t *testing.T) {
 }
 
 func TestMemberLeftDuringCreation(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	e.fake.After("CreateDevSession", lost)
 	fails(t, connect.CodeUnavailable, e.as(carol).CreateSession, e.creation("hello"))
@@ -250,6 +258,7 @@ func TestMemberLeftDuringCreation(t *testing.T) {
 
 // A dev session ID that another session holds makes the commit fail for good.
 func TestCommitRejected(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, recovering).setup()
 	var deletes atomic.Int32
 	e.fake.Before("DeleteDevSession", func(context.Context, sandrunfake.Call) error {
@@ -277,6 +286,7 @@ func TestCommitRejected(t *testing.T) {
 // A commit that fails for the moment leaves the intent, and the recovery
 // adopts the dev session.
 func TestCommitInterrupted(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	e.exec(`CREATE FUNCTION fail() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE lock_not_available; END'`)
 	e.exec("CREATE TRIGGER fail BEFORE INSERT ON sessions FOR EACH ROW EXECUTE FUNCTION fail()")
@@ -292,6 +302,7 @@ func TestCommitInterrupted(t *testing.T) {
 
 // A server that stopped between the intent and the attempt called nothing.
 func TestIntentWithoutAttempt(t *testing.T) {
+	t.Parallel()
 	for _, by := range []string{"retry", "job"} {
 		t.Run(by, func(t *testing.T) {
 			e := newEnv(t).setup()
@@ -346,6 +357,7 @@ func inputBytes(t *testing.T, unit string, size int, restart bool) string {
 }
 
 func TestPromptSize(t *testing.T) {
+	t.Parallel()
 	const limit = 1 << 20
 	e := newEnv(t).setup()
 	c := e.manual()
@@ -418,6 +430,7 @@ func TestPromptSize(t *testing.T) {
 }
 
 func TestPromptReceiptDeliveryAcrossVersions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	c := e.manual()
 	s := e.create(alice, "synthetic initial prompt")
@@ -549,9 +562,9 @@ func (e *env) execBytes(user string, credential int, size int) []string {
 	}
 }
 
-func TestExecSizeAtCreate(t *testing.T) {
+func TestExecSizeAtCreate(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	const limit = 256 << 10
-	e := newEnv(t).setup()
+	e := newEnv(t, captureDefaultLogs).setup()
 	c := e.manual()
 	for i, credential := range []int{100_000, 150_000} {
 		for _, size := range []int{limit, limit + 1} {
@@ -614,6 +627,7 @@ func TestExecSizeAtCreate(t *testing.T) {
 
 // A value that grew after the creation stops the start of the bridge.
 func TestExecSizeAtStart(t *testing.T) {
+	t.Parallel()
 	const limit = 256 << 10
 	for _, phase := range []string{"START", "RESUME"} {
 		for _, removed := range []bool{false, true} {

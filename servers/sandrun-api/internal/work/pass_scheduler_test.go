@@ -60,6 +60,7 @@ func (p *heldPasses) assertStarted(t *testing.T, want map[string]int) {
 }
 
 func TestPassSchedulerRunsOnePassPerOrganization(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		p := newHeldPasses()
 		s := newPassScheduler(2, time.Minute, p.pass)
@@ -78,6 +79,7 @@ func TestPassSchedulerRunsOnePassPerOrganization(t *testing.T) {
 }
 
 func TestPassSchedulerFreesSlotsOfStalledPasses(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		p := newHeldPasses()
 		s := newPassScheduler(2, time.Second, p.pass)
@@ -111,6 +113,7 @@ func TestPassSchedulerFreesSlotsOfStalledPasses(t *testing.T) {
 }
 
 func TestPassSchedulerStopsWithItsContext(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		p := newHeldPasses()
 		s := newPassScheduler(1, time.Minute, p.pass)

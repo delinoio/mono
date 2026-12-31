@@ -14,6 +14,7 @@ import (
 )
 
 func TestLockPermissionsAcrossProcesses(t *testing.T) {
+	t.Parallel()
 	s := Store{Dir: t.TempDir()}
 	run := func(action string) {
 		t.Helper()
@@ -43,7 +44,7 @@ func TestLockPermissionsAcrossProcesses(t *testing.T) {
 	}
 }
 
-func TestHelperCredentialMutation(t *testing.T) {
+func TestHelperCredentialMutation(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process umask.
 	action := os.Getenv("CREDSTORE_TEST_MUTATION")
 	if action == "" {
 		t.Skip("helper process only")
@@ -71,6 +72,7 @@ func TestHelperCredentialMutation(t *testing.T) {
 }
 
 func TestRepairLockPreservesInodeAndExclusion(t *testing.T) {
+	t.Parallel()
 	s := Store{Dir: t.TempDir()}
 	if err := s.Save([]byte("content")); err != nil {
 		t.Fatal(err)
@@ -104,6 +106,7 @@ func TestRepairLockPreservesInodeAndExclusion(t *testing.T) {
 }
 
 func TestLockRejectsSymlink(t *testing.T) {
+	t.Parallel()
 	s := Store{Dir: t.TempDir()}
 	target := filepath.Join(s.Dir, "target")
 	if err := os.WriteFile(target, nil, 0o600); err != nil {

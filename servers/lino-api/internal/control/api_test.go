@@ -76,6 +76,7 @@ func id(t *testing.T) string {
 }
 
 func TestAuthorization(t *testing.T) {
+	t.Parallel()
 	c := client(t, nil)
 	for name, code := range map[string]connect.Code{
 		"invalid": connect.CodeUnauthenticated, "machine": connect.CodePermissionDenied, "wrong-scope": connect.CodePermissionDenied,
@@ -117,6 +118,7 @@ func database(t *testing.T) *pgxpool.Pool {
 }
 
 func TestPersonalAssistant(t *testing.T) {
+	t.Parallel()
 	pool := database(t)
 	c := client(t, pool)
 	ctx := t.Context()
@@ -186,6 +188,7 @@ func TestPersonalAssistant(t *testing.T) {
 }
 
 func TestLeaseRecoveryAndConcurrentEdits(t *testing.T) {
+	t.Parallel()
 	s := store{database(t)}
 	ctx := t.Context()
 	reqID := id(t)
@@ -240,6 +243,7 @@ func TestLeaseRecoveryAndConcurrentEdits(t *testing.T) {
 }
 
 func TestSendMessageFullQueue(t *testing.T) {
+	t.Parallel()
 	s := store{database(t)}
 	c := client(t, s.pool)
 	ctx := t.Context()
@@ -297,6 +301,7 @@ func TestSendMessageFullQueue(t *testing.T) {
 }
 
 func TestUpdateTaskDisallowedAction(t *testing.T) {
+	t.Parallel()
 	s := store{database(t)}
 	c := client(t, s.pool)
 	ctx := t.Context()
@@ -325,6 +330,7 @@ func TestUpdateTaskDisallowedAction(t *testing.T) {
 }
 
 func TestTaskAndBriefing(t *testing.T) {
+	t.Parallel()
 	s := store{database(t)}
 	c := client(t, s.pool)
 	ctx := t.Context()
@@ -362,6 +368,7 @@ func TestTaskAndBriefing(t *testing.T) {
 // The desktop can disconnect after a send. A background scheduler still
 // acquires the owner and forwards the work with delegated credentials.
 func TestBackgroundDispatch(t *testing.T) {
+	t.Parallel()
 	pool := database(t)
 	c := client(t, pool)
 	ctx := t.Context()
@@ -399,6 +406,7 @@ func TestBackgroundDispatch(t *testing.T) {
 }
 
 func TestShareScope(t *testing.T) {
+	t.Parallel()
 	c := client(t, database(t))
 	ctx := t.Context()
 	if _, err := c.SendMessage(ctx, auth("alice", &v1.SendMessageRequest{RequestId: id(t), Text: "Private conversation"})); err != nil {
@@ -431,6 +439,7 @@ func TestShareScope(t *testing.T) {
 }
 
 func TestWorkerDocumentRollsBackWithOwnerState(t *testing.T) {
+	t.Parallel()
 	s := store{database(t)}
 	ctx := t.Context()
 	rollback := errors.New("state update failed")

@@ -11,6 +11,7 @@ import (
 )
 
 func TestSchema(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := t.Context()
 	if err := d.Migrate(ctx); err != nil {
@@ -58,6 +59,7 @@ func TestSchema(t *testing.T) {
 	}
 }
 func TestSessionLock(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := t.Context()
 	id := dbtest.ID(t)

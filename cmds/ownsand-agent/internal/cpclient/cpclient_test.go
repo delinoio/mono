@@ -20,6 +20,7 @@ import (
 )
 
 func TestHTTPClientRedirectPolicy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		origin string
@@ -62,6 +63,7 @@ func TestHTTPClientRedirectPolicy(t *testing.T) {
 }
 
 func TestNewHTTPClientRejectsInvalidOrigin(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		origin string
@@ -91,6 +93,7 @@ func TestNewHTTPClientRejectsInvalidOrigin(t *testing.T) {
 }
 
 func TestNewHTTPClientSelectsHTTP2Transport(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		origin string
 		useTLS bool
@@ -186,6 +189,7 @@ func enrolled(t *testing.T) (*testcp.Server, *Client, string, *identity.Key) {
 const documentedDefaultAuthTimeout = 30 * time.Second
 
 func TestDefaultAuthTimeout(t *testing.T) {
+	t.Parallel()
 	if got := (&Client{}).authTimeout(); got != documentedDefaultAuthTimeout {
 		t.Fatalf("zero AuthTimeout gives %s, want documented %s", got, documentedDefaultAuthTimeout)
 	}
@@ -216,6 +220,7 @@ func (s authRPCStub) ConfirmRemoval(ctx context.Context, _ *connect.Request[owns
 }
 
 func TestAuthRPCDeadlineAttribution(t *testing.T) {
+	t.Parallel()
 	key, _, err := identity.Generate()
 	if err != nil {
 		t.Fatal(err)
@@ -262,6 +267,7 @@ func TestAuthRPCDeadlineAttribution(t *testing.T) {
 }
 
 func TestAuthenticateKeepsExpiredCallerDeadline(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	c := &Client{Agent: authRPCStub{
@@ -310,6 +316,7 @@ func (r *authRPCRecorder) ConfirmRemoval(ctx context.Context, req *connect.Reque
 }
 
 func TestAuthAttemptSharesDeadline(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		procedure string
@@ -364,6 +371,7 @@ func TestAuthAttemptSharesDeadline(t *testing.T) {
 }
 
 func TestAuthenticateEndsWhenTheControlPlaneStalls(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		stall func(*testcp.Server)
@@ -413,6 +421,7 @@ func TestAuthenticateEndsWhenTheControlPlaneStalls(t *testing.T) {
 }
 
 func TestAuthenticateKeepsTheCallerContext(t *testing.T) {
+	t.Parallel()
 	cp, c, id, key := enrolled(t)
 	c.AuthTimeout = time.Hour
 	entered := cp.StallNextAuthenticate()
@@ -451,6 +460,7 @@ func TestAuthenticateKeepsTheCallerContext(t *testing.T) {
 }
 
 func TestAuthenticateUnknownDeviceIsNotATimeout(t *testing.T) {
+	t.Parallel()
 	cp, c, id, key := enrolled(t)
 	cp.Forget(id)
 	_, err := c.Authenticate(context.Background(), id, key, "")
@@ -460,6 +470,7 @@ func TestAuthenticateUnknownDeviceIsNotATimeout(t *testing.T) {
 }
 
 func TestConfirmRemovalEndsWhenTheControlPlaneStalls(t *testing.T) {
+	t.Parallel()
 	cp, c, id, key := enrolled(t)
 	cp.StallNextCreateChallenge()
 	ctx, cancel := boundedContext()
@@ -477,6 +488,7 @@ func TestConfirmRemovalEndsWhenTheControlPlaneStalls(t *testing.T) {
 }
 
 func TestEnrollContextDeadline(t *testing.T) {
+	t.Parallel()
 	c := &Client{}
 	if got := c.EnrollTimeout(); got != documentedDefaultAuthTimeout {
 		t.Fatalf("zero AuthTimeout gives EnrollTimeout %s, want documented %s", got, documentedDefaultAuthTimeout)

@@ -138,6 +138,7 @@ func needPOSIX(t *testing.T) {
 }
 
 func TestToolList(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Config{})
 	res, err := h.session.ListTools(context.Background(), nil)
 	if err != nil {
@@ -188,6 +189,7 @@ func TestToolList(t *testing.T) {
 }
 
 func TestToolArgumentErrors(t *testing.T) {
+	t.Parallel()
 	var clientCalls atomic.Int32
 	h := newHarness(t, Config{Client: func(context.Context) (*sandrun.Client, error) {
 		clientCalls.Add(1)
@@ -228,6 +230,7 @@ func TestToolArgumentErrors(t *testing.T) {
 }
 
 func TestFractionalToolWaits(t *testing.T) {
+	t.Parallel()
 	var clientCalls atomic.Int32
 	h := newHarness(t, Config{Client: func(context.Context) (*sandrun.Client, error) {
 		clientCalls.Add(1)
@@ -261,6 +264,7 @@ func TestFractionalToolWaits(t *testing.T) {
 }
 
 func TestWaitLimit(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Config{})
 	id := h.running()
 	if text, isErr := h.call("wait_session", map[string]any{"session_id": id, "wait_seconds": 51}, nil); !isErr || !strings.HasPrefix(text, "invalid_argument") {
@@ -290,6 +294,7 @@ func TestWaitLimit(t *testing.T) {
 // The fake session stays QUEUED for most of the default wait, so only a call
 // that really waits that long observes RUNNING.
 func TestWaitArguments(t *testing.T) {
+	t.Parallel()
 	// The default SDK poll interval is 2 s, so this is the last poll before
 	// the 50 s deadline.
 	const runningAfter = MaxWait - 2*time.Second
@@ -365,6 +370,7 @@ func (f toolDeadlineTransport) RoundTrip(r *http.Request) (*http.Response, error
 }
 
 func TestErrorMapping(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Config{})
 	if text, isErr := h.call("create_session", map[string]any{"profile": "missing"}, nil); !isErr || !strings.HasPrefix(text, "not_found") {
 		t.Fatalf("missing profile = %q", text)
@@ -436,6 +442,7 @@ func TestErrorMapping(t *testing.T) {
 func fieldMask(paths ...string) *fieldmaskpb.FieldMask { return &fieldmaskpb.FieldMask{Paths: paths} }
 
 func TestCreateSessionRetry(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, Config{})
 	for range 2 {
 		if text, failed := h.call("create_session", map[string]any{"profile": "linux", "client_request_id": "0193a000-0000-7000-8000-000000000001"}, nil); failed {

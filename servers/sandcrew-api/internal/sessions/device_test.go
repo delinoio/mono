@@ -9,6 +9,7 @@ import (
 )
 
 func TestDeviceVisibleOnlyToSessionOwner(t *testing.T) {
+	t.Parallel()
 	const device = "0190f3c4-0000-7000-8000-000000000001"
 	tx := &Tx{Session: &Session{OwnerUserID: "owner", DevState: run.RequestState_REQUEST_STATE_RUNNING}}
 	for _, id := range []string{device, ""} {

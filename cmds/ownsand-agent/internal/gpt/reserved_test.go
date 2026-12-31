@@ -27,6 +27,7 @@ func reservedOf(t *testing.T, f *os.File, lba uint64) uint32 {
 // or the primary header of a grown disk, whose value Write would otherwise copy
 // into both headers.
 func TestFitRejectsNonzeroReservedField(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 14
 	for _, c := range []struct {
 		name      string
@@ -62,6 +63,7 @@ func TestFitRejectsNonzeroReservedField(t *testing.T) {
 // TestFitLeavesReservedFieldZero checks that growing a valid disk leaves the
 // reserved field of both headers zero.
 func TestFitLeavesReservedFieldZero(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 14
 	path := newDisk(t, sectors)
 	if err := os.Truncate(path, 2*sectors*SectorSize); err != nil {
@@ -86,6 +88,7 @@ func TestFitLeavesReservedFieldZero(t *testing.T) {
 // header with a nonzero reserved field does not confirm its sector: Fit grows
 // the table and leaves the bytes of that sector unchanged.
 func TestFitKeepsOldBackupHeaderWithNonzeroReservedField(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 14
 	const oldBackup = sectors - 1
 	path := newDisk(t, sectors)

@@ -16,6 +16,7 @@ import (
 )
 
 func TestVHDGeometry(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		size    int64
 		c       uint16
@@ -36,6 +37,7 @@ func TestVHDGeometry(t *testing.T) {
 }
 
 func TestVHDFooter(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)
 	id := [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 	f := newVHDFooter(2<<30, now, id)
@@ -85,6 +87,7 @@ func TestVHDFooter(t *testing.T) {
 }
 
 func TestMakeFixedVHD(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "disk.vhd")
 	raw := bytes.Repeat([]byte("ext4"), (3<<20)/4)
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
@@ -147,6 +150,7 @@ func TestMakeFixedVHD(t *testing.T) {
 }
 
 func TestMakeFixedVHDLinuxBaseCapacity(t *testing.T) {
+	t.Parallel()
 	// The fixtures use MiB-scale sizes: makeFixedVHD rounds up to vhdAlign
 	// (1 MiB), so these cases cover the same growth and alignment logic as
 	// GiB-scale disks without allocating GiB-scale files on a test volume.
@@ -227,6 +231,7 @@ func writeTestFixedVHD(t *testing.T, path string, dataBytes int64) {
 }
 
 func TestFixedVHDCapacityExcludesFooter(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "disk.vhd")
 	writeTestFixedVHD(t, path, 1<<20)
 	if got, err := fixedVHDCapacity(path); err != nil || got != 1<<20 {
@@ -239,6 +244,7 @@ func TestFixedVHDCapacityExcludesFooter(t *testing.T) {
 }
 
 func TestFixedVHDCapacityRejectsDamagedFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	valid := filepath.Join(dir, "valid.vhd")
 	writeTestFixedVHD(t, valid, 1<<20)
@@ -267,6 +273,7 @@ func TestFixedVHDCapacityRejectsDamagedFiles(t *testing.T) {
 // A VHD of 1 MiB needs 1 GiB: the check rounds the virtual capacity up to
 // whole GiB and compares only the data, not the 512-byte footer.
 func TestCheckSnapshotVHDCapacity(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "disk.vhd")
 	writeTestFixedVHD(t, path, 1<<20)
 	err := checkSnapshotVHDCapacity(path, 0)

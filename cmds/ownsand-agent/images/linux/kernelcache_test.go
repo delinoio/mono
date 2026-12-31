@@ -323,6 +323,7 @@ func writeFailingSHA256Sum(t *testing.T, stub, digest string) {
 }
 
 func TestColdCacheDownloadsAndPublishesOnce(t *testing.T) {
+	t.Parallel()
 	f := newFill(t)
 	body := f.body("good", goodBody)
 	if out, err := f.run(body); err != nil {
@@ -338,6 +339,7 @@ func TestColdCacheDownloadsAndPublishesOnce(t *testing.T) {
 // an option of mkdir, mktemp or mv. The helper runs from the parent of the
 // cache so the path stays relative.
 func TestRelativeCachePathWithLeadingHyphen(t *testing.T) {
+	t.Parallel()
 	f := newFill(t)
 	parent := filepath.Dir(f.cache)
 	f.cache = filepath.Join(parent, "-kernel-cache")
@@ -368,6 +370,7 @@ func TestRelativeCachePathWithLeadingHyphen(t *testing.T) {
 }
 
 func TestValidCachedArchiveIsReusedWithoutDownload(t *testing.T) {
+	t.Parallel()
 	f := newFill(t)
 	// A cache hit never rewrites the archive, so it keeps a restrictive mode.
 	f.seedMode(goodBody, 0o600)
@@ -383,6 +386,7 @@ func TestValidCachedArchiveIsReusedWithoutDownload(t *testing.T) {
 }
 
 func TestCachePathWithNewlineAcceptsUppercaseDigest(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name      string
 		warm      bool
@@ -412,6 +416,7 @@ func TestCachePathWithNewlineAcceptsUppercaseDigest(t *testing.T) {
 }
 
 func TestCachePathWithNewlinePreservesArchiveAfterVerificationFailure(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		body     []byte
@@ -442,6 +447,7 @@ func TestCachePathWithNewlinePreservesArchiveAfterVerificationFailure(t *testing
 }
 
 func TestInvalidCachedArchiveIsReplacedInTheSameRun(t *testing.T) {
+	t.Parallel()
 	f := newFill(t)
 	f.seed([]byte("a truncated archive that an earlier build published"))
 	body := f.body("good", goodBody)
@@ -455,6 +461,7 @@ func TestInvalidCachedArchiveIsReplacedInTheSameRun(t *testing.T) {
 }
 
 func TestChecksumMismatchPublishesNothing(t *testing.T) {
+	t.Parallel()
 	f := newFill(t)
 	body := f.body("bad", []byte("wrong bytes"))
 	out, err := f.run(body)
@@ -471,6 +478,7 @@ func TestChecksumMismatchPublishesNothing(t *testing.T) {
 }
 
 func TestDirectoryAtArchivePathIsRejected(t *testing.T) {
+	t.Parallel()
 	f := newFill(t)
 	sentinel := filepath.Join(f.archive(), "sentinel")
 	if err := os.MkdirAll(f.archive(), 0o755); err != nil {
@@ -513,6 +521,7 @@ func (f *fill) requireObstructingDirectory() {
 // receive the archive. The stub curl creates the directory during the
 // download, which is after the early check and before the rename.
 func TestDirectoryAppearingBeforePublishIsRejected(t *testing.T) {
+	t.Parallel()
 	f := newFill(t)
 	body := f.body("good", goodBody)
 	out, err := f.run(body, "STUB_MKDIR="+f.archive())
@@ -526,6 +535,7 @@ func TestDirectoryAppearingBeforePublishIsRejected(t *testing.T) {
 }
 
 func TestInterruptedCachePublication(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		signal     string
@@ -571,6 +581,7 @@ func TestInterruptedCachePublication(t *testing.T) {
 }
 
 func TestFailedDownloadLeavesTheCacheUntouched(t *testing.T) {
+	t.Parallel()
 	f := newFill(t)
 	stale := []byte("a stale archive")
 	f.seed(stale)
@@ -584,6 +595,7 @@ func TestFailedDownloadLeavesTheCacheUntouched(t *testing.T) {
 }
 
 func TestFetchKernelSourceCancelsActiveDownload(t *testing.T) {
+	t.Parallel()
 	for _, tc := range downloadInterruptions {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -702,6 +714,7 @@ func startStageCreationStub(t *testing.T, f *fill, extraEnv []string, extraFiles
 // stage behind. The helper installs its handlers before it creates the stage,
 // so Bash runs the EXIT cleanup once mktemp returns.
 func TestFetchKernelSourceInterruptedDuringStageCreationLeavesNoStage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		signal syscall.Signal
@@ -772,6 +785,7 @@ func TestFetchKernelSourceInterruptedDuringStageCreationLeavesNoStage(t *testing
 }
 
 func TestOverlappingColdFillsBothEndWithTheVerifiedArchive(t *testing.T) {
+	t.Parallel()
 	f := newFill(t)
 	body := f.body("good", goodBody)
 	barrier := t.TempDir()
@@ -798,6 +812,7 @@ func TestOverlappingColdFillsBothEndWithTheVerifiedArchive(t *testing.T) {
 }
 
 func TestFailedFillNeverReplacesAnArchiveAnotherFillPublished(t *testing.T) {
+	t.Parallel()
 	f := newFill(t)
 	good := f.body("good", goodBody)
 	bad := f.body("bad", []byte("wrong bytes"))

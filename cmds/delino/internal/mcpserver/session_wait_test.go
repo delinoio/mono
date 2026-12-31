@@ -28,6 +28,7 @@ import (
 )
 
 func TestWaitSessionDeadline(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		waitSeconds   *int

@@ -13,6 +13,7 @@ import (
 )
 
 func TestUnambiguousSocketUID(t *testing.T) {
+	t.Parallel()
 	const (
 		fullMap  = "         0          0 4294967295\n"
 		splitMap = "         0       1000 4294966295\n4294966295          0       1000\n"
@@ -52,6 +53,7 @@ func TestUnambiguousSocketUID(t *testing.T) {
 }
 
 func TestScanTCPOwner(t *testing.T) {
+	t.Parallel()
 	const (
 		header = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
 		row    = "   4: %s %s %s 00000000:00000000 00:00000000 00000000  %s  0 %s 1 0000000000000000 20 4 30 10 -1\n"
@@ -93,6 +95,7 @@ func TestScanTCPOwner(t *testing.T) {
 }
 
 func TestLookupTCPOwnerLoopback(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux TCP socket table required")
 	}

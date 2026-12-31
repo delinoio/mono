@@ -81,6 +81,7 @@ func assertRequestRecord(t *testing.T, record map[string]any, method, path strin
 }
 
 func TestNewServerLogsRequestRejectedForUnsupportedExpectation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		request string
@@ -132,6 +133,7 @@ func TestNewServerLogsRequestRejectedForUnsupportedExpectation(t *testing.T) {
 // the answer of the real net/http server for each Expect value, which guards
 // the observer's copy of the net/http rejection rule.
 func TestNewServerExpectationVariantsMatchNetHTTP(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		expect     string // header lines, each ending in CRLF
@@ -199,6 +201,7 @@ func readResponse(t *testing.T, conn net.Conn, reader *bufio.Reader) (int, strin
 }
 
 func TestNewServerKeepAliveSequenceEndingInRejectionLogsEveryRequestOnce(t *testing.T) {
+	t.Parallel()
 	const get = "GET /healthz HTTP/1.1\r\nHost: test\r\n\r\n"
 	const reject = "GET /missing HTTP/1.1\r\nHost: test\r\nExpect: a-pony\r\n\r\n"
 
@@ -288,6 +291,7 @@ func postWithBody(body string) string {
 }
 
 func TestNewServerRejectionAfterRequestBodiesLogsEveryRequestOnce(t *testing.T) {
+	t.Parallel()
 	const reject = "GET /missing HTTP/1.1\r\nHost: test\r\nExpect: a-pony\r\n\r\n"
 	for _, tc := range []struct {
 		name  string
@@ -318,6 +322,7 @@ func TestNewServerRejectionAfterRequestBodiesLogsEveryRequestOnce(t *testing.T) 
 // observer logs a rejection only when net/http sends the 417: a request parsed
 // from the pipeline that the server never reads must not be logged.
 func TestNewServerDoesNotLogRequestsThatNetHTTPNeverReaches(t *testing.T) {
+	t.Parallel()
 	const reject = "GET /missing HTTP/1.1\r\nHost: test\r\nExpect: a-pony\r\n\r\n"
 	t.Run("after a request that closes the connection", func(t *testing.T) {
 		addr, logs := startRequestLogServer(t)
@@ -399,6 +404,7 @@ func TestNewServerDoesNotLogRequestsThatNetHTTPNeverReaches(t *testing.T) {
 }
 
 func TestNewServerOversizedHeadIsRejectedWithoutAnHTTPRequestRecord(t *testing.T) {
+	t.Parallel()
 	addr, logs := startRequestLogServer(t)
 	head := "GET /healthz HTTP/1.1\r\nHost: test\r\nExpect: a-pony\r\nX-Fill: " + strings.Repeat("a", server.MaxHeaderBytes+8192) + "\r\n\r\n"
 	conn := dialRaw(t, addr)
@@ -414,6 +420,7 @@ func TestNewServerOversizedHeadIsRejectedWithoutAnHTTPRequestRecord(t *testing.T
 }
 
 func TestNewServerSetsObserverContract(t *testing.T) {
+	t.Parallel()
 	srv := newServer(http.NotFoundHandler(), newTestLogger())
 	if srv.ConnContext == nil {
 		t.Error("ConnContext is nil; the request logger cannot tell dispatched requests from rejected ones")
@@ -429,6 +436,7 @@ func TestNewServerSetsObserverContract(t *testing.T) {
 // (it never sent 100 Continue, so it does not read the body), so a rejection
 // pipelined behind it is never reached and must not be logged.
 func TestNewServerSupportedExpectationWithBodyIsHandledNormally(t *testing.T) {
+	t.Parallel()
 	addr, logs := startRequestLogServer(t)
 	request := "POST /healthz HTTP/1.1\r\nHost: test\r\nExpect: 100-continue\r\nContent-Length: 4\r\n\r\nbody"
 	reject := "GET /missing HTTP/1.1\r\nHost: test\r\nExpect: a-pony\r\n\r\n"

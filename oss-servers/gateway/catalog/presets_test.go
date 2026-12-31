@@ -11,6 +11,7 @@ import (
 )
 
 func TestEveryListingIsSearchable(t *testing.T) {
+	t.Parallel()
 	rows, err := csv.NewReader(strings.NewReader(snapshot)).ReadAll()
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +44,7 @@ func TestEveryListingIsSearchable(t *testing.T) {
 }
 
 func TestNormalizeSources(t *testing.T) {
+	t.Parallel()
 	got := Search("  GOOGLE AI STUDIO  ")
 	if len(got) != 1 || got[0].ID != "gemini" || len(got[0].Listings) != 3 {
 		t.Fatalf("unexpected aliases: %+v", got)
@@ -53,6 +55,7 @@ func TestNormalizeSources(t *testing.T) {
 }
 
 func TestSetupCoverage(t *testing.T) {
+	t.Parallel()
 	ready := 0
 	manual := false
 	for _, p := range Search("") {
@@ -80,6 +83,7 @@ func TestSetupCoverage(t *testing.T) {
 }
 
 func TestSetupAliases(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ query, id, baseURL, path string }{
 		{"google-ai-studio", "gemini", "https://generativelanguage.googleapis.com", "/v1beta/models/{model}:generateContent"},
 		{"anthropic", "anthropic", "https://api.anthropic.com", "/v1/messages"},

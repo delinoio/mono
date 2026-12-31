@@ -46,7 +46,7 @@ func holdWithoutDeleteShare(t *testing.T, path string) (release func()) {
 	return release
 }
 
-func TestWindowsCredentialReadSerializesReplacement(t *testing.T) {
+func TestWindowsCredentialReadSerializesReplacement(t *testing.T) { //nolint:paralleltest // Not parallel: replaces tryLockFileFn.
 	s := Store{Dir: t.TempDir()}
 	old, next := []byte("old credentials"), []byte("new credentials")
 	if err := s.Save(old); err != nil {
@@ -130,7 +130,7 @@ func TestWindowsCredentialReadSerializesReplacement(t *testing.T) {
 	assertUserOnlyDACL(t, s.Path())
 }
 
-func TestWindowsLoadWaitsForStoreLock(t *testing.T) {
+func TestWindowsLoadWaitsForStoreLock(t *testing.T) { //nolint:paralleltest // Not parallel: replaces tryLockFileFn.
 	s := savedStore(t)
 	unlock, err := s.lock()
 	if err != nil {
@@ -207,6 +207,7 @@ func assertUserOnlyDACL(t *testing.T, path string) {
 }
 
 func TestReadFileRetriesSharingViolation(t *testing.T) {
+	t.Parallel()
 	s := savedStore(t)
 	attempts := 0
 	got, err := readFileRetry(context.Background(), time.Time{}, s.Path(), func(path string) ([]byte, error) {
@@ -229,6 +230,7 @@ func TestReadFileRetriesSharingViolation(t *testing.T) {
 }
 
 func TestReadFileRetryStopsAtFirstLimit(t *testing.T) {
+	t.Parallel()
 	sharingErr := &os.PathError{Op: "open", Path: FileName, Err: windows.ERROR_SHARING_VIOLATION}
 	for _, tc := range []struct {
 		name           string
@@ -273,6 +275,7 @@ func TestReadFileRetryStopsAtFirstLimit(t *testing.T) {
 }
 
 func TestReadFileRetryKeepsSharingErrorWhenResultIsLate(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		sharingErr := &os.PathError{Op: "open", Path: FileName, Err: windows.ERROR_SHARING_VIOLATION}
 		deadline := time.Now().Add(2 * replaceRetryInterval)
@@ -292,6 +295,7 @@ func TestReadFileRetryKeepsSharingErrorWhenResultIsLate(t *testing.T) {
 }
 
 func TestWindowsLoadContextSingleAttempt(t *testing.T) {
+	t.Parallel()
 	s := savedStore(t)
 	path, err := windows.UTF16PtrFromString(s.Path())
 	if err != nil {
@@ -336,6 +340,7 @@ func TestWindowsLoadContextSingleAttempt(t *testing.T) {
 }
 
 func TestWindowsLoadContextBoundsLockWait(t *testing.T) {
+	t.Parallel()
 	s := savedStore(t)
 	unlock, err := s.lock()
 	if err != nil {
@@ -385,7 +390,7 @@ func savedStore(t *testing.T) Store {
 	return s
 }
 
-func TestDeleteRetriesUntilHandleIsReleased(t *testing.T) {
+func TestDeleteRetriesUntilHandleIsReleased(t *testing.T) { //nolint:paralleltest // Not parallel: replaces removeRetryTimeout.
 	s := savedStore(t)
 	release := holdWithoutDeleteShare(t, s.Path())
 	sleeps := 0
@@ -406,7 +411,7 @@ func TestDeleteRetriesUntilHandleIsReleased(t *testing.T) {
 	}
 }
 
-func TestDeleteReturnsLastErrorAfterTimeout(t *testing.T) {
+func TestDeleteReturnsLastErrorAfterTimeout(t *testing.T) { //nolint:paralleltest // Not parallel: replaces removeRetryTimeout.
 	s := savedStore(t)
 	holdWithoutDeleteShare(t, s.Path())
 	stubRemoveRetry(t, 20*time.Millisecond, func(time.Duration) {})
@@ -428,14 +433,14 @@ func TestDeleteReturnsLastErrorAfterTimeout(t *testing.T) {
 	unlock()
 }
 
-func TestRemoveFileMissingFileIsSuccess(t *testing.T) {
+func TestRemoveFileMissingFileIsSuccess(t *testing.T) { //nolint:paralleltest // Not parallel: replaces removeRetryTimeout.
 	stubRemoveRetry(t, time.Hour, func(time.Duration) { t.Error("must not pause") })
 	if err := removeFile(t.TempDir() + `\absent.json`); err != nil {
 		t.Fatalf("a missing file is success: %v", err)
 	}
 }
 
-func TestRemoveFileOtherErrorReturnsImmediately(t *testing.T) {
+func TestRemoveFileOtherErrorReturnsImmediately(t *testing.T) { //nolint:paralleltest // Not parallel: replaces removeRetryTimeout.
 	stubRemoveRetry(t, time.Hour, func(time.Duration) { t.Error("must not pause") })
 	// A path with an invalid character fails with an error that is neither
 	// transient nor not-exist.
@@ -461,6 +466,7 @@ func transientAfter(start time.Time, calls *[]time.Duration, succeedOn int) func
 }
 
 func TestRetryTransientStopsAtDeadline(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		firstCall time.Duration // elapsed time when the first attempt fails
@@ -496,6 +502,7 @@ func TestRetryTransientStopsAtDeadline(t *testing.T) {
 }
 
 func TestRetryTransientCapsWaitAtRemainingBudget(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var pauses []time.Duration
 		sleep := func(d time.Duration) {
@@ -521,6 +528,7 @@ func TestRetryTransientCapsWaitAtRemainingBudget(t *testing.T) {
 }
 
 func TestRetryTransientRetriesWithTimeLeft(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var calls []time.Duration
 		err := retryTransient(replaceRetryTimeout, time.Sleep, transientAfter(time.Now(), &calls, 3))
@@ -534,6 +542,7 @@ func TestRetryTransientRetriesWithTimeLeft(t *testing.T) {
 }
 
 func TestRetryTransientNonTransientErrorReturnsAtOnce(t *testing.T) {
+	t.Parallel()
 	want := errors.New("other")
 	calls := 0
 	err := retryTransient(time.Hour, func(time.Duration) { t.Error("must not pause") }, func() error {

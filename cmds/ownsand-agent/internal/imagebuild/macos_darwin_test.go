@@ -98,6 +98,7 @@ func (g *firstBootGuest) Serve(ctx context.Context, stream *connect.BidiStream[o
 }
 
 func TestMacOSImageFirstBootShutdown(t *testing.T) {
+	t.Parallel()
 	const guestOS = ownsandv1.GuestOs_GUEST_OS_MACOS
 	// Keep the expected sequence independent of the builder's command list.
 	wantCommands := [][]string{
@@ -207,6 +208,7 @@ func TestMacOSImageFirstBootShutdown(t *testing.T) {
 }
 
 func TestMacOSImageProvisioningCommandFailures(t *testing.T) {
+	t.Parallel()
 	const guestOS = ownsandv1.GuestOs_GUEST_OS_MACOS
 	const (
 		detectHardware = "/usr/sbin/networksetup"
@@ -402,8 +404,7 @@ func holdRestoreImageSeams(t *testing.T) <-chan restoreImageCheckpoint {
 	return started
 }
 
-func TestDownloadRestoreImageHonorsCancelDuringLookup(t *testing.T) {
-	//nolint:paralleltest // Not parallel: the test replaces package-level native call seams.
+func TestDownloadRestoreImageHonorsCancelDuringLookup(t *testing.T) { //nolint:paralleltest // Not parallel: replaces package-level native call seams.
 	started := holdRestoreImageSeams(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	errc := make(chan error, 1)
@@ -428,8 +429,7 @@ func TestDownloadRestoreImageHonorsCancelDuringLookup(t *testing.T) {
 	}
 }
 
-func TestBuildAndInstallMacOSHonorsCancelDuringRestoreImageLoad(t *testing.T) {
-	//nolint:paralleltest // Not parallel: the test replaces package-level native call seams.
+func TestBuildAndInstallMacOSHonorsCancelDuringRestoreImageLoad(t *testing.T) { //nolint:paralleltest // Not parallel: replaces package-level native call seams.
 	started := holdRestoreImageSeams(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	build := t.TempDir()
@@ -459,8 +459,7 @@ func TestBuildAndInstallMacOSHonorsCancelDuringRestoreImageLoad(t *testing.T) {
 	}
 }
 
-func TestBuildAndInstallMacOSPropagatesOrdinaryRestoreImageLoadError(t *testing.T) {
-	//nolint:paralleltest // Not parallel: the test replaces package-level native call seams.
+func TestBuildAndInstallMacOSPropagatesOrdinaryRestoreImageLoadError(t *testing.T) { //nolint:paralleltest // Not parallel: replaces package-level native call seams.
 	orig := loadRestoreImageFromPath
 	t.Cleanup(func() { loadRestoreImageFromPath = orig })
 	want := errors.New("bad restore image")

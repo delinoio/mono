@@ -120,6 +120,7 @@ func stderr(frames []*ownsandv1.DataFrame) string {
 // swapped the two would replay output or skip it, so the offsets are asserted
 // on the request itself: the final output of an exec alone cannot show them.
 func TestExecReattachCarriesTheSavedOutputOffsets(t *testing.T) {
+	t.Parallel()
 	guest := &scriptedGuest{}
 	e := newEnvWith(t, envOptions{wrap: func(m *sandboxes.Manager) ops.Sandboxes {
 		return &faultySandboxes{Manager: m, wrap: func(guestclient.Dialer) guestclient.Dialer {

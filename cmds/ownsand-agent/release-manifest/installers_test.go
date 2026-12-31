@@ -16,7 +16,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/update"
 )
 
-func TestInstallersShareSignatureAndNeverReplaceUpdateAssets(t *testing.T) {
+func TestInstallersShareSignatureAndNeverReplaceUpdateAssets(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	f := newFixture(t)
 	dir := f.artifacts(t, "bin", "binary", PlatformDarwinArm64, PlatformWindowsAmd64, PlatformWindowsArm64)
 	out := filepath.Join(f.dir, "manifest.json")
@@ -78,7 +78,7 @@ func TestInstallersShareSignatureAndNeverReplaceUpdateAssets(t *testing.T) {
 	}
 }
 
-func TestMacOSInstallerKeepsOtherUpdateBinaries(t *testing.T) {
+func TestMacOSInstallerKeepsOtherUpdateBinaries(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	f := newFixture(t)
 	dir := f.artifacts(t, "bin", "binary", PlatformDarwinArm64, PlatformWindowsAmd64)
 	out := filepath.Join(f.dir, "manifest.json")

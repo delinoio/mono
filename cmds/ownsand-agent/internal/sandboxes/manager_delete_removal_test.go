@@ -17,6 +17,7 @@ import (
 )
 
 func TestDeleteRefusesUnknownAndTrackedSandboxesDuringRemoval(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, time.Hour).GetSandboxId()
 	unknown := e.createCmd(1, time.Hour, time.Hour).GetSandboxId()
@@ -48,6 +49,7 @@ func TestDeleteRefusesUnknownAndTrackedSandboxesDuringRemoval(t *testing.T) {
 }
 
 func TestDeleteRechecksAdmissionAfterWaitingForSandboxCommand(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		removing bool
@@ -109,6 +111,7 @@ func TestDeleteRechecksAdmissionAfterWaitingForSandboxCommand(t *testing.T) {
 }
 
 func TestRemoveAllWaitsForAdmittedDeleteBeforeWipe(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, time.Hour).GetSandboxId()
 	sb := e.m.sandboxes[id]

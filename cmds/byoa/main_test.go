@@ -76,7 +76,7 @@ func runApp(t *testing.T, input string, arguments ...string) (code int, stdout, 
 	return code, out.String(), diagnostics.String()
 }
 
-func TestUsageErrors(t *testing.T) {
+func TestUsageErrors(t *testing.T) { //nolint:paralleltest // Not parallel: runApp changes the process environment.
 	for _, arguments := range [][]string{
 		{}, {"unknown"}, {"status", "extra"}, {"login"}, {"logout"}, {"run"}, {"run", " "}, {"serve"}, {"serve", "--stdio", "extra"},
 		{"status", "--agent-path", "unknown=/a"}, {"run", "--model", "--x", "prompt"},
@@ -92,7 +92,7 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
-func TestUnknownAgentIsAUsageError(t *testing.T) {
+func TestUnknownAgentIsAUsageError(t *testing.T) { //nolint:paralleltest // Not parallel: runApp changes the process environment.
 	for _, arguments := range [][]string{
 		{"run", "--agent", "bogus", "prompt"}, {"login", "bogus"}, {"logout", "bogus"},
 	} {
@@ -103,7 +103,7 @@ func TestUnknownAgentIsAUsageError(t *testing.T) {
 	}
 }
 
-func TestRunAcceptsTheSessionIDsOfTheProtocol(t *testing.T) {
+func TestRunAcceptsTheSessionIDsOfTheProtocol(t *testing.T) { //nolint:paralleltest // Not parallel: byoatest.Use changes the process environment.
 	path := byoatest.Use(t, "claude")
 	run := func(flag string, length int) (int, string) {
 		code, _, stderr := runApp(t, "", "run", "--auto-approve", "--agent", "claude-code", "--agent-path", "claude-code="+path,
@@ -122,7 +122,7 @@ func TestRunAcceptsTheSessionIDsOfTheProtocol(t *testing.T) {
 	}
 }
 
-func TestHelpShowsTheDefaultLogLevelOfTheCommand(t *testing.T) {
+func TestHelpShowsTheDefaultLogLevelOfTheCommand(t *testing.T) { //nolint:paralleltest // Not parallel: runApp changes the process environment.
 	for command, level := range map[string]string{"serve": "INFO", "run": "WARN"} {
 		if _, _, stderr := runApp(t, "", command, "--help"); !strings.Contains(stderr, "(default "+level+")") {
 			t.Errorf("%s: stderr %q", command, stderr)
@@ -130,7 +130,7 @@ func TestHelpShowsTheDefaultLogLevelOfTheCommand(t *testing.T) {
 	}
 }
 
-func TestStatusHelpDescribesTheJSONOutput(t *testing.T) {
+func TestStatusHelpDescribesTheJSONOutput(t *testing.T) { //nolint:paralleltest // Not parallel: runApp changes the process environment.
 	_, _, stderr := runApp(t, "", "status", "--help")
 	if !strings.Contains(stderr, "print the status of each agent as JSON") {
 		t.Errorf("stderr %q", stderr)
@@ -138,7 +138,7 @@ func TestStatusHelpDescribesTheJSONOutput(t *testing.T) {
 }
 
 // The release build rejects an executable that prints anything else.
-func TestVersionPrintsOnlyTheVersion(t *testing.T) {
+func TestVersionPrintsOnlyTheVersion(t *testing.T) { //nolint:paralleltest // Not parallel: runApp changes the process environment.
 	for _, argument := range []string{"version", "--version"} {
 		if code, stdout, stderr := runApp(t, "", argument); code != exitOK || stdout != version.Version+"\n" || stderr != "" {
 			t.Errorf("%s: code %d, stdout %q, stderr %q", argument, code, stdout, stderr)
@@ -146,7 +146,7 @@ func TestVersionPrintsOnlyTheVersion(t *testing.T) {
 	}
 }
 
-func TestInterruptedCommandExitsWith130(t *testing.T) {
+func TestInterruptedCommandExitsWith130(t *testing.T) { //nolint:paralleltest // Not parallel: byoatest.Use changes the process environment.
 	path := byoatest.Use(t, "claude")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -161,7 +161,7 @@ func TestInterruptedCommandExitsWith130(t *testing.T) {
 	}
 }
 
-func TestStatusListsAllAgents(t *testing.T) {
+func TestStatusListsAllAgents(t *testing.T) { //nolint:paralleltest // Not parallel: byoatest.Use changes the process environment.
 	path := byoatest.Use(t, "claude")
 	code, stdout, stderr := runApp(t, "", "status", "--agent-path", "claude-code="+path)
 	if code != exitOK || stderr != "" {
@@ -178,14 +178,14 @@ func TestStatusListsAllAgents(t *testing.T) {
 	}
 }
 
-func TestLoginNamesTheCommandOfTheAgent(t *testing.T) {
+func TestLoginNamesTheCommandOfTheAgent(t *testing.T) { //nolint:paralleltest // Not parallel: runApp changes the process environment.
 	code, _, stderr := runApp(t, "", "login", "claude-code")
 	if code != exitFailure || !strings.Contains(stderr, "claude auth login") {
 		t.Fatalf("code %d, stderr %q", code, stderr)
 	}
 }
 
-func TestRunPrintsAnswerAndRejectsWithoutTerminal(t *testing.T) {
+func TestRunPrintsAnswerAndRejectsWithoutTerminal(t *testing.T) { //nolint:paralleltest // Not parallel: byoatest.Use changes the process environment.
 	path := byoatest.Use(t, "claude")
 	code, stdout, stderr := runApp(t, "say \x1b[31mthis", "run", "--agent", "claude-code", "--agent-path", "claude-code="+path, "--dir", t.TempDir(), "-")
 	if code != exitOK || stdout != "say [31mthis\nfalse\n" {
@@ -202,6 +202,7 @@ func TestRunPrintsAnswerAndRejectsWithoutTerminal(t *testing.T) {
 }
 
 func TestIsTerminalRejectsRedirectedNullDevice(t *testing.T) {
+	t.Parallel()
 	const child = "BYOA_TEST_REDIRECTED_NULL_DEVICE"
 	if os.Getenv(child) == "1" {
 		if isTerminal(os.Stdin) || isTerminal(os.Stderr) {
@@ -244,7 +245,7 @@ func TestIsTerminalRejectsRedirectedNullDevice(t *testing.T) {
 	}
 }
 
-func TestServeEndsNormallyWhenNobodyReadsStdout(t *testing.T) {
+func TestServeEndsNormallyWhenNobodyReadsStdout(t *testing.T) { //nolint:paralleltest // Not parallel: byoatest.Use changes the process environment.
 	command := exec.Command(byoatest.Use(t, "byoa"), "serve", "--stdio")
 	stdin, err := command.StdinPipe()
 	if err != nil {
@@ -268,6 +269,7 @@ func TestServeEndsNormallyWhenNobodyReadsStdout(t *testing.T) {
 }
 
 func TestRunStopsWhileItReadsThePrompt(t *testing.T) {
+	t.Parallel()
 	stdin, open, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -359,6 +361,7 @@ func (s *screen) expect(want string) {
 const question = "Select an option: "
 
 func TestOverlappingRequestsKeepTheirDescriptions(t *testing.T) {
+	t.Parallel()
 	input, keyboard := io.Pipe()
 	defer keyboard.Close()
 	s := newScreen(t, input)
@@ -393,6 +396,7 @@ func TestOverlappingRequestsKeepTheirDescriptions(t *testing.T) {
 }
 
 func TestLineWithoutAQuestionAnswersNothing(t *testing.T) {
+	t.Parallel()
 	input, keyboard := io.Pipe()
 	s := newScreen(t, input)
 	s.request("1", "yes")
@@ -420,6 +424,7 @@ func TestLineWithoutAQuestionAnswersNothing(t *testing.T) {
 }
 
 func TestLineTypedBeforeTheFirstQuestionAnswersNothing(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		early string
 		// later is typed while the question is open. Without it the input ends.
@@ -464,6 +469,7 @@ func TestLineTypedBeforeTheFirstQuestionAnswersNothing(t *testing.T) {
 }
 
 func TestWithoutAnInputEachRequestIsDescribedAndRejected(t *testing.T) {
+	t.Parallel()
 	s := newScreen(t, nil)
 	s.request("1", "yes")
 	s.request("2", "yes")
@@ -493,6 +499,7 @@ func (d permissionDriver) Run(_ context.Context, _ agent.RunRequest, sink agent.
 }
 
 func TestRunWithoutAUserEnds(t *testing.T) {
+	t.Parallel()
 	allow := &byoav1.PermissionOption{OptionId: "yes", Kind: byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE}
 	reject := &byoav1.PermissionOption{OptionId: "no", Kind: byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE}
 	for name, test := range map[string]struct {
@@ -517,6 +524,7 @@ func TestRunWithoutAUserEnds(t *testing.T) {
 }
 
 func TestPermissionDescribesTheCompleteAction(t *testing.T) {
+	t.Parallel()
 	var output bytes.Buffer
 	printer := &printer{app: &app{stdout: io.Discard, stderr: &output}, agent: "Agent"}
 	printer.permission(&byoav1.PermissionRequest{Reason: "why", ToolCall: &byoav1.ToolCall{
@@ -531,6 +539,7 @@ func TestPermissionDescribesTheCompleteAction(t *testing.T) {
 }
 
 func TestPermissionShowsEachPathOnce(t *testing.T) {
+	t.Parallel()
 	diff := &byoav1.FileDiff{Path: "/a"}
 	for name, test := range map[string]struct {
 		call *byoav1.ToolCall
@@ -550,6 +559,7 @@ func TestPermissionShowsEachPathOnce(t *testing.T) {
 }
 
 func TestToolCallReportsDirectoryFactsAfterItsStatus(t *testing.T) {
+	t.Parallel()
 	var output bytes.Buffer
 	printer := &printer{app: &app{stdout: io.Discard, stderr: &output}, agent: "Agent"}
 	toolCall := func(directory string, outside bool) *byoav1.RunEvent {
@@ -568,6 +578,7 @@ func TestToolCallReportsDirectoryFactsAfterItsStatus(t *testing.T) {
 }
 
 func TestToolCallReportsDirectoryFactsOnCompletedUpdate(t *testing.T) {
+	t.Parallel()
 	var output bytes.Buffer
 	printer := &printer{app: &app{stdout: io.Discard, stderr: &output}, agent: "Agent"}
 	printer.event(&byoav1.RunEvent{Event: &byoav1.RunEvent_ToolCall{ToolCall: &byoav1.ToolCall{
@@ -588,6 +599,7 @@ func TestToolCallReportsDirectoryFactsOnCompletedUpdate(t *testing.T) {
 }
 
 func TestAgentTextCannotControlTheTerminal(t *testing.T) {
+	t.Parallel()
 	// The labels and names come from the agent.
 	hostile := "Reject\x1b[2K\r\n  2) Allow\u009b1A"
 	const want = "Reject[2K   2) Allow1A"
@@ -616,6 +628,7 @@ func TestAgentTextCannotControlTheTerminal(t *testing.T) {
 }
 
 func TestAgentNamesMatchDrivers(t *testing.T) {
+	t.Parallel()
 	drivers := (&app{}).drivers(byoatest.Log())
 	if len(drivers) != len(agentNames) || len(drivers) != len(byoav1.Agent_name)-1 {
 		t.Fatalf("%d drivers, %d names, %d agents in the protocol", len(drivers), len(agentNames), len(byoav1.Agent_name)-1)

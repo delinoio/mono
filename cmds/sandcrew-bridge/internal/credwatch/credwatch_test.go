@@ -17,6 +17,7 @@ import (
 )
 
 func TestCheckReportsContentChangesOnly(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
 		t.Fatal(err)
@@ -57,6 +58,7 @@ func TestCheckReportsContentChangesOnly(t *testing.T) {
 }
 
 func TestCheckFindsARewriteWithTheSameTimeAndSize(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
 		t.Fatal(err)
@@ -83,6 +85,7 @@ func TestCheckFindsARewriteWithTheSameTimeAndSize(t *testing.T) {
 }
 
 func TestRunReportsTheFirstErrorOnce(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "auth.json")
 	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
@@ -112,6 +115,7 @@ func TestRunReportsTheFirstErrorOnce(t *testing.T) {
 }
 
 func TestRunReportsAChangeSinceNew(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
 		t.Fatal(err)
@@ -137,6 +141,7 @@ func TestRunReportsAChangeSinceNew(t *testing.T) {
 }
 
 func TestRunChecksAfterNotifications(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
 		t.Fatal(err)
@@ -204,6 +209,7 @@ func TestRunChecksAfterNotifications(t *testing.T) {
 }
 
 func TestRunSkipsPollsAndDiscardsReadsDuringSettling(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		initial := state{exists: true, digest: sha256.Sum256([]byte("initial"))}
 		partial := state{exists: true, digest: sha256.Sum256([]byte("partial"))}
@@ -269,6 +275,7 @@ func TestRunSkipsPollsAndDiscardsReadsDuringSettling(t *testing.T) {
 }
 
 func TestRunConfirmsPollChangeWhenNotificationsAreActive(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := &Watcher{path: "auth.json", debounce: Debounce}
 		events := make(chan fsnotify.Event)
@@ -310,6 +317,7 @@ func TestRunConfirmsPollChangeWhenNotificationsAreActive(t *testing.T) {
 }
 
 func TestRunPollsWhenNotificationsAreUnavailable(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "missing-at-start")
 	path := filepath.Join(dir, "auth.json")
 	w, err := New(path, time.Millisecond)
@@ -360,6 +368,7 @@ func failOpen(fail *bool, err error) func(string) (*os.File, error) {
 }
 
 func TestNewTreatsAnOpenNotExistAsAbsent(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
 		t.Fatal(err)
@@ -382,6 +391,7 @@ func TestNewTreatsAnOpenNotExistAsAbsent(t *testing.T) {
 }
 
 func TestCheckKeepsTheLastDigestWhenOpenNotExist(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
 		t.Fatal(err)
@@ -412,6 +422,7 @@ func TestCheckKeepsTheLastDigestWhenOpenNotExist(t *testing.T) {
 }
 
 func TestRunDoesNotReportAnOpenNotExist(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
 		t.Fatal(err)
@@ -434,6 +445,7 @@ func TestRunDoesNotReportAnOpenNotExist(t *testing.T) {
 }
 
 func TestOpenPermissionErrorStillFails(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
 		t.Fatal(err)
@@ -462,6 +474,7 @@ func TestOpenPermissionErrorStillFails(t *testing.T) {
 // A change that Run still holds in its quiet period when its context ends is
 // not recorded, so the next Check reports it once with the next revision.
 func TestCheckReportsAChangeThatRunDiscardedAtStop(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
 		t.Fatal(err)
@@ -516,6 +529,7 @@ func TestCheckReportsAChangeThatRunDiscardedAtStop(t *testing.T) {
 // report it as an extra content change (revision 21 after 20 contents).
 // A one-byte write replaces the content in one step for every reader.
 func TestCheckRunsSafelyWhileRunIsActive(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(path, []byte{'a'}, 0o600); err != nil {
 		t.Fatal(err)
@@ -578,6 +592,7 @@ func overwriteInPlace(path string, content []byte) error {
 }
 
 func TestCheckFinalSkipsIncompleteContent(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "auth.json")
 	write := func(content string) {
 		t.Helper()
@@ -614,6 +629,7 @@ func TestCheckFinalSkipsIncompleteContent(t *testing.T) {
 // CheckFinal reports through ReadFailure.Reported whether its failing period
 // was reported already, so the caller writes one report per period.
 func TestCheckFinalTellsWhetherAFailingPeriodWasReported(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(path, []byte(`{"tokens":"one"}`), 0o600); err != nil {
 		t.Fatal(err)

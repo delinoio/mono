@@ -21,6 +21,7 @@ func isMacOSGuestLimitError(entry *ownsandv1.SandboxStateEntry, err error) bool 
 }
 
 func TestIsMacOSGuestLimitError(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		entry *ownsandv1.SandboxStateEntry

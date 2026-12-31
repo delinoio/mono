@@ -22,6 +22,7 @@ import (
 )
 
 func TestLauncherSkipsCanceledPayloadStart(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	ops := windowsPayloadProcessOps()
@@ -37,6 +38,7 @@ func TestLauncherSkipsCanceledPayloadStart(t *testing.T) {
 }
 
 func TestLauncherSkipsCanceledNativeProcessCreation(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	ops := windowsPayloadProcessOps()
@@ -56,6 +58,7 @@ func TestLauncherSkipsCanceledNativeProcessCreation(t *testing.T) {
 }
 
 func TestHandlerStopsDuringPayloadPreparation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		cmd  svc.Cmd
@@ -155,6 +158,7 @@ func TestLauncherStopsPayloadProcess(t *testing.T) {
 		case <-time.After(30 * time.Second):
 			t.Fatal("the payload did not receive the console interrupt")
 		}
+		return
 	case "launcher":
 		t.Setenv(role, "payload")
 		ctx, stop := context.WithCancel(t.Context())
@@ -178,16 +182,17 @@ func TestLauncherStopsPayloadProcess(t *testing.T) {
 		if err != nil || code != exitOK {
 			t.Fatalf("stop the payload: code %d, error %v", code, err)
 		}
-	default:
-		t.Setenv(role, "launcher")
-		t.Setenv(readyPath, filepath.Join(t.TempDir(), "ready"))
-		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-		defer cancel()
-		child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestLauncherStopsPayloadProcess$")
-		child.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS}
-		if output, err := child.CombinedOutput(); err != nil {
-			t.Fatalf("launch and stop a payload: %v\n%s", err, output)
-		}
+		return
+	}
+
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestLauncherStopsPayloadProcess$")
+	child.Env = append(os.Environ(), role+"=launcher", readyPath+"="+filepath.Join(t.TempDir(), "ready"))
+	child.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS}
+	if output, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("launch and stop a payload: %v\n%s", err, output)
 	}
 }
 
@@ -198,6 +203,7 @@ func stubbornPayloadArgs(ready string) []string {
 }
 
 func TestServicePayloadFixture(t *testing.T) {
+	t.Parallel()
 	args := flag.Args()
 	if len(args) != 2 || args[0] != stubbornPayloadFixture {
 		t.Skip("run as a child of the Windows launcher tests")
@@ -224,6 +230,7 @@ func TestServicePayloadFixture(t *testing.T) {
 // exited before the console interrupt keeps its own exit code, both while the
 // waiter has not yet returned and after it has returned.
 func TestLauncherReportsPayloadExitedBeforeStopSignal(t *testing.T) {
+	t.Parallel()
 	const launcherRole = "ownsand-test-exited-launcher"
 	const payloadRole = "ownsand-test-exited-payload"
 	const payloadCode = 7
@@ -331,6 +338,7 @@ func waitForPayloadFixture(ctx context.Context, ready string) error {
 }
 
 func TestLauncherForcedStopWaitsForPayloadExit(t *testing.T) {
+	t.Parallel()
 	args := flag.Args()
 	if len(args) != 2 || args[0] != "ownsand-test-forced-stop" {
 		// The launcher attaches to the child's console. Keep the parent test
@@ -380,6 +388,7 @@ func TestLauncherForcedStopWaitsForPayloadExit(t *testing.T) {
 }
 
 func TestHandlerCompletesAfterPayloadTerminationFails(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		command   svc.Cmd
@@ -604,6 +613,7 @@ func newSyntheticPayload(t *testing.T, exitsOnTermination bool) *syntheticPayloa
 }
 
 func TestLauncherReportsUnconfirmedPayloadExitAfterTermination(t *testing.T) {
+	t.Parallel()
 	p := newSyntheticPayload(t, false)
 	// Cancel from the start hook so that the launcher enters the stop path
 	// with a running payload.
@@ -659,6 +669,7 @@ func TestLauncherReportsUnconfirmedPayloadExitAfterTermination(t *testing.T) {
 }
 
 func TestLauncherKeepsPromptExitAfterTermination(t *testing.T) {
+	t.Parallel()
 	p := newSyntheticPayload(t, true)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -691,6 +702,7 @@ func TestLauncherKeepsPromptExitAfterTermination(t *testing.T) {
 // an observed exit and keeps only the stop error. The job handle is closed
 // once in each case.
 func TestLauncherReportsFailedWaitAfterTermination(t *testing.T) {
+	t.Parallel()
 	waitErr := errors.New("synthetic wait failure")
 	exitCodeErr := &payloadExitCodeError{err: errors.New("synthetic exit code failure")}
 	for _, tc := range []struct {

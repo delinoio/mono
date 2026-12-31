@@ -14,6 +14,7 @@ import (
 )
 
 func TestPublishManifestLast(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Linux release workflow")
 	}

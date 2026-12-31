@@ -60,6 +60,7 @@ func (u *updateRecorder) UpdateRunnerProfile(_ context.Context, req *connect.Req
 // TestProfileUpdateMask checks that each update sends only the fields named
 // by flags and makes no GetRunnerProfile call.
 func TestProfileUpdateMask(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	rec := &updateRecorder{current: &sandrunv1.RunnerProfile{
 		RunnerProfileId: "p1", Resources: &sandrunv1.Resources{VcpuCount: 4, MemoryMib: 8192, DiskGib: 64},
@@ -171,6 +172,7 @@ func TestProfileUpdateMask(t *testing.T) {
 // images and states the Windows limit, and that a supported base image still
 // reaches the service.
 func TestProfileWindowsBaseImage(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	rec := &updateRecorder{current: &sandrunv1.RunnerProfile{RunnerProfileId: "p1"}}
 	path, h := sandrunv1connect.NewRunnerProfileServiceHandler(rec)

@@ -34,6 +34,7 @@ func dialObserved(t *testing.T, addr string) net.Conn {
 // HTTP/1.0 connection from the first value only, so the flag alone must not
 // stop the observer: the 417 still gets exactly one http_request record.
 func TestObserverKeepsObservingWhenOnlyTheCloseFlagIsSet(t *testing.T) {
+	t.Parallel()
 	const (
 		first = "GET /first HTTP/1.0\r\nHost: t\r\nConnection: keep-alive\r\nConnection: close\r\n\r\n"
 		pony  = "GET /missing HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
@@ -330,6 +331,7 @@ func (c splitConn) Read(p []byte) (int, error) {
 // splits them. The second case forces a split at the head boundary below that
 // read to prove it.
 func TestObserverLogsNoRejectionBehindARealClose(t *testing.T) {
+	t.Parallel()
 	const (
 		firstHead = "GET /a HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n"
 		request   = firstHead + "GET /b HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"

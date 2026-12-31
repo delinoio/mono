@@ -31,6 +31,7 @@ import (
 )
 
 func TestCheckWindowsResources(t *testing.T) {
+	t.Parallel()
 	m := images.Metadata{GuestOS: ownsandv1.GuestOs_GUEST_OS_WINDOWS, MinimumCPUCount: 2, MinimumMemoryMiB: 2048}
 	for _, tc := range []struct {
 		vcpu int32
@@ -45,6 +46,7 @@ func TestCheckWindowsResources(t *testing.T) {
 }
 
 func TestWindowsOutboundUnsupported(t *testing.T) {
+	t.Parallel()
 	r := &Runtime{opts: Options{WindowsImage: t.TempDir()}}
 	_, err := r.Create(t.Context(), vmruntime.Spec{
 		GuestOS: ownsandv1.GuestOs_GUEST_OS_WINDOWS, NetworkMode: ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND,
@@ -114,7 +116,7 @@ func windowsGenerationFixture(t *testing.T) (*Runtime, vmruntime.Spec, vmCreateO
 	return r, spec, ops, reachedHCS
 }
 
-func TestWindowsBaseImageGeneration(t *testing.T) {
+func TestWindowsBaseImageGeneration(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	r, spec, ops, reachedHCS := windowsGenerationFixture(t)
 	base := r.opts.WindowsImage
 	writeWindowsGeneration(t, base, images.WindowsDisk, "A", 1, 2048)
@@ -183,7 +185,7 @@ func TestWindowsBaseImageGeneration(t *testing.T) {
 	}
 }
 
-func TestWindowsBaseImageGenerationRecoveryAndCopyFailure(t *testing.T) {
+func TestWindowsBaseImageGenerationRecoveryAndCopyFailure(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	r, spec, ops, reachedHCS := windowsGenerationFixture(t)
 	base := r.opts.WindowsImage
 	if _, err := r.createVM(t.Context(), spec, ops); !errors.Is(err, vmruntime.ErrUnsupported) || !strings.Contains(err.Error(), "base image is not built") {
@@ -228,7 +230,7 @@ func TestWindowsBaseImageGenerationRecoveryAndCopyFailure(t *testing.T) {
 	}
 }
 
-func TestWindowsBaseImageGenerationCancellationAndSnapshot(t *testing.T) {
+func TestWindowsBaseImageGenerationCancellationAndSnapshot(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	r, spec, ops, reachedHCS := windowsGenerationFixture(t)
 	base := r.opts.WindowsImage
 	writeWindowsGeneration(t, base, images.WindowsDisk, "B", 2, 4096)
@@ -274,7 +276,7 @@ func TestWindowsBaseImageGenerationCancellationAndSnapshot(t *testing.T) {
 // image and a snapshot. The runtime rejects it as unsupported before it
 // creates the VM directory, copies a disk, grows a disk or creates a compute
 // system, and a request at exactly the limit still reaches the compute system.
-func TestWindowsDiskAboveVHDXLimit(t *testing.T) {
+func TestWindowsDiskAboveVHDXLimit(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	for _, source := range []string{"base image", "snapshot"} {
 		t.Run(source, func(t *testing.T) {
 			r, spec, ops, reachedHCS := windowsGenerationFixture(t)
@@ -324,7 +326,7 @@ func TestWindowsDiskAboveVHDXLimit(t *testing.T) {
 // copy and before it grows the disk, grants VM access or creates a compute
 // system, and removes the VM directory. Fixed and dynamic disks still reach the
 // compute system.
-func TestWindowsSnapshotRejectsDifferencingDisk(t *testing.T) {
+func TestWindowsSnapshotRejectsDifferencingDisk(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	for _, source := range []string{"base image", "snapshot"} {
 		t.Run(source, func(t *testing.T) {
 			r, spec, ops, reachedHCS := windowsGenerationFixture(t)
@@ -388,7 +390,7 @@ func TestWindowsSnapshotRejectsDifferencingDisk(t *testing.T) {
 
 // TestWindowsDiskTypeCheckError reports a failed type query without growing
 // the disk and removes the VM directory.
-func TestWindowsDiskTypeCheckError(t *testing.T) {
+func TestWindowsDiskTypeCheckError(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	r, spec, ops, _ := windowsGenerationFixture(t)
 	spec.Snapshot = &vmruntime.SnapshotSource{Dir: filepath.Join(r.opts.VMsDir, "snapshot")}
 	writeWindowsGeneration(t, spec.Snapshot.Dir, snapWindowsDisk, "A", 1, 2048)
@@ -408,6 +410,7 @@ func TestWindowsDiskTypeCheckError(t *testing.T) {
 }
 
 func TestSyncGuestClock(t *testing.T) {
+	t.Parallel()
 	noop := func(context.Context, *vm) {}
 	newVM := func() *vm { return &vm{exited: make(chan struct{})} }
 
@@ -466,6 +469,7 @@ func holdBuildLock(t *testing.T, dir string) (release func()) {
 }
 
 func TestWindowsImageCheckDefersWhileInstallHoldsLocks(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "windows")
 	r := &Runtime{opts: Options{WindowsImage: dir}}
 	// Between the two renames of an install: no canonical directory and the
@@ -488,6 +492,7 @@ func TestWindowsImageCheckDefersWhileInstallHoldsLocks(t *testing.T) {
 }
 
 func TestWindowsImageCheckConfirmedFailuresKeepTheirDetail(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		setup func(t *testing.T, dir string)
@@ -523,6 +528,7 @@ func TestWindowsImageCheckConfirmedFailuresKeepTheirDetail(t *testing.T) {
 }
 
 func TestWindowsImageCheckCancellationNeverReportsMissingImage(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "windows")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -532,7 +538,7 @@ func TestWindowsImageCheckCancellationNeverReportsMissingImage(t *testing.T) {
 	}
 }
 
-func TestCapabilitiesDefersWindowsImageWithoutDroppingGuestOS(t *testing.T) {
+func TestCapabilitiesDefersWindowsImageWithoutDroppingGuestOS(t *testing.T) { //nolint:paralleltest // Not parallel: replaces processElevated.
 	stubInventory(t, nil, nil, nil)
 	origElevated := processElevated
 	processElevated = func() bool { return true }
@@ -563,7 +569,7 @@ func TestCapabilitiesDefersWindowsImageWithoutDroppingGuestOS(t *testing.T) {
 // TestCapabilitiesDefersWindowsImageWhenHCSCheckFails checks that a failed HCS
 // check keeps the deferral marker: without it the agent reads the unsampled
 // image as a missing one.
-func TestCapabilitiesDefersWindowsImageWhenHCSCheckFails(t *testing.T) {
+func TestCapabilitiesDefersWindowsImageWhenHCSCheckFails(t *testing.T) { //nolint:paralleltest // Not parallel: replaces processElevated.
 	for _, tc := range []struct {
 		name     string
 		elevated bool
@@ -619,7 +625,7 @@ func capabilityCheck(caps vmruntime.Capabilities, id string) *ownsandv1.Hypervis
 	return nil
 }
 
-func TestCapabilitiesWindowsGuestDependsOnHostArchitecture(t *testing.T) {
+func TestCapabilitiesWindowsGuestDependsOnHostArchitecture(t *testing.T) { //nolint:paralleltest // Not parallel: replaces processElevated.
 	stubInventory(t, nil, nil, nil)
 	origElevated := processElevated
 	processElevated = func() bool { return true }
@@ -667,7 +673,7 @@ func TestCapabilitiesWindowsGuestDependsOnHostArchitecture(t *testing.T) {
 	}
 }
 
-func TestCreateWindowsOnUnsupportedHostStopsBeforeDiskPreparation(t *testing.T) {
+func TestCreateWindowsOnUnsupportedHostStopsBeforeDiskPreparation(t *testing.T) { //nolint:paralleltest // Not parallel: replaces windowsHostMachine.
 	probeErr := errors.New("probe broke")
 	for _, tc := range []struct {
 		name        string
@@ -709,7 +715,7 @@ func TestCreateWindowsOnUnsupportedHostStopsBeforeDiskPreparation(t *testing.T) 
 	}
 }
 
-func TestHyperVCheckCanceledStartsNoEnumeration(t *testing.T) {
+func TestHyperVCheckCanceledStartsNoEnumeration(t *testing.T) { //nolint:paralleltest // Not parallel: replaces hcsLoadFunc.
 	origLoad, origEnum := hcsLoadFunc, enumerateSystemsFunc
 	enumerated := 0
 	hcsLoadFunc = func() error { return nil }
@@ -726,7 +732,7 @@ func TestHyperVCheckCanceledStartsNoEnumeration(t *testing.T) {
 	}
 }
 
-func TestHyperVCheckPassesTheProbeContextToTheEnumeration(t *testing.T) {
+func TestHyperVCheckPassesTheProbeContextToTheEnumeration(t *testing.T) { //nolint:paralleltest // Not parallel: replaces hcsLoadFunc.
 	origLoad, origEnum := hcsLoadFunc, enumerateSystemsFunc
 	hcsLoadFunc = func() error { return nil }
 	t.Cleanup(func() { hcsLoadFunc, enumerateSystemsFunc = origLoad, origEnum })
@@ -841,6 +847,7 @@ func (f *clockGuestFixture) waitClosed(t *testing.T) {
 // existing warning and lets a live create go on, and that an ended create
 // context is reported by syncGuestClock.
 func TestSetGuestClockClosesTheSocketAfterATimeout(t *testing.T) {
+	t.Parallel()
 	t.Run("clock-only timeout keeps the create going", func(t *testing.T) {
 		f := newClockGuestFixture(t)
 		var logs strings.Builder

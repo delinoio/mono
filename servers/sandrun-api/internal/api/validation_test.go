@@ -13,6 +13,7 @@ import (
 )
 
 func TestDefinedEnum(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		number int32
 		valid  bool

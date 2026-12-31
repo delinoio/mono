@@ -44,6 +44,7 @@ func closeOnCleanup(t *testing.T, log *Log) func() error {
 }
 
 func TestSequenceAndOffsetsAcrossReopen(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	var stdout bytes.Buffer
 	log, err := Open(path, Options{Stdout: &stdout})
@@ -154,6 +155,7 @@ func TestRecoveryWarnsWithoutMalformedEventContents(t *testing.T) {
 }
 
 func TestPartialLastLineIsTerminated(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	log, err := Open(path, Options{})
 	if err != nil {
@@ -239,7 +241,7 @@ func (w *countingWriter) count() int {
 // The two tests below count the writer goroutines of the whole process, so
 // they do not run in parallel with other tests.
 
-func TestFailedTerminationLeavesNoStdoutWriter(t *testing.T) {
+func TestFailedTerminationLeavesNoStdoutWriter(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	if err := os.WriteFile(path, []byte(`{"sequence":"1","inpu`), 0o600); err != nil {
 		t.Fatal(err)
@@ -261,7 +263,7 @@ func TestFailedTerminationLeavesNoStdoutWriter(t *testing.T) {
 	}
 }
 
-func TestTerminatedLogEndsItsStdoutWriterOnClose(t *testing.T) {
+func TestTerminatedLogEndsItsStdoutWriterOnClose(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	const partial = `{"sequence":"1","inpu`
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	if err := os.WriteFile(path, []byte(partial), 0o600); err != nil {
@@ -294,6 +296,7 @@ func TestTerminatedLogEndsItsStdoutWriterOnClose(t *testing.T) {
 }
 
 func TestCompleteLastEventWithoutNewlineCounts(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	log, err := Open(path, Options{})
 	if err != nil {
@@ -357,6 +360,7 @@ func (f *flakyFile) Sync() error  { f.syncs++; return nil }
 func (f *flakyFile) Close() error { return nil }
 
 func TestRetriedAppendContinuesAPartialWrite(t *testing.T) {
+	t.Parallel()
 	file := &flakyFile{failures: 2, limit: 5}
 	log, err := Open(filepath.Join(t.TempDir(), "events.jsonl"), Options{
 		OpenFile:   func(string) (File, error) { return file, nil },
@@ -374,6 +378,7 @@ func TestRetriedAppendContinuesAPartialWrite(t *testing.T) {
 }
 
 func TestFailedAppendWritesTheFailureToStdout(t *testing.T) {
+	t.Parallel()
 	file := &flakyFile{failures: 100, limit: 0}
 	var stdout bytes.Buffer
 	log, err := Open(filepath.Join(t.TempDir(), "events.jsonl"), Options{
@@ -400,6 +405,7 @@ func TestFailedAppendWritesTheFailureToStdout(t *testing.T) {
 }
 
 func TestTurnEndedIsSynced(t *testing.T) {
+	t.Parallel()
 	file := &flakyFile{}
 	log, err := Open(filepath.Join(t.TempDir(), "events.jsonl"), Options{OpenFile: func(string) (File, error) { return file, nil }})
 	if err != nil {
@@ -416,6 +422,7 @@ func TestTurnEndedIsSynced(t *testing.T) {
 }
 
 func TestStdoutOnlyEventsRepeatTheLastSequence(t *testing.T) {
+	t.Parallel()
 	file := &flakyFile{}
 	var stdout bytes.Buffer
 	log, err := Open(filepath.Join(t.TempDir(), "events.jsonl"), Options{Stdout: &stdout, OpenFile: func(string) (File, error) { return file, nil }})
@@ -435,6 +442,7 @@ func TestStdoutOnlyEventsRepeatTheLastSequence(t *testing.T) {
 }
 
 func TestAgentExitedSealsBothOutputsUntilReopen(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	var stdout bytes.Buffer
 	log, err := Open(path, Options{Stdout: &stdout})
@@ -480,6 +488,7 @@ func TestAgentExitedSealsBothOutputsUntilReopen(t *testing.T) {
 }
 
 func TestEncodeFailureChangesNoState(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	var stdout bytes.Buffer
 	log, err := Open(path, Options{Stdout: &stdout})
@@ -566,6 +575,7 @@ func failedLog(t *testing.T, file *recordingFile, logs *bytes.Buffer) *Log {
 }
 
 func TestCloseSyncsEarlierEventsAfterAnAppendFailure(t *testing.T) {
+	t.Parallel()
 	file := &recordingFile{}
 	log := failedLog(t, file, &bytes.Buffer{})
 	sequence, offset := log.LastSequence(), log.offset
@@ -592,6 +602,7 @@ func TestCloseSyncsEarlierEventsAfterAnAppendFailure(t *testing.T) {
 }
 
 func TestCloseOfACleanFailedLogDoesNotSync(t *testing.T) {
+	t.Parallel()
 	file := &recordingFile{}
 	log := failedLog(t, file, &bytes.Buffer{})
 	log.Sync()
@@ -608,6 +619,7 @@ func TestCloseOfACleanFailedLogDoesNotSync(t *testing.T) {
 }
 
 func TestCloseStillClosesAfterAFailedSync(t *testing.T) {
+	t.Parallel()
 	file := &recordingFile{syncErr: errors.New("sync broke")}
 	var logs bytes.Buffer
 	log := failedLog(t, file, &logs)
@@ -623,6 +635,7 @@ func TestCloseStillClosesAfterAFailedSync(t *testing.T) {
 }
 
 func TestSyncedAppendFailsUntilTheLogParentIsSynced(t *testing.T) {
+	t.Parallel()
 	file := &recordingFile{}
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	var stdout bytes.Buffer

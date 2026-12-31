@@ -22,6 +22,7 @@ const remoteBlockedSinceMigration = 16
 // and that the status write of the previous release, which does not know
 // the column, still works and leaves it NULL.
 func TestRemoteBlockedSinceMigrationKeepsStatusRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, remoteBlockedSinceMigration-1))
 	if err != nil {

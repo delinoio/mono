@@ -17,7 +17,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 )
 
-func TestImageBuildInputPreflight(t *testing.T) {
+func TestImageBuildInputPreflight(t *testing.T) { //nolint:paralleltest // Not parallel: clearAgentEnv changes the process environment.
 	clearAgentEnv(t)
 	root := t.TempDir()
 	write := func(name string, data []byte) string {
@@ -184,7 +184,7 @@ func windowsImageBuildTestPE(machine uint16) []byte {
 	return pe
 }
 
-func TestImageBuildRefusedBeforeOpeningStore(t *testing.T) {
+func TestImageBuildRefusedBeforeOpeningStore(t *testing.T) { //nolint:paralleltest // Not parallel: clearAgentEnv changes the process environment.
 	if runtime.GOOS != "windows" {
 		t.Skip("requires Windows image build support to reach the store")
 	}
@@ -235,7 +235,7 @@ func TestImageBuildRefusedBeforeOpeningStore(t *testing.T) {
 	}
 }
 
-func TestInstallLinuxImageFromLocalStore(t *testing.T) {
+func TestInstallLinuxImageFromLocalStore(t *testing.T) { //nolint:paralleltest // Not parallel: clearAgentEnv changes the process environment.
 	clearAgentEnv(t)
 	state := filepath.Join(t.TempDir(), "agent")
 	args := []string{"image", "install", "--state-dir", state, "--no-color"}

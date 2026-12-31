@@ -165,6 +165,7 @@ func appliedLogVersions(t *testing.T, logs *bytes.Buffer) []int64 {
 }
 
 func TestMigrateLogsCommittedVersionsWhenFinalVersionReadFails(t *testing.T) {
+	t.Parallel()
 	// Start at version 9: the fixture migrates a fresh database before the
 	// test can inject the failure.
 	want := embeddedMigrationVersions(t)[9:]
@@ -195,6 +196,7 @@ func TestMigrateLogsCommittedVersionsWhenFinalVersionReadFails(t *testing.T) {
 }
 
 func TestMigrateLogsEachAppliedVersionOnce(t *testing.T) {
+	t.Parallel()
 	want := embeddedMigrationVersions(t)
 	d := openAtVersion9(t)
 

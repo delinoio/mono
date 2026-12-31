@@ -83,6 +83,7 @@ func (m manual) reportRefresh() {
 }
 
 func TestOrganizationCodexRequiresAPIKey(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	set := func(kind pb.VendorCredentialKind, value string) *pb.SetVendorCredentialRequest {
 		return &pb.SetVendorCredentialRequest{OrganizationId: e.org, Scope: organizationScope, Vendor: codex, Kind: kind, Value: []byte(value)}
@@ -122,6 +123,7 @@ func TestOrganizationCodexRequiresAPIKey(t *testing.T) {
 }
 
 func TestInvalidCredentialScopeCannotReachGuest(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	c := e.manual()
 	id := e.setOrganizationKey()
@@ -166,8 +168,8 @@ func TestInvalidCredentialScopeCannotReachGuest(t *testing.T) {
 	}
 }
 
-func TestCredentialRefresh(t *testing.T) {
-	e := newEnv(t).setup()
+func TestCredentialRefresh(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
+	e := newEnv(t, captureDefaultLogs).setup()
 	c := e.manual()
 	orgKey := e.setOrganizationKey()
 	ciphertext := e.ciphertext(orgKey)
@@ -240,6 +242,7 @@ func TestCredentialRefresh(t *testing.T) {
 }
 
 func TestRepeatedCredentialRefreshDiagnosticsAreThrottled(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	e.options.Timing.BackoffMin, e.options.Timing.BackoffMax = 40*time.Millisecond, 160*time.Millisecond
 	c := e.manual()
@@ -293,6 +296,7 @@ func TestRepeatedCredentialRefreshDiagnosticsAreThrottled(t *testing.T) {
 // The last refresh comes directly before the exit, whose end deletes the
 // sandbox with the file.
 func TestRefreshBeforeExit(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	c := e.manual()
 	e.setCodex(alice, token("user"))
@@ -310,6 +314,7 @@ func TestRefreshBeforeExit(t *testing.T) {
 
 // A user replacement always wins against a refresh of an older session.
 func TestConcurrentReplacement(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	c := e.manual()
 	e.setCodex(alice, token("user"))
@@ -336,8 +341,8 @@ func TestConcurrentReplacement(t *testing.T) {
 
 func reconciling(e *env) { recovering(e); e.options.Intervals.Recover = time.Hour }
 
-func TestReconcile(t *testing.T) {
-	e := newEnv(t).setup()
+func TestReconcile(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
+	e := newEnv(t, captureDefaultLogs).setup()
 	c := e.manual()
 	// Carol leaves with data of every kind, and only the settings name bob.
 	keep, _ := e.idleSession(c)
@@ -408,6 +413,7 @@ func TestReconcile(t *testing.T) {
 
 // A dev session that SandRun already ended needs no call.
 func TestReconcileEndedSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, m := e.idleSession(e.manual())
 	m.g.End(devFailed, 7)
@@ -423,8 +429,8 @@ func TestReconcileEndedSession(t *testing.T) {
 }
 
 // The human who set an organization API key stays its reconciliation subject.
-func TestReconcileUpdater(t *testing.T) {
-	e := newEnv(t)
+func TestReconcileUpdater(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
+	e := newEnv(t, captureDefaultLogs)
 	e.setOrganizationKey()
 	e.stop()
 	reconciling(e)

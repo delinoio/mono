@@ -150,6 +150,7 @@ func assertServeJoinsStatsHelper(t *testing.T, gate *statsGate, done <-chan erro
 }
 
 func TestServeReadErrorReleasesResources(t *testing.T) {
+	t.Parallel()
 	sentinel := errors.New("socket fault")
 	pc := newCleanupPacketConn(sentinel)
 	s, gate := newGatedCleanupServer(t)
@@ -184,6 +185,7 @@ func TestServeReadErrorReleasesResources(t *testing.T) {
 }
 
 func TestServeCancelReleasesBlockedRead(t *testing.T) {
+	t.Parallel()
 	const waitTimeout = 5 * time.Second
 	pc := newCleanupPacketConn(nil)
 	// Release the read during teardown if Serve failed to close the connection.
@@ -255,6 +257,7 @@ func (h *blockingHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *blockingHandler) WithGroup(string) slog.Handler      { return h }
 
 func TestServeReadErrorReturnsWhileStatsSinkBlocks(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		sentinel := errors.New("socket fault")
 		pc := &failingReadConn{
@@ -308,6 +311,7 @@ func enqueueBindingRequests(pc *fakePacketConn, count int) {
 // count, and must not keep Serve from closing the socket and returning within
 // the join bound once its context ends.
 func TestServeAnswersNextRequestWhileSendErrorSinkBlocks(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		pc := newFakePacketConn()
 		pc.failWrites = 1
@@ -358,6 +362,7 @@ func TestServeAnswersNextRequestWhileSendErrorSinkBlocks(t *testing.T) {
 // records wait for it; further send-failure records are dropped, and every
 // failure still counts.
 func TestServeBoundsSendFailureLoggingWhileSinkBlocks(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const failures = 10
 		pc := newFakePacketConn()
@@ -409,6 +414,7 @@ func TestServeBoundsSendFailureLoggingWhileSinkBlocks(t *testing.T) {
 
 // With a working sink, a failed send still logs its debug record.
 func TestServeLogsSendFailureDebugRecord(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		pc := newFakePacketConn()
 		pc.failWrites = 1

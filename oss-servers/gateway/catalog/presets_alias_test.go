@@ -9,6 +9,7 @@ import (
 )
 
 func TestSearchByAliasName(t *testing.T) {
+	t.Parallel()
 	for alias, id := range aliases {
 		for _, query := range []string{alias, "  " + strings.ToUpper(alias) + "  "} {
 			if !slices.ContainsFunc(Search(query), func(p Preset) bool { return p.ID == id }) {

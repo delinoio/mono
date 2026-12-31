@@ -88,6 +88,7 @@ func TestConnectRPC(t *testing.T) {
 }
 
 func TestDeniedActionDoesNotExposeInput(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-ID", "req-2")
 		w.WriteHeader(http.StatusForbidden)
@@ -102,6 +103,7 @@ func TestDeniedActionDoesNotExposeInput(t *testing.T) {
 }
 
 func TestRejectRedirectAndInvalidResult(t *testing.T) {
+	t.Parallel()
 	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusOK} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != executePath {
@@ -156,6 +158,7 @@ func TestSafeInputs(t *testing.T) {
 }
 
 func TestTextResultsPreservePrecisionAndOrder(t *testing.T) {
+	t.Parallel()
 	var output bytes.Buffer
 	err := (options{}).display(&output, []byte(`[{"Name":"A","Budget":9007199254740993},{"Name":"B"}]`))
 	if err != nil || output.String() != "[1]\nBudget: 9007199254740993\nName: A\n[2]\nName: B\n" {
@@ -166,6 +169,7 @@ func TestTextResultsPreservePrecisionAndOrder(t *testing.T) {
 // Format characters are invisible or reorder text in a terminal. They must
 // never reach text output from any depth of a server result.
 func TestTextResultsEscapeNestedValues(t *testing.T) {
+	t.Parallel()
 	// The server can send these characters literally or as escapes, and it can
 	// format a nested value over several lines.
 	const hidden = "\u202e\u200b\u007f\u009b\u00a0\U000e0001"
@@ -219,7 +223,7 @@ func TestTextResultsEscapeNestedValues(t *testing.T) {
 
 // Run the command's real entry point in a subprocess so exit status and
 // separate output streams are tested without compiling a second binary.
-func TestCLIProcess(t *testing.T) {
+func TestCLIProcess(t *testing.T) { //nolint:paralleltest // Not parallel: replaces os.Args.
 	if os.Getenv("DELINO_GATEWAY_CLI_TEST_CHILD") == "1" {
 		os.Args = []string{"delino-gateway", "rpc", "policy.get", "--json"}
 		Main(version)
@@ -259,6 +263,7 @@ func TestCLIProcess(t *testing.T) {
 }
 
 func TestHelpAndInputDiagnostics(t *testing.T) {
+	t.Parallel()
 	// Cloud rejects a personal sign-in without the organization.
 	output, err := command(t, "", nil, "help")
 	if err != nil || !strings.Contains(output, "DELINO_GATEWAY_CLOUD_ORGANIZATION_ID") {
@@ -271,6 +276,7 @@ func TestHelpAndInputDiagnostics(t *testing.T) {
 }
 
 func TestSizeLimitFailures(t *testing.T) {
+	t.Parallel()
 	var refused *rpcFailure
 	_, err := readInput("-", strings.NewReader(`{"A":"`+strings.Repeat("a", inputLimit)+`"}`))
 	if !errors.As(err, &refused) || refused.code != "resource_exhausted" || !strings.Contains(err.Error(), "64 MiB") {

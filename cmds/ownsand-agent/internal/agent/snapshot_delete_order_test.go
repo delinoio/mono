@@ -104,6 +104,7 @@ func waitForSnapshotGate(t *testing.T, entered <-chan struct{}) {
 }
 
 func TestCreateReceivedAfterDeleteIsNotCanceledOnSameChannel(t *testing.T) {
+	t.Parallel()
 	for _, afterPublish := range []bool{false, true} {
 		name := "before_capture"
 		if afterPublish {
@@ -189,6 +190,7 @@ func TestCreateReceivedAfterDeleteIsNotCanceledOnSameChannel(t *testing.T) {
 }
 
 func TestDeleteSnapshotReceiptKeepsChannelResponsiveDuringCleanup(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	gate := snapshotDeleteLogGate{entered: make(chan struct{}, 1), release: make(chan struct{})}
@@ -250,6 +252,7 @@ func TestDeleteSnapshotReceiptKeepsChannelResponsiveDuringCleanup(t *testing.T) 
 // snapshot inventory only when a channel opens, so a copy that survived the
 // delete would stay until a reconnect.
 func TestDeleteSnapshotReceivedAfterCreateCancelsCreateOnSameChannel(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	rt := &gatedPauseRuntime{entered: make(chan struct{}), release: make(chan struct{})}
@@ -310,6 +313,7 @@ func TestDeleteSnapshotReceivedAfterCreateCancelsCreateOnSameChannel(t *testing.
 }
 
 func TestWaitForPauseEntryReportsResultAndTimeout(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	rt := &gatedPauseRuntime{entered: make(chan struct{}), release: make(chan struct{})}
@@ -329,6 +333,7 @@ func TestWaitForPauseEntryReportsResultAndTimeout(t *testing.T) {
 }
 
 func TestUnpublishedSnapshotAfterStagingWithFailedCleanup(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"delete and retry", "delete and restart", "cancel and retry"} {
 		t.Run(scenario, func(t *testing.T) {
 			cp := testcp.New(t)

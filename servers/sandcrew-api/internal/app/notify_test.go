@@ -18,6 +18,7 @@ import (
 )
 
 func TestSubscriptions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	c := e.as(alice).push
 	if got := call(t, c.GetWebPushConfig, &pb.GetWebPushConfigRequest{}).VapidPublicKey; got != e.config.VAPID.PublicKey {
@@ -57,6 +58,7 @@ func TestSubscriptions(t *testing.T) {
 }
 
 func TestNotifications(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	c := e.manual()
 	e.subscribe(alice)
@@ -116,8 +118,8 @@ func TestNotifications(t *testing.T) {
 }
 
 // No content reaches the logs, the metrics or the analytics events.
-func TestNoContentLeaks(t *testing.T) {
-	e := newEnv(t).setup()
+func TestNoContentLeaks(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
+	e := newEnv(t, captureDefaultLogs).setup()
 	c := e.manual()
 	secret := call(t, e.as(alice).creds.SetSessionSecret, &pb.SetSessionSecretRequest{OrganizationId: e.org, Name: "CANARY_NAME", Value: "canary-secret"}).Secret
 	e.subscribe(alice)

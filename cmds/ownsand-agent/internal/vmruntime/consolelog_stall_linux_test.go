@@ -20,6 +20,7 @@ import (
 // must not log a failure when it ends because of the close. The stall is a
 // write to a FIFO that is not drained, once its pipe buffer is full.
 func TestCappedLogCloseDoesNotWaitForStalledWrite(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "console.log")
 	if err := unix.Mkfifo(path, 0o600); err != nil {
 		t.Fatalf("mkfifo: %v", err)
@@ -131,6 +132,7 @@ func openGatedLog(t *testing.T, path string, limit int64) (log *CappedLog, enter
 // starts counts against the cap of the file: it completes after the later
 // opening used its share, and the file still ends at the cap.
 func TestCappedLogStalledWriteOfEarlierOpeningCountsAgainstCap(t *testing.T) {
+	t.Parallel()
 	const limit = 150_000
 	path := filepath.Join(t.TempDir(), "firecracker.log")
 	first, entered, release := openGatedLog(t, path, limit)
@@ -188,6 +190,7 @@ func TestCappedLogStalledWriteOfEarlierOpeningCountsAgainstCap(t *testing.T) {
 // Control: when the write of the earlier opening completes before the next
 // opening, the file keeps its prefix and the next opening adds only the rest.
 func TestCappedLogCompletedWriteOfEarlierOpeningKeepsSequentialCap(t *testing.T) {
+	t.Parallel()
 	const limit = 150_000
 	path := filepath.Join(t.TempDir(), "firecracker.log")
 	first, entered, release := openGatedLog(t, path, limit)
@@ -230,6 +233,7 @@ func TestCappedLogCompletedWriteOfEarlierOpeningKeepsSequentialCap(t *testing.T)
 // stale size would erase the reservation of the finished write and the next
 // opening would spend the same headroom again.
 func TestCappedLogOpeningSamplesTheSizeAfterAnEarlierWriteSettles(t *testing.T) {
+	t.Parallel()
 	const limit = 150_000
 	path := filepath.Join(t.TempDir(), "firecracker.log")
 	first, entered, release := openGatedLog(t, path, limit)

@@ -12,6 +12,7 @@ import (
 )
 
 func TestRequestStateFilterCompactsAfterValidatingEveryState(t *testing.T) {
+	t.Parallel()
 	states := make([]sandrunv1.RequestState, 100_001)
 	for i := range states {
 		states[i] = sandrunv1.RequestState_REQUEST_STATE_QUEUED
@@ -32,6 +33,7 @@ func TestRequestStateFilterCompactsAfterValidatingEveryState(t *testing.T) {
 }
 
 func TestRequestStateFilterValidatesStatesAfterDuplicates(t *testing.T) {
+	t.Parallel()
 	states := make([]sandrunv1.RequestState, 100_001)
 	for i := range states[:100_000] {
 		states[i] = sandrunv1.RequestState_REQUEST_STATE_QUEUED
@@ -44,6 +46,7 @@ func TestRequestStateFilterValidatesStatesAfterDuplicates(t *testing.T) {
 }
 
 func TestRequestStateFilterKeepsEmptyFilterDefaults(t *testing.T) {
+	t.Parallel()
 	got, err := RequestStateFilter(nil, false)
 	if err != nil {
 		t.Fatalf("RequestStateFilter(nil, false) error = %v", err)

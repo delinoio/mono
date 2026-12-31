@@ -161,6 +161,7 @@ func (r *sentFrames) snapshot() []*ownsandv1.DataFrame {
 // writer: Close returns at once, and the writer sends the queued frames and
 // then exactly one stream close frame of that stream.
 func TestCloseWithFullQueueIsDeliveredAfterTheQueuedFrames(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, closeTestLimits)
 	s, err := c.Open(context.Background(), "grant-a", "sandbox")
 	if err != nil {
@@ -228,6 +229,7 @@ func TestCloseWithFullQueueIsDeliveredAfterTheQueuedFrames(t *testing.T) {
 // pending closes stay bounded, and that the slots return when the writer
 // sends the close frames.
 func TestPendingClosesCountAgainstAdmission(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, closeTestLimits)
 	a, err := c.Open(context.Background(), "grant-a", "sandbox")
 	if err != nil {
@@ -303,6 +305,7 @@ func TestPendingClosesCountAgainstAdmission(t *testing.T) {
 
 // TestPendingCloseCountsAgainstGrantLimit checks the per-grant admission.
 func TestPendingCloseCountsAgainstGrantLimit(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, closeTestLimits)
 	s, err := c.Open(context.Background(), "grant-a", "sandbox")
 	if err != nil {
@@ -400,6 +403,7 @@ func TestFinalFrameHoldsAdmissionSlotsUntilSendCompletes(t *testing.T) {
 // RPC closes the stream without a close frame, so nothing is queued and the
 // slots return immediately, even with a full queue.
 func TestCloseWithoutFrameReleasesAtOnce(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, closeTestLimits)
 	s, err := c.Open(context.Background(), "grant-a", "sandbox")
 	if err != nil {
@@ -428,6 +432,7 @@ func TestCloseWithoutFrameReleasesAtOnce(t *testing.T) {
 
 // TestCloseWithWritableQueueSendsOneClose is the normal cancellation path.
 func TestCloseWithWritableQueueSendsOneClose(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, closeTestLimits)
 	s, err := c.Open(context.Background(), "grant-a", "sandbox")
 	if err != nil {
@@ -447,6 +452,7 @@ func TestCloseWithWritableQueueSendsOneClose(t *testing.T) {
 // TestCloseAfterConnectionClosedQueuesNothing checks that closing a stream of
 // a closed connection releases its reservation and adds no frame.
 func TestCloseAfterConnectionClosedQueuesNothing(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, closeTestLimits)
 	s, err := c.Open(context.Background(), "grant-a", "sandbox")
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 )
 
 func TestClientApprovalResumesOnlyPendingOperation(t *testing.T) {
+	t.Parallel()
 	for _, form := range []bool{true, false} {
 		var calls []string
 		next := func(_ context.Context, _ string, r mcp.Request) (mcp.Result, error) {

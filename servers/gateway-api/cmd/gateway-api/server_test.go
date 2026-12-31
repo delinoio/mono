@@ -75,6 +75,7 @@ func TestAPIListenerAddressFamily(t *testing.T) {
 }
 
 func TestConfiguration(t *testing.T) {
+	t.Parallel()
 	env := testEnvironment()
 	delete(env, "ADDR")
 	get := func(key string) string { return env[key] }
@@ -121,6 +122,7 @@ func TestConfiguration(t *testing.T) {
 }
 
 func TestPublicOriginConfiguration(t *testing.T) {
+	t.Parallel()
 	env := testEnvironment()
 	env["ADDR"] = ":8080"
 	get := func(key string) string { return env[key] }
@@ -150,6 +152,7 @@ func TestPublicOriginConfiguration(t *testing.T) {
 }
 
 func TestProviderApproval(t *testing.T) {
+	t.Parallel()
 	env := testEnvironment()
 	delete(env, "ADDR")
 	c, err := load(func(key string) string { return env[key] }, true)
@@ -232,6 +235,7 @@ func testAuth(t *testing.T) (*logtojwt.Validator, func(string, string) string) {
 }
 
 func TestManagementAuthentication(t *testing.T) {
+	t.Parallel()
 	validator, token := testAuth(t)
 	api := server{directory: grants(), validator: validator}
 	for _, tc := range []struct {
@@ -255,7 +259,7 @@ func TestManagementAuthentication(t *testing.T) {
 	}
 }
 
-func TestAuthenticationFailureDetails(t *testing.T) {
+func TestAuthenticationFailureDetails(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	validator, token := testAuth(t)
 	var logs bytes.Buffer
 	previous := slog.Default()
@@ -332,7 +336,7 @@ func TestAuthenticationFailureDetails(t *testing.T) {
 	}
 }
 
-func TestAuthenticationAcceptedLogsRequestID(t *testing.T) {
+func TestAuthenticationAcceptedLogsRequestID(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	validator, token := testAuth(t)
 	var logs bytes.Buffer
 	previous := slog.Default()
@@ -361,6 +365,7 @@ func TestAuthenticationAcceptedLogsRequestID(t *testing.T) {
 var fixture = dbfixture.Fixture{EnvVar: "GATEWAY_API_TEST_DATABASE_URL", NamePrefix: "gateway_api_"}
 
 func TestHostedInference(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := fixture.NewEmptyURL(t)
 	validator, token := testAuth(t)
@@ -534,6 +539,7 @@ Aliases:
 }
 
 func TestRequiredAccountsSettings(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"ACCOUNTS_API_URL", "LOGTO_M2M_CLIENT_ID", "LOGTO_M2M_CLIENT_SECRET"} {
 		values := testEnvironment()
 		delete(values, key)

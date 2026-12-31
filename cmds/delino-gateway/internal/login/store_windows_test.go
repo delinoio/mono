@@ -16,7 +16,7 @@ import (
 const held = 200 * time.Millisecond
 
 // A command reads the index without the lock while a writer can replace it.
-func TestReadWaitsForAReplacement(t *testing.T) {
+func TestReadWaitsForAReplacement(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	for _, test := range []struct {
 		name string
 		// block makes the index unreadable, as a replacement does, and returns
@@ -67,7 +67,7 @@ func TestReadWaitsForAReplacement(t *testing.T) {
 }
 
 // A reader without delete sharing, such as os.ReadFile, blocks the replacement.
-func TestWriteWaitsForAReader(t *testing.T) {
+func TestWriteWaitsForAReader(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	s := setup(t, File)
 	l := Login{Kind: Installation, URL: DefaultURL}
 	save(t, s, l, Secret{Token: "old-token"})

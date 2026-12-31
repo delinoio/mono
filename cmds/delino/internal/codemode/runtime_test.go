@@ -12,6 +12,7 @@ import (
 )
 
 func TestSandbox(t *testing.T) {
+	t.Parallel()
 	// A new request gets neither the previous globals nor a host binding.
 	for _, code := range []string{
 		"async () => { globalThis.leftover = true; return tools[0].name }",
@@ -38,6 +39,7 @@ func TestSandbox(t *testing.T) {
 }
 
 func TestChainedCalls(t *testing.T) {
+	t.Parallel()
 	const offsets = `{"offset":9223372036854775807}`
 	count := 0
 	invoke := func(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {

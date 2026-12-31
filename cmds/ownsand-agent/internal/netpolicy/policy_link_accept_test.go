@@ -14,6 +14,7 @@ import (
 // port or an ICMPv6 type; the rules follow the DNS rules, come in sorted tap
 // order and precede the final drop, which stays last.
 func TestRulesetLinkAcceptsAreScopedPerTap(t *testing.T) {
+	t.Parallel()
 	v4, v6 := Blocked(nil, nil)
 	a := TapGateway{Tap: TapName(2), Gateway: netip.MustParseAddr("172.30.0.9"), Guest: netip.MustParseAddr("172.30.0.10")}
 	b := TapGateway{Tap: TapName(1), Gateway: netip.MustParseAddr("172.30.0.5"), Guest: netip.MustParseAddr("172.30.0.6")}

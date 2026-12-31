@@ -37,6 +37,7 @@ func hybridGrants() testDirectory {
 	return directory
 }
 func TestHybridLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := fixture.NewEmptyURL(t)
 	validator, token := testAuth(t)
@@ -206,6 +207,7 @@ func cloudReplicas(t *testing.T, validator *logtojwt.Validator, bounds limits) (
 }
 
 func TestInstallationLimit(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	validator, token := testAuth(t)
 	owner, other := token("alice", "gateway:manage"), token("bob", "gateway:manage")
@@ -282,6 +284,7 @@ func TestInstallationLimit(t *testing.T) {
 }
 
 func TestReceiptCapacity(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	validator, token := testAuth(t)
 	owner := token("alice", "gateway:manage")

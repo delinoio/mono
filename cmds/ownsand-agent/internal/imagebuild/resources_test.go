@@ -16,6 +16,7 @@ import (
 )
 
 func TestValidateResources(t *testing.T) {
+	t.Parallel()
 	// The oversized values are built at run time: the constants of the
 	// limits are 64-bit and must not be converted to a 32-bit int in source.
 	tests := []struct {
@@ -71,6 +72,7 @@ func TestValidateResources(t *testing.T) {
 // rejects oversized disk and memory values before creating image state. The
 // vCPU count is an int32 there and cannot exceed its limit.
 func TestBuildRejectsOversizedResources(t *testing.T) {
+	t.Parallel()
 	guests := []struct {
 		name string
 		os   ownsandv1.GuestOs

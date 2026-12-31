@@ -17,7 +17,7 @@ import (
 
 // TestRequestSpans checks the spans of the production handler. Neither request
 // reaches the database.
-func TestRequestSpans(t *testing.T) {
+func TestRequestSpans(t *testing.T) { //nolint:paralleltest // Not parallel: requesttracetest.Check changes the process environment.
 	key, err := secrets.GenerateKey("k1")
 	if err != nil {
 		t.Fatal(err)

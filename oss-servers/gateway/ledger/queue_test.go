@@ -16,6 +16,7 @@ func job(id, priority string, scopes ...Scope) Request {
 }
 
 func TestQueueOrderAndCapacity(t *testing.T) {
+	t.Parallel()
 	var s State
 	key := Scope{"key", Limits{Concurrency: 1, Budget: 9}}
 	admit(t, &s, job("running", "", key), now, nil)
@@ -47,6 +48,7 @@ func TestQueueOrderAndCapacity(t *testing.T) {
 }
 
 func TestQueueRechecksDenialsAndDeadline(t *testing.T) {
+	t.Parallel()
 	var s State
 	key := Scope{"key", Limits{Concurrency: 1}}
 	admit(t, &s, job("running", "", key), now, nil)
@@ -76,6 +78,7 @@ func TestQueueRechecksDenialsAndDeadline(t *testing.T) {
 }
 
 func TestQueueSkipsBlockedPeersAndUsesAlternates(t *testing.T) {
+	t.Parallel()
 	var s State
 	a := Scope{"a", Limits{Concurrency: 1}}
 	b := Scope{"b", Limits{Concurrency: 1}}
@@ -95,6 +98,7 @@ func TestQueueSkipsBlockedPeersAndUsesAlternates(t *testing.T) {
 }
 
 func TestQueueIsPerWorkspace(t *testing.T) {
+	t.Parallel()
 	var s State
 	shared := Scope{"provider", Limits{Concurrency: 1}}
 	admit(t, &s, job("running", "", shared), now, nil)
@@ -110,6 +114,7 @@ func TestQueueIsPerWorkspace(t *testing.T) {
 }
 
 func TestMultipleVacanciesRespectRunnableOrder(t *testing.T) {
+	t.Parallel()
 	key := Scope{"key", Limits{Concurrency: 2, Budget: 4}}
 	var s State
 	for _, id := range []string{"one", "two"} {
@@ -131,6 +136,7 @@ func TestMultipleVacanciesRespectRunnableOrder(t *testing.T) {
 }
 
 func TestArrivalCannotSpendEarlierTicketBudget(t *testing.T) {
+	t.Parallel()
 	var s State
 	key := Scope{"key", Limits{Concurrency: 2, Budget: 6}}
 	for _, id := range []string{"one", "two"} {
@@ -145,6 +151,7 @@ func TestArrivalCannotSpendEarlierTicketBudget(t *testing.T) {
 }
 
 func TestIndependentQueueVacancies(t *testing.T) {
+	t.Parallel()
 	var s State
 	shared := Scope{"workspace", Limits{}}
 	a, b := Scope{"a", Limits{Concurrency: 1, Budget: 5}}, Scope{"b", Limits{Concurrency: 1, Budget: 5}}
@@ -161,6 +168,7 @@ func TestIndependentQueueVacancies(t *testing.T) {
 // A fallback takes capacity that it does not hold in the same order as an
 // admission: after waiting requests of a higher or the same priority.
 func TestRerouteRespectsQueueOrder(t *testing.T) {
+	t.Parallel()
 	workspace := Scope{"workspace", Limits{Budget: 100}}
 	a := Scope{"a", Limits{Concurrency: 1}}
 	b := Scope{"b", Limits{Concurrency: 1}}
@@ -201,6 +209,7 @@ func TestRerouteRespectsQueueOrder(t *testing.T) {
 
 // Waiting requests go first only in scopes that the fallback does not hold.
 func TestRerouteKeepsHeldScopes(t *testing.T) {
+	t.Parallel()
 	workspace := Scope{"workspace", Limits{Budget: 100}}
 	b := Scope{"b", Limits{Concurrency: 1}}
 	var s State

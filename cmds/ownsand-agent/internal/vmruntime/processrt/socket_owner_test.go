@@ -43,6 +43,7 @@ func writeFile(t *testing.T, path, content string) {
 // TestRecordSocketDirMarksOwner checks that the record of a socket directory
 // also marks the directory with the sandbox that allocated it.
 func TestRecordSocketDirMarksOwner(t *testing.T) {
+	t.Parallel()
 	vmsDir := t.TempDir()
 	dir := writeSandboxFiles(t, vmsDir, ownerTestID)
 	socketDir := newOsbDir(t)
@@ -58,6 +59,7 @@ func TestRecordSocketDirMarksOwner(t *testing.T) {
 // TestDeleteUntrackedRemovesOwnedSocketDirectoryRecursively checks that a
 // socket directory that the sandbox allocated goes with all its content.
 func TestDeleteUntrackedRemovesOwnedSocketDirectoryRecursively(t *testing.T) {
+	t.Parallel()
 	vmsDir := t.TempDir()
 	dir := writeSandboxFiles(t, vmsDir, ownerTestID)
 	socketDir := newOsbDir(t)
@@ -84,6 +86,7 @@ func TestDeleteUntrackedRemovesOwnedSocketDirectoryRecursively(t *testing.T) {
 // record that names an osb- directory of someone else never makes Delete
 // remove that directory, while the sandbox directory is still removed.
 func TestDeleteUntrackedKeepsSocketDirectoryTheSandboxDoesNotOwn(t *testing.T) {
+	t.Parallel()
 	const otherID = "0192f4b6-7c3a-7def-8abc-000000000002"
 	cases := []struct {
 		name  string
@@ -140,6 +143,7 @@ func TestDeleteUntrackedKeepsSocketDirectoryTheSandboxDoesNotOwn(t *testing.T) {
 // TestDeleteUntrackedKeepsSymbolicLinkAsSocketDirectory checks that a record
 // that names a symbolic link is neither followed nor removed.
 func TestDeleteUntrackedKeepsSymbolicLinkAsSocketDirectory(t *testing.T) {
+	t.Parallel()
 	vmsDir := t.TempDir()
 	dir := writeSandboxFiles(t, vmsDir, ownerTestID)
 	target := t.TempDir()
@@ -165,6 +169,7 @@ func TestDeleteUntrackedKeepsSymbolicLinkAsSocketDirectory(t *testing.T) {
 }
 
 func TestDeleteUntrackedKeepsUnmarkedSocketDirectory(t *testing.T) {
+	t.Parallel()
 	t.Run("only the helper socket", func(t *testing.T) {
 		vmsDir := t.TempDir()
 		dir := writeSandboxFiles(t, vmsDir, ownerTestID)
@@ -196,6 +201,7 @@ func TestDeleteUntrackedKeepsUnmarkedSocketDirectory(t *testing.T) {
 // marker that cannot be read, so ownership cannot be told, is an error that
 // keeps the sandbox directory and the socket directory for a retry.
 func TestDeleteUntrackedRetainsRecordWhenOwnerMarkerIsUnreadable(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("marker read must run without root privileges")
 	}
@@ -230,6 +236,7 @@ func TestDeleteUntrackedRetainsRecordWhenOwnerMarkerIsUnreadable(t *testing.T) {
 // owned directory and removes all of it instead of treating the leftover as a
 // directory without an owner marker that holds foreign entries.
 func TestDeleteUntrackedKeepsOwnerMarkerWhenRemovalFailsPartway(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("removal must fail without root privileges")
 	}

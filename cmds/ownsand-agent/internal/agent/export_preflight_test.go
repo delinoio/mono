@@ -16,6 +16,7 @@ import (
 )
 
 func TestSnapshotExportRefusesInsufficientDisk(t *testing.T) {
+	t.Parallel()
 	var free atomic.Int64
 	free.Store(1 << 30)
 	f := newImportFixtureWith(t, nil, func(o *Options) {

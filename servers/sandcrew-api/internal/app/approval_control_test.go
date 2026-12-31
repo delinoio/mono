@@ -13,6 +13,7 @@ import (
 )
 
 func TestResumeReplaysAcceptedPermissionMode(t *testing.T) {
+	t.Parallel()
 	const ask = pb.PermissionMode_PERMISSION_MODE_ASK
 	e := newEnv(t).setup()
 	bridges := e.manual()
@@ -42,6 +43,7 @@ func TestResumeReplaysAcceptedPermissionMode(t *testing.T) {
 }
 
 func TestResumeFiltersGuestModeChoicesInAsk(t *testing.T) {
+	t.Parallel()
 	const ask, permissive = pb.PermissionMode_PERMISSION_MODE_ASK, "bypassPermissions"
 	e := newEnv(t).setup()
 	bridges := e.manual()
@@ -73,6 +75,7 @@ func TestResumeFiltersGuestModeChoicesInAsk(t *testing.T) {
 }
 
 func TestUnconfirmedExecRequiresStoredKey(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	e.fake.Auto(false, true, true)
 	e.manual()
@@ -89,6 +92,7 @@ func TestUnconfirmedExecRequiresStoredKey(t *testing.T) {
 }
 
 func TestPermissionModeRequiresMatchingAcceptedInputAcrossResume(t *testing.T) {
+	t.Parallel()
 	const ask, auto = pb.PermissionMode_PERMISSION_MODE_ASK, pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
 	e := newEnv(t).setup()
 	bridges := e.manual()
@@ -140,6 +144,7 @@ func TestPermissionModeRequiresMatchingAcceptedInputAcrossResume(t *testing.T) {
 }
 
 func TestCollectorRejectsUnsupportedStoredVersion(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, m := e.idleSession(e.manual())
 	e.stop()

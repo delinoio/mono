@@ -15,6 +15,7 @@ import (
 )
 
 func TestTickDoesNotClaimLiveEndsAfterRemovalFence(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	expired := e.create(time.Minute, time.Hour).GetSandboxId()
@@ -79,6 +80,7 @@ func (g expiryLogGate) hold(t *testing.T, m *Manager) func() {
 }
 
 func TestTickDropsQueuedExpiryAfterRemoval(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		reset bool
@@ -147,6 +149,7 @@ func TestTickDropsQueuedExpiryAfterRemoval(t *testing.T) {
 }
 
 func TestTickDropsQueuedExpiryOfReplacedSandbox(t *testing.T) {
+	t.Parallel()
 	gate := expiryLogGate{queued: make(chan struct{}), release: make(chan struct{})}
 	e := newEnvWithLogger(t, slog.New(slog.NewTextHandler(gate, nil)))
 	entry := e.create(time.Minute, time.Hour)

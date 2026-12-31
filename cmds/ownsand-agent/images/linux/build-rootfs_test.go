@@ -157,6 +157,7 @@ func requireFailure(t *testing.T, out string, err error) {
 }
 
 func TestFailedAppletListingFailsTheBuildAndKeepsTheOutput(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		env     []string
@@ -229,6 +230,7 @@ func TestRootfsBuildIgnoresCDPATHForRelativePaths(t *testing.T) {
 }
 
 func TestBusyboxLinkageCheck(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("mkfs.ext4"); err != nil {
 		if _, statErr := os.Stat("/usr/sbin/mkfs.ext4"); statErr != nil {
 			t.Skip("mkfs.ext4 is not available")

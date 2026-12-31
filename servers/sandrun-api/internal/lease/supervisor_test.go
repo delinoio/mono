@@ -16,6 +16,7 @@ import (
 )
 
 func TestSupervisorStartStop(t *testing.T) {
+	t.Parallel()
 	s := &Supervisor{Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), restartMin: time.Millisecond}
 	// Stop is idempotent. Registering it first makes a startup assertion
 	// failure cancel and join every started worker.
@@ -207,6 +208,7 @@ func TestSupervisorCancelDuringStartedLog(t *testing.T) {
 // TestSupervisorWithLease checks that the lease starts the components when
 // it is acquired and stops them when it is released.
 func TestSupervisorWithLease(t *testing.T) {
+	t.Parallel()
 	database := dbtest.New(t)
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	l := &Lease{DB: database, InstanceID: "a", Logger: logger, renewEvery: 20 * time.Millisecond, poll: 5 * time.Millisecond}

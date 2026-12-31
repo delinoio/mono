@@ -53,6 +53,7 @@ func (e *env) requireExhausted(cmd *ownsandv1.CreateSandboxCommand, message stri
 }
 
 func TestPendingFailedCreateKeepsCapacity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// shape sets the resources of both the retained and the next create.
@@ -137,6 +138,7 @@ func TestPendingFailedCreateKeepsCapacity(t *testing.T) {
 // TestPendingFailedCreateCountsAgainstRemainingCapacity checks that the next
 // create sees exactly the limits without the retained VM.
 func TestPendingFailedCreateCountsAgainstRemainingCapacity(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.retainingCreate(e.createCmd(2, time.Hour, time.Hour))
 	if _, err := e.m.Create(context.Background(), e.createCmd(2, time.Hour, time.Hour)); err != nil {
@@ -149,6 +151,7 @@ func TestPendingFailedCreateCountsAgainstRemainingCapacity(t *testing.T) {
 // terminal transition could not be saved: the record stays live while the
 // cleanup is pending.
 func TestPendingFailedCreateWithLiveRecordCountsOnce(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id, _, restore := failCreateSave(t, e, func(id string) func() { return blockCleanupMarkerSave(t, e.st, id) })
 	defer restore()
@@ -163,6 +166,7 @@ func TestPendingFailedCreateWithLiveRecordCountsOnce(t *testing.T) {
 }
 
 func TestRejectCleanupMarkerWithoutAllocation(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	cmd := e.createCmd(4, time.Hour, time.Hour)
 	id := cmd.GetSandboxId()

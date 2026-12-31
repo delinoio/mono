@@ -9,6 +9,7 @@ import (
 )
 
 func TestConsoleRoutes(t *testing.T) {
+	t.Parallel()
 	h := Handler()
 	get := func(path string) *httptest.ResponseRecorder {
 		r := httptest.NewRecorder()

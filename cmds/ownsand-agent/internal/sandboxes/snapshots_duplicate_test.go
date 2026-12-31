@@ -68,6 +68,7 @@ func raceDuplicateCreateAndDelete(t *testing.T, e *env, sandboxID, snapID string
 // of an existing snapshot reads the snapshot under Manager.mu, so a delete
 // that marks it concurrently is either seen or not, without a data race.
 func TestDuplicateCreateSnapshotDoesNotRaceDelete(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	for range 50 {
@@ -83,7 +84,7 @@ func TestDuplicateCreateSnapshotDoesNotRaceDelete(t *testing.T) {
 // second lookup: a duplicate create that waited for the sandbox lock finds
 // the snapshot that the first create published and reads it under
 // Manager.mu while a delete marks it.
-func TestDuplicateCreateSnapshotAfterSandboxLockDoesNotRaceDelete(t *testing.T) {
+func TestDuplicateCreateSnapshotAfterSandboxLockDoesNotRaceDelete(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	for range 200 {

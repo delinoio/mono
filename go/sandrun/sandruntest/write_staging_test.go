@@ -20,6 +20,7 @@ import (
 )
 
 func TestWriteDevSessionFileAllocatesDistinctStages(t *testing.T) {
+	t.Parallel()
 	parent := fixtureTempDir(t)
 	name := strings.Repeat("a", 200)
 	destination := filepath.Join(parent, name)
@@ -67,6 +68,7 @@ func TestWriteStageUsesNativeParent(t *testing.T) {
 }
 
 func TestWriteDevSessionFileFinalization(t *testing.T) {
+	t.Parallel()
 	s := New()
 	t.Cleanup(s.Close)
 	org := s.AddOrganization("write test").GetOrganizationId()

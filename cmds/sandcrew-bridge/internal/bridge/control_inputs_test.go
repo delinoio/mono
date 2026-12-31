@@ -16,6 +16,7 @@ import (
 )
 
 func TestApprovalInputsRequireControlPlaneSignature(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, askMode)
 	h.run()
 	idle := h.waitIdle()
@@ -74,6 +75,7 @@ func TestApprovalInputsRequireControlPlaneSignature(t *testing.T) {
 }
 
 func TestAskRejectsApprovalEasingModeSelections(t *testing.T) {
+	t.Parallel()
 	const permissive = "bypassPermissions"
 	h := newHarness(t, askMode, func(h *harness, start *pb.BridgeStartConfig) {
 		h.agent.modeOption = pb.ClaudeAskModeID
@@ -116,6 +118,7 @@ func TestAskRejectsApprovalEasingModeSelections(t *testing.T) {
 }
 
 func TestStartConfigurationMustMatchControlPlane(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, askMode)
 	path := filepath.Join(h.stateDir, StartFileName)
 	data, err := os.ReadFile(path)

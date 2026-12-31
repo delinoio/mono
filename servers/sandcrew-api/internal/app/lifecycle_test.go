@@ -42,6 +42,7 @@ func (e *env) resume(s *pb.Session) *pb.ResumeSessionRequest {
 }
 
 func TestStates(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	c := e.manual()
 	e.fake.Auto(false, false, false)
@@ -81,6 +82,7 @@ func TestStates(t *testing.T) {
 }
 
 func TestPauseDelay(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	e.fake.Auto(true, false, false)
 	s, m := e.idleSession(e.manual())
@@ -115,6 +117,7 @@ func TestPauseDelay(t *testing.T) {
 }
 
 func TestPauseFailure(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, _ := e.idleSession(e.manual())
 	var calls atomic.Int32
@@ -139,6 +142,7 @@ func TestPauseFailure(t *testing.T) {
 }
 
 func TestInputWhilePausing(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"message", "answer"} {
 		t.Run(kind, func(t *testing.T) {
 			e := newEnv(t).setup()
@@ -213,6 +217,7 @@ func request(id string) *pb.BridgeEvent {
 }
 
 func TestPermissions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, m := e.idleSession(e.manual())
 	id := dbtest.ID(t)
@@ -250,6 +255,7 @@ func TestPermissions(t *testing.T) {
 }
 
 func TestResumeFromPaused(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	e.fake.Auto(true, true, false)
 	s, m := e.idleSession(e.manual())
@@ -302,6 +308,7 @@ func errorOf[T any](_ T, err error) error { return err }
 // A collector can attach to the running dev session before the server reads
 // that it runs again. Its stream stays open, so it attaches again.
 func TestCatchUpWithOpenStream(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, m := e.idleSession(e.manual())
 	attaches := len(m.g.Attaches(m.x))
@@ -319,6 +326,7 @@ func TestCatchUpWithOpenStream(t *testing.T) {
 // The processes of the guest are gone after the resume, so the bridge starts
 // again on its log.
 func TestBridgeRestartAfterResume(t *testing.T) {
+	t.Parallel()
 	t.Run("fast", func(t *testing.T) { testBridgeRestartAfterResume(t, false) })
 	// A keepalive before the not_found of the attach confirms no exec.
 	t.Run("slow attach", func(t *testing.T) { testBridgeRestartAfterResume(t, true) })
@@ -352,6 +360,7 @@ func testBridgeRestartAfterResume(t *testing.T, slow bool) {
 // A bridge that starts again after a resume gets the choices that were in
 // effect, not the choices of the creation.
 func TestChoicesAfterRestart(t *testing.T) {
+	t.Parallel()
 	const modeCategory, modelCategory, otherCategory = pb.ConfigOptionCategory_CONFIG_OPTION_CATEGORY_MODE, pb.ConfigOptionCategory_CONFIG_OPTION_CATEGORY_MODEL, pb.ConfigOptionCategory_CONFIG_OPTION_CATEGORY_THOUGHT_LEVEL
 	options := func(mode, effort, model string) *pb.BridgeEvent {
 		return &pb.BridgeEvent{Event: &pb.BridgeEvent_ConfigOptions{ConfigOptions: &pb.ConfigOptions{Options: []*pb.ConfigOption{
@@ -426,6 +435,7 @@ func TestChoicesAfterRestart(t *testing.T) {
 }
 
 func TestRetention(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	keep := func(v *pb.PausedSessionRetention) {
 		e.settings(&pb.OrganizationSettings{PausedSessionRetention: v}, "paused_session_retention")
@@ -471,6 +481,7 @@ func TestRetention(t *testing.T) {
 }
 
 func TestEndings(t *testing.T) {
+	t.Parallel()
 	r := func(name string) pb.SessionEndReason {
 		return pb.SessionEndReason(pb.SessionEndReason_value["SESSION_END_REASON_"+name])
 	}
@@ -517,8 +528,17 @@ func TestEndings(t *testing.T) {
 			e.eventually("the cleanup", func() bool {
 				return !scalar[bool](e, "SELECT dev_cleanup FROM sessions") && e.tail(s.SessionId) == 0
 			})
-			if n := len(e.fake.Calls("DeleteDevSession")); n != tc.deletes || e.metric("session_ends", strings.TrimPrefix(tc.want.String(), "SESSION_END_REASON_")) != 1 {
-				t.Fatal(n)
+			// The database commit is visible before the worker records the
+			// end metric and then logs the transition to ENDED.
+			e.eventually("the session end log", func() bool {
+				records := e.logs.records("session_state_changed")
+				return len(records) > 0 && records[len(records)-1]["state"] == "ENDED"
+			})
+			if n := len(e.fake.Calls("DeleteDevSession")); n != tc.deletes {
+				t.Fatalf("DeleteDevSession calls = %d, want %d", n, tc.deletes)
+			}
+			if n := e.metric("session_ends", strings.TrimPrefix(tc.want.String(), "SESSION_END_REASON_")); n != 1 {
+				t.Fatalf("session_ends for %s = %d, want 1", tc.want, n)
 			}
 
 			got := e.get(alice, s.SessionId)
@@ -539,6 +559,7 @@ func TestEndings(t *testing.T) {
 }
 
 func TestStartFailures(t *testing.T) {
+	t.Parallel()
 	want := pb.SessionEndReason_SESSION_END_REASON_START_FAILED
 	for name, play := range map[string]func(*env){
 		"install": func(e *env) {
@@ -604,6 +625,7 @@ func TestStartFailures(t *testing.T) {
 
 // A failed step of the start is repeated without a second bridge.
 func TestStartRetries(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	c := e.manual()
 	var calls atomic.Int32
@@ -623,6 +645,7 @@ func TestStartRetries(t *testing.T) {
 // A failed write is repeated with the same name and bytes, and later inputs
 // wait for it.
 func TestDelivery(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	c := e.manual()
 	e.fake.Auto(false, true, true)
@@ -657,6 +680,7 @@ func TestDelivery(t *testing.T) {
 }
 
 func TestRestartFromTranscript(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	c := e.manual()
 	secret := call(t, e.as(alice).creds.SetSessionSecret, &pb.SetSessionSecretRequest{OrganizationId: e.org, Name: "TOKEN", Value: "v"}).Secret
@@ -710,8 +734,8 @@ func (e *env) chunks(id string) string {
 	return scalar[string](e, "SELECT coalesce(string_agg(format('%s-%s',first_sequence,last_sequence),',' ORDER BY first_sequence),'') FROM transcript_chunks WHERE session_id=$1", id)
 }
 
-func TestFlush(t *testing.T) {
-	e := newEnv(t).setup()
+func TestFlush(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
+	e := newEnv(t, captureDefaultLogs).setup()
 	s, m := e.idleSession(e.manual())
 	if n := len(e.store.keys(s.SessionId)); n < 1 || e.count("transcript_uploads") != 0 {
 		t.Fatal(n)
@@ -756,6 +780,7 @@ func TestFlush(t *testing.T) {
 }
 
 func TestFlushFailure(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	var failures atomic.Int32
 	e.store.hook(func(context.Context, string) error {
@@ -773,6 +798,7 @@ func TestFlushFailure(t *testing.T) {
 
 // The server stops after R2 acknowledged an upload and before the commit.
 func TestCrashDuringFlush(t *testing.T) {
+	t.Parallel()
 	for _, then := range []string{"flush", "delete"} {
 		t.Run(then, func(t *testing.T) {
 			e := newEnv(t).setup()
@@ -836,6 +862,7 @@ func TestCrashDuringFlush(t *testing.T) {
 }
 
 func TestDeleteDuringUpload(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, m := e.idleSession(e.manual())
 	uploading, release := make(chan struct{}), make(chan struct{})
@@ -857,6 +884,7 @@ func TestDeleteDuringUpload(t *testing.T) {
 }
 
 func TestDelete(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, m := e.idleSession(e.manual())
 	del := &pb.DeleteSessionRequest{OrganizationId: e.org, SessionId: s.SessionId}
@@ -887,6 +915,7 @@ func TestDelete(t *testing.T) {
 }
 
 func TestPauseSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	e.fake.Auto(true, false, false)
 	c := e.manual()

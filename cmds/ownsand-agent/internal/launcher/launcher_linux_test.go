@@ -36,6 +36,7 @@ func TestLauncherThreadRejectsEndedRequest(t *testing.T) {
 }
 
 func TestLauncherSetsNoNewPrivileges(t *testing.T) {
+	t.Parallel()
 	cmd := exec.Command("/bin/sh", "-c", "grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status")
 	if err := StartContext(t.Context(), cmd); err != nil {
 		t.Fatal(err)

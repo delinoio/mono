@@ -72,7 +72,7 @@ func (f tokenTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
 
-func TestTokenFailureLogs(t *testing.T) {
+func TestTokenFailureLogs(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	for _, tc := range []struct {
 		name         string
 		kind         string
@@ -115,7 +115,7 @@ func TestTokenFailureLogs(t *testing.T) {
 	}
 }
 
-func TestShortTokenResponseBody(t *testing.T) {
+func TestShortTokenResponseBody(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	for _, tc := range []struct {
 		kind          string
 		missingLength int
@@ -151,7 +151,7 @@ func (c joinedTokenContext) Done() <-chan struct{} {
 	return c.Context.Done()
 }
 
-func TestConcurrentTokenFailureLogsOnce(t *testing.T) {
+func TestConcurrentTokenFailureLogsOnce(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	logs := captureTokenLogs(t)
 	release := make(chan struct{})
 	var requests atomic.Int32
@@ -184,7 +184,7 @@ func TestConcurrentTokenFailureLogsOnce(t *testing.T) {
 	assertTokenFailureLog(t, logs, "status", http.StatusUnauthorized, srv.URL)
 }
 
-func TestSuccessfulAndCachedTokenCallsDoNotLog(t *testing.T) {
+func TestSuccessfulAndCachedTokenCallsDoNotLog(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	logs := captureTokenLogs(t)
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -204,6 +204,7 @@ func TestSuccessfulAndCachedTokenCallsDoNotLog(t *testing.T) {
 }
 
 func TestMachineTokens(t *testing.T) {
+	t.Parallel()
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, secret, ok := r.BasicAuth()
@@ -249,6 +250,7 @@ func TestMachineTokens(t *testing.T) {
 }
 
 func TestSeparateResourceAndScope(t *testing.T) {
+	t.Parallel()
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n.Add(1)
@@ -275,6 +277,7 @@ func TestSeparateResourceAndScope(t *testing.T) {
 }
 
 func TestNoRedirect(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			t.Error("followed token redirect")

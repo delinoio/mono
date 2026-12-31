@@ -145,6 +145,7 @@ fi
 }
 
 func TestStartWritesHelloFirstAndAppliesAutoApprove(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.run()
 	idle := h.waitIdle()
@@ -408,6 +409,7 @@ func TestStopDuringStartOptionChange(t *testing.T) {
 }
 
 func TestVendorCredentialNameCase(t *testing.T) {
+	t.Parallel()
 	const (
 		apiKey = sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_API_KEY
 		oauth  = sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CLAUDE_OAUTH_TOKEN
@@ -473,6 +475,7 @@ func TestVendorCredentialNameCase(t *testing.T) {
 }
 
 func TestStartFailures(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		option harnessOption

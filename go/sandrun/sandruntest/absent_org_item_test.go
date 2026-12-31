@@ -18,6 +18,7 @@ import (
 // helpers accept any organization ID, so only the RPCs can reject an
 // organization that the fake does not have.
 func TestItemRPCsRequireOrganization(t *testing.T) {
+	t.Parallel()
 	const (
 		absentOrg = "0193b00c-0000-7000-8000-0000000000b1"
 		requestID = "0193b00c-0000-7000-8000-0000000000b2"

@@ -23,6 +23,7 @@ import (
 // (prior knowledge), which the bidirectional streams need behind Caddy, and
 // that a cancelled context drains it.
 func TestServeH2CAndShutdown(t *testing.T) {
+	t.Parallel()
 	const (
 		requestTimeout = 5 * time.Second
 		drainTimeout   = time.Second
@@ -89,6 +90,7 @@ func TestServeH2CAndShutdown(t *testing.T) {
 // waits for it, forever. A peer that keeps reading stays connected, however
 // long its response takes.
 func TestServerClosesConnectionWithBlockedWrites(t *testing.T) {
+	t.Parallel()
 	const (
 		// testWriteByteTimeout replaces writeByteTimeout on the served server
 		// so that the test does not wait for the production value.

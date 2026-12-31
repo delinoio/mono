@@ -46,6 +46,7 @@ func limitRequest[T any](msg *T, user, address string) *connect.Request[T] {
 }
 
 func TestOrganizationPassThroughLimit(t *testing.T) {
+	t.Parallel()
 	database := dbtest.New(t)
 	fake := sandrunfake.New(t)
 	org, profile := dbtest.ID(t), dbtest.ID(t)
@@ -132,6 +133,7 @@ func (d *limitTestDirectory) ListProductOrganizations(context.Context, *connect.
 }
 
 func TestListOrganizationsPassThroughLimitInDirectoryMode(t *testing.T) {
+	t.Parallel()
 	directory := new(limitTestDirectory)
 	mux := http.NewServeMux()
 	mux.Handle(accountsrpc.NewProductAccessServiceHandler(directory))

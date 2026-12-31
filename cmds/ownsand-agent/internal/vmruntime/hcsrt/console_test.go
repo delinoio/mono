@@ -106,7 +106,7 @@ func waitConsoleLoop(t *testing.T, done <-chan struct{}) {
 // A copy that returns while the VM still runs leaves no closer behind: no
 // closer from an earlier copy is alive at the next dial, and every
 // connection is closed.
-func TestCopyConsoleLoopEndsCloserWithCopy(t *testing.T) {
+func TestCopyConsoleLoopEndsCloserWithCopy(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	stopping, exited := make(chan struct{}), make(chan struct{})
 	conns := []*fakeConsoleConn{newFakeConsoleConn("one;", false), newFakeConsoleConn("two;", false), newFakeConsoleConn("three;", false)}
 	var out bytes.Buffer
@@ -141,7 +141,7 @@ func TestCopyConsoleLoopEndsCloserWithCopy(t *testing.T) {
 // Stopping the VM during a copy that blocks closes that connection, the copy
 // returns and so does the loop. One copy has one closer, and that closer
 // closes the live connection.
-func TestCopyConsoleLoopStopClosesLiveConnection(t *testing.T) {
+func TestCopyConsoleLoopStopClosesLiveConnection(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	for _, tc := range []struct {
 		name string
 		stop func(stopping, exited chan struct{})
@@ -198,6 +198,7 @@ func TestCopyConsoleLoopStopClosesLiveConnection(t *testing.T) {
 // A stop or exit signal that is closed before the loop starts prevents every
 // dial and returns promptly.
 func TestCopyConsoleLoopPreclosedSignalStartsNoDial(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		stop func(stopping, exited chan struct{})
@@ -227,7 +228,7 @@ func TestCopyConsoleLoopPreclosedSignalStartsNoDial(t *testing.T) {
 }
 
 // A failed dial between two successful copies starts no closer.
-func TestCopyConsoleLoopFailedDialStartsNoCloser(t *testing.T) {
+func TestCopyConsoleLoopFailedDialStartsNoCloser(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	stopping, exited := make(chan struct{}), make(chan struct{})
 	first, second := newFakeConsoleConn("a;", false), newFakeConsoleConn("b;", false)
 	var out bytes.Buffer

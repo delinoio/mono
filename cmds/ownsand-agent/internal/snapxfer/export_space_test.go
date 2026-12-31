@@ -18,6 +18,7 @@ import (
 )
 
 func TestExportSpacePreflight(t *testing.T) {
+	t.Parallel()
 	src := t.TempDir()
 	if err := os.Mkdir(filepath.Join(src, "dir"), 0o700); err != nil {
 		t.Fatal(err)
@@ -81,6 +82,7 @@ func TestExportSpacePreflight(t *testing.T) {
 }
 
 func TestExportDoesNotPackIfCanceledDuringSpaceProbe(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	urls := &countingURLs{}
@@ -98,6 +100,7 @@ func TestExportDoesNotPackIfCanceledDuringSpaceProbe(t *testing.T) {
 }
 
 func TestExportClassifiesPackingDiskExhaustion(t *testing.T) {
+	t.Parallel()
 	src := t.TempDir()
 	if err := os.WriteFile(filepath.Join(src, "disk"), []byte("data"), 0o600); err != nil {
 		t.Fatal(err)

@@ -56,6 +56,7 @@ func legacyLinuxSnapshot(t *testing.T, requestGiB int64) (*Runtime, vmruntime.Sp
 // before the runtime copies the disk, registers a VM or attempts a memory
 // restore.
 func TestVirtualizationRejectsRequestBelowSnapshotDiskCapacity(t *testing.T) {
+	t.Parallel()
 	r, spec, disk := legacyLinuxSnapshot(t, 1)
 	ops := vmCreateOps{
 		cloneFile: func(string, string, int) error {
@@ -83,6 +84,7 @@ func TestVirtualizationRejectsRequestBelowSnapshotDiskCapacity(t *testing.T) {
 // A request at or above the actual capacity passes the check and cold-boots
 // from the snapshot disk: the runtime copies it and grows it to the request.
 func TestVirtualizationColdBootsSnapshotAtAndAboveDiskCapacity(t *testing.T) {
+	t.Parallel()
 	for _, requestGiB := range []int64{2, 3} {
 		r, spec, _ := legacyLinuxSnapshot(t, requestGiB)
 		var copies int

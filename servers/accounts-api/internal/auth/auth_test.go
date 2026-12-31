@@ -32,6 +32,7 @@ func reasonOf(t *testing.T, err error) auth.RejectReason {
 }
 
 func TestValidateAcceptsUserAccessToken(t *testing.T) {
+	t.Parallel()
 	iss := authtest.NewIssuer(t)
 	tok, err := newValidator(iss).Validate(context.Background(), iss.UserToken(t, "user-1"))
 	if err != nil {
@@ -43,6 +44,7 @@ func TestValidateAcceptsUserAccessToken(t *testing.T) {
 }
 
 func TestValidateMachineToken(t *testing.T) {
+	t.Parallel()
 	iss := authtest.NewIssuer(t)
 	tok, err := newValidator(iss).Validate(context.Background(), iss.MachineToken(t, "app-1", auth.ScopeReportUsage))
 	if err != nil {
@@ -54,6 +56,7 @@ func TestValidateMachineToken(t *testing.T) {
 }
 
 func TestValidateRejects(t *testing.T) {
+	t.Parallel()
 	iss := authtest.NewIssuer(t)
 	other := authtest.NewIssuer(t)
 	v := newValidator(iss)
@@ -78,6 +81,7 @@ func TestValidateRejects(t *testing.T) {
 }
 
 func TestValidateRejectsWrongIssuer(t *testing.T) {
+	t.Parallel()
 	iss := authtest.NewIssuer(t)
 	v := auth.NewLogtoValidator(auth.LogtoConfig{
 		Issuer:   "https://elsewhere.example/oidc",

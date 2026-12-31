@@ -31,6 +31,7 @@ func (w *failingHelpWriter) Write(p []byte) (int, error) {
 }
 
 func TestHelpAndVersionWriteErrors(t *testing.T) {
+	t.Parallel()
 	writeErr := errors.New("stdout write rejected")
 	for _, tc := range []struct {
 		name         string
@@ -68,7 +69,7 @@ func TestHelpAndVersionWriteErrors(t *testing.T) {
 	}
 }
 
-func TestHelpAndVersionOutput(t *testing.T) {
+func TestHelpAndVersionOutput(t *testing.T) { //nolint:paralleltest // Not parallel: replaces version.Version.
 	f := &fixture{
 		t:   t,
 		env: map[string]string{signin.EnvConfigDir: t.TempDir(), EnvNoColor: "1"},
@@ -188,6 +189,7 @@ func TestHelpAndVersionOutput(t *testing.T) {
 }
 
 func TestNoArgumentsPrintsUsageToStderr(t *testing.T) {
+	t.Parallel()
 	var stdout, stderr bytes.Buffer
 	code := Run(context.Background(), Env{Stdout: &stdout, Stderr: &stderr})
 	if code != ExitUsage || stdout.Len() != 0 || !strings.HasPrefix(stderr.String(), "Usage: delino sandrun [global flags]") {

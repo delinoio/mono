@@ -18,6 +18,7 @@ import (
 )
 
 func TestWaitStateResume(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		state vz.VirtualMachineState
@@ -60,6 +61,7 @@ func TestWaitStateResume(t *testing.T) {
 }
 
 func TestConfirmTransitionMarksOnlyUnconfirmedStateUncertain(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		state     vz.VirtualMachineState

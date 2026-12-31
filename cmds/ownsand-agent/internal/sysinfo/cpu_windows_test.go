@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestHostLogicalCPUsWindowsGroups(t *testing.T) {
+func TestHostLogicalCPUsWindowsGroups(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: the test replaces the package-level activeProcessorCount seam.
 	orig := activeProcessorCount
 	t.Cleanup(func() { activeProcessorCount = orig })

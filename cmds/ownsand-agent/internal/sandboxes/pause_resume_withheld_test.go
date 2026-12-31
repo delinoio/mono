@@ -47,6 +47,7 @@ func requireReportedEntry(t *testing.T, e *env, id string, want *ownsandv1.Sandb
 // commits DELETING with a newer revision, including when the first teardown
 // write fails.
 func TestMaxTTLAbortedPauseResumeStaysOutOfReports(t *testing.T) {
+	t.Parallel()
 	const maxReason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED
 	for _, pause := range []bool{true, false} {
 		name := "resume"
