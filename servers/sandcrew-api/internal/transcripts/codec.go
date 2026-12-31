@@ -107,6 +107,13 @@ func Markdown(events []*pb.TranscriptEvent) string {
 				role = "Agent"
 				chunk = e.GetAgentMessageChunk()
 			}
+			// Content blocks without a rendered message, such as unsupported
+			// blocks, must not create an empty turn or heading.
+			block := chunk.GetContent()
+			link, text := block.GetResourceLink(), block.GetText()
+			if link == nil && text == "" {
+				continue
+			}
 			if role != lastRole {
 				fmt.Fprintf(&out, "\n\n## %s\n\n", role)
 				lastLink, hasBlock = false, false
@@ -114,14 +121,13 @@ func Markdown(events []*pb.TranscriptEvent) string {
 			// Text chunks are stream deltas of one text block and join
 			// directly. A resource link is a separate block, so a line
 			// boundary keeps it from joining adjacent text or links.
-			block := chunk.GetContent()
-			if link := block.GetResourceLink(); link != nil {
+			if link != nil {
 				if hasBlock {
 					out.WriteByte('\n')
 				}
 				fmt.Fprintf(&out, "%s (%s)", link.Name, link.Uri)
 				lastLink, hasBlock = true, true
-			} else if text := block.GetText(); text != "" {
+			} else {
 				if lastLink {
 					out.WriteByte('\n')
 				}

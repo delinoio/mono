@@ -135,3 +135,41 @@ func TestMarkdownContentBlockBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestMarkdownOmitsUnsupportedOnlyMessages(t *testing.T) {
+	t.Parallel()
+	const raw = `{"type":"image","data":"raw payload"}`
+	unsupported := func() *pb.ContentChunk {
+		return &pb.ContentChunk{Content: &pb.ContentBlock{Block: &pb.ContentBlock_Unsupported{Unsupported: raw}}}
+	}
+	events := []*pb.TranscriptEvent{
+		{Sequence: 1, Event: &pb.TranscriptEvent_AgentMessageChunk{AgentMessageChunk: unsupported()}},
+		{Sequence: 2, Event: &pb.TranscriptEvent_UserMessageChunk{UserMessageChunk: unsupported()}},
+		{Sequence: 3, Event: &pb.TranscriptEvent_AgentMessageChunk{AgentMessageChunk: &pb.ContentChunk{
+			Content: &pb.ContentBlock{Block: &pb.ContentBlock_Text{Text: "reply"}},
+		}}},
+		{Sequence: 4, Event: &pb.TranscriptEvent_AgentMessageChunk{AgentMessageChunk: unsupported()}},
+		{Sequence: 5, Event: &pb.TranscriptEvent_AgentMessageChunk{AgentMessageChunk: &pb.ContentChunk{
+			Content: &pb.ContentBlock{Block: &pb.ContentBlock_Text{Text: " later"}},
+		}}},
+	}
+	got := Markdown(events)
+	const want = "# Previous session\n\n\n## Agent\n\nreply later\n"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if strings.Contains(got, raw) {
+		t.Fatalf("raw unsupported payload rendered in %q", got)
+	}
+}
+
+func TestMarkdownOmitsOnlyUnsupportedMessage(t *testing.T) {
+	t.Parallel()
+	got := Markdown([]*pb.TranscriptEvent{{Sequence: 1, Event: &pb.TranscriptEvent_AgentMessageChunk{
+		AgentMessageChunk: &pb.ContentChunk{Content: &pb.ContentBlock{Block: &pb.ContentBlock_Unsupported{Unsupported: `{"type":"image"}`}}},
+	}}})
+	const want = "# Previous session\n\n"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
