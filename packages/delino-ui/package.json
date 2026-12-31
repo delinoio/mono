@@ -29,6 +29,7 @@
     "./page-header": "./src/page-header.tsx",
     "./pagination": "./src/pagination.tsx",
     "./password-input": "./src/password-input.tsx",
+    "./platform-command-tabs": "./src/platform-command-tabs.tsx",
     "./popover": "./src/popover.tsx",
     "./progress": "./src/progress.tsx",
     "./radio-group": "./src/radio-group.tsx",
