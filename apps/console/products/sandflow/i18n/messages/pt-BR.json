@@ -51,6 +51,7 @@
   "changed": "Há uma versão mais recente. Copie as alterações antes de descartar o rascunho.",
   "savedNotRefreshed": "Sua alteração foi salva, mas não foi possível atualizar o histórico de revisões.",
   "conflictNotRefreshed": "Esta memória foi alterada em outro lugar, mas não foi possível carregar a revisão atual. Tente novamente para carregar a revisão atual. Seu rascunho é mantido.",
+  "savedRevisionUnavailable": "Sua alteração foi salva, mas a revisão retornada não está disponível. Copie seu texto até que ele possa ser verificado.",
   "discard": "Descartar alterações",
   "delete": "Excluir memória",
   "deleteConfirm": "Excluir este documento e todas as revisões? As execuções existentes mantêm seus registros.",

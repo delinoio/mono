@@ -51,6 +51,7 @@
   "changed": "Hay una versión más reciente. Copie sus cambios antes de descartar el borrador.",
   "savedNotRefreshed": "Su cambio se guardó, pero no se pudo actualizar el historial de cambios.",
   "conflictNotRefreshed": "Esta memoria se modificó en otro lugar, pero no se pudo cargar la versión actual. Reintente para cargar la versión actual. Su borrador se conserva.",
+  "savedRevisionUnavailable": "Su cambio se guardó, pero la versión devuelta no está disponible. Copie su texto hasta que se pueda verificar.",
   "discard": "Descartar cambios",
   "delete": "Borrar memoria",
   "deleteConfirm": "¿Desea borrar este documento y todas sus versiones? Se conservan los registros de ejecución.",

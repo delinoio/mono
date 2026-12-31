@@ -51,6 +51,7 @@
   "changed": "Eine neuere Version ist verfügbar. Kopieren Sie Ihre Änderungen vor dem Verwerfen.",
   "savedNotRefreshed": "Ihre Änderung wurde gespeichert, aber der Versionsverlauf konnte nicht aktualisiert werden.",
   "conflictNotRefreshed": "Dieses Gedächtnis wurde an anderer Stelle geändert, aber die aktuelle Version konnte nicht geladen werden. Versuchen Sie erneut, die aktuelle Version zu laden. Ihr Entwurf bleibt erhalten.",
+  "savedRevisionUnavailable": "Ihre Änderung wurde gespeichert, aber die zurückgegebene Version ist nicht verfügbar. Kopieren Sie Ihren Text, bis er überprüft werden kann.",
   "discard": "Änderungen verwerfen",
   "delete": "Gedächtnis löschen",
   "deleteConfirm": "Dieses Dokument und alle Versionen löschen? Bisherige Ausführungen behalten ihre Daten.",

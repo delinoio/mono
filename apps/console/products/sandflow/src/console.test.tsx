@@ -3604,6 +3604,44 @@ test("refreshes an active memory search when discarding a draft", async () => {
   expect(screen.queryByText("example notes", { selector: "pre" })).toBeNull();
 });
 
+test("keeps the submitted memory draft when a save omits the revision and the refresh fails", async () => {
+  let history = [{ revision: 1, markdown: "Reviewed notes" }];
+  let offline = false;
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: () => {
+      if (offline) throw new ConnectError("offline", Code.Unavailable);
+      return { memories: history };
+    },
+    saveMemory: ({ markdown }) => {
+      history = [{ revision: history[0].revision + 1, markdown }, ...history];
+      offline = true;
+      return {};
+    },
+  });
+  await screen.findByDisplayValue("Reviewed notes");
+  enter("Markdown", "Submitted notes");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await screen.findByText(messages.savedRevisionUnavailable);
+  let editor = screen.getByLabelText("Markdown") as HTMLTextAreaElement;
+  expect(editor.value).toBe("Submitted notes");
+  expect(screen.getByRole("button", { name: messages.discard })).toBeTruthy();
+  // The history still shows the previous revision until a read verifies the save.
+  expect(
+    screen.queryAllByText("Reviewed notes", { selector: "pre" }),
+  ).toHaveLength(1);
+  offline = false;
+  fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+  await waitFor(() =>
+    expect(screen.queryByText(messages.savedRevisionUnavailable)).toBeNull(),
+  );
+  editor = screen.getByLabelText("Markdown") as HTMLTextAreaElement;
+  expect(editor.value).toBe("Submitted notes");
+  expect(screen.queryByRole("button", { name: messages.discard })).toBeNull();
+  expect(screen.getByText("Submitted notes", { selector: "pre" })).toBeTruthy();
+  expect(screen.getByText("Reviewed notes", { selector: "pre" })).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test.each(["processed update", ""])(
   "keeps a confirmed memory save of %j visible when the history refresh fails",
   async (markdown) => {
