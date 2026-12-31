@@ -24,6 +24,7 @@
   "errors.invalidArgument": "요청이 올바르지 않습니다.",
   "errors.titled": "{title} {message}",
   "errors.refreshFailed": "마지막 새로 고침에 실패해 이 페이지의 정보가 최신이 아닐 수 있습니다. {message}",
+  "errors.repeatedContinuation": "서버가 페이지 커서를 반복해 목록이 중간에서 멈췄습니다. 처음부터 다시 시작해 첫 페이지부터 목록을 불러오세요.",
   "duration.seconds": "{seconds}초",
   "duration.minutes": "{minutes}분",
   "duration.hours": "{hours}시간",

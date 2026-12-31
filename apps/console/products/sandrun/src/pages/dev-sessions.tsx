@@ -26,6 +26,11 @@ import {
   invalidateServices,
   PAGE_SIZE,
 } from "../api.ts";
+import {
+  hasRepeatedContinuation,
+  nextPageTokenUnlessRepeated,
+  uniqueRows,
+} from "../complete-list-pagination.ts";
 import { SetupEmpty } from "../components/setup.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -77,6 +82,17 @@ export enum OwnerFilter {
   Mine = "mine",
 }
 
+/** Lists each loaded dev session once, at its first position. */
+function devSessionsById(
+  data: InfiniteData<ListDevSessionsResponse> | undefined,
+) {
+  return uniqueRows(
+    data?.pages,
+    (page) => page.devSessions,
+    (session) => session.devSessionId,
+  );
+}
+
 /**
  * Route `dev-sessions`: dev session metadata of the organization. The owner of
  * a session can pause and resume it. The route shows no command, output or file
@@ -120,7 +136,7 @@ export function DevSessionsPage() {
     {
       transport,
       pageParamKey: "pageToken",
-      getNextPageParam: (last) => last.nextPageToken || undefined,
+      getNextPageParam: nextPageTokenUnlessRepeated,
     },
   );
   const list = useInfiniteQuery({
@@ -194,9 +210,9 @@ export function DevSessionsPage() {
     data: InfiniteData<ListDevSessionsResponse> | undefined,
   ) {
     if (deletingId === undefined) return false;
-    const selected = data?.pages
-      .flatMap((page) => page.devSessions)
-      .find((session) => session.devSessionId === deletingId);
+    const selected = devSessionsById(data).find(
+      (session) => session.devSessionId === deletingId,
+    );
     return selected !== undefined && canDeleteSession(selected);
   }
   const deleteOpen = canDeleteSelection(usableQueryData(list));
@@ -210,6 +226,12 @@ export function DevSessionsPage() {
     setDeleteOpener(opener);
     setDeletingId(sessionId);
   };
+  const repeatedContinuation = hasRepeatedContinuation(list.data);
+  const restart = () =>
+    void queryClient.resetQueries({
+      queryKey: listOptions.queryKey,
+      exact: true,
+    });
 
   return (
     <>
@@ -312,7 +334,7 @@ export function DevSessionsPage() {
       {signInError === undefined ? null : <ErrorNotice error={signInError} />}
       <QueryBoundary query={list} loading={t("devSessions.loading")}>
         {(data) => {
-          const sessions = data.pages.flatMap((p) => p.devSessions);
+          const sessions = devSessionsById(data);
           return sessions.length === 0 ? (
             <SetupEmpty
               organizationId={organizationId}
@@ -541,7 +563,11 @@ export function DevSessionsPage() {
           );
         }}
       </QueryBoundary>
-      <ListPagination query={list} />
+      <ListPagination
+        query={list}
+        onRestart={restart}
+        repeatedContinuation={repeatedContinuation}
+      />
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={(open) => !open && setDeletingId(undefined)}
