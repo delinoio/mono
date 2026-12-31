@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import type { Transport } from "@connectrpc/connect";
 import { QueryClient } from "@tanstack/react-query";
 import {
   act,
@@ -46,11 +47,10 @@ async function click(element: HTMLElement) {
   });
 }
 
-async function renderSessions(mode: DevSessionRefreshMode) {
-  const { transport, control } = devSessionRefreshFixture(
-    createMockTransport,
-    mode,
-  );
+async function renderConsole(
+  transport: Transport,
+  row: string | RegExp = SESSION,
+) {
   window.history.replaceState(null, "", `/orgs/${MOCK_IDS.acme}/dev-sessions`);
   const client = new QueryClient({
     defaultOptions: {
@@ -82,7 +82,16 @@ async function renderSessions(mode: DevSessionRefreshMode) {
       />
     </AuthContextProvider>,
   );
-  await screen.findByRole("row", { name: SESSION });
+  await screen.findByRole("row", { name: row });
+  return client;
+}
+
+async function renderSessions(mode: DevSessionRefreshMode) {
+  const { transport, control } = devSessionRefreshFixture(
+    createMockTransport,
+    mode,
+  );
+  const client = await renderConsole(transport);
   return { client, control };
 }
 
@@ -91,7 +100,11 @@ const endedFilter = () =>
 
 async function confirmDelete() {
   const row = screen.getByRole("row", { name: SESSION });
-  await click(within(row).getByRole("button", { name: "Delete" }));
+  const opener = within(row).getByRole("button", { name: "Delete" });
+  await act(async () => {
+    opener.focus();
+  });
+  await click(opener);
   const dialog = await screen.findByRole("alertdialog", {
     name: "Delete this dev session?",
   });
@@ -132,6 +145,11 @@ describe("direct dev session deletion", () => {
       );
       expect(screen.queryByRole("alertdialog")).toBeNull();
       expect(screen.getByRole("row", { name: /msvc build/ })).toBeTruthy();
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByRole("heading", { level: 1 }),
+        ),
+      );
       await expectEndedInHistory();
     },
   );
@@ -169,6 +187,34 @@ describe("direct dev session deletion", () => {
     await click(within(dialog).getByRole("button", { name: "Cancel" }));
     const row = within(screen.getByRole("row", { name: SESSION }));
     expect(row.getByRole("cell", { name: "Running" })).toBeTruthy();
-    expect(row.getByRole("button", { name: "Delete" })).toBeTruthy();
+    const opener = row.getByRole("button", { name: "Delete" });
+    expect(opener).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+
+  test("moves focus to the page heading after deleting the last active dev session", async () => {
+    await renderConsole(createMockTransport(), /msvc build/);
+    const row = screen.getByRole("row", { name: /msvc build/ });
+    const opener = within(row).getByRole("button", { name: "Delete" });
+    await act(async () => {
+      opener.focus();
+    });
+    await click(opener);
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete this dev session?",
+    });
+    await click(
+      within(dialog).getByRole("button", { name: "Delete dev session" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByRole("row", { name: /msvc build/ })).toBeNull(),
+    );
+    expect(screen.getByText("No dev sessions")).toBeTruthy();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { level: 1 }),
+      ),
+    );
   });
 });

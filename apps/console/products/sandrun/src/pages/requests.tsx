@@ -111,6 +111,11 @@ export function requestSource(r: Request): string {
   if (r.githubJob !== undefined) {
     return `${r.githubJob.repositoryFullName} · ${r.githubJob.jobName}`;
   }
+  if (r.kind === WorkloadKind.DEV_SESSION) {
+    // The API omits source_key for dev sessions. Show the owner, or the
+    // session ID when the owner is missing.
+    return r.ownerUserId || r.requestId;
+  }
   return r.sourceKey;
 }
 
@@ -245,13 +250,10 @@ export function RequestsPage() {
         queued++;
       } else if (RUNNING_REQUEST_STATES.has(r.state)) {
         running++;
-      } else if (
-        r.state === RequestState.FAILED ||
-        r.state === RequestState.EXPIRED
-      ) {
-        failed++;
-      } else if (TERMINAL_REQUEST_STATES.has(r.state)) {
+      } else if (r.state === RequestState.ENDED) {
         ended++;
+      } else if (r.state === RequestState.FAILED) {
+        failed++;
       }
     }
     return { queued, running, ended, failed };

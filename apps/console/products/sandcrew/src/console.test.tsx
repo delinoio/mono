@@ -15,6 +15,7 @@ import {
   ConfigOptionCategory,
   ConfigOptionSchema,
   ConfigOptionValueSchema,
+  type ConfigOption,
   InputRejectionReason,
   PermissionOptionKind,
   PermissionResponseSchema,
@@ -4103,6 +4104,58 @@ describe("session creation retry identity", () => {
 describe("chat view", () => {
   const chatPath = `/orgs/${ACME}/sessions/${MOCK_IDS.activeSession}`;
 
+  function withConfigOptions(
+    base: Transport,
+    options: ConfigOption[],
+  ): Transport {
+    const rewrite = (event: TranscriptEvent): TranscriptEvent =>
+      event.event.case === "configOptions"
+        ? {
+            ...event,
+            event: {
+              ...event.event,
+              value: { ...event.event.value, options },
+            },
+          }
+        : event;
+    return {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "GetSession") {
+          const { session } = response.message as GetSessionResponse;
+          if (session?.agent) session.agent.configOptions = options;
+        }
+        if (method.name === "ListSessionEvents") {
+          const { events } = response.message as ListSessionEventsResponse;
+          return {
+            ...response,
+            message: { ...response.message, events: events.map(rewrite) },
+          } as never;
+        }
+        return response;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              const { event } = message as WatchSessionResponse;
+              yield event.case === "transcriptEvent"
+                ? {
+                    ...message,
+                    event: { ...event, value: rewrite(event.value) },
+                  }
+                : message;
+            }
+          })(),
+        } as never;
+      },
+    };
+  }
+
   test("shows a session change missed before the chat stream reconnects", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     let watches = 0;
@@ -5722,6 +5775,75 @@ describe("chat view", () => {
         calls.find((c) => c.method === "SetSessionConfigOption")?.input,
       ).toMatchObject({ configOptionId: "model", valueId: "sonnet" }),
     );
+  });
+
+  test("distinguishes model choices with the same display name", async () => {
+    const options = [
+      create(ConfigOptionSchema, {
+        configOptionId: "model",
+        name: "Model",
+        currentValueId: "fast-a",
+        values: [
+          {
+            valueId: "fast-a",
+            name: "Fast",
+            description: "Fast answers",
+          },
+          {
+            valueId: "fast-b",
+            name: "Fast",
+            description: "Fast with deeper reasoning",
+          },
+        ],
+      }),
+    ];
+    const base = createMockTransport({ agentStepMs: 5 });
+    const { transport, calls } = recording(withConfigOptions(base, options));
+    renderConsole(chatPath, { transport });
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    await click(within(dialog).getByRole("combobox", { name: "Model" }));
+    const choices = await screen.findAllByRole("option");
+    expect(choices.map((choice) => choice.textContent)).toEqual([
+      "Fast (Fast answers)",
+      "Fast (Fast with deeper reasoning)",
+    ]);
+    await click(
+      screen.getByRole("option", { name: "Fast (Fast with deeper reasoning)" }),
+    );
+    expect(
+      calls.find((c) => c.method === "SetSessionConfigOption")?.input,
+    ).toMatchObject({ configOptionId: "model", valueId: "fast-b" });
+  });
+
+  test("falls back to value IDs when model choices lack descriptions", async () => {
+    const options = [
+      create(ConfigOptionSchema, {
+        configOptionId: "model",
+        name: "Model",
+        currentValueId: "fast-a",
+        values: [
+          { valueId: "fast-a", name: "Fast" },
+          { valueId: "fast-b", name: "Fast" },
+        ],
+      }),
+    ];
+    const base = createMockTransport({ agentStepMs: 5 });
+    renderConsole(chatPath, {
+      transport: withConfigOptions(base, options),
+    });
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    await click(within(dialog).getByRole("combobox", { name: "Model" }));
+    const choices = await screen.findAllByRole("option");
+    expect(choices.map((choice) => choice.textContent)).toEqual([
+      "Fast (fast-a)",
+      "Fast (fast-b)",
+    ]);
   });
 
   test("clears the session options after an empty transcript update", async () => {

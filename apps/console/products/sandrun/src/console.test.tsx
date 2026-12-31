@@ -6120,6 +6120,67 @@ describe("runner profiles", () => {
     },
   );
 
+  test("shows finite idle and maximum lifetimes on dev session profiles for members", async () => {
+    const mock = createMockTransport();
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        const response = await mock.unary(method, ...args);
+        if (method.name === OrganizationService.method.getOrganization.name) {
+          const message = response.message as GetOrganizationResponse;
+          if (message.organization) {
+            message.organization = {
+              ...message.organization,
+              callerRole: Role.MEMBER,
+            };
+          }
+        }
+        if (
+          method.name === RunnerProfileService.method.listRunnerProfiles.name
+        ) {
+          const message = response.message as ListRunnerProfilesResponse;
+          message.profiles = message.profiles.map((profile) => {
+            if (profile.runnerProfileId === MOCK_IDS.linuxDevProfile) {
+              return {
+                ...profile,
+                idleTtl: durationFromMs(2_000),
+                maxTtl: durationFromMs(4_000),
+              };
+            }
+            if (profile.runnerProfileId === MOCK_IDS.devProfile) {
+              return {
+                ...profile,
+                idleTtl: durationFromMs(50_000),
+                maxTtl: durationFromMs(3_600_000),
+              };
+            }
+            return profile;
+          });
+        }
+        return response;
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, { transport });
+
+    const short = (
+      await screen.findByText("linux-check · Dev session · Linux")
+    ).closest("li")!;
+    expect(
+      within(short).queryByRole("button", { name: "Edit linux-check" }),
+    ).toBeNull();
+    expect(short.textContent).toContain("idle lifetime 2 s");
+    expect(short.textContent).toContain("maximum lifetime 4 s");
+
+    const long = screen
+      .getByText("windows-dev · Dev session · Windows")
+      .closest("li")!;
+    expect(
+      within(long).queryByRole("button", { name: "Edit windows-dev" }),
+    ).toBeNull();
+    expect(long.textContent).toContain("idle lifetime 50 s");
+    expect(long.textContent).toContain("maximum lifetime 1 h");
+  });
+
   test("formats profile resource counts with the selected language", async () => {
     const mock = createMockTransport();
     const transport: Transport = {
@@ -7633,6 +7694,97 @@ describe("overview", () => {
     },
   );
 
+  test("shows failing initial connection attempts and retries until the first snapshot", async () => {
+    rs.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout"],
+      shouldAdvanceTime: true,
+    });
+    let streams = 0;
+    const router = createRouterTransport((routes) => {
+      routes.service(WorkService, {
+        async *watchQueue(
+          _request,
+          { signal },
+        ): AsyncGenerator<MessageInitShape<typeof WatchQueueResponseSchema>> {
+          streams++;
+          if (streams <= 4) {
+            throw new ConnectError("unavailable", Code.Unavailable);
+          }
+          yield { event: { case: "snapshotComplete", value: {} } };
+          if (!signal.aborted) {
+            await new Promise<void>((resolve) => {
+              signal.addEventListener("abort", () => resolve(), { once: true });
+            });
+          }
+        },
+      });
+    });
+    const mock = createMockTransport();
+    const transport: Transport = {
+      ...mock,
+      stream: (method, ...rest) =>
+        (method.name === "WatchQueue" ? router : mock).stream(method, ...rest),
+    };
+    try {
+      renderConsole(`/orgs/${MOCK_IDS.acme}`, { transport });
+      const status = within(
+        await screen.findByRole("status", { name: "Queue updates" }),
+      );
+      expect(status.getByText("Connecting")).toBeTruthy();
+      expect(
+        screen.getByRole("status", { name: "Loading the queue" }),
+      ).toBeTruthy();
+
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(1000);
+      });
+      expect(streams).toBe(2);
+      expect(status.getByText("Reconnecting")).toBeTruthy();
+      expect(
+        screen.getByText(
+          "1 connection attempt failed. Retrying automatically…",
+        ),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole("status", { name: "Loading the queue" }),
+      ).toBeTruthy();
+
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(2000);
+      });
+      expect(streams).toBe(3);
+      expect(
+        screen.getByText(
+          "2 connection attempts failed. Retrying automatically…",
+        ),
+      ).toBeTruthy();
+
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(4000);
+      });
+      expect(streams).toBe(4);
+      expect(status.getByText("Reconnecting")).toBeTruthy();
+      expect(
+        screen.getByText(
+          "3 connection attempts failed. Retrying automatically…",
+        ),
+      ).toBeTruthy();
+
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(8000);
+      });
+      expect(streams).toBe(5);
+      expect(status.getByText("Live").getAttribute("data-variant")).toBe(
+        "success",
+      );
+      expect(screen.queryByText(/connection attempt/)).toBeNull();
+      expect(screen.getByText("No request is waiting")).toBeTruthy();
+    } finally {
+      cleanup();
+      rs.useRealTimers();
+    }
+  });
+
   test.each([false, true])(
     "keeps the last snapshot after a terminal stream error (after an automatic reconnect: %s)",
     async (afterReconnect) => {
@@ -8657,6 +8809,57 @@ describe("work", () => {
     await chooseState("Failed");
     await expectHistory(true, true);
     expect(await screen.findByText("No requests match")).toBeTruthy();
+  });
+
+  test("explains a paused Requests filter while offline and resumes when online", async () => {
+    const mock = createMockTransport();
+    const calls: DescMethodUnary[] = [];
+    const transport: Transport = {
+      ...mock,
+      unary(method, ...args) {
+        if (method.name === WorkService.method.listRequests.name) {
+          calls.push(method);
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`, { transport });
+    await screen.findByRole("table", { name: "Requests" });
+    expect(calls).toHaveLength(1);
+
+    try {
+      await act(async () => {
+        onlineManager.setOnline(false);
+      });
+      await click(screen.getByRole("combobox", { name: "State" }));
+      await click(await screen.findByRole("option", { name: "Failed" }));
+
+      expect(
+        await screen.findByText(
+          "You are offline. Loading is paused until the connection returns.",
+        ),
+      ).toBeTruthy();
+      expect(
+        screen.queryByRole("status", { name: "Loading requests" }),
+      ).toBeNull();
+      expect(screen.queryByRole("table", { name: "Requests" })).toBeNull();
+      expect(calls).toHaveLength(1);
+
+      await act(async () => {
+        onlineManager.setOnline(true);
+      });
+      expect(await screen.findByText("No requests match")).toBeTruthy();
+      expect(
+        screen.queryByText(
+          "You are offline. Loading is paused until the connection returns.",
+        ),
+      ).toBeNull();
+      expect(calls).toHaveLength(2);
+    } finally {
+      await act(async () => {
+        onlineManager.setOnline(true);
+      });
+    }
   });
 
   test("pages active requests before ended requests in descending end time", async () => {

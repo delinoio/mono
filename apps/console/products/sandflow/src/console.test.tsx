@@ -1526,7 +1526,9 @@ test("retries only the paused instance of a repeated step, retaining its attempt
   expect(screen.getByText(/Open conversation/).getAttribute("href")).toBe(
     "/orgs/org/sandcrew/sessions/session",
   );
-  fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Retry 3 Check Command Paused$/ }),
+  );
   await waitFor(() =>
     expect(request).toMatchObject({
       action: Action.RETRY,
@@ -1534,6 +1536,179 @@ test("retries only the paused instance of a repeated step, retaining its attempt
       stepId: "second",
     }),
   );
+});
+
+test("names repeated approval controls and step articles for their step", async () => {
+  const actions: InterveneRequest[] = [];
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "review",
+            kind: Kind.APPROVAL,
+            name: "Review plan",
+            status: Status.WAITING,
+            payloadJson: '{"prompt":"Ship the release?"}',
+          },
+          {
+            stepId: "deploy",
+            kind: Kind.APPROVAL,
+            name: "Deploy build",
+            status: Status.WAITING,
+            payloadJson: '{"prompt":"Publish to production?"}',
+          },
+        ],
+      },
+    }),
+    intervene: (r) => {
+      actions.push(r);
+      return {};
+    },
+  });
+  const review = await screen.findByRole("article", {
+    name: /^1 Review plan Approval Waiting$/,
+  });
+  const deploy = screen.getByRole("article", {
+    name: /^2 Deploy build Approval Waiting$/,
+  });
+  const approveDeploy = within(deploy).getByRole("button", {
+    name: /^Approve 2 Deploy build Approval Waiting$/,
+  });
+  const description = approveDeploy.getAttribute("aria-describedby");
+  expect(description).toBeTruthy();
+  expect(document.getElementById(description!)?.textContent).toContain(
+    "Publish to production?",
+  );
+  expect(screen.queryAllByRole("button", { name: /^Approve$/ })).toHaveLength(
+    0,
+  );
+  expect(screen.queryAllByRole("button", { name: /^Reject$/ })).toHaveLength(0);
+  fireEvent.click(approveDeploy);
+  await waitFor(() =>
+    expect(actions[0]).toMatchObject({
+      action: Action.APPROVE,
+      stepId: "deploy",
+    }),
+  );
+  fireEvent.click(
+    within(review).getByRole("button", {
+      name: /^Reject 1 Review plan Approval Waiting$/,
+    }),
+  );
+  await waitFor(() =>
+    expect(actions[1]).toMatchObject({
+      action: Action.REJECT,
+      stepId: "review",
+    }),
+  );
+});
+
+test("names retry controls for each repeated paused step", async () => {
+  const actions: InterveneRequest[] = [];
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.PAUSED,
+        steps: [
+          {
+            stepId: "first",
+            kind: Kind.COMMAND,
+            name: "Check",
+            status: Status.PAUSED,
+          },
+          {
+            stepId: "second",
+            kind: Kind.COMMAND,
+            name: "Check",
+            status: Status.PAUSED,
+          },
+        ],
+      },
+    }),
+    intervene: (r) => {
+      actions.push(r);
+      return {};
+    },
+  });
+  const first = await screen.findByRole("article", {
+    name: /^1 Check Command Paused$/,
+  });
+  const second = screen.getByRole("article", {
+    name: /^2 Check Command Paused$/,
+  });
+  expect(
+    within(first).getByRole("button", {
+      name: /^Retry 1 Check Command Paused$/,
+    }),
+  ).toBeTruthy();
+  fireEvent.click(
+    within(second).getByRole("button", {
+      name: /^Retry 2 Check Command Paused$/,
+    }),
+  );
+  await waitFor(() =>
+    expect(actions[0]).toMatchObject({
+      action: Action.RETRY,
+      stepId: "second",
+    }),
+  );
+});
+
+test("keeps interleaved operations of one parallel group in a single section", async () => {
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.RUNNING,
+        steps: [
+          {
+            stepId: "manager",
+            kind: Kind.MANAGER,
+            name: "Plan",
+            status: Status.SUCCEEDED,
+          },
+          {
+            stepId: "first-a",
+            name: "First A",
+            kind: Kind.COMMAND,
+            status: Status.SUCCEEDED,
+            parentId: "manager",
+            groupId: "manager/first",
+          },
+          {
+            stepId: "second",
+            name: "Second",
+            kind: Kind.COMMAND,
+            status: Status.SUCCEEDED,
+            parentId: "manager",
+            groupId: "manager/second",
+          },
+          {
+            stepId: "first-b",
+            name: "First B",
+            kind: Kind.COMMAND,
+            status: Status.SUCCEEDED,
+            parentId: "manager",
+            groupId: "manager/first",
+          },
+        ],
+      },
+    }),
+  });
+  const summaries = await screen.findAllByText(/^Parallel group/);
+  expect(summaries).toHaveLength(2);
+  const first = summaries[0].closest("details");
+  const second = summaries[1].closest("details");
+  expect(first).not.toBeNull();
+  expect(second).not.toBeNull();
+  expect(within(first!).getByText("First A")).toBeTruthy();
+  expect(within(first!).getByText("First B")).toBeTruthy();
+  expect(within(first!).queryByText("Second")).toBeNull();
+  expect(within(second!).getByText("Second")).toBeTruthy();
 });
 
 test("announces a repeated failure once across the run, steps and attempts", async () => {
@@ -1609,7 +1784,9 @@ test("shows the entire proposed batch before approval and sends JSON only to the
   });
   const payload = await screen.findByText(/Proceed/);
   expect(payload.textContent).toContain("command");
-  fireEvent.click(screen.getByRole("button", { name: messages.approve }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Approve 1 Approval Waiting$/ }),
+  );
   await waitFor(() =>
     expect(actions[0]).toMatchObject({ action: Action.APPROVE, stepId: "a" }),
   );
@@ -1987,6 +2164,76 @@ test("closes the compact navigation drawer for New and for a workflow", async ()
   );
   await closed();
   expect(screen.getByRole("heading", { name: "Old check" })).toBeTruthy();
+});
+
+test("keeps the compact navigation drawer open when loading another page of workflows", async () => {
+  stubMatchMedia((query) => query === "(max-width: 900px)");
+  const firstPage = Array.from({ length: 20 }, (_, index) =>
+    savedWorkflow(`w${index + 1}`, `Workflow ${index + 1}`),
+  );
+  mount(
+    <AppShellNavProvider>
+      <AppTopBar />
+      <Workflows organizationId="studio" />
+    </AppShellNavProvider>,
+    {
+      listWorkflows: ({ pageToken }) =>
+        pageToken === "older"
+          ? { workflows: [savedWorkflow("w21", "Next check")] }
+          : { workflows: firstPage, nextPageToken: "older" },
+      listRunnerProfiles: () => ({ profiles: [] }),
+      listRuns: () => ({ runs: [] }),
+    },
+  );
+  await screen.findByRole("heading", { name: "Workflow 1" });
+  const trigger = screen.getByRole("button", { name: "Open navigation menu" });
+  fireEvent.click(trigger);
+  const drawer = await screen.findByRole("dialog", {
+    name: messages.workflows,
+  });
+  fireEvent.click(within(drawer).getByRole("button", { name: messages.more }));
+  await within(drawer).findByRole("button", { name: /Next check/ });
+  expect(screen.getByRole("dialog", { name: messages.workflows })).toBeTruthy();
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+});
+
+test("keeps the compact navigation drawer open when retrying a failed workflow list read", async () => {
+  stubMatchMedia((query) => query === "(max-width: 900px)");
+  let offline = true;
+  mount(
+    <AppShellNavProvider>
+      <AppTopBar />
+      <Workflows organizationId="studio" />
+    </AppShellNavProvider>,
+    {
+      listWorkflows: () => {
+        if (offline) throw new ConnectError("list offline", Code.Unavailable);
+        return { workflows: [savedWorkflow("one", "Check")] };
+      },
+      listRunnerProfiles: () => ({ profiles: [] }),
+      listRuns: () => ({ runs: [] }),
+    },
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain("list offline"),
+  );
+  const trigger = screen.getByRole("button", { name: "Open navigation menu" });
+  const openDrawer = async () => {
+    fireEvent.click(trigger);
+    return within(
+      await screen.findByRole("dialog", { name: messages.workflows }),
+    );
+  };
+  fireEvent.click(
+    (await openDrawer()).getByRole("button", { name: `+ ${messages.new}` }),
+  );
+  await screen.findByRole("heading", { name: messages.newWorkflow });
+  const drawer = await openDrawer();
+  offline = false;
+  fireEvent.click(drawer.getByRole("button", { name: messages.retry }));
+  await drawer.findByRole("button", { name: /Check/ });
+  expect(screen.getByRole("dialog", { name: messages.workflows })).toBeTruthy();
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
 });
 
 test.each([true, false])(

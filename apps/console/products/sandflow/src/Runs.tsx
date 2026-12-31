@@ -28,7 +28,7 @@ import {
 } from "delino-ui/alert-dialog";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import {
   DateTime,
@@ -498,11 +498,21 @@ function Branches({
 }) {
   const { t } = useI18n();
   const groups: Branch[][] = [];
+  const byGroup = new Map<string, Branch[]>();
   for (const node of nodes) {
-    const last = groups.at(-1);
-    if (last && node.step.groupId && last[0].step.groupId === node.step.groupId)
-      last.push(node);
-    else groups.push([node]);
+    const { groupId } = node.step;
+    if (groupId) {
+      const existing = byGroup.get(groupId);
+      if (existing) {
+        existing.push(node);
+        continue;
+      }
+      const group = [node];
+      byGroup.set(groupId, group);
+      groups.push(group);
+    } else {
+      groups.push([node]);
+    }
   }
   return (
     <ol className="steps">
@@ -549,20 +559,27 @@ function StepItem({
   const kind = kinds[step.kind] ?? "unknown";
   const { send, pending, status } = controls;
   const [input, setInput] = useState("");
+  const summaryId = useId();
+  const payloadId = useId();
+  const approveLabelId = useId();
+  const rejectLabelId = useId();
+  const retryLabelId = useId();
   const waiting = step.status === Status.WAITING && !terminal(status);
   const tooLarge = exceedsJsonLimit(input);
   const valid = !tooLarge && isJson(input);
   return (
-    <article className="step">
+    <article className="step" aria-labelledby={summaryId}>
       <details open={waiting || step.status === Status.PAUSED}>
-        <summary>
+        <summary id={summaryId}>
           <span className="number">{index.toLocaleString(lang)}</span>
           <strong>{step.name}</strong>{" "}
           <small>{typeof kind === "string" ? t(kind) : kind.sdk}</small>{" "}
           <State value={step.status} />
         </summary>
         <div className="stack compact">
-          {step.payloadJson && <Output json={step.payloadJson} />}
+          {step.payloadJson && (
+            <Output id={payloadId} json={step.payloadJson} />
+          )}
           <Failure
             error={step.error}
             announce={alerts.has(stepAlertKey(step))}
@@ -586,17 +603,21 @@ function StepItem({
           {waiting && step.kind === Kind.APPROVAL && (
             <div className="row">
               <Button
+                aria-labelledby={`${approveLabelId} ${summaryId}`}
+                aria-describedby={step.payloadJson ? payloadId : undefined}
                 disabled={pending}
                 onClick={() => send(Action.APPROVE, step.stepId)}
               >
-                {t("approve")}
+                <span id={approveLabelId}>{t("approve")}</span>
               </Button>
               <Button
+                aria-labelledby={`${rejectLabelId} ${summaryId}`}
+                aria-describedby={step.payloadJson ? payloadId : undefined}
                 variant={ButtonVariant.Secondary}
                 disabled={pending}
                 onClick={() => send(Action.REJECT, step.stepId)}
               >
-                {t("reject")}
+                <span id={rejectLabelId}>{t("reject")}</span>
               </Button>
             </div>
           )}
@@ -630,10 +651,12 @@ function StepItem({
             <>
               <div>
                 <Button
+                  aria-labelledby={`${retryLabelId} ${summaryId}`}
+                  aria-describedby={step.payloadJson ? payloadId : undefined}
                   disabled={pending}
                   onClick={() => send(Action.RETRY, step.stepId)}
                 >
-                  {t("retry")}
+                  <span id={retryLabelId}>{t("retry")}</span>
                 </Button>
               </div>
               {(step.kind === Kind.AGENT || step.kind === Kind.COMMAND) && (
@@ -732,12 +755,12 @@ function hasOnlyKeys<K extends string>(
   return own.length === keys.length && keys.every((key) => key in value);
 }
 
-function Output({ json }: { json: string }) {
+function Output({ json, id }: { json: string; id?: string }) {
   let value: unknown;
   try {
     value = JSON.parse(json);
   } catch {
-    return <pre>{json}</pre>;
+    return <pre id={id}>{json}</pre>;
   }
   // The compact views show only the fields of their shape. Any other key
   // would be hidden from the owner, so such a value falls through to the
@@ -752,7 +775,7 @@ function Output({ json }: { json: string }) {
     Number.isSafeInteger(value.exitCode)
   ) {
     return (
-      <pre>
+      <pre id={id}>
         <code>exitCode {value.exitCode}</code>
         {"\nstdout\n"}
         {value.stdout}
@@ -768,12 +791,14 @@ function Output({ json }: { json: string }) {
     typeof value.sessionId === "string" &&
     typeof value.text === "string"
   ) {
-    return <pre>{value.text}</pre>;
+    return <pre id={id}>{value.text}</pre>;
   }
   // Print the stored text, not a re-serialized value. A JavaScript number
   // rounds an integer above 2^53, which would hide the identifier that the
   // service stored.
-  return <pre>{typeof value === "string" ? value : formatJson(json)}</pre>;
+  return (
+    <pre id={id}>{typeof value === "string" ? value : formatJson(json)}</pre>
+  );
 }
 
 // Indents valid JSON text like JSON.stringify(value, null, 2) while it copies
