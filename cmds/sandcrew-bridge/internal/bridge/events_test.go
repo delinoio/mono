@@ -37,10 +37,12 @@ func TestNormalizesEveryUpdateKind(t *testing.T) {
 		t.Fatalf("events %v, want %v", got, want)
 	}
 	if events[0].GetInputAccepted().GetInputId() != id || events[1].GetUserMessageChunk().GetContent().GetText() != "all-updates" ||
+		events[1].GetUserMessageChunk().GetPromptInputId() != id ||
 		events[2].GetSessionState().GetState() != sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING {
 		t.Fatalf("turn start %v", events[:3])
 	}
-	if events[3].GetUserMessageChunk().GetContent().GetText() != "replayed" || events[4].GetAgentMessageChunk().GetContent().GetText() != "hello" {
+	if events[3].GetUserMessageChunk().GetContent().GetText() != "replayed" || events[3].GetUserMessageChunk().GetPromptInputId() != "" ||
+		events[4].GetAgentMessageChunk().GetContent().GetText() != "hello" {
 		t.Fatalf("chunks %v %v", events[3], events[4])
 	}
 	link := events[5].GetAgentThoughtChunk().GetContent().GetResourceLink()

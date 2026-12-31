@@ -115,7 +115,9 @@ func TestCancelAcceptanceSyncFailureStopsBridge(t *testing.T) {
 	active := h.write(prompt("stalled"))
 	waitEntered(t, stdin)
 	queued := h.write(prompt("queued"))
-	prior := h.waitAccepted(idle, queued)
+	prior := h.waitFor(idle, "prompt_queued", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetPromptQueued().GetInputId() == queued
+	})
 
 	log.mu.Lock()
 	log.fail = true

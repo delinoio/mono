@@ -4739,7 +4739,7 @@ describe("chat view", () => {
             await client.listSessionEvents({ ...session, afterSequence })
           ).events.map(({ event }) => event);
 
-        await client.sendMessage({
+        const sent = await client.sendMessage({
           ...session,
           clientMessageId: "send-first",
           text: prompt,
@@ -4747,33 +4747,40 @@ describe("chat view", () => {
         await rs.advanceTimersByTimeAsync(elapsed);
         await client.cancelTurn({ ...session, clientMessageId: "stop" });
         await client.cancelTurn({ ...session, clientMessageId: "stop-again" });
+        const rejected = (await events()).find(
+          ({ case: kind }) => kind === "inputRejected",
+        );
+        expect(rejected).toMatchObject({
+          value: {
+            inputId: expect.any(String),
+            reason: InputRejectionReason.NO_ACTIVE_TURN,
+          },
+        });
         // A replay of the idle cancel must not reject the input twice.
         await client.cancelTurn({ ...session, clientMessageId: "stop-again" });
         await rs.advanceTimersByTimeAsync(200);
 
         const stopped = await events();
+        const waitingForPermission = beforeStop.includes("permissionRequest");
         expect(stopped.map(({ case: kind }) => kind)).toEqual([
+          "inputAccepted",
           "userMessageChunk",
           "sessionState",
           ...beforeStop,
-          ...(beforeStop.includes("permissionRequest")
-            ? ["sessionState", "permissionResponse"]
-            : []),
+          ...(waitingForPermission ? ["sessionState"] : []),
+          "inputAccepted",
+          ...(waitingForPermission ? ["permissionResponse"] : []),
           "turnEnded",
           "sessionState",
           "inputRejected",
         ]);
+        expect(stopped[0]).toMatchObject({ value: { inputId: sent.inputId } });
+        expect(stopped[1]).toMatchObject({
+          value: { promptInputId: sent.inputId },
+        });
         expect(
           stopped.filter(({ case: kind }) => kind === "inputRejected"),
-        ).toEqual([
-          {
-            case: "inputRejected",
-            value: expect.objectContaining({
-              inputId: "stop-again",
-              reason: InputRejectionReason.NO_ACTIVE_TURN,
-            }),
-          },
-        ]);
+        ).toEqual([rejected]);
         expect(
           stopped.filter(({ case: kind }) => kind === "turnEnded"),
         ).toEqual([
@@ -4813,18 +4820,19 @@ describe("chat view", () => {
         await rs.advanceTimersByTimeAsync(200);
         const next = (await events()).slice(stopped.length);
         expect(next.map(({ case: kind }) => kind)).toEqual([
+          "inputAccepted",
           "userMessageChunk",
           "sessionState",
           "agentMessageChunk",
           "turnEnded",
           "sessionState",
         ]);
-        expect(next[2]).toMatchObject({
+        expect(next[3]).toMatchObject({
           value: {
             content: { block: { value: "I read your message: Next prompt" } },
           },
         });
-        expect(next[3]).toMatchObject({
+        expect(next[4]).toMatchObject({
           value: { stopReason: StopReason.END_TURN },
         });
       } finally {
@@ -4871,8 +4879,10 @@ describe("chat view", () => {
       expect(result.map(({ event }) => event.case)).toEqual([
         "permissionResponse",
         "sessionState",
+        "inputAccepted",
         "turnEnded",
         "sessionState",
+        "inputAccepted",
         "userMessageChunk",
         "sessionState",
         "agentMessageChunk",

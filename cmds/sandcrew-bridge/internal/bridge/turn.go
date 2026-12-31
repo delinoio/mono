@@ -24,14 +24,15 @@ type queuedPrompt struct {
 	text string
 }
 
-// startTurnLocked starts the turn of the accepted prompt id. The inbox file
+// startTurnLocked starts the turn of the accepted prompt. The inbox file
 // of the prompt stays until the session/prompt is written.
-func (b *Bridge) startTurnLocked(id, text string) {
+func (b *Bridge) startTurnLocked(prompt queuedPrompt) {
 	b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_UserMessageChunk{UserMessageChunk: &sandcrewv1.ContentChunk{
-		Content: &sandcrewv1.ContentBlock{Block: &sandcrewv1.ContentBlock_Text{Text: text}},
+		Content:       &sandcrewv1.ContentBlock{Block: &sandcrewv1.ContentBlock_Text{Text: prompt.text}},
+		PromptInputId: prompt.id,
 	}}})
 	b.turnActive = true
-	b.activePromptID = id
+	b.activePromptID = prompt.id
 	b.turnSeq++
 	sent := make(chan struct{})
 	b.promptSent = sent
@@ -39,9 +40,9 @@ func (b *Bridge) startTurnLocked(id, text string) {
 	// Stopping the agent closes the ACP connection after it drains stdout.
 	// Keep the prompt alive through that drain when the bridge is canceled.
 	a := b.currentAgent()
-	a.Prompt(context.WithoutCancel(b.ctx), text, func(written bool) {
+	a.Prompt(context.WithoutCancel(b.ctx), prompt.text, func(written bool) {
 		close(sent)
-		b.promptWritten(id, written)
+		b.promptWritten(prompt.id, written)
 	}, func(stopReason string, err error) {
 		b.turnDone <- turnResult{stopReason: stopReason, err: err}
 	})
@@ -71,7 +72,7 @@ func (b *Bridge) finishTurn(result turnResult, allowFollowUp bool) {
 	if len(b.queue) > 0 {
 		next := b.queue[0]
 		b.queue = b.queue[1:]
-		b.startTurnLocked(next.id, next.text)
+		b.startTurnLocked(next)
 		return
 	}
 	b.setActivityLocked(sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
@@ -99,9 +100,12 @@ func (b *Bridge) cancelTurn(id string) {
 		b.reject(id, sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_UNSPECIFIED)
 		return
 	}
+	// The queue is represented by prior events, so this acceptance has
+	// constant size regardless of how many prompts the cancel drops.
+	accepted := &sandcrewv1.InputAccepted{InputId: id, DroppedQueuedPrompts: len(b.queue) > 0}
 	// Recovery needs both the drop record and the acceptance. Sync the
 	// acceptance before stdout can acknowledge the cancel.
-	if !b.acceptWith(id, b.log.AppendSynced) {
+	if !b.acceptWith(accepted, b.log.AppendSynced) {
 		b.mu.Unlock()
 		return
 	}

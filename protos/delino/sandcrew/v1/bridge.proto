@@ -193,6 +193,7 @@ message BridgeEvent {
     CredentialUpdate credential_update = 27;
     UnknownUpdate unknown_update = 28;
     AgentReady agent_ready = 29;
+    PromptQueued prompt_queued = 30;
   }
 }
 
@@ -235,6 +236,16 @@ message AgentReady {
 }
 
 message InputAccepted {
+  reserved 2;
+  reserved "dropped_prompt_client_message_ids";
+
+  string input_id = 1;
+  // An accepted cancel dropped all prompts queued by this bridge process.
+  bool dropped_queued_prompts = 3;
+}
+
+// A prompt entered this bridge process's queue, including during recovery.
+message PromptQueued {
   string input_id = 1;
 }
 
@@ -245,7 +256,12 @@ message InputRejected {
 
 // One chunk of a user message, an agent message or an agent thought.
 message ContentChunk {
+  reserved 2;
+  reserved "prompt_client_message_id";
+
   ContentBlock content = 1;
+  // The inbox input ID, set only by the bridge at a prompt's turn start.
+  string prompt_input_id = 3;
 }
 
 // One ACP content block.
@@ -455,6 +471,9 @@ message BridgeInput {
 }
 
 message PromptInput {
+  reserved 3;
+  reserved "client_message_id";
+
   string text = 1;
   // A guest path that the prompt text mentions (the previous transcript
   // file). The bridge does not read it.

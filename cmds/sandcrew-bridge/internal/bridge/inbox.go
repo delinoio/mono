@@ -57,7 +57,7 @@ func (b *Bridge) processInbox() {
 			// ended in between. Deliver it without a second acceptance.
 			b.logger.Info("delivering an accepted prompt again", "input_id", id)
 			recovered = true
-			b.applyPrompt(id, input.GetPrompt().GetText(), true)
+			b.applyPrompt(id, input.GetPrompt(), true)
 		} else {
 			input, err := b.cfg.ReadInput(item)
 			switch {
@@ -140,20 +140,20 @@ func (b *Bridge) remove(item inbox.Item) {
 }
 
 func (b *Bridge) accept(id string) bool {
-	return b.acceptWith(id, b.log.Append)
+	return b.acceptWith(&sandcrewv1.InputAccepted{InputId: id}, b.log.Append)
 }
 
-func (b *Bridge) acceptWith(id string, appendEvent func(*sandcrewv1.BridgeEvent) error) bool {
+func (b *Bridge) acceptWith(accepted *sandcrewv1.InputAccepted, appendEvent func(*sandcrewv1.BridgeEvent) error) bool {
 	b.inputMu.Lock()
 	defer b.inputMu.Unlock()
 	if b.inputAdmissionClosed() {
 		return false
 	}
-	event := &sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_InputAccepted{InputAccepted: &sandcrewv1.InputAccepted{InputId: id}}}
+	event := &sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_InputAccepted{InputAccepted: accepted}}
 	if published, _ := b.publishWith(event, appendEvent); !published {
 		return false
 	}
-	b.logger.Info("input accepted", "input_id", id)
+	b.logger.Info("input accepted", "input_id", accepted.InputId)
 	return true
 }
 
@@ -173,7 +173,7 @@ func (b *Bridge) reject(id string, reason sandcrewv1.InputRejectionReason) {
 // it gets no second input_accepted. The inbox file of the prompt stays until
 // its session/prompt is written or cancel_turn drops it, so a restart between
 // the acceptance and the delivery does not lose it.
-func (b *Bridge) applyPrompt(id, text string, recovered bool) {
+func (b *Bridge) applyPrompt(id string, input *sandcrewv1.PromptInput, recovered bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if recovered {
@@ -183,12 +183,18 @@ func (b *Bridge) applyPrompt(id, text string, recovered bool) {
 	} else if !b.accept(id) {
 		return
 	}
-	b.prompts.Track(id)
-	if b.turnActive {
-		b.queue = append(b.queue, queuedPrompt{id: id, text: text})
+	prompt := queuedPrompt{id: id, text: input.GetText()}
+	if !b.turnActive {
+		b.prompts.Track(id)
+		b.startTurnLocked(prompt)
 		return
 	}
-	b.startTurnLocked(id, text)
+	if b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_PromptQueued{
+		PromptQueued: &sandcrewv1.PromptQueued{InputId: id},
+	}}) {
+		b.prompts.Track(id)
+		b.queue = append(b.queue, prompt)
+	}
 }
 
 // apply validates one input, writes input_accepted or input_rejected and
@@ -211,7 +217,7 @@ func (b *Bridge) apply(input *sandcrewv1.BridgeInput) {
 			b.reject(id, malformed)
 			return
 		}
-		b.applyPrompt(id, in.Prompt.GetText(), false)
+		b.applyPrompt(id, in.Prompt, false)
 	case *sandcrewv1.BridgeInput_PermissionAnswer:
 		answer := in.PermissionAnswer
 		if answer.GetPermissionRequestId() == "" || answer.GetOptionId() == "" {

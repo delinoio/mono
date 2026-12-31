@@ -235,11 +235,12 @@ func (s sessionAPI) submit(ctx context.Context, org, session, message string, in
 
 func (s sessionAPI) SendMessage(ctx context.Context, r *connect.Request[pb.SendMessageRequest]) (*connect.Response[pb.SendMessageResponse], error) {
 	m := r.Msg
-	out, err := s.submit(ctx, m.OrganizationId, m.SessionId, m.ClientMessageId, &pb.BridgeInput{Input: &pb.BridgeInput_Prompt{Prompt: &pb.PromptInput{Text: m.Text}}}, analytics.MessageSent, analytics.Properties{})
+	in := &pb.BridgeInput{Input: &pb.BridgeInput_Prompt{Prompt: &pb.PromptInput{Text: m.Text}}}
+	out, err := s.submit(ctx, m.OrganizationId, m.SessionId, m.ClientMessageId, in, analytics.MessageSent, analytics.Properties{})
 	if err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&pb.SendMessageResponse{Session: out}), nil
+	return connect.NewResponse(&pb.SendMessageResponse{Session: out, InputId: in.InputId}), nil
 }
 
 func (s sessionAPI) PauseSession(ctx context.Context, r *connect.Request[pb.PauseSessionRequest]) (*connect.Response[pb.PauseSessionResponse], error) {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
@@ -40,6 +41,43 @@ func TestCreationOptions(t *testing.T) {
 		if err := c.validate(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestOwnSandRestartPromptSizeIncludesTranscriptPath(t *testing.T) {
+	t.Parallel()
+	id := dbtest.ID(t)
+	previousPath := ".sandcrew-" + id + "/previous-session.md"
+	for _, tc := range []struct {
+		name    string
+		request creationRequest
+	}{
+		{name: "direct", request: creationRequest{SandboxSpecJSON: []byte("{}")}},
+		{name: "attached", request: creationRequest{ExistingSandboxID: id}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, sample, err := tc.request.firstPrompt("x", id, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := strings.Repeat("x", MaxInputBytes-len(sample)+1)
+			inputID, raw, err := tc.request.firstPrompt(text, id, true)
+			if err != nil || len(raw) != MaxInputBytes {
+				t.Fatalf("encoded %d bytes at the limit, error %v", len(raw), err)
+			}
+			var input pb.BridgeInput
+			if err := protojson.Unmarshal(raw, &input); err != nil {
+				t.Fatal(err)
+			}
+			prompt := input.GetPrompt()
+			if input.GetInputId() != inputID || prompt.GetAttachmentPath() != previousPath ||
+				!strings.Contains(prompt.GetText(), previousPath) || !strings.HasSuffix(prompt.GetText(), text) {
+				t.Fatal("the inbox envelope does not identify the restart prompt and its transcript")
+			}
+			if _, _, err := tc.request.firstPrompt(text+"x", id, true); err != errPromptSize {
+				t.Fatalf("oversized prompt error = %v, want %v", err, errPromptSize)
+			}
+		})
 	}
 }
 

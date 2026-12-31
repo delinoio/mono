@@ -94,7 +94,8 @@ type Input struct {
 // Submit stores the input with its idempotency record and, on a paused
 // session, starts the resume. A repeated ID returns the first result. New
 // reports whether this call stored the input, and resumed whether it started a
-// resume.
+// resume. On success in.Message.InputId is the ID of the submitted input,
+// including on a retry. Records from older servers can have no input ID.
 func (s *Service) Submit(ctx context.Context, in Input) (result *pb.Session, created, resumed bool, err error) {
 	result, outstanding, err := s.firstResult(ctx, s.DB.Pool, in)
 	if err != nil {
@@ -162,12 +163,17 @@ func resumeError(err error) error {
 // return yet, or whose resume failed.
 func (s *Service) firstResult(ctx context.Context, q querier, in Input) (result *pb.Session, outstanding bool, err error) {
 	var raw []byte
-	err = q.QueryRow(ctx, "SELECT result FROM input_idempotency WHERE session_id=$1 AND client_message_id=$2", in.SessionID, in.ClientMessageID).Scan(&raw)
+	var inputID string
+	err = q.QueryRow(ctx, "SELECT result,COALESCE(input_id::text,'') FROM input_idempotency WHERE session_id=$1 AND client_message_id=$2", in.SessionID, in.ClientMessageID).Scan(&raw, &inputID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
-	if err != nil || len(raw) == 0 {
-		return nil, err == nil, err
+	if err != nil {
+		return nil, false, err
+	}
+	in.Message.InputId = inputID
+	if len(raw) == 0 {
+		return nil, true, nil
 	}
 	result = new(pb.Session)
 	return result, false, proto.Unmarshal(raw, result)
@@ -218,7 +224,7 @@ func (t *Tx) accept(ctx context.Context, in Input, encoded []byte) error {
 	t.Pending++
 	t.Wake()
 	// An empty result marks the call as outstanding until it returns.
-	_, err := t.Exec(ctx, "INSERT INTO input_idempotency(session_id,client_message_id,result) VALUES($1,$2,'')", t.ID, in.ClientMessageID)
+	_, err := t.Exec(ctx, "INSERT INTO input_idempotency(session_id,client_message_id,result,input_id) VALUES($1,$2,'',$3)", t.ID, in.ClientMessageID, in.Message.InputId)
 	return err
 }
 

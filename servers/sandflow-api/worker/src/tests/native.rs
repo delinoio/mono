@@ -516,6 +516,7 @@ fn events(after: u64, text: &str) -> Reply {
         content: Some(c::ContentBlock {
             block: Some(c::content_block::Block::Text(s.into())),
         }),
+        ..Default::default()
     };
     let events = [
         Event::UserMessageChunk(chunk("hello")),
@@ -602,6 +603,7 @@ async fn direct_attached_and_followup_turns() {
                 "/SendMessage",
                 c::SendMessageResponse {
                     session: crew_session(),
+                    input_id: ID.into(),
                 },
             ),
             get(),
