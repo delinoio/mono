@@ -9,6 +9,7 @@ import {
 } from "@connectrpc/connect-query";
 import {
   type InfiniteData,
+  type QueryClient,
   useInfiniteQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -36,6 +37,7 @@ import {
   PageHeader,
   QueryBoundary,
   SecretDialog,
+  usableQueryData,
 } from "../components/ui.tsx";
 import { enumLabel, formatTime, labels } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
@@ -83,6 +85,11 @@ function keyNameAndPrefix(key: ApiKey) {
   ]);
 }
 
+function isRevocableKey(key: ApiKey, now: number): boolean {
+  const state = effectiveKeyState(key, now);
+  return state === ApiKeyState.ACTIVE || state === ApiKeyState.EXPIRED;
+}
+
 function apiKeyListOptions(
   organizationId: string | undefined,
   transport: Transport,
@@ -96,6 +103,26 @@ function apiKeyListOptions(
       getNextPageParam: (last) => last.nextPageToken || undefined,
     },
   );
+}
+
+/**
+ * The selected key as the cached list of the submitting target has it, for a
+ * confirmation click that can arrive before React renders a refresh.
+ */
+function cachedApiKey(
+  queryClient: QueryClient,
+  organizationId: string | undefined,
+  transport: Transport,
+  apiKeyId: string,
+): ApiKey | undefined {
+  const data = usableQueryData(
+    queryClient.getQueryState<InfiniteData<ListApiKeysResponse>>(
+      apiKeyListOptions(organizationId, transport).queryKey,
+    ),
+  );
+  return data?.pages
+    .flatMap((page) => page.apiKeys)
+    .find((key) => key.apiKeyId === apiKeyId);
 }
 
 /**
@@ -174,11 +201,11 @@ export function ApiKeysPage() {
   const [nameError, setNameError] = useState<MessageKey>();
   const [secret, setSecret] = useState<string>();
   const [filter, setFilter] = useState<ApiKeyFilter>(ApiKeyFilter.All);
-  // Keep only the selected key; the nonsecret key ID display is derived from
-  // the latest loaded pages so a refresh that adds a colliding key updates an
-  // open confirmation.
-  const [revoking, setRevoking] = useState<ApiKey>();
-  const keys = list.data?.pages.flatMap((p) => p.apiKeys) ?? [];
+  // Keep only the selected key ID; the latest loaded pages provide its name,
+  // reference and revocability, so a refresh updates or closes an open
+  // confirmation.
+  const [revokingId, setRevokingId] = useState<string>();
+  const keys = usableQueryData(list)?.pages.flatMap((p) => p.apiKeys) ?? [];
   const now = useExpiryClock(
     keys.flatMap((k) =>
       k.state === ApiKeyState.ACTIVE && k.expiresAt !== undefined
@@ -186,6 +213,11 @@ export function ApiKeysPage() {
         : [],
     ),
   );
+  const revoking = keys.find((key) => key.apiKeyId === revokingId);
+  const revokeOpen = revoking !== undefined && isRevocableKey(revoking, now);
+  if (revokingId !== undefined && !revokeOpen) {
+    setRevokingId(undefined);
+  }
   const visibleKeys =
     filter === ApiKeyFilter.Active
       ? keys.filter((k) => effectiveKeyState(k, now) === ApiKeyState.ACTIVE)
@@ -297,7 +329,7 @@ export function ApiKeysPage() {
                             })}
                             variant={ButtonVariant.Danger}
                             size={ButtonSize.Small}
-                            onClick={() => setRevoking(k)}
+                            onClick={() => setRevokingId(k.apiKeyId)}
                           >
                             {t("apiKeys.revoke")}
                           </Button>
@@ -394,8 +426,8 @@ export function ApiKeysPage() {
         onClose={() => setSecret(undefined)}
       />
       <ConfirmDialog
-        open={revoking !== undefined}
-        onOpenChange={(open) => !open && setRevoking(undefined)}
+        open={revokeOpen}
+        onOpenChange={(open) => !open && setRevokingId(undefined)}
         title={
           revoking === undefined
             ? t("apiKeys.revokeDialog.titleUnnamed")
@@ -406,12 +438,23 @@ export function ApiKeysPage() {
         }
         description={t("apiKeys.revokeDialog.description")}
         confirmLabel={t("apiKeys.revokeDialog.confirm")}
-        onConfirm={() =>
-          revoke.mutateAsync({
+        onConfirm={async () => {
+          if (revokingId === undefined) return false;
+          const current = cachedApiKey(
+            queryClient,
             organizationId,
-            apiKeyId: revoking!.apiKeyId,
-          })
-        }
+            transport,
+            revokingId,
+          );
+          if (current === undefined || !isRevocableKey(current, now)) {
+            setRevokingId(undefined);
+            return false;
+          }
+          await revoke.mutateAsync({
+            organizationId,
+            apiKeyId: revokingId,
+          });
+        }}
       />
     </>
   );
