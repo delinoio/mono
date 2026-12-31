@@ -178,6 +178,20 @@ export function RequestsPage({
     setPgModels(value);
   }
 
+  function updatePlaygroundToken(value: string) {
+    // The authorization covers the key that is charged, so editing it needs a
+    // new authorization.
+    if (value !== pgToken) setPgConfirm(false);
+    setPgToken(value);
+  }
+
+  function updatePlaygroundText(value: string) {
+    // The authorization covers the exact prompt that is sent, so editing it
+    // needs a new authorization.
+    if (value !== pgText) setPgConfirm(false);
+    setPgText(value);
+  }
+
   async function runPlayground(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const list = playgroundAliases(pgModels);
@@ -627,7 +641,7 @@ export function RequestsPage({
                       autoComplete="off"
                       placeholder={t("requests.pasteAVirtualKeyToken")}
                       value={pgToken}
-                      onChange={(e) => setPgToken(e.target.value)}
+                      onChange={(e) => updatePlaygroundToken(e.target.value)}
                     />
                   </label>
                   <label>
@@ -647,7 +661,7 @@ export function RequestsPage({
                     required
                     placeholder={t("requests.enterAPromptToCompare")}
                     value={pgText}
-                    onChange={(e) => setPgText(e.target.value)}
+                    onChange={(e) => updatePlaygroundText(e.target.value)}
                   />
                 </label>
                 <label className="field-check">
