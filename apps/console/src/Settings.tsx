@@ -1048,7 +1048,7 @@ export function Settings({
               : isAdmin
                 ? t("membersAdminDescription")
                 : t("membersMemberDescription")
-            : t("personalMembersDescription")
+            : undefined
         }
       />
 

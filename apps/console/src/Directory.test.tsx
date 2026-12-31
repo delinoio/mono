@@ -2864,6 +2864,16 @@ test("counts the single member of a personal organization without a plural", asy
   );
 });
 
+test("explains the personal organization Members page once", async () => {
+  mount("/orgs/personal-me/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+  });
+  await screen.findByRole("heading", { name: messages.members, level: 1 });
+  expect(screen.getAllByText(messages.personalMembersDescription)).toHaveLength(
+    1,
+  );
+});
+
 test.each([
   [
     "owner",
