@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { Select, SelectOption } from "./select.tsx";
 
 export interface LanguageOption {
@@ -24,7 +24,7 @@ export interface LanguageSelectProps {
   error?: ReactNode;
   /** Optional class name added to the inline error paragraph. */
   errorClassName?: string;
-  /** Called with the selected language tag when the user chooses a new language. */
+  /** Called with the selected language tag on every explicit selection, including the current language. */
   onValueChange: (lang: string) => void | Promise<void>;
   className?: string;
 }
@@ -52,6 +52,10 @@ export function LanguageSelect({
   ]
     .filter(Boolean)
     .join(" ");
+  // UI SDK reports only value changes. Track whether closing the list followed
+  // a selection that changed the value, so choosing the current language again
+  // still reports the selection.
+  const valueChanged = useRef(false);
 
   return (
     <div className={containerClass}>
@@ -61,7 +65,19 @@ export function LanguageSelect({
         disabled={disabled}
         onValueChange={(next) => {
           if (next === null) return;
+          valueChanged.current = true;
           void onValueChange(next);
+        }}
+        onOpenChange={(open, details) => {
+          if (open) {
+            valueChanged.current = false;
+            return;
+          }
+          const unchanged = !valueChanged.current;
+          valueChanged.current = false;
+          if (unchanged && details.reason === "item-press") {
+            void onValueChange(value);
+          }
         }}
       >
         {locales.map((locale) => (

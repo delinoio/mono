@@ -135,3 +135,38 @@ test("a language whose catalog cannot load keeps the current language and says s
     spy.mockRestore();
   }
 });
+
+test("choosing the working language again dismisses a failed language notice", async () => {
+  const errors: unknown[][] = [];
+  const spy = rs
+    .spyOn(console, "error")
+    .mockImplementation((...args: unknown[]) => {
+      errors.push(args);
+    });
+  try {
+    renderTopBar();
+    await click(screen.getByRole("combobox", { name: "Language" }));
+    await click(await screen.findByRole("option", { name: "日本語" }));
+    await waitFor(() =>
+      expect(
+        errors.some(([event]) => event === "language_selection_failed"),
+      ).toBe(true),
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not load 日本語.",
+    );
+
+    // Reopen the menu and explicitly choose the working language (English).
+    await click(screen.getByRole("combobox", { name: "Language" }));
+    await click(await screen.findByRole("option", { name: "English" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByRole("link", { name: "Billing" })).toBeTruthy();
+    expect(document.documentElement.lang).toBe("en");
+    expect(
+      JSON.parse(window.localStorage.getItem("delino.language.selection")!)
+        .lang,
+    ).toBe("en");
+  } finally {
+    spy.mockRestore();
+  }
+});
