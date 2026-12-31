@@ -934,6 +934,13 @@ h2[tabindex="-1"]:focus {
   white-space: nowrap;
 }
 
+/* A template row shows full template or source snapshot IDs when names or
+   abbreviations collide. Wrap them inside the row at narrow widths. */
+.template-row .id {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .role {
   color: var(--dui-color-text-muted);
   font-weight: 500;

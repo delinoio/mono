@@ -85,9 +85,13 @@ import {
 } from "./sandbox-delete-mock.ts";
 import { browserSandboxTransitionMock } from "./sandbox-transition-mock.ts";
 import {
+  COLLIDING_TEMPLATE_NAMES,
   FIRST_COLLIDING_SNAPSHOT_ID,
+  FIRST_COLLIDING_TEMPLATE_ID,
   SECOND_COLLIDING_SNAPSHOT_ID,
+  SECOND_COLLIDING_TEMPLATE_ID,
   SNAPSHOT_COLLISION_FIXTURE,
+  TEMPLATE_COLLISION_FIXTURE,
 } from "./snapshot-row-fixture.ts";
 
 const lists = {
@@ -612,6 +616,8 @@ export function createMockTransport(): Transport {
   let createAttempts = 0;
   const snapshotCollision =
     sessionStorage.getItem(SNAPSHOT_COLLISION_FIXTURE) === "true";
+  const templateCollision =
+    sessionStorage.getItem(TEMPLATE_COLLISION_FIXTURE) === "true";
   // Seed enough rows to split the selected list across two pages.
   const mock = browserSandboxTransitionMock(
     createBaseMock({
@@ -663,6 +669,18 @@ export function createMockTransport(): Transport {
         pageSources && !pageCollidingSnapshots && !refreshTemplateSource
           ? 200
           : 0,
+      templateFixtures: templateCollision
+        ? [
+            {
+              templateId: FIRST_COLLIDING_TEMPLATE_ID,
+              name: COLLIDING_TEMPLATE_NAMES[0],
+            },
+            {
+              templateId: SECOND_COLLIDING_TEMPLATE_ID,
+              name: COLLIDING_TEMPLATE_NAMES[1],
+            },
+          ]
+        : undefined,
       linkableBillingAccounts: pageBilling
         ? Array.from({ length: 201 }, (_, i) => {
             const index = 201 - i;
