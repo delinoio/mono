@@ -111,7 +111,7 @@
   "errors.unavailable": "O OwnSand está indisponível no momento. Tente novamente em instantes.",
   "errors.noDeviceAvailable": "No momento, nenhum dispositivo pode executar o sandbox, por isso nenhum sandbox foi criado. Mensagem do servidor: {message}",
   "errors.billing": "Um problema de faturamento impede esta ação. Verifique o faturamento em {url}.",
-  "errors.billingAccountRequired": "Nenhuma conta de faturamento está vinculada a esta organização. O proprietário da organização deve vincular uma conta em Configurações. Gerencie o faturamento em {url}.",
+  "errors.billingAccountRequired": "Nenhuma conta de faturamento está vinculada a esta organização. O proprietário da organização deve vincular uma conta no Delino Accounts. Gerencie o faturamento em {url}.",
   "errors.billingBlocked": "A conta de faturamento vinculada não tem uma assinatura ativa ou está sem saldo. Gerencie o faturamento em {url}.",
   "errors.billingSuspended": "Esta organização está suspensa devido a um problema de faturamento. Gerencie o faturamento em {url}.",
   "errors.resourceExhausted": "Muitas solicitações. Aguarde um momento e tente novamente.",

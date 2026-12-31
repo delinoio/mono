@@ -28,7 +28,7 @@ const korean: Pick<Text, "t"> = {
 const KNOWN = [
   [
     BillingReason.ACCOUNT_REQUIRED,
-    `No billing account is linked to this organization. The organization owner must link one in Settings. Manage billing at ${ACCOUNTS_URL}.`,
+    `No billing account is linked to this organization. The organization owner must link one in Delino Accounts. Manage billing at ${ACCOUNTS_URL}.`,
     "errors.billingAccountRequired",
   ],
   [
