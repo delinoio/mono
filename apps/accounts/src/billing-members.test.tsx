@@ -275,6 +275,33 @@ describe("members", () => {
     ).toContain("a.b@example.test");
   });
 
+  test("clears the email error when the address is corrected without submitting", async () => {
+    const { api } = await renderAccount();
+    await openTab("Members");
+    await screen.findByRole("list", { name: "Pending invitations" });
+    await click(screen.getByRole("button", { name: "Invite by email" }));
+    await settle(60);
+    const dialog = screen.getByRole("dialog", { name: "Invite by email" });
+    const email = within(dialog).getByRole("textbox", { name: "Email" });
+    const send = within(dialog).getByRole("button", {
+      name: "Send invitation",
+    });
+    const error = "Enter an email address like name@example.com.";
+    await type(email, "bad..name@example.test");
+    await click(send);
+    expect(within(dialog).getByText(error)).toBeTruthy();
+    expect(email.getAttribute("aria-invalid")).toBe("true");
+    expect(calls(api, "CreateInvitation")).toHaveLength(0);
+    await type(email, "new@example.test");
+    expect(within(dialog).queryByText(error)).toBeNull();
+    expect(email.getAttribute("aria-invalid")).not.toBe("true");
+    await click(send);
+    await settle(60);
+    expect(calls(api, "CreateInvitation")).toEqual([
+      expect.objectContaining({ email: "new@example.test", role: 3 }),
+    ]);
+  });
+
   test("revokes a pending invitation", async () => {
     const { api } = await renderAccount();
     await openTab("Members");
