@@ -24,6 +24,12 @@ const DELETED_SESSION = "0194c200-0000-7000-8000-0000000000ff";
 
 type Fixtures = Pick<TestFixtures & WebFixtures, "app" | "screen">;
 
+/** Matches a session list link whose accessible name starts with its label. */
+function sessionLinkName(label: string): RegExp {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return new RegExp(`^${escaped} ·`);
+}
+
 /**
  * Waits until every running CSS transition and animation has finished, so a
  * visibility check does not pass while a layer that was just closed is still
@@ -566,10 +572,10 @@ describe("session list", () => {
     );
     await expect(list).toBeVisible();
     await expect(
-      list.getByRole("link", "Updated before registration"),
+      list.getByRole("link", sessionLinkName("Updated before registration")),
     ).toBeVisible();
     await expect(
-      list.getByRole("link", "Fix the flaky upload test"),
+      list.getByRole("link", sessionLinkName("Fix the flaky upload test")),
     ).toHaveCount(0);
   });
 
@@ -595,8 +601,14 @@ describe("session list", () => {
         screen,
       }) => {
         const path = "/orgs/acme/sandcrew/sessions";
-        const removed = screen.getByRole("link", "Fix the flaky upload test");
-        const live = screen.getByRole("link", "Updated before registration");
+        const removed = screen.getByRole(
+          "link",
+          sessionLinkName("Fix the flaky upload test"),
+        );
+        const live = screen.getByRole(
+          "link",
+          sessionLinkName("Updated before registration"),
+        );
 
         await openConsole(
           { app, screen },
@@ -649,8 +661,14 @@ describe("session list", () => {
     screen,
   }) => {
     await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
-    const removed = screen.getByRole("link", "Fix the flaky upload test");
-    const other = screen.getByRole("link", "Refactor the billing module");
+    const removed = screen.getByRole(
+      "link",
+      sessionLinkName("Fix the flaky upload test"),
+    );
+    const other = screen.getByRole(
+      "link",
+      sessionLinkName("Refactor the billing module"),
+    );
     await expect(removed).toBeVisible();
     await screen.getByRole("radio", "All sessions").tap();
     await expect(other).toBeVisible();
@@ -664,7 +682,7 @@ describe("session list", () => {
     await screen.getByRole("radio", "All sessions").tap();
 
     await expect(
-      screen.getByRole("link", "Updated before registration"),
+      screen.getByRole("link", sessionLinkName("Updated before registration")),
     ).toBeVisible();
     await expect(removed).toHaveCount(0);
     await expect(other).toBeVisible();
@@ -688,10 +706,10 @@ describe("session list", () => {
 
     const list = screen.getByRole("list", "Sessions");
     await expect(
-      list.getByRole("link", "Created during the first fetch"),
+      list.getByRole("link", sessionLinkName("Created during the first fetch")),
     ).toHaveCount(1);
     await expect(
-      list.getByRole("link", "Fix the flaky upload test"),
+      list.getByRole("link", sessionLinkName("Fix the flaky upload test")),
     ).toBeVisible();
     await app.screenshot("live-creation-after-first-list");
   });
@@ -702,8 +720,14 @@ describe("session list", () => {
     screen,
   }) => {
     await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
-    const removed = screen.getByRole("link", "Fix the flaky upload test");
-    const live = screen.getByRole("link", "Updated before registration");
+    const removed = screen.getByRole(
+      "link",
+      sessionLinkName("Fix the flaky upload test"),
+    );
+    const live = screen.getByRole(
+      "link",
+      sessionLinkName("Updated before registration"),
+    );
     await expect(removed).toBeVisible();
 
     await reconnectWithSessionRefreshFixture(browser, "cached-list");
@@ -726,7 +750,10 @@ describe("session list", () => {
   }) => {
     await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
     const list = screen.getByRole("list", "Sessions");
-    const removed = list.getByRole("link", "Fix the flaky upload test");
+    const removed = list.getByRole(
+      "link",
+      sessionLinkName("Fix the flaky upload test"),
+    );
     await expect(removed).toBeVisible();
 
     await reconnectWithSessionRefreshFixture(browser, "list");
@@ -770,7 +797,7 @@ describe("session list", () => {
     await expect(screen.getByRole("region", "Transcript")).toBeVisible();
     await screen.getByRole("link", "Sessions", { exact: true }).tap();
 
-    const session = screen.getByRole("link", label);
+    const session = screen.getByRole("link", sessionLinkName(label));
     await expect(session).toBeVisible();
     for (const width of [320, 1024]) {
       await browser.setViewport({ width, height: 720 });
@@ -789,7 +816,9 @@ describe("session list", () => {
   test("shows other members' sessions as metadata", async ({ app, screen }) => {
     await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
     await screen.getByRole("radio", "All sessions").tap();
-    await screen.getByRole("link", "Refactor the billing module").tap();
+    await screen
+      .getByRole("link", sessionLinkName("Refactor the billing module"))
+      .tap();
 
     await expect(
       screen.getByText(
@@ -2007,7 +2036,10 @@ describe("chat view", () => {
     screen,
   }) => {
     await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
-    const sessionLink = screen.getByRole("link", "Fix the flaky upload test");
+    const sessionLink = screen.getByRole(
+      "link",
+      sessionLinkName("Fix the flaky upload test"),
+    );
     await sessionLink.tap();
     await screen.getByLabel("Message").tap();
     await browser.keyboard.type("What changed?");

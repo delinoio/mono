@@ -31,6 +31,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from "delino-ui/segmented-control";
+import { shortIdText } from "delino-ui/short-id";
 import { StatCard, StatGrid } from "delino-ui/stat-card";
 import { useEffect, useMemo, useState } from "react";
 import { SESSION_PAGE_SIZE } from "../api.ts";
@@ -692,30 +693,29 @@ function SessionRow({ session, own }: { session: Session; own: boolean }) {
   const i18n = useI18n();
   const { t, lang } = i18n;
   const deletion = scheduledDeletionText(session, i18n);
+  const title = sessionTitle(session, t);
+  const metadata = t(
+    session.endedAt !== undefined ? "sessions.rowEnded" : "sessions.row",
+    {
+      vendor: vendorName(session.vendor, t),
+      owner: own
+        ? t("sessions.ownerYou")
+        : session.ownerUserId || t("sessions.ownerOther"),
+      created: formatTime(session.createdAt, lang),
+      ended: formatTime(session.endedAt, lang),
+    },
+  );
   return (
     <li className="list-row">
       <div className="list-main">
         <Link
           to={sessionPath(session.organizationId, session.sessionId)}
           className="list-title"
+          aria-label={`${title} · ${metadata} · ${shortIdText(session.sessionId)}`}
         >
-          {sessionTitle(session, t)}
+          {title}
         </Link>
-        <span className="muted">
-          {t(
-            session.endedAt !== undefined
-              ? "sessions.rowEnded"
-              : "sessions.row",
-            {
-              vendor: vendorName(session.vendor, t),
-              owner: own
-                ? t("sessions.ownerYou")
-                : session.ownerUserId || t("sessions.ownerOther"),
-              created: formatTime(session.createdAt, lang),
-              ended: formatTime(session.endedAt, lang),
-            },
-          )}
-        </span>
+        <span className="muted">{metadata}</span>
         {deletion !== undefined ? (
           <span className="muted">{deletion}</span>
         ) : null}
