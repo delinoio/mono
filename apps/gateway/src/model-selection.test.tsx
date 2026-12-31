@@ -27,13 +27,14 @@ async function openCatalog(
     { Provider: providers[1], ID: ids[1] },
   ],
   compareReply: Promise<void> = Promise.resolve(),
+  permissions: string[] = ["view"],
 ) {
   const compared: Values[] = [];
   const results: Values = {
     "identity.list": {
       Actor: "owner",
       Workspaces: [{ ID: "w", Name: "Workspace one" }],
-      Permissions: { w: ["view"] },
+      Permissions: { w: permissions },
     },
     "model.list": catalog,
   };
@@ -242,6 +243,36 @@ test("a comparison that settles after leaving Models opens nothing", async () =>
   // Let the reply of the comparison settle.
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(document.querySelector("dialog")).toBeNull();
+  expect(screen.queryByText("Compare models")).toBeNull();
+});
+
+test("a comparison that settles after opening a model edit keeps the edit", async () => {
+  let reply!: () => void;
+  const compared = await openCatalog(
+    ["a", "b"],
+    ["m1", "m2"],
+    undefined,
+    new Promise<void>((resolve) => {
+      reply = resolve;
+    }),
+    ["view", "manage"],
+  );
+  fireEvent.click(header());
+  fireEvent.click(screen.getByRole("button", { name: "Compare selected (2)" }));
+  await waitFor(() => expect(compared).toHaveLength(1));
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit m1 from a" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const limit = dialog.getByLabelText<HTMLInputElement>(/^Context limit/);
+  fireEvent.change(limit, { target: { value: "888" } });
+
+  reply();
+  // Let the reply of the comparison settle.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(dialog.getByRole("heading", { name: "Update model" })).toBeTruthy();
+  expect(dialog.getByLabelText<HTMLInputElement>(/^Context limit/).value).toBe(
+    "888",
+  );
   expect(screen.queryByText("Compare models")).toBeNull();
 });
 

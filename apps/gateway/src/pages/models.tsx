@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState } from "react";
+import type { DialogView } from "../dialog";
 import {
   asArray,
   asRecord,
@@ -83,10 +84,18 @@ export function ModelsPage({
   const [selected, setSelected] = useState<string[]>([]);
   const [comparing, setComparing] = useState(false);
   const [compareError, setCompareError] = useState("");
-  // Aborts a pending `model.compare` when the operator leaves Models, so that
-  // its reply cannot open the comparison dialog over another page.
+  // Aborts a pending `model.compare` when the operator leaves Models or opens
+  // another dialog, so that its reply cannot replace the newer dialog or its
+  // input.
   const compareAbort = useRef<AbortController | null>(null);
-  useEffect(() => () => compareAbort.current?.abort(), []);
+  useEffect(
+    () => () => {
+      const controller = compareAbort.current;
+      compareAbort.current = null;
+      controller?.abort();
+    },
+    [],
+  );
 
   // Retirements state
   const [days, setDays] = useState("30");
@@ -142,6 +151,17 @@ export function ModelsPage({
     );
   }
 
+  // A pending comparison must not replace a dialog that opened after it began.
+  function show(view: DialogView) {
+    const controller = compareAbort.current;
+    if (controller) {
+      compareAbort.current = null;
+      controller.abort();
+      setComparing(false);
+    }
+    open(view);
+  }
+
   async function runCompare() {
     if (selected.length < 2 || selected.length > MODEL_COMPARISON_LIMIT) return;
     const controller = new AbortController();
@@ -160,11 +180,16 @@ export function ModelsPage({
         controller.signal,
       );
       if (controller.signal.aborted) return;
+      compareAbort.current = null;
+      setComparing(false);
       open({ method: "model.compare", result });
     } catch (error) {
       if (!controller.signal.aborted) setCompareError(friendly(error));
     } finally {
-      if (!controller.signal.aborted) setComparing(false);
+      if (compareAbort.current === controller) {
+        compareAbort.current = null;
+        setComparing(false);
+      }
     }
   }
 
@@ -288,7 +313,7 @@ export function ModelsPage({
           {canOperate("model.sync", permissions) && (
             <button
               type="button"
-              onClick={() => open({ action: "model.sync" })}
+              onClick={() => show({ action: "model.sync" })}
             >
               {t("models.syncModels")}
             </button>
@@ -297,7 +322,7 @@ export function ModelsPage({
             <button
               type="button"
               className="primary"
-              onClick={() => open({ action: "model.set" })}
+              onClick={() => show({ action: "model.set" })}
             >
               {t("models.updateModel")}
             </button>
@@ -534,7 +559,7 @@ export function ModelsPage({
                                       provider,
                                     })}
                                     onClick={() =>
-                                      open({
+                                      show({
                                         action: "model.set",
                                         initial: {
                                           Provider: provider,
@@ -569,7 +594,7 @@ export function ModelsPage({
                                     id,
                                     provider,
                                   })}
-                                  onClick={() => open({ row, page: "Models" })}
+                                  onClick={() => show({ row, page: "Models" })}
                                 >
                                   {t("common.inspect")}
                                 </button>
@@ -619,7 +644,7 @@ export function ModelsPage({
                 <button
                   type="button"
                   className="small"
-                  onClick={() => open({ action: "model.retirements" })}
+                  onClick={() => show({ action: "model.retirements" })}
                 >
                   {t("models.customWindow")}
                 </button>
@@ -704,7 +729,7 @@ export function ModelsPage({
                 <button
                   type="button"
                   className="small"
-                  onClick={() => open({ action: "model.status" })}
+                  onClick={() => show({ action: "model.status" })}
                 >
                   {t("models.checkProvider")}
                 </button>
@@ -770,7 +795,7 @@ export function ModelsPage({
                           type="button"
                           className="small"
                           onClick={() =>
-                            open({
+                            show({
                               action: "model.sync",
                               initial: { Provider: provider },
                             })
