@@ -12,7 +12,7 @@ import { createI18n } from "delino-i18n/react";
 import { toast } from "delino-ui/toast";
 import registry from "../i18n/locales.json";
 import { App } from "./App.tsx";
-import { LanguageMenu } from "./components/language-select.tsx";
+import { LanguageMenu } from "../../../src/shared/language-menu.tsx";
 import { AuthMode, DEFAULT_API_ORIGIN } from "./config.ts";
 import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
 

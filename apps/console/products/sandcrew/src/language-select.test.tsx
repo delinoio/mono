@@ -13,7 +13,7 @@ import { toast } from "delino-ui/toast";
 import registry from "../i18n/locales.json";
 import sourceCatalog from "../i18n/messages/en.json";
 import { App } from "./App.tsx";
-import { LanguageMenu } from "./components/language-select.tsx";
+import { LanguageMenu } from "../../../src/shared/language-menu.tsx";
 import { AuthMode, DEFAULT_API_ORIGIN } from "./config.ts";
 import { labels } from "./format.ts";
 import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
