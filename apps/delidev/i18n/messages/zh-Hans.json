@@ -282,7 +282,7 @@
   "byoa.msg.openLoginPage": "打开登录页面",
   "byoa.msg.copyCode": "复制代码",
   "byoa.msg.loginError.failed": "{agent} 未能完成登录。请重试。",
-  "byoa.msg.loginError.inProgress": "另一个窗口正在登录。请先完成该登录。",
+  "byoa.msg.loginError.inProgress": "{agent} 的登录或退出登录操作正在进行中。请先完成或取消该操作。",
   "byoa.msg.loginError.noResponse": "{agent} 没有响应。请重新检查后再试。",
   "byoa.msg.logOut": "退出登录",
   "byoa.msg.loggingOut": "正在退出登录",

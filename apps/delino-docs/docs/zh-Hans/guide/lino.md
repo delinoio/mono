@@ -10,9 +10,9 @@ Lino 是一款个人助理。您可以先保存收据，日后根据线索找到
 2. 在**聊天**中输入 `The blue chair arrived on Tuesday. Keep the box until Friday.`，然后选择**仅保存**。
 3. 打开**记忆**并搜索 `blue box`。打开搜索结果，查看原文。此时，尚未启动任何模型交互轮次，也未设置提醒。
 
-## 后续操作
-
 如果 Lino 提示请求过多，请稍等片刻再试。
+
+## 后续操作
 
 - [查找和编辑记忆](/zh-Hans/guide/lino/memories)，区分您自己的笔记和助理的解读。
 - [从手机分享](/zh-Hans/guide/lino/sharing)，恢复仅保存了部分内容的草稿。

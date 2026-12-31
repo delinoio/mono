@@ -19,7 +19,7 @@ import {
   type ServerMessage,
   ServerMessageSchema,
 } from "@delino/byoa-protocol/v1/wire_pb";
-import { RunStatus } from "@delino/byoa-react";
+import { type ByoaError, RunStatus } from "@delino/byoa-react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, test } from "@rstest/core";
 import {
@@ -258,6 +258,16 @@ test("passes localized BYOA messages derived from the selected language catalog"
   );
   expect(messages.permissionTitle("Codex", ToolKind.EXECUTE)).toBe(
     "Codex이(가) 명령을 실행하려고 합니다",
+  );
+  // The BYOA command reports a login or logout that is active in this
+  // connection, so the message names the agent and no other window.
+  expect(
+    messages.loginError(
+      { code: ErrorCode.LOGIN_IN_PROGRESS } as ByoaError,
+      "Codex",
+    ),
+  ).toBe(
+    "Codex의 로그인 또는 로그아웃이 이미 진행 중입니다. 먼저 완료하거나 취소하세요.",
   );
   expect(messages.logOutHint("Codex")).toBe(
     "여기에서 로그아웃하면 터미널과 다른 앱에서도 Codex 계정이 함께 로그아웃됩니다.",

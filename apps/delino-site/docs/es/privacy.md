@@ -39,7 +39,7 @@ Al ejecutar un sandbox en su equipo, el disco del sandbox se mantiene en el alma
 
 ## Seguridad y transparencia
 
-- [Delino Docs](https://docs.delino.io) ofrece guías públicas de Delino Gateway, OwnSand, SandRun y BYOA by Delino.
+- [Delino Docs](https://docs.delino.io) ofrece guías públicas de Lino y de las herramientas de Delino para desarrolladores.
 - El código fuente y las sumas de comprobación de las versiones (`SHA256SUMS`) se publican en [GitHub](https://github.com/delinoio/mono).
 
 Obtenga más información [sobre Delino](/es/about), explore [Lino](/es/lino) o consulte las [herramientas para desarrolladores](/es/developers).

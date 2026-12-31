@@ -5,7 +5,7 @@ macOS または Windows で **マイコンピューター**を選択すると、
 ## 組織の準備
 
 1. [Delino Console](https://console.delino.io) にログインします。作業の実行に使用するデバイスが属する組織を選択します。OwnSand の他のメンバーも、そのデバイスの処理能力を利用できます。
-2. OwnSand、SandRun、SandCrew にアクセスできることと、[SandRun の接続先](/ja/guide/sandrun/ownsand-link)が同じ組織であることを確認します。セットアップではチームも接続も作成されません。
+2. その組織で OwnSand、SandRun、SandCrew にアクセスできることを確認します。SandRun は[その組織の OwnSand デバイスを使用する](/ja/guide/sandrun/ownsand-link)ため、両者を接続する必要はありません。セットアップではチームは作成されません。
 3. オーナーに[請求先の連携](/ja/guide/accounts-billing#set-up-billing)を依頼します。[Delino Accounts](https://accounts.delino.io) でサブスクリプションを確認し、残高が 0 を超えていることを確認します。デバイスの登録は OwnSand のオーナーまたは管理者が行う必要があります。
 
 ## コンピューターのテスト

@@ -39,7 +39,7 @@ Lorsque vous exécutez un bac à sable sur votre ordinateur, son disque reste en
 
 ## Sécurité et transparence
 
-- [Delino Docs](https://docs.delino.io) propose des guides publics pour Delino Gateway, OwnSand, SandRun et BYOA by Delino.
+- [Delino Docs](https://docs.delino.io) propose des guides publics pour Lino et pour les outils Delino destinés aux développeurs.
 - Le code source et les sommes de contrôle des versions publiées (`SHA256SUMS`) sont disponibles sur [GitHub](https://github.com/delinoio/mono).
 
 Apprenez-en plus [sur Delino](/fr/about), découvrez [Lino](/fr/lino) ou consultez les [outils de développement](/fr/developers).

@@ -39,7 +39,7 @@ Running a sandbox on your machine keeps its disk local. It does not mean every r
 
 ## Security and transparency
 
-- [Delino Docs](https://docs.delino.io) has public guides for Delino Gateway, OwnSand, SandRun, and BYOA by Delino.
+- [Delino Docs](https://docs.delino.io) has public guides for Lino and the Delino developer tools.
 - Source code and release checksums (`SHA256SUMS`) are published on [GitHub](https://github.com/delinoio/mono).
 
 Learn more [about Delino](/about), explore [Lino](/lino), or view [Developer tools](/developers).

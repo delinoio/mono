@@ -300,7 +300,7 @@ export function createByoaMessages(t: Translate, lang: string): Messages {
         case ErrorCode.LOGIN_FAILED:
           return t("byoa.msg.loginError.failed", { agent });
         case ErrorCode.LOGIN_IN_PROGRESS:
-          return t("byoa.msg.loginError.inProgress");
+          return t("byoa.msg.loginError.inProgress", { agent });
         default:
           return t("byoa.msg.loginError.noResponse", { agent });
       }

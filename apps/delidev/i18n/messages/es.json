@@ -282,7 +282,7 @@
   "byoa.msg.openLoginPage": "Abrir página de inicio de sesión",
   "byoa.msg.copyCode": "Copiar código",
   "byoa.msg.loginError.failed": "{agent} no completó el inicio de sesión. Inténtelo de nuevo.",
-  "byoa.msg.loginError.inProgress": "Otra ventana ya está iniciando sesión. Complete ese inicio de sesión primero.",
+  "byoa.msg.loginError.inProgress": "Ya hay un inicio o un cierre de sesión de {agent} en curso. Primero complételo o cancélelo.",
   "byoa.msg.loginError.noResponse": "{agent} no respondió. Compruebe de nuevo y vuelva a intentarlo.",
   "byoa.msg.logOut": "Cerrar sesión",
   "byoa.msg.loggingOut": "Cerrando sesión",

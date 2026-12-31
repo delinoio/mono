@@ -282,7 +282,7 @@
   "byoa.msg.openLoginPage": "ログインページを開く",
   "byoa.msg.copyCode": "コードをコピー",
   "byoa.msg.loginError.failed": "{agent} のログインが完了しませんでした。もう一度お試しください。",
-  "byoa.msg.loginError.inProgress": "別のウィンドウでログインが進行中です。先にそのログインを完了してください。",
+  "byoa.msg.loginError.inProgress": "{agent} のログインまたはログアウトがすでに進行中です。先に完了するか、キャンセルしてください。",
   "byoa.msg.loginError.noResponse": "{agent} から応答がありませんでした。再確認してからやり直してください。",
   "byoa.msg.logOut": "ログアウト",
   "byoa.msg.loggingOut": "ログアウトしています",

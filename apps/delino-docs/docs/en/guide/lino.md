@@ -10,9 +10,9 @@ You need access to a Lino build to follow these steps. To save a note without in
 2. In **Chat**, enter `The blue chair arrived on Tuesday. Keep the box until Friday.` Choose **Save only**.
 3. Open **Memories** and search for `blue box`. Open the result and check the original. No model turn or reminder has started.
 
-## What to do next
-
 If Lino reports too many requests, wait a moment before trying again.
+
+## What to do next
 
 - [Find and edit memories](/guide/lino/memories) and distinguish your notes from an assistant's interpretation.
 - [Share from a phone](/guide/lino/sharing) and recover a partially saved draft.
