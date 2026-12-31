@@ -13,6 +13,7 @@ import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { useQuery as useReactQuery } from "@tanstack/react-query";
 import { paginate } from "sandrun-sdk";
+import { Button, ButtonVariant } from "delino-ui/button";
 import { MAX_PAGE_SIZE } from "../api.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { Link, orgPath, RouteId, useRouter } from "../router.tsx";
@@ -238,11 +239,13 @@ export function SetupEmpty({
   organizationId,
   title,
   hiddenStep,
+  onCreateProfile,
   children,
 }: {
   organizationId: string;
   title: string;
   hiddenStep?: Exclude<SetupStep, SetupStep.Done>;
+  onCreateProfile?: (opener: HTMLElement) => void;
   children?: React.ReactNode;
 }) {
   const { t } = useI18n();
@@ -258,7 +261,16 @@ export function SetupEmpty({
       <p className="muted">
         {t(text.next)} {t(text.detail)}
       </p>
-      <Link to={orgPath(text.route, organizationId)}>{action}</Link>
+      {guidance.step === SetupStep.CreateRunnerProfile && onCreateProfile ? (
+        <Button
+          variant={ButtonVariant.Secondary}
+          onClick={(event) => onCreateProfile(event.currentTarget)}
+        >
+          {action}
+        </Button>
+      ) : (
+        <Link to={orgPath(text.route, organizationId)}>{action}</Link>
+      )}
     </div>
   );
 }
