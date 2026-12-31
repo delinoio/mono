@@ -199,7 +199,10 @@ function hasMalformedGrouping(
     .map((mark) => (mark ? digits.indexOf(mark) : -1))
     .filter((index) => index >= 0);
   const end = Math.min(digits.length, ...ends);
-  if (digits.slice(end + 1).includes(separator)) return true;
+  // A space also groups digits for the parser in every locale, so neither
+  // the locale separator nor a space belongs in the fractional digits.
+  const fraction = digits.slice(end + 1);
+  if (fraction.includes(separator) || fraction.includes(" ")) return true;
 
   // A space also groups digits for the parser in every locale.
   const integer = digits.slice(0, end);
