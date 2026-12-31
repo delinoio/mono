@@ -1104,8 +1104,9 @@ export function createFakeApi({
         account.name = req.name;
         return { billingAccount: view(account) };
       },
-      deleteBillingAccount(req) {
+      async deleteBillingAccount(req) {
         record("DeleteBillingAccount", req);
+        await awaitDeferredCall(api, "DeleteBillingAccount");
         const { account } = load(
           req.billingAccountId,
           new Set([BillingAccountRole.OWNER]),
@@ -1286,8 +1287,9 @@ export function createFakeApi({
         target.role = role;
         return { member: target };
       },
-      removeMember(req) {
+      async removeMember(req) {
         record("RemoveMember", req);
+        await awaitDeferredCall(api, "RemoveMember");
         const { account, self } = load(req.billingAccountId);
         if (req.userId !== api.userId && !PAYMENT_ROLES.has(self.role)) {
           throw new ConnectError("permission denied", Code.PermissionDenied);
@@ -1307,8 +1309,9 @@ export function createFakeApi({
         );
         return {};
       },
-      transferOwnership(req) {
+      async transferOwnership(req) {
         record("TransferOwnership", req);
+        await awaitDeferredCall(api, "TransferOwnership");
         // The production handler validates the request-only self-target field
         // before any membership or role check, so a nonowner naming
         // themselves gets InvalidArgument, not PermissionDenied.

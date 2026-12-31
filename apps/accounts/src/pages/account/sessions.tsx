@@ -290,6 +290,7 @@ export function SessionsSection() {
       <ConfirmDialog
         open={confirmSignOutOthers}
         onOpenChange={setConfirmSignOutOthers}
+        target="others"
         title={t("account.sessions.signOutOthersTitle")}
         description={t("account.sessions.signOutOthersDescription")}
         confirmLabel={t("account.sessions.signOutOthersConfirm")}
@@ -324,6 +325,7 @@ export function SessionsSection() {
         onOpenChange={(open) => {
           if (!open) setRevokingSession(undefined);
         }}
+        target={revokingSession?.id}
         title={t("account.sessions.revokeTitle", {
           device: revokingSession?.device ?? "",
         })}
@@ -356,6 +358,7 @@ export function SessionsSection() {
         onOpenChange={(open) => {
           if (!open) setRevokingApp(undefined);
         }}
+        target={revokingApp?.id}
         title={t("account.sessions.revokeAppTitle", {
           app: revokingApp?.name ?? "",
         })}

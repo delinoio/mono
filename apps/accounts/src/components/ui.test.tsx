@@ -61,6 +61,33 @@ function ConfirmHarness({ onConfirm }: { onConfirm: () => Promise<unknown> }) {
   );
 }
 
+function TargetedConfirmHarness({
+  onConfirm,
+}: {
+  onConfirm: (target: string) => Promise<unknown>;
+}) {
+  const [target, setTarget] = useState<string>();
+  return (
+    <>
+      <button type="button" onClick={() => setTarget("first")}>
+        Open first
+      </button>
+      <button type="button" onClick={() => setTarget("second")}>
+        Open second
+      </button>
+      <ConfirmDialog
+        open={target !== undefined}
+        target={target}
+        title="Delete it"
+        description="This cannot be undone."
+        confirmLabel="Delete"
+        onConfirm={() => onConfirm(target ?? "")}
+        onOpenChange={(open) => !open && setTarget(undefined)}
+      />
+    </>
+  );
+}
+
 function FormHarness({
   onSubmit,
 }: {
@@ -154,32 +181,71 @@ describe("ConfirmDialog", () => {
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   });
 
-  test("a reopened dialog starts without the pending state", async () => {
-    const first = deferred();
-    const second = deferred();
-    const attempts = [first, second];
+  test("a dismissed confirmation stays pending when reopened until it settles", async () => {
+    const pending = deferred();
     let calls = 0;
-    render(<ConfirmHarness onConfirm={() => attempts[calls++].promise} />);
+    render(
+      <ConfirmHarness
+        onConfirm={() => {
+          calls += 1;
+          return pending.promise;
+        }}
+      />,
+    );
     openDialog();
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(calls).toBe(1);
     closeDialog();
     openDialog();
     const confirm = screen.getByRole("button", {
       name: "Delete",
     }) as HTMLButtonElement;
-    expect(confirm.disabled).toBe(false);
+    expect(confirm.disabled).toBe(true);
     fireEvent.click(confirm);
-    expect(calls).toBe(2);
-    // The late failure of the first opening changes nothing.
-    first.reject(failure("old failure"));
+    expect(calls).toBe(1);
+    // The late failure of the dismissed opening changes nothing.
+    pending.reject(failure("old failure"));
     await settle();
     expect(screen.queryByText(/old failure/)).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  });
+
+  test("a pending submission blocks only its target", async () => {
+    const first = deferred();
+    const second = deferred();
+    const targets: string[] = [];
+    render(
+      <TargetedConfirmHarness
+        onConfirm={(target) => {
+          targets.push(target);
+          return target === "first" ? first.promise : second.promise;
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open first" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(targets).toEqual(["first"]);
+    closeDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Open second" }));
+    const confirm = screen.getByRole("button", {
+      name: "Delete",
+    }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    expect(targets).toEqual(["first", "second"]);
+    await settle();
+    first.reject(failure("first failure"));
+    await settle();
     expect(
       (screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
     second.resolve();
     await settle();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   });
 });
 

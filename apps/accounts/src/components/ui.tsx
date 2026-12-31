@@ -25,6 +25,7 @@ import {
   type FormEvent,
   type ReactNode,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -322,21 +323,52 @@ export function Empty({
 }
 
 /**
+ * Settings for `useDialogSubmission`. A confirmation keeps its pending state
+ * across dismissal so that reopening it cannot send a conflicting request
+ * for the same target.
+ */
+export interface DialogSubmissionOptions {
+  /**
+   * Keeps a submission pending after the dialog closes until its request
+   * settles, so reopening cannot start a second request for the same target.
+   */
+  keepPendingOnClose?: boolean;
+  /**
+   * The target of the action. With `keepPendingOnClose`, a pending submission
+   * blocks another submission only for the same target.
+   */
+  target?: string;
+}
+
+/**
  * Runs one submission at a time and applies its outcome only to the
  * opening that started it.
  */
-export function useDialogSubmission(open: boolean) {
+export function useDialogSubmission(
+  open: boolean,
+  { keepPendingOnClose = false, target = "" }: DialogSubmissionOptions = {},
+) {
   const [error, setError] = useState<unknown>();
   const [pending, setPending] = useState(false);
+  const [pendingTargets, setPendingTargets] = useState<readonly string[]>([]);
+  const pendingTargetsRef = useRef(new Set<string>());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     // Adjust state while rendering: every time the dialog opens again it
-    // starts without the notice and the pending state of an earlier
-    // submission, including a failure that arrived after the dialog closed.
+    // starts without the notice of an earlier submission, including a
+    // failure that arrived after the dialog closed. A submission retained
+    // across dismissal stays pending for its target.
     setWasOpen(open);
     if (open) {
       setError(undefined);
-      setPending(false);
+      if (!keepPendingOnClose) setPending(false);
     }
   }
   // End the opening during the commit so a promise that resumes after
@@ -344,19 +376,28 @@ export function useDialogSubmission(open: boolean) {
   const opening = useRef(0);
   const busy = useRef(false);
   useLayoutEffect(() => {
-    busy.current = false;
+    if (!keepPendingOnClose) busy.current = false;
     return () => {
       opening.current += 1;
     };
-  }, [open]);
+  }, [open, keepPendingOnClose]);
   const clearError = useCallback(() => setError(undefined), []);
   const submit = useCallback(
     async <T,>(action: () => Promise<T>, onSucceeded: (result: T) => void) => {
       // Block a second submission before the pending state renders.
-      if (busy.current) return;
-      busy.current = true;
+      if (keepPendingOnClose) {
+        if (pendingTargetsRef.current.has(target)) return;
+      } else if (busy.current) {
+        return;
+      }
+      if (keepPendingOnClose) {
+        pendingTargetsRef.current.add(target);
+        setPendingTargets([...pendingTargetsRef.current]);
+      } else {
+        busy.current = true;
+        setPending(true);
+      }
       const mine = opening.current;
-      setPending(true);
       // A retry removes the notice of the previous failure.
       setError(undefined);
       let result: T;
@@ -366,16 +407,24 @@ export function useDialogSubmission(open: boolean) {
         if (mine === opening.current) setError(e);
         return;
       } finally {
-        if (mine === opening.current) {
+        if (keepPendingOnClose) {
+          pendingTargetsRef.current.delete(target);
+          if (mounted.current) {
+            setPendingTargets([...pendingTargetsRef.current]);
+          }
+        } else if (mine === opening.current) {
           busy.current = false;
           setPending(false);
         }
       }
       if (mine === opening.current) onSucceeded(result);
     },
-    [],
+    [keepPendingOnClose, target],
   );
-  return { error, pending, clearError, submit };
+  const currentPending = keepPendingOnClose
+    ? pendingTargets.includes(target)
+    : pending;
+  return { error, pending: currentPending, clearError, submit };
 }
 
 /**
@@ -389,6 +438,7 @@ export function ConfirmDialog({
   confirmLabel,
   onConfirm,
   onOpenChange,
+  target,
 }: {
   open: boolean;
   title: string;
@@ -396,8 +446,17 @@ export function ConfirmDialog({
   confirmLabel: string;
   onConfirm: () => Promise<unknown>;
   onOpenChange: (open: boolean) => void;
+  /**
+   * Identifies the action target. A pending submission stays pending when
+   * the dialog reopens and blocks another submission for the same target
+   * until its request settles.
+   */
+  target?: string;
 }) {
-  const { error, pending, clearError, submit } = useDialogSubmission(open);
+  const { error, pending, clearError, submit } = useDialogSubmission(open, {
+    keepPendingOnClose: true,
+    target,
+  });
   const { t } = useI18n();
   return (
     <AlertDialog

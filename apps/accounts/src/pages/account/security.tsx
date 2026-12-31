@@ -473,6 +473,7 @@ export function SecuritySection() {
         onOpenChange={(open) => {
           if (!open) setRemoving(undefined);
         }}
+        target={removing?.id}
         title={t("account.security.passkeys.removeTitle", {
           name: removing?.name ?? "",
         })}
@@ -505,6 +506,7 @@ export function SecuritySection() {
       <ConfirmDialog
         open={disablingTotp}
         onOpenChange={setDisablingTotp}
+        target={data?.totp?.id}
         title={t("account.security.mfa.disableTitle")}
         description={t("account.security.mfa.disableDescription")}
         confirmLabel={t("account.security.mfa.disableConfirm")}

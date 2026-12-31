@@ -682,6 +682,7 @@ function DeleteSection() {
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}
+        target={billingAccountId}
         title={t("deleteAccount.dialog.title", { name })}
         description={t("deleteAccount.dialog.description")}
         confirmLabel={t("deleteAccount.title")}
