@@ -114,6 +114,7 @@ func TestDelegatedOwnSand(t *testing.T) {
 }
 
 func TestDelegatedSandboxLifetime(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"revoked", "rejoined"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
