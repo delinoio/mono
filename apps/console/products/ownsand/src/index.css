@@ -914,6 +914,13 @@ h2[tabindex="-1"]:focus {
   margin-top: 16px;
 }
 
+/* A linkable billing account can have an unbroken name up to the account
+   name limit. Wrap the option label inside the dialog panel. */
+.dui-radio-item-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .secret-value {
   display: block;
   padding: 12px 14px;

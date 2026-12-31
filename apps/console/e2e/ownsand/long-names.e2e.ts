@@ -13,6 +13,9 @@ const ACME = "0193a000-0000-7000-8000-000000000001";
 const BUILD_BOX = "0193a000-0000-7000-8000-0000000000d1";
 const LONG_DEVICE_NAME = "w".repeat(253);
 const LONG_AGENT_VERSION = "v".repeat(64);
+// An eligible linkable billing account accepts a name of up to 100 code
+// points. The link dialog must keep an unbroken one inside its panel.
+const LONG_BILLING_ACCOUNT_NAME = "b".repeat(90);
 
 // An unbroken name of the longest length that the name fields accept. Each
 // test uses its own prefix, so the page finds its row by the title text.
@@ -322,6 +325,82 @@ describe("long names", () => {
       screen.getByRole("heading", "Organizations", { level: 1 }),
     ).toBeVisible();
     await expectRowContained(browser, "ORGNAME_", Neighbor.Badge);
+  });
+
+  test("wraps an unbroken billing account name inside the link dialog at 320 px", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 320, height: 800 });
+    await signIn(screen, () => app.open("/"));
+    await browser.evaluate((accountName) => {
+      sessionStorage.setItem("ownsand-e2e-billing-status-seed", "blocked");
+      sessionStorage.setItem(
+        "ownsand-e2e-billing-list-rename-first",
+        accountName,
+      );
+      return null;
+    }, LONG_BILLING_ACCOUNT_NAME);
+    await app.open(`/orgs/${ACME}/settings?tab=billing`);
+    await screen.getByRole("button", "Link a billing account").tap();
+    const dialog = screen.getByRole("dialog", "Link a billing account");
+    await expect(
+      dialog.getByRole("radio", `${LONG_BILLING_ACCOUNT_NAME} · Owner`),
+    ).toBeVisible();
+    await app.screenshot("billing-link-long-account-name-320px");
+
+    const layout = await browser.evaluate((accountName) => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      const label = Array.from(
+        dialog.querySelectorAll<HTMLElement>(".dui-radio-item-label"),
+      ).find((element) => element.textContent === `${accountName} · Owner`);
+      if (!label) {
+        return {
+          found: false,
+          lines: 0,
+          textFitsLabel: false,
+          labelFitsDialog: false,
+          dialogOverflow: 0,
+        };
+      }
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const text = Array.from(range.getClientRects());
+      const labelBox = label.getBoundingClientRect();
+      const dialogBox = dialog.getBoundingClientRect();
+      return {
+        found: true,
+        lines: new Set(text.map((rect) => Math.round(rect.top))).size,
+        textFitsLabel: text.every(
+          (rect) =>
+            rect.left >= labelBox.left - 0.5 &&
+            rect.right <= labelBox.right + 0.5,
+        ),
+        labelFitsDialog:
+          labelBox.left >= dialogBox.left - 0.5 &&
+          labelBox.right <= dialogBox.right + 0.5,
+        dialogOverflow: dialog.scrollWidth - dialog.clientWidth,
+      };
+    }, LONG_BILLING_ACCOUNT_NAME);
+
+    expect(layout.found, "the account option is on the page").toBe(true);
+    expect(
+      layout.lines,
+      "the account label wraps to more than one line",
+    ).toBeGreaterThan(1);
+    expect(layout.textFitsLabel, "the label text stays inside its box").toBe(
+      true,
+    );
+    expect(layout.labelFitsDialog, "the label stays inside the dialog").toBe(
+      true,
+    );
+    expect(
+      layout.dialogOverflow,
+      "the dialog does not scroll sideways",
+    ).toBeLessThanOrEqual(0.5);
+    const { scrollWidth, clientWidth } = await documentWidths(browser);
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
   });
 
   test("keeps short and spaced names on one line at the same row height", async ({
