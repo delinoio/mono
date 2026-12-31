@@ -20,6 +20,9 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/delino/internal/ownsandcmd"
+	"github.com/delinoio/mono/cmds/delino/internal/sandcmd"
+	"github.com/delinoio/mono/cmds/delino/internal/sandcrewcmd"
+	"github.com/delinoio/mono/cmds/delino/internal/sandflowcmd"
 	"github.com/delinoio/mono/cmds/delino/internal/sandruncmd"
 	"github.com/delinoio/mono/cmds/delino/internal/signin"
 	"github.com/delinoio/mono/cmds/delino/internal/term"
@@ -73,7 +76,15 @@ type service struct {
 // services are the command groups of the delino services, in help order.
 var services = []service{
 	{"ownsand", "sandboxes on your team's devices", runOwnSand},
-	{"sandrun", "dev sessions and runners for agents and GitHub jobs", runSandRun},
+	{"sandcrew", "coding agent sessions on OwnSand", sandService(sandcrewcmd.Run)},
+	{"sandflow", "programmable workflows and runs", sandService(sandflowcmd.Run)},
+	{"sandrun", "GitHub Actions CI runners", runSandRun},
+}
+
+func sandService(run func(context.Context, sandcmd.Env) int) func(context.Context, Env) int {
+	return func(ctx context.Context, env Env) int {
+		return run(ctx, sandcmd.Env{Args: env.Args, Stdin: env.Stdin, Stdout: env.Stdout, Stderr: env.Stderr, LookupEnv: env.LookupEnv, HTTPClient: env.HTTPClient})
+	}
 }
 
 func runOwnSand(ctx context.Context, env Env) int {

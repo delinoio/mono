@@ -9,6 +9,7 @@ This contract owns the shared parts of the `delino` command, component `delino-c
 - `cmds/delino/internal/signin`: the sign-in and the access tokens of the services.
 - `cmds/delino/internal/protoview`: the values that the service commands print from protobuf messages: JSON field names, the `key: value` pairs of text mode, enum names and times.
 - `cmds/delino/internal/term`: colors, escaping of untrusted text, the log format and the Unicode list of emoji variation bases that the text tables use to measure cells.
+- `cmds/delino/internal/sandcrewcmd` and `cmds/delino/internal/sandflowcmd`: session and workflow commands. They share flags and output in `sandcmd` and authenticated Connect clients and request types in `sandapi`.
 - `cmds/delino/internal/version`: the release version.
 
 The credential file is in `cmds/internal/credstore` and the Logto device flow is in `internal/logto`. The command uses Apache-2.0 and must not import code from `servers/`.
@@ -29,10 +30,12 @@ The credential file is in `cmds/internal/credstore` and the Logto device flow is
 
 ### Services
 
-| Service   | Contract                                           |
-| --------- | -------------------------------------------------- |
-| `ownsand` | [OwnSand commands](cmds-ownsand-cli-foundation.md) |
-| `sandrun` | [SandRun commands](cmds-sandrun-cli-foundation.md) |
+| Service    | Contract                                           |
+| ---------- | -------------------------------------------------- |
+| `ownsand`  | [OwnSand commands](cmds-ownsand-cli-foundation.md) |
+| `sandrun`  | [SandRun commands](cmds-sandrun-cli-foundation.md) |
+| `sandcrew` | [Agent sessions](#sandcrew-commands)               |
+| `sandflow` | [Workflows and runs](#sandflow-commands)           |
 
 ### Commands
 
@@ -51,6 +54,34 @@ The credential file is in `cmds/internal/credstore` and the Logto device flow is
 - `--no-color` and a non-empty `NO_COLOR` turn color off. An empty `NO_COLOR` counts as unset.
 - Text output escapes control characters and other non-printable characters of every value that a server or the user supplied.
 - The first interrupt cancels the command. A second interrupt ends the process.
+
+### SandCrew and SandFlow flags
+
+Both groups accept `--org`, `--api-url`, `--output text|json`, `--no-color`, `--verbose` and `--help` before the command or among its arguments. The shared exit statuses apply. Use `SANDCREW_ORG` or `SANDFLOW_ORG` for an organization and `SANDCREW_API_URL` or `SANDFLOW_API_URL` for the HTTP or HTTPS origin. Explicit flags take precedence. The service resource below is the default origin. Each service reads its own saved `organization_id` in `<configuration directory>/<service>/config.json` when both organization overrides are absent. Send the selected `Delino-Organization-Id` on each organization request. Never follow redirects with credentials.
+
+- Text mode escapes keys and values and shows lists as tables or indexed records. JSON mode uses protobuf field names, prints a single record or a page with its cursor, and prints one record per line for watches. Use `--page-token` to continue a paginated list.
+- Both groups support `api-key create --name NAME [--expires-in 30d]`, `api-key list` and `api-key revoke ID`. Use a Logto user for key administration. In text mode, only the new secret goes to stdout and metadata goes to stderr. JSON mode prints one object containing the metadata and `secret`.
+- File and stdin inputs are limited to 1 MiB before service-specific limits. Reads can be interrupted. Commands that accept a retry ID generate a lowercase UUID v7 when omitted. Reuse an ID only for retries of identical input.
+
+### SandCrew commands
+
+The [SandCrew API](protos-sandcrew-api-contract.md) owns the session and credential rules.
+
+- `org list` ignores organization selection. `credential list` and `secret list` show metadata. Use `credential delete ID` and `secret delete ID` to remove entries. Use `credential set --vendor V [--scope user|organization] [--kind api-key|claude-oauth-token|codex-auth-json]` or `secret set --name NAME`. The defaults are user scope and API key. Read private values from stdin (remove a final line ending) or `--value-file PATH` (preserve file bytes). Never take the value as an argument or repeat it in output, logs or diagnostics.
+- `session create --vendor V --os linux|macos|windows --vcpu N --memory MiB --disk GiB` creates a direct OwnSand executor. Choose a matching `--image` (default guest OS), `--snapshot ID` or `--template ID`. Optional flags are `--priority low|normal|high`, `--max-queue-wait DURATION` and `--workspace PATH`. For legacy sessions use `--profile ID` alone as the executor selection.
+- `session attach SANDBOX-ID --vendor V` passes `existing_sandbox_id` for a running sandbox, with an optional `--workspace PATH`. SandCrew does not own that sandbox.
+- Both take `--message TEXT` or stdin, `--label`, `--client-request-id`, `--permission-mode auto-approve|ask|read-only`, `--output-schema-file PATH`, repeatable `--secret ID` and `--fallback-vendor V`. Vendors are `claude-code` and `openai-codex`. A fallback must differ from the primary. Read-only sessions cannot use secrets.
+- `session list` lists sessions. `session get|pause|resume|delete ID` acts on one. `session send ID` accepts `--message` or stdin and `--client-message-id`. `session events ID` reads a transcript page with `--after-sequence` and `--page-size`.
+
+### SandFlow commands
+
+The [SandFlow API](protos-sandflow-api-contract.md) owns workflow revisions and run state.
+
+- `workflow list` and `workflow save --name NAME` list and save definitions. Supply source through `--file PATH` or stdin. Use `--mode typescript|goal`, `--vendor`, `--profile`, `--constraints`, `--allow-delegation`, `--event-name` and `--interval-seconds` as needed. Updates require `--workflow-id` and the current `--revision`.
+- `run submit --name NAME` calls `SubmitProgram` directly with TypeScript from `--file PATH` or stdin, optional `--vendor` and `--profile`. `--wait` follows the returned run with `WatchRun`. `run start WORKFLOW-ID` starts a saved workflow with an optional `--event-name`. Both accept `--input-json` and `--request-id`.
+- `run list WORKFLOW-ID` lists runs. `run get RUN-ID` reads one. `run watch RUN-ID` reports histories, ignores keepalives, reconnects after stream rotation and stops on success or cancellation.
+- `run event RUN-ID --name NAME --value-json JSON` optionally targets `--step-id`. `run intervene RUN-ID --action retry|approve|reject|event|resolve|cancel` takes `--step-id` except for cancellation and `--value-json` for event or resolution. `run cancel RUN-ID` sends the cancel action.
+- `memory list WORKFLOW-ID [--query TEXT]` searches revisions. `memory save WORKFLOW-ID [--revision N]` reads Markdown from `--file PATH` or stdin. Revision zero starts a history. Saving empty Markdown deletes the revision history.
 
 ### Shared MCP server
 

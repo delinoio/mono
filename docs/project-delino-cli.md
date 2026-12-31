@@ -2,7 +2,7 @@
 
 ## Goal
 
-`delino` is the one command-line interface of the hosted Delino services. A person installs one program, signs in once and then uses each service as a command group, for example `delino ownsand` and `delino sandrun`.
+`delino` is the one command-line interface of the hosted Delino services. A person installs one program, signs in once and then uses each service as a command group, including `delino ownsand`, `delino sandcrew`, `delino sandflow` and `delino sandrun`.
 
 ## Project ID
 
@@ -16,7 +16,7 @@ A service project owns the behavior of its command group. This project owns the 
 
 ## Domain Contract Documents
 
-- [cmds-delino-cli-foundation.md](cmds-delino-cli-foundation.md): command layout, sign-in, credential storage and distribution.
+- [cmds-delino-cli-foundation.md](cmds-delino-cli-foundation.md): command layout, sign-in, credential storage, distribution and commands for [SandCrew](project-sandcrew.md) and [SandFlow](project-sandflow.md).
 - [cmds-ownsand-cli-foundation.md](cmds-ownsand-cli-foundation.md): `delino ownsand`, owned by [`ownsand`](project-ownsand.md).
 - [cmds-sandrun-cli-foundation.md](cmds-sandrun-cli-foundation.md): `delino sandrun` and its MCP operations, owned by [`sandrun`](project-sandrun.md).
 - [Gateway operations](cmds-delino-gateway-contract.md#mcp-server) in the [shared MCP server](cmds-delino-cli-foundation.md#shared-mcp-server).
