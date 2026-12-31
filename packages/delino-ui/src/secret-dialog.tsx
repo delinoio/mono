@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { Button } from "./button.tsx";
 import {
   Dialog,
@@ -60,8 +60,19 @@ export function SecretDialog({
   onOpenChangeComplete,
   valueClassName,
 }: SecretDialogProps) {
+  // Identifies the shown secret so that a clipboard operation that settles
+  // after the dialog closed or after another secret replaced it shows no
+  // feedback over the current secret.
+  const copyResult = useRef(0);
+  useLayoutEffect(() => {
+    return () => {
+      copyResult.current += 1;
+    };
+  }, [secret]);
+
   async function copy() {
     if (secret === undefined) return;
+    const result = copyResult.current;
     try {
       if (
         typeof navigator === "undefined" ||
@@ -70,8 +81,10 @@ export function SecretDialog({
         throw new Error("Clipboard API is unavailable");
       }
       await navigator.clipboard.writeText(secret);
+      if (result !== copyResult.current) return;
       toast.success(copiedMessage);
     } catch {
+      if (result !== copyResult.current) return;
       toast.error(copyFailedMessage);
     }
   }

@@ -20,7 +20,7 @@ import {
 } from "./dialog.tsx";
 import { LanguageSelect } from "./language-select.tsx";
 import { SecretDialog } from "./secret-dialog.tsx";
-import { ToastRegion } from "./toast.tsx";
+import { toast, ToastRegion } from "./toast.tsx";
 
 const originalClipboard = Object.getOwnPropertyDescriptor(
   navigator,
@@ -136,6 +136,61 @@ describe("Interactive shared primitives", () => {
     await waitFor(() => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
+  });
+
+  test("SecretDialog discards copy feedback after the secret changes or the dialog closes", async () => {
+    let resolveFirst!: () => void;
+    const writes: string[] = [];
+    setClipboard((text) => {
+      writes.push(text);
+      return new Promise<void>((resolve) => {
+        resolveFirst = resolve;
+      });
+    });
+    toast.dismiss();
+    const onClose = rs.fn();
+    function Harness() {
+      const [secret, setSecret] = useState<string | undefined>("first-secret");
+      return (
+        <>
+          <button type="button" onClick={() => setSecret(undefined)}>
+            Close
+          </button>
+          <button type="button" onClick={() => setSecret("second-secret")}>
+            Next
+          </button>
+          <SecretDialog
+            title="Enrollment token created"
+            description="Copy this token now."
+            label="Enrollment token"
+            secret={secret}
+            doneLabel="Done"
+            copyLabel="Copy"
+            copiedMessage="Copied stale."
+            copyFailedMessage="Copy failed."
+            onClose={onClose}
+          />
+        </>
+      );
+    }
+    render(
+      <>
+        <ToastRegion />
+        <Harness />
+      </>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(() => expect(writes).toEqual(["first-secret"]));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText("second-secret")).toBeTruthy();
+
+    await act(async () => {
+      resolveFirst();
+    });
+    expect(screen.queryByText("Copied stale.")).toBeNull();
+    toast.dismiss();
   });
 
   test("LanguageSelect renders native options with lang attributes and inline alert", () => {
