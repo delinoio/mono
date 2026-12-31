@@ -458,15 +458,23 @@ func (c *Conn) dispatch(line []byte, sequence Sequence) {
 		c.handler.HandleMalformed(fmt.Errorf("acp: parse message: %w", err))
 		return
 	}
-	if m.JSONRPC != "2.0" {
-		c.handler.HandleMalformed(errors.New("acp: message without jsonrpc 2.0"))
-		return
-	}
 	// A method message with an ID member is a request, also when the ID is
 	// null; only a message without the member is a notification. hasID is
 	// narrower: a null ID never names a call of this connection.
 	isRequest := m.Method != "" && len(m.ID) > 0
 	hasID := len(m.ID) > 0 && string(m.ID) != "null"
+	if m.JSONRPC != "2.0" {
+		versionErr := errors.New("acp: message without jsonrpc 2.0")
+		// A reply with a bad version still fails its matching call so the
+		// caller does not wait for another reply. A malformed request or
+		// notification only reports the version error.
+		if m.Method == "" && hasID {
+			c.resolve(m, sequence, versionErr)
+		} else {
+			c.handler.HandleMalformed(versionErr)
+		}
+		return
+	}
 	if isRequest && !validRequestID(m.ID) {
 		// JSON-RPC allows only string, number and null IDs. Reject the
 		// message without running a handler so the reply cannot echo an

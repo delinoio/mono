@@ -1039,6 +1039,121 @@ func TestConnRejectsEnvelopesMixingMethodAndOutcome(t *testing.T) {
 	})
 }
 
+func TestConnFailsPendingCallOnReplyWithInvalidVersion(t *testing.T) {
+	t.Parallel()
+	const exchangeTimeout = 5 * time.Second
+	const versionDiagnostic = "acp: message without jsonrpc 2.0"
+	for _, tc := range []struct {
+		name  string
+		reply string
+	}{
+		{"missing version", `{"id":%s,"result":{"stopReason":"end_turn"}}`},
+		{"wrong version", `{"jsonrpc":"1.0","id":%s,"result":{"stopReason":"end_turn"}}`},
+		{"wrong version error", `{"jsonrpc":"1.0","id":%s,"error":{"code":-32603,"message":"x"}}`},
+		{"missing version without outcome", `{"id":%s}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			agentOut, connIn := net.Pipe()
+			t.Cleanup(func() { _ = agentOut.Close() })
+			t.Cleanup(func() { _ = connIn.Close() })
+			connOut, agentIn := net.Pipe()
+			t.Cleanup(func() { _ = connOut.Close() })
+			t.Cleanup(func() { _ = agentIn.Close() })
+			handler := &recordingHandler{}
+			conn := NewConn(agentOut, agentIn, handler)
+			t.Cleanup(conn.Close)
+			fromConn := bufio.NewScanner(connOut)
+
+			result := make(chan error, 1)
+			go func() { result <- conn.Call(t.Context(), "session/prompt", nil, nil) }()
+			if err := connOut.SetReadDeadline(time.Now().Add(exchangeTimeout)); err != nil {
+				t.Fatalf("set read deadline: %v", err)
+			}
+			if !fromConn.Scan() {
+				t.Fatalf("no request from the connection: %v", fromConn.Err())
+			}
+			var request map[string]any
+			if err := json.Unmarshal(fromConn.Bytes(), &request); err != nil {
+				t.Fatalf("decode request: %v", err)
+			}
+			line := fmt.Sprintf(tc.reply, jsonText(request["id"])) + "\n"
+			if err := connIn.SetWriteDeadline(time.Now().Add(exchangeTimeout)); err != nil {
+				t.Fatalf("set write deadline: %v", err)
+			}
+			if _, err := connIn.Write([]byte(line)); err != nil {
+				t.Fatalf("send reply: %v", err)
+			}
+			var err error
+			select {
+			case err = <-result:
+			case <-time.After(exchangeTimeout):
+				t.Fatal("timed out waiting for the call to fail")
+			}
+			var reported *ReportedError
+			if !errors.As(err, &reported) || reported.Error() != versionDiagnostic {
+				t.Fatalf("Call error = %v, want ReportedError %q", err, versionDiagnostic)
+			}
+			handler.mu.Lock()
+			malformed := append([]error(nil), handler.malformed...)
+			handler.mu.Unlock()
+			if len(malformed) != 1 || malformed[0].Error() != versionDiagnostic {
+				t.Fatalf("protocol diagnostics = %v, want %q once", malformed, versionDiagnostic)
+			}
+			if reported.Err != malformed[0] {
+				t.Fatalf("Call error wraps %v, want the reported diagnostic %v", reported.Err, malformed[0])
+			}
+		})
+	}
+}
+
+func TestConnKeepsPendingCallForInvalidVersionRequest(t *testing.T) {
+	t.Parallel()
+	const exchangeTimeout = 5 * time.Second
+	const versionDiagnostic = "acp: message without jsonrpc 2.0"
+	agentOut, connIn := net.Pipe()
+	t.Cleanup(func() { _ = agentOut.Close() })
+	t.Cleanup(func() { _ = connIn.Close() })
+	connOut, agentIn := net.Pipe()
+	t.Cleanup(func() { _ = connOut.Close() })
+	t.Cleanup(func() { _ = agentIn.Close() })
+	handler := &recordingHandler{}
+	conn := NewConn(agentOut, agentIn, handler)
+	t.Cleanup(conn.Close)
+	fromConn := bufio.NewScanner(connOut)
+
+	result := make(chan error, 1)
+	go func() { result <- conn.Call(t.Context(), "session/prompt", nil, nil) }()
+	if err := connOut.SetReadDeadline(time.Now().Add(exchangeTimeout)); err != nil {
+		t.Fatalf("set read deadline: %v", err)
+	}
+	if !fromConn.Scan() {
+		t.Fatalf("no request from the connection: %v", fromConn.Err())
+	}
+	var request map[string]any
+	if err := json.Unmarshal(fromConn.Bytes(), &request); err != nil {
+		t.Fatalf("decode request: %v", err)
+	}
+	id := jsonText(request["id"])
+	lines := `{"jsonrpc":"1.0","id":` + id + `,"method":"fs/read_text_file"}` + "\n" +
+		`{"jsonrpc":"2.0","id":` + id + `,"result":{"stopReason":"end_turn"}}` + "\n"
+	if err := connIn.SetWriteDeadline(time.Now().Add(exchangeTimeout)); err != nil {
+		t.Fatalf("set write deadline: %v", err)
+	}
+	if _, err := connIn.Write([]byte(lines)); err != nil {
+		t.Fatalf("send messages: %v", err)
+	}
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("Call error = %v, want the valid reply outcome", err)
+		}
+	case <-time.After(exchangeTimeout):
+		t.Fatal("timed out waiting for the valid reply")
+	}
+	handler.checkMalformed(t, versionDiagnostic)
+}
+
 // blockingMalformedHandler holds HandleMalformed until Release is called.
 type blockingMalformedHandler struct {
 	recordingHandler
