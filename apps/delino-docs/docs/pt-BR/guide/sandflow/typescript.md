@@ -1,6 +1,6 @@
 # Fluxos de trabalho em TypeScript
 
-Escolha TypeScript no editor e selecione um perfil de sessão de desenvolvimento Linux. A imagem dele precisa ter o SJE, o mecanismo que executa o código do fluxo de trabalho, em `/usr/local/bin/sje`. Use um único módulo com uma exportação padrão assíncrona. O executor fornece as funções diretamente e remove os tipos sem verificá-los. Não importe pacotes nem dependa de variáveis globais do Node.js.
+Escolha TypeScript no editor e selecione um perfil de sessão de desenvolvimento Linux. A imagem dele precisa ter o SJE, o mecanismo que executa o código do fluxo de trabalho, em `/usr/local/bin/sje`. Use um único módulo que comece com uma exportação padrão assíncrona. Antes dela só pode haver comentários, portanto coloque os tipos e as funções auxiliares depois. O executor fornece as funções diretamente e remove os tipos sem verificá-los. Não importe pacotes nem dependa de variáveis globais do Node.js.
 
 ## Solicitar aprovação antes de executar comandos
 

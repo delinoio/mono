@@ -1,6 +1,6 @@
 # Flujos de trabajo de TypeScript
 
-Elija TypeScript en el editor y seleccione un perfil de sesión de desarrollo de Linux. Su imagen debe tener SJE, el motor que ejecuta el código del flujo de trabajo, en `/usr/local/bin/sje`. Use un solo módulo que exporte una función asíncrona como exportación predeterminada. El ejecutor proporciona las funciones directamente y elimina los tipos sin comprobarlos. No importe paquetes ni dependa de las variables globales de Node.js.
+Elija TypeScript en el editor y seleccione un perfil de sesión de desarrollo de Linux. Su imagen debe tener SJE, el motor que ejecuta el código del flujo de trabajo, en `/usr/local/bin/sje`. Use un solo módulo que comience con la exportación predeterminada de una función asíncrona. Antes solo puede haber comentarios, así que coloque los tipos y las funciones auxiliares después. El ejecutor proporciona las funciones directamente y elimina los tipos sin comprobarlos. No importe paquetes ni dependa de las variables globales de Node.js.
 
 ## Solicitar aprobación antes de ejecutar comandos
 
