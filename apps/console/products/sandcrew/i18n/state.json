@@ -388,7 +388,13 @@
     "messages/chat.permission.option.rejectOnce": "ab604a360777735fe2993aec7d4ffae415f1515b0a4c989269603fd3d5c07b61",
     "messages/chat.permission.option.rejectAlways": "7b8056946b5bb7d0538b57decba3857eaab79f8faf86e9a9983e12f1be8fe09e",
     "messages/chat.permission.option.unknown": "aba6422bfd8319591021280384294340c4a962a2313b49271cf28f495ecab1f3",
-    "messages/secrets.limitReached": "a0d8d6b952ae5d6c4a84c047d9f96f0b73e2a0666f2f61837919e9ad7b205043"
+    "messages/secrets.limitReached": "a0d8d6b952ae5d6c4a84c047d9f96f0b73e2a0666f2f61837919e9ad7b205043",
+    "messages/chat.options.category.mode": "5e23ec6a300dc60a79641769017e16e9bf042cbd8fd0a54586a048ab9da972ff",
+    "messages/chat.options.category.model": "5e2c614c23f02239bc03c6c04fcb681950f9e72bf8fdff6be79c79841cbb10c0",
+    "messages/chat.options.category.modelConfig": "e4ae28f349ba24f3141716364bc1b1aaf2cbf2bdaba1681408490de24a1f0b96",
+    "messages/chat.options.category.speed": "c372fee9b4566b85a592ae6e98e571f3929c8e262cf2feff7acba63a65a50f14",
+    "messages/chat.options.category.thoughtLevel": "6dbc2366fc60da2312ea705ae806608b97198e9b9b80e1db4ddb002be75b21d5",
+    "messages/chat.options.category.unknown": "0320d77bab84ff29013d905c08382cc358f0d542df9f0fbe631e1fa2f1532235"
   },
   "ja": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -779,7 +785,13 @@
     "messages/chat.permission.option.rejectOnce": "ab604a360777735fe2993aec7d4ffae415f1515b0a4c989269603fd3d5c07b61",
     "messages/chat.permission.option.rejectAlways": "7b8056946b5bb7d0538b57decba3857eaab79f8faf86e9a9983e12f1be8fe09e",
     "messages/chat.permission.option.unknown": "aba6422bfd8319591021280384294340c4a962a2313b49271cf28f495ecab1f3",
-    "messages/secrets.limitReached": "a0d8d6b952ae5d6c4a84c047d9f96f0b73e2a0666f2f61837919e9ad7b205043"
+    "messages/secrets.limitReached": "a0d8d6b952ae5d6c4a84c047d9f96f0b73e2a0666f2f61837919e9ad7b205043",
+    "messages/chat.options.category.mode": "5e23ec6a300dc60a79641769017e16e9bf042cbd8fd0a54586a048ab9da972ff",
+    "messages/chat.options.category.model": "5e2c614c23f02239bc03c6c04fcb681950f9e72bf8fdff6be79c79841cbb10c0",
+    "messages/chat.options.category.modelConfig": "e4ae28f349ba24f3141716364bc1b1aaf2cbf2bdaba1681408490de24a1f0b96",
+    "messages/chat.options.category.speed": "c372fee9b4566b85a592ae6e98e571f3929c8e262cf2feff7acba63a65a50f14",
+    "messages/chat.options.category.thoughtLevel": "6dbc2366fc60da2312ea705ae806608b97198e9b9b80e1db4ddb002be75b21d5",
+    "messages/chat.options.category.unknown": "0320d77bab84ff29013d905c08382cc358f0d542df9f0fbe631e1fa2f1532235"
   },
   "zh-Hans": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1170,7 +1182,13 @@
     "messages/chat.permission.option.rejectOnce": "ab604a360777735fe2993aec7d4ffae415f1515b0a4c989269603fd3d5c07b61",
     "messages/chat.permission.option.rejectAlways": "7b8056946b5bb7d0538b57decba3857eaab79f8faf86e9a9983e12f1be8fe09e",
     "messages/chat.permission.option.unknown": "aba6422bfd8319591021280384294340c4a962a2313b49271cf28f495ecab1f3",
-    "messages/secrets.limitReached": "a0d8d6b952ae5d6c4a84c047d9f96f0b73e2a0666f2f61837919e9ad7b205043"
+    "messages/secrets.limitReached": "a0d8d6b952ae5d6c4a84c047d9f96f0b73e2a0666f2f61837919e9ad7b205043",
+    "messages/chat.options.category.mode": "5e23ec6a300dc60a79641769017e16e9bf042cbd8fd0a54586a048ab9da972ff",
+    "messages/chat.options.category.model": "5e2c614c23f02239bc03c6c04fcb681950f9e72bf8fdff6be79c79841cbb10c0",
+    "messages/chat.options.category.modelConfig": "e4ae28f349ba24f3141716364bc1b1aaf2cbf2bdaba1681408490de24a1f0b96",
+    "messages/chat.options.category.speed": "c372fee9b4566b85a592ae6e98e571f3929c8e262cf2feff7acba63a65a50f14",
+    "messages/chat.options.category.thoughtLevel": "6dbc2366fc60da2312ea705ae806608b97198e9b9b80e1db4ddb002be75b21d5",
+    "messages/chat.options.category.unknown": "0320d77bab84ff29013d905c08382cc358f0d542df9f0fbe631e1fa2f1532235"
   },
   "es": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1561,7 +1579,13 @@
     "messages/chat.permission.option.rejectOnce": "ab604a360777735fe2993aec7d4ffae415f1515b0a4c989269603fd3d5c07b61",
     "messages/chat.permission.option.rejectAlways": "7b8056946b5bb7d0538b57decba3857eaab79f8faf86e9a9983e12f1be8fe09e",
     "messages/chat.permission.option.unknown": "aba6422bfd8319591021280384294340c4a962a2313b49271cf28f495ecab1f3",
-    "messages/secrets.limitReached": "a0d8d6b952ae5d6c4a84c047d9f96f0b73e2a0666f2f61837919e9ad7b205043"
+    "messages/secrets.limitReached": "a0d8d6b952ae5d6c4a84c047d9f96f0b73e2a0666f2f61837919e9ad7b205043",
+    "messages/chat.options.category.mode": "5e23ec6a300dc60a79641769017e16e9bf042cbd8fd0a54586a048ab9da972ff",
+    "messages/chat.options.category.model": "5e2c614c23f02239bc03c6c04fcb681950f9e72bf8fdff6be79c79841cbb10c0",
+    "messages/chat.options.category.modelConfig": "e4ae28f349ba24f3141716364bc1b1aaf2cbf2bdaba1681408490de24a1f0b96",
+    "messages/chat.options.category.speed": "c372fee9b4566b85a592ae6e98e571f3929c8e262cf2feff7acba63a65a50f14",
+    "messages/chat.options.category.thoughtLevel": "6dbc2366fc60da2312ea705ae806608b97198e9b9b80e1db4ddb002be75b21d5",
+    "messages/chat.options.category.unknown": "0320d77bab84ff29013d905c08382cc358f0d542df9f0fbe631e1fa2f1532235"
   },
   "fr": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1952,7 +1976,13 @@
     "messages/chat.permission.option.rejectOnce": "ab604a360777735fe2993aec7d4ffae415f1515b0a4c989269603fd3d5c07b61",
     "messages/chat.permission.option.rejectAlways": "7b8056946b5bb7d0538b57decba3857eaab79f8faf86e9a9983e12f1be8fe09e",
     "messages/chat.permission.option.unknown": "aba6422bfd8319591021280384294340c4a962a2313b49271cf28f495ecab1f3",
-    "messages/secrets.limitReached": "a0d8d6b952ae5d6c4a84c047d9f96f0b73e2a0666f2f61837919e9ad7b205043"
+    "messages/secrets.limitReached": "a0d8d6b952ae5d6c4a84c047d9f96f0b73e2a0666f2f61837919e9ad7b205043",
+    "messages/chat.options.category.mode": "5e23ec6a300dc60a79641769017e16e9bf042cbd8fd0a54586a048ab9da972ff",
+    "messages/chat.options.category.model": "5e2c614c23f02239bc03c6c04fcb681950f9e72bf8fdff6be79c79841cbb10c0",
+    "messages/chat.options.category.modelConfig": "e4ae28f349ba24f3141716364bc1b1aaf2cbf2bdaba1681408490de24a1f0b96",
+    "messages/chat.options.category.speed": "c372fee9b4566b85a592ae6e98e571f3929c8e262cf2feff7acba63a65a50f14",
+    "messages/chat.options.category.thoughtLevel": "6dbc2366fc60da2312ea705ae806608b97198e9b9b80e1db4ddb002be75b21d5",
+    "messages/chat.options.category.unknown": "0320d77bab84ff29013d905c08382cc358f0d542df9f0fbe631e1fa2f1532235"
   },
   "de": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -2343,7 +2373,13 @@
     "messages/chat.permission.option.rejectOnce": "ab604a360777735fe2993aec7d4ffae415f1515b0a4c989269603fd3d5c07b61",
     "messages/chat.permission.option.rejectAlways": "7b8056946b5bb7d0538b57decba3857eaab79f8faf86e9a9983e12f1be8fe09e",
     "messages/chat.permission.option.unknown": "aba6422bfd8319591021280384294340c4a962a2313b49271cf28f495ecab1f3",
-    "messages/secrets.limitReached": "a0d8d6b952ae5d6c4a84c047d9f96f0b73e2a0666f2f61837919e9ad7b205043"
+    "messages/secrets.limitReached": "a0d8d6b952ae5d6c4a84c047d9f96f0b73e2a0666f2f61837919e9ad7b205043",
+    "messages/chat.options.category.mode": "5e23ec6a300dc60a79641769017e16e9bf042cbd8fd0a54586a048ab9da972ff",
+    "messages/chat.options.category.model": "5e2c614c23f02239bc03c6c04fcb681950f9e72bf8fdff6be79c79841cbb10c0",
+    "messages/chat.options.category.modelConfig": "e4ae28f349ba24f3141716364bc1b1aaf2cbf2bdaba1681408490de24a1f0b96",
+    "messages/chat.options.category.speed": "c372fee9b4566b85a592ae6e98e571f3929c8e262cf2feff7acba63a65a50f14",
+    "messages/chat.options.category.thoughtLevel": "6dbc2366fc60da2312ea705ae806608b97198e9b9b80e1db4ddb002be75b21d5",
+    "messages/chat.options.category.unknown": "0320d77bab84ff29013d905c08382cc358f0d542df9f0fbe631e1fa2f1532235"
   },
   "pt-BR": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -2734,6 +2770,12 @@
     "messages/chat.permission.option.rejectOnce": "ab604a360777735fe2993aec7d4ffae415f1515b0a4c989269603fd3d5c07b61",
     "messages/chat.permission.option.rejectAlways": "7b8056946b5bb7d0538b57decba3857eaab79f8faf86e9a9983e12f1be8fe09e",
     "messages/chat.permission.option.unknown": "aba6422bfd8319591021280384294340c4a962a2313b49271cf28f495ecab1f3",
-    "messages/secrets.limitReached": "a0d8d6b952ae5d6c4a84c047d9f96f0b73e2a0666f2f61837919e9ad7b205043"
+    "messages/secrets.limitReached": "a0d8d6b952ae5d6c4a84c047d9f96f0b73e2a0666f2f61837919e9ad7b205043",
+    "messages/chat.options.category.mode": "5e23ec6a300dc60a79641769017e16e9bf042cbd8fd0a54586a048ab9da972ff",
+    "messages/chat.options.category.model": "5e2c614c23f02239bc03c6c04fcb681950f9e72bf8fdff6be79c79841cbb10c0",
+    "messages/chat.options.category.modelConfig": "e4ae28f349ba24f3141716364bc1b1aaf2cbf2bdaba1681408490de24a1f0b96",
+    "messages/chat.options.category.speed": "c372fee9b4566b85a592ae6e98e571f3929c8e262cf2feff7acba63a65a50f14",
+    "messages/chat.options.category.thoughtLevel": "6dbc2366fc60da2312ea705ae806608b97198e9b9b80e1db4ddb002be75b21d5",
+    "messages/chat.options.category.unknown": "0320d77bab84ff29013d905c08382cc358f0d542df9f0fbe631e1fa2f1532235"
   }
 }

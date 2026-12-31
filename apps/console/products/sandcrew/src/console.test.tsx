@@ -12,6 +12,8 @@ import {
 } from "@connectrpc/connect-query";
 import {
   AgentActivity,
+  ConfigOptionCategory,
+  ConfigOptionSchema,
   InputRejectionReason,
   PermissionOptionKind,
   PermissionResponseSchema,
@@ -5093,6 +5095,106 @@ describe("chat view", () => {
     });
     await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  test("labels configuration options that have no name", async () => {
+    const options = [
+      create(ConfigOptionSchema, {
+        configOptionId: "synthetic-speed",
+        name: "",
+        description: "Speed",
+        category: ConfigOptionCategory.SPEED,
+        currentValueId: "fast",
+        values: [{ valueId: "fast", name: "Fast" }],
+      }),
+      create(ConfigOptionSchema, {
+        configOptionId: "synthetic-config",
+        name: "   ",
+        description: "  ",
+        category: ConfigOptionCategory.MODEL_CONFIG,
+        currentValueId: "alpha",
+        values: [{ valueId: "alpha", name: "Alpha" }],
+      }),
+      create(ConfigOptionSchema, {
+        configOptionId: "synthetic-other",
+        name: "",
+        description: "",
+        category: ConfigOptionCategory.OTHER,
+        currentValueId: "one",
+        values: [{ valueId: "one", name: "One" }],
+      }),
+    ];
+    const base = createMockTransport({ agentStepMs: 5 });
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name !== "ListSessionEvents") return response;
+        const message = response.message as ListSessionEventsResponse;
+        return {
+          ...response,
+          message: {
+            ...message,
+            events: message.events.map((event) =>
+              event.event?.case === "configOptions"
+                ? create(TranscriptEventSchema, {
+                    sequence: event.sequence,
+                    event: {
+                      case: "configOptions",
+                      value: { options },
+                    },
+                  })
+                : event,
+            ),
+          },
+        } as never;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message as AsyncIterable<WatchSessionResponse>) {
+              const event = message.event;
+              if (
+                event.case === "transcriptEvent" &&
+                event.value.event?.case === "configOptions"
+              ) {
+                yield create(WatchSessionResponseSchema, {
+                  event: {
+                    case: "transcriptEvent",
+                    value: {
+                      sequence: event.value.sequence,
+                      event: {
+                        case: "configOptions",
+                        value: { options },
+                      },
+                    },
+                  },
+                });
+                continue;
+              }
+              yield message;
+            }
+          })(),
+        } as never;
+      },
+    };
+    renderConsole(chatPath, { transport });
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    expect(
+      await within(dialog).findByRole("combobox", { name: "Speed" }),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByRole("combobox", { name: "Model configuration" }),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByRole("combobox", { name: "Configuration option" }),
+    ).toBeTruthy();
   });
 
   test("clears the session options after an empty transcript update", async () => {

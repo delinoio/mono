@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useMutation, useQuery } from "@connectrpc/connect-query";
 import { Run, RunStatus } from "@delino/byoa-react";
-import { AgentActivity } from "@delino/sandcrew-protos/v1/bridge_pb";
+import {
+  AgentActivity,
+  ConfigOptionCategory,
+  type ConfigOption,
+} from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   PermissionMode,
   SessionEndReason,
@@ -69,7 +73,7 @@ import {
   sessionTitle,
   vendorName,
 } from "../format.ts";
-import { type MessageKey, useI18n } from "../i18n.ts";
+import { type MessageKey, type Translate, useI18n } from "../i18n.ts";
 import { Link, orgPath, RouteId, sessionPath, useRouter } from "../router.tsx";
 import {
   type SessionAction,
@@ -1040,6 +1044,33 @@ function EndedPanel({
 /** The select value of the agent's default. */
 const NO_VALUE = "";
 
+/**
+ * The visible label of a configuration option. An agent can advertise an empty
+ * name, so the description, the category and finally a generic option label
+ * stand in, because the select always needs a nonblank label.
+ */
+function configOptionLabel(
+  option: Pick<ConfigOption, "name" | "description" | "category">,
+  t: Translate,
+): string {
+  if (option.name.trim() !== "") return option.name;
+  if (option.description.trim() !== "") return option.description;
+  switch (option.category) {
+    case ConfigOptionCategory.MODE:
+      return t("chat.options.category.mode");
+    case ConfigOptionCategory.MODEL:
+      return t("chat.options.category.model");
+    case ConfigOptionCategory.MODEL_CONFIG:
+      return t("chat.options.category.modelConfig");
+    case ConfigOptionCategory.SPEED:
+      return t("chat.options.category.speed");
+    case ConfigOptionCategory.THOUGHT_LEVEL:
+      return t("chat.options.category.thoughtLevel");
+    default:
+      return t("chat.options.category.unknown");
+  }
+}
+
 function SessionOptionsDialog({
   open,
   onOpenChange,
@@ -1171,7 +1202,7 @@ function SessionOptionsDialog({
           {configOptions.map((o) => (
             <Select
               key={o.configOptionId}
-              label={o.name}
+              label={configOptionLabel(o, t)}
               value={o.currentValueId}
               disabled={paused || pending}
               onValueChange={(v) => {
