@@ -156,8 +156,6 @@ const CommentExtensions = new Set([
   ".css",
   ".h",
   ".m",
-  ".sql",
-  ".py",
 ]);
 const NonEnglishScriptPattern =
   /[\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;

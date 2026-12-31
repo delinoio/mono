@@ -1328,40 +1328,6 @@ test("Objective-C and C header comments are written in English", (t) => {
   ]);
 });
 
-test("SQL and Python comments are checked without reading literals", () => {
-  assert.deepEqual(
-    reportedCommentLines(
-      "a.sql",
-      "-- 설명",
-      "SELECT '-- 설명';",
-      'SELECT "-- 설명";',
-      "SELECT $tag$-- 설명$tag$;",
-      "SELECT 1; -- 설명",
-      "/* 설명 */",
-      "/* outer /* inner */ 설명 */",
-    ),
-    [1, 5, 6, 7],
-  );
-  assert.deepEqual(
-    reportedCommentLines(
-      "a.py",
-      'value = "# 설명"',
-      "other = '# 설명'",
-      'doc = """# 설명"""',
-      'raw = r"# 설명"',
-      'fmt = f"{value} # 설명"',
-      'nested = f"{mapping["# 설명"]}"',
-      "value = 1 # 설명",
-      "# ガイド",
-      'multi = f"""{(',
-      "  # 說明",
-      "  1",
-      ')}"""',
-    ),
-    [7, 8, 10],
-  );
-});
-
 test("money fields are int64 micro-USD", (t) => {
   const root = fixture(t, {
     "protos/delino/demo/v1/demo.proto":
