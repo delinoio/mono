@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +58,7 @@ func TestWindowsHostToolInterruption(t *testing.T) {
 			t.Run(adapter+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 				scratch := t.TempDir()
+				lock := fixtureDriveLetterLocker(scratch, nil)
 				ready := filepath.Join(scratch, "ready")
 				const diagnostic = "host-tool diagnostic"
 				script := "[Console]::Error.WriteLine('" + diagnostic + "'); " +
@@ -79,12 +79,7 @@ func TestWindowsHostToolInterruption(t *testing.T) {
 						return err
 					}
 					disk := &attachedDisk{number: 42}
-					// The named mutex is machine-wide, but t.TempDir() base names are
-					// per-process sequence numbers that repeat across test processes.
-					// The process ID separates concurrent test processes and tc.name
-					// separates the parallel subtests of one process.
-					mutex := `Local\Delino.OwnSand.Test.HostTool.` + strconv.Itoa(os.Getpid()) + "." + tc.name
-					return disk.partitionWith(ctx, scratch, mutex, func() (uint32, error) {
+					return disk.partitionWith(ctx, scratch, lock, func() (uint32, error) {
 						return 0, nil
 					}, func(ctx context.Context, _ string, _ ...string) (string, bool, error) {
 						return runToolStarted(ctx, `WindowsPowerShell\v1.0\powershell.exe`, "-NoProfile", "-NonInteractive", "-Command", script)
