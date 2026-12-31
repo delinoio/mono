@@ -1623,6 +1623,29 @@ test("an owner can supply an agent result without inventing a session or repeati
   );
 });
 
+test("reports a failed run history read without saying there are no runs", async () => {
+  let offline = true;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({
+      workflows: [{ workflowId: "one", name: "Check" }],
+    }),
+    listRuns: () => {
+      if (offline) throw new ConnectError("runs offline", Code.Unavailable);
+      return { runs: [] };
+    },
+  });
+  await screen.findByRole("heading", { name: "Check" });
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("runs offline");
+  expect(screen.queryByText(messages.noRuns)).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
+  offline = false;
+  tab(messages.edit);
+  tab(messages.runs);
+  await screen.findByText(messages.noRuns);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("loads another page of runs and selects a historical result", async () => {
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({
