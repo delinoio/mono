@@ -58,5 +58,6 @@ export function browserTransport() {
       mockSetting("sandcrew.mock-admin-allowed-runner-profile"),
     removedSessionSecret: () =>
       mockSetting("sandcrew.mock-removed-session-secret"),
+    runnerProfileName: () => mockSetting("sandcrew.mock-runner-profile-name"),
   });
 }

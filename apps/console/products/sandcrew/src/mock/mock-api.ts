@@ -258,6 +258,8 @@ export interface MockTransportOptions {
   adminAllowedRunnerProfile?: () => string | null;
   /** Simulates a secret removed outside the current page. */
   removedSessionSecret?: () => string | null;
+  /** Overrides the seeded Linux runner profile name during browser tests. */
+  runnerProfileName?: () => string | null;
   /** Simulates a lost SendMessage response after the mock accepts the input. */
   dropSendMessageResponse?: () => boolean;
   /** Delays every unary response, for loading states. */
@@ -585,6 +587,7 @@ export function createMockTransport(
 
   // ---- Seed data ----------------------------------------------------------
 
+  const linuxProfileName = options.runnerProfileName?.() ?? "Linux 4 vCPU";
   const profile = (
     id: string,
     name: string,
@@ -635,7 +638,7 @@ export function createMockTransport(
     "Acme Robotics",
     Role.OWNER,
     [
-      profile(MOCK_IDS.linuxProfile, "Linux 4 vCPU", GuestOs.LINUX),
+      profile(MOCK_IDS.linuxProfile, linuxProfileName, GuestOs.LINUX),
       profile(MOCK_IDS.macosProfile, "macOS 4 vCPU", GuestOs.MACOS),
       profile(MOCK_IDS.windowsProfile, "Windows 4 vCPU", GuestOs.WINDOWS, [
         ProfileIneligibility.GUEST_OS_UNSUPPORTED,

@@ -213,6 +213,53 @@ function measureListTitle(text: string) {
   };
 }
 
+async function expectCheckboxLabelWraps(
+  browser: WebFixtures["browser"],
+  label: string,
+) {
+  const layout = await browser.evaluate((text) => {
+    const labelElement = Array.from(
+      document.querySelectorAll(".checkbox-list .dui-checkbox-label"),
+    ).find((element) => element.textContent === text);
+    const list = labelElement?.closest(".checkbox-list");
+    const item = labelElement?.closest(".dui-checkbox-item");
+    if (!labelElement || !list || !item) {
+      throw new Error("Could not find the checkbox label in a checkbox list");
+    }
+    const range = document.createRange();
+    range.selectNodeContents(labelElement);
+    const lines = Array.from(range.getClientRects());
+    const labelBounds = labelElement.getBoundingClientRect();
+    const itemBounds = item.getBoundingClientRect();
+    const listBounds = list.getBoundingClientRect();
+    return {
+      lineCount: new Set(lines.map((line) => Math.round(line.top))).size,
+      textFitsLabel: lines.every(
+        (line) =>
+          line.left >= labelBounds.left - 0.5 &&
+          line.right <= labelBounds.right + 0.5,
+      ),
+      labelFitsItem:
+        labelBounds.left >= itemBounds.left - 0.5 &&
+        labelBounds.right <= itemBounds.right + 0.5,
+      itemFitsList:
+        itemBounds.left >= listBounds.left - 0.5 &&
+        itemBounds.right <= listBounds.right + 0.5,
+      listFitsViewport:
+        listBounds.right <= document.documentElement.clientWidth + 0.5,
+      pageOverflow:
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    };
+  }, label);
+  expect(layout.lineCount).toBeGreaterThan(1);
+  expect(layout.textFitsLabel).toBe(true);
+  expect(layout.labelFitsItem).toBe(true);
+  expect(layout.itemFitsList).toBe(true);
+  expect(layout.listFitsViewport).toBe(true);
+  expect(layout.pageOverflow).toBe(0);
+}
+
 async function expectWrappedChatTitle({
   browser,
   screen,
@@ -970,6 +1017,31 @@ describe("new-session form", () => {
       ).toBeVisible();
     });
   }
+
+  test("wraps a 128-character secret name in the new-session checklist at 320 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const name = "W".repeat(128);
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/settings");
+    await screen.getByRole("button", "Add secret").tap();
+    await expect(screen.getByLabel("Name")).toBeFocused();
+    await browser.keyboard.type(name);
+    await screen.getByLabel("Value").tap();
+    await browser.keyboard.type("test-value");
+    await screen.getByRole("button", "Save secret").tap();
+    await expect(
+      screen.getByRole("dialog", "Add a session secret"),
+    ).toBeHidden();
+    await waitForDialogExit(browser);
+
+    await screen.getByRole("link", "New session").tap();
+    await expect(screen.getByRole("checkbox", name)).toBeVisible();
+    await browser.setViewport({ width: 320, height: 720 });
+    await waitForCompactTopBar(browser);
+    await expectCheckboxLabelWraps(browser, name);
+  });
 
   test("keeps the remaining selected secret when the list refreshes", async ({
     app,
@@ -3893,6 +3965,30 @@ describe("settings", () => {
         "Only the organization's owners and admins can change its SandCrew settings.",
       ),
     ).toBeVisible();
+  });
+
+  test("wraps a 40-character runner profile name in the organization allow list at 320 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const name = "p".repeat(40);
+    await app.open("/");
+    await browser.evaluate((profileName) => {
+      window.sessionStorage.setItem(
+        "sandcrew.mock-runner-profile-name",
+        profileName,
+      );
+      return null;
+    }, name);
+    await openConsole(
+      { app, screen },
+      "/orgs/acme/sandcrew/settings/organization",
+    );
+    await browser.setViewport({ width: 320, height: 720 });
+    await waitForCompactTopBar(browser);
+    await expect(screen.getByRole("checkbox", name)).toBeVisible();
+    await expectCheckboxLabelWraps(browser, name);
   });
 
   test("keeps a profile that another admin allowed while the allow list has unsaved edits", async ({
