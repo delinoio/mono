@@ -45,6 +45,7 @@ import {
   useContext,
   useLayoutEffect,
   useRef,
+  useState,
 } from "react";
 import { useAuth } from "../auth.tsx";
 import {
@@ -478,6 +479,25 @@ export function OrgShell({
     },
   });
   const organization = org.data?.organization;
+  const mountedReadFailed =
+    mount !== undefined &&
+    org.isError &&
+    organization !== undefined &&
+    !showsFullError(org);
+  const retainedRole = useRef<Role | undefined>(undefined);
+  const [workspaceGeneration, setWorkspaceGeneration] = useState(0);
+  useLayoutEffect(() => {
+    if (mountedReadFailed) {
+      retainedRole.current = organization?.callerRole;
+      return;
+    }
+    const retained = retainedRole.current;
+    if (retained === undefined) return;
+    retainedRole.current = undefined;
+    if (organization !== undefined && organization.callerRole !== retained) {
+      setWorkspaceGeneration((value) => value + 1);
+    }
+  }, [mountedReadFailed, organization]);
   useLayoutEffect(() => {
     if (visitId === 0 || !isCurrentVisit()) {
       pendingHeadingFocus.current = null;
@@ -510,96 +530,123 @@ export function OrgShell({
   let sidebar: ReactNode;
   let narrow = false;
   let body: ReactNode;
-  if ((mount && org.isError) || showsFullError(org)) {
+  if (showsFullError(org)) {
     narrow = true;
     body = <ErrorNotice error={org.error} onRetry={() => void org.refetch()} />;
   } else if (organization === undefined) {
     body = <AppMainSkeleton label={t("orgShell.loading")} />;
   } else {
     const role = organization.callerRole;
-    const sections = visibleSections(role).filter(
-      (item) => !mount || item.id !== RouteId.Members,
-    );
-    sidebar = (
-      <AppSidebar
-        className="sidenav"
-        aria-label={t("nav.group.organization")}
-        header={
-          <AppSidebarContextHeader
-            product={DelinoProduct.SandRun}
-            title="SandRun"
-            subtitle={organization.name}
-            trailing={
-              <Badge
-                variant={
-                  role === Role.OWNER
-                    ? BadgeVariant.AccentSubtle
-                    : BadgeVariant.Neutral
-                }
-              >
-                {t(enumLabel(labels.role, role))}
-              </Badge>
-            }
-          />
-        }
+    // The embedded workspace stays mounted behind the error notice so that a
+    // successful retry can restore its unsaved input. Keeping the same wrapper
+    // element across the hidden and visible states preserves its child state,
+    // and the sidebar placeholder keeps AppShell on the same layout branch.
+    if (mountedReadFailed) {
+      sidebar = <div hidden />;
+      narrow = true;
+    } else {
+      const sections = visibleSections(role).filter(
+        (item) => !mount || item.id !== RouteId.Members,
+      );
+      sidebar = (
+        <AppSidebar
+          className="sidenav"
+          aria-label={t("nav.group.organization")}
+          header={
+            <AppSidebarContextHeader
+              product={DelinoProduct.SandRun}
+              title="SandRun"
+              subtitle={organization.name}
+              trailing={
+                <Badge
+                  variant={
+                    role === Role.OWNER
+                      ? BadgeVariant.AccentSubtle
+                      : BadgeVariant.Neutral
+                  }
+                >
+                  {t(enumLabel(labels.role, role))}
+                </Badge>
+              }
+            />
+          }
+        >
+          {NAV_GROUPS.map((group) => {
+            const items = sections.filter((s) => s.group === group.id);
+            if (items.length === 0) return null;
+            return (
+              <AppSidebarGroup key={group.id} label={t(group.label)}>
+                {items.map((s) => (
+                  <li key={s.id}>
+                    <Link
+                      to={orgPath(s.id, organizationId)}
+                      aria-current={route.id === s.id ? "page" : undefined}
+                    >
+                      <NavIcon id={s.id} />
+                      <span>{t(s.title)}</span>
+                    </Link>
+                  </li>
+                ))}
+              </AppSidebarGroup>
+            );
+          })}
+        </AppSidebar>
+      );
+    }
+    const workspace = (
+      <div
+        hidden={mountedReadFailed}
+        key={`${organization.organizationId}:${workspaceGeneration}`}
       >
-        {NAV_GROUPS.map((group) => {
-          const items = sections.filter((s) => s.group === group.id);
-          if (items.length === 0) return null;
-          return (
-            <AppSidebarGroup key={group.id} label={t(group.label)}>
-              {items.map((s) => (
-                <li key={s.id}>
-                  <Link
-                    to={orgPath(s.id, organizationId)}
-                    aria-current={route.id === s.id ? "page" : undefined}
-                  >
-                    <NavIcon id={s.id} />
-                    <span>{t(s.title)}</span>
-                  </Link>
-                </li>
-              ))}
-            </AppSidebarGroup>
-          );
-        })}
-      </AppSidebar>
+        <OrgContext.Provider
+          value={{
+            organizationId: organization.organizationId,
+            name: organization.name,
+            role,
+            currentRole: () =>
+              usableQueryData(
+                queryClient.getQueryState<GetOrganizationResponse>(
+                  queryOptions.queryKey,
+                ),
+              )?.organization?.callerRole,
+            organization,
+            userId: auth.userId,
+          }}
+        >
+          {org.error ? <RefreshFailedNotice query={org} /> : null}
+          {!mount && (
+            <InvalidLinkBanner organizationId={organization.organizationId} />
+          )}
+          {canOpenSection(role, route.id) ? (
+            children
+          ) : (
+            <div className="notice notice-error" role="alert">
+              <p>{t("orgShell.noPermission")}</p>
+              <Link to={orgPath(RouteId.Overview, organizationId)}>
+                {t("orgShell.goToOverview")}
+              </Link>
+            </div>
+          )}
+        </OrgContext.Provider>
+      </div>
     );
     body = (
-      <OrgContext.Provider
-        value={{
-          organizationId: organization.organizationId,
-          name: organization.name,
-          role,
-          currentRole: () =>
-            usableQueryData(
-              queryClient.getQueryState<GetOrganizationResponse>(
-                queryOptions.queryKey,
-              ),
-            )?.organization?.callerRole,
-          organization,
-          userId: auth.userId,
-        }}
-      >
-        {org.error ? <RefreshFailedNotice query={org} /> : null}
-        {!mount && (
-          <InvalidLinkBanner organizationId={organization.organizationId} />
-        )}
-        {canOpenSection(role, route.id) ? (
-          children
-        ) : (
-          <div className="notice notice-error" role="alert">
-            <p>{t("orgShell.noPermission")}</p>
-            <Link to={orgPath(RouteId.Overview, organizationId)}>
-              {t("orgShell.goToOverview")}
-            </Link>
-          </div>
-        )}
-      </OrgContext.Provider>
+      <>
+        {workspace}
+        {mountedReadFailed ? (
+          <ErrorNotice error={org.error} onRetry={() => void org.refetch()} />
+        ) : null}
+      </>
     );
   }
 
   return (
-    <AppShell topBar={topBar} sidebar={sidebar} narrow={narrow}>
+    <AppShell
+      topBar={topBar}
+      sidebar={sidebar}
+      narrow={narrow}
+      className={mountedReadFailed ? "sandrun-read-error" : undefined}
+    >
       {body}
     </AppShell>
   );
