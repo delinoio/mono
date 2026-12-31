@@ -202,6 +202,7 @@ test("keeps delegated device runner counts and tracks live direct runners", asyn
               { state: RunnerState.BUSY, count: 1 },
               { state: RunnerState.WARM, count: 1 },
             ],
+            delegatedRunners: [{ state: RunnerState.BUSY, count: 1 }],
           },
         ],
       }),
@@ -281,6 +282,10 @@ test("keeps capacity device counts when live runners have no device", async () =
               { state: RunnerState.BUSY, count: 1000 },
               { state: RunnerState.WARM, count: 1 },
             ],
+            delegatedRunners: [
+              { state: RunnerState.BUSY, count: 1000 },
+              { state: RunnerState.WARM, count: 1 },
+            ],
           },
         ],
       }),
@@ -322,4 +327,85 @@ test("keeps capacity device counts when live runners have no device", async () =
   expect(within(deviceRow!).getAllByRole("cell").at(-1)!.textContent).toBe(
     "1,001 (Busy 1,000, Warm 1)",
   );
+});
+
+test("does not infer delegated counts from runner state changes between snapshots", async () => {
+  const ended = deferred();
+  const directRunner = {
+    runnerId: "0193b000-0000-7000-8000-0000000000e1",
+    runnerProfileId: MOCK_IDS.linuxProfile,
+    kind: WorkloadKind.GITHUB_JOB,
+    ownsandDeviceId: MOCK_IDS.linuxDevice,
+  };
+  const queue = createRouterTransport((routes) => {
+    routes.service(WorkService, {
+      getCapacity: () => ({
+        devices: [
+          {
+            ownsandDeviceId: MOCK_IDS.linuxDevice,
+            name: "build-box",
+            state: DeviceState.ONLINE,
+            hostOs: "linux",
+            arch: "amd64",
+            limits: {
+              vcpuCount: 16,
+              memoryMib: 65536n,
+              diskGib: 1000n,
+              vcpuOvercommitPercent: 100,
+            },
+            effectiveVcpuLimit: 16n,
+            allocation: { vcpuCount: 0n, memoryMib: 0n, diskGib: 0n },
+            // The capacity snapshot saw the direct runner in WARM. The device
+            // has no delegated runners.
+            runners: [{ state: RunnerState.WARM, count: 1 }],
+            delegatedRunners: [],
+          },
+        ],
+      }),
+      async *watchQueue(
+        _request,
+        { signal },
+      ): AsyncGenerator<MessageInitShape<typeof WatchQueueResponseSchema>> {
+        yield {
+          event: {
+            case: "runner",
+            value: { ...directRunner, state: RunnerState.BUSY },
+          },
+        };
+        yield { event: { case: "snapshotComplete", value: {} } };
+        await Promise.race([ended.promise, untilAbort(signal)]);
+        if (signal.aborted) return;
+        yield {
+          event: {
+            case: "runner",
+            value: { ...directRunner, state: RunnerState.DELETED },
+          },
+        };
+        await untilAbort(signal);
+      },
+    });
+  });
+  const mock = createMockTransport();
+  const transport: Transport = {
+    ...mock,
+    unary: (method, ...rest) =>
+      (method.name === "GetCapacity" ? queue : mock).unary(method, ...rest),
+    stream: (method, ...rest) =>
+      (method.name === "WatchQueue" ? queue : mock).stream(method, ...rest),
+  };
+  renderConsole(`/orgs/${MOCK_IDS.acme}`, transport);
+
+  const table = await screen.findByRole("table", { name: "Devices" });
+  const deviceRow = within(table).getByText("build-box").closest("tr");
+  expect(deviceRow).not.toBeNull();
+  const runnerCell = () => within(deviceRow!).getAllByRole("cell").at(-1)!;
+  await waitFor(() =>
+    expect(
+      screen.getByRole("status", { name: "Queue updates" }).textContent,
+    ).toBe("Live"),
+  );
+  expect(runnerCell().textContent).toBe("1 (Busy 1)");
+
+  ended.resolve();
+  await waitFor(() => expect(runnerCell().textContent).toBe("0"));
 });

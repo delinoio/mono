@@ -228,6 +228,8 @@ message DeviceCapacity {
   DeviceHostLoad host_load = 10;
   // OwnSand temporarily excludes this host from new placements.
   bool new_work_paused = 11;
+  // Runners whose binding is delegated or unknown, so direct views omit them.
+  repeated RunnerStateCount delegated_runners = 12;
 }
 
 message GetCapacityResponse {

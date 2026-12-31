@@ -135,86 +135,46 @@ function liveDeviceRunnerCounts(
   );
 }
 
-interface DelegatedBaseline {
-  counts: Map<string, Map<RunnerState, number>>;
-  stateOrder: Map<string, RunnerState[]>;
-}
-
-function delegatedBaselineByDevice(
-  devices: readonly DeviceCapacity[],
-  liveCounts: ReadonlyMap<string, readonly DeviceRunnerCount[]>,
-): DelegatedBaseline {
-  const counts = new Map<string, Map<RunnerState, number>>();
-  const stateOrder = new Map<string, RunnerState[]>();
-  for (const device of devices) {
-    stateOrder.set(device.ownsandDeviceId, [
-      ...new Set(device.runners.map((runner) => runner.state)),
-    ]);
-    const live = new Map(
-      (liveCounts.get(device.ownsandDeviceId) ?? []).map((runner) => [
-        runner.state,
-        runner.count,
-      ]),
-    );
-    const capacity = new Map<RunnerState, number>();
-    for (const { state, count } of device.runners) {
-      capacity.set(state, (capacity.get(state) ?? 0) + count);
-    }
-    const delegated = new Map<RunnerState, number>();
-    for (const [state, count] of capacity) {
-      const remaining = count - (live.get(state) ?? 0);
-      if (remaining > 0) delegated.set(state, remaining);
-    }
-    if (delegated.size > 0) counts.set(device.ownsandDeviceId, delegated);
-  }
-  return { counts, stateOrder };
-}
-
 function combinedDeviceRunnerCounts(
-  baseline: DelegatedBaseline,
+  devices: readonly DeviceCapacity[],
   liveCounts: ReadonlyMap<string, readonly DeviceRunnerCount[]>,
 ): Map<string, DeviceRunnerCount[]> {
   const combined = new Map<string, DeviceRunnerCount[]>();
-  const deviceIds = new Set([
-    ...baseline.stateOrder.keys(),
-    ...baseline.counts.keys(),
-    ...liveCounts.keys(),
-  ]);
-  for (const deviceId of deviceIds) {
-    const counts = new Map(baseline.counts.get(deviceId) ?? []);
-    for (const { state, count } of liveCounts.get(deviceId) ?? []) {
+  for (const device of devices) {
+    const counts = new Map<RunnerState, number>();
+    for (const { state, count } of device.delegatedRunners) {
+      counts.set(state, (counts.get(state) ?? 0) + count);
+    }
+    for (const { state, count } of liveCounts.get(device.ownsandDeviceId) ??
+      []) {
       counts.set(state, (counts.get(state) ?? 0) + count);
     }
     combined.set(
-      deviceId,
-      runnerCountList(counts, baseline.stateOrder.get(deviceId)),
+      device.ownsandDeviceId,
+      runnerCountList(counts, [
+        ...new Set(device.runners.map((runner) => runner.state)),
+      ]),
     );
   }
   return combined;
 }
 
 /**
- * `GetCapacity` counts every non-terminal runner on a device, including
- * delegated runners that `WatchQueue` omits. Keep the difference between the
- * capacity snapshot and the initial live direct counts as delegated runners,
- * then add the current live direct counts.
+ * `GetCapacity` reports delegated and unknown-binding runners separately, as
+ * direct views such as `WatchQueue` omit them. Add the live direct runner
+ * counts to those capacity counts and keep the capacity snapshot state order.
  */
 function useDeviceRunnerCounts(
   devices: readonly DeviceCapacity[] | undefined,
   liveCounts: ReadonlyMap<string, readonly DeviceRunnerCount[]> | undefined,
 ): ReadonlyMap<string, DeviceRunnerCount[]> | undefined {
-  // Freeze the delegated baseline for each capacity snapshot and when live
-  // direct counts first arrive. Later live updates keep the baseline so
-  // delegated runners stay counted exactly once.
-  const delegated = useMemo(
+  return useMemo(
     () =>
       devices === undefined || liveCounts === undefined
         ? undefined
-        : delegatedBaselineByDevice(devices, liveCounts),
-    [devices, liveCounts !== undefined],
+        : combinedDeviceRunnerCounts(devices, liveCounts),
+    [devices, liveCounts],
   );
-  if (delegated === undefined || liveCounts === undefined) return undefined;
-  return combinedDeviceRunnerCounts(delegated, liveCounts);
 }
 
 /**
