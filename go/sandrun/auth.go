@@ -10,12 +10,13 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"strings"
 	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
 	"golang.org/x/net/http/httpguts"
+
+	"github.com/delinoio/mono/internal/redaction"
 )
 
 // credential produces the bearer value of a request.
@@ -186,36 +187,16 @@ func (r *redactingConn) CloseResponse() error {
 	return redact(r.StreamingClientConn.CloseResponse(), r.token)
 }
 
-// redactedMark replaces a credential in an error message.
-const redactedMark = "[REDACTED]"
-
-// scrubSecret replaces every form of the credential in text: the value as the
-// caller gave it, and the value without whitespace at both ends. Go's HTTP
-// transport trims leading and trailing whitespace of a header value before it
-// sends the request, so a server, a proxy or the transport can echo the
-// trimmed credential in a diagnostic. The raw form is replaced first, so a
-// message that holds the padded value does not keep its padding.
-func scrubSecret(text, secret string) string {
-	if secret == "" {
-		return text
-	}
-	text = strings.ReplaceAll(text, secret, redactedMark)
-	if trimmed := strings.TrimSpace(secret); trimmed != "" && trimmed != secret {
-		text = strings.ReplaceAll(text, trimmed, redactedMark)
-	}
-	return text
-}
-
 // redact removes the credential from an error message while keeping the
 // Connect code, metadata, details and wire flag of a Connect error. It
 // redacts the raw credential and its whitespace-trimmed form.
 func redact(err error, secret string) error {
-	if err == nil || secret == "" || scrubSecret(err.Error(), secret) == err.Error() {
+	if err == nil || secret == "" || redaction.ScrubSecret(err.Error(), secret) == err.Error() {
 		return err
 	}
 	var ce *connect.Error
 	if errors.As(err, &ce) {
-		msg := scrubSecret(ce.Message(), secret)
+		msg := redaction.ScrubSecret(ce.Message(), secret)
 		var out *connect.Error
 		if connect.IsWireError(ce) {
 			out = connect.NewWireError(ce.Code(), errors.New(msg))
@@ -230,7 +211,7 @@ func redact(err error, secret string) error {
 		}
 		return out
 	}
-	return errors.New(scrubSecret(err.Error(), secret))
+	return errors.New(redaction.ScrubSecret(err.Error(), secret))
 }
 
 // logRPC logs the procedure, duration and Connect code of one RPC at debug

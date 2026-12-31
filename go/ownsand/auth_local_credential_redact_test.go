@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+
+	"github.com/delinoio/mono/internal/redaction"
 )
 
 // leakedTokenSource is a token source that fails and, in the same call,
@@ -39,7 +41,7 @@ func requireRedactedLocalCredentialError(t *testing.T, err error, secret string,
 	if strings.Contains(err.Error(), secret) || strings.Contains(fmt.Sprintf("%v %+v %q", err, err, err), secret) {
 		t.Fatalf("the error text contains the credential: %v", err)
 	}
-	if !strings.Contains(err.Error(), redactedMark) {
+	if !strings.Contains(err.Error(), redaction.Mark) {
 		t.Fatalf("the error text lacks the redaction mark: %v", err)
 	}
 	if !strings.Contains(err.Error(), "ownsand: token source: refresh failed") {

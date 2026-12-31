@@ -484,6 +484,7 @@ export const workspaceGoDependencies = new Set([
   "internal/fsutil",
   "internal/loglevel",
   "internal/procgroup",
+  "internal/redaction",
   "internal/semver",
 ]);
 
@@ -767,10 +768,11 @@ export function isRustInput(path) {
 // The `rust-test` job also runs the Go tests of the SandFlow API with the built
 // worker (`SANDFLOW_TEST_WORKER`). The worker tests skip in every other job, so
 // a change to a Go input of those tests must run that job too: the server, the
-// shared server packages, the Go packages that they import and their schema
-// migrations. It selects no macOS or Windows Rust job, because those run no Go.
+// shared server packages, the shared root internal packages that they import
+// and their schema migrations. It selects no macOS or Windows Rust job, because
+// those run no Go.
 const sandflowWorkerTestInput =
-  /^(?:(?:servers\/(?:sandflow-api|internal)|go\/(?:ownsand\/relaybinding|sandrun|uuidv7)|protos\/delino\/(?:accounts|ownsand|sandcrew|sandflow|sandrun))\/.+\.go|servers\/(?:sandflow-api|internal)\/.+\.sql)$/;
+  /^(?:(?:servers\/(?:sandflow-api|internal)|go\/(?:ownsand\/relaybinding|sandrun|uuidv7)|internal\/redaction|protos\/delino\/(?:accounts|ownsand|sandcrew|sandflow|sandrun))\/.+\.go|servers\/(?:sandflow-api|internal)\/.+\.sql)$/;
 
 export function isSandflowWorkerTestInput(path) {
   return (
