@@ -357,12 +357,38 @@ func sameGeneration(cur *record, pub *pendingPublication) bool {
 	return cur.RefreshToken == pub.ExpectedRefreshToken
 }
 
+// removePending removes one pending publication after applyPendingLocked
+// processed it. It is a test seam: tests wrap it to observe a cleanup failure.
+// Production code never reassigns it, so the behavior is the same as calling
+// st.RemovePending directly.
+var removePending = func(st credstore.Store, name string) error { return st.RemovePending(name) }
+
+// alreadyPublished reports whether cur already holds the result of pub. A
+// process can store the result and stop before it removes the pending file.
+// The stored record then references the publication's keychain entry, so a
+// replay must keep that entry.
+func alreadyPublished(cur *record, pub *pendingPublication) bool {
+	return cur.SessionID == pub.SessionID &&
+		cur.KeychainEntry == pub.Record.KeychainEntry &&
+		cur.RefreshToken == pub.Record.RefreshToken
+}
+
+// validPendingPublication reports whether pub has a readable version and
+// names the record of its own session. An invalid publication is discarded
+// without touching any keychain entry it names.
+func validPendingPublication(pub *pendingPublication) bool {
+	return pub.Version == pendingVersion && pub.SessionID != "" && pub.Record != nil &&
+		pub.Record.Version == recordVersion && pub.Record.SessionID == pub.SessionID
+}
+
 // applyPendingLocked publishes the pending refresh results in order. The
 // caller holds the refresh lock. It takes the store lock through Update and
 // writes a pending record only when the stored sign-in still has its session
 // and the generation that its refresh spent. Otherwise it leaves the stored
-// state intact and discards the pending record. Returned keychain entries are
-// deleted after the store lock is released.
+// state intact and discards the pending record. A pending record that the
+// stored sign-in already holds is removed without changing the stored state.
+// Obsolete keychain entries are deleted after the store lock is released only
+// when the stored sign-in does not reference them.
 func (c *Client) applyPendingLocked(ctx context.Context, st credstore.Store) error {
 	pending, err := st.PendingPublications()
 	if err != nil || len(pending) == 0 {
@@ -373,54 +399,83 @@ func (c *Client) applyPendingLocked(ctx context.Context, st credstore.Store) err
 		deadline = d
 	}
 	var remove, entries []string
+	var activeEntry string
 	err = st.Update(ctx, deadline, func(current []byte, exists bool) ([]byte, bool, error) {
+		var cur *record
+		if exists {
+			var stored record
+			if json.Unmarshal(current, &stored) == nil && stored.Version == recordVersion && stored.SessionID != "" {
+				cur = &stored
+			}
+		}
 		var out []byte
 		write := false
 		for _, file := range pending {
 			var pub pendingPublication
-			if json.Unmarshal(file.Content, &pub) != nil || pub.Version != pendingVersion || pub.Record == nil || pub.SessionID == "" {
+			if json.Unmarshal(file.Content, &pub) != nil || !validPendingPublication(&pub) {
 				// An invalid or unknown pending file is discarded. Do not
 				// include its content, which can hold tokens.
 				remove = append(remove, file.Name)
 				continue
 			}
-			matched := false
-			if exists {
-				var cur record
-				if json.Unmarshal(current, &cur) == nil && cur.Version == recordVersion && cur.SessionID != "" {
-					matched = cur.SessionID == pub.SessionID && sameGeneration(&cur, &pub)
-				}
-			}
-			if !matched {
+			switch {
+			case cur != nil && alreadyPublished(cur, &pub):
+				// A previous process stored this result and stopped before it
+				// removed the pending file. Keep the entry that the stored
+				// record references and finish the superseded cleanup.
 				remove = append(remove, file.Name)
-				if pub.Record.KeychainEntry != "" && pub.Record.KeychainEntry != pub.PreviousKeychainEntry {
+				if pub.PreviousKeychainEntry != "" && pub.PreviousKeychainEntry != pub.Record.KeychainEntry {
+					entries = append(entries, pub.PreviousKeychainEntry)
+				}
+			case cur != nil && cur.SessionID == pub.SessionID && sameGeneration(cur, &pub):
+				b, err := json.Marshal(pub.Record)
+				if err != nil {
+					return nil, false, err
+				}
+				out, write = b, true
+				cur = pub.Record
+				remove = append(remove, file.Name)
+				if pub.PreviousKeychainEntry != "" && pub.PreviousKeychainEntry != pub.Record.KeychainEntry {
+					entries = append(entries, pub.PreviousKeychainEntry)
+				}
+			default:
+				remove = append(remove, file.Name)
+				// Keep any entry that the stored sign-in still references.
+				// Everything else in the discarded publication is superseded.
+				if pub.Record.KeychainEntry != "" && pub.Record.KeychainEntry != pub.PreviousKeychainEntry &&
+					(cur == nil || cur.KeychainEntry != pub.Record.KeychainEntry) {
 					entries = append(entries, pub.Record.KeychainEntry)
 				}
-				continue
+				if pub.PreviousKeychainEntry != "" && pub.PreviousKeychainEntry != pub.Record.KeychainEntry &&
+					(cur == nil || cur.KeychainEntry != pub.PreviousKeychainEntry) {
+					entries = append(entries, pub.PreviousKeychainEntry)
+				}
 			}
-			b, err := json.Marshal(pub.Record)
-			if err != nil {
-				return nil, false, err
-			}
-			out, write = b, true
-			current, exists = b, true
-			remove = append(remove, file.Name)
-			if pub.PreviousKeychainEntry != "" && pub.PreviousKeychainEntry != pub.Record.KeychainEntry {
-				entries = append(entries, pub.PreviousKeychainEntry)
-			}
+		}
+		activeEntry = ""
+		if cur != nil {
+			activeEntry = cur.KeychainEntry
 		}
 		return out, write, nil
 	})
 	if err != nil {
 		return err
 	}
-	for _, name := range remove {
-		_ = st.RemovePending(name)
-	}
+	seen := make(map[string]struct{}, len(entries))
 	for _, entry := range entries {
+		if entry == "" || entry == activeEntry {
+			continue
+		}
+		if _, ok := seen[entry]; ok {
+			continue
+		}
+		seen[entry] = struct{}{}
 		// An old or discarded entry is unreachable now. It must not outlive the
 		// token, but a locked keychain cannot stop the publication.
 		_ = deleteKeychain(entry)
+	}
+	for _, name := range remove {
+		_ = removePending(st, name)
 	}
 	return nil
 }
@@ -577,6 +632,21 @@ func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 		return false, err
 	}
 	if _, err := os.Stat(st.Path()); errors.Is(err, os.ErrNotExist) {
+		pending, err := st.PendingPublications()
+		if err != nil {
+			return false, err
+		}
+		if len(pending) == 0 {
+			return true, nil
+		}
+		unlock, err := c.lockRefresh(ctx, st)
+		if err != nil {
+			return false, err
+		}
+		defer unlock()
+		if err := c.applyPendingLocked(ctx, st); err != nil {
+			return false, err
+		}
 		return true, nil
 	}
 	unlock, err := c.lockRefresh(ctx, st)
