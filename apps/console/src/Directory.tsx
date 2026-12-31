@@ -869,11 +869,7 @@ export function Directory({
                               <span>{t("open")}</span>
                               <span aria-hidden="true">→</span>
                             </a>
-                          ) : (
-                            <span className="console-product-locked">
-                              {t("noAccess")}
-                            </span>
-                          )}
+                          ) : null}
                         </div>
                       </article>
                     );

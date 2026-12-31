@@ -323,6 +323,37 @@ test.each([
   },
 );
 
+test("shows one access status on each unavailable product card", async () => {
+  mount("/orgs/studio/", {
+    listOrganizations: () => ({
+      organizations: [
+        {
+          ...team,
+          membership: {
+            ...owner,
+            role: OrganizationRole.MEMBER,
+            grants: [{ product: Product.OWNSAND, role: ProductRole.MEMBER }],
+          },
+        },
+      ],
+    }),
+  });
+  await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+  const cards = screen.getAllByRole("article");
+  expect(cards).toHaveLength(5);
+  for (const card of cards) {
+    const statuses = within(card).queryAllByText(messages.noAccess);
+    if (within(card).queryByRole("link", { name: /^Open / })) {
+      expect(statuses).toEqual([]);
+      expect(within(card).getByText(messages.member)).toBeTruthy();
+    } else {
+      expect(statuses).toHaveLength(1);
+    }
+  }
+  expect(screen.getAllByText(messages.noAccess)).toHaveLength(4);
+});
+
 // Speech input matches what the user sees, so each translated shortcut name
 // must contain the translated visible text.
 test.each([de, messages, es, fr, ja, ko, ptBR, zhHans])(
