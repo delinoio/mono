@@ -1168,32 +1168,38 @@ function SessionOptionsDialog({
               ))}
             </Select>
           ) : null}
-          {configOptions.map((o) => (
-            <Select
-              key={o.configOptionId}
-              label={o.name}
-              value={o.currentValueId}
-              disabled={paused || pending}
-              onValueChange={(v) => {
-                if (v === null || v === o.currentValueId) return;
-                void changeSession(() =>
-                  setOption.mutateAsync({
-                    organizationId,
-                    sessionId: session.sessionId,
-                    clientMessageId: uuidV7(),
-                    configOptionId: o.configOptionId,
-                    valueId: v,
-                  }),
-                );
-              }}
-            >
-              {o.values.map((value) => (
-                <SelectOption key={value.valueId} value={value.valueId}>
-                  {value.name}
-                </SelectOption>
-              ))}
-            </Select>
-          ))}
+          {configOptions.map((o) => {
+            const noChoices = o.values.length === 0;
+            return (
+              <Select
+                key={o.configOptionId}
+                label={o.name}
+                description={
+                  noChoices ? t("chat.options.noChoices") : undefined
+                }
+                value={o.currentValueId}
+                disabled={paused || pending || noChoices}
+                onValueChange={(v) => {
+                  if (v === null || v === o.currentValueId) return;
+                  void changeSession(() =>
+                    setOption.mutateAsync({
+                      organizationId,
+                      sessionId: session.sessionId,
+                      clientMessageId: uuidV7(),
+                      configOptionId: o.configOptionId,
+                      valueId: v,
+                    }),
+                  );
+                }}
+              >
+                {o.values.map((value) => (
+                  <SelectOption key={value.valueId} value={value.valueId}>
+                    {value.name}
+                  </SelectOption>
+                ))}
+              </Select>
+            );
+          })}
           {modes.length === 0 && configOptions.length === 0 ? (
             <p className="muted">{t("chat.options.none")}</p>
           ) : null}

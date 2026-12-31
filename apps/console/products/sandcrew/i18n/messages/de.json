@@ -293,6 +293,7 @@
   "chat.options.permissions": "Berechtigungen",
   "chat.options.permissionsHelp": "Mit „Vor der Tool-Ausführung nachfragen“ erscheint jede Berechtigungsanfrage im Chat. Die Abfragen dienen nur als Hinweis: Die Sandbox bildet die Sicherheitsgrenze.",
   "chat.options.none": "Der Agent hat noch keine Modi oder Modelle gemeldet.",
+  "chat.options.noChoices": "Der Agent hat für diese Einstellung keine Auswahlmöglichkeiten bereitgestellt.",
   "orgSettings.error.pauseDelay": "Geben Sie eine ganze Zahl von Minuten zwischen {minMinutes} und {maxMinutes} ein.",
   "orgSettings.error.retentionDays": "Geben Sie eine ganze Zahl von Tagen zwischen {minDays} und {maxDays} ein.",
   "orgSettings.description": "SandCrew-Einstellungen der Organisation. Mitglieder und Rollen werden in Delino Console verwaltet, Runner-Profile in SandRun.",
