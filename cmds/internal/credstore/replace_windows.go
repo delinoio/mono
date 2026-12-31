@@ -203,7 +203,60 @@ func openLockedFileWithin(ctx context.Context, retryDeadline, limit time.Time, p
 	}
 }
 
+// readOpenedLockedFile reads f and stops the caller wait at ctx, retryDeadline
+// or limit, whichever comes first. The read runs in a goroutine that owns f
+// and closes it when the read returns. Go's Windows poller waits for I/O
+// completion after cancellation, so a driver that delays cancellation
+// completion must not keep the caller waiting. The caller releases the store
+// lock when it stops waiting; a later replacement retries a sharing violation
+// while that handle closes.
 func readOpenedLockedFile(ctx context.Context, retryDeadline, limit time.Time, f lockedFile) ([]byte, error) {
+	if err := readWaitError(ctx, retryDeadline, limit); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	remaining := time.Until(limit)
+	if remaining <= 0 {
+		_ = f.Close()
+		if err := readWaitError(ctx, retryDeadline, limit); err != nil {
+			return nil, err
+		}
+		return nil, errReadTimeout
+	}
+	type result struct {
+		data []byte
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		data, err := readOpenedLockedFileSync(ctx, retryDeadline, limit, f)
+		done <- result{data: data, err: err}
+	}()
+	timer := time.NewTimer(remaining)
+	defer timer.Stop()
+	expired := timer.C
+	select {
+	case r := <-done:
+		if r.err == nil {
+			if err := readWaitError(ctx, retryDeadline, limit); err != nil {
+				return nil, err
+			}
+		}
+		return r.data, r.err
+	case <-ctx.Done():
+		if err := operationDeadlineError(ctx, retryDeadline); err != nil {
+			return nil, err
+		}
+		return nil, context.Canceled
+	case <-expired:
+		if err := readWaitError(ctx, retryDeadline, limit); err != nil {
+			return nil, err
+		}
+		return nil, context.DeadlineExceeded
+	}
+}
+
+func readOpenedLockedFileSync(ctx context.Context, retryDeadline, limit time.Time, f lockedFile) ([]byte, error) {
 	defer func() { _ = f.Close() }()
 	if err := readWaitError(ctx, retryDeadline, limit); err != nil {
 		return nil, err

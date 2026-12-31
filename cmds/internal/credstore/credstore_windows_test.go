@@ -207,6 +207,127 @@ func TestWindowsUpdateEndsAStalledRead(t *testing.T) { //nolint:paralleltest // 
 	}
 }
 
+// delayedReadFile is a lockedFile whose read does not finish when its deadline
+// is set: cancellation completion stays blocked until the test releases it.
+type delayedReadFile struct {
+	started     chan struct{}
+	startOnce   sync.Once
+	release     chan struct{}
+	releaseOnce sync.Once
+	closed      chan struct{}
+	closeOnce   sync.Once
+	mu          sync.Mutex
+	expired     bool
+}
+
+func newDelayedReadFile() *delayedReadFile {
+	return &delayedReadFile{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+		closed:  make(chan struct{}),
+	}
+}
+
+func (f *delayedReadFile) releaseRead() {
+	f.releaseOnce.Do(func() { close(f.release) })
+}
+
+func (f *delayedReadFile) Read([]byte) (int, error) {
+	f.startOnce.Do(func() { close(f.started) })
+	<-f.release
+	f.mu.Lock()
+	expired := f.expired
+	f.mu.Unlock()
+	if !expired {
+		return 0, io.EOF
+	}
+	return 0, &os.PathError{Op: "read", Path: FileName, Err: os.ErrDeadlineExceeded}
+}
+
+func (f *delayedReadFile) SetReadDeadline(t time.Time) error {
+	f.mu.Lock()
+	if !t.IsZero() {
+		f.expired = true
+	}
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *delayedReadFile) Close() error {
+	f.closeOnce.Do(func() { close(f.closed) })
+	f.releaseRead()
+	return nil
+}
+
+// A read whose driver delays cancellation completion must not keep Update
+// waiting past its deadline or hold the store lock. The read goroutine keeps
+// the handle until it returns and closes it then.
+func TestWindowsUpdateBoundsDelayedReadCancellation(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openLockedFile.
+	s := savedStore(t)
+	stalled := newDelayedReadFile()
+	previousOpen := openLockedFile
+	openLockedFile = func(path string) (lockedFile, error) {
+		if path != s.Path() {
+			return previousOpen(path)
+		}
+		return stalled, nil
+	}
+	t.Cleanup(func() { openLockedFile = previousOpen })
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	called := false
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		done <- s.Update(ctx, time.Now().Add(5*time.Second), func([]byte, bool) ([]byte, bool, error) {
+			called = true
+			return []byte("new"), true, nil
+		})
+	}()
+	select {
+	case <-stalled.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("credential read did not start")
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Update error = %v, want context deadline exceeded", err)
+		}
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("Update took %s, want it to end near the deadline", elapsed)
+		}
+	case <-time.After(time.Second):
+		stalled.releaseRead()
+		t.Fatal("Update kept waiting for delayed read cancellation completion")
+	}
+	if called {
+		t.Fatal("Update ran its callback despite the read failure")
+	}
+	select {
+	case <-stalled.closed:
+		t.Fatal("stalled handle closed while its read was still in flight")
+	default:
+	}
+	unlock, err := s.lock()
+	if err != nil {
+		stalled.releaseRead()
+		t.Fatalf("store lock stayed held after a stalled read: %v", err)
+	}
+	unlock()
+	got, err := os.ReadFile(s.Path())
+	if err != nil || string(got) != "content" {
+		stalled.releaseRead()
+		t.Fatalf("stored credential = %q, error %v, want unchanged content", got, err)
+	}
+	stalled.releaseRead()
+	select {
+	case <-stalled.closed:
+	case <-time.After(time.Second):
+		t.Fatal("stalled credential read handle did not close after the read returned")
+	}
+}
+
 func TestWindowsCredentialReadSerializesReplacement(t *testing.T) { //nolint:paralleltest // Not parallel: replaces tryLockFileFn.
 	s := Store{Dir: t.TempDir()}
 	old, next := []byte("old credentials"), []byte("new credentials")
