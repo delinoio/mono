@@ -112,14 +112,12 @@ test.each([
   },
 );
 
-test("long effective model IDs stay inside the policy model value", async () => {
-  const model = `model-${"x".repeat(128)}`;
+test("long effective model IDs render in a policy card badge list", async () => {
+  const model = `model-${"x".repeat(72)}`;
   await openPolicies([model], null);
 
   const badge = screen.getByText(model, { selector: ".badge" });
-  expect(badge.parentElement?.classList.contains("policy-model-list")).toBe(
-    true,
-  );
+  expect(badge.closest(".policy-grid .pill-list")).not.toBeNull();
 });
 
 test.each([

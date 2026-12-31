@@ -2630,7 +2630,9 @@ strong.value {
   gap: 0.35rem;
 }
 
-.policy-model-list .badge {
+/* Policy cards show model, provider and tool identifiers that can exceed the
+   card width. Wrap them inside the card at compact and desktop widths. */
+.policy-grid .pill-list .badge {
   max-width: 100%;
   overflow-wrap: anywhere;
   white-space: normal;

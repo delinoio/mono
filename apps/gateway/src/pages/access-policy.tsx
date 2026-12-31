@@ -495,7 +495,7 @@ export function PoliciesPage({
               <dl className="kv-compact">
                 <div className="kv-row">
                   <dt>{t("policies.allowedModels")}</dt>
-                  <dd className="pill-list policy-model-list">
+                  <dd className="pill-list">
                     <AllowedList
                       list={effective.Models}
                       unrestricted={t("policies.allWorkspaceAliases")}

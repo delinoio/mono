@@ -98,6 +98,16 @@ async function selectKey() {
   });
 }
 
+test("long guard tool identifiers render in a policy card badge list", async () => {
+  const tool = `tool-${"x".repeat(73)}`;
+  const card = await openGuardrails(() => ({
+    Inherited: [policyLayer({ AllowNames: [tool] })],
+    Direct: policyLayer(),
+  }));
+  const badge = within(card).getByText(tool, { selector: ".badge" });
+  expect(badge.closest(".policy-grid .pill-list")).not.toBeNull();
+});
+
 test("policies show the workspace guard and never render its patterns", async () => {
   const card = await openGuardrails(() => ({
     Inherited: [policyLayer(workspaceGuard)],
