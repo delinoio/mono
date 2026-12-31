@@ -4,6 +4,7 @@ import { describe, test } from "@e2e-dev/web";
 import { useModuleFixture } from "../mock/module.ts";
 import { expect } from "e2e";
 import { waitForDialogExit } from "../../products/sandrun/e2e/dialog-exit.ts";
+import { MOCK_IDS } from "../../products/sandrun/src/mock/mock-api.ts";
 
 import { ACME, NORTHWIND, GLOBEX } from "./seed-data.ts";
 
@@ -127,7 +128,10 @@ describe("overview", () => {
         .getByRole("row")
         .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
       await job.getByRole("button", "Cancel").tap();
-      const dialog = screen.getByRole("alertdialog", "Cancel this request?");
+      const dialog = screen.getByRole(
+        "alertdialog",
+        `Cancel request acme-robotics/firmware · test (ubuntu) (${MOCK_IDS.queuedJob})?`,
+      );
       await dialog.getByRole("button", "Cancel request").tap();
       await expect(dialog).toBeHidden();
       await expect(job).toBeHidden();

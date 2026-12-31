@@ -6,6 +6,7 @@ import { expect } from "e2e";
 import { isUuidV7 } from "sandrun-sdk";
 import {
   DELETION_RUNNER_ID,
+  DELETION_SESSION_ID,
   DELETION_SESSION_LABEL,
   DEV_SESSION_DELETION_FIXTURE,
 } from "../../products/sandrun/e2e/dev-session-deletion-fixture.ts";
@@ -13,6 +14,7 @@ import {
   DEV_SESSION_REFRESH_CASES,
   DEV_SESSION_READ_MODES,
   DEV_SESSION_REFRESH_FIXTURE,
+  DEV_SESSION_REFRESH_SESSION_ID,
   type DevSessionRefreshMode,
 } from "../../products/sandrun/e2e/dev-session-refresh-fixture.ts";
 import {
@@ -56,7 +58,10 @@ describe("Dev session deletion", () => {
       .getByRole("row")
       .filter({ hasText: DELETION_SESSION_LABEL });
     await session.getByRole("button", "Delete").tap();
-    const dialog = screen.getByRole("alertdialog", "Delete this dev session?");
+    const dialog = screen.getByRole(
+      "alertdialog",
+      `Delete dev session ${DELETION_SESSION_LABEL} (${DELETION_SESSION_ID})?`,
+    );
     await dialog.getByRole("button", "Delete dev session").tap();
     await expect(dialog).toBeHidden();
     await expect(session).toHaveCount(0);
@@ -862,7 +867,7 @@ describe("Dev session deletion while the refresh is pending or failing", () => {
       await row.getByRole("button", "Delete").tap();
       const dialog = screen.getByRole(
         "alertdialog",
-        "Delete this dev session?",
+        `Delete dev session ${label} (${DEV_SESSION_REFRESH_SESSION_ID})?`,
       );
       await dialog.getByRole("button", "Delete dev session").tap();
 

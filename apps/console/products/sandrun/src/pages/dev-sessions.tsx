@@ -202,6 +202,12 @@ export function DevSessionsPage() {
   if (deletingId !== undefined && !deleteOpen) {
     setDeletingId(undefined);
   }
+  const deletingSession =
+    deletingId === undefined
+      ? undefined
+      : usableQueryData(list)
+          ?.pages.flatMap((page) => page.devSessions)
+          .find((session) => session.devSessionId === deletingId);
 
   return (
     <>
@@ -530,7 +536,16 @@ export function DevSessionsPage() {
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={(open) => !open && setDeletingId(undefined)}
-        title={t("devSessions.deleteDialog.title")}
+        title={
+          deletingSession === undefined || deletingSession.label === ""
+            ? t("devSessions.deleteDialog.titleUnnamed", {
+                id: deletingSession?.devSessionId ?? "",
+              })
+            : t("devSessions.deleteDialog.title", {
+                label: deletingSession.label,
+                id: deletingSession.devSessionId,
+              })
+        }
         description={t("devSessions.deleteDialog.description")}
         confirmLabel={t("devSessions.deleteDialog.confirm")}
         onConfirm={async () => {

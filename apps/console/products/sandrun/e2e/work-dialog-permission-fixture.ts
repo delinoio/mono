@@ -37,7 +37,7 @@ const otherSessionDelete: Opening = {
   rowRole: "row",
   opener: "Delete",
   role: "alertdialog",
-  title: "Delete this dev session?",
+  title: `Delete dev session compiler check (${MOCK_IDS.devSessionOther})?`,
   action: "Delete dev session",
 };
 
@@ -47,13 +47,14 @@ export const runnerDelete: Opening = {
   rowRole: "row",
   opener: "Delete",
   role: "alertdialog",
-  title: "Delete this runner?",
+  title: `Delete runner ${MOCK_IDS.warmRunner}?`,
   action: "Delete runner",
 };
 
 export const ownSessionDelete: Opening = {
   ...otherSessionDelete,
   row: "msvc build",
+  title: `Delete dev session msvc build (${MOCK_IDS.queuedDev})?`,
 };
 
 export const editProfile: Opening = {
@@ -74,7 +75,7 @@ export const workDialogOpenings: readonly Opening[] = [
     rowRole: "row",
     opener: "Cancel",
     role: "alertdialog",
-    title: "Cancel this request?",
+    title: `Cancel request acme-robotics/firmware · test (ubuntu) (${MOCK_IDS.queuedJob})?`,
     action: "Cancel request",
   },
   runnerDelete,

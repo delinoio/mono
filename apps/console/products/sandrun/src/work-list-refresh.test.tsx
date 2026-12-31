@@ -117,7 +117,7 @@ describe("confirmed work mutations with a failed list refresh", () => {
 
     await click(within(row).getByRole("button", { name: "Delete" }));
     const dialog = await screen.findByRole("alertdialog", {
-      name: "Delete this runner?",
+      name: `Delete runner ${MOCK_IDS.busyRunner}?`,
     });
     await click(within(dialog).getByRole("button", { name: "Delete runner" }));
 
@@ -141,7 +141,7 @@ describe("confirmed work mutations with a failed list refresh", () => {
 
     await click(within(row).getByRole("button", { name: "Cancel" }));
     const dialog = await screen.findByRole("alertdialog", {
-      name: "Cancel this request?",
+      name: `Cancel request acme-robotics/firmware · test (ubuntu) (${MOCK_IDS.queuedJob})?`,
     });
     await click(within(dialog).getByRole("button", { name: "Cancel request" }));
 

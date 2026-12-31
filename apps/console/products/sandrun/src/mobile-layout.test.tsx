@@ -340,7 +340,9 @@ describe("mobile card layout for wide tables (<= 760px)", () => {
       fireEvent.click(cancelButton);
     });
     expect(
-      await screen.findByRole("alertdialog", { name: "Cancel this request?" }),
+      await screen.findByRole("alertdialog", {
+        name: `Cancel request acme-robotics/firmware · test (ubuntu) (${MOCK_IDS.queuedJob})?`,
+      }),
     ).toBeTruthy();
   });
 
@@ -360,7 +362,9 @@ describe("mobile card layout for wide tables (<= 760px)", () => {
       fireEvent.click(deleteButton);
     });
     expect(
-      await screen.findByRole("alertdialog", { name: "Delete this runner?" }),
+      await screen.findByRole("alertdialog", {
+        name: `Delete runner ${MOCK_IDS.busyRunner}?`,
+      }),
     ).toBeTruthy();
   });
 

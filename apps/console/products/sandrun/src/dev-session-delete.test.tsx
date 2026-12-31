@@ -13,6 +13,7 @@ import {
 import {
   DEV_SESSION_READ_MODES,
   DEV_SESSION_REFRESH_CASES,
+  DEV_SESSION_REFRESH_SESSION_ID,
   devSessionRefreshFixture,
   type DevSessionRefreshMode,
 } from "../e2e/dev-session-refresh-fixture.ts";
@@ -93,7 +94,7 @@ async function confirmDelete() {
   const row = screen.getByRole("row", { name: SESSION });
   await click(within(row).getByRole("button", { name: "Delete" }));
   const dialog = await screen.findByRole("alertdialog", {
-    name: "Delete this dev session?",
+    name: `Delete dev session ${DEV_SESSION_REFRESH_CASES[1].session} (${DEV_SESSION_REFRESH_SESSION_ID})?`,
   });
   await click(
     within(dialog).getByRole("button", { name: "Delete dev session" }),

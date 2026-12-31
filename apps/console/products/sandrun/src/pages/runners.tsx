@@ -176,6 +176,12 @@ export function RunnersPage() {
   if (deletingId !== undefined && !deleteOpen) {
     setDeletingId(undefined);
   }
+  const deletingRunner =
+    deletingId === undefined
+      ? undefined
+      : usableQueryData(list)
+          ?.pages.flatMap((page) => page.runners)
+          .find((runner) => runner.runnerId === deletingId);
   const formatNumber = useMemo(
     () => new Intl.NumberFormat(lang).format,
     [lang],
@@ -477,7 +483,9 @@ export function RunnersPage() {
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={(open) => !open && setDeletingId(undefined)}
-        title={t("runners.deleteDialog.title")}
+        title={t("runners.deleteDialog.title", {
+          id: deletingRunner?.runnerId ?? "",
+        })}
         description={t("runners.deleteDialog.description")}
         confirmLabel={t("runners.deleteDialog.confirm")}
         onConfirm={async () => {

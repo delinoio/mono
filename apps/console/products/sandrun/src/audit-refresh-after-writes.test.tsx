@@ -123,7 +123,7 @@ const WRITES = [
       confirmRowAction(
         /acme-robotics\/firmware · test \(ubuntu\)/,
         "Cancel",
-        "Cancel this request?",
+        `Cancel request acme-robotics/firmware · test (ubuntu) (${MOCK_IDS.queuedJob})?`,
         "Cancel request",
       ),
   },
@@ -135,7 +135,7 @@ const WRITES = [
       confirmRowAction(
         /0193b000…00f2/,
         "Delete",
-        "Delete this runner?",
+        `Delete runner ${MOCK_IDS.warmRunner}?`,
         "Delete runner",
       ),
   },
@@ -147,7 +147,7 @@ const WRITES = [
       confirmRowAction(
         /0193b000…00e3/,
         "Delete",
-        "Delete this dev session?",
+        `Delete dev session msvc build (${MOCK_IDS.queuedDev})?`,
         "Delete dev session",
       ),
   },

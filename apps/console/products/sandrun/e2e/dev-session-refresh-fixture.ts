@@ -24,12 +24,15 @@ import {
 import { createRequestHolds } from "./request-holds.ts";
 
 export const DEV_SESSION_REFRESH_FIXTURE = "sandrun-e2e-dev-session-refresh";
+const devSessionId = "0193b000-0000-7000-8000-0000000000e6";
+const runnerId = "0193b000-0000-7000-8000-0000000000f4";
+export const DEV_SESSION_REFRESH_SESSION_ID = devSessionId;
 export const DEV_SESSION_REFRESH_CASES = [
   {
     page: "Requests",
     workRow: "0193b000…00e3",
     action: "Cancel",
-    dialog: "Cancel this request?",
+    dialog: `Cancel request ${MOCK_IDS.queuedDev}?`,
     confirm: "Cancel request",
     session: "msvc build",
     activeState: "Queued",
@@ -43,7 +46,7 @@ export const DEV_SESSION_REFRESH_CASES = [
     page: "Runners",
     workRow: "0193b000…00f4",
     action: "Delete",
-    dialog: "Delete this runner?",
+    dialog: `Delete runner ${runnerId}?`,
     confirm: "Delete runner",
     session: "active compiler session",
     activeState: "Running",
@@ -73,9 +76,6 @@ export type DevSessionRefreshMode =
   | "fail-cancel"
   | "fail-delete"
   | (typeof DEV_SESSION_READ_MODES)[number];
-
-const devSessionId = "0193b000-0000-7000-8000-0000000000e6";
-const runnerId = "0193b000-0000-7000-8000-0000000000f4";
 
 function devSessionRefreshWork(): NonNullable<
   MockTransportOptions["workFixtures"]

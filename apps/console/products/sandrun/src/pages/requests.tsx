@@ -228,6 +228,10 @@ export function RequestsPage() {
   const now = useQueueWaitClock();
   const mobileCards = useMobileTableLayout();
   const requests = requestsById(usableQueryData(list));
+  const selectedRequest =
+    canceling === undefined ? undefined : requests.get(canceling.requestId);
+  const selectedRequestSource =
+    selectedRequest === undefined ? "" : requestSource(selectedRequest);
   const formatNumber = useMemo(
     () => new Intl.NumberFormat(lang).format,
     [lang],
@@ -556,7 +560,16 @@ export function RequestsPage() {
       <ConfirmDialog
         open={cancelOpen}
         onOpenChange={(open) => !open && setCanceling(undefined)}
-        title={t("requests.cancelDialog.title")}
+        title={
+          selectedRequest === undefined || selectedRequestSource === ""
+            ? t("requests.cancelDialog.titleUnnamed", {
+                id: selectedRequest?.requestId ?? canceling?.requestId ?? "",
+              })
+            : t("requests.cancelDialog.title", {
+                source: selectedRequestSource,
+                id: selectedRequest.requestId,
+              })
+        }
         description={t("requests.cancelDialog.description")}
         confirmLabel={t("requests.cancelDialog.confirm")}
         // The start-attempt count is part of the identity: a requeued request

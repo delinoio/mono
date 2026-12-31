@@ -92,7 +92,7 @@ describe("destructive confirmations while offline", () => {
     const row = await screen.findByRole("row", { name });
     await click(within(row).getByRole("button", { name: "Cancel" }));
     const dialog = await screen.findByRole("alertdialog", {
-      name: "Cancel this request?",
+      name: `Cancel request acme-robotics/firmware · test (ubuntu) (${MOCK_IDS.queuedJob})?`,
     });
     const confirm = within(dialog).getByRole("button", {
       name: "Cancel request",
@@ -130,7 +130,7 @@ describe("destructive confirmations while offline", () => {
     });
     await click(within(row).getByRole("button", { name: "Cancel" }));
     const dialog = await screen.findByRole("alertdialog", {
-      name: "Cancel this request?",
+      name: `Cancel request acme-robotics/firmware · test (ubuntu) (${MOCK_IDS.queuedJob})?`,
     });
     await act(async () => {
       onlineManager.setOnline(true);

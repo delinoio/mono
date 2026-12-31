@@ -155,7 +155,10 @@ describe("runners", () => {
     const runners = screen.getByRole("table", "运行器", { exact: true });
     const warm = runners.getByRole("row").filter({ hasText: "0193b000…00f2" });
     await warm.getByRole("button", "删除", { exact: true }).tap();
-    const dialog = screen.getByRole("alertdialog", "删除此运行器？");
+    const dialog = screen.getByRole(
+      "alertdialog",
+      `删除运行器 ${MOCK_IDS.warmRunner}？`,
+    );
     await dialog.getByRole("button", "删除运行器").tap();
     await expect(dialog).toBeHidden();
     await waitForDialogExit(browser);
@@ -184,7 +187,10 @@ describe("runners", () => {
     await expect(completed.getByRole("cell", "Work done")).toBeVisible();
 
     await warm.getByRole("button", "Delete").tap();
-    const dialog = screen.getByRole("alertdialog", "Delete this runner?");
+    const dialog = screen.getByRole(
+      "alertdialog",
+      `Delete runner ${MOCK_IDS.warmRunner}?`,
+    );
     await dialog.getByRole("button", "Delete runner").tap();
 
     await expect(dialog).toBeHidden();
@@ -447,7 +453,7 @@ describe("keyboard scrolling in tables", () => {
           await table.getByRole("button", "Delete", { exact: true }).tap();
           const dialog = screen.getByRole(
             "alertdialog",
-            "Delete this dev session?",
+            `Delete dev session msvc build (${MOCK_IDS.queuedDev})?`,
           );
           await dialog.getByRole("button", "Delete dev session").tap();
           await expect(dialog).toBeHidden();
@@ -1097,7 +1103,10 @@ describe("request cancellation", () => {
       .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
     const dev = table.getByRole("row").filter({ hasText: "windows-dev" });
     const cancel = job.getByRole("button", "Cancel", { exact: true });
-    const dialog = screen.getByRole("alertdialog", "Cancel this request?");
+    const dialog = screen.getByRole(
+      "alertdialog",
+      `Cancel request acme-robotics/firmware · test (ubuntu) (${MOCK_IDS.queuedJob})?`,
+    );
     const confirm = dialog.getByRole("button", "Cancel request");
     const notice = screen.getByText("The request is no longer queued.");
     const cancellations = () =>

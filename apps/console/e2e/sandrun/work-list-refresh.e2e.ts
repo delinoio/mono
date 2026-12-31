@@ -3,6 +3,7 @@ import { Code } from "@connectrpc/connect";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { useModuleFixture } from "../mock/module.ts";
+import { MOCK_IDS } from "../../products/sandrun/src/mock/mock-api.ts";
 
 useModuleFixture("sandrun");
 
@@ -12,7 +13,7 @@ describe("work lists after confirmed mutations and live Overview changes", () =>
       page: "runners",
       row: "0193b000…00f2",
       opener: "Delete",
-      title: "Delete this runner?",
+      title: `Delete runner ${MOCK_IDS.warmRunner}?`,
       confirm: "Delete runner",
       after: "Deleted",
     },
@@ -20,7 +21,7 @@ describe("work lists after confirmed mutations and live Overview changes", () =>
       page: "requests",
       row: "acme-robotics/firmware · test (ubuntu)",
       opener: "Cancel",
-      title: "Cancel this request?",
+      title: `Cancel request acme-robotics/firmware · test (ubuntu) (${MOCK_IDS.queuedJob})?`,
       confirm: "Cancel request",
       after: "Canceled",
     },

@@ -8711,7 +8711,7 @@ describe("work", () => {
       within(table.getByRole("row", { name: jobName })).getByRole("button", {
         name: "Cancel",
       });
-    const dialogName = "Cancel this request?";
+    const dialogName = `Cancel request acme-robotics/firmware · test (ubuntu) (${MOCK_IDS.queuedJob})?`;
 
     await click(cancelJob());
     const dialog = within(
@@ -8759,7 +8759,7 @@ describe("work", () => {
       within(table.getByRole("row", { name: jobName })).getByRole("button", {
         name: "Cancel",
       });
-    const dialogName = "Cancel this request?";
+    const dialogName = `Cancel request acme-robotics/firmware · test (ubuntu) (${MOCK_IDS.queuedJob})?`;
     const openDialog = async () =>
       within(await screen.findByRole("alertdialog", { name: dialogName }));
 
@@ -8798,7 +8798,7 @@ describe("work", () => {
       within(table.getByRole("row", { name: jobName })).getByRole("button", {
         name: "Cancel",
       });
-    const dialogName = "Cancel this request?";
+    const dialogName = `Cancel request acme-robotics/firmware · test (ubuntu) (${MOCK_IDS.queuedJob})?`;
     const openDialog = async () =>
       within(await screen.findByRole("alertdialog", { name: dialogName }));
 
@@ -8824,23 +8824,24 @@ describe("work", () => {
     const queuedJob = /acme-robotics\/firmware · test \(ubuntu\)/;
     const rejection = "The request is no longer queued.";
     const dialog = () =>
-      screen.queryByRole("alertdialog", { name: "Cancel this request?" });
+      screen.queryByRole("alertdialog", { name: /^Cancel request / });
     const jobRow = () => screen.getByRole("row", { name: queuedJob });
     const cancelJob = () =>
       within(jobRow()).queryByRole("button", { name: "Cancel" });
 
-    async function openCancellation(rowName: RegExp) {
+    async function openCancellation(rowName: RegExp, dialogName: string) {
       const row = await screen.findByRole("row", { name: rowName });
       await click(within(row).getByRole("button", { name: "Cancel" }));
       return within(
-        await screen.findByRole("alertdialog", {
-          name: "Cancel this request?",
-        }),
+        await screen.findByRole("alertdialog", { name: dialogName }),
       );
     }
 
     async function submitCancellation() {
-      const confirmation = await openCancellation(queuedJob);
+      const confirmation = await openCancellation(
+        queuedJob,
+        `Cancel request acme-robotics/firmware · test (ubuntu) (${MOCK_IDS.queuedJob})?`,
+      );
       await click(confirmation.getByRole("button", { name: "Cancel request" }));
       return confirmation;
     }
@@ -8939,7 +8940,10 @@ describe("work", () => {
       renderConsole(requestPage, { transport: fixture.transport });
       const first = await submitCancellation();
       await click(first.getByRole("button", { name: "Cancel" }));
-      const next = await openCancellation(/windows-dev/);
+      const next = await openCancellation(
+        /windows-dev/,
+        `Cancel request ${MOCK_IDS.queuedDev}?`,
+      );
 
       await act(async () => {
         fixture.completeCancellation("running");
