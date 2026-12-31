@@ -282,7 +282,7 @@
   "byoa.msg.openLoginPage": "Anmeldeseite öffnen",
   "byoa.msg.copyCode": "Code kopieren",
   "byoa.msg.loginError.failed": "{agent} hat die Anmeldung nicht abgeschlossen. Versuchen Sie es erneut.",
-  "byoa.msg.loginError.inProgress": "Ein anderes Fenster meldet sich bereits an. Schließen Sie zuerst diese Anmeldung ab.",
+  "byoa.msg.loginError.inProgress": "Eine An- oder Abmeldung bei {agent} läuft bereits. Schließen Sie den Vorgang zuerst ab oder brechen Sie ihn ab.",
   "byoa.msg.loginError.noResponse": "{agent} hat nicht geantwortet. Prüfen Sie erneut und versuchen Sie es wieder.",
   "byoa.msg.logOut": "Abmelden",
   "byoa.msg.loggingOut": "Abmeldung läuft",

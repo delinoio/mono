@@ -282,7 +282,7 @@
   "byoa.msg.openLoginPage": "Ouvrir la page de connexion",
   "byoa.msg.copyCode": "Copier le code",
   "byoa.msg.loginError.failed": "{agent} n’a pas terminé la connexion. Veuillez réessayer.",
-  "byoa.msg.loginError.inProgress": "Une autre fenêtre est déjà en cours de connexion. Terminez d’abord cette connexion.",
+  "byoa.msg.loginError.inProgress": "Une connexion ou une déconnexion de {agent} est déjà en cours. Terminez-la ou annulez-la d’abord.",
   "byoa.msg.loginError.noResponse": "{agent} n’a pas répondu. Vérifiez à nouveau, puis réessayez.",
   "byoa.msg.logOut": "Se déconnecter",
   "byoa.msg.loggingOut": "Déconnexion en cours",

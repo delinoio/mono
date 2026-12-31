@@ -282,7 +282,7 @@
   "byoa.msg.openLoginPage": "Abrir página de login",
   "byoa.msg.copyCode": "Copiar código",
   "byoa.msg.loginError.failed": "{agent} não concluiu o login. Tente novamente.",
-  "byoa.msg.loginError.inProgress": "Outra janela já está fazendo login. Conclua esse login primeiro.",
+  "byoa.msg.loginError.inProgress": "Já há um login ou logout do {agent} em andamento. Conclua ou cancele essa operação primeiro.",
   "byoa.msg.loginError.noResponse": "{agent} não respondeu. Verifique novamente e tente de novo.",
   "byoa.msg.logOut": "Sair",
   "byoa.msg.loggingOut": "Saindo",
