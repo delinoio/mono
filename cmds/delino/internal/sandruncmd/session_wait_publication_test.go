@@ -306,6 +306,61 @@ func TestSessionWaitPublishesRotationAfterLockRelease(t *testing.T) { //nolint:p
 	assertNoPending(t, f.dir)
 }
 
+// A session wait must not poll with a rotated credential that is only in a
+// pending publication. When the store wait limit expires before the command
+// deadline, it keeps retrying publication; while the store lock is held there
+// are no polls, and after publication the wait polls with the refreshed token.
+func TestSessionWaitRetriesUnpublishedRotationBeforePoll(t *testing.T) { //nolint:paralleltest // Uses a real credential store lock and timing.
+	const id = "01990000-0000-7000-8000-000000000001"
+	f := newFixture(t)
+	f.env[EnvOrganization] = f.org
+	l := signintest.NewLogto(t)
+	l.SetAccessToken(f.srv.AccessToken)
+	l.SignIn(t, f.dir, nil)
+	var polls atomic.Int32
+	f.httpClient = runningSessionClient(t, id, f.srv.AccessToken, &polls)
+	f.signInPublicationWait = 150 * time.Millisecond
+	holdCh := make(chan *heldStoreLock, 1)
+	var once sync.Once
+	l.Hold(func(string) {
+		once.Do(func() { holdCh <- startHeldStoreLock(f.dir) })
+	})
+	done := make(chan result, 1)
+	go func() { done <- f.run("", "session", "wait", id, "--timeout", "5s") }()
+	hold := receiveHeldLock(t, holdCh)
+	waitPendingPublication(t, f.dir)
+	select {
+	case r := <-done:
+		hold.releaseLock(t)
+		l.Hold(nil)
+		t.Fatalf("session wait finished while the store lock was held: %+v", r)
+	case <-time.After(600 * time.Millisecond):
+	}
+	if got := polls.Load(); got != 0 {
+		hold.releaseLock(t)
+		l.Hold(nil)
+		t.Fatalf("session wait sent %d session lookups while the rotation was unpublished", got)
+	}
+	hold.releaseLock(t)
+	var r result
+	select {
+	case r = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("session wait did not finish after the store lock was released")
+	}
+	l.Hold(nil)
+	if r.code != ExitOK || !strings.Contains(r.stdout, "RUNNING") {
+		t.Fatalf("session wait = %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
+	}
+	if got := polls.Load(); got != 1 {
+		t.Fatalf("got %d session lookups, want 1", got)
+	}
+	if n := l.Refreshes(signin.SandRun.Resource); n != 1 || l.Revoked() {
+		t.Fatalf("refreshes %d, revoked %v; want 1 and false", n, l.Revoked())
+	}
+	assertNoPending(t, f.dir)
+}
+
 // A delayed publication leaves a removed or newer stored sign-in intact and
 // never sends a session lookup for the discarded refresh result.
 func TestSessionWaitDelayedPublicationKeepsStoredState(t *testing.T) { //nolint:paralleltest // Subtests use a real credential store lock.

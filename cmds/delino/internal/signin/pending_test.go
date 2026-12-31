@@ -25,20 +25,20 @@ import (
 // process-wide keychain.
 func pendingTestStore(t *testing.T) credstore.Store {
 	t.Helper()
-	keyring.MockInit()
+	MockKeychain(t)
 	return credstore.Store{Dir: t.TempDir()}
 }
 
 func setPendingTestEntry(t *testing.T, entry, token string) {
 	t.Helper()
-	if err := keyring.Set(keychainService, entry, token); err != nil {
+	if err := KeychainSet(keychainService, entry, token); err != nil {
 		t.Fatalf("set keychain entry %q: %v", entry, err)
 	}
 }
 
 func requirePendingTestEntry(t *testing.T, entry, want string) {
 	t.Helper()
-	got, err := keyring.Get(keychainService, entry)
+	got, err := KeychainGet(keychainService, entry)
 	if err != nil {
 		t.Fatalf("keychain entry %q: %v", entry, err)
 	}
@@ -49,7 +49,7 @@ func requirePendingTestEntry(t *testing.T, entry, want string) {
 
 func requireNoPendingTestEntry(t *testing.T, entry string) {
 	t.Helper()
-	if _, err := keyring.Get(keychainService, entry); !errors.Is(err, keyring.ErrNotFound) {
+	if _, err := KeychainGet(keychainService, entry); !errors.Is(err, keyring.ErrNotFound) {
 		t.Fatalf("keychain entry %q still present: %v", entry, err)
 	}
 }
@@ -592,6 +592,81 @@ func TestLogoutEndsAStalledCredentialStage(t *testing.T) { //nolint:paralleltest
 		t.Fatalf("abandoned stage changed credential = %q, error %v, want unchanged old record", got, err)
 	}
 	requirePendingTestPublicationCount(t, st, 1)
+}
+
+// A save deadline can expire after the rename committed but before the
+// replacement worker reports success. The new credential file references the
+// new keychain entry, so save must keep that entry and treat the stored
+// generation as published; a later save still replaces it cleanly.
+func TestLoginSaveReconcilesCommittedRenameAfterDeadline(t *testing.T) { //nolint:paralleltest // Not parallel: replaces atomicfile hooks and process-wide keyring.
+	st := pendingTestStore(t)
+	c := pendingTestClient(st)
+
+	renameCommitted := make(chan struct{})
+	releaseHook := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseHook) }) }
+	t.Cleanup(release)
+	hookDone := make(chan struct{})
+	var calls atomic.Int32
+	restore := atomicfile.SetReplaceContextForTest(func(_ context.Context, src, dst string, _ time.Duration) error {
+		if calls.Add(1) == 1 {
+			err := os.Rename(src, dst)
+			if err == nil {
+				close(renameCommitted)
+				<-releaseHook
+			}
+			close(hookDone)
+			return err
+		}
+		return os.Rename(src, dst)
+	})
+	t.Cleanup(restore)
+
+	r := pendingTestRecord("session-save", "")
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	saveDone := make(chan error, 1)
+	go func() { saveDone <- c.save(ctx, st, r, "refresh-save", Keychain) }()
+	select {
+	case <-renameCommitted:
+	case err := <-saveDone:
+		t.Fatalf("save ended before the replacement committed: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("save did not commit the replacement")
+	}
+	select {
+	case err := <-saveDone:
+		if err != nil {
+			t.Fatalf("first save error = %v, want reconciled success", err)
+		}
+	case <-time.After(2 * time.Second):
+		release()
+		t.Fatal("save kept waiting for a replacement that had already committed")
+	}
+	stored, _ := readPendingTestRecord(t, st)
+	if !samePublicationRecord(stored, r) {
+		t.Fatalf("stored record = %+v, want published generation %+v", stored, r)
+	}
+	requirePendingTestEntry(t, r.KeychainEntry, "refresh-save")
+	release()
+	select {
+	case <-hookDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("replacement hook did not finish")
+	}
+
+	firstEntry := r.KeychainEntry
+	r2 := pendingTestRecord("session-save", firstEntry)
+	if err := c.save(t.Context(), st, r2, "refresh-save-2", Keychain); err != nil {
+		t.Fatalf("retry save: %v", err)
+	}
+	stored, _ = readPendingTestRecord(t, st)
+	if !samePublicationRecord(stored, r2) {
+		t.Fatalf("stored record after retry = %+v, want %+v", stored, r2)
+	}
+	requirePendingTestEntry(t, r2.KeychainEntry, "refresh-save-2")
+	requireNoPendingTestEntry(t, firstEntry)
 }
 
 // Logout keeps a pending publication until its keychain deletions succeed, so

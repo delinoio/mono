@@ -120,6 +120,9 @@ type Options struct {
 	HTTPClient *http.Client
 	// Logger receives debug records; nil discards them.
 	Logger *slog.Logger
+	// PublicationWaitLimit overrides credstore.WaitLimit for publication
+	// attempts (tests). Zero uses credstore.WaitLimit.
+	PublicationWaitLimit time.Duration
 }
 
 // Client signs in, signs out and issues access tokens.
@@ -143,6 +146,8 @@ type Client struct {
 	// through BeforeClientSpend to hold the transition into spending.
 	// Production leaves it nil.
 	beforeStartSpend func()
+	// publicationWait bounds one pending-publication attempt.
+	publicationWait time.Duration
 }
 
 func (c *Client) runBeforeStartSpend() {
@@ -162,7 +167,10 @@ func New(o Options) *Client {
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Client{opts: o}
+	if o.PublicationWaitLimit <= 0 {
+		o.PublicationWaitLimit = credstore.WaitLimit
+	}
+	return &Client{opts: o, publicationWait: o.PublicationWaitLimit}
 }
 
 func (c *Client) getenv(k string) string {
@@ -334,24 +342,48 @@ func (c *Client) sealRefresh(ctx context.Context, st credstore.Store, r *record,
 
 // save stores r with the refresh token and reports its place. It prefers the
 // given storage and falls back to the file when the keychain refuses. The
-// caller holds the refresh lock. When ctx ends before the write of the file,
-// save returns the context error, keeps the stored sign-in and removes the new
-// keychain entry. A caller that spent a refresh token must pass a context that
-// does not end.
+// caller holds the refresh lock. When the save ends before it starts a
+// replacement, save removes the new keychain entry. When a delayed save may
+// have committed, save reconciles the stored generation and keeps the new
+// entry. A caller that spent a refresh token must pass a context that does not
+// end.
 func (c *Client) save(ctx context.Context, st credstore.Store, r *record, refreshToken string, storage Storage) error {
 	previous, err := c.sealRefresh(ctx, st, r, refreshToken, storage)
 	if err != nil {
 		return err
 	}
-	b, err := json.Marshal(r)
-	if err == nil {
-		err = st.Save(b)
-	}
-	if err != nil {
+	b, marshalErr := json.Marshal(r)
+	if marshalErr != nil {
 		if r.KeychainEntry != "" {
 			_ = deleteKeychain(r.KeychainEntry)
 		}
-		return err
+		return marshalErr
+	}
+	err = st.SaveContext(ctx, b)
+	if err != nil {
+		if errors.Is(err, credstore.ErrNotWritten) {
+			if r.KeychainEntry != "" {
+				_ = deleteKeychain(r.KeychainEntry)
+			}
+			return err
+		}
+		// A timed-out save can have committed its rename before the caller
+		// stopped waiting. Reconcile the stored generation before deciding
+		// that the new keychain entry is unused.
+		if stored, loadErr := load(context.Background(), st); loadErr == nil && samePublicationRecord(stored, r) {
+			c.opts.Logger.Debug("delino login found the committed credential after a delayed save", "path", st.Path())
+			err = nil
+		} else if publicationOutcomeUncertain(err) {
+			// The write may still commit or may already have committed after
+			// the read. Keep the new entry for a later retry.
+			c.opts.Logger.Debug("delino login kept the new keychain entry after an uncertain save", "path", st.Path(), "error", err)
+			return err
+		} else {
+			if r.KeychainEntry != "" {
+				_ = deleteKeychain(r.KeychainEntry)
+			}
+			return err
+		}
 	}
 	if previous != "" {
 		// The old entry is unreachable now. It must not outlive the token, but
@@ -359,6 +391,24 @@ func (c *Client) save(ctx context.Context, st credstore.Store, r *record, refres
 		_ = deleteKeychain(previous)
 	}
 	return nil
+}
+
+// samePublicationRecord reports whether cur holds the generation of r.
+func samePublicationRecord(cur, want *record) bool {
+	return cur != nil && want != nil &&
+		cur.Version == want.Version &&
+		cur.SessionID == want.SessionID &&
+		cur.KeychainEntry == want.KeychainEntry &&
+		cur.RefreshToken == want.RefreshToken &&
+		cur.RefreshID == want.RefreshID
+}
+
+// publicationOutcomeUncertain reports whether a save error can follow a
+// committed replacement (a timeout can arrive before the worker reports it).
+func publicationOutcomeUncertain(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, credstore.ErrLockTimeout)
 }
 
 // publicationContext bounds the immediate publication attempt. A deadline of
@@ -412,8 +462,12 @@ var removePending = func(st credstore.Store, name string) error { return st.Remo
 
 // publicationDeadline bounds one publication pass: the caller's deadline or the
 // store wait limit, whichever comes first.
-func publicationDeadline(ctx context.Context) time.Time {
-	deadline := time.Now().Add(credstore.WaitLimit)
+func (c *Client) publicationDeadline(ctx context.Context) time.Time {
+	wait := c.publicationWait
+	if wait <= 0 {
+		wait = credstore.WaitLimit
+	}
+	deadline := time.Now().Add(wait)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
@@ -559,7 +613,7 @@ func (c *Client) applyPendingForRefreshLocked(ctx context.Context, st credstore.
 }
 
 func (c *Client) applyPendingLockedMode(ctx context.Context, st credstore.Store, deferKeychainCleanup bool) error {
-	deadline := publicationDeadline(ctx)
+	deadline := c.publicationDeadline(ctx)
 	pending, err := pendingPublications(ctx, st, deadline)
 	if err != nil || len(pending) == 0 {
 		return err
@@ -887,7 +941,7 @@ func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 		return false, err
 	}
 	if _, err := os.Stat(st.Path()); errors.Is(err, os.ErrNotExist) {
-		deadline := publicationDeadline(ctx)
+		deadline := c.publicationDeadline(ctx)
 		pending, err := pendingPublications(ctx, st, deadline)
 		if err != nil {
 			return false, &IncompleteLogoutError{Left: "the logout is not complete: cannot clean up a pending credential publication; run 'delino logout' again", Cause: err}
@@ -906,6 +960,9 @@ func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 		if err := c.applyPendingLocked(ctx, st); err != nil {
 			return false, &IncompleteLogoutError{Left: "the logout is not complete: cannot clean up a pending credential publication; run 'delino logout' again", Cause: err}
 		}
+		if err := st.RecoverStages(ctx, deadline); err != nil {
+			return false, &IncompleteLogoutError{Left: "the logout is not complete: cannot clean up a credential staging file; run 'delino logout' again", Cause: err}
+		}
 		return true, nil
 	}
 	unlock, err := c.lockRefresh(ctx, st)
@@ -915,6 +972,9 @@ func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 	defer unlock()
 	if err := c.applyPendingLocked(ctx, st); err != nil {
 		return false, &IncompleteLogoutError{Left: "the logout is not complete: cannot clean up a pending credential publication; run 'delino logout' again", Cause: err}
+	}
+	if err := st.RecoverStages(ctx, c.publicationDeadline(ctx)); err != nil {
+		return false, &IncompleteLogoutError{Left: "the logout is not complete: cannot clean up a credential staging file; run 'delino logout' again", Cause: err}
 	}
 	r, loadErr := load(ctx, st)
 	var token string
@@ -1224,33 +1284,51 @@ func (s *Source) exchange(ctx context.Context, req *tokenRequest) (accessToken, 
 		// The rotated credential is now recoverable from the pending
 		// publication. Drain no longer waits for the publication cleanup.
 		req.persisted()
-		if err := s.c.applyPendingForRefreshLocked(publicationContext(ctx), s.st); err != nil {
-			if isPendingCleanupError(err) {
-				s.c.opts.Logger.Debug("delino deferred obsolete credential cleanup", "path", s.st.Path(), "error", err)
-			} else {
-				s.c.opts.Logger.Debug("delino deferred the refreshed credential publication", "path", s.st.Path(), "error", err)
+		pubErr := s.c.applyPendingForRefreshLocked(publicationContext(ctx), s.st)
+		for {
+			if pubErr != nil {
+				if isPendingCleanupError(pubErr) {
+					s.c.opts.Logger.Debug("delino deferred obsolete credential cleanup", "path", s.st.Path(), "error", pubErr)
+				} else {
+					s.c.opts.Logger.Debug("delino deferred the refreshed credential publication", "path", s.st.Path(), "error", pubErr)
+				}
 			}
+			stored, err := s.load(ctx)
+			if err != nil {
+				return none, err
+			}
+			if alreadyPublished(stored, &pub) {
+				s.c.opts.Logger.Debug("delino refreshed the access token", "service", s.service.Name)
+				return t, nil
+			}
+			if stored.SessionID == pub.SessionID && sameGeneration(stored, &pub) {
+				if errors.Is(pubErr, credstore.ErrLockTimeout) {
+					// The store wait limit expired while the caller still has
+					// time. Keep the pending publication and retry before a
+					// request can use the unpublished credential.
+					if err := contextEnded(ctx); err != nil {
+						return none, err
+					}
+					if _, ok := ctx.Deadline(); !ok {
+						return none, pubErr
+					}
+					pubErr = s.c.applyPendingForRefreshLocked(publicationContext(ctx), s.st)
+					continue
+				}
+				// Immediate publication failed for another reason. The stored
+				// sign-in still has the session and spent generation of this
+				// refresh, and its result is in the pending publication. Do
+				// not use it for a removed or replaced sign-in; a later command
+				// publishes the pending result.
+				s.c.opts.Logger.Debug("delino refreshed the access token", "service", s.service.Name)
+				return t, nil
+			}
+			// Another stored generation took over while this refresh waited. Do
+			// not use the discarded token or switch to a removed or replaced
+			// session; continue with the stored sign-in.
+			s.c.opts.Logger.Debug("delino uses the stored sign-in after a superseded refresh", "service", s.service.Name)
+			break
 		}
-		stored, err := s.load(ctx)
-		if err != nil {
-			return none, err
-		}
-		if alreadyPublished(stored, &pub) {
-			s.c.opts.Logger.Debug("delino refreshed the access token", "service", s.service.Name)
-			return t, nil
-		}
-		if stored.SessionID == pub.SessionID && sameGeneration(stored, &pub) {
-			// The stored sign-in still has the session and spent generation of
-			// this refresh, and its result is in the pending publication. Do
-			// not use it for a removed or replaced sign-in; a later command
-			// publishes the pending result.
-			s.c.opts.Logger.Debug("delino refreshed the access token", "service", s.service.Name)
-			return t, nil
-		}
-		// Another stored generation took over while this refresh waited. Do
-		// not use the discarded token or switch to a removed or replaced
-		// session; continue with the stored sign-in.
-		s.c.opts.Logger.Debug("delino uses the stored sign-in after a superseded refresh", "service", s.service.Name)
 	}
 }
 

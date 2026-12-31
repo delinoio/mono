@@ -33,10 +33,11 @@ type fixture struct {
 	org string
 	// dir is the configuration directory of delino, and cfg the settings
 	// directory of the SandRun commands in it.
-	dir, cfg   string
-	env        map[string]string
-	wd         string
-	httpClient *http.Client
+	dir, cfg              string
+	env                   map[string]string
+	wd                    string
+	httpClient            *http.Client
+	signInPublicationWait time.Duration
 }
 
 // newFixture starts a fake sandrun-api and stores Logto tokens that the fake
@@ -93,9 +94,10 @@ func (f *fixture) runWith(ctx context.Context, run func(context.Context, Env) in
 	var out, errb bytes.Buffer
 	code := run(ctx, Env{
 		Args: args, Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb,
-		LookupEnv:  func(k string) (string, bool) { v, ok := f.env[k]; return v, ok },
-		Getwd:      func() (string, error) { return f.wd, nil },
-		HTTPClient: f.httpClient,
+		LookupEnv:                  func(k string) (string, bool) { v, ok := f.env[k]; return v, ok },
+		Getwd:                      func() (string, error) { return f.wd, nil },
+		HTTPClient:                 f.httpClient,
+		SignInPublicationWaitLimit: f.signInPublicationWait,
 	})
 	return result{code: code, stdout: out.String(), stderr: errb.String()}
 }

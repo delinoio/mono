@@ -4,6 +4,7 @@ package signin
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -49,11 +50,49 @@ func PendingKeyringCalls(entry string) int {
 	return 0
 }
 
+// mockKeyringMu serializes the go-keyring mock, whose in-memory map is not
+// thread-safe. Wrappers that stall a call do so before reaching this mutex, so
+// the per-entry keyring behavior stays testable.
+var mockKeyringMu sync.Mutex
+
+// KeychainGet reads the mock keychain under the shared mock lock.
+func KeychainGet(service, user string) (string, error) {
+	mockKeyringMu.Lock()
+	defer mockKeyringMu.Unlock()
+	return keyring.Get(service, user)
+}
+
+// KeychainSet stores a mock keychain value under the shared mock lock.
+func KeychainSet(service, user, secret string) error {
+	mockKeyringMu.Lock()
+	defer mockKeyringMu.Unlock()
+	return keyring.Set(service, user, secret)
+}
+
+// KeychainDelete deletes a mock keychain value under the shared mock lock.
+func KeychainDelete(service, user string) error {
+	mockKeyringMu.Lock()
+	defer mockKeyringMu.Unlock()
+	return keyring.Delete(service, user)
+}
+
+// MockKeychain installs a thread-safe mock keychain for the test and restores
+// the previous keychain functions afterwards.
+func MockKeychain(t *testing.T) {
+	t.Helper()
+	keyring.MockInit()
+	previousGet, previousSet, previousDelete := keyringGet, keyringSet, keyringDelete
+	keyringGet, keyringSet, keyringDelete = KeychainGet, KeychainSet, KeychainDelete
+	t.Cleanup(func() {
+		keyringGet, keyringSet, keyringDelete = previousGet, previousSet, previousDelete
+	})
+}
+
 // OnKeychainGet runs f in every read of the keychain until the end of the
 // test.
 func OnKeychainGet(t *testing.T, f func()) {
 	previous := keyringGet
-	keyringGet = func(service, user string) (string, error) { f(); return keyring.Get(service, user) }
+	keyringGet = func(service, user string) (string, error) { f(); return KeychainGet(service, user) }
 	t.Cleanup(func() { keyringGet = previous })
 }
 
@@ -69,7 +108,7 @@ func FailKeychainGet(t *testing.T, err error) {
 // stores the entry, until the end of the test.
 func OnKeychainSet(t *testing.T, f func(entry string)) {
 	previous := keyringSet
-	keyringSet = func(service, user, secret string) error { f(user); return keyring.Set(service, user, secret) }
+	keyringSet = func(service, user, secret string) error { f(user); return KeychainSet(service, user, secret) }
 	t.Cleanup(func() { keyringSet = previous })
 }
 
@@ -78,7 +117,7 @@ func OnKeychainSet(t *testing.T, f func(entry string)) {
 func OnKeychainDeleted(t *testing.T, f func(entry string)) {
 	previous := keyringDelete
 	keyringDelete = func(service, user string) error {
-		err := keyring.Delete(service, user)
+		err := KeychainDelete(service, user)
 		f(user)
 		return err
 	}

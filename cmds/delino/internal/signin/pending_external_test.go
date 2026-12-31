@@ -183,7 +183,7 @@ func TestTokenReportsAbsoluteDeadlineBeforeDeferredPublication(t *testing.T) { /
 // A pending cleanup failure immediately after a refresh stored a new keychain
 // entry is replayed by the next refresh without deleting the active entry.
 func TestRefreshCleanupFailureReplaysKeychainPublication(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
-	keyring.MockInit()
+	signin.MockKeychain(t)
 	f := newFixture(t)
 	delete(f.env, signin.EnvLoginStore)
 	f.logto.SetLifetime(0)
@@ -207,7 +207,7 @@ func TestRefreshCleanupFailureReplaysKeychainPublication(t *testing.T) { //nolin
 	if firstEntry == "" {
 		t.Fatal("the stored sign-in has no keychain entry")
 	}
-	if _, err := keyring.Get("delino", firstEntry); err != nil {
+	if _, err := signin.KeychainGet("delino", firstEntry); err != nil {
 		t.Fatalf("active keychain entry after publication: %v", err)
 	}
 
@@ -226,10 +226,10 @@ func TestRefreshCleanupFailureReplaysKeychainPublication(t *testing.T) { //nolin
 	if secondEntry == "" || secondEntry == firstEntry {
 		t.Fatalf("stored keychain entry = %q, want a newer entry than %q", secondEntry, firstEntry)
 	}
-	if _, err := keyring.Get("delino", secondEntry); err != nil {
+	if _, err := signin.KeychainGet("delino", secondEntry); err != nil {
 		t.Fatalf("new active keychain entry: %v", err)
 	}
-	if _, err := keyring.Get("delino", firstEntry); !errors.Is(err, keyring.ErrNotFound) {
+	if _, err := signin.KeychainGet("delino", firstEntry); !errors.Is(err, keyring.ErrNotFound) {
 		t.Fatalf("superseded keychain entry still present: %v", err)
 	}
 	if f.logto.Revoked() {

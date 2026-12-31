@@ -21,7 +21,7 @@ import (
 // not stop a later refresh. The pending file stays for a later retry, and the
 // refresh continues with the stored sign-in.
 func TestRefreshIgnoresObsoleteKeychainCleanupFailure(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
-	keyring.MockInit()
+	signin.MockKeychain(t)
 	f := newFixture(t)
 	delete(f.env, signin.EnvLoginStore)
 	f.logto.SetLifetime(0)
@@ -68,7 +68,7 @@ func TestRefreshIgnoresObsoleteKeychainCleanupFailure(t *testing.T) { //nolint:p
 // A persistent obsolete-keychain cleanup failure must not stop a login that
 // stores the new sign-in in the credential file.
 func TestLoginWithFileStorageContinuesAfterObsoleteKeychainCleanupFailure(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
-	keyring.MockInit()
+	signin.MockKeychain(t)
 	f := newFixture(t)
 	delete(f.env, signin.EnvLoginStore)
 	f.logto.SetLifetime(0)
@@ -101,7 +101,7 @@ func TestLoginWithFileStorageContinuesAfterObsoleteKeychainCleanupFailure(t *tes
 // A stalled deletion of an obsolete keychain entry must not block the read of
 // the active entry, so the next refresh continues with the stored credential.
 func TestRefreshContinuesWhileObsoleteKeychainDeleteStalls(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
-	keyring.MockInit()
+	signin.MockKeychain(t)
 	signin.SetKeychainWait(t, 150*time.Millisecond)
 	f := newFixture(t)
 	delete(f.env, signin.EnvLoginStore)
@@ -129,7 +129,7 @@ func TestRefreshContinuesWhileObsoleteKeychainDeleteStalls(t *testing.T) { //nol
 	if _, err := st.SavePending(b); err != nil {
 		t.Fatal(err)
 	}
-	if err := keyring.Set("delino", "obsolete-entry", "refresh-old"); err != nil {
+	if err := signin.KeychainSet("delino", "obsolete-entry", "refresh-old"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -163,7 +163,7 @@ func TestRefreshContinuesWhileObsoleteKeychainDeleteStalls(t *testing.T) { //nol
 	if len(pending) != 0 {
 		t.Fatalf("%d pending publications remain after cleanup recovery, want none", len(pending))
 	}
-	if _, err := keyring.Get("delino", "obsolete-entry"); !errors.Is(err, keyring.ErrNotFound) {
+	if _, err := signin.KeychainGet("delino", "obsolete-entry"); !errors.Is(err, keyring.ErrNotFound) {
 		t.Fatalf("obsolete keychain entry remained: %v", err)
 	}
 	if n := f.logto.Refreshes(signin.SandRun.Resource); n != 2 {
@@ -177,7 +177,7 @@ func TestRefreshContinuesWhileObsoleteKeychainDeleteStalls(t *testing.T) { //nol
 // keychain entry instead of queueing a goroutine per replay behind a stalled
 // keychain call.
 func TestRepeatedRefreshReplaysShareOneStalledObsoleteDelete(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
-	keyring.MockInit()
+	signin.MockKeychain(t)
 	signin.SetKeychainWait(t, 150*time.Millisecond)
 	f := newFixture(t)
 	delete(f.env, signin.EnvLoginStore)
@@ -202,7 +202,7 @@ func TestRepeatedRefreshReplaysShareOneStalledObsoleteDelete(t *testing.T) { //n
 	if _, err := st.SavePending(b); err != nil {
 		t.Fatal(err)
 	}
-	if err := keyring.Set("delino", "obsolete-entry", "refresh-old"); err != nil {
+	if err := signin.KeychainSet("delino", "obsolete-entry", "refresh-old"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -250,13 +250,13 @@ func TestRepeatedRefreshReplaysShareOneStalledObsoleteDelete(t *testing.T) { //n
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("%d obsolete keychain delete calls ran, want 1", got)
 	}
-	if _, err := keyring.Get("delino", "obsolete-entry"); !errors.Is(err, keyring.ErrNotFound) {
+	if _, err := signin.KeychainGet("delino", "obsolete-entry"); !errors.Is(err, keyring.ErrNotFound) {
 		t.Fatalf("obsolete keychain entry remained: %v", err)
 	}
 }
 
 func TestShortDeadlineRefreshContinuesWhileObsoleteKeychainDeleteStalls(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
-	keyring.MockInit()
+	signin.MockKeychain(t)
 	signin.SetKeychainWait(t, 5*time.Second)
 	f := newFixture(t)
 	delete(f.env, signin.EnvLoginStore)
@@ -281,7 +281,7 @@ func TestShortDeadlineRefreshContinuesWhileObsoleteKeychainDeleteStalls(t *testi
 	if _, err := st.SavePending(b); err != nil {
 		t.Fatal(err)
 	}
-	if err := keyring.Set("delino", "obsolete-entry", "refresh-old"); err != nil {
+	if err := signin.KeychainSet("delino", "obsolete-entry", "refresh-old"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -320,7 +320,7 @@ func TestShortDeadlineRefreshContinuesWhileObsoleteKeychainDeleteStalls(t *testi
 	if len(pending) == 0 {
 		t.Fatal("the stalled obsolete cleanup left no pending publication for retry")
 	}
-	if _, err := keyring.Get("delino", "obsolete-entry"); err != nil {
+	if _, err := signin.KeychainGet("delino", "obsolete-entry"); err != nil {
 		t.Fatalf("obsolete entry disappeared while its delete was stalled: %v", err)
 	}
 
@@ -333,7 +333,7 @@ func TestShortDeadlineRefreshContinuesWhileObsoleteKeychainDeleteStalls(t *testi
 	if len(pending) != 0 {
 		t.Fatalf("%d pending publications remain after background cleanup, want none", len(pending))
 	}
-	if _, err := keyring.Get("delino", "obsolete-entry"); !errors.Is(err, keyring.ErrNotFound) {
+	if _, err := signin.KeychainGet("delino", "obsolete-entry"); !errors.Is(err, keyring.ErrNotFound) {
 		t.Fatalf("obsolete keychain entry remained after cleanup: %v", err)
 	}
 }

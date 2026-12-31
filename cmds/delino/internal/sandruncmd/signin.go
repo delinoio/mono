@@ -15,7 +15,7 @@ var errNoCredential = errors.New(signin.ErrNotSignedIn.Error() + " or set " + En
 
 func (a *app) signIn() *signin.Client {
 	if a.signin == nil {
-		a.signin = signin.New(signin.Options{LookupEnv: a.env.LookupEnv, HTTPClient: a.env.HTTPClient, Logger: a.logger})
+		a.signin = signin.New(signin.Options{LookupEnv: a.env.LookupEnv, HTTPClient: a.env.HTTPClient, Logger: a.logger, PublicationWaitLimit: a.env.SignInPublicationWaitLimit})
 	}
 	return a.signin
 }

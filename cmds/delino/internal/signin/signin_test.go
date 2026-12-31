@@ -332,7 +332,7 @@ func TestRefreshErrorKeepsTheSignIn(t *testing.T) {
 }
 
 func TestLoginStoresTheRefreshTokenInTheKeychain(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
-	keyring.MockInit()
+	signin.MockKeychain(t)
 	f := newFixture(t)
 	delete(f.env, signin.EnvLoginStore)
 	if s := f.login(t); s.Storage != signin.Keychain {
@@ -356,7 +356,7 @@ func TestLoginStoresTheRefreshTokenInTheKeychain(t *testing.T) { //nolint:parall
 // token whose keychain entry stays.
 func TestLogoutRevokesWhenTheKeychainKeepsTheEntry(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	for _, reachable := range []bool{true, false} {
-		keyring.MockInit()
+		signin.MockKeychain(t)
 		f := newFixture(t)
 		delete(f.env, signin.EnvLoginStore)
 		if s := f.login(t); s.Storage != signin.Keychain {
@@ -387,7 +387,7 @@ func countRevocations(f *fixture) *atomic.Int32 {
 
 func keychainFixture(t *testing.T) *fixture {
 	t.Helper()
-	keyring.MockInit()
+	signin.MockKeychain(t)
 	f := newFixture(t)
 	delete(f.env, signin.EnvLoginStore)
 	if s := f.login(t); s.Storage != signin.Keychain {
@@ -550,7 +550,7 @@ func (c canceledAt) Err() error {
 // An interrupt that ends the read of the previous sign-in must not look like
 // a computer without one: its keychain entry would stay forever.
 func TestCanceledLoginKeepsThePreviousSignIn(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
-	keyring.MockInit()
+	signin.MockKeychain(t)
 	f := newFixture(t)
 	delete(f.env, signin.EnvLoginStore)
 	f.login(t)
@@ -573,7 +573,7 @@ func TestCanceledLoginKeepsThePreviousSignIn(t *testing.T) { //nolint:parallelte
 func TestLoginCanceledInTheKeychainKeepsThePreviousSignIn(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	for _, late := range []bool{false, true} {
 		t.Run(fmt.Sprintf("late=%v", late), func(t *testing.T) {
-			keyring.MockInit()
+			signin.MockKeychain(t)
 			f := newFixture(t)
 			delete(f.env, signin.EnvLoginStore)
 			f.login(t)
@@ -607,7 +607,7 @@ func TestLoginCanceledInTheKeychainKeepsThePreviousSignIn(t *testing.T) { //noli
 			case <-time.After(10 * time.Second):
 				t.Fatal("the new keychain entry stays")
 			}
-			if _, err := keyring.Get("delino", entry); !errors.Is(err, keyring.ErrNotFound) {
+			if _, err := signin.KeychainGet("delino", entry); !errors.Is(err, keyring.ErrNotFound) {
 				t.Fatalf("read the new keychain entry: %v", err)
 			}
 			if f.file(t) != before {
@@ -619,7 +619,7 @@ func TestLoginCanceledInTheKeychainKeepsThePreviousSignIn(t *testing.T) { //noli
 			if err := json.Unmarshal([]byte(before), &stored); err != nil {
 				t.Fatal(err)
 			}
-			if token, err := keyring.Get("delino", stored.Entry); err != nil || token == "" {
+			if token, err := signin.KeychainGet("delino", stored.Entry); err != nil || token == "" {
 				t.Fatalf("read the previous keychain entry: %v", err)
 			}
 			if f.logto.Revoked() {
@@ -632,7 +632,7 @@ func TestLoginCanceledInTheKeychainKeepsThePreviousSignIn(t *testing.T) { //noli
 // A refresh spent the previous token, so an interrupt during the keychain call
 // must not stop the write of the new one.
 func TestRefreshCanceledInTheKeychainStoresTheRotatedToken(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
-	keyring.MockInit()
+	signin.MockKeychain(t)
 	f := newFixture(t)
 	delete(f.env, signin.EnvLoginStore)
 	f.login(t)
@@ -660,7 +660,7 @@ func TestRefreshCanceledInTheKeychainStoresTheRotatedToken(t *testing.T) { //nol
 }
 
 func TestCanceledLogoutKeepsTheSignInUntilTheDeletion(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
-	keyring.MockInit()
+	signin.MockKeychain(t)
 	f := newFixture(t)
 	delete(f.env, signin.EnvLoginStore)
 	f.login(t)

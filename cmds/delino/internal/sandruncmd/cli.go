@@ -87,6 +87,9 @@ type Env struct {
 	HTTPClient *http.Client
 	// Getwd overrides os.Getwd (tests).
 	Getwd func() (string, error)
+	// SignInPublicationWaitLimit overrides the credential publication wait
+	// limit (tests). Zero uses the default.
+	SignInPublicationWaitLimit time.Duration
 }
 
 // exitError ends a run with a status and an optional message.
