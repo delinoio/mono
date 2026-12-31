@@ -161,6 +161,31 @@ func TestStreamRecvWriteResultRechecksQueueAfterContextError(t *testing.T) {
 	}
 }
 
+// TestStreamRecvWriteResultRechecksHandleCloseAfterQueueCheck checks that a
+// write result queued after Close runs is not delivered when Close observes
+// the handle open at the initial queue check and the close lands before the
+// dequeue. The hook runs after the initial closure check.
+func TestStreamRecvWriteResultRechecksHandleCloseAfterQueueCheck(t *testing.T) {
+	t.Parallel()
+	_, st, _ := newDispatchSession(t)
+	frame := datapath.MustNewFrame(st.id, "", &ownsandv1.WriteFileResponse{
+		WriteId: "0192f4b6-7c3a-7def-8abc-0123456789ad",
+		Offset:  0,
+		Length:  2,
+	})
+	handleDone := make(chan struct{})
+	st.afterQueueOpenCheck = func() {
+		close(handleDone)
+		st.ch <- frame
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	f, err := st.recvWriteResult(ctx, handleDone)
+	if f != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("recvWriteResult = (%v, %v), want (nil, context.Canceled)", f, err)
+	}
+}
+
 // TestWriteChunkPeerAckQueuedAtReceiveContextEnd checks that a peer write
 // acknowledgement that arrives after recvNext's initial queue check is
 // returned with the caller cancellation when the blocking select picks the

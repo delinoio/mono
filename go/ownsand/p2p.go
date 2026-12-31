@@ -543,6 +543,12 @@ type p2pStream struct {
 	failed   chan struct{}
 	failOnce sync.Once
 	failErr  error
+
+	// afterQueueOpenCheck lets tests run after queuedWriteResult observes an
+	// open handle and before it dequeues a frame, so a test can close the
+	// handle and queue a result in the same step. Remove it when a
+	// receive-level seam can trigger the same race.
+	afterQueueOpenCheck func()
 }
 
 // fail ends the stream with err for its receiver. Only the receive
@@ -642,10 +648,16 @@ func (st *p2pStream) queuedWriteResult(handleDone <-chan struct{}) *ownsandv1.Da
 	if handleDoneClosed(handleDone) {
 		return nil
 	}
+	if st.afterQueueOpenCheck != nil {
+		st.afterQueueOpenCheck()
+	}
 	for {
 		select {
 		case f := <-st.ch:
 			if f.GetKind() == ownsandv1.DataFrameKind_DATA_FRAME_KIND_FILE_WRITE_RESULT {
+				if handleDoneClosed(handleDone) {
+					return nil
+				}
 				return f
 			}
 		default:
