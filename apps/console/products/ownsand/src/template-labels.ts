@@ -18,6 +18,34 @@ const renderedName = (name: string) =>
 export function collidingTemplateIdLabels(
   templates: readonly Template[],
 ): ReadonlyMap<string, string> {
+  return collidingTemplateIdLabelsWith(templates, (templateId) => templateId);
+}
+
+/**
+ * The ID text of each template whose name looks like the name of another
+ * template in `templates`, for the Create sandbox dialog's source picker, by
+ * template ID. When another template has the same shortened ID, the text is the
+ * shortest suffix of the ID that differs from every other loaded template ID,
+ * marked with a leading `…`, so the one-line trigger keeps the distinguishing
+ * part when it cuts off the rest of the label. A template with a distinct name
+ * has no entry.
+ */
+export function sourcePickerTemplateIdLabels(
+  templates: readonly Template[],
+): ReadonlyMap<string, string> {
+  return collidingTemplateIdLabelsWith(templates, (templateId, templateIds) =>
+    distinguishingIdSuffix(templateId, templateIds),
+  );
+}
+
+function collidingTemplateIdLabelsWith(
+  templates: readonly Template[],
+  collidingIdText: (
+    templateId: string,
+    templateIds: readonly string[],
+  ) => string,
+): ReadonlyMap<string, string> {
+  const templateIds = templates.map(({ templateId }) => templateId);
   const nameCounts = new Map<string, number>();
   const shortIdCounts = new Map<string, number>();
   for (const { templateId, name } of templates) {
@@ -32,8 +60,31 @@ export function collidingTemplateIdLabels(
     const shortId = shortIdText(templateId);
     idLabels.set(
       templateId,
-      shortIdCounts.get(shortId) === 1 ? shortId : templateId,
+      shortIdCounts.get(shortId) === 1
+        ? shortId
+        : collidingIdText(templateId, templateIds),
     );
   }
   return idLabels;
+}
+
+/**
+ * The shortest suffix of `templateId`, marked with a leading `…`, that no
+ * other ID ends with. The full ID when no shorter suffix is unique.
+ */
+function distinguishingIdSuffix(
+  templateId: string,
+  templateIds: readonly string[],
+): string {
+  for (let length = 1; length < templateId.length; length++) {
+    const suffix = templateId.slice(-length);
+    if (
+      templateIds.every(
+        (other) => other === templateId || !other.endsWith(suffix),
+      )
+    ) {
+      return `…${suffix}`;
+    }
+  }
+  return templateId;
 }

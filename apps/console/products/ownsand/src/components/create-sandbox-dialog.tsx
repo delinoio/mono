@@ -76,7 +76,7 @@ import {
   useCreateAttempts,
 } from "../sandbox-create-attempts.tsx";
 import { useSnapshots, useTemplates } from "../snapshot-lists.ts";
-import { collidingTemplateIdLabels } from "../template-labels.ts";
+import { sourcePickerTemplateIdLabels } from "../template-labels.ts";
 import { enumText, type Text } from "../text.ts";
 import { uuidV7 } from "../../../../src/shared/uuid.ts";
 import { DeviceListNotice } from "./device-list-notice.tsx";
@@ -421,7 +421,7 @@ export function CreateSandboxDialog({
   };
   const sourceRequest = sourceOf(source);
   const shownMinDisk = minDiskOf(shown.source);
-  const templateIdLabels = collidingTemplateIdLabels(templates.rows);
+  const templateIdLabels = sourcePickerTemplateIdLabels(templates.rows);
   const sourceOptions = [
     ...[BaseImage.LINUX, BaseImage.MACOS, BaseImage.WINDOWS].map((image) => ({
       value: `base:${image}`,
@@ -431,7 +431,8 @@ export function CreateSandboxDialog({
     })),
     ...templates.rows.map((template) => {
       // Names that look the same also get the template id. It comes before the
-      // name, so the one-line trigger cannot cut it off.
+      // name, and a shared shortened ID becomes a distinguishing suffix, so
+      // the one-line trigger keeps the part that tells the templates apart.
       const id = templateIdLabels.get(template.templateId);
       return {
         value: `template:${template.templateId}`,

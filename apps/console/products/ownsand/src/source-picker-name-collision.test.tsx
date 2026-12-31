@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import { clone } from "@bufbuild/protobuf";
 import { createClient, type Transport } from "@connectrpc/connect";
 import type { CreateSandboxRequest } from "@delino/ownsand-protos/v1/sandbox_pb";
-import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
+import {
+  type ListTemplatesResponse,
+  SnapshotService,
+  TemplateSchema,
+} from "@delino/ownsand-protos/v1/snapshot_pb";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { shortIdText } from "./components/ui.tsx";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
@@ -25,33 +30,52 @@ async function press(element: HTMLElement) {
 }
 
 /**
- * Creates one template per name, opens the create sandbox dialog and records
- * the source of each `CreateSandbox` request.
+ * Creates one template per name, or lists the templates with `fixedIds` when
+ * given, opens the create sandbox dialog and records the source of each
+ * `CreateSandbox` request.
  */
-async function openFormWithTemplates(names: string[]) {
+async function openFormWithTemplates(
+  names: string[],
+  fixedIds?: readonly string[],
+) {
   const mock = createMockTransport();
   const sources: unknown[] = [];
   const transport: Transport = {
     ...mock,
-    unary(method, ...rest) {
+    async unary(method, ...rest) {
       if (method.name === "CreateSandbox") {
         sources.push((rest[3] as CreateSandboxRequest).source);
       }
-      return mock.unary(method, ...rest);
+      const response = await mock.unary(method, ...rest);
+      if (method.name === "ListTemplates" && fixedIds) {
+        const page = response.message as ListTemplatesResponse;
+        const base = page.templates[0]!;
+        page.templates = fixedIds.map((templateId, index) => {
+          const template = clone(TemplateSchema, base);
+          template.templateId = templateId;
+          template.name = names[index]!;
+          return template;
+        });
+      }
+      return response;
     },
   };
   const client = createClient(SnapshotService, transport);
   const ids: string[] = [];
-  for (const name of names) {
-    ids.push(
-      (
-        await client.createTemplate({
-          organizationId: MOCK_IDS.acme,
-          snapshotId: MOCK_IDS.snapshot,
-          name,
-        })
-      ).template!.templateId,
-    );
+  if (fixedIds) {
+    ids.push(...fixedIds);
+  } else {
+    for (const name of names) {
+      ids.push(
+        (
+          await client.createTemplate({
+            organizationId: MOCK_IDS.acme,
+            snapshotId: MOCK_IDS.snapshot,
+            name,
+          })
+        ).template!.templateId,
+      );
+    }
   }
   renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, { transport });
   await press(await screen.findByRole("button", { name: "Create sandbox" }));
@@ -111,6 +135,44 @@ describe("source picker templates whose names look the same", () => {
       ]);
     },
   );
+
+  test("keeps the distinguishing ID suffix visible when two abbreviations match", async () => {
+    const ids = [
+      "01999aaa-bbbb-7ccc-8ddd-000000210000",
+      "01999aaa-bbbb-7ccc-8ddd-000000220000",
+    ] as const;
+    const names = ["Example Name", "Example  Name"];
+    const { dialog, trigger, sources } = await openFormWithTemplates(
+      names,
+      ids,
+    );
+    expect(shortIdText(ids[0])).toBe(shortIdText(ids[1]));
+
+    const labels = [
+      "Template …10000: Example Name",
+      "Template …20000: Example  Name",
+    ];
+    const closed: string[] = [];
+    for (const label of labels) {
+      await press(trigger);
+      const option = screen.getByRole("option", {
+        name: label.replace(/\s+/g, " "),
+      });
+      expect(option.textContent).toBe(label);
+      await press(option);
+      closed.push(trigger.textContent!);
+    }
+    expect(closed).toEqual(labels);
+    // The one-line trigger cuts the end with an ellipsis, so the
+    // distinguishing digits must appear near its start.
+    expect(closed[0]!.search(/10000/)).toBeLessThan(20);
+    expect(closed[1]!.search(/20000/)).toBeLessThan(20);
+
+    await submit(dialog);
+    expect(sources).toEqual([
+      { source: { case: "templateId", value: ids[1] } },
+    ]);
+  });
 
   test("keeps the usual labels of distinct names, base images and snapshots", async () => {
     const { dialog, trigger, ids, sources } = await openFormWithTemplates([
