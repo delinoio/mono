@@ -790,7 +790,7 @@ func (h *Handler) WriteDevSessionFile(ctx context.Context, req *connect.Request[
 			acknowledged = true
 		}
 	}
-	h.writes.release(key, entry, err == nil && res.GetFinished(), err)
+	h.writes.release(key, entry, res != nil && res.GetFinished(), err)
 	log := h.svc.Logger.With(slog.String("organization_id", sess.req.OrganizationID), slog.String("request_id", sess.req.ID), slog.String("write_id", writeID))
 	// OwnSand returns the validated acknowledgement with the caller's context
 	// error when the guest acknowledged the chunk before the context ended.

@@ -121,6 +121,98 @@ func (w *ackFixtureWrite) Finish(ctx context.Context, offset int64, data []byte,
 	return res, nil
 }
 
+func TestDevSessionFileWriteCapacityReleasedOnAcknowledgedCanceledFinish(t *testing.T) {
+	t.Parallel()
+	var late atomic.Pointer[lateAckTrigger]
+	provider := &ackFixtureProvider{Fake: ownsandfake.New()}
+	provider.afterAck = func(context.Context) error {
+		trigger := late.Load()
+		if trigger == nil {
+			return nil
+		}
+		trigger.expire(context.Canceled)
+		return context.Canceled
+	}
+	reader := sdkmetric.NewManualReader()
+	meterProvider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() {
+		if err := meterProvider.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	w := newWorkWorldWithOptions(t, provider.Fake, layers.Options{OwnSand: provider, DevSessionTiming: devsession.Timing{}},
+		func(o *app.Options) { o.Metrics = meterProvider })
+	s, _ := w.runningSession(t)
+
+	handler := w.env.App.Handler()
+	httpClient, baseURL := startStreamH2C(t, http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		if req.Header.Get("X-Test-Write-Late-Ack") == "true" {
+			req.Header.Del("Connect-Timeout-Ms")
+			c := &expiringContext{done: make(chan struct{})}
+			c.Context = req.Context()
+			late.Store(&lateAckTrigger{expire: c.expire})
+			req = req.WithContext(c)
+		}
+		handler.ServeHTTP(rw, req)
+	}), 1<<16)
+
+	client := sandrunv1connect.NewDevSessionServiceClient(httpClient, baseURL)
+	write := func(path, id string, offset int64, data []byte, final, lateAck bool) (*sandrunv1.WriteDevSessionFileResponse, error) {
+		req := connect.NewRequest(&sandrunv1.WriteDevSessionFileRequest{
+			OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(), WriteId: id,
+			Path: path, Offset: offset, Data: data, Final: final,
+		})
+		req.Header().Set("Authorization", "Bearer "+testenv.UserTokenPrefix+w.org.Member)
+		if lateAck {
+			req.Header().Set("X-Test-Write-Late-Ack", "true")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		res, err := client.WriteDevSessionFile(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		return res.Msg, nil
+	}
+
+	const openWrites = 63
+	for i := range openWrites {
+		res, err := write("open.txt", api.NewID(), 0, []byte("a"), false, false)
+		if err != nil || res.GetLength() != 1 || res.GetFinished() {
+			t.Fatalf("open write %d: %v, %v", i, res, err)
+		}
+	}
+	if got := uploadTransferBytes(t, reader); got != openWrites {
+		t.Fatalf("upload transfer bytes after %d open writes = %d, want %d", openWrites, got, openWrites)
+	}
+
+	finalID := api.NewID()
+	_, err := write("fixture.txt", finalID, 0, []byte("abc"), true, true)
+	var rpcErr *connect.Error
+	if !errors.As(err, &rpcErr) || rpcErr.Code() != connect.CodeCanceled || rpcErr.Message() != context.Canceled.Error() {
+		t.Fatalf("canceled acknowledged finish returned %v, want canceled %q", err, context.Canceled.Error())
+	}
+	if got := uploadTransferBytes(t, reader); got != openWrites+3 {
+		t.Fatalf("upload transfer bytes after acknowledged canceled finish = %d, want %d", got, openWrites+3)
+	}
+	late.Store(nil)
+
+	if res, err := write("open.txt", api.NewID(), 0, []byte("a"), false, false); err != nil || res.GetFinished() {
+		t.Fatalf("open write after acknowledged canceled finish at capacity: %v, %v", res, err)
+	}
+	if got := uploadTransferBytes(t, reader); got != openWrites+4 {
+		t.Fatalf("upload transfer bytes after the next open write = %d, want %d", got, openWrites+4)
+	}
+
+	res, err := write("fixture.txt", finalID, 0, []byte("abc"), true, false)
+	if err != nil || !res.GetFinished() || res.GetOffset() != 0 || res.GetLength() != 3 || res.GetSizeBytes() != 3 {
+		t.Fatalf("replay of acknowledged canceled finish at capacity: %v, %v", res, err)
+	}
+	if got := uploadTransferBytes(t, reader); got != openWrites+7 {
+		t.Fatalf("upload transfer bytes after replaying the finish = %d, want %d", got, openWrites+7)
+	}
+}
+
 func uploadTransferBytes(t *testing.T, reader *sdkmetric.ManualReader) int64 {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
