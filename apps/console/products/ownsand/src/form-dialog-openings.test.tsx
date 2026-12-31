@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
-import { Code, ConnectError } from "@connectrpc/connect";
+import {
+  Code,
+  ConnectError,
+  type Transport,
+  createRouterTransport,
+} from "@connectrpc/connect";
 import { useLayoutEffect } from "react";
 import {
   act,
@@ -11,6 +16,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import { FormDialog, type DialogOpening } from "./components/ui.tsx";
 import {
   MOCK_IDS,
@@ -404,4 +410,95 @@ test("a new enrollment token opening starts with the 1-hour lifetime", async () 
   expect(held.calls.CreateEnrollmentToken![0]!.input).toMatchObject({
     ttl: { seconds: 3600n },
   });
+});
+
+test("locks the enrollment lifetime picker while creation is pending", async () => {
+  const listEnrollmentTokens = DeviceService.method.listEnrollmentTokens;
+  const emptyList = createRouterTransport((router) =>
+    router.rpc(listEnrollmentTokens, () => ({ tokens: [] })),
+  );
+  const mock = createMockTransport();
+  const emptyMock: Transport = {
+    ...mock,
+    unary(method, ...args) {
+      return (
+        method.name === listEnrollmentTokens.name ? emptyList : mock
+      ).unary(method, ...args);
+    },
+  };
+  const secret = "ose_demonstration-token";
+  const transport: Transport = {
+    ...emptyMock,
+    async unary(method, ...args) {
+      const response = await emptyMock.unary(method, ...args);
+      if (method.name === "CreateEnrollmentToken") {
+        (
+          response.message as unknown as Record<string, string>
+        ).enrollmentToken = secret;
+      }
+      return response;
+    },
+  };
+  const held = holdingTransport(
+    ["CreateEnrollmentToken"],
+    () => true,
+    transport,
+  );
+  renderConsole(`/orgs/${MOCK_IDS.acme}/enrollment-tokens`, {
+    transport: held.transport,
+  });
+  await screen.findByText("No enrollment tokens");
+  const [opener] = await screen.findAllByRole("button", {
+    name: "Create token",
+  });
+  await act(async () => {
+    fireEvent.click(opener!);
+  });
+  const dialog = await screen.findByRole("dialog", {
+    name: "Create an enrollment token",
+  });
+  const lifetime = within(dialog).getByRole("combobox", {
+    name: "Expires after",
+  });
+  expect(lifetime.textContent).toContain("1 hour");
+
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Create token" }),
+    );
+  });
+  await waitFor(() => expect(held.calls.CreateEnrollmentToken).toHaveLength(1));
+  expect(held.calls.CreateEnrollmentToken![0]!.input).toMatchObject({
+    ttl: { seconds: 3600n },
+  });
+  const submit = within(dialog).getByRole("button", {
+    name: "Create token",
+  }) as HTMLButtonElement;
+  expect(submit.disabled).toBe(true);
+  expect(
+    lifetime.matches(":disabled") ||
+      lifetime.getAttribute("aria-disabled") === "true",
+  ).toBe(true);
+
+  // The locked picker cannot change to another lifetime while the one-hour
+  // request is pending.
+  await act(async () => {
+    fireEvent.click(lifetime);
+  });
+  await settle(60);
+  expect(screen.queryByRole("option", { name: "24 hours" })).toBeNull();
+  expect(lifetime.textContent).toContain("1 hour");
+
+  await act(async () => {
+    held.calls.CreateEnrollmentToken![0]!.settle();
+  });
+  await settle(100);
+  expect(held.calls.CreateEnrollmentToken).toHaveLength(1);
+  expect(held.calls.CreateEnrollmentToken![0]!.input).toMatchObject({
+    ttl: { seconds: 3600n },
+  });
+  const result = await screen.findByRole("dialog", {
+    name: "Your new enrollment token",
+  });
+  expect(within(result).getByText(secret)).toBeTruthy();
 });

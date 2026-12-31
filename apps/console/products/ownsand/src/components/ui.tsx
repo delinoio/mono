@@ -727,7 +727,11 @@ export function FormDialog({
    */
   onSubmit: (opening: DialogOpening) => Promise<unknown>;
   onOpenChange: (open: boolean) => void;
-  children: ReactNode;
+  /**
+   * The form fields, or a function of `{ pending }` so a field that must not
+   * change while the submission runs can pass it to its `disabled` state.
+   */
+  children: ReactNode | ((state: { pending: boolean }) => ReactNode);
 }) {
   const { t } = useI18n();
   const [error, setError] = useState<unknown>();
@@ -783,7 +787,7 @@ export function FormDialog({
           <DialogDescription>{description}</DialogDescription>
         ) : null}
         <form className="form" onSubmit={submit} noValidate>
-          {children}
+          {typeof children === "function" ? children({ pending }) : children}
           {error !== undefined ? <ErrorNotice error={error} /> : null}
           <DialogActions>
             <DialogClose>{t("common.cancel")}</DialogClose>

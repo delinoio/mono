@@ -416,17 +416,20 @@ export function EnrollmentTokensPage() {
           setToken(issuedToken);
         }}
       >
-        <Select
-          label={t("enrollmentTokens.createDialog.expiresAfter")}
-          value={ttl}
-          onValueChange={(v) => v && setTtl(v)}
-        >
-          {TTL_HOURS.map((h) => (
-            <SelectOption key={h} value={String(h)}>
-              {i18n.plural("enrollmentTokens.createDialog.hours", h)}
-            </SelectOption>
-          ))}
-        </Select>
+        {({ pending }) => (
+          <Select
+            label={t("enrollmentTokens.createDialog.expiresAfter")}
+            value={ttl}
+            disabled={pending}
+            onValueChange={(v) => v && setTtl(v)}
+          >
+            {TTL_HOURS.map((h) => (
+              <SelectOption key={h} value={String(h)}>
+                {i18n.plural("enrollmentTokens.createDialog.hours", h)}
+              </SelectOption>
+            ))}
+          </Select>
+        )}
       </FormDialog>
       <SecretDialog
         title={t("enrollmentTokens.secret.title")}
