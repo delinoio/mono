@@ -1314,6 +1314,45 @@ test("labels each workflow in the list with every configured trigger", async () 
   expect(label("Neither")).toBe(`${goal} · ${manual}`);
 });
 
+test("distinguishes same-name workflows in the library by their workflow ID", async () => {
+  const workflows = [
+    {
+      workflowId: "0193a000-0000-7000-8000-000000000001",
+      name: "Synthetic Workflow",
+      mode: Mode.GOAL,
+      intervalSeconds: 3600,
+    },
+    {
+      workflowId: "0193a000-0000-7000-8000-000000000002",
+      name: "Synthetic Workflow",
+      mode: Mode.GOAL,
+      intervalSeconds: 3600,
+    },
+  ];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByRole("heading", { name: "Synthetic Workflow" });
+  const library = screen.getByRole("navigation", {
+    name: messages.workflows,
+  });
+  const buttons = within(library).getAllByRole("button", {
+    name: /Synthetic Workflow/,
+  });
+  expect(buttons).toHaveLength(workflows.length);
+  for (const workflow of workflows) {
+    const button = within(library).getByRole("button", {
+      name: new RegExp(workflow.workflowId),
+    });
+    expect(button.getAttribute("title")).toBe(workflow.workflowId);
+    expect(within(button).getByText(workflow.workflowId)).toBeTruthy();
+  }
+  expect(new Set(buttons.map((button) => button.textContent)).size).toBe(
+    workflows.length,
+  );
+});
+
 test.each(registry.locales.map((locale) => locale.lang))(
   "keeps the manual and event trigger labels distinct in %s",
   (lang) => {

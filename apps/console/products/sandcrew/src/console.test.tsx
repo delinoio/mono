@@ -65,6 +65,7 @@ import {
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { create, isMessage } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
+import { shortIdText } from "delino-ui/short-id";
 import {
   focusManager,
   onlineManager,
@@ -96,6 +97,7 @@ import { ChatItemView } from "./components/chat-items.tsx";
 import { MAX_AUTH_JSON_BYTES } from "./components/credentials.tsx";
 import { OrgContextProvider, OrgShell } from "./components/shell.tsx";
 import { AuthMode } from "./config.ts";
+import { formatTime } from "./format.ts";
 import { ChatItemKind, type PermissionItem } from "./transcript.ts";
 import {
   createMockTransport,
@@ -1362,6 +1364,71 @@ describe("session list", () => {
 
     expect(within(list).getByText(/teammate-a/)).toBeTruthy();
     expect(within(list).getByText(/teammate-b/)).toBeTruthy();
+  });
+
+  test("gives untitled session links their date and short ID with All sessions", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const entries = [
+      {
+        sessionId: "untitled-session-a",
+        createdAt: create(TimestampSchema, { seconds: 1798535700n }),
+      },
+      {
+        sessionId: "untitled-session-b",
+        createdAt: create(TimestampSchema, { seconds: 1798626600n }),
+      },
+    ];
+    const sessions = entries.map(({ sessionId, createdAt }) =>
+      create(SessionSchema, {
+        sessionId,
+        organizationId: ACME,
+        ownerUserId: MOCK_OTHER_USER,
+        label: "",
+        vendor: AgentVendor.CLAUDE_CODE,
+        state: SessionState.DISCONNECTED,
+        createdAt,
+      }),
+    );
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...args) {
+        const response = await base.unary(method, ...args);
+        if (method.name !== "ListSessions") return response;
+        return {
+          ...response,
+          message: {
+            ...(response.message as ListSessionsResponse),
+            sessions,
+            nextPageToken: "",
+          },
+        } as never;
+      },
+    };
+
+    renderConsole(`/orgs/${ACME}/sessions`, { transport });
+    await screen.findByRole("list", { name: "Sessions" });
+    await click(screen.getByRole("radio", { name: "All sessions" }));
+    const list = await screen.findByRole("list", { name: "Sessions" });
+    await waitFor(() =>
+      expect(
+        within(list).getAllByRole("link", { name: /^Untitled session/ }),
+      ).toHaveLength(2),
+    );
+
+    const links = within(list).getAllByRole("link", {
+      name: /^Untitled session/,
+    });
+    for (const { sessionId, createdAt } of entries) {
+      const label = links
+        .map((link) => link.getAttribute("aria-label") ?? "")
+        .find((value) => value.includes(shortIdText(sessionId)));
+      expect(label).toContain("Untitled session");
+      expect(label).toContain(formatTime(createdAt, "en"));
+      expect(label).toContain(MOCK_OTHER_USER);
+    }
+    expect(
+      new Set(links.map((link) => link.getAttribute("aria-label"))).size,
+    ).toBe(2);
   });
 
   test("shows changes missed before the list stream reconnects", async () => {
