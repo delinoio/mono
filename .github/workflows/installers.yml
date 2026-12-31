@@ -1,0 +1,40 @@
+name: Publish command installers
+on:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: command-installers-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: releases
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          # Include the version commit even on a retry of an earlier release.
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test and build the installers with the signed agent manifest
+        run: |
+          node --test scripts/ci/installers.test.mjs
+          scripts/ci/release-binaries.sh build-manifest-tool "$RUNNER_TEMP/tool/release-manifest"
+          node scripts/ci/installers/build.mjs "$RUNNER_TEMP/tool/release-manifest" "$RUNNER_TEMP"
+      - name: Publish and check the public scripts
+        env:
+          GET_R2_ACCOUNT_ID: ${{ secrets.GET_R2_ACCOUNT_ID }}
+          GET_R2_ACCESS_KEY_ID: ${{ secrets.GET_R2_ACCESS_KEY_ID }}
+          GET_R2_SECRET_ACCESS_KEY: ${{ secrets.GET_R2_SECRET_ACCESS_KEY }}
+        run: scripts/ci/installers/upload.sh "$RUNNER_TEMP/installers"

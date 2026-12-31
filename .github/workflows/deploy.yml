@@ -1460,6 +1460,13 @@ jobs:
           RELEASES_R2_BUCKET: ${{ secrets.RELEASES_R2_BUCKET }}
         run: scripts/ci/release-binaries.sh publish "$RUNNER_TEMP/assets" "$RUNNER_TEMP/manifests"
 
+  publish-installers:
+    needs: publish-binaries
+    if: ${{ !cancelled() && needs.publish-binaries.result == 'success' && vars.GET_INSTALLERS == 'true' }}
+    # Both forms use the caller's commit. Keep ./ for this reusable workflow
+    # until actionlint accepts $/, then remove the self-repository exception.
+    uses: ./.github/workflows/installers.yml # zizmor: ignore[self-repository]
+
   publish-gateway-image:
     name: Publish Gateway image
     needs: [plan, build-binaries, publish-binaries]
