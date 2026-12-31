@@ -2254,6 +2254,84 @@ test("shows the entire proposed batch before approval and sends JSON only to the
   );
 });
 
+test("brings a failed step action into view and keeps focus on its error", async () => {
+  let finish: (() => void) | undefined;
+  const steps = [
+    ...Array.from({ length: 18 }, (_, index) => ({
+      stepId: `step-${index + 1}`,
+      name: `Step ${index + 1}`,
+      kind: Kind.COMMAND,
+      status: Status.SUCCEEDED,
+    })),
+    {
+      stepId: "event",
+      name: "Wait for event",
+      kind: Kind.EVENT,
+      status: Status.WAITING,
+      payloadJson: '{"event":"build"}',
+    },
+  ];
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.WAITING,
+        steps,
+      },
+    }),
+    intervene: async () => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      throw new ConnectError("event delivery failed", Code.Internal);
+    },
+  });
+  const article = await screen.findByRole("article", {
+    name: /^19 Wait for event Event Waiting$/,
+  });
+  enter(messages.input, '{"ok":true}');
+  const send = within(article).getByRole("button", {
+    name: messages.send,
+  }) as HTMLButtonElement;
+  await waitFor(() => expect(send.disabled).toBe(false));
+  const scrolled: { target: Element; options?: ScrollIntoViewOptions }[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (
+    options?: ScrollIntoViewOptions,
+  ) {
+    scrolled.push({ target: this, options });
+  };
+  const previousBodyTabIndex = document.body.getAttribute("tabindex");
+  document.body.tabIndex = -1;
+  try {
+    send.focus();
+    fireEvent.click(send);
+    await waitFor(() => expect(finish).toBeDefined());
+    await waitFor(() => expect(send.disabled).toBe(true));
+    // Model the browser leaving disabled Send event and dropping focus to the body.
+    document.body.focus();
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => finish?.());
+
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("event delivery failed");
+    const errorArea = error.closest("div[tabindex='-1']");
+    expect(errorArea).not.toBeNull();
+    expect(document.activeElement).toBe(errorArea);
+    expect(scrolled).toContainEqual({
+      target: errorArea,
+      options: { block: "nearest" },
+    });
+    expect(send.disabled).toBe(false);
+  } finally {
+    Element.prototype.scrollIntoView = original;
+    if (previousBodyTabIndex === null)
+      document.body.removeAttribute("tabindex");
+    else document.body.setAttribute("tabindex", previousBodyTabIndex);
+  }
+});
+
 test("searching earlier memory never changes the base revision of an edit", async () => {
   let saved: SaveMemoryRequest | undefined;
   mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {

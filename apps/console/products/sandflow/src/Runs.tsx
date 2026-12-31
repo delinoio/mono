@@ -435,6 +435,23 @@ export function Timeline({
       await client.invalidateQueries();
     },
   });
+  const actionErrorArea = useRef<HTMLDivElement>(null);
+  const revealedActionError = useRef<Error>(null);
+  // An action control disables while its request is pending, so the browser
+  // drops focus to the body. On failure, focus the error and scroll only as
+  // far as needed, so a long timeline cannot hide the result off-screen.
+  useEffect(() => {
+    if (
+      !visible ||
+      !action.error ||
+      revealedActionError.current === action.error ||
+      !actionErrorArea.current
+    )
+      return;
+    revealedActionError.current = action.error;
+    actionErrorArea.current.focus({ preventScroll: true });
+    actionErrorArea.current.scrollIntoView({ block: "nearest" });
+  }, [visible, action.error]);
   const run = query.data?.run;
   if (!run)
     return query.isPending ? (
@@ -501,7 +518,11 @@ export function Timeline({
       <small>
         <code>{run.runId}</code> · <DateTime value={run.createdAt} />
       </small>
-      <Problem error={query.error ?? action.error} />
+      {(query.error || action.error) && (
+        <div ref={actionErrorArea} tabIndex={-1}>
+          <Problem error={query.error ?? action.error} />
+        </div>
+      )}
       <Failure error={run.error} announce={alerts.has("run")} />
       <Steps steps={run.steps} controls={controls} alerts={alerts} />
       {run.outputJson && (
