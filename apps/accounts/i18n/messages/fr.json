@@ -139,7 +139,7 @@
   "topUp.rejected": "La recharge a été refusée.",
   "topUp.retry": "Réessayer la recharge",
   "topUp.additional": "Faire une autre recharge",
-  "topUp.review": "Vérifier la recharge de {amount} du {time}",
+  "topUp.review": "Vérifier la recharge de {amount} du {time} (référence {reference})",
   "topUp.accepted": "Paddle a accepté la recharge de {amount}. Le crédit s’affiche dès que le paiement est confirmé.",
   "subscription.title": "Abonnement",
   "subscription.loading": "Chargement de l’abonnement",

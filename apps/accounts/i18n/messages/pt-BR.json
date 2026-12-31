@@ -139,7 +139,7 @@
   "topUp.rejected": "A recarga foi recusada.",
   "topUp.retry": "Tentar recarga novamente",
   "topUp.additional": "Fazer outra recarga",
-  "topUp.review": "Revisar a recarga de {amount} de {time}",
+  "topUp.review": "Revisar a recarga de {amount} de {time} (referência {reference})",
   "topUp.accepted": "A Paddle aceitou a recarga de {amount}. O crédito aparece quando o pagamento for confirmado.",
   "subscription.title": "Assinatura",
   "subscription.loading": "Carregando assinatura",

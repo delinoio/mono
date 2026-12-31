@@ -527,6 +527,82 @@ describe("manual top-up recovery", () => {
   });
 });
 
+describe("manual top-up review identifiers", () => {
+  test("distinguishes same-amount attempts submitted within a second and selects each by keyboard", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(FIXTURE);
+    await browser.evaluate(() => window.billingConfirmations.freezeClocks());
+    await screen.getByRole("button", "Top up", { exact: true }).click();
+    const dialog = screen.getByRole("dialog", "Top up credit");
+    const submit = dialog.getByRole("button", "Top up", { exact: true });
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      if (attempt > 1) {
+        await dialog.getByRole("button", "Make another top-up").click();
+      }
+      await browser.evaluate(() => {
+        window.billingConfirmations.failNextTopUp();
+        return null;
+      });
+      await submit.click();
+      await expect(dialog.getByRole("button", "Retry top-up")).toBeEnabled();
+    }
+    const requests = await browser.evaluate(() =>
+      window.billingConfirmations.topUpRequests(),
+    );
+    expect(requests).toHaveLength(3);
+    expect(new Set(requests.map(({ key }) => key)).size).toBe(3);
+    expect(requests.map(({ amount }) => amount)).toEqual([
+      "25000000",
+      "25000000",
+      "25000000",
+    ]);
+    const reviews = dialog.getByRole("button", {
+      name: /^Review 25,000 credits top-up from /,
+    });
+    await expect(reviews).toHaveCount(2);
+    const labels = await reviews.allTextContents();
+    expect(labels).toHaveLength(2);
+    expect(new Set(labels).size).toBe(2);
+    const references = [requests[0]!, requests[1]!].map(({ key }) =>
+      key.slice(-8).toUpperCase(),
+    );
+    expect(labels[0]).toContain(references[0]!);
+    expect(labels[1]).toContain(references[1]!);
+    const unlabeled = labels.map((label, index) =>
+      label.replace(`(reference ${references[index]!})`, "").trim(),
+    );
+    expect(unlabeled[0]).toBe(unlabeled[1]);
+
+    for (const [index, reference] of references.entries()) {
+      const review = dialog.getByRole("button", {
+        name: new RegExp(`\\(reference ${reference}\\)$`),
+      });
+      await expect(review).toHaveCount(1);
+      await review.focus();
+      await expect(review).toBeFocused();
+      await browser.keyboard.press("Enter");
+      // Selecting an attempt makes it current, so its review button disappears
+      // and the previously current attempt becomes reviewable.
+      await expect(review).toHaveCount(0);
+      await browser.evaluate(() => {
+        window.billingConfirmations.failNextTopUp();
+        return null;
+      });
+      await dialog.getByRole("button", "Retry top-up").click();
+      await expect(dialog.getByRole("button", "Retry top-up")).toBeEnabled();
+      const after = await browser.evaluate(() =>
+        window.billingConfirmations.topUpRequests(),
+      );
+      expect(after).toHaveLength(4 + index);
+      expect(after.at(-1)!.key).toBe(requests[index]!.key);
+    }
+    await expect(screen.getByRole("dialog", "Top up credit")).toBeVisible();
+  });
+});
+
 describe("dialog and drawer action rows", () => {
   // Measures each element matching the selector: whether it lies inside the
   // dialog panel and the viewport, whether a center hit test reaches it, and

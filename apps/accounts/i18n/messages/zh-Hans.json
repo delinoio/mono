@@ -139,7 +139,7 @@
   "topUp.rejected": "充值请求已被拒绝。",
   "topUp.retry": "重试充值",
   "topUp.additional": "再充值一笔",
-  "topUp.review": "查看 {time} 提交的 {amount} 充值",
+  "topUp.review": "查看 {time} 提交的 {amount} 充值（参考编号 {reference}）",
   "topUp.accepted": "Paddle 已受理 {amount} 的充值。付款确认后，额度将到账。",
   "subscription.title": "订阅",
   "subscription.loading": "正在加载订阅",

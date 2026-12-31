@@ -90,6 +90,15 @@ function unresolved(attempt: TopUpAttempt): boolean {
   );
 }
 
+/**
+ * Short visible identifier for one attempt, from the random tail of its
+ * idempotency key. Two attempts submitted in the same millisecond have
+ * distinct tails.
+ */
+function attemptReference(idempotencyKey: string): string {
+  return idempotencyKey.slice(-8).toUpperCase();
+}
+
 function isDefinitiveFailure(error: unknown, replay: boolean): boolean {
   if (!(error instanceof ConnectError)) return false;
   if (error.code === Code.FailedPrecondition) return true;
@@ -478,6 +487,7 @@ function TopUpForm({
                       dateStyle: "medium",
                       timeStyle: "medium",
                     }).format(submittedAt),
+                    reference: attemptReference(request.idempotencyKey),
                   })}
                 </Button>
               ))
