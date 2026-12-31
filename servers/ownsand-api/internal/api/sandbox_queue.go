@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"connectrpc.com/connect"
@@ -51,11 +52,34 @@ type queueEntry struct {
 	remainder       int16
 }
 
+// queueAllocations tracks locked device readings for one organization across
+// all pages of a poll. Each request runs in its own transaction. If capacity
+// is released between requests, let the next poll offer it to the front of
+// the queue first. A nil entry defers that device for the rest of this poll.
+type queueAllocations map[string]*pb.DeviceAllocation
+
+func (q queueAllocations) candidates(devices []scheduler.Device) []scheduler.Device {
+	return slices.DeleteFunc(devices, func(d scheduler.Device) bool {
+		prev, seen := q[d.ID]
+		now := d.Allocation
+		if seen && (prev == nil || now.GetVcpuTotalCount() < prev.GetVcpuTotalCount() ||
+			now.GetMemoryMib() < prev.GetMemoryMib() || now.GetDiskGib() < prev.GetDiskGib() ||
+			now.GetMacosGuestCount() < prev.GetMacosGuestCount()) {
+			q[d.ID] = nil
+			return true
+		}
+		q[d.ID] = now
+		return false
+	})
+}
+
 func (s *Service) pollQueue(ctx context.Context, period *lease.Period) error {
 	// Use a stable cursor: reservations and cancellations remove rows between
 	// pages. Release the query connection before opening each transaction.
 	const pageSize = 100
 	var cursor *queueEntry
+	var org string
+	var allocations queueAllocations
 	for {
 		query := `SELECT organization_id::text, sandbox_id::text, COALESCE(requested_device_id::text,''),
 			requested_host_os, requested_arch, priority, create_time, create_time_ns_remainder
@@ -81,8 +105,12 @@ func (s *Service) pollQueue(ctx context.Context, period *lease.Period) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			if e.org != org {
+				org = e.org
+				allocations = make(queueAllocations)
+			}
 			item, cancel := period.Context(ctx)
-			err := s.tryQueuedSandbox(item, period, e)
+			err := s.tryQueuedSandbox(item, period, e, allocations)
 			cancel()
 			if err != nil && ctx.Err() == nil {
 				s.Logger.WarnContext(ctx, "sandbox_queue_attempt_failed", slog.String("organization_id", e.org), slog.String("sandbox_id", e.id), slog.Any("error", err))
@@ -95,7 +123,7 @@ func (s *Service) pollQueue(ctx context.Context, period *lease.Period) error {
 	}
 }
 
-func (s *Service) tryQueuedSandbox(ctx context.Context, period *lease.Period, e queueEntry) error {
+func (s *Service) tryQueuedSandbox(ctx context.Context, period *lease.Period, e queueEntry, allocations queueAllocations) error {
 	var reserved *sandboxRow
 	var placement sandboxPlacement
 	var src *resolvedSource
@@ -134,7 +162,7 @@ func (s *Service) tryQueuedSandbox(ctx context.Context, period *lease.Period, e 
 				NetworkMode: sb.NetworkMode, BaseImage: sb.SourceBaseImage, AllowTestRuntime: s.AllowTestRuntimePlacement,
 				DeviceID: e.device, HostOS: e.host, Arch: e.arch,
 			}
-			placement, err = s.placeSandbox(ctx, tx, e.org, sb.MachineLineage, req, src)
+			placement, err = s.placeSandbox(ctx, tx, e.org, sb.MachineLineage, req, src, allocations)
 			var refusal *scheduler.Error
 			if errors.As(err, &refusal) || connect.CodeOf(err) == connect.CodeFailedPrecondition || connect.CodeOf(err) == connect.CodeNotFound {
 				return nil

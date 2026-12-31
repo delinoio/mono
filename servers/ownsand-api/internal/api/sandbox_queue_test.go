@@ -56,11 +56,27 @@ func TestSandboxPriorityQueue(t *testing.T) {
 			t.Fatalf("list: %v %v", page, err)
 		}
 	}
+	// Stop the worker after it has seen the first high-priority request
+	// blocked. Free the slot before it checks the second one in the same pass.
+	lock := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM sandboxes WHERE sandbox_id = $1 FOR UPDATE", next.SandboxId)
+	waitForBlockedFixtureQuery(t, env, "SELECT s.sandbox_id%", lock.Conn().PgConn().PID())
 	for _, sb := range []*pb.Sandbox{high, next, normal, low} {
 		if sb.State != pb.SandboxState_SANDBOX_STATE_QUEUED || sb.DeviceId != "" || sb.IdleDeadline != nil || !sb.QueueDeadline.AsTime().Equal(sb.CreateTime.AsTime().Add(24*time.Hour)) {
 			t.Fatal(sb)
 		}
-		if _, err := c.Sandbox.DeleteSandbox(ctx, connect.NewRequest(&pb.DeleteSandboxRequest{OrganizationId: org.ID, SandboxId: first.SandboxId})); err != nil {
+		if sb == high {
+			deleteSandboxAndWait(t, org, first.SandboxId)
+			finishFixtureLock(t, "release second queued request", lock.Rollback)
+			testenv.Eventually(t, "first queued reservation", func() bool {
+				if getSandbox(t, c, org.ID, high.SandboxId).State != pb.SandboxState_SANDBOX_STATE_QUEUED {
+					return true
+				}
+				if got := getSandbox(t, c, org.ID, next.SandboxId); got.State != pb.SandboxState_SANDBOX_STATE_QUEUED {
+					t.Fatalf("second high-priority sandbox jumped ahead: %v", got)
+				}
+				return false
+			})
+		} else if _, err := c.Sandbox.DeleteSandbox(ctx, connect.NewRequest(&pb.DeleteSandboxRequest{OrganizationId: org.ID, SandboxId: first.SandboxId})); err != nil {
 			t.Fatal(err)
 		}
 		got := waitState(t, c, org.ID, sb.SandboxId, pb.SandboxState_SANDBOX_STATE_RUNNING)

@@ -186,7 +186,7 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		} else {
 			sreq.GuestOS = guestOfBaseImage(sreq.BaseImage)
 		}
-		placement, err = h.placeSandbox(ctx, tx, orgID, lineage, sreq, src)
+		placement, err = h.placeSandbox(ctx, tx, orgID, lineage, sreq, src, nil)
 		state := ownsandv1.SandboxState_SANDBOX_STATE_CREATING
 		var deviceID any = placement.DeviceID
 		var filters *ownsandv1.Placement
@@ -315,7 +315,7 @@ type sandboxPlacement struct {
 	limits *ownsandv1.DeviceLimits
 }
 
-func (h *Service) placeSandbox(ctx context.Context, tx pgx.Tx, orgID, lineage string, req scheduler.Request, src *resolvedSource) (sandboxPlacement, error) {
+func (h *Service) placeSandbox(ctx context.Context, tx pgx.Tx, orgID, lineage string, req scheduler.Request, src *resolvedSource, allocations queueAllocations) (sandboxPlacement, error) {
 	devices, err := h.placementDevices(ctx, tx, orgID, lineage)
 	if err != nil {
 		return sandboxPlacement{}, err
@@ -327,6 +327,9 @@ func (h *Service) placeSandbox(ctx context.Context, tx pgx.Tx, orgID, lineage st
 			return sandboxPlacement{}, err
 		}
 		req.Snapshot = placementSnapshot(src)
+	}
+	if allocations != nil {
+		devices = allocations.candidates(devices)
 	}
 	decision, err := scheduler.Place(req, devices, h.now())
 	if err != nil {
