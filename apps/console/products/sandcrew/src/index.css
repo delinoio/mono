@@ -414,7 +414,9 @@ h2 {
 }
 
 .list-main > .list-title,
-.list-link > .list-title {
+.list-main > .muted,
+.list-link > .list-title,
+.notification-origin {
   overflow-wrap: anywhere;
 }
 

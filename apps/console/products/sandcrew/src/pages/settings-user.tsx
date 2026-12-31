@@ -553,10 +553,14 @@ function NotificationsSection({
                       {t("notifications.added", {
                         time: formatTime(s.createdAt, lang),
                       })}
-                      {s.endpointOrigin ? ` · ${s.endpointOrigin}` : ""}
                       {" · "}
                       <ShortId id={s.pushSubscriptionId} />
                     </span>
+                    {s.endpointOrigin ? (
+                      <span className="muted notification-origin">
+                        {s.endpointOrigin}
+                      </span>
+                    ) : null}
                   </div>
                   <Button
                     size={ButtonSize.Small}
@@ -591,8 +595,15 @@ function NotificationsSection({
                 {t("notifications.added", {
                   time: formatTime(deleting.createdAt, lang),
                 })}
-                {deleting.endpointOrigin ? ` · ${deleting.endpointOrigin}` : ""}
               </span>
+              {deleting.endpointOrigin ? (
+                <>
+                  <br />
+                  <span className="muted notification-origin">
+                    {deleting.endpointOrigin}
+                  </span>
+                </>
+              ) : null}
             </>
           )
         }
