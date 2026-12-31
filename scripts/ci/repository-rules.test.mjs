@@ -1086,6 +1086,67 @@ test("only a comment in the first five lines is an SPDX header", (t) => {
   );
 });
 
+test("SQL and Python source files carry the license zone header", (t) => {
+  const project = "# Demo\n\n`apps/demo/`, `internal/util/`, `servers/api/`.\n";
+  const missing = fixture(t, {
+    "apps/demo/query.sql": "SELECT 1;\n",
+    "apps/demo/tool.py": "print('ok')\n",
+    "apps/demo/wrong.sql":
+      "-- SPDX-License-Identifier: FSL-1.1-ALv2\nSELECT 1;\n",
+    "apps/demo/wrong.py": "# SPDX-License-Identifier: FSL-1.1-ALv2\n",
+    "servers/api/migration.sql": "-- +goose Up\nSELECT 1;\n",
+    "docs/project-demo.md": project,
+  });
+  assert.deepEqual(rulesOf(missing).sort(), [
+    `${RuleKind.SpdxHeader} apps/demo/query.sql`,
+    `${RuleKind.SpdxHeader} apps/demo/tool.py`,
+    `${RuleKind.SpdxHeader} apps/demo/wrong.py`,
+    `${RuleKind.SpdxHeader} apps/demo/wrong.sql`,
+    `${RuleKind.SpdxHeader} servers/api/migration.sql`,
+  ]);
+
+  const correct = fixture(t, {
+    "apps/demo/line.sql": "-- SPDX-License-Identifier: Apache-2.0\nSELECT 1;\n",
+    "apps/demo/block.sql":
+      "/* SPDX-License-Identifier: Apache-2.0 */\nSELECT 1;\n",
+    "apps/demo/script.py":
+      "#!/usr/bin/env python3\n# SPDX-License-Identifier: Apache-2.0\n",
+    "servers/api/migration.sql":
+      "-- SPDX-License-Identifier: FSL-1.1-ALv2\n-- +goose Up\nSELECT 1;\n",
+    "docs/project-demo.md": project,
+  });
+  assert.deepEqual(rulesOf(correct), []);
+});
+
+test("SQL and Python literals do not provide an SPDX header", (t) => {
+  const marker = "SPDX-License-Identifier: Apache-2.0";
+  const root = fixture(t, {
+    "apps/demo/string.sql": `SELECT '-- ${marker}';\n`,
+    "apps/demo/identifier.sql": `SELECT "-- ${marker}";\n`,
+    "apps/demo/dollar.sql": `SELECT $tag$-- ${marker}$tag$;\n`,
+    "apps/demo/late.sql": `\n\n\n\n\n-- ${marker}\n`,
+    "apps/demo/string.py": `value = "# ${marker}"\n`,
+    "apps/demo/triple.py": `"""# ${marker}"""\n`,
+    "apps/demo/raw.py": `value = r"# ${marker}"\n`,
+    "apps/demo/format.py": `value = f"# ${marker}"\n`,
+    "apps/demo/late.py": `\n\n\n\n\n# ${marker}\n`,
+  });
+  assert.deepEqual(
+    rulesOf(root).sort(),
+    [
+      "dollar.sql",
+      "format.py",
+      "identifier.sql",
+      "late.py",
+      "late.sql",
+      "raw.py",
+      "string.py",
+      "string.sql",
+      "triple.py",
+    ].map((name) => `${RuleKind.SpdxHeader} apps/demo/${name}`),
+  );
+});
+
 test("Objective-C and C header files carry the license zone header", (t) => {
   const directory = "cmds/ownsand-agent/internal/imagebuild";
   const project =
@@ -1272,40 +1333,40 @@ test("money fields are int64 micro-USD", (t) => {
     "protos/delino/demo/v1/demo.proto":
       "// SPDX-License-Identifier: Apache-2.0\nmessage M {\n  int64 amount_usd_micros = 1;\n  double price_usd = 2;\n  int32 cap_usd_micros = 3;\n}\n",
     "servers/api/schema.sql":
-      "CREATE TABLE t (\n  amount_usd_micros bigint NOT NULL,\n  fee_usd numeric(10, 2),\n  CHECK (amount_usd_micros is not null)\n);\n",
+      "-- SPDX-License-Identifier: FSL-1.1-ALv2\nCREATE TABLE t (\n  amount_usd_micros bigint NOT NULL,\n  fee_usd numeric(10, 2),\n  CHECK (amount_usd_micros is not null)\n);\n",
     "docs/project-demo.md":
       "# Demo\n\n`apps/demo/`, `internal/util/`, `protos/delino/demo/`, `servers/api/`.\n",
   });
   assert.deepEqual(rulesOf(root).sort(), [
     `${RuleKind.MoneyField} protos/delino/demo/v1/demo.proto:4`,
     `${RuleKind.MoneyField} protos/delino/demo/v1/demo.proto:5`,
-    `${RuleKind.MoneyField} servers/api/schema.sql:3`,
+    `${RuleKind.MoneyField} servers/api/schema.sql:4`,
   ]);
 });
 
 test("SQL money columns with a string type are reported", (t) => {
   const root = fixture(t, {
     "servers/api/schema.sql":
-      "CREATE TABLE t (\n  a_usd_micros TEXT,\n  b_usd_micros varchar(20),\n  c_usd_micros character varying,\n  d_usd_micros CHAR(8),\n  e_usd_micros /* micro-USD */ text,\n  note TEXT, f_usd_micros BIGINT,\n  currency text DEFAULT 'usd'\n);\n",
+      "-- SPDX-License-Identifier: FSL-1.1-ALv2\nCREATE TABLE t (\n  a_usd_micros TEXT,\n  b_usd_micros varchar(20),\n  c_usd_micros character varying,\n  d_usd_micros CHAR(8),\n  e_usd_micros /* micro-USD */ text,\n  note TEXT, f_usd_micros BIGINT,\n  currency text DEFAULT 'usd'\n);\n",
     "servers/api/queries.sql":
-      "-- total_usd text is prose, not a column.\n/* total_usd text\n   total_usd numeric */\nSELECT sum(amount_usd_micros)::text, CAST(fee_usd_micros AS text) FROM t;\nSELECT '--', g_usd_micros text;\n",
+      "-- SPDX-License-Identifier: FSL-1.1-ALv2\n-- total_usd text is prose, not a column.\n/* total_usd text\n   total_usd numeric */\nSELECT sum(amount_usd_micros)::text, CAST(fee_usd_micros AS text) FROM t;\nSELECT '--', g_usd_micros text;\n",
     "docs/project-demo.md":
       "# Demo\n\n`apps/demo/`, `internal/util/`, `servers/api/`.\n",
   });
   assert.deepEqual(rulesOf(root).sort(), [
-    `${RuleKind.MoneyField} servers/api/queries.sql:5`,
-    `${RuleKind.MoneyField} servers/api/schema.sql:2`,
+    `${RuleKind.MoneyField} servers/api/queries.sql:6`,
     `${RuleKind.MoneyField} servers/api/schema.sql:3`,
     `${RuleKind.MoneyField} servers/api/schema.sql:4`,
     `${RuleKind.MoneyField} servers/api/schema.sql:5`,
     `${RuleKind.MoneyField} servers/api/schema.sql:6`,
+    `${RuleKind.MoneyField} servers/api/schema.sql:7`,
   ]);
 });
 
 test("every SQL money column is checked, whatever the line layout", (t) => {
   const root = fixture(t, {
     "servers/api/schema.sql":
-      "CREATE TABLE wallet (balance_usd_micros BIGINT, fee_usd NUMERIC, tax_usd_micros INT);\nCREATE TABLE ok (a_usd_micros BIGINT, b_usd_micros int8);\nCREATE TABLE split (\n  c_usd\n    NUMERIC,\n  d_usd_micros DOUBLE\n    PRECISION\n);\n",
+      "-- SPDX-License-Identifier: FSL-1.1-ALv2\nCREATE TABLE wallet (balance_usd_micros BIGINT, fee_usd NUMERIC, tax_usd_micros INT);\nCREATE TABLE ok (a_usd_micros BIGINT, b_usd_micros int8);\nCREATE TABLE split (\n  c_usd\n    NUMERIC,\n  d_usd_micros DOUBLE\n    PRECISION\n);\n",
     "docs/project-demo.md":
       "# Demo\n\n`apps/demo/`, `internal/util/`, `servers/api/`.\n",
   });
@@ -1314,17 +1375,18 @@ test("every SQL money column is checked, whatever the line layout", (t) => {
       ({ path, message }) => `${path} ${message.split(":")[0]}`,
     ),
     [
-      "servers/api/schema.sql:1 fee_usd",
-      "servers/api/schema.sql:1 tax_usd_micros",
-      "servers/api/schema.sql:4 c_usd",
-      "servers/api/schema.sql:6 d_usd_micros",
+      "servers/api/schema.sql:2 fee_usd",
+      "servers/api/schema.sql:2 tax_usd_micros",
+      "servers/api/schema.sql:5 c_usd",
+      "servers/api/schema.sql:7 d_usd_micros",
     ],
   );
 });
 
 test("only the legacy server migrations may have a goose down section", (t) => {
   const migrations = "servers/sandrun-api/internal/db/migrations";
-  const withDown = "-- +goose Up\nSELECT 1;\n\n-- +goose Down\nSELECT 2;\n";
+  const header = "-- SPDX-License-Identifier: FSL-1.1-ALv2\n";
+  const withDown = `${header}-- +goose Up\nSELECT 1;\n\n-- +goose Down\nSELECT 2;\n`;
   const root = fixture(t, {
     "docs/project-demo.md":
       "# Demo\n\nOwns `apps/demo/`, `internal/util/` and `servers/sandrun-api/`.\n",
@@ -1332,18 +1394,16 @@ test("only the legacy server migrations may have a goose down section", (t) => {
       LegacyGooseDownMigrations.map((path) => [path, withDown]),
     ),
     // Only a whole annotation line starts a down section.
-    [`${migrations}/00090_up_only.sql`]:
-      "-- +goose Up\n-- This file has no +goose Down section.\nSELECT 1;\n",
+    [`${migrations}/00090_up_only.sql`]: `${header}-- +goose Up\n-- This file has no +goose Down section.\nSELECT 1;\n`,
     [`${migrations}/00091_down.sql`]: withDown,
     // goose also reads these spellings as a down annotation.
-    [`${migrations}/00092_spelling.sql`]:
-      "--+goose Up\r\nSELECT 1;\r\n--+goose  down \r\nSELECT 2;\r\n",
+    [`${migrations}/00092_spelling.sql`]: `${header}--+goose Up\r\nSELECT 1;\r\n--+goose  down \r\nSELECT 2;\r\n`,
     // Outside a migrations directory goose does not read the file.
     "servers/sandrun-api/internal/db/query.sql": withDown,
   });
   assert.deepEqual(rulesOf(root), [
-    `${RuleKind.GooseDownSection} ${migrations}/00091_down.sql:4`,
-    `${RuleKind.GooseDownSection} ${migrations}/00092_spelling.sql:3`,
+    `${RuleKind.GooseDownSection} ${migrations}/00091_down.sql:5`,
+    `${RuleKind.GooseDownSection} ${migrations}/00092_spelling.sql:4`,
   ]);
 });
 

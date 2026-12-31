@@ -16,6 +16,8 @@ const Language = Object.freeze({
   Proto: Symbol("proto"),
   Css: Symbol("css"),
   Shell: Symbol("shell"),
+  Sql: Symbol("sql"),
+  Python: Symbol("python"),
 });
 
 const LanguageByExtension = new Map([
@@ -33,6 +35,8 @@ const LanguageByExtension = new Map([
   [".proto", Language.Proto],
   [".css", Language.Css],
   [".sh", Language.Shell],
+  [".sql", Language.Sql],
+  [".py", Language.Python],
 ]);
 
 // The position after the line that `start` is on, without the line break.
@@ -640,6 +644,185 @@ function scanScript(state, start, { inBraces = false } = {}) {
   return text.length;
 }
 
+// SQL.
+
+const SqlIdentifierCharPattern = /[\p{ID_Continue}$]/u;
+const SqlDollarQuotePattern = /\$(?:[\p{ID_Start}_][\p{ID_Continue}]*)?\$/uy;
+
+// An `E'...'` string is the one SQL string literal where a backslash escapes
+// the next character. Standard string literals escape a quote by doubling it.
+function opensSqlEscapedString(text, quoteIndex) {
+  const prefix = quoteIndex - 1;
+  if (
+    prefix < 0 ||
+    (text[prefix] !== "e" && text[prefix] !== "E") ||
+    (prefix > 0 && SqlIdentifierCharPattern.test(text[prefix - 1]))
+  )
+    return false;
+  return true;
+}
+
+function skipSqlQuoted(text, start, { backslash = false } = {}) {
+  const quote = text[start];
+  let index = start + 1;
+  while (index < text.length) {
+    const char = text[index];
+    if (backslash && char === "\\") index += 2;
+    else if (char === quote) {
+      if (text[index + 1] === quote) index += 2;
+      else return index + 1;
+    } else index += 1;
+  }
+  return text.length;
+}
+
+function skipSqlDollarQuote(text, start, delimiter) {
+  const end = text.indexOf(delimiter, start + delimiter.length);
+  return end === -1 ? text.length : end + delimiter.length;
+}
+
+function scanSql(text, ranges) {
+  let index = 0;
+  while (index < text.length) {
+    const char = text[index];
+    if (text.startsWith("--", index)) {
+      index = skipLineComment(text, index, ranges);
+    } else if (text.startsWith("/*", index)) {
+      index = skipBlockComment(text, index, ranges, { nested: true });
+    } else if (char === "'" || char === '"') {
+      index = skipSqlQuoted(text, index, {
+        backslash: char === "'" && opensSqlEscapedString(text, index),
+      });
+    } else if (char === "$") {
+      const delimiter =
+        index === 0 || !SqlIdentifierCharPattern.test(text[index - 1])
+          ? matchAt(SqlDollarQuotePattern, text, index)?.[0]
+          : undefined;
+      index = delimiter
+        ? skipSqlDollarQuote(text, index, delimiter)
+        : index + 1;
+    } else {
+      index += 1;
+    }
+  }
+}
+
+// Python.
+
+const PythonStringPrefixPattern = /^[rubf]{1,2}$/i;
+const PythonIdentifierCharPattern = /[\p{ID_Continue}]/u;
+
+// Whether the string literal that opens at `quoteIndex` is an f-string. A
+// prefix letter that continues an identifier is not a string prefix.
+function opensPythonFString(text, quoteIndex) {
+  for (const length of [2, 1]) {
+    const start = quoteIndex - length;
+    if (start < 0) continue;
+    const prefix = text.slice(start, quoteIndex);
+    if (
+      PythonStringPrefixPattern.test(prefix) &&
+      (start === 0 || !PythonIdentifierCharPattern.test(text[start - 1]))
+    )
+      return /f/i.test(prefix);
+  }
+  return false;
+}
+
+function skipPythonEscape(text, start) {
+  if (text[start + 1] === "\r" && text[start + 2] === "\n") return start + 3;
+  return start + 2;
+}
+
+// Scans the replacement field of an f-string, after its `{`, and returns the
+// position after its closing `}`. A top-level `:` switches to the format spec,
+// where `#` is a literal character, and fields inside the format spec are
+// replacement fields again.
+function scanPythonField(text, start, ranges) {
+  const stack = [];
+  let index = start;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === "#") {
+      index = skipLineComment(text, index, ranges);
+    } else if (char === "'" || char === '"') {
+      index = skipPythonString(text, index, ranges);
+    } else if (char === "(" || char === "[" || char === "{") {
+      stack.push(char === "(" ? ")" : char === "[" ? "]" : "}");
+      index += 1;
+    } else if (char === ")" || char === "]" || char === "}") {
+      if (stack.length > 0) {
+        if (stack.at(-1) === char) stack.pop();
+        index += 1;
+      } else if (char === "}") {
+        return index + 1;
+      } else {
+        index += 1;
+      }
+    } else if (char === ":" && stack.length === 0) {
+      return scanPythonFormatSpec(text, index + 1, ranges);
+    } else {
+      index += 1;
+    }
+  }
+  return text.length;
+}
+
+function scanPythonFormatSpec(text, start, ranges) {
+  let index = start;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === "}") return index + 1;
+    if (char === "{") {
+      if (text[index + 1] === "{") index += 2;
+      else index = scanPythonField(text, index + 1, ranges);
+    } else {
+      index += 1;
+    }
+  }
+  return text.length;
+}
+
+function skipPythonString(text, start, ranges) {
+  const quote = text[start];
+  const triple = text.startsWith(quote.repeat(3), start);
+  const delimiter = triple ? quote.repeat(3) : quote;
+  const formatted = opensPythonFString(text, start);
+  let index = start + delimiter.length;
+  while (index < text.length) {
+    const char = text[index];
+    if (text.startsWith(delimiter, index)) return index + delimiter.length;
+    if (char === "\\") {
+      // A backslash escapes a quote in an f-string literal, but it does not
+      // escape a replacement-field brace.
+      index =
+        formatted && text[index + 1] === "{"
+          ? index + 1
+          : skipPythonEscape(text, index);
+    } else if (formatted && char === "{") {
+      index =
+        text[index + 1] === "{"
+          ? index + 2
+          : scanPythonField(text, index + 1, ranges);
+    } else if (!triple && (char === "\n" || char === "\r")) {
+      return index;
+    } else {
+      index += 1;
+    }
+  }
+  return text.length;
+}
+
+function scanPython(text, ranges) {
+  let index = 0;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === "#") index = skipLineComment(text, index, ranges);
+    else if (char === "'" || char === '"')
+      index = skipPythonString(text, index, ranges);
+    else index += 1;
+  }
+}
+
 // The comment text of each line that has a comment, by 1-based line number.
 // The extension selects the language; an unknown extension has no comments.
 export function commentLines(text, extension) {
@@ -658,6 +841,10 @@ export function commentLines(text, extension) {
       notElements: new Set(),
     };
     scanScript(state, text.startsWith("#!") ? lineEnd(text, 0) : 0);
+  } else if (language === Language.Sql) {
+    scanSql(text, ranges);
+  } else if (language === Language.Python) {
+    scanPython(text, ranges);
   } else if (language !== undefined) {
     scanPlain(text, language, ranges);
   }
