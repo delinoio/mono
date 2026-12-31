@@ -639,6 +639,159 @@ func (ApiKeyState) EnumDescriptor() ([]byte, []int) {
 	return file_delino_sandcrew_v1_common_proto_rawDescGZIP(), []int{10}
 }
 
+type Arch int32
+
+const (
+	Arch_ARCH_UNSPECIFIED Arch = 0
+	Arch_ARCH_AMD64       Arch = 1
+	Arch_ARCH_ARM64       Arch = 2
+)
+
+// Enum value maps for Arch.
+var (
+	Arch_name = map[int32]string{
+		0: "ARCH_UNSPECIFIED",
+		1: "ARCH_AMD64",
+		2: "ARCH_ARM64",
+	}
+	Arch_value = map[string]int32{
+		"ARCH_UNSPECIFIED": 0,
+		"ARCH_AMD64":       1,
+		"ARCH_ARM64":       2,
+	}
+)
+
+func (x Arch) Enum() *Arch {
+	p := new(Arch)
+	*p = x
+	return p
+}
+
+func (x Arch) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Arch) Descriptor() protoreflect.EnumDescriptor {
+	return file_delino_sandcrew_v1_common_proto_enumTypes[11].Descriptor()
+}
+
+func (Arch) Type() protoreflect.EnumType {
+	return &file_delino_sandcrew_v1_common_proto_enumTypes[11]
+}
+
+func (x Arch) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Arch.Descriptor instead.
+func (Arch) EnumDescriptor() ([]byte, []int) {
+	return file_delino_sandcrew_v1_common_proto_rawDescGZIP(), []int{11}
+}
+
+type SandboxPriority int32
+
+const (
+	SandboxPriority_SANDBOX_PRIORITY_UNSPECIFIED SandboxPriority = 0
+	SandboxPriority_SANDBOX_PRIORITY_LOW         SandboxPriority = 1
+	SandboxPriority_SANDBOX_PRIORITY_NORMAL      SandboxPriority = 2
+	SandboxPriority_SANDBOX_PRIORITY_HIGH        SandboxPriority = 3
+)
+
+// Enum value maps for SandboxPriority.
+var (
+	SandboxPriority_name = map[int32]string{
+		0: "SANDBOX_PRIORITY_UNSPECIFIED",
+		1: "SANDBOX_PRIORITY_LOW",
+		2: "SANDBOX_PRIORITY_NORMAL",
+		3: "SANDBOX_PRIORITY_HIGH",
+	}
+	SandboxPriority_value = map[string]int32{
+		"SANDBOX_PRIORITY_UNSPECIFIED": 0,
+		"SANDBOX_PRIORITY_LOW":         1,
+		"SANDBOX_PRIORITY_NORMAL":      2,
+		"SANDBOX_PRIORITY_HIGH":        3,
+	}
+)
+
+func (x SandboxPriority) Enum() *SandboxPriority {
+	p := new(SandboxPriority)
+	*p = x
+	return p
+}
+
+func (x SandboxPriority) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SandboxPriority) Descriptor() protoreflect.EnumDescriptor {
+	return file_delino_sandcrew_v1_common_proto_enumTypes[12].Descriptor()
+}
+
+func (SandboxPriority) Type() protoreflect.EnumType {
+	return &file_delino_sandcrew_v1_common_proto_enumTypes[12]
+}
+
+func (x SandboxPriority) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SandboxPriority.Descriptor instead.
+func (SandboxPriority) EnumDescriptor() ([]byte, []int) {
+	return file_delino_sandcrew_v1_common_proto_rawDescGZIP(), []int{12}
+}
+
+type ExecutorKind int32
+
+const (
+	ExecutorKind_EXECUTOR_KIND_UNSPECIFIED    ExecutorKind = 0
+	ExecutorKind_EXECUTOR_KIND_SANDRUN        ExecutorKind = 1
+	ExecutorKind_EXECUTOR_KIND_OWNSAND_DIRECT ExecutorKind = 2
+	ExecutorKind_EXECUTOR_KIND_OWNSAND_ATTACH ExecutorKind = 3
+)
+
+// Enum value maps for ExecutorKind.
+var (
+	ExecutorKind_name = map[int32]string{
+		0: "EXECUTOR_KIND_UNSPECIFIED",
+		1: "EXECUTOR_KIND_SANDRUN",
+		2: "EXECUTOR_KIND_OWNSAND_DIRECT",
+		3: "EXECUTOR_KIND_OWNSAND_ATTACH",
+	}
+	ExecutorKind_value = map[string]int32{
+		"EXECUTOR_KIND_UNSPECIFIED":    0,
+		"EXECUTOR_KIND_SANDRUN":        1,
+		"EXECUTOR_KIND_OWNSAND_DIRECT": 2,
+		"EXECUTOR_KIND_OWNSAND_ATTACH": 3,
+	}
+)
+
+func (x ExecutorKind) Enum() *ExecutorKind {
+	p := new(ExecutorKind)
+	*p = x
+	return p
+}
+
+func (x ExecutorKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ExecutorKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_delino_sandcrew_v1_common_proto_enumTypes[13].Descriptor()
+}
+
+func (ExecutorKind) Type() protoreflect.EnumType {
+	return &file_delino_sandcrew_v1_common_proto_enumTypes[13]
+}
+
+func (x ExecutorKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ExecutorKind.Descriptor instead.
+func (ExecutorKind) EnumDescriptor() ([]byte, []int) {
+	return file_delino_sandcrew_v1_common_proto_rawDescGZIP(), []int{13}
+}
+
 var File_delino_sandcrew_v1_common_proto protoreflect.FileDescriptor
 
 const file_delino_sandcrew_v1_common_proto_rawDesc = "" +
@@ -708,7 +861,23 @@ const file_delino_sandcrew_v1_common_proto_rawDesc = "" +
 	"\vApiKeyState\x12\x1d\n" +
 	"\x19API_KEY_STATE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14API_KEY_STATE_ACTIVE\x10\x01\x12\x19\n" +
-	"\x15API_KEY_STATE_REVOKED\x10\x02B?Z=github.com/delinoio/mono/protos/delino/sandcrew/v1;sandcrewv1b\x06proto3"
+	"\x15API_KEY_STATE_REVOKED\x10\x02*<\n" +
+	"\x04Arch\x12\x14\n" +
+	"\x10ARCH_UNSPECIFIED\x10\x00\x12\x0e\n" +
+	"\n" +
+	"ARCH_AMD64\x10\x01\x12\x0e\n" +
+	"\n" +
+	"ARCH_ARM64\x10\x02*\x85\x01\n" +
+	"\x0fSandboxPriority\x12 \n" +
+	"\x1cSANDBOX_PRIORITY_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14SANDBOX_PRIORITY_LOW\x10\x01\x12\x1b\n" +
+	"\x17SANDBOX_PRIORITY_NORMAL\x10\x02\x12\x19\n" +
+	"\x15SANDBOX_PRIORITY_HIGH\x10\x03*\x8c\x01\n" +
+	"\fExecutorKind\x12\x1d\n" +
+	"\x19EXECUTOR_KIND_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15EXECUTOR_KIND_SANDRUN\x10\x01\x12 \n" +
+	"\x1cEXECUTOR_KIND_OWNSAND_DIRECT\x10\x02\x12 \n" +
+	"\x1cEXECUTOR_KIND_OWNSAND_ATTACH\x10\x03B?Z=github.com/delinoio/mono/protos/delino/sandcrew/v1;sandcrewv1b\x06proto3"
 
 var (
 	file_delino_sandcrew_v1_common_proto_rawDescOnce sync.Once
@@ -722,7 +891,7 @@ func file_delino_sandcrew_v1_common_proto_rawDescGZIP() []byte {
 	return file_delino_sandcrew_v1_common_proto_rawDescData
 }
 
-var file_delino_sandcrew_v1_common_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
+var file_delino_sandcrew_v1_common_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
 var file_delino_sandcrew_v1_common_proto_goTypes = []any{
 	(AgentVendor)(0),            // 0: delino.sandcrew.v1.AgentVendor
 	(GuestOs)(0),                // 1: delino.sandcrew.v1.GuestOs
@@ -735,6 +904,9 @@ var file_delino_sandcrew_v1_common_proto_goTypes = []any{
 	(CredentialUpdateSource)(0), // 8: delino.sandcrew.v1.CredentialUpdateSource
 	(ProfileIneligibility)(0),   // 9: delino.sandcrew.v1.ProfileIneligibility
 	(ApiKeyState)(0),            // 10: delino.sandcrew.v1.ApiKeyState
+	(Arch)(0),                   // 11: delino.sandcrew.v1.Arch
+	(SandboxPriority)(0),        // 12: delino.sandcrew.v1.SandboxPriority
+	(ExecutorKind)(0),           // 13: delino.sandcrew.v1.ExecutorKind
 }
 var file_delino_sandcrew_v1_common_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -754,7 +926,7 @@ func file_delino_sandcrew_v1_common_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_sandcrew_v1_common_proto_rawDesc), len(file_delino_sandcrew_v1_common_proto_rawDesc)),
-			NumEnums:      11,
+			NumEnums:      14,
 			NumMessages:   0,
 			NumExtensions: 0,
 			NumServices:   0,

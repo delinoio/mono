@@ -21,6 +21,7 @@ import (
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/membership"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/metrics"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/notify"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/ownsand"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/secrets"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/transcripts"
@@ -54,6 +55,7 @@ type Service struct {
 	Directory *membership.Directory
 	DB        *db.DB
 	SandRun   sandrun.API
+	OwnSand   *ownsand.Client
 	Keys      *secrets.Keyring
 	Metrics   *metrics.Metrics
 	Uploader  *transcripts.ChunkUploader

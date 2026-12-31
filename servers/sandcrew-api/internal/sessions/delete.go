@@ -19,7 +19,7 @@ import (
 func (s *Service) Delete(ctx context.Context, cur *Session) error {
 	ctx = sandrun.WithOrigin(ctx, cur.Runtime.OriginClientID)
 	if !Terminal(cur.DevState) {
-		if err := s.deleteDev(ctx, cur.OwnerUserID, cur.OrganizationID, cur.DevSessionID); err != nil {
+		if err := s.deleteDev(ctx, cur.ExecutorKind, cur.OwnerUserID, cur.OrganizationID, cur.DevSessionID); err != nil {
 			return Upstream(err)
 		}
 	}

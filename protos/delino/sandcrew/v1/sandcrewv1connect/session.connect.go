@@ -96,7 +96,7 @@ type SessionServiceClient interface {
 	GetSession(context.Context, *connect.Request[v1.GetSessionRequest]) (*connect.Response[v1.GetSessionResponse], error)
 	// List sessions of the organization.
 	ListSessions(context.Context, *connect.Request[v1.ListSessionsRequest]) (*connect.Response[v1.ListSessionsResponse], error)
-	// Delete a session, its sandbox and its transcript, immediately and
+	// Delete a session, its owned sandbox and its transcript, immediately and
 	// permanently.
 	DeleteSession(context.Context, *connect.Request[v1.DeleteSessionRequest]) (*connect.Response[v1.DeleteSessionResponse], error)
 	// Send a user message. Resumes a paused session.
@@ -361,7 +361,7 @@ type SessionServiceHandler interface {
 	GetSession(context.Context, *connect.Request[v1.GetSessionRequest]) (*connect.Response[v1.GetSessionResponse], error)
 	// List sessions of the organization.
 	ListSessions(context.Context, *connect.Request[v1.ListSessionsRequest]) (*connect.Response[v1.ListSessionsResponse], error)
-	// Delete a session, its sandbox and its transcript, immediately and
+	// Delete a session, its owned sandbox and its transcript, immediately and
 	// permanently.
 	DeleteSession(context.Context, *connect.Request[v1.DeleteSessionRequest]) (*connect.Response[v1.DeleteSessionResponse], error)
 	// Send a user message. Resumes a paused session.

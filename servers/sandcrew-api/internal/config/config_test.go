@@ -37,7 +37,7 @@ func TestLoad(t *testing.T) {
 		c.LogLevel != slog.LevelInfo ||
 		c.LogtoAudience != DefaultAudience ||
 		c.LogtoJWKSURL != m["LOGTO_ISSUER"]+"/jwks" ||
-		c.SandRunAPIOrigin != SandRunResource ||
+		c.SandRunAPIOrigin != SandRunResource || c.OwnSandAPIURL != OwnSandResource ||
 		c.R2Endpoint != "https://bucket.test" ||
 		c.VAPID != nil ||
 		c.PostHogHost != "https://us.i.posthog.com" ||
@@ -81,6 +81,7 @@ func TestInvalid(t *testing.T) {
 		"LOGTO_TOKEN_ENDPOINT": {"file:///secret"},
 		"LOGTO_JWKS_URL":       {"http://:80"},
 		"SANDRUN_API_ORIGIN":   {"https://host/path"},
+		"OWNSAND_API_URL":      {"https://host/path", "http://host", "https://private@host"},
 		"CORS_ORIGINS":         {"*", " , ", "https://example.org/", "https://a#", "http://a?", "https://u:p@host", "http://bücher.test"},
 		"SANDCREW_SECRET_KEYS": {"private:bad", "private-material"}, "R2_BUCKET": {"a/b"}, "R2_ENDPOINT": {"https://r/path", "https://r/%2f", "https://r?", " https://r", "https://r\n", "https://r\u00a0", "https://r#", "https://r:99999", "http://private@host", "http://r\x7f"},
 		"POSTHOG_HOST": {"ftp://host"},

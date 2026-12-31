@@ -26,6 +26,7 @@ import (
 
 const (
 	DefaultAudience = "https://sandcrew.api.delino.io"
+	OwnSandResource = "https://ownsand.api.delino.io"
 	SandRunResource = "https://sandrun.api.delino.io"
 	white           = "\t\n\v\f\r "
 )
@@ -43,6 +44,7 @@ type Config struct {
 	SandRunM2MClientID     string
 	SandRunM2MClientSecret string
 	SandRunAPIOrigin       string
+	OwnSandAPIURL          string
 	AccountsAPIURL         string
 	CORSOrigins            []string
 	Keys                   *secrets.Keyring
@@ -130,6 +132,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		LogtoTokenEndpoint:     get("LOGTO_TOKEN_ENDPOINT"),
 		SandRunM2MClientID:     get("SANDRUN_M2M_CLIENT_ID"),
 		SandRunM2MClientSecret: get("SANDRUN_M2M_CLIENT_SECRET"),
+		OwnSandAPIURL:          get("OWNSAND_API_URL"),
 		SandRunAPIOrigin:       get("SANDRUN_API_ORIGIN"),
 		R2Bucket:               get("R2_BUCKET"),
 		R2AccessKeyID:          get("R2_ACCESS_KEY_ID"),
@@ -149,6 +152,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if c.LogtoJWKSURL == "" {
 		c.LogtoJWKSURL = strings.TrimSuffix(c.LogtoIssuer, "/") + "/jwks"
+	}
+	if c.OwnSandAPIURL == "" {
+		c.OwnSandAPIURL = OwnSandResource
 	}
 	if c.SandRunAPIOrigin == "" {
 		c.SandRunAPIOrigin = SandRunResource
@@ -202,7 +208,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 			return Config{}, invalid(name)
 		}
 	}
-	for name, p := range map[string]*string{"SANDRUN_API_ORIGIN": &c.SandRunAPIOrigin, "R2_ENDPOINT": &c.R2Endpoint, "POSTHOG_HOST": &c.PostHogHost} {
+	for name, p := range map[string]*string{"OWNSAND_API_URL": &c.OwnSandAPIURL, "SANDRUN_API_ORIGIN": &c.SandRunAPIOrigin, "R2_ENDPOINT": &c.R2Endpoint, "POSTHOG_HOST": &c.PostHogHost} {
 		o, ok := origin(*p, true)
 		if !ok {
 			return Config{}, invalid(name)
@@ -213,7 +219,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if c.AccountsAPIURL, ok = origin(get("ACCOUNTS_API_URL"), true); !ok {
 		return Config{}, invalid("ACCOUNTS_API_URL")
 	}
-	for name, raw := range map[string]string{"ACCOUNTS_API_URL": c.AccountsAPIURL, "LOGTO_TOKEN_ENDPOINT": c.LogtoTokenEndpoint, "SANDRUN_API_ORIGIN": c.SandRunAPIOrigin} {
+	for name, raw := range map[string]string{"ACCOUNTS_API_URL": c.AccountsAPIURL, "LOGTO_TOKEN_ENDPOINT": c.LogtoTokenEndpoint, "OWNSAND_API_URL": c.OwnSandAPIURL, "SANDRUN_API_ORIGIN": c.SandRunAPIOrigin} {
 		target, _ := url.Parse(raw)
 		if target.ForceQuery || target.RawQuery != "" || target.Scheme == "http" && target.Hostname() != "localhost" && !net.ParseIP(target.Hostname()).IsLoopback() {
 			return Config{}, invalid(name)

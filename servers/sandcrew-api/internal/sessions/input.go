@@ -58,14 +58,17 @@ func newInput(in *pb.BridgeInput) (encoded []byte, err error) {
 }
 
 // encodePrompt builds the exact inbox file of a prompt and checks its size.
-func encodePrompt(text string, restart bool) (id string, encoded []byte, err error) {
+func encodePrompt(text string, previousPath string) (id string, encoded []byte, err error) {
 	if text == "" {
 		return "", nil, invalid("The message is empty.")
 	}
 	prompt := &pb.PromptInput{Text: text}
-	if restart {
+	if previousPath != "" {
 		prompt.Text = restartIntro + text
-		prompt.AttachmentPath = proto.String(PreviousSessionPath)
+		if previousPath != PreviousSessionPath {
+			prompt.Text = "The transcript of the previous session is in the file `" + previousPath + "` in the workspace. Read it to continue the work.\n\n" + text
+		}
+		prompt.AttachmentPath = proto.String(previousPath)
 	}
 	in := &pb.BridgeInput{Input: &pb.BridgeInput_Prompt{Prompt: prompt}}
 	if encoded, err = newInput(in); err != nil {
@@ -103,7 +106,7 @@ func (s *Service) Submit(ctx context.Context, in Input) (result *pb.Session, cre
 	var encoded []byte
 	if !outstanding {
 		if prompt := in.Message.GetPrompt(); prompt != nil {
-			in.Message.InputId, encoded, err = encodePrompt(prompt.Text, false)
+			in.Message.InputId, encoded, err = encodePrompt(prompt.Text, "")
 		} else {
 			encoded, err = newInput(in.Message)
 		}
@@ -278,7 +281,7 @@ func (s *Service) Deliver(ctx context.Context, id string) error {
 			name = input + "." + pb.BridgeControlSignature(key, encoded) + ".json"
 			clear(key)
 		}
-		if err := sandrun.WriteFile(ctx, s.SandRun, cur.Dev(), cur.statePath("inbox", name), encoded, 0o600); err != nil {
+		if err := s.Executor(cur).WriteFile(ctx, cur.Dev(), cur.statePath("inbox", name), encoded, 0o600); err != nil {
 			return err
 		}
 		// Serialize with exec replacement so a write for the previous exec

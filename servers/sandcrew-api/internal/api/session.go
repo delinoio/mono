@@ -58,6 +58,7 @@ func (s sessionAPI) CreateSession(ctx context.Context, r *connect.Request[pb.Cre
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("the delegated scope does not allow these session options"))
 	}
 	c := sessions.Creation{MembershipID: actor.memberID, DelegateClientID: actor.clientID, OrganizationID: org, UserID: user, ClientRequestID: m.ClientRequestId, Vendor: m.Vendor, RunnerProfileID: m.RunnerProfileId,
+		SandboxSpec: m.SandboxSpec, ExistingSandboxID: m.ExistingSandboxId, WorkspacePath: m.WorkspacePath, OutputSchemaJSON: m.OutputSchemaJson, FallbackVendors: m.FallbackVendors,
 		Message: m.FirstMessage, PermissionMode: m.PermissionMode, Label: m.Label, ModeID: m.ModeId, SecretIDs: m.SessionSecretIds}
 	for _, o := range m.ConfigOptions {
 		c.Options = append(c.Options, sessions.Option{ID: o.ConfigOptionId, Value: o.ValueId})
