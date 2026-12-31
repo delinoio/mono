@@ -37,6 +37,10 @@ import {
 import { AuthMode, type ConsoleConfig } from "./config.ts";
 import { useI18n } from "./i18n.ts";
 import { pendingInvitation } from "./invitation.ts";
+import {
+  pageTitle,
+  useDocumentTitle,
+} from "../../../src/shared/document-title.tsx";
 import { ApiKeysPage } from "./pages/api-keys.tsx";
 import { LogtoCallbackPage, MockCallbackPage } from "./pages/callback.tsx";
 import { DevicePage, DevicesPage } from "./pages/devices.tsx";
@@ -190,6 +194,39 @@ function Routes({ config }: { config: ConsoleConfig }) {
       config.logto !== undefined &&
       !isInvitationFlowRoute(route),
   );
+  const page = (() => {
+    switch (route.id) {
+      case RouteId.Organizations:
+        return t("organizations.title");
+      case RouteId.Invitation:
+        return t("invitation.title");
+      case RouteId.Callback:
+        return t("callback.signingIn");
+      case RouteId.Sandboxes:
+        return t("nav.sandboxes");
+      case RouteId.Sandbox:
+        return t("sandbox.title");
+      case RouteId.Devices:
+        return t("nav.devices");
+      case RouteId.Device:
+        return t("device.title");
+      case RouteId.Members:
+        return t("nav.members");
+      case RouteId.Enrollment:
+        return t("enroll.title");
+      case RouteId.EnrollmentTokens:
+        return t("nav.enrollmentTokens");
+      case RouteId.ApiKeys:
+        return t("nav.apiKeys");
+      case RouteId.Snapshots:
+        return t("nav.snapshots");
+      case RouteId.Settings:
+        return t("nav.settings");
+      case RouteId.NotFound:
+        return t("notFound.title");
+    }
+  })();
+  useDocumentTitle(pageTitle(page, "OwnSand"));
   if (signingIn) return <Loading label={t("callback.signingIn")} />;
   if (mount && !("organizationId" in route) && route.id !== RouteId.NotFound)
     return <p role="alert">{t("notFound.title")}</p>;

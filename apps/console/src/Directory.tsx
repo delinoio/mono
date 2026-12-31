@@ -45,6 +45,7 @@ import { useChange } from "./changes.ts";
 import { useI18n } from "./i18n.ts";
 import { followConsoleLink } from "./navigation.ts";
 import { Settings } from "./Settings.tsx";
+import { DocumentTitle, pageTitle } from "./shared/document-title.tsx";
 import { takeLeftOrganizationMarker } from "./shared/organization-loss.ts";
 import {
   ConsoleSidebar,
@@ -283,6 +284,7 @@ export function Directory({
         belowTopBar={logoutBanner}
       >
         <div className="console-centered-stage">
+          <DocumentTitle title="Delino Console" />
           <Banner
             variant={BannerVariant.Danger}
             role="alert"
@@ -311,6 +313,7 @@ export function Directory({
         }
         belowTopBar={logoutBanner}
       >
+        <DocumentTitle title="Delino Console" />
         <DirectorySkeleton />
       </AppShell>
     );
@@ -347,10 +350,13 @@ export function Directory({
       // The query and fragment select a view in the product, such as a tab.
       const { search, hash } = window.location;
       return (
-        <ProductTarget
-          target={resolved + search + hash}
-          onResolve={refreshRoute}
-        />
+        <>
+          <DocumentTitle title="Delino Console" />
+          <ProductTarget
+            target={resolved + search + hash}
+            onResolve={refreshRoute}
+          />
+        </>
       );
     }
   }
@@ -380,6 +386,9 @@ export function Directory({
         belowTopBar={logoutBanner}
       >
         <div className="console-centered-stage">
+          <DocumentTitle
+            title={pageTitle(t("enroll.title"), "Delino Console")}
+          />
           {choices.length === 0 ? (
             <AccessDenied backHref="/" backLabel={t("backToOrganizations")} />
           ) : (
@@ -423,6 +432,9 @@ export function Directory({
           belowTopBar={logoutBanner}
         >
           <div className="console-centered-stage">
+            <DocumentTitle
+              title={pageTitle(t("accessDeniedTitle"), "Delino Console")}
+            />
             <AccessDenied backHref="/" backLabel={t("backToOrganizations")} />
           </div>
         </AppShell>
@@ -443,6 +455,9 @@ export function Directory({
           belowTopBar={logoutBanner}
         >
           <div className="console-centered-stage">
+            <DocumentTitle
+              title={pageTitle(t("accessDeniedTitle"), "Delino Console")}
+            />
             <AccessDenied backHref="/" backLabel={t("backToOrganizations")} />
           </div>
         </AppShell>
@@ -506,6 +521,7 @@ export function Directory({
       change.error.rawMessage === "verify your email before joining";
     return (
       <>
+        <DocumentTitle title={pageTitle(t("inviteTitle"), "Delino Console")} />
         <ToastRegion aria-label={t("notifications")} />
         <AppShell
           narrow
@@ -610,6 +626,9 @@ export function Directory({
   if (!org || !membership) {
     return (
       <>
+        <DocumentTitle
+          title={pageTitle(t("accessDeniedTitle"), "Delino Console")}
+        />
         <ToastRegion aria-label={t("notifications")} />
         <AppShell
           narrow
@@ -668,9 +687,15 @@ export function Directory({
   const activeCount = products.filter((item) =>
     org.activations.some((entry) => entry.product === item.product),
   ).length;
+  const documentPage = isInvalidRoute
+    ? t("accessDeniedTitle")
+    : isSettings
+      ? t(rest[0] as "members" | "permissions" | "billing")
+      : (selected?.name ?? t("products"));
 
   return (
     <>
+      <DocumentTitle title={pageTitle(documentPage, "Delino Console")} />
       <ToastRegion aria-label={t("notifications")} />
       <AppShell
         mobileNavDrawer

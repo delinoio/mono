@@ -24,6 +24,7 @@ import {
   SignOutFailureNotice,
 } from "./components/ui.tsx";
 import { AuthMode, type ConsoleConfig } from "./config.ts";
+import { useSandCrewDocumentTitle } from "./document-title.ts";
 import { useI18n } from "./i18n.ts";
 import { NewSessionDraftProvider } from "./new-session-draft.tsx";
 import { LogtoCallbackPage, MockCallbackPage } from "./pages/callback.tsx";
@@ -116,6 +117,7 @@ function Routes({ config }: { config: ConsoleConfig }) {
       config.logto !== undefined &&
       route.id !== RouteId.SignInCallback,
   );
+  useSandCrewDocumentTitle(route);
   if (signingIn) return <Loading label={t("auth.signingIn")} />;
   if (route.id === RouteId.SignInCallback) {
     if (auth.storageUnavailable) return <SignIn configured={false} />;

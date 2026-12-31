@@ -38,6 +38,10 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  pageTitle,
+  useDocumentTitle,
+} from "../../../src/shared/document-title.tsx";
 import { useI18n } from "./i18n.ts";
 import { MemoryPanel } from "./Memory.tsx";
 import { Runs } from "./Runs.tsx";
@@ -162,6 +166,12 @@ export function Workflows({
   // it. While the editor of a new workflow or a workflow is showing, the
   // sidebar keeps the error and its retry action.
   const failureInContent = readFailed && !active && !newWorkflowShown;
+  useDocumentTitle(
+    pageTitle(
+      active ? t(view) : newWorkflowShown ? t("newWorkflow") : t("workflows"),
+      "SandFlow",
+    ),
+  );
   const contextSubtitle = organizationName
     ? organizationPath
       ? `${organizationName} · ${organizationPath}`

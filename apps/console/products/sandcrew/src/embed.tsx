@@ -8,6 +8,7 @@ import { OrgPage } from "./App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "./auth.tsx";
 import { OrgShell } from "./components/shell.tsx";
 import { PageHeader } from "./components/ui.tsx";
+import { useSandCrewDocumentTitle } from "./document-title.ts";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
 import { NewSessionDraftProvider } from "./new-session-draft.tsx";
 import {
@@ -31,6 +32,7 @@ function Pages({ lang, organizationPath, organizationId }: Props) {
   const { route } = useRouter();
   const language = useI18n();
   const host = useHostLanguage(language, lang);
+  useSandCrewDocumentTitle(route);
   if (!("organizationId" in route) && route.id !== RouteId.NotFound)
     return <p role="alert">{language.t("notFound.title")}</p>;
   if (route.id === RouteId.NotFound) {

@@ -25,6 +25,10 @@ import {
 } from "./entry.ts";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import {
+  pageTitle,
+  useDocumentTitle,
+} from "../../../src/shared/document-title.tsx";
+import {
   secretFromFragment,
   takeSecretFromAddress,
 } from "../../../src/shared/invitation-secret.ts";
@@ -148,6 +152,41 @@ function Routes({
       route.id !== RouteId.Invitation &&
       route.id !== RouteId.GitHubSetup,
   );
+  const page = (() => {
+    switch (route.id) {
+      case RouteId.Organizations:
+        return t("organizations.title");
+      case RouteId.Invitation:
+        return t("invitation.title");
+      case RouteId.Callback:
+        return t("signIn.signingIn");
+      case RouteId.GitHubSetup:
+        return t("githubSetup.title");
+      case RouteId.NotFound:
+        return t("notFound.title");
+      case RouteId.Overview:
+        return t("overview.title");
+      case RouteId.Requests:
+        return t("requests.title");
+      case RouteId.Runners:
+        return t("runners.title");
+      case RouteId.DevSessions:
+        return t("nav.devSessions");
+      case RouteId.Profiles:
+        return t("nav.profiles");
+      case RouteId.Integrations:
+        return t("integrations.title");
+      case RouteId.Members:
+        return t("members.title");
+      case RouteId.ApiKeys:
+        return t("nav.apiKeys");
+      case RouteId.Audit:
+        return t("audit.title");
+      case RouteId.Settings:
+        return t("settings.title");
+    }
+  })();
+  useDocumentTitle(pageTitle(page, "SandRun"));
   if (signingIn) return <Loading label={t("signIn.signingIn")} />;
   if (
     mount &&
