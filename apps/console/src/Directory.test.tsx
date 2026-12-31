@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "@bufbuild/protobuf";
+import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import {
   Code,
   ConnectError,
@@ -2260,6 +2261,42 @@ test("focuses the Members heading after retrying a failed roster refresh", async
     name: messages.members,
   });
   await waitFor(() => expect(document.activeElement).toBe(heading));
+});
+
+test("shows the expiry date and time of a new invitation", async () => {
+  const expiresAt = new Date("2027-01-03T14:30:00Z");
+  const email = "invited@example.test";
+  const expireTime = timestampFromDate(expiresAt);
+  let invitations: {
+    email: string;
+    invitationId: string;
+    expireTime: typeof expireTime;
+  }[] = [];
+  mount("/orgs/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    listOrganizationInvitations: () => ({ invitations }),
+    inviteOrganizationMember: () => {
+      const invitation = {
+        invitationId: "expiring-invitation",
+        email,
+        expireTime,
+      };
+      invitations = [invitation, ...invitations];
+      return { invitationId: invitation.invitationId, expireTime };
+    },
+  });
+  fireEvent.change(await screen.findByLabelText(messages.email), {
+    target: { value: email },
+  });
+  fireEvent.click(screen.getByRole("button", { name: messages.inviteMember }));
+  const region = await screen.findByRole("region", { name: email });
+  const expected = new Intl.DateTimeFormat("en", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(expiresAt);
+  expect(region.textContent).toContain(
+    messages.inviteLinkExpires.replace("{date}", expected),
+  );
 });
 
 function invitationFixture(

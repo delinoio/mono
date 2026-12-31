@@ -44,7 +44,7 @@ import { useI18n, useLatestTranslate } from "./i18n.ts";
 import {
   ACCOUNTS_BILLING_URL,
   ExternalArrowIcon,
-  formatTimestamp,
+  formatDateTime,
   LockIcon,
   orgRoleKey,
   userInitials,
@@ -164,7 +164,7 @@ function InvitationLink({
   const link = useRef<HTMLInputElement>(null);
   const [clipboardStatus, setClipboardStatus] = useState<ClipboardStatus>();
   const url = `${window.location.origin}/invite/${invitation.invitationId}`;
-  const expiry = formatTimestamp(invitation.expireTime, lang);
+  const expiry = formatDateTime(invitation.expireTime, lang);
 
   useEffect(() => {
     if (clipboardStatus !== ClipboardStatus.Copied) return;

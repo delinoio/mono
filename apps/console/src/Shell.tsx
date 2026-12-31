@@ -65,17 +65,33 @@ export {
 export const ACCOUNTS_ORIGIN = "https://accounts.delino.io";
 export const ACCOUNTS_BILLING_URL = `${ACCOUNTS_ORIGIN}/billing`;
 
-export function formatTimestamp(
-  timestamp: Timestamp | undefined,
-  lang: string,
-): string | undefined {
+function timestampDate(timestamp: Timestamp | undefined): Date | undefined {
   if (!timestamp) return undefined;
   const millis =
     Number(timestamp.seconds) * 1000 + Math.floor(timestamp.nanos / 1_000_000);
   if (!Number.isFinite(millis) || millis <= 0) return undefined;
-  return new Intl.DateTimeFormat(lang, { dateStyle: "medium" }).format(
-    new Date(millis),
-  );
+  return new Date(millis);
+}
+
+export function formatTimestamp(
+  timestamp: Timestamp | undefined,
+  lang: string,
+): string | undefined {
+  const date = timestampDate(timestamp);
+  if (!date) return undefined;
+  return new Intl.DateTimeFormat(lang, { dateStyle: "medium" }).format(date);
+}
+
+export function formatDateTime(
+  timestamp: Timestamp | undefined,
+  lang: string,
+): string | undefined {
+  const date = timestampDate(timestamp);
+  if (!date) return undefined;
+  return new Intl.DateTimeFormat(lang, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
 }
 
 export function orgRoleKey(role: OrganizationRole): MessageKey {
