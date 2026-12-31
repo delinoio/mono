@@ -99,7 +99,9 @@ describe("GitHub installation rows", () => {
     await app.open("/orgs/acme/sandrun/integrations");
     await expect(list.getByText(TITLE, { exact: true })).toBeVisible();
     await expect(
-      row.getByRole("button", "Change runner group", { exact: true }),
+      row.getByRole("button", `Change runner group for ${LONG_GITHUB_LOGIN}`, {
+        exact: true,
+      }),
     ).toBeVisible();
     const wide = await measure();
     expect(wide.titleFits, "wide: title fits").toBe(true);
@@ -147,8 +149,15 @@ describe("GitHub installation rows", () => {
     await app.screenshot("github-installation-row-320");
 
     // Both actions stay operable by pointer and by keyboard.
-    const change = screen.getByRole("dialog", "Change the runner group");
-    await row.getByRole("button", "Change runner group", { exact: true }).tap();
+    const change = screen.getByRole(
+      "dialog",
+      `Change the runner group for ${LONG_GITHUB_LOGIN}`,
+    );
+    await row
+      .getByRole("button", `Change runner group for ${LONG_GITHUB_LOGIN}`, {
+        exact: true,
+      })
+      .tap();
     await expect(change).toBeVisible();
     await browser.keyboard.press("Escape");
     await expect(change).toBeHidden();

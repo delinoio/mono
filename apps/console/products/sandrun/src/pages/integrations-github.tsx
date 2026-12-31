@@ -224,6 +224,10 @@ export function GitHubSection({
                     <div className="list-actions">
                       {i.state === GitHubInstallationState.ACTIVE ? (
                         <Button
+                          aria-label={t(
+                            "integrations.github.changeGroupAction",
+                            { name: i.githubAccountLogin },
+                          )}
                           variant={ButtonVariant.Secondary}
                           size={ButtonSize.Small}
                           onClick={(event) =>
@@ -385,7 +389,9 @@ function RunnerGroupDialog({
     <FormDialog
       open
       onOpenChange={(open) => !open && onClose()}
-      title={t("integrations.github.groupDialog.title")}
+      title={t("integrations.github.groupDialog.title", {
+        name: installation.githubAccountLogin,
+      })}
       description={t("integrations.github.groupDialog.description")}
       submitLabel={t("common.save")}
       submitDisabled={submitDisabled}
