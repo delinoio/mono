@@ -139,7 +139,7 @@
   "topUp.rejected": "Die Aufladung wurde abgelehnt.",
   "topUp.retry": "Aufladung erneut versuchen",
   "topUp.additional": "Weitere Aufladung vornehmen",
-  "topUp.review": "Aufladung über {amount} vom {time} prüfen",
+  "topUp.review": "Aufladung über {amount} vom {time} prüfen (Referenz {reference})",
   "topUp.accepted": "Paddle hat die Aufladung über {amount} angenommen. Das Guthaben wird angezeigt, sobald die Zahlung bestätigt ist.",
   "subscription.title": "Abonnement",
   "subscription.loading": "Abonnement wird geladen",

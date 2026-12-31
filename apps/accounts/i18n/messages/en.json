@@ -161,7 +161,7 @@
   "topUp.rejected": "The top-up was rejected.",
   "topUp.retry": "Retry top-up",
   "topUp.additional": "Make another top-up",
-  "topUp.review": "Review {amount} top-up from {time}",
+  "topUp.review": "Review {amount} top-up from {time} (reference {reference})",
   "topUp.accepted": "Paddle accepted the {amount} top-up. The credit appears when the payment is confirmed.",
   "subscription.title": "Subscription",
   "subscription.loading": "Loading the subscription",
