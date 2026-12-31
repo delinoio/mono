@@ -261,15 +261,15 @@ test.each([
       screen.getByText(label).closest(".dui-stat-card")?.textContent;
 
     await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(summary("Busy runners")).toBe("Busy runners2");
+    expect(summary("Busy runners")).toBe("Busy runners2Loaded runners only");
 
     await clickShowMoreUntilGone();
 
     expect(fixture.pageTokens).toEqual(["", "cursor-1"]);
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
     expect(rows()).toHaveLength(2);
-    expect(summary("Busy runners")).toBe("Busy runners2");
-    expect(summary("Warm runners")).toBe("Warm runners0");
+    expect(summary("Busy runners")).toBe("Busy runners2Loaded runners only");
+    expect(summary("Warm runners")).toBe("Warm runners0Loaded runners only");
 
     fixture.recover();
     await expectRecoveryNotice(async () => {
