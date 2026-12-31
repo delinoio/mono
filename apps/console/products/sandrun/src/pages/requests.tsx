@@ -245,13 +245,10 @@ export function RequestsPage() {
         queued++;
       } else if (RUNNING_REQUEST_STATES.has(r.state)) {
         running++;
-      } else if (
-        r.state === RequestState.FAILED ||
-        r.state === RequestState.EXPIRED
-      ) {
-        failed++;
-      } else if (TERMINAL_REQUEST_STATES.has(r.state)) {
+      } else if (r.state === RequestState.ENDED) {
         ended++;
+      } else if (r.state === RequestState.FAILED) {
+        failed++;
       }
     }
     return { queued, running, ended, failed };
