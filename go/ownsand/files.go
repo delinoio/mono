@@ -628,13 +628,18 @@ func (s *Sandbox) OpenFileWrite(p FileWriteParams) (*FileWrite, error) {
 }
 
 // WriteChunk writes data (at most 1 MiB) at offset and returns the result of
-// the guest helper.
+// the guest helper. When the guest acknowledged the chunk but the caller
+// context ended, it returns the validated response with the context error and
+// leaves the first-request path and salt state unchanged.
 func (fw *FileWrite) WriteChunk(ctx context.Context, offset int64, data []byte) (*ownsandv1.WriteFileResponse, error) {
 	return fw.send(ctx, offset, data, nil)
 }
 
 // Finish writes the last chunk (data may be empty) at offset and finishes
-// the write with the total sizeBytes and the file mode (0 means 0o644).
+// the write with the total sizeBytes and the file mode (0 means 0o644). When
+// the guest acknowledged the chunk but the caller context ended, it returns
+// the validated response with the context error and leaves the first-request
+// path and salt state unchanged.
 func (fw *FileWrite) Finish(ctx context.Context, offset int64, data []byte, sizeBytes int64, mode uint32) (*ownsandv1.WriteFileResponse, error) {
 	if mode == 0 {
 		mode = 0o644
@@ -666,22 +671,35 @@ func (fw *FileWrite) send(ctx context.Context, offset int64, data []byte, finish
 	}
 	res, err := fw.op.send(ctx, req)
 	if err != nil {
+		// op.send returns the response when a valid acknowledgement arrived
+		// and the caller context then ended. Validate it without advancing the
+		// write state so a relaying caller can account for the acknowledged
+		// bytes; a rejected acknowledgement still returns no response.
+		if res != nil && fw.validateAck(res, req, offset, data, finish) == nil {
+			return res, err
+		}
 		return nil, err
 	}
-	if res.GetOffset() != offset || res.GetLength() != int64(len(data)) {
-		return nil, fw.op.dpErr(fmt.Errorf("ownsand: write result for offset %d length %d, sent offset %d length %d", res.GetOffset(), res.GetLength(), offset, len(data)))
-	}
-	if finish != nil {
-		if err := fw.op.checkFinish(res, finish.GetSizeBytes()); err != nil {
-			return nil, err
-		}
-	} else if err := fw.op.checkNotFinished(res); err != nil {
+	if err := fw.validateAck(res, req, offset, data, finish); err != nil {
 		return nil, err
 	}
 	// Only a validated acknowledgement proves the guest has the path and the
 	// salt; a rejected first reply keeps them for an explicit retry.
 	fw.first = false
 	return res, nil
+}
+
+func (fw *FileWrite) validateAck(res *ownsandv1.WriteFileResponse, req *ownsandv1.WriteFileRequest, offset int64, data []byte, finish *ownsandv1.WriteFileFinish) error {
+	if res.GetWriteId() != req.GetWriteId() {
+		return fw.op.dpErr(connect.NewError(connect.CodeInternal, errors.New("ownsand: write result ID does not match the request write ID")))
+	}
+	if res.GetOffset() != offset || res.GetLength() != int64(len(data)) {
+		return fw.op.dpErr(fmt.Errorf("ownsand: write result for offset %d length %d, sent offset %d length %d", res.GetOffset(), res.GetLength(), offset, len(data)))
+	}
+	if finish != nil {
+		return fw.op.checkFinish(res, finish.GetSizeBytes())
+	}
+	return fw.op.checkNotFinished(res)
 }
 
 // readChunk fills buf from r. It returns io.EOF, also together with n > 0,
@@ -797,8 +815,10 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 			// the timer has yet to publish the context error. The guest may
 			// already have applied the chunk; a later call with the same write
 			// ID replays it, which keeps the remote effect idempotent.
+			// Return the response with the error so FileWrite can validate it
+			// and report the acknowledged chunk to its caller for accounting.
 			if cerr := contextEnded(ctx); cerr != nil {
-				return nil, cerr
+				return res, cerr
 			}
 			if res.GetWriteId() != req.GetWriteId() {
 				return nil, op.dpErr(connect.NewError(connect.CodeInternal, errors.New("ownsand: write result ID does not match the request write ID")))
@@ -870,7 +890,7 @@ func (op *writeOp) p2pAttempt(ctx context.Context, sess *p2pSession, req *ownsan
 	actx, cancel := op.s.c.timing.writeAttemptContext(ctx)
 	defer cancel()
 	attemptErr := func(err error) error {
-		if callerErr := ctx.Err(); callerErr != nil {
+		if callerErr := contextEnded(ctx); callerErr != nil {
 			return callerErr
 		}
 		if context.Cause(actx) == errAttemptDeadline {
@@ -885,7 +905,7 @@ func (op *writeOp) p2pAttempt(ctx context.Context, sess *p2pSession, req *ownsan
 	}
 	defer st.close()
 	for {
-		f, err := st.recvUntilHandleClose(actx, op.s.dp.done)
+		f, err := st.recvWriteResult(actx, op.s.dp.done)
 		if err != nil {
 			return nil, attemptErr(err)
 		}
@@ -895,7 +915,7 @@ func (op *writeOp) p2pAttempt(ctx context.Context, sess *p2pSession, req *ownsan
 			// late: report the attempt deadline so send resends the identical
 			// request, which the agent answers from its recorded write. The
 			// caller's context stays authoritative.
-			if ctx.Err() == nil && (errors.Is(context.Cause(actx), errAttemptDeadline) || !time.Now().Before(attemptDeadline)) {
+			if contextEnded(ctx) == nil && (errors.Is(context.Cause(actx), errAttemptDeadline) || !time.Now().Before(attemptDeadline)) {
 				return nil, errAttemptDeadline
 			}
 			return f.GetFileWriteResult(), nil
@@ -931,7 +951,7 @@ func (op *writeOp) relayAttempt(ctx context.Context, req *ownsandv1.WriteFileReq
 	defer cancel()
 	res, err := c.relayFor(op.grant).WriteFile(actx, relayRequest(op.grant, proto.Clone(req).(*ownsandv1.WriteFileRequest)))
 	if err != nil {
-		if errors.Is(context.Cause(actx), errAttemptDeadline) && ctx.Err() == nil {
+		if errors.Is(context.Cause(actx), errAttemptDeadline) && contextEnded(ctx) == nil {
 			return nil, false, errAttemptDeadline
 		}
 		return nil, false, err
@@ -944,7 +964,7 @@ func (op *writeOp) relayAttempt(ctx context.Context, req *ownsandv1.WriteFileReq
 	// later is late even when the timer callback has not set the cause yet.
 	// The caller's context stays authoritative: send returns its error, and
 	// an earlier caller deadline is never reported as the attempt deadline.
-	if ctx.Err() == nil && (errors.Is(context.Cause(actx), errAttemptDeadline) || !time.Now().Before(attemptDeadline)) {
+	if contextEnded(ctx) == nil && (errors.Is(context.Cause(actx), errAttemptDeadline) || !time.Now().Before(attemptDeadline)) {
 		return nil, false, errAttemptDeadline
 	}
 	return res.Msg, false, nil

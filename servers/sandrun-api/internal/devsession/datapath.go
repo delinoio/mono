@@ -773,22 +773,32 @@ func (h *Handler) WriteDevSessionFile(ctx context.Context, req *connect.Request[
 		entry.revision = link.CredentialRevision
 	}
 	start := time.Now()
+	acknowledged := false
 	var res *sandrunv1.WriteDevSessionFileResponse
 	if m.GetFinal() {
 		r, werr := entry.fw.Finish(ctx, m.GetOffset(), m.GetData(), m.GetOffset()+int64(chunkSize), m.GetMode())
 		err = werr
 		if r != nil {
 			res = &sandrunv1.WriteDevSessionFileResponse{WriteId: writeID, Offset: r.GetOffset(), Length: r.GetLength(), Finished: r.GetFinished(), SizeBytes: r.GetSizeBytes()}
+			acknowledged = true
 		}
 	} else {
 		r, werr := entry.fw.WriteChunk(ctx, m.GetOffset(), m.GetData())
 		err = werr
 		if r != nil {
 			res = &sandrunv1.WriteDevSessionFileResponse{WriteId: writeID, Offset: r.GetOffset(), Length: r.GetLength()}
+			acknowledged = true
 		}
 	}
-	h.writes.release(key, entry, err == nil && res.GetFinished(), err)
+	h.writes.release(key, entry, res != nil && res.GetFinished(), err)
 	log := h.svc.Logger.With(slog.String("organization_id", sess.req.OrganizationID), slog.String("request_id", sess.req.ID), slog.String("write_id", writeID))
+	// OwnSand returns the validated acknowledgement with the caller's context
+	// error when the guest acknowledged the chunk before the context ended.
+	// Count that confirmed forwarding even though the RPC keeps the context
+	// error.
+	if err == nil || acknowledged {
+		h.e.Metrics().TransferBytes("upload", strings.TrimPrefix(sess.guestOS.String(), "GUEST_OS_"), int64(len(m.GetData())))
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -796,7 +806,6 @@ func (h *Handler) WriteDevSessionFile(ctx context.Context, req *connect.Request[
 		log.WarnContext(ctx, "dev_session_write_failed", slog.String("code", connectcode.Name(err)), slog.Int("size", len(m.GetData())))
 		return nil, fileTransferError(err)
 	}
-	h.e.Metrics().TransferBytes("upload", strings.TrimPrefix(sess.guestOS.String(), "GUEST_OS_"), int64(len(m.GetData())))
 	log.InfoContext(ctx, "dev_session_file_write", slog.Int("size", len(m.GetData())), slog.Bool("final", m.GetFinal()), slog.Int64("duration_ms", time.Since(start).Milliseconds()))
 	return connect.NewResponse(res), nil
 }

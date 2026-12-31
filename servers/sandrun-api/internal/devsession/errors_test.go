@@ -3,6 +3,7 @@
 package devsession
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -34,6 +35,9 @@ func TestOwnSandError(t *testing.T) {
 		{"wrapped validation", fmt.Errorf("wrapper detail: %w", validationErr), connect.CodeInvalidArgument, "invalid command: is required"},
 		{"relative SDK write path", openErr, connect.CodeInvalidArgument, "invalid path: must be an absolute guest path"},
 		{"wire invalid argument", connect.NewWireError(connect.CodeInvalidArgument, errors.New("missing command")), connect.CodeInvalidArgument, "OwnSand: missing command"},
+		{"bare canceled", context.Canceled, connect.CodeCanceled, "request canceled"},
+		{"bare deadline", context.DeadlineExceeded, connect.CodeDeadlineExceeded, "request deadline exceeded"},
+		{"wrapped deadline", fmt.Errorf("wrapper detail: %w", context.DeadlineExceeded), connect.CodeDeadlineExceeded, "request deadline exceeded"},
 		{"unknown", errors.New("unknown failure"), connect.CodeUnavailable, "the OwnSand data path failed; try again"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -874,6 +874,9 @@ func ownsandError(err error) error {
 			return api.ErrPrecondition("OwnSand rejected the organization's OwnSand API key")
 		}
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return connect.NewError(connect.CodeDeadlineExceeded, errors.New("request deadline exceeded"))
+	}
 	if errors.Is(err, context.Canceled) {
 		return connect.NewError(connect.CodeCanceled, errors.New("request canceled"))
 	}

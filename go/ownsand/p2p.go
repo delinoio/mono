@@ -543,6 +543,12 @@ type p2pStream struct {
 	failed   chan struct{}
 	failOnce sync.Once
 	failErr  error
+
+	// afterQueueOpenCheck lets tests run after queuedWriteResult observes an
+	// open handle and before it dequeues a frame, so a test can close the
+	// handle and queue a result in the same step. Remove it when a
+	// receive-level seam can trigger the same race.
+	afterQueueOpenCheck func()
 }
 
 // fail ends the stream with err for its receiver. Only the receive
@@ -593,6 +599,80 @@ func (st *p2pStream) recvUntilHandleClose(ctx context.Context, handleDone <-chan
 		return nil, recvErr
 	}
 	return f, err
+}
+
+// recvWriteResult is recvUntilHandleClose for a peer file write attempt.
+// Unlike that receive, it returns a queued FILE_WRITE_RESULT frame when the
+// caller's context ended, so FileWrite can return the validated acknowledgement
+// with the context error. A frame queued after recvNext's initial queue check
+// stays in the queue when the blocking select picks the context end; it is
+// drained here before the error is returned. A closed handle still discards
+// frames. Delivery stops when no result frame is waiting and the context ended.
+func (st *p2pStream) recvWriteResult(ctx context.Context, handleDone <-chan struct{}) (*ownsandv1.DataFrame, error) {
+	if err := peerReceiveError(ctx, handleDone); err != nil {
+		if f := st.queuedWriteResult(handleDone); f != nil {
+			return f, nil
+		}
+		return nil, err
+	}
+	f, err := st.recvNext(ctx, handleDone)
+	recvErr := peerReceiveError(ctx, handleDone)
+	if err == nil {
+		// A frame or transport error can win the select when delivery must
+		// stop. Check again before handing the selected result to the caller.
+		if recvErr != nil {
+			if f.GetKind() == ownsandv1.DataFrameKind_DATA_FRAME_KIND_FILE_WRITE_RESULT && !handleDoneClosed(handleDone) {
+				return f, nil
+			}
+			return nil, recvErr
+		}
+		return f, nil
+	}
+	// recvNext can return the context error while a result frame is queued,
+	// including one queued after its initial queue check. Recheck the queue on
+	// an open handle before honoring the error.
+	if recvErr != nil {
+		if f := st.queuedWriteResult(handleDone); f != nil {
+			return f, nil
+		}
+		return nil, recvErr
+	}
+	return nil, err
+}
+
+// queuedWriteResult removes queued frames until it finds a write result and
+// returns it. It returns nil when the queue has no write result or the handle
+// has closed. The write stream is private to one attempt, so a non-result frame
+// discarded here has no other reader.
+func (st *p2pStream) queuedWriteResult(handleDone <-chan struct{}) *ownsandv1.DataFrame {
+	if handleDoneClosed(handleDone) {
+		return nil
+	}
+	if st.afterQueueOpenCheck != nil {
+		st.afterQueueOpenCheck()
+	}
+	for {
+		select {
+		case f := <-st.ch:
+			if f.GetKind() == ownsandv1.DataFrameKind_DATA_FRAME_KIND_FILE_WRITE_RESULT {
+				if handleDoneClosed(handleDone) {
+					return nil
+				}
+				return f
+			}
+		default:
+			return nil
+		}
+	}
+}
+
+func handleDoneClosed(handleDone <-chan struct{}) bool {
+	select {
+	case <-handleDone:
+		return true
+	default:
+		return false
+	}
 }
 
 // peerReceiveError returns the error that must stop delivery of a peer frame

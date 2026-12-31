@@ -88,7 +88,9 @@ func ListDevicesForCapacity(ctx context.Context, client Client) ([]*ownsandv1.De
 	return client.ListDevices(context.WithValue(ctx, capacityListDevicesKey{}, true))
 }
 
-// FileWrite is one file write of ownsand.FileWrite.
+// FileWrite is one file write of ownsand.FileWrite. A call returns the
+// validated acknowledgement with the caller context error when the guest
+// acknowledged the chunk before the context ended.
 type FileWrite interface {
 	WriteChunk(ctx context.Context, offset int64, data []byte) (*ownsandv1.WriteFileResponse, error)
 	Finish(ctx context.Context, offset int64, data []byte, sizeBytes int64, mode uint32) (*ownsandv1.WriteFileResponse, error)
