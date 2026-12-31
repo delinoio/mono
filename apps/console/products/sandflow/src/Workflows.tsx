@@ -474,7 +474,9 @@ function Editor({
   const nameTooLong =
     new TextEncoder().encode(draft.name).length > nameByteLimit;
   // The required attribute accepts a blank name, but SaveWorkflow does not.
-  const nameBlank = !draft.name.trim();
+  // JavaScript trim() keeps U+0085 NEXT LINE, which SaveWorkflow strips as
+  // Unicode whitespace, so match White_Space and U+FEFF (which trim removes).
+  const nameBlank = /^[\p{White_Space}\uFEFF]*$/u.test(draft.name);
   // Counts the submissions that the name stopped.
   const [nameRejections, rejectName] = useState(0);
   const nameError = nameTooLong

@@ -678,6 +678,46 @@ test("brings a blank name or a failed save into view", async () => {
   }
 });
 
+test("rejects a name of only U+0085 NEXT LINE and accepts a normal name", async () => {
+  let saves = 0;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    saveWorkflow: ({ workflow }) => {
+      saves += 1;
+      if (!workflow) throw new Error("missing workflow");
+      return {
+        workflow: create(WorkflowSchema, {
+          ...workflow,
+          workflowId: "workflow",
+          revision: 1,
+        }),
+      };
+    },
+  });
+  await screen.findByText("Linux dev");
+  enter(messages.goal, "Check the branch");
+  enter(messages.profile, "linux");
+  const input = screen.getByLabelText(messages.name) as HTMLInputElement;
+
+  enter(messages.name, "\u0085");
+  expect(screen.queryByText(messages.nameRequired)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+
+  const error = await screen.findByText(messages.nameRequired);
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(input.getAttribute("aria-describedby")).toBe(error.id);
+  expect(document.activeElement).toBe(input);
+  expect(saves).toBe(0);
+
+  enter(messages.name, "Release check");
+  expect(screen.queryByText(messages.nameRequired)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() => expect(saves).toBe(1));
+});
+
 test("rejects a goal that contains only whitespace and focuses the goal field", async () => {
   let saves = 0;
   mount(<Workflows organizationId="studio" />, {
