@@ -3188,6 +3188,40 @@ test("reports an over-limit or failed memory search without an empty result", as
   expect(queries).toEqual(["", "absent", "broken", "한".repeat(170)]);
 });
 
+test("clears the over-limit memory search report when the visible query fits the limit", async () => {
+  const queries: string[] = [];
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: ({ query }) => {
+      queries.push(query);
+      return {
+        memories: [
+          query
+            ? { revision: 1, markdown: "Earlier notes" }
+            : { revision: 2, markdown: "Current notes" },
+        ],
+      };
+    },
+  });
+  await screen.findByDisplayValue("Current notes");
+  const input = screen.getByLabelText(messages.search) as HTMLInputElement;
+  enter(messages.search, "a".repeat(513));
+  fireEvent.click(screen.getByRole("button", { name: messages.search }));
+  await screen.findByText(messages.searchTooLong);
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(queries).toEqual([""]);
+
+  // Removing one character leaves a 512-byte query, which the field accepts.
+  enter(messages.search, "a".repeat(512));
+  expect(screen.queryByText(messages.searchTooLong)).toBeNull();
+  expect(input.getAttribute("aria-invalid")).toBeNull();
+  expect(queries).toEqual([""]);
+
+  // The search reads only after explicit submission.
+  fireEvent.submit(input.closest("form")!);
+  await waitFor(() => expect(queries).toEqual(["", "a".repeat(512)]));
+  await screen.findByText("Earlier notes", { selector: "pre" });
+});
+
 test("retries a failed memory search when the owner submits the same query again", async () => {
   const revisions = [
     { revision: 2, markdown: "Current notes" },
