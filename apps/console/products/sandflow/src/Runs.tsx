@@ -527,7 +527,8 @@ export function Timeline({
       </small>
       {(query.error || action.error) && (
         <div ref={actionErrorArea} tabIndex={-1}>
-          <Problem error={query.error ?? action.error} />
+          <Problem error={query.error} />
+          <Problem error={action.error} />
         </div>
       )}
       <Failure error={run.error} announce={alerts.has("run")} />

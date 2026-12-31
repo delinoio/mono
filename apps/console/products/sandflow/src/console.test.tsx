@@ -21,7 +21,11 @@ import {
   type SaveMemoryRequest,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
 import { afterEach, expect, rs, test } from "@rstest/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -4511,6 +4515,66 @@ test("keeps an acknowledged cancellation visible when the following read fails",
   expect(buttons).not.toContain(messages.reject);
   expect(screen.getAllByText(messages.cancelled).length).toBeGreaterThan(0);
   expect(screen.queryByText(messages.waiting)).toBeNull();
+});
+
+test("shows a failed approval while the run refresh is still failing", async () => {
+  let offline = false;
+  const actions: InterveneRequest[] = [];
+  const client = mount(<Timeline runId="run" />, {
+    getRun: () => {
+      if (offline) throw new ConnectError("refresh offline", Code.Unavailable);
+      return {
+        run: {
+          runId: "run",
+          status: Status.WAITING,
+          steps: [
+            {
+              stepId: "gate",
+              kind: Kind.APPROVAL,
+              name: "Gate",
+              status: Status.WAITING,
+            },
+          ],
+        },
+      };
+    },
+    intervene: (request) => {
+      actions.push(request);
+      throw new ConnectError("approval rejected", Code.FailedPrecondition);
+    },
+  });
+  const approve = await screen.findByRole("button", {
+    name: /^Approve 1 Gate Approval Waiting$/,
+  });
+  // The connection drops, so the background refresh fails.
+  offline = true;
+  await act(async () => {
+    onlineManager.setOnline(false);
+  });
+  await act(async () => {
+    onlineManager.setOnline(true);
+  });
+  await screen.findByText(/refresh offline/);
+  fireEvent.click(approve);
+  await waitFor(() => expect(actions).toHaveLength(1));
+  // Both the refresh failure and the approval failure are visible.
+  await waitFor(() =>
+    expect(screen.getByText(/approval rejected/).getAttribute("role")).toBe(
+      "alert",
+    ),
+  );
+  expect(screen.getByText(/refresh offline/).getAttribute("role")).toBe(
+    "alert",
+  );
+  // A later successful read clears only the refresh failure.
+  offline = false;
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await waitFor(() => expect(screen.queryByText(/refresh offline/)).toBeNull());
+  expect(screen.getByText(/approval rejected/).getAttribute("role")).toBe(
+    "alert",
+  );
 });
 
 test("resets the trigger to Manual when the workflow changes its event", async () => {
