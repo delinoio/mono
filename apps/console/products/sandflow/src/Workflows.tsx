@@ -237,6 +237,7 @@ export function Workflows({
                             unrevealed === w.workflowId ? revealRow : undefined
                           }
                           type="button"
+                          title={w.workflowId}
                           aria-current={active?.workflowId === w.workflowId}
                           onClick={() => open(w)}
                         >
@@ -249,6 +250,9 @@ export function Workflows({
                                   : t("goal"),
                                 ...(triggers.length ? triggers : [t("manual")]),
                               ].join(" · ")}
+                            </small>
+                            <small className="dui-sidebar-item-subtitle sandflow-workflow-id">
+                              {w.workflowId}
                             </small>
                           </span>
                         </button>
