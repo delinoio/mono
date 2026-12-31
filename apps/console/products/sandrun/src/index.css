@@ -649,6 +649,15 @@ h2 {
   font-size: 0.875rem;
 }
 
+.profile-copy-fallback {
+  overflow-wrap: anywhere;
+}
+
+.profile-copy-fallback code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  user-select: text;
+}
+
 .profile-card-actions {
   flex-wrap: wrap;
   justify-content: flex-end;

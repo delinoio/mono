@@ -764,12 +764,14 @@ export function ShortId({ id }: { id: string }) {
 }
 
 /** Copies a value to the clipboard and reports the result in a toast. */
-export async function copyText(value: string, t: Translate): Promise<void> {
+export async function copyText(value: string, t: Translate): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(value);
     toast.success(t("common.copied"));
+    return true;
   } catch {
     toast.error(t("common.copyFailed"));
+    return false;
   }
 }
 

@@ -145,6 +145,9 @@ export function ProfilesPage() {
   // Only the ID is kept: the confirmation names the profile as the current list
   // has it, not as it was when the dialog opened.
   const [deletingId, setDeletingId] = useState<string>();
+  // A failed clipboard write asks the user to copy the identifier from the
+  // page, so show the full value on the card of the last failed copy.
+  const [copyFailedId, setCopyFailedId] = useState<string>();
   const filters = useListFilters();
   const workloadFilter =
     filters.readChoice(FilterParam.Kind, KINDS) ?? ALL_WORKLOADS;
@@ -183,6 +186,10 @@ export function ProfilesPage() {
     setDeleteOpener(opener);
     setDeletingId(profileId);
   };
+  const copyProfileId = async (profileId: string) => {
+    setCopyFailedId((await copyText(profileId, t)) ? undefined : profileId);
+  };
+
   const profileCreated = (profile: RunnerProfile) => {
     const kind = KINDS.includes(profile.workloadKind)
       ? String(profile.workloadKind)
@@ -365,6 +372,14 @@ export function ProfilesPage() {
                             })}
                           </span>
                         ) : null}
+                        {copyFailedId === p.runnerProfileId ? (
+                          <span
+                            className="profile-warning profile-copy-fallback"
+                            role="note"
+                          >
+                            <code>{p.runnerProfileId}</code>
+                          </span>
+                        ) : null}
                       </div>
                       <div className="list-actions profile-card-actions">
                         <Button
@@ -373,7 +388,7 @@ export function ProfilesPage() {
                           aria-label={t("profiles.action.copyId", {
                             name: p.name,
                           })}
-                          onClick={() => void copyText(p.runnerProfileId, t)}
+                          onClick={() => void copyProfileId(p.runnerProfileId)}
                         >
                           {t("profiles.copyId")}
                         </Button>
