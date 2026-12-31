@@ -464,9 +464,32 @@ function SubscriptionCard() {
               pendingAnnouncement={t("common.loading")}
               onClick={async () => {
                 try {
-                  await resume.mutateAsync({ billingAccountId });
+                  const resumed = await resume.mutateAsync({
+                    billingAccountId,
+                  });
                   actionFailure.clear();
-                  toast.success(currentI18n.current.t("subscription.resumed"));
+                  // The toast must agree with the refreshed card. Only ACTIVE
+                  // counts as active for billing, so a past-due subscription
+                  // only had its scheduled cancellation removed.
+                  const refreshed = queryClient.getQueryData<{
+                    subscription?: Subscription;
+                  }>(
+                    createConnectQueryKey({
+                      schema: CreditService.method.getSubscription,
+                      transport,
+                      input: { billingAccountId },
+                      cardinality: "finite",
+                    }),
+                  )?.subscription;
+                  const status =
+                    refreshed?.status ?? resumed.subscription?.status;
+                  toast.success(
+                    currentI18n.current.t(
+                      status === SubscriptionStatus.ACTIVE
+                        ? "subscription.resumed"
+                        : "subscription.cancellationRemovedPastDue",
+                    ),
+                  );
                 } catch (error) {
                   actionFailure.report(error);
                 }

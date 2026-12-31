@@ -154,6 +154,7 @@
   "subscription.cancel": "구독 취소",
   "subscription.resume": "구독 재개",
   "subscription.resumed": "구독이 계속 유지됩니다.",
+  "subscription.cancellationRemovedPastDue": "예약된 취소가 해제되었습니다. 갱신 결제가 연체되어 구독은 여전히 비활성 상태입니다.",
   "subscription.cancelDialog.title": "구독을 취소하시겠습니까?",
   "subscription.cancelDialog.descriptionWithDate": "구독은 {date}까지 유지됩니다. 이후에는 연결된 조직에서 유료 기능을 사용할 수 없습니다. 종료 전까지 구독을 재개할 수 있습니다.",
   "subscription.cancelDialog.description": "구독은 결제한 기간이 끝날 때까지 유지됩니다. 이후에는 연결된 조직에서 유료 기능을 사용할 수 없습니다.",

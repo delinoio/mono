@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { SubscriptionStatus } from "@delino/accounts-protos/v1/credit_pb";
+import { toast } from "delino-ui/toast";
 import {
   ACCOUNT_PATH,
   calls,
@@ -109,6 +110,59 @@ describe("subscription", () => {
     await settle(60);
     expect(calls(api, "ResumeSubscription")).toHaveLength(1);
     expect(await screen.findByText(/Renews on Dec 1, 2026/)).toBeTruthy();
+  });
+
+  test("a resume of a past-due subscription removes its cancellation without announcing an active subscription", async () => {
+    rs.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 27, 12) });
+    const api = createFakeApi();
+    api.accounts.get(ACCOUNT_ID)!.subscription = {
+      status: SubscriptionStatus.PAST_DUE,
+      periodEnd: new Date(2026, 11, 28, 12),
+      cancelAtPeriodEnd: true,
+    };
+    await renderAccount(OWNER, { api });
+
+    const card = await screen.findByRole("region", { name: "Subscription" });
+    expect(within(card).getByText("Subscription inactive")).toBeTruthy();
+    expect(await within(card).findByText(/Ends on Dec 28, 2026/)).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "Top up" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    toast.dismiss();
+    await click(screen.getByRole("button", { name: "Resume subscription" }));
+    await settle(60);
+
+    expect(calls(api, "ResumeSubscription")).toHaveLength(1);
+    expect(calls(api, "GetSubscription")).toHaveLength(2);
+    const toastTitle = await screen.findByText(
+      "Scheduled cancellation removed. The subscription is still inactive while a renewal payment is overdue.",
+    );
+    expect(toastTitle.getAttribute("data-slot")).toBe("toast-title");
+    expect(
+      screen
+        .queryAllByText("Subscription resumed.")
+        .some((el) => el.getAttribute("data-slot") === "toast-title"),
+    ).toBe(false);
+
+    // The refreshed card agrees with the toast: the cancellation is gone, but
+    // the past-due subscription is still inactive for billing.
+    expect(within(card).getByText("Subscription inactive")).toBeTruthy();
+    expect(
+      within(card).getByText(
+        "Your subscription is paused or a renewal payment is overdue.",
+      ),
+    ).toBeTruthy();
+    expect(within(card).queryByText(/^Ends on /)).toBeNull();
+    expect(within(card).getByText(/Renews on Dec 28, 2026/)).toBeTruthy();
+    expect(
+      within(card).queryByRole("button", { name: "Resume subscription" }),
+    ).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: "Top up" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
   });
 
   test.each([

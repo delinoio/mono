@@ -154,6 +154,7 @@
   "subscription.cancel": "Abonnement kündigen",
   "subscription.resume": "Abonnement fortsetzen",
   "subscription.resumed": "Das Abonnement läuft weiter.",
+  "subscription.cancellationRemovedPastDue": "Die geplante Kündigung wurde aufgehoben. Das Abonnement ist weiterhin inaktiv, solange die Verlängerungszahlung überfällig ist.",
   "subscription.cancelDialog.title": "Abonnement kündigen?",
   "subscription.cancelDialog.descriptionWithDate": "Das Abonnement bleibt bis zum {date} aktiv. Danach können verknüpfte Organisationen keine kostenpflichtigen Funktionen mehr nutzen. Bis dahin können Sie die Kündigung rückgängig machen.",
   "subscription.cancelDialog.description": "Das Abonnement bleibt bis zum Ende des bezahlten Zeitraums aktiv. Danach können verknüpfte Organisationen keine kostenpflichtigen Funktionen mehr nutzen.",
