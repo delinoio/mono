@@ -41,6 +41,7 @@
   "permissions": "権限",
   "products": "製品",
   "missing": "このページへのアクセス権がありません。",
+  "organizationAccessChanged": "この組織へのアクセス権が変更されました。一部の製品にアクセスできなくなっている可能性があります。",
   "slug": "組織の URL",
   "confirm": "確認",
   "browser.open": "ブラウザで開く",

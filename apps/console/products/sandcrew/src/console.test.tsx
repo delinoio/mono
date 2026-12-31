@@ -88,7 +88,7 @@ import { Console, OrgPage } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { ChatItemView } from "./components/chat-items.tsx";
 import { MAX_AUTH_JSON_BYTES } from "./components/credentials.tsx";
-import { OrgContextProvider } from "./components/shell.tsx";
+import { OrgContextProvider, OrgShell } from "./components/shell.tsx";
 import { AuthMode } from "./config.ts";
 import { ChatItemKind, type PermissionItem } from "./transcript.ts";
 import {
@@ -280,6 +280,36 @@ function renderMountedPages(path: string, mount: Mount, transport: Transport) {
               >
                 <Page />
               </OrgContextProvider>
+            </RouterProvider>
+          </NewSessionDraftProvider>
+        </QueryClientProvider>
+      </TransportProvider>
+    </AuthContextProvider>,
+  );
+}
+
+/**
+ * Renders organization pages under the real mounted shell, as the embed does.
+ */
+function renderMountedOrganization(
+  path: string,
+  mount: Mount,
+  transport: Transport,
+) {
+  window.history.replaceState(null, "", path);
+  function Page() {
+    const { route } = useRouter();
+    return "organizationId" in route ? <OrgPage route={route} /> : null;
+  }
+  render(
+    <AuthContextProvider value={auth()}>
+      <TransportProvider transport={transport}>
+        <QueryClientProvider client={testQueryClient()}>
+          <NewSessionDraftProvider>
+            <RouterProvider mount={mount}>
+              <OrgShell organizationId={mount.organizationId}>
+                <Page />
+              </OrgShell>
             </RouterProvider>
           </NewSessionDraftProvider>
         </QueryClientProvider>
@@ -697,6 +727,21 @@ describe("organization loss on organization-scoped reads", () => {
       expect(storedText()).not.toContain(ACME);
     },
   );
+
+  test("returns to the Console catalog with the loss marker from a mounted New session page", async () => {
+    const mount = { organizationPath: "/orgs/acme", organizationId: ACME };
+    using replace = rs
+      .spyOn(window.location, "replace")
+      .mockImplementation(() => {});
+    renderMountedOrganization(
+      "/orgs/acme/sandcrew/sessions/new",
+      mount,
+      notFoundOn("GetAgentOptions"),
+    );
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/orgs/acme/?left=1"),
+    );
+  });
 
   test("stays on the new session page for other credential and secret errors without a selectable runner profile", async () => {
     const { transport, calls } = recording(

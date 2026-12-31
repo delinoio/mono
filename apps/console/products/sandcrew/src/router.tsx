@@ -117,7 +117,8 @@ export function mountedPath(path: string, mount?: Mount) {
   if (path.startsWith(original))
     return `${prefix}/${path.slice(original.length)}`;
   if (path.startsWith(`${prefix}/`) || path === prefix) return path;
-  return `${mount.organizationPath}/`;
+  const { search, hash } = new URL(path, "http://console.invalid");
+  return `${mount.organizationPath}/${search}${hash}`;
 }
 
 export function mountedRoute(path: string, mount?: Mount): Route {
