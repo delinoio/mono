@@ -19,6 +19,7 @@ import type {
   WriteFileRequest,
 } from "@delino/ownsand-protos/v1/data_frame_pb";
 import { DataPathService } from "@delino/ownsand-protos/v1/data_path_pb";
+import type { AuthorizeRelayRequest } from "@delino/ownsand-protos/v1/data_path_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
 import { chunkSource, type WriteSource } from "./operations/write.ts";
 import {
@@ -27,6 +28,7 @@ import {
   ownsandError,
   Sleep,
   Trickle,
+  Truncate,
 } from "./testing/fake-api.ts";
 import { awaitFirstPull } from "./testing/first-pull.ts";
 import { file, SANDBOX, setup, text } from "./testing/harness.ts";
@@ -287,6 +289,42 @@ describe("file read", () => {
       Buffer.from(reads[0].bindingSalt),
     );
     expect(reads[1].offset).toBe(3n);
+  });
+
+  test("resumes after the body ends inside an envelope payload", async () => {
+    const h = setup();
+    h.api.stream(RelayService, "ReadFile", function* (req, call) {
+      yield file.accepted();
+      if (call.index === 0) {
+        yield file.chunk(0, "abc");
+        // The body ends inside the payload of the next envelope, without an
+        // end-of-stream message.
+        yield new Truncate(file.chunk(3, "defgh"), 8);
+        return;
+      }
+      expect(req.offset).toBe(3n);
+      // The agent resends one delivered byte; the SDK drops it.
+      yield file.chunk(2, "cdefgh");
+      yield file.end(8);
+    });
+    const bytes = await h.clock.run(
+      h.client.sandbox(SANDBOX).readFileBytes("/data"),
+    );
+    expect(text(bytes)).toBe("abcdefgh");
+    const reads = h.api
+      .callsOf("ReadFile")
+      .map((call) => call.request as ReadFileRequest);
+    expect(reads).toHaveLength(2);
+    expect(reads[1]!.readId).toBe(reads[0]!.readId);
+    expect(reads[1]!.offset).toBe(3n);
+    const authorizations = h.api
+      .callsOf("AuthorizeRelay")
+      .map((call) => call.request as AuthorizeRelayRequest);
+    expect(authorizations).toHaveLength(2);
+    expect(authorizations[1]!.replacesGrantId).toBe("grant-1");
+    expect(
+      h.api.callsOf("ReadFile")[1]!.headers.get("ownsand-relay-grant-id"),
+    ).toBe("grant-2");
   });
 
   test("continues a rotated read stream without an error", async () => {

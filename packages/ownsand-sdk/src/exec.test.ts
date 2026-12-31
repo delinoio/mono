@@ -24,6 +24,8 @@ import {
   SessionEndReason,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { DataPathService } from "@delino/ownsand-protos/v1/data_path_pb";
+import type { AuthorizeRelayRequest } from "@delino/ownsand-protos/v1/data_path_pb";
+import type { AttachExecRequest } from "@delino/ownsand-protos/v1/data_frame_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import type { DataPathSelector } from "./datapath.ts";
@@ -42,6 +44,7 @@ import {
   LostResponse,
   ownsandError,
   Sleep,
+  Truncate,
 } from "./testing/fake-api.ts";
 import {
   API_KEY,
@@ -2277,6 +2280,41 @@ describe("exec over the relay", () => {
         replacesGrantId: "grant-1",
       });
     }
+  });
+
+  test("continues an Exec stream after the body ends inside an envelope header", async () => {
+    const h = setup();
+    h.api.stream(RelayService, "Exec", async function* () {
+      yield execMsg(ev.accepted());
+      yield execMsg(ev.started());
+      yield execMsg(ev.stdout(0, "abc"));
+      // The body ends after three bytes of the next envelope header, without
+      // an end-of-stream message.
+      yield new Truncate(execMsg(ev.stdout(3, "def")), 3);
+    });
+    h.api.stream(RelayService, "AttachExec", async function* (req) {
+      yield attachMsg(ev.accepted());
+      yield attachMsg(ev.stdout(Number(req.stdoutOffset), "def"));
+      yield attachMsg(ev.exited(0));
+    });
+    const handle = h.client.sandbox(SANDBOX).exec({ command: ["x"] });
+    const events = await h.clock.run(collect(handle));
+    const result = await handle.wait();
+    expect(stdoutText(events)).toBe("abcdef");
+    expect(result).toMatchObject({
+      kind: ExecResultKind.Exited,
+      exitCode: 0n,
+    });
+    expect(h.api.callsOf("Exec")).toHaveLength(1);
+    const attaches = h.api.callsOf("AttachExec");
+    expect(attaches).toHaveLength(1);
+    expect((attaches[0]!.request as AttachExecRequest).stdoutOffset).toBe(3n);
+    expect(attaches[0]!.headers.get("ownsand-relay-grant-id")).toBe("grant-2");
+    const authorizations = h.api
+      .callsOf("AuthorizeRelay")
+      .map((call) => call.request as AuthorizeRelayRequest);
+    expect(authorizations).toHaveLength(2);
+    expect(authorizations[1]!.replacesGrantId).toBe("grant-1");
   });
 
   test("attaches to an exec it did not start with an ATTACH_EXEC grant without a digest", async () => {
