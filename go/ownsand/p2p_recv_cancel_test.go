@@ -16,6 +16,11 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
+// recv is recvUntilHandleClose for a stream without a handle to close.
+func (st *p2pStream) recv(ctx context.Context) (*ownsandv1.DataFrame, error) {
+	return st.recvUntilHandleClose(ctx, nil)
+}
+
 // recvTestContext lets a test coordinate cancellation with a receive check.
 type recvTestContext struct {
 	context.Context
