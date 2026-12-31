@@ -634,12 +634,64 @@ type settings struct {
 	OrganizationID string `json:"organization_id,omitempty"`
 }
 
+// readSettingsFile reads the settings file and stops waiting for the read at
+// the cancellation or deadline of ctx, or at the credential store wait limit.
+//
+// Workaround: a pending filesystem read cannot be interrupted, and os.File
+// deadlines do not apply to a regular file. The read therefore runs in its own
+// goroutine, which stays blocked after the caller gives up until the filesystem
+// returns, and its result is then discarded. The buffered channel lets it exit
+// without a receiver. Remove this when the Go runtime can cancel a file read.
+func readSettingsFile(ctx context.Context, path string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(credstore.WaitLimit)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if !time.Now().Before(deadline) {
+		return nil, context.DeadlineExceeded
+	}
+	type result struct {
+		data []byte
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		data, err := os.ReadFile(path)
+		done <- result{data, err}
+	}()
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+			return nil, context.DeadlineExceeded
+		}
+		return nil, fmt.Errorf("read %s: timed out", path)
+	case r := <-done:
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+			return nil, context.DeadlineExceeded
+		}
+		return r.data, r.err
+	}
+}
+
 func (a *app) loadSettings() (settings, error) {
 	dir, err := a.configDir()
 	if err != nil {
 		return settings{}, err
 	}
-	b, err := os.ReadFile(filepath.Join(dir, configFile))
+	b, err := readSettingsFile(a.invocationContext(), filepath.Join(dir, configFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return settings{}, nil
 	}
