@@ -205,6 +205,10 @@ export function buildTranscript(
   const items: ChatItem[] = [];
   const toolCalls = new Map<string, ToolCallItem>();
   const permissions = new Map<string, PermissionItem>();
+  // Permission requests of the current bridge process. A permission item of
+  // an earlier process keeps its title when a later process reuses the tool
+  // call ID.
+  const currentPermissionIds = new Set<string>();
   const admittedInputIds = new Set<string>();
   const queuedPromptIds = new Set<string>();
   const admissionSequences = new Map<string, bigint>();
@@ -252,15 +256,21 @@ export function buildTranscript(
   };
   // A permission prompt shows the title of its tool call. The agent can send
   // the title with the permission request and change it in a later tool
-  // update, so the prompt follows the tool card's title instead of keeping
-  // the first value it received.
+  // update, so a prompt of the current bridge process follows the tool card's
+  // title instead of keeping the first value it received.
   const syncPermissionTitles = (toolCallId: string, title: string) => {
     if (toolCallId === "") return;
-    for (const item of permissions.values()) {
-      if (item.toolCallId !== toolCallId || item.toolTitle === title) continue;
+    for (const [id, item] of permissions) {
+      if (
+        !currentPermissionIds.has(id) ||
+        item.toolCallId !== toolCallId ||
+        item.toolTitle === title
+      ) {
+        continue;
+      }
       const next: PermissionItem = { ...item, toolTitle: title };
       items[items.indexOf(item)] = next;
-      permissions.set(item.permissionRequestId, next);
+      permissions.set(id, next);
     }
   };
   // Merges a tool call update into the tool call state. An update for an
@@ -413,6 +423,7 @@ export function buildTranscript(
         };
         items.push(item);
         permissions.set(request.permissionRequestId, item);
+        currentPermissionIds.add(request.permissionRequestId);
         break;
       }
       case "permissionResponse": {
@@ -565,8 +576,10 @@ export function buildTranscript(
         // buttons actionable. A request that follows the hello is not affected.
         // Tool call IDs are scoped to one bridge process, so a later tool call
         // that reuses an ID must add a new item and must not overwrite or
-        // inherit the output of the earlier process's tool call.
+        // inherit the output of the earlier process's tool call, and its
+        // title must not change the permission prompts of the earlier process.
         toolCalls.clear();
+        currentPermissionIds.clear();
         for (const [id, item] of permissions) {
           if (item.response !== undefined) continue;
           const next: PermissionItem = {
