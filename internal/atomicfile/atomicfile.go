@@ -110,11 +110,15 @@ func acquireTempPath(tempPath, dest string) (*tempOwner, error) {
 	return me, nil
 }
 
-// release gives the claim up.
+// release gives the claim up. afterReleaseTempPath runs after the claim is no
+// longer registered, so a test can start a competing writer at that point.
 func (o *tempOwner) release() {
 	tempOwnersMu.Lock()
 	delete(tempOwners, o)
 	tempOwnersMu.Unlock()
+	if afterReleaseTempPath != nil {
+		afterReleaseTempPath(o.spelling)
+	}
 }
 
 // holds reports whether the staging entry of o still is the file with identity
@@ -328,11 +332,14 @@ func stageFile(path string, data []byte, opts Options) (staged stagedFile, err e
 			_ = tmp.Close()
 		}
 		if err != nil {
+			// Remove the staging file before the claim is released: another
+			// writer can acquire the same TempPath as soon as the claim is gone,
+			// and a cleanup after that release could unlink the new writer's file.
+			err = reportCleanupFailure(err, name)
 			if staged.owner != nil {
 				staged.owner.release()
 				staged.owner = nil
 			}
-			err = reportCleanupFailure(err, name)
 		}
 	}()
 	if err := tmp.Chmod(opts.Perm); err != nil && !errors.Is(err, errors.ErrUnsupported) {
@@ -518,6 +525,11 @@ func reportCleanupFailure(cause error, name string) error {
 // variable so that a test can hold one call inside that window and overlap a
 // second call that reaches the same file under another name.
 var afterAcquireTempPath func(tempPath string)
+
+// afterReleaseTempPath, when set, is called by release after a fixed staging
+// claim is removed from tempOwners. It is a variable so that a test can start a
+// competing writer after the failed call released its claim.
+var afterReleaseTempPath func(tempPath string)
 
 // createTemp creates the temporary file. A fixed staging file is opened
 // without O_TRUNC: the owner claims the open file by identity first (see

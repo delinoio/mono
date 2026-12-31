@@ -1072,6 +1072,104 @@ func TestWriteFileTempPathOwnershipReleasedAfterSuccessAndFailures(t *testing.T)
 	}
 }
 
+// TestWriteFileTempPathFailedStageRemovesBeforeRelease overlaps a failing
+// writer and a successful writer on one fixed TempPath. The failed writer must
+// remove its staging file before it releases the claim, so the successful
+// writer can take ownership and publish without the failed writer's cleanup
+// unlinking its staging file.
+//
+// Not parallel: it replaces the package-level afterReleaseTempPath seam.
+func TestWriteFileTempPathFailedStageRemovesBeforeRelease(t *testing.T) { //nolint:paralleltest // Not parallel: see above.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	orig := afterReleaseTempPath
+	t.Cleanup(func() { afterReleaseTempPath = orig })
+
+	g2Started := make(chan struct{})
+	allowG2 := make(chan struct{})
+	g2Done := make(chan error, 1)
+	g1Done := make(chan error, 1)
+	var hook struct {
+		called   bool
+		released bool
+		statErr  error
+		g2Ready  bool
+	}
+	var once sync.Once
+	afterReleaseTempPath = func(tempPath string) {
+		if filepath.Clean(tempPath) != filepath.Clean(tmp) {
+			return
+		}
+		once.Do(func() {
+			hook.called = true
+			_, hook.statErr = os.Stat(tmp)
+			hook.released = errors.Is(hook.statErr, fs.ErrNotExist)
+			go func() {
+				g2Done <- WriteFile(path, []byte("new"), Options{
+					Perm:     0o600,
+					TempPath: tmp,
+					BeforeWrite: func(*os.File) error {
+						close(g2Started)
+						<-allowG2
+						return nil
+					},
+				})
+			}()
+			select {
+			case <-g2Started:
+				hook.g2Ready = true
+			case <-time.After(stagingOwnerTimeout):
+			}
+		})
+	}
+
+	go func() {
+		g1Done <- WriteFile(path, []byte("failed"), Options{
+			Perm:        0o600,
+			TempPath:    tmp,
+			BeforeWrite: func(*os.File) error { return errFake },
+		})
+	}()
+	var g1Err error
+	select {
+	case g1Err = <-g1Done:
+	case <-time.After(2 * stagingOwnerTimeout):
+		t.Fatal("failed write did not finish")
+	}
+	if !hook.called {
+		t.Fatal("the failed write released its staging claim without calling the release hook")
+	}
+	close(allowG2)
+	var g2Err error
+	select {
+	case g2Err = <-g2Done:
+	case <-time.After(2 * stagingOwnerTimeout):
+		t.Fatal("successful write did not finish")
+	}
+	if !hook.released {
+		t.Fatalf("staging file still existed when the failed write released its claim: stat error %v", hook.statErr)
+	}
+	if !hook.g2Ready {
+		t.Fatal("the successful write did not reach BeforeWrite while the first writer was releasing")
+	}
+	if !errors.Is(g1Err, errFake) {
+		t.Fatalf("failed write error = %v, want errFake", g1Err)
+	}
+	if g2Err != nil {
+		t.Fatalf("overlapping successful write: %v", g2Err)
+	}
+	if got := readString(t, path); got != "new" {
+		t.Fatalf("published content = %q, want new", got)
+	}
+	if _, err := os.Stat(tmp); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("staging file left behind: %v", err)
+	}
+}
+
 func TestWriteFileTempPathReusesStagedFileOfInterruptedProcess(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
