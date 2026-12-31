@@ -38,6 +38,23 @@ export class Disconnect {
 /** Ends the response body cleanly but without the end-of-stream message. */
 export class Eof {}
 /**
+ * Sends the first `bytes` bytes of one message's envelope and closes the
+ * response body: the body ends inside the envelope, without an end-of-stream
+ * message.
+ */
+export class Truncate {
+  constructor(
+    readonly message: Message,
+    readonly bytes: number,
+  ) {
+    if (!Number.isSafeInteger(bytes) || bytes < 1) {
+      throw new RangeError(
+        `Truncate bytes must be a positive integer, received ${String(bytes)}`,
+      );
+    }
+  }
+}
+/**
  * Sends one message in byte pieces with a delay between pieces. The piece
  * count must be a positive safe integer: a zero, negative, fractional or
  * non-finite count would make the piece size non-positive or `NaN`, and the
@@ -60,7 +77,8 @@ export class Trickle {
 /** Hangs until the request is aborted or the reader cancels. */
 export class Hang {}
 
-export type StreamStep = Message | Sleep | Disconnect | Eof | Trickle | Hang;
+export type StreamStep =
+  Message | Sleep | Disconnect | Eof | Truncate | Trickle | Hang;
 
 export interface CallRecord {
   /** The origin that the call went to. */
@@ -454,6 +472,27 @@ export class FakeApi {
               } else {
                 controller.error(new TypeError(step.message));
               }
+              // Publish the terminal result before cleanup, which can wait or fail.
+              await steps.return(undefined).catch(() => {});
+              return;
+            }
+            if (step instanceof Truncate) {
+              const bytes = envelope(
+                0,
+                toBinary(output, step.message as never),
+              );
+              if (step.bytes >= bytes.length) {
+                controller.error(
+                  new RangeError(
+                    `Truncate bytes (${String(step.bytes)}) must be less than the envelope length (${String(bytes.length)})`,
+                  ),
+                );
+                detachAbort();
+                return;
+              }
+              controller.enqueue(bytes.subarray(0, step.bytes));
+              detachAbort();
+              controller.close();
               // Publish the terminal result before cleanup, which can wait or fail.
               await steps.return(undefined).catch(() => {});
               return;

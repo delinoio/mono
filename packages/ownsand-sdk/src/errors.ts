@@ -206,6 +206,17 @@ export function isLocalCredentialError(error: unknown): boolean {
   );
 }
 
+// Connect-ES 2.3.0 marks a status decoded from the wire with this internal
+// field. Use a public provenance API when Connect exposes one. A redacted
+// copy is tracked here because the ConnectError constructor resets the field
+// and Connect reserves writes to it for its decoder.
+const redactedWireStatuses = new WeakSet<ConnectError>();
+
+/** Reports whether a Connect error is a status the server sent. */
+function isServerStatus(error: ConnectError): boolean {
+  return redactedWireStatuses.has(error) || error.isWireError === true;
+}
+
 /**
  * Classifies an error of an `AuthorizeRelay` or relay call under the relay
  * recovery rules of docs/packages-ownsand-sdk-foundation.md.
@@ -213,10 +224,12 @@ export function isLocalCredentialError(error: unknown): boolean {
  * Transport interruptions are errors that carry no terminal status from the
  * server: a network or body read failure (Connect wraps it with the original
  * error as `cause`), a server stream that ended without its end-of-stream
- * message, and an `aborted` status without an OwnSand ErrorDetail. An
- * `aborted` status with an ErrorDetail is an explicit, terminal result (for
- * example from the guest helper for a file that changed during a read). A
- * local credential failure (`OwnSandCredentialError`) is terminal.
+ * message or inside a Connect envelope, and an `aborted` status without an
+ * OwnSand ErrorDetail. A status that the server sent keeps its code, also
+ * when its message has the text of a decoder error. An `aborted` status with
+ * an ErrorDetail is an explicit, terminal result (for example from the guest
+ * helper for a file that changed during a read). A local credential failure
+ * (`OwnSandCredentialError`) is terminal.
  */
 export function classifyFailure(error: unknown): FailureClass {
   // Every other DataPathError is an interruption (the write path relies on
@@ -236,8 +249,12 @@ export function classifyFailure(error: unknown): FailureClass {
   if (error.cause !== undefined && !(error.cause instanceof ConnectError)) {
     return FailureClass.Interruption;
   }
+  // Connect raises these local decoder errors when the response body ends
+  // without its end-of-stream message or inside an envelope.
   if (
-    error.rawMessage.startsWith("protocol error: missing EndStreamResponse")
+    !isServerStatus(error) &&
+    (error.rawMessage.startsWith("protocol error: missing EndStreamResponse") ||
+      error.rawMessage.startsWith("protocol error: incomplete envelope"))
   ) {
     return FailureClass.Interruption;
   }
@@ -490,6 +507,9 @@ export function redactError(
       replacementCause(cause, redact),
     );
     copy.details = details ?? error.details;
+    if (isServerStatus(error)) {
+      redactedWireStatuses.add(copy);
+    }
     return copy;
   }
   const message = redact(error.message);
