@@ -431,6 +431,7 @@
   "profiles.title": "Profils d’exécuteur",
   "profiles.description": "Un profil d’exécuteur décrit un type d’exécuteur. Les tâches GitHub sélectionnent un profil à l’aide de son étiquette {label} ; les sessions de développement indiquent le nom d’un profil.",
   "profiles.create": "Créer un profil d’exécuteur",
+  "profiles.created": "Le profil d’exécuteur {name} a été créé.",
   "profiles.loading": "Chargement des profils d’exécuteur",
   "profiles.empty.title": "Aucun profil d’exécuteur",
   "profiles.empty.admin": "Créez un profil d’exécuteur pour démarrer des exécuteurs qui traiteront vos tâches.",

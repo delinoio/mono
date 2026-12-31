@@ -10,6 +10,7 @@ import {
 } from "delino-ui/segmented-control";
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
+import { toast } from "delino-ui/toast";
 import {
   GuestOs,
   NetworkMode,
@@ -61,7 +62,7 @@ import {
   SourceKind,
 } from "../forms.ts";
 import { enumLabel, formatDuration, guestOsName, labels } from "../format.ts";
-import { type MessageKey, useI18n } from "../i18n.ts";
+import { type MessageKey, useI18n, useLatestTranslate } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
 import {
   refreshRunnerProfiles,
@@ -110,6 +111,9 @@ const PRIORITY_SUMMARY = {
 export function ProfilesPage() {
   const i18n = useI18n();
   const { lang, t, rich } = i18n;
+  // Profile creation can finish after a language change or navigation, so
+  // the provider holds the translator, not this component.
+  const translateOnCompletion = useLatestTranslate();
   // The catalog interpolation does not format numbers, so pass strings that
   // follow the selected language. Intl.NumberFormat formats bigint exactly.
   const formatNumber = useMemo(
@@ -178,6 +182,22 @@ export function ProfilesPage() {
   const openDelete = (profileId: string, opener: HTMLElement) => {
     setDeleteOpener(opener);
     setDeletingId(profileId);
+  };
+  const profileCreated = (profile: RunnerProfile) => {
+    const kind = KINDS.includes(profile.workloadKind)
+      ? String(profile.workloadKind)
+      : undefined;
+    // A filter for another workload kind would hide the new card. Switch to
+    // the created kind, or to all profiles when the kind is unknown.
+    if (
+      workloadFilter !== ALL_WORKLOADS &&
+      workloadFilter !== String(profile.workloadKind)
+    ) {
+      filters.write({ [FilterParam.Kind]: kind });
+    }
+    toast.success(
+      translateOnCompletion("profiles.created", { name: profile.name }),
+    );
   };
   const canSubmitProfile = (profile: RunnerProfile) =>
     canManageProfile(
@@ -397,6 +417,7 @@ export function ProfilesPage() {
         <ProfileDialog
           profile={editing === "new" ? undefined : editing}
           canSubmitProfile={canSubmitProfile}
+          onCreated={profileCreated}
           onClose={() => setEditing(undefined)}
         />
       ) : null}
@@ -427,10 +448,12 @@ export function ProfilesPage() {
 function ProfileDialog({
   profile,
   canSubmitProfile,
+  onCreated,
   onClose,
 }: {
   profile: RunnerProfile | undefined;
   canSubmitProfile: (profile: RunnerProfile) => boolean;
+  onCreated: (profile: RunnerProfile) => void;
   onClose: () => void;
 }) {
   const i18n = useI18n();
@@ -560,10 +583,15 @@ function ProfileDialog({
         if (profile !== undefined && !canSubmitProfile(profile)) return;
         const submitted = submittedValues();
         if (creating) {
-          await createProfile.mutateAsync({
+          const { profile: created } = await createProfile.mutateAsync({
             organizationId,
             profile: profileFromForm(submitted),
           });
+          if (opening.isCurrent()) {
+            if (created !== undefined) onCreated(created);
+            onClose();
+          }
+          return;
         } else {
           const mask = profileUpdateMask(initial, submitted);
           if (mask.paths.length > 0) {

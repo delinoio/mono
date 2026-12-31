@@ -431,6 +431,7 @@
   "profiles.title": "运行器配置",
   "profiles.description": "每个运行器配置定义一种运行器。GitHub 作业通过配置的 {label} 标签选择配置；开发会话按名称指定配置。",
   "profiles.create": "创建运行器配置",
+  "profiles.created": "已创建运行器配置 {name}。",
   "profiles.loading": "正在加载运行器配置",
   "profiles.empty.title": "暂无运行器配置",
   "profiles.empty.admin": "创建运行器配置，即可启动运行器来处理任务。",
