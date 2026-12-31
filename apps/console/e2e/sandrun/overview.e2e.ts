@@ -58,7 +58,9 @@ describe("overview", () => {
         "An admin must link an OwnSand organization",
       );
       await expect(pool.getByRole("alert")).toBeHidden();
-      await expect(pool.getByRole("button", "Try again")).toBeHidden();
+      await expect(
+        pool.getByRole("button", "Try again to load the device pool"),
+      ).toBeHidden();
       await expect(integrations).toHaveAttribute(
         "href",
         `/orgs/${GLOBEX}/integrations`,
