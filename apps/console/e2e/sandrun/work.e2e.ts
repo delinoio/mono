@@ -1282,8 +1282,15 @@ describe("request cancellation", () => {
     browser,
     screen,
   }) => {
-    const { job, cancel, dialog, confirm, cancellations, refreshCalls } =
-      await openRequests({ app, browser, screen });
+    const {
+      job,
+      cancel,
+      dialog,
+      confirm,
+      notice,
+      cancellations,
+      refreshCalls,
+    } = await openRequests({ app, browser, screen });
     await browser.evaluate(() => {
       window.sandrunRequestCancellationFixture!.completeCancellation(
         "requeued",
@@ -1292,12 +1299,19 @@ describe("request cancellation", () => {
     });
     await expect.poll(refreshCalls).toBe(1);
     await expect(dialog).toHaveCount(0);
+    await expect(notice).toBeVisible();
     await expect(cancel).toHaveCount(0);
     await browser.evaluate(() => {
       window.sandrunRequestCancellationFixture!.completeRefresh();
       return null;
     });
 
+    await expect(
+      screen.getByText(
+        "The selected attempt changed. The request is queued again and can be canceled.",
+      ),
+    ).toBeVisible();
+    await expect(notice).toHaveCount(0);
     await expect(cancel).toBeVisible();
     await waitForDialogExit(browser);
     await cancel.tap();
