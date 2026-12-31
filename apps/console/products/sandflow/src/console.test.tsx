@@ -2271,7 +2271,7 @@ test("closes the memory deletion prompt when another client saves a newer revisi
   );
 });
 
-test("disables the memory deletion while the draft shows an older revision", async () => {
+test("disables memory save and delete while the draft shows an older revision", async () => {
   let head = { revision: 1, markdown: "Reviewed notes" };
   const saved: SaveMemoryRequest[] = [];
   mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
@@ -2289,15 +2289,30 @@ test("disables the memory deletion while the draft shows an older revision", asy
     fireEvent(window, new Event("visibilitychange"));
   });
   await screen.findByText(messages.changed);
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
   const remove = screen.getByRole("button", {
     name: messages.delete,
   }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
   expect(remove.disabled).toBe(true);
+  fireEvent.click(save);
+  await act(async () => {});
+  expect(saved).toHaveLength(0);
   // Discarding the draft shows the newer revision and enables a deletion of it.
   fireEvent.click(screen.getByRole("button", { name: messages.discard }));
   await screen.findByDisplayValue("Unreviewed notes");
   await waitFor(() => expect(remove.disabled).toBe(false));
-  expect(saved).toHaveLength(0);
+  expect(screen.queryByText(messages.changed)).toBeNull();
+  // A fresh edit reconciles the draft with the newer revision.
+  enter("Markdown", "newer notes");
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(saved).toEqual([
+      expect.objectContaining({ revision: 2, markdown: "newer notes" }),
+    ]),
+  );
 });
 
 test("does not save a memory document over 64 KiB of UTF-8", async () => {

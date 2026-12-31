@@ -207,7 +207,9 @@ export function MemoryPanel({
           {tooLarge && <p role="alert">{t("memoryTooLarge")}</p>}
           <div className="row">
             <Button
-              disabled={!draft || save.isPending || !text.trim() || tooLarge}
+              disabled={
+                !draft || stale || save.isPending || !text.trim() || tooLarge
+              }
               onClick={() => submit(text)}
             >
               {t("save")}
