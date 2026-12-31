@@ -28,6 +28,7 @@ import {
   sandboxEnded,
   sandboxSettling,
 } from "../api.ts";
+import { useReplacedActionFocus } from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
@@ -165,6 +166,9 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  // Pause and Resume swap when the sandbox state changes; a focused action
+  // that leaves hands the focus to its replacement.
+  const stateActionFocus = useReplacedActionFocus();
 
   // A sandbox that finishes creation or deletion changes its device
   // allocation, so refresh the device queries when it leaves a settling state.
@@ -355,6 +359,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
           <div className="actions">
             {s.state === SandboxState.RUNNING ? (
               <Button
+                ref={stateActionFocus}
                 variant={ButtonVariant.Secondary}
                 pendingAnnouncement={t("common.loading")}
                 onClick={() =>
@@ -376,6 +381,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
             ) : null}
             {s.state === SandboxState.PAUSED ? (
               <Button
+                ref={stateActionFocus}
                 pendingAnnouncement={t("common.loading")}
                 onClick={() =>
                   act(
