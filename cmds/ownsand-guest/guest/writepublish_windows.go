@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -13,14 +14,21 @@ import (
 )
 
 func publishWriteFile(e *writeEntry, identity fileIdentity) error {
+	return publishWriteWithDirectory(e, identity, openWritePublishDirectory)
+}
+
+func publishWriteWithDirectory(e *writeEntry, identity fileIdentity, openDirectory func(string) (windows.Handle, error)) error {
 	targetDir, _ := splitTarget(e.target)
 	stageDir, _ := splitTarget(e.tmp)
 	if stageDir != targetDir {
 		return errUnverifiedStaging
 	}
-	dir, staging := splitTarget(extendedPath(e.tmp))
-	// Resolve the Win32 spelling before passing its final component to NT.
-	target, err := syscall.FullPath(extendedReadPath(e.target))
+	source, err := writePublicationPath(extendedPath(e.tmp))
+	if err != nil {
+		return err
+	}
+	dir, staging := splitTarget(source)
+	target, err := writePublicationPath(e.target)
 	if err != nil {
 		return err
 	}
@@ -28,7 +36,7 @@ func publishWriteFile(e *writeEntry, identity fileIdentity) error {
 	if isDirectoryName(target) {
 		return windows.ERROR_INVALID_NAME
 	}
-	parent, err := openWritePublishDirectory(dir)
+	parent, err := openDirectory(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, windows.ERROR_DIRECTORY) {
 			return errUnverifiedStaging
@@ -43,6 +51,28 @@ func publishWriteFile(e *writeEntry, identity fileIdentity) error {
 	// the destination if both names resolve to the same entry.
 	e.recordOnly = true
 	return nil
+}
+
+// Normalize ordinary paths while the last component is still present. The
+// extended prefix preserves the parent spelling when it is opened separately.
+// A verbatim path already specifies the spelling to use.
+func writePublicationPath(path string) (string, error) {
+	if strings.HasPrefix(path, `\\?\`) || strings.HasPrefix(path, `\??\`) {
+		return path, nil
+	}
+	full, err := syscall.FullPath(path)
+	if err != nil {
+		return "", err
+	}
+	if suffix, device := strings.CutPrefix(full, `\\.\`); device {
+		// An ordinary path can normalize to a DOS device name. It has no
+		// corresponding entry to replace in the directory.
+		if !strings.HasPrefix(path, `\\.\`) {
+			return "", windows.ERROR_INVALID_NAME
+		}
+		return `\\?\` + suffix, nil
+	}
+	return prefixLongPath(full), nil
 }
 
 func openWritePublishDirectory(dir string) (windows.Handle, error) {

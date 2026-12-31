@@ -30,29 +30,37 @@ func TestWritePublishUsesOpenedDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := openWritePublishDirectory(extendedPath(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer windows.CloseHandle(opened)
-	otherOpened, err := openWritePublishDirectory(extendedPath(other))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer windows.CloseHandle(otherOpened)
 
-	if err := publishWriteInDirectory(otherOpened, staging, target, identity); !errors.Is(err, errUnverifiedStaging) {
-		t.Fatalf("publish in directory without staging = %v, want an unverified staging error", err)
+	// Model a change in directory resolution by choosing the directory in the
+	// opener. The two temporary directories and their paths stay fixed.
+	e := &writeEntry{tmp: stagePath, target: filepath.Join(dir, target)}
+	directoryAtOpen := other
+	opens := 0
+	openDirectory := func(path string) (windows.Handle, error) {
+		opens++
+		if path != prefixLongPath(dir) {
+			t.Fatalf("open directory %q, want %q", path, prefixLongPath(dir))
+		}
+		handle, err := openWritePublishDirectory(extendedPath(directoryAtOpen))
+		directoryAtOpen = other
+		return handle, err
 	}
-	if err := publishWriteInDirectory(opened, staging, target, identity); err != nil {
+
+	if err := publishWriteWithDirectory(e, identity, openDirectory); !errors.Is(err, errUnverifiedStaging) || e.recordOnly {
+		t.Fatalf("publish with missing staging = %v, record only = %t", err, e.recordOnly)
+	}
+	assertWritePublicationContent(t, filepath.Join(dir, target), "existing")
+	assertWritePublicationContent(t, filepath.Join(other, target), "existing")
+
+	directoryAtOpen = dir
+	if err := publishWriteWithDirectory(e, identity, openDirectory); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := os.ReadFile(filepath.Join(dir, target)); err != nil || string(data) != "upload" {
-		t.Fatalf("published file = %q, %v", data, err)
+	if opens != 2 || !e.recordOnly {
+		t.Fatalf("after publication: directory opens = %d, record only = %t", opens, e.recordOnly)
 	}
-	if data, err := os.ReadFile(filepath.Join(other, target)); err != nil || string(data) != "existing" {
-		t.Fatalf("file in other directory = %q, %v", data, err)
-	}
+	assertWritePublicationContent(t, filepath.Join(dir, target), "upload")
+	assertWritePublicationContent(t, filepath.Join(other, target), "existing")
 	if _, err := os.Stat(stagePath); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("staging file after publication = %v, want absent", err)
 	}
@@ -80,25 +88,89 @@ func TestWriteFinishReplacesFileInJunctionAndLongPaths(t *testing.T) {
 				}
 			}
 
-			h := newHarness(t, nil)
-			req := &ownsandv1.WriteFileRequest{
-				SandboxId: testSandbox, WriteId: newID(t), Path: path,
-				BindingSalt: make([]byte, 32), Data: []byte("upload"),
-			}
-			if _, err := h.write(req); err != nil {
-				t.Fatal(err)
-			}
-			req.Data, req.Offset = nil, 6
-			req.Finish = &ownsandv1.WriteFileFinish{SizeBytes: 6}
-			if _, err := h.write(req); err != nil {
-				t.Fatal(err)
-			}
-			if data, err := os.ReadFile(target); err != nil || string(data) != "upload" {
-				t.Fatalf("published file = %q, %v", data, err)
-			}
-			if _, err := os.Stat(tempPath(path, req.GetWriteId())); !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("staging file after finish = %v, want absent", err)
-			}
+			finishWindowsTestUpload(t, path)
+			assertWritePublicationContent(t, target, "upload")
 		})
+	}
+}
+
+func TestWriteFinishPreservesVerbatimTargetName(t *testing.T) {
+	t.Parallel()
+	for label, suffix := range map[string]string{"period": ".", "space": " "} {
+		t.Run(label, func(t *testing.T) {
+			t.Parallel()
+			sibling := filepath.Join(prefixLongPath(t.TempDir()), "file.txt")
+			target := sibling + suffix
+			writePublicationFixture(t, sibling, "sibling")
+			writePublicationFixture(t, target, "existing")
+			assertWritePublicationContent(t, sibling, "sibling")
+
+			finishWindowsTestUpload(t, target)
+			assertWritePublicationContent(t, target, "upload")
+			assertWritePublicationContent(t, sibling, "sibling")
+		})
+	}
+}
+
+func TestWriteFinishPreservesTrailingSpaceInParentName(t *testing.T) {
+	t.Parallel()
+	for _, pathKind := range []string{"ordinary", "extended"} {
+		t.Run(pathKind, func(t *testing.T) {
+			t.Parallel()
+			plainDir := filepath.Join(aliasDir(t), "directory")
+			spaceDir := plainDir + " "
+			for _, dir := range []string{plainDir, spaceDir} {
+				if err := os.Mkdir(prefixLongPath(dir), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sibling := filepath.Join(plainDir, "file.txt")
+			path := filepath.Join(spaceDir, "file.txt")
+			target := prefixLongPath(path)
+			writePublicationFixture(t, sibling, "sibling")
+			writePublicationFixture(t, target, "existing")
+			if pathKind == "extended" {
+				path = target
+			}
+			assertWritePublicationContent(t, path, "existing")
+
+			finishWindowsTestUpload(t, path)
+			assertWritePublicationContent(t, target, "upload")
+			assertWritePublicationContent(t, sibling, "sibling")
+		})
+	}
+}
+
+func writePublicationFixture(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertWritePublicationContent(t *testing.T, path, want string) {
+	t.Helper()
+	if data, err := os.ReadFile(path); err != nil || string(data) != want {
+		t.Fatalf("read %q = %q, %v, want %q", path, data, err, want)
+	}
+}
+
+func finishWindowsTestUpload(t *testing.T, path string) {
+	t.Helper()
+	h := newHarness(t, nil)
+	req := &ownsandv1.WriteFileRequest{
+		SandboxId: testSandbox, WriteId: newID(t), Path: path,
+		BindingSalt: make([]byte, 32), Data: []byte("upload"),
+	}
+	if _, err := h.write(req); err != nil {
+		t.Fatal(err)
+	}
+	req.Data, req.Offset = nil, 6
+	req.Finish = &ownsandv1.WriteFileFinish{SizeBytes: 6}
+	if _, err := h.write(req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(tempPath(path, req.GetWriteId())); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("staging file after finish = %v, want absent", err)
 	}
 }
