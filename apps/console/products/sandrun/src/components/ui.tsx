@@ -30,8 +30,10 @@ import { ShortId as DelinoShortId } from "delino-ui/short-id";
 import { ListSkeleton } from "delino-ui/skeleton";
 import { toast } from "delino-ui/toast";
 import {
+  createContext,
   type FormEvent,
   type ReactNode,
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -42,6 +44,29 @@ import { useAuth } from "../auth.tsx";
 import { errorMessage } from "../format.ts";
 import { type Translate, useI18n } from "../i18n.ts";
 import { useRouter } from "../router.tsx";
+
+const WorkspaceHiddenContext = createContext(false);
+
+/**
+ * Keeps workspace dialogs mounted while the embedded shell hides the
+ * workspace for a failed organization read. Dialog portals stay outside the
+ * hidden wrapper, so their open state must be suspended to hide the panel and
+ * backdrop and release the modal layer. The content stays mounted to restore
+ * its draft state after a successful retry.
+ */
+export function WorkspaceHiddenProvider({
+  hidden,
+  children,
+}: {
+  hidden: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <WorkspaceHiddenContext.Provider value={hidden}>
+      {children}
+    </WorkspaceHiddenContext.Provider>
+  );
+}
 
 export function PageHeader({
   title,
@@ -439,6 +464,8 @@ export function SecretDialog({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const workspaceHidden = useContext(WorkspaceHiddenContext);
+  if (workspaceHidden) return null;
   return (
     <DelinoSecretDialog
       title={title}
@@ -493,6 +520,8 @@ export function ConfirmDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useI18n();
+  const workspaceHidden = useContext(WorkspaceHiddenContext);
+  const suspended = workspaceHidden && open;
   const [error, setError] = useState<unknown>();
   const [pending, setPending] = useState(false);
   // In-flight keys outlive one opening. The ref guards a second click before
@@ -580,7 +609,7 @@ export function ConfirmDialog({
   };
   return (
     <AlertDialog
-      open={open}
+      open={open && !workspaceHidden}
       onOpenChange={(next) => {
         if (!next) {
           dialogOpening.end();
@@ -590,7 +619,7 @@ export function ConfirmDialog({
         onOpenChange(next);
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent keepMounted={suspended}>
         <AlertDialogTitle>{title}</AlertDialogTitle>
         <AlertDialogDescription>{description}</AlertDialogDescription>
         {error !== undefined ? <ErrorNotice error={error} /> : null}
@@ -687,6 +716,8 @@ export function FormDialog({
   children: ReactNode | ((conflict: string | undefined) => ReactNode);
 }) {
   const { t } = useI18n();
+  const workspaceHidden = useContext(WorkspaceHiddenContext);
+  const suspended = workspaceHidden && open;
   const [error, setError] = useState<unknown>();
   const [phase, setPhase] = useState(FormSubmitPhase.Idle);
   const pending = phase !== FormSubmitPhase.Idle;
@@ -780,7 +811,7 @@ export function FormDialog({
     : undefined;
   return (
     <Dialog
-      open={open}
+      open={open && !workspaceHidden}
       onOpenChange={(next) => {
         if (!next) {
           dialogOpening.end();
@@ -791,7 +822,11 @@ export function FormDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent wide={wide} className={wide ? "dialog-wide" : undefined}>
+      <DialogContent
+        wide={wide}
+        keepMounted={suspended}
+        className={wide ? "dialog-wide" : undefined}
+      >
         <DialogTitle>{title}</DialogTitle>
         {description ? (
           <DialogDescription>{description}</DialogDescription>

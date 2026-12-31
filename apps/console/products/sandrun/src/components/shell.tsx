@@ -71,6 +71,7 @@ import {
   RefreshFailedNotice,
   showsFullError,
   usableQueryData,
+  WorkspaceHiddenProvider,
 } from "./ui.tsx";
 
 interface OrgContextValue {
@@ -598,36 +599,38 @@ export function OrgShell({
         hidden={mountedReadFailed}
         key={`${organization.organizationId}:${workspaceGeneration}`}
       >
-        <OrgContext.Provider
-          value={{
-            organizationId: organization.organizationId,
-            name: organization.name,
-            role,
-            currentRole: () =>
-              usableQueryData(
-                queryClient.getQueryState<GetOrganizationResponse>(
-                  queryOptions.queryKey,
-                ),
-              )?.organization?.callerRole,
-            organization,
-            userId: auth.userId,
-          }}
-        >
-          {org.error ? <RefreshFailedNotice query={org} /> : null}
-          {!mount && (
-            <InvalidLinkBanner organizationId={organization.organizationId} />
-          )}
-          {canOpenSection(role, route.id) ? (
-            children
-          ) : (
-            <div className="notice notice-error" role="alert">
-              <p>{t("orgShell.noPermission")}</p>
-              <Link to={orgPath(RouteId.Overview, organizationId)}>
-                {t("orgShell.goToOverview")}
-              </Link>
-            </div>
-          )}
-        </OrgContext.Provider>
+        <WorkspaceHiddenProvider hidden={mountedReadFailed}>
+          <OrgContext.Provider
+            value={{
+              organizationId: organization.organizationId,
+              name: organization.name,
+              role,
+              currentRole: () =>
+                usableQueryData(
+                  queryClient.getQueryState<GetOrganizationResponse>(
+                    queryOptions.queryKey,
+                  ),
+                )?.organization?.callerRole,
+              organization,
+              userId: auth.userId,
+            }}
+          >
+            {org.error ? <RefreshFailedNotice query={org} /> : null}
+            {!mount && (
+              <InvalidLinkBanner organizationId={organization.organizationId} />
+            )}
+            {canOpenSection(role, route.id) ? (
+              children
+            ) : (
+              <div className="notice notice-error" role="alert">
+                <p>{t("orgShell.noPermission")}</p>
+                <Link to={orgPath(RouteId.Overview, organizationId)}>
+                  {t("orgShell.goToOverview")}
+                </Link>
+              </div>
+            )}
+          </OrgContext.Provider>
+        </WorkspaceHiddenProvider>
       </div>
     );
     body = (
