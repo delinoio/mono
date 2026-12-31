@@ -3,6 +3,7 @@
   "common.notifications": "通知",
   "common.cancel": "キャンセル",
   "common.offlineConfirm": "オフラインです。再接続してから確認してください。オフラインの間、この操作は送信されません。",
+  "common.loadingPausedOffline": "オフラインです。接続が戻るまで読み込みは一時停止されます。",
   "common.done": "完了",
   "common.copy": "コピー",
   "common.copied": "コピーしました",
