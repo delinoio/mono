@@ -283,6 +283,7 @@
   "devSessions.deleteDialog.confirm": "Supprimer la session de développement",
   "runners.title": "Exécuteurs",
   "runners.description": "Chaque exécuteur est un bac à sable OwnSand qui traite au plus une demande. SandRun le supprime à la fin du travail.",
+  "runners.deviceNamesLoadFailed": "Impossible de charger les noms d’appareils.",
   "runners.filter.showEnded": "Afficher les exécuteurs terminés",
   "runners.loading": "Chargement des exécuteurs",
   "runners.empty.title": "Aucun exécuteur ne correspond",

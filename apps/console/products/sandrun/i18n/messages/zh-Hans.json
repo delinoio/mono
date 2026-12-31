@@ -283,6 +283,7 @@
   "devSessions.deleteDialog.confirm": "删除开发会话",
   "runners.title": "运行器",
   "runners.description": "每个运行器都是一个 OwnSand 沙箱，最多处理一个请求。工作结束后，SandRun 会将其删除。",
+  "runners.deviceNamesLoadFailed": "无法加载设备名称。",
   "runners.filter.showEnded": "显示已结束的运行器",
   "runners.loading": "正在加载运行器",
   "runners.empty.title": "没有匹配的运行器",

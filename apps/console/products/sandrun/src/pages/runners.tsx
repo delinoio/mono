@@ -41,10 +41,13 @@ import {
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
+  ErrorNotice,
   ListPagination,
   PageHeader,
   QueryBoundary,
+  RefreshFailedNotice,
   ShortId,
+  showsFullError,
   StateBadge,
   usableQueryData,
 } from "../components/ui.tsx";
@@ -106,12 +109,13 @@ export function RunnersPage() {
   const effectiveProfileId = profileNames?.has(profileId) ? profileId : "";
   const devices = useQuery(WorkService.method.getCapacity, { organizationId });
   useRefreshRejectedLink(organizationId, devices);
+  const usableDevices = usableQueryData(devices);
   const deviceNames = useMemo(
     () =>
       new Map(
-        (devices.data?.devices ?? []).map((d) => [d.ownsandDeviceId, d.name]),
+        (usableDevices?.devices ?? []).map((d) => [d.ownsandDeviceId, d.name]),
       ),
-    [devices.data],
+    [usableDevices],
   );
   const stateFilter = state === ALL ? [] : [Number(state) as RunnerState];
   const hasStateFilter = stateFilter.length > 0;
@@ -281,6 +285,15 @@ export function RunnersPage() {
         ) : null}
       </div>
       <RunnerProfileNotice query={profiles} />
+      {showsFullError(devices) ? (
+        <ErrorNotice
+          title={t("runners.deviceNamesLoadFailed")}
+          error={devices.error}
+          onRetry={() => void devices.refetch()}
+        />
+      ) : devices.error != null ? (
+        <RefreshFailedNotice query={devices} />
+      ) : null}
       <QueryBoundary query={list} loading={t("runners.loading")}>
         {(data) => {
           const runners = data.pages.flatMap((p) => p.runners);

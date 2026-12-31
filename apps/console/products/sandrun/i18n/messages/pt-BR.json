@@ -283,6 +283,7 @@
   "devSessions.deleteDialog.confirm": "Excluir sessão de desenvolvimento",
   "runners.title": "Executores",
   "runners.description": "Cada executor é um sandbox do OwnSand que atende a no máximo uma solicitação. O SandRun o exclui quando o trabalho termina.",
+  "runners.deviceNamesLoadFailed": "Não foi possível carregar os nomes dos dispositivos.",
   "runners.filter.showEnded": "Mostrar executores encerrados",
   "runners.loading": "Carregando executores",
   "runners.empty.title": "Nenhum executor corresponde aos filtros",

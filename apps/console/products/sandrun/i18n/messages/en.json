@@ -287,6 +287,7 @@
   "runners.title": "Runners",
   "runners.tableRegion": "Runners table",
   "runners.description": "Each runner is one OwnSand sandbox that serves at most one request. SandRun deletes it when the work ends.",
+  "runners.deviceNamesLoadFailed": "Could not load device names.",
   "runners.filter.showEnded": "Show ended runners",
   "runners.loading": "Loading runners",
   "runners.empty.title": "No runners match",
