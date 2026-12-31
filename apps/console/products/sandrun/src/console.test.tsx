@@ -11896,6 +11896,10 @@ describe("failed query refreshes", () => {
       });
       await refetch(client);
 
+      // Wait for the refreshed installation to render before saving.
+      await waitFor(() =>
+        expect((save as HTMLButtonElement).disabled).toBe(false),
+      );
       expect(group.textContent).toBe(defaultGroup);
       await click(save);
       await waitFor(() => expect(dialog.isConnected).toBe(false));

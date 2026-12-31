@@ -24,7 +24,7 @@ export default defineConfig({
     suite("gateway-cloud", "test-setup.ts", 30_000),
     suite("ownsand", "testing/setup.ts", 60_000),
     suite("sandcrew", "testing/setup.ts", 60_000),
-    suite("sandflow"),
+    suite("sandflow", "test-setup.ts", 60_000),
     suite("sandrun", "test-setup.ts", 60_000),
   ],
 });
