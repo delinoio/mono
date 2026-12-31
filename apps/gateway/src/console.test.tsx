@@ -66,7 +66,10 @@ function mockGateway(responses: Record<string, MockResponse> = {}) {
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action, workspace, inputJson } = JSON.parse(String(options?.body));
     calls.push({ action, workspace, input: JSON.parse(inputJson) });
-    const result = await results[action];
+    const result =
+      typeof results[action] === "function"
+        ? (results[action] as () => MockResponse)()
+        : await results[action];
     if (result instanceof Response) return result;
     return Response.json({
       requestId: "request-1",
@@ -859,6 +862,96 @@ async function openIssuedToken() {
   await screen.findByText("Copy your token now");
   return screen.getByRole("dialog");
 }
+
+test("virtual key forms send an explicit empty grant list apart from an omitted list", async () => {
+  const failed = () => Response.json({ code: "internal" }, { status: 500 });
+  const calls = mockGateway({
+    "key.list": [
+      {
+        ID: "key-1",
+        Name: "ci-key",
+        Owner: "owner",
+        Versions: [{ ID: "v1" }],
+      },
+    ],
+    "key.issue": failed,
+    "key.update": failed,
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+  fireEvent.click(button("Virtual keys"));
+
+  const dialog = () => within(screen.getByRole("dialog"));
+  const sent = (action: string) =>
+    calls.filter((call) => call.action === action).map((call) => call.input);
+  const change = (label: RegExp, value: string) =>
+    fireEvent.change(dialog().getByLabelText(label), { target: { value } });
+  const submit = async (action: "key.issue" | "key.update", name: string) => {
+    const before = sent(action).length;
+    fireEvent.click(dialog().getByRole("button", { name }));
+    await waitFor(() => expect(sent(action).length).toBe(before + 1));
+    await waitFor(() =>
+      expect(
+        (dialog().getByRole("button", { name }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+    return sent(action).at(-1)!;
+  };
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Issue virtual key" }),
+  );
+  change(/^Name/, "issued-key");
+  expect(await submit("key.issue", "Issue virtual key")).toEqual({
+    Name: "issued-key",
+  });
+  change(/^Models, comma-separated/, "[]");
+  expect(await submit("key.issue", "Issue virtual key")).toEqual({
+    Name: "issued-key",
+    Models: [],
+  });
+  change(/^Models, comma-separated/, "");
+  change(/^Providers, comma-separated/, "[]");
+  expect(await submit("key.issue", "Issue virtual key")).toEqual({
+    Name: "issued-key",
+    Providers: [],
+  });
+  const issueCount = sent("key.issue").length;
+  change(/^Models, comma-separated/, "fast, ");
+  fireEvent.click(dialog().getByRole("button", { name: "Issue virtual key" }));
+  expect((await dialog().findByRole("alert")).textContent).toContain(
+    "Remove empty entries in Models, comma-separated",
+  );
+  expect(sent("key.issue")).toHaveLength(issueCount);
+  fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit ci-key (key-1)" }),
+  );
+  expect(await submit("key.update", "Change key limits")).toEqual({
+    KeyID: "key-1",
+  });
+  change(/^Models, comma-separated/, "[]");
+  expect(await submit("key.update", "Change key limits")).toEqual({
+    KeyID: "key-1",
+    Models: [],
+  });
+  change(/^Models, comma-separated/, "");
+  change(/^Providers, comma-separated/, "[]");
+  expect(await submit("key.update", "Change key limits")).toEqual({
+    KeyID: "key-1",
+    Providers: [],
+  });
+  const updateCount = sent("key.update").length;
+  change(/^Providers, comma-separated/, "openai,");
+  fireEvent.click(dialog().getByRole("button", { name: "Change key limits" }));
+  expect((await dialog().findByRole("alert")).textContent).toContain(
+    "Remove empty entries in Providers, comma-separated",
+  );
+  expect(sent("key.update")).toHaveLength(updateCount);
+});
 
 test("a pending key issuance survives native dismissal and refreshes after showing its token", async () => {
   let resolveIssue!: (response: Response) => void;
