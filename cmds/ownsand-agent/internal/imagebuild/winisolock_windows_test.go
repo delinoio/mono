@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 const (
@@ -23,6 +25,33 @@ const (
 	isoContentionReport      = "contended"
 	isoRetryContentionReport = "retry contended"
 )
+
+func TestImageBuildLockDirectoryUsesProgramFiles(t *testing.T) {
+	programFiles, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := imageBuildLockDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(programFiles, "OwnSand-ImageBuildLocks"); dir != want {
+		t.Fatalf("image build lock directory = %q, want %q", dir, want)
+	}
+}
+
+func TestOpenISOLockDirectoryRejectsInsecurePermissions(t *testing.T) {
+	// A regular temporary directory inherits permissions from its parent.
+	dir := t.TempDir()
+	handle, err := openISOLockDirectory(dir)
+	if err == nil {
+		_ = windows.CloseHandle(handle)
+		t.Fatal("opened a lock directory with inherited permissions")
+	}
+	if !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "must be owned by Administrators") {
+		t.Fatalf("openISOLockDirectory(%q) = %v, want an ACL error that names the directory", dir, err)
+	}
+}
 
 func TestMountISOWindowsProcessHelper(t *testing.T) {
 	path := os.Getenv(isoProcessPath)

@@ -38,41 +38,42 @@ func lockWindowsISOWithContention(ctx context.Context, path string, onContention
 }
 
 func imageBuildLockDirectory() (string, error) {
-	programData, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
+	// Program Files restricts who can create the shared lock directory.
+	programFiles, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
 	if err != nil {
-		return "", fmt.Errorf("find ProgramData: %w", err)
+		return "", fmt.Errorf("find Program Files: %w", err)
 	}
-	return filepath.Join(programData, "OwnSand-ImageBuildLocks"), nil
+	return filepath.Join(programFiles, "OwnSand-ImageBuildLocks"), nil
 }
 
 // openISOLockDirectory gives elevated builders the same directory across
 // sessions and users. Reject pre-existing directories with insecure ownership
-// or permissions. ProgramData can permit ordinary users to create children.
+// or permissions.
 func openISOLockDirectory(dir string) (windows.Handle, error) {
 	const sddl = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 	expected, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
-		return 0, err
+		return 0, &fs.PathError{Op: "prepare permissions for", Path: dir, Err: err}
 	}
 	name, err := windows.UTF16PtrFromString(dir)
 	if err != nil {
-		return 0, err
+		return 0, &fs.PathError{Op: "encode", Path: dir, Err: err}
 	}
 	attributes := windows.SecurityAttributes{
 		Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: expected,
 	}
 	if err := windows.CreateDirectory(name, &attributes); err != nil && !errors.Is(err, fs.ErrExist) {
-		return 0, err
+		return 0, &fs.PathError{Op: "create", Path: dir, Err: err}
 	}
 	handle, err := windows.CreateFile(name, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES|windows.FILE_TRAVERSE,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING,
 		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
-		return 0, err
+		return 0, &fs.PathError{Op: "open", Path: dir, Err: err}
 	}
 	if err := checkISOLockDirectory(handle, expected); err != nil {
 		windows.CloseHandle(handle)
-		return 0, err
+		return 0, &fs.PathError{Op: "verify", Path: dir, Err: err}
 	}
 	return handle, nil
 }
