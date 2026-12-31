@@ -4120,6 +4120,73 @@ describe("new-session draft", () => {
     expect(value(await messageField())).toBe("Typed later");
   });
 
+  test.each([
+    ["older first", 0, 1],
+    ["newer first", 1, 0],
+  ])(
+    "restores the newest failed submission when failures settle %s",
+    async (_, firstFailure, secondFailure) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const held = [holdResponse(), holdResponse()];
+      let attempts = 0;
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name === "CreateSession") {
+            const reply = held[attempts++];
+            if (reply === undefined) {
+              throw new Error("unexpected CreateSession");
+            }
+            await reply.promise;
+          }
+          return base.unary(method, ...rest);
+        },
+      };
+      const labelField = () =>
+        screen.getByRole("textbox", { name: "Label (optional)" });
+      renderConsole(newSessionPath, { transport });
+
+      await type(await messageField(), "First prompt");
+      await type(labelField(), "First label");
+      await choose(
+        await screen.findByRole("combobox", { name: "Mode" }),
+        "Plan",
+      );
+      await click(startButton());
+      await click(screen.getByRole("link", { name: "Settings" }));
+      await back();
+
+      expect(value(await messageField())).toBe("");
+      await type(await messageField(), "Second prompt");
+      await type(labelField(), "Second label");
+      await choose(
+        await screen.findByRole("combobox", { name: "Mode" }),
+        "Default",
+      );
+      await click(startButton());
+      await click(screen.getByRole("link", { name: "Settings" }));
+      await back();
+      expect(value(await messageField())).toBe("");
+
+      const invalid = new ConnectError(
+        "invalid_argument",
+        Code.InvalidArgument,
+      );
+      await act(async () => held[firstFailure]!.reject(invalid));
+      await settle();
+      await act(async () => held[secondFailure]!.reject(invalid));
+      await settle();
+
+      await click(screen.getByRole("link", { name: "Settings" }));
+      await back();
+      expect(value(await messageField())).toBe("Second prompt");
+      expect(value(labelField())).toBe("Second label");
+      expect(
+        (await screen.findByRole("combobox", { name: "Mode" })).textContent,
+      ).toContain("Default");
+    },
+  );
+
   /** A console whose `CreateSession` reply waits for the test. */
   function renderHeldCreation() {
     const base = createMockTransport({ agentStepMs: 5 });
