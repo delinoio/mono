@@ -109,6 +109,7 @@ const destructiveMethods = new Set<Method>([
   "pool.delete",
   "cache.invalidate",
   "key.cancel",
+  "key.rotate",
   "key.revoke",
   "run.stop",
   "role.remove",
