@@ -124,6 +124,18 @@ const hiddenRates = [
   "VideoSecondUSD",
 ];
 
+// Each tier stores its own rates per input threshold.
+const tierRates = ["InputUSD", "OutputUSD", "CachedUSD", "CacheWriteUSD"];
+
+/** Whether a hidden price override conflicts with a free route. */
+function nonzeroPrice(value: unknown): boolean {
+  if (!Array.isArray(value)) return Number(value || 0) !== 0;
+  return value.some((tier) => {
+    const rates = asRecord(tier);
+    return tierRates.some((rate) => Number(rates[rate] || 0) !== 0);
+  });
+}
+
 // The pool selects the account, so its route cannot set these fields.
 const providerFields = [
   "Provider",
@@ -379,7 +391,7 @@ export function AliasRouteBuilder({
       if (r.Free) {
         entry.Free = true;
         for (const rate of hiddenRates) {
-          if (Number(entry[rate] || 0) !== 0) delete entry[rate];
+          if (nonzeroPrice(entry[rate])) delete entry[rate];
         }
       } else {
         if (r.InputUSD.trim()) entry.InputUSD = r.InputUSD.trim();
