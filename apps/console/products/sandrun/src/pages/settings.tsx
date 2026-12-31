@@ -94,7 +94,7 @@ function DevSessionLimit() {
           ? { query, dataUpdateCount: query.state.dataUpdateCount }
           : undefined;
       },
-      onSuccess: (saved, _variables, started) => {
+      onSuccess: async (saved, request, started) => {
         const confirmed = saved.organization;
         if (confirmed) {
           const queryKey = organizationQueryKey();
@@ -128,7 +128,16 @@ function DevSessionLimit() {
             );
           }
         }
-        return invalidateServices(queryClient, OrganizationService);
+        // The settings change records an audit event, so refresh the audit
+        // events of the organization that the request named.
+        await Promise.all([
+          invalidateServices(queryClient, OrganizationService),
+          refreshAuditEventsAfterWrite(
+            queryClient,
+            transport,
+            request.organizationId!,
+          ),
+        ]);
       },
     },
   );
