@@ -1640,6 +1640,54 @@ test("an alias route can name a pool and keeps its stored settings", async () =>
     expect(second).not.toHaveProperty(field);
 });
 
+test("switching an alias route to a pool and back keeps its stored zero context", async () => {
+  const { dialog, submit } = await openAliasDialog(
+    "Edit",
+    {
+      ...storedAlias,
+      Routes: [{ ...storedAlias.Routes[0], Context: 0 }, storedAlias.Routes[1]],
+    },
+    Response.json(
+      {
+        code: "invalid_argument",
+        requestId: "req-route-context",
+        details: [
+          {
+            debug: {
+              field: "/Routes/0/Model",
+              message: "This model is unavailable.",
+            },
+          },
+        ],
+      },
+      { status: 400 },
+    ),
+  );
+  const target = dialog.getAllByLabelText("Route to")[0] as HTMLSelectElement;
+
+  expect(
+    (dialog.getAllByLabelText(/Context limit/)[0] as HTMLInputElement).value,
+  ).toBe("0");
+  fireEvent.change(target, { target: { value: "Pool" } });
+  expect(
+    (dialog.getAllByLabelText(/Context limit/)[0] as HTMLInputElement).value,
+  ).toBe("0");
+  fireEvent.change(target, { target: { value: "Provider" } });
+  expect(
+    (dialog.getAllByLabelText(/Context limit/)[0] as HTMLInputElement).value,
+  ).toBe("0");
+
+  fireEvent.change(dialog.getAllByLabelText("Upstream model")[0], {
+    target: { value: "larger" },
+  });
+  const submitted = await submit();
+  expect((submitted?.Routes as Values[])[0]).toMatchObject({
+    Provider: "local",
+    Model: "larger",
+    Context: 0,
+  });
+});
+
 test("a pool route needs the name of a pool", async () => {
   const { dialog, calls } = await openAliasDialog("Bind alias");
   fireEvent.change(dialog.getByLabelText("Alias name"), {

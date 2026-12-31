@@ -37,6 +37,10 @@ interface RouteDraft {
   Key: string;
   Model: string;
   Context: string;
+  // True while Context holds the default for the current target, so a target
+  // switch can place the new target's default. A stored or edited non-default
+  // limit, including 0 for a provider route, stays with the route.
+  contextDefault: boolean;
   Features: string;
   // The stored features, whether the route had a Features list, and the text
   // that the form first showed for them. A feature can contain a comma, which
@@ -62,6 +66,7 @@ function emptyRoute(id: number): RouteDraft {
     Key: "",
     Model: "",
     Context: defaultContext[RouteTarget.Provider],
+    contextDefault: true,
     Features: "",
     storedFeatures: { text: "", list: [], explicit: false },
     InputUSD: "",
@@ -90,14 +95,17 @@ function routeDraft(route: Values, id: number): RouteDraft {
   } = route;
   const features = Array.isArray(Features) ? Features.map(String) : [];
   const featuresText = features.join(", ");
+  const target = Pool ? RouteTarget.Pool : RouteTarget.Provider;
+  const context = Context != null ? String(Context) : "8192";
   return {
     id,
-    Target: Pool ? RouteTarget.Pool : RouteTarget.Provider,
+    Target: target,
     Provider: String(Provider ?? ""),
     Pool: String(Pool ?? ""),
     Key: String(Key ?? ""),
     Model: String(Model ?? ""),
-    Context: Context != null ? String(Context) : "8192",
+    Context: context,
+    contextDefault: context === defaultContext[target],
     Features: featuresText,
     storedFeatures: {
       text: featuresText,
@@ -286,10 +294,9 @@ export function AliasRouteBuilder({
   function retarget(index: number, route: RouteDraft, Target: RouteTarget) {
     if (pending) return;
     if (localOnly && Target === RouteTarget.Pool) return;
-    const untouched = route.Context === defaultContext[route.Target];
     updateRoute(index, {
       Target,
-      ...(untouched && { Context: defaultContext[Target] }),
+      ...(route.contextDefault && { Context: defaultContext[Target] }),
     });
   }
 
@@ -618,7 +625,11 @@ export function AliasRouteBuilder({
                     value={route.Context}
                     readOnly={pending}
                     onChange={(e) =>
-                      updateRoute(index, { Context: e.target.value })
+                      updateRoute(index, {
+                        Context: e.target.value,
+                        contextDefault:
+                          e.target.value === defaultContext[route.Target],
+                      })
                     }
                   />
                 </label>
