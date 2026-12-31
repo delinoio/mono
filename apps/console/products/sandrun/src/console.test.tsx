@@ -9174,6 +9174,29 @@ describe("work", () => {
       },
     );
 
+    test("hides the rejection notice when filters remove the rejected request", async () => {
+      const fixture = requestCancellationFixture(createMockTransport);
+      renderConsole(requestPage, { transport: fixture.transport });
+      await submitCancellation();
+      await act(async () => {
+        fixture.completeCancellation("running");
+        fixture.completeRefresh();
+      });
+      const message = await screen.findByText(rejection);
+      expect(message.closest('[role="alert"]')).not.toBeNull();
+
+      await click(screen.getByRole("combobox", { name: "State" }));
+      await click(await screen.findByRole("option", { name: "Failed" }));
+      expect(await screen.findByText("No requests match")).toBeTruthy();
+      expect(screen.queryByText(rejection)).toBeNull();
+
+      await click(screen.getByRole("combobox", { name: "State" }));
+      await click(await screen.findByRole("option", { name: "All states" }));
+      expect(
+        (await screen.findByText(rejection)).closest('[role="alert"]'),
+      ).not.toBeNull();
+    });
+
     test("explains a requeued attempt and cancels the new attempt with its count", async () => {
       const fixture = requestCancellationFixture(createMockTransport);
       renderConsole(requestPage, { transport: fixture.transport });
@@ -9233,7 +9256,6 @@ describe("work", () => {
         fixture.completeCancellation("ended");
         fixture.completeRefresh();
       });
-      await screen.findByText(rejection);
       await waitFor(() => expect(fixture.state.refreshCalls).toBe(1));
 
       await click(screen.getByRole("link", { name: "Dev sessions" }));

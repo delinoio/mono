@@ -289,7 +289,11 @@ export function RequestsPage() {
   const cancellationNotice = (() => {
     if (cancellationRejection === undefined) return undefined;
     const rejectedRequest = requests.get(cancellationRejection.requestId);
-    return rejectedRequest?.state === RequestState.QUEUED &&
+    // Keep the rejection notice with its visible row: filters or a refresh
+    // that remove the rejected request must not leave the notice above the
+    // remaining rows or the empty list.
+    if (rejectedRequest === undefined) return undefined;
+    return rejectedRequest.state === RequestState.QUEUED &&
       rejectedRequest.startAttempts > cancellationRejection.startAttempts
       ? t("requests.cancellationAttemptChanged")
       : t("requests.cancellationRejected");
