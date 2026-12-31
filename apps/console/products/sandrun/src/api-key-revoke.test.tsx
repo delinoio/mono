@@ -4,11 +4,12 @@ import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import {
   ApiKeyService,
+  type ListApiKeysResponse,
   ListApiKeysResponseSchema,
 } from "@delino/sandrun-protos/v1/api_key_pb";
 import { ApiKeyState } from "@delino/sandrun-protos/v1/common_pb";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
-import { QueryClient } from "@tanstack/react-query";
+import { type InfiniteData, QueryClient } from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -66,6 +67,7 @@ async function renderKeys(initialState: ApiKeyState) {
   const lists: Gate[] = [];
   const control = {
     holdLists: false,
+    listState: initialState,
     revokeError: undefined as ConnectError | undefined,
     revokes: 0,
   };
@@ -89,7 +91,7 @@ async function renderKeys(initialState: ApiKeyState) {
           ...key,
           state:
             key.name === "claude-on-laptop" && key.state !== ApiKeyState.REVOKED
-              ? initialState
+              ? control.listState
               : key.state,
         })),
       });
@@ -263,5 +265,56 @@ describe("confirmed API key revocation", () => {
       expect(client.getQueryData(key)).toBe(kept[i]);
       expect(client.getQueryState(key)?.isInvalidated).toBe(false);
     });
+  });
+});
+
+describe("open API key revocation confirmation", () => {
+  test("closes when a refresh shows the selected key as revoked", async () => {
+    const { client, control, listKey } = await renderKeys(ApiKeyState.ACTIVE);
+    await click(screen.getByRole("button", { name: ACTION }));
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+    control.listState = ApiKeyState.REVOKED;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: listKey, exact: true });
+    });
+    await settle();
+
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expectRevokedRow();
+    expect(control.revokes).toBe(0);
+  });
+
+  test("sends no revocation when the cache changes before the dialog rerenders", async () => {
+    const { client, control, listKey } = await renderKeys(ApiKeyState.ACTIVE);
+    await click(screen.getByRole("button", { name: ACTION }));
+    const dialog = within(screen.getByRole("alertdialog"));
+    const confirm = dialog.getByRole("button", { name: "Revoke key" });
+
+    await act(async () => {
+      client.setQueryData<InfiniteData<ListApiKeysResponse>>(listKey, (data) =>
+        data === undefined
+          ? data
+          : {
+              ...data,
+              pages: data.pages.map((page) => ({
+                ...page,
+                apiKeys: page.apiKeys.map((key) =>
+                  key.name === "claude-on-laptop"
+                    ? { ...key, state: ApiKeyState.REVOKED }
+                    : key,
+                ),
+              })),
+            },
+      );
+      // The cached list has changed while the old button is still connected.
+      expect(confirm.isConnected).toBe(true);
+      fireEvent.click(confirm);
+    });
+    await settle();
+
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expectRevokedRow();
+    expect(control.revokes).toBe(0);
   });
 });
