@@ -862,7 +862,19 @@ h2 {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* A localized state badge can be wider than the card content. Bound it to the
+   card and wrap its text so the badge group never widens the page. */
+.data-card-status .dui-badge {
+  max-width: 100%;
+  padding-block: 4px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .data-card-time {

@@ -41,6 +41,10 @@ import {
   devSessionDeletionFixtures,
 } from "./dev-session-deletion-fixture.ts";
 import {
+  DEV_SESSION_OFFLINE_FIXTURE,
+  devSessionOfflineFixture,
+} from "./dev-session-offline-fixture.ts";
+import {
   DEV_SESSION_REFRESH_FIXTURE,
   devSessionRefreshFixture,
 } from "./dev-session-refresh-fixture.ts";
@@ -225,6 +229,10 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
       ...options,
       apiKeyFixtures: apiKeyDisplayFixtures(),
     });
+  }
+
+  if (sessionStorage.getItem(DEV_SESSION_OFFLINE_FIXTURE) === "enabled") {
+    return devSessionOfflineFixture(createSettingsMock, options);
   }
 
   if (sessionStorage.getItem(API_KEY_REVOKE_FIXTURE) === "enabled") {
