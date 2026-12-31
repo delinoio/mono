@@ -126,7 +126,8 @@ const fixtureTestInputs = new Map([
     "apps/delidev/src-tauri/tauri.conf.json",
     [
       "scripts/ci/delidev-release.test.mjs",
-      "scripts/ci/deploy-plan.test.mjs",
+      "scripts/ci/deploy-plan-cli.test.mjs",
+      "scripts/ci/deploy-plan-packages.test.mjs",
       "scripts/ci/native-version.test.mjs",
     ],
   ],
