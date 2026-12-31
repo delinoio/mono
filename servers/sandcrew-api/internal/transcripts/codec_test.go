@@ -92,3 +92,46 @@ func TestMarkdownPermissionRequestDiff(t *testing.T) {
 		t.Fatalf("diff must come before the options in %q", got)
 	}
 }
+
+func TestMarkdownContentBlockBoundaries(t *testing.T) {
+	t.Parallel()
+	text := func(s string) *pb.TranscriptEvent {
+		return &pb.TranscriptEvent{Event: &pb.TranscriptEvent_AgentMessageChunk{
+			AgentMessageChunk: &pb.ContentChunk{Content: &pb.ContentBlock{Block: &pb.ContentBlock_Text{Text: s}}},
+		}}
+	}
+	link := func(name, uri string) *pb.TranscriptEvent {
+		return &pb.TranscriptEvent{Event: &pb.TranscriptEvent_AgentMessageChunk{
+			AgentMessageChunk: &pb.ContentChunk{Content: &pb.ContentBlock{Block: &pb.ContentBlock_ResourceLink{
+				ResourceLink: &pb.ResourceLink{Name: name, Uri: uri},
+			}}},
+		}}
+	}
+	for _, tc := range []struct {
+		name   string
+		events []*pb.TranscriptEvent
+		want   string
+	}{
+		{
+			"resource link between text chunks",
+			[]*pb.TranscriptEvent{text("Read"), link("note.txt", "file:///note.txt"), text("today")},
+			"# Previous session\n\n\n## Agent\n\nRead\nnote.txt (file:///note.txt)\ntoday\n",
+		},
+		{
+			"streamed text chunks",
+			[]*pb.TranscriptEvent{text("Hel"), text("lo")},
+			"# Previous session\n\n\n## Agent\n\nHello\n",
+		},
+		{
+			"adjacent resource links",
+			[]*pb.TranscriptEvent{link("a.txt", "file:///a.txt"), link("b.txt", "file:///b.txt"), text("after")},
+			"# Previous session\n\n\n## Agent\n\na.txt (file:///a.txt)\nb.txt (file:///b.txt)\nafter\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Markdown(tc.events); got != tc.want {
+				t.Fatalf("Markdown = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

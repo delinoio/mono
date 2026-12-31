@@ -73,13 +73,6 @@ func decodeLine(line []byte) (*pb.TranscriptEvent, error) {
 	return e, nil
 }
 
-func message(c *pb.ContentChunk) string {
-	if link := c.GetContent().GetResourceLink(); link != nil {
-		return link.Name + " (" + link.Uri + ")"
-	}
-	return c.GetContent().GetText()
-}
-
 type tool struct {
 	title  string
 	status pb.ToolCallStatus
@@ -103,6 +96,7 @@ func Markdown(events []*pb.TranscriptEvent) string {
 	out.WriteString("# Previous session\n")
 	tools := map[string]tool{}
 	lastRole := ""
+	lastLink, hasBlock := false, false
 	for _, e := range events {
 		role := ""
 		switch v := e.GetEvent().(type) {
@@ -115,8 +109,25 @@ func Markdown(events []*pb.TranscriptEvent) string {
 			}
 			if role != lastRole {
 				fmt.Fprintf(&out, "\n\n## %s\n\n", role)
+				lastLink, hasBlock = false, false
 			}
-			out.WriteString(message(chunk))
+			// Text chunks are stream deltas of one text block and join
+			// directly. A resource link is a separate block, so a line
+			// boundary keeps it from joining adjacent text or links.
+			block := chunk.GetContent()
+			if link := block.GetResourceLink(); link != nil {
+				if hasBlock {
+					out.WriteByte('\n')
+				}
+				fmt.Fprintf(&out, "%s (%s)", link.Name, link.Uri)
+				lastLink, hasBlock = true, true
+			} else if text := block.GetText(); text != "" {
+				if lastLink {
+					out.WriteByte('\n')
+				}
+				out.WriteString(text)
+				lastLink, hasBlock = false, true
+			}
 		case *pb.TranscriptEvent_ToolCall, *pb.TranscriptEvent_ToolCallUpdate:
 			call := e.GetToolCall()
 			id, content := call.GetToolCallId(), call.GetContent()
