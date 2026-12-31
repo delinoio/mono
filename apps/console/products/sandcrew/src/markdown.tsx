@@ -72,6 +72,99 @@ function remarkUniqueFootnoteIdentifiers() {
   };
 }
 
+/** The part of a hast node that the task list labeler reads and writes. */
+interface HastNode {
+  type: string;
+  tagName?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+  value?: string;
+}
+
+function hasClass(node: HastNode, className: string): boolean {
+  const value = node.properties?.className;
+  return Array.isArray(value) ? value.includes(className) : value === className;
+}
+
+/** The text of a task list item, without its checkbox or nested lists. */
+function taskText(node: HastNode): string {
+  if (node.type === "text") {
+    return node.value ?? "";
+  }
+  if (node.type !== "element") {
+    return "";
+  }
+  if (
+    node.tagName === "input" ||
+    node.tagName === "ul" ||
+    node.tagName === "ol"
+  ) {
+    return "";
+  }
+  if (node.tagName === "img") {
+    return typeof node.properties?.alt === "string" ? node.properties.alt : "";
+  }
+  return (node.children ?? []).map(taskText).join("");
+}
+
+/** Finds the checkbox of a task list item, skipping nested task lists. */
+function findTaskCheckbox(node: HastNode): HastNode | undefined {
+  for (const child of node.children ?? []) {
+    if (child.type !== "element") {
+      continue;
+    }
+    if (child.tagName === "input") {
+      if (child.properties?.type === "checkbox") {
+        return child;
+      }
+      continue;
+    }
+    if (child.tagName === "ul" || child.tagName === "ol") {
+      continue;
+    }
+    const nested = findTaskCheckbox(child);
+    if (nested) {
+      return nested;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Gives each GFM task list checkbox the accessible name of its task.
+ *
+ * `remark-gfm` renders the task text as a sibling of the disabled checkbox
+ * without a label, so assistive technology announces the checkbox with no
+ * name. The task text is the item content, excluding nested task lists.
+ */
+function rehypeTaskListCheckboxLabels() {
+  return (tree: HastNode) => {
+    const walk = (node: HastNode) => {
+      if (
+        node.type === "element" &&
+        node.tagName === "li" &&
+        hasClass(node, "task-list-item")
+      ) {
+        const checkbox = findTaskCheckbox(node);
+        if (
+          checkbox?.properties &&
+          checkbox.properties.ariaLabel === undefined &&
+          checkbox.properties.ariaLabelledBy === undefined
+        ) {
+          const label = taskText(node).replace(/\s+/g, " ").trim();
+          if (label !== "") {
+            checkbox.properties.ariaLabel = label;
+          }
+        }
+      }
+      for (const child of node.children ?? []) {
+        walk(child);
+      }
+    };
+    walk(tree);
+  };
+}
+
 const FootnoteLabelIdContext = createContext("");
 
 const transformUrl: UrlTransform = (url, key, node) => {
@@ -177,6 +270,7 @@ export function Markdown({ text }: { text: string }) {
       <FootnoteLabelIdContext.Provider value={`${footnotePrefix}label`}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm, remarkUniqueFootnoteIdentifiers]}
+          rehypePlugins={[rehypeTaskListCheckboxLabels]}
           remarkRehypeOptions={remarkRehypeOptions}
           skipHtml
           urlTransform={transformUrl}
