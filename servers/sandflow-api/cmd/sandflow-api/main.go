@@ -120,7 +120,7 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 	}
 	directory := setting("ACCOUNTS_API_URL", "")
 	origin := setting("SANDRUN_API_URL", sandrun.DefaultBaseURL)
-	for key, value := range map[string]string{"ACCOUNTS_API_URL": directory, "SANDRUN_API_URL": origin, "SANDCREW_API_URL": setting("SANDCREW_API_URL", "https://sandcrew.api.delino.io")} {
+	for key, value := range map[string]string{"OWNSAND_API_URL": setting("OWNSAND_API_URL", "https://ownsand.api.delino.io"), "ACCOUNTS_API_URL": directory, "SANDRUN_API_URL": origin, "SANDCREW_API_URL": setting("SANDCREW_API_URL", "https://sandcrew.api.delino.io")} {
 		target, err := url.Parse(value)
 		if err != nil || !validURL(value) || target.EscapedPath() != "" && target.EscapedPath() != "/" {
 			return fmt.Errorf("invalid %s", key)

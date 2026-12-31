@@ -119,6 +119,7 @@ func TestWorkerRejectsRejoinedMembership(t *testing.T) {
 }
 
 type fixture struct {
+	native func(*http.ServeMux)
 	sandcrewv1connect.UnimplementedSessionServiceHandler
 	sandrunv1connect.UnimplementedDevSessionServiceHandler
 	t                                   *testing.T
@@ -182,13 +183,16 @@ func (f *fixture) origin() string {
 		}
 		return connect.NewResponse(&accounts.GetOrganizationBillingResponse{Status: &accounts.OrganizationBillingStatus{OrganizationId: r.Msg.OrganizationId, Service: r.Msg.Service, Status: accounts.BillingStatus_BILLING_STATUS_ALLOWED}}), nil
 	}))
+	if f.native != nil {
+		f.native(mux)
+	}
 	mux.Handle(sandcrewv1connect.NewSessionServiceHandler(f))
 	mux.Handle(sandrunv1connect.NewDevSessionServiceHandler(f))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/token" {
 			resource, scope := r.FormValue("resource"), r.FormValue("scope")
 			if !(resource == productaccess.Audience && (scope == "accounts:report-usage" || scope == "accounts:product-access")) && (resource != crewResource || scope != "sandcrew:act-for-user") &&
-				(resource != sandrun.DefaultBaseURL || scope != "sandrun:act-for-user") {
+				(resource != sandrun.DefaultBaseURL || scope != "sandrun:act-for-user") && (f.native == nil || resource != "https://ownsand.api.delino.io" || scope != "ownsand:act-for-user") {
 				f.t.Errorf("unexpected grant %s %s", resource, scope)
 			}
 			fmt.Fprintf(w, `{"access_token":%q,"token_type":"Bearer","expires_in":3600}`, scope)
@@ -199,6 +203,9 @@ func (f *fixture) origin() string {
 			return
 		}
 		service := "sandrun"
+		if strings.Contains(r.URL.Path, "delino.ownsand.") {
+			service = "ownsand"
+		}
 		if strings.Contains(r.URL.Path, "delino.sandcrew.") {
 			service = "sandcrew"
 		}

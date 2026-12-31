@@ -9,6 +9,9 @@ import "google/protobuf/timestamp.proto";
 option go_package = "github.com/delinoio/mono/protos/delino/sandflow/v1;sandflowv1";
 
 service WorkflowService {
+  rpc SubmitProgram(SubmitProgramRequest) returns (SubmitProgramResponse);
+  rpc SendEvent(SendEventRequest) returns (SendEventResponse);
+  rpc WatchRun(WatchRunRequest) returns (stream WatchRunResponse);
   rpc ListRunnerProfiles(ListRunnerProfilesRequest) returns (ListRunnerProfilesResponse);
   rpc SaveWorkflow(SaveWorkflowRequest) returns (SaveWorkflowResponse);
   rpc ListWorkflows(ListWorkflowsRequest) returns (ListWorkflowsResponse);
@@ -50,6 +53,16 @@ enum Kind {
   KIND_APPROVAL = 5;
   KIND_MANAGER = 6;
   KIND_SCRIPT = 7;
+  KIND_SANDBOX_PROVISION = 8;
+  KIND_SANDBOX_EXEC = 9;
+  KIND_SANDBOX_READ_FILE = 10;
+  KIND_SANDBOX_WRITE_FILE = 11;
+  KIND_SANDBOX_SNAPSHOT = 12;
+  KIND_SANDBOX_PAUSE = 13;
+  KIND_SANDBOX_RESUME = 14;
+  KIND_SANDBOX_RELEASE = 15;
+  KIND_DEVICES_LIST = 16;
+  KIND_CREW_SEND = 17;
 }
 
 enum Action {
@@ -70,6 +83,7 @@ message Workflow {
   string source = 4;
   string constraints = 5;
   string organization_id = 6;
+  // Empty selects direct OwnSand execution.
   string runner_profile_id = 7;
   Vendor vendor = 8;
   uint32 interval_seconds = 9;
@@ -208,4 +222,40 @@ message ListRunnerProfilesResponse {
   repeated Organization organizations = 1 [deprecated = true];
   repeated RunnerProfile profiles = 2;
   string next_page_token = 3;
+}
+
+message SubmitProgramRequest {
+  string organization_id = 1;
+  string name = 2;
+  string source = 3;
+  string input_json = 4;
+  // Canonical lowercase UUID v7, unique within the submitting membership.
+  string request_id = 5;
+  optional Vendor default_vendor = 6;
+  optional string runner_profile_id = 7;
+}
+message SubmitProgramResponse {
+  Run run = 1;
+}
+
+message SendEventRequest {
+  string run_id = 1;
+  string event_name = 2;
+  string value_json = 3;
+  // Omit to resolve all currently waiting steps for this event.
+  optional string step_id = 4;
+}
+message SendEventResponse {
+  Run run = 1;
+}
+
+message WatchRunRequest {
+  string run_id = 1;
+}
+message Keepalive {}
+message WatchRunResponse {
+  oneof event {
+    Keepalive keepalive = 1;
+    Run run = 2;
+  }
 }

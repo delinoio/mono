@@ -13,6 +13,7 @@
         "LOGTO_M2M_CLIENT_ID",
         "LOGTO_M2M_CLIENT_SECRET",
         "ACCOUNTS_API_URL",
+        "OWNSAND_API_URL",
         "SANDRUN_API_URL",
         "SANDCREW_API_URL",
         "CORS_ORIGINS",
@@ -47,6 +48,7 @@
       "passThroughEnv": [
         "SANDFLOW_TEST_DATABASE_URL",
         "SANDFLOW_TEST_WORKER",
+        "SANDFLOW_TEST_SJE",
         "TMPDIR"
       ]
     }

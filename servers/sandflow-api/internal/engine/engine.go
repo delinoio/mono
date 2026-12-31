@@ -185,3 +185,27 @@ func (r *Run) schedule(now time.Time) {
 		r.Status = StatusWaiting
 	}
 }
+
+// SendEvent settles only waiters already present in this locked run.
+func (r *Run) SendEvent(name, stepID string, value json.RawMessage, now time.Time) error {
+	if r.Status == StatusSucceeded || r.Status == StatusCancelled || name == "" || len(value) > maxValue || !json.Valid(value) {
+		return errors.New("invalid event or terminal run")
+	}
+	matched := false
+	for i := range r.Steps {
+		s := &r.Steps[i]
+		if s.Kind != KindEvent || s.Status != StatusWaiting || stepID != "" && s.ID != stepID {
+			continue
+		}
+		var payload struct{ Event string }
+		if json.Unmarshal(s.Payload, &payload) == nil && payload.Event == name {
+			s.finish(now, value)
+			matched = true
+		}
+	}
+	if !matched {
+		return errors.New("no matching event waiter")
+	}
+	r.schedule(now)
+	return nil
+}

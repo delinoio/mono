@@ -183,37 +183,67 @@ func (Status) EnumDescriptor() ([]byte, []int) {
 type Kind int32
 
 const (
-	Kind_KIND_UNSPECIFIED Kind = 0
-	Kind_KIND_AGENT       Kind = 1
-	Kind_KIND_COMMAND     Kind = 2
-	Kind_KIND_SLEEP       Kind = 3
-	Kind_KIND_EVENT       Kind = 4
-	Kind_KIND_APPROVAL    Kind = 5
-	Kind_KIND_MANAGER     Kind = 6
-	Kind_KIND_SCRIPT      Kind = 7
+	Kind_KIND_UNSPECIFIED        Kind = 0
+	Kind_KIND_AGENT              Kind = 1
+	Kind_KIND_COMMAND            Kind = 2
+	Kind_KIND_SLEEP              Kind = 3
+	Kind_KIND_EVENT              Kind = 4
+	Kind_KIND_APPROVAL           Kind = 5
+	Kind_KIND_MANAGER            Kind = 6
+	Kind_KIND_SCRIPT             Kind = 7
+	Kind_KIND_SANDBOX_PROVISION  Kind = 8
+	Kind_KIND_SANDBOX_EXEC       Kind = 9
+	Kind_KIND_SANDBOX_READ_FILE  Kind = 10
+	Kind_KIND_SANDBOX_WRITE_FILE Kind = 11
+	Kind_KIND_SANDBOX_SNAPSHOT   Kind = 12
+	Kind_KIND_SANDBOX_PAUSE      Kind = 13
+	Kind_KIND_SANDBOX_RESUME     Kind = 14
+	Kind_KIND_SANDBOX_RELEASE    Kind = 15
+	Kind_KIND_DEVICES_LIST       Kind = 16
+	Kind_KIND_CREW_SEND          Kind = 17
 )
 
 // Enum value maps for Kind.
 var (
 	Kind_name = map[int32]string{
-		0: "KIND_UNSPECIFIED",
-		1: "KIND_AGENT",
-		2: "KIND_COMMAND",
-		3: "KIND_SLEEP",
-		4: "KIND_EVENT",
-		5: "KIND_APPROVAL",
-		6: "KIND_MANAGER",
-		7: "KIND_SCRIPT",
+		0:  "KIND_UNSPECIFIED",
+		1:  "KIND_AGENT",
+		2:  "KIND_COMMAND",
+		3:  "KIND_SLEEP",
+		4:  "KIND_EVENT",
+		5:  "KIND_APPROVAL",
+		6:  "KIND_MANAGER",
+		7:  "KIND_SCRIPT",
+		8:  "KIND_SANDBOX_PROVISION",
+		9:  "KIND_SANDBOX_EXEC",
+		10: "KIND_SANDBOX_READ_FILE",
+		11: "KIND_SANDBOX_WRITE_FILE",
+		12: "KIND_SANDBOX_SNAPSHOT",
+		13: "KIND_SANDBOX_PAUSE",
+		14: "KIND_SANDBOX_RESUME",
+		15: "KIND_SANDBOX_RELEASE",
+		16: "KIND_DEVICES_LIST",
+		17: "KIND_CREW_SEND",
 	}
 	Kind_value = map[string]int32{
-		"KIND_UNSPECIFIED": 0,
-		"KIND_AGENT":       1,
-		"KIND_COMMAND":     2,
-		"KIND_SLEEP":       3,
-		"KIND_EVENT":       4,
-		"KIND_APPROVAL":    5,
-		"KIND_MANAGER":     6,
-		"KIND_SCRIPT":      7,
+		"KIND_UNSPECIFIED":        0,
+		"KIND_AGENT":              1,
+		"KIND_COMMAND":            2,
+		"KIND_SLEEP":              3,
+		"KIND_EVENT":              4,
+		"KIND_APPROVAL":           5,
+		"KIND_MANAGER":            6,
+		"KIND_SCRIPT":             7,
+		"KIND_SANDBOX_PROVISION":  8,
+		"KIND_SANDBOX_EXEC":       9,
+		"KIND_SANDBOX_READ_FILE":  10,
+		"KIND_SANDBOX_WRITE_FILE": 11,
+		"KIND_SANDBOX_SNAPSHOT":   12,
+		"KIND_SANDBOX_PAUSE":      13,
+		"KIND_SANDBOX_RESUME":     14,
+		"KIND_SANDBOX_RELEASE":    15,
+		"KIND_DEVICES_LIST":       16,
+		"KIND_CREW_SEND":          17,
 	}
 )
 
@@ -307,19 +337,20 @@ func (Action) EnumDescriptor() ([]byte, []int) {
 }
 
 type Workflow struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	WorkflowId      string                 `protobuf:"bytes,1,opt,name=workflow_id,json=workflowId,proto3" json:"workflow_id,omitempty"`
-	Name            string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Mode            Mode                   `protobuf:"varint,3,opt,name=mode,proto3,enum=delino.sandflow.v1.Mode" json:"mode,omitempty"`
-	Source          string                 `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
-	Constraints     string                 `protobuf:"bytes,5,opt,name=constraints,proto3" json:"constraints,omitempty"`
-	OrganizationId  string                 `protobuf:"bytes,6,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
-	RunnerProfileId string                 `protobuf:"bytes,7,opt,name=runner_profile_id,json=runnerProfileId,proto3" json:"runner_profile_id,omitempty"`
-	Vendor          Vendor                 `protobuf:"varint,8,opt,name=vendor,proto3,enum=delino.sandflow.v1.Vendor" json:"vendor,omitempty"`
-	IntervalSeconds uint32                 `protobuf:"varint,9,opt,name=interval_seconds,json=intervalSeconds,proto3" json:"interval_seconds,omitempty"`
-	EventName       string                 `protobuf:"bytes,10,opt,name=event_name,json=eventName,proto3" json:"event_name,omitempty"`
-	Revision        uint32                 `protobuf:"varint,11,opt,name=revision,proto3" json:"revision,omitempty"`
-	AllowDelegation bool                   `protobuf:"varint,12,opt,name=allow_delegation,json=allowDelegation,proto3" json:"allow_delegation,omitempty"`
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	WorkflowId     string                 `protobuf:"bytes,1,opt,name=workflow_id,json=workflowId,proto3" json:"workflow_id,omitempty"`
+	Name           string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Mode           Mode                   `protobuf:"varint,3,opt,name=mode,proto3,enum=delino.sandflow.v1.Mode" json:"mode,omitempty"`
+	Source         string                 `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
+	Constraints    string                 `protobuf:"bytes,5,opt,name=constraints,proto3" json:"constraints,omitempty"`
+	OrganizationId string                 `protobuf:"bytes,6,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
+	// Empty selects direct OwnSand execution.
+	RunnerProfileId string `protobuf:"bytes,7,opt,name=runner_profile_id,json=runnerProfileId,proto3" json:"runner_profile_id,omitempty"`
+	Vendor          Vendor `protobuf:"varint,8,opt,name=vendor,proto3,enum=delino.sandflow.v1.Vendor" json:"vendor,omitempty"`
+	IntervalSeconds uint32 `protobuf:"varint,9,opt,name=interval_seconds,json=intervalSeconds,proto3" json:"interval_seconds,omitempty"`
+	EventName       string `protobuf:"bytes,10,opt,name=event_name,json=eventName,proto3" json:"event_name,omitempty"`
+	Revision        uint32 `protobuf:"varint,11,opt,name=revision,proto3" json:"revision,omitempty"`
+	AllowDelegation bool   `protobuf:"varint,12,opt,name=allow_delegation,json=allowDelegation,proto3" json:"allow_delegation,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -1877,6 +1908,418 @@ func (x *ListRunnerProfilesResponse) GetNextPageToken() string {
 	return ""
 }
 
+type SubmitProgramRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	OrganizationId string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
+	Name           string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Source         string                 `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	InputJson      string                 `protobuf:"bytes,4,opt,name=input_json,json=inputJson,proto3" json:"input_json,omitempty"`
+	// Canonical lowercase UUID v7, unique within the submitting membership.
+	RequestId       string  `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	DefaultVendor   *Vendor `protobuf:"varint,6,opt,name=default_vendor,json=defaultVendor,proto3,enum=delino.sandflow.v1.Vendor,oneof" json:"default_vendor,omitempty"`
+	RunnerProfileId *string `protobuf:"bytes,7,opt,name=runner_profile_id,json=runnerProfileId,proto3,oneof" json:"runner_profile_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *SubmitProgramRequest) Reset() {
+	*x = SubmitProgramRequest{}
+	mi := &file_delino_sandflow_v1_sandflow_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SubmitProgramRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SubmitProgramRequest) ProtoMessage() {}
+
+func (x *SubmitProgramRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_sandflow_v1_sandflow_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SubmitProgramRequest.ProtoReflect.Descriptor instead.
+func (*SubmitProgramRequest) Descriptor() ([]byte, []int) {
+	return file_delino_sandflow_v1_sandflow_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *SubmitProgramRequest) GetOrganizationId() string {
+	if x != nil {
+		return x.OrganizationId
+	}
+	return ""
+}
+
+func (x *SubmitProgramRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SubmitProgramRequest) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *SubmitProgramRequest) GetInputJson() string {
+	if x != nil {
+		return x.InputJson
+	}
+	return ""
+}
+
+func (x *SubmitProgramRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *SubmitProgramRequest) GetDefaultVendor() Vendor {
+	if x != nil && x.DefaultVendor != nil {
+		return *x.DefaultVendor
+	}
+	return Vendor_VENDOR_UNSPECIFIED
+}
+
+func (x *SubmitProgramRequest) GetRunnerProfileId() string {
+	if x != nil && x.RunnerProfileId != nil {
+		return *x.RunnerProfileId
+	}
+	return ""
+}
+
+type SubmitProgramResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Run           *Run                   `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SubmitProgramResponse) Reset() {
+	*x = SubmitProgramResponse{}
+	mi := &file_delino_sandflow_v1_sandflow_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SubmitProgramResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SubmitProgramResponse) ProtoMessage() {}
+
+func (x *SubmitProgramResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_sandflow_v1_sandflow_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SubmitProgramResponse.ProtoReflect.Descriptor instead.
+func (*SubmitProgramResponse) Descriptor() ([]byte, []int) {
+	return file_delino_sandflow_v1_sandflow_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *SubmitProgramResponse) GetRun() *Run {
+	if x != nil {
+		return x.Run
+	}
+	return nil
+}
+
+type SendEventRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	RunId     string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	EventName string                 `protobuf:"bytes,2,opt,name=event_name,json=eventName,proto3" json:"event_name,omitempty"`
+	ValueJson string                 `protobuf:"bytes,3,opt,name=value_json,json=valueJson,proto3" json:"value_json,omitempty"`
+	// Omit to resolve all currently waiting steps for this event.
+	StepId        *string `protobuf:"bytes,4,opt,name=step_id,json=stepId,proto3,oneof" json:"step_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SendEventRequest) Reset() {
+	*x = SendEventRequest{}
+	mi := &file_delino_sandflow_v1_sandflow_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SendEventRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SendEventRequest) ProtoMessage() {}
+
+func (x *SendEventRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_sandflow_v1_sandflow_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SendEventRequest.ProtoReflect.Descriptor instead.
+func (*SendEventRequest) Descriptor() ([]byte, []int) {
+	return file_delino_sandflow_v1_sandflow_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *SendEventRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *SendEventRequest) GetEventName() string {
+	if x != nil {
+		return x.EventName
+	}
+	return ""
+}
+
+func (x *SendEventRequest) GetValueJson() string {
+	if x != nil {
+		return x.ValueJson
+	}
+	return ""
+}
+
+func (x *SendEventRequest) GetStepId() string {
+	if x != nil && x.StepId != nil {
+		return *x.StepId
+	}
+	return ""
+}
+
+type SendEventResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Run           *Run                   `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SendEventResponse) Reset() {
+	*x = SendEventResponse{}
+	mi := &file_delino_sandflow_v1_sandflow_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SendEventResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SendEventResponse) ProtoMessage() {}
+
+func (x *SendEventResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_sandflow_v1_sandflow_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SendEventResponse.ProtoReflect.Descriptor instead.
+func (*SendEventResponse) Descriptor() ([]byte, []int) {
+	return file_delino_sandflow_v1_sandflow_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *SendEventResponse) GetRun() *Run {
+	if x != nil {
+		return x.Run
+	}
+	return nil
+}
+
+type WatchRunRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchRunRequest) Reset() {
+	*x = WatchRunRequest{}
+	mi := &file_delino_sandflow_v1_sandflow_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchRunRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchRunRequest) ProtoMessage() {}
+
+func (x *WatchRunRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_sandflow_v1_sandflow_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchRunRequest.ProtoReflect.Descriptor instead.
+func (*WatchRunRequest) Descriptor() ([]byte, []int) {
+	return file_delino_sandflow_v1_sandflow_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *WatchRunRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+type Keepalive struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Keepalive) Reset() {
+	*x = Keepalive{}
+	mi := &file_delino_sandflow_v1_sandflow_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Keepalive) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Keepalive) ProtoMessage() {}
+
+func (x *Keepalive) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_sandflow_v1_sandflow_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Keepalive.ProtoReflect.Descriptor instead.
+func (*Keepalive) Descriptor() ([]byte, []int) {
+	return file_delino_sandflow_v1_sandflow_proto_rawDescGZIP(), []int{30}
+}
+
+type WatchRunResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Event:
+	//
+	//	*WatchRunResponse_Keepalive
+	//	*WatchRunResponse_Run
+	Event         isWatchRunResponse_Event `protobuf_oneof:"event"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchRunResponse) Reset() {
+	*x = WatchRunResponse{}
+	mi := &file_delino_sandflow_v1_sandflow_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchRunResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchRunResponse) ProtoMessage() {}
+
+func (x *WatchRunResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_sandflow_v1_sandflow_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchRunResponse.ProtoReflect.Descriptor instead.
+func (*WatchRunResponse) Descriptor() ([]byte, []int) {
+	return file_delino_sandflow_v1_sandflow_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *WatchRunResponse) GetEvent() isWatchRunResponse_Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *WatchRunResponse) GetKeepalive() *Keepalive {
+	if x != nil {
+		if x, ok := x.Event.(*WatchRunResponse_Keepalive); ok {
+			return x.Keepalive
+		}
+	}
+	return nil
+}
+
+func (x *WatchRunResponse) GetRun() *Run {
+	if x != nil {
+		if x, ok := x.Event.(*WatchRunResponse_Run); ok {
+			return x.Run
+		}
+	}
+	return nil
+}
+
+type isWatchRunResponse_Event interface {
+	isWatchRunResponse_Event()
+}
+
+type WatchRunResponse_Keepalive struct {
+	Keepalive *Keepalive `protobuf:"bytes,1,opt,name=keepalive,proto3,oneof"`
+}
+
+type WatchRunResponse_Run struct {
+	Run *Run `protobuf:"bytes,2,opt,name=run,proto3,oneof"`
+}
+
+func (*WatchRunResponse_Keepalive) isWatchRunResponse_Event() {}
+
+func (*WatchRunResponse_Run) isWatchRunResponse_Event() {}
+
 var File_delino_sandflow_v1_sandflow_proto protoreflect.FileDescriptor
 
 const file_delino_sandflow_v1_sandflow_proto_rawDesc = "" +
@@ -2016,7 +2459,39 @@ const file_delino_sandflow_v1_sandflow_proto_rawDesc = "" +
 	"\x1aListRunnerProfilesResponse\x12J\n" +
 	"\rorganizations\x18\x01 \x03(\v2 .delino.sandflow.v1.OrganizationB\x02\x18\x01R\rorganizations\x12=\n" +
 	"\bprofiles\x18\x02 \x03(\v2!.delino.sandflow.v1.RunnerProfileR\bprofiles\x12&\n" +
-	"\x0fnext_page_token\x18\x03 \x01(\tR\rnextPageToken*@\n" +
+	"\x0fnext_page_token\x18\x03 \x01(\tR\rnextPageToken\"\xcb\x02\n" +
+	"\x14SubmitProgramRequest\x12'\n" +
+	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
+	"\x06source\x18\x03 \x01(\tR\x06source\x12\x1d\n" +
+	"\n" +
+	"input_json\x18\x04 \x01(\tR\tinputJson\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\x12F\n" +
+	"\x0edefault_vendor\x18\x06 \x01(\x0e2\x1a.delino.sandflow.v1.VendorH\x00R\rdefaultVendor\x88\x01\x01\x12/\n" +
+	"\x11runner_profile_id\x18\a \x01(\tH\x01R\x0frunnerProfileId\x88\x01\x01B\x11\n" +
+	"\x0f_default_vendorB\x14\n" +
+	"\x12_runner_profile_id\"B\n" +
+	"\x15SubmitProgramResponse\x12)\n" +
+	"\x03run\x18\x01 \x01(\v2\x17.delino.sandflow.v1.RunR\x03run\"\x91\x01\n" +
+	"\x10SendEventRequest\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1d\n" +
+	"\n" +
+	"event_name\x18\x02 \x01(\tR\teventName\x12\x1d\n" +
+	"\n" +
+	"value_json\x18\x03 \x01(\tR\tvalueJson\x12\x1c\n" +
+	"\astep_id\x18\x04 \x01(\tH\x00R\x06stepId\x88\x01\x01B\n" +
+	"\n" +
+	"\b_step_id\">\n" +
+	"\x11SendEventResponse\x12)\n" +
+	"\x03run\x18\x01 \x01(\v2\x17.delino.sandflow.v1.RunR\x03run\"(\n" +
+	"\x0fWatchRunRequest\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\"\v\n" +
+	"\tKeepalive\"\x87\x01\n" +
+	"\x10WatchRunResponse\x12=\n" +
+	"\tkeepalive\x18\x01 \x01(\v2\x1d.delino.sandflow.v1.KeepaliveH\x00R\tkeepalive\x12+\n" +
+	"\x03run\x18\x02 \x01(\v2\x17.delino.sandflow.v1.RunH\x00R\x03runB\a\n" +
+	"\x05event*@\n" +
 	"\x04Mode\x12\x14\n" +
 	"\x10MODE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fMODE_TYPESCRIPT\x10\x01\x12\r\n" +
@@ -2031,7 +2506,7 @@ const file_delino_sandflow_v1_sandflow_proto_rawDesc = "" +
 	"\x0eSTATUS_WAITING\x10\x02\x12\x11\n" +
 	"\rSTATUS_PAUSED\x10\x03\x12\x14\n" +
 	"\x10STATUS_SUCCEEDED\x10\x04\x12\x14\n" +
-	"\x10STATUS_CANCELLED\x10\x05*\x94\x01\n" +
+	"\x10STATUS_CANCELLED\x10\x05*\x91\x03\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
@@ -2043,7 +2518,18 @@ const file_delino_sandflow_v1_sandflow_proto_rawDesc = "" +
 	"KIND_EVENT\x10\x04\x12\x11\n" +
 	"\rKIND_APPROVAL\x10\x05\x12\x10\n" +
 	"\fKIND_MANAGER\x10\x06\x12\x0f\n" +
-	"\vKIND_SCRIPT\x10\a*\x92\x01\n" +
+	"\vKIND_SCRIPT\x10\a\x12\x1a\n" +
+	"\x16KIND_SANDBOX_PROVISION\x10\b\x12\x15\n" +
+	"\x11KIND_SANDBOX_EXEC\x10\t\x12\x1a\n" +
+	"\x16KIND_SANDBOX_READ_FILE\x10\n" +
+	"\x12\x1b\n" +
+	"\x17KIND_SANDBOX_WRITE_FILE\x10\v\x12\x19\n" +
+	"\x15KIND_SANDBOX_SNAPSHOT\x10\f\x12\x16\n" +
+	"\x12KIND_SANDBOX_PAUSE\x10\r\x12\x17\n" +
+	"\x13KIND_SANDBOX_RESUME\x10\x0e\x12\x18\n" +
+	"\x14KIND_SANDBOX_RELEASE\x10\x0f\x12\x15\n" +
+	"\x11KIND_DEVICES_LIST\x10\x10\x12\x12\n" +
+	"\x0eKIND_CREW_SEND\x10\x11*\x92\x01\n" +
 	"\x06Action\x12\x16\n" +
 	"\x12ACTION_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fACTION_RETRY\x10\x01\x12\x12\n" +
@@ -2051,8 +2537,11 @@ const file_delino_sandflow_v1_sandflow_proto_rawDesc = "" +
 	"\rACTION_REJECT\x10\x03\x12\x10\n" +
 	"\fACTION_EVENT\x10\x04\x12\x11\n" +
 	"\rACTION_CANCEL\x10\x05\x12\x12\n" +
-	"\x0eACTION_RESOLVE\x10\x062\xe2\x06\n" +
-	"\x0fWorkflowService\x12s\n" +
+	"\x0eACTION_RESOLVE\x10\x062\xfb\b\n" +
+	"\x0fWorkflowService\x12d\n" +
+	"\rSubmitProgram\x12(.delino.sandflow.v1.SubmitProgramRequest\x1a).delino.sandflow.v1.SubmitProgramResponse\x12X\n" +
+	"\tSendEvent\x12$.delino.sandflow.v1.SendEventRequest\x1a%.delino.sandflow.v1.SendEventResponse\x12W\n" +
+	"\bWatchRun\x12#.delino.sandflow.v1.WatchRunRequest\x1a$.delino.sandflow.v1.WatchRunResponse0\x01\x12s\n" +
 	"\x12ListRunnerProfiles\x12-.delino.sandflow.v1.ListRunnerProfilesRequest\x1a..delino.sandflow.v1.ListRunnerProfilesResponse\x12a\n" +
 	"\fSaveWorkflow\x12'.delino.sandflow.v1.SaveWorkflowRequest\x1a(.delino.sandflow.v1.SaveWorkflowResponse\x12d\n" +
 	"\rListWorkflows\x12(.delino.sandflow.v1.ListWorkflowsRequest\x1a).delino.sandflow.v1.ListWorkflowsResponse\x12U\n" +
@@ -2078,7 +2567,7 @@ func file_delino_sandflow_v1_sandflow_proto_rawDescGZIP() []byte {
 }
 
 var file_delino_sandflow_v1_sandflow_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_delino_sandflow_v1_sandflow_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_delino_sandflow_v1_sandflow_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_delino_sandflow_v1_sandflow_proto_goTypes = []any{
 	(Mode)(0),                          // 0: delino.sandflow.v1.Mode
 	(Vendor)(0),                        // 1: delino.sandflow.v1.Vendor
@@ -2110,23 +2599,30 @@ var file_delino_sandflow_v1_sandflow_proto_goTypes = []any{
 	(*RunnerProfile)(nil),              // 27: delino.sandflow.v1.RunnerProfile
 	(*ListRunnerProfilesRequest)(nil),  // 28: delino.sandflow.v1.ListRunnerProfilesRequest
 	(*ListRunnerProfilesResponse)(nil), // 29: delino.sandflow.v1.ListRunnerProfilesResponse
-	(*timestamppb.Timestamp)(nil),      // 30: google.protobuf.Timestamp
+	(*SubmitProgramRequest)(nil),       // 30: delino.sandflow.v1.SubmitProgramRequest
+	(*SubmitProgramResponse)(nil),      // 31: delino.sandflow.v1.SubmitProgramResponse
+	(*SendEventRequest)(nil),           // 32: delino.sandflow.v1.SendEventRequest
+	(*SendEventResponse)(nil),          // 33: delino.sandflow.v1.SendEventResponse
+	(*WatchRunRequest)(nil),            // 34: delino.sandflow.v1.WatchRunRequest
+	(*Keepalive)(nil),                  // 35: delino.sandflow.v1.Keepalive
+	(*WatchRunResponse)(nil),           // 36: delino.sandflow.v1.WatchRunResponse
+	(*timestamppb.Timestamp)(nil),      // 37: google.protobuf.Timestamp
 }
 var file_delino_sandflow_v1_sandflow_proto_depIdxs = []int32{
 	0,  // 0: delino.sandflow.v1.Workflow.mode:type_name -> delino.sandflow.v1.Mode
 	1,  // 1: delino.sandflow.v1.Workflow.vendor:type_name -> delino.sandflow.v1.Vendor
 	2,  // 2: delino.sandflow.v1.Run.status:type_name -> delino.sandflow.v1.Status
 	7,  // 3: delino.sandflow.v1.Run.steps:type_name -> delino.sandflow.v1.Step
-	30, // 4: delino.sandflow.v1.Run.created_at:type_name -> google.protobuf.Timestamp
-	30, // 5: delino.sandflow.v1.Run.updated_at:type_name -> google.protobuf.Timestamp
-	30, // 6: delino.sandflow.v1.Run.wake_at:type_name -> google.protobuf.Timestamp
+	37, // 4: delino.sandflow.v1.Run.created_at:type_name -> google.protobuf.Timestamp
+	37, // 5: delino.sandflow.v1.Run.updated_at:type_name -> google.protobuf.Timestamp
+	37, // 6: delino.sandflow.v1.Run.wake_at:type_name -> google.protobuf.Timestamp
 	3,  // 7: delino.sandflow.v1.Step.kind:type_name -> delino.sandflow.v1.Kind
 	2,  // 8: delino.sandflow.v1.Step.status:type_name -> delino.sandflow.v1.Status
 	8,  // 9: delino.sandflow.v1.Step.attempts:type_name -> delino.sandflow.v1.Attempt
-	30, // 10: delino.sandflow.v1.Step.wake_at:type_name -> google.protobuf.Timestamp
-	30, // 11: delino.sandflow.v1.Attempt.started_at:type_name -> google.protobuf.Timestamp
-	30, // 12: delino.sandflow.v1.Attempt.ended_at:type_name -> google.protobuf.Timestamp
-	30, // 13: delino.sandflow.v1.Memory.created_at:type_name -> google.protobuf.Timestamp
+	37, // 10: delino.sandflow.v1.Step.wake_at:type_name -> google.protobuf.Timestamp
+	37, // 11: delino.sandflow.v1.Attempt.started_at:type_name -> google.protobuf.Timestamp
+	37, // 12: delino.sandflow.v1.Attempt.ended_at:type_name -> google.protobuf.Timestamp
+	37, // 13: delino.sandflow.v1.Memory.created_at:type_name -> google.protobuf.Timestamp
 	5,  // 14: delino.sandflow.v1.SaveWorkflowRequest.workflow:type_name -> delino.sandflow.v1.Workflow
 	5,  // 15: delino.sandflow.v1.SaveWorkflowResponse.workflow:type_name -> delino.sandflow.v1.Workflow
 	5,  // 16: delino.sandflow.v1.ListWorkflowsResponse.workflows:type_name -> delino.sandflow.v1.Workflow
@@ -2139,29 +2635,40 @@ var file_delino_sandflow_v1_sandflow_proto_depIdxs = []int32{
 	9,  // 23: delino.sandflow.v1.ListMemoryResponse.memories:type_name -> delino.sandflow.v1.Memory
 	26, // 24: delino.sandflow.v1.ListRunnerProfilesResponse.organizations:type_name -> delino.sandflow.v1.Organization
 	27, // 25: delino.sandflow.v1.ListRunnerProfilesResponse.profiles:type_name -> delino.sandflow.v1.RunnerProfile
-	28, // 26: delino.sandflow.v1.WorkflowService.ListRunnerProfiles:input_type -> delino.sandflow.v1.ListRunnerProfilesRequest
-	10, // 27: delino.sandflow.v1.WorkflowService.SaveWorkflow:input_type -> delino.sandflow.v1.SaveWorkflowRequest
-	12, // 28: delino.sandflow.v1.WorkflowService.ListWorkflows:input_type -> delino.sandflow.v1.ListWorkflowsRequest
-	14, // 29: delino.sandflow.v1.WorkflowService.StartRun:input_type -> delino.sandflow.v1.StartRunRequest
-	18, // 30: delino.sandflow.v1.WorkflowService.ListRuns:input_type -> delino.sandflow.v1.ListRunsRequest
-	16, // 31: delino.sandflow.v1.WorkflowService.GetRun:input_type -> delino.sandflow.v1.GetRunRequest
-	20, // 32: delino.sandflow.v1.WorkflowService.Intervene:input_type -> delino.sandflow.v1.InterveneRequest
-	22, // 33: delino.sandflow.v1.WorkflowService.SaveMemory:input_type -> delino.sandflow.v1.SaveMemoryRequest
-	24, // 34: delino.sandflow.v1.WorkflowService.ListMemory:input_type -> delino.sandflow.v1.ListMemoryRequest
-	29, // 35: delino.sandflow.v1.WorkflowService.ListRunnerProfiles:output_type -> delino.sandflow.v1.ListRunnerProfilesResponse
-	11, // 36: delino.sandflow.v1.WorkflowService.SaveWorkflow:output_type -> delino.sandflow.v1.SaveWorkflowResponse
-	13, // 37: delino.sandflow.v1.WorkflowService.ListWorkflows:output_type -> delino.sandflow.v1.ListWorkflowsResponse
-	15, // 38: delino.sandflow.v1.WorkflowService.StartRun:output_type -> delino.sandflow.v1.StartRunResponse
-	19, // 39: delino.sandflow.v1.WorkflowService.ListRuns:output_type -> delino.sandflow.v1.ListRunsResponse
-	17, // 40: delino.sandflow.v1.WorkflowService.GetRun:output_type -> delino.sandflow.v1.GetRunResponse
-	21, // 41: delino.sandflow.v1.WorkflowService.Intervene:output_type -> delino.sandflow.v1.InterveneResponse
-	23, // 42: delino.sandflow.v1.WorkflowService.SaveMemory:output_type -> delino.sandflow.v1.SaveMemoryResponse
-	25, // 43: delino.sandflow.v1.WorkflowService.ListMemory:output_type -> delino.sandflow.v1.ListMemoryResponse
-	35, // [35:44] is the sub-list for method output_type
-	26, // [26:35] is the sub-list for method input_type
-	26, // [26:26] is the sub-list for extension type_name
-	26, // [26:26] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	1,  // 26: delino.sandflow.v1.SubmitProgramRequest.default_vendor:type_name -> delino.sandflow.v1.Vendor
+	6,  // 27: delino.sandflow.v1.SubmitProgramResponse.run:type_name -> delino.sandflow.v1.Run
+	6,  // 28: delino.sandflow.v1.SendEventResponse.run:type_name -> delino.sandflow.v1.Run
+	35, // 29: delino.sandflow.v1.WatchRunResponse.keepalive:type_name -> delino.sandflow.v1.Keepalive
+	6,  // 30: delino.sandflow.v1.WatchRunResponse.run:type_name -> delino.sandflow.v1.Run
+	30, // 31: delino.sandflow.v1.WorkflowService.SubmitProgram:input_type -> delino.sandflow.v1.SubmitProgramRequest
+	32, // 32: delino.sandflow.v1.WorkflowService.SendEvent:input_type -> delino.sandflow.v1.SendEventRequest
+	34, // 33: delino.sandflow.v1.WorkflowService.WatchRun:input_type -> delino.sandflow.v1.WatchRunRequest
+	28, // 34: delino.sandflow.v1.WorkflowService.ListRunnerProfiles:input_type -> delino.sandflow.v1.ListRunnerProfilesRequest
+	10, // 35: delino.sandflow.v1.WorkflowService.SaveWorkflow:input_type -> delino.sandflow.v1.SaveWorkflowRequest
+	12, // 36: delino.sandflow.v1.WorkflowService.ListWorkflows:input_type -> delino.sandflow.v1.ListWorkflowsRequest
+	14, // 37: delino.sandflow.v1.WorkflowService.StartRun:input_type -> delino.sandflow.v1.StartRunRequest
+	18, // 38: delino.sandflow.v1.WorkflowService.ListRuns:input_type -> delino.sandflow.v1.ListRunsRequest
+	16, // 39: delino.sandflow.v1.WorkflowService.GetRun:input_type -> delino.sandflow.v1.GetRunRequest
+	20, // 40: delino.sandflow.v1.WorkflowService.Intervene:input_type -> delino.sandflow.v1.InterveneRequest
+	22, // 41: delino.sandflow.v1.WorkflowService.SaveMemory:input_type -> delino.sandflow.v1.SaveMemoryRequest
+	24, // 42: delino.sandflow.v1.WorkflowService.ListMemory:input_type -> delino.sandflow.v1.ListMemoryRequest
+	31, // 43: delino.sandflow.v1.WorkflowService.SubmitProgram:output_type -> delino.sandflow.v1.SubmitProgramResponse
+	33, // 44: delino.sandflow.v1.WorkflowService.SendEvent:output_type -> delino.sandflow.v1.SendEventResponse
+	36, // 45: delino.sandflow.v1.WorkflowService.WatchRun:output_type -> delino.sandflow.v1.WatchRunResponse
+	29, // 46: delino.sandflow.v1.WorkflowService.ListRunnerProfiles:output_type -> delino.sandflow.v1.ListRunnerProfilesResponse
+	11, // 47: delino.sandflow.v1.WorkflowService.SaveWorkflow:output_type -> delino.sandflow.v1.SaveWorkflowResponse
+	13, // 48: delino.sandflow.v1.WorkflowService.ListWorkflows:output_type -> delino.sandflow.v1.ListWorkflowsResponse
+	15, // 49: delino.sandflow.v1.WorkflowService.StartRun:output_type -> delino.sandflow.v1.StartRunResponse
+	19, // 50: delino.sandflow.v1.WorkflowService.ListRuns:output_type -> delino.sandflow.v1.ListRunsResponse
+	17, // 51: delino.sandflow.v1.WorkflowService.GetRun:output_type -> delino.sandflow.v1.GetRunResponse
+	21, // 52: delino.sandflow.v1.WorkflowService.Intervene:output_type -> delino.sandflow.v1.InterveneResponse
+	23, // 53: delino.sandflow.v1.WorkflowService.SaveMemory:output_type -> delino.sandflow.v1.SaveMemoryResponse
+	25, // 54: delino.sandflow.v1.WorkflowService.ListMemory:output_type -> delino.sandflow.v1.ListMemoryResponse
+	43, // [43:55] is the sub-list for method output_type
+	31, // [31:43] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_delino_sandflow_v1_sandflow_proto_init() }
@@ -2169,13 +2676,19 @@ func file_delino_sandflow_v1_sandflow_proto_init() {
 	if File_delino_sandflow_v1_sandflow_proto != nil {
 		return
 	}
+	file_delino_sandflow_v1_sandflow_proto_msgTypes[25].OneofWrappers = []any{}
+	file_delino_sandflow_v1_sandflow_proto_msgTypes[27].OneofWrappers = []any{}
+	file_delino_sandflow_v1_sandflow_proto_msgTypes[31].OneofWrappers = []any{
+		(*WatchRunResponse_Keepalive)(nil),
+		(*WatchRunResponse_Run)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_sandflow_v1_sandflow_proto_rawDesc), len(file_delino_sandflow_v1_sandflow_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   25,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

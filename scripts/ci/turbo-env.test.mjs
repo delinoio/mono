@@ -201,6 +201,7 @@ const expectedPassThroughEnv = {
     "METRICS_ADDR",
     "NO_PROXY",
     "OTEL_*",
+    "OWNSAND_API_URL",
     "PYROSCOPE_*",
     "SANDCREW_API_URL",
     "SANDRUN_API_URL",

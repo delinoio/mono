@@ -125,7 +125,7 @@ fn named(s: &str) -> bool {
 
 impl Operation {
     pub fn valid(&self) -> bool {
-        if !(1..=1024).contains(&self.ordinal)
+        if !(1..=4096).contains(&self.ordinal)
             || self.parent >= self.ordinal
             || self.retries > 10
             || !named(&self.name)
@@ -149,7 +149,7 @@ impl Operation {
             (Kind::Agent | Kind::Approval, Ok(Payload::Prompt(s))) => text(&s),
             (Kind::Event, Ok(Payload::Event(s))) => named(&s),
             (Kind::Sleep, Ok(Payload::Ms(ms))) => ms <= 365 * 24 * 3600 * 1000,
-            _ => false,
+            _ => crate::payload::valid(self.kind, self.payload.get()),
         }
     }
 }
@@ -264,6 +264,17 @@ impl Run {
         let parallel = ops.len() > 1;
         for op in ops {
             if goal {
+                // Goal managers retain the original operation allowlist and
+                // cannot choose a different execution environment or inject
+                // session options.
+                if !matches!(
+                    op.kind,
+                    Kind::Agent | Kind::Command | Kind::Sleep | Kind::Approval | Kind::Event
+                ) || (op.kind == Kind::Agent
+                    && crate::payload::valid(Kind::Agent, op.payload.get()))
+                {
+                    return Err(INVALID_BATCH);
+                }
                 op.ordinal = ids.len();
             }
             if op.ordinal != ids.len() || !op.valid() {
@@ -297,8 +308,8 @@ impl Run {
                     s.status = Status::Waiting;
                 }
                 Kind::Event | Kind::Approval => s.status = Status::Waiting,
-                Kind::Agent | Kind::Command => {}
-                _ => return Err(INVALID_BATCH),
+                Kind::Script | Kind::Manager => return Err(INVALID_BATCH),
+                _ => {}
             }
             ids.push(s.id.clone());
             steps.push(s);

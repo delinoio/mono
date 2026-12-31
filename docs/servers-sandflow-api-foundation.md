@@ -10,7 +10,7 @@ The Go service runs behind Caddy on the shared VPS at `https://sandflow.api.deli
 
 By default the API starts the sibling `sandflow-worker` executable after migrations and waits for its PostgreSQL connection before serving traffic. An unexpected worker exit stops the API. Use `-worker <path>` to select the executable. To scale the processes separately, start the API with `-api-only`, then start one or more Rust workers with the same database and execution settings. Workers have no inbound listener. Each runs one scheduler and four execution loops. A turn has a 50-second deadline within a one-minute lease. An interrupted worker leaves the lease for recovery. Only replicas enforcing membership checks can share the queue.
 
-Set `DATABASE_URL`, `ACCOUNTS_API_URL`, `LOGTO_ISSUER`, `LOGTO_TOKEN_ENDPOINT`, `LOGTO_M2M_CLIENT_ID` and `LOGTO_M2M_CLIENT_SECRET`. The issuer's `/jwks` path supplies signing keys. `LOGTO_JWKS_URL` overrides it. `CORS_ORIGINS` lists comma-separated browser origins and defaults to `https://console.delino.io`. `SANDRUN_API_URL` and `SANDCREW_API_URL` default to the public service origins. Use the standard telemetry settings. The server applies embedded goose migrations at startup.
+Set `DATABASE_URL`, `ACCOUNTS_API_URL`, `LOGTO_ISSUER`, `LOGTO_TOKEN_ENDPOINT`, `LOGTO_M2M_CLIENT_ID` and `LOGTO_M2M_CLIENT_SECRET`. The issuer's `/jwks` path supplies signing keys. `LOGTO_JWKS_URL` overrides it. `CORS_ORIGINS` lists comma-separated browser origins and defaults to `https://console.delino.io`. `OWNSAND_API_URL` (https://ownsand.api.delino.io), `SANDRUN_API_URL` and `SANDCREW_API_URL` default to the public service origins. Use the standard telemetry settings. The server applies embedded goose migrations at startup.
 
 ### Run archive configuration
 
@@ -32,15 +32,24 @@ Each Logto user manages their own workflows. Organization membership and permiss
 
 ## Interfaces and Contracts
 
-The [Connect contract](protos-sandflow-api-contract.md) defines `WorkflowService`. Every operation requires a Logto user access token for the API resource `https://sandflow.api.delino.io` with scope `sandflow:use`. Never accept an acting-user header at this API.
+The [Connect contract](protos-sandflow-api-contract.md) defines `WorkflowService` and `ApiKeyService`. Except for the personal keys below, every operation requires a Logto user access token for the API resource `https://sandflow.api.delino.io` with scope `sandflow:use`. Never accept an acting-user header at this API.
 
+- SubmitProgram takes a name, TypeScript source, organization, optional input JSON, optional default vendor and optional runner profile. The API inserts an immutable inline definition, activation and run in one transaction. A unique lowercase UUID v7 identifies a delivery per owner and membership. Concurrent retries return that run, including after archival or a billing block. Reusing the ID with changed parameters returns `already_exists`. Inline definitions stay out of ListWorkflows, editing, memory writes and StartRun. The returned workflow ID works with ListRuns.
+- SendEvent uses the intervention lock and lease check. Supply a nonblank event name of up to 256 UTF-8 bytes and at most 64 KiB of valid JSON. A step ID selects one matching current waiter. Without one, all matching current waiters resolve together. No match returns `failed_precondition`. No event is buffered.
+- WatchRun sends the authorized history immediately, checks the summary every second and streams changed histories. Every 20 seconds it rechecks membership and the product grant, checks key validity for key callers and sends a keepalive. Success, cancellation, loss of access or rotation after 13 minutes closes the stream.
 - ListRunnerProfiles requires the selected organization ID and lists its Linux dev session profiles. The service forwards the SandRun page token. SandCrew checks eligibility before it creates a session.
-- SaveWorkflow creates a workflow or replaces a specified revision. Choose a TypeScript module or a goal, constraints, an organization, a runner profile and an agent vendor. Unattended delegation needs explicit opt-in. Edits affect future runs. ListWorkflows returns the owner's definitions.
+- SaveWorkflow creates a workflow or replaces a specified revision. Choose a TypeScript module or a goal, constraints, an organization and optionally a runner profile. Omitting the profile selects direct OwnSand execution. Goals require an agent vendor. TypeScript may select vendors per call. Unattended delegation needs explicit opt-in. Edits affect future runs. ListWorkflows returns the owner's definitions.
 - StartRun accepts a manual request or an authenticated event matching the workflow's event name. The caller supplies a unique lowercase UUID v7 per delivery. Retrying that delivery returns the original run. An interval from 60 seconds to 365 days enables scheduled runs. A delayed scheduler coalesces missed intervals into one run. Manual starts remain available.
 - ListRuns returns recent summaries. GetRun returns the complete execution history. It accepts run UUIDs in any letter case and returns the same history before and after archival. Intervene targets a run and, where required, a specific step. Retry, manual resolution of paused commands or agents, approval, rejection, event delivery and cancellation follow the engine's state machine. A worker currently advancing a step may briefly prevent an intervention.
 - ListMemory returns revisions newest first and supports PostgreSQL full-text search. SaveMemory replaces the current Markdown document at the expected revision. An empty document deletes the revision history and leaves an empty revision marker. Runs pin their starting memory. A successful manager can publish a nonempty replacement for the revision the run started from. Only an owner edit can delete history. Deleting memory does not erase evidence already included in a run.
 
 ListWorkflows, ListRuns and ListMemory return up to 20 entries per page, newest first. Pass the response's `next_page_token` unchanged as `page_token` with the same filters. An empty token ends the list. Workflow names and event names allow 200 UTF-8 bytes. The source allows 128 KiB, constraints 16 KiB and JSON inputs, manual values and Markdown documents 64 KiB each. Search queries allow 512 bytes.
+
+### Personal API keys
+
+Only a Logto user with `sandflow:use` may create, list or revoke their own keys for the selected organization and current membership. Use a name of 1–64 characters and optionally a future expiry. Creation returns `sandflow_` followed by 32 random bytes encoded as unpadded base64url. Persist only the SHA-256 digest and display metadata. Return the secret once. List newest first with active, expired or revoked state and last use. Revocation is idempotent.
+
+Use the key as a bearer credential with the organization header for any WorkflowService RPC. Key administration returns `permission_denied` to a key. Every call checks expiry, revocation, Accounts membership and the SandFlow grant. A denied grant or a different membership invalidates all keys for the original membership on detection. An Accounts outage fails closed without revoking keys. Rejoining cannot restore old keys. A key delegates work as its Logto owner and never reaches a guest or a downstream service.
 
 ## Storage
 
@@ -56,7 +65,7 @@ The API uploads the unchanged execution JSON to `runs/<run_id>/<sha256>.json`. I
 
 ## Security
 
-Every user query filters by the authenticated subject. No workflow may supply a machine credential, acting identity or service origin. The service grants the executor only the saved profile, organization, agent vendor and authenticated owner. SandRun and SandCrew receive separate Logto machine tokens with the respective `sandrun:act-for-user` and `sandcrew:act-for-user` scopes. Customer code runs only in a sandbox.
+Every user query filters by the authenticated subject. No workflow may supply a machine credential, acting identity or service origin. The executor pins the organization and authenticated owner. A program can choose resources and vendors only within downstream permissions. OwnSand, SandRun and SandCrew receive separate Logto machine tokens with the respective `ownsand:act-for-user`, `sandrun:act-for-user` and `sandcrew:act-for-user` scopes. Customer code runs only in a sandbox.
 
 ## Logging
 
@@ -72,7 +81,7 @@ Run `pnpm --filter @servers/sandflow-api dev` to start development. Run `go test
 
 ## Dependencies and Integrations
 
-The API uses the repository's Connect, pgx, goose, Logto and telemetry packages. The worker uses Tokio, SQLx, prost and Rustls. The API forwards the worker’s structured tracing events to the same telemetry bridge. The public SandCrew and SandRun APIs own authorization for each delegated operation.
+The API uses the repository's Connect, pgx, goose, Logto and telemetry packages. The worker uses Tokio, SQLx, prost and Rustls. The API forwards the worker’s structured tracing events to the same telemetry bridge. The public OwnSand, SandCrew and SandRun APIs own authorization for each delegated operation.
 
 ## Change Triggers
 
@@ -87,7 +96,7 @@ Update the protocol, execution contracts and console together when behavior chan
 
 ## Execution billing
 
-Map the SandFlow machine client to `sandflow` in Accounts and grant `accounts:report-usage`. Check billing before new manual and event starts, scheduled starts and worker turns. On blocked, suspended, unlinked or unavailable status, reject starts and defer execution. History and cancellation remain accessible. The worker adds 1,000 micro-USD per newly successful command or agent step in the lease-guarded transaction that saves the run. The API delivers [usage reports](repository-billing-contract.md#usage-delivery), including in API-only mode.
+Map the SandFlow machine client to `sandflow` in Accounts and grant `accounts:report-usage`. Check billing before new manual and event starts, scheduled starts and worker turns. On blocked, suspended, unlinked or unavailable status, reject starts and defer execution. History and cancellation remain accessible. The worker adds 1,000 micro-USD (one credit) for each newly successful `COMMAND`, `AGENT` (including crew.run and crew.attach), `CREW_SEND`, `SANDBOX_PROVISION`, `SANDBOX_EXEC` or `SANDBOX_SNAPSHOT` step in the lease-guarded transaction that saves the run. A normal sandbox exec exit returns its code and counts even when nonzero. Legacy command failures do not count. Device listing, file reads and writes, pause, resume, release, script guests and replay, manager turns, waits, approvals, events, polling, failed attempts, manual resolutions and redelivery add no step charge. Downstream resource charges are separate. The API delivers [usage reports](repository-billing-contract.md#usage-delivery), including in API-only mode.
 
 ## Archive storage billing
 

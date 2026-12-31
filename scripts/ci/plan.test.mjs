@@ -1874,6 +1874,7 @@ test("Rust sources, Cargo files, toolchain files and Tauri crates select Rust ch
     "servers/sandflow-api/internal/sje/runtime.ts",
     "servers/sandflow-api/worker/src/manager.txt",
     "servers/sandflow-api/worker/testdata/continuation.txt",
+    "protos/delino/ownsand/v1/relay.proto",
     "protos/delino/sandflow/v1/sandflow.proto",
     "protos/delino/accounts/v1/organization.proto",
     "protos/delino/sandrun/v1/dev_session.proto",
@@ -2091,12 +2092,14 @@ test("SandFlow worker Go inputs select the Linux Rust jobs only", async (t) => {
     ["servers/sandflow-api/internal/db/migrations/00003_example.sql", true],
     ["servers/internal/productaccess/client.go", true],
     ["protos/delino/sandflow/v1/sandflow.pb.go", true],
+    ["protos/delino/ownsand/v1/relay.pb.go", true],
+    ["go/ownsand/relaybinding/request.go", true],
     ["go/sandrun/client.go", true],
     ["go.mod", true],
     ["go.sum", true],
     ["servers/sandflow-api/Dockerfile", false],
     ["servers/sandrun-api/internal/api/service.go", false],
-    ["protos/delino/ownsand/v1/ownsand.pb.go", false],
+    ["go/ownsand/client.go", false],
     ["cmds/delino/main.go", false],
   ]) {
     await t.test(path, (t) => {

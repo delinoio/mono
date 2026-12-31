@@ -1822,7 +1822,7 @@ test("repository deployables use the documented targets", () => {
   assert.deepEqual(
     packages.find((p) => p.manifest.name === "@servers/sandflow-api").manifest
       .deploy.needs,
-    ["@servers/sandrun-api", "@servers/sandcrew-api"],
+    ["@servers/ownsand-api", "@servers/sandrun-api", "@servers/sandcrew-api"],
   );
   assert.deepEqual(
     result.staticSites.map((d) => [d.name, d.project, d.output]),
