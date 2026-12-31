@@ -175,7 +175,7 @@ impl HttpClient {
     /// Fails when the operating system has no trusted certificates.
     pub fn new(limits: Limits) -> Result<Self, CommandError> {
         // An error means that a provider is already installed.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crate::rustls_provider::install_default();
         let client = |policy| {
             platform_roots(reqwest::Client::builder())
                 .user_agent(USER_AGENT)

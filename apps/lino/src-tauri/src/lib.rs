@@ -10,6 +10,8 @@
 mod auth;
 #[cfg(any(target_os = "macos", windows))]
 mod desktop;
+#[cfg(not(target_os = "ios"))]
+mod rustls_provider;
 #[cfg(any(target_os = "macos", windows))]
 pub use desktop::run;
 
