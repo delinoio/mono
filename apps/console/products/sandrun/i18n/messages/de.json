@@ -13,6 +13,8 @@
   "common.showMore": "Mehr anzeigen",
   "common.startOver": "Neu beginnen",
   "common.loading": "Wird geladen",
+  "common.saving": "Speichern… Abbrechen schließt nur dieses Formular und macht die Änderung nicht rückgängig.",
+  "common.savedRefreshing": "Gespeichert. Wird aktualisiert… Abbrechen kann diese Änderung nicht mehr rückgängig machen.",
   "common.nameControlCharacter": "Entfernen Sie Steuerzeichen aus dem Namen.",
   "errors.generic": "Etwas ist schiefgelaufen. Versuchen Sie es erneut.",
   "errors.unauthenticated": "Ihre Sitzung ist abgelaufen. Melden Sie sich erneut an.",

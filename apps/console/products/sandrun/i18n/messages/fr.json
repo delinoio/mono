@@ -13,6 +13,8 @@
   "common.showMore": "Afficher plus",
   "common.startOver": "Recommencer",
   "common.loading": "Chargement",
+  "common.saving": "Enregistrement… Annuler ferme ce formulaire sans annuler la modification.",
+  "common.savedRefreshing": "Enregistré. Actualisation… Annuler ne peut plus annuler cette modification.",
   "common.nameControlCharacter": "Supprimez les caractères de contrôle du nom.",
   "errors.generic": "Une erreur est survenue. Réessayez.",
   "errors.unauthenticated": "Votre session a pris fin. Reconnectez-vous.",

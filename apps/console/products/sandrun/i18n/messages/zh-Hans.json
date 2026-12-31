@@ -13,6 +13,8 @@
   "common.showMore": "显示更多",
   "common.startOver": "重新开始",
   "common.loading": "正在加载",
+  "common.saving": "正在保存… 取消只会关闭此表单，不会撤销更改。",
+  "common.savedRefreshing": "已保存。正在刷新… 取消无法再撤销此更改。",
   "common.nameControlCharacter": "请移除名称中的控制字符。",
   "errors.generic": "出了点问题，请重试。",
   "errors.unauthenticated": "您的会话已结束，请重新登录。",

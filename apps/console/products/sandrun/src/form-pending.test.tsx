@@ -215,6 +215,77 @@ describe("form dialogs with a pending request", () => {
     },
   );
 
+  test("announces saving and refresh progress for an edited profile", async () => {
+    const mock = createMockTransport();
+    const writes: (() => void)[] = [];
+    const reads: (() => void)[] = [];
+    let updated = false;
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (method.name === "UpdateRunnerProfile") {
+          await new Promise<void>((resolve) => writes.push(resolve));
+          updated = true;
+        }
+        if (method.name === "ListRunnerProfiles" && updated) {
+          await new Promise<void>((resolve) => reads.push(resolve));
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, transport);
+    const label = await screen.findByLabelText("runs-on label of linux-build");
+    await click(button(label.closest("li")!, "Edit linux-build"));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit linux-build",
+    });
+    const form = within(dialog);
+    const name = form.getByRole<HTMLInputElement>("textbox", { name: "Name" });
+    const save = form.getByRole<HTMLButtonElement>("button", {
+      name: "Save changes",
+    });
+    const cancel = form.getByRole<HTMLButtonElement>("button", {
+      name: "Cancel",
+    });
+    const htmlForm = name.closest("form")!;
+    const fields = name.closest("fieldset")!;
+    await type(name, "linux-saved");
+    await click(save);
+    await waitFor(() => expect(writes).toHaveLength(1));
+
+    const savingStatus = form.getByRole("status");
+    expect(savingStatus.textContent).toBe(
+      "Saving… Cancel only closes this form; it does not undo the change.",
+    );
+    expect(savingStatus.closest('[aria-busy="true"]')).toBeNull();
+    expect(htmlForm.contains(savingStatus)).toBe(false);
+    expect(htmlForm.getAttribute("aria-busy")).toBe("true");
+    expect(fields.getAttribute("aria-busy")).toBe("true");
+    expect(isDisabled(name)).toBe(true);
+    expect(isDisabled(save)).toBe(true);
+    expect(isDisabled(cancel)).toBe(false);
+
+    await act(async () => writes[0]());
+    await waitFor(() => expect(reads).toHaveLength(1));
+    const refreshingStatus = form.getByRole("status");
+    expect(refreshingStatus.textContent).toBe(
+      "Saved. Refreshing… Cancel can no longer undo this change.",
+    );
+    expect(refreshingStatus.closest('[aria-busy="true"]')).toBeNull();
+    expect(htmlForm.contains(refreshingStatus)).toBe(false);
+    expect(htmlForm.getAttribute("aria-busy")).toBe("true");
+    expect(fields.getAttribute("aria-busy")).toBe("true");
+    expect(isDisabled(name)).toBe(true);
+    expect(isDisabled(save)).toBe(true);
+    expect(isDisabled(cancel)).toBe(true);
+
+    await act(async () => reads[0]());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      await screen.findByLabelText("runs-on label of linux-saved"),
+    ).toBeTruthy();
+  });
+
   // happy-dom keeps the focus of a control in a disabled fieldset, so the test
   // drops it as a browser does.
   test("gives the focus back to the field after a failed request", async () => {

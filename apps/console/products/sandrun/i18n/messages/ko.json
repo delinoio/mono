@@ -13,6 +13,8 @@
   "common.showMore": "더 보기",
   "common.startOver": "처음부터 다시 시작",
   "common.loading": "불러오는 중",
+  "common.saving": "저장 중… 취소는 이 창만 닫으며 변경 사항은 되돌리지 않습니다.",
+  "common.savedRefreshing": "저장했습니다. 새로 고침 중… 취소로는 더 이상 변경 사항을 되돌릴 수 없습니다.",
   "common.nameControlCharacter": "이름에서 제어 문자를 제거하세요.",
   "errors.generic": "문제가 발생했습니다. 다시 시도하세요.",
   "errors.unauthenticated": "세션이 종료되었습니다. 다시 로그인하세요.",
