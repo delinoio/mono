@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import { clone } from "@bufbuild/protobuf";
 import {
   Code,
   ConnectError,
@@ -7,7 +8,11 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import { QueryClient } from "@tanstack/react-query";
-import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
+import {
+  DeviceService,
+  type GetDeviceResponse,
+  GetDeviceResponseSchema,
+} from "@delino/ownsand-protos/v1/device_pb";
 import { type DeviceLimitsInput } from "@delino/ownsand-protos/v1/common_pb";
 import {
   act,
@@ -71,6 +76,8 @@ async function controlPlane(initial: Limits) {
     failSaves: false,
     heldSave: undefined as Promise<void> | undefined,
     heldRead: undefined as Promise<void> | undefined,
+    staleRead: undefined as GetDeviceResponse | undefined,
+    staleReads: 0,
     readsStarted: 0,
     readsDelivered: 0,
     saves: [] as DeviceLimitsInput[],
@@ -90,7 +97,16 @@ async function controlPlane(initial: Limits) {
           throw new ConnectError("the save failed", Code.Unavailable);
         }
       }
-      const response = await mock.unary(method, ...rest);
+      const stale = method.name === "GetDevice" ? state.staleRead : undefined;
+      if (stale !== undefined) {
+        state.staleRead = undefined;
+        state.staleReads += 1;
+      }
+      const live = await mock.unary(method, ...rest);
+      const response =
+        stale === undefined
+          ? live
+          : ({ ...live, message: stale } as unknown as typeof live);
       if (method.name === "ReplaceDeviceLimits") {
         await state.heldSave;
       }
@@ -473,6 +489,70 @@ describe("device limits during a refresh", () => {
         memoryMib: 9000n,
         diskGib: 30n,
         vcpuOvercommitPercent: 125,
+      });
+    },
+    6 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "a stale device readback after the save keeps the confirmed limits for the next save",
+    async () => {
+      const START: Limits = {
+        vcpuCount: 8,
+        memoryMib: 4096n,
+        diskGib: 100n,
+        vcpuOvercommitPercent: 150,
+      };
+      const { transport, server, serverChange, state } =
+        await controlPlane(FIRST);
+      // The control plane already saved FIRST as revision 1; this device
+      // starts at revision 2.
+      await serverChange(MOCK_IDS.buildBox, START);
+      renderDevice(BUILD_BOX, transport);
+      await loaded("8", "4096", "100");
+
+      // The immediate read after the save returns this older snapshot, as a
+      // read that began before the save committed would.
+      const stale = clone(
+        GetDeviceResponseSchema,
+        await server.getDevice({
+          organizationId: MOCK_IDS.acme,
+          deviceId: MOCK_IDS.buildBox,
+        }),
+      );
+      expect(stale.device?.limitsRevision).toBe(2n);
+      expect(stale.device?.limits?.memoryMib).toBe(4096n);
+
+      await commit("Memory limit (MiB)", "8192");
+      state.staleRead = stale;
+      const readsBefore = state.readsDelivered;
+      await save();
+      await waitFor(() => expect(state.saves).toHaveLength(1), WAIT);
+      await waitFor(
+        () => expect(state.readsDelivered).toBeGreaterThan(readsBefore),
+        WAIT,
+      );
+      await waitFor(() => {
+        expect(
+          (
+            screen.getByRole("button", {
+              name: "Save limits",
+            }) as HTMLButtonElement
+          ).disabled,
+        ).toBe(false);
+      }, WAIT);
+      expect(state.staleReads).toBe(1);
+      expect(state.readsDelivered - readsBefore).toBe(1);
+      expect(input("Memory limit (MiB)").value).toBe("8192");
+
+      await commit("Disk limit (GiB)", "110");
+      await save();
+      await waitFor(() => expect(state.saves).toHaveLength(2), WAIT);
+      expect(state.saves[1]).toMatchObject({
+        vcpuCount: 8,
+        memoryMib: 8192n,
+        diskGib: 110n,
+        vcpuOvercommitPercent: 150,
       });
     },
     6 * WAIT.timeout + TEST_SETUP_MS,

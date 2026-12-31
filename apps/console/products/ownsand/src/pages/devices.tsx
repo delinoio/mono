@@ -2,11 +2,15 @@
 import { create } from "@bufbuild/protobuf";
 import {
   createConnectQueryKey,
+  createQueryOptions,
   useMutation,
-  useQuery,
   useTransport,
 } from "@connectrpc/connect-query";
-import { useIsMutating, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useQuery as useReactQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { NumberInput, type NumberInputDraft } from "delino-ui/number-input";
@@ -18,6 +22,7 @@ import { DeviceState } from "@delino/ownsand-protos/v1/common_pb";
 import {
   type Device,
   DeviceService,
+  type GetDeviceResponse,
   GetDeviceResponseSchema,
 } from "@delino/ownsand-protos/v1/device_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
@@ -110,6 +115,28 @@ function deviceNeedsLimits(d: Device): boolean {
   const l = d.limits;
   if (l === undefined) return true;
   return l.vcpuCount === 0 || l.memoryMib === 0n || l.diskGib === 0n;
+}
+
+/**
+ * The newer of two devices of the same ID. A `REMOVED` device is newer than
+ * any active state. Between active devices, the larger `limits_revision` is
+ * newer; a response without a revision cannot be ordered and replaces the
+ * cached device.
+ */
+function keepNewerDevice(
+  incoming: Device,
+  current: Device | undefined,
+): Device {
+  if (current === undefined) return incoming;
+  if (incoming.state === DeviceState.REMOVED) return incoming;
+  if (current.state === DeviceState.REMOVED) return current;
+  if (
+    incoming.limitsRevision === undefined ||
+    current.limitsRevision === undefined
+  ) {
+    return incoming;
+  }
+  return current.limitsRevision > incoming.limitsRevision ? current : incoming;
 }
 
 function formatMibHelper(raw: string, lang: string): string | undefined {
@@ -404,9 +431,30 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   const { navigate } = useRouter();
   const queryClient = useQueryClient();
   const transport = useTransport();
-  const query = useQuery(DeviceService.method.getDevice, {
-    organizationId,
-    deviceId,
+  const deviceOptions = createQueryOptions(
+    DeviceService.method.getDevice,
+    { organizationId, deviceId },
+    { transport },
+  );
+  const query = useReactQuery({
+    ...deviceOptions,
+    // A device read that began before a limits save committed can arrive
+    // after the console cached the confirmed device. Compare the limits
+    // revision where the reply is written and keep the newer cached device.
+    structuralSharing: (previous, next) => {
+      const read = next as GetDeviceResponse;
+      const cached = previous as GetDeviceResponse | undefined;
+      const device =
+        read.device === undefined
+          ? undefined
+          : keepNewerDevice(read.device, cached?.device);
+      return deviceOptions.structuralSharing(
+        previous,
+        device === read.device
+          ? read
+          : create(GetDeviceResponseSchema, { device }),
+      );
+    },
   });
   // Identifies a limits save of one device in the shared mutation cache, so
   // the form stays locked when the page unmounts and mounts again during the
@@ -425,28 +473,24 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
         transport,
         cardinality: "finite",
       });
-      const cached = queryClient.getQueryData(key);
-      // A save response can arrive after the device was removed. The cached
-      // removed device is newer than that response, so keep it: replacing it
-      // would enable the management actions again if the readback fails.
-      // It can also arrive after a read that observed limits that another
-      // session committed later. Arrival times cannot tell that read from a
-      // delayed read that began before this save committed, so compare the
-      // limits revision that the server assigns in the transaction of each
-      // limits change. Replacing newer limits would show them as the older
-      // ones if the readback fails, and the next save would send the older
-      // values for the fields that the user did not edit.
-      if (
-        device?.limitsRevision !== undefined &&
-        cached?.device?.state !== DeviceState.REMOVED &&
-        (cached?.device?.limitsRevision === undefined ||
-          cached.device.limitsRevision <= device.limitsRevision)
-      ) {
-        // Use the confirmed device if the readback fails.
-        queryClient.setQueryData(
-          key,
-          create(GetDeviceResponseSchema, { device }),
-        );
+      // A save response can arrive after the device was removed or after a
+      // read that observed limits that another session committed later.
+      // Arrival times cannot tell that read from a delayed read that began
+      // before this save committed, so compare the limits revision that the
+      // server assigns in the transaction of each limits change. Keep the
+      // newer cached device; a save response without a revision cannot
+      // replace the cached device. Keep the confirmed device otherwise so a
+      // failed readback still shows the saved limits.
+      if (device?.limitsRevision !== undefined) {
+        queryClient.setQueryData<GetDeviceResponse>(key, (cached) => {
+          if (cached?.device === undefined) {
+            return create(GetDeviceResponseSchema, { device });
+          }
+          const keep = keepNewerDevice(device, cached.device);
+          return keep === cached.device
+            ? cached
+            : create(GetDeviceResponseSchema, { device: keep });
+        });
       }
       return invalidateServices(queryClient, DeviceService);
     },
