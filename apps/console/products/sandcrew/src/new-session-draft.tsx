@@ -48,10 +48,14 @@ export function newSessionDraftKey(
   return JSON.stringify([organizationId, userId]);
 }
 
-/** A stored draft and the form that wrote it, identified by one value per form. */
+/**
+ * A stored draft, the form that wrote it, identified by one value per form, and
+ * the order of the write or failed submission that stored it.
+ */
 interface StoredDraft {
   draft: NewSessionDraft;
   writer: symbol;
+  order: number;
 }
 
 /**
@@ -63,6 +67,7 @@ interface StoredDraft {
 class NewSessionDraftStore {
   private readonly drafts = new Map<string, StoredDraft>();
   private readonly listeners = new Set<() => void>();
+  private nextOrder = 0;
 
   read(key: string): NewSessionDraft | undefined {
     return this.drafts.get(key)?.draft;
@@ -81,7 +86,21 @@ class NewSessionDraftStore {
   }
 
   write(key: string, draft: NewSessionDraft, writer: symbol): void {
-    this.drafts.set(key, { draft, writer });
+    this.store(key, draft, writer, this.takeOrder());
+  }
+
+  private takeOrder(): number {
+    this.nextOrder += 1;
+    return this.nextOrder;
+  }
+
+  private store(
+    key: string,
+    draft: NewSessionDraft,
+    writer: symbol,
+    order: number,
+  ): void {
+    this.drafts.set(key, { draft, writer, order });
     this.notify();
   }
 
@@ -91,6 +110,7 @@ class NewSessionDraftStore {
    * callbacks settle the request, also after the form is gone.
    */
   beginCreation(key: string, submitted: NewSessionDraft, writer: symbol) {
+    const submission = this.takeOrder();
     if (this.drafts.delete(key)) this.notify();
     return {
       /**
@@ -109,9 +129,16 @@ class NewSessionDraftStore {
           this.notify();
         }
       },
-      /** Puts the sent draft back, unless the user typed a newer one. */
+      /**
+       * Puts the sent draft back unless the user stored a newer draft or a
+       * later submission failed. Comparing submission order keeps the newest
+       * submitted draft when overlapping failures settle in either order.
+       */
       failed: (): void => {
-        if (!this.drafts.has(key)) this.write(key, submitted, writer);
+        const stored = this.drafts.get(key);
+        if (stored === undefined || stored.order < submission) {
+          this.store(key, submitted, writer, submission);
+        }
       },
     };
   }
