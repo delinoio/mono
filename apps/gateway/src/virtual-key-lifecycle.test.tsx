@@ -56,6 +56,13 @@ function activeCount() {
     ?.querySelector("strong")?.textContent;
 }
 
+function revokedCount() {
+  return screen
+    .getByText("Revoked keys")
+    .closest("article")
+    ?.querySelector("strong")?.textContent;
+}
+
 function renderInspector(
   selected: Values,
   virtualKeys: Values[] = [selected],
@@ -147,6 +154,22 @@ test("revoking the last version and losing a parent exclude keys from the active
   act(() => rs.advanceTimersByTime(3000));
   expect(row("Live child").getByText("Parent unavailable")).toBeTruthy();
   expect(activeCount()).toBe("0");
+});
+
+test("a key with every version revoked stays revoked after expiry", () => {
+  useDeadlineTimers();
+  renderKeys([
+    key("Gone", {
+      ExpiresAt: new Date(now - 50_000).toISOString(),
+      Versions: [{ ID: "v1", RevokedAt: new Date(now - 90_000).toISOString() }],
+    }),
+  ]);
+
+  expect(row("Gone").getByText("Revoked")).toBeTruthy();
+  expect(revokedCount()).toBe("1");
+
+  fireEvent.click(screen.getByRole("button", { name: "Revoked" }));
+  expect(row("Gone").getByText("Revoked")).toBeTruthy();
 });
 
 test("request caps stay exact while token caps keep their compact display", () => {
