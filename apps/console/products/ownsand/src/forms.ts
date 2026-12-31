@@ -160,9 +160,15 @@ export enum DisplayNameError {
   ControlCharacters = "controlCharacters",
 }
 
-/** Checks an already trimmed required display name. */
+/**
+ * Checks an already trimmed required display name.
+ *
+ * The control plane treats a name made only of Unicode White_Space characters
+ * as blank. U+0085 NEXT LINE is in that set and JavaScript `trim()` keeps it,
+ * so check the Unicode set instead of comparing with "".
+ */
 export function displayNameError(name: string): DisplayNameError | undefined {
-  if (name === "") return DisplayNameError.Required;
+  if (/^\p{White_Space}*$/u.test(name)) return DisplayNameError.Required;
   if (isDisplayNameTooLong(name)) return DisplayNameError.TooLong;
   return undefined;
 }
