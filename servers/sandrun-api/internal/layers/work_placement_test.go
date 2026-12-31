@@ -21,6 +21,23 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
 
+func queuePlacementJob(t *testing.T, w *workWorld, profileID string) string {
+	t.Helper()
+	ctx := t.Context()
+	p, err := w.l.Profiles.Get(ctx, w.env.DB.Pool, w.org.ID, profileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := api.NewID()
+	if err := w.env.DB.InTx(ctx, func(tx pgx.Tx) error {
+		_, _, err := w.l.Engine.CreateRequest(ctx, tx, work.NewRequest{Profile: p, Source: work.SourceGitHub, PoolKey: "123", RequestID: id})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 func TestGitHubPlacementQueue(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -48,17 +65,7 @@ func TestGitHubPlacementQueue(t *testing.T) {
 			spec := devProfileProto("ci", 0, 0)
 			spec.WorkloadKind, spec.WorkspacePath = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, ""
 			profileID := w.createProfile(t, spec)
-			p, err := w.l.Profiles.Get(ctx, w.env.DB.Pool, w.org.ID, profileID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			id := api.NewID()
-			if err := w.env.DB.InTx(ctx, func(tx pgx.Tx) error {
-				_, _, err := w.l.Engine.CreateRequest(ctx, tx, work.NewRequest{Profile: p, Source: work.SourceGitHub, PoolKey: "123", RequestID: id})
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
+			id := queuePlacementJob(t, w, profileID)
 			// The wait already spent in SandRun must not be granted again.
 			w.env.Clock.Advance(10 * time.Minute)
 			// A later profile edit must not demote this queued job.
@@ -131,5 +138,78 @@ func TestGitHubPlacementQueue(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestGitHubPlacementReclaimsWithDeferredDemand(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fake := ownsandfake.New()
+	w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: fake, GitHub: githubAppOptions(t)})
+	warm := w.createProfile(t, devProfileProto("warm", 3, sandrunv1.Priority_PRIORITY_LOW))
+	eventuallyCtx(t, "three warm runners", func(ctx context.Context) (bool, error) {
+		n, err := profileRunnerCountCtx(ctx, w, warm, sandrunv1.RunnerState_RUNNER_STATE_WARM)
+		return n == 3, err
+	})
+	w.env.StopBackground()
+
+	ci := devProfileProto("ci", 0, sandrunv1.Priority_PRIORITY_NORMAL)
+	ci.WorkloadKind, ci.WorkspacePath = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, ""
+	ciID := w.createProfile(t, ci)
+	fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.QueueCreates = true })
+	jobID := queuePlacementJob(t, w, ciID)
+	w.l.Engine.Pass(ctx, w.org.ID)
+	if profileRunnerCount(t, w, ciID, sandrunv1.RunnerState_RUNNER_STATE_CREATING) != 1 {
+		t.Fatal("expected a Linux reservation")
+	}
+
+	// The higher-priority Mac request is first in the queue but cannot
+	// start. It must not block reclamation for the Linux reservation.
+	mac := devProfileProto("mac", 0, sandrunv1.Priority_PRIORITY_HIGH)
+	mac.GuestOs = sandrunv1.GuestOs_GUEST_OS_MACOS
+	mac.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: mac.GuestOs}
+	macID := w.createProfile(t, mac)
+	w.createSession(t, w.env.User(w.org.Member), macID)
+	linux := &ownsandv1.Device{
+		DeviceId: "linux", State: ownsandv1.DeviceState_DEVICE_STATE_ONLINE,
+		Capabilities: &ownsandv1.DeviceCapabilities{GuestOses: []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX}},
+	}
+	paused := &ownsandv1.Device{
+		DeviceId: "mac", State: ownsandv1.DeviceState_DEVICE_STATE_ONLINE, NewWorkPaused: true,
+		Capabilities: &ownsandv1.DeviceCapabilities{GuestOses: []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_MACOS}},
+	}
+	fake.SetDevices(w.osOrg, linux, paused)
+	creates := fake.Calls("CreateSandbox")
+	w.l.Engine.Pass(ctx, w.org.ID)
+	if got := fake.Calls("CreateSandbox") - creates; got != 0 {
+		t.Fatalf("unexpected sandbox creates: %d", got)
+	}
+	if n := profileRunnerCount(t, w, warm, sandrunv1.RunnerState_RUNNER_STATE_WARM); n != 2 {
+		t.Fatalf("got %d warm runners, want two after reclaiming for Linux", n)
+	}
+
+	// A capacity rejection for the Mac already spends this pass's one
+	// reclamation. The pending reservation must not take another slot.
+	fake.SetDevices(w.osOrg, linux, &ownsandv1.Device{DeviceId: "mac", State: ownsandv1.DeviceState_DEVICE_STATE_ONLINE})
+	fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.MaxSandboxes = 2 })
+	w.l.Engine.Pass(ctx, w.org.ID)
+	if got := fake.Calls("CreateSandbox") - creates; got != 1 {
+		t.Fatalf("got %d creates, want one Mac attempt", got)
+	}
+	if n := profileRunnerCount(t, w, warm, sandrunv1.RunnerState_RUNNER_STATE_WARM); n != 1 {
+		t.Fatalf("got %d warm runners, want one after the Mac rejection", n)
+	}
+
+	// A reservation left behind by a canceled job must not cause the
+	// deferred Mac request to reclaim the last warm runner.
+	fake.SetDevices(w.osOrg, linux, paused)
+	if _, err := w.l.Engine.EndRequest(ctx, w.org.ID, jobID, work.RequestEnd{
+		State: sandrunv1.RequestState_REQUEST_STATE_CANCELED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.l.Engine.Pass(ctx, w.org.ID)
+	if n := profileRunnerCount(t, w, warm, sandrunv1.RunnerState_RUNNER_STATE_WARM); n != 1 {
+		t.Fatalf("got %d warm runners, want one after cancellation", n)
 	}
 }

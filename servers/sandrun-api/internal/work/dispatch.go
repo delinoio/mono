@@ -355,21 +355,29 @@ requests:
 			return nil
 		}
 	}
-	if len(uncovered) > 0 {
-		return nil
-	}
 	// A reservation covers the job for deduplication, but consumes no
-	// capacity until placed. Yield warm slots while that demand is waiting.
-	if slices.ContainsFunc(runners, waitingForPlacement) {
+	// capacity until placed. Other deferred requests must not block it.
+	if reclaim == reclaimNone && slices.ContainsFunc(runners, waitingForPlacement) {
 		placed := slices.DeleteFunc(slices.Clone(runners), waitingForPlacement)
-		if waiting := e.uncovered(queued, placed); len(waiting) > 0 {
-			// Recheck only the first waiting job. A pass reclaims at most
-			// one warm runner, regardless of the number of reservations.
-			req := waiting[0]
+		// Only consider requests that lost coverage without the
+		// reservations. Some uncovered requests may have bound a warm
+		// runner during this pass, so their positions can change.
+		alreadyUncovered := make(map[string]bool, len(uncovered))
+		for _, req := range uncovered {
+			alreadyUncovered[req.ID] = true
+		}
+		for _, req := range e.uncovered(queued, placed) {
+			if alreadyUncovered[req.ID] {
+				continue
+			}
 			e.reclaimWarmForDemand(ctx, orgID, req, queued, runners, func(r *Runner) bool {
 				return r.ProfileID != req.ProfileID && r.DeviceID != ""
 			})
+			break
 		}
+		return nil
+	}
+	if len(uncovered) > 0 {
 		return nil
 	}
 	// No uncovered request: fill the warm counts.
