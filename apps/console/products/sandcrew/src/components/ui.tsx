@@ -412,6 +412,7 @@ export function ConfirmDialog({
   confirmLabel,
   onConfirm,
   onOpenChange,
+  onClosed,
 }: {
   open: boolean;
   title: string;
@@ -419,6 +420,8 @@ export function ConfirmDialog({
   confirmLabel: string;
   onConfirm: (opening: DialogOpening) => Promise<unknown>;
   onOpenChange: (open: boolean) => void;
+  /** Runs once the dialog has finished closing. */
+  onClosed?: () => void;
 }) {
   const { t } = useI18n();
   const [error, setError] = useState<unknown>();
@@ -448,6 +451,9 @@ export function ConfirmDialog({
   return (
     <AlertDialog
       open={open}
+      onOpenChangeComplete={(complete) => {
+        if (!complete) onClosed?.();
+      }}
       onOpenChange={(next) => {
         if (!next) {
           dialogOpening.end();

@@ -96,6 +96,54 @@ function pushSubscriptionName(
   return `${browser} (${shortIdText(subscription.pushSubscriptionId)})`;
 }
 
+/** Whether an element holds focus that the notification section must keep. */
+function holdsFocus(active: Element | null): boolean {
+  if (active === null || active === document.body || !active.isConnected) {
+    return false;
+  }
+  const popup = active.closest('[role="dialog"], [role="alertdialog"]');
+  return popup === null || popup.hasAttribute("data-open");
+}
+
+/**
+ * Moves keyboard focus within the notification section after a successful
+ * removal. The removed row action cannot receive focus back from the closed
+ * dialog, so focus goes to a surviving adjacent row action, then another
+ * row, then the section's stable control or heading.
+ */
+function focusAfterSubscriptionRemoval(
+  section: HTMLElement | null,
+  heading: HTMLElement | null,
+  neighbors: { nextId?: string; previousId?: string },
+): void {
+  if (section === null || holdsFocus(document.activeElement)) return;
+  const rowAction = (id: string | undefined) => {
+    if (id === undefined) return undefined;
+    for (const row of section.querySelectorAll<HTMLElement>(
+      "[data-push-subscription-id]",
+    )) {
+      if (row.dataset.pushSubscriptionId === id) {
+        return row.querySelector<HTMLButtonElement>("button") ?? undefined;
+      }
+    }
+    return undefined;
+  };
+  const stable =
+    [...section.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) =>
+        button.closest("[data-push-subscription-id]") === null &&
+        button.closest('[role="dialog"], [role="alertdialog"]') === null,
+    ) ?? heading;
+  (
+    rowAction(neighbors.nextId) ??
+    rowAction(neighbors.previousId) ??
+    section.querySelector<HTMLButtonElement>(
+      "[data-push-subscription-id] button",
+    ) ??
+    stable
+  )?.focus();
+}
+
 enum UserSettingsTab {
   All = "all",
   Credentials = "credentials",
@@ -469,6 +517,16 @@ function NotificationsSection({
   }>();
   const [pending, setPending] = useState(false);
   const [deleting, setDeleting] = useState<PushSubscription>();
+  const sectionRef = useRef<HTMLElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const removalNeighbors = useRef<{
+    nextId?: string;
+    previousId?: string;
+  } | null>(null);
+  const focusOnClose = useRef<{
+    nextId?: string;
+    previousId?: string;
+  } | null>(null);
 
   // A permission change makes a previous opt-in warning obsolete. Clear it
   // during this render so the warning and the button or blocked notice
@@ -518,9 +576,28 @@ function NotificationsSection({
     }
   };
 
+  const beginRemove = (subscription: PushSubscription) => {
+    const list = subscriptions.data ?? [];
+    const index = list.findIndex(
+      (item) => item.pushSubscriptionId === subscription.pushSubscriptionId,
+    );
+    removalNeighbors.current = {
+      nextId: index < 0 ? undefined : list[index + 1]?.pushSubscriptionId,
+      previousId: index <= 0 ? undefined : list[index - 1]?.pushSubscriptionId,
+    };
+    focusOnClose.current = null;
+    setDeleting(subscription);
+  };
+
   return (
-    <section className="section" aria-labelledby="notifications-heading">
-      <h2 id="notifications-heading">{t("notifications.title")}</h2>
+    <section
+      ref={sectionRef}
+      className="section"
+      aria-labelledby="notifications-heading"
+    >
+      <h2 id="notifications-heading" ref={headingRef} tabIndex={-1}>
+        {t("notifications.title")}
+      </h2>
       <p className="muted">{t("notifications.description")}</p>
       {support === PushSupport.Unsupported ? (
         <p className="notice" role="status">
@@ -553,7 +630,11 @@ function NotificationsSection({
           ) : (
             <ul className="list" aria-label={t("notifications.list")}>
               {list.map((s) => (
-                <li key={s.pushSubscriptionId} className="list-row">
+                <li
+                  key={s.pushSubscriptionId}
+                  className="list-row"
+                  data-push-subscription-id={s.pushSubscriptionId}
+                >
                   <div className="list-main">
                     <span className="list-title">
                       {s.label || t("notifications.browser")}
@@ -574,7 +655,7 @@ function NotificationsSection({
                   <Button
                     size={ButtonSize.Small}
                     variant={ButtonVariant.Danger}
-                    onClick={() => setDeleting(s)}
+                    onClick={() => beginRemove(s)}
                     aria-label={t("notifications.turnOffLabel", {
                       browser: pushSubscriptionName(s, t),
                     })}
@@ -617,11 +698,25 @@ function NotificationsSection({
           )
         }
         confirmLabel={t("notifications.turnOff")}
-        onConfirm={() =>
-          remove.mutateAsync({
+        onConfirm={async (opening) => {
+          await remove.mutateAsync({
             pushSubscriptionId: deleting!.pushSubscriptionId,
-          })
-        }
+          });
+          if (opening.isCurrent()) {
+            focusOnClose.current = removalNeighbors.current;
+          }
+        }}
+        onClosed={() => {
+          const neighbors = focusOnClose.current;
+          focusOnClose.current = null;
+          if (neighbors !== null) {
+            focusAfterSubscriptionRemoval(
+              sectionRef.current,
+              headingRef.current,
+              neighbors,
+            );
+          }
+        }}
       />
     </section>
   );
