@@ -27,7 +27,7 @@ import {
   type Request,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   refreshAuditEventsAfterWrite,
   invalidateServices,
@@ -146,6 +146,7 @@ export function RequestsPage() {
   const queryClient = useQueryClient();
   const transport = useTransport();
   const filters = useListFilters();
+  const filterBar = useRef<HTMLDivElement>(null);
   const kind = filters.readChoice(FilterParam.Kind, KINDS) ?? ALL;
   const state = filters.readChoice(FilterParam.State, STATES) ?? ALL;
   const profileId = filters.read(FilterParam.Profile) ?? "";
@@ -324,7 +325,7 @@ export function RequestsPage() {
           />
         </StatGrid>
       ) : null}
-      <div className="filters filters-card">
+      <div className="filters filters-card" ref={filterBar}>
         <Select
           label={t("common.column.kind")}
           value={kind}
@@ -380,14 +381,19 @@ export function RequestsPage() {
           <Button
             variant={ButtonVariant.Secondary}
             size={ButtonSize.Small}
-            onClick={() =>
+            onClick={() => {
+              const firstFilter =
+                filterBar.current?.querySelector<HTMLElement>(
+                  '[role="combobox"]',
+                );
               filters.write({
                 [FilterParam.Kind]: undefined,
                 [FilterParam.State]: undefined,
                 [FilterParam.Profile]: undefined,
                 [FilterParam.Ended]: undefined,
-              })
-            }
+              });
+              firstFilter?.focus();
+            }}
           >
             {t("common.clearFilters")}
           </Button>

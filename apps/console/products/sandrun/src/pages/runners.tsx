@@ -21,7 +21,7 @@ import {
   type ListRunnersResponse,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   refreshAuditEventsAfterWrite,
   invalidateServices,
@@ -114,6 +114,7 @@ export function RunnersPage() {
   const { organizationId, role } = useOrg();
   const queryClient = useQueryClient();
   const filters = useListFilters();
+  const filterBar = useRef<HTMLDivElement>(null);
   const state = filters.readChoice(FilterParam.State, STATES) ?? ALL;
   const profileId = filters.read(FilterParam.Profile) ?? "";
   const includeEnded = filters.read(FilterParam.Ended) === "1";
@@ -278,7 +279,7 @@ export function RunnersPage() {
           />
         </StatGrid>
       ) : null}
-      <div className="filters filters-card">
+      <div className="filters filters-card" ref={filterBar}>
         <Select
           label={t("common.column.state")}
           value={state}
@@ -316,13 +317,18 @@ export function RunnersPage() {
           <Button
             variant={ButtonVariant.Secondary}
             size={ButtonSize.Small}
-            onClick={() =>
+            onClick={() => {
+              const firstFilter =
+                filterBar.current?.querySelector<HTMLElement>(
+                  '[role="combobox"]',
+                );
               filters.write({
                 [FilterParam.State]: undefined,
                 [FilterParam.Profile]: undefined,
                 [FilterParam.Ended]: undefined,
-              })
-            }
+              });
+              firstFilter?.focus();
+            }}
           >
             {t("common.clearFilters")}
           </Button>
