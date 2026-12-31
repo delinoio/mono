@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useQuery } from "@connectrpc/connect-query";
 import {
+  AppMainSkeleton,
   AppShell,
   AppSidebar,
   AppSidebarContextHeader,
@@ -12,8 +13,16 @@ import {
 } from "delino-ui/app-shell";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import {
+  CodeIcon,
+  DevicesIcon,
+  KeyIcon,
+  MembersIcon,
+  SandboxesIcon,
+  SettingsIcon,
+  SnapshotsIcon,
+} from "delino-ui/icons";
 import { Select, SelectOption } from "delino-ui/select";
-import { Skeleton } from "delino-ui/skeleton";
 import { Role } from "@delino/ownsand-protos/v1/common_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import { createContext, type ReactNode, useContext } from "react";
@@ -116,127 +125,19 @@ const SIDEBAR_GROUPS: readonly { id: SidebarGroupId; label: MessageKey }[] = [
 function NavIcon({ id }: { id: RouteId }) {
   switch (id) {
     case RouteId.Sandboxes:
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M10 2.5 16.5 6v8L10 17.5 3.5 14V6L10 2.5z" />
-          <path d="M10 10v7.5M10 10 16.5 6M10 10 3.5 6" />
-        </svg>
-      );
+      return <SandboxesIcon />;
     case RouteId.Snapshots:
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <rect x="3" y="4.5" width="14" height="11" rx="2" />
-          <circle cx="10" cy="10" r="2.75" />
-        </svg>
-      );
+      return <SnapshotsIcon />;
     case RouteId.Devices:
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <rect x="3" y="3.5" width="14" height="5" rx="1.2" />
-          <rect x="3" y="11.5" width="14" height="5" rx="1.2" />
-          <circle cx="6.2" cy="6" r="0.8" fill="currentColor" stroke="none" />
-          <circle cx="6.2" cy="14" r="0.8" fill="currentColor" stroke="none" />
-        </svg>
-      );
+      return <DevicesIcon />;
     case RouteId.EnrollmentTokens:
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M11.5 8.5 16.5 3.5M14 6l2 2M12.5 7.5l1.5 1.5" />
-          <circle cx="7" cy="13" r="3.5" />
-        </svg>
-      );
+      return <KeyIcon />;
     case RouteId.Members:
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <circle cx="7.5" cy="7" r="2.75" />
-          <path d="M2.5 16c0-2.5 2.2-4 5-4s5 1.5 5 4" />
-          <circle cx="14" cy="7.5" r="2" />
-          <path d="M14 11.8c1.9.2 3.5 1.4 3.5 3.7" />
-        </svg>
-      );
+      return <MembersIcon />;
     case RouteId.ApiKeys:
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="m7 6-3.5 4L7 14M13 6l3.5 4L13 14M10.8 4.5 9.2 15.5" />
-        </svg>
-      );
+      return <CodeIcon />;
     default:
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <circle cx="10" cy="10" r="2.5" />
-          <path d="M10 3.2v1.6M10 15.2v1.6M3.2 10h1.6M15.2 10h1.6M5.2 5.2l1.1 1.1M13.7 13.7l1.1 1.1M14.8 5.2l-1.1 1.1M6.3 13.7l-1.1 1.1" />
-        </svg>
-      );
+      return <SettingsIcon />;
   }
 }
 
@@ -448,23 +349,7 @@ export function OrgShell({
   let body: ReactNode;
 
   if (org.isPending) {
-    body = (
-      <div
-        className="dui-shell-skeleton-main"
-        role="status"
-        aria-busy="true"
-        aria-label={t("orgShell.loading")}
-      >
-        <Skeleton height="28px" width="220px" style={{ maxWidth: "100%" }} />
-        <Skeleton height="16px" width="320px" style={{ maxWidth: "100%" }} />
-        <div className="dui-shell-skeleton-grid">
-          <Skeleton height="96px" />
-          <Skeleton height="96px" />
-          <Skeleton height="96px" />
-        </div>
-        <Skeleton height="180px" />
-      </div>
-    );
+    body = <AppMainSkeleton label={t("orgShell.loading")} />;
   } else if (
     org.data === undefined ||
     (mount && org.isError) ||

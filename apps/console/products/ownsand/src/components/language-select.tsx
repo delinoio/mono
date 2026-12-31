@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Locale } from "delino-i18n";
-import { Select, SelectOption } from "delino-ui/select";
+import { LanguageSelect as DelinoLanguageSelect } from "delino-ui/language-select";
 import { toast } from "delino-ui/toast";
 import {
   createContext,
@@ -60,35 +60,23 @@ export function LanguageMenu({
   }
 
   return (
-    <div
+    <DelinoLanguageSelect
       className={className ? `language-select ${className}` : "language-select"}
-    >
-      <Select
-        label={label}
-        value={lang}
-        onValueChange={(value) => {
-          if (value === null || value === lang) return;
-          const selection = ++latestSelection.current;
-          setLanguage(value).catch((error: unknown) => {
-            if (selection !== latestSelection.current) return;
-            // The current language stays; the catalog of the selected one
-            // did not load (for example, the network is down).
-            console.error("language_selection_failed", { lang: value, error });
-            toast.error(failedMessage);
-          });
-        }}
-      >
-        {locales.map((locale) => (
-          <SelectOption
-            key={locale.lang}
-            value={locale.lang}
-            lang={locale.lang}
-          >
-            {locale.label}
-          </SelectOption>
-        ))}
-      </Select>
-    </div>
+      label={label}
+      locales={locales}
+      value={lang}
+      onValueChange={(value) => {
+        if (value === lang) return;
+        const selection = ++latestSelection.current;
+        setLanguage(value).catch((error: unknown) => {
+          if (selection !== latestSelection.current) return;
+          // The current language stays; the catalog of the selected one
+          // did not load (for example, the network is down).
+          console.error("language_selection_failed", { lang: value, error });
+          toast.error(failedMessage);
+        });
+      }}
+    />
   );
 }
 

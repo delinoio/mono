@@ -3,6 +3,9 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { type FetchStatus, onlineManager } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { CopyValue as DelinoCopyValue } from "delino-ui/copy-value";
+import { DetailItem } from "delino-ui/detail-list";
+import { EmptyState } from "delino-ui/empty-state";
 import { PageHeader as DelinoPageHeader } from "delino-ui/page-header";
 import {
   AlertDialog,
@@ -18,9 +21,13 @@ import {
   DialogClose,
   DialogContent,
   DialogDescription,
+  type DialogOpening,
   DialogTitle,
+  useDialogOpening,
 } from "delino-ui/dialog";
-import { Skeleton } from "delino-ui/skeleton";
+import { SecretDialog as DelinoSecretDialog } from "delino-ui/secret-dialog";
+import { ShortId as DelinoShortId } from "delino-ui/short-id";
+import { ListSkeleton } from "delino-ui/skeleton";
 import { toast } from "delino-ui/toast";
 import {
   type FormEvent,
@@ -117,15 +124,7 @@ export function useActionSignInNotice() {
 export function Loading({ label }: { label?: string }) {
   const { t } = useI18n();
   return (
-    <div
-      className="loading"
-      role="status"
-      aria-label={label ?? t("common.loading")}
-    >
-      <Skeleton height="56px" />
-      <Skeleton height="56px" />
-      <Skeleton height="56px" />
-    </div>
+    <ListSkeleton className="loading" label={label ?? t("common.loading")} />
   );
 }
 
@@ -354,12 +353,7 @@ export function Empty({
   title: string;
   children?: ReactNode;
 }) {
-  return (
-    <div className="empty">
-      <p className="empty-title">{title}</p>
-      {children ? <p className="muted">{children}</p> : null}
-    </div>
-  );
+  return <EmptyState className="empty" title={title} description={children} />;
 }
 
 /** A state label; failures use the danger color, active states the accent. */
@@ -391,64 +385,21 @@ export function SecretDialog({
   onClose: () => void;
 }) {
   const { t } = useI18n();
-  const copy = async () => {
-    if (secret === undefined) return;
-    try {
-      await navigator.clipboard.writeText(secret);
-      toast.success(t("common.copied"));
-    } catch {
-      toast.error(t("common.copyFailed"));
-    }
-  };
   return (
-    <Dialog
-      open={secret !== undefined}
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <DialogContent>
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{t("secretDialog.description")}</DialogDescription>
-        <div className="secret">
-          <span className="secret-label">{label}</span>
-          <code className="secret-value" aria-label={label}>
-            {secret}
-          </code>
-        </div>
-        {hint ? <p className="muted">{hint}</p> : null}
-        <DialogActions>
-          <DialogClose>{t("common.done")}</DialogClose>
-          <Button pendingAnnouncement={t("common.loading")} onClick={copy}>
-            {t("common.copy")}
-          </Button>
-        </DialogActions>
-      </DialogContent>
-    </Dialog>
+    <DelinoSecretDialog
+      title={title}
+      description={t("secretDialog.description")}
+      label={label}
+      secret={secret}
+      hint={hint}
+      doneLabel={t("common.done")}
+      copyLabel={t("common.copy")}
+      copiedMessage={t("common.copied")}
+      copyFailedMessage={t("common.copyFailed")}
+      pendingAnnouncement={t("common.loading")}
+      onClose={onClose}
+    />
   );
-}
-
-type DialogOpening = { isCurrent(): boolean };
-
-function useDialogOpening(open: boolean) {
-  const opening = useRef(0);
-  const end = () => {
-    opening.current += 1;
-  };
-  useLayoutEffect(() => {
-    // Invalidate the opening during a controlled close or unmount.
-    return () => {
-      opening.current += 1;
-    };
-  }, [open]);
-
-  return {
-    begin(): DialogOpening {
-      const startedIn = opening.current;
-      return { isCurrent: () => opening.current === startedIn };
-    },
-    end,
-  };
 }
 
 /**
@@ -687,7 +638,7 @@ export function FormDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className={wide ? "dialog-wide" : undefined}>
+      <DialogContent wide={wide} className={wide ? "dialog-wide" : undefined}>
         <DialogTitle>{title}</DialogTitle>
         {description ? (
           <DialogDescription>{description}</DialogDescription>
@@ -721,37 +672,15 @@ export function Detail({
   children: ReactNode;
 }) {
   return (
-    <div className="detail">
-      <dt>{term}</dt>
-      <dd>{children}</dd>
-    </div>
+    <DetailItem className="detail" term={term}>
+      {children}
+    </DetailItem>
   );
 }
 
 /** Shortens a UUID while keeping the full value available in a disclosure. */
 export function ShortId({ id }: { id: string }) {
-  const [expanded, setExpanded] = useState(false);
-  if (id.length <= 13) {
-    return (
-      <code className="id" title={id}>
-        {id}
-      </code>
-    );
-  }
-  const shortId = `${id.slice(0, 8)}…${id.slice(-4)}`;
-  return (
-    <details
-      className="short-id"
-      onToggle={(event) => setExpanded(event.currentTarget.open)}
-    >
-      <summary aria-label={id}>
-        <code className="id" title={id}>
-          {shortId}
-        </code>
-      </summary>
-      {expanded ? <code className="short-id-full">{id}</code> : null}
-    </details>
-  );
+  return <DelinoShortId id={id} expandable className="short-id" />;
 }
 
 /** Copies a value to the clipboard and reports the result in a toast. */
@@ -768,16 +697,15 @@ export async function copyText(value: string, t: Translate): Promise<void> {
 export function CopyValue({ label, value }: { label: string; value: string }) {
   const { t } = useI18n();
   return (
-    <span className="copy-value">
-      <code aria-label={label}>{value}</code>
-      <Button
-        variant={ButtonVariant.Secondary}
-        size={ButtonSize.Small}
-        onClick={() => void copyText(value, t)}
-        aria-label={t("common.copyValue", { label })}
-      >
-        {t("common.copy")}
-      </Button>
-    </span>
+    <DelinoCopyValue
+      className="copy-value"
+      label={label}
+      value={value}
+      copyLabel={t("common.copy")}
+      copyAriaLabel={t("common.copyValue", { label })}
+      copiedMessage={t("common.copied")}
+      copyFailedMessage={t("common.copyFailed")}
+      size={ButtonSize.Small}
+    />
   );
 }

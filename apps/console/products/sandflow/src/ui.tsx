@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { useQueryClient } from "@tanstack/react-query";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.ts";
 
@@ -106,12 +107,14 @@ interface PageList {
 export function More({ list }: { list: PageList }) {
   const { t } = useI18n();
   return list.hasNextPage ? (
-    <button
+    <Button
       type="button"
+      variant={ButtonVariant.Secondary}
+      size={ButtonSize.Small}
       disabled={list.isFetching}
       onClick={() => void list.fetchNextPage()}
     >
       {t("more")}
-    </button>
+    </Button>
   ) : null;
 }
