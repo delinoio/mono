@@ -531,7 +531,12 @@ function Invitations() {
           label={t("invitations.dialog.email")}
           type="email"
           value={email}
-          onChange={(event) => setEmail(event.target.value)}
+          onChange={(event) => {
+            setEmail(event.target.value);
+            // The failure describes the address that was submitted, not the
+            // replacement the user is typing.
+            setInvalidEmail(undefined);
+          }}
           error={emailCheck?.ok === false ? emailCheck.error : undefined}
           autoFocus
           autoComplete="off"
