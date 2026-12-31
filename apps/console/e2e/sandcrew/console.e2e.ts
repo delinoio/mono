@@ -213,6 +213,48 @@ function measureListTitle(text: string) {
   };
 }
 
+async function expectSectionLinkFitsCard(
+  browser: WebFixtures["browser"],
+  linkName: string,
+) {
+  const layout = await browser.evaluate((name) => {
+    const link = Array.from(document.querySelectorAll(".section-link")).find(
+      (element) => element.textContent === name,
+    );
+    const card = link?.closest(".section");
+    if (!link || !card) {
+      throw new Error("Could not find the section link inside its card");
+    }
+    const range = document.createRange();
+    range.selectNodeContents(link);
+    const lines = Array.from(range.getClientRects());
+    const linkBounds = link.getBoundingClientRect();
+    const cardBounds = card.getBoundingClientRect();
+    return {
+      viewport: window.innerWidth,
+      pageOverflow:
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+      cardFitsViewport:
+        cardBounds.left >= -0.5 &&
+        cardBounds.right <= document.documentElement.clientWidth + 0.5,
+      linkFitsCard:
+        linkBounds.left >= cardBounds.left - 0.5 &&
+        linkBounds.right <= cardBounds.right - 0.5,
+      textFitsLink: lines.every(
+        (line) =>
+          line.left >= linkBounds.left - 0.5 &&
+          line.right <= linkBounds.right + 0.5,
+      ),
+    };
+  }, linkName);
+  expect(layout.viewport).toBe(320);
+  expect(layout.pageOverflow).toBe(0);
+  expect(layout.cardFitsViewport).toBe(true);
+  expect(layout.linkFitsCard).toBe(true);
+  expect(layout.textFitsLink).toBe(true);
+}
+
 async function expectCheckboxLabelWraps(
   browser: WebFixtures["browser"],
   label: string,
@@ -4243,6 +4285,50 @@ describe("settings", () => {
     await browser.setViewport({ width: 320, height: 720 });
     await waitForCompactTopBar(browser);
     await expect(screen.getByRole("checkbox", name)).toBeVisible();
+    await expectCheckboxLabelWraps(browser, name);
+  });
+
+  test("keeps a 40-character runner profile name and the French management link inside the organization settings card at 320 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const name = "w".repeat(40);
+    await app.open("/");
+    await browser.evaluate((profileName) => {
+      window.sessionStorage.setItem(
+        "sandcrew.mock-runner-profile-name",
+        profileName,
+      );
+      return null;
+    }, name);
+    await openConsole(
+      { app, screen },
+      "/orgs/acme/sandcrew/settings/organization",
+    );
+    await browser.setViewport({ width: 320, height: 720 });
+    await waitForCompactTopBar(browser);
+    await expect(screen.getByRole("checkbox", name)).toBeVisible();
+    await expectCheckboxLabelWraps(browser, name);
+    await expectSectionLinkFitsCard(
+      browser,
+      "Manage runner profiles in SandRun",
+    );
+
+    await browser.setViewport({ width: 1024, height: 720 });
+    await screen.getByRole("combobox", "Language").tap();
+    await screen.getByRole("option", "Français").tap();
+    await expect(
+      screen.getByRole("link", {
+        name: "Gérer les profils d’exécuteur dans SandRun",
+      }),
+    ).toBeVisible();
+    await browser.setViewport({ width: 320, height: 720 });
+    await waitForCompactTopBar(browser);
+    await expectSectionLinkFitsCard(
+      browser,
+      "Gérer les profils d’exécuteur dans SandRun",
+    );
     await expectCheckboxLabelWraps(browser, name);
   });
 
