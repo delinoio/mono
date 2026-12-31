@@ -253,6 +253,11 @@ export interface MockTransportOptions {
   failAgentOptions?: () => boolean;
   /** Removes a mode from the advertised options during browser tests. */
   removedAgentMode?: () => string | null;
+  /**
+   * Seeds a mode change whose identifier has no friendly name, so browser
+   * tests can check that a long unbroken identifier wraps in the divider.
+   */
+  longModeIdentifier?: () => string | null;
   /** Simulates an administrator disallowing a profile outside the current page. */
   disallowedRunnerProfile?: () => string | null;
   /**
@@ -941,6 +946,7 @@ export function createMockTransport(
       },
     ],
   });
+  const longModeIdentifier = options.longModeIdentifier?.() ?? "";
   const activeSession = addSession(
     {
       sessionId: MOCK_IDS.activeSession,
@@ -1248,6 +1254,18 @@ export function createMockTransport(
           permissionMode: PermissionMode.ASK,
         },
       },
+      ...(longModeIdentifier === ""
+        ? []
+        : [
+            {
+              case: "modeChanged" as const,
+              value: {
+                currentModeId: longModeIdentifier,
+                availableModes: CLAUDE_MODES,
+                permissionMode: PermissionMode.ASK,
+              },
+            },
+          ]),
       { case: "userMessageChunk", value: text("Run the tests now.") },
       { case: "sessionState", value: { state: AgentActivity.WORKING } },
       {
