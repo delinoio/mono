@@ -306,13 +306,18 @@ func TestSessionWaitPublishesRotationAfterLockRelease(t *testing.T) { //nolint:p
 	assertNoPending(t, f.dir)
 }
 
-// A delayed publication leaves a removed or newer stored sign-in intact.
+// A delayed publication leaves a removed or newer stored sign-in intact and
+// never sends a session lookup for the discarded refresh result.
 func TestSessionWaitDelayedPublicationKeepsStoredState(t *testing.T) { //nolint:paralleltest // Subtests use a real credential store lock.
 	const id = "01990000-0000-7000-8000-000000000001"
 	for _, tc := range []struct {
-		name   string
-		change func(t *testing.T, dir string)
-		check  func(t *testing.T, dir string)
+		name       string
+		change     func(t *testing.T, dir string)
+		check      func(t *testing.T, dir string)
+		wantCode   int
+		wantStderr string
+		wantPolls  int32
+		pollToken  string
 	}{
 		{
 			name: "removed session",
@@ -328,6 +333,8 @@ func TestSessionWaitDelayedPublicationKeepsStoredState(t *testing.T) { //nolint:
 					t.Fatalf("credential file exists after delayed publication: %v", err)
 				}
 			},
+			wantCode:   ExitError,
+			wantStderr: "the stored credentials were removed (signed out)",
 		},
 		{
 			name: "replaced session",
@@ -343,6 +350,8 @@ func TestSessionWaitDelayedPublicationKeepsStoredState(t *testing.T) { //nolint:
 					t.Fatalf("stored session id = %v, want other-session", got)
 				}
 			},
+			wantCode:   ExitError,
+			wantStderr: "the stored credentials were replaced (signed in again)",
 		},
 		{
 			name: "newer refresh token",
@@ -350,6 +359,12 @@ func TestSessionWaitDelayedPublicationKeepsStoredState(t *testing.T) { //nolint:
 				t.Helper()
 				rec := credentialRecord(t, dir)
 				rec["refresh_token"] = "refresh-replaced"
+				rec["access_tokens"] = map[string]any{
+					signin.SandRun.Resource: map[string]any{
+						"token":  "stored-token",
+						"expiry": time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano),
+					},
+				}
 				writeCredentialRecord(t, dir, rec)
 			},
 			check: func(t *testing.T, dir string) {
@@ -358,16 +373,23 @@ func TestSessionWaitDelayedPublicationKeepsStoredState(t *testing.T) { //nolint:
 					t.Fatalf("stored refresh token = %v, want refresh-replaced", got)
 				}
 			},
+			wantCode:  ExitOK,
+			wantPolls: 1,
+			pollToken: "stored-token",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.env[EnvOrganization] = f.org
 			l := signintest.NewLogto(t)
-			l.SetAccessToken(f.srv.AccessToken)
+			l.SetAccessToken("refreshed-token")
 			l.SignIn(t, f.dir, nil)
 			var polls atomic.Int32
-			f.httpClient = runningSessionClient(t, id, f.srv.AccessToken, &polls)
+			pollToken := tc.pollToken
+			if pollToken == "" {
+				pollToken = "unused-token"
+			}
+			f.httpClient = runningSessionClient(t, id, pollToken, &polls)
 			holdCh := make(chan *heldStoreLock, 1)
 			l.Hold(func(string) { holdCh <- startHeldStoreLock(f.dir) })
 			done := make(chan result, 1)
@@ -383,8 +405,11 @@ func TestSessionWaitDelayedPublicationKeepsStoredState(t *testing.T) { //nolint:
 				t.Fatal("session wait did not finish after the store lock was released")
 			}
 			l.Hold(nil)
-			if r.code != ExitOK {
-				t.Fatalf("session wait = %d, stderr %q", r.code, r.stderr)
+			if r.code != tc.wantCode || !strings.Contains(r.stderr, tc.wantStderr) {
+				t.Fatalf("session wait = %d, stderr %q, want %d with %q", r.code, r.stderr, tc.wantCode, tc.wantStderr)
+			}
+			if got := polls.Load(); got != tc.wantPolls {
+				t.Fatalf("got %d session lookups, want %d", got, tc.wantPolls)
 			}
 			tc.check(t, f.dir)
 			if l.Revoked() {

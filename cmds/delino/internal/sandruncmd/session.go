@@ -96,7 +96,13 @@ func (a *app) sessionCreate(ctx context.Context, name string, args []string) err
 	if d == 0 {
 		return a.printMessage(s)
 	}
-	return a.waitAndPrint(ctx, c, org, s.GetDevSessionId(), d, s)
+	waitCtx := ctx
+	var cancel context.CancelFunc
+	if d > 0 {
+		waitCtx, cancel = context.WithTimeout(ctx, d)
+		defer cancel()
+	}
+	return a.waitAndPrint(ctx, waitCtx, c, org, s.GetDevSessionId(), d, s)
 }
 
 func parseSessionWaitBound(name string, bound stringFlag) (time.Duration, error) {
@@ -113,21 +119,16 @@ func parseSessionWaitBound(name string, bound stringFlag) (time.Duration, error)
 	return d, nil
 }
 
-// waitAndPrint reports the outcome of a dev session wait. For create, it
+// waitAndPrint reports the outcome of a dev session wait. callerCtx is the
+// invocation context and waitCtx carries the wait deadline. For create, it
 // prints the latest session even on failure and falls back to the created
 // session if polling did not read one.
-func (a *app) waitAndPrint(ctx context.Context, c *sandrun.Client, org, id string, d time.Duration, created *sandrunv1.DevSession) error {
-	wctx := ctx
-	if d > 0 {
-		var cancel context.CancelFunc
-		wctx, cancel = context.WithTimeout(ctx, d)
-		defer cancel()
-	}
-	s, err := c.WaitDevSession(wctx, sandrun.WaitDevSessionParams{OrganizationID: org, DevSessionID: id})
+func (a *app) waitAndPrint(callerCtx, waitCtx context.Context, c *sandrun.Client, org, id string, d time.Duration, created *sandrunv1.DevSession) error {
+	s, err := c.WaitDevSession(waitCtx, sandrun.WaitDevSessionParams{OrganizationID: org, DevSessionID: id})
 	if s == nil {
 		s = created
 	}
-	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && s != nil {
+	if errors.Is(err, context.DeadlineExceeded) && callerCtx.Err() == nil && s != nil {
 		err = nil
 	}
 	if err != nil && created == nil {
@@ -161,11 +162,22 @@ func (a *app) sessionWait(ctx context.Context, name string, args []string) error
 	if err != nil {
 		return err
 	}
+	callerCtx := ctx
+	if d > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, d)
+		defer cancel()
+		// Client setup reads the stored sign-in synchronously. Bound that
+		// first read by the wait timeout too, including a Windows store lock.
+		previous := a.ctx
+		a.ctx = ctx
+		defer func() { a.ctx = previous }()
+	}
 	org, c, err := a.orgSetup()
 	if err != nil {
 		return err
 	}
-	return a.waitAndPrint(ctx, c, org, rest[0], d, nil)
+	return a.waitAndPrint(callerCtx, ctx, c, org, rest[0], d, nil)
 }
 
 func (a *app) sessionList(ctx context.Context, name string, args []string) error {

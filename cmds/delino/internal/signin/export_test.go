@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/zalando/go-keyring"
+
+	"github.com/delinoio/mono/cmds/internal/credstore"
 )
 
 // OnKeychainGet runs f in every read of the keychain until the end of the
@@ -59,4 +61,19 @@ func FailKeychainDelete(t *testing.T, err error) {
 	previous := keyringDelete
 	keyringDelete = func(string, string) error { return err }
 	t.Cleanup(func() { keyringDelete = previous })
+}
+
+// FailPendingRemoval makes the next count pending-publication removals return
+// err until the end of the test. A negative count fails every removal.
+func FailPendingRemoval(t *testing.T, count int, err error) {
+	previous := removePending
+	remaining := count
+	removePending = func(st credstore.Store, name string) error {
+		if remaining != 0 {
+			remaining--
+			return err
+		}
+		return previous(st, name)
+	}
+	t.Cleanup(func() { removePending = previous })
 }

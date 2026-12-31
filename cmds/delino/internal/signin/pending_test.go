@@ -4,6 +4,7 @@ package signin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"sync/atomic"
@@ -278,6 +279,56 @@ func TestLogoutWithoutCredentialFileDiscardsPendingPublication(t *testing.T) { /
 	}
 	requireNoPendingTestEntry(t, "new-entry")
 	requireNoPendingTestEntry(t, "old-entry")
+	requireNoPendingTestPublications(t, st)
+}
+
+// Keychain cleanup of obsolete entries must stop at the caller deadline instead
+// of holding the command and its drain until the keychain wait ends.
+func TestPendingPublicationCleanupHonorsDeadline(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring and keychain wait.
+	st := pendingTestStore(t)
+	setPendingTestEntry(t, "old-entry", "refresh-old")
+	setPendingTestEntry(t, "new-entry", "refresh-new")
+	savePendingTestRecord(t, st, pendingTestRecord("session-1", "old-entry"))
+	writePendingTestPublication(t, st, pendingPublication{
+		Version:               pendingVersion,
+		SessionID:             "session-1",
+		ExpectedKeychainEntry: "old-entry",
+		PreviousKeychainEntry: "old-entry",
+		Record:                pendingTestRecord("session-1", "new-entry"),
+	})
+	previousWait := keychainWait
+	keychainWait = 2 * time.Second
+	previousDelete := keyringDelete
+	blocked := make(chan struct{})
+	released := make(chan struct{})
+	keyringDelete = func(string, string) error {
+		close(blocked)
+		<-released
+		return nil
+	}
+	t.Cleanup(func() {
+		keyringDelete = previousDelete
+		keychainWait = previousWait
+		close(released)
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	if err := New(Options{}).applyPendingLocked(ctx, st); err != nil {
+		t.Fatalf("apply pending publications: %v", err)
+	}
+	elapsed := time.Since(start)
+
+	if elapsed > time.Second {
+		t.Fatalf("cleanup took %s, want it bounded by the 300ms deadline", elapsed)
+	}
+	select {
+	case <-blocked:
+	default:
+		t.Fatal("keychain cleanup was not attempted")
+	}
+	requirePendingTestEntry(t, "new-entry", "refresh-new")
 	requireNoPendingTestPublications(t, st)
 }
 

@@ -100,6 +100,9 @@ func (s Store) Update(ctx context.Context, retryDeadline time.Time, fn func(curr
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := operationDeadlineError(ctx, retryDeadline); err != nil {
+		return err
+	}
 	if err := s.prepareDir(); err != nil {
 		return err
 	}
@@ -108,7 +111,7 @@ func (s Store) Update(ctx context.Context, retryDeadline time.Time, fn func(curr
 		return err
 	}
 	defer unlock()
-	if err := ctx.Err(); err != nil {
+	if err := operationDeadlineError(ctx, retryDeadline); err != nil {
 		return err
 	}
 	current, err := s.readLocked(ctx, retryDeadline)
@@ -119,6 +122,9 @@ func (s Store) Update(ctx context.Context, retryDeadline time.Time, fn func(curr
 	case err != nil:
 		return err
 	}
+	if err := operationDeadlineError(ctx, retryDeadline); err != nil {
+		return err
+	}
 	next, write, err := fn(current, exists)
 	if err != nil {
 		return err
@@ -126,8 +132,28 @@ func (s Store) Update(ctx context.Context, retryDeadline time.Time, fn func(curr
 	if !write {
 		return nil
 	}
-	if err := writeFile(s.Path(), next); err != nil {
+	if err := operationDeadlineError(ctx, retryDeadline); err != nil {
+		return err
+	}
+	if err := writeFileContext(ctx, retryDeadline, s.Path(), next); err != nil {
 		return fmt.Errorf("credstore: write: %w", err)
+	}
+	return nil
+}
+
+// operationDeadlineError classifies an operation deadline. A finished caller
+// context wins, including a caller deadline that has elapsed before ctx.Err
+// reports it. Otherwise only the store deadline expired, which is
+// ErrLockTimeout. A zero retryDeadline has no store deadline.
+func operationDeadlineError(ctx context.Context, retryDeadline time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+		return context.DeadlineExceeded
+	}
+	if !retryDeadline.IsZero() && !time.Now().Before(retryDeadline) {
+		return ErrLockTimeout
 	}
 	return nil
 }
@@ -139,5 +165,43 @@ func writeFile(path string, content []byte) error {
 		BeforeWrite:         func(f *os.File) error { return restrictFile(f, f.Name()) },
 		Sync:                true,
 		ReplaceRetryTimeout: replaceRetryTimeout,
+	})
+}
+
+// writeFileContext replaces path with content and keeps the final rename
+// retries within ctx and the operation deadline, as well as the store retry
+// timeout.
+func writeFileContext(ctx context.Context, deadline time.Time, path string, content []byte) error {
+	effective := deadline
+	if d, ok := ctx.Deadline(); ok && (effective.IsZero() || d.Before(effective)) {
+		effective = d
+	}
+	return atomicfile.WriteFile(path, content, atomicfile.Options{
+		Perm: 0o600,
+		// Restrict the file before it holds a secret.
+		BeforeWrite: func(f *os.File) error { return restrictFile(f, f.Name()) },
+		Sync:        true,
+		Replace: func(src, dst string) error {
+			if err := operationDeadlineError(ctx, effective); err != nil {
+				return err
+			}
+			timeout := replaceRetryTimeout
+			if !effective.IsZero() {
+				remaining := time.Until(effective)
+				if remaining <= 0 {
+					return operationDeadlineError(ctx, effective)
+				}
+				if remaining < timeout {
+					timeout = remaining
+				}
+			}
+			err := atomicfile.ReplaceContext(ctx, src, dst, timeout)
+			if err != nil {
+				if deadlineErr := operationDeadlineError(ctx, effective); deadlineErr != nil {
+					return deadlineErr
+				}
+			}
+			return err
+		},
 	})
 }

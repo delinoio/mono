@@ -346,6 +346,18 @@ func publicationContext(ctx context.Context) context.Context {
 	return ctx
 }
 
+// contextEnded returns the caller's context error, including an absolute
+// deadline that passed before ctx.Err reports it.
+func contextEnded(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
 // sameGeneration reports whether cur still holds the generation of the stored
 // sign-in that pub refreshed. The keychain comparison uses the entry name,
 // which is unique for each refresh token write and needs no keychain call under
@@ -471,8 +483,9 @@ func (c *Client) applyPendingLocked(ctx context.Context, st credstore.Store) err
 		}
 		seen[entry] = struct{}{}
 		// An old or discarded entry is unreachable now. It must not outlive the
-		// token, but a locked keychain cannot stop the publication.
-		_ = deleteKeychain(entry)
+		// token, but a locked keychain cannot stop the publication or its
+		// caller's deadline.
+		_ = deleteKeychainUntil(ctx, deadline, entry)
 	}
 	for _, name := range remove {
 		_ = removePending(st, name)
@@ -828,7 +841,7 @@ func (s *Source) load(ctx context.Context) (*record, error) {
 // the background, because Logto has spent the refresh token; Client.Drain
 // waits for it.
 func (s *Source) Token(ctx context.Context) (string, error) {
-	if err := ctx.Err(); err != nil {
+	if err := contextEnded(ctx); err != nil {
 		return "", err
 	}
 	s.mu.Lock()
@@ -839,6 +852,9 @@ func (s *Source) Token(ctx context.Context) (string, error) {
 	}
 	if cached.fresh() {
 		if _, err := s.load(ctx); err != nil {
+			return "", err
+		}
+		if err := contextEnded(ctx); err != nil {
 			return "", err
 		}
 		return cached.Token, nil
@@ -863,8 +879,9 @@ func (s *Source) Token(ctx context.Context) (string, error) {
 	case <-ctx.Done():
 		return "", ctx.Err()
 	case r := <-done:
-		// The context and the result can be ready at the same time.
-		if err := ctx.Err(); err != nil {
+		// The context and the result can be ready at the same time. An
+		// absolute deadline also ends the call before ctx.Err reports it.
+		if err := contextEnded(ctx); err != nil {
 			return "", err
 		}
 		return r.token.Token, r.err
@@ -875,6 +892,9 @@ func (s *Source) Token(ctx context.Context) (string, error) {
 // process stored meanwhile, or a new one.
 func (s *Source) exchange(ctx context.Context) (accessToken, error) {
 	none := accessToken{}
+	if err := contextEnded(ctx); err != nil {
+		return none, err
+	}
 	unlock, err := s.c.lockRefresh(ctx, s.st)
 	if err != nil {
 		return none, err
@@ -883,71 +903,88 @@ func (s *Source) exchange(ctx context.Context) (accessToken, error) {
 	if err := s.c.applyPendingLocked(ctx, s.st); err != nil {
 		return none, err
 	}
-	r, err := s.load(ctx)
-	if err != nil {
-		return none, err
-	}
-	if t := r.AccessTokens[s.service.Resource]; t.fresh() {
-		s.c.opts.Logger.Debug("delino uses the access token that another command stored", "service", s.service.Name)
-		return t, nil
-	}
-	refreshToken, err := r.refreshToken()
-	if err != nil {
-		return none, err
-	}
-	if err := ctx.Err(); err != nil {
-		return none, err
-	}
-	cfg := r.config(s.c.opts.HTTPClient)
-	cfg.Resource = s.service.Resource
-	// From here on, the refresh token can be spent. The caller cannot end the
-	// request, so that the rotated token always reaches the store.
-	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), exchangeTimeout)
-	defer cancel()
-	tok, err := cfg.Refresh(call, refreshToken)
-	if err != nil {
-		return none, fmt.Errorf("refresh the sign-in (run 'delino login' again if it was revoked): %w", err)
-	}
-	t := accessToken{Token: tok.AccessToken, Expiry: time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second)}
-	if r.AccessTokens == nil {
-		r.AccessTokens = map[string]accessToken{}
-	}
-	r.AccessTokens[s.service.Resource] = t
-	if tok.RefreshToken != "" {
-		refreshToken = tok.RefreshToken
-	}
-	// Keep the identifiers of the generation that this refresh spent before
-	// sealRefresh replaces them. A later publication compares them with the
-	// stored sign-in under the store lock.
-	expectedKeychain, expectedRefresh := r.KeychainEntry, r.RefreshToken
-	storage := r.storage()
-	previous, err := s.c.sealRefresh(context.WithoutCancel(ctx), s.st, r, refreshToken, storage)
-	if err != nil {
-		return none, err
-	}
-	pub := pendingPublication{
-		Version:               pendingVersion,
-		SessionID:             r.SessionID,
-		ExpectedKeychainEntry: expectedKeychain,
-		ExpectedRefreshToken:  expectedRefresh,
-		PreviousKeychainEntry: previous,
-		Record:                r,
-	}
-	b, err := json.Marshal(pub)
-	if err == nil {
-		_, err = s.st.SavePending(b)
-	}
-	if err != nil {
-		if r.KeychainEntry != "" {
-			_ = deleteKeychain(r.KeychainEntry)
+	for {
+		if err := contextEnded(ctx); err != nil {
+			return none, err
 		}
-		return none, err
+		r, err := s.load(ctx)
+		if err != nil {
+			return none, err
+		}
+		if t := r.AccessTokens[s.service.Resource]; t.fresh() {
+			s.c.opts.Logger.Debug("delino uses the access token that another command stored", "service", s.service.Name)
+			return t, nil
+		}
+		refreshToken, err := r.refreshToken()
+		if err != nil {
+			return none, err
+		}
+		if err := contextEnded(ctx); err != nil {
+			return none, err
+		}
+		cfg := r.config(s.c.opts.HTTPClient)
+		cfg.Resource = s.service.Resource
+		// From here on, the refresh token can be spent. The caller cannot end the
+		// request, so that the rotated token always reaches the store.
+		call, cancel := context.WithTimeout(context.WithoutCancel(ctx), exchangeTimeout)
+		tok, err := cfg.Refresh(call, refreshToken)
+		cancel()
+		if err != nil {
+			return none, fmt.Errorf("refresh the sign-in (run 'delino login' again if it was revoked): %w", err)
+		}
+		t := accessToken{Token: tok.AccessToken, Expiry: time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second)}
+		if r.AccessTokens == nil {
+			r.AccessTokens = map[string]accessToken{}
+		}
+		r.AccessTokens[s.service.Resource] = t
+		if tok.RefreshToken != "" {
+			refreshToken = tok.RefreshToken
+		}
+		// Keep the identifiers of the generation that this refresh spent before
+		// sealRefresh replaces them. A later publication compares them with the
+		// stored sign-in under the store lock.
+		expectedKeychain, expectedRefresh := r.KeychainEntry, r.RefreshToken
+		storage := r.storage()
+		previous, err := s.c.sealRefresh(context.WithoutCancel(ctx), s.st, r, refreshToken, storage)
+		if err != nil {
+			return none, err
+		}
+		pub := pendingPublication{
+			Version:               pendingVersion,
+			SessionID:             r.SessionID,
+			ExpectedKeychainEntry: expectedKeychain,
+			ExpectedRefreshToken:  expectedRefresh,
+			PreviousKeychainEntry: previous,
+			Record:                r,
+		}
+		b, err := json.Marshal(pub)
+		if err == nil {
+			_, err = s.st.SavePending(b)
+		}
+		if err != nil {
+			if r.KeychainEntry != "" {
+				_ = deleteKeychain(r.KeychainEntry)
+			}
+			return none, err
+		}
+		if err := s.c.applyPendingLocked(publicationContext(ctx), s.st); err != nil {
+			s.c.opts.Logger.Debug("delino deferred the refreshed credential publication", "path", s.st.Path(), "error", err)
+			s.c.opts.Logger.Debug("delino refreshed the access token", "service", s.service.Name)
+			return t, nil
+		}
+		stored, err := s.load(ctx)
+		if err != nil {
+			return none, err
+		}
+		if alreadyPublished(stored, &pub) {
+			s.c.opts.Logger.Debug("delino refreshed the access token", "service", s.service.Name)
+			return t, nil
+		}
+		// Another stored generation took over while this refresh waited. Do
+		// not use the discarded token or switch to a removed or replaced
+		// session; continue with the stored sign-in.
+		s.c.opts.Logger.Debug("delino uses the stored sign-in after a superseded refresh", "service", s.service.Name)
 	}
-	if err := s.c.applyPendingLocked(publicationContext(ctx), s.st); err != nil {
-		s.c.opts.Logger.Debug("delino deferred the refreshed credential publication", "path", s.st.Path(), "error", err)
-	}
-	s.c.opts.Logger.Debug("delino refreshed the access token", "service", s.service.Name)
-	return t, nil
 }
 
 // begin records one token request and returns the function that ends it.

@@ -97,3 +97,62 @@ func deleteKeychain(entry string) error {
 	}
 	return err
 }
+
+// deleteKeychainUntil removes entry and stops waiting at the end of ctx, the
+// absolute deadline, or keychainWait, whichever comes first. It does not wait
+// after ctx ends for a keychain that does not answer. A call that finishes
+// later still deletes the entry.
+func deleteKeychainUntil(ctx context.Context, deadline time.Time, entry string) error {
+	if err := keychainDeadlineError(ctx, deadline); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- keyringDelete(keychainService, entry) }()
+	limit := time.NewTimer(keychainWait)
+	defer limit.Stop()
+	if d, ok := ctx.Deadline(); ok && (deadline.IsZero() || d.Before(deadline)) {
+		deadline = d
+	}
+	var byDeadline <-chan time.Time
+	if !deadline.IsZero() {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return keychainDeadlineError(ctx, deadline)
+		}
+		timer := time.NewTimer(remaining)
+		defer timer.Stop()
+		byDeadline = timer.C
+	}
+	select {
+	case err := <-done:
+		if errors.Is(err, keyring.ErrNotFound) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-byDeadline:
+		if err := keychainDeadlineError(ctx, deadline); err != nil {
+			return err
+		}
+		return errKeychainBusy
+	case <-limit.C:
+		return errKeychainBusy
+	}
+}
+
+// keychainDeadlineError reports a finished caller context or an absolute
+// deadline that passed before ctx.Err reports it. A non-caller deadline that
+// elapsed reports a busy keychain.
+func keychainDeadlineError(ctx context.Context, deadline time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+		return context.DeadlineExceeded
+	}
+	if !deadline.IsZero() && !time.Now().Before(deadline) {
+		return errKeychainBusy
+	}
+	return nil
+}
