@@ -239,6 +239,20 @@ const WRITES = [
       );
     },
   },
+  {
+    method: "UpdateOrganizationSettings",
+    page: "settings",
+    events: ["Organization settings changed"],
+    submit: async () => {
+      const input = await screen.findByRole<HTMLInputElement>("textbox", {
+        name: "Limit per user",
+      });
+      await act(async () => {
+        fireEvent.input(input, { target: { value: "7" } });
+      });
+      await click(screen.getByRole("button", { name: "Save limit" }));
+    },
+  },
 ] as const;
 
 type Write = (typeof WRITES)[number];
