@@ -1,5 +1,11 @@
 # @servers/ownsand-api
 
+## 0.10.1
+
+### Patch Changes
+
+- 1d94d29: Let organization administrators approve remote device enrollment with a short-lived link and a terminal code.
+
 ## 0.10.0
 
 ### Minor Changes

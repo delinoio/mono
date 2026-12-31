@@ -1,5 +1,12 @@
 # ownsand-agent
 
+## 0.5.3
+
+### Patch Changes
+
+- 38d772a: Run `ownsand-agent enroll` in a terminal and approve the device in Delino Console from another computer or phone. Use `--browser` over SSH without a terminal. For unattended installations, pipe a token to the command or use `--token-file`.
+- 34e49c5: Keep unrelated macOS disk attachments connected when the host reuses a device number during image build cleanup.
+
 ## 0.5.2
 
 ### Patch Changes

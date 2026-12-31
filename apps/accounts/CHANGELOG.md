@@ -1,5 +1,12 @@
 # @apps/accounts
 
+## 0.3.2
+
+### Patch Changes
+
+- Updated dependencies [8142a9b]
+  - delino-ui@0.0.10
+
 ## 0.3.1
 
 ### Patch Changes

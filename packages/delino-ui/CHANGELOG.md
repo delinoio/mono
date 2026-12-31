@@ -1,5 +1,11 @@
 # delino-ui
 
+## 0.0.10
+
+### Patch Changes
+
+- 8142a9b: Add shared console product layout primitives (`AppSidebarContextHeader`, `HostLanguageBanner`, `AppShellSkeleton`) and button/two-line sidebar navigation styles.
+
 ## 0.0.9
 
 ### Patch Changes
