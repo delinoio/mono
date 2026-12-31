@@ -3317,6 +3317,106 @@ describe("new-session form", () => {
     ).toBeTruthy();
   });
 
+  test("clears a rejected creation error when the agent changes", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "CreateSession") {
+          throw new ConnectError(SESSION_LIMIT_MESSAGE, Code.ResourceExhausted);
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Hello",
+    );
+    await click(screen.getByRole("button", { name: "Start session" }));
+    const rejected = await screen.findByText(
+      `${SESSION_LIMIT_MESSAGE} (resource_exhausted)`,
+    );
+    expect(rejected).toBeTruthy();
+
+    await choose(
+      screen.getByRole("combobox", { name: "Agent" }),
+      "OpenAI Codex",
+    );
+
+    expect(
+      screen.queryByText(`${SESSION_LIMIT_MESSAGE} (resource_exhausted)`),
+    ).toBeNull();
+    expect(
+      await screen.findByText(/There is no OpenAI Codex credential/),
+    ).toBeTruthy();
+    await choose(
+      screen.getByRole("combobox", { name: "Agent" }),
+      "Claude Code",
+    );
+    expect(
+      screen.queryByText(`${SESSION_LIMIT_MESSAGE} (resource_exhausted)`),
+    ).toBeNull();
+  });
+
+  test("clears an incomplete creation reply notice when the agent changes", async () => {
+    const transport = withReplySession(
+      createMockTransport({ agentStepMs: 5 }),
+      "CreateSession",
+      undefined,
+    );
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Build",
+    );
+    await click(screen.getByRole("button", { name: "Start session" }));
+    expect(await screen.findByText(INCOMPLETE_REPLY_MESSAGE)).toBeTruthy();
+
+    await choose(
+      screen.getByRole("combobox", { name: "Agent" }),
+      "OpenAI Codex",
+    );
+
+    expect(screen.queryByText(INCOMPLETE_REPLY_MESSAGE)).toBeNull();
+  });
+
+  test("hides a creation error that settles after the agent changes", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const held = holdResponse();
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "CreateSession") await held.promise;
+        return base.unary(method, ...rest);
+      },
+    };
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Hello",
+    );
+    await click(screen.getByRole("button", { name: "Start session" }));
+    await choose(
+      screen.getByRole("combobox", { name: "Agent" }),
+      "OpenAI Codex",
+    );
+
+    await act(async () =>
+      held.reject(
+        new ConnectError(SESSION_LIMIT_MESSAGE, Code.ResourceExhausted),
+      ),
+    );
+    await settle();
+
+    expect(
+      screen.queryByText(`${SESSION_LIMIT_MESSAGE} (resource_exhausted)`),
+    ).toBeNull();
+    expect(
+      await screen.findByText(/There is no OpenAI Codex credential/),
+    ).toBeTruthy();
+  });
+
   test("requires the first message", async () => {
     renderConsole(`/orgs/${ACME}/sessions/new`);
     await screen.findByRole("textbox", { name: "First message" });
