@@ -45,6 +45,15 @@ async function click(element: HTMLElement) {
   await settle();
 }
 
+/** Activates a control as a keyboard user does: it holds focus first. */
+async function press(element: HTMLElement) {
+  await act(async () => {
+    element.focus();
+    fireEvent.click(element);
+  });
+  await settle();
+}
+
 async function choose(filter: string, option: string) {
   const trigger = await screen.findByRole<HTMLButtonElement>("combobox", {
     name: filter,
@@ -160,6 +169,29 @@ describe("list filters in the history entry", () => {
     expect(address()).toBe(`${ORG}/requests`);
     expect(selected("Kind")).toContain("All kinds");
   });
+
+  test.each([
+    { path: "requests", state: "Failed", firstFilter: "Kind" },
+    { path: "runners", state: "Failed", firstFilter: "State" },
+  ])(
+    "Clear filters returns focus to the first filter on $path",
+    async ({ path, state, firstFilter }) => {
+      renderConsole(`${ORG}/${path}`);
+      await screen.findByRole("combobox", { name: firstFilter });
+      await choose("State", state);
+      const clear = await screen.findByRole("button", {
+        name: "Clear filters",
+      });
+      await press(clear);
+      expect(address()).toBe(`${ORG}/${path}`);
+      expect(
+        screen.queryByRole("button", { name: "Clear filters" }),
+      ).toBeNull();
+      expect(document.activeElement).toBe(
+        screen.getByRole("combobox", { name: firstFilter }),
+      );
+    },
+  );
 
   test("Back restores the Runners filters", async () => {
     const view = renderConsole(`${ORG}/runners`);
