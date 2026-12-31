@@ -1252,11 +1252,19 @@ describe("request cancellation", () => {
         fixture.completeRefresh();
         return null;
       }, outcome);
-      await expect(notice).toBeVisible();
+      if (outcome === "ended") {
+        // The default list hides ended work, so the notice follows the row.
+        await expect(job).toHaveCount(0);
+        await expect(notice).toHaveCount(0);
+      } else {
+        await expect(notice).toBeVisible();
+      }
       await waitForDialogExit(browser);
 
       if (outcome === "ended") {
         await screen.getByRole("checkbox", "Show ended requests").tap();
+        await expect(job).toBeVisible();
+        await expect(notice).toBeVisible();
       }
       const stateFilter = screen.getByRole("combobox", "State");
       await stateFilter.tap();
@@ -1264,15 +1272,23 @@ describe("request cancellation", () => {
       await expect(
         job.getByRole("cell", destination, { exact: true }),
       ).toBeVisible();
+      await expect(notice).toBeVisible();
       await expect(
         job.getByRole("button", "Cancel", { exact: true }),
       ).toBeHidden();
       await app.screenshot(`request-cancellation-filter-${outcome}`);
 
       await stateFilter.tap();
+      await screen.getByRole("option", "Failed", { exact: true }).tap();
+      await expect(screen.getByText("No requests match")).toBeVisible();
+      await expect(notice).toHaveCount(0);
+      await app.screenshot(`request-cancellation-failed-after-${outcome}`);
+
+      await stateFilter.tap();
       await screen.getByRole("option", "Queued", { exact: true }).tap();
       await expect(dev).toBeVisible();
       await expect(job).toHaveCount(0);
+      await expect(notice).toHaveCount(0);
       await app.screenshot(`request-cancellation-queued-after-${outcome}`);
     });
   }
