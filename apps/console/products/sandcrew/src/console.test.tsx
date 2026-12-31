@@ -5579,6 +5579,151 @@ describe("chat view", () => {
     ).toBeTruthy();
   });
 
+  test("offers only the mode and configuration choices that the API accepts", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const longId = "x".repeat(201);
+    const modes = [
+      create(SessionModeSchema, { modeId: "", name: "Empty mode" }),
+      create(SessionModeSchema, { modeId: longId, name: "Long mode" }),
+      create(SessionModeSchema, { modeId: "default", name: "Default" }),
+      create(SessionModeSchema, { modeId: "plan", name: "Plan" }),
+    ];
+    const configOptions = [
+      create(ConfigOptionSchema, {
+        configOptionId: "model",
+        name: "Model",
+        currentValueId: "opus",
+        values: [
+          { valueId: "opus", name: "Opus" },
+          { valueId: "sonnet", name: "Sonnet" },
+          { valueId: "y".repeat(200), name: "Longest" },
+          { valueId: "", name: "Auto" },
+          { valueId: longId, name: "Too long" },
+          { valueId: "bad\nvalue", name: "Control" },
+        ],
+      }),
+      create(ConfigOptionSchema, {
+        configOptionId: "effort",
+        name: "Effort",
+        currentValueId: "high",
+        values: [
+          { valueId: "high", name: "High" },
+          { valueId: "", name: "Auto" },
+        ],
+      }),
+      create(ConfigOptionSchema, {
+        configOptionId: "empty",
+        name: "Empty option",
+        currentValueId: "",
+        values: [{ valueId: "", name: "Auto" }],
+      }),
+      create(ConfigOptionSchema, {
+        configOptionId: longId,
+        name: "Long option",
+        values: [{ valueId: "a", name: "A" }],
+      }),
+    ];
+    const replace = (event: TranscriptEvent): TranscriptEvent => {
+      if (event.event.case === "configOptions") {
+        return {
+          ...event,
+          event: {
+            ...event.event,
+            value: { ...event.event.value, options: configOptions },
+          },
+        };
+      }
+      if (event.event.case === "modeChanged") {
+        return {
+          ...event,
+          event: {
+            ...event.event,
+            value: { ...event.event.value, availableModes: modes },
+          },
+        };
+      }
+      return event;
+    };
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "GetSession") {
+          const { session } = response.message as GetSessionResponse;
+          if (session?.agent) {
+            session.agent.availableModes = modes;
+            session.agent.configOptions = configOptions;
+          }
+          return response;
+        }
+        if (method.name !== "ListSessionEvents") return response;
+        const { events } = response.message as ListSessionEventsResponse;
+        return {
+          ...response,
+          message: { ...response.message, events: events.map(replace) },
+        } as never;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              const { event } = message as WatchSessionResponse;
+              yield event.case === "transcriptEvent"
+                ? {
+                    ...message,
+                    event: { ...event, value: replace(event.value) },
+                  }
+                : message;
+            }
+          })(),
+        } as never;
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(chatPath, { transport: recorded });
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    const empty = within(dialog).getByRole("combobox", {
+      name: "Empty option",
+    });
+    expect(isDisabled(empty)).toBe(true);
+    expect(
+      within(dialog).getByText(
+        "The agent supplied no choices for this setting.",
+      ),
+    ).toBeTruthy();
+    expect(
+      within(dialog).queryByRole("combobox", { name: "Long option" }),
+    ).toBeNull();
+    const mode = within(dialog).getByRole("combobox", { name: "Mode" });
+    await click(mode);
+    expect(screen.queryByRole("option", { name: "Empty mode" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Long mode" })).toBeNull();
+    await click(await screen.findByRole("option", { name: "Plan" }));
+    await waitFor(() =>
+      expect(
+        calls.find((c) => c.method === "SetSessionMode")?.input,
+      ).toMatchObject({ mode: { case: "modeId", value: "plan" } }),
+    );
+    const model = within(dialog).getByRole("combobox", { name: "Model" });
+    await click(model);
+    expect(screen.queryByRole("option", { name: "Auto" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Too long" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Control" })).toBeNull();
+    expect(await screen.findByRole("option", { name: "Longest" })).toBeTruthy();
+    await click(await screen.findByRole("option", { name: "Sonnet" }));
+    await waitFor(() =>
+      expect(
+        calls.find((c) => c.method === "SetSessionConfigOption")?.input,
+      ).toMatchObject({ configOptionId: "model", valueId: "sonnet" }),
+    );
+  });
+
   test("clears the session options after an empty transcript update", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const clearGate = holdResponse();
