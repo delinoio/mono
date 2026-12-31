@@ -13,6 +13,8 @@
   "common.showMore": "Show more",
   "common.startOver": "Start over",
   "common.loading": "Loading",
+  "common.saving": "Saving… Cancel only closes this form; it does not undo the change.",
+  "common.savedRefreshing": "Saved. Refreshing… Cancel can no longer undo this change.",
   "common.nameControlCharacter": "Remove control characters from the name.",
   "errors.generic": "Something went wrong. Try again.",
   "errors.unauthenticated": "Your session ended. Sign in again.",

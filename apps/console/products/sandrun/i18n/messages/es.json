@@ -13,6 +13,8 @@
   "common.showMore": "Mostrar más",
   "common.startOver": "Empezar de nuevo",
   "common.loading": "Cargando",
+  "common.saving": "Guardando… Cancelar solo cierra este formulario; no deshace el cambio.",
+  "common.savedRefreshing": "Guardado. Actualizando… Cancelar ya no puede deshacer este cambio.",
   "common.nameControlCharacter": "Elimine los caracteres de control del nombre.",
   "errors.generic": "Algo salió mal. Inténtelo de nuevo.",
   "errors.unauthenticated": "Su sesión ha finalizado. Vuelva a iniciar sesión.",

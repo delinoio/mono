@@ -490,54 +490,11 @@ function ProfileDialog({
   const transport = useTransport();
   const createProfile = useMutation(
     RunnerProfileService.method.createRunnerProfile,
-    {
-      transport,
-      // Keep the issuing transport so a late response refreshes its own cache.
-      onMutate: () => transport,
-      onSuccess: async (_, { organizationId }, issuingTransport) => {
-        if (organizationId === undefined) return;
-        await Promise.all([
-          refreshRunnerProfiles(queryClient, issuingTransport, organizationId),
-          refreshAuditEventsAfterWrite(
-            queryClient,
-            issuingTransport,
-            organizationId,
-          ),
-        ]);
-      },
-    },
+    { transport },
   );
   const updateProfile = useMutation(
     RunnerProfileService.method.updateRunnerProfile,
-    {
-      transport,
-      // Keep the issuing transport so a late response invalidates its own cache.
-      onMutate: () => transport,
-      onSuccess: async ({ profile }, { organizationId }, issuingTransport) => {
-        if (organizationId === undefined) return;
-        await Promise.all([
-          // The cached list takes the returned profile first, so a failed
-          // refetch does not reopen the edit dialog with the old values.
-          refreshRunnerProfiles(
-            queryClient,
-            issuingTransport,
-            organizationId,
-            profile,
-          ),
-          // A rename changes the profile name that Dev Sessions rows show.
-          invalidateOrganizationDevSessions(
-            queryClient,
-            organizationId,
-            issuingTransport,
-          ),
-          refreshAuditEventsAfterWrite(
-            queryClient,
-            issuingTransport,
-            organizationId,
-          ),
-        ]);
-      },
-    },
+    { transport },
   );
   const set = <K extends keyof ProfileFormValues>(
     key: K,
@@ -597,7 +554,7 @@ function ProfileDialog({
         setErrors(found);
         return false;
       }}
-      onSubmit={async (opening) => {
+      onSubmit={async (opening, submission) => {
         if (!can(role, Permission.ManageRunnerProfiles)) return;
         if (profile !== undefined && !canSubmitProfile(profile)) return;
         const submitted = submittedValues();
@@ -606,6 +563,15 @@ function ProfileDialog({
             organizationId,
             profile: profileFromForm(submitted),
           });
+          submission.saved();
+          await Promise.all([
+            refreshRunnerProfiles(queryClient, transport, organizationId),
+            refreshAuditEventsAfterWrite(
+              queryClient,
+              transport,
+              organizationId,
+            ),
+          ]);
           if (opening.isCurrent()) {
             if (created !== undefined) onCreated(created);
             onClose();
@@ -614,12 +580,34 @@ function ProfileDialog({
         } else {
           const mask = profileUpdateMask(initial, submitted);
           if (mask.paths.length > 0) {
-            await updateProfile.mutateAsync({
+            const { profile: updated } = await updateProfile.mutateAsync({
               organizationId,
               runnerProfileId: profile.runnerProfileId,
               profile: profileFromForm(submitted),
               updateMask: mask,
             });
+            submission.saved();
+            await Promise.all([
+              // The cached list takes the returned profile first, so a failed
+              // refetch does not reopen the edit dialog with the old values.
+              refreshRunnerProfiles(
+                queryClient,
+                transport,
+                organizationId,
+                updated,
+              ),
+              // A rename changes the profile name that Dev Sessions rows show.
+              invalidateOrganizationDevSessions(
+                queryClient,
+                organizationId,
+                transport,
+              ),
+              refreshAuditEventsAfterWrite(
+                queryClient,
+                transport,
+                organizationId,
+              ),
+            ]);
           }
         }
         if (opening.isCurrent()) onClose();

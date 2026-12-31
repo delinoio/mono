@@ -599,6 +599,23 @@ export function ConfirmDialog({
   );
 }
 
+/** How far a pending form submission has progressed. */
+enum FormSubmitPhase {
+  Idle = "idle",
+  Saving = "saving",
+  Refreshing = "refreshing",
+}
+
+/** Controls for one pending form submission. */
+export interface FormSubmission {
+  /**
+   * Marks that the server accepted the change. The dialog announces that the
+   * change is saved and that data is refreshing; Cancel is disabled because
+   * it can no longer undo the change. A dismissed opening ignores this call.
+   */
+  saved(): void;
+}
+
 /** A dialog with a form and one submit button. */
 export function FormDialog({
   open,
@@ -633,18 +650,27 @@ export function FormDialog({
    * field.
    */
   validate?: () => boolean;
-  /** Apply dialog follow-up only while the opening is current. Refresh data either way. */
-  onSubmit: (opening: DialogOpening) => Promise<unknown>;
+  /**
+   * Apply dialog follow-up only while the opening is current. Refresh data either way.
+   * Call `submission.saved()` after the server accepts the change and before
+   * waiting for data refresh.
+   */
+  onSubmit: (
+    opening: DialogOpening,
+    submission: FormSubmission,
+  ) => Promise<unknown>;
   onOpenChange: (open: boolean) => void;
   children: ReactNode;
 }) {
   const { t } = useI18n();
   const [error, setError] = useState<unknown>();
-  const [pending, setPending] = useState(false);
+  const [phase, setPhase] = useState(FormSubmitPhase.Idle);
+  const pending = phase !== FormSubmitPhase.Idle;
+  const refreshing = phase === FormSubmitPhase.Refreshing;
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    setPending(false);
+    setPhase(FormSubmitPhase.Idle);
     setError(undefined);
   }
   const [rejectedValue, setRejectedValue] = useState(conflictValue);
@@ -695,14 +721,23 @@ export function FormDialog({
       focused instanceof HTMLElement && event.currentTarget.contains(focused)
         ? focused
         : null;
-    setPending(true);
+    setPhase(FormSubmitPhase.Saving);
     setError(undefined);
     try {
-      await onSubmit(opening);
+      await onSubmit(opening, {
+        saved: () => {
+          if (!opening.isCurrent()) return;
+          setPhase((current) =>
+            current === FormSubmitPhase.Saving
+              ? FormSubmitPhase.Refreshing
+              : current,
+          );
+        },
+      });
     } catch (e) {
       if (opening.isCurrent()) setError(e);
     } finally {
-      if (opening.isCurrent()) setPending(false);
+      if (opening.isCurrent()) setPhase(FormSubmitPhase.Idle);
     }
   };
   return (
@@ -712,7 +747,7 @@ export function FormDialog({
         if (!next) {
           dialogOpening.end();
           submittedFrom.current = null;
-          setPending(false);
+          setPhase(FormSubmitPhase.Idle);
           setError(undefined);
         }
         onOpenChange(next);
@@ -723,17 +758,41 @@ export function FormDialog({
         {description ? (
           <DialogDescription>{description}</DialogDescription>
         ) : null}
-        <form ref={form} className="form" onSubmit={submit} noValidate>
+        <form
+          ref={form}
+          className="form"
+          onSubmit={submit}
+          noValidate
+          aria-busy={pending ? true : undefined}
+        >
           {/* The fields stay disabled while a request is in flight: the request
               holds the values from the submit, so a later edit would be dropped
-              when a successful request closes the form. Cancel stays enabled. */}
-          <fieldset className="form-fields" disabled={pending}>
+              when a successful request closes the form. Cancel can close the
+              form while the write is in flight; once the server accepts the
+              change, Cancel is disabled because it cannot undo that change. */}
+          <fieldset
+            className="form-fields"
+            disabled={pending}
+            aria-busy={pending ? true : undefined}
+          >
             {children}
           </fieldset>
           {error !== undefined ? <ErrorNotice error={error} /> : null}
+          {pending ? (
+            <p className="muted form-status" role="status">
+              {t(refreshing ? "common.savedRefreshing" : "common.saving")}
+            </p>
+          ) : null}
           <DialogActions>
-            <DialogClose>{t("common.cancel")}</DialogClose>
-            <Button type="submit" disabled={pending || submitDisabled}>
+            <DialogClose disabled={refreshing}>
+              {t("common.cancel")}
+            </DialogClose>
+            <Button
+              type="submit"
+              disabled={pending || submitDisabled}
+              data-pending={pending ? "" : undefined}
+              aria-busy={pending ? true : undefined}
+            >
               {submitLabel}
             </Button>
           </DialogActions>
