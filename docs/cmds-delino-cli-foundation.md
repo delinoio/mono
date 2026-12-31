@@ -128,9 +128,11 @@ The [SandFlow API](protos-sandflow-api-contract.md) owns workflow revisions and 
 Logto rotates the refresh token on each use. When a spent refresh token returns, Logto revokes the whole sign-in, for every service. Only one process at a time therefore spends the refresh token:
 
 - A command uses the stored access token of its service until one minute before its expiry.
-- To get a new one, it takes the refresh lock, reads the stored sign-in again and uses an access token that another command stored meanwhile. Otherwise it sends the refresh token, stores the rotated token with the new access token and releases the lock.
+- To get a new one, it takes the refresh lock, reads the stored sign-in again and uses an access token that another command stored meanwhile. Otherwise it sends the refresh token, writes the rotated token with the new access token to a private pending publication file in the credential store directory, and tries to publish it under the store lock.
 - The wait for the lock ends at the cancellation or the deadline of the command, or after 60 seconds.
 - A command that is canceled during the token request returns at once. The request still finishes, for at most 30 seconds, and the process waits up to 10 seconds for it before it exits.
+- A pending publication replaces the credential file only when the stored sign-in still has the same session and the refresh token generation that its refresh spent. When the sign-in was removed or replaced, or already holds another refresh token, the pending publication is discarded and the stored state stays.
+- A later command publishes pending publications under the store lock before it refreshes or changes the stored sign-in. A bounded wait, such as `delino sandrun session wait --timeout` or `delino sandrun session create --wait`, ends at its deadline while the store lock is held: the immediate publication attempt uses the command deadline, the pending publication stays for a later command, and the wait sends no request with the unpublished credential.
 - When another command signed out or signed in again, a running command does not use its old tokens, even when they are still valid. It therefore reads the stored sign-in again each time it needs an access token. It reports the change and tells the user what to do.
 
 `delino logout` takes the same lock, reads the refresh token, deletes the stored sign-in and then revokes it. Without a stored sign-in, it succeeds and sends no revocation.
@@ -147,6 +149,7 @@ An access token stays valid until it expires.
 
 - Configuration directory: `<user configuration directory>/delino`, or `DELINO_CONFIG_DIR`.
 - `credentials.json` holds the session ID, the tenant, the application, the user ID, the covered resources and the access tokens. `credentials.lock` and `refresh.lock` hold no secret.
+- A successful token refresh writes its replacement to a private `pending-*.json` file in the same directory before it publishes it. The file has the same owner-only permissions as `credentials.json` and holds no refresh token when the keychain stores it. A later command publishes or discards it under the store lock and removes it.
 - The refresh token is in the OS keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service) under the service `delino`. Each write uses a new random entry name and then deletes the previous entry. When the keychain is missing, refuses the entry or does not answer in 20 seconds, the refresh token stays in `credentials.json` and `delino login` says so. `DELINO_LOGIN_STORE=file` selects the file directly, for a host where the keychain is locked.
 - A service keeps its own settings in a subdirectory with its service name.
 

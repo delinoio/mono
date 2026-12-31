@@ -45,6 +45,14 @@ func (s Store) readWithLockUntil(ctx context.Context, retryDeadline time.Time, r
 	return s.read(read)
 }
 
+// readLocked reads the credential file while the caller already holds the
+// store lock.
+func (s Store) readLocked(ctx context.Context, retryDeadline time.Time) ([]byte, error) {
+	return s.read(func(path string) ([]byte, error) {
+		return readFileRetry(ctx, retryDeadline, path, os.ReadFile)
+	})
+}
+
 // readFileRetry reads path with read. The caller holds the store lock. Another
 // program can still hold an incompatible handle, so it retries sharing
 // violations for a bounded interval.

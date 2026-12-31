@@ -14,8 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"time"
-
-	"github.com/delinoio/mono/internal/atomicfile"
 )
 
 // FileName is the name of the credential file.
@@ -81,14 +79,7 @@ func (s Store) Save(content []byte) error {
 		return err
 	}
 	defer unlock()
-	err = atomicfile.WriteFile(s.Path(), content, atomicfile.Options{
-		Perm: 0o600,
-		// Restrict the file before it holds a secret.
-		BeforeWrite:         func(f *os.File) error { return restrictFile(f, f.Name()) },
-		Sync:                true,
-		ReplaceRetryTimeout: replaceRetryTimeout,
-	})
-	if err != nil {
+	if err := writeFile(s.Path(), content); err != nil {
 		return fmt.Errorf("credstore: write: %w", err)
 	}
 	return nil

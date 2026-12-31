@@ -23,6 +23,12 @@ func (s Store) loadContext(ctx context.Context, _ time.Time) ([]byte, error) {
 	return s.loadWithin(ctx, os.ReadFile)
 }
 
+// readLocked reads the credential file while the caller already holds the
+// store lock.
+func (s Store) readLocked(_ context.Context, _ time.Time) ([]byte, error) {
+	return s.read(os.ReadFile)
+}
+
 // loadWithin reads the credential file and stops waiting for the read when ctx
 // ends or after WaitLimit, whichever comes first.
 //

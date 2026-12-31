@@ -212,6 +212,21 @@ func (t accessToken) fresh() bool {
 	return t.Token != "" && time.Until(t.Expiry) > refreshMargin
 }
 
+// pendingVersion is the format version of a pending publication file.
+const pendingVersion = 1
+
+// pendingPublication is a refreshed credential that has not reached the
+// credential file yet. A later command publishes it under the store lock only
+// when the stored sign-in still has the expected session and refresh token.
+type pendingPublication struct {
+	Version               int     `json:"version"`
+	SessionID             string  `json:"session_id"`
+	ExpectedKeychainEntry string  `json:"expected_keychain_entry,omitempty"`
+	ExpectedRefreshToken  string  `json:"expected_refresh_token,omitempty"`
+	PreviousKeychainEntry string  `json:"previous_keychain_entry,omitempty"`
+	Record                *record `json:"record"`
+}
+
 func (r *record) storage() Storage {
 	if r.KeychainEntry != "" {
 		return Keychain
@@ -255,13 +270,12 @@ func load(ctx context.Context, st credstore.Store) (*record, error) {
 	return r, nil
 }
 
-// save stores r with the refresh token and reports its place. It prefers the
-// given storage and falls back to the file when the keychain refuses. The
-// caller holds the refresh lock. When ctx ends before the write of the file,
-// save returns the context error, keeps the stored sign-in and removes the new
-// keychain entry. A caller that spent a refresh token must pass a context that
-// does not end.
-func (c *Client) save(ctx context.Context, st credstore.Store, r *record, refreshToken string, storage Storage) error {
+// sealRefresh stores refreshToken in r with the given storage and returns the
+// keychain entry of the previous generation that the caller deletes after the
+// record is stored. It prefers the given storage and falls back to the file
+// when the keychain refuses. When ctx ends before the keychain call finishes,
+// it removes the new keychain entry and returns the context error.
+func (c *Client) sealRefresh(ctx context.Context, st credstore.Store, r *record, refreshToken string, storage Storage) (string, error) {
 	previous := r.KeychainEntry
 	r.KeychainEntry, r.RefreshToken = "", refreshToken
 	if storage == Keychain {
@@ -286,6 +300,20 @@ func (c *Client) save(ctx context.Context, st credstore.Store, r *record, refres
 			_ = deleteKeychain(r.KeychainEntry)
 		}
 		c.opts.Logger.Debug("the sign-in was canceled before it was stored", "path", st.Path())
+		return "", err
+	}
+	return previous, nil
+}
+
+// save stores r with the refresh token and reports its place. It prefers the
+// given storage and falls back to the file when the keychain refuses. The
+// caller holds the refresh lock. When ctx ends before the write of the file,
+// save returns the context error, keeps the stored sign-in and removes the new
+// keychain entry. A caller that spent a refresh token must pass a context that
+// does not end.
+func (c *Client) save(ctx context.Context, st credstore.Store, r *record, refreshToken string, storage Storage) error {
+	previous, err := c.sealRefresh(ctx, st, r, refreshToken, storage)
+	if err != nil {
 		return err
 	}
 	b, err := json.Marshal(r)
@@ -302,6 +330,97 @@ func (c *Client) save(ctx context.Context, st credstore.Store, r *record, refres
 		// The old entry is unreachable now. It must not outlive the token, but
 		// a locked keychain cannot stop the new one.
 		_ = deleteKeychain(previous)
+	}
+	return nil
+}
+
+// publicationContext bounds the immediate publication attempt. A deadline of
+// the caller bounds the attempt too, so a bounded wait ends at its deadline
+// while the store lock is held. An early cancellation does not stop the
+// publication of a refresh that already spent its token; Client.Drain bounds
+// the process exit instead.
+func publicationContext(ctx context.Context) context.Context {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return context.WithoutCancel(ctx)
+	}
+	return ctx
+}
+
+// sameGeneration reports whether cur still holds the generation of the stored
+// sign-in that pub refreshed. The keychain comparison uses the entry name,
+// which is unique for each refresh token write and needs no keychain call under
+// the store lock.
+func sameGeneration(cur *record, pub *pendingPublication) bool {
+	if cur.KeychainEntry != pub.ExpectedKeychainEntry {
+		return false
+	}
+	return cur.RefreshToken == pub.ExpectedRefreshToken
+}
+
+// applyPendingLocked publishes the pending refresh results in order. The
+// caller holds the refresh lock. It takes the store lock through Update and
+// writes a pending record only when the stored sign-in still has its session
+// and the generation that its refresh spent. Otherwise it leaves the stored
+// state intact and discards the pending record. Returned keychain entries are
+// deleted after the store lock is released.
+func (c *Client) applyPendingLocked(ctx context.Context, st credstore.Store) error {
+	pending, err := st.PendingPublications()
+	if err != nil || len(pending) == 0 {
+		return err
+	}
+	deadline := time.Now().Add(credstore.WaitLimit)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	var remove, entries []string
+	err = st.Update(ctx, deadline, func(current []byte, exists bool) ([]byte, bool, error) {
+		var out []byte
+		write := false
+		for _, file := range pending {
+			var pub pendingPublication
+			if json.Unmarshal(file.Content, &pub) != nil || pub.Version != pendingVersion || pub.Record == nil || pub.SessionID == "" {
+				// An invalid or unknown pending file is discarded. Do not
+				// include its content, which can hold tokens.
+				remove = append(remove, file.Name)
+				continue
+			}
+			matched := false
+			if exists {
+				var cur record
+				if json.Unmarshal(current, &cur) == nil && cur.Version == recordVersion && cur.SessionID != "" {
+					matched = cur.SessionID == pub.SessionID && sameGeneration(&cur, &pub)
+				}
+			}
+			if !matched {
+				remove = append(remove, file.Name)
+				if pub.Record.KeychainEntry != "" && pub.Record.KeychainEntry != pub.PreviousKeychainEntry {
+					entries = append(entries, pub.Record.KeychainEntry)
+				}
+				continue
+			}
+			b, err := json.Marshal(pub.Record)
+			if err != nil {
+				return nil, false, err
+			}
+			out, write = b, true
+			current, exists = b, true
+			remove = append(remove, file.Name)
+			if pub.PreviousKeychainEntry != "" && pub.PreviousKeychainEntry != pub.Record.KeychainEntry {
+				entries = append(entries, pub.PreviousKeychainEntry)
+			}
+		}
+		return out, write, nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, name := range remove {
+		_ = st.RemovePending(name)
+	}
+	for _, entry := range entries {
+		// An old or discarded entry is unreachable now. It must not outlive the
+		// token, but a locked keychain cannot stop the publication.
+		_ = deleteKeychain(entry)
 	}
 	return nil
 }
@@ -391,6 +510,9 @@ func (c *Client) Login(ctx context.Context, prompt func(url, code string) error,
 		return Session{}, err
 	}
 	defer unlock()
+	if err := c.applyPendingLocked(ctx, st); err != nil {
+		return Session{}, err
+	}
 	// Take over the keychain entry of the previous sign-in, so that save
 	// deletes it. An unreadable file has none that can be found.
 	old, err := load(ctx, st)
@@ -462,6 +584,9 @@ func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 		return false, err
 	}
 	defer unlock()
+	if err := c.applyPendingLocked(ctx, st); err != nil {
+		return false, err
+	}
 	r, loadErr := load(ctx, st)
 	var token string
 	tokenErr := loadErr
@@ -685,6 +810,9 @@ func (s *Source) exchange(ctx context.Context) (accessToken, error) {
 		return none, err
 	}
 	defer unlock()
+	if err := s.c.applyPendingLocked(ctx, s.st); err != nil {
+		return none, err
+	}
 	r, err := s.load(ctx)
 	if err != nil {
 		return none, err
@@ -718,8 +846,35 @@ func (s *Source) exchange(ctx context.Context) (accessToken, error) {
 	if tok.RefreshToken != "" {
 		refreshToken = tok.RefreshToken
 	}
-	if err := s.c.save(context.WithoutCancel(ctx), s.st, r, refreshToken, r.storage()); err != nil {
+	// Keep the identifiers of the generation that this refresh spent before
+	// sealRefresh replaces them. A later publication compares them with the
+	// stored sign-in under the store lock.
+	expectedKeychain, expectedRefresh := r.KeychainEntry, r.RefreshToken
+	storage := r.storage()
+	previous, err := s.c.sealRefresh(context.WithoutCancel(ctx), s.st, r, refreshToken, storage)
+	if err != nil {
 		return none, err
+	}
+	pub := pendingPublication{
+		Version:               pendingVersion,
+		SessionID:             r.SessionID,
+		ExpectedKeychainEntry: expectedKeychain,
+		ExpectedRefreshToken:  expectedRefresh,
+		PreviousKeychainEntry: previous,
+		Record:                r,
+	}
+	b, err := json.Marshal(pub)
+	if err == nil {
+		_, err = s.st.SavePending(b)
+	}
+	if err != nil {
+		if r.KeychainEntry != "" {
+			_ = deleteKeychain(r.KeychainEntry)
+		}
+		return none, err
+	}
+	if err := s.c.applyPendingLocked(publicationContext(ctx), s.st); err != nil {
+		s.c.opts.Logger.Debug("delino deferred the refreshed credential publication", "path", s.st.Path(), "error", err)
 	}
 	s.c.opts.Logger.Debug("delino refreshed the access token", "service", s.service.Name)
 	return t, nil
