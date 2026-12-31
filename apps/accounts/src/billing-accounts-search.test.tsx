@@ -12,7 +12,7 @@ import {
   addBillingAccounts,
   createFakeApi,
 } from "./testing/fake-api.ts";
-import { renderApp } from "./testing/render.tsx";
+import { renderApp, settle } from "./testing/render.tsx";
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -114,6 +114,41 @@ describe("billing accounts search", () => {
     expect(
       screen.queryByRole("searchbox", { name: "Search billing accounts" }),
     ).toBeNull();
+  });
+
+  test("restores the query and filtered list after browser Back from an account", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 3);
+    const [targetId, target] = [...api.accounts.entries()].find(
+      ([, account]) => account.name === "Account 0002",
+    )!;
+    target.name = "ZZZZ Holdings";
+    renderApp("/billing", { api });
+    await screen.findByRole("link", { name: /Acme Robotics/ });
+    const search = screen.getByRole("searchbox", {
+      name: "Search billing accounts",
+    });
+    await type(search, "ZZZZ");
+    const link = screen.getByRole("link", { name: /ZZZZ Holdings/ });
+    expect(link.getAttribute("href")).toBe(`/billing/${targetId}`);
+    expect(screen.queryByRole("link", { name: /Acme Robotics/ })).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(link);
+    });
+    await screen.findByRole("heading", { name: "ZZZZ Holdings", level: 1 });
+
+    await act(async () => {
+      window.history.back();
+    });
+    await settle(20);
+    await screen.findByRole("heading", { name: "Billing accounts", level: 1 });
+    const restored = screen.getByRole("searchbox", {
+      name: "Search billing accounts",
+    }) as HTMLInputElement;
+    expect(restored.value).toBe("ZZZZ");
+    expect(screen.getByRole("link", { name: /ZZZZ Holdings/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Acme Robotics/ })).toBeNull();
   });
 
   test("finds the same accounts for composed and decomposed spellings", async () => {

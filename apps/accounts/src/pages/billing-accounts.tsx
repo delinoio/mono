@@ -39,6 +39,9 @@ enum NameFeedbackKind {
   Unconfirmed,
 }
 
+/** The query parameter that holds the billing account search query. */
+const SEARCH_PARAM = "q";
+
 /** The form of a name that two canonically equivalent spellings share. */
 function searchKey(text: string): string {
   return text
@@ -61,7 +64,20 @@ export function BillingAccountsPage() {
     (account) => account.billingAccountId,
   );
   const [creating, setCreating] = useState(false);
-  const [query, setQuery] = useState("");
+  const { search, navigate } = useRouter();
+  // The query lives in the address, so browser Back and Forward restore the
+  // query and its filtered list with their history entry.
+  const query = new URLSearchParams(search).get(SEARCH_PARAM) ?? "";
+  const setQuery = (value: string) => {
+    const url = new URL(window.location.href);
+    if (value === "") url.searchParams.delete(SEARCH_PARAM);
+    else url.searchParams.set(SEARCH_PARAM, value);
+    // A change replaces the current entry and adds none.
+    navigate(url.pathname + url.search + url.hash, {
+      replace: true,
+      preserveScroll: true,
+    });
+  };
   const { lang, t } = useI18n();
   // Judged over every loaded account, so a search does not change a row.
   const sharedNameIds = sharedNameAccountIds(accounts.items);

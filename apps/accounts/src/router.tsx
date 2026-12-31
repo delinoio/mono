@@ -186,7 +186,12 @@ export function routePath(route: RouteTarget): string {
 
 interface RouterValue {
   route: Route;
-  navigate: (path: string, options?: { replace?: boolean }) => void;
+  /** The query of the shown address, including its leading `?`. */
+  search: string;
+  navigate: (
+    path: string,
+    options?: { replace?: boolean; preserveScroll?: boolean },
+  ) => void;
   /**
    * Returns a function that tells whether no navigation (in-app or a history
    * traversal to another path or query) has happened since this call. A delayed result, such as a
@@ -238,6 +243,7 @@ export function RouterProvider({
   onNavigate?: NavigationListener;
 }) {
   const [pathname, setPathname] = useState(() => window.location.pathname);
+  const [search, setSearch] = useState(() => window.location.search);
   // Counts every navigation, including history traversals, so a delayed
   // result can tell that the user already moved on.
   const visits = useRef(0);
@@ -257,12 +263,16 @@ export function RouterProvider({
       const to = window.location.pathname;
       onNavigate?.(parseRoute(pathname), parseRoute(to));
       setPathname(to);
+      setSearch(window.location.search);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, [onNavigate, pathname]);
   const navigate = useCallback(
-    (path: string, options: { replace?: boolean } = {}) => {
+    (
+      path: string,
+      options: { replace?: boolean; preserveScroll?: boolean } = {},
+    ) => {
       visits.current += 1;
       const from = parseRoute(window.location.pathname);
       const url = new URL(path, window.location.origin);
@@ -275,7 +285,10 @@ export function RouterProvider({
         window.history.pushState(null, "", target);
       }
       setPathname(url.pathname);
-      window.scrollTo?.(0, 0);
+      setSearch(url.search);
+      if (!options.preserveScroll) {
+        window.scrollTo?.(0, 0);
+      }
     },
     [onNavigate],
   );
@@ -297,8 +310,8 @@ export function RouterProvider({
     return () => visits.current === started;
   }, []);
   const value = useMemo(
-    () => ({ route: parseRoute(pathname), navigate, beginVisit }),
-    [pathname, navigate, beginVisit],
+    () => ({ route: parseRoute(pathname), search, navigate, beginVisit }),
+    [pathname, search, navigate, beginVisit],
   );
   return (
     <RouterContext.Provider value={value}>{children}</RouterContext.Provider>
