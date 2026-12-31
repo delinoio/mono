@@ -162,8 +162,9 @@ func (s Store) RemovePending(name string) error {
 }
 
 // Update runs fn while it holds the cross-process store lock. The wait for the
-// lock ends at ctx, retryDeadline or the store wait limit, whichever comes
-// first. fn receives the current credential file content, or nil with exists
+// lock and the credential read end at ctx, retryDeadline or the store wait
+// limit, whichever comes first, and the write keeps its retries within the same
+// deadline. fn receives the current credential file content, or nil with exists
 // false when the file is absent, and returns the content to write and whether
 // to write it. fn must run only short local file operations and must not call a
 // Store method that takes the store lock, because the lock is not reentrant.

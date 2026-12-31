@@ -94,6 +94,120 @@ func TestLoadEndsAPendingRead(t *testing.T) {
 	}
 }
 
+func TestUpdateEndsAPendingRead(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		context func(context.Context) (context.Context, context.CancelFunc)
+		cancel  bool
+		want    error
+	}{
+		{"canceled", context.WithCancel, true, context.Canceled},
+		{"deadline", func(parent context.Context) (context.Context, context.CancelFunc) {
+			return context.WithTimeout(parent, time.Second)
+		}, false, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := Store{Dir: t.TempDir()}
+			waitPending := holdRead(t, s)
+			ctx, cancel := tc.context(t.Context())
+			defer cancel()
+			called := false
+			done := make(chan error, 1)
+			go func() {
+				done <- s.Update(ctx, time.Time{}, func([]byte, bool) ([]byte, bool, error) {
+					called = true
+					return nil, false, nil
+				})
+			}()
+			waitPending()
+			if tc.cancel {
+				cancel()
+			}
+			select {
+			case err := <-done:
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("got %v, want %v", err, tc.want)
+				}
+				if called {
+					t.Fatal("Update ran its callback for a pending read")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Update still waits for the pending read")
+			}
+			unlock, err := s.lockUntil(t.Context(), time.Now().Add(time.Second))
+			if err != nil {
+				t.Fatalf("store lock stayed held after Update returned: %v", err)
+			}
+			unlock()
+		})
+	}
+}
+
+func TestUpdateEndsAPendingReadAtStoreDeadline(t *testing.T) {
+	t.Parallel()
+	s := Store{Dir: t.TempDir()}
+	waitPending := holdRead(t, s)
+	called := false
+	done := make(chan error, 1)
+	go func() {
+		done <- s.Update(t.Context(), time.Now().Add(time.Second), func([]byte, bool) ([]byte, bool, error) {
+			called = true
+			return nil, false, nil
+		})
+	}()
+	waitPending()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrLockTimeout) {
+			t.Fatalf("got %v, want ErrLockTimeout", err)
+		}
+		if called {
+			t.Fatal("Update ran its callback for a pending read")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Update still waits for the pending read")
+	}
+	unlock, err := s.lockUntil(t.Context(), time.Now().Add(time.Second))
+	if err != nil {
+		t.Fatalf("store lock stayed held after Update returned: %v", err)
+	}
+	unlock()
+}
+
+func TestUpdateEndsAPendingReadAtAbsoluteDeadline(t *testing.T) {
+	t.Parallel()
+	s := Store{Dir: t.TempDir()}
+	waitPending := holdRead(t, s)
+	called := false
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		ctx := deadlineOnlyContext{Context: context.Background(), deadline: start.Add(time.Second)}
+		done <- s.Update(ctx, start.Add(time.Minute), func([]byte, bool) ([]byte, bool, error) {
+			called = true
+			return nil, false, nil
+		})
+	}()
+	waitPending()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("got %v, want DeadlineExceeded", err)
+		}
+		if called {
+			t.Fatal("Update ran its callback for a pending read")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Update still waits for the pending read")
+	}
+	unlock, err := s.lockUntil(t.Context(), time.Now().Add(time.Second))
+	if err != nil {
+		t.Fatalf("store lock stayed held after Update returned: %v", err)
+	}
+	unlock()
+}
+
 func TestLoadWithinStopsAtTheWaitLimit(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
