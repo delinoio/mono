@@ -40,6 +40,7 @@ The server reads these environment variables without a service prefix, with the 
 | `LOGTO_TOKEN_ENDPOINT`      | yes      |                                  | Logto token endpoint for the machine-to-machine client credentials grant.                |
 | `SANDRUN_M2M_CLIENT_ID`     | yes      |                                  | Machine-to-machine application ID for `https://sandrun.api.delino.io`.                   |
 | `SANDRUN_M2M_CLIENT_SECRET` | yes      |                                  | Its secret. Service secret.                                                              |
+| `ENABLE_OWNSAND_SESSIONS`   | no       | `false`                          | Enable new direct and attached sessions after the reader rollout.                        |
 | `OWNSAND_API_URL`           | no       | `https://ownsand.api.delino.io`  | Trusted OwnSand API origin.                                                              |
 | `SANDRUN_API_ORIGIN`        | no       | `https://sandrun.api.delino.io`  | Origin of the SandRun API.                                                               |
 | `CORS_ORIGINS`              | no       | `https://console.delino.io`      | Comma-separated origins, with the SandRun format rules.                                  |
@@ -147,6 +148,8 @@ Keep `directory_members` as a binding between private data and a membership ID. 
 - The API is write-only: it returns names, kinds, scopes and the creation and update times, never values. The server decrypts a value only for the exec or file write that uses it.
 
 ### Execution choices
+
+First deploy the executor-aware readers with `ENABLE_OWNSAND_SESSIONS=false`. Leave it off while any instance or rollback target requires non-null SandRun IDs. Enable it in a later release once every rollback target can read and manage both executors and OwnSand enforces membership-bound cleanup. Disabling it again stops new direct and attached sessions, including transcript restarts. Existing sessions, idempotent retries and recovery of previously accepted intents continue to work.
 
 - Use the [session messages](protos-sandcrew-api-contract.md#session-messages) for executor selection and defaults. The runner profile allow-list and the SandRun-specific steps below apply to `SANDRUN`. For OwnSand, use the same Logto client credentials with a separate token for `https://ownsand.api.delino.io` and `ownsand:act-for-user`. Send the authenticated owner in `Delino-Acting-User` on every call, including relay grants and streams. OwnSand enforces its own organization, access and capacity rules.
 - Persist the selection, workspace, output schema and fallback order in the creation intent and session. Include these options in the idempotency fingerprint and retain them on restart from transcript. Legacy requests keep their original fingerprints. The schema adds a JSON output instruction to the first prompt before the encoded inbox size check. It does not change permissions or validate the agent's reply. Check credential availability for every selected vendor and provision only the primary vendor. The fallback list is owner metadata for a caller choosing a subsequent session after a provider error or rate limit. SandCrew never silently replays a turn.

@@ -52,17 +52,18 @@ func DefaultTiming() Timing {
 
 // Service runs session operations. Every field is required except Notify.
 type Service struct {
-	Directory *membership.Directory
-	DB        *db.DB
-	SandRun   sandrun.API
-	OwnSand   *ownsand.Client
-	Keys      *secrets.Keyring
-	Metrics   *metrics.Metrics
-	Uploader  *transcripts.ChunkUploader
-	Reader    *transcripts.Reader
-	Bridges   Bridges
-	Log       *slog.Logger
-	Timing    Timing
+	Directory             *membership.Directory
+	DB                    *db.DB
+	SandRun               sandrun.API
+	OwnSand               *ownsand.Client
+	EnableOwnSandSessions bool
+	Keys                  *secrets.Keyring
+	Metrics               *metrics.Metrics
+	Uploader              *transcripts.ChunkUploader
+	Reader                *transcripts.Reader
+	Bridges               Bridges
+	Log                   *slog.Logger
+	Timing                Timing
 	// Notify sends one Web Push notification without blocking.
 	Notify func(ownerID, sessionID string, reason notify.Reason)
 }

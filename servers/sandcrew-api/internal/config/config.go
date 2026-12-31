@@ -45,6 +45,7 @@ type Config struct {
 	SandRunM2MClientSecret string
 	SandRunAPIOrigin       string
 	OwnSandAPIURL          string
+	EnableOwnSandSessions  bool
 	AccountsAPIURL         string
 	CORSOrigins            []string
 	Keys                   *secrets.Keyring
@@ -193,6 +194,12 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		c.RunMigrations, err = strconv.ParseBool(v)
 		if err != nil {
 			return Config{}, invalid("RUN_MIGRATIONS")
+		}
+	}
+	if v := get("ENABLE_OWNSAND_SESSIONS"); v != "" {
+		c.EnableOwnSandSessions, err = strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, invalid("ENABLE_OWNSAND_SESSIONS")
 		}
 	}
 	u, err := url.Parse(c.DatabaseURL)

@@ -91,6 +91,7 @@ Only a Logto user can manage personal keys. `ApiKeyState` is `ACTIVE` or `REVOKE
 
 ### Session messages
 
+- During the [reader rollout](servers-sandcrew-api-foundation.md#execution-choices), creating or restarting a direct or attached session returns `failed_precondition` until enabled. Existing request IDs still resolve normally.
 - Exactly one of `runner_profile_id`, `sandbox_spec` or `existing_sandbox_id` is required on creation. Other combinations give `invalid_argument`. Only attachments take a top-level `workspace_path`. A missing or inaccessible sandbox gives `not_found`. A sandbox outside `RUNNING` gives `failed_precondition`.
 - `SandboxSpec` requires `guest_os`, one matching `base_image` or an OwnSand snapshot or template ID, and positive `vcpu_count`, `memory_mib` and `disk_gib`. It accepts an absolute `workspace_path`, optional `device_id` and `arch`, `labels`, `idle_ttl` (default 24 hours), `max_ttl` (absent means unlimited), `priority` (default `NORMAL`) and `max_queue_wait` (default 15 minutes, positive and at most 24 hours). Workspaces default to `/workspace` on Linux and macOS and `C:\workspace` on Windows.
 - A nonempty `output_schema_json` must be a JSON object of at most 64 KiB. Each ordered `fallback_vendors` entry must be supported, unique and different from the primary. Invalid options give `invalid_argument`. Every vendor needs an available credential.

@@ -118,6 +118,12 @@ func (s *Service) prepareExecutor(ctx context.Context, c *Creation, r *creationR
 		}
 		r.SandboxSpecJSON = data
 	}
+	// The release before executor-aware readers cannot scan nullable IDs.
+	// Remove this gate once every rollback target supports OwnSand rows.
+	// Idempotent reads and recovery of prior intents bypass preparation.
+	if r.kind() != legacy && !s.EnableOwnSandSessions {
+		return precondition("OwnSand session creation is not enabled.")
+	}
 	switch r.kind() {
 	case legacy:
 		return s.checkProfile(ctx, c, r)

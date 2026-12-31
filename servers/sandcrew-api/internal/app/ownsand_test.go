@@ -63,6 +63,7 @@ func sandboxEnv(t *testing.T) (*env, *sandboxFake) {
 	t.Cleanup(server.Close)
 	e := newEnv(t, func(e *env) {
 		e.config.OwnSandAPIURL = server.URL
+		e.config.EnableOwnSandSessions = true
 		f.sandbox = &os.Sandbox{OrganizationId: e.org, SandboxId: dbtest.ID(t), DeviceId: dbtest.ID(t), GuestOs: os.GuestOs_GUEST_OS_LINUX, State: os.SandboxState_SANDBOX_STATE_QUEUED}
 	}).setup()
 	return e, f
@@ -361,4 +362,36 @@ func TestOwnSandRetention(t *testing.T) {
 		t.Fatal(reason)
 	}
 	e.eventually("owned sandbox cleanup", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.deletes == 1 })
+}
+
+func TestOwnSandRollout(t *testing.T) {
+	e, f := sandboxEnv(t)
+	e.stop()
+	e.config.EnableOwnSandSessions = false
+	e.start()
+	client := e.as(alice)
+	req := e.creation("review")
+	req.RunnerProfileId = ""
+	req.SandboxSpec = baseSpec()
+	fails(t, connect.CodeFailedPrecondition, client.CreateSession, req)
+	attachment := e.creation("attach")
+	attachment.RunnerProfileId = ""
+	attachment.ExistingSandboxId = f.set(os.SandboxState_SANDBOX_STATE_RUNNING).SandboxId
+	fails(t, connect.CodeFailedPrecondition, client.CreateSession, attachment)
+	if e.count("session_creation_intents") != 0 || e.count("sessions") != 0 {
+		t.Fatal("disabled executor wrote a session or intent")
+	}
+	f.set(os.SandboxState_SANDBOX_STATE_QUEUED)
+	e.stop()
+	e.config.EnableOwnSandSessions = true
+	e.start()
+	cur := call(t, e.as(alice).CreateSession, req).Session
+	e.stop()
+	e.config.EnableOwnSandSessions = false
+	e.start()
+	client = e.as(alice)
+	if retry := call(t, client.CreateSession, req).Session; retry.SessionId != cur.SessionId || retry.OwnsandSandboxId != f.sandbox.SandboxId {
+		t.Fatal("reader release did not recover the original session")
+	}
+	call(t, client.DeleteSession, &pb.DeleteSessionRequest{OrganizationId: e.org, SessionId: cur.SessionId})
 }

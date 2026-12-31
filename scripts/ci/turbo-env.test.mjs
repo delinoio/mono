@@ -217,6 +217,7 @@ const expectedPassThroughEnv = {
     "ADDR",
     "CORS_ORIGINS",
     "DATABASE_URL",
+    "ENABLE_OWNSAND_SESSIONS",
     "HTTPS_PROXY",
     "HTTP_PROXY",
     "LOGTO_AUDIENCE",

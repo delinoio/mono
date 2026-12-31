@@ -98,7 +98,7 @@ func New(ctx context.Context, c config.Config, d *db.DB, o Options) (*App, error
 	reader := &transcripts.Reader{DB: d, Store: o.Objects}
 	pushes := notify.NewDispatcher(ctx, notify.New(d, c, o.PushClient))
 	queue := analytics.NewQueue(analytics.Client{Host: c.PostHogHost, APIKey: c.PostHogAPIKey}, o.Log)
-	service := &sessions.Service{DB: d, OwnSand: ownClient, SandRun: client, Keys: c.Keys, Metrics: m, Reader: reader, Bridges: o.Bridges, Log: o.Log, Timing: o.Timing, Notify: pushes.Notify,
+	service := &sessions.Service{DB: d, OwnSand: ownClient, EnableOwnSandSessions: c.EnableOwnSandSessions, SandRun: client, Keys: c.Keys, Metrics: m, Reader: reader, Bridges: o.Bridges, Log: o.Log, Timing: o.Timing, Notify: pushes.Notify,
 		Uploader: &transcripts.ChunkUploader{DB: d, Store: o.Objects, OnFailure: m.R2FlushFailure}}
 	draining := make(chan struct{})
 	public := &api.Service{Draining: draining, DB: d, SandRun: client, Sessions: service, Reader: reader, Keys: c.Keys, VAPID: c.VAPID, Hub: hub, Limits: server.NewLimits(time.Now),

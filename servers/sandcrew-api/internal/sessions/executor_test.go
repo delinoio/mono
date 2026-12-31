@@ -57,7 +57,7 @@ func TestSandboxValidation(t *testing.T) {
 	} {
 		spec := &pb.SandboxSpec{Source: &pb.SandboxSpec_OwnsandSnapshotId{OwnsandSnapshotId: id}, GuestOs: pb.GuestOs_GUEST_OS_LINUX, VcpuCount: 2, MemoryMib: 2048, DiskGib: 20}
 		change(spec)
-		if err := new(Service).prepareExecutor(t.Context(), &Creation{OrganizationID: id, SandboxSpec: spec}, new(creationRequest), id); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		if err := (&Service{EnableOwnSandSessions: true}).prepareExecutor(t.Context(), &Creation{OrganizationID: id, SandboxSpec: spec}, new(creationRequest), id); connect.CodeOf(err) != connect.CodeInvalidArgument {
 			t.Errorf("invalid spec accepted: %v", spec)
 		}
 	}
