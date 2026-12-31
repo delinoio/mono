@@ -54,7 +54,7 @@ Para o OwnSand, o SandRun, o SandFlow e o Gateway Cloud, abra **Organizações**
 
 O proprietário ou um administrador da conta de faturamento pode desvincular a organização. Isso remove todos os vínculos dela com essa conta.
 
-O OwnSand bloqueia a organização imediatamente. Se uma conta de faturamento for desvinculada antes de se completarem 30 dias desde a última desvinculação, a organização será suspensa imediatamente. Nos demais casos, uma organização com o faturamento em dia tem 72 horas antes da suspensão.
+O OwnSand bloqueia a organização imediatamente. Se uma conta de faturamento for desvinculada novamente antes de se completarem 30 dias desde a última desvinculação, a organização será suspensa imediatamente. Nos demais casos, uma organização com o faturamento em dia tem 72 horas antes da suspensão.
 
 O uso anterior à mudança permanece na conta de faturamento anterior.
 

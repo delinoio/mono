@@ -27,18 +27,18 @@
 
 | 메시지 또는 문제                                                                            | 원인                                                                                                  | 해결 방법                                                                                 |
 | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| 상태가 계속 **결제 대기 중**으로 표시됨                                                     | 결제 페이지가 닫혔거나 Paddle가 아직 결제를 확인하지 않았습니다.                                      | **결제 계속하기**를 선택하세요. 이미 결제했다면 기다리세요.                               |
+| 상태가 계속 **결제 대기 중**으로 표시됨                                                     | 결제 페이지가 닫혔거나 Paddle이 아직 결제를 확인하지 않았습니다.                                      | **결제 계속하기**를 선택하세요. 이미 결제했다면 기다리세요.                               |
 | `the billing account already has a subscription`                                            | 페이지에 이전 상태가 표시되고 있습니다.                                                               | 페이지를 새로고침하세요.                                                                  |
-| 구독 상태가 **활성**이지만 크레딧이 없음                                                    | Paddle는 크레딧을 따로 확인합니다.                                                                    | 몇 분 기다린 후 페이지를 새로고침하세요. 전액 할인된 결제에는 크레딧이 추가되지 않습니다. |
+| 구독 상태가 **활성**이지만 크레딧이 없음                                                    | Paddle은 크레딧을 따로 확인합니다.                                                                    | 몇 분 기다린 후 페이지를 새로고침하세요. 전액 할인된 결제에는 크레딧이 추가되지 않습니다. |
 | **충전**을 사용할 수 없음, `Top-ups need an active subscription.`                           | 구독이 활성 상태가 아닙니다.                                                                          | 구독을 시작하거나 결제 수단의 문제를 해결하세요.                                          |
-| `the payment provider rejected the top-up`                                                  | Paddle가 결제 수단으로 요금을 청구하지 못했습니다.                                                    | 결제 수단을 확인한 후 다시 시도하세요.                                                    |
+| `the payment provider rejected the top-up`                                                  | Paddle이 결제 수단으로 요금을 청구하지 못했습니다.                                                    | 결제 수단을 확인한 후 다시 시도하세요.                                                    |
 | `a payment on the billing account is disputed; you can top up after the dispute is decided` | 이전 결제의 차지백이 아직 진행 중입니다.                                                              | 은행의 결정을 기다리세요. 결정이 나면 충전할 수 있습니다.                                 |
-| `The payment result is unknown. Retry this top-up to check its result.`                     | Paddle가 제때 응답하지 않았습니다.                                                                    | **충전 다시 시도**를 선택하세요. 두 번 청구되지 않습니다.                                 |
+| `The payment result is unknown. Retry this top-up to check its result.`                     | Paddle이 제때 응답하지 않았습니다.                                                                    | **충전 다시 시도**를 선택하세요. 두 번 청구되지 않습니다.                                 |
 | `The safe retry period has ended.`                                                          | 처음 시도한 지 24시간이 넘었습니다.                                                                   | 먼저 **청구서**를 확인하세요. 해당 결제 내역이 없으면 **추가로 충전하기**를 선택하세요.   |
 | `This top-up can no longer be retried, and the retry started no charge.`                    | 첫 요청이 Delino에 도달하지 않았거나, 재시도가 24시간이 지난 후 도착했습니다.                         | **청구서**를 확인하세요. 해당 결제 내역이 없으면 **추가로 충전하기**를 선택하세요.        |
 | 자동 충전을 켰지만 꺼져 있음                                                                | 자동 충전이 두 번 연속 실패했습니다.                                                                  | 결제 수단의 문제를 해결한 후 자동 충전을 다시 켜세요.                                     |
 | 잔액이 부족한데도 자동으로 충전되지 않음                                                    | 월 한도에 도달했거나, 구독이 활성 상태가 아니거나, 자동 충전을 켠 후 사용 요금이 발생하지 않았습니다. | **월 한도 사용량**을 한도와 비교하세요. 지금 수동으로 크레딧을 충전하세요.                |
-| `the transaction has no invoice yet`                                                        | Paddle가 아직 PDF를 만들지 않았습니다.                                                                | 나중에 다시 시도하세요.                                                                   |
+| `the transaction has no invoice yet`                                                        | Paddle이 아직 PDF를 만들지 않았습니다.                                                                | 나중에 다시 시도하세요.                                                                   |
 | `Enter a credit amount, for example 25,000.`                                                | 크레딧 수량에 문자나 잘못된 구분 기호가 있습니다.                                                     | `25,000`처럼 10크레딧 단위로 입력하세요.                                                  |
 
 ## 멤버 및 삭제
@@ -49,7 +49,7 @@
 | `This item was not found, or you no longer have access to it.`        | 결제 계정이 삭제되었거나, 더 이상 멤버가 아닙니다.         | 소유자 또는 관리자에게 초대를 요청하세요.                                                         |
 | `a billing account that owes $0.01 or more cannot be deleted`         | 결제 계정에 미납액이 있습니다.                             | 미납액이 $0.01(10크레딧) 미만이 될 때까지 크레딧을 충전하세요.                                    |
 | `a billing account with linked organizations cannot be deleted`       | 아직 연결된 조직이 있습니다.                               | [각 조직의 연결을 해제하세요](/ko/guide/accounts-billing#change-link).                            |
-| `a top-up payment is still awaiting confirmation`                     | Paddle가 아직 충전 결제를 확인하지 않았습니다.             | 결제가 확인될 때까지 기다린 후 다시 시도하세요.                                                   |
+| `a top-up payment is still awaiting confirmation`                     | Paddle이 아직 충전 결제를 확인하지 않았습니다.             | 결제가 확인될 때까지 기다린 후 다시 시도하세요.                                                   |
 
 ## OwnSand 조직
 

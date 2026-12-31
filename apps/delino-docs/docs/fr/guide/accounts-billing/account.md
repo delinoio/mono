@@ -29,7 +29,7 @@ Si vous avez oublié votre mot de passe, connectez-vous avec votre adresse e-mai
 
 ## Se déconnecter
 
-Sélectionnez **Se déconnecter** en haut de la page. Dans Delino Console, sur un téléphone ou une fenêtre étroite, ouvrez d’abord le menu **Compte et langue**. Si la page indique que la déconnexion partagée n’a pas démarré, sélectionnez **Réessayer de se déconnecter**. Tant que la déconnexion n’a pas abouti, votre session Delino peut rester active dans le navigateur.
+Sélectionnez **Se déconnecter** en haut de la page. Dans Delino Console, sur un téléphone ou une fenêtre étroite, ouvrez d’abord le menu **Compte et langue**. Si la déconnexion échoue, sélectionnez **Réessayer de se déconnecter** dans Delino Accounts, ou sélectionnez de nouveau **Se déconnecter** dans Delino Console. Tant que la déconnexion n’a pas abouti, votre session Delino peut rester active dans le navigateur.
 
 ## Changer de langue
 
