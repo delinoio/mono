@@ -19,6 +19,7 @@ import (
 )
 
 func TestElection(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := t.Context()
 	a, b := Lease{DB: d, InstanceID: "a"}, Lease{DB: d, InstanceID: "b"}
@@ -44,6 +45,7 @@ func TestElection(t *testing.T) {
 	check(false, a.TryAcquire)
 }
 func TestRunReleasesAfterWorkerStops(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	a := Lease{DB: d, InstanceID: "a", Logger: slog.Default()}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -99,6 +101,7 @@ func wrapped(t *testing.T, d *db.DB, wrap func(net.Conn) net.Conn) *db.DB {
 }
 
 func TestRunReleasesACanceledAcquisition(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -190,6 +193,7 @@ func leaseRows(t *testing.T, d *db.DB) []row {
 }
 
 func TestRunReleasesAfterAFailedAcquisition(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		fault   fault
@@ -222,6 +226,7 @@ func TestRunReleasesAfterAFailedAcquisition(t *testing.T) {
 }
 
 func TestRunKeepsAnotherLeaseAfterAFailedAcquisition(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	b := Lease{DB: d, InstanceID: "b"}
 	if ok, err := b.TryAcquire(t.Context()); !ok || err != nil {
@@ -240,6 +245,7 @@ func TestRunKeepsAnotherLeaseAfterAFailedAcquisition(t *testing.T) {
 // Without a shutdown the next attempt re-holds the row. It waits for one
 // RenewInterval.
 func TestRunHoldsTheLeaseAfterAFailedAcquisition(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*RenewInterval)
 	defer cancel()

@@ -11,6 +11,7 @@ import (
 )
 
 func TestCombinedCost(t *testing.T) {
+	t.Parallel()
 	p := Price{InputUSD: "0.00000025", OutputUSD: "2.5e-7", CachedUSD: "0.0000001", ReasoningUSD: "0.0000004"}
 	for _, tc := range []struct {
 		u     Usage
@@ -41,6 +42,7 @@ func TestCombinedCost(t *testing.T) {
 }
 
 func TestNativeUsage(t *testing.T) {
+	t.Parallel()
 	cases := map[string]Usage{
 		`{"usage":{"prompt_tokens":10,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":3},"completion_tokens_details":{"reasoning_tokens":2},"cost":0.0000005}}`: {Input: 10, Output: 5, Cached: 3, Reasoning: 2, ChargeUSD: "0.0000005"},
 		`data: {"response":{"usage":{"input_tokens":4,"output_tokens":5,"input_tokens_details":{"cached_tokens":3}}}}`:                                                         {Input: 4, Output: 5, Cached: 3},
@@ -64,6 +66,7 @@ func TestNativeUsage(t *testing.T) {
 // Anthropic bills a cache write by its lifetime: 1.25 times the input price for
 // 5 minutes and 2 times for 1 hour.
 func TestAnthropicCacheWriteCost(t *testing.T) {
+	t.Parallel()
 	price := Price{InputUSD: "0.000001", CachedUSD: "0.0000001", OutputUSD: "0.000005"}
 	const counts = `"input_tokens":1000,"cache_creation_input_tokens":3000,"cache_read_input_tokens":2000,"output_tokens":0`
 	for name, tc := range map[string]struct {
@@ -95,6 +98,7 @@ func TestAnthropicCacheWriteCost(t *testing.T) {
 }
 
 func TestCacheWriteLifetimeRates(t *testing.T) {
+	t.Parallel()
 	short := Usage{Input: 3000, CacheWrite: 3000, CacheWrite5m: 3000}
 	long := Usage{Input: 3000, CacheWrite: 3000, CacheWrite1h: 3000}
 	price := func(write string) Price { return Price{InputUSD: "0.000001", CacheWriteUSD: write} }
@@ -124,6 +128,7 @@ func TestCacheWriteLifetimeRates(t *testing.T) {
 }
 
 func TestEstimate(t *testing.T) {
+	t.Parallel()
 	req := []byte(`{"input":[{"type":"input_text","text":"private!"},{"type":"input_image","image_url":"private!"}],"tools":[{"name":"x"}]}`)
 	p := Price{InputUSD: "0.000001", OutputUSD: "0.000002", ImageUSD: "0.001", ExpectedOutput: 5}
 	q := Estimate(req, 20, p)
@@ -202,6 +207,7 @@ func TestEstimate(t *testing.T) {
 // A single native Gemini embedContent body carries content and title at the top
 // level. It counts the same input as the same fields in one batch item.
 func TestEstimateGeminiEmbedContent(t *testing.T) {
+	t.Parallel()
 	p := Price{InputUSD: "0.000001", OutputUSD: "0.000002", BytesPerToken: 4}
 	for name, tc := range map[string]struct {
 		body  string

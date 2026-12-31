@@ -111,6 +111,7 @@ func (u observedRelayUsage) FlushUsageFinal(ctx context.Context) error {
 }
 
 func TestRelayWriteUsageDuringShutdown(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		partial       bool

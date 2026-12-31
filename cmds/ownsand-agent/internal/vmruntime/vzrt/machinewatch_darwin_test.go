@@ -19,6 +19,7 @@ import (
 )
 
 func TestVirtualizationFailedRestoreWatcher(t *testing.T) {
+	t.Parallel()
 	kernel, rootfs := os.Getenv("OWNSAND_VZ_TEST_KERNEL"), os.Getenv("OWNSAND_VZ_TEST_ROOTFS")
 	if kernel == "" || rootfs == "" {
 		t.Skip("set OWNSAND_VZ_TEST_KERNEL and OWNSAND_VZ_TEST_ROOTFS and sign the test binary")

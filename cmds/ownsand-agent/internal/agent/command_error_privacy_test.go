@@ -19,6 +19,7 @@ import (
 )
 
 func TestPauseResumeRecordFailureHidesStatePath(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"pause_sandbox", "resume_sandbox"} {
 		t.Run(kind, func(t *testing.T) {
 			cp := testcp.New(t)
@@ -72,6 +73,7 @@ func TestPauseResumeRecordFailureHidesStatePath(t *testing.T) {
 }
 
 func TestUpdateDownloadFailureHidesURLCredentials(t *testing.T) {
+	t.Parallel()
 	const redirect = "https://redirect-user:redirect-pass@release.invalid/%zz?token=redirect-secret"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Location", redirect)
@@ -113,6 +115,7 @@ func TestUpdateDownloadFailureHidesURLCredentials(t *testing.T) {
 }
 
 func TestUnsupportedCreateKeepsCommandError(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	h := start(t, cp, st, id)

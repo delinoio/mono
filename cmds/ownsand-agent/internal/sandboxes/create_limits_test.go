@@ -24,6 +24,7 @@ import (
 )
 
 func TestCreateLimits(t *testing.T) {
+	t.Parallel()
 	// The bubble waits for all VM watchers to exit after fixture cleanup.
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
@@ -125,6 +126,7 @@ func TestCreateLimits(t *testing.T) {
 }
 
 func TestCreateRejectsThirdMacOSGuest(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for range 2 {
 		cmd := e.createCmd(1, time.Hour, time.Hour)
@@ -147,6 +149,7 @@ func TestCreateRejectsThirdMacOSGuest(t *testing.T) {
 }
 
 func TestCreateMemoryLimits(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		existing  int64
@@ -268,6 +271,7 @@ func TestCreateMemoryLimits(t *testing.T) {
 // INVALID_ARGUMENT that names resources.disk_gib, before the limit check, the
 // free disk probe and the runtime see it, and keeps no record.
 func TestCreateRejectsDiskThatOverflowsBytes(t *testing.T) {
+	t.Parallel()
 	for _, disk := range []int64{validate.MaxDiskGiB + 1, math.MaxInt64} {
 		t.Run(fmt.Sprintf("disk_gib=%d", disk), func(t *testing.T) {
 			e := newEnv(t)
@@ -313,6 +317,7 @@ func TestCreateRejectsDiskThatOverflowsBytes(t *testing.T) {
 // can exceed the range and wrap negative. Such a sum must not pass as free
 // capacity, and an exact fit must still pass.
 func TestCreateDiskLimitWithoutIntegerOverflow(t *testing.T) {
+	t.Parallel()
 	const (
 		message = "device disk limit reached"
 		free    = "the state directory does not have enough free disk space for the sandbox disk"

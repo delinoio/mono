@@ -5,6 +5,7 @@ package main
 import "testing"
 
 func TestCompile(t *testing.T) {
+	t.Parallel()
 	providers := []byte(`{"data":[{"name":"A","slug":"a","datacenters":["US","CA"]}]}`)
 	page := []byte(`<a class="card_1" href="/docs/providers/example"><span class="name_1">A &amp; B</span><code class="prefix_1">ab<!-- -->/</code></a>
 <a class="card_2" href="/docs/providers/no_prefix"><span class="name_1">No prefix</span></a>`)

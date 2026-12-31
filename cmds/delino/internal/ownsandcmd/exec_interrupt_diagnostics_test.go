@@ -21,6 +21,7 @@ const (
 // TestExecUnconfirmedDiagnosticMatchesContract keeps the interrupt diagnostic
 // that the CLI contract quotes identical to the one that the CLI prints.
 func TestExecUnconfirmedDiagnosticMatchesContract(t *testing.T) {
+	t.Parallel()
 	doc, err := os.ReadFile("../../../../docs/cmds-ownsand-cli-foundation.md")
 	if err != nil {
 		t.Fatal(err)

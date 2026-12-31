@@ -26,6 +26,7 @@ import (
 const emptyDiskInventory = "<plist><dict><key>images</key><array/></dict></plist>"
 
 func TestMacOSStaleBuildRemoval(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		aliasRoot bool
@@ -266,6 +267,7 @@ func macOSTestSymlink(t *testing.T, target string) string {
 // error joins the original start failure with vzrt.ErrVMMayRun, and staging,
 // which the VM may still use, stays.
 func TestMacOSFailedBuildKeepsStagingWhenTheFirstBootVMMayRun(t *testing.T) {
+	t.Parallel()
 	build := t.TempDir()
 	startErr := errors.New("imagebuild: start the first boot: framework failure")
 	buildErr := errors.Join(startErr, fmt.Errorf("%w: stop timeout", vzrt.ErrVMMayRun))

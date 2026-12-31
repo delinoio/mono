@@ -103,6 +103,7 @@ func startHelper(t *testing.T, stateDir string, now func() time.Time) (*guestcli
 // and a prompt continuation reaches the replacement helper, which aborts it
 // because the snapshot was lost.
 func TestReadContinuationReachesReplacementHelperAndAborts(t *testing.T) {
+	t.Parallel()
 	var client atomic.Pointer[guestclient.Client]
 	e := newEnvWith(t, envOptions{frozenClock: true, wrap: func(m *sandboxes.Manager) ops.Sandboxes {
 		return replaceableGuest{Manager: m, client: &client}

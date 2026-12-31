@@ -250,6 +250,7 @@ func baseSpec() *pb.SandboxSpec {
 	return &pb.SandboxSpec{GuestOs: pb.GuestOs_GUEST_OS_LINUX, Source: &pb.SandboxSpec_BaseImage{BaseImage: pb.GuestOs_GUEST_OS_LINUX}, VcpuCount: 2, MemoryMib: 2048, DiskGib: 20, Priority: pb.SandboxPriority_SANDBOX_PRIORITY_HIGH, Labels: map[string]string{"purpose": "review"}}
 }
 func TestOwnSandDirect(t *testing.T) {
+	t.Parallel()
 	e, f := sandboxEnv(t)
 	client := e.as(alice)
 	req := e.creation("review")
@@ -301,6 +302,7 @@ func TestOwnSandDirect(t *testing.T) {
 	}
 }
 func TestOwnSandAttach(t *testing.T) {
+	t.Parallel()
 	e, f := sandboxEnv(t)
 	client := e.as(alice)
 	req := e.creation("review")
@@ -328,6 +330,7 @@ func TestOwnSandAttach(t *testing.T) {
 	}
 }
 func TestOwnSandLostCreation(t *testing.T) {
+	t.Parallel()
 	e, f := sandboxEnv(t)
 	f.mu.Lock()
 	f.loseReply = true
@@ -347,6 +350,7 @@ func TestOwnSandLostCreation(t *testing.T) {
 }
 
 func TestOwnSandRetention(t *testing.T) {
+	t.Parallel()
 	e, f := sandboxEnv(t)
 	f.set(os.SandboxState_SANDBOX_STATE_RUNNING)
 	cur := e.create(alice, "review", func(req *pb.CreateSessionRequest) {
@@ -365,6 +369,7 @@ func TestOwnSandRetention(t *testing.T) {
 }
 
 func TestOwnSandRollout(t *testing.T) {
+	t.Parallel()
 	e, f := sandboxEnv(t)
 	e.stop()
 	e.config.EnableOwnSandSessions = false

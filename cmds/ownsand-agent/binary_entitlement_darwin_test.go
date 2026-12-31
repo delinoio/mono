@@ -15,6 +15,7 @@ import (
 )
 
 func TestBinaryVirtualizationEntitlement(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and signs the macOS agent")
 	}

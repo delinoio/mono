@@ -73,6 +73,7 @@ func send(t *testing.T, a attempt) (int, http.Header, string) {
 var tokenPattern = regexp.MustCompile(`name="token" value="([^"]+)"`)
 
 func TestFormChecksPeerBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	const currentUID = 65534
 	for _, peer := range []struct {
 		name, overflow string
@@ -172,6 +173,7 @@ func submission(t *testing.T, f *Form, fields url.Values) attempt {
 }
 
 func TestFormRequiresItsOwnPage(t *testing.T) {
+	t.Parallel()
 	f := openForm(t, Page{KeyURL: "https://vendor.example/keys", PolicyURL: "https://vendor.example/policy"}, 0)
 	u, _ := url.Parse(f.URL())
 	if u.Hostname() != "127.0.0.1" || len(u.Path) < 40 {
@@ -247,6 +249,7 @@ func TestFormRequiresItsOwnPage(t *testing.T) {
 }
 
 func TestFormAcceptsOneOfManySubmissions(t *testing.T) {
+	t.Parallel()
 	f := openForm(t, Page{Confirmed: true}, 0)
 	a := submission(t, f, url.Values{"key": {testKey}})
 	go func() {
@@ -274,8 +277,20 @@ func TestFormAcceptsOneOfManySubmissions(t *testing.T) {
 }
 
 func TestFormEnds(t *testing.T) {
+	t.Parallel()
 	f := openForm(t, Page{Confirmed: true}, 30*time.Millisecond)
+	if _, err := f.Wait(t.Context()); !errors.Is(err, ErrExpired) {
+		t.Fatal(err)
+	}
+	if status, _, _ := send(t, attempt{method: "GET", url: f.URL()}); status != http.StatusGone {
+		t.Fatal("served an expired form", status)
+	}
+
+	// Expire a second form after the GET so the request does not have to
+	// finish within the short timer interval under parallel load.
+	f = openForm(t, Page{Confirmed: true}, 0)
 	a := submission(t, f, url.Values{"key": {testKey}})
+	f.fail(ErrExpired)
 	if _, err := f.Wait(t.Context()); !errors.Is(err, ErrExpired) {
 		t.Fatal(err)
 	}
@@ -298,6 +313,7 @@ func TestFormEnds(t *testing.T) {
 // A cancellation during the exchange must not lose the key that OpenRouter
 // creates.
 func TestFormKeepsAnAcceptedSubmission(t *testing.T) {
+	t.Parallel()
 	a, _ := NewAuthorization(KeyOptions{})
 	started, release := make(chan struct{}), make(chan struct{})
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -326,6 +342,7 @@ func TestFormKeepsAnAcceptedSubmission(t *testing.T) {
 }
 
 func TestSecretNeverPrints(t *testing.T) {
+	t.Parallel()
 	key, err := NewSecret(" " + testKey + "\n")
 	if err != nil || key.value != testKey {
 		t.Fatal(err)
@@ -346,6 +363,7 @@ func TestSecretNeverPrints(t *testing.T) {
 }
 
 func TestNewSecretRejectsGatewayCredentials(t *testing.T) {
+	t.Parallel()
 	const want = "this is a Delino Gateway credential, not a provider key"
 	for _, prefix := range []string{"dgv_", "dge_", "dgs_", "dgsa_", "dgh_", "dgi_", "dgr_"} {
 		t.Run(prefix, func(t *testing.T) {
@@ -380,6 +398,7 @@ func openRouter(t *testing.T, a *Authorization, code string) *int {
 }
 
 func TestOpenRouterSignIn(t *testing.T) {
+	t.Parallel()
 	a, err := NewAuthorization(KeyOptions{Label: "delino-gateway or", LimitUSD: "12.50", Expiration: Expires30Days})
 	if err != nil {
 		t.Fatal(err)
@@ -430,6 +449,7 @@ func TestOpenRouterSignIn(t *testing.T) {
 
 // OpenRouter can create a key although this process does not receive it.
 func TestOpenRouterLosesTheKey(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		answer func(http.ResponseWriter)
@@ -458,6 +478,7 @@ func TestOpenRouterLosesTheKey(t *testing.T) {
 }
 
 func TestOpenRouterRefusal(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ query, want string }{{"", ErrDenied.Error()}, {"code=bad", "refused the code"}, {"code=a%20b", "not an OpenRouter"}} {
 		a, _ := NewAuthorization(KeyOptions{})
 		openRouter(t, a, "good")

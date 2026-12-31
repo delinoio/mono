@@ -5,6 +5,7 @@ package term
 import "testing"
 
 func TestDisplayWidth(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		text string

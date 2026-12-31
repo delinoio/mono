@@ -9,6 +9,7 @@ import (
 )
 
 func TestMatches(t *testing.T) {
+	t.Parallel()
 	const expected = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 	descriptor := func(sddl string) *windows.SECURITY_DESCRIPTOR {
 		t.Helper()

@@ -45,6 +45,7 @@ func pausedFlag(v *vm) bool {
 }
 
 func TestPauseResumeEndedContextStartsNoNativeCall(t *testing.T) {
+	t.Parallel()
 	t.Run("pause", func(t *testing.T) {
 		var flushes atomic.Int32
 		r, v, calls := newPauseTestRuntime(t, false, func(context.Context, *vm) error { flushes.Add(1); return nil })
@@ -96,7 +97,7 @@ func waitUntilBlockedInSystem(t *testing.T) {
 // TestResumeContextEndedWhileWaitingForVMLockStartsNoNativeCall ends ctx after
 // the check on entry, while Resume waits for the VM lock, and expects no native
 // resume call and an unchanged paused flag.
-func TestResumeContextEndedWhileWaitingForVMLockStartsNoNativeCall(t *testing.T) {
+func TestResumeContextEndedWhileWaitingForVMLockStartsNoNativeCall(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	r, v, calls := newPauseTestRuntime(t, true, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -132,6 +133,7 @@ func TestResumeContextEndedWhileWaitingForVMLockStartsNoNativeCall(t *testing.T)
 }
 
 func TestPauseFlushCanceledByCommandContextLeavesVMRunning(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	// The flush ends with an error because the command was canceled while it
 	// ran, as a real guest sync does.
@@ -160,6 +162,7 @@ func TestPauseFlushCanceledByCommandContextLeavesVMRunning(t *testing.T) {
 }
 
 func TestPauseFlushErrorWithLiveContextStillPauses(t *testing.T) {
+	t.Parallel()
 	r, v, calls := newPauseTestRuntime(t, false, func(context.Context, *vm) error { return errors.New("flush failed") })
 	if err := r.Pause(t.Context(), v); err != nil {
 		t.Fatalf("Pause = %v", err)
@@ -173,6 +176,7 @@ func TestPauseFlushErrorWithLiveContextStillPauses(t *testing.T) {
 }
 
 func TestResumeWithLiveContextResumes(t *testing.T) {
+	t.Parallel()
 	r, v, calls := newPauseTestRuntime(t, true, nil)
 	if err := r.Resume(t.Context(), v); err != nil {
 		t.Fatalf("Resume = %v", err)
@@ -186,6 +190,7 @@ func TestResumeWithLiveContextResumes(t *testing.T) {
 // wait is bounded by the context: the seam receives the context deadline, or
 // the zero time (the default HCS timeout) when the context has none.
 func TestPauseResumePassContextDeadlineToNativeWait(t *testing.T) {
+	t.Parallel()
 	deadline := time.Now().Add(time.Hour)
 	for _, tc := range []struct {
 		name string
@@ -229,6 +234,7 @@ func TestPauseResumePassContextDeadlineToNativeWait(t *testing.T) {
 // flag as it was: the VM state is unknown, so the runtime does not claim the
 // move. The fake wait ends at the deadline it receives, as hcsRunWithin does.
 func TestPauseResumeNativeWaitTimeoutKeepsPausedFlag(t *testing.T) {
+	t.Parallel()
 	for _, transition := range []string{"pause", "resume"} {
 		t.Run(transition, func(t *testing.T) {
 			r, v, _ := newPauseTestRuntime(t, transition == "resume", func(context.Context, *vm) error { return nil })
@@ -268,6 +274,7 @@ func TestPauseResumeNativeWaitTimeoutKeepsPausedFlag(t *testing.T) {
 // the check after the flush: the flush returns without error after the
 // context deadline passed, and the pause must not reach the native call.
 func TestPauseFlushConsumingBudgetStartsNoNativeCall(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	r, v, calls := newPauseTestRuntime(t, false, func(ctx context.Context, _ *vm) error {
@@ -307,6 +314,7 @@ func liveState(v *vm, state string, err error) *atomic.Int32 {
 }
 
 func TestPauseWaitTimeoutIsUncertain(t *testing.T) {
+	t.Parallel()
 	r, v, calls := newPauseTestRuntime(t, false, func(context.Context, *vm) error { return nil })
 	v.sys.pauseFn = func(time.Time) error { calls.pause.Add(1); return uncertainTimeout }
 	if err := r.Pause(t.Context(), v); !errors.Is(err, vmruntime.ErrStateUncertain) {
@@ -318,6 +326,7 @@ func TestPauseWaitTimeoutIsUncertain(t *testing.T) {
 }
 
 func TestPauseDefiniteRejectionIsNotUncertain(t *testing.T) {
+	t.Parallel()
 	r, v, calls := newPauseTestRuntime(t, false, func(context.Context, *vm) error { return nil })
 	rejected := &hcsError{op: "HcsPauseComputeSystem", hr: 0x80370105, waited: true}
 	v.sys.pauseFn = func(time.Time) error { calls.pause.Add(1); return rejected }
@@ -330,6 +339,7 @@ func TestPauseDefiniteRejectionIsNotUncertain(t *testing.T) {
 }
 
 func TestResumeWaitTimeoutIsUncertain(t *testing.T) {
+	t.Parallel()
 	r, v, calls := newPauseTestRuntime(t, true, nil)
 	v.sys.resumeFn = func(time.Time) error { calls.resume.Add(1); return uncertainTimeout }
 	if err := r.Resume(t.Context(), v); !errors.Is(err, vmruntime.ErrStateUncertain) {
@@ -344,6 +354,7 @@ func TestResumeWaitTimeoutIsUncertain(t *testing.T) {
 // after an unconfirmed transition reads the live state first, and that a
 // pause which took effect already is not sent again.
 func TestPauseReconcilesLiveStateAfterUncertainTransition(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		live           string
@@ -378,6 +389,7 @@ func TestPauseReconcilesLiveStateAfterUncertainTransition(t *testing.T) {
 }
 
 func TestResumeReconcilesLiveStateAfterUncertainTransition(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name            string
 		live            string
@@ -404,6 +416,7 @@ func TestResumeReconcilesLiveStateAfterUncertainTransition(t *testing.T) {
 }
 
 func TestPauseResumeWithoutUncertaintyDoNotQueryTheLiveState(t *testing.T) {
+	t.Parallel()
 	r, v, calls := newPauseTestRuntime(t, false, func(context.Context, *vm) error { return nil })
 	queries := liveState(v, hcsStatePaused, nil)
 	if err := r.Pause(t.Context(), v); err != nil {
@@ -418,6 +431,7 @@ func TestPauseResumeWithoutUncertaintyDoNotQueryTheLiveState(t *testing.T) {
 }
 
 func TestReconcileReadbackFailure(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"pause", "resume"} {
 		t.Run("unreadable "+name, func(t *testing.T) {
 			r, v, calls := newPauseTestRuntime(t, name == "resume", func(context.Context, *vm) error { return nil })
@@ -454,6 +468,7 @@ func TestReconcileReadbackFailure(t *testing.T) {
 // or resume reads the live state first. The fakes return the errors that
 // hcsRunWithin returns when it ends the wait at the deadline.
 func TestPauseResumeDeadlineBoundWaitIsUncertain(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -494,6 +509,7 @@ func TestPauseResumeDeadlineBoundWaitIsUncertain(t *testing.T) {
 // query of a recovery readback receives the command deadline, so the HCS wait
 // does not fall back to the default hcsOperationTimeout.
 func TestReconcileReadbackIsBoundedByTheContextDeadline(t *testing.T) {
+	t.Parallel()
 	deadline := time.Now().Add(time.Hour)
 	for _, tc := range []struct {
 		name string
@@ -541,6 +557,7 @@ func TestReconcileReadbackIsBoundedByTheContextDeadline(t *testing.T) {
 // context reads the live state and confirms it without sending the
 // transition again.
 func TestReconcileReadbackTimeoutKeepsUncertaintyAndRetries(t *testing.T) {
+	t.Parallel()
 	for _, transition := range []string{"pause", "resume"} {
 		t.Run(transition, func(t *testing.T) {
 			pause := transition == "pause"
@@ -601,6 +618,7 @@ func TestReconcileReadbackTimeoutKeepsUncertaintyAndRetries(t *testing.T) {
 // fails and the record keeps its uncertainty, so the next command can confirm
 // the state itself.
 func TestReconcileLateMatchingReadbackDoesNotSucceed(t *testing.T) {
+	t.Parallel()
 	for _, transition := range []string{"pause", "resume"} {
 		t.Run(transition, func(t *testing.T) {
 			pause := transition == "pause"

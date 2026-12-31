@@ -99,6 +99,7 @@ func consumedIDs(t *testing.T, stateDir string) []string {
 // the next bridge process delivers the prompt once and without a second
 // input_accepted, and a repeated write of it afterwards delivers nothing.
 func TestRestartDeliversPromptAcceptedBeforeItsEffect(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	input := prompt("lost between acceptance and delivery")
 	input.InputId = "01950000-0000-7000-8000-000000000001"
@@ -147,6 +148,7 @@ func TestRestartDeliversPromptAcceptedBeforeItsEffect(t *testing.T) {
 // waits for the active turn. The prompt written to the agent is not delivered
 // again; the queued one is.
 func TestRestartDeliversQueuedPrompt(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.run()
 	idle := h.waitIdle()
@@ -191,6 +193,7 @@ func TestRestartDeliversQueuedPrompt(t *testing.T) {
 }
 
 func TestRestartReportsRecoveredPromptQueuedBeforeCancel(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	active := prompt("block")
 	active.InputId = "01950000-0000-7000-8000-000000000001"
@@ -216,6 +219,7 @@ func TestRestartReportsRecoveredPromptQueuedBeforeCancel(t *testing.T) {
 // TestCancelTurnDropsQueuedPromptForGood checks that a prompt that
 // cancel_turn dropped is not delivered after a restart.
 func TestCancelTurnDropsQueuedPromptForGood(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.run()
 	idle := h.waitIdle()
@@ -254,6 +258,7 @@ func TestCancelTurnDropsQueuedPromptForGood(t *testing.T) {
 // prompts. None of those prompts run in the next bridge process.
 // A drop record of a cancel that the log does not hold is ignored.
 func TestRestartKeepsTheDropOfAnAcceptedCancel(t *testing.T) {
+	t.Parallel()
 	const (
 		active    = "01950000-0000-7000-8000-000000000010"
 		droppedA  = "01950000-0000-7000-8000-000000000011"
@@ -322,6 +327,7 @@ func (a *closingAfterWrite) InputClosed() bool { return a.closed.Load() || a.Age
 // TestPromptIsConsumedWhenTheAgentClosesAfterTheWrite checks that the write
 // outcome decides, not the liveness of the agent when the write callback runs.
 func TestPromptIsConsumedWhenTheAgentClosesAfterTheWrite(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	start := h.cfg.StartAgent
 	h.cfg.StartAgent = func(ctx context.Context, launch Launch) (agent.Agent, error) {
@@ -363,6 +369,7 @@ func (unwrittenPrompt) Prompt(_ context.Context, _ string, sent func(bool), comp
 // not consumed: the next bridge process delivers it without a second
 // input_accepted.
 func TestPromptStaysWhenTheWriteFailed(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	start := h.cfg.StartAgent
 	h.cfg.StartAgent = func(ctx context.Context, launch Launch) (agent.Agent, error) {
@@ -398,6 +405,7 @@ func TestPromptStaysWhenTheWriteFailed(t *testing.T) {
 // TestRestartKeepsRejectedInputsRejected checks that a logged rejection is not
 // treated as an acceptance: the repeated file is deleted without an effect.
 func TestRestartKeepsRejectedInputsRejected(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	input := prompt("rejected earlier")
 	input.InputId = "01950000-0000-7000-8000-000000000002"
@@ -425,6 +433,7 @@ func TestRestartKeepsRejectedInputsRejected(t *testing.T) {
 // consumed.log: a last line without its newline is ignored and ended before
 // the next ID.
 func TestPromptLedgerIgnoresPartialLines(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), ConsumedFileName)
 	const first = "01950000-0000-7000-8000-000000000003"
 	const second = "01950000-0000-7000-8000-000000000004"
@@ -451,6 +460,7 @@ func TestPromptLedgerIgnoresPartialLines(t *testing.T) {
 // TestPromptLedgerRepairsAPartialWrite checks that a failed append, which can
 // leave a fragment of an ID, does not join the next ID to the fragment.
 func TestPromptLedgerRepairsAPartialWrite(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), ConsumedFileName)
 	const first = "01950000-0000-7000-8000-000000000006"
 	const failed = "01950000-0000-7000-8000-000000000007"
@@ -480,6 +490,7 @@ func TestPromptLedgerRepairsAPartialWrite(t *testing.T) {
 }
 
 func TestPromptLedgerReadsDropRecords(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), ConsumedFileName)
 	const (
 		cancelOK   = "01950000-0000-7000-8000-000000000020"
@@ -522,6 +533,7 @@ func TestPromptLedgerReadsDropRecords(t *testing.T) {
 // of a bufio.Scanner, is read in full, and that the records around it
 // survive: a record that the bridge wrote must always be readable.
 func TestPromptLedgerReadsALargeDropRecord(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), ConsumedFileName)
 	const (
 		before = "01950000-0000-7000-8000-000000000030"

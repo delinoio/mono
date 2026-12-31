@@ -67,6 +67,7 @@ func TestRecordOnlyRule(t *testing.T) {
 }
 
 func TestRecordedAlertsAreBounded(t *testing.T) {
+	t.Parallel()
 	s := State{Workspaces: map[string]*Workspace{"tenant": {Config: Config{Rules: []Rule{{Name: "spend", Kind: Budget, Threshold: 1}}}}}}
 	for i := range maxAlerts + 5 {
 		s.Notify("tenant", Budget, fmt.Sprint(i), 2, now)

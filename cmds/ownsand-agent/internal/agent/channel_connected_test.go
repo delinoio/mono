@@ -105,6 +105,7 @@ func waitStatus(t *testing.T, h *harness, what string, match func(Status) bool) 
 // first control-plane response is still pending keeps the status disconnected
 // with the previous last_connected, and that the first response flips it.
 func TestChannelReportsConnectedAfterFirstResponse(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	gate := newGatedFirstResponse(nil)
@@ -148,6 +149,7 @@ func TestChannelReportsConnectedAfterFirstResponse(t *testing.T) {
 // that fails before its first response never reports connected and leaves
 // last_connected unchanged.
 func TestChannelFailureBeforeFirstResponseStaysDisconnected(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	gate := newGatedFirstResponse(connect.NewError(connect.CodeUnavailable, errors.New("stream rejected")))
@@ -204,6 +206,7 @@ func savePriorStatus(t *testing.T, st *store.Store, s Status) {
 // write, that the first response updates the time and that a later disconnect
 // keeps the updated time.
 func TestRestartKeepsLastConnected(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	previous := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
@@ -258,6 +261,7 @@ func TestRestartKeepsLastConnected(t *testing.T) {
 // normally, with last_connected unset, when the previous status file is
 // absent, cannot be decoded, belongs to another device or has no device ID.
 func TestRestartIgnoresUnusableStatusSnapshot(t *testing.T) {
+	t.Parallel()
 	previous := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 	tests := []struct {
 		name  string

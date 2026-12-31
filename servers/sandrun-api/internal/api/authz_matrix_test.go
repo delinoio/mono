@@ -106,6 +106,7 @@ func matrixCases(org testenv.Org) []matrixCase {
 }
 
 func TestAuthorizationMatrix(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t, withFakeDevSessions())
 	ctx := context.Background()
 	org := env.NewOrg("alice")
@@ -160,6 +161,7 @@ func tightLimits(now func() time.Time) api.Limits {
 }
 
 func TestAcceptInvitationRateLimits(t *testing.T) {
+	t.Parallel()
 	var env *testenv.Env
 	clock := func() time.Time { return env.Clock.Now() }
 	env = testenv.New(t, testenv.WithLimits(tightLimits(clock)))
@@ -186,6 +188,7 @@ func TestAcceptInvitationRateLimits(t *testing.T) {
 }
 
 func TestAPIKeyFailureRateLimit(t *testing.T) {
+	t.Parallel()
 	var env *testenv.Env
 	clock := func() time.Time { return env.Clock.Now() }
 	env = testenv.New(t, withFakeDevSessions(), testenv.WithLimits(tightLimits(clock)))
@@ -252,6 +255,7 @@ func TestAPIKeyFailureRateLimit(t *testing.T) {
 }
 
 func TestAPIKeyClientLimitConcurrentFailures(t *testing.T) {
+	t.Parallel()
 	var env *testenv.Env
 	clock := func() time.Time { return env.Clock.Now() }
 	limits := tightLimits(clock)
@@ -290,6 +294,7 @@ func TestAPIKeyClientLimitConcurrentFailures(t *testing.T) {
 }
 
 func TestValidAPIKeyRefundsClientToken(t *testing.T) {
+	t.Parallel()
 	var env *testenv.Env
 	clock := func() time.Time { return env.Clock.Now() }
 	limits := tightLimits(clock)
@@ -314,6 +319,7 @@ func TestValidAPIKeyRefundsClientToken(t *testing.T) {
 }
 
 func TestAPIKeyLookupErrorRefundsClientToken(t *testing.T) {
+	t.Parallel()
 	var env *testenv.Env
 	clock := func() time.Time { return env.Clock.Now() }
 	limits := tightLimits(clock)
@@ -337,6 +343,7 @@ func TestAPIKeyLookupErrorRefundsClientToken(t *testing.T) {
 }
 
 func TestAPIKeyFailureWithExhaustedPrefixTakesClientToken(t *testing.T) {
+	t.Parallel()
 	var env *testenv.Env
 	clock := func() time.Time { return env.Clock.Now() }
 	limits := tightLimits(clock)
@@ -374,6 +381,7 @@ func newRateLimitTestKey(t *testing.T, env *testenv.Env) (orgID, secret string) 
 }
 
 func TestClientAddressLimit(t *testing.T) {
+	t.Parallel()
 	var env *testenv.Env
 	clock := func() time.Time { return env.Clock.Now() }
 	limits := tightLimits(clock)

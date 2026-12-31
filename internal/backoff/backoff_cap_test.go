@@ -11,6 +11,7 @@ import (
 // TestBackoffMaxBelowMinCapsEveryStep checks that Max also bounds the first
 // step and the first step after Reset when Max is below Min.
 func TestBackoffMaxBelowMinCapsEveryStep(t *testing.T) {
+	t.Parallel()
 	b := Backoff{Min: 200 * time.Millisecond, Max: 100 * time.Millisecond}
 	check := func(label string) {
 		t.Helper()

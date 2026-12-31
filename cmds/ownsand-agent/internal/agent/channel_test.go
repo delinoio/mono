@@ -39,6 +39,7 @@ func heartbeatEnvelope() *ownsandv1.AgentEnvelope {
 }
 
 func TestConnSendWithSpareCapacityQueuesWithoutCancel(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c := newTestConn(2, cancel)
@@ -60,6 +61,7 @@ func TestConnSendWithSpareCapacityQueuesWithoutCancel(t *testing.T) {
 }
 
 func TestConnSendOnFullQueueCancelsStreamContext(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c := newTestConn(1, cancel)
@@ -126,6 +128,7 @@ func (c *blockedChannelSendConn) Send(msg any) error {
 // TestChannelSendQueueOverflowEndsBlockedStream checks that an overflow cancels
 // a blocked send and prompts the next channel to report capabilities and full state.
 func TestChannelSendQueueOverflowEndsBlockedStream(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	blocked := &blockedChannelSend{
@@ -199,6 +202,7 @@ func TestChannelSendQueueOverflowEndsBlockedStream(t *testing.T) {
 // TestChannelAckTimeoutStillReconnects checks that a missing heartbeat
 // acknowledgement still ends the channel and starts the next one.
 func TestChannelAckTimeoutStillReconnects(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	cp.SetAck(false, true)
@@ -240,6 +244,7 @@ func (b *syncBuffer) String() string {
 // opens the channel. The channel that it opens outlives the deadline: only
 // the unary authentication calls are bound.
 func TestStalledAuthenticationBacksOffAndRetries(t *testing.T) {
+	t.Parallel()
 	const authTimeout = 300 * time.Millisecond
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
@@ -438,6 +443,7 @@ func (a *Agent) waiterCount() int {
 }
 
 func TestRequestURLsReportsParentEnd(t *testing.T) {
+	t.Parallel()
 	canceledWithCause := errors.New("shutting down")
 	cases := []struct {
 		name     string
@@ -516,6 +522,7 @@ func TestRequestURLsReportsParentEnd(t *testing.T) {
 }
 
 func TestRequestURLsPreservesCancellationOnQueueOverflow(t *testing.T) {
+	t.Parallel()
 	cause := errors.New("channel closed")
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
@@ -535,6 +542,7 @@ func TestRequestURLsPreservesCancellationOnQueueOverflow(t *testing.T) {
 }
 
 func TestRequestURLsGrantTimeoutIsDistinct(t *testing.T) {
+	t.Parallel()
 	a, _ := newURLRequestAgent()
 	a.urlGrantTimeout = 20 * time.Millisecond
 	_, err := a.RequestURLs(context.Background(), "snap", ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_DOWNLOAD, []int32{1})
@@ -550,6 +558,7 @@ func TestRequestURLsGrantTimeoutIsDistinct(t *testing.T) {
 }
 
 func TestRequestURLsReplyHonorsEndedContext(t *testing.T) {
+	t.Parallel()
 	live := context.Background()
 	past := time.Now().Add(-time.Second)
 	cause := errors.New("shutting down")
@@ -624,6 +633,7 @@ func startURLResponder(a *Agent, queue <-chan *ownsandv1.AgentEnvelope, stop <-c
 }
 
 func TestRequestURLsGrantAndRejectionRemoveWaiter(t *testing.T) {
+	t.Parallel()
 	part := &ownsandv1.SignedPartUrl{PartNumber: 1, Url: "https://example.test/part"}
 	for _, reject := range []bool{false, true} {
 		a, queue := newURLRequestAgent()
@@ -646,6 +656,7 @@ func TestRequestURLsGrantAndRejectionRemoveWaiter(t *testing.T) {
 }
 
 func TestRequestURLsFailureBeforeEnqueueStopsResponder(t *testing.T) {
+	t.Parallel()
 	a, queue := newURLRequestAgent()
 	stop := make(chan struct{})
 	exited := startURLResponder(a, queue, stop, false, nil)
@@ -666,6 +677,7 @@ func TestRequestURLsFailureBeforeEnqueueStopsResponder(t *testing.T) {
 }
 
 func TestRequestURLsWithoutChannelRemovesWaiter(t *testing.T) {
+	t.Parallel()
 	a := &Agent{urlWaiters: map[string]chan *ownsandv1.SignedUrlGrant{}}
 	urls, err := a.RequestURLs(context.Background(), "snap", ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_DOWNLOAD, []int32{1})
 	if urls != nil || err == nil || err.Error() != "agent: no agent channel for signed URLs" {
@@ -680,6 +692,7 @@ func TestRequestURLsWithoutChannelRemovesWaiter(t *testing.T) {
 // context stops channelLoop before the next attempt even when the back-off
 // timer is already ready, a case in which backoff.Sleep may return nil.
 func TestChannelLoopStartsNoAttemptAfterCancellation(t *testing.T) {
+	t.Parallel()
 	for range 200 {
 		ctx, cancel := context.WithCancel(context.Background())
 		attempts := 0
@@ -716,6 +729,7 @@ func TestChannelLoopStartsNoAttemptAfterCancellation(t *testing.T) {
 
 // TestChannelLoopStopsBeforeAttemptAfterRemoval checks the removal signal.
 func TestChannelLoopStopsBeforeAttemptAfterRemoval(t *testing.T) {
+	t.Parallel()
 	a := &Agent{
 		opts:    Options{BackoffMin: time.Nanosecond, BackoffMax: time.Nanosecond},
 		logger:  quietLogger(),
@@ -732,6 +746,7 @@ func TestChannelLoopStopsBeforeAttemptAfterRemoval(t *testing.T) {
 // TestChannelLoopRetriesWithLiveContext checks that an ordinary closed
 // channel still reconnects.
 func TestChannelLoopRetriesWithLiveContext(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	attempts := 0

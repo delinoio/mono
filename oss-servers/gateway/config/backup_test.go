@@ -12,6 +12,7 @@ import (
 )
 
 func TestUsageRequiresRecordIDs(t *testing.T) {
+	t.Parallel()
 	s := Snapshot{Workspace: "w", Config: json.RawMessage(`{}`), Usage: json.RawMessage(`[]`)}
 	if _, err := Backup(make([]byte, 32), s); err != ErrBackup {
 		t.Fatal("accepted a usage array", err)
@@ -26,6 +27,7 @@ func TestUsageRequiresRecordIDs(t *testing.T) {
 }
 
 func TestRestoreNeverReactivatesCredentials(t *testing.T) {
+	t.Parallel()
 	key := make([]byte, 32)
 	rand.Read(key)
 	snapshot := Snapshot{
@@ -107,6 +109,7 @@ func TestRestoreNeverReactivatesCredentials(t *testing.T) {
 }
 
 func TestSecretDetectorIgnoresUsageLabels(t *testing.T) {
+	t.Parallel()
 	key := make([]byte, 32)
 	rand.Read(key)
 	validate := func(Snapshot) error { return nil }

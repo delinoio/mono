@@ -132,6 +132,7 @@ func controlPlane(t *testing.T) *httptest.Server {
 }
 
 func TestComposeSandOperations(t *testing.T) {
+	t.Parallel()
 	srv := controlPlane(t)
 	logger := slog.New(slog.DiscardHandler)
 	server := codemode.New("test", "", logger)

@@ -10,6 +10,7 @@ import (
 )
 
 func TestWindowsDriveLetterLockDoesNotCallMutexAPI(t *testing.T) {
+	t.Parallel()
 	// The runtime fixture uses a private test name. Check the production path
 	// separately so restoring the old mutex call also fails the regression test.
 	files := []string{"windows_windows.go", "windisk_windows.go", "windriveletterlock_windows.go", "winisolock_windows.go"}

@@ -80,6 +80,7 @@ func requireUnauthenticated(t *testing.T, what string, err error) {
 }
 
 func TestChallengeAdvertisesFixedLifetime(t *testing.T) {
+	t.Parallel()
 	f := newChallengeFixture(t)
 	ch := f.challenge()
 	if got, want := ch.GetExpireTime().AsTime(), f.now.Add(60*time.Second); !got.Equal(want) {
@@ -88,6 +89,7 @@ func TestChallengeAdvertisesFixedLifetime(t *testing.T) {
 }
 
 func TestAuthenticateChallengeExpiryBoundary(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		offset  time.Duration // from the advertised deadline
@@ -112,6 +114,7 @@ func TestAuthenticateChallengeExpiryBoundary(t *testing.T) {
 }
 
 func TestConfirmRemovalChallengeExpiryBoundary(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		offset       time.Duration // from the advertised deadline
@@ -143,6 +146,7 @@ func TestConfirmRemovalChallengeExpiryBoundary(t *testing.T) {
 // An expired challenge is rejected without being consumed, as in production:
 // the same nonce still works when the clock is back inside the window.
 func TestExpiredChallengeIsNotConsumed(t *testing.T) {
+	t.Parallel()
 	t.Run("Authenticate", func(t *testing.T) {
 		f := newChallengeFixture(t)
 		ch := f.challenge()
@@ -176,6 +180,7 @@ func TestExpiredChallengeIsNotConsumed(t *testing.T) {
 
 // The default clock is wall time, so a challenge created now is valid now.
 func TestChallengeDefaultClock(t *testing.T) {
+	t.Parallel()
 	f := newChallengeFixture(t)
 	f.s.SetNow(nil)
 	ch := f.challenge()

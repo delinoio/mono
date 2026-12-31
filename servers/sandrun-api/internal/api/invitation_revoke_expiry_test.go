@@ -41,6 +41,7 @@ func (tr invitationLockTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _
 // records a time at which the invitation was still pending, and that a
 // revocation at the expiry time changes nothing.
 func TestRevokeInvitationExpiryBoundary(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// beforeExpiry is how long before expire_time the revocation starts.

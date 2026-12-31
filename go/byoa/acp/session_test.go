@@ -14,6 +14,7 @@ import (
 )
 
 func TestExecuteWorkingDirectory(t *testing.T) {
+	t.Parallel()
 	runDirectory := canonicalTempDir(t)
 	inside := filepath.Join(runDirectory, "inside")
 	outside := canonicalTempDir(t)
@@ -124,6 +125,7 @@ func TestExecuteWorkingDirectory(t *testing.T) {
 }
 
 func TestExecuteWorkingDirectoryLengthAndUNC(t *testing.T) {
+	t.Parallel()
 	runDirectory := canonicalTempDir(t)
 	callSession := newSession(nil, nil, runDirectory)
 	long, err := json.Marshal(map[string]string{"cwd": strings.Repeat("x", 4097)})
@@ -153,6 +155,7 @@ func TestExecuteWorkingDirectoryLengthAndUNC(t *testing.T) {
 }
 
 func TestExecuteWorkingDirectoryOmitsInvalidUTF8(t *testing.T) {
+	t.Parallel()
 	callSession := newSession(nil, nil, string([]byte{'/', 't', 'm', 'p', '/', 0xff}))
 	call := callSession.merge(toolUpdate{
 		ID: "invalid", Kind: "execute", RawInput: json.RawMessage(`{"cwd":"child"}`),
@@ -166,6 +169,7 @@ func TestExecuteWorkingDirectoryOmitsInvalidUTF8(t *testing.T) {
 }
 
 func TestWindowsUNCDetectionAcceptsMixedSeparators(t *testing.T) {
+	t.Parallel()
 	if filepath.Separator != '\\' {
 		t.Skip("Windows path semantics")
 	}
@@ -177,6 +181,7 @@ func TestWindowsUNCDetectionAcceptsMixedSeparators(t *testing.T) {
 }
 
 func TestWindowsRootedPathsAreNotRunRelative(t *testing.T) {
+	t.Parallel()
 	if filepath.Separator != '\\' {
 		t.Skip("Windows path semantics")
 	}

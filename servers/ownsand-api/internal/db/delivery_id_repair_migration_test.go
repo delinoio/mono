@@ -80,6 +80,7 @@ func waitForControlEventsLock(t *testing.T, ctx context.Context, observer *pgx.C
 // isolation level, because the default of the session is inherited by the
 // migration transaction.
 func TestDeliveryIDMigrationWithConcurrentLegacyWriter(t *testing.T) {
+	t.Parallel()
 	for _, isolation := range []string{"read%20committed", "repeatable%20read"} {
 		t.Run(isolation, func(t *testing.T) {
 			t.Parallel()

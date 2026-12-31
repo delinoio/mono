@@ -16,6 +16,7 @@ import (
 )
 
 func TestCreateFailureEndRetry(t *testing.T) {
+	t.Parallel()
 	const (
 		deleting = ownsandv1.SandboxState_SANDBOX_STATE_DELETING
 		failed   = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
@@ -89,6 +90,7 @@ func TestCreateFailureEndRetry(t *testing.T) {
 // FAILED / CREATE_FAILED entry. A VM that still runs is not retried before
 // the deadline.
 func TestCreateFailureEndRetriesAfterConfirmedVMExit(t *testing.T) {
+	t.Parallel()
 	const (
 		deleting = ownsandv1.SandboxState_SANDBOX_STATE_DELETING
 		failed   = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
@@ -217,6 +219,7 @@ func waitForExitWatcherToReturn(t *testing.T, label string) {
 // RUNNING record nor the end of the sandbox can be recorded, the sandbox and
 // its VM stay tracked, and that a delete or a TTL tick ends them later.
 func TestCreateKeepsSandboxTrackedWhenTheEndFails(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		end  func(t *testing.T, e *env, id string)
@@ -273,6 +276,7 @@ func TestCreateKeepsSandboxTrackedWhenTheEndFails(t *testing.T) {
 // whether it claims teardown before a retry or after the last failed attempt.
 // The create then replies ABORTED, as for a delete.
 func TestCreateYieldsToConcurrentTTLEnd(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		attempt int

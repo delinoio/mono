@@ -16,6 +16,7 @@ import (
 // option ID. It gets the JSON-RPC error invalid params and one
 // ACP_PROTOCOL_ERROR, and leaves no pending request or waiting state.
 func TestPermissionRequestWithoutAnswerableOptionIsRejected(t *testing.T) {
+	t.Parallel()
 	// The AUTO_APPROVE case offers no allow option, so it falls back to
 	// waiting as in ASK.
 	for name, ask := range map[string]bool{"ask": true, "auto-approve without an allow option": false} {

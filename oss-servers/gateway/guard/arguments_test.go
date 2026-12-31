@@ -102,6 +102,7 @@ func releasedArguments(t *testing.T, payload []byte) any {
 }
 
 func TestToolArgumentFormsGetEqualDecisions(t *testing.T) {
+	t.Parallel()
 	mask := func(pattern string) Policy {
 		return Policy{Rules: []Rule{{ID: "rule", Pattern: pattern, Action: Mask}}}
 	}
@@ -162,6 +163,7 @@ func TestToolArgumentFormsGetEqualDecisions(t *testing.T) {
 
 // A pattern over compact JSON must not depend on the spacing of a document.
 func TestSpacedToolArgumentsMatchLikeValues(t *testing.T) {
+	t.Parallel()
 	arguments := "{ \"account\" : 123456 ,\n \"to\" : \"x@example.com\" }"
 	quoted, _ := json.Marshal(arguments)
 	payload := []byte(`{"output":[{"type":"function_call","name":"send","arguments":` + string(quoted) + `}]}`)
@@ -182,6 +184,7 @@ func TestSpacedToolArgumentsMatchLikeValues(t *testing.T) {
 }
 
 func TestAnthropicEmptyToolInput(t *testing.T) {
+	t.Parallel()
 	empty := Policy{Rules: []Rule{{ID: "rule", Pattern: `^\{\}$`, Action: Block}}}
 	start := `data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"send","input":{}}}` + "\n\n"
 	delta := `data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"a\":1}"}}` + "\n\n"
@@ -199,6 +202,7 @@ func TestAnthropicEmptyToolInput(t *testing.T) {
 // Schemas and other application data are not arguments, so their identifiers
 // stay protected.
 func TestOnlyToolArgumentsAreDocuments(t *testing.T) {
+	t.Parallel()
 	out, events, err := Request([]byte(`{"tools":[{"name":"send","input_schema":{"type":"object","properties":{"args":{"type":"string"}}}}]}`), Policy{Rules: []Rule{{ID: "rule", Pattern: "string", Action: Mask}}})
 	if !errors.Is(err, ErrBlocked) || out != nil || !slices.Equal(events, []Event{{Rule: "rule", Outcome: "blocked"}}) {
 		t.Fatal(out, events, err)

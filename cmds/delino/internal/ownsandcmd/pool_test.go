@@ -51,6 +51,7 @@ func (h *fakePool) UpdateWarmPool(_ context.Context, r *connect.Request[pb.Updat
 	return connect.NewResponse(&pb.UpdateWarmPoolResponse{WarmPool: p}), nil
 }
 func TestPoolCommands(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	for _, args := range [][]string{
 		{"create", "--name", "build", "--target-count", "3", "--image", "linux", "--vcpu", "2", "--memory", "1024", "--disk", "10", "--idle-ttl", "1h", "--label", "team=test"},

@@ -27,6 +27,7 @@ import (
 )
 
 func TestOpenInvalidDatabaseURL(t *testing.T) {
+	t.Parallel()
 	database, err := db.Open(t.Context(), "postgres://[")
 	if database != nil {
 		database.Close()
@@ -93,6 +94,7 @@ func TestOpenDatabaseURLSessionAffinity(t *testing.T) {
 }
 
 func TestOpenWithDirectRejectsMalformedDirectURL(t *testing.T) {
+	t.Parallel()
 	database, err := db.OpenWithDirect(t.Context(), "postgres://sandrun@127.0.0.1:1/sandrun",
 		"postgres://sandrun:fixture-password@127.0.0.1:badport/sandrun")
 	if database != nil {
@@ -184,6 +186,7 @@ func withApplicationName(databaseURL, name string) string {
 }
 
 func TestOpenWithDirectUsesDirectURLForSessionsAndMigrations(t *testing.T) {
+	t.Parallel()
 	// Version 9 needs a quiesced upgrade from an older schema, so start after it.
 	const startVersion = 9
 	directURL := dbtest.NewURLAtVersion(t, startVersion)
@@ -241,6 +244,7 @@ func TestOpenWithDirectUsesDirectURLForSessionsAndMigrations(t *testing.T) {
 
 // TestMigrationNames checks the naming convention of the embedded files.
 func TestMigrationNames(t *testing.T) {
+	t.Parallel()
 	names, err := fs.Glob(db.Migrations(), "*.sql")
 	if err != nil || len(names) == 0 {
 		t.Fatalf("migrations: %v %v", names, err)
@@ -256,6 +260,7 @@ func TestMigrationNames(t *testing.T) {
 // TestMigrateTwice checks that a second run on a migrated database applies
 // nothing and that the core tables exist.
 func TestMigrateTwice(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := context.Background()
 	if err := d.Migrate(ctx, slog.New(slog.NewJSONHandler(io.Discard, nil))); err != nil {
@@ -270,6 +275,7 @@ func TestMigrateTwice(t *testing.T) {
 }
 
 func TestMigrateLogsCommittedVersionsOnPartialFailure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		maxVersion int64
@@ -341,6 +347,7 @@ func TestMigrateLogsCommittedVersionsOnPartialFailure(t *testing.T) {
 }
 
 func TestMigrateRefusesBeforeAnyUpgradeDDL(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 7))
 	if err != nil {
@@ -359,6 +366,7 @@ func TestMigrateRefusesBeforeAnyUpgradeDDL(t *testing.T) {
 // cleanup after a refused history check frees the session advisory lock, so
 // another migrator can take it right away.
 func TestMigrateHistoryCheckRefusalReleasesMigrationLock(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	url := dbtest.NewURLAtVersion(t, 7)
 	d, err := db.Open(ctx, url)
@@ -398,6 +406,7 @@ func TestMigrateHistoryCheckRefusalReleasesMigrationLock(t *testing.T) {
 // TestWatchQueueTransactionMigration runs the production migration over rows
 // created with the old trigger and then writes through the old SQL shape.
 func TestWatchQueueTransactionMigration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 8))
 	if err != nil {
@@ -502,6 +511,7 @@ func assertWatchTransactionMigrationPending(t *testing.T, d *db.DB, wantVersion 
 // TestOrganizationDeletionIntentMigration verifies that existing link
 // removal claims keep their original owner after the forward migration.
 func TestOrganizationDeletionIntentMigration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 11))
 	if err != nil {
@@ -539,6 +549,7 @@ func TestOrganizationDeletionIntentMigration(t *testing.T) {
 // runner that exists before the upgrade may have an earlier create that
 // committed, so it is uncertain; a runner stored afterwards is not.
 func TestRunnerCreateBillingMigration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 22))
 	if err != nil {

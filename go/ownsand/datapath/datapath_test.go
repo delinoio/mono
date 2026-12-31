@@ -80,6 +80,7 @@ func frameFor(t testing.TB, payload proto.Message) *ownsandv1.DataFrame {
 }
 
 func TestNewFrameCoversEveryKind(t *testing.T) {
+	t.Parallel()
 	unspecified := ownsandv1.DataFrameKind_DATA_FRAME_KIND_UNSPECIFIED
 	values := unspecified.Descriptor().Values()
 	wantKinds := make([]ownsandv1.DataFrameKind, 0, values.Len())
@@ -151,6 +152,7 @@ func supportedKindsFrame(streamID uint64, sandbox string) *ownsandv1.DataFrame {
 }
 
 func TestValidateFrame(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		frame *ownsandv1.DataFrame
@@ -191,6 +193,7 @@ func TestValidateFrame(t *testing.T) {
 }
 
 func TestConsumesCredit(t *testing.T) {
+	t.Parallel()
 	credit := map[ownsandv1.DataFrameKind]bool{}
 	for _, kind := range AllKinds() {
 		credit[kind] = ConsumesCredit(kind)
@@ -238,6 +241,7 @@ func maxChunkFrame() *ownsandv1.DataFrame {
 }
 
 func TestMaxFileChunkFitsInFrame(t *testing.T) {
+	t.Parallel()
 	if MaxFileChunkSize < protocolChunk {
 		t.Fatalf("MaxFileChunkSize = %d, want at least %d", MaxFileChunkSize, protocolChunk)
 	}
@@ -267,6 +271,7 @@ func TestMaxFileChunkFitsInFrame(t *testing.T) {
 }
 
 func TestOversizedFrameRejected(t *testing.T) {
+	t.Parallel()
 	f := MustNewFrame(7, sandboxID, &ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Chunk{
 		Chunk: &ownsandv1.FileChunk{Data: make([]byte, MaxFrameSize)},
 	}})
@@ -282,6 +287,7 @@ func TestOversizedFrameRejected(t *testing.T) {
 }
 
 func TestEncodeMessagesSplitsAndDecoderReassembles(t *testing.T) {
+	t.Parallel()
 	// wireLimit is deliberately an independent literal: the data path contract
 	// fixes WebRTC data channel messages at 16 KiB. Bounding messages by
 	// MaxDataChannelMessageSize alone would pass if that constant were raised,
@@ -327,6 +333,7 @@ func TestEncodeMessagesSplitsAndDecoderReassembles(t *testing.T) {
 }
 
 func TestDecoderRejectsDeclaredOversizeBeforeBuffering(t *testing.T) {
+	t.Parallel()
 	d := NewDecoder()
 	header := protowire.AppendVarint(nil, MaxFrameSize+1)
 	frames, err := d.Push(header)
@@ -350,6 +357,7 @@ func TestDecoderRejectsDeclaredOversizeBeforeBuffering(t *testing.T) {
 }
 
 func TestDecoderMalformedInput(t *testing.T) {
+	t.Parallel()
 	d := NewDecoder()
 	if _, err := d.Push(bytes.Repeat([]byte{0xff}, 11)); !errors.Is(err, ErrMalformedStream) {
 		t.Fatalf("long varint: %v", err)
@@ -362,6 +370,7 @@ func TestDecoderMalformedInput(t *testing.T) {
 }
 
 func TestDecoderZeroLengthFrame(t *testing.T) {
+	t.Parallel()
 	d := NewDecoder()
 	frames, err := d.Push([]byte{0})
 	if err != nil || len(frames) != 1 {
@@ -375,6 +384,7 @@ func TestDecoderZeroLengthFrame(t *testing.T) {
 // TestCodecRandomSplits encodes many frames into one byte stream, cuts it at
 // random points and checks that the decoder returns the same frames.
 func TestCodecRandomSplits(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(1, 2))
 	for round := 0; round < 200; round++ {
 		var stream []byte
@@ -420,6 +430,7 @@ func TestCodecRandomSplits(t *testing.T) {
 // TestDecoderRandomBytes feeds random byte streams to the decoder. It must
 // never panic and never buffer more than one maximum frame.
 func TestDecoderRandomBytes(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(3, 4))
 	for round := 0; round < 2000; round++ {
 		d := NewDecoder()
@@ -463,6 +474,7 @@ func randomBytes(rng *rand.Rand, n int) []byte {
 }
 
 func TestSplitMessages(t *testing.T) {
+	t.Parallel()
 	if got := SplitMessages(nil, 4); len(got) != 0 {
 		t.Fatalf("empty stream gave %d messages", len(got))
 	}
@@ -478,6 +490,7 @@ func TestSplitMessages(t *testing.T) {
 }
 
 func TestSplitMessagesHugeMaxSize(t *testing.T) {
+	t.Parallel()
 	// len+maxSize-1 would overflow int for this limit.
 	stream := []byte("ab")
 	got := SplitMessages(stream, math.MaxInt)
@@ -490,6 +503,7 @@ func TestSplitMessagesHugeMaxSize(t *testing.T) {
 }
 
 func TestSplitMessagesBoundaries(t *testing.T) {
+	t.Parallel()
 	// Exact division leaves no empty trailing message.
 	got := SplitMessages([]byte("abcd"), 2)
 	if len(got) != 2 || string(got[0]) != "ab" || string(got[1]) != "cd" {
@@ -504,6 +518,7 @@ func TestSplitMessagesBoundaries(t *testing.T) {
 }
 
 func TestSendWindow(t *testing.T) {
+	t.Parallel()
 	w, err := NewSendWindow(100)
 	if err != nil {
 		t.Fatal(err)
@@ -590,6 +605,7 @@ func exerciseSendWindowWakeup() error {
 }
 
 func TestSendWindowAddRejectsOverflowingIncrement(t *testing.T) {
+	t.Parallel()
 	w, err := NewSendWindow(1)
 	if err != nil {
 		t.Fatal(err)
@@ -612,6 +628,7 @@ func TestSendWindowAddRejectsOverflowingIncrement(t *testing.T) {
 }
 
 func TestSendWindowConsumeEndedContext(t *testing.T) {
+	t.Parallel()
 	w, err := NewSendWindow(100)
 	if err != nil {
 		t.Fatal(err)
@@ -705,6 +722,7 @@ func (ctx *sendWindowWakeContext) Err() error {
 }
 
 func TestReceiveWindow(t *testing.T) {
+	t.Parallel()
 	if _, err := NewReceiveWindow(MinWindowSize - 1); err == nil {
 		t.Fatal("window below one maximum frame accepted")
 	}
@@ -740,6 +758,7 @@ func TestReceiveWindow(t *testing.T) {
 }
 
 func TestCheckOperationID(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	idAt := func(at time.Time) string {
 		id, err := uuidv7.FromTime(at, nil)

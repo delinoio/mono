@@ -20,6 +20,7 @@ import (
 )
 
 func TestReleaseUnconfirmedOrganizationDeletion(t *testing.T) {
+	t.Parallel()
 	adminURL := dbtest.NewURL(t)
 	// The holder and the lock observer use dedicated sessions, so the
 	// scenarios must also pass when the application pool is as small as the

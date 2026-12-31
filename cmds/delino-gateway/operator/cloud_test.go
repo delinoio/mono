@@ -20,6 +20,7 @@ import (
 )
 
 func TestCloudDeviceLogin(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.FormValue("client_id") != "native" {

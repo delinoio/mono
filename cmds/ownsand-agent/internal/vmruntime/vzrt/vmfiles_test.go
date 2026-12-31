@@ -59,6 +59,7 @@ func warnsOnOverflow(t *testing.T, path string) bool {
 // A removed VM directory releases the cap entry of its console log, and the
 // entry of another sandbox's log stays.
 func TestRemoveVMFilesReleasesCapWarning(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "sb1")
 	otherDir := filepath.Join(root, "sb2")
@@ -92,6 +93,7 @@ func TestRemoveVMFilesReleasesCapWarning(t *testing.T) {
 
 // A removal that fails keeps the log and its cap entry.
 func TestRemoveVMFilesFailureKeepsCapWarning(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("a read-only directory does not block removal here")
 	}

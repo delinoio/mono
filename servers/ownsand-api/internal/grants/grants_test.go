@@ -5,6 +5,7 @@ package grants
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,9 +17,9 @@ type clock struct{ t time.Time }
 
 func (c *clock) now() time.Time { return c.t }
 
-var seq int
+var seq atomic.Uint64
 
-func newID() string { seq++; return fmt.Sprintf("g%d", seq) }
+func newID() string { return fmt.Sprintf("g%d", seq.Add(1)) }
 
 func req(auth_ string, p string, op string) Request {
 	return Request{AuthorizationID: auth_, OrgID: "o", SandboxID: "s", DeviceID: "d", ChannelGen: 1,
@@ -38,6 +39,7 @@ func requireGrantDone(t *testing.T, g *Grant, transition string) {
 }
 
 func TestIdempotencyAndAdmission(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	g, existing, err := r.Reserve(req("a1", "u", "op"), newID)
@@ -91,6 +93,7 @@ func TestIdempotencyAndAdmission(t *testing.T) {
 }
 
 func TestReplacementRetryIdempotency(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	first, _, _ := r.Reserve(req("a0", "u", "op"), newID)
@@ -143,6 +146,7 @@ func TestReplacementRetryIdempotency(t *testing.T) {
 }
 
 func TestLimitsReleaseAndRejection(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	// More than 256 sequential operations on one device succeed when each
@@ -222,6 +226,7 @@ func TestLimitsReleaseAndRejection(t *testing.T) {
 }
 
 func TestReplacementAtTheLimit(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	var first *Grant
@@ -266,6 +271,7 @@ func TestReplacementAtTheLimit(t *testing.T) {
 }
 
 func TestRevocationMatchingAndLateAck(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	g, _, _ := r.Reserve(req("a", "u", "op"), newID)
@@ -285,6 +291,7 @@ func TestRevocationMatchingAndLateAck(t *testing.T) {
 // reservation is released, the outcome is recorded before the waiters wake and
 // a replacement leaves its predecessor installed and free of a successor.
 func TestRemoveUndelivered(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	g, _, _ := r.Reserve(req("a", "u", "op"), newID)
@@ -378,6 +385,7 @@ func installedWithReplacement(t *testing.T, r *Registry) (pred, succ *Grant) {
 // acknowledgement that does not name the predecessor: the predecessor stays
 // installed and can be replaced again.
 func TestAckWithoutReplacedGrantFreesPredecessor(t *testing.T) {
+	t.Parallel()
 	for _, replacedID := range []string{"", "another-grant"} {
 		t.Run("replaced="+replacedID, func(t *testing.T) {
 			c := &clock{t: time.Unix(1000, 0)}
@@ -408,6 +416,7 @@ func TestAckWithoutReplacedGrantFreesPredecessor(t *testing.T) {
 // TestAckNamingPredecessorRemovesIt keeps the contract path: the named
 // predecessor is removed and the successor stays installed.
 func TestAckNamingPredecessorRemovesIt(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	pred, succ := installedWithReplacement(t, r)
@@ -452,6 +461,7 @@ func principalGrants(r *Registry, p string) int {
 // principal does not have, so the successor ends as a limit rejection and the
 // predecessor stays revocable.
 func TestAckWithoutSwapAtPrincipalLimit(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	pred := grantsAtPrincipalLimit(t, c, r, 10*time.Minute)
@@ -489,6 +499,7 @@ func TestAckWithoutSwapAtPrincipalLimit(t *testing.T) {
 // TestAckWithoutSwapKeepsPredecessorRevocable checks that a revocation still
 // reaches the predecessor after its successor was rejected at the limit.
 func TestAckWithoutSwapKeepsPredecessorRevocable(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	pred := grantsAtPrincipalLimit(t, c, r, 0)
@@ -512,6 +523,7 @@ func TestAckWithoutSwapKeepsPredecessorRevocable(t *testing.T) {
 // swap, or the predecessor is gone or no longer revocable at the
 // acknowledgement.
 func TestAckAtPrincipalLimitKeepsSuccessorWithFreeSlot(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		before func(c *clock, r *Registry, pred *Grant)
@@ -592,6 +604,7 @@ func requireDeviceGrants(t *testing.T, r *Registry, want int, at string) {
 // would take slot 257, so the successor ends as a limit rejection and the
 // predecessor stays revocable.
 func TestAckWithoutSwapAtDeviceLimit(t *testing.T) {
+	t.Parallel()
 	for _, replacedID := range []string{"", "another-grant"} {
 		t.Run("replaced="+replacedID, func(t *testing.T) {
 			c := &clock{t: time.Unix(1000, 0)}
@@ -631,6 +644,7 @@ func TestAckWithoutSwapAtDeviceLimit(t *testing.T) {
 // TestAckAtDeviceLimitKeepsSuccessorWithFreeSlot covers the cases in which the
 // successor of a full device needs no extra slot, or the device has one free.
 func TestAckAtDeviceLimitKeepsSuccessorWithFreeSlot(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		total    int
@@ -686,6 +700,7 @@ func TestAckAtDeviceLimitKeepsSuccessorWithFreeSlot(t *testing.T) {
 // successors in one slot would free several grants at once when its middle
 // ends, past the limit.
 func TestPendingSuccessorIsNotReplaceable(t *testing.T) {
+	t.Parallel()
 	for _, total := range []int{1, MaxPerDevice} {
 		t.Run(fmt.Sprintf("grants=%d", total), func(t *testing.T) {
 			c := &clock{t: time.Unix(1000, 0)}
@@ -717,6 +732,7 @@ func TestPendingSuccessorIsNotReplaceable(t *testing.T) {
 
 // TestReplacesOf covers the locked snapshot of the predecessor link.
 func TestReplacesOf(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	pred, succ := installedWithReplacement(t, r)
@@ -735,6 +751,7 @@ func TestReplacesOf(t *testing.T) {
 // TestReplacesOfConcurrentRelease runs the snapshot against releases and acks
 // of the link; the race detector reports an unlocked read.
 func TestReplacesOfConcurrentRelease(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	pred, succ := installedWithReplacement(t, r)
@@ -756,6 +773,7 @@ func TestReplacesOfConcurrentRelease(t *testing.T) {
 // deadline plus the delivery margin, or the acknowledgement plus the sent
 // stream deadline duration when that is later.
 func TestRevocableUntil(t *testing.T) {
+	t.Parallel()
 	start := time.Unix(1000, 0)
 	ackTime := start.Add(2 * time.Minute)
 	cutoff := ackTime.Add(StreamDeadline)
@@ -803,6 +821,7 @@ func TestRevocableUntil(t *testing.T) {
 }
 
 func TestGrantRetryKeepsMembershipSnapshot(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	request := req("authorization", "user", "operation")
@@ -841,6 +860,7 @@ func TestGrantRetryKeepsMembershipSnapshot(t *testing.T) {
 }
 
 func TestGrantRequestBinding(t *testing.T) {
+	t.Parallel()
 	for _, state := range []struct {
 		name      string
 		installed bool
@@ -906,6 +926,7 @@ func TestGrantRequestBinding(t *testing.T) {
 }
 
 func TestGrantFailedRetryKeepsRequestBinding(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	request := req("authorization", "user", "operation")
@@ -943,6 +964,7 @@ func TestGrantFailedRetryKeepsRequestBinding(t *testing.T) {
 }
 
 func TestGrantRetryWithActiveReplacementKeepsRequestBinding(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	pred, original := installedWithReplacement(t, r)
@@ -1079,6 +1101,7 @@ func TestAcceptedAdmittable(t *testing.T) {
 }
 
 func TestAckReportsDurationSinceReservation(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	g, _, err := r.Reserve(req("dur", "u", "op"), newID)

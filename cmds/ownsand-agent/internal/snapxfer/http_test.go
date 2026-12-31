@@ -16,6 +16,7 @@ import (
 )
 
 func TestSnapshotRedirectOrigin(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, original, target string
 		allowed                bool
@@ -45,6 +46,7 @@ func TestSnapshotRedirectOrigin(t *testing.T) {
 }
 
 func TestSnapshotPartRedirectPolicy(t *testing.T) {
+	t.Parallel()
 	const payload = "snapshot part"
 	for _, tc := range []struct {
 		name, method      string

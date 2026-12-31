@@ -35,6 +35,7 @@ type unsignaledDeadline struct {
 func (c unsignaledDeadline) Deadline() (time.Time, bool) { return c.at, true }
 
 func TestWaitReadyChecksContextBeforeAcceptingReply(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		want error
@@ -87,6 +88,7 @@ func TestWaitReadyChecksContextBeforeAcceptingReply(t *testing.T) {
 }
 
 func TestWaitReadyRetriesFailedAttempt(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		client := New(nil)
 		defer client.Close()
@@ -118,6 +120,7 @@ func TestWaitReadyRetriesFailedAttempt(t *testing.T) {
 }
 
 func TestWaitReadyReportsFailedAttemptOnCancellation(t *testing.T) {
+	t.Parallel()
 	client := New(nil)
 	defer client.Close()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -135,6 +138,7 @@ func TestWaitReadyReportsFailedAttemptOnCancellation(t *testing.T) {
 }
 
 func TestWaitReadyReportsFailedAttemptWhenCancellationAndRetryTimerAreReady(t *testing.T) {
+	t.Parallel()
 	// Zero interval: the retry timer is ready as soon as the probe fails, and
 	// the probe cancels the context, so both select cases can be ready. Repeat
 	// to cover the random select choice.
@@ -162,6 +166,7 @@ func TestWaitReadyReportsFailedAttemptWhenCancellationAndRetryTimerAreReady(t *t
 }
 
 func TestWaitReadyKeepsProbeErrorWhenCallerEndsRetry(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// retry ends the second probe and returns its error.
@@ -235,6 +240,7 @@ func TestWaitReadyKeepsProbeErrorWhenCallerEndsRetry(t *testing.T) {
 // TestWaitReadyKeepsProbeErrorWhenCancellationInterruptsDial runs the real
 // Connect transport, which wraps the cancellation of a retry in its own error.
 func TestWaitReadyKeepsProbeErrorWhenCancellationInterruptsDial(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		cause error
@@ -266,6 +272,7 @@ func TestWaitReadyKeepsProbeErrorWhenCancellationInterruptsDial(t *testing.T) {
 }
 
 func TestWaitReadyRejectsReplyCompletedAtAttemptDeadline(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		extra time.Duration
@@ -307,6 +314,7 @@ func TestWaitReadyRejectsReplyCompletedAtAttemptDeadline(t *testing.T) {
 }
 
 func TestWaitReadyReportsEarlierFailureWhenLateReplyIsRejected(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		priorFailure bool

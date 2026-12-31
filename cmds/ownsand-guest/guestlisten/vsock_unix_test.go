@@ -37,7 +37,7 @@ func fdOpen(fd int) bool {
 	return err == nil
 }
 
-func TestCreateCloexecHoldsForkLockAroundCreateAndMark(t *testing.T) {
+func TestCreateCloexecHoldsForkLockAroundCreateAndMark(t *testing.T) { //nolint:paralleltest // Not parallel: checks the process-wide syscall.ForkLock.
 	var createLocked, markLocked bool
 	var created int
 	fd, err := createCloexec(func() (int, error) {
@@ -70,7 +70,7 @@ func TestCreateCloexecHoldsForkLockAroundCreateAndMark(t *testing.T) {
 	}
 }
 
-func TestCreateCloexecMarkFailureClosesDescriptor(t *testing.T) {
+func TestCreateCloexecMarkFailureClosesDescriptor(t *testing.T) { //nolint:paralleltest // Not parallel: checks the process-wide syscall.ForkLock.
 	markErr := errors.New("fcntl failed")
 	var created int
 	fd, err := createCloexec(func() (int, error) {
@@ -92,7 +92,7 @@ func TestCreateCloexecMarkFailureClosesDescriptor(t *testing.T) {
 	}
 }
 
-func TestCreateCloexecCreateFailureSkipsMark(t *testing.T) {
+func TestCreateCloexecCreateFailureSkipsMark(t *testing.T) { //nolint:paralleltest // Not parallel: checks the process-wide syscall.ForkLock.
 	createErr := unix.EAGAIN
 	marked := false
 	fd, err := createCloexec(func() (int, error) { return -1, createErr }, func(int) error {
@@ -144,6 +144,7 @@ func rawVsockSocketUnavailableReason(err error) string {
 }
 
 func TestSocketCloexec(t *testing.T) {
+	t.Parallel()
 	requireVsockSocket(t)
 	fd, err := socketCloexec()
 	if err != nil {
@@ -210,7 +211,7 @@ func newFakeListener(raw *fakeRawConn) *vsockListener {
 	return &vsockListener{raw: raw, addr: &VsockAddr{CID: unix.VMADDR_CID_ANY, Port: 5000}}
 }
 
-func TestAcceptRetriesTransientErrorsWithoutReadinessWait(t *testing.T) {
+func TestAcceptRetriesTransientErrorsWithoutReadinessWait(t *testing.T) { //nolint:paralleltest // Not parallel: replaces acceptNonblock.
 	for _, tt := range []struct {
 		name string
 		errs []error
@@ -248,7 +249,7 @@ func TestAcceptRetriesTransientErrorsWithoutReadinessWait(t *testing.T) {
 	}
 }
 
-func TestAcceptWaitsForReadinessAfterEAGAIN(t *testing.T) {
+func TestAcceptWaitsForReadinessAfterEAGAIN(t *testing.T) { //nolint:paralleltest // Not parallel: replaces acceptNonblock.
 	for _, transient := range []error{unix.ECONNABORTED, unix.EINTR} {
 		t.Run(transient.Error(), func(t *testing.T) {
 			calls := stubAccept(t,
@@ -275,7 +276,7 @@ func TestAcceptWaitsForReadinessAfterEAGAIN(t *testing.T) {
 	}
 }
 
-func TestAcceptReturnsTerminalErrorsWithoutRetry(t *testing.T) {
+func TestAcceptReturnsTerminalErrorsWithoutRetry(t *testing.T) { //nolint:paralleltest // Not parallel: replaces acceptNonblock.
 	for _, terminal := range []error{unix.EINVAL, unix.EMFILE, unix.ENFILE, unix.EBADF} {
 		t.Run(terminal.Error(), func(t *testing.T) {
 			calls := stubAccept(t, acceptResult{fd: -1, err: terminal})
@@ -295,7 +296,7 @@ func TestAcceptReturnsTerminalErrorsWithoutRetry(t *testing.T) {
 	}
 }
 
-func TestAcceptReturnsRawReadError(t *testing.T) {
+func TestAcceptReturnsRawReadError(t *testing.T) { //nolint:paralleltest // Not parallel: replaces acceptNonblock.
 	calls := stubAccept(t, acceptResult{fd: -1, err: unix.EAGAIN})
 	raw := &fakeRawConn{readErr: os.ErrClosed}
 	conn, err := newFakeListener(raw).Accept()

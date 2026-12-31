@@ -101,6 +101,7 @@ func requireSavedState(t *testing.T, r *Runtime, dir string, want bool) {
 }
 
 func TestMemoryStatePauseAndRestore(t *testing.T) {
+	t.Parallel()
 	const none, outbound = ownsandv1.NetworkMode_NETWORK_MODE_NONE, ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND
 	for _, tc := range []struct {
 		name    string
@@ -155,6 +156,7 @@ func TestMemoryStatePauseAndRestore(t *testing.T) {
 }
 
 func TestMemoryStatePauseFailures(t *testing.T) {
+	t.Parallel()
 	r, v, _, dir, calls := newStateTestRuntime(t, ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	calls.saveErr = errors.New("disk full")
 	if _, err := r.PauseToMemoryState(t.Context(), v, dir); !errors.Is(err, calls.saveErr) || errors.Is(err, vmruntime.ErrStateUncertain) {
@@ -192,6 +194,7 @@ func TestMemoryStatePauseFailures(t *testing.T) {
 // A failed completion after the stop keeps the state and the registration, and a
 // repeated pause only completes the state.
 func TestMemoryStatePauseRepeatsAFailedCompletion(t *testing.T) {
+	t.Parallel()
 	r, v, _, dir, calls := newStateTestRuntime(t, ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	record := filepath.Join(dir, "state.json")
 	stop := r.stateOps.stop
@@ -218,6 +221,7 @@ func TestMemoryStatePauseRepeatsAFailedCompletion(t *testing.T) {
 }
 
 func TestMemoryStateRestoreFailures(t *testing.T) {
+	t.Parallel()
 	r, v, spec, dir, calls := newStateTestRuntime(t, ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	if _, err := r.PauseToMemoryState(t.Context(), v, dir); err != nil {
 		t.Fatal(err)
@@ -247,6 +251,7 @@ func TestMemoryStateRestoreFailures(t *testing.T) {
 }
 
 func TestMemoryStatePauseIsOptional(t *testing.T) {
+	t.Parallel()
 	r, v, _, dir, calls := newStateTestRuntime(t, ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	r.opts.MemoryStatePause = false
 	if _, err := r.PauseToMemoryState(t.Context(), v, dir); !errors.Is(err, vmruntime.ErrUnsupported) || calls.saves != 0 || pausedFlag(v) {
@@ -271,6 +276,7 @@ func TestMemoryStatePauseIsOptional(t *testing.T) {
 }
 
 func TestMemoryStateNeedsAMachineIdentifier(t *testing.T) {
+	t.Parallel()
 	r, v, spec, dir, calls := newStateTestRuntime(t, ownsandv1.GuestOs_GUEST_OS_MACOS, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	v.machineID = nil
 	if _, err := r.PauseToMemoryState(t.Context(), v, dir); err != nil {

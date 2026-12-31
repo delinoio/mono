@@ -28,6 +28,7 @@ func devProfile() *Profile {
 }
 
 func TestValidateAcceptsValidProfiles(t *testing.T) {
+	t.Parallel()
 	if err := Validate(devProfile()); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +53,7 @@ func TestValidateAcceptsValidProfiles(t *testing.T) {
 }
 
 func TestValidateResourceLimits(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		mutate func(*Resources)
@@ -96,6 +98,7 @@ func TestValidateResourceLimits(t *testing.T) {
 // TestValidateDurationBoundaries uses millisecond offsets, so a comparison
 // that truncates a duration to whole seconds fails.
 func TestValidateDurationBoundaries(t *testing.T) {
+	t.Parallel()
 	const (
 		waitErr = "invalid_argument: invalid max_queue_wait: must be greater than zero and at most 24h0m0s"
 		ttlErr  = "invalid_argument: invalid ttl: invalid max_ttl: must be at most 7 days"
@@ -138,6 +141,7 @@ func TestValidateDurationBoundaries(t *testing.T) {
 }
 
 func TestValidateRejects(t *testing.T) {
+	t.Parallel()
 	for name, mutate := range map[string]func(p *Profile){
 		"empty name":            func(p *Profile) { p.Name = "" },
 		"upper case name":       func(p *Profile) { p.Name = "Linux" },
@@ -188,6 +192,7 @@ func TestValidateRejects(t *testing.T) {
 }
 
 func TestWindowsGuestRejected(t *testing.T) {
+	t.Parallel()
 	const want = "WINDOWS runner profiles are not supported yet"
 	for name, mutate := range map[string]func(*Profile){
 		"base image": func(p *Profile) { p.GuestOS, p.BaseImage, p.WorkspacePath = windows, windows, `C:\work` },
@@ -222,6 +227,7 @@ func TestWindowsGuestRejected(t *testing.T) {
 }
 
 func TestWorkspacePaths(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		guest sandrunv1.GuestOs
 		path  string
@@ -359,6 +365,7 @@ func workspacePathOfLength(prefix, sep string, total, final int) string {
 // final-segment case stays under the total limit, so removing either clause
 // fails its own cases.
 func TestWorkspacePathByteLimits(t *testing.T) {
+	t.Parallel()
 	const (
 		totalLimit        = 1024
 		macOSTotalLimit   = 959
@@ -425,6 +432,7 @@ func macOSSyncWorkspacePath(leaf string) string {
 // workspace of 959 UTF-8 bytes is valid, 960 bytes returns invalid_argument
 // for workspace_path that names the limit, and Linux keeps 1,024 bytes.
 func TestValidateMacOSWorkspacePathLimit(t *testing.T) {
+	t.Parallel()
 	// The 9 ASCII bytes and "é" are 11 bytes but 10 UTF-16 code units and 10
 	// code points, so 960 bytes distinguishes bytes from the other units.
 	leaf959 := strings.Repeat("l", 10)
@@ -480,6 +488,7 @@ func TestValidateMacOSWorkspacePathLimit(t *testing.T) {
 // workspace_path, and a 255-unit parent and the final component limit are
 // unchanged.
 func TestValidateMacOSWorkspaceParentLimit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		guest sandrunv1.GuestOs
@@ -517,6 +526,7 @@ func TestValidateMacOSWorkspaceParentLimit(t *testing.T) {
 // workspace_path, and a 255-byte parent, the final component limit and the
 // limits of the other guest OSes are unchanged.
 func TestValidateLinuxWorkspaceParentLimit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		guest sandrunv1.GuestOs
@@ -557,6 +567,7 @@ func TestValidateLinuxWorkspaceParentLimit(t *testing.T) {
 }
 
 func TestWindowsGuestCheckedBeforeOtherFields(t *testing.T) {
+	t.Parallel()
 	const want = "WINDOWS runner profiles are not supported yet"
 	for name, mutate := range map[string]func(*Profile){
 		"invalid name":     func(p *Profile) { p.Name = "Not Kebab" },
@@ -578,6 +589,7 @@ func TestWindowsGuestCheckedBeforeOtherFields(t *testing.T) {
 }
 
 func TestCheckGuestOS(t *testing.T) {
+	t.Parallel()
 	if err := DefaultRules().CheckGuestOS(windows); err == nil || !strings.Contains(err.Error(), "Select LINUX or MACOS and a matching source.") {
 		t.Errorf("WINDOWS under the production rules: %v", err)
 	}

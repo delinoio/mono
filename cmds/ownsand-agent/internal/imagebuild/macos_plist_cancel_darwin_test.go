@@ -159,7 +159,7 @@ func buildThroughProvisioning(ctx context.Context, t *testing.T, host *plistHost
 }
 
 //nolint:paralleltest // Not parallel: the test replaces the package-level runTool and plutilPath seams.
-func TestPlistConversionInterruptedByBuildContext(t *testing.T) {
+func TestPlistConversionInterruptedByBuildContext(t *testing.T) { //nolint:paralleltest // Not parallel: useConverter changes the process environment.
 	detachErr := errors.New("resource busy")
 	for _, tc := range []struct {
 		name      string
@@ -228,7 +228,7 @@ func TestPlistConversionInterruptedByBuildContext(t *testing.T) {
 }
 
 //nolint:paralleltest // Not parallel: the test replaces the package-level runTool and plutilPath seams.
-func TestPlistConversionCanceledBeforeStart(t *testing.T) {
+func TestPlistConversionCanceledBeforeStart(t *testing.T) { //nolint:paralleltest // Not parallel: useConverter changes the process environment.
 	started := useConverter(t, blockingConverter)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -242,7 +242,7 @@ func TestPlistConversionCanceledBeforeStart(t *testing.T) {
 }
 
 //nolint:paralleltest // Not parallel: the test replaces the package-level runTool and plutilPath seams.
-func TestPlistConversionFailureWithActiveContext(t *testing.T) {
+func TestPlistConversionFailureWithActiveContext(t *testing.T) { //nolint:paralleltest // Not parallel: useConverter changes the process environment.
 	useConverter(t, failingConverter)
 	_, err := buildThroughProvisioning(t.Context(), t, &plistHost{t: t})
 	var exitErr *exec.ExitError
@@ -257,7 +257,7 @@ func TestPlistConversionFailureWithActiveContext(t *testing.T) {
 // TestPlistConversionWithPlutil runs the real converter of the host.
 //
 //nolint:paralleltest // Not parallel: the test replaces the package-level runTool seam.
-func TestPlistConversionWithPlutil(t *testing.T) {
+func TestPlistConversionWithPlutil(t *testing.T) { //nolint:paralleltest // Not parallel: replaces runTool.
 	original := runTool
 	t.Cleanup(func() { runTool = original })
 	runTool = func(context.Context, string, ...string) ([]byte, error) { return []byte(apfsListPlist), nil }

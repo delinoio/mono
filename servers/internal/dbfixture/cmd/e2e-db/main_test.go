@@ -54,7 +54,7 @@ func assertEmpty(t *testing.T, dir string) {
 	}
 }
 
-func TestLeaseRemovesPassfileAfterFailedConnection(t *testing.T) {
+func TestLeaseRemovesPassfileAfterFailedConnection(t *testing.T) { //nolint:paralleltest // Not parallel: setLeaseEnv changes the process environment.
 	// A port that refuses connections: bind one and close it.
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -74,7 +74,7 @@ func TestLeaseRemovesPassfileAfterFailedConnection(t *testing.T) {
 	assertEmpty(t, tmp)
 }
 
-func TestLeaseRemovesPassfileAfterUse(t *testing.T) {
+func TestLeaseRemovesPassfileAfterUse(t *testing.T) { //nolint:paralleltest // Not parallel: setLeaseEnv changes the process environment.
 	// It borrows the URL of accounts-api, as the dbfixture tests do.
 	raw := dbfixture.Fixture{EnvVar: "ACCOUNTS_TEST_DATABASE_URL"}.AdminURL(t)
 	admin, err := url.Parse(raw)

@@ -13,6 +13,7 @@ import (
 )
 
 func TestLimits(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	l := NewLimits(func() time.Time { return now })
 	check := func(err error, ok bool) {

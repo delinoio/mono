@@ -49,6 +49,7 @@ func writeFixture(t *testing.T, dir string) (src, dst string) {
 // right after it observes the first failed rename, so it needs a retry to
 // succeed: a Replace that makes one attempt fails it.
 func TestReplaceRetriesWhileReaderHoldsFile(t *testing.T) {
+	t.Parallel()
 	src, dst := writeFixture(t, t.TempDir())
 	h := openHeld(t, dst)
 	released := false
@@ -86,6 +87,7 @@ func TestReplaceRetriesWhileReaderHoldsFile(t *testing.T) {
 // A reader that never closes makes ReplaceContext fail after the budget, with a
 // transient error, and keeps the old content.
 func TestReplaceGivesUpOnStuckReader(t *testing.T) {
+	t.Parallel()
 	src, dst := writeFixture(t, t.TempDir())
 	h := openHeld(t, dst)
 	defer windows.CloseHandle(h)
@@ -109,6 +111,7 @@ func TestReplaceGivesUpOnStuckReader(t *testing.T) {
 
 // A budget of zero makes one attempt.
 func TestReplaceZeroBudgetFailsAtOnce(t *testing.T) {
+	t.Parallel()
 	src, dst := writeFixture(t, t.TempDir())
 	h := openHeld(t, dst)
 	defer windows.CloseHandle(h)
@@ -124,6 +127,7 @@ func TestReplaceZeroBudgetFailsAtOnce(t *testing.T) {
 
 // WriteFile removes its temporary file when the replace fails.
 func TestWriteFileStuckReaderLeavesNoTemporaryFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "p")
 	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
@@ -146,6 +150,7 @@ func TestWriteFileStuckReaderLeavesNoTemporaryFile(t *testing.T) {
 // temporary file from the Replace hook, so it is the source of the rename and
 // not the destination, and it stays open until WriteFile has returned.
 func TestWriteFileReportsTemporaryFileHeldWithoutDeleteSharing(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "p")
 	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
@@ -198,6 +203,7 @@ func TestWriteFileReportsTemporaryFileHeldWithoutDeleteSharing(t *testing.T) {
 // temporary file without FILE_SHARE_DELETE. The *os.LinkError of the rename
 // names the temporary file, and the returned message must not.
 func TestWriteFileOmitsTemporaryPathWhenRenameAndRemovalFail(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "p")
 	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {

@@ -93,6 +93,7 @@ while [ ! -e "$REFRESH_RELEASE" ]; do /bin/sleep 0.05; done
 }
 
 func TestRunCancelsRefreshWaitingForDirectApply(t *testing.T) {
+	t.Parallel()
 	m, _ := newFakeManager(t)
 	useRealRefresh(m)
 	mustAttach(t, m, "sandbox-a")
@@ -329,6 +330,7 @@ func (p *refreshStandIn) finish(t *testing.T) {
 }
 
 func TestKillRefreshHolderSignalsOnlyItsHolder(t *testing.T) {
+	t.Parallel()
 	pidFile := filepath.Join(t.TempDir(), "holder.pid")
 	marker := refreshHolderEnv + "=" + pidFile
 	kill := func(t *testing.T, pid int, want refreshHolderOutcome) {

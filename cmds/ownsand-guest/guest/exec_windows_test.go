@@ -748,7 +748,7 @@ const (
 // cleanups and for a command that ended before its timeout.
 //
 //nolint:paralleltest // Not parallel: replaces the package-level tree calls.
-func TestExecTimeoutCleanupDiagnostics(t *testing.T) {
+func TestExecTimeoutCleanupDiagnostics(t *testing.T) { //nolint:paralleltest // Not parallel: replaces nativeTreeOps.
 	denied := func(uint32, uint32) (windows.Handle, error) { return 0, windows.ERROR_ACCESS_DENIED }
 	failJob := func(windows.Handle) error { return errors.New("injected job termination failure") }
 	failAssign := func(_, _ windows.Handle) error { return errors.New("injected assignment failure") }
@@ -833,7 +833,7 @@ func TestExecTimeoutCleanupDiagnostics(t *testing.T) {
 // it.
 //
 //nolint:paralleltest // Not parallel: replaces the package-level tree calls.
-func TestExecTimeoutWithStalledFallback(t *testing.T) {
+func TestExecTimeoutWithStalledFallback(t *testing.T) { //nolint:paralleltest // Not parallel: replaces nativeTreeOps.
 	const window = 300 * time.Millisecond
 	release := make(chan struct{})
 	var mu sync.Mutex
@@ -898,7 +898,7 @@ func TestExecTimeoutWithStalledFallback(t *testing.T) {
 // is a start failure and leaves no process.
 //
 //nolint:paralleltest // Not parallel: replaces the package-level tree calls.
-func TestExecReportsFailedResume(t *testing.T) {
+func TestExecReportsFailedResume(t *testing.T) { //nolint:paralleltest // Not parallel: replaces nativeTreeOps.
 	var pid uint32
 	replaceTreeOps(t, func(o *treeOps) {
 		o.resume = func(p uint32) error {
@@ -1018,7 +1018,7 @@ func TestExecTimeoutEndsOrphanedDescendant(t *testing.T) {
 // it.
 //
 //nolint:paralleltest // Not parallel: replaces the package-level tree calls.
-func TestExecTimeoutEndsDescendantWhenCommandExitsDuringCleanup(t *testing.T) {
+func TestExecTimeoutEndsDescendantWhenCommandExitsDuringCleanup(t *testing.T) { //nolint:paralleltest // Not parallel: replaces nativeTreeOps.
 	var command windows.Handle
 	replaceTreeOps(t, func(o *treeOps) {
 		terminate := o.terminateJob

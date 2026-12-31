@@ -15,6 +15,7 @@ import (
 const tenant = "https://login.example.test"
 
 func TestStaticAssets(t *testing.T) {
+	t.Parallel()
 	h := Handler(http.NotFoundHandler(), tenant, "mobile")
 	for name, mime := range types {
 		t.Run(name, func(t *testing.T) {
@@ -59,6 +60,7 @@ type forbiddenUpload struct{}
 func (forbiddenUpload) Read([]byte) (int, error) { panic("unexpected share body read") }
 
 func TestCaptureBoundary(t *testing.T) {
+	t.Parallel()
 	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
 	h := Handler(api, tenant, "mobile")
 	w := httptest.NewRecorder()

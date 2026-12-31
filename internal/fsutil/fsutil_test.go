@@ -18,6 +18,7 @@ import (
 )
 
 func TestCopyTreeAndTarRoundTrip(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	src := t.TempDir()
 	name := strings.Repeat("f", 110) // A long name requires a PAX header.
@@ -173,6 +174,7 @@ func assertEntries(t *testing.T, dir string, want ...string) {
 }
 
 func TestCopyTreeContextStopsWhenCanceledAfterWalk(t *testing.T) {
+	t.Parallel()
 	src := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(src, "a", "b"), 0o755); err != nil {
 		t.Fatal(err)
@@ -278,6 +280,7 @@ func TestCheckStoppedInsideFile(t *testing.T) {
 }
 
 func TestCopyTreeContextStopsWhenCanceled(t *testing.T) {
+	t.Parallel()
 	const content = "alpha"
 	const perm = 0o640
 	src := t.TempDir()
@@ -363,6 +366,7 @@ func TestCopyTreeContextStopsWhenCanceled(t *testing.T) {
 }
 
 func TestReadTarRejectsEscapes(t *testing.T) {
+	t.Parallel()
 	for _, hdr := range []*tar.Header{
 		{Name: "../evil", Typeflag: tar.TypeReg, Mode: 0o644},
 		{Name: "link", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"},
@@ -418,6 +422,7 @@ func requireSymlinks(t *testing.T) {
 }
 
 func TestReadTarRejectsChainedSymlinkEscape(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "restore")
@@ -454,6 +459,7 @@ func TestReadTarRejectsChainedSymlinkEscape(t *testing.T) {
 }
 
 func TestReadTarRejectsDirectoryBelowEscapingLink(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "restore")
@@ -544,6 +550,7 @@ func requireLinkInside(t *testing.T, dir, name string) {
 }
 
 func TestRecoverStatReturnsPanicAsError(t *testing.T) {
+	t.Parallel()
 	_, err := recoverStat(func() (fs.FileInfo, error) {
 		var parts []string
 		_ = parts[1] // index out of range, like os.doInRoot on Windows
@@ -558,6 +565,7 @@ func TestRecoverStatReturnsPanicAsError(t *testing.T) {
 }
 
 func TestReadTarStopsOnRootLinkPanic(t *testing.T) {
+	t.Parallel()
 	archive := buildTar(t, []tarEntry{
 		{hdr: tar.Header{Name: "first", Typeflag: tar.TypeReg, Mode: 0o600}, data: "contents"},
 		{hdr: tar.Header{Name: "link", Typeflag: tar.TypeSymlink, Linkname: "first"}},
@@ -592,6 +600,7 @@ func TestReadTarStopsOnRootLinkPanic(t *testing.T) {
 }
 
 func TestRecoverStatKeepsStatResult(t *testing.T) {
+	t.Parallel()
 	want := fs.ErrNotExist
 	if _, err := recoverStat(func() (fs.FileInfo, error) { return nil, want }); !errors.Is(err, want) {
 		t.Fatalf("error changed: %v", err)
@@ -606,6 +615,7 @@ func TestRecoverStatKeepsStatResult(t *testing.T) {
 }
 
 func TestReadTarRejectsChainedLinkWithNothingWrittenThroughIt(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	parent, dir := restoreBelowSecret(t)
 	// "b" passes the lexical check, because "a/.." cleans to ".", but "a"
@@ -630,6 +640,7 @@ func TestReadTarRejectsChainedLinkWithNothingWrittenThroughIt(t *testing.T) {
 }
 
 func TestReadTarRejectsChainedLinkVariants(t *testing.T) {
+	t.Parallel()
 	deep := strings.Repeat("a/", 25) + strings.Repeat("../", 25)
 	tests := []struct {
 		name    string
@@ -694,6 +705,7 @@ func TestReadTarRejectsChainedLinkVariants(t *testing.T) {
 }
 
 func TestReadTarRejectsLinkThatLaterBecomesChained(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	parent, dir := restoreBelowSecret(t)
 	// "missing" does not exist when "b" is created, so a check at creation
@@ -716,6 +728,7 @@ func TestReadTarRejectsLinkThatLaterBecomesChained(t *testing.T) {
 }
 
 func TestReadTarAcceptsChainedLinkInsideTheRoot(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	parent, dir := restoreBelowSecret(t)
 	// "a/.." is the root here, because "a" is a link to the directory "sub"
@@ -739,6 +752,7 @@ func TestReadTarAcceptsChainedLinkInsideTheRoot(t *testing.T) {
 }
 
 func TestReadTarAcceptsLinkThroughARegularFile(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	dir := t.TempDir()
 	// A link below a regular file resolves to nothing and stays allowed
@@ -753,6 +767,7 @@ func TestReadTarAcceptsLinkThroughARegularFile(t *testing.T) {
 }
 
 func TestReadTarAcceptsConfinedLinks(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	dir := t.TempDir()
 	buf := buildTar(t, []tarEntry{
@@ -780,6 +795,7 @@ func TestReadTarAcceptsConfinedLinks(t *testing.T) {
 }
 
 func TestTarRoundTripDirectoryLinkOrder(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	src := t.TempDir()
 	const targetDir = "m-target"
@@ -822,6 +838,7 @@ func TestTarRoundTripDirectoryLinkOrder(t *testing.T) {
 }
 
 func TestReadTarRejectsAbsoluteLookingLink(t *testing.T) {
+	t.Parallel()
 	for _, link := range []string{"/etc", "/etc/passwd", "a/../../x", "//server/share/x"} {
 		buf := buildTar(t, []tarEntry{
 			{hdr: tar.Header{Name: "l", Typeflag: tar.TypeSymlink, Linkname: link}},
@@ -848,6 +865,7 @@ var windowsPathForms = []string{
 }
 
 func TestReadTarWindowsPathFormLinks(t *testing.T) {
+	t.Parallel()
 	for _, link := range windowsPathForms {
 		t.Run(link, func(t *testing.T) {
 			buf := buildTar(t, []tarEntry{
@@ -875,6 +893,7 @@ func TestReadTarWindowsPathFormLinks(t *testing.T) {
 }
 
 func TestReadTarWindowsPathFormNames(t *testing.T) {
+	t.Parallel()
 	for _, name := range windowsPathForms {
 		t.Run(name, func(t *testing.T) {
 			buf := buildTar(t, []tarEntry{
@@ -903,6 +922,7 @@ func TestReadTarWindowsPathFormNames(t *testing.T) {
 }
 
 func TestConfinedLinkTarget(t *testing.T) {
+	t.Parallel()
 	windows := runtime.GOOS == "windows"
 	for _, tc := range []struct {
 		name, link string
@@ -1116,6 +1136,7 @@ func TestWriteTarContextStopsDuringFinalization(t *testing.T) {
 }
 
 func TestWriteTarContextStopsInsideALargeFile(t *testing.T) {
+	t.Parallel()
 	src := t.TempDir()
 	const size = 64 << 20
 	f, err := os.Create(filepath.Join(src, "big"))
@@ -1140,6 +1161,7 @@ func TestWriteTarContextStopsInsideALargeFile(t *testing.T) {
 }
 
 func TestWriteTarContextStopsBeforeTheFirstEntry(t *testing.T) {
+	t.Parallel()
 	src := t.TempDir()
 	if err := os.WriteFile(filepath.Join(src, "f"), []byte("x"), 0o600); err != nil {
 		t.Fatalf("write fixture file: %v", err)
@@ -1156,6 +1178,7 @@ func TestWriteTarContextStopsBeforeTheFirstEntry(t *testing.T) {
 }
 
 func TestCopyContext(t *testing.T) {
+	t.Parallel()
 	const chunk = 32 << 10
 	source := append(bytes.Repeat([]byte{1, 2, 3}, chunk), 4, 5, 6, 7, 8)
 	t.Run("copies the full stream", func(t *testing.T) {
@@ -1206,6 +1229,7 @@ func (c *cancelAfterReader) Read(p []byte) (int, error) {
 }
 
 func TestReadTarContextStopsInsideALargeFile(t *testing.T) {
+	t.Parallel()
 	src := t.TempDir()
 	const size = 64 << 20
 	f, err := os.Create(filepath.Join(src, "big"))
@@ -1236,6 +1260,7 @@ func TestReadTarContextStopsInsideALargeFile(t *testing.T) {
 }
 
 func TestReadTarContextStopsBeforeTheFirstEntry(t *testing.T) {
+	t.Parallel()
 	const fixtureName = "f"
 	const fixtureContent = "x"
 	src := t.TempDir()
@@ -1277,6 +1302,7 @@ func TestReadTarContextStopsBeforeTheFirstEntry(t *testing.T) {
 }
 
 func TestTarRoundTripKeepsLinks(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	src := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(src, "d"), 0o755); err != nil {

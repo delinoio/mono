@@ -14,6 +14,7 @@ import (
 // bare error from the SDK, because no request was sent. The command must still
 // exit as interrupted and offer no attach command.
 func TestFinishExecInterruptedBeforeStart(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	a := &app{}

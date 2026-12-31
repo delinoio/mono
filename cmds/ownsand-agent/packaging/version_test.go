@@ -10,6 +10,7 @@ import (
 )
 
 func TestRepairChecksPendingAndInstalledVersions(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, status, installed, pending, executable string
 		existing, allowed                            bool

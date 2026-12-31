@@ -33,6 +33,7 @@ func countAcceptedInputs(h *harness, id string) int {
 // backup interval is one hour: only a notification can deliver the last
 // input.
 func TestInboxWatchRetriesAfterTransientNotifyErrors(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	var logs syncBuffer
 	h.cfg.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
@@ -90,6 +91,7 @@ func TestInboxWatchRetriesAfterTransientNotifyErrors(t *testing.T) {
 // the first notification start after that. Both errors are transient: the
 // bridge keeps polling and attaches the notifications later.
 func TestInboxWatchRecoversAfterTransientErrorsFollowingALoss(t *testing.T) {
+	t.Parallel()
 	// Workaround scope: Windows only. See
 	// TestInboxRecoversAfterTheWatchedDirectoryIsReplaced.
 	if runtime.GOOS == "windows" {

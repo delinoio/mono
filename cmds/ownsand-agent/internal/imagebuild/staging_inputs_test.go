@@ -16,7 +16,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 )
 
-func TestMacOSStagingProtectsSelectedInputs(t *testing.T) {
+func TestMacOSStagingProtectsSelectedInputs(t *testing.T) { //nolint:paralleltest // Not parallel: t.Chdir changes the working directory.
 	const contents = "selected input"
 	const stale = "stale staging marker"
 	for _, tc := range []struct {
@@ -145,6 +145,7 @@ func stageTestLink(t *testing.T, target, link string) string {
 // The Windows build clears staging before it reads the ISO, so a --iso path
 // that uses staging must stop the build with the ISO, links and targets intact.
 func TestWindowsStagingProtectsISO(t *testing.T) {
+	t.Parallel()
 	const contents = "windows iso"
 	const stale = "stale staging marker"
 	for _, tc := range []struct {
@@ -213,7 +214,7 @@ func TestWindowsStagingProtectsISO(t *testing.T) {
 // Publication removes the installed image, its backup and the recovery
 // directory after the exchange, so an explicit --ipsw inside any of them must stop the build before staging
 // changes and before the installed image is replaced.
-func TestMacOSReplacedImageProtectsIPSW(t *testing.T) {
+func TestMacOSReplacedImageProtectsIPSW(t *testing.T) { //nolint:paralleltest // Not parallel: t.Chdir changes the working directory.
 	const contents = "operator restore image"
 	const stale = "stale staging marker"
 	for _, tc := range []struct {
@@ -364,6 +365,7 @@ func TestMacOSReplacedImageProtectsIPSW(t *testing.T) {
 // Publication removes the installed Windows image and its backup, so an
 // explicit --iso inside either one must stop the build before staging changes.
 func TestWindowsReplacedImageProtectsISO(t *testing.T) {
+	t.Parallel()
 	const contents = "operator ISO"
 	const stale = "stale staging marker"
 	for _, tc := range []struct {

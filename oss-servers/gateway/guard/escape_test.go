@@ -26,6 +26,7 @@ func frames(t *testing.T, shape func(string) any, fragments ...string) []byte {
 }
 
 func TestEscapedToolArguments(t *testing.T) {
+	t.Parallel()
 	name := Policy{Rules: []Rule{{ID: "name", Pattern: "홍길동", Action: Block}}}
 	link := Policy{Rules: []Rule{{ID: "link", Pattern: "https://internal", Action: Block}}}
 	payloads := func(arguments string) [][]byte {
@@ -100,6 +101,7 @@ func TestEscapedToolArguments(t *testing.T) {
 // Masking rewrites the document in one spelling, which must still decode to the
 // same values outside the masked text.
 func TestMaskedToolArgumentsKeepOtherValues(t *testing.T) {
+	t.Parallel()
 	arguments := `{"to":"x\u0040example.com","q":"\" \\u0040 \u0022 \u005c \u000a \u001b \ud83d\ude00"}`
 	quoted, err := json.Marshal(arguments)
 	if err != nil {

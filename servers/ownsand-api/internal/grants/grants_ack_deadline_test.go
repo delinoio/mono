@@ -16,6 +16,7 @@ const rejectedLimit = ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_REJECTED_GRA
 // window it installs the grant, at or after it removes the grant, because
 // Admittable would reject the installed grant at once.
 func TestAckAdmissionDeadline(t *testing.T) {
+	t.Parallel()
 	const window = Lifetime + AdmissionTolerance
 	cases := []struct {
 		name      string
@@ -76,6 +77,7 @@ func TestAckAdmissionDeadline(t *testing.T) {
 // the acknowledged result: a limit rejection after the deadline is still an
 // ordinary removal, not a capacity rejection.
 func TestAckAfterDeadlineIgnoresResult(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	g, _, _ := r.Reserve(req("a", "u", "op"), newID)
@@ -90,6 +92,7 @@ func TestAckAfterDeadlineIgnoresResult(t *testing.T) {
 // that is acknowledged after its deadline: the predecessor stays registered
 // and loses its pending-successor link, so it can be replaced again.
 func TestAckAfterDeadlineReleasesReplacementLink(t *testing.T) {
+	t.Parallel()
 	c := &clock{t: time.Unix(1000, 0)}
 	r := New(c.now)
 	pred, succ := installedWithReplacement(t, r)
@@ -135,6 +138,7 @@ func (c *scriptedClock) now() time.Time {
 // grant twice: the registry decides expiry and sweeping with one reading, and
 // stops processing a grant that the sweep removed.
 func TestAckAcrossAdmissionDeadlineCompletesOnce(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"clock reaches the deadline inside the call", "call starts at the deadline"} {
 		t.Run(name, func(t *testing.T) {
 			c := &scriptedClock{base: time.Unix(1000, 0)}

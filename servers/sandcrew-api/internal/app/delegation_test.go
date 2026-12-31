@@ -26,6 +26,7 @@ func actingFor[T any](user string, msg *T) *connect.Request[T] {
 }
 
 func TestDelegatedAuthentication(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := t.Context()
 	workflow := e.delegate("workflow", auth.DelegatedScope)
@@ -56,6 +57,7 @@ func TestDelegatedAuthentication(t *testing.T) {
 }
 
 func TestDelegatedSessionOwnership(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	ctx := t.Context()
 	workflow := e.delegate("workflow", auth.DelegatedScope)
@@ -113,6 +115,7 @@ func TestDelegatedSessionOwnership(t *testing.T) {
 }
 
 func TestReadOnlyDelegation(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	ctx := t.Context()
 	lino := e.delegate("lino", auth.ReadOnlyScope)
@@ -142,6 +145,7 @@ func TestReadOnlyDelegation(t *testing.T) {
 }
 
 func TestDelegatedCreationRecovery(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	ctx := t.Context()
 	e.fake.After("CreateDevSession", lost)
@@ -171,6 +175,7 @@ func TestDelegatedCreationRecovery(t *testing.T) {
 }
 
 func TestDelegatedCancellationByRequest(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	ctx := t.Context()
 	lino := e.delegate("lino", auth.ReadOnlyScope)
@@ -205,6 +210,7 @@ func TestDelegatedCancellationByRequest(t *testing.T) {
 }
 
 func TestCancelPendingDelegatedCreation(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	ctx := t.Context()
 	lino := e.delegate("lino", auth.ReadOnlyScope)
@@ -233,6 +239,7 @@ func TestCancelPendingDelegatedCreation(t *testing.T) {
 }
 
 func TestDelegatedPauseAndDelete(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	ctx := t.Context()
 	e.fake.Auto(true, false, false)
@@ -290,6 +297,7 @@ func TestDelegatedPauseAndDelete(t *testing.T) {
 }
 
 func TestDelegatedSessionSecrets(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	ctx := t.Context()
 	workflow := e.delegate("workflow", auth.DelegatedScope)

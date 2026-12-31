@@ -17,6 +17,7 @@ import (
 )
 
 func TestSurvivingVMIsStoppedAtStart(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.restart() // same runtime: the VM survived
@@ -29,6 +30,7 @@ func TestSurvivingVMIsStoppedAtStart(t *testing.T) {
 }
 
 func TestLostVM(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.stopVM(id)
@@ -76,6 +78,7 @@ func (e *env) loseVMWithFailedEnd(id string) {
 // failed (the record stays in DELETING with LOST_ON_DEVICE) ends FAILED with
 // LOST_ON_DEVICE at the next start, not DELETED.
 func TestRestartEndsLostVMAsFailedAfterFailedEnd(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.loseVMWithFailedEnd(id)
@@ -111,6 +114,7 @@ func TestRestartEndsLostVMAsFailedAfterFailedEnd(t *testing.T) {
 // whose first end failed as FAILED/LOST_ON_DEVICE at a later Tick, without a
 // passed deadline, and notifies the exec tracker exactly once.
 func TestTickRetriesFailedEndOfLostVM(t *testing.T) {
+	t.Parallel()
 	e, ends := newTickEndEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.loseVMWithFailedEnd(id)
@@ -145,6 +149,7 @@ func TestTickRetriesFailedEndOfLostVM(t *testing.T) {
 // wins over the recorded LOST_ON_DEVICE of a failed end, at a Tick and at a
 // restart.
 func TestFailedEndOfLostVMKeepsDeadlineWinning(t *testing.T) {
+	t.Parallel()
 	for _, restart := range []bool{false, true} {
 		e := newEnv(t)
 		id := e.create(5*time.Minute, 2*time.Hour).GetSandboxId()
@@ -163,6 +168,7 @@ func TestFailedEndOfLostVMKeepsDeadlineWinning(t *testing.T) {
 }
 
 func TestFailedEndOfPausedLostVMIgnoresIdleDeadline(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		elapsed   time.Duration
@@ -209,6 +215,7 @@ func TestFailedEndOfPausedLostVMIgnoresIdleDeadline(t *testing.T) {
 }
 
 func TestRestartLegacyFailedEndOfPausedLostVM(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e := newEnv(t)
 	id := e.create(5*time.Minute, time.Hour).GetSandboxId()
@@ -239,6 +246,7 @@ func TestRestartLegacyFailedEndOfPausedLostVM(t *testing.T) {
 // TestRestartEndsFailedCallerDeleteAsDeleted checks that a DELETING record
 // with a caller or TTL reason still ends DELETED with that reason at a start.
 func TestRestartEndsFailedCallerDeleteAsDeleted(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	caller := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.failCallerDelete(caller, false)
@@ -268,6 +276,7 @@ func TestRestartEndsFailedCallerDeleteAsDeleted(t *testing.T) {
 // bookkeeping still reports a running exec and the exit watcher has not claimed
 // the teardown.
 func TestExitedVMKeepsExpiredIdleDeadline(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		touch bool
@@ -345,6 +354,7 @@ func (e *env) loseVMWithFailedSave(id string) (restore func()) {
 // the TTL end reason of a deadline that passed meanwhile and LOST_ON_DEVICE
 // otherwise, without a second runtime Delete or exec notification.
 func TestFailedSaveOfLostVMEndRecordsPassedDeadline(t *testing.T) {
+	t.Parallel()
 	const (
 		failed  = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
 		deleted = ownsandv1.SandboxState_SANDBOX_STATE_DELETED

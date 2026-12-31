@@ -28,6 +28,7 @@ func openCode(rolling, weekly, monthly string) string {
 }
 
 func TestOpenCodeGo(t *testing.T) {
+	t.Parallel()
 	later := time.Now().Add(3 * time.Hour).UTC().Truncate(time.Millisecond)
 	meter := func(status, percent string, at time.Time) string {
 		return fmt.Sprintf(`{"status":%q,"percent":%s,"resetsAt":%q}`, status, percent, at.Format("2006-01-02T15:04:05.000Z"))
@@ -77,6 +78,7 @@ func TestOpenCodeGo(t *testing.T) {
 }
 
 func TestMiniMaxPlan(t *testing.T) {
+	t.Parallel()
 	end := time.Now().Add(4 * time.Hour).UnixMilli()
 	body := func(code, interval, weekly int, percent string) string {
 		return fmt.Sprintf(`{"model_remains":[{"model_name":"general","current_interval_used_percent":%q,"current_interval_status":%d,"end_time":%d,"current_weekly_used_percent":"19%%","current_weekly_status":%d,"weekly_end_time":%d}],"base_resp":{"status_code":%d}}`, percent, interval, end, weekly, end, code)

@@ -13,6 +13,7 @@ import (
 )
 
 func TestLLMsTextNeedsNoSignIn(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/llms.txt", nil)
 	// Without a database and a validator, the route must not touch them.

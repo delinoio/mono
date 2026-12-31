@@ -32,6 +32,7 @@ func (f *fakeTx) Rollback(context.Context) error {
 }
 
 func TestRunKeepsAStartedCommitAfterCancellation(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	tx := &fakeTx{commit: func(commit context.Context) error {
@@ -50,6 +51,7 @@ func TestRunKeepsAStartedCommitAfterCancellation(t *testing.T) {
 }
 
 func TestRunRollsBackWithoutACommit(t *testing.T) {
+	t.Parallel()
 	failed := errors.New("statement failed")
 	for name, test := range map[string]struct {
 		cancel bool

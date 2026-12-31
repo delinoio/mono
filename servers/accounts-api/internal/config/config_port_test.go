@@ -8,6 +8,7 @@ import (
 )
 
 func TestLoadRejectsOutOfRangeLogtoPorts(t *testing.T) {
+	t.Parallel()
 	for _, env := range []string{EnvLogtoIssuer, EnvLogtoManagementEndpoint} {
 		for name, value := range map[string]string{
 			"just above the range":    "https://127.0.0.1:65536/oidc",
@@ -35,6 +36,7 @@ func TestLoadRejectsOutOfRangeLogtoPorts(t *testing.T) {
 }
 
 func TestLoadAcceptsLogtoPortsInRange(t *testing.T) {
+	t.Parallel()
 	for _, env := range []string{EnvLogtoIssuer, EnvLogtoManagementEndpoint} {
 		for name, tc := range map[string]struct{ value, want string }{
 			"no port":                {"https://tenant.logto.app/oidc", "https://tenant.logto.app/oidc"},

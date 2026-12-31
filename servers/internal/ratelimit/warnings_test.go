@@ -12,6 +12,7 @@ import (
 // key every 10 seconds, at most 4096 keys, and no warning for a new key while
 // the state is full.
 func TestWarnings(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	var w Warnings

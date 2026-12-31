@@ -28,6 +28,7 @@ func packLinks(t *testing.T, links [][2]string) (*bytes.Buffer, string, error) {
 }
 
 func TestWriteTarRejectsLinksThatImportCannotResolve(t *testing.T) {
+	t.Parallel()
 	// A chain of more links than os.Root follows.
 	deep := [][2]string{{"l00", "l01"}, {"l01", "l02"}, {"l02", "l03"}, {"l03", "l04"}, {"l04", "l05"},
 		{"l05", "l06"}, {"l06", "l07"}, {"l07", "l08"}, {"l08", "l09"}, {"l09", "l10"}, {"l10", "end"}}
@@ -68,6 +69,7 @@ func TestWriteTarRejectsLinksThatImportCannotResolve(t *testing.T) {
 }
 
 func TestWriteTarKeepsLinksThatImportAccepts(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	src := t.TempDir()
 	if err := os.Mkdir(filepath.Join(src, "sub"), 0o755); err != nil {
@@ -106,6 +108,7 @@ func TestWriteTarKeepsLinksThatImportAccepts(t *testing.T) {
 }
 
 func TestWriteTarResolvesLinksThroughADirectoryWithoutSearchPermission(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix directory permissions")
 	}

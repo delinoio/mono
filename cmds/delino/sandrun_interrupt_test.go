@@ -62,6 +62,7 @@ func startSandRun(t *testing.T, cmd *exec.Cmd) <-chan struct{} {
 }
 
 func TestFirstInterruptCancelsMCPTransfer(t *testing.T) {
+	t.Parallel()
 	started, canceled := make(chan struct{}), make(chan struct{})
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != sandrunv1connect.DevSessionServiceGetDevSessionProcedure {
@@ -137,6 +138,7 @@ func TestFirstInterruptCancelsMCPTransfer(t *testing.T) {
 // TestFirstInterruptEndsMCPWithBlockedStdout keeps the read end of stdout open
 // without reading it, so a response write blocks on the full pipe.
 func TestFirstInterruptEndsMCPWithBlockedStdout(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(srv.Close)
 	cmd := sandRunCommand(t, srv.URL, "mcp", "--org", "fixture-org")
@@ -205,6 +207,7 @@ func TestFirstInterruptEndsMCPWithBlockedStdout(t *testing.T) {
 // reading. The server must stop the blocked write, cancel the active transfer
 // and exit with status 0 without an interrupt.
 func TestInputEOFEndsMCPWithBlockedStdout(t *testing.T) {
+	t.Parallel()
 	started, canceled := make(chan struct{}), make(chan struct{})
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != sandrunv1connect.DevSessionServiceGetDevSessionProcedure {
@@ -305,6 +308,7 @@ func TestInputEOFEndsMCPWithBlockedStdout(t *testing.T) {
 }
 
 func TestFirstInterruptPrintsExecAttachCommand(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		output string

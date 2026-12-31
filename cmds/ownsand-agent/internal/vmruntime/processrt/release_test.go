@@ -13,7 +13,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 )
 
-func TestProcessRuntimeRequiresDevelopmentBuild(t *testing.T) {
+func TestProcessRuntimeRequiresDevelopmentBuild(t *testing.T) { //nolint:paralleltest // Not parallel: replaces version.Version.
 	original := version.Version
 	t.Cleanup(func() { version.Version = original })
 	for _, v := range []string{"0.5.0", "0.5.0-rc.1", ""} {

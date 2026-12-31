@@ -287,6 +287,7 @@ func TestTickDoesNotRestoreAfterDelete(t *testing.T) {
 // lock that Resume holds, so the manager must check the exit itself. The live
 // VM is the control: the guest clock failure after a resume stays a warning.
 func TestResumeAbortsWhenTheVMExitedBeforeTheCommit(t *testing.T) {
+	t.Parallel()
 	for _, exited := range []bool{true, false} {
 		name := "live VM"
 		if exited {

@@ -48,6 +48,7 @@ func newStallingTLSClient(t *testing.T, srv *httptest.Server, handshakeTimeout t
 }
 
 func TestIsDialTimeoutDetectsTLSHandshakeTimeout(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewTLSServer(http.NotFoundHandler())
 	defer srv.Close()
 	client, _, _ := newStallingTLSClient(t, srv, 50*time.Millisecond)
@@ -66,6 +67,7 @@ func TestIsDialTimeoutDetectsTLSHandshakeTimeout(t *testing.T) {
 }
 
 func TestIsDialTimeoutIgnoresOtherTLSFailures(t *testing.T) {
+	t.Parallel()
 	for name, err := range map[string]error{
 		"certificate":             &tls.CertificateVerificationError{Err: errors.New("x509: certificate signed by unknown authority")},
 		"alert":                   &net.OpError{Op: "remote error", Err: errors.New("tls: handshake failure")},
@@ -79,6 +81,7 @@ func TestIsDialTimeoutIgnoresOtherTLSFailures(t *testing.T) {
 }
 
 func TestPollTokenBacksOffAfterTLSHandshakeTimeout(t *testing.T) {
+	t.Parallel()
 	const (
 		interval = 100 * time.Millisecond
 		// The timeout also bounds the real handshake of the retry, so it
@@ -110,6 +113,7 @@ func TestPollTokenBacksOffAfterTLSHandshakeTimeout(t *testing.T) {
 }
 
 func TestPollTokenEndsAtDeviceCodeExpiryAfterTLSHandshakeTimeout(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)

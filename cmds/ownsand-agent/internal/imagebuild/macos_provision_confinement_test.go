@@ -73,7 +73,7 @@ func snapshotTree(t *testing.T, dir string) map[string]string {
 }
 
 //nolint:paralleltest // Not parallel: the test replaces package-level seams.
-func TestInstallGuestHelperRefusesDestinationsOutsideTheVolume(t *testing.T) {
+func TestInstallGuestHelperRefusesDestinationsOutsideTheVolume(t *testing.T) { //nolint:paralleltest // Not parallel: replaces runTool.
 	// Each destination, and each directory above it, is a place where the
 	// volume can hold a symbolic link.
 	links := map[string]string{}
@@ -127,7 +127,7 @@ func TestInstallGuestHelperRefusesDestinationsOutsideTheVolume(t *testing.T) {
 // missing ownership change shows.
 //
 //nolint:paralleltest // Not parallel: the test replaces package-level seams.
-func TestInstallGuestHelperInstallsEveryGuestFile(t *testing.T) {
+func TestInstallGuestHelperInstallsEveryGuestFile(t *testing.T) { //nolint:paralleltest // Not parallel: replaces runTool.
 	mnt := t.TempDir()
 	info, err := os.Stat(mnt)
 	if err != nil {

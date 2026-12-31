@@ -61,6 +61,7 @@ func holdCredentialRead(t *testing.T, dir, content string) (waitPending func()) 
 // A command ends with its context error while the read of the stored
 // credentials is still pending, and it sends no request.
 func TestRunEndsWhileTheCredentialReadIsPending(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		context func(context.Context) (context.Context, context.CancelFunc)

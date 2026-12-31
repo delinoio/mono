@@ -10,6 +10,7 @@ import (
 
 // Each token version keeps the person who received it, also during an overlap.
 func TestTokenHolders(t *testing.T) {
+	t.Parallel()
 	var s State
 	now := time.Now()
 	call := func(action string, in any) any {

@@ -52,6 +52,7 @@ func requireRejectedByVMExit(t *testing.T, e *env, id string, published *ownsand
 // previous record in reports and on disk, and lets the exit watcher record the
 // end with deadline precedence.
 func TestPauseResumeRejectsAVMExitDuringTheSave(t *testing.T) {
+	t.Parallel()
 	const (
 		failed  = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
 		deleted = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
@@ -111,6 +112,7 @@ func TestPauseResumeRejectsAVMExitDuringTheSave(t *testing.T) {
 // TestPauseResumeRejectsAVMExitDuringAFailedSave checks that a failed record
 // save does not leave the state of an exited VM visible.
 func TestPauseResumeRejectsAVMExitDuringAFailedSave(t *testing.T) {
+	t.Parallel()
 	for _, pause := range []bool{true, false} {
 		name := "resume"
 		if pause {
@@ -146,6 +148,7 @@ func TestPauseResumeRejectsAVMExitDuringAFailedSave(t *testing.T) {
 // TestResumeRejectsAVMExitDuringTheClockSync checks that a VM that exits while
 // the guest clock is set does not become RUNNING.
 func TestResumeRejectsAVMExitDuringTheClockSync(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var stop func()
 	e.rt.guestDial = func(context.Context) (net.Conn, error) {

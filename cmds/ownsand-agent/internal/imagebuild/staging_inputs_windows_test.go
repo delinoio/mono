@@ -33,6 +33,7 @@ func makeTestJunction(t *testing.T, target, junction string) string {
 // reaches staging through a junction must stop the build with the ISO, the
 // junction and their targets intact.
 func TestWindowsStagingProtectsISOThroughJunction(t *testing.T) {
+	t.Parallel()
 	const contents = "windows iso"
 	const stale = "stale staging marker"
 	for _, tc := range []struct {
@@ -199,6 +200,7 @@ func ntDevicePath(t *testing.T, path string) string {
 // The guard must stop before staging cleanup when it cannot tell where a
 // reparse point leads, and must not stop at a reparse point that is not a link.
 func TestWindowsStagingResolvesReparsePoints(t *testing.T) {
+	t.Parallel()
 	const contents = "windows iso"
 	writeFile := func(t *testing.T, path string) string {
 		t.Helper()

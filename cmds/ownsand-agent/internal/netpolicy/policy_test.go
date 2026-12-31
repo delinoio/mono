@@ -14,6 +14,7 @@ func pfx(s string) netip.Prefix { return netip.MustParsePrefix(s) }
 func has(ps []netip.Prefix, s string) bool { return slices.Contains(ps, pfx(s)) }
 
 func TestBlockedStaticAndRoutes(t *testing.T) {
+	t.Parallel()
 	routes := []Route{
 		{Prefix: pfx("0.0.0.0/0"), Interface: "eth0"},
 		{Prefix: pfx("203.0.113.0/24"), Interface: "eth0"},  // on-link LAN with global addresses
@@ -38,6 +39,7 @@ func TestBlockedStaticAndRoutes(t *testing.T) {
 }
 
 func TestFullTunnelVPNPairIsDefault(t *testing.T) {
+	t.Parallel()
 	routes := []Route{
 		{Prefix: pfx("0.0.0.0/1"), Interface: "tun0"}, {Prefix: pfx("128.0.0.0/1"), Interface: "tun0"},
 		{Prefix: pfx("::/1"), Interface: "tun0"}, {Prefix: pfx("8000::/1"), Interface: "tun0"},
@@ -55,6 +57,7 @@ func TestFullTunnelVPNPairIsDefault(t *testing.T) {
 }
 
 func TestRulesetAndLinks(t *testing.T) {
+	t.Parallel()
 	v4, v6 := Blocked(nil, nil)
 	rs := Ruleset(v4, v6, nil)
 	for _, want := range []string{"delete table inet ownsand", `iifname "osb-*" ip daddr @blocked4 drop`, `oifname "osb-*" drop`, "masquerade", "10.0.0.0/8"} {
@@ -98,6 +101,7 @@ func inputChain(t *testing.T, rs string) []string {
 // and the gateway of that tap only; the DHCP and neighbor discovery exceptions stay, and the wildcard drop is the
 // last input rule, so DNS to any other host address falls through to it.
 func TestRulesetDNSMatchesTapAndGateway(t *testing.T) {
+	t.Parallel()
 	v4, v6 := Blocked(nil, nil)
 	a := TapGateway{Tap: TapName(2), Gateway: netip.MustParseAddr("172.30.0.9"), Guest: netip.MustParseAddr("172.30.0.10")}
 	b := TapGateway{Tap: TapName(1), Gateway: netip.MustParseAddr("172.30.0.5"), Guest: netip.MustParseAddr("172.30.0.6")}
@@ -197,6 +201,7 @@ func forwardChain(t *testing.T, rs string) []string {
 // final drop to the guest link stay. All IPv6 from a tap is dropped after the
 // guards and before the blocked-set drops.
 func TestRulesetForwardDropsForeignSourceFromTap(t *testing.T) {
+	t.Parallel()
 	v4, v6 := Blocked(nil, nil)
 	a := TapGateway{Tap: TapName(2), Gateway: netip.MustParseAddr("172.30.0.9"), Guest: netip.MustParseAddr("172.30.0.10")}
 	b := TapGateway{Tap: TapName(1), Gateway: netip.MustParseAddr("172.30.0.5"), Guest: netip.MustParseAddr("172.30.0.6")}
@@ -243,6 +248,7 @@ func TestRulesetForwardDropsForeignSourceFromTap(t *testing.T) {
 // The tap name derives from the link index: it keeps the prefix and the
 // 15-byte Linux limit for every valid index, and differs for every index.
 func TestTapName(t *testing.T) {
+	t.Parallel()
 	if got := TapName(1); got != "osb-00000000001" {
 		t.Fatalf("TapName(1) = %q, want osb-00000000001", got)
 	}
@@ -282,6 +288,7 @@ local 127.0.0.0/8 dev lo table local proto kernel scope host src 127.0.0.1
 `
 
 func TestParseIPRouteShow(t *testing.T) {
+	t.Parallel()
 	routes, err := ParseIPRouteShow(strings.NewReader(ipRouteShowFixture))
 	if err != nil {
 		t.Fatal(err)
@@ -361,6 +368,7 @@ func TestParseIPRouteShowProtoLabelKeywordValues(t *testing.T) {
 }
 
 func TestParseIPRouteShowRejectsBadPrefix(t *testing.T) {
+	t.Parallel()
 	for _, line := range []string{"banana dev eth0", "10.0.0.0/33 dev eth0", "2001:db8::/32 dev eth0", "local", ""} {
 		routes, err := ParseIPRouteShow(strings.NewReader(line + "\n"))
 		if line == "" {
@@ -379,6 +387,7 @@ func TestParseIPRouteShowRejectsBadPrefix(t *testing.T) {
 // blocked with its IPv4-mapped and NAT64 forms; default routes of any table
 // add nothing.
 func TestBlockedIncludesSecondaryTableRoutes(t *testing.T) {
+	t.Parallel()
 	routes, err := ParseIPRouteShow(strings.NewReader(ipRouteShowFixture))
 	if err != nil {
 		t.Fatal(err)
@@ -407,6 +416,7 @@ func TestBlockedIncludesSecondaryTableRoutes(t *testing.T) {
 }
 
 func TestHalfDefaultsNeedSameTableAndInterface(t *testing.T) {
+	t.Parallel()
 	// The pair of one table and interface keeps default-route treatment.
 	routes := []Route{
 		{Prefix: pfx("0.0.0.0/1"), Interface: "tun0", Table: "100"},
@@ -429,6 +439,7 @@ func TestHalfDefaultsNeedSameTableAndInterface(t *testing.T) {
 }
 
 func TestParseProcIPv6Route(t *testing.T) {
+	t.Parallel()
 	v6 := `20010db8000100000000000000000000 40 00000000000000000000000000000000 00 00000000000000000000000000000000 00000100 00000001 00000000 00000001     eth0
 00000000000000000000000000000001 80 00000000000000000000000000000000 00 00000000000000000000000000000000 00000000 00000002 00000000 80200001       lo
 `
@@ -441,6 +452,7 @@ func TestParseProcIPv6Route(t *testing.T) {
 // An incomplete or invalid record fails the whole read: the valid record next
 // to it must not become the route inventory.
 func TestParseProcIPv6RouteRejectsUnparsableRecords(t *testing.T) {
+	t.Parallel()
 	const (
 		dst   = "20010db8000100000000000000000000"
 		tail  = " 00000000000000000000000000000000 00 00000000000000000000000000000000 00000100 00000001 00000000 00000001"
@@ -467,6 +479,7 @@ func TestParseProcIPv6RouteRejectsUnparsableRecords(t *testing.T) {
 }
 
 func TestParseProcIPv6RouteAcceptsEmptyInput(t *testing.T) {
+	t.Parallel()
 	for _, in := range []string{"", "\n"} {
 		if routes, err := ParseProcIPv6Route(strings.NewReader(in)); err != nil || len(routes) != 0 {
 			t.Fatalf("ParseProcIPv6Route(%q) = %v, %v", in, routes, err)

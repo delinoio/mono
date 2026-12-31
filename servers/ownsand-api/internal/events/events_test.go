@@ -97,6 +97,7 @@ const eventOrderingTimeout = 10 * time.Second
 // the transaction that commits second has the lower insert-time sequence
 // number, and the cursor must not skip it.
 func TestReverseCommitOrderIsDeliveredOnce(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), eventOrderingTimeout)
 	defer cancel()
@@ -130,6 +131,7 @@ func TestReverseCommitOrderIsDeliveredOnce(t *testing.T) {
 // TestRolledBackEventIsNeverDelivered checks that a rollback leaves no
 // event and does not stall the events that commit around it.
 func TestRolledBackEventIsNeverDelivered(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), eventOrderingTimeout)
 	defer cancel()
@@ -162,6 +164,7 @@ func TestRolledBackEventIsNeverDelivered(t *testing.T) {
 // TestSeveralEventsInOneTransaction checks that a transaction with several
 // events delivers each of them once, in insert order.
 func TestSeveralEventsInOneTransaction(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), eventOrderingTimeout)
 	defer cancel()
@@ -222,6 +225,7 @@ func waitForAdvisoryLockWait(t *testing.T, ctx context.Context, observer *pgx.Co
 // of a second event transaction waits, and a poll cannot see the second
 // event before the first one.
 func TestCommitsOfEventWritersAreSerialized(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()

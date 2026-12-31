@@ -122,6 +122,7 @@ func TestProductAccessClientsTrimsASCIIPadding(t *testing.T) {
 }
 
 func TestLoadDefaults(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(lookupFrom(map[string]string{EnvAddr: "  ", EnvLogLevel: ""}))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
@@ -135,6 +136,7 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestLoadRejectsInvalidValues(t *testing.T) {
+	t.Parallel()
 	for name, values := range map[string]map[string]string{
 		"missing port":   {EnvAddr: "127.0.0.1"},
 		"port too large": {EnvAddr: "127.0.0.1:70000"},
@@ -192,6 +194,7 @@ func requireErrorOmitsValue(t *testing.T, err error, value string) {
 }
 
 func TestLoadRejectsUnicodeWhiteSpaceAddr(t *testing.T) {
+	t.Parallel()
 	values := map[string]string{
 		"U+3000 before address":    "　127.0.0.1:9000",
 		"U+00A0 after address":     "127.0.0.1:9000 ",
@@ -216,6 +219,7 @@ func TestLoadRejectsUnicodeWhiteSpaceAddr(t *testing.T) {
 }
 
 func TestLoadTrimsASCIIPadding(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(lookupFrom(map[string]string{
 		EnvAddr:     " \t127.0.0.1:9000\r\n\v\f ",
 		EnvLogLevel: " debug ",
@@ -232,6 +236,7 @@ func TestLoadTrimsASCIIPadding(t *testing.T) {
 }
 
 func TestLoadRejectsNonASCIILogLevelThatFoldsToLevelName(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		value string
 		want  string
@@ -256,6 +261,7 @@ func TestLoadRejectsNonASCIILogLevelThatFoldsToLevelName(t *testing.T) {
 }
 
 func TestLoadAcceptsASCIILogLevelInAnyCase(t *testing.T) {
+	t.Parallel()
 	for value, want := range map[string]loglevel.Name{
 		"DEBUG": loglevel.Debug,
 		"WARN":  loglevel.Warn,
@@ -276,6 +282,7 @@ func TestLoadAcceptsASCIILogLevelInAnyCase(t *testing.T) {
 }
 
 func TestLoadBillingDefaults(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(lookupFrom(nil))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
@@ -298,6 +305,7 @@ func TestLoadBillingDefaults(t *testing.T) {
 }
 
 func TestLoadDirectDatabaseURL(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(lookupFrom(map[string]string{EnvDirectDatabaseURL: " \t"}))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
@@ -320,6 +328,7 @@ func TestLoadDirectDatabaseURL(t *testing.T) {
 }
 
 func TestLoadBillingOverrides(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(lookupFrom(map[string]string{
 		EnvRunMigrations:           "false",
 		EnvLogtoIssuer:             "\t https://tenant.example.test:443/oidc/ \r",
@@ -352,6 +361,7 @@ func TestLoadBillingOverrides(t *testing.T) {
 }
 
 func TestLoadLogtoManagementResource(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(lookupFrom(map[string]string{EnvLogtoManagementResource: " \t "}))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
@@ -377,6 +387,7 @@ func TestLoadLogtoManagementResource(t *testing.T) {
 }
 
 func TestLoadRequiresBillingValues(t *testing.T) {
+	t.Parallel()
 	for name := range requiredValues {
 		t.Run(name, func(t *testing.T) {
 			values := map[string]string{}
@@ -409,6 +420,7 @@ var opaqueRequiredNames = []string{
 }
 
 func TestLoadRejectsUnicodeWhiteSpaceOnlyOpaqueValues(t *testing.T) {
+	t.Parallel()
 	padded := map[string]string{
 		"ASCII padded U+00A0": " \u00a0 ",
 		"U+3000 then ASCII":   "\u3000\t",
@@ -441,6 +453,7 @@ func TestLoadRejectsUnicodeWhiteSpaceOnlyOpaqueValues(t *testing.T) {
 // change a valid opaque value: ASCII padding is removed, and Unicode white
 // space inside a longer value is kept.
 func TestLoadKeepsOpaqueValuesWithWhiteSpace(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(lookupFrom(map[string]string{
 		EnvLogtoM2MClientSecret: " \tsecret\u00a0value\r\n",
 		EnvPaddleWebhookSecret:  "\u3000hook\u3000",
@@ -457,6 +470,7 @@ func TestLoadKeepsOpaqueValuesWithWhiteSpace(t *testing.T) {
 }
 
 func TestLoadRejectsInvalidBillingValues(t *testing.T) {
+	t.Parallel()
 	for name, values := range map[string]map[string]string{
 		"run migrations":          {EnvRunMigrations: "yes please"},
 		"issuer scheme":           {EnvLogtoIssuer: "ftp://tenant.logto.app/oidc"},
@@ -477,6 +491,7 @@ func TestLoadRejectsInvalidBillingValues(t *testing.T) {
 }
 
 func TestLoadRejectsUnicodeWhiteSpaceEmailFrom(t *testing.T) {
+	t.Parallel()
 	values := map[string]string{
 		"U+00A0 after address":           "billing@delino.io\u00a0",
 		"U+3000 after address":           "billing@delino.io\u3000",
@@ -504,6 +519,7 @@ func TestLoadRejectsUnicodeWhiteSpaceEmailFrom(t *testing.T) {
 }
 
 func TestLoadTrimsASCIIPaddingAroundEmailFrom(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(lookupFrom(map[string]string{EnvEmailFrom: " \t Delino Team <billing@delino.io>\r\n "}))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
@@ -514,6 +530,7 @@ func TestLoadTrimsASCIIPaddingAroundEmailFrom(t *testing.T) {
 }
 
 func TestLoadRejectsInvalidURLAndOriginHosts(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ env, value string }{
 		"issuer https port only":             {EnvLogtoIssuer, "https://:443/oidc"},
 		"issuer http port only":              {EnvLogtoIssuer, "http://:80"},
@@ -569,6 +586,7 @@ func TestLoadRejectsInvalidURLAndOriginHosts(t *testing.T) {
 // and trailing slashes are removed, and a percent-encoded space in the path is
 // kept as written.
 func TestLoadKeepsPathBasedLogtoURLs(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(lookupFrom(map[string]string{
 		EnvLogtoIssuer:             " \thttps://tenant.example.test/oidc/ \r",
 		EnvLogtoManagementEndpoint: "https://tenant.example.test/base%C2%A0path//",
@@ -589,6 +607,7 @@ func TestLoadKeepsPathBasedLogtoURLs(t *testing.T) {
 }
 
 func TestLoadCanonicalizesOrigins(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(lookupFrom(map[string]string{
 		EnvCORSOrigins: "HTTPS://Accounts.Delino.IO:443, http://Accounts.Delino.Localhost:80, https://accounts.delino.io:8443, http://localhost:443, https://[2001:DB8::1]:443, \tHTTPS://XN--BCHER-KVA.EXAMPLE:443 \r",
 		EnvWebOrigin:   " \tHTTPS://XN--BCHER-KVA.EXAMPLE:443 \r",
@@ -618,6 +637,7 @@ func TestLoadCanonicalizesOrigins(t *testing.T) {
 // browser sends the Punycode form in the Origin header and the CORS middleware
 // compares the header exactly. The Punycode spelling of the same host loads.
 func TestLoadRejectsUnicodeHostOrigins(t *testing.T) {
+	t.Parallel()
 	for _, origin := range []string{"https://b\u00fccher.example", "https://B\u00dcCHER.example:8443", "https://b%C3%BCcher.example"} {
 		for _, name := range []string{EnvCORSOrigins, EnvWebOrigin} {
 			env := map[string]string{EnvCORSOrigins: "https://accounts.delino.io", EnvWebOrigin: "https://accounts.delino.io"}
@@ -649,6 +669,7 @@ func TestLoadRejectsUnicodeHostOrigins(t *testing.T) {
 }
 
 func TestLoadErrorsDoNotContainSecrets(t *testing.T) {
+	t.Parallel()
 	_, err := Load(lookupFrom(map[string]string{EnvLogtoIssuer: "https://user:hunter2@tenant.logto.app/oidc"}))
 	if err == nil {
 		t.Fatal("Load() accepted an issuer with user info")
@@ -659,6 +680,7 @@ func TestLoadErrorsDoNotContainSecrets(t *testing.T) {
 }
 
 func TestMetricsAddr(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(lookupFrom(nil))
 	if err != nil || cfg.MetricsAddr != "" {
 		t.Fatalf("default METRICS_ADDR = %q, %v; want empty", cfg.MetricsAddr, err)
@@ -675,6 +697,7 @@ func TestMetricsAddr(t *testing.T) {
 }
 
 func TestPaddleConfig(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(lookupFrom(nil))
 	if err != nil {
 		t.Fatal(err)
@@ -704,6 +727,7 @@ func TestPaddleConfig(t *testing.T) {
 }
 
 func TestUsageServiceClients(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(lookupFrom(nil))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
@@ -752,6 +776,7 @@ func TestUsageServiceClients(t *testing.T) {
 }
 
 func TestLoadLogtoAudience(t *testing.T) {
+	t.Parallel()
 	const audience = "https://api.example.test"
 	accepted := map[string]struct{ in, want string }{
 		"unset":        {"", documentedLogtoAudience},
@@ -799,6 +824,7 @@ func TestLoadLogtoAudience(t *testing.T) {
 }
 
 func TestLoadLogtoM2MClientID(t *testing.T) {
+	t.Parallel()
 	const clientID = "m2m-client-id"
 	load := func(value string) (Config, error) {
 		return Load(lookupFrom(map[string]string{EnvLogtoM2MClientID: value}))

@@ -51,6 +51,7 @@ func (e *env) requireState(id string, want ownsandv1.SandboxState) {
 }
 
 func TestValidateCreateWithoutMaxTTL(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	const week = 7 * 24 * time.Hour
 	for _, tc := range []struct {
@@ -76,6 +77,7 @@ func TestValidateCreateWithoutMaxTTL(t *testing.T) {
 // TestNoMaxTTLEndsOnlyByIdleTTL checks the local TTL enforcement of sandboxes
 // without a maximum deadline while the agent is disconnected.
 func TestNoMaxTTLEndsOnlyByIdleTTL(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	busy := e.createWithoutMaxTTL(10 * time.Minute)
 	paused := e.createWithoutMaxTTL(10 * time.Minute)
@@ -122,6 +124,7 @@ func TestNoMaxTTLEndsOnlyByIdleTTL(t *testing.T) {
 // TestNoMaxTTLRestart checks which end a restart records when no maximum
 // deadline can take precedence over the lost VM.
 func TestNoMaxTTLRestart(t *testing.T) {
+	t.Parallel()
 	const (
 		deleted = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
 		failed  = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
@@ -159,6 +162,7 @@ func TestNoMaxTTLRestart(t *testing.T) {
 // maximum deadline publishes, and that ticks during the capture do not end the
 // sandbox.
 func TestNoMaxTTLSnapshot(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.createWithoutMaxTTL(time.Hour)
 	e.ex.mu.Lock()
@@ -184,6 +188,7 @@ func TestNoMaxTTLSnapshot(t *testing.T) {
 // TestNoMaxTTLRetriesFailedEndOfUnstartedSandbox checks that a failed end of a
 // sandbox that has neither a maximum nor an idle deadline gets due again.
 func TestNoMaxTTLRetriesFailedEndOfUnstartedSandbox(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	const (
 		caller       = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER

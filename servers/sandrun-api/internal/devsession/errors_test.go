@@ -17,6 +17,7 @@ import (
 )
 
 func TestOwnSandError(t *testing.T) {
+	t.Parallel()
 	sdk, err := (ownsandclient.SDKFactory{BaseURL: "http://127.0.0.1:1"}).New(api.NewID(), "test-key")
 	if err != nil {
 		t.Fatal(err)
@@ -57,6 +58,7 @@ func guestDetailError(t *testing.T, code connect.Code, message string, detailCod
 }
 
 func TestFileTransferError(t *testing.T) {
+	t.Parallel()
 	const mismatch = "request does not match the recorded operation"
 	const restart = "Restart the file transfer from the beginning with a new operation ID."
 	const guestDenied = "the guest denied access to the file or directory; check its permissions"

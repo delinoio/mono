@@ -84,6 +84,7 @@ func newMux(handler failingAccounts) *http.ServeMux {
 }
 
 func TestHandlerWithoutProviderIsNext(t *testing.T) {
+	t.Parallel()
 	next := http.NewServeMux()
 	if got := Handler(nil, next); got != http.Handler(next) {
 		t.Errorf("Handler(nil) = %T, want next", got)
@@ -91,6 +92,7 @@ func TestHandlerWithoutProviderIsNext(t *testing.T) {
 }
 
 func TestServerSpan(t *testing.T) {
+	t.Parallel()
 	const procedure = accountsv1connect.AccountServiceGetProfileProcedure
 	prefix := "/" + accountsv1connect.AccountServiceName + "/"
 	for _, tc := range []struct {
@@ -155,6 +157,7 @@ func TestServerSpan(t *testing.T) {
 }
 
 func TestInvalidTraceparentStartsARootSpan(t *testing.T) {
+	t.Parallel()
 	provider, spans := newRecorder(t)
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	req.Header.Set("Traceparent", "00-"+secret)
@@ -167,6 +170,7 @@ func TestInvalidTraceparentStartsARootSpan(t *testing.T) {
 // TestConnectCode checks the outcome of a failed call over gRPC-Web, whose
 // HTTP status stays 200.
 func TestConnectCode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		err      error
@@ -205,6 +209,7 @@ func TestConnectCode(t *testing.T) {
 }
 
 func TestPanicEndsTheSpan(t *testing.T) {
+	t.Parallel()
 	provider, spans := newRecorder(t)
 	handler := Handler(provider, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(secret) }))
 	func() {
@@ -225,6 +230,7 @@ func TestPanicEndsTheSpan(t *testing.T) {
 // TestResponseWriterCapabilities checks that the handlers keep flushing, the
 // ResponseController operations and hijacking on the wrapped writer.
 func TestResponseWriterCapabilities(t *testing.T) {
+	t.Parallel()
 	provider, spans := newRecorder(t)
 	traced := Handler(provider, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		controller := http.NewResponseController(w)
@@ -271,6 +277,7 @@ func TestResponseWriterCapabilities(t *testing.T) {
 }
 
 func TestFlushCommitsTheStatus(t *testing.T) {
+	t.Parallel()
 	provider, spans := newRecorder(t)
 	recorder := httptest.NewRecorder()
 	Handler(provider, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

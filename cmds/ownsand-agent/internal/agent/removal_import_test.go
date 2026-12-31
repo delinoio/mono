@@ -22,6 +22,7 @@ import (
 // TestRemovalFencesInFlightSnapshotImport verifies that canceled removal
 // preserves snapshot storage while an admitted import is still active.
 func TestRemovalFencesInFlightSnapshotImport(t *testing.T) {
+	t.Parallel()
 	source := newImportFixture(t, nil)
 	id, _ := uuidv7.NewString()
 	staged := source.stage(t, id, false)
@@ -106,6 +107,7 @@ func TestRemovalFencesInFlightSnapshotImport(t *testing.T) {
 // TestImportRefusedAfterRemovalStarted checks that an import that starts
 // after the removal fenced the device is refused and writes nothing.
 func TestImportRefusedAfterRemovalStarted(t *testing.T) {
+	t.Parallel()
 	f := newImportFixture(t, nil)
 	a := f.h.agent
 	id, _ := uuidv7.NewString()

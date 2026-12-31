@@ -8,6 +8,7 @@ import (
 )
 
 func TestValidateAccepts(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{
 		":8080",
 		"127.0.0.1:0",
@@ -29,6 +30,7 @@ func TestValidateAccepts(t *testing.T) {
 }
 
 func TestValidateRejects(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("a", 64)
 	for value, want := range map[string]string{
 		"127.0.0.1":        "STUN_ADDR must be a host:port address",

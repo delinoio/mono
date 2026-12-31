@@ -78,6 +78,7 @@ func evaluate(t *testing.T, workflow string, history []outcome) []entry {
 }
 
 func TestSJEParallelReplayAcrossRestarts(t *testing.T) {
+	t.Parallel()
 	const workflow = `async function workflow(){
   return Promise.all([
    (async()=>{ const r=await command("Check",["ls"]); await sleep(1); return r.stdout })(),
@@ -104,6 +105,7 @@ func TestSJEParallelReplayAcrossRestarts(t *testing.T) {
 }
 
 func TestSJEProcessRecovery(t *testing.T) {
+	t.Parallel()
 	const workflow = `async function workflow(input: { path: string }) {
         const data = new Map()
         for(let i=0;i<2;i++) {
@@ -145,6 +147,7 @@ func TestSJEProcessRecovery(t *testing.T) {
 }
 
 func TestSJEFailure(t *testing.T) {
+	t.Parallel()
 	for _, src := range []string{`Date.now()`, `Math.random()`, `{agent("Task","Run");throw new Error("failed")}`} {
 		if entries := evaluate(t, "async () => "+src, []outcome{}); entries != nil {
 			t.Fatalf("unexpected success for %s", src)
@@ -153,6 +156,7 @@ func TestSJEFailure(t *testing.T) {
 }
 
 func TestSJEHandlesAndOptions(t *testing.T) {
+	t.Parallel()
 	entries := evaluate(t, `async function run() {
         await Promise.all([
             sand.devices(),sand.provision({baseImage:"linux"}),sand.exec("box",["echo"],{env:{K:"value"}},{group:"work"}),

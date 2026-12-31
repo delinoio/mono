@@ -199,6 +199,7 @@ func newRestoreClockFixture(t *testing.T, reportCleanupError func(error)) *resto
 }
 
 func TestRestoreClockFixtureCleanup(t *testing.T) {
+	t.Parallel()
 	stopErr := errors.New("injected unconfirmed stop")
 	for _, tc := range []struct {
 		name      string

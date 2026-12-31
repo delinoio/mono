@@ -8,6 +8,7 @@ import (
 )
 
 func TestSignVerifies(t *testing.T) {
+	t.Parallel()
 	k, seed, err := Generate()
 	if err != nil {
 		t.Fatal(err)

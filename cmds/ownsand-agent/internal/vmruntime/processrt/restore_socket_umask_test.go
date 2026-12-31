@@ -24,7 +24,7 @@ import (
 // guest helper inheriting that umask, and checks that the helper becomes
 // ready. On macOS the helper socket is a file, and connect needs write access
 // to it. It also checks the private socket directory and its removal.
-func TestRestoreReachesGuestUnderOwnerMaskingUmask(t *testing.T) {
+func TestRestoreReachesGuestUnderOwnerMaskingUmask(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: the umask is process-wide.
 	for _, mask := range []int{0o022, 0o277} {
 		t.Run(fmt.Sprintf("umask%04o", mask), func(t *testing.T) {

@@ -16,6 +16,7 @@ const packageName = "delino.accounts.v1"
 
 // Every enum of the package has a zero value named <ENUM>_UNSPECIFIED.
 func TestEnumsHaveUnspecifiedZeroValue(t *testing.T) {
+	t.Parallel()
 	count := 0
 	protoregistry.GlobalTypes.RangeEnums(func(enum protoreflect.EnumType) bool {
 		descriptor := enum.Descriptor()
@@ -38,6 +39,7 @@ func TestEnumsHaveUnspecifiedZeroValue(t *testing.T) {
 // whose name ends with `_usd_micros`. A field whose name mentions `usd` in any
 // other form is a mistake.
 func TestMoneyFieldsAreInt64UsdMicros(t *testing.T) {
+	t.Parallel()
 	count := 0
 	protoregistry.GlobalTypes.RangeMessages(func(message protoreflect.MessageType) bool {
 		descriptor := message.Descriptor()
@@ -70,6 +72,7 @@ func TestMoneyFieldsAreInt64UsdMicros(t *testing.T) {
 // LedgerEntry.meter and accounts-api storage use these strings, so a renamed
 // or removed Meter value fails here.
 func TestMeterStableIdentifiers(t *testing.T) {
+	t.Parallel()
 	services := map[string]bool{}
 	serviceValues := accountsv1.ServiceId(0).Descriptor().Values()
 	for i := 0; i < serviceValues.Len(); i++ {
@@ -119,6 +122,7 @@ func TestMeterStableIdentifiers(t *testing.T) {
 }
 
 func TestTopUpPaymentURLStaysReserved(t *testing.T) {
+	t.Parallel()
 	d := (&accountsv1.CreateTopUpResponse{}).ProtoReflect().Descriptor()
 	if !d.ReservedRanges().Has(1) || !d.ReservedNames().Has("payment_url") {
 		t.Error("CreateTopUpResponse must reserve payment_url and tag 1")

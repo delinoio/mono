@@ -72,6 +72,7 @@ func writeFixture(t *testing.T, content []byte) string {
 }
 
 func TestCheckDarwinARM64FileType(t *testing.T) {
+	t.Parallel()
 	const cpuX86_64 = macho.Cpu(0x01000007)
 	tests := []struct {
 		name    string
@@ -113,6 +114,7 @@ func fatMachO(slices ...fatMachOSlice) []byte {
 }
 
 func TestCheckDarwinARM64Universal(t *testing.T) {
+	t.Parallel()
 	amd64 := fatMachOSlice{macho.CpuAmd64, machOHeader(macho.CpuAmd64, macho.TypeExec)}
 	arm64 := fatMachOSlice{macho.CpuArm64, machOHeader(macho.CpuArm64, macho.TypeExec)}
 	both := fatMachO(amd64, arm64)
@@ -163,6 +165,7 @@ func TestCheckDarwinARM64Universal(t *testing.T) {
 }
 
 func TestCheckWindowsAMD64FileType(t *testing.T) {
+	t.Parallel()
 	const (
 		machineAMD64 = 0x8664
 		machineARM64 = 0xaa64

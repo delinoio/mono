@@ -105,7 +105,7 @@ func runFollower(t *testing.T, follow func(ctx context.Context, e *Engine)) int6
 	return recorder.failed.Load()
 }
 
-func TestProgramFollowerCancelsLinkRetry(t *testing.T) {
+func TestProgramFollowerCancelsLinkRetry(t *testing.T) { //nolint:paralleltest // Not parallel: runFollower changes the process environment.
 	failed := runFollower(t, func(ctx context.Context, e *Engine) {
 		e.followProgram(ctx, &Runner{OrganizationID: "org", ID: "runner", SandboxID: "sandbox", ProgramExecID: "exec"})
 	})
@@ -124,7 +124,7 @@ func (c getSandboxClient) GetSandbox(ctx context.Context, _ string) (*ownsandv1.
 	return c.get(ctx)
 }
 
-func TestCheckSandboxBoundsStatusRead(t *testing.T) {
+func TestCheckSandboxBoundsStatusRead(t *testing.T) { //nolint:paralleltest // Not parallel: newClosedPool changes the process environment.
 	// A closed pool makes the transaction of sandboxEnded fail without
 	// PostgreSQL, so runner_sandbox_end_failed shows that the driver tried
 	// to end the runner.

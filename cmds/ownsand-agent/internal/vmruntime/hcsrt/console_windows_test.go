@@ -26,6 +26,7 @@ import (
 // and however often the runtime re-dials the pipe; the copy keeps draining
 // the pipe after the cap, so the guest never blocks.
 func TestCopyConsoleCapsLogAcrossRedials(t *testing.T) {
+	t.Parallel()
 	f := startConsoleFixture(t, "console-cap-test")
 
 	// 3 MiB in the first connection, then a second connection after the
@@ -58,7 +59,7 @@ func TestCopyConsoleCapsLogAcrossRedials(t *testing.T) {
 // on the real named pipe that the Hyper-V worker process serves: the runtime
 // re-dials after each end, and once the pipe is gone no closer from an earlier
 // connection is alive. Stopping the VM then ends copyConsole.
-func TestCopyConsoleEndsCloserWhenPipeEnds(t *testing.T) {
+func TestCopyConsoleEndsCloserWhenPipeEnds(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	f := startConsoleFixture(t, "console-closer-test")
 
 	// Three connections end from the guest side while the VM runs.
@@ -200,7 +201,7 @@ func acceptBuildVMConsole(t *testing.T, listener net.Listener, attempt int) net.
 	return conn
 }
 
-func TestBuildVMRequiresConfirmedExit(t *testing.T) {
+func TestBuildVMRequiresConfirmedExit(t *testing.T) { //nolint:paralleltest // Not parallel: replaces stopSystemTimeout.
 	shortStopTimeout(t)
 	b := newTestBuildVM()
 	registerFakeCallback(t, b.sys)
@@ -226,6 +227,7 @@ func TestBuildVMRequiresConfirmedExit(t *testing.T) {
 }
 
 func TestBuildVMWaitExitAcceptsConfirmation(t *testing.T) {
+	t.Parallel()
 	for _, statusCheck := range []bool{false, true} {
 		b := newTestBuildVM()
 		registerFakeCallback(t, b.sys)
@@ -277,6 +279,7 @@ func waitForBuildVMConsoleMarker(t *testing.T, b *BuildVM, path, marker string) 
 }
 
 func TestBuildVMConsoleCapsLogAcrossRedials(t *testing.T) {
+	t.Parallel()
 	first := bytes.Repeat([]byte("a"), 768<<10)
 	second := bytes.Repeat([]byte("b"), 768<<10)
 	for _, tc := range []struct {
@@ -327,7 +330,7 @@ func TestBuildVMConsoleCapsLogAcrossRedials(t *testing.T) {
 // behind, on a real named pipe: BuildVM.copyConsole re-dials after each end,
 // and once the pipe is gone no closer from an earlier connection is alive.
 // Closing stop then ends copyConsole and closes b.console.
-func TestBuildVMConsoleEndsCloserWhenPipeEnds(t *testing.T) {
+func TestBuildVMConsoleEndsCloserWhenPipeEnds(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	path := filepath.Join(t.TempDir(), consoleFile)
 	f := startBuildVMConsoleFixture(t, "closer", path)
 
@@ -366,7 +369,7 @@ func TestBuildVMConsoleEndsCloserWhenPipeEnds(t *testing.T) {
 
 // Closing stop, or the exit of the compute system, closes a live console
 // connection that blocks, ends copyConsole and then closes b.console.
-func TestBuildVMConsoleStopClosesLiveConnection(t *testing.T) {
+func TestBuildVMConsoleStopClosesLiveConnection(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	const marker = "boot;"
 	for _, tc := range []struct {
 		name string
@@ -409,7 +412,7 @@ func TestBuildVMConsoleStopClosesLiveConnection(t *testing.T) {
 // listener timeout cannot, because go-winio retries a dial that ends at once.
 // The dialer fails at once, so a dial attempt fails the test on its count and
 // not on a timeout.
-func TestBuildVMConsoleLogOpenFailureReturnsWithoutDial(t *testing.T) {
+func TestBuildVMConsoleLogOpenFailureReturnsWithoutDial(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	// The parent directory does not exist, so OpenFile fails.
 	path := filepath.Join(t.TempDir(), "missing", consoleFile)
 	var dials atomic.Int32

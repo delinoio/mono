@@ -25,6 +25,7 @@ import (
 )
 
 func TestFakeReadBinding(t *testing.T) {
+	t.Parallel()
 	s := New()
 	const timeout = 5 * time.Second
 	t.Cleanup(func() {
@@ -405,6 +406,7 @@ func (g *stagingGate) join() {
 }
 
 func TestFakeReadStreamChunkLimit(t *testing.T) {
+	t.Parallel()
 	const path = "fixture.txt"
 	chunk := &sandrunv1.ReadDevSessionFileResponse{
 		Event: &sandrunv1.ReadDevSessionFileResponse_Chunk{

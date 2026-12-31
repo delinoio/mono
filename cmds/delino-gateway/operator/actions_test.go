@@ -18,6 +18,7 @@ import (
 )
 
 func TestActions(t *testing.T) {
+	t.Parallel()
 	const one = `{"Name":"alias.delete","Grant":"manage","Description":"Delete a model alias.","InputSchema":{"type":"object"},"Example":{"Name":"coding"},"Available":true}`
 	const hidden = `{"Name":"oidc.link","Grant":"personal","Description":"Link an identity.\u001b[31m","Available":false}`
 	for _, tc := range []struct {
@@ -49,6 +50,7 @@ func TestActions(t *testing.T) {
 }
 
 func TestFailurePrintsInputProblem(t *testing.T) {
+	t.Parallel()
 	body := func(kind string, detail *v1.Failure, message string) []byte {
 		raw, err := proto.Marshal(detail)
 		if err != nil {

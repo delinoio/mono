@@ -26,6 +26,7 @@ import (
 )
 
 func TestCLISecretWithStderrPipe(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "delino")
 	if output, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build delino: %v\n%s", err, output)

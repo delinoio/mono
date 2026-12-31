@@ -130,6 +130,7 @@ func TestAccountListingAfterRefreshWriteFailure(t *testing.T) {
 }
 
 func TestParseAccount(t *testing.T) {
+	t.Parallel()
 	good := []string{"connect", "opencode-go", "--name", "go-1", "--pool", "plans"}
 	o, err := parseAccount(append(slices.Clone(good), "--tier", "2", "--plan", "Go", "--fee", "10", "--renews", "2030-01-15", "--own-account", "--cloud", "--local-form", "--test"))
 	if err != nil || o.target != "opencode-go" || *o.tier != 2 || o.plan.Name != "Go" || o.plan.CycleStart.Day() != 15 || !o.own || !o.cloud || !o.test || o.source != sourceForm {
@@ -283,7 +284,7 @@ func TestReadKeyOptions(t *testing.T) {
 
 // A program can leave the pipe open after the key. A signal then cancels the
 // context and must end the command.
-func TestCancelOpenInput(t *testing.T) {
+func TestCancelOpenInput(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes the process environment.
 	for _, source := range []keySource{sourceAuto, sourceStdin, sourceBatch} {
 		in, out, err := os.Pipe()
 		if err != nil {
@@ -320,6 +321,7 @@ func TestCancelOpenInput(t *testing.T) {
 }
 
 func TestReadBatch(t *testing.T) {
+	t.Parallel()
 	batch := func(text string, own bool) ([]connect.Account, error) {
 		return keyInput{args: accountOptions{own: own}, pool: "plans", in: strings.NewReader(text)}.batch(t.Context())
 	}
@@ -375,6 +377,7 @@ func TestReadBatch(t *testing.T) {
 }
 
 func TestReadBatchRejectsGatewayCredential(t *testing.T) {
+	t.Parallel()
 	const credential = "dgh_dummy"
 	input := keyInput{
 		args: accountOptions{own: true},
@@ -396,6 +399,7 @@ func (f callerFunc) Call(ctx context.Context, action string, _, _ any) error { r
 // An interrupt can arrive before, between or during the calls of a batch. Every
 // account has a result in all cases, and the result says which were not sent.
 func TestInterruptedBatch(t *testing.T) {
+	t.Parallel()
 	accounts := []connect.Account{{Name: "a"}, {Name: "b"}, {Name: "c"}}
 	for _, tc := range []struct {
 		name string
@@ -597,7 +601,7 @@ func TestAccountOnInstallation(t *testing.T) {
 }
 
 // An answer that fails after the change does not show a refusal.
-func TestUnconfirmedAccountChange(t *testing.T) {
+func TestUnconfirmedAccountChange(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes the process environment.
 	for _, tc := range []struct {
 		status    int
 		body      string
@@ -758,6 +762,7 @@ func TestAccountOnCloudWithLocalForm(t *testing.T) {
 // Each control or format character must appear as an escape, and none may be
 // removed, or a command names another stored value.
 func TestAccountTextEscapesNextStepsAndErrors(t *testing.T) {
+	t.Parallel()
 	const hidden = "a\tb\x1bc\u007fd\u009be\u00adf\u200bg\u202eh\ufeffi\U000e0001j"
 	const shown = `a\u0009b\u001bc\u007fd\u009be\u00adf\u200bg\u202eh\ufeffi\udb40\udc01j`
 	const plain = `printf '%s\n' '{"Name":"a b"}' | it'\''s é` + "\u00a0" + `\`

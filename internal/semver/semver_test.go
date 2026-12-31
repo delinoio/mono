@@ -5,6 +5,7 @@ package semver
 import "testing"
 
 func TestCompare(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		a, b string
 		want int
@@ -49,6 +50,7 @@ func TestCompare(t *testing.T) {
 }
 
 func TestParseRejectsInvalidVersions(t *testing.T) {
+	t.Parallel()
 	for _, s := range []string{"", "dev", "1.2", "1.2.3.4", "1.x.3", "1.-2.3", "latest",
 		"+1.2.3", "1.+2.3", "1.2.+3", "v+1.2.3", "01.2.3", "1.02.3", "1.2.03", "v01.2.3",
 		"1.2.3-", "v1.2.3-", "vv1.2.3", "1..3", ".1.2", "1.2.", "1.2.3 ", "1.2.٣",
@@ -63,6 +65,7 @@ func TestParseRejectsInvalidVersions(t *testing.T) {
 }
 
 func TestParsePreservesValidVersions(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want Semver

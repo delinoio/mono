@@ -21,6 +21,7 @@ import (
 )
 
 func TestFakeWriteBinding(t *testing.T) {
+	t.Parallel()
 	server := sandruntest.New()
 	t.Cleanup(server.Close)
 	client := sandrunv1connect.NewDevSessionServiceClient(http.DefaultClient, server.URL)

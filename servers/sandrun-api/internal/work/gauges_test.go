@@ -57,6 +57,7 @@ func (r *gaugeRows) Scan(dest ...any) error {
 }
 
 func TestSampleGauge(t *testing.T) {
+	t.Parallel()
 	kind := int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION)
 	normal := int16(sandrunv1.Priority_PRIORITY_NORMAL)
 	high := int16(sandrunv1.Priority_PRIORITY_HIGH)
@@ -131,6 +132,7 @@ func TestSampleGauge(t *testing.T) {
 // still pending. A collector that samples the aggregates one after the other
 // cannot publish while the held query is pending, so it fails this fixture.
 func TestRunGaugeCollectorsIndependentQueries(t *testing.T) {
+	t.Parallel()
 	kind := int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION)
 	normal := int16(sandrunv1.Priority_PRIORITY_NORMAL)
 	linux := int16(sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -330,6 +332,7 @@ func awaitGaugeQueryStart(started <-chan struct{}, done <-chan error, timeout ti
 // TestRunGaugeCollectorsLeaseLossEndsPendingQuery checks that lease loss ends
 // pending queries before their own deadline.
 func TestRunGaugeCollectorsLeaseLossEndsPendingQuery(t *testing.T) {
+	t.Parallel()
 	for _, held := range []string{requestGaugeQuery, runnerGaugeQuery} {
 		t.Run(held[:20], func(t *testing.T) {
 			started := make(chan struct{}, 1)
@@ -381,6 +384,7 @@ func TestRunGaugeCollectorsLeaseLossEndsPendingQuery(t *testing.T) {
 // complete rows without an error after its own deadline does not become or
 // replace the last complete counts, and that the failed sample is logged.
 func TestRunGaugeCollectorsDiscardsLateSample(t *testing.T) {
+	t.Parallel()
 	kind := int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION)
 	normal := int16(sandrunv1.Priority_PRIORITY_NORMAL)
 	linux := int16(sandrunv1.GuestOs_GUEST_OS_LINUX)

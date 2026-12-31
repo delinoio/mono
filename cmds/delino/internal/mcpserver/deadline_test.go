@@ -28,6 +28,7 @@ import (
 )
 
 func TestSessionToolDeadlines(t *testing.T) {
+	t.Parallel()
 	const (
 		budget = 500 * time.Millisecond
 		// pageDelay is the time that each completed RPC takes. It is a
@@ -228,6 +229,7 @@ func TestSessionToolDeadlines(t *testing.T) {
 }
 
 func TestSessionToolDeadlineDuringClientSetup(t *testing.T) {
+	t.Parallel()
 	const watchdog = 2 * time.Second
 	type outcome struct {
 		err        error
@@ -320,6 +322,7 @@ func TestSessionToolDeadlineDuringClientSetup(t *testing.T) {
 }
 
 func TestOperationToolDeadlineDuringClientSetup(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		args map[string]any

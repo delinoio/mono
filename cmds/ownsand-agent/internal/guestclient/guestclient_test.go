@@ -25,6 +25,7 @@ func failingDialer(context.Context) (net.Conn, error) { return nil, errNoGuest }
 // TestDialFailureIsTyped checks that a failed dial reaches the caller of a
 // unary call and of a stream as a *DialError that keeps its cause.
 func TestDialFailureIsTyped(t *testing.T) {
+	t.Parallel()
 	c := guestclient.New(failingDialer)
 	defer c.Close()
 
@@ -50,6 +51,7 @@ func TestDialFailureIsTyped(t *testing.T) {
 // TestWithDialerWrapsTheOriginalDialer checks that WithDialer passes the
 // unwrapped dialer of the original client to the wrapper.
 func TestWithDialerWrapsTheOriginalDialer(t *testing.T) {
+	t.Parallel()
 	c := guestclient.New(failingDialer)
 	var inner guestclient.Dialer
 	w := c.WithDialer(func(d guestclient.Dialer) guestclient.Dialer {
@@ -84,6 +86,7 @@ func (s clockService) SetClock(_ context.Context, req *connect.Request[ownsandv1
 }
 
 func TestSetClockOnceClosesHTTP2Connection(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -137,6 +140,7 @@ func TestSetClockOnceClosesHTTP2Connection(t *testing.T) {
 }
 
 func TestSetClockOnceClosesLateDial(t *testing.T) {
+	t.Parallel()
 	conn, peer := net.Pipe()
 	t.Cleanup(func() { _ = conn.Close() })
 	t.Cleanup(func() { _ = peer.Close() })

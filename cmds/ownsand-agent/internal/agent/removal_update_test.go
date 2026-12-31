@@ -55,6 +55,7 @@ func queueRemovalTestUpdate(h *harness, recovery bool) {
 }
 
 func TestRemovalDiscardsQueuedUpdate(t *testing.T) {
+	t.Parallel()
 	for _, entry := range []struct {
 		name              string
 		viaAuthentication bool
@@ -127,6 +128,7 @@ func waitForRemovalNotice(t *testing.T, st *store.Store) *store.AgentState {
 }
 
 func TestRemovalDrainsAdmittedInstaller(t *testing.T) {
+	t.Parallel()
 	installError := errors.New("injected install failure")
 	for _, tc := range []struct {
 		name string
@@ -206,6 +208,7 @@ func TestRemovalDrainsAdmittedInstaller(t *testing.T) {
 }
 
 func TestInterruptedRemovalKeepsUpdaterFenced(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	env := newUpdateEnv(t, true)
@@ -290,6 +293,7 @@ func TestInterruptedRemovalKeepsUpdaterFenced(t *testing.T) {
 }
 
 func TestQueuedUpdateInstallsAfterSandboxStops(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	env := newUpdateEnv(t, false)

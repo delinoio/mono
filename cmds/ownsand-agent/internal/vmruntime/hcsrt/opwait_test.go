@@ -34,6 +34,7 @@ func newFakeOpClock() *fakeOpClock {
 func (c *fakeOpClock) now() time.Time { return c.t }
 
 func TestWaitOperationContextReturnsAfterTheCanceledSlice(t *testing.T) {
+	t.Parallel()
 	clock := newFakeOpClock()
 	ctx, cancel := context.WithCancel(t.Context())
 	_, err := waitOperationContext(ctx, func(timeout time.Duration) opWaitResult {
@@ -51,6 +52,7 @@ func TestWaitOperationContextReturnsAfterTheCanceledSlice(t *testing.T) {
 }
 
 func TestWaitOperationContextStartsNoSliceAfterCancel(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	calls := 0
@@ -64,6 +66,7 @@ func TestWaitOperationContextStartsNoSliceAfterCancel(t *testing.T) {
 }
 
 func TestWaitOperationContextLimitsASliceByTheContextDeadline(t *testing.T) {
+	t.Parallel()
 	clock := newFakeOpClock()
 	ctx, cancel := context.WithDeadline(t.Context(), clock.t.Add(300*time.Millisecond))
 	defer cancel()
@@ -82,6 +85,7 @@ func TestWaitOperationContextLimitsASliceByTheContextDeadline(t *testing.T) {
 }
 
 func TestWaitOperationContextKeepsTheTotalBudgetAndLastDiagnostic(t *testing.T) {
+	t.Parallel()
 	clock := newFakeOpClock()
 	calls := 0
 	res, err := waitOperationContext(t.Context(), func(timeout time.Duration) opWaitResult {
@@ -101,6 +105,7 @@ func TestWaitOperationContextKeepsTheTotalBudgetAndLastDiagnostic(t *testing.T) 
 }
 
 func TestWaitOperationContextEndsOnAnyOtherResult(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		res  opWaitResult

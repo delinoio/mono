@@ -49,6 +49,7 @@ func ids(reqs []*Request) string {
 // their own runner; GitHub pools cover their oldest requests with runners in
 // CREATING, PREPARING or WAITING_FOR_WORK, per pool.
 func TestUncovered(t *testing.T) {
+	t.Parallel()
 	e := testEngine()
 	t0 := time.Unix(1_800_000_000, 0)
 	gh := sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB
@@ -123,6 +124,7 @@ func TestUncovered(t *testing.T) {
 // TestUncoveredBoundRunnerSkipsPool checks that a queued request already
 // bound to its runner does not consume a waiting runner of the pool.
 func TestUncoveredBoundRunnerSkipsPool(t *testing.T) {
+	t.Parallel()
 	e := testEngine()
 	t0 := time.Unix(1_800_000_000, 0)
 	gh := sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB
@@ -150,6 +152,7 @@ func TestUncoveredBoundRunnerSkipsPool(t *testing.T) {
 }
 
 func TestOldestWarm(t *testing.T) {
+	t.Parallel()
 	runners := []*Runner{
 		{ID: "busy", ProfileID: "p", State: runBusy},
 		{ID: "bound", ProfileID: "p", State: runWarm, RequestID: "x"},
@@ -170,6 +173,7 @@ func TestOldestWarm(t *testing.T) {
 }
 
 func TestSandboxRequest(t *testing.T) {
+	t.Parallel()
 	p := &profile.Profile{ID: "p1", OrganizationID: "o1", Kind: sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION, GuestOS: sandrunv1.GuestOs_GUEST_OS_MACOS,
 		BaseImage: sandrunv1.GuestOs_GUEST_OS_MACOS, Resources: profile.Resources{VCPUCount: 4, MemoryMiB: 8192, DiskGiB: 80}, IdleTTL: time.Hour, MaxTTL: 2 * time.Hour}
 	r := &Runner{ID: "r1", OrganizationID: "o1", IdempotencyKey: "k1"}
@@ -196,6 +200,7 @@ func TestSandboxRequest(t *testing.T) {
 }
 
 func TestBaseAdapterOutcomes(t *testing.T) {
+	t.Parallel()
 	var b BaseAdapter
 	if end, keep := b.ProgramExited(nil, nil); keep || end.State != reqEnded || end.Reason != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED {
 		t.Fatalf("program exit %v", end)
@@ -212,6 +217,7 @@ func TestBaseAdapterOutcomes(t *testing.T) {
 }
 
 func TestRunnerProtoGitHubInstallation(t *testing.T) {
+	t.Parallel()
 	r := &Runner{ID: "r1", Kind: sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, PoolKey: "123456"}
 	if got := r.Proto().GetGithubInstallationId(); got != 123456 {
 		t.Fatalf("github installation = %d", got)
@@ -260,6 +266,7 @@ func (r *workIDRows) Close()     { r.closed = true }
 func (r *workIDRows) Err() error { return r.err }
 
 func TestWorkIDReadFailure(t *testing.T) {
+	t.Parallel()
 	errRead := errors.New("work ID read failed")
 	for _, operation := range []struct {
 		name    string
@@ -333,6 +340,7 @@ func TestWorkIDReadFailure(t *testing.T) {
 }
 
 func TestUncoveredIgnoresStaleGroupRunner(t *testing.T) {
+	t.Parallel()
 	e := testEngine()
 	t0 := time.Unix(1_800_000_000, 0)
 	gh := sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB
@@ -348,6 +356,7 @@ func TestUncoveredIgnoresStaleGroupRunner(t *testing.T) {
 }
 
 func TestUncoveredIgnoresStaleLabelRunner(t *testing.T) {
+	t.Parallel()
 	e := testEngine()
 	t0 := time.Unix(1_800_000_000, 0)
 	gh := sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB

@@ -339,6 +339,7 @@ func requireCleanExit(t *testing.T, frames []*ownsandv1.DataFrame) {
 }
 
 func TestExecAtMostOnce(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	req := e.execReq("/bin/sh", "-c", "echo run >> count; cat count")
 	// Use the dispatcher clock for admission and force a lowercase hex letter.
@@ -468,6 +469,7 @@ func requireCapacityRejection(t *testing.T, out ops.Outcome, frames []*ownsandv1
 }
 
 func TestExecHeldLimitRejectsWhenAllRunning(t *testing.T) {
+	t.Parallel()
 	e := newEnvWith(t, envOptions{maxHeldExecs: 2})
 	first, gate := e.heldExec()
 	second, _ := e.heldExec()
@@ -505,6 +507,7 @@ func TestExecHeldLimitRejectsWhenAllRunning(t *testing.T) {
 }
 
 func TestExecHeldLimitConcurrentAdmission(t *testing.T) {
+	t.Parallel()
 	e := newEnvWith(t, envOptions{maxHeldExecs: 2})
 	first, _ := e.heldExec()
 	type response struct {
@@ -542,6 +545,7 @@ func TestExecHeldLimitConcurrentAdmission(t *testing.T) {
 }
 
 func TestExecHeldLimitEvictsOldestEnded(t *testing.T) {
+	t.Parallel()
 	e := newEnvWith(t, envOptions{maxHeldExecs: 2})
 	count := filepath.Join(t.TempDir(), "count")
 	// Admit this request first but let it end second.
@@ -623,6 +627,7 @@ func TestExecHeldLimitEvictsOldestEnded(t *testing.T) {
 }
 
 func TestExecHeldLimitPerSandbox(t *testing.T) {
+	t.Parallel()
 	e := newEnvWith(t, envOptions{maxHeldExecs: 1})
 	e.heldExec()
 	out, frames, _ := e.handle(e.execReq("/bin/sh", "-c", "exit 0"), nil)
@@ -636,6 +641,7 @@ func TestExecHeldLimitPerSandbox(t *testing.T) {
 }
 
 func TestExecHeldLimitRejectLog(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	e := newEnvWith(t, envOptions{maxHeldExecs: 1, frozenClock: true, execLog: slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))})
 	e.heldExec()
@@ -687,6 +693,7 @@ func TestExecHeldLimitRejectLog(t *testing.T) {
 }
 
 func TestExecAdmissionWindow(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	old, _ := uuidv7.FromTime(time.Now().Add(-16*time.Minute), rand.Reader)
 	req := e.execReq("/bin/true")
@@ -702,6 +709,7 @@ func TestExecAdmissionWindow(t *testing.T) {
 }
 
 func TestExecRetentionAndEndedMemory(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	req := e.execReq("/bin/true")
 	e.handle(req, nil)
@@ -727,6 +735,7 @@ func TestExecRetentionAndEndedMemory(t *testing.T) {
 // or exec admission writes execs.json while the fence is set, and that
 // ResumeAfterFailedRemoval restores ordinary persistence.
 func TestFenceForRemovalStopsExecRecordWrites(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	execsPath := e.st.Path(store.ExecsFile)
 	req := e.execReq("/bin/true")
@@ -814,6 +823,7 @@ func TestFenceForRemovalStopsExecRecordWrites(t *testing.T) {
 }
 
 func TestAttachOffsetsAndPaused(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	req := e.execReq("/bin/sh", "-c", "printf 0123456789; sleep 60")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -918,6 +928,7 @@ func awaitOutcome(done <-chan ops.Outcome, bound time.Duration) (ops.Outcome, bo
 }
 
 func TestExecSandboxEnded(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	req := e.execReq("/bin/sh", "-c", "sleep 60")
 	s := &sink{}
@@ -1016,6 +1027,7 @@ func (restartCleanupRuntime) Running(context.Context) ([]string, error) { return
 func (restartCleanupRuntime) Delete(context.Context, string) error { return os.ErrPermission }
 
 func TestExecRejectsRestartPendingCleanup(t *testing.T) {
+	t.Parallel()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -1067,6 +1079,7 @@ func TestExecRejectsRestartPendingCleanup(t *testing.T) {
 // and then lost the race with the end of its sandbox: the exec is refused and
 // leaves no record and no forwarding goroutine behind.
 func TestExecAdmissionRacesSandboxEnd(t *testing.T) {
+	t.Parallel()
 	ends := []struct {
 		name string
 		// end ends the sandbox and returns when the manager has recorded the end.
@@ -1178,6 +1191,7 @@ func (a *admittedSandboxes) WithRunning(id string, fn func()) bool {
 }
 
 func TestAttachPausedBeforeGuestStart(t *testing.T) {
+	t.Parallel()
 	var gate *admittedSandboxes
 	e := newEnvWith(t, envOptions{wrap: func(m *sandboxes.Manager) ops.Sandboxes {
 		gate = newAdmittedSandboxes(m)
@@ -1273,6 +1287,7 @@ func TestAttachPausedBeforeGuestStart(t *testing.T) {
 // return until that worker has finished, and an exec that arrives once
 // shutdown has started is refused.
 func TestCloseWaitsForAdmittedExec(t *testing.T) {
+	t.Parallel()
 	var gate *admittedSandboxes
 	e := newEnvWith(t, envOptions{wrap: func(m *sandboxes.Manager) ops.Sandboxes {
 		gate = newAdmittedSandboxes(m)
@@ -1356,6 +1371,7 @@ func TestCloseWaitsForAdmittedExec(t *testing.T) {
 }
 
 func TestGrantChecks(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	req := e.execReq("/bin/echo", "hi")
 	digest := relaybinding.ExecDigest(req)
@@ -1594,6 +1610,7 @@ func TestWriteIdleDeadlineAtResponse(t *testing.T) {
 }
 
 func TestReadAndWrite(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	dir := t.TempDir()
 	target := filepath.Join(dir, "f.txt")
@@ -1656,6 +1673,7 @@ func TestReadAndWrite(t *testing.T) {
 // the caller wrote it, and the control plane forwards a relay request in
 // lowercase with a grant over the lowercase text.
 func TestReadContinuationAcrossUUIDCaseKeepsTheSnapshot(t *testing.T) {
+	t.Parallel()
 	const original, changed = "original content", "changed content!"
 	for _, tc := range []struct {
 		name                    string
@@ -1781,6 +1799,7 @@ func requireContent(t *testing.T, path, want string) {
 // caller wrote it, and the control plane forwards a relay request in lowercase
 // with a grant over the lowercase text.
 func TestWriteContinuationAcrossUUIDCase(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                    string
 		firstUpper, secondUpper bool
@@ -1823,6 +1842,7 @@ func TestWriteContinuationAcrossUUIDCase(t *testing.T) {
 }
 
 func TestWriteRetryInTheOtherUUIDCase(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		upper bool
@@ -1885,6 +1905,7 @@ func TestWriteRetryInTheOtherUUIDCase(t *testing.T) {
 
 // A write that one call finishes returns its result to a retry in either case.
 func TestSingleCallWriteRetryInTheOtherUUIDCase(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	dir := t.TempDir()
 	req := finishing(e.writeReq(filepath.Join(dir, "f"), "abcd"), 4)
@@ -1903,6 +1924,7 @@ func TestSingleCallWriteRetryInTheOtherUUIDCase(t *testing.T) {
 }
 
 func TestWriteIDsThatDifferInMoreThanCaseStayDistinct(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	dir := t.TempDir()
 	one := e.writeReq(filepath.Join(dir, "one"), "ab")
@@ -1924,6 +1946,7 @@ func TestWriteIDsThatDifferInMoreThanCaseStayDistinct(t *testing.T) {
 }
 
 func TestWriteIDRejections(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	dir := t.TempDir()
 	const unknownMessage = "unknown operation; the first call must carry the path and the binding salt"
@@ -1993,6 +2016,7 @@ const (
 )
 
 func TestFileOpHeldLimitEvictsOldestIdle(t *testing.T) {
+	t.Parallel()
 	e := newEnvWith(t, envOptions{maxHeldFileOps: 2})
 	path := filepath.Join(t.TempDir(), "missing")
 	first, second := e.readReq(path), e.readReq(path)
@@ -2122,6 +2146,7 @@ func (e *env) holdFileRead(req *ownsandv1.ReadFileRequest) func() {
 }
 
 func TestFileOpHeldLimitRejectsWhenAllOpen(t *testing.T) {
+	t.Parallel()
 	e := newEnvWith(t, envOptions{maxHeldFileOps: 2})
 	path := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), 1<<20), 0o600); err != nil {
@@ -2145,6 +2170,7 @@ func TestFileOpHeldLimitRejectsWhenAllOpen(t *testing.T) {
 }
 
 func TestFileOpHeldLimitCountsWrites(t *testing.T) {
+	t.Parallel()
 	e := newEnvWith(t, envOptions{maxHeldFileOps: 2})
 	dir := t.TempDir()
 	w := &ownsandv1.WriteFileRequest{
@@ -2167,6 +2193,7 @@ func TestFileOpHeldLimitCountsWrites(t *testing.T) {
 }
 
 func TestFileOpHeldLimitPerSandbox(t *testing.T) {
+	t.Parallel()
 	e := newEnvWith(t, envOptions{maxHeldFileOps: 1})
 	dir := t.TempDir()
 	path := filepath.Join(dir, "file")
@@ -2189,6 +2216,7 @@ func TestFileOpHeldLimitPerSandbox(t *testing.T) {
 }
 
 func TestFileOpHeldLimitRejectLog(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	e := newEnvWith(t, envOptions{maxHeldFileOps: 1, frozenClock: true, execLog: logger})
@@ -2245,6 +2273,7 @@ func TestFileOpHeldLimitRejectLog(t *testing.T) {
 }
 
 func TestExecContextCanceledWhenForwardingEnds(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	// Control: a running exec keeps its context live.
 	running := e.execReq("/bin/sh", "-c", "sleep 60")
@@ -2387,6 +2416,7 @@ func hasFileEvent(frames []*ownsandv1.DataFrame) bool {
 // the state error at once while the manager does not admit the sandbox, and
 // work again after it does.
 func TestFileOpsRefusedWhileSandboxNotAdmitted(t *testing.T) {
+	t.Parallel()
 	var gate *refusingSandboxes
 	e := newEnvWith(t, envOptions{wrap: func(m *sandboxes.Manager) ops.Sandboxes {
 		gate = &refusingSandboxes{Manager: m}
@@ -2638,6 +2668,7 @@ func startMarker(t *testing.T) string {
 }
 
 func TestCutWorkerDoesNotCutAfterCancel(t *testing.T) {
+	t.Parallel()
 	conn := &closeRecorder{}
 	gate := filepath.Join(t.TempDir(), "gate")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -2652,6 +2683,7 @@ func TestCutWorkerDoesNotCutAfterCancel(t *testing.T) {
 // A dispatch that returns before the worker admits its cut ends the polling
 // without a cut, so the late worker cannot pass the before-return check.
 func TestCutWorkerDoesNotCountALateCut(t *testing.T) {
+	t.Parallel()
 	conn := &closeRecorder{}
 	gate := filepath.Join(t.TempDir(), "gate")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -2672,6 +2704,7 @@ func TestCutWorkerDoesNotCountALateCut(t *testing.T) {
 }
 
 func TestCutWorkerCutsAfterTheStartMarker(t *testing.T) {
+	t.Parallel()
 	conn := &closeRecorder{}
 	gate := filepath.Join(t.TempDir(), "gate")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -2701,6 +2734,7 @@ func readCount(t *testing.T, path string) int {
 // command once on the next connection and reports its result, instead of
 // attaching to an exec that the helper never saw.
 func TestExecStartsOnceWhenTheFirstDialFails(t *testing.T) {
+	t.Parallel()
 	var dials atomic.Int32
 	e := newEnvWith(t, envOptions{wrap: func(m *sandboxes.Manager) ops.Sandboxes {
 		return &faultySandboxes{Manager: m, wrap: func(real guestclient.Dialer) guestclient.Dialer {
@@ -2737,6 +2771,7 @@ func TestExecStartsOnceWhenTheFirstDialFails(t *testing.T) {
 // cut after the guest started the command makes the next attempt attach from
 // the kept offsets, so the command runs once and its output is complete.
 func TestExecAttachesAfterTheStartWasDelivered(t *testing.T) {
+	t.Parallel()
 	var (
 		mu    sync.Mutex
 		first *cutConn
@@ -2798,6 +2833,7 @@ func TestExecAttachesAfterTheStartWasDelivered(t *testing.T) {
 // run again. The second sandbox stands for the restarted helper: it never saw
 // the exec ID.
 func TestExecDoesNotRestartWhenTheHelperHasNoRecord(t *testing.T) {
+	t.Parallel()
 	fresh := newEnv(t)
 	freshClient, ok := fresh.m.Guest(fresh.sandbox)
 	if !ok {

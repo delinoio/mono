@@ -15,6 +15,7 @@ import (
 )
 
 func TestParseRejectsAmbiguousAndSensitiveDocuments(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{
 		"invalid: [", "a: 1\n---\nb: 2", "A: true\na: false",
 		"x: &x [1,2]\ny: *x", "x: !my-tag hi", "x: {<<: {a: 1}}", "[a,b]",
@@ -33,6 +34,7 @@ func TestParseRejectsAmbiguousAndSensitiveDocuments(t *testing.T) {
 }
 
 func TestParseRejectsFoldedDuplicateKeys(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		source string
@@ -54,6 +56,7 @@ func TestParseRejectsFoldedDuplicateKeys(t *testing.T) {
 }
 
 func TestParseAcceptsNamesAndPatterns(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{
 		`Policy: {Guard: {Rules: [{ID: r, Action: mask, Pattern: 'https?://\S+'}]}}`,
 		`policy: {guard: {rules: [{id: r, action: block, pattern: 'https://internal\.example\.com/[^ ]*'}]}}`,
@@ -73,6 +76,7 @@ func TestParseAcceptsNamesAndPatterns(t *testing.T) {
 }
 
 func TestParseRejectsCredentialsInKnownSections(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{
 		"Providers: {p: {Name: p, BaseURL: 'https://user:do-not-print@example.com'}}",
 		"providers: {p: {name: p, baseUrl: 'https://example.com?key=do-not-print'}}",
@@ -93,6 +97,7 @@ func TestParseRejectsCredentialsInKnownSections(t *testing.T) {
 }
 
 func TestConfirmedRevisions(t *testing.T) {
+	t.Parallel()
 	var state State
 	now := time.Now()
 	live := json.RawMessage(`{"aliases":{"a/b":"old"},"limits":100}`)
@@ -159,6 +164,7 @@ func TestConfirmedRevisions(t *testing.T) {
 }
 
 func TestRollbackRejectsStoredFoldedDuplicateKeys(t *testing.T) {
+	t.Parallel()
 	old := json.RawMessage(`{"Keys":{},"Keyſ":{}}`)
 	state := State{Workspace: "a", Revisions: []Revision{{Version: 1, Document: old}}}
 	for _, input := range []string{`{"Version":1}`, `{"Version":1,"Confirmation":"stale"}`} {
@@ -171,6 +177,7 @@ func TestRollbackRejectsStoredFoldedDuplicateKeys(t *testing.T) {
 }
 
 func TestRevisionActorInStoredState(t *testing.T) {
+	t.Parallel()
 	original := State{Workspace: "a", Revisions: []Revision{{Version: 1, Document: json.RawMessage(`{}`)}, {Version: 2, AppliedAt: time.Now().UTC(), Actor: "owner", Document: json.RawMessage(`{}`)}}}
 	b, err := json.Marshal(original)
 	if err != nil {
@@ -191,6 +198,7 @@ func TestRevisionActorInStoredState(t *testing.T) {
 }
 
 func TestImportProposal(t *testing.T) {
+	t.Parallel()
 	report, err := Import(`
 model_list:
   - model_name: coding

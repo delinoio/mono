@@ -10,6 +10,7 @@ import (
 // A held link survives the detach of its sandbox: no other sandbox gets it, and
 // the sandbox attaches to it again.
 func TestHeldLinkStaysReserved(t *testing.T) {
+	t.Parallel()
 	m, _ := newFakeManager(t)
 	link := mustAttach(t, m, "paused")
 	if err := m.HoldLink("paused", link.Index); err != nil {
@@ -36,6 +37,7 @@ func TestHeldLinkStaysReserved(t *testing.T) {
 // A new manager can reserve the links of paused sandboxes before any attach,
 // and ReleaseLink frees the link of a paused sandbox that ended.
 func TestHoldLinkBeforeAttach(t *testing.T) {
+	t.Parallel()
 	m, _ := newFakeManager(t)
 	if err := m.HoldLink("paused", 1); err != nil {
 		t.Fatal(err)
@@ -86,6 +88,7 @@ func detachHeldWithFailedDeletion(t *testing.T) (*Manager, *fakeHost) {
 // ReleaseLink keeps the link reserved while the tap device of a failed deletion
 // still exists, and it does not retry the deletion.
 func TestReleaseLinkKeepsLinkOfLeftTap(t *testing.T) {
+	t.Parallel()
 	m, h := detachHeldWithFailedDeletion(t)
 	commands := func() int {
 		h.mu.Lock()
@@ -108,6 +111,7 @@ func TestReleaseLinkKeepsLinkOfLeftTap(t *testing.T) {
 // ReleaseLink frees the link when the tap device vanished after the failed
 // deletion.
 func TestReleaseLinkFreesLinkOfVanishedTap(t *testing.T) {
+	t.Parallel()
 	m, h := detachHeldWithFailedDeletion(t)
 	h.mu.Lock()
 	delete(h.taps, TapName(1))
@@ -121,6 +125,7 @@ func TestReleaseLinkFreesLinkOfVanishedTap(t *testing.T) {
 // ReleaseLink during a Detach that still removes the tap device keeps the link,
 // and the Detach releases it after the deletion.
 func TestReleaseLinkDuringDetach(t *testing.T) {
+	t.Parallel()
 	m, h := newFakeManager(t)
 	link := mustAttach(t, m, "paused")
 	if err := m.HoldLink("paused", link.Index); err != nil {

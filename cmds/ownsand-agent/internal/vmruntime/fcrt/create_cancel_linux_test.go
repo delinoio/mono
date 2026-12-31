@@ -474,7 +474,7 @@ func requireReleased(t *testing.T, f *createFixture) {
 
 // A create whose context ends during the snapshot load reports the context
 // error, starts no replacement process and releases the VM.
-func TestCreateContextEndedDuringRestoreStartsNoReplacement(t *testing.T) {
+func TestCreateContextEndedDuringRestoreStartsNoReplacement(t *testing.T) { //nolint:paralleltest // Not parallel: newCreateFixture changes the process environment.
 	cases := []struct {
 		name string
 		want error
@@ -536,7 +536,7 @@ func TestCreateContextEndedDuringRestoreStartsNoReplacement(t *testing.T) {
 	}
 }
 
-func TestCreateContextEndedDuringRestoreClock(t *testing.T) {
+func TestCreateContextEndedDuringRestoreClock(t *testing.T) { //nolint:paralleltest // Not parallel: newCreateFixture changes the process environment.
 	for _, tc := range []struct {
 		name   string
 		want   error
@@ -615,7 +615,7 @@ func TestCreateContextEndedDuringRestoreClock(t *testing.T) {
 	}
 }
 
-func TestCreateRestoreClockErrorWithLiveParent(t *testing.T) {
+func TestCreateRestoreClockErrorWithLiveParent(t *testing.T) { //nolint:paralleltest // Not parallel: newCreateFixture changes the process environment.
 	f := newCreateFixture(t, loadClockFail)
 	m, err := f.r.Create(context.Background(), f.spec)
 	if err != nil || m == nil {
@@ -636,7 +636,7 @@ func TestCreateRestoreClockErrorWithLiveParent(t *testing.T) {
 // The firecracker process can end while the clock RPC runs, with a live
 // context. The create must fail and release the VM; it must not return the
 // dead VM, and it must not boot the snapshot disk cold.
-func TestCreateProcessExitedDuringRestoreClock(t *testing.T) {
+func TestCreateProcessExitedDuringRestoreClock(t *testing.T) { //nolint:paralleltest // Not parallel: newCreateFixture changes the process environment.
 	f := newCreateFixture(t, loadClockFail)
 	f.r.setClock = func(_ context.Context, v *vm, _ time.Time) error {
 		if err := syscall.Kill(v.launch.pid, syscall.SIGKILL); err != nil {
@@ -663,7 +663,7 @@ func TestCreateProcessExitedDuringRestoreClock(t *testing.T) {
 
 // The context can end while the first process stops, after the restore failed
 // with a live context.
-func TestCreateContextEndedWhileStoppingFailedRestore(t *testing.T) {
+func TestCreateContextEndedWhileStoppingFailedRestore(t *testing.T) { //nolint:paralleltest // Not parallel: newCreateFixture changes the process environment.
 	f := newCreateFixture(t, loadFail)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -685,7 +685,7 @@ func TestCreateContextEndedWhileStoppingFailedRestore(t *testing.T) {
 	requireReleased(t, f)
 }
 
-func TestCreateContextEndedAtFallbackLaunch(t *testing.T) {
+func TestCreateContextEndedAtFallbackLaunch(t *testing.T) { //nolint:paralleltest // Not parallel: newCreateFixture changes the process environment.
 	cases := []struct {
 		name string
 		ctx  func() (context.Context, func())
@@ -755,7 +755,7 @@ func TestCreateContextEndedAtFallbackLaunch(t *testing.T) {
 // When the first process does not exit, the cleanup keeps the registration
 // and the directory so that Close and the next agent start can stop it, and
 // Create still reports the context error.
-func TestCreateContextEndedKeepsVMWhenProcessSurvives(t *testing.T) {
+func TestCreateContextEndedKeepsVMWhenProcessSurvives(t *testing.T) { //nolint:paralleltest // Not parallel: newCreateFixture changes the process environment.
 	f := newCreateFixture(t, loadBlock)
 	cancel, done := f.createWithSurvivingProcess(t)
 	f.waitEvent(t, "1 PUT /snapshot/load")
@@ -775,7 +775,7 @@ func TestCreateContextEndedKeepsVMWhenProcessSurvives(t *testing.T) {
 	}
 }
 
-func TestCreateContextEndedReapsSurvivingProcessOnEarlyExit(t *testing.T) {
+func TestCreateContextEndedReapsSurvivingProcessOnEarlyExit(t *testing.T) { //nolint:paralleltest // Not parallel: newCreateFixture changes the process environment.
 	cases := []struct {
 		name          string
 		receiveResult bool
@@ -844,7 +844,7 @@ func TestCreateContextEndedReapsSurvivingProcessOnEarlyExit(t *testing.T) {
 
 // A snapshot-load error with a live context still stops the process of the
 // attempt and boots the snapshot disk cold with a new process.
-func TestCreateLoadErrorWithLiveContextBootsCold(t *testing.T) {
+func TestCreateLoadErrorWithLiveContextBootsCold(t *testing.T) { //nolint:paralleltest // Not parallel: newCreateFixture changes the process environment.
 	f := newCreateFixture(t, loadResumeAndDrop)
 	launch := f.r.launchProcess
 	starts := 0
@@ -882,7 +882,7 @@ func TestCreateLoadErrorWithLiveContextBootsCold(t *testing.T) {
 	requireReleased(t, f)
 }
 
-func TestCreateFallbackCopyFailureReleasesVM(t *testing.T) {
+func TestCreateFallbackCopyFailureReleasesVM(t *testing.T) { //nolint:paralleltest // Not parallel: newCreateFixture changes the process environment.
 	f := newCreateFixture(t, loadFail)
 	kill := f.r.signalGroup
 	removeSnapshot := sync.OnceFunc(func() {
@@ -945,7 +945,7 @@ func requireStillBlocked[T any](t *testing.T, done <-chan T, what string) {
 // admitted create may still publish a live child: it cancels the create,
 // waits until the create stopped the child that the launcher started, and
 // only then returns.
-func TestCloseWaitsForCreateHoldingUnpublishedChild(t *testing.T) {
+func TestCloseWaitsForCreateHoldingUnpublishedChild(t *testing.T) { //nolint:paralleltest // Not parallel: newCreateFixture changes the process environment.
 	f := newCreateFixture(t, loadBlock)
 	held, open := f.gateLaunch(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -992,7 +992,7 @@ func TestCloseWaitsForCreateHoldingUnpublishedChild(t *testing.T) {
 
 // Delete of one sandbox waits for the admitted create of that sandbox in the
 // same way, and leaves the creates of other sandboxes alone.
-func TestDeleteWaitsForCreateHoldingUnpublishedChild(t *testing.T) {
+func TestDeleteWaitsForCreateHoldingUnpublishedChild(t *testing.T) { //nolint:paralleltest // Not parallel: newCreateFixture changes the process environment.
 	f := newCreateFixture(t, loadBlock)
 	held, open := f.gateLaunch(t)
 	created := f.create(context.Background())

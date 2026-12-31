@@ -68,6 +68,7 @@ func (r snapshotProbeRuntime) Snapshot(ctx context.Context, _ vmruntime.VM, dir 
 }
 
 func TestSnapshotCheckpointRuntime(t *testing.T) {
+	t.Parallel()
 	t.Run("cancels the command at the artifact checkpoint", func(t *testing.T) {
 		dir := t.TempDir()
 		command, cancelCommand := context.WithCancel(t.Context())

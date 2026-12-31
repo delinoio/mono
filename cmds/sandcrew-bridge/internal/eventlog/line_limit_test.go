@@ -57,6 +57,7 @@ func textLenForLine(t *testing.T, size int) int {
 }
 
 func TestLineAtTheLimitIsAcceptedAndOneByteAboveIsNot(t *testing.T) {
+	t.Parallel()
 	n := textLenForLine(t, MaxLineBytes)
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	var stdout bytes.Buffer
@@ -117,6 +118,7 @@ func TestLineAtTheLimitIsAcceptedAndOneByteAboveIsNot(t *testing.T) {
 }
 
 func TestBoundedCloneKeepsTheOriginalAndBoundsFreeFormFields(t *testing.T) {
+	t.Parallel()
 	big := strings.Repeat("\u00e9", 5000) // 10,000 bytes
 	original := &sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_ToolCallUpdate{ToolCallUpdate: &sandcrewv1.ToolCallUpdate{
 		ToolCallId: strings.Repeat("i", 5000),
@@ -163,6 +165,7 @@ func TestBoundedCloneKeepsTheOriginalAndBoundsFreeFormFields(t *testing.T) {
 }
 
 func TestBoundedCloneCutsAtACharacterBoundary(t *testing.T) {
+	t.Parallel()
 	// Each character has three bytes, so a cap of 4 bytes falls inside one.
 	bounded, _ := BoundedClone(messageChunk(strings.Repeat("\u20ac", 10)), 4)
 	text := bounded.(*sandcrewv1.BridgeEvent).GetAgentMessageChunk().GetContent().GetText()

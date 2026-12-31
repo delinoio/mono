@@ -12,6 +12,7 @@ import (
 )
 
 func TestSendWriteRequestTerminalBeforeCredit(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		c := NewConn(t.Context(), "device", 1, testLimits)
 		s := openStream(t, c)
@@ -74,6 +75,7 @@ func TestSendWriteRequestTerminalBeforeCredit(t *testing.T) {
 }
 
 func TestRelayWriteRequestCompletesOnDiscardAndZeroByteSend(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		c := NewConn(t.Context(), "device", 1, testLimits)
 		c.SetWireWriteMeter(func(send func() error, _ func([]WireWrite)) error { return send() })

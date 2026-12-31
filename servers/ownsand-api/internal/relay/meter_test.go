@@ -76,6 +76,7 @@ const connectEnvelopeBytes = 1 + 4
 // bytes that its send wrote on the connection, exactly once, and only that
 // frame.
 func TestSendMeteredReportsWireBytes(t *testing.T) {
+	t.Parallel()
 	for _, withMeter := range []bool{true, false} {
 		// The fake recv never delivers a frame. On the system clock, the idle
 		// check would close the connection IdleTimeout after Run started, and
@@ -145,6 +146,7 @@ func TestSendMeteredReportsWireBytes(t *testing.T) {
 // would strand the writer inside the observer, and a context cancellation
 // cannot release a channel send.
 func TestSendMeteredReportCallbackNeverBlocksWriter(t *testing.T) {
+	t.Parallel()
 	const reportsPerFrame = 5
 	c, _ := newIdleTestConn(t)
 	var onWritten func([]WireWrite)

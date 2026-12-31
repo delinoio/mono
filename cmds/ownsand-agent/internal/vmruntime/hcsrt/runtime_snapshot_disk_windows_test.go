@@ -43,7 +43,7 @@ func snapshotDiskFixture(t *testing.T, id string, requestedGiB int64) (*closeFix
 // A request below the virtual capacity of the snapshot VHD fails as an
 // unsupported resource before the runtime creates the VM directory, copies
 // the disk or registers the VM, and it keeps the snapshot disk.
-func TestCreateVMRejectsRequestBelowSnapshotVHDCapacity(t *testing.T) {
+func TestCreateVMRejectsRequestBelowSnapshotVHDCapacity(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	f, copies := snapshotDiskFixture(t, "snapshot-below", 0)
 	createdSystems := 0
 	f.ops.createSystem = func(string, any) (*system, error) {
@@ -74,7 +74,7 @@ func TestCreateVMRejectsRequestBelowSnapshotVHDCapacity(t *testing.T) {
 
 // A request that covers the capacity passes the check and reaches the disk
 // copy and the compute system create.
-func TestCreateVMAcceptsRequestCoveringSnapshotVHDCapacity(t *testing.T) {
+func TestCreateVMAcceptsRequestCoveringSnapshotVHDCapacity(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	for _, requestedGiB := range []int64{1, 2} {
 		t.Run(fmt.Sprintf("request_%dgib", requestedGiB), func(t *testing.T) {
 			f, copies := snapshotDiskFixture(t, "snapshot-covered", requestedGiB)

@@ -134,6 +134,7 @@ func (p statusPublication) run(dir string, code windows.Errno, readerWait time.D
 }
 
 func TestStatusReadWaitsForPublication(t *testing.T) {
+	t.Parallel()
 	// The publisher below holds the lock across a whole WriteFileAtomic
 	// (temporary file, fsync and rename), which takes longer than the product
 	// critical section and can exceed statusWait on a loaded Windows runner.
@@ -156,6 +157,7 @@ func TestStatusReadWaitsForPublication(t *testing.T) {
 }
 
 func TestStatusReadTimesOutDuringStuckPublication(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), StatusFile)
 	publisher, err := openStatusLock(t.Context(), path, windows.GENERIC_WRITE, windows.OPEN_ALWAYS)
 	if err != nil {
@@ -218,6 +220,7 @@ func TestStatusReadTimesOutDuringStuckPublication(t *testing.T) {
 }
 
 func TestStatusReadPreservesGenuineAbsence(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := OpenForRead(dir)
 	if err != nil {
@@ -250,6 +253,7 @@ func TestStatusReadPreservesGenuineAbsence(t *testing.T) {
 // while a status command reads it. The test holds the handle that the
 // production read opens.
 func TestStatusReadAllowsReportDeletion(t *testing.T) {
+	t.Parallel()
 	s := &Store{dir: t.TempDir()}
 	path := s.Path(StatusFile)
 	if err := s.SaveStatus("report"); err != nil {
@@ -279,6 +283,7 @@ func TestStatusReadAllowsReportDeletion(t *testing.T) {
 // failed open would report ERROR_ACCESS_DENIED, which starts the wait for a
 // publisher.
 func TestStatusReadRejectsDirectory(t *testing.T) {
+	t.Parallel()
 	s := &Store{dir: t.TempDir()}
 	if err := os.Mkdir(s.Path(StatusFile), 0o700); err != nil {
 		t.Fatal(err)
@@ -299,6 +304,7 @@ func TestStatusReadRejectsDirectory(t *testing.T) {
 // machine can use up before the cancellation. The error identity tells the two
 // ends apart: the retry limit makes the error context.DeadlineExceeded.
 func TestStatusWriteCancellationKeepsPreviousReport(t *testing.T) {
+	t.Parallel()
 	const writerWait = 30 * time.Second
 	s := &Store{dir: t.TempDir()}
 	if err := s.SaveStatus("previous"); err != nil {
@@ -346,6 +352,7 @@ func TestStatusWriteCancellationKeepsPreviousReport(t *testing.T) {
 }
 
 func TestStatusPublicationWithLongPaths(t *testing.T) {
+	t.Parallel()
 	component := strings.Repeat("a", 100)
 	dir := filepath.Join(t.TempDir(), component, component, component)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -364,6 +371,7 @@ func TestStatusPublicationWithLongPaths(t *testing.T) {
 }
 
 func TestResetRemovesStatusLockWhileReaderHasItOpen(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	s := &Store{dir: t.TempDir()}
 	path := s.Path(StatusFile)

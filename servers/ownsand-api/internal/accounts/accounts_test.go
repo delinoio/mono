@@ -172,6 +172,7 @@ func newSourceAt(t *testing.T, ts *tokenServer, c *clock) (*TokenSource, string)
 }
 
 func TestTokenSourceCachesUntilShortlyBeforeExpiry(t *testing.T) {
+	t.Parallel()
 	c := &clock{now: time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)}
 	ts := &tokenServer{t: t, expires: 3600}
 	src := newSource(t, ts, c)
@@ -268,6 +269,7 @@ func waitForFlightWaiters(t *testing.T, src *TokenSource, n int) {
 }
 
 func TestTokenSourceWaiterCancelDoesNotEndTheSharedRefresh(t *testing.T) {
+	t.Parallel()
 	c := &clock{now: time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)}
 	ts := &tokenServer{t: t, expires: 3600, block: make(chan struct{}), entered: make(chan struct{}, 4)}
 	src := newSource(t, ts, c)
@@ -315,6 +317,7 @@ func (ctx gatedDoneContext) Done() <-chan struct{} {
 }
 
 func TestTokenSourceWaitersRejectCompletedRefreshAfterCancellation(t *testing.T) {
+	t.Parallel()
 	ts := &tokenServer{t: t, expires: 3600, block: make(chan struct{}), entered: make(chan struct{}, 4)}
 	src := newSource(t, ts, &clock{now: time.Now()})
 	active := tokenAsync(src, context.Background())
@@ -352,6 +355,7 @@ func TestTokenSourceWaitersRejectCompletedRefreshAfterCancellation(t *testing.T)
 }
 
 func TestTokenSourceWaiterDeadlineEndsWhileRefreshIsPending(t *testing.T) {
+	t.Parallel()
 	ts := &tokenServer{t: t, expires: 3600, block: make(chan struct{}), entered: make(chan struct{}, 4)}
 	src := newSource(t, ts, &clock{now: time.Now()})
 	active := tokenAsync(src, context.Background())
@@ -406,6 +410,7 @@ func (c *manualDeadlineContext) Err() error {
 }
 
 func TestTokenSourceRejectsCacheHitAfterCancellation(t *testing.T) {
+	t.Parallel()
 	c := &clock{now: time.Now()}
 	ts := &tokenServer{t: t, expires: 3600}
 	src := newSource(t, ts, c)
@@ -426,6 +431,7 @@ func TestTokenSourceRejectsCacheHitAfterCancellation(t *testing.T) {
 }
 
 func TestTokenSourceCallersShareOneRefreshAndTheCache(t *testing.T) {
+	t.Parallel()
 	c := &clock{now: time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)}
 	ts := &tokenServer{t: t, expires: 3600, block: make(chan struct{}), entered: make(chan struct{}, 4)}
 	src := newSource(t, ts, c)
@@ -447,6 +453,7 @@ func TestTokenSourceCallersShareOneRefreshAndTheCache(t *testing.T) {
 }
 
 func TestTokenSourceCancelledCallerDoesNotStartARequest(t *testing.T) {
+	t.Parallel()
 	c := &clock{now: time.Now()}
 	ts := &tokenServer{t: t, expires: 3600}
 	src := newSource(t, ts, c)
@@ -458,6 +465,7 @@ func TestTokenSourceCancelledCallerDoesNotStartARequest(t *testing.T) {
 }
 
 func TestTokenSourceInvalidateDuringRefreshStartsANewRefresh(t *testing.T) {
+	t.Parallel()
 	c := &clock{now: time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)}
 	ts := &tokenServer{t: t, expires: 3600, block: make(chan struct{}), entered: make(chan struct{}, 4)}
 	src := newSource(t, ts, c)
@@ -480,6 +488,7 @@ func TestTokenSourceInvalidateDuringRefreshStartsANewRefresh(t *testing.T) {
 }
 
 func TestTokenSourceShortLifetime(t *testing.T) {
+	t.Parallel()
 	c := &clock{now: time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)}
 	ts := &tokenServer{t: t, expires: 60}
 	src := newSource(t, ts, c)
@@ -498,6 +507,7 @@ func TestTokenSourceShortLifetime(t *testing.T) {
 }
 
 func TestTokenSourceError(t *testing.T) {
+	t.Parallel()
 	c := &clock{now: time.Now()}
 	ts := &tokenServer{t: t, status: http.StatusUnauthorized, errorStr: "invalid_client"}
 	src := newSource(t, ts, c)
@@ -541,6 +551,7 @@ func (h *usageHandler) headerSnapshot() []string {
 }
 
 func TestUsageClientSendsTokenAndDropsRejectedToken(t *testing.T) {
+	t.Parallel()
 	c := &clock{now: time.Now()}
 	ts := &tokenServer{t: t, expires: 3600}
 	src := newSource(t, ts, c)
@@ -569,6 +580,7 @@ func TestUsageClientSendsTokenAndDropsRejectedToken(t *testing.T) {
 }
 
 func TestTokenSourceInvalidateTokenDropsOnlyTheRejectedToken(t *testing.T) {
+	t.Parallel()
 	c := &clock{now: time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)}
 	ts := &tokenServer{t: t, expires: 3600}
 	src := newSource(t, ts, c)
@@ -728,6 +740,7 @@ func reportUsageWithin(t *testing.T, client accountsv1connect.UsageServiceClient
 }
 
 func TestUsageClientLateRejectionKeepsTheReplacementToken(t *testing.T) {
+	t.Parallel()
 	f := newLateRejectionFixture(t)
 	if err := f.rejectOne(t); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("first rejection: %v", err)
@@ -754,6 +767,7 @@ func TestUsageClientLateRejectionKeepsTheReplacementToken(t *testing.T) {
 }
 
 func TestUsageClientLateRejectionKeepsTheReplacementRefreshInProgress(t *testing.T) {
+	t.Parallel()
 	f := newLateRejectionFixture(t)
 	if err := f.rejectOne(t); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("first rejection: %v", err)
@@ -797,6 +811,7 @@ func sendRejection(h *gatedUsageHandler, report <-chan error, timeout time.Durat
 }
 
 func TestUsageClientRejectionKeepsTheTimeBasedRefreshInProgress(t *testing.T) {
+	t.Parallel()
 	c := &clock{now: time.Now()}
 	ts := &tokenServer{t: t, expires: 3600}
 	src := newSource(t, ts, c)
@@ -847,6 +862,7 @@ func TestUsageClientRejectionKeepsTheTimeBasedRefreshInProgress(t *testing.T) {
 }
 
 func TestTokenSourceRejectsMalformedSuccessfulResponse(t *testing.T) {
+	t.Parallel()
 	bodies := map[string]string{
 		"expires_in as a string":    `{"access_token":"leaked-token","token_type":"Bearer","expires_in":"3600"}`,
 		"token_type as a number":    `{"access_token":"leaked-token","token_type":7,"expires_in":3600}`,
@@ -959,6 +975,7 @@ func TestTokenSourceResponseSizeLimit(t *testing.T) {
 }
 
 func TestTokenSourceAcceptsValidDocumentWithoutTokenTypeOrExpiry(t *testing.T) {
+	t.Parallel()
 	c := &clock{now: time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)}
 	ts := &tokenServer{t: t, body: `{"access_token":"plain-token"}`}
 	src := newSource(t, ts, c)
@@ -979,6 +996,7 @@ func TestTokenSourceAcceptsValidDocumentWithoutTokenTypeOrExpiry(t *testing.T) {
 }
 
 func TestTokenSourceIgnoresDecodeErrorOfAnErrorResponse(t *testing.T) {
+	t.Parallel()
 	c := &clock{now: time.Now()}
 	ts := &tokenServer{t: t, status: http.StatusBadRequest, errorStr: "invalid_scope"}
 	src := newSource(t, ts, c)

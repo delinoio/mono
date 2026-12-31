@@ -14,6 +14,7 @@ func pendingIdentity() *Identity {
 
 // The file keeps its format and mode.
 func TestSaveIdentityDurableKeepsFormat(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	s, err := Open(t.TempDir())
 	if err != nil {
@@ -43,6 +44,7 @@ func TestSaveIdentityDurableKeepsFormat(t *testing.T) {
 // encoding fails even when both writers change together, and it keeps mode
 // 0600 because it holds the device private key seed.
 func TestSaveIdentityDurableWritesGoldenFileWithPrivateMode(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	const wantPending = "{\n" +
 		"  \"device_id\": \"\",\n" +

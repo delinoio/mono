@@ -14,6 +14,7 @@ import (
 )
 
 func TestRunPolicyWindowsJunctions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	permitted := filepath.Join(root, "work")
 	inside := filepath.Join(permitted, "inside")
@@ -60,6 +61,7 @@ func TestRunPolicyWindowsJunctions(t *testing.T) {
 }
 
 func TestRunPolicyWindowsDirectoryCase(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	permitted := filepath.Join(root, "work")
 	distinct := filepath.Join(root, "wor\u212a")
@@ -85,6 +87,7 @@ func TestRunPolicyWindowsDirectoryCase(t *testing.T) {
 }
 
 func TestRunDirectorySkipsUnpermittedWindowsVolumes(t *testing.T) {
+	t.Parallel()
 	policy := Policy{directories: []permittedDirectory{
 		{configured: `C:\work`, resolved: `C:\work`},
 		{configured: `\\workspace.invalid\allowed\work`, resolved: `\\workspace.invalid\allowed\work`},
@@ -109,6 +112,7 @@ func TestRunDirectorySkipsUnpermittedWindowsVolumes(t *testing.T) {
 }
 
 func TestRunDirectoryResolvesPermittedWindowsVolumes(t *testing.T) {
+	t.Parallel()
 	directory := permittedDirectory{
 		configured: `\\alias.invalid\share\work`,
 		resolved:   `\\workspace.invalid\share\work`,
@@ -128,6 +132,7 @@ func TestRunDirectoryResolvesPermittedWindowsVolumes(t *testing.T) {
 }
 
 func TestRunDirectoryChecksShareInWindowsDeviceVolumes(t *testing.T) {
+	t.Parallel()
 	for _, prefix := range []string{`\\.\UNC`, `\\?\UNC`, `\??\UNC`} {
 		t.Run(prefix, func(t *testing.T) {
 			const allowed = `\workspace.invalid\allowed\work`
@@ -158,6 +163,7 @@ func TestRunDirectoryChecksShareInWindowsDeviceVolumes(t *testing.T) {
 }
 
 func TestWindowsDirectoryPaths(t *testing.T) {
+	t.Parallel()
 	const mapped = `Z:\work`
 	for _, test := range []struct {
 		finalPath string
@@ -175,6 +181,7 @@ func TestWindowsDirectoryPaths(t *testing.T) {
 }
 
 func TestWindowsDirectoryResolutionUsesVolumeGUIDWhenDOSPathIsMissing(t *testing.T) {
+	t.Parallel()
 	const volume = `\\?\Volume{27cfe145-3685-4b73-a738-8cb5dd9ed67b}\`
 	const otherVolume = `\\?\Volume{8c761c1e-4d9c-42af-bfa8-d88a14d6543b}\`
 	const resolved = `Z:\work-link`
@@ -202,6 +209,7 @@ func TestWindowsDirectoryResolutionUsesVolumeGUIDWhenDOSPathIsMissing(t *testing
 }
 
 func TestRunDirectoryRejectsWindowsNormalizationAccessDenied(t *testing.T) {
+	t.Parallel()
 	const mapped = `Z:\work`
 	const canonical = `\\workspace.invalid\share\work`
 	policy := Policy{directories: []permittedDirectory{{configured: mapped, resolved: canonical}}}

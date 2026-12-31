@@ -26,6 +26,7 @@ func (l *scriptedListener) Accept() (net.Conn, error) {
 }
 
 func TestListenerKeepsFirstPermanentAcceptError(t *testing.T) {
+	t.Parallel()
 	server, client := net.Pipe()
 	t.Cleanup(func() {
 		_ = server.Close()
