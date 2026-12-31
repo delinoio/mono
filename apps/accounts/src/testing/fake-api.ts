@@ -1526,6 +1526,7 @@ export function createFakeApi({
           throw new ConnectError("invoice not found", Code.NotFound);
         }
         // Hold the authorized response so access can change before delivery.
+        await awaitDeferredCall(api, "GetInvoiceUrl");
         await api.gates.get("GetInvoiceUrl");
         return {
           invoiceUrl: `https://sandbox-invoice.paddle.test/${req.paddleTransactionId}.pdf`,
