@@ -193,6 +193,7 @@ describe("enrollment token, API key and member rows", () => {
         tokenPrefix: "ose_34cd",
       },
     ];
+    const nowSeconds = BigInt(Math.floor(Date.now() / 1_000));
     const listEnrollmentTokens = DeviceService.method.listEnrollmentTokens;
     const fixture = createRouterTransport((router) =>
       router.rpc(listEnrollmentTokens, () => ({
@@ -200,8 +201,8 @@ describe("enrollment token, API key and member rows", () => {
           ...token,
           organizationId: MOCK_IDS.acme,
           state: EnrollmentTokenState.PENDING,
-          createTime: { seconds: 1760000000n },
-          expireTime: { seconds: 1760003600n },
+          createTime: { seconds: nowSeconds - 3_600n },
+          expireTime: { seconds: nowSeconds + 3_600n },
         })),
       })),
     );
