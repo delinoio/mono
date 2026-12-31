@@ -145,6 +145,8 @@ printf '%s\n' '{
 | `balanced`                 | **Ausgewogen**                    | Das Konto, das am längsten nicht genutzt wurde.                                                                                                                                                |
 | `ordered`                  | **Listenreihenfolge**             | Das erste Konto in der Liste.                                                                                                                                                                  |
 
+Um die Listenreihenfolge in der Konsole zu ändern, wählen Sie unter **Pool bearbeiten** die Option **Listenreihenfolge** und verwenden Sie dann **Nach oben** und **Nach unten**. Dafür ist Version 0.10.1 oder neuer erforderlich. Mit der CLI entspricht die Listenreihenfolge der Reihenfolge von `Members`.
+
 Eine bestehende [Sitzung](/de/guide/gateway/routing#sessions) bleibt bei ihrem Konto, solange dieses antworten kann. [Fallback](/de/guide/gateway/routing#fallback) und [gesperrte Schlüssel](/de/guide/gateway/routing#blocked-keys) funktionieren wie bei anderen Routen. Alle API-Formate eines Kontos teilen sich dessen Kontingent und dessen Sperre.
 
 Ein Konto kann mehrere Anbieter haben, einen für jede Basis-URL des Dienstes. Das Gateway verwendet den ersten Anbieter, der das Modell anbietet, den der virtuelle Schlüssel und die Limits erlauben und der als funktionsfähig gilt. Fällt dieser Anbieter aus, kann der nächste Anbieter des Kontos die Anfrage beantworten.

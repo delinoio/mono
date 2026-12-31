@@ -145,6 +145,8 @@ printf '%s\n' '{
 | `balanced`                       | **Equilibrada**                             | La cuenta que lleva más tiempo sin usarse.                                                                                                                  |
 | `ordered`                        | **Orden de la lista**                       | La primera cuenta de la lista.                                                                                                                              |
 
+Para cambiar el orden de la lista en la consola, seleccione **Orden de la lista** en **Editar grupo** y use **Subir** y **Bajar**. Esto requiere la versión 0.10.1 o posterior. Con la CLI, el orden de `Members` es el orden de la lista.
+
 Una [sesión](/es/guide/gateway/routing#sessions) existente permanece en su cuenta mientras esta pueda responder. Las [rutas de respaldo](/es/guide/gateway/routing#fallback) y las [claves bloqueadas](/es/guide/gateway/routing#blocked-keys) funcionan como en las demás rutas. Todos los formatos de API de una cuenta comparten su cuota y su bloqueo.
 
 Una cuenta puede tener varios proveedores, uno por cada URL base del servicio. La puerta de enlace usa el primer proveedor en buen estado que ofrece el modelo y que permiten la clave virtual y los límites. Si este proveedor falla, el siguiente proveedor de la misma cuenta puede responder a la solicitud.

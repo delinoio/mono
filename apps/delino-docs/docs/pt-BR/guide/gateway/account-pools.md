@@ -145,6 +145,8 @@ printf '%s\n' '{
 | `balanced`               | **Balanceada**                        | A conta que está há mais tempo sem uso.                                                                                                          |
 | `ordered`                | **Ordem da lista**                    | A primeira conta da lista.                                                                                                                       |
 
+Para mudar a ordem da lista no console, selecione **Ordem da lista** em **Editar pool** e use **Mover para cima** e **Mover para baixo**. Isso requer a versão 0.10.1 ou posterior. Com a CLI, a ordem de `Members` é a ordem da lista.
+
 Uma [sessão](/pt-BR/guide/gateway/routing#sessions) existente permanece na sua conta enquanto a conta puder responder. O [fallback](/pt-BR/guide/gateway/routing#fallback) e as [chaves bloqueadas](/pt-BR/guide/gateway/routing#blocked-keys) funcionam como nas outras rotas. Todos os formatos de API de uma conta compartilham a cota e o bloqueio dela.
 
 Uma conta pode ter vários provedores, um para cada URL base do serviço. O gateway usa o primeiro provedor íntegro que oferece o modelo e que a chave virtual e os limites permitem. Se esse provedor falhar, o próximo provedor da mesma conta pode responder à solicitação.

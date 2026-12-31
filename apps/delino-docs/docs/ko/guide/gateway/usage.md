@@ -23,7 +23,7 @@ printf '%s\n' '{
 
 ### 그룹화 및 필터링 {#group}
 
-`GroupBy`에는 `workspace`, `user`, `team`, `customer`, `key`, `providerkey`, `model`, `alias`, `provider`, `account`, `run`, `tag:<name>`을 사용할 수 있습니다. 예를 들어 `tag:project`는 [`X-Delino-Gateway-Tags` 헤더](/ko/guide/gateway/applications#labels)의 `project` 레이블을 기준으로 그룹화합니다. 값이 없는 기록은 이름이 빈 그룹에 들어갑니다. 콘솔에서는 이 그룹을 `unknown`으로 표시합니다.
+`GroupBy`에는 `workspace`, `user`, `team`, `customer`, `key`, `providerkey`, `model`, `alias`, `provider`, `account`, `run`, `tag:<name>`을 사용할 수 있습니다. 예를 들어 `tag:project`는 [`X-Delino-Gateway-Tags` 헤더](/ko/guide/gateway/applications#labels)의 `project` 레이블을 기준으로 그룹화합니다. 값이 없는 기록은 이름이 빈 그룹에 들어갑니다. 콘솔에서는 이 그룹을 **기록 없음**으로 표시합니다.
 
 두 작업 모두 `Provider`, `Account`, `ProviderKey`, `Key`, `Customer`, `Model`, `Alias`, `Run`, `Team`, `User`, `Tags` 필터를 사용할 수 있습니다. `Tags`는 객체이며, 기록에 이 객체의 값이 모두 있어야 합니다.
 

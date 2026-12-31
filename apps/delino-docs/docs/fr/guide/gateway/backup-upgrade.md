@@ -109,6 +109,8 @@ La personne doit déjà disposer d’un compte dans la nouvelle installation et 
 
 La compatibilité entre les préversions n’est pas garantie. Consultez d’abord les notes de [version](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true).
 
+La version 0.9.0 et les versions ultérieures vérifient au démarrage les enregistrements de routage, de comptes et de surveillance stockés, et ne démarrent pas si un enregistrement est incomplet ou non valide. Avant de passer d’une version antérieure à l’une d’elles, [régularisez toutes les requêtes dont l’issue est incertaine](/fr/guide/gateway/usage#settle).
+
 1. Relevez la version actuelle avec `delino-gateway version` et conservez l’ancien exécutable ou l’ancienne image.
 2. Sauvegardez la base de données.
 3. Testez la nouvelle version avec une copie de la base de données sur un hôte distinct.
