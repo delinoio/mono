@@ -38,7 +38,7 @@ func TestUsageErrors(t *testing.T) {
 
 func TestVersion(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := run(context.Background(), []string{"version"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "protocol 1.3") {
+	if code := run(context.Background(), []string{"version"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "protocol 1.4") {
 		t.Fatalf("version: %d %q", code, stdout.String())
 	}
 	if stderr.Len() != 0 {

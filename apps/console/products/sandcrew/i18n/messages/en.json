@@ -282,6 +282,7 @@
   "chat.composer.stop": "Stop",
   "chat.composer.sendAndResume": "Send and resume",
   "chat.composer.send": "Send",
+  "chat.composer.accepted": "Message accepted",
   "chat.ended.error": "Enter the first message of the new session.",
   "chat.ended.label": "Session ended",
   "chat.ended.title": "The session ended",

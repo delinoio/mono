@@ -19,6 +19,8 @@ const (
 	CodexReadOnlyModeID  = "read-only"
 )
 
+const BridgePromptCorrelationMinor = 4
+
 // RequiresControlSignature covers direct mode changes, permission answers and
 // configuration options, which can select the same modes as set_mode.
 func (in *BridgeInput) RequiresControlSignature() bool {

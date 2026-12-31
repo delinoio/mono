@@ -146,6 +146,7 @@ message TranscriptEvent {
     AgentExited agent_exited = 26;
     UnknownUpdate unknown_update = 28;
     AgentReady agent_ready = 29;
+    PromptQueued prompt_queued = 30;
   }
 }
 
@@ -264,6 +265,8 @@ message SendMessageRequest {
 
 message SendMessageResponse {
   Session session = 1;
+  // The stable inbox input ID. A retry returns the original ID when known.
+  string input_id = 2;
 }
 
 message PauseSessionRequest {

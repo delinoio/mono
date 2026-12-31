@@ -726,6 +726,23 @@ function Composer({
   const { t } = useI18n();
   const [text, setText] = useState("");
   const [error, setError] = useState<MessageKey>();
+  // The composer belongs to one mounted chat. Resolve against the whole
+  // transcript because an input can start before its SendMessage reply.
+  const [receiptInputIds, setReceiptInputIds] = useState<readonly string[]>([]);
+  const [legacyReceipt, setLegacyReceipt] = useState<string>();
+  const pending = receiptInputIds.filter(
+    (id) => !transcript.settledInputIds.has(id),
+  );
+  if (pending.length !== receiptInputIds.length) setReceiptInputIds(pending);
+  const showReceipt =
+    pending.some((id) => !transcript.uncertainReceiptInputIds.has(id)) ||
+    legacyReceipt !== undefined;
+  useEffect(() => {
+    if (legacyReceipt === undefined) return;
+    // Without a server input ID we can only confirm the send briefly.
+    const timeout = setTimeout(() => setLegacyReceipt(undefined), 5_000);
+    return () => clearTimeout(timeout);
+  }, [legacyReceipt]);
   const historyLoadedAtRender = useRef(historyLoaded);
   const focusMovedWhileLoading = useRef(false);
   useEffect(() => {
@@ -754,7 +771,13 @@ function Composer({
   // snapshot of the first attempt: the API answers a retry with the stored
   // first result, which a session update in between has superseded.
   const unconfirmed = useRef(
-    new Map<string, { clientMessageId: string; since: SessionSnapshot }>(),
+    new Map<
+      string,
+      {
+        clientMessageId: string;
+        since: SessionSnapshot;
+      }
+    >(),
   );
   // Counts the user's edits of the field. A send that succeeds compares it to
   // the count at submission, because a new draft can repeat the sent text.
@@ -782,20 +805,24 @@ function Composer({
       clientMessageId: uuidV7(),
       since: snapshotSession(),
     };
-    unconfirmed.current.set(message, attempt);
     const { clientMessageId, since } = attempt;
+    unconfirmed.current.set(message, attempt);
     const submittedRevision = draftRevision.current;
     try {
-      await runSessionAction(
-        () =>
-          send.mutateAsync({
-            organizationId,
-            sessionId: session.sessionId,
-            clientMessageId,
-            text: message,
-          }),
-        since,
-      );
+      await runSessionAction(async () => {
+        const response = await send.mutateAsync({
+          organizationId,
+          sessionId: session.sessionId,
+          clientMessageId,
+          text: message,
+        });
+        if (response.inputId) {
+          setReceiptInputIds((current) => [...current, response.inputId]);
+        } else {
+          setLegacyReceipt(clientMessageId);
+        }
+        return response;
+      }, since);
       unconfirmed.current.delete(message);
       // The textarea stays editable while the message sends; clear only the
       // submitted draft, and keep one the user entered after submitting it.
@@ -821,23 +848,28 @@ function Composer({
 
   return (
     <form ref={ref} className="composer" onSubmit={submit} noValidate>
-      <Textarea
-        label={t("chat.composer.label")}
-        description={t("chat.composer.help")}
-        value={text}
-        onValueChange={(v: string) => {
-          draftRevision.current += 1;
-          draftRef.current = v;
-          setText(v);
-          setError(undefined);
-        }}
-        onKeyDown={onKeyDown}
-        error={error === undefined ? undefined : t(error)}
-        autoFocus={shouldAutoFocus()}
-        disabled={!historyLoaded}
-        autoResize
-        rows={2}
-      />
+      <div>
+        <Textarea
+          label={t("chat.composer.label")}
+          description={t("chat.composer.help")}
+          value={text}
+          onValueChange={(v: string) => {
+            draftRevision.current += 1;
+            draftRef.current = v;
+            setText(v);
+            setError(undefined);
+          }}
+          onKeyDown={onKeyDown}
+          error={error === undefined ? undefined : t(error)}
+          autoFocus={shouldAutoFocus()}
+          disabled={!historyLoaded}
+          autoResize
+          rows={2}
+        />
+        <div className="muted" role="status">
+          {showReceipt ? t("chat.composer.accepted") : null}
+        </div>
+      </div>
       {send.error ? <ErrorNotice error={send.error} /> : null}
       <div className="composer-actions">
         {running ? (

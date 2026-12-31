@@ -347,7 +347,10 @@ interface SessionRecord {
   /** Creation order, the tie-break for sessions that share a `createdAt`. */
   listOrder: number;
   events: TranscriptEvent[];
-  acceptedInputs: Map<string, { session: Session; expiresAt: number }>;
+  acceptedInputs: Map<
+    string,
+    { session: Session; inputId: string; expiresAt: number }
+  >;
   activeTurn?: MockTurn;
   // Pending requests stay answerable when the user sends another message.
   permissionTurns: Map<string, MockTurn>;
@@ -359,7 +362,7 @@ interface SessionRecord {
    * Prompts delivered while a turn is active, in acceptance order. The bridge
    * runs one turn at a time, so each starts when the turn before it ends.
    */
-  pendingPrompts: string[];
+  pendingPrompts: { text: string; inputId: string }[];
 }
 
 type Listener<T> = (value: T) => void;
@@ -391,9 +394,9 @@ export const restartPromptText = (message: string) =>
  * Returns the size in bytes of the inbox file of a prompt: the compact
  * protobuf JSON of its `BridgeInput`, which is the file that the bridge limits.
  * The measure includes the envelope (`input_id`, `create_time` and, for a
- * restart, the attachment path), the JSON escaping of the text and the UTF-8
- * length of multi-byte text. A binary protobuf size would under-count the
- * escaping, so it cannot predict the rejection of the bridge.
+ * restart, the attachment path), the JSON escaping of the text and the
+ * UTF-8 length of multi-byte text. Binary
+ * protobuf under-counts JSON escaping.
  */
 export const promptInputBytes = (
   text: string,
@@ -405,8 +408,11 @@ export const promptInputBytes = (
       BridgeInputSchema,
       create(BridgeInputSchema, {
         inputId: uuidV7(),
-        createTime: timestampFromMs(createTimeMs),
-        input: { case: "prompt", value: { text, attachmentPath } },
+        createTime: timestampFromMs(Math.floor(createTimeMs / 1000) * 1000),
+        input: {
+          case: "prompt",
+          value: { text, attachmentPath },
+        },
       }),
     ),
   ).length;
@@ -882,7 +888,7 @@ export function createMockTransport(
     case: "hello",
     value: {
       bridgeVersion: "1.0.0",
-      protocolVersion: { major: 1, minor: 3 },
+      protocolVersion: { major: 1, minor: 4 },
       vendor,
       agentVersion: "2.1.0",
       adapterVersion: "0.9.0",
@@ -1191,6 +1197,12 @@ export function createMockTransport(
           kind: BridgeErrorKind.OPTION_REJECTED,
           message: "The agent rejected the option thought_level.",
         },
+      },
+      { case: "inputAccepted", value: { inputId: "seed-follow-up" } },
+      { case: "promptQueued", value: { inputId: "seed-follow-up" } },
+      {
+        case: "inputAccepted",
+        value: { inputId: "seed-stop", droppedQueuedPrompts: true },
       },
       { case: "turnEnded", value: { stopReason: StopReason.END_TURN } },
       { case: "sessionState", value: { state: AgentActivity.IDLE } },
@@ -1586,7 +1598,7 @@ export function createMockTransport(
 
   const acceptInput = (
     req: { organizationId: string; sessionId: string; clientMessageId: string },
-    apply: (record: SessionRecord) => void,
+    apply: (record: SessionRecord, inputId: string) => void,
   ) => {
     const record = ownSession(req.organizationId, req.sessionId);
     const { acceptedInputs } = record;
@@ -1595,18 +1607,25 @@ export function createMockTransport(
       if (input.expiresAt <= time) acceptedInputs.delete(id);
     }
     const previous = acceptedInputs.get(req.clientMessageId);
-    if (previous) return { session: clone(SessionSchema, previous.session) };
+    if (previous) {
+      return {
+        session: clone(SessionSchema, previous.session),
+        inputId: previous.inputId,
+      };
+    }
 
     // Apply and record the input before another request can run.
-    apply(record);
+    const inputId = uuidV7();
+    apply(record, inputId);
     const session = record.session;
     if (req.clientMessageId !== "") {
       acceptedInputs.set(req.clientMessageId, {
         session: clone(SessionSchema, session),
+        inputId,
         expiresAt: time + DAY_MS,
       });
     }
-    return { session };
+    return { session, inputId };
   };
 
   /** Other members get the metadata fields only. */
@@ -1737,9 +1756,13 @@ export function createMockTransport(
     record: SessionRecord,
     turn: MockTurn,
     prompt: string,
+    inputId = "",
   ) => {
     if (record.activeTurn !== turn || !isOpenTurn(record, turn)) return;
-    append(record, { case: "userMessageChunk", value: text(prompt) });
+    append(record, {
+      case: "userMessageChunk",
+      value: { ...text(prompt), promptInputId: inputId },
+    });
     append(record, {
       case: "sessionState",
       value: { state: AgentActivity.WORKING },
@@ -1866,7 +1889,7 @@ export function createMockTransport(
       return false;
     }
     const prompt = record.pendingPrompts.shift()!;
-    void runTurn(record, startTurn(record), prompt);
+    void runTurn(record, startTurn(record), prompt.text, prompt.inputId);
     return true;
   };
 
@@ -1875,9 +1898,17 @@ export function createMockTransport(
    * that turn, which includes a turn that waits for a permission answer or
    * for CancelTurn.
    */
-  const deliverPrompt = (record: SessionRecord, prompt: string) => {
+  const deliverPrompt = (
+    record: SessionRecord,
+    text: string,
+    inputId: string,
+  ) => {
+    append(record, { case: "inputAccepted", value: { inputId } });
+    const prompt = { text, inputId };
     record.pendingPrompts.push(prompt);
-    startNextPrompt(record);
+    if (!startNextPrompt(record) && record.pendingPrompts.at(-1) === prompt) {
+      append(record, { case: "promptQueued", value: { inputId } });
+    }
   };
 
   const finishTurn = async (record: SessionRecord, turn: MockTurn) => {
@@ -3038,13 +3069,17 @@ export function createMockTransport(
       },
       async sendMessage(req) {
         await respond();
-        const response = acceptInput(req, (record) => {
+        const response = acceptInput(req, (record, inputId) => {
           requireText(req.text, "text");
           requireNotEnded(record);
           requirePromptFits(req.text);
           // The turn starts at delivery, so a turn that runs later does not
           // replace the active turn of one that is still waiting.
-          submitInput(record, () => deliverPrompt(record, req.text), true);
+          submitInput(
+            record,
+            () => deliverPrompt(record, req.text, inputId),
+            true,
+          );
         });
         if (options.dropSendMessageResponse?.()) {
           throw new ConnectError("send response was lost", Code.Unavailable);
@@ -3134,7 +3169,7 @@ export function createMockTransport(
       },
       async cancelTurn(req) {
         await respond();
-        return acceptInput(req, (record) => {
+        return acceptInput(req, (record, inputId) => {
           requireNotEnded(record);
           if (isPaused(record)) {
             throw new ConnectError(
@@ -3152,6 +3187,13 @@ export function createMockTransport(
               // Like the bridge, CancelTurn drops the prompts that wait
               // behind the turn, so none of them starts when the turn ends.
               // Inputs still pending stay queued.
+              append(record, {
+                case: "inputAccepted",
+                value: {
+                  inputId,
+                  droppedQueuedPrompts: record.pendingPrompts.length > 0,
+                },
+              });
               record.pendingPrompts.length = 0;
               endTurn(record, turn, StopReason.CANCELLED);
               return;
@@ -3159,7 +3201,7 @@ export function createMockTransport(
             append(record, {
               case: "inputRejected",
               value: {
-                inputId: req.clientMessageId,
+                inputId,
                 reason: InputRejectionReason.NO_ACTIVE_TURN,
               },
             });

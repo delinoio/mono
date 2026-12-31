@@ -114,6 +114,9 @@ func TestPromptDuringTurnIsQueued(t *testing.T) {
 	}
 	second := h.write(prompt("second"))
 	accepted := h.waitAccepted(idle, second)
+	h.waitFor(accepted, "prompt_queued", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetPromptQueued().GetInputId() == second
+	})
 	// The queued prompt is not sent before the first turn ends. Check the
 	// requests of the agent, not the events: the bridge could send the
 	// request early and emit its event later.
@@ -126,6 +129,9 @@ func TestPromptDuringTurnIsQueued(t *testing.T) {
 	secondChunk := h.waitFor(firstEnd, "second prompt", func(e *sandcrewv1.BridgeEvent) bool {
 		return e.GetUserMessageChunk().GetContent().GetText() == "second"
 	})
+	if got := h.events()[secondChunk].GetUserMessageChunk().GetPromptInputId(); got != second {
+		t.Fatalf("started input ID %q, want %q", got, second)
+	}
 	h.waitFor(secondChunk, "second answer", func(e *sandcrewv1.BridgeEvent) bool {
 		return e.GetAgentMessageChunk().GetContent().GetText() == "echo: second"
 	})
@@ -159,8 +165,13 @@ func TestCancelTurn(t *testing.T) {
 	h.write(prompt("block"))
 	working := h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
 	queued := h.write(prompt("dropped"))
-	h.waitAccepted(working, queued)
-	accepted := h.waitAccepted(working, cancelInput())
+	queuedAt := h.waitFor(working, "prompt_queued", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetPromptQueued().GetInputId() == queued
+	})
+	accepted := h.waitAccepted(queuedAt, cancelInput())
+	if !h.events()[accepted].GetInputAccepted().GetDroppedQueuedPrompts() {
+		t.Fatal("cancel acceptance did not report the queue drop")
+	}
 	h.agent.waitCancelled(t)
 	end := h.waitKind(accepted, "turn_ended")
 	if reason := h.events()[end].GetTurnEnded().GetStopReason(); reason != sandcrewv1.StopReason_STOP_REASON_CANCELLED {

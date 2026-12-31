@@ -1,7 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code, ConnectError, type Transport } from "@connectrpc/connect";
-import { SessionService } from "@delino/sandcrew-protos/v1/session_pb";
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
+import {
+  Code,
+  ConnectError,
+  createRouterTransport,
+  type Transport,
+} from "@connectrpc/connect";
+import {
+  AgentActivity,
+  InputRejectionReason,
+  PermissionOutcome,
+  StopReason,
+} from "@delino/sandcrew-protos/v1/bridge_pb";
+import {
+  SessionService,
+  TranscriptEventSchema,
+  WatchSessionResponseSchema,
+  type SendMessageRequest,
+  type TranscriptEvent,
+} from "@delino/sandcrew-protos/v1/session_pb";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import { QueryClient } from "@tanstack/react-query";
 import {
   act,
@@ -9,12 +34,15 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
+  within,
 } from "@testing-library/react";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
 import { QueryClientTracker } from "./testing/query-client-teardown.ts";
+import { buildTranscript } from "./transcript.ts";
 
 const auth: Auth = {
   isLoading: false,
@@ -52,31 +80,16 @@ async function type(element: HTMLElement, value: string) {
   });
 }
 
-/**
- * Renders the chat of the active mock session, submits `text` and holds the
- * SendMessage reply until the test releases it.
- */
-async function sendHeld(text: string) {
-  const base = createMockTransport({ agentStepMs: 5 });
-  let release!: (failure?: ConnectError) => void;
-  const held = new Promise<ConnectError | undefined>((resolve) => {
-    release = resolve;
-  });
-  const transport: Transport = {
-    ...base,
-    async unary(method, ...rest) {
-      if (method.name === SessionService.method.sendMessage.name) {
-        const failure = await held;
-        if (failure !== undefined) throw failure;
-      }
-      return base.unary(method, ...rest);
-    },
-  };
+function openSession(sessionId: string) {
   window.history.replaceState(
     null,
     "",
-    `/orgs/${MOCK_IDS.acme}/sessions/${MOCK_IDS.activeSession}`,
+    `/orgs/${MOCK_IDS.acme}/sessions/${sessionId}`,
   );
+}
+
+async function renderChat(transport: Transport) {
+  openSession(MOCK_IDS.activeSession);
   render(
     <AuthContextProvider value={auth}>
       <Console
@@ -100,10 +113,162 @@ async function sendHeld(text: string) {
   const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Message",
   });
+  await waitFor(() => expect(field.disabled).toBe(false));
+  return field;
+}
+
+async function click(element: HTMLElement) {
+  await act(async () => fireEvent.click(element));
+}
+
+async function submit(field: HTMLTextAreaElement, text: string) {
   await type(field, text);
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await click(screen.getByRole("button", { name: "Send" }));
+}
+
+function userMessage(text: string, promptInputId?: string) {
+  return {
+    case: "userMessageChunk" as const,
+    value: {
+      content: { block: { case: "text" as const, value: text } },
+      promptInputId,
+    },
+  };
+}
+
+function holdSendReply(base: Transport, sendNumber: number) {
+  let sends = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
   });
+  const transport: Transport = {
+    ...base,
+    async unary(method, ...rest) {
+      const hold =
+        method.name === SessionService.method.sendMessage.name &&
+        ++sends === sendNumber;
+      const response = await base.unary(method, ...rest);
+      if (hold) await held;
+      return response;
+    },
+  };
+  return { transport, release };
+}
+
+function inboxId(clientMessageId: string) {
+  return `inbox-${clientMessageId}`;
+}
+
+function scriptedChat(
+  activity: AgentActivity,
+  sendMessage: (request: SendMessageRequest) => void = () => {},
+  cancelTurn: () => void | Promise<void> = () => {},
+  legacyAPI = false,
+) {
+  const base = createMockTransport();
+  const events: TranscriptEvent[] = [];
+  const inputIds = new Map<string, string>();
+  const updates = new EventTarget();
+  const publish = (
+    event: NonNullable<MessageInitShape<typeof TranscriptEventSchema>["event"]>,
+  ) => {
+    events.push(
+      create(TranscriptEventSchema, {
+        sequence: BigInt(events.length + 1),
+        event,
+      }),
+    );
+    updates.dispatchEvent(new Event("transcript"));
+  };
+  publish({ case: "sessionState", value: { state: activity } });
+  const fixture = createRouterTransport((router) =>
+    router.service(SessionService, {
+      listSessionEvents({ afterSequence }) {
+        return {
+          events: events.filter((event) => event.sequence > afterSequence),
+        };
+      },
+      sendMessage(request) {
+        sendMessage(request);
+        const inputId = inboxId(request.clientMessageId);
+        inputIds.set(request.text, inputId);
+        return legacyAPI ? {} : { inputId };
+      },
+      async cancelTurn() {
+        await cancelTurn();
+        return {};
+      },
+      async *watchSession({ afterSequence }, { signal }) {
+        yield create(WatchSessionResponseSchema, {
+          event: { case: "caughtUp", value: {} },
+        });
+        while (!signal.aborted) {
+          const next = events.find((event) => event.sequence > afterSequence);
+          if (next !== undefined) {
+            afterSequence = next.sequence;
+            yield create(WatchSessionResponseSchema, {
+              event: { case: "transcriptEvent", value: next },
+            });
+            continue;
+          }
+          await new Promise<void>((resolve) => {
+            const done = () => {
+              updates.removeEventListener("transcript", done);
+              signal.removeEventListener("abort", done);
+              resolve();
+            };
+            updates.addEventListener("transcript", done);
+            signal.addEventListener("abort", done);
+          });
+        }
+      },
+    }),
+  );
+  const fixtureMethods = new Set([
+    "ListSessionEvents",
+    "SendMessage",
+    "CancelTurn",
+  ]);
+  const transport: Transport = {
+    unary(method, ...args) {
+      return (fixtureMethods.has(method.name) ? fixture : base).unary(
+        method,
+        ...args,
+      );
+    },
+    stream(method, ...args) {
+      return (method.name === "WatchSession" ? fixture : base).stream(
+        method,
+        ...args,
+      );
+    },
+  };
+  return { transport, publish, inputIds };
+}
+
+/**
+ * Renders the chat of the active mock session, submits `text` and holds the
+ * SendMessage reply until the test releases it.
+ */
+async function sendHeld(text: string) {
+  const base = createMockTransport({ agentStepMs: 5 });
+  let release!: (failure?: ConnectError) => void;
+  const held = new Promise<ConnectError | undefined>((resolve) => {
+    release = resolve;
+  });
+  const transport: Transport = {
+    ...base,
+    async unary(method, ...rest) {
+      if (method.name === SessionService.method.sendMessage.name) {
+        const failure = await held;
+        if (failure !== undefined) throw failure;
+      }
+      return base.unary(method, ...rest);
+    },
+  };
+  const field = await renderChat(transport);
+  await submit(field, text);
   await settle();
   return {
     field,
@@ -137,10 +302,957 @@ describe("composer draft while a send is pending", () => {
     const { field, reply } = await sendHeld("Explain the fix");
     await reply(new ConnectError("the service is down", Code.Unavailable));
     expect(field.value).toBe("Explain the fix");
+    expect(screen.queryByText("Message accepted")).toBeNull();
     expect(
       screen.getByText(
         "SandCrew is not available right now. Try again in a moment. (unavailable)",
       ),
     ).toBeTruthy();
+  });
+});
+
+describe("follow-up acknowledgement", () => {
+  const firstPrompt = "Request permission for a synthetic task";
+  const followUp = "Explain the synthetic result";
+
+  async function startBlockedTurn(transport: Transport) {
+    const field = await renderChat(transport);
+    const transcript = screen.getByRole("region", { name: "Transcript" });
+    await click(screen.getByRole("button", { name: "Allow once" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull(),
+    );
+    await submit(field, firstPrompt);
+    await screen.findByRole("button", { name: "Allow once" });
+    return { field, transcript };
+  }
+
+  async function startFollowUp() {
+    await click(await screen.findByRole("button", { name: "Allow once" }));
+  }
+
+  test("keeps the latest acknowledgement until its turn starts when two prompts have identical text", async () => {
+    const { field, transcript } = await startBlockedTurn(
+      createMockTransport({ agentStepMs: 5 }),
+    );
+    await submit(field, firstPrompt);
+    await screen.findByText("Message accepted");
+    expect(field.value).toBe("");
+    expect(within(transcript).getAllByText(firstPrompt)).toHaveLength(1);
+
+    await submit(field, firstPrompt);
+    await waitFor(() => expect(field.value).toBe(""));
+    await startFollowUp();
+    await waitFor(() =>
+      expect(within(transcript).getAllByText(firstPrompt)).toHaveLength(2),
+    );
+    expect(screen.getByText("Message accepted")).toBeTruthy();
+    await startFollowUp();
+    await waitFor(() => {
+      expect(within(transcript).getAllByText(firstPrompt)).toHaveLength(3);
+      expect(screen.queryByText("Message accepted")).toBeNull();
+    });
+  });
+
+  test("omits the receipt if the transcript arrives before the send reply", async () => {
+    const { transport, release } = holdSendReply(
+      createMockTransport({ agentStepMs: 5 }),
+      2,
+    );
+    const { field, transcript } = await startBlockedTurn(transport);
+    await submit(field, followUp);
+    expect(screen.queryByText("Message accepted")).toBeNull();
+    await startFollowUp();
+    await within(transcript).findByText(followUp);
+    await type(field, "Keep this synthetic draft");
+    await act(async () => release());
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Send" })
+          .disabled,
+      ).toBe(false),
+    );
+    expect(screen.queryByText("Message accepted")).toBeNull();
+    expect(within(transcript).getAllByText(followUp)).toHaveLength(1);
+    expect(field.value).toBe("Keep this synthetic draft");
+  });
+
+  test("scopes the acknowledgement to the chat that sent the prompt", async () => {
+    const { transport, release } = holdSendReply(createMockTransport(), 3);
+    const { field } = await startBlockedTurn(transport);
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    await submit(field, "Explain the next synthetic result");
+    await act(async () => {
+      openSession(MOCK_IDS.pausedSession);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByRole("button", { name: "Send and resume" });
+    expect(screen.queryByText("Message accepted")).toBeNull();
+    const nextField = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message",
+    });
+    await type(nextField, "Draft for the other session");
+    await act(async () => release());
+    expect(screen.queryByText("Message accepted")).toBeNull();
+    expect(nextField.value).toBe("Draft for the other session");
+  });
+
+  test("clears the receipt when the bridge confirms Stop dropped the follow-up", async () => {
+    const { field, transcript } = await startBlockedTurn(createMockTransport());
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    await click(screen.getByRole("button", { name: "Stop" }));
+    await within(transcript).findByText("Turn stopped");
+    expect(screen.queryByText("Message accepted")).toBeNull();
+    expect(within(transcript).queryByText(followUp)).toBeNull();
+  });
+
+  test("acknowledges an accepted follow-up before busy activity arrives", async () => {
+    const { transport, publish, inputIds } = scriptedChat(AgentActivity.IDLE);
+    const field = await renderChat(transport);
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    await submit(field, followUp);
+    await waitFor(() => expect(field.value).toBe(""));
+    await act(async () => {
+      publish({
+        case: "sessionState",
+        value: { state: AgentActivity.WORKING },
+      });
+    });
+    await screen.findByRole("button", { name: "Stop" });
+    await screen.findByText("Message accepted");
+    await act(async () => {
+      publish({
+        case: "turnEnded",
+        value: { stopReason: StopReason.END_TURN },
+      });
+      publish(userMessage(followUp, inputIds.get(followUp)!));
+    });
+    await waitFor(() =>
+      expect(screen.queryByText("Message accepted")).toBeNull(),
+    );
+  });
+
+  test("acknowledges a retry when the first attempt missed the server while idle", async () => {
+    const ids: string[] = [];
+    const { transport, publish } = scriptedChat(
+      AgentActivity.IDLE,
+      (request) => {
+        ids.push(request.clientMessageId);
+        if (ids.length === 1)
+          throw new ConnectError("synthetic send failure", Code.Unavailable);
+      },
+    );
+    const field = await renderChat(transport);
+    await submit(field, followUp);
+    await screen.findByText(/SandCrew is not available/);
+    expect(field.value).toBe(followUp);
+    expect(screen.queryByText("Message accepted")).toBeNull();
+    await act(async () => {
+      publish({
+        case: "sessionState",
+        value: { state: AgentActivity.WORKING },
+      });
+    });
+    await screen.findByRole("button", { name: "Stop" });
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    expect(ids).toEqual([ids[0], ids[0]]);
+  });
+
+  test("preserves a pending receipt when retrying an earlier message that already started", async () => {
+    const ids: string[] = [];
+    const { transport, publish, inputIds } = scriptedChat(
+      AgentActivity.IDLE,
+      (request) => {
+        if (request.text !== firstPrompt) return;
+        ids.push(request.clientMessageId);
+        if (ids.length === 1)
+          throw new ConnectError("synthetic reply lost", Code.Unavailable);
+      },
+    );
+    const field = await renderChat(transport);
+    const transcript = screen.getByRole("region", { name: "Transcript" });
+    await submit(field, firstPrompt);
+    await screen.findByText(/SandCrew is not available/);
+    await act(async () => publish(userMessage(firstPrompt, inboxId(ids[0]!))));
+    await within(transcript).findByText(firstPrompt);
+
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    await submit(field, firstPrompt);
+    await waitFor(() => expect(field.value).toBe(""));
+    expect(ids).toEqual([ids[0], ids[0]]);
+    expect(screen.getByText("Message accepted")).toBeTruthy();
+
+    await act(async () => {
+      publish({
+        case: "turnEnded",
+        value: { stopReason: StopReason.END_TURN },
+      });
+      publish(userMessage(followUp, inputIds.get(followUp)!));
+    });
+    await within(transcript).findByText(followUp);
+    expect(screen.queryByText("Message accepted")).toBeNull();
+  });
+
+  test("clears the receipt when an identical prompt sent after an observed Stop starts", async () => {
+    const { field, transcript } = await startBlockedTurn(createMockTransport());
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    await click(screen.getByRole("button", { name: "Stop" }));
+    await within(transcript).findByText("Turn stopped");
+    expect(screen.queryByText("Message accepted")).toBeNull();
+    expect(within(transcript).queryByText(followUp)).toBeNull();
+
+    await submit(field, followUp);
+    await within(transcript).findByText(followUp);
+    await waitFor(() => expect(field.value).toBe(""));
+    expect(screen.queryByText("Message accepted")).toBeNull();
+  });
+
+  test("keeps the second receipt when an identical prompt survives Stop and starts first", async () => {
+    const ids: string[] = [];
+    const { transport, publish } = scriptedChat(
+      AgentActivity.WORKING,
+      (request) => {
+        ids.push(inboxId(request.clientMessageId));
+      },
+    );
+    publish({
+      case: "hello",
+      value: { protocolVersion: { major: 1, minor: 4 } },
+    });
+    const field = await renderChat(transport);
+    const transcript = screen.getByRole("region", { name: "Transcript" });
+    await click(screen.getByRole("button", { name: "Stop" }));
+    // The bridge applied Stop before the first send, but the transcript is late.
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    await act(async () =>
+      publish({
+        case: "turnEnded",
+        value: { stopReason: StopReason.CANCELLED },
+      }),
+    );
+    await within(transcript).findByText("Turn stopped");
+    await submit(field, followUp);
+    await waitFor(() => expect(field.value).toBe(""));
+    expect(ids).toHaveLength(2);
+
+    await act(async () => publish(userMessage(followUp, ids[0]!)));
+    await within(transcript).findByText(followUp);
+    expect(screen.getByText("Message accepted")).toBeTruthy();
+
+    await act(async () => {
+      publish({
+        case: "turnEnded",
+        value: { stopReason: StopReason.END_TURN },
+      });
+      publish(userMessage(followUp, ids[1]!));
+    });
+    await waitFor(() =>
+      expect(screen.queryByText("Message accepted")).toBeNull(),
+    );
+  });
+
+  test("clears a dropped receipt when the next identical send precedes the visible Stop", async () => {
+    const ids: string[] = [];
+    const { transport, publish } = scriptedChat(
+      AgentActivity.WORKING,
+      (request) => {
+        ids.push(inboxId(request.clientMessageId));
+      },
+    );
+    publish({
+      case: "hello",
+      value: { protocolVersion: { major: 1, minor: 4 } },
+    });
+    const field = await renderChat(transport);
+    const transcript = screen.getByRole("region", { name: "Transcript" });
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    await click(screen.getByRole("button", { name: "Stop" }));
+    await submit(field, followUp);
+    await waitFor(() => expect(field.value).toBe(""));
+    expect(ids).toHaveLength(2);
+
+    await act(async () => {
+      publish({ case: "promptQueued", value: { inputId: ids[0]! } });
+      publish({
+        case: "inputAccepted",
+        value: { inputId: "synthetic-stop", droppedQueuedPrompts: true },
+      });
+      publish({ case: "promptQueued", value: { inputId: ids[1]! } });
+      publish({
+        case: "turnEnded",
+        value: { stopReason: StopReason.CANCELLED },
+      });
+    });
+    await within(transcript).findByText("Turn stopped");
+    expect(screen.getByText("Message accepted")).toBeTruthy();
+    await act(async () => publish(userMessage(followUp, ids[1]!)));
+    await within(transcript).findByText(followUp);
+    expect(screen.queryByText("Message accepted")).toBeNull();
+  });
+
+  test.each([
+    { source: "an identified input", otherId: "other-tab-inbox-id" },
+    { source: "an input without an ID", otherId: undefined },
+  ])(
+    "keeps a pending receipt when another client starts $source with identical text",
+    async ({ otherId }) => {
+      const { transport, publish, inputIds } = scriptedChat(
+        AgentActivity.WORKING,
+      );
+      const field = await renderChat(transport);
+      const transcript = screen.getByRole("region", { name: "Transcript" });
+      await submit(field, followUp);
+      await screen.findByText("Message accepted");
+      await act(async () => {
+        publish({
+          case: "turnEnded",
+          value: { stopReason: StopReason.END_TURN },
+        });
+        publish(userMessage(followUp, otherId));
+      });
+      await within(transcript).findByText(followUp);
+      expect(screen.getByText("Message accepted")).toBeTruthy();
+      await act(async () => {
+        publish({
+          case: "turnEnded",
+          value: { stopReason: StopReason.END_TURN },
+        });
+        publish(userMessage(followUp, inputIds.get(followUp)!));
+      });
+      await waitFor(() =>
+        expect(screen.queryByText("Message accepted")).toBeNull(),
+      );
+    },
+  );
+
+  test("clears a dropped receipt by its inbox ID before an unrelated turn ends", async () => {
+    const { transport, publish, inputIds } = scriptedChat(
+      AgentActivity.WORKING,
+    );
+    publish({
+      case: "hello",
+      value: { protocolVersion: { major: 1, minor: 4 } },
+    });
+    const field = await renderChat(transport);
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    // The delivered prompt carries only the inbox ID, even at the size limit.
+    await act(async () => {
+      publish({
+        case: "promptQueued",
+        value: { inputId: inputIds.get(followUp)! },
+      });
+      publish({
+        case: "inputAccepted",
+        value: { inputId: "synthetic-stop", droppedQueuedPrompts: true },
+      });
+      publish({
+        case: "turnEnded",
+        value: { stopReason: StopReason.CANCELLED },
+      });
+      publish(userMessage("Unrelated synthetic prompt", "other-inbox-id"));
+    });
+    await screen.findByText("Unrelated synthetic prompt");
+    expect(screen.queryByText("Message accepted")).toBeNull();
+  });
+
+  test("settles a cancellation of more than 32,768 queued inputs", () => {
+    const queued = Array.from({ length: 32_769 }, (_, index) =>
+      create(TranscriptEventSchema, {
+        sequence: BigInt(index + 1),
+        event: { case: "promptQueued", value: { inputId: `queue-${index}` } },
+      }),
+    );
+    const transcript = buildTranscript([
+      ...queued,
+      create(TranscriptEventSchema, {
+        sequence: 32_770n,
+        event: {
+          case: "inputAccepted",
+          value: { inputId: "synthetic-stop", droppedQueuedPrompts: true },
+        },
+      }),
+      create(TranscriptEventSchema, {
+        sequence: 32_771n,
+        event: { case: "promptQueued", value: { inputId: "after-stop" } },
+      }),
+    ]);
+    expect(transcript.settledInputIds.size).toBe(queued.length);
+    expect(transcript.settledInputIds.has("queue-32768")).toBe(true);
+    expect(transcript.settledInputIds.has("after-stop")).toBe(false);
+  });
+
+  test.each([
+    { source: "an older bridge", minor: 3 },
+    { source: "an older collector", minor: 4 },
+  ])(
+    "settles an admitted input on IDLE when using $source",
+    async ({ minor }) => {
+      const { transport, publish, inputIds } = scriptedChat(
+        AgentActivity.WORKING,
+      );
+      publish({
+        case: "hello",
+        value: { protocolVersion: { major: 1, minor } },
+      });
+      const field = await renderChat(transport);
+      await submit(field, followUp);
+      await screen.findByText("Message accepted");
+      await act(async () => {
+        publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+      });
+      expect(screen.getByText("Message accepted")).toBeTruthy();
+      await act(async () => {
+        publish({
+          case: "inputAccepted",
+          value: { inputId: inputIds.get(followUp)! },
+        });
+        publish(userMessage(followUp));
+        publish({
+          case: "sessionState",
+          value: { state: AgentActivity.WORKING },
+        });
+      });
+      await screen.findByText(followUp);
+      expect(screen.getByText("Message accepted")).toBeTruthy();
+      await act(async () => {
+        publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+      });
+      expect(screen.queryByText("Message accepted")).toBeNull();
+    },
+  );
+
+  test.each([
+    { source: "an older bridge", minor: 3, stop: false },
+    { source: "an older collector", minor: 4, stop: true },
+  ])(
+    "dismisses the receipt after an uncorrelated recovered turn using $source",
+    async ({ minor, stop }) => {
+      const { transport, publish, inputIds } = scriptedChat(
+        AgentActivity.WORKING,
+      );
+      const field = await renderChat(transport);
+      await submit(field, followUp);
+      await screen.findByText("Message accepted");
+      await act(async () => {
+        publish({
+          case: "inputAccepted",
+          value: { inputId: inputIds.get(followUp)! },
+        });
+        publish({
+          case: "hello",
+          value: { protocolVersion: { major: 1, minor } },
+        });
+        publish(userMessage("Synthetic startup replay"));
+        publish({ case: "agentReady", value: {} });
+        publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+      });
+      await screen.findByText("Synthetic startup replay");
+      expect(screen.getByText("Message accepted")).toBeTruthy();
+
+      await act(async () => {
+        // Recovery does not repeat the old input acceptance. This copy of
+        // the turn start also has no inbox ID.
+        publish(userMessage(followUp));
+        publish({
+          case: "sessionState",
+          value: { state: AgentActivity.WORKING },
+        });
+      });
+      await screen.findByText(followUp, { exact: false });
+      expect(screen.getByText("Message accepted")).toBeTruthy();
+
+      const later = "Synthetic input still in the API inbox";
+      if (stop) {
+        await click(screen.getByRole("button", { name: "Stop" }));
+        await submit(field, later);
+        await waitFor(() => expect(field.value).toBe(""));
+      }
+      await act(async () => {
+        publish({
+          case: "turnEnded",
+          value: {
+            stopReason: stop ? StopReason.CANCELLED : StopReason.END_TURN,
+          },
+        });
+        publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+      });
+      if (stop) {
+        // The API already confirmed a later send. Recovery did not consume
+        // it, and the bridge has not admitted it yet.
+        expect(screen.getByText("Message accepted")).toBeTruthy();
+        await act(async () =>
+          publish(userMessage(later, inputIds.get(later)!)),
+        );
+      }
+      await waitFor(() =>
+        expect(screen.queryByText("Message accepted")).toBeNull(),
+      );
+    },
+  );
+
+  test("keeps a recovered receipt when a different identified turn drains", async () => {
+    const { transport, publish, inputIds } = scriptedChat(
+      AgentActivity.WORKING,
+    );
+    const field = await renderChat(transport);
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    await act(async () => {
+      publish({
+        case: "inputAccepted",
+        value: { inputId: inputIds.get(followUp)! },
+      });
+      publish({ case: "hello", value: {} });
+      publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+      publish(userMessage(followUp, "synthetic-other-tab-input"));
+      publish({
+        case: "sessionState",
+        value: { state: AgentActivity.WORKING },
+      });
+      publish(userMessage("Synthetic adapter echo"));
+      publish({
+        case: "turnEnded",
+        value: { stopReason: StopReason.END_TURN },
+      });
+      publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+    });
+    await screen.findByText(/Synthetic adapter echo/);
+    expect(screen.getByText("Message accepted")).toBeTruthy();
+    await act(async () =>
+      publish(userMessage("Recovered synthetic turn", inputIds.get(followUp)!)),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Message accepted")).toBeNull(),
+    );
+  });
+
+  test.each([
+    { start: "an idle legacy bridge starts the prompt", queued: false },
+    { start: "a legacy bridge starts its next queued prompt", queued: true },
+  ])(
+    "retires the old receipt after a restart when $start",
+    async ({ queued }) => {
+      const { transport, publish, inputIds } = scriptedChat(AgentActivity.IDLE);
+      const activity = (state: AgentActivity) =>
+        publish({ case: "sessionState", value: { state } });
+      const hello = (minor: number) =>
+        publish({
+          case: "hello",
+          value: { protocolVersion: { major: 1, minor } },
+        });
+      const accept = (text: string) =>
+        publish({
+          case: "inputAccepted",
+          value: { inputId: inputIds.get(text)! },
+        });
+      hello(3);
+      activity(AgentActivity.IDLE);
+      const field = await renderChat(transport);
+      await submit(field, followUp);
+      await screen.findByText("Message accepted");
+      await act(async () => {
+        accept(followUp);
+        publish(userMessage(followUp));
+        activity(AgentActivity.WORKING);
+      });
+
+      const later = "Synthetic prompt still queued when the bridge stops";
+      if (queued) {
+        const next = "Synthetic prompt that will start from the old queue";
+        await act(async () => {
+          publish({
+            case: "inputAccepted",
+            value: { inputId: "synthetic-mode" },
+          });
+          publish({
+            case: "modeChanged",
+            value: { permissionInputId: "synthetic-mode" },
+          });
+          publish({
+            case: "permissionRequest",
+            value: { permissionRequestId: "synthetic-permission" },
+          });
+          activity(AgentActivity.WAITING_FOR_PERMISSION);
+          publish({
+            case: "inputAccepted",
+            value: { inputId: "synthetic-answer" },
+          });
+          publish({
+            case: "permissionResponse",
+            value: {
+              permissionRequestId: "synthetic-permission",
+              outcome: PermissionOutcome.SELECTED,
+            },
+          });
+          activity(AgentActivity.WORKING);
+        });
+        await submit(field, next);
+        await waitFor(() => expect(field.value).toBe(""));
+        await act(async () => {
+          accept(next);
+          publish({
+            case: "turnEnded",
+            value: { stopReason: StopReason.END_TURN },
+          });
+          publish(userMessage(next));
+        });
+        await submit(field, later);
+        await waitFor(() => expect(field.value).toBe(""));
+        await act(async () => {
+          accept(later);
+          publish(userMessage(later));
+        });
+      }
+      await act(async () => {
+        activity(AgentActivity.WAITING_FOR_PERMISSION);
+        // The accepted turn was written to the old agent. No later process
+        // replays that start. It can still recover a queued prompt.
+        hello(4);
+        publish(userMessage("Synthetic adapter startup replay"));
+        activity(AgentActivity.IDLE);
+        hello(4);
+        publish({ case: "agentReady", value: {} });
+        activity(AgentActivity.IDLE);
+      });
+      if (queued) {
+        expect(screen.getByText("Message accepted")).toBeTruthy();
+        await act(async () =>
+          publish(userMessage(later, inputIds.get(later)!)),
+        );
+      } else {
+        await act(async () => {
+          publish(userMessage(followUp, "identified-prompt-from-another-tab"));
+          activity(AgentActivity.WORKING);
+          publish({
+            case: "turnEnded",
+            value: { stopReason: StopReason.END_TURN },
+          });
+          activity(AgentActivity.IDLE);
+        });
+      }
+      await waitFor(() =>
+        expect(screen.queryByText("Message accepted")).toBeNull(),
+      );
+    },
+  );
+
+  test.each([
+    {
+      control: "an option change",
+      stopReason: StopReason.END_TURN,
+      restart: "after a permission wait",
+      permissionWait: true,
+    },
+    {
+      control: "Stop",
+      stopReason: StopReason.CANCELLED,
+      restart: "after a permission wait",
+      permissionWait: true,
+    },
+    {
+      control: "an option change",
+      stopReason: StopReason.END_TURN,
+      restart: "with unchanged working activity",
+      permissionWait: false,
+    },
+    {
+      control: "Stop",
+      stopReason: StopReason.CANCELLED,
+      restart: "with unchanged working activity",
+      permissionWait: false,
+    },
+  ])(
+    "dismisses a legacy receipt across restart $restart when $control precedes the queued start",
+    async ({ control, stopReason, permissionWait }) => {
+      const { transport, publish, inputIds } = scriptedChat(
+        AgentActivity.WORKING,
+      );
+      const activity = (state: AgentActivity) =>
+        publish({ case: "sessionState", value: { state } });
+      publish({
+        case: "hello",
+        value: { protocolVersion: { major: 1, minor: 3 } },
+      });
+      activity(AgentActivity.WORKING);
+      const field = await renderChat(transport);
+      if (control === "Stop") {
+        await click(screen.getByRole("button", { name: "Stop" }));
+      }
+      await act(async () => {
+        publish({
+          case: "inputAccepted",
+          value: { inputId: "synthetic-control" },
+        });
+        if (control === "an option change") {
+          publish({ case: "configOptions", value: {} });
+        }
+      });
+
+      await submit(field, followUp);
+      await screen.findByText("Message accepted");
+      await act(async () => {
+        publish({
+          case: "inputAccepted",
+          value: { inputId: inputIds.get(followUp)! },
+        });
+        publish({ case: "turnEnded", value: { stopReason } });
+        publish(userMessage(followUp));
+        if (permissionWait) activity(AgentActivity.WAITING_FOR_PERMISSION);
+      });
+      const later = "Synthetic follow-up admitted after the queued turn starts";
+      await submit(field, later);
+      await waitFor(() => expect(field.value).toBe(""));
+      await act(async () => {
+        publish({
+          case: "inputAccepted",
+          value: { inputId: inputIds.get(later)! },
+        });
+        publish({
+          case: "hello",
+          value: { protocolVersion: { major: 1, minor: 4 } },
+        });
+        activity(AgentActivity.IDLE);
+        publish(userMessage(followUp, "synthetic-other-tab"));
+        activity(AgentActivity.WORKING);
+        publish({
+          case: "turnEnded",
+          value: { stopReason: StopReason.END_TURN },
+        });
+        activity(AgentActivity.IDLE);
+        publish(userMessage("Synthetic replay caught up"));
+      });
+      await screen.findByText("Synthetic replay caught up", { exact: false });
+      expect(screen.getByText("Message accepted")).toBeTruthy();
+      await act(async () => publish(userMessage(later, inputIds.get(later)!)));
+      expect(screen.queryByText("Message accepted")).toBeNull();
+    },
+  );
+
+  test("restores a receipt when the new bridge reports requeuing a possible old start", async () => {
+    const { transport, publish, inputIds } = scriptedChat(AgentActivity.IDLE);
+    const field = await renderChat(transport);
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    const inputId = inputIds.get(followUp)!;
+    await act(async () => {
+      publish({ case: "inputAccepted", value: { inputId } });
+      publish(userMessage(followUp));
+      publish({
+        case: "sessionState",
+        value: { state: AgentActivity.WORKING },
+      });
+      publish({ case: "hello", value: {} });
+      publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+    });
+    expect(screen.queryByText("Message accepted")).toBeNull();
+    await act(async () => {
+      publish(
+        userMessage("Synthetic turn before recovery", "new-bridge-active"),
+      );
+      publish({
+        case: "sessionState",
+        value: { state: AgentActivity.WORKING },
+      });
+      publish({ case: "promptQueued", value: { inputId } });
+    });
+    expect(screen.getByText("Message accepted")).toBeTruthy();
+    await act(async () =>
+      publish({
+        case: "inputAccepted",
+        value: { inputId: "synthetic-stop", droppedQueuedPrompts: true },
+      }),
+    );
+    expect(screen.queryByText("Message accepted")).toBeNull();
+  });
+
+  test("bounds uncertain legacy receipts by observed admissions without settling them", () => {
+    const events: TranscriptEvent[] = [];
+    const publish = (
+      event: NonNullable<
+        MessageInitShape<typeof TranscriptEventSchema>["event"]
+      >,
+    ) =>
+      events.push(
+        create(TranscriptEventSchema, {
+          sequence: BigInt(events.length + 1),
+          event,
+        }),
+      );
+    const accept = (inputId: string) =>
+      publish({ case: "inputAccepted", value: { inputId } });
+    const queue = (inputId: string) =>
+      publish({ case: "promptQueued", value: { inputId } });
+    publish({ case: "hello", value: {} });
+    publish({ case: "sessionState", value: { state: AgentActivity.WORKING } });
+    publish({ case: "turnEnded", value: { stopReason: StopReason.END_TURN } });
+    accept("synthetic-control-from-another-tab");
+    accept("possible-start");
+    accept("still-queued");
+    publish(userMessage("Synthetic start with no inbox ID"));
+    accept("admitted-after-start");
+    expect(buildTranscript(events).uncertainReceiptInputIds.size).toBe(0);
+
+    publish({ case: "hello", value: {} });
+    publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+    let transcript = buildTranscript(events);
+    expect(transcript.uncertainReceiptInputIds.has("possible-start")).toBe(
+      true,
+    );
+    expect(transcript.uncertainReceiptInputIds.has("still-queued")).toBe(true);
+    expect(
+      transcript.uncertainReceiptInputIds.has("admitted-after-start"),
+    ).toBe(false);
+    expect(transcript.settledInputIds.size).toBe(0);
+
+    publish(userMessage("Synthetic intervening turn", "intervening-input"));
+    publish({ case: "sessionState", value: { state: AgentActivity.WORKING } });
+    queue("still-queued");
+    publish({ case: "turnEnded", value: { stopReason: StopReason.END_TURN } });
+    publish(userMessage("Synthetic turn with an inbox ID", "confirmed-input"));
+    publish(userMessage("Synthetic in-turn adapter echo"));
+    publish({ case: "hello", value: {} });
+    publish(userMessage("Synthetic startup replay"));
+    publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+    transcript = buildTranscript(events);
+    expect(transcript.uncertainReceiptInputIds.has("still-queued")).toBe(false);
+    expect(
+      transcript.uncertainReceiptInputIds.has("admitted-after-start"),
+    ).toBe(false);
+    expect(transcript.settledInputIds).toEqual(
+      new Set(["intervening-input", "confirmed-input"]),
+    );
+  });
+
+  test("briefly confirms a send when an older API supplies no inbox ID", async () => {
+    const { transport, publish } = scriptedChat(
+      AgentActivity.WORKING,
+      undefined,
+      undefined,
+      true,
+    );
+    const field = await renderChat(transport);
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await submit(field, followUp);
+      expect(screen.getByText("Message accepted")).toBeTruthy();
+      await act(async () => {
+        publish(userMessage(followUp, "unrelated-input"));
+        await rs.advanceTimersByTimeAsync(4_999);
+      });
+      expect(screen.getByText("Message accepted")).toBeTruthy();
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(1);
+      });
+      expect(screen.queryByText("Message accepted")).toBeNull();
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  test("keeps an acknowledgement when Stop is stored and the bridge rejects it", async () => {
+    const { transport, publish } = scriptedChat(AgentActivity.WORKING);
+    const field = await renderChat(transport);
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    await click(screen.getByRole("button", { name: "Stop" }));
+    await act(async () => {
+      publish({
+        case: "inputRejected",
+        value: {
+          inputId: "synthetic-stop",
+          reason: InputRejectionReason.NO_ACTIVE_TURN,
+        },
+      });
+    });
+    await screen.findByText(/No active turn/i);
+    expect(screen.getByText("Message accepted")).toBeTruthy();
+  });
+
+  test("keeps the later send acknowledgement when its reply precedes the Stop reply", async () => {
+    let releaseStop!: () => void;
+    const stopReply = new Promise<void>((resolve) => {
+      releaseStop = resolve;
+    });
+    const { transport, publish } = scriptedChat(
+      AgentActivity.WORKING,
+      undefined,
+      () => stopReply,
+    );
+    const field = await renderChat(transport);
+    await click(screen.getByRole("button", { name: "Stop" }));
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    await act(async () => {
+      releaseStop();
+      publish({
+        case: "turnEnded",
+        value: { stopReason: StopReason.CANCELLED },
+      });
+    });
+    await screen.findByText("Turn stopped");
+    expect(screen.getByText("Message accepted")).toBeTruthy();
+  });
+
+  test("keeps the acknowledgement through an in-turn echo and startup replay", async () => {
+    const { transport, publish, inputIds } = scriptedChat(
+      AgentActivity.WORKING,
+    );
+    const field = await renderChat(transport);
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    const userChunk = userMessage(followUp);
+    await act(async () => {
+      const inputId = inputIds.get(followUp)!;
+      publish({ case: "inputAccepted", value: { inputId } });
+      publish({ case: "promptQueued", value: { inputId } });
+      publish(userChunk);
+    });
+    await screen.findByText(followUp);
+    expect(screen.getByText("Message accepted")).toBeTruthy();
+    await act(async () => {
+      publish({ case: "hello", value: {} });
+      publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+      publish({
+        case: "promptQueued",
+        value: { inputId: "other-queued-input" },
+      });
+      publish({
+        case: "inputAccepted",
+        value: { inputId: "other-stop", droppedQueuedPrompts: true },
+      });
+      publish(userChunk);
+      publish({
+        case: "agentMessageChunk",
+        value: {
+          content: {
+            block: { case: "text", value: "Synthetic replay finished" },
+          },
+        },
+      });
+      publish({ case: "hello", value: {} });
+      publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+    });
+    await screen.findByText("Synthetic replay finished");
+    expect(screen.getByText("Message accepted")).toBeTruthy();
+    await act(async () => {
+      const inputId = inputIds.get(followUp)!;
+      publish({ case: "agentReady", value: {} });
+      publish({ case: "promptQueued", value: { inputId } });
+      publish({
+        case: "inputAccepted",
+        value: { inputId: "synthetic-stop", droppedQueuedPrompts: true },
+      });
+    });
+    await waitFor(() =>
+      expect(screen.queryByText("Message accepted")).toBeNull(),
+    );
   });
 });

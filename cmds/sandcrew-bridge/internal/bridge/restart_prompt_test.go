@@ -109,9 +109,12 @@ func TestRestartDeliversPromptAcceptedBeforeItsEffect(t *testing.T) {
 	h.waitIdle()
 	h.waitReceived("received lost between acceptance and delivery")
 	h.waitInboxFile(input.InputId, false)
-	h.waitFor(0, "user_message_chunk", func(e *sandcrewv1.BridgeEvent) bool {
+	started := h.waitFor(0, "user_message_chunk", func(e *sandcrewv1.BridgeEvent) bool {
 		return e.GetUserMessageChunk().GetContent().GetText() == "lost between acceptance and delivery"
 	})
+	if got := h.events()[started].GetUserMessageChunk().GetPromptInputId(); got != input.InputId {
+		t.Fatalf("recovered prompt has inbox input ID %q", got)
+	}
 	if n := countAccepted(h.events(), input.InputId); n != 0 {
 		t.Fatalf("the restarted bridge wrote %d input_accepted events for a recovered prompt", n)
 	}
@@ -185,6 +188,29 @@ func TestRestartDeliversQueuedPrompt(t *testing.T) {
 	if code := h2.stop(); code != ExitAgentExited {
 		t.Fatalf("exit code %d", code)
 	}
+}
+
+func TestRestartReportsRecoveredPromptQueuedBeforeCancel(t *testing.T) {
+	h := newHarness(t)
+	active := prompt("block")
+	active.InputId = "01950000-0000-7000-8000-000000000001"
+	recovered := prompt("recovered synthetic follow-up")
+	recovered.InputId = "01950000-0000-7000-8000-000000000002"
+	h.write(active)
+	h.write(recovered)
+	seedEvent(t, h.stateDir, acceptedEvent(recovered.InputId))
+
+	h.run()
+	queuedAt := h.waitFor(0, "prompt_queued", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetPromptQueued().GetInputId() == recovered.InputId
+	})
+	accepted := h.waitAccepted(queuedAt, h.write(cancelTurnInput()))
+	if events := h.events(); !events[accepted].GetInputAccepted().GetDroppedQueuedPrompts() ||
+		countAccepted(events, recovered.InputId) != 0 {
+		t.Fatal("expected a queue entry and drop without a repeated input acceptance")
+	}
+	h.waitKind(accepted, "turn_ended")
+	h.waitInboxFile(recovered.InputId, false)
 }
 
 // TestCancelTurnDropsQueuedPromptForGood checks that a prompt that

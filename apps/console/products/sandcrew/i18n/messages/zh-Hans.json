@@ -279,6 +279,7 @@
   "chat.composer.stop": "停止",
   "chat.composer.sendAndResume": "发送并恢复",
   "chat.composer.send": "发送",
+  "chat.composer.accepted": "消息已受理",
   "chat.ended.error": "请输入新会话的第一条消息。",
   "chat.ended.label": "会话已结束",
   "chat.ended.title": "会话已结束",

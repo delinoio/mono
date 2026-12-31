@@ -279,6 +279,7 @@
   "chat.composer.stop": "중지",
   "chat.composer.sendAndResume": "전송 및 재개",
   "chat.composer.send": "전송",
+  "chat.composer.accepted": "메시지가 접수되었습니다",
   "chat.ended.error": "새 세션의 첫 메시지를 입력하세요.",
   "chat.ended.label": "세션 종료",
   "chat.ended.title": "세션이 종료되었습니다",

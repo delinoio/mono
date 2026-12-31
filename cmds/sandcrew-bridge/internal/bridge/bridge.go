@@ -29,7 +29,7 @@ import (
 // contract owns the major and minor rules.
 const (
 	ProtocolMajor = 1
-	ProtocolMinor = sandcrewv1.BridgeControlMinor
+	ProtocolMinor = sandcrewv1.BridgePromptCorrelationMinor
 )
 
 // ExitCode is the exit code of the bridge process.

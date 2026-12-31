@@ -279,6 +279,7 @@
   "chat.composer.stop": "停止",
   "chat.composer.sendAndResume": "送信して再開",
   "chat.composer.send": "送信",
+  "chat.composer.accepted": "メッセージを受け付けました",
   "chat.ended.error": "新しいセッションの最初のメッセージを入力してください。",
   "chat.ended.label": "セッション終了",
   "chat.ended.title": "セッションが終了しました",
