@@ -22,7 +22,7 @@ import {
 } from "delino-ui/dialog";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   cancelPendingFirstRead,
   invalidateServices,
@@ -309,6 +309,25 @@ function TopUpForm({
     () => attempt !== undefined && replayTimeRemaining(attempt) <= 0,
   );
   const waitingForOutcome = attempt !== undefined && unresolved(attempt);
+  // Submitting replaces the amount field or disables the retry button, and
+  // Review replaces the Review button. Each leaves the focus on the document
+  // body, outside the dialog, so move it to the status of the shown attempt.
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  const shownAttemptKey = attempt?.request.idempotencyKey;
+  useLayoutEffect(() => {
+    if (shownAttemptKey === undefined) return;
+    const status = statusRef.current;
+    if (status === null) return;
+    const active = status.ownerDocument.activeElement;
+    if (
+      active !== null &&
+      active !== status.ownerDocument.body &&
+      !active.matches(":disabled")
+    ) {
+      return;
+    }
+    status.focus({ preventScroll: true });
+  }, [shownAttemptKey, pending]);
   // The effect reads the attempt through a ref so that a status change does
   // not restart the timer; only a different attempt does.
   const timedAttempt = useRef(attempt);
@@ -432,7 +451,9 @@ function TopUpForm({
             autoComplete="off"
           />
         ) : (
-          <p role="status">{topUpStatus(attempt, expired, i18n)}</p>
+          <p role="status" tabIndex={-1} ref={statusRef}>
+            {topUpStatus(attempt, expired, i18n)}
+          </p>
         )}
         {/* The status already explains a retry that was not sent or that the
             service had nothing to replay for. */}
