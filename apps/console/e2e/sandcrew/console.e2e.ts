@@ -1247,6 +1247,9 @@ describe("chat view", () => {
 
     const reply = `I read your message: ${prompt}`;
     await expect(screen.getByText(reply, { exact: true })).toHaveCount(1);
+    await expect(screen.getByText("Turn ended", { exact: true })).toHaveCount(
+      3,
+    );
     await browser.evaluate(async () => {
       window.scrollTo(0, document.documentElement.scrollHeight);
       await new Promise<void>((resolve) =>

@@ -1095,7 +1095,7 @@ h2 {
   margin: 0;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 600px), (max-height: 400px) {
   .composer {
     gap: 8px;
     padding: 10px 12px;
@@ -1103,13 +1103,15 @@ h2 {
     border-radius: 16px;
   }
 
-  .composer .dui-textarea {
-    max-height: 30dvh;
-  }
-
-  /* Keep the sticky composer small on a phone. */
+  /* Keep the sticky composer compact on narrow or short screens. */
   .composer .dui-text-field-description {
     display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .composer .dui-textarea {
+    max-height: 30dvh;
   }
 
   .chat-message,
@@ -1145,6 +1147,11 @@ h2 {
 }
 
 @media (max-height: 400px) {
+  .chat-page,
+  .chat {
+    gap: 6px;
+  }
+
   .composer .dui-textarea {
     min-height: 0;
     max-height: 18dvh;
