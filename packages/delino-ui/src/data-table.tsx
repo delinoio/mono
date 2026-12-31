@@ -26,3 +26,10 @@ export function DataTableRegion({
     />
   );
 }
+
+export type DataTableProps = React.ComponentProps<"table">;
+
+/** Styled data table for use inside `DataTableRegion`. */
+export function DataTable({ className, ...props }: DataTableProps) {
+  return <table className={joinClassName("dui-table", className)} {...props} />;
+}

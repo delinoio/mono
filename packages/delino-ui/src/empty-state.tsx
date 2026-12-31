@@ -5,11 +5,20 @@ function joinClassName(base: string, className: string | undefined): string {
   return className ? `${base} ${className}` : base;
 }
 
+/** Visual container style for an `EmptyState`. */
+export enum EmptyStateVariant {
+  /** Standalone elevated card container. */
+  Default = "default",
+  /** Dashed inset container for use inside an existing card or section. */
+  Inset = "inset",
+}
+
 export interface EmptyStateProps {
   icon?: ReactNode;
   title: ReactNode;
   description?: ReactNode;
   action?: ReactNode;
+  variant?: EmptyStateVariant;
   className?: string;
 }
 
@@ -19,10 +28,14 @@ export function EmptyState({
   title,
   description,
   action,
+  variant = EmptyStateVariant.Default,
   className,
 }: EmptyStateProps) {
   return (
-    <div className={joinClassName("dui-empty-state", className)}>
+    <div
+      data-variant={variant !== EmptyStateVariant.Default ? variant : undefined}
+      className={joinClassName("dui-empty-state", className)}
+    >
       {icon ? (
         <div className="dui-empty-state-icon" aria-hidden="true">
           {icon}

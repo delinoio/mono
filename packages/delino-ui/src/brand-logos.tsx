@@ -41,7 +41,7 @@ export function resolveDelinoProduct(
   if (!product) return DelinoProduct.Delino;
   const normalized = product.trim().toLowerCase();
   // Own keys only, so that "constructor" and "__proto__" are unknown names.
-  return Object.hasOwn(PRODUCT_ALIASES, normalized)
+  return Object.prototype.hasOwnProperty.call(PRODUCT_ALIASES, normalized)
     ? PRODUCT_ALIASES[normalized]
     : DelinoProduct.Delino;
 }
@@ -1044,4 +1044,28 @@ function renderMarkContent(
         </>
       );
   }
+}
+
+export interface DelinoBrandProps {
+  /** Product name displayed after "Delino /", for example "Accounts". */
+  product?: string;
+  className?: string;
+}
+
+/** Brand lockup: service or Delino mark, "Delino" wordmark, and optional product label. */
+export function DelinoBrand({ product, className }: DelinoBrandProps) {
+  return (
+    <span className={className ? `dui-brand ${className}` : "dui-brand"}>
+      <DelinoLogoMark product={product} />
+      <span className="dui-brand-wordmark">Delino</span>
+      {product ? (
+        <>
+          <span className="dui-brand-divider" aria-hidden="true">
+            /
+          </span>
+          <span className="dui-brand-product">{product}</span>
+        </>
+      ) : null}
+    </span>
+  );
 }
