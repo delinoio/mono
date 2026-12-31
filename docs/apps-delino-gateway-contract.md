@@ -102,7 +102,7 @@ When a route targets an account pool, hide earlier validation feedback and its r
 
 After a replacement fails, the form shows the error for the current target. Selecting a different virtual key or returning to the workspace policy clears the previous error and its request ID.
 
-On Policies, the **Queue & priority** card shows the queue depth (`Queue.Depth`) and the maximum wait (`Queue.MaxWaitSeconds`) that `policy.get` returns, in both the workspace and the virtual key scope. A zero or missing value shows `Default`.
+On Policies, the **Queue & priority** card shows whether requests can queue (`Queue.Enabled`) in both the workspace and the virtual key scope. It shows `Enabled` as a success badge only when `Queue.Enabled` is `true`, and `Disabled` otherwise, including when the field is missing, so a disabled queue with stored depth or wait values is distinct from an enabled queue. The card also shows the queue depth (`Queue.Depth`) and the maximum wait (`Queue.MaxWaitSeconds`) that `policy.get` returns. A zero or missing value shows `Default`.
 
 On Virtual keys, the accessible names of **Rotate**, **Edit**, **Revoke** and **Inspect** row actions identify the key by name and ID, so duplicate key names remain distinguishable. A `key.list` rotation with the status `scheduled` or `unconfirmed` is pending. Count it in **Scheduled rotations**, use the earliest such instant for **Next:**, whatever its UTC offset or fraction width, and show `Scheduled · <time>` in its row unless the key is revoked.
 

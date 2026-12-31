@@ -627,6 +627,7 @@
   "policies.noCustomContentOrTool": "このスコープには、コンテンツやツールのカスタムガードレールは設定されていません。",
   "policies.noneAllToolCallsAre": "なし: すべてのツール呼び出しが拒否されます",
   "policies.queueAndPriority": "キューと優先度",
+  "policies.requestQueueing": "リクエストのキューイング",
   "policies.priorityClasses": "優先度クラス",
   "policies.default": "デフォルト",
   "policies.maxQueueDepth": "キューの最大長",

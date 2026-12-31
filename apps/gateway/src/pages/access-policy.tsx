@@ -217,6 +217,7 @@ export function PoliciesPage({
     { label: t("policies.virtualKeyPolicy"), settings: guardSettings(direct) },
   ].filter((layer) => layer.settings.length > 0);
   const priorities = Object.keys(asRecord(queue.Priorities));
+  const queueEnabled = queue.Enabled === true;
 
   // The Gateway enforces each blocking calendar window of a layer next to the
   // lifetime Budget, so a workspace with only a daily cap is not unlimited.
@@ -553,6 +554,20 @@ export function PoliciesPage({
                     ) : (
                       <Badge>{t("policies.default")}</Badge>
                     )}
+                  </dd>
+                </div>
+                <div className="kv-row">
+                  <dt>{t("policies.requestQueueing")}</dt>
+                  <dd>
+                    <Badge
+                      tone={
+                        queueEnabled ? BadgeTone.Success : BadgeTone.Neutral
+                      }
+                    >
+                      {queueEnabled
+                        ? t("policies.enabled")
+                        : t("common.disabled")}
+                    </Badge>
                   </dd>
                 </div>
                 <div className="kv-row">

@@ -627,6 +627,7 @@
   "policies.noCustomContentOrTool": "No hay reglas personalizadas de protección de contenido ni de herramientas configuradas para este ámbito.",
   "policies.noneAllToolCallsAre": "Ninguno: se deniegan todas las llamadas a herramientas",
   "policies.queueAndPriority": "Cola y prioridad",
+  "policies.requestQueueing": "Cola de solicitudes",
   "policies.priorityClasses": "Clases de prioridad",
   "policies.default": "Predeterminado",
   "policies.maxQueueDepth": "Profundidad máxima de cola",

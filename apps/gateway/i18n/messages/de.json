@@ -627,6 +627,7 @@
   "policies.noCustomContentOrTool": "Für diesen Geltungsbereich sind keine eigenen Inhalts- oder Tool-Regeln konfiguriert.",
   "policies.noneAllToolCallsAre": "Keine: Alle Tool-Aufrufe werden abgelehnt",
   "policies.queueAndPriority": "Warteschlange & Priorität",
+  "policies.requestQueueing": "Warteschlange für Anfragen",
   "policies.priorityClasses": "Prioritätsklassen",
   "policies.default": "Standard",
   "policies.maxQueueDepth": "Max. Warteschlangenlänge",
