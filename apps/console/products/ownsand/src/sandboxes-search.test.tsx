@@ -92,6 +92,23 @@ function transportWithSameNamedDeviceSandboxes(): Transport {
   };
 }
 
+function transportWithSandboxLabels(
+  labelValues: Record<string, string>,
+): Transport {
+  const mock = createMockTransport();
+  return {
+    ...mock,
+    async unary(method, ...args) {
+      const response = await mock.unary(method, ...args);
+      if (method.name !== "ListSandboxes") return response;
+
+      const { sandboxes } = response.message as ListSandboxesResponse;
+      for (const sandbox of sandboxes) sandbox.labels = labelValues;
+      return response;
+    },
+  };
+}
+
 describe("sandbox search", () => {
   test("distinguishes same-named devices in sandbox rows", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
@@ -171,6 +188,64 @@ describe("sandbox search", () => {
 
     await waitFor(
       () => expect(document.querySelectorAll("tbody tr")).toHaveLength(2),
+      WAIT,
+    );
+    expect(screen.queryByText("No sandboxes match")).toBeNull();
+  });
+
+  test("matches a sandbox label with its displayed collapsed whitespace", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+      transport: transportWithSandboxLabels({ n: "a   b" }),
+    });
+
+    const table = await screen.findByRole("table", {}, WAIT);
+    await waitFor(
+      () =>
+        expect(within(table).queryAllByRole("row").length).toBeGreaterThan(1),
+      WAIT,
+    );
+
+    const search = await screen.findByRole(
+      "searchbox",
+      { name: "Search sandboxes" },
+      WAIT,
+    );
+    await act(async () => {
+      fireEvent.input(search, { target: { value: "n=a b" } });
+    });
+
+    await waitFor(
+      () =>
+        expect(within(table).queryAllByRole("row").length).toBeGreaterThan(1),
+      WAIT,
+    );
+    expect(screen.queryByText("No sandboxes match")).toBeNull();
+  });
+
+  test("matches a sandbox label with its displayed escaped separators", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+      transport: transportWithSandboxLabels({ "ab=c": "z" }),
+    });
+
+    const table = await screen.findByRole("table", {}, WAIT);
+    await waitFor(
+      () =>
+        expect(within(table).queryAllByRole("row").length).toBeGreaterThan(1),
+      WAIT,
+    );
+
+    const search = await screen.findByRole(
+      "searchbox",
+      { name: "Search sandboxes" },
+      WAIT,
+    );
+    await act(async () => {
+      fireEvent.input(search, { target: { value: "ab\\=c=z" } });
+    });
+
+    await waitFor(
+      () =>
+        expect(within(table).queryAllByRole("row").length).toBeGreaterThan(1),
       WAIT,
     );
     expect(screen.queryByText("No sandboxes match")).toBeNull();

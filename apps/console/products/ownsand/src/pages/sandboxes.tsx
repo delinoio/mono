@@ -205,6 +205,7 @@ export function SandboxesPage() {
   }
   const sandboxes = list.data?.pages.flatMap((p) => p.sandboxes) ?? [];
   const normalizedSearch = search.trim().toLowerCase();
+  const displaySearch = displayWhitespace(search).toLowerCase();
   const visibleSandboxes =
     normalizedSearch === ""
       ? sandboxes
@@ -222,6 +223,9 @@ export function SandboxesPage() {
           }
           return Object.entries(s.labels).some(
             ([k, v]) =>
+              displayWhitespace(labelText(k, v))
+                .toLowerCase()
+                .includes(displaySearch) ||
               `${k}=${v}`.toLowerCase().includes(normalizedSearch) ||
               k.toLowerCase().includes(normalizedSearch) ||
               v.toLowerCase().includes(normalizedSearch),
@@ -598,7 +602,7 @@ export function LabelList({
     <ul className="labels" aria-label={t("sandboxes.labels.list")}>
       {entries.map(([k, v]) => (
         <li key={k}>
-          <Badge>{`${escapeLabelPart(k)}=${escapeLabelPart(v)}`}</Badge>
+          <Badge>{labelText(k, v)}</Badge>
         </li>
       ))}
     </ul>
@@ -608,4 +612,16 @@ export function LabelList({
 /** Keep the key/value separator distinct from literal equals signs in labels. */
 function escapeLabelPart(value: string): string {
   return value.replaceAll("\\", "\\\\").replaceAll("=", "\\=");
+}
+
+function labelText(key: string, value: string): string {
+  return `${escapeLabelPart(key)}=${escapeLabelPart(value)}`;
+}
+
+/**
+ * Collapse white space as the browser renders a label badge, so a label
+ * copied from the list matches the search text.
+ */
+function displayWhitespace(text: string): string {
+  return text.replace(/[ \t\n\r\f]+/g, " ").trim();
 }
