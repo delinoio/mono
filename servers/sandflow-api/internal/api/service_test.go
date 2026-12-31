@@ -81,6 +81,7 @@ func id(t *testing.T) string {
 }
 
 func TestRejectsImpersonationAndBadTokens(t *testing.T) {
+	t.Parallel()
 	c := client(t, &Service{})
 	for _, auth := range []string{"", "Basic x", "Bearer wrong-scope", "Bearer machine", "Bearer owner"} {
 		r := connect.NewRequest(&v1.ListWorkflowsRequest{})
@@ -99,6 +100,7 @@ func validDefinition(t *testing.T) *v1.Workflow {
 }
 
 func TestWorkflowValidation(t *testing.T) {
+	t.Parallel()
 	w := validDefinition(t)
 	if err := validateWorkflow(w); err != nil {
 		t.Fatal(err)
@@ -186,6 +188,7 @@ func create(t *testing.T, c rpc.WorkflowServiceClient) *v1.Workflow {
 }
 
 func TestDurableDispatchAndOwnerIsolation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s := &Service{DB: database(t)}
 	c := client(t, s)
@@ -288,6 +291,7 @@ func TestDurableDispatchAndOwnerIsolation(t *testing.T) {
 }
 
 func TestApprovalIntervention(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s := &Service{DB: database(t)}
 	c := client(t, s)
@@ -319,6 +323,7 @@ func TestApprovalIntervention(t *testing.T) {
 }
 
 func TestPagination(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	c := client(t, &Service{DB: database(t)})
 	first := create(t, c)

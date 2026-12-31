@@ -19,6 +19,7 @@ import (
 )
 
 func TestEnrollStopsBeforeCallWhenPendingKeyIsNotDurable(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root opens a directory without the read permission")
 	}
@@ -111,6 +112,7 @@ func TestEnrollStopsBeforeCallWhenPendingKeyIsNotDurable(t *testing.T) {
 // after a lost response sends the same key (the token is single-use for its
 // first key).
 func TestEnrollKeyIsOnDiskWhenCallArrives(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	cp.ConsumeEnrollToken()
 	cp.DropNextEnrollResponse()
@@ -146,7 +148,7 @@ func TestEnrollKeyIsOnDiskWhenCallArrives(t *testing.T) {
 // the new origin and still the pending key, and the flush after the completed
 // identity write sees the device and organization IDs. A failed flush at
 // either step is an enrollment error and Enroll returns no identity.
-func TestEnrollFlushesCompletionBeforeSuccess(t *testing.T) {
+func TestEnrollFlushesCompletionBeforeSuccess(t *testing.T) { //nolint:paralleltest // Not parallel: replaces store.syncDir.
 	errFlush := errors.New("synthetic flush failure")
 	for _, tc := range []struct {
 		name string

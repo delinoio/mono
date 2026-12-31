@@ -211,6 +211,7 @@ func (f *stalledLogFixture) awaitStalledLogWrite(timeout time.Duration) error {
 // child unpublished: the child is reaped, the launch publishes its exit after
 // a bounded wait for the output, and a later stop returns at once.
 func TestStartProcessStalledLogWriteDoesNotHoldExit(t *testing.T) {
+	t.Parallel()
 	for name, pipeSize := range map[string]int{"default pipes": 0, "8 KiB pipes": 8 << 10} {
 		t.Run(name, func(t *testing.T) {
 			f := newStalledLogFixture(t, stalledLogOptions{script: "echo stalled; exit 0", pipeSize: pipeSize, fillLog: true})
@@ -245,6 +246,7 @@ func TestStartProcessStalledLogWriteDoesNotHoldExit(t *testing.T) {
 // A fixture that cannot reach the stalled state reports the missing
 // precondition and not a failure of the runtime.
 func TestStalledLogFixtureReportsMissingPrecondition(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		opts    stalledLogOptions
 		timeout time.Duration
@@ -273,6 +275,7 @@ func TestStalledLogFixtureReportsMissingPrecondition(t *testing.T) {
 // A normal child whose log write completes keeps its output, and the exit is
 // published only after the output drained.
 func TestStartProcessPublishesExitAfterOutputDrained(t *testing.T) {
+	t.Parallel()
 	bin := writeFakeFirecracker(t, `echo drained; exit 0`)
 	r := bareRuntime(Options{Binary: bin, VMsDir: t.TempDir()})
 	dir := r.vmDir("sbx")
@@ -294,6 +297,7 @@ func TestStartProcessPublishesExitAfterOutputDrained(t *testing.T) {
 // the wait at the drain timeout: the exit is published, and the output that
 // reached the log before is kept.
 func TestStartProcessStrayDescendantDoesNotHoldExit(t *testing.T) {
+	t.Parallel()
 	bin := writeFakeFirecracker(t, `echo before; sleep 3 & exit 0`)
 	r := bareRuntime(Options{Binary: bin, VMsDir: t.TempDir()})
 	r.logDrainTimeout, r.logAbandonTimeout = 200*time.Millisecond, 200*time.Millisecond
@@ -367,6 +371,7 @@ func (s *stallingSink) contains(sub string) bool {
 // diagnostics of the output cleanup run after the copy budget expired. The
 // diagnostics appear once the sink takes records again.
 func TestStartProcessStalledDiagnosticDoesNotHoldExit(t *testing.T) {
+	t.Parallel()
 	// Slightly more than the cap, so that the rest of the output fits in the
 	// pipe and the child exits although the copy stalls in the cap warning.
 	overCap := fmt.Sprintf(`head -c %d /dev/zero | tr '\0' a; exit 0`, vmruntime.ConsoleLogLimit+1000)

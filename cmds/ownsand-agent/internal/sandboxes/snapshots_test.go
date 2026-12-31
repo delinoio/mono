@@ -22,6 +22,7 @@ import (
 )
 
 func TestPauseResumeAndSnapshot(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	if en, err := e.m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: id}); err != nil || en.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
@@ -77,6 +78,7 @@ func TestPauseResumeAndSnapshot(t *testing.T) {
 }
 
 func TestSnapshotFilesystemErrorNeverYieldsReady(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		blockCapture func(string) error
@@ -145,6 +147,7 @@ func TestSnapshotFilesystemErrorNeverYieldsReady(t *testing.T) {
 // the command with INTERNAL and leaves no snapshot record, no snapshot
 // content and no READY entry in the state report, and that a retry works.
 func TestSnapshotErrorNeverYieldsReady(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -179,6 +182,7 @@ func TestSnapshotErrorNeverYieldsReady(t *testing.T) {
 }
 
 func TestUnpublishedSnapshotCleanup(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"capture", "publication", "cancellation"} {
 		t.Run(failure, func(t *testing.T) {
 			for _, cleanupFails := range []bool{false, true} {
@@ -262,6 +266,7 @@ func TestUnpublishedSnapshotCleanup(t *testing.T) {
 }
 
 func TestDeleteSnapshotDuringCreate(t *testing.T) {
+	t.Parallel()
 	const waitTimeout = 5 * time.Second
 
 	e := newEnv(t)
@@ -363,6 +368,7 @@ func TestDeleteSnapshotDuringCreate(t *testing.T) {
 // entry and no pending capture, and that a retry on a live context publishes
 // the snapshot.
 func TestSnapshotCanceledDuringCreateNeverYieldsReady(t *testing.T) {
+	t.Parallel()
 	const waitTimeout = 5 * time.Second
 
 	e := newEnv(t)
@@ -448,6 +454,7 @@ func TestSnapshotCanceledDuringCreateNeverYieldsReady(t *testing.T) {
 }
 
 func TestDeleteSnapshot(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -515,6 +522,7 @@ func TestDeleteSnapshot(t *testing.T) {
 }
 
 func TestMacOSSnapshotHardwareModels(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	add := func(guest ownsandv1.GuestOs, model string) string {
 		id, _ := uuidv7.NewString()
@@ -565,6 +573,7 @@ func TestMacOSSnapshotHardwareModels(t *testing.T) {
 }
 
 func TestLockSnapshotImportSerializesOneIDOnly(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		idA, _ := uuidv7.NewString()
@@ -628,6 +637,7 @@ func TestLockSnapshotImportSerializesOneIDOnly(t *testing.T) {
 }
 
 func TestLockSnapshotImportWaitEndsWithItsContext(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		id, _ := uuidv7.NewString()
@@ -692,6 +702,7 @@ func TestLockSnapshotImportWaitEndsWithItsContext(t *testing.T) {
 }
 
 func TestLockSnapshotImportCanceledContextAbortsWithFreeLock(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id, _ := uuidv7.NewString()
 	ctx, cancel := context.WithCancel(context.Background())

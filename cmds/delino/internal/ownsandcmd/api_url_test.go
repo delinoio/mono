@@ -39,6 +39,7 @@ func (c testCredential) String() string {
 // key, a stored sign-in or no credential. A valid origin still reaches the
 // transport with a credential and reports the missing sign-in without one.
 func TestInvalidAPIURL(t *testing.T) {
+	t.Parallel()
 	const org = "01890f42-98c4-7cc3-9f9b-5d5b5a7c1e11"
 	const usageHint = "Run 'delino ownsand help' for usage.\n"
 	errNoServer := errors.New("fixture: no server")

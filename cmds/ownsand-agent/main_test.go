@@ -122,7 +122,7 @@ func TestRunUsageErrorUsesConfigErrorHandler(t *testing.T) {
 	})
 }
 
-func TestCommandUsageOmitsServiceManagerFlag(t *testing.T) {
+func TestCommandUsageOmitsServiceManagerFlag(t *testing.T) { //nolint:paralleltest // Not parallel: clearAgentEnv changes the process environment.
 	clearAgentEnv(t)
 	hidden := strings.TrimPrefix(service.ManagerFlag, "--")
 	for _, tc := range []struct {
@@ -438,7 +438,7 @@ func TestCLIEnrollRejectsInvalidURLBeforeCreatingIdentity(t *testing.T) {
 	}
 }
 
-func TestCLIOutputWrite(t *testing.T) {
+func TestCLIOutputWrite(t *testing.T) { //nolint:paralleltest // Not parallel: clearAgentEnv changes the process environment.
 	clearAgentEnv(t)
 	exe, err := os.Executable()
 	if err != nil {
@@ -762,6 +762,7 @@ func TestRunWithInvalidConfigurationControlPlaneURL(t *testing.T) {
 // every hypervisor check of the last capability report with its result and
 // detail, and an unknown state before the first report.
 func TestStatusPrintsCapabilities(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	printCapabilities(&out, agent.Status{}, colors{})
 	if got := out.String(); got != "Capabilities: unknown (no capability report yet)\n" {
@@ -939,7 +940,7 @@ func TestCLIEnrollRejectsNullIdentity(t *testing.T) {
 }
 
 // A valid identity is enrolled: status reports it and exits 0.
-func TestStatusWithValidIdentity(t *testing.T) {
+func TestStatusWithValidIdentity(t *testing.T) { //nolint:paralleltest // Not parallel: statusFixture changes the process environment.
 	statusFixture(t)
 	var out, errb bytes.Buffer
 	if code := run([]string{"status", "--no-color"}, nil, &out, &errb); code != exitOK || !strings.Contains(out.String(), "Enrollment: enrolled (device dev-1, organization org-1)") {
@@ -969,7 +970,7 @@ func statusFixture(t *testing.T) *store.Store {
 }
 
 // Before the first status report, connection and capabilities are unknown.
-func TestStatusAbsentStatusFile(t *testing.T) {
+func TestStatusAbsentStatusFile(t *testing.T) { //nolint:paralleltest // Not parallel: statusFixture changes the process environment.
 	statusFixture(t)
 	var out, errb bytes.Buffer
 	code := run([]string{"status", "--no-color"}, nil, &out, &errb)
@@ -979,7 +980,7 @@ func TestStatusAbsentStatusFile(t *testing.T) {
 	}
 }
 
-func TestStatusValidStatusFile(t *testing.T) {
+func TestStatusValidStatusFile(t *testing.T) { //nolint:paralleltest // Not parallel: statusFixture changes the process environment.
 	tests := []struct {
 		name             string
 		snapshot         agent.Status
@@ -1107,7 +1108,7 @@ func TestStatusControlPlaneURL(t *testing.T) {
 
 // A stored control plane URL that does not parse prints no Control plane line
 // and never reaches the output, including the diagnostic on standard error.
-func TestStatusControlPlaneURLUnparsable(t *testing.T) {
+func TestStatusControlPlaneURLUnparsable(t *testing.T) { //nolint:paralleltest // Not parallel: statusFixture changes the process environment.
 	st := statusFixture(t)
 	if _, err := st.UpdateAgent(func(a *store.AgentState) error {
 		a.APIURL = "https://user:sentinel-secret@bad host.example.test"
@@ -1129,7 +1130,7 @@ func TestStatusControlPlaneURLUnparsable(t *testing.T) {
 
 // An invalid status record or a read error produces a diagnostic and exit 1.
 // Both inventory counts still print.
-func TestStatusUnreadableStatusFile(t *testing.T) {
+func TestStatusUnreadableStatusFile(t *testing.T) { //nolint:paralleltest // Not parallel: statusFixture changes the process environment.
 	tests := map[string]func(t *testing.T, path string){
 		"null": func(t *testing.T, path string) {
 			if err := os.WriteFile(path, []byte("null"), 0o600); err != nil {
@@ -1174,7 +1175,7 @@ func TestStatusUnreadableStatusFile(t *testing.T) {
 	}
 }
 
-func TestStatusOutputWrite(t *testing.T) {
+func TestStatusOutputWrite(t *testing.T) { //nolint:paralleltest // Not parallel: statusFixture changes the process environment.
 	const wantDiagnostic = "ownsand-agent: write status: stdout is full\n"
 	args := []string{"status", "--no-color"}
 	writeErr := errors.New("stdout is full")
@@ -1261,7 +1262,7 @@ func (w *statusLineErrorWriter) Write(p []byte) (int, error) {
 
 // Readable inventories keep their counts and exit 0, and only directory
 // entries count as snapshots.
-func TestStatusInventoryCounts(t *testing.T) {
+func TestStatusInventoryCounts(t *testing.T) { //nolint:paralleltest // Not parallel: statusFixture changes the process environment.
 	st := statusFixture(t)
 	for _, name := range []string{"a.json", "b.json"} {
 		if err := os.WriteFile(st.Path(store.SandboxesDir, name), []byte("{}"), 0o600); err != nil {
@@ -1281,7 +1282,7 @@ func TestStatusInventoryCounts(t *testing.T) {
 	}
 }
 
-func TestStatusDamagedOrMissingInventory(t *testing.T) {
+func TestStatusDamagedOrMissingInventory(t *testing.T) { //nolint:paralleltest // Not parallel: statusFixture changes the process environment.
 	for _, tc := range []struct {
 		inventory      string
 		wantSandbox    string
@@ -1453,7 +1454,7 @@ func TestRunStopsAtNullAgentStateWithAPIURLOverride(t *testing.T) {
 // partial count of the records read before it is not shown, the diagnostic
 // names the sandbox inventory, the snapshot count still prints and the exit
 // code is 1.
-func TestStatusUnreadableSandboxRecord(t *testing.T) {
+func TestStatusUnreadableSandboxRecord(t *testing.T) { //nolint:paralleltest // Not parallel: statusFixture changes the process environment.
 	st := statusFixture(t)
 	if err := os.WriteFile(st.Path(store.SandboxesDir, "a.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
@@ -1487,7 +1488,7 @@ func TestStatusUnreadableSandboxRecord(t *testing.T) {
 	}
 }
 
-func TestStatusRejectsMalformedSandboxRecord(t *testing.T) {
+func TestStatusRejectsMalformedSandboxRecord(t *testing.T) { //nolint:paralleltest // Not parallel: statusFixture changes the process environment.
 	for _, contents := range []string{"{", "null"} {
 		t.Run(contents, func(t *testing.T) {
 			st := statusFixture(t)
@@ -1643,7 +1644,7 @@ func TestStatefulCommandOperands(t *testing.T) {
 	})
 }
 
-func TestServiceMigrateIsUnknown(t *testing.T) {
+func TestServiceMigrateIsUnknown(t *testing.T) { //nolint:paralleltest // Not parallel: clearAgentEnv changes the process environment.
 	clearAgentEnv(t)
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"service", "migrate"}, nil, &stdout, &stderr); code != exitUsage || stdout.Len() != 0 || stderr.String() != usage || strings.Contains(usage, "service migrate") {
@@ -1696,7 +1697,7 @@ func TestImageBuildArguments(t *testing.T) {
 // TestImageBuildResourceRanges runs the real flag parser: a value that does
 // not fit the conversion to bytes or to a 32-bit vCPU count is a usage error
 // that names its flag, for both guest OS values, and no state is created.
-func TestImageBuildResourceRanges(t *testing.T) {
+func TestImageBuildResourceRanges(t *testing.T) { //nolint:paralleltest // Not parallel: clearAgentEnv changes the process environment.
 	// Inherited OWNSAND_AGENT_* variables of the caller must not reach run.
 	clearAgentEnv(t)
 	big := func(v uint64) string { return strconv.FormatUint(v, 10) }
@@ -1739,6 +1740,7 @@ func TestImageBuildResourceRanges(t *testing.T) {
 }
 
 func TestValidateImageResources(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		f    imageBuildFlags
@@ -1767,7 +1769,7 @@ func TestValidateImageResources(t *testing.T) {
 
 // An absent agent.json is not an error, but an agent.json that cannot be read
 // or decoded is: status still prints every readable section and exits with 1.
-func TestStatusAgentStateFile(t *testing.T) {
+func TestStatusAgentStateFile(t *testing.T) { //nolint:paralleltest // Not parallel: statusFixture changes the process environment.
 	tests := []struct {
 		name      string
 		place     func(t *testing.T, path string)

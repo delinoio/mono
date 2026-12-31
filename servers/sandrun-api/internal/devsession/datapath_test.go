@@ -81,6 +81,7 @@ func checkCachedWrite(t *testing.T, w *writes, want *writeEntry) {
 }
 
 func TestWriteExpiresWithoutAnotherAcquire(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := newWrites()
 		e := acquireTestWrite(t, w, testSandbox, testWriteKey)
@@ -95,6 +96,7 @@ func TestWriteExpiresWithoutAnotherAcquire(t *testing.T) {
 }
 
 func TestWriteRefreshSurvivesExpiryDuringChunk(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := newWrites()
 		e := acquireTestWrite(t, w, testSandbox, testWriteKey)
@@ -121,6 +123,7 @@ func TestWriteRefreshSurvivesExpiryDuringChunk(t *testing.T) {
 }
 
 func TestWriteFailureDoesNotRefreshExpiry(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := newWrites()
 		e := acquireTestWrite(t, w, testSandbox, testWriteKey)
@@ -136,6 +139,7 @@ func TestWriteFailureDoesNotRefreshExpiry(t *testing.T) {
 }
 
 func TestWriteTerminalReleasePreservesReplacement(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		finished bool
@@ -170,6 +174,7 @@ func TestWriteTerminalReleasePreservesReplacement(t *testing.T) {
 }
 
 func TestWriteWaitHonorsContext(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		deadline bool
@@ -232,6 +237,7 @@ func TestWriteWaitHonorsContext(t *testing.T) {
 }
 
 func TestWriteFailedSetupDoesNotBindPath(t *testing.T) {
+	t.Parallel()
 	w := newWrites()
 	entry, err := w.acquire(t.Context(), testSandbox, testWriteKey, "/file", false)
 	if err != nil {

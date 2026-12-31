@@ -52,6 +52,7 @@ func startDelayedCreate(t *testing.T, e *env, cmd *ownsandv1.CreateSandboxComman
 // idle expiry never ends the CREATING sandbox, and that later activity still
 // renews the deadline from the current time.
 func TestCreateKeepsReservationIdleDeadline(t *testing.T) {
+	t.Parallel()
 	const idle = 10 * time.Minute
 	e := newEnv(t)
 	cmd := e.createCmd(1, idle, 2*time.Hour)
@@ -78,6 +79,7 @@ func TestCreateKeepsReservationIdleDeadline(t *testing.T) {
 }
 
 func TestCreateDelayedBeforeIdleDeadlinePublishesReservationDeadline(t *testing.T) {
+	t.Parallel()
 	const idle = 10 * time.Minute
 	e := newEnv(t)
 	cmd := e.createCmd(1, idle, 2*time.Hour)
@@ -104,6 +106,7 @@ func TestCreateDelayedBeforeIdleDeadlinePublishesReservationDeadline(t *testing.
 // TestTouchAfterReservationDeadlinePublishRenewsFromNow checks that activity
 // after the first RUNNING report renews the deadline from the current time.
 func TestTouchAfterReservationDeadlinePublishRenewsFromNow(t *testing.T) {
+	t.Parallel()
 	const idle = 10 * time.Minute
 	e := newEnv(t)
 	cmd := e.createCmd(1, idle, 2*time.Hour)
@@ -122,6 +125,7 @@ func TestTouchAfterReservationDeadlinePublishRenewsFromNow(t *testing.T) {
 // TestCreateWithoutCreateTimeUsesCurrentTime checks that a command without a
 // create time keeps the now plus idle TTL behavior.
 func TestCreateWithoutCreateTimeUsesCurrentTime(t *testing.T) {
+	t.Parallel()
 	const idle = 10 * time.Minute
 	e := newEnv(t)
 	cmd := e.createCmd(1, idle, 2*time.Hour)
@@ -140,6 +144,7 @@ func TestCreateWithoutCreateTimeUsesCurrentTime(t *testing.T) {
 // time plus the idle TTL, at the saved revision, and the next tick keeps the
 // sandbox.
 func TestCreateRenewsReservationDeadlineThatPassesDuringSave(t *testing.T) {
+	t.Parallel()
 	const idle = 10 * time.Minute
 	e := newEnv(t)
 	cmd := e.createCmd(1, idle, 2*time.Hour)

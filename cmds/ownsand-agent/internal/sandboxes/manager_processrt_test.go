@@ -28,6 +28,7 @@ import (
 // The runtime has no tracked sandbox after a restart, so it must find the
 // directory through the sandbox directories.
 func TestRestartRemovesProcessRuntimeFilesOfLostSandboxes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	guest := filepath.Join(t.TempDir(), "ownsand-guest")
@@ -66,6 +67,7 @@ func TestRestartRemovesProcessRuntimeFilesOfLostSandboxes(t *testing.T) {
 }
 
 func TestRestartRemovesProcessRuntimeFilesAfterSocketRecordBecomesReadable(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("socket record read must run without root privileges")
 	}
@@ -163,6 +165,7 @@ func (r *restartCleanupRuntime) Delete(ctx context.Context, id string) error {
 }
 
 func TestRestartRemovesFailedCreateFilesWithoutRuntimeInventory(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name              string
 		acknowledged      bool

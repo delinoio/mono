@@ -34,6 +34,7 @@ import (
 func quiet() *slog.Logger { return slog.New(slog.NewJSONHandler(io.Discard, nil)) }
 
 func TestVsockHandshake(t *testing.T) {
+	t.Parallel()
 	// The directories live directly under /tmp, not t.TempDir(), so that a
 	// long TMPDIR or test name cannot shorten the normal-length control.
 	tempDir := func(t *testing.T) string {
@@ -112,6 +113,7 @@ func testVsockHandshake(t *testing.T, dir string, wantPath func(dirFD uintptr) s
 }
 
 func TestVsockHandshakeAckLengthLimit(t *testing.T) {
+	t.Parallel()
 	const payload = "payload"
 	ack := "OK " + strings.Repeat("1", 60)
 	t.Run("newline at the limit preserves payload", func(t *testing.T) {
@@ -209,6 +211,7 @@ func delayedAckPeerAfter(t *testing.T, startDelay time.Duration, response string
 }
 
 func TestVsockHandshakeCancelDuringAck(t *testing.T) {
+	t.Parallel()
 	v, accepted, _, closed := delayedAckPeer(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -297,6 +300,7 @@ func (m *manualDeadlineContext) expire() {
 // expiry provably happens during the acknowledgement wait whenever the peer
 // goroutine runs.
 func TestVsockHandshakeDeadlineDuringAck(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		startDelay time.Duration
@@ -353,6 +357,7 @@ func TestVsockHandshakeDeadlineDuringAck(t *testing.T) {
 }
 
 func TestVsockHandshakeCanceledBeforeDial(t *testing.T) {
+	t.Parallel()
 	v, _, release, _ := delayedAckPeer(t)
 	close(release)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -368,6 +373,7 @@ func TestVsockHandshakeCanceledBeforeDial(t *testing.T) {
 }
 
 func TestVsockHandshakeRefused(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	f, _ := os.Open(dir)
 	defer f.Close()
@@ -402,7 +408,7 @@ func TestVsockHandshakeRefused(t *testing.T) {
 // the returned connection, so a leftover deadline makes the write or the read
 // time out. Dial installs one deadline for both directions, so the test checks
 // each direction: a regression that clears only one of them still fails.
-func TestVsockHandshakeClearsDeadline(t *testing.T) {
+func TestVsockHandshakeClearsDeadline(t *testing.T) { //nolint:paralleltest // Not parallel: replaces vsockHandshakeTimeout.
 	old := vsockHandshakeTimeout
 	vsockHandshakeTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { vsockHandshakeTimeout = old })
@@ -429,6 +435,7 @@ func TestVsockHandshakeClearsDeadline(t *testing.T) {
 }
 
 func TestAPIClientErrors(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	f, _ := os.Open(dir)
 	defer f.Close()
@@ -546,6 +553,7 @@ func TestAPIClientErrors(t *testing.T) {
 }
 
 func TestGrowDisk(t *testing.T) {
+	t.Parallel()
 	img := filepath.Join(t.TempDir(), "disk.ext4")
 	content := make([]byte, 16<<20)
 	if _, err := rand.Read(content); err != nil {
@@ -609,6 +617,7 @@ func tool(name string) string {
 // existing bytes stay identical: the host extends the file only, and the
 // guest helper grows the file system online.
 func TestGrowDiskKeepsExt4Image(t *testing.T) {
+	t.Parallel()
 	mkfs := tool("mkfs.ext4")
 	if _, err := os.Stat(mkfs); err != nil {
 		t.Skip("mkfs.ext4 not installed")
@@ -670,6 +679,7 @@ func TestGrowDiskRunsNoFilesystemTool(t *testing.T) {
 
 // TestGrowDiskErrors covers a missing image and a canceled context.
 func TestGrowDiskErrors(t *testing.T) {
+	t.Parallel()
 	if err := growDisk(context.Background(), filepath.Join(t.TempDir(), "missing"), 4<<20); err == nil {
 		t.Fatal("growDisk of a missing image succeeded")
 	}
@@ -843,6 +853,7 @@ func TestFailedCheckProblems(t *testing.T) {
 }
 
 func TestCapabilitiesWithoutFirecracker(t *testing.T) {
+	t.Parallel()
 	r, err := New(Options{Binary: filepath.Join(t.TempDir(), "missing"), Kernel: "/nonexistent", Rootfs: "/nonexistent", Logger: quiet()})
 	if err != nil {
 		t.Fatal(err)
@@ -897,7 +908,7 @@ func newFDs(before, after map[string]string) []string {
 // A create whose boot fails releases the VM registration and the directory
 // handle: the sandbox manager calls Delete for a FAILED sandbox only to retry a
 // pending failed-create cleanup, so a successful cleanup must not need it.
-func TestCreateFailureReleasesVM(t *testing.T) {
+func TestCreateFailureReleasesVM(t *testing.T) { //nolint:paralleltest // Not parallel: compares all open file descriptors in the process.
 	// Keep the process alive until startProcess records its identity. Write
 	// the marker beside the VM directory so it survives cleanup.
 	bin := writeFakeFirecracker(t, `set -e
@@ -971,6 +982,7 @@ exit 1`)
 // process are. Never call New here: with CAP_NET_ADMIN it would delete the
 // tap devices and the nftables table of the host.
 func TestRuntimeRunsNetworkRefresh(t *testing.T) {
+	t.Parallel()
 	cleanups := 0
 	r, err := newTestRuntime(Options{Binary: filepath.Join(t.TempDir(), "missing"), Network: netpolicy.NewManager(quiet()), Logger: quiet()}, func() error {
 		cleanups++
@@ -1004,6 +1016,7 @@ func TestRuntimeRunsNetworkRefresh(t *testing.T) {
 // clean-up of the runtime again and returns its error. The test passes an
 // in-memory clean-up and never reaches the live host network.
 func TestRuntimeCleanupHostRunsHostCleanup(t *testing.T) {
+	t.Parallel()
 	cleanups := 0
 	fail := errors.New("delete nftables table inet ownsand: simulated")
 	var result error
@@ -1028,6 +1041,7 @@ func TestRuntimeCleanupHostRunsHostCleanup(t *testing.T) {
 // Without a network manager the startup skips the clean-up and the refresh
 // loop.
 func TestRuntimeWithoutNetworkSkipsCleanupAndRefresh(t *testing.T) {
+	t.Parallel()
 	cleanups := 0
 	r, err := newTestRuntime(Options{Binary: filepath.Join(t.TempDir(), "missing"), Logger: quiet()}, func() error {
 		cleanups++
@@ -1087,6 +1101,7 @@ func outboundCheck(t *testing.T, r *Runtime) (bool, string) {
 const outboundNeedsPrefix = "OUTBOUND sandboxes need CAP_NET_ADMIN, ip and nft: "
 
 func TestOutboundNetworkReportsMissingTools(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		admin   bool
@@ -1124,6 +1139,7 @@ func TestOutboundNetworkReportsMissingTools(t *testing.T) {
 // directory exists; with the tools present, OUTBOUND proceeds to the later
 // checks, and NONE ignores the tools.
 func TestCreateOutboundPreflightChecksTools(t *testing.T) {
+	t.Parallel()
 	spec := func(mode ownsandv1.NetworkMode) vmruntime.Spec {
 		return vmruntime.Spec{GuestOS: ownsandv1.GuestOs_GUEST_OS_LINUX, NetworkMode: mode, Dir: filepath.Join(t.TempDir(), "vm")}
 	}
@@ -1147,6 +1163,7 @@ func TestCreateOutboundPreflightChecksTools(t *testing.T) {
 }
 
 func TestCreateRejectsUndersizedLinuxBaseDisk(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	kernel, rootfs := filepath.Join(dir, "vmlinux"), filepath.Join(dir, "rootfs.ext4")
 	for _, path := range []string{kernel, rootfs} {
@@ -1177,6 +1194,7 @@ func TestCreateRejectsUndersizedLinuxBaseDisk(t *testing.T) {
 // removal that the agent relies on at start for a sandbox that lost its VM:
 // the VM directory exists, but no firecracker process or tracked VM does.
 func TestDeleteRemovesFilesOfSandboxWithoutProcess(t *testing.T) {
+	t.Parallel()
 	vmsDir := t.TempDir()
 	r := &Runtime{opts: Options{VMsDir: vmsDir}, logger: quiet(), vms: map[string]*vm{}, host: newLinuxProcs(), stopTimeout: exitTimeout}
 	dir := r.vmDir("01a1fd14-c825-72ac-926c-3bd6b87a8ba5")
@@ -1200,6 +1218,7 @@ func TestDeleteRemovesFilesOfSandboxWithoutProcess(t *testing.T) {
 // copy and leaves no partial destination file, and that a live context copies
 // the whole file, including its final partial chunk.
 func TestCopyDiskEndsWithItsContext(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src")
 	// Every byte is nonzero and depends on its position, and the period of 251
@@ -1294,6 +1313,7 @@ func TestCopyDiskEndsWithItsContext(t *testing.T) {
 // the logical size and the bytes of a sparse image, and does not allocate its
 // holes where the file system supports sparse files.
 func TestCopyDiskKeepsHolesSparse(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src")
 	const size = 64 << 20
@@ -1402,6 +1422,7 @@ func sparseCopyAssertable(dataBytes int64, reported bool, srcAllocated int64) bo
 }
 
 func TestSourceDataBytes(t *testing.T) {
+	t.Parallel()
 	const size = 64 << 20
 	// extents is a sorted list of [start, end) data ranges, as a file system
 	// that reports holes would see them.
@@ -1463,6 +1484,7 @@ func TestSourceDataBytes(t *testing.T) {
 // so a dense source ends inside a known data extent and a sparse source ends
 // its extent scan on a trailing hole.
 func TestCopyDiskRejectsSourceThatShrinks(t *testing.T) {
+	t.Parallel()
 	noClone := func(*os.File, *os.File) error { return errors.New("no reflink") }
 	cases := []struct {
 		name string
@@ -1532,6 +1554,7 @@ func TestCopyDiskRejectsSourceThatShrinks(t *testing.T) {
 }
 
 func TestResolveKernelPathFollowsSymlinkBeforeDotDot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	// Lexical "link/.." is root; physical "link/.." is root/real.
 	real := filepath.Join(root, "real")
@@ -1590,6 +1613,7 @@ func mustGetwd(t *testing.T) string {
 }
 
 func TestCopyDiskPropagatesSyncErrorBeforeClosingDestination(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"clone", "sparse copy"} {
 		t.Run(name, func(t *testing.T) {
 			const data = "snapshot disk"

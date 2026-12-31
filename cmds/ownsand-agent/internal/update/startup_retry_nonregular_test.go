@@ -54,6 +54,7 @@ func retryStartupCleanup(u *Updater) ([]abandonedArtifact, error) {
 }
 
 func TestStartupRetryDropsNonRegularEntry(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"directory", "symlink"} {
 		t.Run(kind, func(t *testing.T) {
 			u, st, path, removed := newTrackedStartupLeftover(t)
@@ -92,6 +93,7 @@ func TestStartupRetryDropsNonRegularEntry(t *testing.T) {
 }
 
 func TestStartupRetryClearsAbsentPath(t *testing.T) {
+	t.Parallel()
 	u, _, path, removed := newTrackedStartupLeftover(t)
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
@@ -103,6 +105,7 @@ func TestStartupRetryClearsAbsentPath(t *testing.T) {
 }
 
 func TestStartupRetryKeepsRecordOnInspectionError(t *testing.T) {
+	t.Parallel()
 	u, st, path, removed := newTrackedStartupLeftover(t)
 	inspectErr := errors.New("injected inspection failure")
 	fail := true

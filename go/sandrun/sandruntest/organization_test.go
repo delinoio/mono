@@ -121,6 +121,7 @@ func TestListOrganizationsRejectsLegacyOffset(t *testing.T) {
 }
 
 func TestUpdateOrganizationSettings(t *testing.T) {
+	t.Parallel()
 	limitMask := &fieldmaskpb.FieldMask{Paths: []string{"max_dev_sessions_per_user"}}
 	positive := &sandrunv1.OrganizationSettings{MaxDevSessionsPerUser: proto.Int32(2)}
 	higher := &sandrunv1.OrganizationSettings{MaxDevSessionsPerUser: proto.Int32(3)}

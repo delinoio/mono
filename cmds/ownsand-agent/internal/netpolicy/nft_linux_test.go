@@ -29,6 +29,7 @@ const (
 // The ruleset comes from fixture routes, not HostRoutes, so the test needs
 // neither the ip tool nor the host routing table.
 func TestRulesetParsesWithNft(t *testing.T) {
+	t.Parallel()
 	routes := []Route{
 		{Prefix: netip.MustParsePrefix("0.0.0.0/0"), Interface: "eth0"},
 		{Prefix: netip.MustParsePrefix("203.0.113.0/24"), Interface: "eth0"},

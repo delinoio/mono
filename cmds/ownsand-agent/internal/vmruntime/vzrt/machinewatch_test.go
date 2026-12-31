@@ -21,6 +21,7 @@ func watchTestTerminal(state watchTestState) bool {
 }
 
 func TestMachineWatchReleasesEachDiscardedAttempt(t *testing.T) {
+	t.Parallel()
 	for range 3 {
 		notify := make(chan watchTestState)
 		w := watchMachine(notify, watchTestTerminal)
@@ -44,6 +45,7 @@ func TestMachineWatchReleasesEachDiscardedAttempt(t *testing.T) {
 }
 
 func TestMachineWatchRetainedWhenStopFails(t *testing.T) {
+	t.Parallel()
 	rejected := errors.New("framework rejected the stop")
 	m := &fakeMachine{canStop: true, stopErr: rejected}
 	notify := make(chan watchTestState)
@@ -113,6 +115,7 @@ func fakeMachineStops(m *fakeMachine) int {
 }
 
 func TestMachineWatchSignalsTerminalEvents(t *testing.T) {
+	t.Parallel()
 	for name, state := range map[string]watchTestState{"stopped": watchTestStopped, "error": watchTestError} {
 		t.Run(name, func(t *testing.T) {
 			notify := make(chan watchTestState, 2)
@@ -135,6 +138,7 @@ func TestMachineWatchSignalsTerminalEvents(t *testing.T) {
 }
 
 func TestMachineWatchCancellationDoesNotSignalExit(t *testing.T) {
+	t.Parallel()
 	w := watchMachine(make(chan watchTestState), watchTestTerminal)
 	w.cancel()
 	select {
@@ -194,6 +198,7 @@ func runRelease(t *testing.T, w *machineWatcher[watchTestState]) {
 // a confirmed terminal state ends its goroutine and neither signals exit nor
 // publishes a state.
 func TestMachineWatchReleaseEndsIdleWatcher(t *testing.T) {
+	t.Parallel()
 	w := watchMachine(make(chan watchTestState), watchTestTerminal)
 	t.Cleanup(w.cancel)
 	runRelease(t, w)
@@ -211,6 +216,7 @@ func TestMachineWatchReleaseEndsIdleWatcher(t *testing.T) {
 }
 
 func TestMachineWatchReleaseAfterTerminalEvent(t *testing.T) {
+	t.Parallel()
 	notify := make(chan watchTestState, 1)
 	w := watchMachine(notify, watchTestTerminal)
 	t.Cleanup(w.cancel)
@@ -241,6 +247,7 @@ func exitStateNow(t *testing.T, w *machineWatcher[watchTestState]) watchTestStat
 // arrives: the exit that the watcher signals must carry the state that the
 // read confirmed, including a failed VM.
 func TestStopWatchedForCleanupPublishesTheConfirmedState(t *testing.T) {
+	t.Parallel()
 	for name, confirmed := range map[string]watchTestState{"stopped": watchTestStopped, "error": watchTestError} {
 		t.Run(name, func(t *testing.T) {
 			primary := errors.New("first boot failed")
@@ -273,6 +280,7 @@ func TestStopWatchedForCleanupPublishesTheConfirmedState(t *testing.T) {
 // read after the cleanup requested a stop: the state of the poll or deadline
 // read is published too.
 func TestStopWatchedForCleanupPublishesAStateConfirmedAfterStop(t *testing.T) {
+	t.Parallel()
 	primary := errors.New("first boot failed")
 	w := watchMachine(make(chan watchTestState), watchTestTerminal)
 	t.Cleanup(w.cancel)
@@ -292,6 +300,7 @@ func TestStopWatchedForCleanupPublishesAStateConfirmedAfterStop(t *testing.T) {
 }
 
 func TestMachineWatchKeepsTheFirstPublishedState(t *testing.T) {
+	t.Parallel()
 	t.Run("notification before cleanup read", func(t *testing.T) {
 		notify := make(chan watchTestState, 1)
 		w := watchMachine(notify, watchTestTerminal)
@@ -330,6 +339,7 @@ func TestMachineWatchKeepsTheFirstPublishedState(t *testing.T) {
 // cannot confirm termination: it reports ErrVMMayRun with the original error,
 // keeps the watcher active and publishes no state.
 func TestStopWatchedForCleanupUnconfirmedKeepsTheWatcher(t *testing.T) {
+	t.Parallel()
 	primary := errors.New("first boot failed")
 	rejected := errors.New("framework rejected the stop")
 	w := watchMachine(make(chan watchTestState), watchTestTerminal)

@@ -15,6 +15,7 @@ import (
 )
 
 func TestSnapshotPauseReleasesRestoreRecoveryDisk(t *testing.T) {
+	t.Parallel()
 	for _, persistOnTick := range []bool{false, true} {
 		name := "snapshot saves source pause"
 		if persistOnTick {
@@ -77,6 +78,7 @@ func TestSnapshotPauseReleasesRestoreRecoveryDisk(t *testing.T) {
 // case lets the pause complete: a real paused source keeps the suspended idle
 // deadline.
 func TestSnapshotPauseLostToVMExitKeepsEndReasonAcrossRestart(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		exits     bool

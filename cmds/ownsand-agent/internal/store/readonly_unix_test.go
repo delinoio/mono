@@ -45,6 +45,7 @@ func requirePlainRemovalBlockedByReadOnlyDir(t *testing.T) {
 // A snapshot disk that was copied from a read-only directory keeps the
 // read-only mode, and deleting the snapshot must still work.
 func TestDeleteSnapshotRemovesReadOnlyContent(t *testing.T) {
+	t.Parallel()
 	requirePlainRemovalBlockedByReadOnlyDir(t)
 	s, err := Open(t.TempDir())
 	if err != nil {
@@ -80,6 +81,7 @@ func TestDeleteSnapshotRemovesReadOnlyContent(t *testing.T) {
 // symbolic link, is not an absent record. LoadSnapshots must fail and must not
 // hand the directory to handleIncomplete, which deletes the snapshot content.
 func TestLoadSnapshotsPreservesDirectoryWithDanglingRecordLink(t *testing.T) {
+	t.Parallel()
 	s, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -120,6 +122,7 @@ func TestLoadSnapshotsPreservesDirectoryWithDanglingRecordLink(t *testing.T) {
 
 // A snapshot directory with no record entry at all stays incomplete.
 func TestLoadSnapshotsHandsAbsentRecordToCleanup(t *testing.T) {
+	t.Parallel()
 	s, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

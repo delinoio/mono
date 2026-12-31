@@ -71,6 +71,7 @@ func (b unreadBody) Read([]byte) (int, error) {
 func (unreadBody) Close() error { return nil }
 
 func TestRequestRateLimit(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	now := time.Unix(0, 0)
 	h := handler(nil, fakeIssuer{}, "share-client", func() time.Time { return now })
@@ -161,6 +162,7 @@ func startUpload(t *testing.T, h http.Handler, token string) *heldRPC {
 }
 
 func TestUploadSlots(t *testing.T) {
+	t.Parallel()
 	h := Handler(nil, fakeIssuer{}, "share-client")
 	first := startUpload(t, h, "capture")
 	second := startUpload(t, h, "alice")
@@ -205,6 +207,7 @@ func TestUploadSlots(t *testing.T) {
 }
 
 func TestTypedUploadRejectionOnGRPC(t *testing.T) {
+	t.Parallel()
 	h := Handler(nil, fakeIssuer{}, "share-client")
 	startUpload(t, h, "alice")
 	startUpload(t, h, "alice")
@@ -268,6 +271,7 @@ func (queryLog) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.Trace
 func (queryLog) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestDownloadSlots(t *testing.T) {
+	t.Parallel()
 	conf := database(t).Config()
 	conf.ConnConfig.Tracer = queryLog{}
 	pool, err := pgxpool.NewWithConfig(t.Context(), conf)
@@ -320,6 +324,7 @@ func TestDownloadSlots(t *testing.T) {
 }
 
 func TestSerialSharingAndPolling(t *testing.T) {
+	t.Parallel()
 	c := client(t, database(t))
 	ctx := t.Context()
 	content := bytes.Repeat([]byte{42}, largeTransferBytes+1)

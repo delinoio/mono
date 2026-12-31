@@ -11,6 +11,7 @@ import (
 )
 
 func TestSession(t *testing.T) {
+	t.Parallel()
 	const claude = `{"model":"code","metadata":{"user_id":"{\"device_id\":\"d\",\"account_uuid\":\"\",\"session_id\":\"body-session\",\"cc_entrypoint\":\"cli\"}"}}`
 	long := strings.Repeat("x", maxSessionBytes+1)
 	for _, tc := range []struct {
@@ -49,6 +50,7 @@ func TestSession(t *testing.T) {
 }
 
 func TestSessionHeadersStayLocal(t *testing.T) {
+	t.Parallel()
 	var got http.Header
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = r.Header

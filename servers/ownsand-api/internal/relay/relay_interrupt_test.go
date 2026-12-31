@@ -164,6 +164,7 @@ func requireRunPendingWhileWriterHeld(t *testing.T, s *interruptedSend, closedAt
 const pendingCheckWait = 200 * time.Millisecond
 
 func TestRunWaitsForInterruptedSend(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		// A long idle timeout keeps the idle check out of the way; the test
 		// closes the connection itself.
@@ -184,6 +185,7 @@ func TestRunWaitsForInterruptedSend(t *testing.T) {
 }
 
 func TestRunInterruptsBlockedSendOfIdleConnection(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		// The clock stands still until the send is blocked, so the idle
 		// interval starts only then. The idle timer closes the connection
@@ -202,6 +204,7 @@ func TestRunInterruptsBlockedSendOfIdleConnection(t *testing.T) {
 }
 
 func TestRunBoundsWaitWhenInterruptFails(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		limits := testLimits
 		limits.IdleTimeout = time.Minute

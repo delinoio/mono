@@ -52,6 +52,7 @@ func (tr *artifactRetryTransport) RoundTrip(req *http.Request) (*http.Response, 
 }
 
 func TestArtifactDownloadAttempts(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name         string
 		firstStatus  int
@@ -132,6 +133,7 @@ func TestArtifactDownloadAttempts(t *testing.T) {
 }
 
 func TestArtifactRetryWait(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"cancellation", "withdrawal", "supersession", "removal", "revocation"} {
 		t.Run(name, func(t *testing.T) {
 			r := newRelease(t, nil)

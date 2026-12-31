@@ -76,7 +76,7 @@ func (fx *unrecordedSandbox) tracked() bool {
 
 // TestCreateRecordFailureRemovesSocketDirectory checks that a failed record
 // write leaves no file and no tracked sandbox behind.
-func TestCreateRecordFailureRemovesSocketDirectory(t *testing.T) {
+func TestCreateRecordFailureRemovesSocketDirectory(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: the fixture sets TMPDIR for the process.
 	fx := newUnrecordedSandbox(t, nil)
 	err := fx.create(t)
@@ -93,7 +93,7 @@ func TestCreateRecordFailureRemovesSocketDirectory(t *testing.T) {
 // TestCreateRecordFailureKeepsCleanupState checks that a failed record write
 // with a failed socket directory removal reports both failures and that Delete
 // removes the original directory once removal is possible.
-func TestCreateRecordFailureKeepsCleanupState(t *testing.T) {
+func TestCreateRecordFailureKeepsCleanupState(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: the fixture sets TMPDIR for the process.
 	if os.Geteuid() == 0 {
 		t.Skip("root removes entries of a read-only directory")

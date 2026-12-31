@@ -218,6 +218,7 @@ func (f *fixture) message(text string) {
 }
 
 func TestTravelMonitorAndUnrelatedConversation(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	source := f.memory.evidence[0].ID
 	var task string
@@ -297,6 +298,7 @@ func TestTravelMonitorAndUnrelatedConversation(t *testing.T) {
 }
 
 func TestDurableRequestRetryAndRecall(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	id := newID(t)
 	source := f.memory.evidence[0].ID
@@ -327,6 +329,7 @@ func TestDurableRequestRetryAndRecall(t *testing.T) {
 }
 
 func TestPermissionRequestsCannotAuthorizeExternalActions(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	if err := f.state.createTask(f.now, turn{}, result{Kind: monitor, Condition: "watch availability"}); err != nil {
 		t.Fatal(err)
@@ -341,6 +344,7 @@ func TestPermissionRequestsCannotAuthorizeExternalActions(t *testing.T) {
 }
 
 func TestCancelUnconfirmedCreation(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.crew.loseResponse = true
 	f.message("temporary private request")
@@ -363,6 +367,7 @@ func TestCancelUnconfirmedCreation(t *testing.T) {
 }
 
 func TestDeletedSearchResultCannotEnterPrompt(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	v := turn{ID: newID(t), Operation: recall, Text: "where did we stay?", Next: f.now}
 	f.state.Turns = []turn{v}
@@ -388,6 +393,7 @@ func TestDeletedSearchResultCannotEnterPrompt(t *testing.T) {
 }
 
 func TestCanceledRecallCannotSaveDocument(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	v := turn{ID: newID(t), Operation: recall, Execution: f.state.Execution, SessionID: newID(t)}
 	f.state.Turns = []turn{v}
@@ -404,6 +410,7 @@ func TestCanceledRecallCannotSaveDocument(t *testing.T) {
 }
 
 func TestExecutionCanonicalUUIDs(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	lower := f.state.Execution
 	upper := Execution{OrganizationID: strings.ToUpper(lower.OrganizationID), RunnerProfileID: strings.ToUpper(lower.RunnerProfileID), Vendor: lower.Vendor}

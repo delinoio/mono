@@ -18,6 +18,7 @@ import (
 )
 
 func TestSafeText(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, in, want string }{
 		{"empty", "", ""},
 		{"ASCII", "plain \\ text", "plain \\ text"},
@@ -44,6 +45,7 @@ func TestSafeText(t *testing.T) {
 }
 
 func TestErrorAndWarningLinesEscapeControlCharacters(t *testing.T) {
+	t.Parallel()
 	const message = "café　sample\x1b\x07\n\r\t\x00\x7f\u009b\u2028\u202e\U000e0001\xff"
 	const escaped = "café　sample" + `\x1b\x07\n\r\t\x00\x7f\x9b\u2028\u202e\U000e0001\xff`
 	for _, tc := range []struct {
@@ -72,6 +74,7 @@ func TestErrorAndWarningLinesEscapeControlCharacters(t *testing.T) {
 }
 
 func TestPrintFieldsEscapesControlCharacters(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	a := &app{}
 	m := &sandrunv1.DevSession{DevSessionId: "id", Label: "label\x1b[0m\nsecond line: sample\t한국어"}
@@ -99,6 +102,7 @@ func TestPrintFieldsEscapesControlCharacters(t *testing.T) {
 }
 
 func TestPrintTableAlignsDisplayCells(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		rows [][]string
@@ -215,6 +219,7 @@ func TestPrintTableAlignsDisplayCells(t *testing.T) {
 }
 
 func TestPrintTableAlignsWideHeader(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	a := &app{}
 	if err := a.printTable(&buf, []string{"名前", "ROLE"}, [][]string{{"Amy", "owner"}}); err != nil {
@@ -239,6 +244,7 @@ func (w *tableErrorWriter) Write(p []byte) (int, error) {
 }
 
 func TestPrintTableReturnsWriteError(t *testing.T) {
+	t.Parallel()
 	writeErr := errors.New("table write failed")
 	w := &tableErrorWriter{err: writeErr}
 	a := &app{}
@@ -249,6 +255,7 @@ func TestPrintTableReturnsWriteError(t *testing.T) {
 }
 
 func TestPrintTableEscapesCells(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	a := &app{}
 	rows := [][]string{{"1", "a\nb\tc\x1b[0m", "x"}, {"2", "plain 한국어", "y"}}
@@ -264,6 +271,7 @@ func TestPrintTableEscapesCells(t *testing.T) {
 }
 
 func TestSessionTextOutputEscapesLabels(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.srv.AddDevSessionProfile(f.org, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, f.wd)
 	f.env[EnvOrganization] = f.org
@@ -289,6 +297,7 @@ func TestSessionTextOutputEscapesLabels(t *testing.T) {
 }
 
 func TestPrintSecretPreservesRawStdout(t *testing.T) {
+	t.Parallel()
 	var stdout, stderr bytes.Buffer
 	a := &app{env: Env{Stdout: &stdout, Stderr: &stderr}}
 	const secret = "sample\tsecret\xff"
@@ -304,6 +313,7 @@ func TestPrintSecretPreservesRawStdout(t *testing.T) {
 }
 
 func TestLogHandlerEscapesControlCharacters(t *testing.T) {
+	t.Parallel()
 	for _, color := range []bool{false, true} {
 		var buf bytes.Buffer
 		logger := slog.New(term.NewLogHandler(&buf, color, slog.LevelDebug))

@@ -77,7 +77,7 @@ func assertRPCLog(t *testing.T, record, want map[string]any) {
 	}
 }
 
-func TestAuthRejectionLogging(t *testing.T) {
+func TestAuthRejectionLogging(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	const dummyBearer = "Bearer dummy-bearer-value"
 	for _, tc := range []struct {
 		name, auth, actingUser, reason string
@@ -127,7 +127,7 @@ func TestAuthRejectionLogging(t *testing.T) {
 	}
 }
 
-func TestAuthKeySetFailureLogging(t *testing.T) {
+func TestAuthKeySetFailureLogging(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	for _, tc := range []struct {
 		name, reason string
 		status       int
@@ -169,7 +169,7 @@ func TestAuthKeySetFailureLogging(t *testing.T) {
 	}
 }
 
-func TestAuthKeySetWaitCancellationLogging(t *testing.T) {
+func TestAuthKeySetWaitCancellationLogging(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	logs := captureRPCLogs(t)
 	started, release := make(chan struct{}), make(chan struct{})
 	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -229,7 +229,7 @@ func signedLoggingToken(t *testing.T) string {
 	return token
 }
 
-func TestInternalDatabaseErrorLogging(t *testing.T) {
+func TestInternalDatabaseErrorLogging(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	logs := captureRPCLogs(t)
 	const private = "dummy-database-message"
 	config, err := pgxpool.ParseConfig("postgres://dummy:dummy@127.0.0.1/dummy?sslmode=disable")
@@ -268,7 +268,7 @@ func (s profileLogTokenSource) Token(context.Context) (string, error) {
 	return "dummy-machine-bearer", s.err
 }
 
-func TestRunnerProfileFailureLogging(t *testing.T) {
+func TestRunnerProfileFailureLogging(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	const private = "dummy-profile-error"
 	for _, tc := range []struct {
 		name     string

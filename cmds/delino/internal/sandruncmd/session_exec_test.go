@@ -85,6 +85,7 @@ func checkExecJSONLines(t *testing.T, output string, want ...execJSONLine) {
 }
 
 func TestExecJSONDecodesUTF8AcrossChunks(t *testing.T) {
+	t.Parallel()
 	stdout, stderr := sandrun.ExecEventStdout, sandrun.ExecEventStderr
 	var output bytes.Buffer
 	w := execWriter{a: &app{fmt: FormatJSON, env: Env{Stdout: &output}}}
@@ -126,6 +127,7 @@ func TestExecJSONDecodesUTF8AcrossChunks(t *testing.T) {
 }
 
 func TestExecJSONGroupsMalformedUTF8AcrossChunks(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []sandrun.ExecEventKind{sandrun.ExecEventStdout, sandrun.ExecEventStderr} {
 		for _, tc := range []struct {
 			name    string
@@ -160,6 +162,7 @@ func TestExecJSONGroupsMalformedUTF8AcrossChunks(t *testing.T) {
 }
 
 func TestExecJSONMalformedUTF8ResetsOnlyAffectedStream(t *testing.T) {
+	t.Parallel()
 	stdout, stderr := sandrun.ExecEventStdout, sandrun.ExecEventStderr
 	var output bytes.Buffer
 	w := execWriter{a: &app{fmt: FormatJSON, env: Env{Stdout: &output}}}
@@ -194,6 +197,7 @@ func TestExecJSONMalformedUTF8ResetsOnlyAffectedStream(t *testing.T) {
 }
 
 func TestExecJSONWritesDistinctTruncationRanges(t *testing.T) {
+	t.Parallel()
 	var output bytes.Buffer
 	w := execWriter{a: &app{fmt: FormatJSON, env: Env{Stdout: &output}}}
 	if err := w.event(sandrun.ExecEvent{
@@ -212,6 +216,7 @@ func TestExecJSONWritesDistinctTruncationRanges(t *testing.T) {
 }
 
 func TestExecJSONFlushesUTF8BeforeResult(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		event string
 		err   error
@@ -270,6 +275,7 @@ func (w *failingExecOutput) Write(p []byte) (int, error) {
 }
 
 func TestSessionExecAndAttachGuestExitTwo(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake guest runs POSIX sh commands")
 	}
@@ -304,6 +310,7 @@ func TestSessionExecAndAttachGuestExitTwo(t *testing.T) {
 }
 
 func TestSessionExecAndAttachOutputWriteFailure(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake guest runs POSIX sh commands")
 	}
@@ -398,6 +405,7 @@ func (w *interruptExecOutput) Write(p []byte) (int, error) {
 }
 
 func TestSessionExecJSONResumesBufferedUTF8(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake guest runs POSIX sh commands")
 	}
@@ -456,6 +464,7 @@ func TestSessionExecJSONResumesBufferedUTF8(t *testing.T) {
 }
 
 func TestExecAttachAfterUnconfirmedStart(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		retained bool
@@ -577,6 +586,7 @@ func (f *unconfirmedExecFixture) AttachDevSessionExec(ctx context.Context, req *
 }
 
 func TestExecAttachCommandQuotesArguments(t *testing.T) {
+	t.Parallel()
 	const value = "--api-url=http://[::1]:8080"
 	for _, tc := range []struct {
 		label   string

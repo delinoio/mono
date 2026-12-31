@@ -51,6 +51,7 @@ func checkPauseResumeLifecycle(
 }
 
 func TestCheckPauseResumeLifecycle(t *testing.T) {
+	t.Parallel()
 	stateEntry := func(state ownsandv1.SandboxState) *ownsandv1.SandboxStateEntry {
 		return &ownsandv1.SandboxStateEntry{State: state}
 	}
@@ -106,6 +107,7 @@ func TestCheckPauseResumeLifecycle(t *testing.T) {
 }
 
 func TestCheckMacOSMarker(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		out    string
@@ -211,6 +213,7 @@ func checkMacOSNoneInterfaces(out string, exited *ownsandv1.ExecExited) error {
 }
 
 func TestCheckMacOSNoneInterfaces(t *testing.T) {
+	t.Parallel()
 	const guestMAC = "02:6f:73:6e:64:01"
 	const loopback = "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n" +
 		"\tinet 127.0.0.1 netmask 0xff000000\n"

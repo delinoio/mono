@@ -59,6 +59,7 @@ func waitForExportDrain(t *testing.T, exports *exportTracker) {
 // removal cancels a running export and neither wipes the local data nor
 // confirms the removal until the export released its temporary archive.
 func TestRemovalWaitsForSnapshotExportToReleaseItsArchive(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	b := bucketWithHook(t, nil)
 	cp.SetSignedURLBase(b.URL)
@@ -125,6 +126,7 @@ func TestRemovalWaitsForSnapshotExportToReleaseItsArchive(t *testing.T) {
 // TestExportRefusedAfterRemovalDrain checks that an export that starts after
 // the removal drained the exports is refused and creates no archive.
 func TestExportRefusedAfterRemovalDrain(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	a := newAgent(t, cp, st, id, nil)
@@ -150,6 +152,7 @@ func TestExportRefusedAfterRemovalDrain(t *testing.T) {
 // TestDrainExportsHonorsContext checks that the wait for a running export
 // ends with the removal context and leaves the exports refused.
 func TestDrainExportsHonorsContext(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	a := newAgent(t, cp, st, id, nil)

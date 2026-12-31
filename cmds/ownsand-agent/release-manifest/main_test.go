@@ -130,24 +130,27 @@ func (f *fixture) writeSignedCurrent(t *testing.T, path string, raw []byte) {
 }
 
 func TestManifestSchemaMatchesTheAgent(t *testing.T) {
+	t.Parallel()
 	if manifestSchema != update.ManifestSchema {
 		t.Fatalf("manifestSchema = %d, update.ManifestSchema = %d", manifestSchema, update.ManifestSchema)
 	}
 }
 
 func TestArtifactLimitMatchesTheAgent(t *testing.T) {
+	t.Parallel()
 	if maxArtifactBytes != update.MaxArtifactBytes {
 		t.Fatalf("maxArtifactBytes = %d, update.MaxArtifactBytes = %d", maxArtifactBytes, update.MaxArtifactBytes)
 	}
 }
 
 func TestSignatureLimitMatchesTheAgent(t *testing.T) {
+	t.Parallel()
 	if maxSignatureBytes != update.MaxSignatureBytes {
 		t.Fatalf("maxSignatureBytes = %d, update.MaxSignatureBytes = %d", maxSignatureBytes, update.MaxSignatureBytes)
 	}
 }
 
-func TestReleaseRoundTripVerifiesWithTheAgent(t *testing.T) {
+func TestReleaseRoundTripVerifiesWithTheAgent(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	f := newFixture(t)
 	all := "linux-amd64,linux-arm64,darwin-arm64,windows-amd64,windows-arm64"
 	first := filepath.Join(f.dir, "first.json")
@@ -203,7 +206,7 @@ func TestReleaseRoundTripVerifiesWithTheAgent(t *testing.T) {
 	}
 }
 
-func TestAddReleaseKeepsRevokedVersionsAndIsIdempotent(t *testing.T) {
+func TestAddReleaseKeepsRevokedVersionsAndIsIdempotent(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	f := newFixture(t)
 	current := filepath.Join(f.dir, "current.json")
 	art := f.artifacts(t, "a", "x", PlatformLinuxAmd64)
@@ -236,7 +239,7 @@ func TestAddReleaseKeepsRevokedVersionsAndIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestAddReleaseSetsSequence(t *testing.T) {
+func TestAddReleaseSetsSequence(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	f := newFixture(t)
 	const platform = "linux-amd64"
 	artifactDir := f.artifacts(t, "assets", "agent", PlatformLinuxAmd64)
@@ -301,7 +304,7 @@ func TestAddReleaseSetsSequence(t *testing.T) {
 	}
 }
 
-func TestAddReleaseSequenceExhaustion(t *testing.T) {
+func TestAddReleaseSequenceExhaustion(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	f := newFixture(t)
 	current := filepath.Join(f.dir, "current.json")
 	out := filepath.Join(f.dir, "out.json")
@@ -321,7 +324,7 @@ func TestAddReleaseSequenceExhaustion(t *testing.T) {
 	}
 }
 
-func TestSignAndVerifyRequireSequence(t *testing.T) {
+func TestSignAndVerifyRequireSequence(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	f := newFixture(t)
 	path := filepath.Join(f.dir, "manifest.json")
 	f.writeSignedCurrent(t, path, []byte(`{"schema":1,"releases":[],"revoked_versions":[]}`))
@@ -333,7 +336,7 @@ func TestSignAndVerifyRequireSequence(t *testing.T) {
 	}
 }
 
-func TestVerifyEnforcesManifestSizeLimit(t *testing.T) {
+func TestVerifyEnforcesManifestSizeLimit(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	f := newFixture(t)
 	base := `{"schema":1,"sequence":1,"releases":[],"revoked_versions":[]}`
 	for _, c := range []struct {
@@ -357,7 +360,7 @@ func TestVerifyEnforcesManifestSizeLimit(t *testing.T) {
 // A signature file is base64 plus surrounding whitespace, which the agent
 // ignores, so padding it to the limit must still verify and one more byte must
 // not, in verify and in the current-signature check of add-release.
-func TestSignatureFileSizeLimit(t *testing.T) {
+func TestSignatureFileSizeLimit(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	f := newFixture(t)
 	raw := []byte(`{"schema":1,"sequence":1,"releases":[],"revoked_versions":[]}`)
 	art := f.artifacts(t, "a", "x", PlatformLinuxAmd64)
@@ -400,7 +403,7 @@ func TestSignatureFileSizeLimit(t *testing.T) {
 	}
 }
 
-func TestAddReleaseRejections(t *testing.T) {
+func TestAddReleaseRejections(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	f := newFixture(t)
 	current := filepath.Join(f.dir, "current.json")
 	seed := []byte(`{"schema":1,"sequence":1,"releases":[{"version":"0.3.0","default":true,"artifacts":[{"platform":"linux-amd64","url":"https://example.test/a","sha256":"` + strings.Repeat("a", 64) + `"}]}],"revoked_versions":["0.4.0"]}`)
@@ -455,7 +458,7 @@ func TestAddReleaseRejections(t *testing.T) {
 	}
 }
 
-func TestAddReleaseRejectsOversizedArtifact(t *testing.T) {
+func TestAddReleaseRejectsOversizedArtifact(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	f := newFixture(t)
 	dir := f.artifacts(t, "artifacts", "executable", PlatformLinuxAmd64, PlatformDarwinArm64)
 	path := filepath.Join(dir, assetName("ownsand-agent", PlatformDarwinArm64))
@@ -486,7 +489,7 @@ func TestAddReleaseRejectsOversizedArtifact(t *testing.T) {
 	}
 }
 
-func TestReleaseVersionRejectsOversizedComponents(t *testing.T) {
+func TestReleaseVersionRejectsOversizedComponents(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	const oversized = "9223372036854775808"
 	for _, v := range []string{oversized + ".0.0", "1." + oversized + ".0", "1.0." + oversized} {
 		if err := checkReleaseVersion(v); err == nil {
@@ -523,6 +526,7 @@ func TestReleaseVersionRejectsOversizedComponents(t *testing.T) {
 }
 
 func TestDecodeManifestRejectsUnknownFields(t *testing.T) {
+	t.Parallel()
 	if _, err := decodeManifest([]byte(`{"schema":1,"releases":[],"revoked_versions":[],"channels":[]}`)); err == nil {
 		t.Fatal("unknown field accepted")
 	}
@@ -531,7 +535,7 @@ func TestDecodeManifestRejectsUnknownFields(t *testing.T) {
 	}
 }
 
-func TestSignRequiresABuiltinKey(t *testing.T) {
+func TestSignRequiresABuiltinKey(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	f := newFixture(t)
 	manifestPath := filepath.Join(f.dir, "m.json")
 	m := emptyManifest()
@@ -557,7 +561,7 @@ func TestSignRequiresABuiltinKey(t *testing.T) {
 	}
 }
 
-func TestPublicKeyMatchesKeygen(t *testing.T) {
+func TestPublicKeyMatchesKeygen(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	f := newFixture(t)
 	var out bytes.Buffer
 	if err := run([]string{"public-key"}, strings.NewReader(f.pemText), &out, os.Getenv, quietLogger()); err != nil {
@@ -611,6 +615,7 @@ func failingKeygenOps(writeErr, closeErr error) keygenOps {
 }
 
 func TestKeygenRemovesKeyFileOnWriteOrCloseFailure(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ writeErr, closeErr error }{
 		"write": {writeErr: errInjected},
 		"close": {closeErr: errInjected},
@@ -647,6 +652,7 @@ func TestKeygenRemovesKeyFileOnWriteOrCloseFailure(t *testing.T) {
 }
 
 func TestKeygenReportsCleanupFailure(t *testing.T) {
+	t.Parallel()
 	errRemove := errors.New("remove failed")
 	path := filepath.Join(t.TempDir(), "release.pem")
 	ops := failingKeygenOps(errInjected, nil)
@@ -661,6 +667,7 @@ func TestKeygenReportsCleanupFailure(t *testing.T) {
 }
 
 func TestKeygenKeepsExistingFile(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "release.pem")
 	if err := os.WriteFile(path, []byte("existing"), 0o600); err != nil {
 		t.Fatal(err)
@@ -679,6 +686,7 @@ type failingWriter struct{}
 func (failingWriter) Write([]byte) (int, error) { return 0, errInjected }
 
 func TestKeygenKeepsKeyFileOnStdoutFailure(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "release.pem")
 	err := runKeygen([]string{path}, failingWriter{}, quietLogger())
 	if !errors.Is(err, errInjected) {
@@ -690,6 +698,7 @@ func TestKeygenKeepsKeyFileOnStdoutFailure(t *testing.T) {
 }
 
 func TestUsageErrors(t *testing.T) {
+	t.Parallel()
 	var usage usageError
 	for _, args := range [][]string{
 		nil,
@@ -720,6 +729,7 @@ func (f failingTempFile) Write(b []byte) (int, error) {
 }
 
 func TestWriteFileAtomicKeepsExistingBytesOnFailure(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(*fileOps){
 		"write": func(o *fileOps) {
 			o.createTemp = func(dir, pattern string) (tempFile, error) {
@@ -758,6 +768,7 @@ func TestWriteFileAtomicKeepsExistingBytesOnFailure(t *testing.T) {
 }
 
 func TestWriteFileAtomicCreatesAndReplaces(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "out")
 	for _, content := range []string{"first", "second, replaced"} {
 		if err := writeFileAtomic(path, []byte(content), 0o644, osFileOps); err != nil {
@@ -778,6 +789,7 @@ func TestWriteFileAtomicCreatesAndReplaces(t *testing.T) {
 // A destination whose basename is at the 255-byte file name limit can be
 // written and replaced: the temporary name does not derive from the basename.
 func TestWriteFileAtomicLongBasename(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, strings.Repeat("a", 255))
 	if err := os.WriteFile(path, []byte("old bytes"), 0o644); err != nil {
@@ -817,7 +829,7 @@ func TestWriteFileAtomicLongBasename(t *testing.T) {
 
 // The commands keep an existing manifest and signature when the replacement
 // fails: the output directory is read-only, so no temporary file can be made.
-func TestCommandsKeepExistingOutputsOnWriteFailure(t *testing.T) {
+func TestCommandsKeepExistingOutputsOnWriteFailure(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a read-only directory that the user cannot write")
 	}
@@ -860,6 +872,7 @@ func TestCommandsKeepExistingOutputsOnWriteFailure(t *testing.T) {
 // accepts what update.DecodeSignature accepts: the padded and the unpadded
 // standard alphabet, surrounded by whitespace.
 func TestVerifySignatureAcceptsBothBase64Paddings(t *testing.T) {
+	t.Parallel()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

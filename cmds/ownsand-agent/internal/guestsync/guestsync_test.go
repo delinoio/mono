@@ -49,6 +49,7 @@ func (g *fakeGuest) Serve(_ context.Context, s *connect.BidiStream[ownsandv1.Ser
 }
 
 func TestSyncExitStatus(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		exited  *ownsandv1.ExecExited

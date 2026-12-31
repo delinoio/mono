@@ -62,7 +62,7 @@ func warnsOnOverflow(t *testing.T, path string) bool {
 // Delete releases the cap-event entry of console.log only after the VM
 // directory was removed: a delete whose stop is unconfirmed keeps the log and
 // its entry, and a log recreated at the removed path logs its own event.
-func TestDeleteReleasesCapWarningAfterRemoval(t *testing.T) {
+func TestDeleteReleasesCapWarningAfterRemoval(t *testing.T) { //nolint:paralleltest // Not parallel: replaces stopSystemTimeout.
 	shortStopTimeout(t)
 	r, dir := newDeleteTestRuntime(t, "sb")
 	path := filepath.Join(dir, consoleFile)
@@ -90,7 +90,7 @@ func TestDeleteReleasesCapWarningAfterRemoval(t *testing.T) {
 }
 
 // Delete keeps the cap entry of the console log of another sandbox.
-func TestDeleteKeepsCapWarningOfOtherLog(t *testing.T) {
+func TestDeleteKeepsCapWarningOfOtherLog(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	r, _ := newDeleteTestRuntime(t, "sb")
 	otherDir := r.vmDir("other")
 	if err := os.MkdirAll(otherDir, 0o700); err != nil {

@@ -5,6 +5,7 @@ package sysinfo
 import "testing"
 
 func TestLoadSampler(t *testing.T) {
+	t.Parallel()
 	var s LoadSampler
 	for i, c := range []struct {
 		idle, total uint64
@@ -22,6 +23,7 @@ func TestLoadSampler(t *testing.T) {
 }
 
 func TestFirstHostSample(t *testing.T) {
+	t.Parallel()
 	var s LoadSampler
 	if got := s.Sample(); got.CpuBusyPerMille != nil || got.GetAvailableMemoryMib() < 0 {
 		t.Fatalf("invalid first sample: %v", got)

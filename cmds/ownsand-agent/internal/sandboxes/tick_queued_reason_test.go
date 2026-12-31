@@ -38,6 +38,7 @@ func (h *tickDispatchHook) Handle(_ context.Context, record slog.Record) error {
 // TestQueuedTTLEndKeepsRecordedReason covers a caller delete that runs between
 // the selection of a TTL end by Tick and the queued cleanup.
 func TestQueuedTTLEndKeepsRecordedReason(t *testing.T) {
+	t.Parallel()
 	const (
 		idleExpired = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED
 		maxExpired  = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED

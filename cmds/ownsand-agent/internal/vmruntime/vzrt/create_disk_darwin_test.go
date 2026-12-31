@@ -18,6 +18,7 @@ import (
 )
 
 func TestVirtualizationRejectsOversizedCopiedBaseDisk(t *testing.T) {
+	t.Parallel()
 	const requestedBytes = 1 << 30
 	const replacementBytes = 2 << 30
 

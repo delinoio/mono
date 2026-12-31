@@ -211,7 +211,7 @@ func (f *stateFixture) requireComplete(r *Runtime, want bool) {
 	}
 }
 
-func TestMemoryStatePauseAndRestore(t *testing.T) {
+func TestMemoryStatePauseAndRestore(t *testing.T) { //nolint:paralleltest // Not parallel: newStateFixture changes the process environment.
 	f := newStateFixture(t)
 	r := f.runtime()
 	v := f.create(r)
@@ -267,7 +267,7 @@ func TestMemoryStatePauseAndRestore(t *testing.T) {
 	}
 }
 
-func TestMemoryStatePauseFailures(t *testing.T) {
+func TestMemoryStatePauseFailures(t *testing.T) { //nolint:paralleltest // Not parallel: newStateFixture changes the process environment.
 	f := newStateFixture(t)
 	r := f.runtime()
 	v := f.create(r)
@@ -295,7 +295,7 @@ func TestMemoryStatePauseFailures(t *testing.T) {
 
 // A process that survives the kill leaves an incomplete state, and a repeated
 // pause completes it.
-func TestMemoryStatePauseRepeatsAnUnconfirmedStop(t *testing.T) {
+func TestMemoryStatePauseRepeatsAnUnconfirmedStop(t *testing.T) { //nolint:paralleltest // Not parallel: newStateFixture changes the process environment.
 	f := newStateFixture(t)
 	r := f.runtime()
 	v := f.create(r)
@@ -320,7 +320,7 @@ func TestMemoryStatePauseRepeatsAnUnconfirmedStop(t *testing.T) {
 
 // A failed completion after the exit of the process keeps the state, and a
 // repeated pause only completes it.
-func TestMemoryStatePauseRepeatsAFailedCompletion(t *testing.T) {
+func TestMemoryStatePauseRepeatsAFailedCompletion(t *testing.T) { //nolint:paralleltest // Not parallel: newStateFixture changes the process environment.
 	f := newStateFixture(t)
 	r := f.runtime()
 	v := f.create(r)
@@ -349,7 +349,7 @@ func TestMemoryStatePauseRepeatsAFailedCompletion(t *testing.T) {
 	}
 }
 
-func TestMemoryStateRestoreFailureNeverBootsCold(t *testing.T) {
+func TestMemoryStateRestoreFailureNeverBootsCold(t *testing.T) { //nolint:paralleltest // Not parallel: newStateFixture changes the process environment.
 	f := newStateFixture(t)
 	r := f.runtime()
 	if _, err := r.PauseToMemoryState(context.Background(), f.create(r), f.stateDir); err != nil {
@@ -391,7 +391,7 @@ func TestMemoryStateRestoreFailureNeverBootsCold(t *testing.T) {
 
 // The removal of the completion marker is flushed before the snapshot load
 // resumes the guest, and a failed flush stops the restore before the load.
-func TestMemoryStateRestoreFlushesTheRemovalBeforeTheLoad(t *testing.T) {
+func TestMemoryStateRestoreFlushesTheRemovalBeforeTheLoad(t *testing.T) { //nolint:paralleltest // Not parallel: newStateFixture changes the process environment.
 	errFlush := errors.New("flush failed")
 	for _, tc := range []struct {
 		name  string
@@ -428,7 +428,7 @@ func TestMemoryStateRestoreFlushesTheRemovalBeforeTheLoad(t *testing.T) {
 	}
 }
 
-func TestMemoryStatePauseIsOptional(t *testing.T) {
+func TestMemoryStatePauseIsOptional(t *testing.T) { //nolint:paralleltest // Not parallel: newStateFixture changes the process environment.
 	f := newStateFixture(t)
 	f.opts.MemoryStatePause = false
 	r := f.runtime()
@@ -449,6 +449,7 @@ func TestMemoryStatePauseIsOptional(t *testing.T) {
 // The network links of paused sandboxes are reserved before the first create of
 // a new agent process.
 func TestHoldSavedLinks(t *testing.T) {
+	t.Parallel()
 	vms := t.TempDir()
 	for name, content := range map[string]string{"paused": "1", "damaged": "x", "running": ""} {
 		if err := os.MkdirAll(filepath.Join(vms, name), 0o700); err != nil {

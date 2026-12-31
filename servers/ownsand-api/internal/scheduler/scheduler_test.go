@@ -58,6 +58,7 @@ func code(err error) ownsandv1.ErrorCode {
 }
 
 func TestPlaceComparesSharesExactly(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name                       string
 		aVCPU, zVCPU               int64
@@ -117,6 +118,7 @@ func TestPlaceComparesSharesExactly(t *testing.T) {
 }
 
 func TestErrorCodeRule(t *testing.T) {
+	t.Parallel()
 	offline := linuxDevice("d1")
 	offline.Online = false
 	if _, err := Place(linuxRequest(), []Device{offline}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
@@ -162,6 +164,7 @@ func TestErrorCodeRule(t *testing.T) {
 }
 
 func TestVCPUOvercommit(t *testing.T) {
+	t.Parallel()
 	d := linuxDevice("d1")
 	d.Limits.VcpuOvercommitPercent = 200 // effective 8
 	d.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(6)}
@@ -187,6 +190,7 @@ func TestVCPUOvercommit(t *testing.T) {
 }
 
 func TestMacOSRules(t *testing.T) {
+	t.Parallel()
 	req := Request{VCPUCount: 4, MemoryMiB: 8192, DiskGiB: 80, GuestOS: ownsandv1.GuestOs_GUEST_OS_MACOS, BaseImage: ownsandv1.BaseImage_BASE_IMAGE_MACOS}
 	m := macDevice("m1")
 	if _, err := Place(req, []Device{m}, now); err != nil {
@@ -233,6 +237,7 @@ func TestMacOSRules(t *testing.T) {
 }
 
 func TestSnapshotPlacement(t *testing.T) {
+	t.Parallel()
 	snap := &Snapshot{ID: "s", DeviceID: "d2", HostOS: ownsandv1.HostOs_HOST_OS_LINUX, Arch: ownsandv1.Arch_ARCH_AMD64, GuestOS: ownsandv1.GuestOs_GUEST_OS_LINUX,
 		VCPUCount: 2, MemoryMiB: 1024, DiskGiB: 10, NetworkMode: ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND, HasMemoryState: true}
 	req := linuxRequest()
@@ -269,6 +274,7 @@ func TestSnapshotPlacement(t *testing.T) {
 // A memory-state restore needs the snapshot's disk size: a larger disk boots
 // cold, so it must not take the source-device priority.
 func TestSnapshotPlacementLargerDisk(t *testing.T) {
+	t.Parallel()
 	snap := &Snapshot{ID: "s", DeviceID: "d2", HostOS: ownsandv1.HostOs_HOST_OS_LINUX, Arch: ownsandv1.Arch_ARCH_AMD64, GuestOS: ownsandv1.GuestOs_GUEST_OS_LINUX,
 		VCPUCount: 2, MemoryMiB: 1024, DiskGiB: 10, NetworkMode: ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND, HasMemoryState: true}
 	req := linuxRequest()
@@ -333,6 +339,7 @@ func TestSnapshotPlacementLargerDisk(t *testing.T) {
 }
 
 func TestUpdateStates(t *testing.T) {
+	t.Parallel()
 	d := linuxDevice("d1")
 	d.UpdateState = ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_INSTALLING
 	if _, err := Place(linuxRequest(), []Device{d}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
@@ -356,6 +363,7 @@ func TestUpdateStates(t *testing.T) {
 }
 
 func TestFreeDisk(t *testing.T) {
+	t.Parallel()
 	d := linuxDevice("d1")
 	d.Capabilities.FreeDiskBytes = 15 << 30
 	d.UnreportedCreatingDiskGiB = 6
@@ -365,6 +373,7 @@ func TestFreeDisk(t *testing.T) {
 }
 
 func TestFreeDiskPendingBaseImageCreates(t *testing.T) {
+	t.Parallel()
 	const pendingID, otherID = "sandbox-pending", "sandbox-other"
 	pending := []PendingCreate{{SandboxID: pendingID, DiskGiB: 10}}
 	tests := []struct {
@@ -411,6 +420,7 @@ func TestFreeDiskPendingBaseImageCreates(t *testing.T) {
 }
 
 func TestFreeDiskAtSignedLimit(t *testing.T) {
+	t.Parallel()
 	d := linuxDevice("d1")
 	req := linuxRequest()
 	req.DiskGiB = 1
@@ -426,6 +436,7 @@ func TestFreeDiskAtSignedLimit(t *testing.T) {
 }
 
 func TestAllocatedVCPUBeyondInt32(t *testing.T) {
+	t.Parallel()
 	const total = 2 * int64(math.MaxInt32)
 	// The exact total decides capacity: the capped int32 field alone would
 	// look like 2147483647 and leave room under a 4294967294 limit.
@@ -461,6 +472,7 @@ func windowsDevice(id string) Device {
 }
 
 func TestEffectiveMemoryMiB(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		host      ownsandv1.HostOs
 		requested int64
@@ -484,6 +496,7 @@ func TestEffectiveMemoryMiB(t *testing.T) {
 // signed 64-bit memory request, which Hyper-V would round up to 2^63, before
 // any reservation, whatever the guest OS, the placement and the device limit.
 func TestHyperVMemoryMaxInt64(t *testing.T) {
+	t.Parallel()
 	const reason = "the request needs more memory than the device limit"
 	maxLimit := func(d Device) Device {
 		d.Limits.MemoryMib = math.MaxInt64
@@ -566,6 +579,7 @@ func TestHyperVMemoryMaxInt64(t *testing.T) {
 // TestHyperVMemoryRounding checks that a Windows device compares the even
 // rounded memory with its limit, and other hosts the requested memory.
 func TestHyperVMemoryRounding(t *testing.T) {
+	t.Parallel()
 	req := linuxRequest()
 	req.MemoryMiB = 4095 // the device limit is 4096
 
@@ -604,6 +618,7 @@ func TestHyperVMemoryRounding(t *testing.T) {
 // range of the agent-reported allocation, including values where the sum of
 // the allocation and the request does not fit in a signed 64-bit integer.
 func TestMemoryCapacityCheck(t *testing.T) {
+	t.Parallel()
 	const limit = 4096
 	for _, tc := range []struct {
 		name      string
@@ -675,6 +690,7 @@ func outboundNetworkDevice(id string, passed bool) Device {
 // TestOutboundNetworkCheck checks that a device that reports a failed
 // outbound-network check never gets an OUTBOUND sandbox, whatever its load.
 func TestOutboundNetworkCheck(t *testing.T) {
+	t.Parallel()
 	failed, passed := outboundNetworkDevice("a-failed", false), outboundNetworkDevice("b-passed", true)
 	// The failed device has the lower load and the lower ID, and still loses.
 	passed.Allocation = &ownsandv1.DeviceAllocation{VcpuTotalCount: proto.Int64(2)}
@@ -721,6 +737,7 @@ func TestOutboundNetworkCheck(t *testing.T) {
 }
 
 func TestWindowsGuestOutboundPlacement(t *testing.T) {
+	t.Parallel()
 	device := outboundNetworkDevice("hyper-v", true)
 	device.HostOS = ownsandv1.HostOs_HOST_OS_WINDOWS
 	device.Capabilities.GuestOses = append(device.Capabilities.GuestOses, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
@@ -761,6 +778,7 @@ func TestWindowsGuestOutboundPlacement(t *testing.T) {
 // that omitted the image (the failure that the agent no longer sends) makes
 // the placement permanently fail for that attempt.
 func TestWindowsPlacementAcrossImageReplacement(t *testing.T) {
+	t.Parallel()
 	windows := func(images ...ownsandv1.BaseImage) Device {
 		device := linuxDevice("windows-device")
 		device.HostOS = ownsandv1.HostOs_HOST_OS_WINDOWS
@@ -802,6 +820,7 @@ func macSnapshotRequest(s *Snapshot) Request {
 // that reports the model, and a device that holds the snapshot keeps the
 // membership rule.
 func TestMacOSSnapshotUnknownModel(t *testing.T) {
+	t.Parallel()
 	snap := macSnapshot(true)
 	req := macSnapshotRequest(snap)
 	holder := macDevice("holder") // holds the snapshot and lists model-a only
@@ -911,6 +930,7 @@ func TestHyperVWindowsDiskLimit(t *testing.T) {
 }
 
 func TestHyperVLinuxDiskLimit(t *testing.T) {
+	t.Parallel()
 	windows := linuxDevice("hyper-v")
 	windows.HostOS = ownsandv1.HostOs_HOST_OS_WINDOWS
 	windows.Limits.DiskGib = 5000
@@ -1044,6 +1064,7 @@ func TestFailedEntitlementReportIsPermanent(t *testing.T) {
 }
 
 func TestPlacementRequiresCapabilityReport(t *testing.T) {
+	t.Parallel()
 	a, b := linuxDevice("a"), linuxDevice("b")
 	req := linuxRequest()
 	if d, err := Place(req, []Device{a, b}, now); err != nil || d.DeviceID != "a" {
@@ -1058,6 +1079,7 @@ func TestPlacementRequiresCapabilityReport(t *testing.T) {
 // TestComputeShortage checks the free capacity rule that a create shares with
 // the resume of a sandbox without a VM.
 func TestComputeShortage(t *testing.T) {
+	t.Parallel()
 	limits := &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 4096, VcpuOvercommitPercent: 150}
 	for _, tc := range []struct {
 		name                string
@@ -1086,6 +1108,7 @@ func TestComputeShortage(t *testing.T) {
 // never uses a device that reports the process test runtime, which runs
 // sandboxes as host processes without isolation.
 func TestPlaceExcludesNonisolatingTestRuntime(t *testing.T) {
+	t.Parallel()
 	withCheck := func(id, check string, passed bool) Device {
 		d := linuxDevice(id)
 		d.Capabilities.HypervisorChecks = []*ownsandv1.HypervisorCheck{{CheckId: check, Passed: passed}}

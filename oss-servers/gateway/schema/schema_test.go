@@ -51,6 +51,7 @@ func problem(t *testing.T, err error) *Error {
 }
 
 func TestDecodeLocatesProblem(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ input, field, message, hint string }{
 		{`[]`, "", "Expected an object.", ""},
 		{`{"Items":`, "", "The input is not valid JSON.", ""},
@@ -93,6 +94,7 @@ func TestDecodeLocatesProblem(t *testing.T) {
 
 // Any value can be a misplaced credential, even a field name.
 func TestProblemsNeverRepeatValues(t *testing.T) {
+	t.Parallel()
 	const secret = "sk-9f8e7d6c5b4a"
 	for _, input := range []string{
 		`{"` + secret + `":1}`,
@@ -116,6 +118,7 @@ func TestProblemsNeverRepeatValues(t *testing.T) {
 }
 
 func TestCheckValues(t *testing.T) {
+	t.Parallel()
 	notes := Notes{Required: map[reflect.Type][]string{reflect.TypeFor[item](): {"Name"}}}
 	object := Object{Type: reflect.TypeFor[fixture](), Fields: []string{"Items", "Ranks", "Count", "Named"}, Required: []string{"Items"}}
 	for input, field := range map[string]string{
@@ -142,6 +145,7 @@ func TestCheckValues(t *testing.T) {
 }
 
 func TestJSON(t *testing.T) {
+	t.Parallel()
 	notes := Notes{
 		Required: map[reflect.Type][]string{reflect.TypeFor[item](): {"Name"}},
 		Help:     map[string]string{"schema.limits.Budget": "Specific.", "Budget": "General.", "Name": "A name."},
@@ -161,6 +165,7 @@ func TestJSON(t *testing.T) {
 }
 
 func TestAtAndClosest(t *testing.T) {
+	t.Parallel()
 	inner := New(errors.New("inner"), "/Period", "message", "hint")
 	if e := problem(t, At(errSentinel, "/Windows/0", inner)); e.Field != "/Windows/0/Period" || e.Message != "message" || e.Hint != "hint" {
 		t.Error(e)

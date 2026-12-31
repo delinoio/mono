@@ -64,7 +64,7 @@ func newTransferRepo(t *testing.T) string {
 	return repo
 }
 
-func TestSyncAndDownloadThroughTransferStatus(t *testing.T) {
+func TestSyncAndDownloadThroughTransferStatus(t *testing.T) { //nolint:paralleltest // Not parallel: newTransferRepo changes the process environment.
 	needPOSIX(t)
 	repo := newTransferRepo(t)
 	if err := os.WriteFile(filepath.Join(repo, "main.c"), []byte("int main(){}"), 0o644); err != nil {
@@ -167,7 +167,7 @@ func TestSyncAndDownloadThroughTransferStatus(t *testing.T) {
 	}
 }
 
-func TestSyncAdmissionWithConcurrentCallsAndUnavailableCredentials(t *testing.T) {
+func TestSyncAdmissionWithConcurrentCallsAndUnavailableCredentials(t *testing.T) { //nolint:paralleltest // Not parallel: newTransferRepo changes the process environment.
 	needPOSIX(t)
 	repo := newTransferRepo(t)
 	if err := os.WriteFile(filepath.Join(repo, "main.c"), []byte("int main(){}"), 0o644); err != nil {
@@ -284,6 +284,7 @@ func TestSyncAdmissionWithConcurrentCallsAndUnavailableCredentials(t *testing.T)
 }
 
 func TestAwaitTransferStopsOnServerCancellation(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := New(Config{})
 		pending := &transfer{id: "pending", done: make(chan struct{})}
@@ -305,7 +306,7 @@ func TestAwaitTransferStopsOnServerCancellation(t *testing.T) {
 	})
 }
 
-func TestTransferStatusWhileSyncUploads(t *testing.T) {
+func TestTransferStatusWhileSyncUploads(t *testing.T) { //nolint:paralleltest // Not parallel: newTransferRepo changes the process environment.
 	needPOSIX(t)
 	repo := newTransferRepo(t)
 	if err := os.WriteFile(filepath.Join(repo, "a.txt"), bytes.Repeat([]byte("a"), sandrun.ChunkSize+1), 0o644); err != nil {

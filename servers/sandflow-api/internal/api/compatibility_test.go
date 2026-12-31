@@ -13,6 +13,7 @@ import (
 )
 
 func TestWorkerState(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1720000000, 123456789).UTC()
 	run, err := engine.NewRun("run", "workflow", engine.Definition{Mode: engine.ModeGoal, Source: "Read <file>"}, json.RawMessage(`{"number":123456789012345678901234567890}`), "old", now)
 	if err != nil {

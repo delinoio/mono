@@ -9,6 +9,7 @@ import (
 )
 
 func TestBuiltinKeysDecode(t *testing.T) {
+	t.Parallel()
 	keys, err := PublicKeys()
 	if err != nil {
 		t.Fatal(err)
@@ -26,6 +27,7 @@ func TestBuiltinKeysDecode(t *testing.T) {
 }
 
 func TestDecodeRoundTrip(t *testing.T) {
+	t.Parallel()
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -40,6 +42,7 @@ func TestDecodeRoundTrip(t *testing.T) {
 }
 
 func TestDecodeRejectsInvalidKeys(t *testing.T) {
+	t.Parallel()
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

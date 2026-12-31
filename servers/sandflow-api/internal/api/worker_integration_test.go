@@ -49,6 +49,7 @@ var actor = struct {
 }
 
 func TestWorkerRejectsRejoinedMembership(t *testing.T) {
+	t.Parallel()
 	worker := os.Getenv("SANDFLOW_TEST_WORKER")
 	if worker == "" {
 		t.Skip("set SANDFLOW_TEST_WORKER to the built worker")

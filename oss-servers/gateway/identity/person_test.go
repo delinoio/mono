@@ -9,6 +9,7 @@ import (
 )
 
 func TestPerson(t *testing.T) {
+	t.Parallel()
 	var s State
 	now := time.Now()
 	const password = "local fixture password"

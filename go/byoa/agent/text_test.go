@@ -9,6 +9,7 @@ import (
 )
 
 func TestDiffs(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct{ got, want string }{
 		"added":           {AddedFileDiff("a\nb\n"), "@@ -0,0 +1,2 @@\n+a\n+b\n"},
 		"added empty":     {AddedFileDiff(""), ""},
@@ -28,6 +29,7 @@ func TestDiffs(t *testing.T) {
 }
 
 func TestReplacedTextDiffKeepsUnchangedLines(t *testing.T) {
+	t.Parallel()
 	const noNewline = "\\ No newline at end of file\n"
 	for name, test := range map[string]struct{ before, after, want string }{
 		"deletion between lines": {"a\nb\nc\nd\n", "a\nc\nd\n", "@@ -1,4 +1,3 @@\n a\n-b\n c\n d\n"},
@@ -63,6 +65,7 @@ func TestReplacedTextDiffKeepsUnchangedLines(t *testing.T) {
 
 // Every pair of short texts must give a hunk that matches both of them.
 func TestReplacedTextDiffMatchesBothTexts(t *testing.T) {
+	t.Parallel()
 	texts, bodies := []string{}, []string{""}
 	for range 4 {
 		next := []string{}
@@ -128,6 +131,7 @@ func checkHunk(t *testing.T, diff, before, after string) {
 }
 
 func TestValidSessionID(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", maximumID-1)
 	for _, value := range []string{"a", "opencode/big-pickle", "a" + long} {
 		if !ValidSessionID(value) {
@@ -146,6 +150,7 @@ func TestValidSessionID(t *testing.T) {
 }
 
 func TestValidIdentifier(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"opencode/big-pickle", "sonnet[1m]", "01a2-b", "gpt-6.2"} {
 		if !ValidIdentifier(value) {
 			t.Errorf("%q must be valid", value)

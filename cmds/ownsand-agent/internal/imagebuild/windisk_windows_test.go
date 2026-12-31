@@ -29,7 +29,7 @@ const (
 	firstDrivePairMask       = 1<<('Z'-'A') | 1<<('Y'-'A')
 )
 
-func TestDriveLetterLockHolder(t *testing.T) {
+func TestDriveLetterLockHolder(t *testing.T) { //nolint:paralleltest // Not parallel: replaces diskpartShutdownInterval.
 	dir := os.Getenv(driveLetterHolderEnv)
 	if dir == "" {
 		t.Skip("subprocess helper")
@@ -120,7 +120,7 @@ func awaitDiskpartStart(started, finished <-chan struct{}, timeout time.Duration
 	}
 }
 
-func TestAwaitDiskpartStartReportsSetupErrorPromptly(t *testing.T) {
+func TestAwaitDiskpartStartReportsSetupErrorPromptly(t *testing.T) { //nolint:paralleltest // Not parallel: replaces diskpartShutdownInterval.
 	setDiskpartShutdownInterval(t, time.Hour)
 	lock := fixtureDriveLetterLocker(t.TempDir(), nil)
 	readErr := errors.New("injected mask failure")
@@ -156,7 +156,7 @@ func setDiskpartShutdownWait(t *testing.T, wait func(time.Duration)) {
 	t.Cleanup(func() { diskpartShutdownWait = old })
 }
 
-func TestPartitionHoldsLockAfterDiskpartReturns(t *testing.T) {
+func TestPartitionHoldsLockAfterDiskpartReturns(t *testing.T) { //nolint:paralleltest // Not parallel: replaces diskpartShutdownInterval.
 	for _, tc := range []struct {
 		name    string
 		runErr  error
@@ -262,7 +262,7 @@ func TestPartitionHoldsLockAfterDiskpartReturns(t *testing.T) {
 	}
 }
 
-func TestPartitionSkipsShutdownWaitBeforeDiskpartStarts(t *testing.T) {
+func TestPartitionSkipsShutdownWaitBeforeDiskpartStarts(t *testing.T) { //nolint:paralleltest // Not parallel: replaces diskpartShutdownInterval.
 	readErr := errors.New("injected mask failure")
 	startErr := errors.New("injected DiskPart start failure")
 	for _, tc := range []struct {
@@ -355,6 +355,7 @@ func TestPartitionSkipsShutdownWaitBeforeDiskpartStarts(t *testing.T) {
 }
 
 func TestRunToolStartedReportsProcessStart(t *testing.T) {
+	t.Parallel()
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	for _, tc := range []struct {
@@ -407,6 +408,7 @@ func fixtureDriveLetterLocker(dir string, onContention func()) func(context.Cont
 }
 
 func TestPartitionRejectsInsecureDriveLetterLockDirectory(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), diskpartStartTimeout)
 	defer cancel()
@@ -433,7 +435,7 @@ func protectedDriveLetterLockFixture(t *testing.T) string {
 	return filepath.Join(t.TempDir(), "locks")
 }
 
-func TestPartitionWithUnavailableTestMutex(t *testing.T) {
+func TestPartitionWithUnavailableTestMutex(t *testing.T) { //nolint:paralleltest // Not parallel: replaces diskpartShutdownInterval.
 	dir := protectedDriveLetterLockFixture(t)
 	scratch := t.TempDir()
 	setDiskpartShutdownInterval(t, time.Millisecond)
@@ -476,6 +478,7 @@ func TestPartitionWithUnavailableTestMutex(t *testing.T) {
 }
 
 func TestPartitionRejectsDriveLetterLockFileWithIncorrectACL(t *testing.T) {
+	t.Parallel()
 	dir := protectedDriveLetterLockFixture(t)
 	directory, err := openISOLockDirectory(dir)
 	if err != nil {
@@ -517,6 +520,7 @@ func TestPartitionRejectsDriveLetterLockFileWithIncorrectACL(t *testing.T) {
 }
 
 func TestDriveLetterLockLogsContentionOnce(t *testing.T) {
+	t.Parallel()
 	dir := protectedDriveLetterLockFixture(t)
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
@@ -543,7 +547,7 @@ func TestDriveLetterLockLogsContentionOnce(t *testing.T) {
 	}
 }
 
-func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
+func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) { //nolint:paralleltest // Not parallel: replaces diskpartShutdownInterval.
 	setDiskpartShutdownInterval(t, time.Millisecond)
 	for _, tc := range []struct {
 		name       string
@@ -696,7 +700,7 @@ func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
 	}
 }
 
-func TestPartitionRequiresTwoFreeDriveLetters(t *testing.T) {
+func TestPartitionRequiresTwoFreeDriveLetters(t *testing.T) { //nolint:paralleltest // Not parallel: replaces diskpartShutdownInterval.
 	setDiskpartShutdownInterval(t, time.Hour)
 	lock := fixtureDriveLetterLocker(t.TempDir(), nil)
 	disk := &attachedDisk{number: 42}

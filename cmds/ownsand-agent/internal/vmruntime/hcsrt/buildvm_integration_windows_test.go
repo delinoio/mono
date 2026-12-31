@@ -19,6 +19,7 @@ import (
 // This test uses real HCS with disposable blank disks. Run it elevated on a
 // Hyper-V host with OWNSAND_HV_TEST_BUILD_VM=1.
 func TestBuildVMDuplicateIDKeepsExistingVM(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("OWNSAND_HV_TEST_BUILD_VM") != "1" {
 		t.Skip("set OWNSAND_HV_TEST_BUILD_VM=1 on an elevated Hyper-V host")
 	}

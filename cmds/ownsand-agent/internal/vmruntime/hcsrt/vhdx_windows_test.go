@@ -14,6 +14,7 @@ import (
 // This test creates real virtual disks. Run it on a Windows host that has
 // virtdisk.dll (Hyper-V is not needed) with OWNSAND_HV_TEST_VHDX=1.
 func TestVHDXProviderSubtype(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("OWNSAND_HV_TEST_VHDX") != "1" {
 		t.Skip("set OWNSAND_HV_TEST_VHDX=1 on a Windows host")
 	}

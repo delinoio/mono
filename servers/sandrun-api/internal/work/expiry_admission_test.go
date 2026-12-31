@@ -53,6 +53,7 @@ func (r *listedIDRows) Err() error { return nil }
 // scan. The ninth gets a round in the second scan, and the organizations then
 // take turns.
 func TestExpiryRoundsServeEveryOrganization(t *testing.T) {
+	t.Parallel()
 	orgs := expiryOrganizations(maxExpiryOrganizations + 1)
 	e := &Engine{svc: &api.Service{Now: time.Now, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}}
 	var mu sync.Mutex
@@ -95,6 +96,7 @@ func TestExpiryRoundsServeEveryOrganization(t *testing.T) {
 // one expiry round, that at most maxExpiryOrganizations rounds run at once and
 // that a finished round frees its slot.
 func TestAdmitExpiryBoundsOrganizations(t *testing.T) {
+	t.Parallel()
 	e := &Engine{}
 	orgs := expiryOrganizations(maxExpiryOrganizations + 1)
 	held, extra := orgs[:maxExpiryOrganizations], orgs[maxExpiryOrganizations]
@@ -113,6 +115,7 @@ func TestAdmitExpiryBoundsOrganizations(t *testing.T) {
 // TestAdmitExpiryRotatesAroundAHeldRound keeps the round of one organization
 // running. The others share the remaining slots.
 func TestAdmitExpiryRotatesAroundAHeldRound(t *testing.T) {
+	t.Parallel()
 	e := &Engine{}
 	orgs := expiryOrganizations(maxExpiryOrganizations + 2)
 	held := orgs[0]
@@ -143,6 +146,7 @@ func TestAdmitExpiryRotatesAroundAHeldRound(t *testing.T) {
 // from every other scan. They join the line again at its end, so they cannot
 // pass an organization that stays overdue.
 func TestAdmitExpiryKeepsThePlaceOfAWaitingOrganization(t *testing.T) {
+	t.Parallel()
 	e := &Engine{}
 	orgs := expiryOrganizations(2*maxExpiryOrganizations + 1)
 	steady := orgs[2*maxExpiryOrganizations]
@@ -162,6 +166,7 @@ func TestAdmitExpiryKeepsThePlaceOfAWaitingOrganization(t *testing.T) {
 // TestAdmitExpiryForgetsOrganizationsWithoutOverdueRequests checks that the
 // line holds only organizations of the latest scan, the next in turn first.
 func TestAdmitExpiryForgetsOrganizationsWithoutOverdueRequests(t *testing.T) {
+	t.Parallel()
 	e := &Engine{}
 	orgs := expiryOrganizations(maxExpiryOrganizations + 2)
 	e.admitExpiry(orgs)

@@ -17,7 +17,7 @@ import (
 // The shared readiness result is tested in guestclient. These tests check the
 // errors that Create of this runtime gives to it. The fake launch starts no
 // helper, so nothing answers the readiness probe.
-func TestCreateReportsHelperExitDuringStart(t *testing.T) {
+func TestCreateReportsHelperExitDuringStart(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: abandonTestRuntime sets TMPDIR.
 	rt, spec := abandonTestRuntime(t, func(context.Context, *exec.Cmd, *slog.Logger) (helperProcess, helperEnd, error) {
 		return helperProcess{}, settledEnd(helperExitVerified), nil
@@ -28,7 +28,7 @@ func TestCreateReportsHelperExitDuringStart(t *testing.T) {
 	}
 }
 
-func TestCreateReportsHelperNotReady(t *testing.T) {
+func TestCreateReportsHelperNotReady(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: abandonTestRuntime sets TMPDIR.
 	done := make(chan helperExit, 1)
 	rt, spec := abandonTestRuntime(t, func(context.Context, *exec.Cmd, *slog.Logger) (helperProcess, helperEnd, error) {

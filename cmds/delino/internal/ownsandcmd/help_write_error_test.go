@@ -29,6 +29,7 @@ func (w *createHelpFailingWriter) Write(p []byte) (int, error) {
 // TestHelpWriteErrorExitsWithError checks that a failed help write exits
 // with 1 and reports the writer error on standard error.
 func TestHelpWriteErrorExitsWithError(t *testing.T) {
+	t.Parallel()
 	checkWriteError := func(t *testing.T, r *runner, stdout io.Writer, args ...string) {
 		t.Helper()
 		var stderr bytes.Buffer
@@ -81,6 +82,7 @@ func TestHelpWriteErrorExitsWithError(t *testing.T) {
 // TestNoArgumentsUsageStillExitsWithUsageStatus checks that the usage error
 // of a run without a command keeps the usage on standard error and status 2.
 func TestNoArgumentsUsageStillExitsWithUsageStatus(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	res := r.run()
 	if res.code != ExitUsage || res.stdout != "" || !strings.HasPrefix(res.stderr, "Usage: delino ownsand [global flags]") {

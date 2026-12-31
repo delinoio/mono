@@ -8,6 +8,7 @@ import (
 )
 
 func TestParse(t *testing.T) {
+	t.Parallel()
 	valid := map[string]slog.Level{
 		"debug": slog.LevelDebug,
 		"DEBUG": slog.LevelDebug,
@@ -51,6 +52,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestNameSlogLevel(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[Name]slog.Level{
 		Debug: slog.LevelDebug,
 		Info:  slog.LevelInfo,
@@ -65,6 +67,7 @@ func TestNameSlogLevel(t *testing.T) {
 }
 
 func TestParseName(t *testing.T) {
+	t.Parallel()
 	if got, err := ParseName("iNfO"); err != nil || got != Info {
 		t.Errorf("ParseName(iNfO) = %q, %v, want %q", got, err, Info)
 	}

@@ -114,6 +114,7 @@ func update(u *Updater, target string, recovery bool) error {
 }
 
 func TestUpdateInstallsWhenIdle(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	busy.Store(true)
@@ -157,7 +158,7 @@ func TestUpdateInstallsWhenIdle(t *testing.T) {
 	}
 }
 
-func TestUpdateRejectsBadReleases(t *testing.T) {
+func TestUpdateRejectsBadReleases(t *testing.T) { //nolint:paralleltest // Not parallel: replaces BuiltinKeys.
 	busy := &atomic.Bool{}
 	cases := []struct {
 		name   string
@@ -198,6 +199,7 @@ func TestUpdateRejectsBadReleases(t *testing.T) {
 }
 
 func TestRevokedRunningVersion(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	busy.Store(true)
@@ -218,6 +220,7 @@ func TestRevokedRunningVersion(t *testing.T) {
 }
 
 func TestFailedInstallKeepsRunningRevocation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, running string
 		recovery      bool
@@ -266,6 +269,7 @@ func TestFailedInstallKeepsRunningRevocation(t *testing.T) {
 }
 
 func TestFailedInstallReleasesInstallingFlag(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	u, inst, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 	installErr := errors.New("injected installer failure")
@@ -291,6 +295,7 @@ func TestFailedInstallReleasesInstallingFlag(t *testing.T) {
 }
 
 func TestPinnedLowerVersionAndSameVersion(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	u, inst, _ := newUpdater(t, r, "1.2.0", busy)
@@ -310,6 +315,7 @@ func TestPinnedLowerVersionAndSameVersion(t *testing.T) {
 }
 
 func TestExecutableInstaller(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "ownsand-agent")
 	os.WriteFile(exe, []byte("old"), 0o755)
@@ -378,6 +384,7 @@ func requireNoPendingUpdate(t *testing.T, s *store.Store) {
 // through the rename seam. The seam performs the real rename unless a case
 // makes that call fail, so the files on disk show the outcome on any host.
 func TestExecutableInstallerWindowsRenames(t *testing.T) {
+	t.Parallel()
 	errSecond := errors.New("second rename denied")
 	errRestore := errors.New("restore rename denied")
 	cases := []struct {
@@ -517,6 +524,7 @@ func TestExecutableInstallerWindowsRenames(t *testing.T) {
 // TestExecutableInstallerNonWindowsSingleRename checks that other hosts keep
 // one rename of Path.new onto Path and never create Path.old.
 func TestExecutableInstallerNonWindowsSingleRename(t *testing.T) {
+	t.Parallel()
 	exe, art := installFixture(t)
 	var calls []renameCall
 	installer := ExecutableInstaller{
@@ -544,6 +552,7 @@ func TestExecutableInstallerNonWindowsSingleRename(t *testing.T) {
 // TestExecutableInstallerNonWindowsRenameFailureRemovesStaging checks that a
 // failed rename leaves the previous executable and no Path.new file.
 func TestExecutableInstallerNonWindowsRenameFailureRemovesStaging(t *testing.T) {
+	t.Parallel()
 	exe, art := installFixture(t)
 	errRename := errors.New("rename denied")
 	installer := ExecutableInstaller{
@@ -566,6 +575,7 @@ func TestExecutableInstallerNonWindowsRenameFailureRemovesStaging(t *testing.T) 
 // the real ExecutableInstaller on the Windows rename sequence, where the rename
 // of the new executable onto Path fails.
 func TestFailedWindowsRenameRestoresExecutableAndSkipsRestart(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	u, _, restarts := newUpdater(t, r, "1.0.0", busy)
@@ -640,6 +650,7 @@ func failedRollbackState(t *testing.T, exe, art string) {
 // from the missing-Path state with a retained Path.old publishes Path.new
 // directly and never moves Path or removes Path.old first.
 func TestExecutableInstallerWindowsRetryAfterFailedRollback(t *testing.T) {
+	t.Parallel()
 	errPublish := errors.New("retry publish denied")
 	errRestore := errors.New("retry restore denied")
 	cases := []struct {
@@ -742,6 +753,7 @@ func TestExecutableInstallerWindowsRetryAfterFailedRollback(t *testing.T) {
 // the real ExecutableInstaller: the first install fails to publish and to
 // restore, and the retry from the missing-Path state succeeds.
 func TestFailedWindowsRollbackRetryPublishesAndRestarts(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	u, _, restarts := newUpdater(t, r, "1.0.0", busy)
@@ -798,6 +810,7 @@ func TestFailedWindowsRollbackRetryPublishesAndRestarts(t *testing.T) {
 }
 
 func TestSupersedingCommandClearsQueuedArtifact(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		target    string
@@ -900,6 +913,7 @@ func awaitDone(t *testing.T, done <-chan error) error {
 }
 
 func TestWithdrawWhilePendingIdleNeverInstalls(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	busy.Store(true)
@@ -944,6 +958,7 @@ func TestWithdrawWhilePendingIdleNeverInstalls(t *testing.T) {
 }
 
 func TestWithdrawRetriesArtifactRemoval(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	busy.Store(true)
@@ -1001,6 +1016,7 @@ func TestWithdrawRetriesArtifactRemoval(t *testing.T) {
 }
 
 func TestWithdrawWithMissingArtifact(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	busy.Store(true)
@@ -1020,6 +1036,7 @@ func TestWithdrawWithMissingArtifact(t *testing.T) {
 }
 
 func TestWithdrawDuringDownloadNeverInstalls(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	u, inst, restarts := newUpdater(t, r, "1.0.0", busy)
@@ -1053,6 +1070,7 @@ func TestWithdrawDuringDownloadNeverInstalls(t *testing.T) {
 }
 
 func TestRemovalPreventsLateDownloadFromWritingArtifact(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	u, inst, restarts := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 	gate := newGateTransport(t, r.srv.Client().Transport)
@@ -1081,6 +1099,7 @@ func TestRemovalPreventsLateDownloadFromWritingArtifact(t *testing.T) {
 }
 
 func TestOlderUpdateCommandLosesToNewerOrder(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	busy.Store(true)
@@ -1108,6 +1127,7 @@ func TestOlderUpdateCommandLosesToNewerOrder(t *testing.T) {
 // command must not touch the state, the target or the queued artifact of the
 // newer command.
 func TestOlderInvalidTargetLosesToNewerValidCommand(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	busy.Store(true)
@@ -1142,6 +1162,7 @@ func TestOlderInvalidTargetLosesToNewerValidCommand(t *testing.T) {
 }
 
 func TestWithdrawAfterInstallStartedAndWhileRevoked(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	busy.Store(true)
@@ -1187,6 +1208,7 @@ func TestWithdrawAfterInstallStartedAndWhileRevoked(t *testing.T) {
 // revocation yet, so the agent must trust the manifest: the withdrawal changes
 // nothing and the recovery update is queued.
 func TestWithdrawDuringDownloadKeepsSignedRevocation(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, func(m *Manifest, _ *[]byte) { m.RevokedVersions = append(m.RevokedVersions, "1.0.0") })
 	busy := &atomic.Bool{}
 	busy.Store(true)
@@ -1226,6 +1248,7 @@ func TestWithdrawDuringDownloadKeepsSignedRevocation(t *testing.T) {
 // not leave the downloaded file behind: every command has its own file name,
 // so repeated failures would otherwise collect one executable per retry.
 func TestFailedInstallRemovesTheArtifact(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	u, inst, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 	inst.err = errors.New("read-only executable directory")
@@ -1251,6 +1274,7 @@ func TestFailedInstallRemovesTheArtifact(t *testing.T) {
 }
 
 func TestRunRetriesAbandonedArtifactCleanup(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"failed install", "superseded update"} {
 		t.Run(scenario, func(t *testing.T) {
 			r := newRelease(t, nil)
@@ -1345,6 +1369,7 @@ func TestRunRetriesAbandonedArtifactCleanup(t *testing.T) {
 // download keeps the state REVOKED_PENDING_IDLE while the verified manifest
 // revokes the running version, and that a later verified artifact installs.
 func TestArtifactFailureKeepsSignedRevocation(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, func(_ *Manifest, a *[]byte) { *a = []byte("tampered") })
 	busy := &atomic.Bool{}
 	busy.Store(true)
@@ -1377,6 +1402,7 @@ func TestArtifactFailureKeepsSignedRevocation(t *testing.T) {
 // unrevoked running version and an untrusted manifest signature both report
 // FAILED and never gate creates.
 func TestArtifactFailureWithoutRevocationReportsFailed(t *testing.T) {
+	t.Parallel()
 	tamper := func(_ *Manifest, a *[]byte) { *a = []byte("tampered") }
 	other, _, _ := ed25519.GenerateKey(rand.Reader)
 	for _, tc := range []struct {
@@ -1414,6 +1440,7 @@ func TestArtifactFailureWithoutRevocationReportsFailed(t *testing.T) {
 // its reservation, installs once after the last release, and refuses new
 // transfers with ErrInstalling after the installation started.
 func TestTransferReservationExcludesInstallation(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	u, inst, restarts := newUpdater(t, r, "1.0.0", busy)
@@ -1461,6 +1488,7 @@ func TestTransferReservationExcludesInstallation(t *testing.T) {
 // opens the transfer gate again, and that a transfer and a live sandbox each
 // defer the installation on their own.
 func TestTransferReservationAfterFailedInstall(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	u, inst, _ := newUpdater(t, r, "1.0.0", busy)
@@ -1557,6 +1585,7 @@ func (g *gatedInstall) awaitResult(t *testing.T) (bool, error) {
 }
 
 func TestGatedInstallReportsEarlyStoreError(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	u, _, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 	if err := update(u, "1.1.0", false); err != nil {
@@ -1576,6 +1605,7 @@ func TestGatedInstallReportsEarlyStoreError(t *testing.T) {
 // TestWithdrawDuringInstallLogsTheObservedTarget covers the late withdrawal:
 // it returns ErrInstalling and logs the target that was installing.
 func TestWithdrawDuringInstallLogsTheObservedTarget(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	u, _, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 	var logs strings.Builder
@@ -1622,6 +1652,7 @@ func TestWithdrawDuringInstallLogsTheObservedTarget(t *testing.T) {
 // installation rewrites the target. Run with -race: the withdrawal must read
 // the target that it logs while it holds the updater lock.
 func TestWithdrawRacesWithInstallFailure(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	u, _, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 	u.opts.Logger = slog.New(slog.NewTextHandler(&strings.Builder{}, nil))

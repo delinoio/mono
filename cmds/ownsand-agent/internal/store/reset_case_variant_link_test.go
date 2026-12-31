@@ -30,6 +30,7 @@ func linkedCaseVariant(t *testing.T, dir string) string {
 // deletion removes it. Otherwise it survives the deletion of agent.json and no
 // later start finds it.
 func TestFinishRemovalDeletesCaseVariantHardLinkOfRecord(t *testing.T) {
+	t.Parallel()
 	st, dir := confirmedRemovalFixture(t)
 	linkedCaseVariant(t, dir)
 
@@ -42,7 +43,7 @@ func TestFinishRemovalDeletesCaseVariantHardLinkOfRecord(t *testing.T) {
 
 // The linked variant goes with the other entries, while a failed deletion of
 // another entry keeps the record under its exact name for the retry.
-func TestFinishRemovalKeepsRecordBesideCaseVariantHardLinkWhenAnotherEntryFails(t *testing.T) {
+func TestFinishRemovalKeepsRecordBesideCaseVariantHardLinkWhenAnotherEntryFails(t *testing.T) { //nolint:paralleltest // Not parallel: replaces store.removeAll.
 	st, dir := confirmedRemovalFixture(t)
 	variant := linkedCaseVariant(t, dir)
 	identityPath := filepath.Join(dir, IdentityFile)

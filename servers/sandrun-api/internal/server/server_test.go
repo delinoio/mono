@@ -13,6 +13,7 @@ import (
 )
 
 func TestHealthz(t *testing.T) {
+	t.Parallel()
 	h := NewHandler(Options{})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
@@ -22,6 +23,7 @@ func TestHealthz(t *testing.T) {
 }
 
 func TestCORS(t *testing.T) {
+	t.Parallel()
 	h := NewHandler(Options{CORSOrigins: []string{"https://console.delino.io"}, Mounts: []Mount{{Path: "/x/", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})}}})
 	pre := httptest.NewRequest(http.MethodOptions, "/x/y", nil)
 	pre.Header.Set("Origin", "https://console.delino.io")
@@ -43,6 +45,7 @@ func TestCORS(t *testing.T) {
 }
 
 func TestCORSMatchesBrowserSerializedOrigin(t *testing.T) {
+	t.Parallel()
 	env := map[string]string{
 		config.EnvDatabaseURL:  "postgres://sandrun@127.0.0.1/sandrun",
 		"LOGTO_TOKEN_ENDPOINT": "https://issuer.example/oidc/token", "ACCOUNTS_API_URL": "https://accounts.example", "LOGTO_M2M_CLIENT_ID": "sandrun", "LOGTO_M2M_CLIENT_SECRET": "fixture", "SANDCREW_CLIENT_ID": "sandcrew",
@@ -189,6 +192,7 @@ func TestHandleRejectsHostlessHeadHealthz(t *testing.T) {
 // response without CORS headers to a request from an allowed origin, and that
 // it keeps a Vary token that a handler sets.
 func TestCORSVaryOriginOnEveryResponse(t *testing.T) {
+	t.Parallel()
 	const allowed = "https://console.delino.io"
 	h := NewHandler(Options{CORSOrigins: []string{allowed}, Mounts: []Mount{{Path: "/x/", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Accept-Encoding")

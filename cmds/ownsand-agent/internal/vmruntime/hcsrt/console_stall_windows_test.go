@@ -26,6 +26,7 @@ const stalledTeardownBound = stopTimeout / 2
 // to an anonymous pipe that nothing reads; the console port is a real named
 // pipe and the compute system is a fake.
 func TestTeardownEndsStalledConsoleWrite(t *testing.T) {
+	t.Parallel()
 	stop := func(r *Runtime, v *vm) error { return r.stopVM(v) }
 	remove := func(r *Runtime, v *vm) error { return r.Delete(t.Context(), v.id) }
 	for _, tc := range []struct {
@@ -137,6 +138,7 @@ func TestTeardownEndsStalledConsoleWrite(t *testing.T) {
 // With a log destination that accepts writes, delete keeps the console output
 // until it removes the VM directory with the log in it.
 func TestDeleteRemovesResponsiveConsoleLog(t *testing.T) {
+	t.Parallel()
 	sandboxID := fmt.Sprintf("console-delete-%d", os.Getpid())
 	r, dir := newDeleteTestRuntime(t, sandboxID)
 	listener, err := winio.ListenPipe(consolePipe(sandboxID), nil)

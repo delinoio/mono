@@ -17,7 +17,7 @@ import (
 // against a temporary directory that stands in for the mounted Data volume.
 //
 //nolint:paralleltest // Not parallel: installTestGuestHelper replaces package-level seams.
-func TestInstallGuestHelperWritesTheGuestLicense(t *testing.T) {
+func TestInstallGuestHelperWritesTheGuestLicense(t *testing.T) { //nolint:paralleltest // Not parallel: replaces runTool.
 	mnt := t.TempDir()
 	if err := installTestGuestHelper(t, mnt, os.Getgid()); err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestInstallGuestHelperWritesTheGuestLicense(t *testing.T) {
 	}
 }
 
-func TestWriteGuestFileCreatesDirectoriesWithExpectedMode(t *testing.T) {
+func TestWriteGuestFileCreatesDirectoriesWithExpectedMode(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process umask.
 	if os.Geteuid() != 0 {
 		t.Skip("writeGuestFile creates root-owned directories")
 	}
@@ -113,7 +113,7 @@ func TestWriteGuestFileCreatesDirectoriesWithExpectedMode(t *testing.T) {
 	}
 }
 
-func TestWriteGuestFileAppliesDirectoryModeBeforeOwnershipFailure(t *testing.T) {
+func TestWriteGuestFileAppliesDirectoryModeBeforeOwnershipFailure(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process umask.
 	if os.Geteuid() == 0 {
 		t.Skip("ownership changes succeed when writeGuestFile runs as root")
 	}
@@ -139,6 +139,7 @@ func TestWriteGuestFileAppliesDirectoryModeBeforeOwnershipFailure(t *testing.T) 
 }
 
 func TestWriteGuestFileLeavesExistingDirectoryUnchanged(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() != 0 {
 		t.Skip("writeGuestFile creates root-owned directories")
 	}

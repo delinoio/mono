@@ -51,6 +51,7 @@ func startObservedLeader(t *testing.T, script string) (*exec.Cmd, groupBackend, 
 // TestObserveReportsALeaderThatSomethingElseReaped drives the real observer
 // into its failure: the test takes the reap, so the leader is not observable.
 func TestObserveReportsALeaderThatSomethingElseReaped(t *testing.T) {
+	t.Parallel()
 	cmd, backend, _ := startObservedLeader(t, "exit 0")
 	var status syscall.WaitStatus
 	if _, err := syscall.Wait4(cmd.Process.Pid, &status, 0, nil); err != nil {
@@ -66,6 +67,7 @@ func TestObserveReportsALeaderThatSomethingElseReaped(t *testing.T) {
 }
 
 func TestReapLostEndsTheGroupOfALeaderThatStillRuns(t *testing.T) {
+	t.Parallel()
 	// The leader execs a second sleep: a shell that waits for the tool could
 	// exit on its own between the two deliveries of the group signal.
 	_, backend, stdout := startObservedLeader(t, "sleep 60 & echo ready; exec sleep 60")
@@ -81,6 +83,7 @@ func TestReapLostEndsTheGroupOfALeaderThatStillRuns(t *testing.T) {
 }
 
 func TestReapLostKeepsTheStatusOfAnExitedLeader(t *testing.T) {
+	t.Parallel()
 	_, backend, _ := startObservedLeader(t, "exit 3")
 	// Observe without reaping first, so that the leader has exited.
 	if _, observed, err := backend.observe(); observed != observationRetained {

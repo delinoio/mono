@@ -60,6 +60,7 @@ func procState(t *testing.T, pid int) byte {
 }
 
 func TestLinuxObserveKeepsTheLeaderAndMatchesTheReapedStatus(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, script string
 		want         Exit
@@ -94,6 +95,7 @@ func TestLinuxObserveKeepsTheLeaderAndMatchesTheReapedStatus(t *testing.T) {
 }
 
 func TestLinuxOthersAliveDoesNotCountTheRetainedLeader(t *testing.T) {
+	t.Parallel()
 	// The tool stays in the group of the leader and prints its PID.
 	_, b, out := startLinuxBackend(t, `sleep 60 & echo $!; exit 0`)
 	line, err := bufio.NewReader(out).ReadString('\n')
@@ -125,7 +127,7 @@ func TestLinuxOthersAliveDoesNotCountTheRetainedLeader(t *testing.T) {
 	b.release()
 }
 
-func TestLinuxEmptyGroupAfterNaturalExitFinishesEarly(t *testing.T) {
+func TestLinuxEmptyGroupAfterNaturalExitFinishesEarly(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: the process-wide killGrace stays at its default so
 	// that an early finish is distinguishable from an escalation.
 	process, err := ExecProcess("sh", []string{"-c", "exit 3"}, t.TempDir(), nil, io.Discard)
@@ -147,7 +149,7 @@ func TestLinuxEmptyGroupAfterNaturalExitFinishesEarly(t *testing.T) {
 	}
 }
 
-func TestLinuxLeaderStaysReservedUntilTheGroupIsGone(t *testing.T) {
+func TestLinuxLeaderStaysReservedUntilTheGroupIsGone(t *testing.T) { //nolint:paralleltest // Not parallel: replaces killGrace.
 	old := killGrace
 	killGrace = time.Second
 	defer func() { killGrace = old }()

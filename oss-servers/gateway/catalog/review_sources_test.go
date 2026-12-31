@@ -59,6 +59,7 @@ func listPrice() Rates {
 }
 
 func TestManualEditsNeedNoReview(t *testing.T) {
+	t.Parallel()
 	list := listPrice()
 	for _, field := range []string{"InputUSD", "OutputUSD", "CachedUSD", "CacheWriteUSD", "Tiers"} {
 		for _, value := range []string{"0", "1000"} {
@@ -98,6 +99,7 @@ func TestManualEditsNeedNoReview(t *testing.T) {
 }
 
 func TestManualEditDuringReview(t *testing.T) {
+	t.Parallel()
 	eachSource(t, func(t *testing.T, p *priceSource) {
 		list := listPrice()
 		p.set(list)
@@ -133,6 +135,7 @@ func TestManualEditDuringReview(t *testing.T) {
 
 // Losing the models.dev facts must not apply a pending price of the provider.
 func TestReconcileKeepsProviderReview(t *testing.T) {
+	t.Parallel()
 	p := &priceSource{t, &State{}, day, Provider}
 	attach(p.s, referenceOf(day, "vendor", Update{ID: "m", OutputUSD: "10"}), Metered)
 	p.set(Rates{InputUSD: "1"})
@@ -157,6 +160,7 @@ func TestReconcileKeepsProviderReview(t *testing.T) {
 // Each rate needs a review for a large change in both directions, from each
 // synchronized source, in the ordinary price and in a tier.
 func TestReviewCombinations(t *testing.T) {
+	t.Parallel()
 	base := Rates{InputUSD: "4", OutputUSD: "4", CachedUSD: "4", CacheWriteUSD: "4", Tiers: []metering.PriceTier{
 		{AboveInput: 10, InputUSD: "4", OutputUSD: "4", CachedUSD: "4", CacheWriteUSD: "4"},
 	}}
@@ -202,6 +206,7 @@ func TestReviewCombinations(t *testing.T) {
 }
 
 func TestReviewWithoutCacheRate(t *testing.T) {
+	t.Parallel()
 	eachSource(t, func(t *testing.T, p *priceSource) {
 		cached := Rates{InputUSD: "1", CachedUSD: "0.01"}
 		p.set(cached)
@@ -219,6 +224,7 @@ func TestReviewWithoutCacheRate(t *testing.T) {
 }
 
 func TestReviewOfEditedModelWithoutRoute(t *testing.T) {
+	t.Parallel()
 	for _, refreshed := range []bool{false, true} {
 		p := &priceSource{t, &State{}, day, ModelsDev}
 		models := func(price string) *Reference {

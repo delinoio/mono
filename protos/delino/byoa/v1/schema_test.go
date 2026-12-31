@@ -22,6 +22,7 @@ var files = []protoreflect.FileDescriptor{
 
 // Every enum has a zero value named <ENUM>_UNSPECIFIED.
 func TestEnumsHaveUnspecifiedZeroValue(t *testing.T) {
+	t.Parallel()
 	for _, file := range files {
 		for i := range file.Enums().Len() {
 			enum := file.Enums().Get(i)
@@ -35,6 +36,7 @@ func TestEnumsHaveUnspecifiedZeroValue(t *testing.T) {
 
 // No message has a field for a credential.
 func TestNoCredentialFields(t *testing.T) {
+	t.Parallel()
 	credential := regexp.MustCompile(`token|secret|password|credential|api_key|auth_json`)
 	for _, file := range files {
 		for i := range file.Messages().Len() {
@@ -50,6 +52,7 @@ func TestNoCredentialFields(t *testing.T) {
 
 // Every case of the two envelopes keeps its case through one JSON line.
 func TestEnvelopeCasesRoundTrip(t *testing.T) {
+	t.Parallel()
 	for _, envelope := range []proto.Message{&byoav1.ClientMessage{}, &byoav1.ServerMessage{}} {
 		oneof := envelope.ProtoReflect().Descriptor().Oneofs().Get(0)
 		for i := range oneof.Fields().Len() {
@@ -79,6 +82,7 @@ func TestEnvelopeCasesRoundTrip(t *testing.T) {
 // The reader options of the contract accept the messages of a newer minor
 // version: an unknown field, enum value or message case is not an error.
 func TestNewerMinorVersionIsReadable(t *testing.T) {
+	t.Parallel()
 	options := protojson.UnmarshalOptions{DiscardUnknown: true}
 
 	status := &byoav1.AgentStatus{}
@@ -102,6 +106,7 @@ func TestNewerMinorVersionIsReadable(t *testing.T) {
 }
 
 func TestToolCallWorkingDirectoryRoundTrip(t *testing.T) {
+	t.Parallel()
 	want := &byoav1.ToolCall{
 		WorkingDirectory:           "/work/outside",
 		WorkingDirectoryOutsideRun: true,

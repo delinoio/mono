@@ -18,6 +18,7 @@ import (
 )
 
 func TestCancelRequestExpectedStartAttempts(t *testing.T) {
+	t.Parallel()
 	s := New()
 	t.Cleanup(s.Close)
 	org := s.AddOrganization("first").GetOrganizationId()
@@ -58,6 +59,7 @@ func TestCancelRequestExpectedStartAttempts(t *testing.T) {
 }
 
 func TestListRequestsFilters(t *testing.T) {
+	t.Parallel()
 	const (
 		job     = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB
 		dev     = sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION
@@ -326,6 +328,7 @@ func TestWorkRequestFollowsDevSessionPromotionAndDeletion(t *testing.T) {
 }
 
 func TestListRunnersFilters(t *testing.T) {
+	t.Parallel()
 	const (
 		busy     = sandrunv1.RunnerState_RUNNER_STATE_BUSY
 		deleting = sandrunv1.RunnerState_RUNNER_STATE_DELETING

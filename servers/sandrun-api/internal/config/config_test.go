@@ -49,6 +49,7 @@ func baseEnv(t *testing.T) map[string]string {
 }
 
 func TestLoadDirectDatabaseURL(t *testing.T) {
+	t.Parallel()
 	env := baseEnv(t)
 	env[EnvDirectDatabaseURL] = " \t"
 	cfg, err := Load(lookup(env))
@@ -70,6 +71,7 @@ func TestLoadDirectDatabaseURL(t *testing.T) {
 }
 
 func TestDirectoryConfiguration(t *testing.T) {
+	t.Parallel()
 	env := baseEnv(t)
 	delete(env, "LOGTO_M2M_CLIENT_ID")
 	if _, err := Load(lookup(env)); err == nil {
@@ -90,6 +92,7 @@ func TestDirectoryConfiguration(t *testing.T) {
 }
 
 func TestDefaults(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(lookup(baseEnv(t)))
 	if err != nil {
 		t.Fatal(err)
@@ -119,6 +122,7 @@ func TestDefaults(t *testing.T) {
 // document, trims ASCII white space, keeps its default when unset or empty,
 // and rejects other values with a diagnostic that lists the accepted spellings.
 func TestLoadBooleanSettings(t *testing.T) {
+	t.Parallel()
 	settings := []struct {
 		name string
 		def  bool
@@ -185,6 +189,7 @@ func TestLoadBooleanSettings(t *testing.T) {
 }
 
 func TestOverrides(t *testing.T) {
+	t.Parallel()
 	env := baseEnv(t)
 	env[EnvAddr] = ":8080"
 	env[EnvLogLevel] = " DEBUG "
@@ -223,6 +228,7 @@ func TestOverrides(t *testing.T) {
 }
 
 func TestLoadRejectsLogtoIssuerQueryAndFragment(t *testing.T) {
+	t.Parallel()
 	for _, override := range []struct {
 		name, value string
 	}{
@@ -245,6 +251,7 @@ func TestLoadRejectsLogtoIssuerQueryAndFragment(t *testing.T) {
 }
 
 func TestLoadKeepsValidLogtoEndpoints(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		env          map[string]string
@@ -272,6 +279,7 @@ func TestLoadKeepsValidLogtoEndpoints(t *testing.T) {
 }
 
 func TestLoadAcceptsValidEndpointPorts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		port string
@@ -303,6 +311,7 @@ func TestLoadAcceptsValidEndpointPorts(t *testing.T) {
 }
 
 func TestLoadEndpointPorts(t *testing.T) {
+	t.Parallel()
 	keyPEM, _ := testPEM(t, false)
 	for _, setting := range []struct {
 		name string
@@ -348,6 +357,7 @@ func TestLoadEndpointPorts(t *testing.T) {
 }
 
 func TestLoadCORSOriginOverrides(t *testing.T) {
+	t.Parallel()
 	const (
 		wantNoOrigin  = "CORS_ORIGINS must list at least one origin"
 		wantBadOrigin = "CORS_ORIGINS must list origins such as https://console.delino.io"
@@ -391,6 +401,7 @@ func TestLoadCORSOriginOverrides(t *testing.T) {
 }
 
 func TestLoadCanonicalizesCORSOrigins(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		origins string
@@ -433,6 +444,7 @@ func TestLoadCanonicalizesCORSOrigins(t *testing.T) {
 // with Punycode guidance, because a browser sends the Punycode form, and that
 // the Punycode spelling loads.
 func TestLoadRejectsUnicodeHostCORSOrigins(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"https://b\u00fccher.example", "https://b%C3%BCcher.example", "https://console.delino.io, https://B\u00dcCHER.example"} {
 		env := baseEnv(t)
 		env[EnvCORSOrigins] = value
@@ -453,6 +465,7 @@ func TestLoadRejectsUnicodeHostCORSOrigins(t *testing.T) {
 }
 
 func TestLoadInvalidSecretKeysOmitEntryFields(t *testing.T) {
+	t.Parallel()
 	env := baseEnv(t)
 	env[EnvSecretKeys] = "placeholder-id:placeholder-material"
 	_, err := Load(lookup(env))
@@ -468,6 +481,7 @@ func TestLoadInvalidSecretKeysOmitEntryFields(t *testing.T) {
 }
 
 func TestLoadSecretKeysWhitespace(t *testing.T) {
+	t.Parallel()
 	material := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
 
 	env := baseEnv(t)
@@ -490,6 +504,7 @@ func TestLoadSecretKeysWhitespace(t *testing.T) {
 }
 
 func TestLoadRejectsLineBreakInsideSecretKey(t *testing.T) {
+	t.Parallel()
 	material := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
 	const want = "SANDRUN_SECRET_KEYS: secrets: entry 1: the key must be 32 bytes in base64"
 	for _, lineBreak := range []string{"\n", "\r\n"} {
@@ -502,6 +517,7 @@ func TestLoadRejectsLineBreakInsideSecretKey(t *testing.T) {
 }
 
 func TestInvalid(t *testing.T) {
+	t.Parallel()
 	secretKey := testKey(t)
 	for _, tc := range []struct {
 		name, value, want string
@@ -628,6 +644,7 @@ func TestDatabaseURLsUnsetAndBlank(t *testing.T) {
 }
 
 func TestRequiredAccountsSettings(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"ACCOUNTS_API_URL", "SANDCREW_CLIENT_ID", "LOGTO_M2M_CLIENT_ID", "LOGTO_M2M_CLIENT_SECRET", "LOGTO_TOKEN_ENDPOINT"} {
 		values := baseEnv(t)
 		delete(values, key)

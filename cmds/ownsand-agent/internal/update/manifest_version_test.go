@@ -8,6 +8,7 @@ import "testing"
 // shared version parser rejected empty pre-release identifiers, "1.2.3-rc."
 // compared equal to "1.2.3-rc".
 func TestRevokedIgnoresMalformedEntries(t *testing.T) {
+	t.Parallel()
 	m := &Manifest{RevokedVersions: []string{"1.2.3-rc.", "1.2.3-.rc", "1.2.3-rc.01", "1.2.3-rc_1", "1.2.3-rc+1"}}
 	for _, v := range []string{"1.2.3-rc", "1.2.3-rc.1", "1.2.3-rc.01", "1.2.3"} {
 		if m.Revoked(v) {
@@ -24,6 +25,7 @@ func TestRevokedIgnoresMalformedEntries(t *testing.T) {
 }
 
 func TestArtifactIgnoresMalformedReleaseVersions(t *testing.T) {
+	t.Parallel()
 	art := Artifact{Platform: "linux-amd64", URL: "https://example.test/a"}
 	m := &Manifest{Releases: []Release{
 		{Version: "1.2.3-rc.", Artifacts: []Artifact{art}},

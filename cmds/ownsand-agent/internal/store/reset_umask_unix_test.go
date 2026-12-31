@@ -25,6 +25,7 @@ func TestWipeLocalDataRestrictiveUmask(t *testing.T) {
 		checkWipeLocalDataUnderUmask(t, filepath.Join(dir, "state"))
 		return
 	}
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses directory permission checks, so the modes cannot expose the defect")
 	}

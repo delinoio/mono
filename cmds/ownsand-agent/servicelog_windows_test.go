@@ -19,6 +19,7 @@ import (
 // The service log stays open for the whole run; a device removal must still
 // delete the state directory content, including the log and the identity.
 func TestResetDeletesStateWhileServiceLogIsOpen(t *testing.T) {
+	t.Parallel()
 	requireElevatedServiceLogTest(t)
 	dir := filepath.Join(t.TempDir(), "state")
 	f, failure := setupServiceLog(dir)
@@ -54,6 +55,7 @@ func TestResetDeletesStateWhileServiceLogIsOpen(t *testing.T) {
 // Without removal, the log keeps appending across opens and keeps its
 // earlier content.
 func TestOpenServiceLogAppends(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "agent.log")
 	for _, line := range []string{"one\n", "two\n"} {
 		f, err := openServiceLog(path)
@@ -78,6 +80,7 @@ func TestOpenServiceLogAppends(t *testing.T) {
 
 // The sharing modes allow reading and deleting an open log without elevation.
 func TestOpenServiceLogAllowsConcurrentReadAndDelete(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "agent.log")
 	f, err := openServiceLog(path)
 	if err != nil {
@@ -156,6 +159,7 @@ func assertServiceStateACL(t *testing.T, path string, protected bool) {
 }
 
 func TestSetupServiceLogProtectsNewStateDir(t *testing.T) {
+	t.Parallel()
 	requireElevatedServiceLogTest(t)
 	dir := filepath.Join(t.TempDir(), "missing", "state")
 	f, failure := setupServiceLog(dir)
@@ -168,6 +172,7 @@ func TestSetupServiceLogProtectsNewStateDir(t *testing.T) {
 }
 
 func TestSetupServiceLogRejectsRootJunction(t *testing.T) {
+	t.Parallel()
 	root, target := filepath.Join(t.TempDir(), "state"), t.TempDir()
 	output, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", root, target).CombinedOutput()
 	if err != nil {
@@ -198,6 +203,7 @@ func TestSetupServiceLogRejectsRootJunction(t *testing.T) {
 }
 
 func TestOpenServiceLogRejectsLeafJunction(t *testing.T) {
+	t.Parallel()
 	path, target := filepath.Join(t.TempDir(), "agent.log"), t.TempDir()
 	output, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", path, target).CombinedOutput()
 	if err != nil {
@@ -220,6 +226,7 @@ func TestOpenServiceLogRejectsLeafJunction(t *testing.T) {
 }
 
 func TestOpenServiceLogRejectsFileSymlink(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "agent.log")
 	target := filepath.Join(t.TempDir(), "fixture")
 	if err := os.WriteFile(target, []byte("fixture"), 0o600); err != nil {
@@ -245,6 +252,7 @@ func TestOpenServiceLogRejectsFileSymlink(t *testing.T) {
 }
 
 func TestOpenServiceLogRejectsHardLink(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "agent.log")
 	target := filepath.Join(t.TempDir(), "fixture")
 	if err := os.WriteFile(target, []byte("fixture"), 0o600); err != nil {
@@ -294,6 +302,7 @@ func TestOpenServiceLogWin32Path(t *testing.T) {
 }
 
 func TestOpenServiceLogLongStateDirectory(t *testing.T) {
+	t.Parallel()
 	requireElevatedServiceLogTest(t)
 	root := filepath.Join(t.TempDir(), strings.Repeat("a", 90))
 	dir := filepath.Join(root, strings.Repeat("b", 90), strings.Repeat("c", 90))

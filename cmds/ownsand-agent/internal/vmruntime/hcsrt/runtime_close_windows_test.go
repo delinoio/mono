@@ -248,7 +248,7 @@ func (f *closeFixture) requireNoVM() {
 	waitForSignal(f.t, f.sys.closed, "handle closed")
 }
 
-func TestCloseWaitsForCreateHeldAtCreateSystem(t *testing.T) {
+func TestCloseWaitsForCreateHeldAtCreateSystem(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	f := newCloseFixture(t, "close-held-create")
 	entered, release := f.holdCreateSystem()
 	created := f.create(t.Context())
@@ -269,7 +269,7 @@ func TestCloseWaitsForCreateHeldAtCreateSystem(t *testing.T) {
 	}
 }
 
-func TestCloseWaitsForCreateHeldAtNativeStart(t *testing.T) {
+func TestCloseWaitsForCreateHeldAtNativeStart(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	f := newCloseFixture(t, "close-held-start")
 	entered, release := make(chan struct{}), f.newGate()
 	f.ops.startFn = func(*system, time.Duration) error {
@@ -296,7 +296,7 @@ func TestCloseWaitsForCreateHeldAtNativeStart(t *testing.T) {
 	}
 }
 
-func TestCreateAfterCloseIsRejected(t *testing.T) {
+func TestCreateAfterCloseIsRejected(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	f := newCloseFixture(t, "create-after-close")
 	var systems atomic.Int32
 	f.ops.createSystem = func(string, any) (*system, error) {
@@ -317,7 +317,7 @@ func TestCreateAfterCloseIsRejected(t *testing.T) {
 	}
 }
 
-func TestDeleteWaitsForCreateHeldAtCreateSystem(t *testing.T) {
+func TestDeleteWaitsForCreateHeldAtCreateSystem(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	f := newCloseFixture(t, "delete-held-create")
 	entered, release := f.holdCreateSystem()
 	created := f.create(t.Context())
@@ -338,7 +338,7 @@ func TestDeleteWaitsForCreateHeldAtCreateSystem(t *testing.T) {
 	}
 }
 
-func TestCloseKeepsVMWhenStopUnconfirmedAndRetrySucceeds(t *testing.T) {
+func TestCloseKeepsVMWhenStopUnconfirmedAndRetrySucceeds(t *testing.T) { //nolint:paralleltest // Not parallel: replaces stopSystemTimeout.
 	shortStopTimeout(t)
 	f := newCloseFixture(t, "close-unconfirmed")
 	f.sys = fakeSystem(neverExits)
@@ -390,7 +390,7 @@ func TestCloseKeepsVMWhenStopUnconfirmedAndRetrySucceeds(t *testing.T) {
 	}
 }
 
-func TestStartConsoleSkipsStoppingVM(t *testing.T) {
+func TestStartConsoleSkipsStoppingVM(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	f := newCloseFixture(t, "console-stopping")
 	v := &vm{id: f.id, dir: f.dir, exited: make(chan struct{}), stopping: make(chan struct{})}
 	close(v.stopping)
@@ -405,7 +405,7 @@ func TestStartConsoleSkipsStoppingVM(t *testing.T) {
 	}
 }
 
-func TestStartConsolePublishedWorkerEndsWithStop(t *testing.T) {
+func TestStartConsolePublishedWorkerEndsWithStop(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	f := newCloseFixture(t, "console-running")
 	v := &vm{id: f.id, dir: f.dir, exited: make(chan struct{}), stopping: make(chan struct{})}
 	if !f.r.startConsole(v) {

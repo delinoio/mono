@@ -20,6 +20,7 @@ import (
 )
 
 func TestAcksDropEndedRecords(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	ctx := context.Background()
@@ -73,6 +74,7 @@ func blockRecordRemoval(t *testing.T, st *store.Store, id string) func() {
 }
 
 func TestAcksDropEndedRecordsRetryRemoval(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		ackReport bool
@@ -130,6 +132,7 @@ func TestAcksDropEndedRecordsRetryRemoval(t *testing.T) {
 }
 
 func TestAcksDropEndedRecordsPreserveReplacementMarker(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e := newEnv(t)
 	cmd := e.createCmd(1, time.Hour, 2*time.Hour)
@@ -175,6 +178,7 @@ func TestAcksDropEndedRecordsPreserveReplacementMarker(t *testing.T) {
 }
 
 func TestResendAndIdleReports(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	const idleTTL = 10 * time.Minute
 	created := e.create(idleTTL, 2*time.Hour)
@@ -265,6 +269,7 @@ func requireTerminalResend(t *testing.T, e *env, id string, state ownsandv1.Sand
 // unacknowledged terminal update of a deleted sandbox until the control plane
 // acknowledges it, and then stops.
 func TestResendTerminalUpdateAfterDelete(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	del, err := e.m.Delete(context.Background(), &ownsandv1.DeleteSandboxCommand{SandboxId: id})
@@ -282,6 +287,7 @@ func TestResendTerminalUpdateAfterDelete(t *testing.T) {
 }
 
 func TestResendTerminalUpdateAfterTTL(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	e.clk.Advance(11 * time.Minute)
@@ -291,6 +297,7 @@ func TestResendTerminalUpdateAfterTTL(t *testing.T) {
 }
 
 func TestResendTerminalUpdateAfterLostVM(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.stopVM(id)
@@ -308,6 +315,7 @@ func TestResendTerminalUpdateAfterLostVM(t *testing.T) {
 // update for a sandbox whose VM stop has not returned, and starts no second
 // end for it.
 func TestResendSkipsSandboxWhoseEndIsRunning(t *testing.T) {
+	t.Parallel()
 	const waitTimeout = 5 * time.Second
 
 	e := newEnv(t)
@@ -374,6 +382,7 @@ func TestResendSkipsSandboxWhoseEndIsRunning(t *testing.T) {
 // current deadline with a newer revision after storage recovers, without
 // another activity event, and a successful report still follows the throttle.
 func TestIdleReportRetriesAfterRevisionWriteFailure(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	const idleTTL = 10 * time.Minute
 	id := e.create(idleTTL, 2*time.Hour).GetSandboxId()
@@ -456,6 +465,7 @@ func TestIdleReportRetriesAfterRevisionWriteFailure(t *testing.T) {
 // acknowledgement state visible, and that a later tick publishes the current
 // deadline with a newer revision.
 func TestIdleReportRetriesAfterRecordSaveFailure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		acked bool
@@ -556,6 +566,7 @@ func TestIdleReportRetriesAfterRecordSaveFailure(t *testing.T) {
 // that Tick collected cannot publish a revision or recreate the record file of
 // a sandbox that ended and was acknowledged before the report ran.
 func TestIdleReportSkipsAcknowledgedTerminalRecord(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	e.m.AckSandboxUpdate(&ownsandv1.SandboxUpdateAck{SandboxId: id, Revision: e.out.lastEntry(id).GetRevision()})

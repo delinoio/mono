@@ -21,6 +21,7 @@ import (
 const secret = "pdl_ntfset_test_secret"
 
 func TestVerifySignature(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_800_000_000, 0)
 	body := []byte(`{"event_id":"evt_1"}`)
 	valid := paddle.SignatureHeaderValue(secret, now, body)
@@ -59,6 +60,7 @@ func TestVerifySignature(t *testing.T) {
 }
 
 func TestParseEvent(t *testing.T) {
+	t.Parallel()
 	ev, err := paddle.ParseEvent(paddletest.Event("evt_1", paddle.EventTransactionCompleted, time.Now(), map[string]any{"id": "txn_1"}))
 	if err != nil || ev.EventID != "evt_1" || ev.EventType != paddle.EventTransactionCompleted {
 		t.Fatalf("ParseEvent = %+v, %v", ev, err)
@@ -76,6 +78,7 @@ func newClient(t *testing.T) (*paddle.Client, *paddletest.Server) {
 }
 
 func TestClientCheckoutAndSubscription(t *testing.T) {
+	t.Parallel()
 	client, fake := newClient(t)
 	ctx := context.Background()
 	txn, err := client.CreateCheckoutTransaction(ctx, "pri_sub", paddle.CustomData{paddle.CustomDataBillingAccountID: "acct"})
@@ -136,6 +139,7 @@ func TestClientCheckoutAndSubscription(t *testing.T) {
 // scheduled change carries an effective date equal to the end of the current
 // billing period.
 func TestClientCancelSubscriptionVerifiesEffectiveDate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	client, fake := newClient(t)
 	end := time.Now().UTC().Add(10 * 24 * time.Hour).Truncate(time.Second)
@@ -178,6 +182,7 @@ func TestClientCancelSubscriptionVerifiesEffectiveDate(t *testing.T) {
 }
 
 func TestClientTransactionCancellation(t *testing.T) {
+	t.Parallel()
 	client, fake := newClient(t)
 	ctx := context.Background()
 	txn, err := client.CreateCheckoutTransaction(ctx, "pri_sub", paddle.CustomData{})
@@ -210,6 +215,7 @@ func TestClientTransactionCancellation(t *testing.T) {
 }
 
 func TestClientCheckoutRejectsAnUnusableTransaction(t *testing.T) {
+	t.Parallel()
 	for name, body := range map[string]string{
 		"empty object": `{"data":{}}`,
 		"empty ID":     `{"data":{"id":"","status":"draft","collection_mode":"automatic"}}`,
@@ -235,6 +241,7 @@ func TestClientCheckoutRejectsAnUnusableTransaction(t *testing.T) {
 // call that decodes an entity fails with an unknown outcome instead of
 // returning a zero entity, while a valid entity still decodes.
 func TestClientRejectsANullEntity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	client, fake := newClient(t)
 	fake.SetSubscription(paddle.Subscription{ID: "sub_1", Status: paddle.SubscriptionStatusActive})
@@ -289,6 +296,7 @@ func TestClientRejectsANullEntity(t *testing.T) {
 }
 
 func TestClientOneTimeCharge(t *testing.T) {
+	t.Parallel()
 	client, fake := newClient(t)
 	ctx := context.Background()
 	fake.SetSubscription(paddle.Subscription{ID: "sub_1", Status: paddle.SubscriptionStatusActive})
@@ -366,6 +374,7 @@ func TestClientOneTimeCharge(t *testing.T) {
 }
 
 func TestClientOneTimeChargeResponseIdentity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		body string
@@ -398,6 +407,7 @@ func TestClientOneTimeChargeResponseIdentity(t *testing.T) {
 }
 
 func TestClientInvoiceAndAuth(t *testing.T) {
+	t.Parallel()
 	client, fake := newClient(t)
 	ctx := context.Background()
 	if _, err := client.InvoiceURL(ctx, "txn_1"); paddle.Classify(err) != paddle.OutcomeNotFound {
@@ -466,6 +476,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestClientUnreadableResponse(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		status  int
 		want    paddle.Outcome
@@ -512,6 +523,7 @@ func TestClientUnreadableResponse(t *testing.T) {
 }
 
 func TestEnvironment(t *testing.T) {
+	t.Parallel()
 	if env, ok := paddle.ParseEnvironment("sandbox"); !ok || env.BaseURL() != "https://sandbox-api.paddle.com" {
 		t.Fatal("sandbox")
 	}
@@ -524,6 +536,7 @@ func TestEnvironment(t *testing.T) {
 }
 
 func TestParseCents(t *testing.T) {
+	t.Parallel()
 	if v, err := paddle.ParseCents("2500"); err != nil || v != 2500 {
 		t.Fatal(v, err)
 	}
@@ -536,6 +549,7 @@ func TestParseCents(t *testing.T) {
 }
 
 func TestClientResponseSizeCap(t *testing.T) {
+	t.Parallel()
 	const capBytes = 1 << 20 // mirrors the unexported maxResponseBytes
 	const valid = `{"data":{"id":"sub_1","status":"active"}}`
 	pad := func(prefix string, size int, fill byte) string {
@@ -598,6 +612,7 @@ func TestClientResponseSizeCap(t *testing.T) {
 // carrying the answer body, while the unknown outcome stays. Transport
 // failures and error statuses do not match it.
 func TestClientInvalidSuccessResponseMatchesSentinel(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		status      int

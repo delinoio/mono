@@ -37,6 +37,7 @@ import (
 func discard() *slog.Logger { return slog.New(slog.NewJSONHandler(io.Discard, nil)) }
 
 func TestOpenRejectsMalformedURLWithoutEchoingIt(t *testing.T) {
+	t.Parallel()
 	_, err := db.Open(context.Background(), "postgres://user:hunter2@127.0.0.1:5432/x?sslmode=bogus")
 	if err == nil {
 		t.Fatal("Open accepted a malformed URL")
@@ -101,6 +102,7 @@ func TestOpenWithDirectIgnoresDirectHealthCheckPeriod(t *testing.T) {
 }
 
 func TestOpenWithDirectRejectsMalformedDirectURLWithoutEchoingIt(t *testing.T) {
+	t.Parallel()
 	_, err := db.OpenWithDirect(context.Background(), "postgres://user@127.0.0.1:1/none",
 		"postgres://user:hunter2@127.0.0.1:5432/x?sslmode=bogus")
 	if err == nil {
@@ -111,7 +113,7 @@ func TestOpenWithDirectRejectsMalformedDirectURLWithoutEchoingIt(t *testing.T) {
 	}
 }
 
-func TestMigrateUsesDirectURL(t *testing.T) {
+func TestMigrateUsesDirectURL(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: the service-backed case sets PGSERVICEFILE, which
 	// t.Setenv forbids in a parallel test.
 	tests := []struct {
@@ -288,6 +290,7 @@ func writeFixtureService(t *testing.T, fixtureURL string) string {
 const accountsMigrationLockID int64 = 0x6163636f756e7473
 
 func TestMigrateAppliesEveryMigrationOnceUnderConcurrency(t *testing.T) {
+	t.Parallel()
 	url := dbtest.NewEmptyURL(t)
 	want := embeddedMigrationVersions(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -376,6 +379,7 @@ func TestMigrateAppliesEveryMigrationOnceUnderConcurrency(t *testing.T) {
 }
 
 func TestMigrateLogsCommittedVersionsOnPartialFailure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		targetVersion int64
@@ -474,6 +478,7 @@ func (c *finalReadFailureConn) Write(b []byte) (int, error) {
 }
 
 func TestMigrateLogsCommittedVersionsWhenFinalVersionReadFails(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		targetVersion int64
@@ -634,6 +639,7 @@ func (f *gatedFinalReadFixture) startRunA(ctx context.Context, logger *slog.Logg
 }
 
 func TestMigrateDoesNotAttributeConcurrentCommitsWhenFinalVersionReadFails(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 
@@ -688,6 +694,7 @@ func (c *unlockFailureConn) Write(b []byte) (int, error) {
 }
 
 func TestMigrateLogsEachVersionOnceWhenUnlockFails(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		targetVersion int64
@@ -860,6 +867,7 @@ func assertMigrationVersions(t *testing.T, source string, want map[int64]bool, c
 }
 
 func TestSchemaKeepsOneOwnerPerAccount(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := context.Background()
 	const account = "01900000-0000-7000-8000-000000000001"
@@ -898,6 +906,7 @@ func isStatusCompleteViolation(err error) bool {
 }
 
 func TestOrganizationLinkStatusMustBeComplete(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := context.Background()
 	const account = "01900000-0000-7000-8000-000000000001"
@@ -955,6 +964,7 @@ func TestOrganizationLinkStatusMustBeComplete(t *testing.T) {
 }
 
 func TestOrganizationLinkStatusMigrationKeepsCompleteRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	// Migration 00004 is the last one before the stricter constraint.
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 4))
@@ -1023,6 +1033,7 @@ func TestOrganizationLinkStatusMigrationKeepsCompleteRows(t *testing.T) {
 }
 
 func TestTopUpCapTimeMigrationKeepsExistingRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	// Migration 00005 is the last one before the cap time column.
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 5))
@@ -1058,6 +1069,7 @@ func TestTopUpCapTimeMigrationKeepsExistingRows(t *testing.T) {
 }
 
 func TestTopUpProviderAcceptTimeMigrationKeepsExistingRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	// Migration 00006 is the last one before the provider acceptance column.
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 6))
@@ -1088,6 +1100,7 @@ func TestTopUpProviderAcceptTimeMigrationKeepsExistingRows(t *testing.T) {
 }
 
 func TestLedgerTimeIndexMigrationKeepsExistingRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	// Migration 00007 is the last one before the ledger time index.
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 7))

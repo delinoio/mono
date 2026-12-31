@@ -11,7 +11,7 @@ import (
 
 // Accept returns only the connection of the host. It closes the connection of
 // every other peer, also of one without a vsock address, and reports its CID.
-func TestAcceptAdmitsOnlyHostPeers(t *testing.T) {
+func TestAcceptAdmitsOnlyHostPeers(t *testing.T) { //nolint:paralleltest // Not parallel: replaces acceptNonblock.
 	rejected := []struct {
 		peer unix.Sockaddr
 		cid  uint32

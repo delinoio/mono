@@ -175,6 +175,7 @@ func TestExecWithPathOnlyAnchor(t *testing.T) {
 }
 
 func TestExecAnchorFailureIsNotProgramNotFound(t *testing.T) {
+	t.Parallel()
 	missingAnchor := filepath.Join(t.TempDir(), "missing-anchor")
 	for _, tc := range []struct {
 		name    string

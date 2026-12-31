@@ -150,6 +150,7 @@ func (r *runner) runCtx(ctx context.Context, args ...string) result {
 // A FIFO without a reader blocks open(2) for writing. Cancelling the command
 // must end the wait before any request reaches the API.
 func TestFileReadFIFOWithoutReaderEndsOnCancel(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	fifo := makeFIFO(t)
 	t.Cleanup(func() {
@@ -184,6 +185,7 @@ func TestFileReadFIFOWithoutReaderEndsOnCancel(t *testing.T) {
 
 // A FIFO with a reader receives the complete download and reaches EOF.
 func TestFileReadFIFOWithReaderReceivesBytes(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	const want = "fifo contents"
 	r.stdin = want
@@ -228,6 +230,7 @@ func TestFileReadFIFOWithReaderReceivesBytes(t *testing.T) {
 // descriptor of the abandoned open behind: the open completes and is closed,
 // so the reader sees end of file.
 func TestFileReadFIFOLateReaderSeesEOF(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	fifo := makeFIFO(t)
 	ctx, cancel := context.WithCancel(context.Background())

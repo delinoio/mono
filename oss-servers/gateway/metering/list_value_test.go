@@ -8,6 +8,7 @@ import (
 )
 
 func TestListValue(t *testing.T) {
+	t.Parallel()
 	rates := Price{InputUSD: "0.001", OutputUSD: "0.002"}
 	used := Usage{Input: 1000, Output: 500}
 	with := func(f func(*Usage)) Usage { u := used; f(&u); return u }

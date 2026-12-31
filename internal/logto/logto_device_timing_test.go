@@ -19,6 +19,7 @@ import (
 const maxDeviceTimingSeconds int64 = 9_223_372_036
 
 func TestStartDeviceAuthorizationTimingBounds(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		expiresIn string
@@ -62,6 +63,7 @@ func TestStartDeviceAuthorizationTimingBounds(t *testing.T) {
 }
 
 func TestPollTokenRejectsOverflowingTimingWithoutRequest(t *testing.T) {
+	t.Parallel()
 	if strconv.IntSize < 64 {
 		t.Skip("an overflowing duration in whole seconds requires a 64-bit int")
 	}
@@ -87,6 +89,7 @@ func TestPollTokenRejectsOverflowingTimingWithoutRequest(t *testing.T) {
 }
 
 func TestPollTokenPreservesIntervalAndExplicitDeadline(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		interval int
@@ -136,6 +139,7 @@ func (c lateNotifyContext) Deadline() (time.Time, bool) { return c.deadline, tru
 func (c lateNotifyContext) Err() error { return c.err }
 
 func TestPollTokenEnforcesDeclaredCallerDeadline(t *testing.T) {
+	t.Parallel()
 	tokenBody := `{"access_token":"access","refresh_token":"refresh"}`
 	for _, tc := range []struct {
 		name string
@@ -200,6 +204,7 @@ func (c *cancelAfterReadContext) Err() error {
 // A cancellation that arrives while PollToken checks for the end of the polling
 // is the caller's cancellation, not the expiry of the device code.
 func TestPollTokenReportsACancellationThatArrivesDuringItsExpiryCheck(t *testing.T) {
+	t.Parallel()
 	parent, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ctx := &cancelAfterReadContext{Context: parent, cancel: cancel}

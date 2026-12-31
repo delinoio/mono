@@ -1536,6 +1536,49 @@ test("retries only the paused instance of a repeated step, retaining its attempt
   );
 });
 
+test("announces a repeated failure once across the run, steps and attempts", async () => {
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.PAUSED,
+        error: "runner quota exceeded",
+        steps: [
+          {
+            stepId: "first",
+            name: "First",
+            kind: Kind.COMMAND,
+            status: Status.PAUSED,
+            error: "runner quota exceeded",
+            attempts: [
+              { attemptId: "first-1", error: "runner quota exceeded" },
+            ],
+          },
+          {
+            stepId: "second",
+            name: "Second",
+            kind: Kind.COMMAND,
+            status: Status.PAUSED,
+            error: "runner quota exceeded",
+            attempts: [
+              { attemptId: "second-1", error: "runner quota exceeded" },
+            ],
+          },
+        ],
+      },
+    }),
+  });
+  await screen.findByText("First");
+  const alerts = screen.getAllByRole("alert");
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0].textContent).toBe("runner quota exceeded");
+  const failures = screen.getAllByText("runner quota exceeded");
+  expect(failures).toHaveLength(5);
+  expect(
+    failures.filter((failure) => failure.getAttribute("role") === "alert"),
+  ).toHaveLength(1);
+});
+
 test("shows the entire proposed batch before approval and sends JSON only to the requested event", async () => {
   const actions: InterveneRequest[] = [];
   mount(<Timeline runId="run" />, {
@@ -1660,6 +1703,29 @@ test("an owner can supply an agent result without inventing a session or repeati
       valueJson,
     }),
   );
+});
+
+test("reports a failed run history read without saying there are no runs", async () => {
+  let offline = true;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({
+      workflows: [{ workflowId: "one", name: "Check" }],
+    }),
+    listRuns: () => {
+      if (offline) throw new ConnectError("runs offline", Code.Unavailable);
+      return { runs: [] };
+    },
+  });
+  await screen.findByRole("heading", { name: "Check" });
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("runs offline");
+  expect(screen.queryByText(messages.noRuns)).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
+  offline = false;
+  tab(messages.edit);
+  tab(messages.runs);
+  await screen.findByText(messages.noRuns);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("loads another page of runs and selects a historical result", async () => {

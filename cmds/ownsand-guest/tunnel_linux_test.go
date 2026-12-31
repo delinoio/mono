@@ -228,6 +228,7 @@ func startTunnelFixture(t *testing.T, tun *tunnel) {
 }
 
 func TestTunnelTapReadErrorIsFatalAndClosesEverything(t *testing.T) {
+	t.Parallel()
 	tap, l := newFakeTap(), newFakeListener()
 	tun := newTunnel(tap, l, testLogger())
 	startTunnelFixture(t, tun)
@@ -276,6 +277,7 @@ func (c *tunnelReadCounter) Read(p []byte) (int, error) {
 }
 
 func TestTunnelShutdownClosesPendingAcceptBeforeNotify(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		tap, listener := newFakeTap(), newFakeListener()
 		l := &pausedTunnelAccept{
@@ -339,6 +341,7 @@ func (tap *pausedTunnelTapRead) Read([]byte) (int, error) {
 }
 
 func TestTunnelShutdownJoinsTapReaderBeforeNotify(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		tap := &pausedTunnelTapRead{
 			fakeTap: newFakeTap(),
@@ -376,6 +379,7 @@ func TestTunnelShutdownJoinsTapReaderBeforeNotify(t *testing.T) {
 }
 
 func TestTunnelAcceptErrorIsFatalAndClosesEverything(t *testing.T) {
+	t.Parallel()
 	tap, l := newFakeTap(), newFakeListener()
 	tun := newTunnel(tap, l, testLogger())
 	tun.start()
@@ -398,6 +402,7 @@ func TestTunnelAcceptErrorIsFatalAndClosesEverything(t *testing.T) {
 }
 
 func TestTunnelPeerDropIsNotFatalAndReplacementWorks(t *testing.T) {
+	t.Parallel()
 	tap, l := newFakeTap(), newFakeListener()
 	tun := newTunnel(tap, l, testLogger())
 	tun.start()
@@ -441,6 +446,7 @@ func TestTunnelPeerDropIsNotFatalAndReplacementWorks(t *testing.T) {
 }
 
 func TestTunnelFirstTerminalErrorWins(t *testing.T) {
+	t.Parallel()
 	tap, l := newFakeTap(), newFakeListener()
 	tun := newTunnel(tap, l, testLogger())
 	tun.start()
@@ -454,6 +460,7 @@ func TestTunnelFirstTerminalErrorWins(t *testing.T) {
 }
 
 func TestParseTunnelSpec(t *testing.T) {
+	t.Parallel()
 	const cmdline = "console=ttyS0 root=/dev/sda rw ownsand.tunnel=1025,172.30.0.6/30,172.30.0.5 panic=1"
 	spec, ok, err := parseTunnelSpec(cmdline)
 	if !ok || err != nil {
@@ -493,6 +500,7 @@ func testTunnelSpec() tunnelSpec {
 }
 
 func TestInitTunnelSetupFailures(t *testing.T) {
+	t.Parallel()
 	for _, steps := range []string{"bind", "bind,open", "bind,open,configure", "bind,open,configure,resolver", "bind,open,configure,resolver,listen"} {
 		last := steps[strings.LastIndex(steps, ",")+1:]
 		t.Run(last, func(t *testing.T) {
@@ -546,7 +554,7 @@ func TestInitTunnelSetupFailures(t *testing.T) {
 	}
 }
 
-func TestInitTunnelListensAfterResolverSetup(t *testing.T) {
+func TestInitTunnelListensAfterResolverSetup(t *testing.T) { //nolint:paralleltest // Not parallel: a concurrent fork can hold the vsock descriptor open during the immediate rebind.
 	reserved := reserveInitFixtureVsock(t)
 	port := initFixtureVsockPort(t, reserved)
 	// Check that this host has the loopback transport for the native dial.
@@ -621,6 +629,7 @@ func dialInitTunnelLoopback(t *testing.T, port uint32) error {
 }
 
 func TestReadTunnelSpec(t *testing.T) {
+	t.Parallel()
 	readErr := errors.New("permission denied")
 	if spec, err := readTunnelSpec(func(string) ([]byte, error) { return nil, readErr }); spec.port != 0 ||
 		!errors.Is(err, readErr) || !strings.Contains(err.Error(), "/proc/cmdline") {

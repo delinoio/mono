@@ -111,6 +111,7 @@ func snapshotWithStalledResume(t *testing.T, rig *snapshotRig) {
 // that finishes after the poll stopped: the adapter must not copy the disk of
 // the running source on its stale paused flag.
 func TestSnapshotResumeTimeoutThenRunningNeedsAFreshPause(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		rig := newSnapshotRig(t)
 		snapshotWithStalledResume(t, rig)
@@ -140,6 +141,7 @@ func TestSnapshotResumeTimeoutThenRunningNeedsAFreshPause(t *testing.T) {
 // TestSnapshotUnsettledStateCapturesNothing keeps the source uncertain while
 // the native resume has not settled.
 func TestSnapshotUnsettledStateCapturesNothing(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		rig := newSnapshotRig(t)
 		snapshotWithStalledResume(t, rig)
@@ -167,6 +169,7 @@ func TestSnapshotUnsettledStateCapturesNothing(t *testing.T) {
 // command: a VM that the timed-out resume already moved to Running needs no
 // native call.
 func TestResumeReconcilesARunningVMAfterAnUncertainResume(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		rig := newSnapshotRig(t)
 		snapshotWithStalledResume(t, rig)
@@ -188,6 +191,7 @@ func TestResumeReconcilesARunningVMAfterAnUncertainResume(t *testing.T) {
 // effect after its poll stopped: the guest is stopped, so the next Pause needs
 // neither a flush nor a native call.
 func TestPauseReconcilesAPausedVMAfterAnUncertainPause(t *testing.T) {
+	t.Parallel()
 	rig := newSnapshotRig(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -220,6 +224,7 @@ func TestPauseReconcilesAPausedVMAfterAnUncertainPause(t *testing.T) {
 // ended after an unconfirmed transition reports the terminal error, not a
 // state uncertainty, and a snapshot claims no source state.
 func TestUncertainStateKeepsTerminalObservations(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []vz.VirtualMachineState{vz.VirtualMachineStateStopped, vz.VirtualMachineStateError} {
 		t.Run(terminal.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -250,6 +255,7 @@ func TestUncertainStateKeepsTerminalObservations(t *testing.T) {
 // existing outcome of a resume that the framework rejected: the source is
 // known to be paused, so the flag stays and the snapshot claims no uncertainty.
 func TestSnapshotConfirmedPausedResumeFailureKeepsPausedHandling(t *testing.T) {
+	t.Parallel()
 	rig := newSnapshotRig(t)
 	rig.failResume.Store(true)
 	dir := filepath.Join(t.TempDir(), "first")
@@ -283,6 +289,7 @@ func TestSnapshotConfirmedPausedResumeFailureKeepsPausedHandling(t *testing.T) {
 // unreadable required artifact from reaching the manager as a success, which
 // would publish a READY snapshot.
 func TestSnapshotFailsWhenAnArtifactSizeCannotBeRead(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		rig := newSnapshotRig(t)
 		injected := errors.New("injected stat failure")

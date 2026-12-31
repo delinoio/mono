@@ -14,6 +14,7 @@ import (
 )
 
 func TestBufferKeepsLastBytes(t *testing.T) {
+	t.Parallel()
 	b := NewBuffer(4)
 	b.Write([]byte("ab"))
 	b.Write([]byte("cdef"))
@@ -57,6 +58,7 @@ func exited(code int64) *ownsandv1.ExecEvent {
 }
 
 func TestCursorSequence(t *testing.T) {
+	t.Parallel()
 	l := New("e", 1<<20)
 	now := time.Unix(100, 0)
 	l.Start(now)
@@ -93,6 +95,7 @@ func TestCursorSequence(t *testing.T) {
 }
 
 func TestCursorTruncatedAfterStarted(t *testing.T) {
+	t.Parallel()
 	l := New("e", 4)
 	l.Start(time.Now())
 	l.WriteStdout([]byte("0123456789"))
@@ -112,6 +115,7 @@ func TestCursorTruncatedAfterStarted(t *testing.T) {
 }
 
 func TestCursorNextPreservesReadyEventsOnCancellation(t *testing.T) {
+	t.Parallel()
 	l := New("e", 64)
 	l.Start(time.Now())
 	l.WriteStdout([]byte("abc"))
@@ -153,6 +157,7 @@ func TestCursorNextPreservesReadyEventsOnCancellation(t *testing.T) {
 }
 
 func TestCursorWaitsAndKeepalive(t *testing.T) {
+	t.Parallel()
 	l := New("e", 64)
 	c := l.Cursor(0, 0)
 	ctx, cancelTimeout := context.WithTimeout(t.Context(), 5*time.Second)
@@ -180,6 +185,7 @@ func TestCursorWaitsAndKeepalive(t *testing.T) {
 // resumes, and no test can force which one select picks. These cases call the
 // timer branch directly, with the event already in the log.
 func TestCursorExpiredKeepalivePrefersReadyEvent(t *testing.T) {
+	t.Parallel()
 	// idle returns a log and a cursor that read the started event and found
 	// nothing else.
 	idle := func(t *testing.T) (*Log, *Cursor) {
@@ -252,6 +258,7 @@ func TestCursorExpiredKeepalivePrefersReadyEvent(t *testing.T) {
 }
 
 func TestApplyDeduplicatesAndFillsGaps(t *testing.T) {
+	t.Parallel()
 	l := New("e", 64)
 	now := time.Now()
 	l.Start(now)
@@ -304,6 +311,7 @@ func truncatedEvent(stdout, stderr int64) *ownsandv1.ExecEvent {
 }
 
 func TestApplyOutputTruncatedWithoutLaterChunk(t *testing.T) {
+	t.Parallel()
 	l := New("e", 16)
 	now := time.Now()
 	l.Apply(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Started{Started: &ownsandv1.ExecStarted{ExecId: "e"}}}, now)
@@ -334,6 +342,7 @@ func TestApplyOutputTruncatedWithoutLaterChunk(t *testing.T) {
 }
 
 func TestApplyOutputTruncatedOneStream(t *testing.T) {
+	t.Parallel()
 	l := New("e", 16)
 	now := time.Now()
 	l.Start(now)
@@ -352,6 +361,7 @@ func TestApplyOutputTruncatedOneStream(t *testing.T) {
 }
 
 func TestApplyOutputTruncatedIsMonotonic(t *testing.T) {
+	t.Parallel()
 	l := New("e", 16)
 	now := time.Now()
 	l.Start(now)
@@ -376,6 +386,7 @@ func TestApplyOutputTruncatedIsMonotonic(t *testing.T) {
 }
 
 func TestApplyOutputTruncatedWakesWaitingCursor(t *testing.T) {
+	t.Parallel()
 	l := New("e", 16)
 	now := time.Now()
 	l.Start(now)

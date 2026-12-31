@@ -15,6 +15,7 @@ import (
 )
 
 func TestReadOnlyCreationAndRestart(t *testing.T) {
+	t.Parallel()
 	const restricted = pb.PermissionMode_PERMISSION_MODE_READ_ONLY
 	e := newEnv(t).setup()
 	c := e.as(alice)
@@ -79,6 +80,7 @@ func TestReadOnlyCreationAndRestart(t *testing.T) {
 }
 
 func TestInitialPermissionIdentity(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	c := e.as(alice)
 	req := e.creation("hello")
@@ -100,6 +102,7 @@ func TestInitialPermissionIdentity(t *testing.T) {
 }
 
 func TestAllModesRequireAuthenticatedBridgeBeforePrompt(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	bridges := e.manual()
 	for _, permission := range []pb.PermissionMode{
@@ -124,6 +127,7 @@ func TestAllModesRequireAuthenticatedBridgeBeforePrompt(t *testing.T) {
 }
 
 func TestRestartUsesInitialPermission(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	bridges := e.manual()
 	s := e.create(alice, "hello", func(req *pb.CreateSessionRequest) {

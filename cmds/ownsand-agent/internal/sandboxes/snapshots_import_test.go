@@ -46,6 +46,7 @@ func (ctx cancelAfterImportRecord) Err() error {
 }
 
 func TestCanceledImportRecordStaysUnpublishedAfterRestart(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id, err := uuidv7.NewString()
 	if err != nil {
@@ -106,7 +107,7 @@ func TestCanceledImportRecordStaysUnpublishedAfterRestart(t *testing.T) {
 // TestImportCanceledDuringRecordPromotionStaysUnpublished covers a context
 // that ends while the record promotion waits (the Windows retry wait): the
 // promotion returns the context error, so the import never becomes READY.
-func TestImportCanceledDuringRecordPromotionStaysUnpublished(t *testing.T) {
+func TestImportCanceledDuringRecordPromotionStaysUnpublished(t *testing.T) { //nolint:paralleltest // Not parallel: replaces store.replaceSnapshotFile.
 	e := newEnv(t)
 	id, err := uuidv7.NewString()
 	if err != nil {
@@ -137,7 +138,7 @@ func TestImportCanceledDuringRecordPromotionStaysUnpublished(t *testing.T) {
 
 // TestCaptureCanceledDuringRecordPromotionNeverYieldsReady is the capture
 // counterpart: the cancellation maps to the documented ABORTED error.
-func TestCaptureCanceledDuringRecordPromotionNeverYieldsReady(t *testing.T) {
+func TestCaptureCanceledDuringRecordPromotionNeverYieldsReady(t *testing.T) { //nolint:paralleltest // Not parallel: replaces store.replaceSnapshotFile.
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, err := uuidv7.NewString()

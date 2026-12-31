@@ -30,6 +30,7 @@ func requireDone(t *testing.T, done <-chan struct{}, what string) {
 }
 
 func TestCreatesCancelJoinsOnlyTheCreatesOfTheSandbox(t *testing.T) {
+	t.Parallel()
 	var creates Creates
 	closedErr := errors.New("closed")
 	first, releaseFirst, err := creates.Admit(context.Background(), "a", closedErr)
@@ -62,6 +63,7 @@ func TestCreatesCancelJoinsOnlyTheCreatesOfTheSandbox(t *testing.T) {
 }
 
 func TestCreatesCloseJoinsEveryCreateAndAdmitsNoMore(t *testing.T) {
+	t.Parallel()
 	var creates Creates
 	closedErr := errors.New("closed")
 	first, releaseFirst, err := creates.Admit(context.Background(), "a", closedErr)

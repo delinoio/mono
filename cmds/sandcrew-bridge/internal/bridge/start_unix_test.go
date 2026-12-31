@@ -23,6 +23,7 @@ import (
 // context, so the check must report CREDENTIAL_MISSING before the credential
 // watcher, the installer or the adapter launcher touches the path.
 func TestStartFailsOnANamedPipeAtTheCodexCredentialPath(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, func(h *harness, start *sandcrewv1.BridgeStartConfig) {
 		start.Vendor = sandcrewv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX
 		start.CredentialKind = sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON

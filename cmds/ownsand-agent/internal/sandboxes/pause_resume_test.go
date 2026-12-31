@@ -25,6 +25,7 @@ import (
 // PAUSED or RUNNING only when the runtime reports success, for example when a
 // runtime refuses a pause or a resume because the helper of the sandbox exited.
 func TestFailedPauseAndResumeKeepTheRecordedState(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	var ce *CommandError
@@ -55,6 +56,7 @@ func TestFailedPauseAndResumeKeepTheRecordedState(t *testing.T) {
 // the manager publish PAUSED. The exit watcher waits for the command lock that
 // Pause holds, so the manager must check the exit itself.
 func TestPauseDoesNotPublishPausedWhenTheVMExitsDuringPause(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	e.rt.beforePauseResume = func() {
@@ -178,6 +180,7 @@ func breakFile(t *testing.T, path string) (restore func()) {
 // or a resume that the runtime accepted is undone when the revision counter
 // cannot be persisted, so that the VM keeps matching the unchanged record.
 func TestPauseAndResumeUndoTheRuntimeWhenTheRevisionSaveFails(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
@@ -326,6 +329,7 @@ func TestPauseResumeAfterFailedRollback(t *testing.T) {
 }
 
 func TestPauseDoesNotUndoWhenOnlyTheRecordSaveFails(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	created := e.create(10*time.Minute, 2*time.Hour)
@@ -374,6 +378,7 @@ func TestPauseDoesNotUndoWhenOnlyTheRecordSaveFails(t *testing.T) {
 }
 
 func TestResumeRecordSaveCanRecover(t *testing.T) {
+	t.Parallel()
 	for _, viaAck := range []bool{false, true} {
 		name := "repeated command"
 		if viaAck {
@@ -425,6 +430,7 @@ func TestResumeRecordSaveCanRecover(t *testing.T) {
 }
 
 func TestPauseRecordSaveYieldsToNewerTransition(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
@@ -541,6 +547,7 @@ func TestPauseResumeYieldsToClaimedMaxTTL(t *testing.T) {
 }
 
 func TestPauseRecordSaveYieldsToMaxTTL(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	created := e.create(10*time.Minute, 2*time.Hour)

@@ -103,6 +103,7 @@ func checkLocalizedReads(t *testing.T, list, details []byte) {
 }
 
 func TestUTF8JSONLocalizedMedia(t *testing.T) {
+	t.Parallel()
 	ctx := testContext(t)
 	list, err := powershellUTF8JSON(ctx, listPipeline(localizedImages))
 	if err != nil {
@@ -121,6 +122,7 @@ func TestUTF8JSONLocalizedMedia(t *testing.T) {
 // TestUTF8JSONASCIIAndSingleImage checks that ASCII names are unchanged and
 // that a single image, which ConvertTo-Json writes as an object, still parses.
 func TestUTF8JSONASCIIAndSingleImage(t *testing.T) {
+	t.Parallel()
 	ctx := testContext(t)
 	one := []wimImage{{1, "Windows Server 2025 Standard Evaluation"}}
 	out, err := powershellUTF8JSON(ctx, listPipeline(one))
@@ -182,6 +184,7 @@ func setConsoleOutputCP(cp uint32) error {
 // share, so the matrix runs in a copy of the test process that has its own
 // console. It skips a code page that is not installed.
 func TestUTF8JSONUnderOEMCodePages(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(oemCodePageHelper) != "" {
 		runOEMCodePageMatrix(t)
 		return
@@ -257,6 +260,7 @@ func legacyListUnchanged(legacy []byte, want []wimImage) bool {
 // has no console window (CREATE_NO_WINDOW). It does not test a process with no console at all: Windows
 // PowerShell 5.1 started with DETACHED_PROCESS does not run its script.
 func TestUTF8JSONWithoutWindow(t *testing.T) {
+	t.Parallel()
 	ctx := testContext(t)
 	cmd := powershellCommand(ctx, utf8JSONScript(listPipeline(localizedImages)))
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
@@ -280,6 +284,7 @@ func TestUTF8JSONWithoutWindow(t *testing.T) {
 // a command that was killed does not carry the mark. The missing file needs no
 // elevation and attaches nothing.
 func TestISOMountScriptMarksAReportedFailureWindows(t *testing.T) {
+	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "missing.iso")
 	_, err := powershell(testContext(t), isoMountScript, "OWNSAND_ISO="+missing)
 	if err == nil || !reportedMountFailure(err) {

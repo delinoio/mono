@@ -60,6 +60,7 @@ func (h *recordingHandler) checkMalformed(t *testing.T, want ...string) {
 }
 
 func TestConn(t *testing.T) {
+	t.Parallel()
 	const exchangeTimeout = 5 * time.Second
 	agentOut, connIn := net.Pipe()
 	t.Cleanup(func() { _ = agentOut.Close() })
@@ -376,6 +377,7 @@ func TestCallDiscardsReplyBufferedAfterCancellation(t *testing.T) {
 }
 
 func TestBlockedWritesEndWithTheContext(t *testing.T) {
+	t.Parallel()
 	// net.Pipe supports write deadlines, so a reply write cannot outlive the
 	// follow-up deadline if the connection reader stops consuming.
 	agentOut, connIn := net.Pipe()
@@ -712,6 +714,7 @@ func checkCallResponseWhenEOFWinsWriteCompletion(t *testing.T, cancelBeforeDecod
 }
 
 func TestAcceptedWritesEndWhenConnCloses(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"Call", "CallSent", "Notify"} {
 		for _, closeBy := range []string{"explicit", "EOF"} {
 			t.Run(method+"/"+closeBy, func(t *testing.T) {

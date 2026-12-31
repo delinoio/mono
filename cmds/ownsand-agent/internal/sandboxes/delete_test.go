@@ -21,6 +21,7 @@ import (
 )
 
 func TestCreateDeleteLifecycle(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	entry := e.create(time.Hour, 2*time.Hour)
 	id := entry.GetSandboxId()
@@ -122,6 +123,7 @@ func TestDeleteKeepsSavedRevisionIfRecordSaveFailsBeforeStop(t *testing.T) {
 }
 
 func TestDeleteRetriesTerminalRecordSaveAfterRuntimeStops(t *testing.T) {
+	t.Parallel()
 	const timeout = 5 * time.Second
 	ctx := context.Background()
 	e := newEnv(t)
@@ -231,6 +233,7 @@ func TestDeleteRetriesTerminalRecordSaveAfterRuntimeStops(t *testing.T) {
 }
 
 func TestDeleteBeforeCreateRejectsCreate(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	cmd := e.createCmd(1, time.Hour, time.Hour)
 	del, err := e.m.Delete(context.Background(), &ownsandv1.DeleteSandboxCommand{SandboxId: cmd.GetSandboxId()})
@@ -251,6 +254,7 @@ func TestDeleteBeforeCreateRejectsCreate(t *testing.T) {
 // a delayed create is still rejected. The marker file is blocked in one case
 // and the revision counter in the other.
 func TestDeleteMarkerIsNotReportedUntilItIsSaved(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		fault func(t *testing.T, e *env, id string) (restore func())
@@ -304,6 +308,7 @@ func TestDeleteMarkerIsNotReportedUntilItIsSaved(t *testing.T) {
 }
 
 func TestDeleteCancelsRunningCreate(t *testing.T) {
+	t.Parallel()
 	const timeout = 5 * time.Second
 	e := newEnv(t)
 	e.rt.block = make(chan struct{})
@@ -385,6 +390,7 @@ func TestDeleteCancelsRunningCreate(t *testing.T) {
 // and files, and returns the error; the retry deletes it again and wipes the
 // local data, and a further call after the complete clean-up does nothing.
 func TestRemoveAllRetriesFailedDeletion(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	failed := e.create(time.Hour, 2*time.Hour).GetSandboxId()
@@ -438,6 +444,7 @@ func TestRemoveAllRetriesFailedDeletion(t *testing.T) {
 // the completed sandbox's record at once, keeps the failed one, and that an
 // agent restart then neither deletes nor reports the completed sandbox again.
 func TestRemoveAllDropsCompletedDeletionsBeforeRestart(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	a := e.create(time.Hour, 2*time.Hour).GetSandboxId()
@@ -486,6 +493,7 @@ func TestRemoveAllDropsCompletedDeletionsBeforeRestart(t *testing.T) {
 }
 
 func TestRemoveAllCancelsCreateAndRetriesFailedDeletion(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.rt.block = make(chan struct{})
 	e.rt.deleteFails = 1

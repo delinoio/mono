@@ -21,6 +21,7 @@ import (
 )
 
 func TestServiceAccess(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := fixture.NewEmptyURL(t)
 	validator, token := testAuth(t)

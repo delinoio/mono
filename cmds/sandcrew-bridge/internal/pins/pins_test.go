@@ -16,6 +16,7 @@ import (
 var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func TestEmbeddedPinsAreComplete(t *testing.T) {
+	t.Parallel()
 	p, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -208,6 +209,7 @@ func (l npmLockfile) resolvedVersion(adapter, agent string) (version, path strin
 // The adapter and agent versions of pins.json equal the committed npm
 // package and lockfile, and every locked package has an integrity hash.
 func TestNpmLockfilesMatchPins(t *testing.T) {
+	t.Parallel()
 	p, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -367,6 +369,7 @@ func TestParseRejectsIncompleteAgentPin(t *testing.T) {
 }
 
 func TestTargetFor(t *testing.T) {
+	t.Parallel()
 	if got, ok := TargetFor("windows", "arm64"); !ok || got != TargetWindowsARM64 {
 		t.Fatalf("TargetFor(windows, arm64) = %q, %v", got, ok)
 	}
@@ -378,6 +381,7 @@ func TestTargetFor(t *testing.T) {
 // Every release target that a vendor supports has a native agent package in
 // the lockfile, because the installer verifies it before it reuses a cache.
 func TestNativePackagesCoverEverySupportedTarget(t *testing.T) {
+	t.Parallel()
 	p, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -409,6 +413,7 @@ func TestNativePackagesCoverEverySupportedTarget(t *testing.T) {
 }
 
 func TestNativePackagesSelectByPlatformAndCPU(t *testing.T) {
+	t.Parallel()
 	lock := []byte(`{"packages": {
   "": {"version": "1.0.0"},
   "node_modules/adapter": {"version": "1.0.0"},

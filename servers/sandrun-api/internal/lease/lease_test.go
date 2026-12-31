@@ -103,6 +103,7 @@ func lossBlockedOnOwnershipLock() bool {
 
 // TestWhileHeldRunsOnlyWhileHeld checks that fn is not run without the lease.
 func TestWhileHeldRunsOnlyWhileHeld(t *testing.T) {
+	t.Parallel()
 	l, _ := newTestLease()
 	ran := false
 	if l.WhileHeld(func() { ran = true }) || ran {
@@ -122,7 +123,7 @@ func TestWhileHeldRunsOnlyWhileHeld(t *testing.T) {
 // TestWhileHeldSerializesWithLoss checks that the loss transition waits for
 // a running fn and runs OnLose only after it, so OnLose sees the effects of
 // fn, and that a call after the transition does not run fn.
-func TestWhileHeldSerializesWithLoss(t *testing.T) {
+func TestWhileHeldSerializesWithLoss(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	const waitTimeout = 5 * time.Second
 
 	l, lost := newTestLease()
@@ -229,6 +230,7 @@ func TestWhileHeldSerializesWithLoss(t *testing.T) {
 // expiry without the watcher or a renewal result, and that a result that
 // arrives after the expiry neither extends nor restores it.
 func TestHeldEndsAtConfirmedExpiry(t *testing.T) {
+	t.Parallel()
 	clock := newTestClock()
 	l, lost := newTestLease()
 	l.DeadlineNow = clock.Now
@@ -267,6 +269,7 @@ func TestHeldEndsAtConfirmedExpiry(t *testing.T) {
 // the lease and runs OnLose once, another instance takes the lease, and the
 // late success of the blocked renewal cannot reactivate the lost ownership.
 func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
+	t.Parallel()
 	if err := runBlockedRenewalScenario(t, checkpointTimeout); err != nil {
 		t.Fatal(err)
 	}
@@ -459,6 +462,7 @@ func (w watchedLease) componentContext(t *testing.T) context.Context {
 }
 
 func TestWatcherReschedulesForConfirmedAcquisition(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := newWatchedLease(t)
 		for period := int32(1); period <= 2; period++ {
@@ -495,6 +499,7 @@ func TestWatcherReschedulesForConfirmedAcquisition(t *testing.T) {
 }
 
 func TestWatcherReschedulesForConfirmedRenewal(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := newWatchedLease(t)
 		go w.lease.renewOnce(t.Context())
@@ -532,6 +537,7 @@ func TestWatcherReschedulesForConfirmedRenewal(t *testing.T) {
 }
 
 func TestWaitIgnoresExpiredAcquisition(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		clock := newTestClock()
 		l, lost := newTestLease()
@@ -568,6 +574,7 @@ func TestWaitIgnoresExpiredAcquisition(t *testing.T) {
 }
 
 func TestWaitEndsDuringExpiryCleanup(t *testing.T) {
+	t.Parallel()
 	for _, wantErr := range []error{context.Canceled, context.DeadlineExceeded} {
 		t.Run(wantErr.Error(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -609,6 +616,7 @@ func TestWaitEndsDuringExpiryCleanup(t *testing.T) {
 }
 
 func TestWaitSharesExpiryWhileTransitionIsBlocked(t *testing.T) {
+	t.Parallel()
 	clock := newTestClock()
 	expireAt := clock.Now().Add(TTL)
 	l, lost := newTestLease()
@@ -737,6 +745,7 @@ func TestWaitSharesExpiryWhileTransitionIsBlocked(t *testing.T) {
 }
 
 func TestExpiryRequestRechecksPeriodAndDeadline(t *testing.T) {
+	t.Parallel()
 	clock := newTestClock()
 	l, lost := newTestLease()
 	l.DeadlineNow = clock.Now
@@ -787,6 +796,7 @@ func TestExpiryRequestRechecksPeriodAndDeadline(t *testing.T) {
 }
 
 func TestWaitRechecksOwnershipAfterWake(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		l, _ := newTestLease()
 		l.init()
@@ -838,6 +848,7 @@ func checkAcquireDeadline(deadline, expireAt time.Time, tolerance time.Duration)
 // then, and the loss transition runs OnLose right after it instead of after
 // the full I/O timeout.
 func TestLeaseAcquireCallbackBoundedByExpiry(t *testing.T) {
+	t.Parallel()
 	l, lost := newTestLease()
 	var expireAt, deadline time.Time
 	var hasDeadline bool
@@ -1169,7 +1180,7 @@ func goroutineBlockedIn(fn string) bool {
 // OnLose of the previous period) starts no ownership period and runs no
 // OnAcquire when Run is canceled meanwhile, and that the shutdown release
 // still deletes the row that the acquisition wrote.
-func TestLeaseRunCancelWhileAcquisitionWaitsForTransition(t *testing.T) {
+func TestLeaseRunCancelWhileAcquisitionWaitsForTransition(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	database := dbtest.New(t)
 	var acquired atomic.Int32
 	l := &Lease{
@@ -1225,6 +1236,7 @@ func TestLeaseRunCancelWhileAcquisitionWaitsForTransition(t *testing.T) {
 // moves the expiry, so the instance still holds the lease after the first
 // deadline passed.
 func TestLeaseRenewalExtendsOwnership(t *testing.T) {
+	t.Parallel()
 	database := dbtest.New(t)
 	clock := newTestClock()
 	var lost atomic.Int32
@@ -1259,6 +1271,7 @@ func TestLeaseRenewalExtendsOwnership(t *testing.T) {
 // once: OnLose runs once, the row is deleted and another instance takes it
 // without waiting for the TTL.
 func TestLeaseReleaseDrain(t *testing.T) {
+	t.Parallel()
 	database := dbtest.New(t)
 	var lost atomic.Int32
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -1489,6 +1502,7 @@ func awaitLeaseEvent(t *testing.T, event <-chan struct{}, description string) {
 // late write would follow the deletion and block the next instance until the
 // TTL ends.
 func TestLeaseReleaseWaitsForRenewalInFlight(t *testing.T) {
+	t.Parallel()
 	database := dbtest.New(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	a := &Lease{DB: database, InstanceID: "a", Logger: logger,
@@ -1588,6 +1602,7 @@ func TestLeaseReleaseWaitsForRenewalInFlight(t *testing.T) {
 // renewal call that does not finish within the drain grace, and still
 // releases the lease.
 func TestLeaseReleaseBoundsRenewalInFlight(t *testing.T) {
+	t.Parallel()
 	database := dbtest.New(t)
 	var lost atomic.Int32
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -1645,6 +1660,7 @@ func TestLeaseReleaseBoundsRenewalInFlight(t *testing.T) {
 // confirmed (the call failed or was canceled), without OnLose, and that
 // another holder takes the lease at once.
 func TestLeaseReleaseAfterUncertainAcquisition(t *testing.T) {
+	t.Parallel()
 	database := dbtest.New(t)
 	var lost atomic.Int32
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -1678,6 +1694,7 @@ func TestLeaseReleaseAfterUncertainAcquisition(t *testing.T) {
 // TestLeaseReleaseKeepsOtherHolderRow checks that a drain of an instance that
 // does not own the lease leaves the row of the current holder.
 func TestLeaseReleaseKeepsOtherHolderRow(t *testing.T) {
+	t.Parallel()
 	database := dbtest.New(t)
 	var lost atomic.Int32
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -1719,6 +1736,7 @@ func newRenewTestLease(next func() (bool, error)) (*Lease, *testClock, *atomic.I
 // renewal does not end ownership, that ownership still ends at the
 // unchanged confirmed expiry, and that a later success moves the expiry.
 func TestRenewalErrorKeepsLeaseUntilConfirmedExpiry(t *testing.T) {
+	t.Parallel()
 	fail := true
 	l, clock, lost, logs := newRenewTestLease(func() (bool, error) {
 		if fail {
@@ -1772,6 +1790,7 @@ func TestRenewalErrorKeepsLeaseUntilConfirmedExpiry(t *testing.T) {
 // TestRenewalRefusalLosesLeaseAtOnce checks that a definitive (false, nil)
 // refusal still ends ownership immediately and is not a renewal failure.
 func TestRenewalRefusalLosesLeaseAtOnce(t *testing.T) {
+	t.Parallel()
 	l, clock, lost, logs := newRenewTestLease(func() (bool, error) { return false, nil })
 	acquireFor(t, l, clock.Now().Add(TTL))
 	clock.Advance(RenewInterval)
@@ -1787,6 +1806,7 @@ func TestRenewalRefusalLosesLeaseAtOnce(t *testing.T) {
 // TestRenewalErrorWhileNotHeldChangesNothing checks that a failed
 // acquisition attempt leaves the lease unheld and runs no callback.
 func TestRenewalErrorWhileNotHeldChangesNothing(t *testing.T) {
+	t.Parallel()
 	l, _, lost, logs := newRenewTestLease(func() (bool, error) { return false, errors.New("down") })
 	l.renewOnce(context.Background())
 	if l.Held() || lost.Load() != 0 {

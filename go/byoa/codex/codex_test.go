@@ -220,7 +220,7 @@ func newDriver(t *testing.T) *Driver {
 	return d
 }
 
-func TestProcessLogHasVersion(t *testing.T) {
+func TestProcessLogHasVersion(t *testing.T) { //nolint:paralleltest // Not parallel: byoatest.Use changes the process environment.
 	var log byoatest.ProcessLog
 	d := New(byoatest.Use(t, "codex"), log.Log())
 	t.Cleanup(d.Close)
@@ -251,7 +251,7 @@ func TestStatus(t *testing.T) {
 	}
 }
 
-func TestLogin(t *testing.T) {
+func TestLogin(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
 	d := newDriver(t)
 	var progress []*byoav1.LoginProgress
 	collect := func(p *byoav1.LoginProgress) { progress = append(progress, p) }
@@ -268,7 +268,7 @@ func TestLogin(t *testing.T) {
 	}
 }
 
-func TestRunEvents(t *testing.T) {
+func TestRunEvents(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
 	result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "work"}, nil)
 	if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
 		t.Fatal(result.Outcome, result.Err)
@@ -284,7 +284,7 @@ func TestRunEvents(t *testing.T) {
 	)
 }
 
-func TestRunSendsAllSettings(t *testing.T) {
+func TestRunSendsAllSettings(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
 	d := newDriver(t)
 	ask := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "settings", Directory: "/work", SessionID: "thread"}, nil)
 	if len(ask.Events) != 2 || ask.Events[0] != "started thread default-model" {
@@ -303,7 +303,7 @@ func TestRunSendsAllSettings(t *testing.T) {
 	}
 }
 
-func TestRunPermissionShowsRequestedAccess(t *testing.T) {
+func TestRunPermissionShowsRequestedAccess(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
 	result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "permissions"}, func(string) string { return "decline" })
 	if result.Err != nil {
 		t.Fatal(result.Err)
@@ -317,7 +317,7 @@ func TestRunPermissionShowsRequestedAccess(t *testing.T) {
 	}
 }
 
-func TestRunPermissionPreservesRequestedAccessBeforeReason(t *testing.T) {
+func TestRunPermissionPreservesRequestedAccessBeforeReason(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
 	const prefix = `permission p OTHER UNSPECIFIED "Use additional permissions" reason=Requested access: network, write /data, read {"kind":"root"}` +
 		"\n\nSave the output."
 	const permissions = `{"fileSystem":{"entries":[{"access":"write","path":{"path":"/data","type":"path"}},{"access":"read","path":{"type":"special","value":{"kind":"root"}}}],"write":["/data"]},"network":{"enabled":true}}`
@@ -343,7 +343,7 @@ func TestRunPermissionPreservesRequestedAccessBeforeReason(t *testing.T) {
 	}
 }
 
-func TestRunPermissionOverLimitGrantsNothing(t *testing.T) {
+func TestRunPermissionOverLimitGrantsNothing(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
 	result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "permissions over limit"}, func(text string) string {
 		if strings.HasPrefix(text, "permission ") {
 			t.Error("oversized access list prompted for approval")
@@ -359,7 +359,7 @@ func TestRunPermissionOverLimitGrantsNothing(t *testing.T) {
 	result.Expect(t, "started thread new-model", `message answer "{\"permissions\":{},\"scope\":\"turn\"}"`)
 }
 
-func TestRunEndsSubscription(t *testing.T) {
+func TestRunEndsSubscription(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
 	d := newDriver(t)
 	for _, want := range []string{`message a "0"`, `message a "1"`} {
 		if result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "subscriptions"}, nil); len(result.Events) != 2 || result.Events[1] != want {
@@ -368,7 +368,7 @@ func TestRunEndsSubscription(t *testing.T) {
 	}
 }
 
-func TestRunPermission(t *testing.T) {
+func TestRunPermission(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
 	request := `permission c EXECUTE UNSPECIFIED "rm a" reason=why [accept:ALLOW_ONCE:Allow once] ` +
 		`[rule-1:ALLOW_ALWAYS:Always allow commands that start with "rm"] [cancel:REJECT_ONCE:Reject and stop]`
 	for _, test := range []struct {
@@ -389,7 +389,7 @@ func TestRunPermission(t *testing.T) {
 	}
 }
 
-func TestRunCommandApprovalShowsRequestedCommand(t *testing.T) {
+func TestRunCommandApprovalShowsRequestedCommand(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
 	const options = " [accept:ALLOW_ONCE:Allow once] [decline:REJECT_ONCE:Reject]"
 	for _, test := range []struct {
 		prompt, option, tool, permission string
@@ -417,6 +417,7 @@ func TestRunCommandApprovalShowsRequestedCommand(t *testing.T) {
 }
 
 func TestRuleLabel(t *testing.T) {
+	t.Parallel()
 	if got := ruleLabel([]string{"/bin/zsh", "-lc", "echo hi"}); got != "Always allow this command" {
 		t.Error(got)
 	}
@@ -424,7 +425,7 @@ func TestRuleLabel(t *testing.T) {
 
 // A later turn uses a subagent without a new announcement, also after byoa
 // replaced the process.
-func TestRunPermissionOfKnownSubagent(t *testing.T) {
+func TestRunPermissionOfKnownSubagent(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
 	d := newDriver(t)
 	for _, prompt := range []string{"known subagent", "subagent", "known subagent"} {
 		result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: prompt}, func(string) string { return "accept" })
@@ -437,6 +438,7 @@ func TestRunPermissionOfKnownSubagent(t *testing.T) {
 // A subagent can outlive the run that started it. Its late request must not
 // reach an unrelated run.
 func TestTurnOfSubagentOfEndedRun(t *testing.T) {
+	t.Parallel()
 	ended, other, third := &turn{}, &turn{}, &turn{}
 	newClient := func(turns map[string]*turn) *client {
 		return &client{
@@ -470,7 +472,7 @@ func TestTurnOfSubagentOfEndedRun(t *testing.T) {
 
 // The request of a subagent of an ended run must not reach another run, whose
 // user would see the wrong command, or whose auto-approval would allow it.
-func TestRunRejectsLateRequestOfSubagent(t *testing.T) {
+func TestRunRejectsLateRequestOfSubagent(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
 	d := newDriver(t)
 	first := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "orphan"}, nil)
 	if first.Err != nil || first.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
@@ -490,7 +492,7 @@ func TestRunRejectsLateRequestOfSubagent(t *testing.T) {
 	}
 }
 
-func TestRunWithdrawnPermission(t *testing.T) {
+func TestRunWithdrawnPermission(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
 	d := newDriver(t)
 	for _, prompt := range []string{"withdraw", "withdraw subagent"} {
 		result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: prompt}, nil)
@@ -500,7 +502,7 @@ func TestRunWithdrawnPermission(t *testing.T) {
 	}
 }
 
-func TestRunErrors(t *testing.T) {
+func TestRunErrors(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
 	d := newDriver(t)
 	for prompt, want := range map[string]byoav1.ErrorCode{
 		"limit":        byoav1.ErrorCode_ERROR_CODE_USAGE_LIMIT_REACHED,
@@ -524,7 +526,7 @@ func TestRunErrors(t *testing.T) {
 }
 
 // A turn without a known ID cannot be interrupted, so its process must end.
-func TestRunWithoutTurnIDStopsProcess(t *testing.T) {
+func TestRunWithoutTurnIDStopsProcess(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
 	for name, limit := range map[string]func(*Driver, context.CancelFunc){
 		"timeout": func(d *Driver, _ context.CancelFunc) { d.startTimeout = 50 * time.Millisecond },
 		"cancel": func(d *Driver, cancel context.CancelFunc) {
@@ -555,7 +557,7 @@ func TestRunWithoutTurnIDStopsProcess(t *testing.T) {
 	}
 }
 
-func TestRunCancelKeepsProcess(t *testing.T) {
+func TestRunCancelKeepsProcess(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
 	d := newDriver(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	result := byoatest.Execute(ctx, d, agent.RunRequest{Prompt: "approve"}, func(text string) string {

@@ -101,6 +101,7 @@ func TestFilterRunRecoversFromInterfaceAddressReadFailures(t *testing.T) {
 }
 
 func TestFilter(t *testing.T) {
+	t.Parallel()
 	f := NewFilter(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	public := netip.MustParseAddr("8.8.8.8")
 	if f.Allows(public) {
@@ -150,6 +151,7 @@ func TestFilter(t *testing.T) {
 // Changed signals a refresh that changes what Allows accepts and stays quiet
 // for a refresh that does not.
 func TestFilterChangedSignalsDecisionChanges(t *testing.T) {
+	t.Parallel()
 	f := NewFilter(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	routes := []Route{{Prefix: pfx("0.0.0.0/0"), Interface: "en0"}}
 	onLink := []netip.Prefix{pfx("198.51.100.7/24")}

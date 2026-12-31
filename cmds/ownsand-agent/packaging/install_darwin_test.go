@@ -16,6 +16,7 @@ import (
 // Redirect all installation paths and replace the administrator tools in
 // this test's private copy. Production has no test path or PATH override.
 func TestPostinstallAdoptsServiceAndPreservesState(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("this test runs without privileges")
 	}

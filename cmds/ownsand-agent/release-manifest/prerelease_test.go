@@ -12,7 +12,7 @@ import (
 // The tool refuses a malformed pre-release version, and a manifest whose
 // revoked_versions or releases hold one, so that such an entry cannot sit in
 // a signed manifest and be compared equal to a valid version.
-func TestMalformedPreReleaseVersionsAreRefused(t *testing.T) {
+func TestMalformedPreReleaseVersionsAreRefused(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	sha := strings.Repeat("a", 64)
 	for _, v := range []string{"1.2.3-rc.", "1.2.3-.rc", "1.2.3-rc.01", "1.2.3-rc_1"} {
 		revoked := `{"schema":1,"sequence":1,"releases":[],"revoked_versions":["` + v + `"]}`

@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-func TestKillDescendantsDiscardsGroupsWhenSupervisorExitsDuringListing(t *testing.T) {
+func TestKillDescendantsDiscardsGroupsWhenSupervisorExitsDuringListing(t *testing.T) { //nolint:paralleltest // Not parallel: replaces getProcessGroup.
 	host := useHostModel(t)
 	host.startWorkers()
 	v := &vm{helper: helperProcess{pid: modelHelper}, exited: make(chan struct{}), completed: make(chan struct{})}
@@ -85,7 +85,7 @@ func (h *hostModel) startWorkers() {
 
 // A lifecycle signal after the discovery reaches a worker group only while the
 // group ID still names a group of the sandbox.
-func TestSignalSandboxGroupsVerifiesGroupIdentity(t *testing.T) {
+func TestSignalSandboxGroupsVerifiesGroupIdentity(t *testing.T) { //nolint:paralleltest // Not parallel: replaces getProcessGroup.
 	cases := []struct {
 		name   string
 		change func(h *hostModel)
@@ -132,7 +132,7 @@ func TestSignalSandboxGroupsVerifiesGroupIdentity(t *testing.T) {
 
 // The stop confirmation does not wait for, or stop again, an unrelated group
 // that took over the ID of an exited worker group.
-func TestPendingWorkerIgnoresReusedGroupID(t *testing.T) {
+func TestPendingWorkerIgnoresReusedGroupID(t *testing.T) { //nolint:paralleltest // Not parallel: replaces getProcessGroup.
 	h := useHostModel(t)
 	h.procs = []process{{pid: modelWorker, ppid: 1, pgid: modelWorkerGroup}}
 	h.sessions = map[int]int{modelWorker: modelWorker}
@@ -164,7 +164,7 @@ func (h *hostModel) startWorkerBehindHiddenParent(shellSession int) {
 // Cleanup signals a worker in a session of its own when the session of the
 // helper confirms its unreadable parent, and it leaves the worker of an
 // unrelated parent alone.
-func TestSignalSandboxGroupsReachesWorkerBehindHiddenParent(t *testing.T) {
+func TestSignalSandboxGroupsReachesWorkerBehindHiddenParent(t *testing.T) { //nolint:paralleltest // Not parallel: replaces getProcessGroup.
 	cases := []struct {
 		name         string
 		shellSession int
@@ -205,7 +205,7 @@ const modelLeaver = 900004
 // A stopped leader of a worker group proves that the group belongs to the
 // sandbox. Another member of the group that was reparented to another process
 // and has no ancestry to the helper still has to stop.
-func TestPendingWorkerChecksEveryMemberOfOwnedGroup(t *testing.T) {
+func TestPendingWorkerChecksEveryMemberOfOwnedGroup(t *testing.T) { //nolint:paralleltest // Not parallel: replaces getProcessGroup.
 	setup := func(t *testing.T) (*hostModel, *vm, map[int]bool) {
 		h := useHostModel(t)
 		h.procs = []process{

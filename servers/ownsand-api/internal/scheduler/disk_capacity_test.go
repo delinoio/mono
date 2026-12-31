@@ -15,6 +15,7 @@ import (
 // sample of linuxDevice (100 GiB) stays large enough in every case, so only
 // the logical disk limit decides.
 func TestDiskCapacityCheck(t *testing.T) {
+	t.Parallel()
 	const limit = 50
 	for _, tc := range []struct {
 		name      string

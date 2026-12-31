@@ -24,6 +24,7 @@ import (
 )
 
 func TestInputsAreDeliveredAtMostOnce(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	var logs syncBuffer
 	h.cfg.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
@@ -200,6 +201,7 @@ func TestShutdownStopsAdmissionDuringInboxScan(t *testing.T) {
 }
 
 func TestInputsAreHandledInInputIDOrder(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	// Write the files before the bridge starts, newest ID first.
 	var ids []string
@@ -247,6 +249,7 @@ func awaitInitialInboxScan(h *harness) int {
 }
 
 func TestInboxNotificationsDeliverInputs(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	// Without notifications the bridge would not read the inbox again
 	// after its first read.
@@ -263,6 +266,7 @@ func TestInboxNotificationsDeliverInputs(t *testing.T) {
 }
 
 func TestInboxRecoversAfterTheWatchedDirectoryIsReplaced(t *testing.T) {
+	t.Parallel()
 	// Workaround scope: Windows only. The directory watch there follows the
 	// renamed directory and reports no event, so only the regular scan
 	// finds the input in the new directory (see
@@ -299,6 +303,7 @@ func TestInboxRecoversAfterTheWatchedDirectoryIsReplaced(t *testing.T) {
 }
 
 func TestInboxWithoutNotificationsMissesInputsAfterTheInitialScan(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.cfg.PollInterval = time.Hour
 	h.cfg.FallbackPollInterval = time.Hour

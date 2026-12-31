@@ -91,6 +91,7 @@ func checkMacOSGeneration(t *testing.T, spec vmruntime.Spec, model []byte, want 
 }
 
 func TestMacOSBaseImageGeneration(t *testing.T) {
+	t.Parallel()
 	testMacOSBaseImageGeneration(t, copyMacOSMarker)
 }
 
@@ -157,6 +158,7 @@ func testMacOSBaseImageGeneration(t *testing.T, copySource func(context.Context,
 }
 
 func TestMacOSBaseImageGenerationRecoveryAndFailedCopy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []string{"failed", "canceled"} {
 		t.Run(tc, func(t *testing.T) {
 			root := t.TempDir()
@@ -222,6 +224,7 @@ func linkMacOSStorage(t *testing.T, dir, name string) {
 }
 
 func TestMacOSBaseImageRejectsLinkedStorage(t *testing.T) {
+	t.Parallel()
 	testMacOSBaseImageRejectsLinkedStorage(t, copyMacOSMarker)
 }
 
@@ -274,6 +277,7 @@ func testMacOSBaseImageRejectsLinkedStorage(t *testing.T, copySource func(contex
 }
 
 func TestMacOSDiskPreparationUsesOnlySnapshotInputs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	base := filepath.Join(root, images.MacOSDir)
 	snapshot := filepath.Join(root, "snapshot")
@@ -443,6 +447,7 @@ func TestProbeMacOSImageCancellationNeverReportsMissingImage(t *testing.T) {
 // an unsupported resource before the sandbox directory exists, and a request
 // at or above the capacity prepares the snapshot copies.
 func TestMacOSSnapshotRejectsRequestBelowDiskCapacity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	snapshot := filepath.Join(root, "snapshot")
 	writeMacOSGeneration(t, snapshot, "A", 1, 2048, 2)

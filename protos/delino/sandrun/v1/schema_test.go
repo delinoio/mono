@@ -20,6 +20,7 @@ const packageName = "delino.sandrun.v1"
 
 // Every enum of the package has a zero value named <ENUM>_UNSPECIFIED.
 func TestEnumsHaveUnspecifiedZeroValue(t *testing.T) {
+	t.Parallel()
 	count := 0
 	protoregistry.GlobalTypes.RangeEnums(func(enum protoreflect.EnumType) bool {
 		descriptor := enum.Descriptor()
@@ -57,6 +58,7 @@ func services(t *testing.T) []protoreflect.ServiceDescriptor {
 // Every public RPC is unary or server-streaming, so browser clients can call
 // it.
 func TestRPCsAreUnaryOrServerStreaming(t *testing.T) {
+	t.Parallel()
 	for _, service := range services(t) {
 		for i := 0; i < service.Methods().Len(); i++ {
 			method := service.Methods().Get(i)
@@ -100,6 +102,7 @@ func isProhibitedResponseField(field protoreflect.FieldDescriptor) bool {
 }
 
 func TestResponseFieldCredentialClassification(t *testing.T) {
+	t.Parallel()
 	// A synthetic message exercises prohibited string fields without exposing
 	// any of them in the public schema.
 	credentials := &descriptorpb.DescriptorProto{Name: proto.String("Credentials")}
@@ -158,6 +161,7 @@ func TestResponseFieldCredentialClassification(t *testing.T) {
 // No response message, or message reachable from one, carries a credential
 // field, except the documented one-time secrets.
 func TestResponsesCarryNoCredentials(t *testing.T) {
+	t.Parallel()
 	seen := map[protoreflect.FullName]bool{}
 	var walk func(protoreflect.MessageDescriptor)
 	walk = func(message protoreflect.MessageDescriptor) {
@@ -184,6 +188,7 @@ func TestResponsesCarryNoCredentials(t *testing.T) {
 
 // Every RPC except the three documented ones takes a singular string organization_id.
 func TestRPCsTakeOrganizationID(t *testing.T) {
+	t.Parallel()
 	for _, service := range services(t) {
 		for i := 0; i < service.Methods().Len(); i++ {
 			if err := validateRPCOrganizationID(service.Methods().Get(i)); err != nil {
@@ -215,6 +220,7 @@ func validateRPCOrganizationID(method protoreflect.MethodDescriptor) error {
 }
 
 func TestAgentIntegrationReservations(t *testing.T) {
+	t.Parallel()
 	if _, err := protoregistry.GlobalFiles.FindDescriptorByName(packageName + ".AgentIntegrationService"); err != protoregistry.NotFound {
 		t.Errorf("lookup of removed AgentIntegrationService returned %v", err)
 	}

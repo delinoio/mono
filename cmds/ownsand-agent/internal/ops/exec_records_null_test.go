@@ -46,6 +46,7 @@ func startDispatcher(t *testing.T, content []byte, now time.Time) ([]byte, error
 }
 
 func TestNewKeepsNullExecRecords(t *testing.T) {
+	t.Parallel()
 	got, err := startDispatcher(t, []byte("null\n"), time.Now())
 	if err == nil || !strings.Contains(err.Error(), "expected an exec record array, got null") {
 		t.Fatalf("start with null exec records: %v", err)
@@ -56,6 +57,7 @@ func TestNewKeepsNullExecRecords(t *testing.T) {
 }
 
 func TestNewStartsWithoutExecRecords(t *testing.T) {
+	t.Parallel()
 	for name, content := range map[string][]byte{"missing file": nil, "empty array": []byte("[]\n")} {
 		t.Run(name, func(t *testing.T) {
 			got, err := startDispatcher(t, content, time.Now())
@@ -67,6 +69,7 @@ func TestNewStartsWithoutExecRecords(t *testing.T) {
 }
 
 func TestNewKeepsRetainedExecRecords(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	content, err := json.Marshal([]map[string]any{
 		{"exec_id": "retained", "id_time": now.Add(-time.Minute)},

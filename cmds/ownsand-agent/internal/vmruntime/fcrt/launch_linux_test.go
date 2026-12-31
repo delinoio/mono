@@ -26,6 +26,7 @@ import (
 )
 
 func TestPrivilegedFirecrackerJail(t *testing.T) {
+	t.Parallel()
 	if os.Args[0] == "/firecracker" {
 		if flag, err := unix.PrctlRetInt(unix.PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0); err != nil || flag != 1 {
 			t.Fatalf("no_new_privs = %d, %v", flag, err)
@@ -91,6 +92,7 @@ func TestPrivilegedFirecrackerJail(t *testing.T) {
 }
 
 func TestJailLaunchIsolation(t *testing.T) {
+	t.Parallel()
 	instance := bareRuntime(Options{})
 	instance.testCommand = nil
 	first := &vm{id: "one", dir: t.TempDir(), network: ownsandv1.NetworkMode_NETWORK_MODE_NONE}
@@ -126,6 +128,7 @@ func TestJailLaunchIsolation(t *testing.T) {
 }
 
 func TestJailSetupFailureNeverStartsDirectly(t *testing.T) {
+	t.Parallel()
 	instance := bareRuntime(Options{Binary: "unresolved"})
 	instance.testCommand = nil
 	instance.launchProcess = func(context.Context, *exec.Cmd) error {
@@ -146,6 +149,7 @@ func TestJailSetupFailureNeverStartsDirectly(t *testing.T) {
 }
 
 func TestJailSocketRejectsSymlink(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	socket := filepath.Join(dir, apiSocket)
 	if err := os.Symlink("/nonexistent", socket); err != nil {
@@ -304,6 +308,7 @@ func (c *fakeChild) whileHeld(t *testing.T, call func() error) error {
 // Scenario 1: stop is inside its group-signal callback when the exit is
 // observed. The destructive wait must not run until the callback returned.
 func TestStopSignalFinishesBeforeTheReaperReaps(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	// The fixture's short stop timeout starts when the signal callback
 	// returns; this test controls the finalization timing, so a delay
@@ -375,6 +380,7 @@ func TestStopSignalFinishesBeforeTheReaperReaps(t *testing.T) {
 // succeeds without a signal. The released identity never reaches the
 // callback; a later launch has its own gate and stays stoppable.
 func TestStopAfterReapingCommitDoesNotSignal(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	const firstStopTimeout = 150 * time.Millisecond
 	f.r.stopTimeout = firstStopTimeout
@@ -453,6 +459,7 @@ func TestStopAfterReapingCommitDoesNotSignal(t *testing.T) {
 // the directory handle and the retry state; after the exit, a retry cleans
 // up without another signal.
 func TestDeleteTrackedLaunchKeepsStateUntilExit(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.r.stopTimeout = 100 * time.Millisecond
 	c := f.fakeLaunch("sb1", 321)
@@ -494,6 +501,7 @@ func TestDeleteTrackedLaunchKeepsStateUntilExit(t *testing.T) {
 // path open; another failure disables group signals, is logged, publishes
 // no completion and never reaps; the recovered observation reaps once.
 func TestObservationErrorsNeitherExitNorReap(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.r.stopTimeout = 100 * time.Millisecond
 	c := f.fakeLaunch("sb1", 321)
@@ -641,6 +649,7 @@ func TestStopRacesRealChildExit(t *testing.T) {
 }
 
 func TestUnprivilegedFirecrackerRequiresJail(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("run as a non-root user")
 	}
@@ -659,6 +668,7 @@ func TestUnprivilegedFirecrackerRequiresJail(t *testing.T) {
 }
 
 func TestMissingJailStopsCreateAndRestore(t *testing.T) {
+	t.Parallel()
 	r := bareRuntime(Options{})
 	r.testCommand = nil
 	r.jailErr = errors.New("missing jail capabilities")

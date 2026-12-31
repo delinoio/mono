@@ -34,6 +34,7 @@ func ageExec(t *testing.T, s *Server, execID string, age time.Duration) {
 }
 
 func TestExecResultRetention(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake guest runs POSIX sh commands")
 	}
@@ -87,6 +88,7 @@ func TestExecResultRetention(t *testing.T) {
 // A retried ExecDevSession must not start the command again when it is the
 // first call after the result expired.
 func TestExecResultRetentionExpiredRetry(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake guest runs POSIX sh commands")
 	}
@@ -109,6 +111,7 @@ func TestExecResultRetentionExpiredRetry(t *testing.T) {
 
 // The retention starts when the command ends, so a running exec never expires.
 func TestExecResultRetentionKeepsRunningExec(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake guest runs POSIX sh commands")
 	}

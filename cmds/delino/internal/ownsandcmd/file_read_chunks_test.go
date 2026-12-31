@@ -11,6 +11,7 @@ import (
 // TestFileReadZeroByteFileSendsNoChunk checks that the relay fake follows the
 // file transfer contract for an empty file: no FileChunk before the end event.
 func TestFileReadZeroByteFileSendsNoChunk(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	const guestPath = "/tmp/empty"
 	r.f.files[guestPath] = []byte{}

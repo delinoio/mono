@@ -20,6 +20,7 @@ func sample(id string) Record {
 }
 
 func TestAttribution(t *testing.T) {
+	t.Parallel()
 	var s State
 	put := func(r Record) {
 		t.Helper()
@@ -94,6 +95,7 @@ func TestAttribution(t *testing.T) {
 }
 
 func TestReconciliation(t *testing.T) {
+	t.Parallel()
 	var s State
 	unknown := sample("b")
 	unknown.Price = Price{}
@@ -162,6 +164,7 @@ func TestReconciliation(t *testing.T) {
 }
 
 func TestPurgeInvalidatesPartialStatement(t *testing.T) {
+	t.Parallel()
 	var s State
 	cutoff := start.Add(time.Hour)
 	for _, id := range []string{"early", "late"} {

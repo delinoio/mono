@@ -31,6 +31,7 @@ func (f organizationListFixture) ListOrganizations(context.Context, *connect.Req
 }
 
 func TestOrgListMarksSelectedUUIDRegardlessOfCase(t *testing.T) {
+	t.Parallel()
 	const selected = "019abcde-1234-7abc-8def-012345abcdef"
 	const other = "019abcde-1234-7abc-8def-012345abcdea"
 	f := newFixture(t)
@@ -92,6 +93,7 @@ func TestOrgListMarksSelectedUUIDRegardlessOfCase(t *testing.T) {
 // role column starts at the same display cell in every row. JSON keeps the
 // original names.
 func TestOrgListAlignsNonEmojiBaseWithPresentationSelector(t *testing.T) {
+	t.Parallel()
 	names := []string{"AAAAAA", "\u2801", "\u2801\ufe0f", "\u2708\ufe0f"}
 	orgs := make([]*sandrunv1.Organization, len(names))
 	for i, name := range names {
@@ -145,6 +147,7 @@ func TestOrgListAlignsNonEmojiBaseWithPresentationSelector(t *testing.T) {
 // 'org use' writes config.json through a synced atomic replace: the file is
 // private on Linux and macOS and no temporary file stays in the directory.
 func TestOrgUseWritesPrivateSettingsWithoutLeftovers(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.ok("", "org", "use", f.org)
 	path := filepath.Join(f.cfg, configFile)
@@ -175,6 +178,7 @@ func TestOrgUseWritesPrivateSettingsWithoutLeftovers(t *testing.T) {
 // An empty organization ID is a usage error in both credential modes. It must
 // not reach the lookup or rewrite config.json; a nonempty ID still saves.
 func TestOrgUseRejectsEmptyID(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"logto", "api-key"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newFixture(t)
@@ -202,6 +206,7 @@ func TestOrgUseRejectsEmptyID(t *testing.T) {
 }
 
 func TestOrgUseAndSettings(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	other := f.srv.AddOrganization("other").GetOrganizationId()
 	seedLink(t, f, f.org)
@@ -246,6 +251,7 @@ func TestOrgUseAndSettings(t *testing.T) {
 // The 'org use' confirmation names the saved default and, when SANDRUN_ORG
 // selects another organization, the one that unflagged commands really use.
 func TestOrgUseReportsActiveOverride(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	other := f.srv.AddOrganization("other").GetOrganizationId()
 	seedLink(t, f, f.org)
@@ -301,6 +307,7 @@ func (f organizationGetFixture) GetOrganization(context.Context, *connect.Reques
 }
 
 func TestOrgSettingsGetOmittedFields(t *testing.T) {
+	t.Parallel()
 	limit := int32(3)
 	for _, tc := range []struct {
 		name       string
@@ -359,6 +366,7 @@ func TestOrgSettingsGetOmittedFields(t *testing.T) {
 // saved organization exist, and it sends no request. An omitted --org still
 // uses the environment, and a nonempty --org wins over it.
 func TestEmptyOrgOverrideIsUsageError(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	if err := os.WriteFile(filepath.Join(f.cfg, configFile), []byte("{\"organization_id\":\"saved-org\"}\n"), 0o600); err != nil {
 		t.Fatal(err)

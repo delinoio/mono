@@ -51,6 +51,7 @@ func releaseAbandonedFIFOOpen(t *testing.T, fifo string) {
 }
 
 func TestFileWriteFIFOWithoutWriterEndsOnCancel(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	fifo := makeFIFO(t)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -107,6 +108,7 @@ func TestFileWriteFIFOWithoutWriterEndsOnCancel(t *testing.T) {
 }
 
 func TestFileWriteFIFOWithStalledWriterEndsOnCancel(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		data string
@@ -161,6 +163,7 @@ func TestFileWriteFIFOWithStalledWriterEndsOnCancel(t *testing.T) {
 }
 
 func TestFileWriteFIFOWithWriterSendsBytes(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	fifo := makeFIFO(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

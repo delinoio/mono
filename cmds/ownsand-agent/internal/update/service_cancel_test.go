@@ -15,6 +15,7 @@ import (
 )
 
 func TestServiceCancellationBeforeInstallAdmission(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"before run", "during idle check"} {
 		t.Run(name, func(t *testing.T) {
 			r := newRelease(t, nil)
@@ -65,6 +66,7 @@ func TestServiceCancellationBeforeInstallAdmission(t *testing.T) {
 }
 
 func TestServiceCancellationDrainsAdmittedInstall(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	u, _, restarts := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 	if err := update(u, "1.1.0", false); err != nil {

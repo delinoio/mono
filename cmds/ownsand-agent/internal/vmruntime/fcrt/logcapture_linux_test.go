@@ -114,6 +114,7 @@ const guestSyncMissingStatusError = "the command exited without a status"
 // ends before any exit event logs a different error, and a zero exit logs no
 // warning. In every case the runtime flushes before it sends the pause.
 func TestPauseLogsGuestSyncWithoutExitStatus(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// omitExitStatus and endStreamEarly configure the fake guest.

@@ -17,6 +17,7 @@ import (
 )
 
 func TestEncryptedRotation(t *testing.T) {
+	t.Parallel()
 	key := bytes.Repeat([]byte{1}, 32)
 	c, err := Seal(key, "w", "id", "", "private-value", "")
 	if err != nil {
@@ -96,7 +97,7 @@ func response(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}
 }
 
-func TestResolveAndDeliver(t *testing.T) {
+func TestResolveAndDeliver(t *testing.T) { //nolint:paralleltest // Not parallel: configure changes the process environment.
 	for _, tc := range []struct {
 		store                                            store
 		method, readPath, writePath, readBody, writeBody string
@@ -203,7 +204,7 @@ func TestResolveAndDeliver(t *testing.T) {
 	}
 }
 
-func TestFailedRefreshHasNoFallback(t *testing.T) {
+func TestFailedRefreshHasNoFallback(t *testing.T) { //nolint:paralleltest // Not parallel: configure changes the process environment.
 	s := store{Workspace: "w", Ref: "read", Purpose: provider, Origin: testOrigin, Backend: infisical, Project: "proj", Environment: "prod", Endpoint: "https://store.test", Secret: "source", TokenEnv: "STORE_TEST_TOKEN"}
 	configure(t, s)
 	key := make([]byte, 32)
@@ -272,7 +273,7 @@ func TestFailedRefreshHasNoFallback(t *testing.T) {
 	}
 }
 
-func TestProviderOriginBinding(t *testing.T) {
+func TestProviderOriginBinding(t *testing.T) { //nolint:paralleltest // Not parallel: configure changes the process environment.
 	approved := store{Workspace: "w", Ref: "read", Purpose: provider, Origin: testOrigin, Backend: infisical, Project: "proj", Environment: "prod", Endpoint: "https://store.test", Secret: "source", TokenEnv: "STORE_TEST_TOKEN"}
 	configure(t, approved)
 	lookups := 0
@@ -360,6 +361,7 @@ func TestProviderOriginBinding(t *testing.T) {
 }
 
 func TestInvalidBackendResponses(t *testing.T) {
+	t.Parallel()
 	for b, body := range map[backend]string{
 		vault:     `{"data":{"data":{"key":"deleted"},"metadata":{"destroyed":true}}}`,
 		infisical: `{"secret":{"secretKey":"other","secretValue":"mismatch"}}`,

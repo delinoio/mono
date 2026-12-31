@@ -27,12 +27,13 @@ import (
 // not cover a host reboot. OWNSAND_HV_TEST_STATE_DIR keeps the agent state and
 // the console logs, as for the Linux lifecycle test.
 func TestHyperVMemoryStatePause(t *testing.T) {
+	t.Parallel()
 	kernel, rootfs := os.Getenv(envKernel), os.Getenv(envLifecycleRootfs)
 	if kernel == "" || rootfs == "" {
 		t.Skipf("set %s and %s to run the Hyper-V memory-state pause test", envKernel, envLifecycleRootfs)
 	}
 	vmsDir := t.TempDir()
-	if dir := os.Getenv(envStateDir); dir != "" {
+	if dir := lockRetainedStateDir(t); dir != "" {
 		st, err := store.Open(dir)
 		if err != nil {
 			t.Fatal(err)

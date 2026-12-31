@@ -96,6 +96,7 @@ func lockEnrollment(t *testing.T, s *Store) func() {
 }
 
 func TestEnrollmentLockRejectsEndedContext(t *testing.T) {
+	t.Parallel()
 	s := openStore(t, t.TempDir())
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -117,6 +118,7 @@ func TestEnrollmentLockRejectsEndedContext(t *testing.T) {
 }
 
 func TestEnrollmentLockReleasesAcquisitionAfterCancellation(t *testing.T) {
+	t.Parallel()
 	s := openStore(t, t.TempDir())
 	releaseHolder := lockEnrollment(t, s)
 	defer releaseHolder()
@@ -156,6 +158,7 @@ func TestEnrollmentLockReleasesAcquisitionAfterCancellation(t *testing.T) {
 // context ended keeps both promised identities and the filesystem error, and
 // the same error with an active context stays a plain filesystem failure.
 func TestEnrollmentLockErrorsAfterContextEnds(t *testing.T) {
+	t.Parallel()
 	errFS := errors.New("filesystem failure")
 	tryFails := func(end func()) func(*os.File, lockfile.Mode) (bool, error) {
 		return func(*os.File, lockfile.Mode) (bool, error) {
@@ -235,6 +238,7 @@ type deadlineBeforeSignal struct {
 func (c deadlineBeforeSignal) Deadline() (time.Time, bool) { return c.deadline, true }
 
 func TestEnrollmentLockChecksDeadlineBeforeRetry(t *testing.T) {
+	t.Parallel()
 	s := openStore(t, t.TempDir())
 	releaseHolder := lockEnrollment(t, s)
 	defer releaseHolder()
@@ -266,6 +270,7 @@ func TestEnrollmentLockChecksDeadlineBeforeRetry(t *testing.T) {
 // another Store value on the same directory until it is released, that
 // unlock is idempotent, and that another directory is independent.
 func TestEnrollmentLockExcludesOtherStores(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	first, second := openStore(t, dir), openStore(t, dir)
 	other := openStore(t, t.TempDir())
@@ -300,6 +305,7 @@ func (c *enrollmentWaitContext) Done() <-chan struct{} {
 // TestEnrollmentLockWaitsForRelease checks that a waiting attempt takes the
 // lock once the holder releases it.
 func TestEnrollmentLockWaitsForRelease(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	first, second := openStore(t, dir), openStore(t, dir)
 	releaseHolder := lockEnrollment(t, first)
@@ -337,6 +343,7 @@ func TestEnrollmentLockWaitsForRelease(t *testing.T) {
 // TestEnrollmentLockFileMode checks that the lock file is private where the
 // platform has file modes.
 func TestEnrollmentLockFileMode(t *testing.T) {
+	t.Parallel()
 	s := openStore(t, t.TempDir())
 	defer lockEnrollment(t, s)()
 	info, err := os.Stat(s.Path(EnrollmentLockFile))
@@ -352,6 +359,7 @@ func TestEnrollmentLockFileMode(t *testing.T) {
 // of the directory in lockHelperDirEnv, prints "locked", and holds it until
 // its standard input closes.
 func TestEnrollmentLockHelperProcess(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv(lockHelperDirEnv)
 	if dir == "" {
 		t.Skip("helper process of TestEnrollmentLockAcrossProcesses")
@@ -377,6 +385,7 @@ func TestEnrollmentLockHelperProcess(t *testing.T) {
 // it, and the parent takes it after the child exits. It runs on every
 // platform, so it covers LockFileEx on Windows.
 func TestEnrollmentLockAcrossProcesses(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s := openStore(t, dir)
 
@@ -387,6 +396,7 @@ func TestEnrollmentLockAcrossProcesses(t *testing.T) {
 }
 
 func TestImageBuildLockAcrossProcesses(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	dir := filepath.Join(t.TempDir(), "fresh")
 	release := holdEnrollmentInChild(t, dir, "yes")

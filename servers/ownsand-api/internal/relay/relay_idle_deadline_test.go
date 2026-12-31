@@ -100,6 +100,7 @@ func requireOpenFor(t *testing.T, c *Conn, d time.Duration) {
 }
 
 func TestIdleClosesAtLastReceivePlusIdleTimeout(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		c, deliver, closedAfter := idleDeadlineConn(t)
 		time.Sleep(time.Second)
@@ -121,6 +122,7 @@ func TestIdleClosesAtLastReceivePlusIdleTimeout(t *testing.T) {
 }
 
 func TestIdleDeadlineRenewedByTimelyFrame(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		c, deliver, closedAfter := idleDeadlineConn(t)
 		time.Sleep(time.Second)

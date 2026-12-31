@@ -10,6 +10,7 @@ import (
 )
 
 func TestUnrequestedModeReportPreservesPermissionMode(t *testing.T) {
+	t.Parallel()
 	c := new(Collector)
 	tx := &sessions.Tx{Session: &sessions.Session{
 		PermissionMode: pb.PermissionMode_PERMISSION_MODE_ASK,

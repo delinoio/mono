@@ -44,6 +44,7 @@ func walkPages(rpc string, maxPages int, listPage func(token string) (string, er
 }
 
 func TestOrganizationLifecycleAndPagination(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t)
 	ctx := context.Background()
 	alice := env.User("alice")
@@ -313,6 +314,7 @@ func TestUpdateOrganizationSettingsReauthorizesUnderLock(t *testing.T) {
 }
 
 func TestInvitationsAndMembers(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t)
 	ctx := context.Background()
 	org := env.NewOrg("alice")
@@ -458,6 +460,7 @@ func TestInvitationsAndMembers(t *testing.T) {
 }
 
 func TestListInvitationsUsesOneCutoff(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t)
 	org := env.NewOrg("alice")
 	ctx := auth.WithPrincipal(context.Background(), auth.Principal{Kind: auth.PrincipalUser, UserID: org.Owner})
@@ -504,6 +507,7 @@ func TestListInvitationsUsesOneCutoff(t *testing.T) {
 }
 
 func TestListInvitationsPaginatesOnlyPendingInvitations(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t)
 	ctx := context.Background()
 	org := env.NewOrg("alice")
@@ -573,6 +577,7 @@ func TestListInvitationsPaginatesOnlyPendingInvitations(t *testing.T) {
 }
 
 func TestAuditEventsNewestFirst(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t)
 	ctx := context.Background()
 	org := env.NewOrg("alice")
@@ -616,6 +621,7 @@ func TestAuditEventsNewestFirst(t *testing.T) {
 }
 
 func TestAuditEventPaginationByCreationTime(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t)
 	ctx := context.Background()
 	org := env.NewOrg("alice")
@@ -708,6 +714,7 @@ func TestAuditEventPaginationByCreationTime(t *testing.T) {
 
 // TestRequestSizeLimit checks that an oversized message is rejected.
 func TestRequestSizeLimit(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t)
 	_, err := env.User("alice").Organization.CreateOrganization(context.Background(), connect.NewRequest(&sandrunv1.CreateOrganizationRequest{Name: strings.Repeat("x", api.MaxRequestBytes+1)}))
 	wantCode(t, "oversized", err, connect.CodeResourceExhausted)
@@ -716,6 +723,7 @@ func TestRequestSizeLimit(t *testing.T) {
 // An admin's change of its own role that overlaps its demotion must not
 // restore the admin role.
 func TestSelfRoleUpdateAfterConcurrentDemotion(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()

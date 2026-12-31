@@ -13,6 +13,7 @@ import (
 )
 
 func TestCuratedPresetMetadata(t *testing.T) {
+	t.Parallel()
 	// models.dev does not list these vendors.
 	unlisted := []string{"jina-ai", "voyageai"}
 	services := map[string][]Preset{}
@@ -71,6 +72,7 @@ func TestCuratedPresetMetadata(t *testing.T) {
 }
 
 func TestSubscriptionPresets(t *testing.T) {
+	t.Parallel()
 	found := Search("opencode-go")
 	if len(found) != 2 {
 		t.Fatalf("%+v", found)
@@ -93,6 +95,7 @@ func TestSubscriptionPresets(t *testing.T) {
 }
 
 func TestOrigins(t *testing.T) {
+	t.Parallel()
 	origins := Origins()
 	for _, want := range []string{"https://api.openai.com", "https://opencode.ai", "https://api.minimax.io"} {
 		if !slices.Contains(origins, want) {

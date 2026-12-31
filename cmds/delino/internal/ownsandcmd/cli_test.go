@@ -83,6 +83,7 @@ func (r *runner) runWriters(stdout, stderr io.Writer, args ...string) int {
 }
 
 func TestUsageErrors(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	for _, args := range [][]string{
 		{},
@@ -125,6 +126,7 @@ func TestUsageErrors(t *testing.T) {
 }
 
 func TestUsageErrorsRespectParsedColor(t *testing.T) {
+	t.Parallel()
 	const (
 		unknownFlag = "org list: flag provided but not defined: -unknown"
 		badFormat   = `unknown output format "yaml" (want text or json)`
@@ -179,6 +181,7 @@ func TestUsageErrorsRespectParsedColor(t *testing.T) {
 // and names --mode in the error. It also checks that the relay receives the
 // default and explicit modes.
 func TestFileWriteMode(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"0", "0000", "00"} {
 		r := newRunner(t)
 		r.stdin = "x"
@@ -215,6 +218,7 @@ func TestFileWriteMode(t *testing.T) {
 }
 
 func TestFileWriteConfirmation(t *testing.T) {
+	t.Parallel()
 	const path = "/tmp/upload"
 	const contents = "uploaded bytes"
 	for _, tc := range []struct {
@@ -271,6 +275,7 @@ func TestFileWriteConfirmation(t *testing.T) {
 // full command usage on standard output and exits with 0, also when the
 // help flag comes before the command (the root flag set reads it there).
 func TestRootHelpPrintsUsage(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	for _, args := range [][]string{
 		{"help"}, {"-h"}, {"--help"}, {"--no-color", "--help"}, {"--", "help"},
@@ -305,6 +310,7 @@ func TestRootHelpPrintsUsage(t *testing.T) {
 // TestRootHelpNamesNoKeyKind checks that the authentication note does not
 // limit OWNSAND_API_KEY to organization keys: personal keys work too.
 func TestRootHelpNamesNoKeyKind(t *testing.T) {
+	t.Parallel()
 	res := newRunner(t).run("help")
 	if want := "the CLI uses the API key in OWNSAND_API_KEY"; res.code != ExitOK || !strings.Contains(res.stdout, want) {
 		t.Errorf("help = (%d, %q), want %q", res.code, res.stdout, want)
@@ -312,6 +318,7 @@ func TestRootHelpNamesNoKeyKind(t *testing.T) {
 }
 
 func TestHelpRejectsInvalidFlags(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	for _, tc := range []struct {
 		args []string
@@ -340,6 +347,7 @@ func TestHelpRejectsInvalidFlags(t *testing.T) {
 // invalid format after -h or --help is a usage error, as it is after the
 // explicit help command, and that the help alias stays valid before them.
 func TestImplicitHelpValidatesLaterArguments(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	for _, tc := range []struct {
 		args []string
@@ -413,6 +421,7 @@ func TestImplicitHelpValidatesLaterArguments(t *testing.T) {
 // TestImplicitHelpControls pins the valid help forms and the arguments that
 // stay outside the help alias.
 func TestImplicitHelpControls(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	for _, args := range [][]string{
 		{"--help", "--no-color"},
@@ -478,6 +487,7 @@ func TestImplicitHelpControls(t *testing.T) {
 // flag is a usage error with empty stdout, a valid flag keeps the help, and
 // neither sends a request.
 func TestImplicitHelpValidatesEveryCommandWithoutRunning(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	for group, subs := range commandTable {
 		for sub := range subs {
@@ -500,6 +510,7 @@ func TestImplicitHelpValidatesEveryCommandWithoutRunning(t *testing.T) {
 // subcommand help lists the operands that the command accepts, and that a
 // command without operands keeps the plain flag synopsis.
 func TestSubcommandHelpShowsOperands(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	for _, tc := range []struct {
 		args []string
@@ -524,6 +535,7 @@ func TestSubcommandHelpShowsOperands(t *testing.T) {
 // TestSubcommandHelpShowsUnsetGlobalDefaults checks that the global flags
 // before a command do not change the defaults that its help shows.
 func TestSubcommandHelpShowsUnsetGlobalDefaults(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	want := r.run("org", "list", "--help")
 	if want.code != ExitOK || want.stderr != "" || !strings.Contains(want.stdout, `output format: text or json (default "text")`) {
@@ -547,6 +559,7 @@ func TestSubcommandHelpShowsUnsetGlobalDefaults(t *testing.T) {
 }
 
 func TestMissingOrganizationFailsBeforeRequest(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	delete(r.env, ownsand.EnvOrganization)
 	res := r.run("sandbox", "list")
@@ -563,6 +576,7 @@ func TestMissingOrganizationFailsBeforeRequest(t *testing.T) {
 }
 
 func TestExecExitStatus(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	cases := []struct {
 		cmd  string
@@ -592,6 +606,7 @@ func TestExecExitStatus(t *testing.T) {
 }
 
 func TestExecDiagnosticsEscapeTextAndPreserveJSON(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	for _, tc := range []struct {
 		command, event, diagnostic, escaped string
@@ -627,6 +642,7 @@ func TestExecDiagnosticsEscapeTextAndPreserveJSON(t *testing.T) {
 }
 
 func TestExecJSONEvents(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	res := r.run("--output", "json", "sandbox", "exec", r.f.sb, "--", "exit3")
 	if res.code != 0 {
@@ -720,6 +736,7 @@ func assertExecJSONMissingRange(t *testing.T, event map[string]any, field string
 }
 
 func TestExecJSONDataPathErrorCarriesExecID(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	res := r.run("--output", "json", "sandbox", "exec", r.f.sb, "--", "denied")
 	if res.code != 255 {
@@ -750,6 +767,7 @@ func TestExecJSONDataPathErrorCarriesExecID(t *testing.T) {
 }
 
 func TestDataPathErrorEventWithoutExecID(t *testing.T) {
+	t.Parallel()
 	// An error before the data path is wrapped without an operation ID, so
 	// the line omits exec_id.
 	err := &ownsand.DataPathError{Operation: "exec", Err: errors.New("no credential")}
@@ -774,6 +792,7 @@ func TestDataPathErrorEventWithoutExecID(t *testing.T) {
 }
 
 func TestExecJSONDecodesUTF8AcrossChunks(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	lines := func(output string, missingStdout *[2]int) []string {
 		var out []string
@@ -843,6 +862,7 @@ func TestExecJSONUTF8Partitions(t *testing.T) {
 }
 
 func TestSecretsPrintedOnceOnStdout(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	res := r.run("api-key", "create", "--name", "ci")
 	if res.code != 0 || res.stdout != "osk_newsecretvalue\n" || !strings.Contains(res.stderr, "osk_new") || strings.Contains(res.stderr, "osk_newsecretvalue") {
@@ -859,6 +879,7 @@ func TestSecretsPrintedOnceOnStdout(t *testing.T) {
 }
 
 func TestAPIKeyTakesPrecedenceOverStoredTokens(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	r.signIn("stored-access-token")
 	if res := r.run("org", "get"); res.code != 0 {
@@ -892,6 +913,7 @@ func (r *runner) signIn(accessToken string) {
 
 // The sign-in belongs to the top level of delino. The former commands name it.
 func TestSignInCommandsMoved(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	for _, name := range []string{"login", "logout"} {
 		if res := r.run(name); res.code != ExitUsage || !strings.Contains(res.stderr, "run 'delino "+name+"'") {
@@ -904,6 +926,7 @@ func TestSignInCommandsMoved(t *testing.T) {
 // interrupt status and sends no OwnSand request, and the process still waits
 // until the rotated refresh token is stored.
 func TestInterruptDuringTokenRefresh(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	l := signintest.NewLogto(t)
 	dir := r.env[signin.EnvConfigDir]
@@ -934,6 +957,7 @@ func TestInterruptDuringTokenRefresh(t *testing.T) {
 }
 
 func TestRevokedSignInIsAnOperationalError(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	l := signintest.NewLogto(t)
 	dir := r.env[signin.EnvConfigDir]
@@ -948,6 +972,7 @@ func TestRevokedSignInIsAnOperationalError(t *testing.T) {
 
 // An API key needs no stored sign-in, and a canceled command sends no request.
 func TestCanceledCommandSendsNoRequest(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	r.signIn("stored-access-token")
 	delete(r.env, ownsand.EnvAPIKey)
@@ -964,6 +989,7 @@ func TestCanceledCommandSendsNoRequest(t *testing.T) {
 }
 
 func TestDeviceSetLimitsValidatesBeforeSetup(t *testing.T) {
+	t.Parallel()
 	const id = "01900000-0000-7000-8000-000000000001"
 	const required = "--vcpu, --memory and --disk are required"
 	const invalidPercent = "--vcpu-overcommit: invalid limits.vcpu_overcommit_percent: must be 100 to 400 in steps of 25"
@@ -1019,6 +1045,7 @@ func TestDeviceSetLimitsValidatesBeforeSetup(t *testing.T) {
 }
 
 func TestDeviceSetLimitsSurfacesRejectedPreservation(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	r.f.mu.Lock()
 	r.f.deviceLimits.VcpuOvercommitPercent = 0
@@ -1036,6 +1063,7 @@ func TestDeviceSetLimitsSurfacesRejectedPreservation(t *testing.T) {
 // TestDeviceSetLimitsOvercommitFlag checks local validation and the two
 // request modes over Connect.
 func TestDeviceSetLimitsOvercommitFlag(t *testing.T) {
+	t.Parallel()
 	base := []string{"--vcpu", "8", "--memory", "16384", "--disk", "200"}
 	for _, tc := range []struct {
 		name      string
@@ -1156,6 +1184,7 @@ func TestDeviceLimitsPersistAcrossCLIInvocations(t *testing.T) {
 // TestDeviceSetLimitsSendsExplicitZero checks that a zero flag value is sent
 // as a present zero in both replacement modes.
 func TestDeviceSetLimitsSendsExplicitZero(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		flag []string
@@ -1187,6 +1216,7 @@ func TestDeviceSetLimitsSendsExplicitZero(t *testing.T) {
 }
 
 func TestSandboxRejectsEmptyFlags(t *testing.T) {
+	t.Parallel()
 	for _, option := range []struct {
 		name  string
 		valid string
@@ -1230,6 +1260,7 @@ func TestSandboxRejectsEmptyFlags(t *testing.T) {
 }
 
 func TestSandboxQueueFlags(t *testing.T) {
+	t.Parallel()
 	args := []string{"sandbox", "create", "--image", "linux", "--idle-ttl", "1m", "--vcpu", "1", "--memory", "512", "--disk", "5"}
 	for _, flag := range []string{"--priority=urgent", "--priority=", "--max-queue-wait=", "--max-queue-wait=0", "--max-queue-wait=-1s", "--max-queue-wait=25h", "--max-queue-wait=oops"} {
 		r := newRunner(t)
@@ -1254,6 +1285,7 @@ func TestSandboxQueueFlags(t *testing.T) {
 }
 
 func TestSandboxCreateWaitsAndSendsFlags(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	res := r.run("--output", "json", "sandbox", "create", "--image", "linux", "--idle-ttl", "30m", "--max-ttl", "7d",
 		"--vcpu", "2", "--memory", "2048", "--disk", "20", "--network", "outbound", "--network", "none", "--os", "linux", "--arch", "amd64", "--label", "team=ci")
@@ -1309,6 +1341,7 @@ func TestSandboxCreateWaitsAndSendsFlags(t *testing.T) {
 // TestSandboxCreateWithoutMaxTTL checks that an omitted --max-ttl sends no
 // max_ttl.
 func TestSandboxCreateWithoutMaxTTL(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	res := r.run("--output", "json", "sandbox", "create", "--image", "linux", "--idle-ttl", "7d", "--vcpu", "1", "--memory", "512", "--disk", "5")
 	if res.code != ExitOK || strings.Contains(res.stdout, "max_ttl") {
@@ -1328,6 +1361,7 @@ func TestSandboxCreateWithoutMaxTTL(t *testing.T) {
 // standard error prints no control byte from a server-supplied sandbox ID, and
 // that --wait=false prints no progress line.
 func TestSandboxCreateProgressEscapesServerID(t *testing.T) {
+	t.Parallel()
 	const hostile = "sb\x1b]0;PWNED\x07\x1b[2K\rforged\nerror: fake"
 	args := []string{"--output", "json", "sandbox", "create", "--image", "linux", "--idle-ttl", "30m", "--max-ttl", "7d",
 		"--vcpu", "1", "--memory", "512", "--disk", "5"}
@@ -1415,6 +1449,7 @@ func TestSandboxCreateTerminalReplySkipsWait(t *testing.T) {
 }
 
 func TestFileReadWrite(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	r.stdin = "file contents"
 	if res := r.run("file", "write", r.f.sb, "/tmp/x"); res.code != 0 {
@@ -1441,6 +1476,7 @@ const invalidGuestPathStderr = "error: invalid path: must be an absolute guest p
 // TestFileReadShortStdoutWriteExitsWithError checks that a stdout that
 // accepts fewer bytes than offered, without an error, fails the raw output.
 func TestFileReadShortStdoutWriteExitsWithError(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	r.f.files["/tmp/x"] = []byte("file contents")
 	stdout := outputWriterFunc(func(p []byte) (int, error) { return len(p) - 1, nil })
@@ -1457,6 +1493,7 @@ func TestFileReadShortStdoutWriteExitsWithError(t *testing.T) {
 // write reject a relative guest path with the same usage error whether or not
 // credentials exist, and before any API call or local file access.
 func TestFileGuestPathValidatedBeforeCredentials(t *testing.T) {
+	t.Parallel()
 	for _, withCredentials := range []bool{true, false} {
 		for _, cmd := range []string{"read", "write"} {
 			name := cmd + "/no-credentials"
@@ -1493,6 +1530,7 @@ func TestFileGuestPathValidatedBeforeCredentials(t *testing.T) {
 // --from is a usage error before any credential load, API call or stream I/O,
 // and that omitting the flag still selects the standard stream.
 func TestFileEmptyTransferPathIsUsageError(t *testing.T) {
+	t.Parallel()
 	for _, withCredentials := range []bool{true, false} {
 		for _, tc := range []struct {
 			cmd, flag string
@@ -1538,6 +1576,7 @@ func TestFileEmptyTransferPathIsUsageError(t *testing.T) {
 }
 
 func TestFileReadDotDotAfterMissingDirectory(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows can normalize user-typed paths before lookup")
 	}
@@ -1621,6 +1660,7 @@ func TestFileReadBareDestination(t *testing.T) {
 }
 
 func TestFileReadDotDotAfterDirectorySymlink(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	r.f.files["/tmp/x"] = []byte("downloaded contents")
 	dir := t.TempDir()
@@ -1648,6 +1688,7 @@ func TestFileReadDotDotAfterDirectorySymlink(t *testing.T) {
 }
 
 func TestFileReadFailureKeepsDestination(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	dir := t.TempDir()
 	to := filepath.Join(dir, "out")
@@ -1699,6 +1740,7 @@ func TestFileReadFailureKeepsDestination(t *testing.T) {
 }
 
 func TestFileReadPartialFailureKeepsDestination(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	dir := t.TempDir()
 	to := filepath.Join(dir, "out")
@@ -1719,6 +1761,7 @@ func TestFileReadPartialFailureKeepsDestination(t *testing.T) {
 }
 
 func TestFileReadDanglingSymlink(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	r.stdin = "downloaded contents"
 	if res := r.run("file", "write", r.f.sb, "/tmp/x"); res.code != 0 {
@@ -1770,6 +1813,7 @@ func TestFileReadDanglingSymlink(t *testing.T) {
 }
 
 func TestFileReadDanglingSymlinkThroughSymlinkedDirectory(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	r.stdin = "downloaded contents"
 	if res := r.run("file", "write", r.f.sb, "/tmp/x"); res.code != 0 {
@@ -1957,6 +2001,7 @@ func TestFileReadRootRelativeDanglingSymlink(t *testing.T) {
 }
 
 func TestFileReadDanglingSymlinkMissingDirectory(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	r.stdin = "downloaded contents"
 	if res := r.run("file", "write", r.f.sb, "/tmp/x"); res.code != 0 {
@@ -1979,6 +2024,7 @@ func TestFileReadDanglingSymlinkMissingDirectory(t *testing.T) {
 }
 
 func TestFileReadDanglingSymlinkDotDotAfterSymlink(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	r.stdin = "downloaded contents"
 	if res := r.run("file", "write", r.f.sb, "/tmp/x"); res.code != 0 {
@@ -2022,6 +2068,7 @@ func TestFileReadDanglingSymlinkDotDotAfterSymlink(t *testing.T) {
 }
 
 func TestFileReadDanglingSymlinkDotDotAfterMissingDirectory(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	r.stdin = "downloaded contents"
 	if res := r.run("file", "write", r.f.sb, "/tmp/x"); res.code != 0 {
@@ -2065,6 +2112,7 @@ func mustReadDir(t *testing.T, dir string) []string {
 }
 
 func TestFileReadSymlinkLoop(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	r.stdin = "downloaded contents"
 	if res := r.run("file", "write", r.f.sb, "/tmp/x"); res.code != 0 {
@@ -2087,6 +2135,7 @@ func TestFileReadSymlinkLoop(t *testing.T) {
 }
 
 func TestListOutputAndColor(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	res := r.run("api-key", "list")
 	if res.code != 0 || !strings.Contains(res.stdout, "ci") || !strings.Contains(res.stderr, "--page-token next") {
@@ -2119,6 +2168,7 @@ func TestListOutputAndColor(t *testing.T) {
 }
 
 func TestListOutputWithOptionTerminator(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		args     []string
@@ -2157,6 +2207,7 @@ func TestListOutputWithOptionTerminator(t *testing.T) {
 }
 
 func TestVerboseLogsNeverContainSecretsOrContent(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	res := r.run("--verbose", "--no-color", "sandbox", "exec", r.f.sb, "--", "echo-verbose", "topsecret-arg")
 	if res.code != ExitOK {
@@ -2185,6 +2236,7 @@ func TestVerboseLogsNeverContainSecretsOrContent(t *testing.T) {
 }
 
 func TestExecExitStatusTable(t *testing.T) {
+	t.Parallel()
 	code := func(v int64) *int64 { return &v }
 	sig := func(v int32) *int32 { return &v }
 	cases := []struct {
@@ -2208,6 +2260,7 @@ func TestExecExitStatusTable(t *testing.T) {
 }
 
 func TestExecArgumentForms(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	// The override differs from OWNSAND_ORG, so an ignored --org is visible.
 	overrideOrg := newID(t)
@@ -2269,6 +2322,7 @@ func TestExecArgumentForms(t *testing.T) {
 // TestFileReadLongDestinationName checks that the staging file name does not
 // depend on the destination name, so names at the filesystem limit work.
 func TestFileReadLongDestinationName(t *testing.T) {
+	t.Parallel()
 	probe := t.TempDir()
 	if f, err := os.Create(filepath.Join(probe, strings.Repeat("p", 255))); err != nil {
 		t.Skipf("the temporary directory cannot hold a 255-byte name: %v", err)
@@ -2386,6 +2440,7 @@ func TestFileReadLongDestinationName(t *testing.T) {
 // becomes 1). --vcpu-overcommit is covered by TestDeviceSetLimitsOvercommitFlag
 // instead: its overflow is reported as an invalid percentage.
 func TestOutOfRangeInt32FlagsAreUsageErrors(t *testing.T) {
+	t.Parallel()
 	const wrapping = "4294967297"
 	const firstOverflow = "2147483648"
 	createBase := []string{"sandbox", "create", "--image", "linux", "--idle-ttl", "10m", "--max-ttl", "1h", "--memory", "512", "--disk", "5"}
@@ -2417,6 +2472,7 @@ func TestOutOfRangeInt32FlagsAreUsageErrors(t *testing.T) {
 }
 
 func TestInt32FlagBoundariesAreAccepted(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	if res := r.run("org", "list", "--page-size", "2147483647"); res.code != 0 {
 		t.Fatalf("largest page size: %+v", res)
@@ -2441,6 +2497,7 @@ func TestInt32FlagBoundariesAreAccepted(t *testing.T) {
 }
 
 func TestParseDurationDayOverflow(t *testing.T) {
+	t.Parallel()
 	const maxDays = 106751 // floor(MaxInt64 / 24h)
 	if d, err := parseDuration("max-ttl", "7d"); err != nil || d != 7*24*time.Hour {
 		t.Fatalf("7d: %v, %v", d, err)
@@ -2463,6 +2520,7 @@ func TestParseDurationDayOverflow(t *testing.T) {
 // TestDeviceSetLimitsPrintsLargeIntegersInFull checks that text mode prints
 // the largest int32 value in decimal form, and that JSON mode keeps it too.
 func TestDeviceSetLimitsPrintsLargeIntegersInFull(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	args := []string{"device", "set-limits", r.f.dev, "--vcpu", "2147483647", "--memory", "1", "--disk", "1", "--vcpu-overcommit", "100"}
 	res := r.run(append(args, "--no-color")...)
@@ -2489,6 +2547,7 @@ func TestDeviceSetLimitsPrintsLargeIntegersInFull(t *testing.T) {
 }
 
 func TestAccountsCommandsAreAbsent(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	for _, args := range [][]string{
 		{"org", "create", "--name", "example"}, {"org", "delete"}, {"org", "transfer", "user"},

@@ -22,6 +22,7 @@ import (
 // entitlement check fails. The Go test binary carries no virtualization
 // entitlement, so the real inspection fails.
 func TestMacOSDeferredProbeKeepsMarkerWithoutEntitlement(t *testing.T) {
+	t.Parallel()
 	if !macOSGuestsSupported {
 		t.Skip("macOS guests need an Apple silicon Mac")
 	}

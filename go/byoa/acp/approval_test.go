@@ -9,6 +9,7 @@ import (
 )
 
 func TestApproval(t *testing.T) {
+	t.Parallel()
 	always := wire.PermissionOption{OptionID: "always", Kind: wire.PermissionAllowAlways}
 	once := wire.PermissionOption{OptionID: "once", Kind: wire.PermissionAllowOnce}
 	deny := wire.PermissionOption{OptionID: "no", Kind: wire.PermissionRejectOnce}

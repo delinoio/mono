@@ -66,6 +66,7 @@ func warnsOnOverflow(t *testing.T, path string) bool {
 // directory was removed: a delete that fails keeps the log and its entry, and
 // a log that is recreated at the removed path logs its own event.
 func TestDeleteReleasesCapWarningAfterRemoval(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dir, p := f.orphan("sb1", 10)
 	p.immortal = true
@@ -99,6 +100,7 @@ func TestDeleteReleasesCapWarningAfterRemoval(t *testing.T) {
 // Delete of a sandbox without a capped log leaves the entry of another
 // sandbox's capped log alone.
 func TestDeleteKeepsCapWarningOfOtherLog(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.orphan("sb1", 10)
 	otherDir, _ := f.orphan("sb2", 11)
@@ -115,7 +117,7 @@ func TestDeleteKeepsCapWarningOfOtherLog(t *testing.T) {
 
 // A failed create that stops its process and removes its directory releases
 // the cap-event entry of firecracker.log.
-func TestFailedCreateReleasesCapWarning(t *testing.T) {
+func TestFailedCreateReleasesCapWarning(t *testing.T) { //nolint:paralleltest // Not parallel: newCreateFixture changes the process environment.
 	f := newCreateFixture(t, loadFail)
 	path := filepath.Join(f.spec.Dir, logFile)
 	kill := f.r.signalGroup

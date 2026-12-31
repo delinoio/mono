@@ -22,6 +22,7 @@ import (
 // without a state path, during the transfer and during the READY staging or
 // publication, and that another filesystem error keeps its status.
 func TestSnapshotImportMapsWin32DiskExhaustion(t *testing.T) {
+	t.Parallel()
 	const message = "snapshot import ran out of local disk space"
 	const path = `C:\ProgramData\ownsand-agent\snapshots\id\.record.staged`
 	for _, tc := range []struct {

@@ -5,6 +5,7 @@ package codex
 import "testing"
 
 func TestDisplayCommand(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, command, want string
 	}{

@@ -63,6 +63,7 @@ func resolve(t *testing.T, q Request) Connection {
 }
 
 func TestBaseURL(t *testing.T) {
+	t.Parallel()
 	for raw, want := range map[string]string{
 		"https://Gateway.Example.org:443/": server,
 		"https://gateway.example.org/a/":   server + "/a",
@@ -193,7 +194,7 @@ func TestStorage(t *testing.T) {
 	}
 }
 
-func TestStuckKeychain(t *testing.T) {
+func TestStuckKeychain(t *testing.T) { //nolint:paralleltest // Not parallel: replaces keychainWait.
 	setup(t, "")
 	old := keychainWait
 	keychainWait = 10 * time.Millisecond
@@ -216,7 +217,7 @@ func keychainAccount(t *testing.T, s *Store, l Login) string {
 
 // The keychain can finish a call after the caller gave up and released the
 // lock. That call must not touch the secret of a newer login.
-func TestLateKeychainCallsLeaveNewLogin(t *testing.T) {
+func TestLateKeychainCallsLeaveNewLogin(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	s := setup(t, "")
 	l := Login{Kind: Installation, URL: server}
 	save(t, s, l, Secret{Token: "old"})
@@ -234,7 +235,7 @@ func TestLateKeychainCallsLeaveNewLogin(t *testing.T) {
 }
 
 // Another process can replace the entry between the index and the secret.
-func TestReadDuringReplacement(t *testing.T) {
+func TestReadDuringReplacement(t *testing.T) { //nolint:paralleltest // Not parallel: replaces keychainGet.
 	s := setup(t, "")
 	l := Login{Kind: Installation, URL: server}
 	save(t, s, l, Secret{Token: "saved"})
@@ -281,7 +282,7 @@ func TestUnusableLogins(t *testing.T) {
 	}
 }
 
-func TestRemove(t *testing.T) {
+func TestRemove(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	s := setup(t, "")
 	revoke := func(want string, result error) func(context.Context, Login, Secret) error {
 		return func(_ context.Context, l Login, secret Secret) error {
@@ -371,7 +372,7 @@ func (f *issuer) login() (Login, Secret) {
 		Secret{Token: "access-0", RefreshToken: "refresh-0", ExpiresAt: time.Now().Add(30 * time.Second)}
 }
 
-func TestCloudRefresh(t *testing.T) {
+func TestCloudRefresh(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	s := setup(t, "")
 	f := newIssuer(t)
 	l, secret := f.login()
@@ -407,7 +408,7 @@ func TestCloudRefresh(t *testing.T) {
 	}
 }
 
-func TestCloudLoginWithUnverifiedDestination(t *testing.T) {
+func TestCloudLoginWithUnverifiedDestination(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	for _, tc := range []struct {
 		name   string
 		change func(*record, *keychainPayload)
@@ -482,7 +483,7 @@ func TestCloudLoginWithUnverifiedDestination(t *testing.T) {
 }
 
 // The server has already spent the old token when the caller gives up.
-func TestCanceledCallerKeepsRotatedToken(t *testing.T) {
+func TestCanceledCallerKeepsRotatedToken(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	s := setup(t, File)
 	f := newIssuer(t)
 	f.delay = 100 * time.Millisecond
@@ -524,7 +525,7 @@ func failRefreshWrite(t *testing.T, s *Store, f *issuer) func() {
 	}
 }
 
-func TestRefreshWriteFailureReturnsAccessToken(t *testing.T) {
+func TestRefreshWriteFailureReturnsAccessToken(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	s := setup(t, File)
 	f := newIssuer(t)
 	l, secret := f.login()
@@ -564,7 +565,7 @@ func TestRefreshWriteFailureReturnsAccessToken(t *testing.T) {
 	}
 }
 
-func TestResolverAdoptsSavedAccessWithUnchangedRefreshToken(t *testing.T) {
+func TestResolverAdoptsSavedAccessWithUnchangedRefreshToken(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	for _, tc := range []struct {
 		name    string
 		expired bool
@@ -620,7 +621,7 @@ func TestResolverAdoptsSavedAccessWithUnchangedRefreshToken(t *testing.T) {
 	}
 }
 
-func TestConcurrentProcessesRefreshOnce(t *testing.T) {
+func TestConcurrentProcessesRefreshOnce(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	if os.Getenv("DELINO_GATEWAY_LOGIN_TEST_CHILD") == "1" {
 		c, err := Resolve(context.Background(), Request{Kind: Cloud})
 		fmt.Printf("result %s %v\n", c.Token, err)

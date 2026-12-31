@@ -17,6 +17,7 @@ import (
 // whose name differs from staging only in letter case next to staging. Only a
 // case-sensitive filesystem can hold both.
 func TestMacOSStaleBuildRemovalWithCaseOnlySibling(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		mount   func(t *testing.T, build, sibling string) string
