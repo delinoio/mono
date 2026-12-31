@@ -217,8 +217,7 @@ func TestCloneMacOSImageWithAPFS(t *testing.T) {
 	testCloneMacOSImageKeepsOneGeneration(t, cloneMacOSImageFile)
 }
 
-func TestVirtualizationMacOSIntegration(t *testing.T) {
-	t.Parallel()
+func TestVirtualizationMacOSIntegration(t *testing.T) { //nolint:paralleltest // Not parallel: the source and its cold clone use both macOS guest slots on the host.
 	image := os.Getenv(envMacOSImage)
 	if image == "" {
 		t.Skipf("set %s to a built macOS image directory and sign the test binary", envMacOSImage)
