@@ -7,7 +7,7 @@ Neste guia, você adiciona um dispositivo Linux, cria um sandbox nele e executa 
 Você precisa de:
 
 - Uma máquina Linux com processador `amd64` ou `arm64`, `systemd`, acesso root e virtualização de hardware. Uma máquina virtual na nuvem só funciona se for compatível com a virtualização aninhada.
-- Git, Docker e Go 1.26 ou posterior para compilar a imagem base. Você pode compilar a imagem em outro computador e copiá-la. Você não precisa dessas ferramentas se [baixar a imagem](/pt-BR/guide/ownsand/base-images#download-the-linux-image) que a Delino fornece.
+- Git, Docker e Go 1.26.1 ou posterior para compilar a imagem base. Você pode compilar a imagem em outro computador e copiá-la. Você não precisa dessas ferramentas se [baixar a imagem](/pt-BR/guide/ownsand/base-images#download-the-linux-image) que a Delino fornece.
 - Uma conta Delino. Você pode criá-la ao entrar.
 
 Verifique se a máquina tem acesso ao KVM:

@@ -16,7 +16,7 @@ O exemplo desta página atende a todos esses requisitos e não precisa de acesso
 
 ## Antes de começar
 
-Você precisa do Git, do Docker e do Go 1.26 ou posterior. Se o dispositivo ainda não tiver uma imagem Linux, primeiro [baixe ou crie uma](/pt-BR/guide/ownsand/base-images#linux-image). Você precisa do arquivo `vmlinux` dessa imagem.
+Você precisa do Git, do Docker e do Go 1.26.1 ou posterior. Se o dispositivo ainda não tiver uma imagem Linux, primeiro [baixe ou crie uma](/pt-BR/guide/ownsand/base-images#linux-image). Você precisa do arquivo `vmlinux` dessa imagem.
 
 Os comandos usam `amd64`. Para um dispositivo `arm64`, substitua `amd64` por `arm64` em cada comando.
 

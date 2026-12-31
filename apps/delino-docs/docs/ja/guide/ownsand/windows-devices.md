@@ -92,7 +92,7 @@ Copy-Item .\vmlinux, .\rootfs.ext4 $images
 
 エージェントは x64 用の Windows インストール ISO からイメージをビルドします。ISO はご自身で用意してください。Windows のライセンス条項を遵守する責任は、お客様の組織にあります。Delino は ISO やプロダクトキーを提供していません。
 
-1. Git と Go 1.26 以降がインストールされているコンピューターで、お使いのエージェントのバージョンに対応するソースコードからゲストヘルパーをビルドします。`bash` シェルで以下のコマンドを実行してください。
+1. Git と Go 1.26.1 以降がインストールされているコンピューターで、お使いのエージェントのバージョンに対応するソースコードからゲストヘルパーをビルドします。`bash` シェルで以下のコマンドを実行してください。
 
    ```bash
    git clone --depth 1 --branch ownsand-agent@<agent-version> https://github.com/delinoio/mono.git ownsand-source

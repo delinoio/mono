@@ -92,7 +92,7 @@ To use a full Linux distribution, make a [larger Linux image](/guide/ownsand/lar
 
 The agent builds the image from a Windows installation ISO for x64. You provide the ISO. Your organization is responsible for the license terms of Windows. Delino does not provide an ISO or a product key.
 
-1. On a computer with Git and Go 1.26 or later, build the guest helper from the source of your agent version. In a `bash` shell:
+1. On a computer with Git and Go 1.26.1 or later, build the guest helper from the source of your agent version. In a `bash` shell:
 
    ```bash
    git clone --depth 1 --branch ownsand-agent@<agent-version> https://github.com/delinoio/mono.git ownsand-source

@@ -7,7 +7,7 @@
 다음 항목이 필요합니다.
 
 - `amd64` 또는 `arm64` 프로세서, `systemd`, 루트 권한, 하드웨어 가상화 기능을 갖춘 Linux 머신. 클라우드 가상 머신은 중첩 가상화를 지원하는 경우에만 사용할 수 있습니다.
-- 기본 이미지를 빌드하기 위한 Git, Docker, Go 1.26 이상. 다른 컴퓨터에서 이미지를 빌드한 후 복사해도 됩니다. Delino가 제공하는 [이미지를 내려받는](/ko/guide/ownsand/base-images#download-the-linux-image) 경우에는 이 도구들이 필요하지 않습니다.
+- 기본 이미지를 빌드하기 위한 Git, Docker, Go 1.26.1 이상. 다른 컴퓨터에서 이미지를 빌드한 후 복사해도 됩니다. Delino가 제공하는 [이미지를 내려받는](/ko/guide/ownsand/base-images#download-the-linux-image) 경우에는 이 도구들이 필요하지 않습니다.
 - Delino 계정. 로그인할 때 만들 수 있습니다.
 
 머신에서 KVM에 접근할 수 있는지 확인하세요.

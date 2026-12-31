@@ -16,7 +16,7 @@ Das Beispiel auf dieser Seite erfüllt alle diese Anforderungen und benötigt ke
 
 ## Bevor Sie beginnen
 
-Sie benötigen Git, Docker und Go 1.26 oder höher. Wenn auf dem Gerät noch kein Linux-Image vorhanden ist, [laden Sie zuerst eines herunter oder erstellen Sie eines](/de/guide/ownsand/base-images#linux-image). Sie benötigen die darin enthaltene Datei `vmlinux`.
+Sie benötigen Git, Docker und Go 1.26.1 oder höher. Wenn auf dem Gerät noch kein Linux-Image vorhanden ist, [laden Sie zuerst eines herunter oder erstellen Sie eines](/de/guide/ownsand/base-images#linux-image). Sie benötigen die darin enthaltene Datei `vmlinux`.
 
 Die Befehle verwenden `amd64`. Für ein Gerät mit der Architektur `arm64` ersetzen Sie `amd64` in jedem Befehl durch `arm64`.
 

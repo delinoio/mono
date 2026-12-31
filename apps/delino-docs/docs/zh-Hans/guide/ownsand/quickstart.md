@@ -7,7 +7,7 @@
 您需要：
 
 - 一台配备 `amd64` 或 `arm64` 处理器、安装了 `systemd`、拥有 root 访问权限且支持硬件虚拟化的 Linux 机器。云虚拟机只有在支持嵌套虚拟化时才能使用。
-- Git、Docker 和 Go 1.26 或更高版本，用于构建基础镜像。您可以在另一台计算机上构建镜像，然后将其复制过来。如果您[下载 Delino 提供的镜像](/zh-Hans/guide/ownsand/base-images#download-the-linux-image)，则不需要这些工具。
+- Git、Docker 和 Go 1.26.1 或更高版本，用于构建基础镜像。您可以在另一台计算机上构建镜像，然后将其复制过来。如果您[下载 Delino 提供的镜像](/zh-Hans/guide/ownsand/base-images#download-the-linux-image)，则不需要这些工具。
 - 一个 Delino 账号。首次登录时即可创建。
 
 确认机器可以访问 KVM：

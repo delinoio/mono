@@ -16,7 +16,7 @@
 
 ## 开始之前
 
-您需要 Git、Docker 和 Go 1.26 或更高版本。如果设备上还没有 Linux 镜像，请先[下载或构建一个镜像](/zh-Hans/guide/ownsand/base-images#linux-image)。您需要其中的 `vmlinux`。
+您需要 Git、Docker 和 Go 1.26.1 或更高版本。如果设备上还没有 Linux 镜像，请先[下载或构建一个镜像](/zh-Hans/guide/ownsand/base-images#linux-image)。您需要其中的 `vmlinux`。
 
 以下命令使用 `amd64`。如果设备的架构是 `arm64`，请将每条命令中的 `amd64` 替换为 `arm64`。
 

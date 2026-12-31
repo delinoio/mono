@@ -7,7 +7,7 @@ This guide adds one Linux device, creates a sandbox on it and runs a command. Fo
 You need:
 
 - A Linux machine with an `amd64` or `arm64` processor, `systemd`, root access and hardware virtualization. A cloud virtual machine works only if it supports nested virtualization.
-- Git, Docker, and Go 1.26 or later, to build the base image. You can build the image on another computer and copy it. You do not need these tools if you [download the image](/guide/ownsand/base-images#download-the-linux-image) that Delino provides.
+- Git, Docker, and Go 1.26.1 or later, to build the base image. You can build the image on another computer and copy it. You do not need these tools if you [download the image](/guide/ownsand/base-images#download-the-linux-image) that Delino provides.
 - A Delino account. You can create one when you sign in.
 
 Check that the machine has access to KVM:
