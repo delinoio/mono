@@ -250,6 +250,19 @@ export function buildTranscript(
     agentInstallFailed: false,
     lastSequence: 0n,
   };
+  // A permission prompt shows the title of its tool call. The agent can send
+  // the title with the permission request and change it in a later tool
+  // update, so the prompt follows the tool card's title instead of keeping
+  // the first value it received.
+  const syncPermissionTitles = (toolCallId: string, title: string) => {
+    if (toolCallId === "") return;
+    for (const item of permissions.values()) {
+      if (item.toolCallId !== toolCallId || item.toolTitle === title) continue;
+      const next: PermissionItem = { ...item, toolTitle: title };
+      items[items.indexOf(item)] = next;
+      permissions.set(item.permissionRequestId, next);
+    }
+  };
   // Merges a tool call update into the tool call state. An update for an
   // unknown tool call adds the tool call at the current position.
   const applyToolCallUpdate = (update: ToolCallUpdate, key: string) => {
@@ -282,6 +295,9 @@ export function buildTranscript(
     };
     items[items.indexOf(item)] = next;
     toolCalls.set(update.toolCallId, next);
+    if (next.title !== item.title) {
+      syncPermissionTitles(update.toolCallId, next.title);
+    }
   };
   let previous: bigint | undefined;
   let activityAtPromptBoundary: AgentActivity | undefined;
@@ -350,6 +366,9 @@ export function buildTranscript(
           items[items.indexOf(existing)] = item;
         }
         toolCalls.set(call.toolCallId, item);
+        if (existing === undefined || existing.title !== item.title) {
+          syncPermissionTitles(call.toolCallId, item.title);
+        }
         break;
       }
       case "toolCallUpdate":
