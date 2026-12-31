@@ -24,6 +24,7 @@
   "errors.invalidArgument": "La requête n’est pas valide.",
   "errors.titled": "{title} {message}",
   "errors.refreshFailed": "La dernière actualisation a échoué. Cette page n’est peut-être plus à jour. {message}",
+  "errors.repeatedContinuation": "Le serveur a répété un curseur de page, la liste s’est donc arrêtée avant la fin. Recommencez pour charger la liste depuis la première page.",
   "duration.seconds": "{seconds} s",
   "duration.minutes": "{minutes} min",
   "duration.hours": "{hours} h",

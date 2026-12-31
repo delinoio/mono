@@ -50,6 +50,10 @@ export function overviewNumbersFixture(base: Transport): Transport {
                 { state: RunnerState.BUSY, count: 1000 },
                 { state: RunnerState.WARM, count: 1 },
               ],
+              delegatedRunners: [
+                { state: RunnerState.BUSY, count: 1000 },
+                { state: RunnerState.WARM, count: 1 },
+              ],
             },
           ],
         };
