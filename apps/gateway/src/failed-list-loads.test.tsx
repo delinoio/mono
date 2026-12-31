@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, rs, test } from "@rstest/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { Console } from "./console";
 import { source } from "./i18n";
 import { LanguageProvider } from "./language";
@@ -16,8 +22,9 @@ afterEach(() => {
 
 /**
  * Signs in as an owner on `route` and returns the requests for `action`.
- * An `Error` reply fails the request, and a `Response` is returned directly.
- * Each entry of `later` answers one later request, and the last reply repeats.
+ * An `Error` reply fails the request, and a `Response` or `Promise` reply is
+ * returned directly so the test can keep a request pending. Each entry of
+ * `later` answers one later request, and the last reply repeats.
  */
 function openConsole(
   route: string,
@@ -50,6 +57,7 @@ function openConsole(
     }
     requests.push(JSON.parse(request.inputJson));
     const result = replies.length > 1 ? replies.shift() : replies[0];
+    if (result instanceof Promise) return result;
     if (result instanceof Response) return result.clone();
     if (result instanceof Error) {
       return Response.json({ code: "internal" }, { status: 500 });
@@ -230,4 +238,63 @@ test("a failed preset search clears previous matches and allows a retry", async 
   expect(screen.getByRole("button", { name: "Use preset" })).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(requests).toEqual([{}, { Query: "second" }, { Query: "second" }]);
+});
+
+test("a pending preset search hides earlier matches until the new search settles", async () => {
+  const preset = {
+    BaseURL: "https://alpha.invalid/v1",
+    RequiresKey: true,
+    Operations: ["/chat/completions"],
+  };
+  let answerBeta = (_: Response) => {};
+  const betaReply = new Promise<Response>((resolve) => {
+    answerBeta = resolve;
+  });
+  const requests = openConsole(
+    "providers/presets",
+    "catalog.search",
+    [
+      { ...preset, ID: "alpha", Name: "Alpha" },
+      { ID: "manual", Name: "Manual" },
+    ],
+    betaReply,
+    [],
+  );
+  expect(await screen.findByText("Alpha")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Use preset" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Set up manually" })).toBeTruthy();
+
+  const input = screen.getByRole("searchbox", {
+    name: "Search provider presets",
+  }) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "beta" } });
+  searchPresets();
+  expect(screen.getByRole("button", { name: "Searching…" })).toBeTruthy();
+  expect(screen.queryByText("Alpha")).toBeNull();
+  expect(screen.queryByText("Manual")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Use preset" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Set up manually" })).toBeNull();
+  expect(screen.queryByText(noPresets)).toBeNull();
+
+  await act(async () => {
+    answerBeta(
+      Response.json(
+        { code: "internal", message: "Private server message" },
+        { status: 500, headers: { "X-Request-ID": "preset-beta" } },
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Request failed. Check its status before retrying. Request ID preset-beta",
+  );
+  expect(screen.queryByText("Alpha")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Use preset" })).toBeNull();
+  expect(input.value).toBe("beta");
+  expect(requests).toEqual([{}, { Query: "beta" }]);
+
+  searchPresets();
+  expect(await screen.findByText(noPresets)).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(requests).toEqual([{}, { Query: "beta" }, { Query: "beta" }]);
 });
