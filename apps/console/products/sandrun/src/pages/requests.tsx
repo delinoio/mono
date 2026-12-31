@@ -111,6 +111,11 @@ export function requestSource(r: Request): string {
   if (r.githubJob !== undefined) {
     return `${r.githubJob.repositoryFullName} · ${r.githubJob.jobName}`;
   }
+  if (r.kind === WorkloadKind.DEV_SESSION) {
+    // The API omits source_key for dev sessions. Show the owner, or the
+    // session ID when the owner is missing.
+    return r.ownerUserId || r.requestId;
+  }
   return r.sourceKey;
 }
 
