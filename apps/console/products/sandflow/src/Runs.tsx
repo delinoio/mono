@@ -458,6 +458,7 @@ export function Timeline({
     actionErrorArea.current.focus({ preventScroll: true });
     actionErrorArea.current.scrollIntoView({ block: "nearest" });
   }, [visible, action.error]);
+  const pending = action.isPending || sharedPending;
   const run = query.data?.run;
   if (!run)
     return query.isPending ? (
@@ -472,7 +473,7 @@ export function Timeline({
   const controls = {
     organizationId: run.organizationId,
     send,
-    pending: action.isPending || sharedPending,
+    pending,
     status: run.status,
     live: visible && !terminal(run.status),
   };
@@ -485,7 +486,7 @@ export function Timeline({
         {!terminal(run.status) && (
           <Button
             variant={ButtonVariant.Secondary}
-            disabled={action.isPending}
+            disabled={pending}
             onClick={() => setConfirmCancel(true)}
           >
             {t("cancel")}
@@ -510,7 +511,7 @@ export function Timeline({
             <AlertDialogClose
               value="confirm"
               variant={ButtonVariant.Danger}
-              disabled={action.isPending}
+              disabled={pending}
               action={() => {
                 send(Action.CANCEL);
                 setConfirmCancel(false);

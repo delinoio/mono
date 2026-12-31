@@ -2127,6 +2127,86 @@ test("keeps a pending decision locked after switching to another run and back", 
   );
 });
 
+test("keeps pending cancellation locked after switching to another run and back", async () => {
+  const actions: InterveneRequest[] = [];
+  let release: (() => void) | undefined;
+  const waitingRun = (runId: string) => ({
+    organizationId: "org",
+    runId,
+    status: Status.WAITING,
+    steps: [
+      {
+        stepId: "gate",
+        kind: Kind.APPROVAL,
+        name: `Gate ${runId}`,
+        status: Status.WAITING,
+      },
+    ],
+  });
+  const client = mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+    listRuns: () => ({
+      runs: [
+        { runId: "first", status: Status.WAITING },
+        { runId: "second", status: Status.WAITING },
+      ],
+    }),
+    getRun: ({ runId }) => ({ run: waitingRun(runId) }),
+    intervene: async (request) => {
+      actions.push(request);
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return {};
+    },
+  });
+  await screen.findByText("Gate first");
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: /^Approve 1 Gate first Approval Waiting$/,
+    }),
+  );
+  await waitFor(() => expect(actions).toHaveLength(1));
+
+  const choices = document.querySelector(".choices") as HTMLElement;
+  fireEvent.click(within(choices).getByRole("button", { name: /second/ }));
+  await screen.findByText("Gate second");
+  fireEvent.click(within(choices).getByRole("button", { name: /first/ }));
+  await screen.findByText("Gate first");
+
+  const cancel = screen.getByRole("button", {
+    name: messages.cancel,
+  }) as HTMLButtonElement;
+  expect(cancel.disabled).toBe(true);
+  fireEvent.click(cancel);
+  await act(async () => {});
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(actions).toHaveLength(1);
+
+  release?.();
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  await waitFor(() =>
+    expect(
+      (
+        screen.getByRole("button", {
+          name: messages.cancel,
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false),
+  );
+  fireEvent.click(screen.getByRole("button", { name: messages.cancel }));
+  const dialog = await screen.findByRole("alertdialog", {
+    name: messages.cancel,
+  });
+  expect(
+    (
+      within(dialog).getByRole("button", {
+        name: messages.cancel,
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(false);
+  fireEvent.click(within(dialog).getByRole("button", { name: messages.close }));
+});
+
 test("names retry controls for each repeated paused step", async () => {
   const actions: InterveneRequest[] = [];
   mount(<Timeline runId="run" />, {
