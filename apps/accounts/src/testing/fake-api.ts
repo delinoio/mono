@@ -1077,6 +1077,7 @@ export function createFakeApi({
       },
       async listBillingAccounts(req) {
         record("ListBillingAccounts", req);
+        await awaitDeferredCall(api, "ListBillingAccounts");
         await api.gates.get("ListBillingAccounts");
         // Like the server, order by the stored creation time and then by
         // account ID, both ascending, whatever the order in which the fixture
@@ -1089,12 +1090,12 @@ export function createFakeApi({
           TupleCursorMethod.ListBillingAccounts,
           api.userId,
         );
-        return {
+        return deliverReply(api, "ListBillingAccounts", {
           billingAccounts: page.map(view),
           nextPageToken:
             api.billingAccountsNextToken?.(req.pageToken, nextPageToken) ??
             nextPageToken,
-        };
+        });
       },
       async updateBillingAccount(req) {
         record("UpdateBillingAccount", req);
