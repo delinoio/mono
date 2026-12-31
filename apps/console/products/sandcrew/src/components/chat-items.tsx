@@ -43,6 +43,8 @@ export interface PermissionActions {
    * for the agent to continue. The request then offers no further choice.
    */
   acceptedOption?: (permissionRequestId: string) => string | undefined;
+  /** The option of an answer that is still outstanding for the request. */
+  pendingOption?: (permissionRequestId: string) => string | undefined;
   /**
    * Whether the session ended, so no answer can reach the agent. A request
    * without an accepted answer is then interrupted, not pending.
@@ -314,7 +316,7 @@ function PermissionView({
   actions: PermissionActions;
 }) {
   const { t } = useI18n();
-  const { answer, acceptedOption, ended } = actions;
+  const { answer, acceptedOption, pendingOption, ended } = actions;
   const accepted = acceptedOption?.(item.permissionRequestId);
   const subject = item.toolTitle || t("chat.permission.aToolCall");
   const response = item.response;
@@ -393,6 +395,7 @@ function PermissionView({
               kind: optionKind(option.kind),
             }))}
             onAnswer={(id) => answer(item.permissionRequestId, id)}
+            pendingOptionId={pendingOption?.(item.permissionRequestId)}
             renderButton={(option) => (
               <Button
                 size={ButtonSize.Small}

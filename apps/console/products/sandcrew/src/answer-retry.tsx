@@ -24,6 +24,12 @@ export class AnswerRetryStore {
    * per request, so the console offers no further choice for these requests.
    */
   private readonly accepted = new Map<string, string>();
+  /**
+   * The option of each request with an answer call that has not settled yet.
+   * Across chat visits the console keeps these requests locked, so another
+   * visit cannot send a conflicting answer for the same request.
+   */
+  private readonly pending = new Map<string, string>();
   private readonly listeners = new Set<() => void>();
   private version = 0;
 
@@ -66,6 +72,21 @@ export class AnswerRetryStore {
     );
   }
 
+  /** The option of the answer that is still outstanding for this request. */
+  pendingOption(
+    organizationId: string,
+    sessionId: string,
+    permissionRequestId: string,
+  ): string | undefined {
+    return this.pending.get(
+      AnswerRetryStore.requestKey(
+        organizationId,
+        sessionId,
+        permissionRequestId,
+      ),
+    );
+  }
+
   private static key(
     organizationId: string,
     sessionId: string,
@@ -96,6 +117,41 @@ export class AnswerRetryStore {
     const id = this.ids.get(key) ?? uuidV7();
     this.ids.set(key, id);
     return id;
+  }
+
+  /**
+   * Records the start of an answer call. It returns false when this request
+   * already has an outstanding answer, so only one answer is sent at a time.
+   */
+  beginAnswer(
+    organizationId: string,
+    sessionId: string,
+    permissionRequestId: string,
+    optionId: string,
+  ): boolean {
+    const key = AnswerRetryStore.requestKey(
+      organizationId,
+      sessionId,
+      permissionRequestId,
+    );
+    if (this.pending.has(key)) return false;
+    this.pending.set(key, optionId);
+    this.notify();
+    return true;
+  }
+
+  /** Records that the outstanding answer call of this request settled. */
+  endAnswer(
+    organizationId: string,
+    sessionId: string,
+    permissionRequestId: string,
+  ): void {
+    const key = AnswerRetryStore.requestKey(
+      organizationId,
+      sessionId,
+      permissionRequestId,
+    );
+    if (this.pending.delete(key)) this.notify();
   }
 
   /**
@@ -159,7 +215,8 @@ export class AnswerRetryStore {
   /** Forgets every ID, for example when the user signs out. */
   clear(): void {
     this.ids.clear();
-    if (this.accepted.size > 0) {
+    if (this.pending.size > 0 || this.accepted.size > 0) {
+      this.pending.clear();
       this.accepted.clear();
       this.notify();
     }

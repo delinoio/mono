@@ -5293,6 +5293,236 @@ describe("chat view", () => {
     expect(answers()[1].clientMessageId).toBe(answers()[0].clientMessageId);
   });
 
+  test("keeps an outstanding permission answer locked after reopening the chat", async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) =>
+      ({
+        matches: query.includes("max-width: 760px"),
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }) as MediaQueryList) as typeof window.matchMedia;
+    const held = holdResponse();
+    const base = createMockTransport({
+      agentStepMs: 5,
+      failWatchSessions: () => Code.Unavailable,
+    });
+    const calls: { method: string; input: unknown }[] = [];
+    let firstAttemptStarted = false;
+    let firstAttemptPending = false;
+    const transport: Transport = {
+      ...base,
+      async unary(method, signal, timeout, header, input, contextValues) {
+        calls.push({ method: method.name, input });
+        if (method.name === "ListSessionEvents") {
+          const response = await base.unary(
+            method,
+            signal,
+            timeout,
+            header,
+            input,
+            contextValues,
+          );
+          const { events } = response.message as ListSessionEventsResponse;
+          const last = events.reduce(
+            (max, event) => (event.sequence > max ? event.sequence : max),
+            0n,
+          );
+          return {
+            ...response,
+            message: {
+              ...(response.message as object),
+              events: [
+                ...events,
+                create(TranscriptEventSchema, {
+                  sequence: last + 1n,
+                  event: {
+                    case: "permissionRequest",
+                    value: {
+                      permissionRequestId: "perm-other",
+                      toolCallId: "tool-other",
+                      options: [
+                        {
+                          optionId: "allow",
+                          name: "Allow once",
+                          kind: PermissionOptionKind.ALLOW_ONCE,
+                        },
+                        {
+                          optionId: "deny",
+                          name: "Deny",
+                          kind: PermissionOptionKind.REJECT_ONCE,
+                        },
+                      ],
+                    },
+                  },
+                }),
+              ],
+            },
+          } as never;
+        }
+        if (method.name === "AnswerPermission") {
+          const answer = input as {
+            permissionRequestId: string;
+            optionId: string;
+            clientMessageId: string;
+          };
+          if (
+            answer.permissionRequestId === "perm-2" &&
+            answer.optionId === "allow" &&
+            !firstAttemptStarted
+          ) {
+            firstAttemptStarted = true;
+            firstAttemptPending = true;
+            try {
+              await held.promise;
+            } finally {
+              firstAttemptPending = false;
+            }
+            throw new ConnectError("answer reply was lost", Code.Unavailable);
+          }
+          if (answer.permissionRequestId === "perm-2" && firstAttemptPending) {
+            throw new ConnectError(
+              "the permission request is not pending",
+              Code.FailedPrecondition,
+            );
+          }
+        }
+        return base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+      },
+      async stream(method, signal, timeout, header, input, contextValues) {
+        const response = await base.stream(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const _ of response.message) {
+              // Keep the watch open without delivering live updates.
+            }
+          })(),
+        };
+      },
+    };
+    const answers = () =>
+      calls
+        .filter((call) => call.method === "AnswerPermission")
+        .map(
+          (call) => call.input as { clientMessageId: string; optionId: string },
+        );
+    try {
+      renderConsole(chatPath, { transport });
+      const first = () =>
+        screen.findByRole("article", {
+          name: "Permission request for go test ./...",
+        });
+      const other = () =>
+        screen.findByRole("article", {
+          name: "Permission request for a tool call",
+        });
+      const firstRequest = await first();
+      const otherRequest = await other();
+      const button = (request: HTMLElement, name: string) =>
+        within(request).getByRole("button", { name });
+      expect(button(firstRequest, "Allow once").hasAttribute("disabled")).toBe(
+        false,
+      );
+      expect(button(firstRequest, "Reject").hasAttribute("disabled")).toBe(
+        false,
+      );
+      expect(button(otherRequest, "Allow once").hasAttribute("disabled")).toBe(
+        false,
+      );
+      expect(button(otherRequest, "Deny").hasAttribute("disabled")).toBe(false);
+
+      await click(button(firstRequest, "Allow once"));
+      await waitFor(() => expect(answers()).toHaveLength(1));
+      await waitFor(() =>
+        expect(button(firstRequest, "Reject").hasAttribute("disabled")).toBe(
+          true,
+        ),
+      );
+      expect(button(firstRequest, "Allow once").hasAttribute("disabled")).toBe(
+        true,
+      );
+      expect(button(otherRequest, "Allow once").hasAttribute("disabled")).toBe(
+        false,
+      );
+      expect(button(otherRequest, "Deny").hasAttribute("disabled")).toBe(false);
+
+      await click(screen.getByRole("link", { name: "Back to the sessions" }));
+      expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`);
+      await act(async () => {
+        window.history.back();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(window.location.pathname).toBe(chatPath);
+      const reopenedFirst = await first();
+      const reopenedOther = await other();
+      expect(button(reopenedFirst, "Allow once").hasAttribute("disabled")).toBe(
+        true,
+      );
+      expect(button(reopenedFirst, "Reject").hasAttribute("disabled")).toBe(
+        true,
+      );
+      expect(button(reopenedOther, "Allow once").hasAttribute("disabled")).toBe(
+        false,
+      );
+      expect(button(reopenedOther, "Deny").hasAttribute("disabled")).toBe(
+        false,
+      );
+
+      await click(button(reopenedFirst, "Reject"));
+      expect(answers()).toHaveLength(1);
+
+      await act(async () => {
+        held.reject(
+          new ConnectError("answer reply was lost", Code.Unavailable),
+        );
+      });
+      await settle();
+      await waitFor(() =>
+        expect(button(reopenedFirst, "Reject").hasAttribute("disabled")).toBe(
+          false,
+        ),
+      );
+      expect(button(reopenedFirst, "Allow once").hasAttribute("disabled")).toBe(
+        false,
+      );
+
+      await click(button(reopenedFirst, "Allow once"));
+      await waitFor(() => expect(answers()).toHaveLength(2));
+      expect(answers()[1]).toMatchObject({
+        clientMessageId: answers()[0].clientMessageId,
+        optionId: "allow",
+      });
+      await waitFor(() =>
+        expect(within(reopenedFirst).queryByRole("button")).toBeNull(),
+      );
+      expect(button(reopenedOther, "Allow once").hasAttribute("disabled")).toBe(
+        false,
+      );
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
   test("offers sign-in when a permission answer is unauthenticated", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const transport: Transport = {
