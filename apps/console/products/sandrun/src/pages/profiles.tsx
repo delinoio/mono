@@ -128,10 +128,18 @@ export function ProfilesPage() {
   const remove = useMutation(RunnerProfileService.method.deleteRunnerProfile, {
     transport,
     onMutate: () => transport,
-    onSuccess: async (_, { organizationId }, issuingTransport) => {
-      if (organizationId === undefined) return;
+    onSuccess: async (
+      _,
+      { organizationId, runnerProfileId },
+      issuingTransport,
+    ) => {
+      if (organizationId === undefined || runnerProfileId === undefined) return;
       await Promise.all([
-        refreshRunnerProfiles(queryClient, issuingTransport, organizationId),
+        // The cached list drops the deleted profile first, so a failed
+        // refetch does not keep its card and management actions.
+        refreshRunnerProfiles(queryClient, issuingTransport, organizationId, {
+          deletedId: runnerProfileId,
+        }),
         resetWorkLists(queryClient, issuingTransport, organizationId),
         refreshAuditEventsAfterWrite(
           queryClient,
@@ -594,7 +602,7 @@ function ProfileDialog({
                 queryClient,
                 transport,
                 organizationId,
-                updated,
+                updated === undefined ? undefined : { written: updated },
               ),
               // A rename changes the profile name that Dev Sessions rows show.
               invalidateOrganizationDevSessions(
