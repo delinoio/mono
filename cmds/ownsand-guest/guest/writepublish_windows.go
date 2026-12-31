@@ -23,12 +23,12 @@ func publishWriteWithDirectory(e *writeEntry, identity fileIdentity, openDirecto
 	if stageDir != targetDir {
 		return errUnverifiedStaging
 	}
-	source, err := writePublicationPath(extendedPath(e.tmp))
+	source, err := verbatimWritePath(extendedPath(e.tmp))
 	if err != nil {
 		return err
 	}
 	dir, staging := splitTarget(source)
-	target, err := writePublicationPath(e.target)
+	target, err := verbatimWritePath(e.target)
 	if err != nil {
 		return err
 	}
@@ -56,7 +56,7 @@ func publishWriteWithDirectory(e *writeEntry, identity fileIdentity, openDirecto
 // Normalize ordinary paths while the last component is still present. The
 // extended prefix preserves the parent spelling when it is opened separately.
 // A verbatim path already specifies the spelling to use.
-func writePublicationPath(path string) (string, error) {
+func verbatimWritePath(path string) (string, error) {
 	if strings.HasPrefix(path, `\\?\`) || strings.HasPrefix(path, `\??\`) {
 		return path, nil
 	}

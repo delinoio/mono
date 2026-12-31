@@ -31,15 +31,16 @@ func TestWritePublishUsesOpenedDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Model a change in directory resolution by choosing the directory in the
-	// opener. The two temporary directories and their paths stay fixed.
-	e := &writeEntry{tmp: stagePath, target: filepath.Join(dir, target)}
+	// The entry paths name the other directory on disk. The opener selects
+	// which directory the handle names. If publication uses either entry
+	// path again, it will miss the staging file or replace the other target.
+	e := &writeEntry{tmp: filepath.Join(other, staging), target: filepath.Join(other, target)}
 	directoryAtOpen := other
 	opens := 0
 	openDirectory := func(path string) (windows.Handle, error) {
 		opens++
-		if path != prefixLongPath(dir) {
-			t.Fatalf("open directory %q, want %q", path, prefixLongPath(dir))
+		if path != prefixLongPath(other) {
+			t.Fatalf("open directory %q, want %q", path, prefixLongPath(other))
 		}
 		handle, err := openWritePublishDirectory(extendedPath(directoryAtOpen))
 		directoryAtOpen = other
@@ -114,29 +115,45 @@ func TestWriteFinishPreservesVerbatimTargetName(t *testing.T) {
 
 func TestWriteFinishPreservesTrailingSpaceInParentName(t *testing.T) {
 	t.Parallel()
-	for _, pathKind := range []string{"ordinary", "extended"} {
-		t.Run(pathKind, func(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		extended     bool
+		plainSibling bool
+	}{
+		{name: "ordinary"},
+		{name: "extended", extended: true},
+		{name: "ordinary with sibling", plainSibling: true},
+		{name: "extended with sibling", extended: true, plainSibling: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			plainDir := filepath.Join(aliasDir(t), "directory")
 			spaceDir := plainDir + " "
-			for _, dir := range []string{plainDir, spaceDir} {
-				if err := os.Mkdir(prefixLongPath(dir), 0o700); err != nil {
-					t.Fatal(err)
-				}
+			if err := os.Mkdir(prefixLongPath(spaceDir), 0o700); err != nil {
+				t.Fatal(err)
 			}
 			sibling := filepath.Join(plainDir, "file.txt")
+			if tc.plainSibling {
+				if err := os.Mkdir(plainDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				writePublicationFixture(t, sibling, "sibling")
+			}
 			path := filepath.Join(spaceDir, "file.txt")
 			target := prefixLongPath(path)
-			writePublicationFixture(t, sibling, "sibling")
 			writePublicationFixture(t, target, "existing")
-			if pathKind == "extended" {
+			if tc.extended {
 				path = target
 			}
 			assertWritePublicationContent(t, path, "existing")
 
 			finishWindowsTestUpload(t, path)
 			assertWritePublicationContent(t, target, "upload")
-			assertWritePublicationContent(t, sibling, "sibling")
+			if tc.plainSibling {
+				assertWritePublicationContent(t, sibling, "sibling")
+			} else if _, err := os.Stat(plainDir); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("directory without trailing space after finish = %v, want absent", err)
+			}
 		})
 	}
 }
