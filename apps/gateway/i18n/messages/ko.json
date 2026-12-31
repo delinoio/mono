@@ -627,6 +627,7 @@
   "policies.noCustomContentOrTool": "이 범위에 구성된 맞춤 콘텐츠 또는 도구 가드레일이 없습니다.",
   "policies.noneAllToolCallsAre": "없음: 모든 도구 호출이 거부됩니다",
   "policies.queueAndPriority": "대기열 및 우선순위",
+  "policies.requestQueueing": "요청 대기열",
   "policies.priorityClasses": "우선순위 클래스",
   "policies.default": "기본값",
   "policies.maxQueueDepth": "최대 대기열 길이",

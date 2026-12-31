@@ -627,6 +627,7 @@
   "policies.noCustomContentOrTool": "此范围未配置自定义的内容或工具防护规则。",
   "policies.noneAllToolCallsAre": "无：所有工具调用均被拒绝",
   "policies.queueAndPriority": "队列与优先级",
+  "policies.requestQueueing": "请求排队",
   "policies.priorityClasses": "优先级类别",
   "policies.default": "默认",
   "policies.maxQueueDepth": "最大队列深度",

@@ -627,6 +627,7 @@
   "policies.noCustomContentOrTool": "Aucune règle de contenu ou d’outil personnalisée n’est configurée pour cette portée.",
   "policies.noneAllToolCallsAre": "Aucun : tous les appels d’outils sont refusés",
   "policies.queueAndPriority": "File d’attente et priorité",
+  "policies.requestQueueing": "Mise en file des requêtes",
   "policies.priorityClasses": "Classes de priorité",
   "policies.default": "Par défaut",
   "policies.maxQueueDepth": "Taille max. de la file d’attente",

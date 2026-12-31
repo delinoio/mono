@@ -627,6 +627,7 @@
   "policies.noCustomContentOrTool": "Nenhuma regra personalizada de conteúdo ou de ferramentas está configurada para este escopo.",
   "policies.noneAllToolCallsAre": "Nenhum: todas as chamadas de ferramentas são negadas",
   "policies.queueAndPriority": "Fila e prioridade",
+  "policies.requestQueueing": "Enfileiramento de solicitações",
   "policies.priorityClasses": "Classes de prioridade",
   "policies.default": "Padrão",
   "policies.maxQueueDepth": "Tamanho máx. da fila",

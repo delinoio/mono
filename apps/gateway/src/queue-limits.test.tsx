@@ -77,6 +77,7 @@ test("policies show the configured queue limits in the workspace and key scopes"
     "policy.get": policy,
     "key.list": [{ ID: "key-1", Name: "ci-runner" }],
   });
+  expect(queueRow("Request queueing").textContent).toBe("Enabled");
   expect(queueRow("Max queue depth").textContent).toBe("100 requests");
   expect(queueRow("Queue deadline").textContent).toBe("30 s");
   const classes = within(queueRow("Priority classes"));
@@ -103,7 +104,19 @@ test.each([{ Queue: { Enabled: false, Depth: 0, MaxWaitSeconds: 0 } }, {}])(
   "policies show Default for unset queue limits: %j",
   async (policy) => {
     await openPolicies({ "policy.get": policy });
+    expect(queueRow("Request queueing").textContent).toBe("Disabled");
     expect(queueRow("Max queue depth").textContent).toBe("Default");
     expect(queueRow("Queue deadline").textContent).toBe("Default");
   },
 );
+
+test("policies show that a disabled queue does not queue requests", async () => {
+  await openPolicies({
+    "policy.get": {
+      Queue: { Enabled: false, Depth: 100, MaxWaitSeconds: 75 },
+    },
+  });
+  expect(queueRow("Request queueing").textContent).toBe("Disabled");
+  expect(queueRow("Max queue depth").textContent).toBe("100 requests");
+  expect(queueRow("Queue deadline").textContent).toBe("75 s");
+});
