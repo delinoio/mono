@@ -102,6 +102,7 @@ import { formatTime } from "./format.ts";
 import { ChatItemKind, type PermissionItem } from "./transcript.ts";
 import {
   createMockTransport,
+  LONG_UNKNOWN_UPDATE_JSON,
   MOCK_IDS,
   MOCK_OTHER_USER,
   MOCK_USER,
@@ -4487,11 +4488,7 @@ describe("chat view", () => {
     });
     await click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(
-      within(transcript).getByText(
-        '{"sessionUpdate":"usage_update","used":1200,"sampleId":9007199254740993,"limit":1e400}',
-      ),
-    ).toBeTruthy();
+    expect(within(transcript).getByText(LONG_UNKNOWN_UPDATE_JSON)).toBeTruthy();
   });
 
   test("labels unnamed permission choices and answers by their original IDs", async () => {
