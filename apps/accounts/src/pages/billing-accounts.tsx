@@ -42,12 +42,17 @@ enum NameFeedbackKind {
 /** The query parameter that holds the billing account search query. */
 const SEARCH_PARAM = "q";
 
-/** The form of a name that two canonically equivalent spellings share. */
+/**
+ * The form of a name that two canonically equivalent spellings share.
+ * Lowercasing writes a word-final sigma as `ς`, so fold both sigma forms
+ * together to keep a typed prefix matching names that use the other form.
+ */
 function searchKey(text: string): string {
   return text
     .normalize("NFC")
     .toLowerCase()
     .normalize("NFC")
+    .replace(/ς/gu, "σ")
     .trim()
     .replace(/\s+/gu, " ");
 }
