@@ -296,6 +296,65 @@ describe("AppShell and suite primitives", () => {
     );
   });
 
+  test("closes the compact AppSidebar drawer for a navigation choice but not for a sidebar action", async () => {
+    using _matchMedia = rs
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query: string) => ({
+        matches: query === "(max-width: 900px)",
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }));
+    const chosen: string[] = [];
+
+    render(
+      <AppShell
+        mobileNavDrawer
+        topBar={<AppTopBar menuLabel="Open menu" closeMenuLabel="Close menu" />}
+        sidebar={
+          <AppSidebar aria-label="Console navigation" closeLabel="Close menu">
+            <AppSidebarGroup label="Products">
+              <li>
+                <button type="button" onClick={() => chosen.push("choice")}>
+                  OwnSand
+                </button>
+              </li>
+            </AppSidebarGroup>
+            <button type="button" onClick={() => chosen.push("action")}>
+              Load more
+            </button>
+          </AppSidebar>
+        }
+      >
+        <p>Main content</p>
+      </AppShell>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Open menu" });
+    fireEvent.click(trigger);
+    const drawer = await screen.findByRole("dialog", {
+      name: "Console navigation",
+    });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Load more" }));
+    expect(chosen).toEqual(["action"]);
+    expect(
+      screen.getByRole("dialog", { name: "Console navigation" }),
+    ).toBeTruthy();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "OwnSand" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Console navigation" }),
+      ).toBeNull(),
+    );
+    expect(chosen).toEqual(["action", "choice"]);
+  });
+
   test("closes the compact AppSidebar drawer on history navigation and returns focus to the trigger", async () => {
     using _matchMedia = rs
       .spyOn(window, "matchMedia")

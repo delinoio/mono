@@ -1923,6 +1923,76 @@ test("closes the compact navigation drawer for New and for a workflow", async ()
   expect(screen.getByRole("heading", { name: "Old check" })).toBeTruthy();
 });
 
+test("keeps the compact navigation drawer open when loading another page of workflows", async () => {
+  stubMatchMedia((query) => query === "(max-width: 900px)");
+  const firstPage = Array.from({ length: 20 }, (_, index) =>
+    savedWorkflow(`w${index + 1}`, `Workflow ${index + 1}`),
+  );
+  mount(
+    <AppShellNavProvider>
+      <AppTopBar />
+      <Workflows organizationId="studio" />
+    </AppShellNavProvider>,
+    {
+      listWorkflows: ({ pageToken }) =>
+        pageToken === "older"
+          ? { workflows: [savedWorkflow("w21", "Next check")] }
+          : { workflows: firstPage, nextPageToken: "older" },
+      listRunnerProfiles: () => ({ profiles: [] }),
+      listRuns: () => ({ runs: [] }),
+    },
+  );
+  await screen.findByRole("heading", { name: "Workflow 1" });
+  const trigger = screen.getByRole("button", { name: "Open navigation menu" });
+  fireEvent.click(trigger);
+  const drawer = await screen.findByRole("dialog", {
+    name: messages.workflows,
+  });
+  fireEvent.click(within(drawer).getByRole("button", { name: messages.more }));
+  await within(drawer).findByRole("button", { name: /Next check/ });
+  expect(screen.getByRole("dialog", { name: messages.workflows })).toBeTruthy();
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+});
+
+test("keeps the compact navigation drawer open when retrying a failed workflow list read", async () => {
+  stubMatchMedia((query) => query === "(max-width: 900px)");
+  let offline = true;
+  mount(
+    <AppShellNavProvider>
+      <AppTopBar />
+      <Workflows organizationId="studio" />
+    </AppShellNavProvider>,
+    {
+      listWorkflows: () => {
+        if (offline) throw new ConnectError("list offline", Code.Unavailable);
+        return { workflows: [savedWorkflow("one", "Check")] };
+      },
+      listRunnerProfiles: () => ({ profiles: [] }),
+      listRuns: () => ({ runs: [] }),
+    },
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain("list offline"),
+  );
+  const trigger = screen.getByRole("button", { name: "Open navigation menu" });
+  const openDrawer = async () => {
+    fireEvent.click(trigger);
+    return within(
+      await screen.findByRole("dialog", { name: messages.workflows }),
+    );
+  };
+  fireEvent.click(
+    (await openDrawer()).getByRole("button", { name: `+ ${messages.new}` }),
+  );
+  await screen.findByRole("heading", { name: messages.newWorkflow });
+  const drawer = await openDrawer();
+  offline = false;
+  fireEvent.click(drawer.getByRole("button", { name: messages.retry }));
+  await drawer.findByRole("button", { name: /Check/ });
+  expect(screen.getByRole("dialog", { name: messages.workflows })).toBeTruthy();
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+});
+
 test.each([true, false])(
   "shows a failed first workflow list read with a retry action in the content area (compact: %s)",
   async (compact) => {
