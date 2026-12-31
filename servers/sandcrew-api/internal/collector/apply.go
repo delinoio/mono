@@ -35,6 +35,8 @@ func transcriptEvent(ev *pb.BridgeEvent) *pb.TranscriptEvent {
 		t.Event = &pb.TranscriptEvent_InputAccepted{InputAccepted: v.InputAccepted}
 	case *pb.BridgeEvent_InputRejected:
 		t.Event = &pb.TranscriptEvent_InputRejected{InputRejected: v.InputRejected}
+	case *pb.BridgeEvent_PromptQueued:
+		t.Event = &pb.TranscriptEvent_PromptQueued{PromptQueued: v.PromptQueued}
 	case *pb.BridgeEvent_UserMessageChunk:
 		t.Event = &pb.TranscriptEvent_UserMessageChunk{UserMessageChunk: v.UserMessageChunk}
 	case *pb.BridgeEvent_AgentMessageChunk:
@@ -128,7 +130,7 @@ func (c *Collector) apply(ctx context.Context, t *sessions.Tx, ev *pb.BridgeEven
 	}
 	if !r.FirstEvent {
 		switch ev.Event.(type) {
-		case *pb.BridgeEvent_Hello, *pb.BridgeEvent_SessionState, *pb.BridgeEvent_BridgeError, *pb.BridgeEvent_InputAccepted, *pb.BridgeEvent_InputRejected, nil:
+		case *pb.BridgeEvent_Hello, *pb.BridgeEvent_SessionState, *pb.BridgeEvent_BridgeError, *pb.BridgeEvent_InputAccepted, *pb.BridgeEvent_InputRejected, *pb.BridgeEvent_PromptQueued, nil:
 		default:
 			r.FirstEvent = true
 			vendor, wait := t.Vendor, t.Now.Sub(t.CreatedAt)

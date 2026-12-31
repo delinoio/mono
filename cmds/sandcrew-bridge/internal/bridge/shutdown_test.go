@@ -343,7 +343,7 @@ exit 7
 			events := h.events()
 			want := []string{"input_accepted", "user_message_chunk", "session_state", "turn_ended", "agent_exited"}
 			if tc.queued {
-				want = slices.Insert(want, 3, "input_accepted")
+				want = slices.Insert(want, 3, "input_accepted", "prompt_queued")
 			}
 			if tc.reply == "error" {
 				want = slices.Insert(want, 3, "bridge_error")

@@ -15,9 +15,6 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protodesc"
-	"google.golang.org/protobuf/reflect/protoregistry"
-	"google.golang.org/protobuf/types/dynamicpb"
 
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -398,14 +395,14 @@ func TestPromptSize(t *testing.T) {
 					t.Fatal(len(hold), size)
 				}
 				sentText := message.Text
-				one := call(t, e.as(alice).SendMessage, message).Session
+				one := call(t, e.as(alice).SendMessage, message)
 				message.Text = strings.Repeat("x", 2*limit)
-				if again := call(t, e.as(alice).SendMessage, message).Session; !proto.Equal(one, again) {
+				if again := call(t, e.as(alice).SendMessage, message); !proto.Equal(one, again) {
 					t.Fatal("first result")
 				}
 				in := m.g.TakeInput(t.Context())
-				if in.GetPrompt().GetClientMessageId() != "" || in.GetPrompt().GetText() != sentText {
-					t.Fatal("the legacy bridge received prompt enrichment or different text")
+				if in.GetInputId() != one.GetInputId() || in.GetPrompt().GetText() != sentText {
+					t.Fatal("the bridge received a different input than the receipt")
 				}
 				if size <= limit {
 					raw := scalar[[]byte](e, "SELECT encoded_input FROM pending_inputs WHERE input_id=$1", in.InputId)
@@ -423,45 +420,35 @@ func TestPromptSize(t *testing.T) {
 func TestPromptReceiptDeliveryAcrossVersions(t *testing.T) {
 	e := newEnv(t).setup()
 	c := e.manual()
-	s := e.create(alice, "first prompt")
+	s := e.create(alice, "synthetic initial prompt")
 	m := e.next(c)
 	initialID := scalar[string](e, "SELECT input_id::text FROM pending_inputs WHERE session_id=$1", s.SessionId)
-	send := func(text string) (string, string) {
-		messageID := dbtest.ID(t)
-		call(t, e.as(alice).SendMessage, &pb.SendMessageRequest{
-			OrganizationId: e.org, SessionId: s.SessionId, ClientMessageId: messageID, Text: text,
-		})
-		inputID := scalar[string](e, "SELECT input_id::text FROM pending_inputs WHERE session_id=$1 AND prompt_client_message_id=$2", s.SessionId, messageID)
-		return inputID, messageID
-	}
-	legacyID, _ := send("older API prompt")
-	// An older API stores the same input JSON and leaves the new column null.
-	e.exec("UPDATE pending_inputs SET prompt_client_message_id=NULL WHERE input_id=$1", legacyID)
-	correlatedID, clientMessageID := send("new API prompt")
-	fullID, _ := send(inputBytes(t, "a", 1<<20, false))
-
-	legacySchema := protodesc.ToFileDescriptorProto(pb.File_delino_sandcrew_v1_bridge_proto)
-	for _, message := range legacySchema.MessageType {
-		if message.GetName() == "PromptInput" {
-			for i, field := range message.Field {
-				if field.GetName() == "client_message_id" {
-					message.Field = slices.Delete(message.Field, i, i+1)
-					break
-				}
-			}
+	client := e.as(alice)
+	send := func(text string) (*pb.SendMessageRequest, string) {
+		req := &pb.SendMessageRequest{
+			OrganizationId: e.org, SessionId: s.SessionId, ClientMessageId: dbtest.ID(t), Text: text,
 		}
+		receipt := call(t, client.SendMessage, req)
+		if receipt.GetInputId() == "" || receipt.GetInputId() == req.ClientMessageId {
+			t.Fatal("SendMessage did not return the inbox input ID")
+		}
+		return req, receipt.GetInputId()
 	}
-	legacyFile, err := protodesc.NewFile(legacySchema, protoregistry.GlobalFiles)
-	if err != nil {
-		t.Fatal(err)
+	legacy, legacyID := send("synthetic legacy prompt")
+	// An earlier API writes the same inbox file and omits the receipt column.
+	e.exec("UPDATE input_idempotency SET input_id=NULL WHERE session_id=$1 AND client_message_id=$2", s.SessionId, legacy.ClientMessageId)
+	if reply := call(t, client.SendMessage, legacy); reply.GetInputId() != "" {
+		t.Fatal("a legacy retry returned an unknown input ID")
 	}
-	legacyInput := dynamicpb.NewMessage(legacyFile.Messages().ByName("BridgeInput"))
+	full, fullID := send(inputBytes(t, "a", 1<<20, false))
+
 	stored := make(map[string][]byte)
-	for _, inputID := range []string{initialID, legacyID, correlatedID, fullID} {
+	for _, inputID := range []string{initialID, legacyID, fullID} {
 		raw := scalar[[]byte](e, "SELECT encoded_input FROM pending_inputs WHERE input_id=$1", inputID)
-		// The previous worker decodes the stored file with strict protojson.
-		if err := protojson.Unmarshal(raw, legacyInput); err != nil {
-			t.Fatalf("previous API cannot decode stored input: %v", err)
+		// The inbox schema is unchanged and strict decoding still works.
+		var input pb.BridgeInput
+		if err := protojson.Unmarshal(raw, &input); err != nil || input.GetInputId() != inputID {
+			t.Fatalf("invalid persisted input envelope: %v", err)
 		}
 		stored[inputID] = raw
 	}
@@ -469,28 +456,44 @@ func TestPromptReceiptDeliveryAcrossVersions(t *testing.T) {
 	event := hello(1)
 	event.GetHello().ProtocolVersion.Minor = pb.BridgePromptCorrelationMinor
 	m.emit(event)
-	e.eventually("all four prompt inbox files", func() bool {
+	e.eventually("all three prompt inbox files", func() bool {
 		return len(m.g.Files(".sandcrew/inbox")) == len(stored)
 	})
 	for inputID, raw := range stored {
 		wire := m.g.File(".sandcrew/inbox/" + inputID + ".json")
-		if inputID != correlatedID {
-			if !slices.Equal(wire, raw) {
-				t.Fatal("an initial, legacy or full-size prompt changed during delivery")
-			}
-			continue
+		if !slices.Equal(wire, raw) {
+			t.Fatal("delivery changed an inbox file")
 		}
-		in := new(pb.BridgeInput)
-		if err := protojson.Unmarshal(wire, in); err != nil {
-			t.Fatal(err)
-		}
-		if p := in.GetPrompt(); p.GetClientMessageId() != clientMessageID || p.GetText() != "new API prompt" {
-			t.Fatal("correlated prompt lost its ID or text in delivery")
-		}
-		// Older bridges ignore extensions to the inbox envelope.
-		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(wire, legacyInput); err != nil {
-			t.Fatalf("previous bridge cannot decode the enriched inbox file: %v", err)
-		}
+	}
+	if len(stored[fullID]) != 1<<20 {
+		t.Fatal("expected a maximum-size inbox file")
+	}
+	queued := &pb.BridgeEvent{Event: &pb.BridgeEvent_PromptQueued{
+		PromptQueued: &pb.PromptQueued{InputId: fullID},
+	}}
+	stop := &pb.BridgeEvent{Event: &pb.BridgeEvent_InputAccepted{
+		InputAccepted: &pb.InputAccepted{InputId: dbtest.ID(t), DroppedQueuedPrompts: true},
+	}}
+	start := heard("synthetic legacy prompt")
+	start.GetUserMessageChunk().PromptInputId = legacyID
+	m.emit(start, accepted(fullID), queued, stop)
+	e.eventually("accepted prompt removed from pending inputs", func() bool {
+		return scalar[int](e, "SELECT count(*) FROM pending_inputs WHERE input_id=$1", fullID) == 0
+	})
+	if reply := call(t, client.SendMessage, full); reply.GetInputId() != fullID {
+		t.Fatal("retry did not return the original ID after the input was accepted")
+	}
+	transcript := call(t, client.ListSessionEvents, &pb.ListSessionEventsRequest{
+		OrganizationId: e.org, SessionId: s.SessionId,
+	}).GetEvents()
+	if !slices.ContainsFunc(transcript, func(event *pb.TranscriptEvent) bool {
+		return event.GetPromptQueued().GetInputId() == fullID
+	}) || !slices.ContainsFunc(transcript, func(event *pb.TranscriptEvent) bool {
+		return proto.Equal(event.GetInputAccepted(), stop.GetInputAccepted())
+	}) || !slices.ContainsFunc(transcript, func(event *pb.TranscriptEvent) bool {
+		return event.GetUserMessageChunk().GetPromptInputId() == legacyID
+	}) {
+		t.Fatal("the transcript did not preserve the input correlation events")
 	}
 }
 

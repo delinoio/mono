@@ -696,58 +696,6 @@ export function TranscriptView({
   );
 }
 
-interface LocalPrompt {
-  id: string;
-  text: string;
-  cancellationSequence: bigint;
-  legacyReceipt: boolean;
-  accepted: boolean;
-}
-
-interface PromptReceipts {
-  throughSequence: bigint;
-  prompts: readonly LocalPrompt[];
-  receiptCancellationSequence: bigint;
-}
-
-function reconcilePromptReceipts(
-  receipts: PromptReceipts,
-  { promptResolutions, lastSequence }: Transcript,
-): PromptReceipts {
-  let prompts = [...receipts.prompts];
-  const first =
-    promptResolutions.findLastIndex(
-      (start) => start.sequence <= receipts.throughSequence,
-    ) + 1;
-  for (
-    let i = first;
-    i < promptResolutions.length && prompts.length > 0;
-    i += 1
-  ) {
-    const resolution = promptResolutions[i]!;
-    if ("clientMessageIds" in resolution) {
-      const resolved = new Set(resolution.clientMessageIds);
-      prompts = prompts.filter((prompt) => !resolved.has(prompt.id));
-      continue;
-    }
-    // An old input, bridge or collector can leave a start without an ID.
-    // Among identical submissions, prefer the newest cancellation group.
-    let match = -1;
-    let latestCancellation = -1n;
-    for (const [index, prompt] of prompts.entries()) {
-      if (
-        prompt.text === resolution.text &&
-        prompt.cancellationSequence > latestCancellation
-      ) {
-        match = index;
-        latestCancellation = prompt.cancellationSequence;
-      }
-    }
-    if (match >= 0) prompts.splice(match, 1);
-  }
-  return { ...receipts, throughSequence: lastSequence, prompts };
-}
-
 function Composer({
   ref,
   session,
@@ -778,27 +726,21 @@ function Composer({
   const { t } = useI18n();
   const [text, setText] = useState("");
   const [error, setError] = useState<MessageKey>();
-  // The composer belongs to one mounted chat. Reconcile before rendering so
-  // a transcript start and a late SendMessage reply cannot show both states.
-  const [receipts, setReceipts] = useState<PromptReceipts>({
-    throughSequence: transcript.lastSequence,
-    prompts: [],
-    receiptCancellationSequence: 0n,
-  });
-  const latestResolution = transcript.promptResolutions.at(-1);
-  if (
-    receipts.prompts.length > 0 &&
-    latestResolution !== undefined &&
-    latestResolution.sequence > receipts.throughSequence
-  ) {
-    setReceipts(reconcilePromptReceipts(receipts, transcript));
-  }
-  const showReceipt = receipts.prompts.some(
-    (prompt) =>
-      prompt.accepted &&
-      (!prompt.legacyReceipt ||
-        prompt.cancellationSequence >= receipts.receiptCancellationSequence),
+  // The composer belongs to one mounted chat. Resolve against the whole
+  // transcript because an input can start before its SendMessage reply.
+  const [receiptInputIds, setReceiptInputIds] = useState<readonly string[]>([]);
+  const [legacyReceipt, setLegacyReceipt] = useState<string>();
+  const pending = receiptInputIds.filter(
+    (id) => !transcript.settledInputIds.has(id),
   );
+  if (pending.length !== receiptInputIds.length) setReceiptInputIds(pending);
+  const showReceipt = pending.length > 0 || legacyReceipt !== undefined;
+  useEffect(() => {
+    if (legacyReceipt === undefined) return;
+    // Without a server input ID we can only confirm the send briefly.
+    const timeout = setTimeout(() => setLegacyReceipt(undefined), 5_000);
+    return () => clearTimeout(timeout);
+  }, [legacyReceipt]);
   const historyLoadedAtRender = useRef(historyLoaded);
   const focusMovedWhileLoading = useRef(false);
   useEffect(() => {
@@ -832,8 +774,6 @@ function Composer({
       {
         clientMessageId: string;
         since: SessionSnapshot;
-        cancellationSequence: bigint;
-        legacyReceipt: boolean;
       }
     >(),
   );
@@ -859,62 +799,29 @@ function Composer({
       setError("chat.composer.error");
       return;
     }
-    const retry = unconfirmed.current.get(message);
-    const attempt = retry ?? {
+    const attempt = unconfirmed.current.get(message) ?? {
       clientMessageId: uuidV7(),
       since: snapshotSession(),
-      cancellationSequence: transcript.lastCancelledTurnSequence,
-      legacyReceipt: !transcript.promptIdsSupported,
     };
+    const { clientMessageId, since } = attempt;
     unconfirmed.current.set(message, attempt);
-    const { clientMessageId, since, cancellationSequence, legacyReceipt } =
-      attempt;
-    if (retry === undefined) {
-      // Track the first attempt through any retry. Activity updates can lag
-      // behind a send, and the transcript can report a start before its reply.
-      setReceipts((current) => ({
-        ...current,
-        throughSequence: transcript.lastSequence,
-        prompts: [
-          ...current.prompts,
-          {
-            id: clientMessageId,
-            text: message,
-            cancellationSequence,
-            legacyReceipt,
-            accepted: false,
-          },
-        ],
-      }));
-    }
     const submittedRevision = draftRevision.current;
     try {
-      await runSessionAction(
-        () =>
-          send.mutateAsync({
-            organizationId,
-            sessionId: session.sessionId,
-            clientMessageId,
-            text: message,
-          }),
-        since,
-      );
+      await runSessionAction(async () => {
+        const response = await send.mutateAsync({
+          organizationId,
+          sessionId: session.sessionId,
+          clientMessageId,
+          text: message,
+        });
+        if (response.inputId) {
+          setReceiptInputIds((current) => [...current, response.inputId]);
+        } else {
+          setLegacyReceipt(clientMessageId);
+        }
+        return response;
+      }, since);
       unconfirmed.current.delete(message);
-      setReceipts((current) => ({
-        ...current,
-        // A legacy bridge cannot name dropped prompts. A new accepted
-        // message after its cancelled turn supersedes the older receipts.
-        receiptCancellationSequence:
-          legacyReceipt &&
-          cancellationSequence > current.receiptCancellationSequence
-            ? cancellationSequence
-            : current.receiptCancellationSequence,
-        prompts: current.prompts.map((prompt) =>
-          prompt.id === clientMessageId
-            ? { ...prompt, accepted: true }
-            : prompt,
-        ),
-      }));
       // The textarea stays editable while the message sends; clear only the
       // submitted draft, and keep one the user entered after submitting it.
       if (draftRevision.current === submittedRevision) {

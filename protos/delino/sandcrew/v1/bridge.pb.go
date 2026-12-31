@@ -740,6 +740,7 @@ type BridgeEvent struct {
 	//	*BridgeEvent_CredentialUpdate
 	//	*BridgeEvent_UnknownUpdate
 	//	*BridgeEvent_AgentReady
+	//	*BridgeEvent_PromptQueued
 	Event         isBridgeEvent_Event `protobuf_oneof:"event"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -983,6 +984,15 @@ func (x *BridgeEvent) GetAgentReady() *AgentReady {
 	return nil
 }
 
+func (x *BridgeEvent) GetPromptQueued() *PromptQueued {
+	if x != nil {
+		if x, ok := x.Event.(*BridgeEvent_PromptQueued); ok {
+			return x.PromptQueued
+		}
+	}
+	return nil
+}
+
 type isBridgeEvent_Event interface {
 	isBridgeEvent_Event()
 }
@@ -1067,6 +1077,10 @@ type BridgeEvent_AgentReady struct {
 	AgentReady *AgentReady `protobuf:"bytes,29,opt,name=agent_ready,json=agentReady,proto3,oneof"`
 }
 
+type BridgeEvent_PromptQueued struct {
+	PromptQueued *PromptQueued `protobuf:"bytes,30,opt,name=prompt_queued,json=promptQueued,proto3,oneof"`
+}
+
 func (*BridgeEvent_Hello) isBridgeEvent_Event() {}
 
 func (*BridgeEvent_InputAccepted) isBridgeEvent_Event() {}
@@ -1106,6 +1120,8 @@ func (*BridgeEvent_CredentialUpdate) isBridgeEvent_Event() {}
 func (*BridgeEvent_UnknownUpdate) isBridgeEvent_Event() {}
 
 func (*BridgeEvent_AgentReady) isBridgeEvent_Event() {}
+
+func (*BridgeEvent_PromptQueued) isBridgeEvent_Event() {}
 
 // Version of the bridge event and input schema.
 type ProtocolVersion struct {
@@ -1385,10 +1401,10 @@ func (x *AgentReady) GetAgentReportedVersion() string {
 type InputAccepted struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	InputId string                 `protobuf:"bytes,1,opt,name=input_id,json=inputId,proto3" json:"input_id,omitempty"`
-	// Client message IDs of queued prompts dropped by this accepted cancel.
-	DroppedPromptClientMessageIds []string `protobuf:"bytes,2,rep,name=dropped_prompt_client_message_ids,json=droppedPromptClientMessageIds,proto3" json:"dropped_prompt_client_message_ids,omitempty"`
-	unknownFields                 protoimpl.UnknownFields
-	sizeCache                     protoimpl.SizeCache
+	// An accepted cancel dropped all prompts queued by this bridge process.
+	DroppedQueuedPrompts bool `protobuf:"varint,3,opt,name=dropped_queued_prompts,json=droppedQueuedPrompts,proto3" json:"dropped_queued_prompts,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *InputAccepted) Reset() {
@@ -1428,11 +1444,56 @@ func (x *InputAccepted) GetInputId() string {
 	return ""
 }
 
-func (x *InputAccepted) GetDroppedPromptClientMessageIds() []string {
+func (x *InputAccepted) GetDroppedQueuedPrompts() bool {
 	if x != nil {
-		return x.DroppedPromptClientMessageIds
+		return x.DroppedQueuedPrompts
 	}
-	return nil
+	return false
+}
+
+// A prompt entered this bridge process's queue, including during recovery.
+type PromptQueued struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	InputId       string                 `protobuf:"bytes,1,opt,name=input_id,json=inputId,proto3" json:"input_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PromptQueued) Reset() {
+	*x = PromptQueued{}
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PromptQueued) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PromptQueued) ProtoMessage() {}
+
+func (x *PromptQueued) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PromptQueued.ProtoReflect.Descriptor instead.
+func (*PromptQueued) Descriptor() ([]byte, []int) {
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *PromptQueued) GetInputId() string {
+	if x != nil {
+		return x.InputId
+	}
+	return ""
 }
 
 type InputRejected struct {
@@ -1445,7 +1506,7 @@ type InputRejected struct {
 
 func (x *InputRejected) Reset() {
 	*x = InputRejected{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[6]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1457,7 +1518,7 @@ func (x *InputRejected) String() string {
 func (*InputRejected) ProtoMessage() {}
 
 func (x *InputRejected) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[6]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1470,7 +1531,7 @@ func (x *InputRejected) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InputRejected.ProtoReflect.Descriptor instead.
 func (*InputRejected) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{6}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *InputRejected) GetInputId() string {
@@ -1491,16 +1552,15 @@ func (x *InputRejected) GetReason() InputRejectionReason {
 type ContentChunk struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Content *ContentBlock          `protobuf:"bytes,1,opt,name=content,proto3" json:"content,omitempty"`
-	// Set by the bridge at a prompt's turn start. Empty marks a start without
-	// a client message ID. Adapter chunks leave this field unset.
-	PromptClientMessageId *string `protobuf:"bytes,2,opt,name=prompt_client_message_id,json=promptClientMessageId,proto3,oneof" json:"prompt_client_message_id,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// The inbox input ID, set only by the bridge at a prompt's turn start.
+	PromptInputId string `protobuf:"bytes,3,opt,name=prompt_input_id,json=promptInputId,proto3" json:"prompt_input_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ContentChunk) Reset() {
 	*x = ContentChunk{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[7]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1512,7 +1572,7 @@ func (x *ContentChunk) String() string {
 func (*ContentChunk) ProtoMessage() {}
 
 func (x *ContentChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[7]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1525,7 +1585,7 @@ func (x *ContentChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContentChunk.ProtoReflect.Descriptor instead.
 func (*ContentChunk) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{7}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ContentChunk) GetContent() *ContentBlock {
@@ -1535,9 +1595,9 @@ func (x *ContentChunk) GetContent() *ContentBlock {
 	return nil
 }
 
-func (x *ContentChunk) GetPromptClientMessageId() string {
-	if x != nil && x.PromptClientMessageId != nil {
-		return *x.PromptClientMessageId
+func (x *ContentChunk) GetPromptInputId() string {
+	if x != nil {
+		return x.PromptInputId
 	}
 	return ""
 }
@@ -1557,7 +1617,7 @@ type ContentBlock struct {
 
 func (x *ContentBlock) Reset() {
 	*x = ContentBlock{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[8]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1569,7 +1629,7 @@ func (x *ContentBlock) String() string {
 func (*ContentBlock) ProtoMessage() {}
 
 func (x *ContentBlock) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[8]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1582,7 +1642,7 @@ func (x *ContentBlock) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContentBlock.ProtoReflect.Descriptor instead.
 func (*ContentBlock) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{8}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ContentBlock) GetBlock() isContentBlock_Block {
@@ -1660,7 +1720,7 @@ type ResourceLink struct {
 
 func (x *ResourceLink) Reset() {
 	*x = ResourceLink{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[9]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1672,7 +1732,7 @@ func (x *ResourceLink) String() string {
 func (*ResourceLink) ProtoMessage() {}
 
 func (x *ResourceLink) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[9]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1685,7 +1745,7 @@ func (x *ResourceLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResourceLink.ProtoReflect.Descriptor instead.
 func (*ResourceLink) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{9}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ResourceLink) GetUri() string {
@@ -1748,7 +1808,7 @@ type ToolCall struct {
 
 func (x *ToolCall) Reset() {
 	*x = ToolCall{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[10]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1760,7 +1820,7 @@ func (x *ToolCall) String() string {
 func (*ToolCall) ProtoMessage() {}
 
 func (x *ToolCall) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[10]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1773,7 +1833,7 @@ func (x *ToolCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCall.ProtoReflect.Descriptor instead.
 func (*ToolCall) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{10}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ToolCall) GetToolCallId() string {
@@ -1851,7 +1911,7 @@ type ToolCallUpdate struct {
 
 func (x *ToolCallUpdate) Reset() {
 	*x = ToolCallUpdate{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[11]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1863,7 +1923,7 @@ func (x *ToolCallUpdate) String() string {
 func (*ToolCallUpdate) ProtoMessage() {}
 
 func (x *ToolCallUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[11]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1876,7 +1936,7 @@ func (x *ToolCallUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCallUpdate.ProtoReflect.Descriptor instead.
 func (*ToolCallUpdate) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{11}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ToolCallUpdate) GetToolCallId() string {
@@ -1944,7 +2004,7 @@ type ToolCallContentList struct {
 
 func (x *ToolCallContentList) Reset() {
 	*x = ToolCallContentList{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[12]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1956,7 +2016,7 @@ func (x *ToolCallContentList) String() string {
 func (*ToolCallContentList) ProtoMessage() {}
 
 func (x *ToolCallContentList) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[12]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1969,7 +2029,7 @@ func (x *ToolCallContentList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCallContentList.ProtoReflect.Descriptor instead.
 func (*ToolCallContentList) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{12}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ToolCallContentList) GetItems() []*ToolCallContent {
@@ -1988,7 +2048,7 @@ type ToolCallLocationList struct {
 
 func (x *ToolCallLocationList) Reset() {
 	*x = ToolCallLocationList{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[13]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2000,7 +2060,7 @@ func (x *ToolCallLocationList) String() string {
 func (*ToolCallLocationList) ProtoMessage() {}
 
 func (x *ToolCallLocationList) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[13]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2013,7 +2073,7 @@ func (x *ToolCallLocationList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCallLocationList.ProtoReflect.Descriptor instead.
 func (*ToolCallLocationList) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{13}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ToolCallLocationList) GetItems() []*ToolCallLocation {
@@ -2037,7 +2097,7 @@ type ToolCallContent struct {
 
 func (x *ToolCallContent) Reset() {
 	*x = ToolCallContent{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[14]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2049,7 +2109,7 @@ func (x *ToolCallContent) String() string {
 func (*ToolCallContent) ProtoMessage() {}
 
 func (x *ToolCallContent) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[14]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2062,7 +2122,7 @@ func (x *ToolCallContent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCallContent.ProtoReflect.Descriptor instead.
 func (*ToolCallContent) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{14}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ToolCallContent) GetContent() isToolCallContent_Content {
@@ -2134,7 +2194,7 @@ type Diff struct {
 
 func (x *Diff) Reset() {
 	*x = Diff{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[15]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2146,7 +2206,7 @@ func (x *Diff) String() string {
 func (*Diff) ProtoMessage() {}
 
 func (x *Diff) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[15]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2159,7 +2219,7 @@ func (x *Diff) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Diff.ProtoReflect.Descriptor instead.
 func (*Diff) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{15}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Diff) GetPath() string {
@@ -2193,7 +2253,7 @@ type Terminal struct {
 
 func (x *Terminal) Reset() {
 	*x = Terminal{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[16]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2205,7 +2265,7 @@ func (x *Terminal) String() string {
 func (*Terminal) ProtoMessage() {}
 
 func (x *Terminal) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[16]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2218,7 +2278,7 @@ func (x *Terminal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Terminal.ProtoReflect.Descriptor instead.
 func (*Terminal) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{16}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Terminal) GetTerminalId() string {
@@ -2238,7 +2298,7 @@ type ToolCallLocation struct {
 
 func (x *ToolCallLocation) Reset() {
 	*x = ToolCallLocation{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[17]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2250,7 +2310,7 @@ func (x *ToolCallLocation) String() string {
 func (*ToolCallLocation) ProtoMessage() {}
 
 func (x *ToolCallLocation) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[17]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2263,7 +2323,7 @@ func (x *ToolCallLocation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCallLocation.ProtoReflect.Descriptor instead.
 func (*ToolCallLocation) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{17}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ToolCallLocation) GetPath() string {
@@ -2290,7 +2350,7 @@ type Plan struct {
 
 func (x *Plan) Reset() {
 	*x = Plan{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[18]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2302,7 +2362,7 @@ func (x *Plan) String() string {
 func (*Plan) ProtoMessage() {}
 
 func (x *Plan) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[18]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2315,7 +2375,7 @@ func (x *Plan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Plan.ProtoReflect.Descriptor instead.
 func (*Plan) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{18}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Plan) GetEntries() []*PlanEntry {
@@ -2336,7 +2396,7 @@ type PlanEntry struct {
 
 func (x *PlanEntry) Reset() {
 	*x = PlanEntry{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[19]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2348,7 +2408,7 @@ func (x *PlanEntry) String() string {
 func (*PlanEntry) ProtoMessage() {}
 
 func (x *PlanEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[19]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2361,7 +2421,7 @@ func (x *PlanEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanEntry.ProtoReflect.Descriptor instead.
 func (*PlanEntry) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{19}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *PlanEntry) GetContent() string {
@@ -2399,7 +2459,7 @@ type PermissionRequest struct {
 
 func (x *PermissionRequest) Reset() {
 	*x = PermissionRequest{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[20]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2411,7 +2471,7 @@ func (x *PermissionRequest) String() string {
 func (*PermissionRequest) ProtoMessage() {}
 
 func (x *PermissionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[20]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2424,7 +2484,7 @@ func (x *PermissionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PermissionRequest.ProtoReflect.Descriptor instead.
 func (*PermissionRequest) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{20}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *PermissionRequest) GetPermissionRequestId() string {
@@ -2466,7 +2526,7 @@ type PermissionOption struct {
 
 func (x *PermissionOption) Reset() {
 	*x = PermissionOption{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[21]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2478,7 +2538,7 @@ func (x *PermissionOption) String() string {
 func (*PermissionOption) ProtoMessage() {}
 
 func (x *PermissionOption) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[21]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2491,7 +2551,7 @@ func (x *PermissionOption) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PermissionOption.ProtoReflect.Descriptor instead.
 func (*PermissionOption) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{21}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *PermissionOption) GetOptionId() string {
@@ -2528,7 +2588,7 @@ type PermissionResponse struct {
 
 func (x *PermissionResponse) Reset() {
 	*x = PermissionResponse{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[22]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2540,7 +2600,7 @@ func (x *PermissionResponse) String() string {
 func (*PermissionResponse) ProtoMessage() {}
 
 func (x *PermissionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[22]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2553,7 +2613,7 @@ func (x *PermissionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PermissionResponse.ProtoReflect.Descriptor instead.
 func (*PermissionResponse) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{22}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *PermissionResponse) GetPermissionRequestId() string {
@@ -2593,7 +2653,7 @@ type TurnEnded struct {
 
 func (x *TurnEnded) Reset() {
 	*x = TurnEnded{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[23]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2605,7 +2665,7 @@ func (x *TurnEnded) String() string {
 func (*TurnEnded) ProtoMessage() {}
 
 func (x *TurnEnded) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[23]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2618,7 +2678,7 @@ func (x *TurnEnded) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TurnEnded.ProtoReflect.Descriptor instead.
 func (*TurnEnded) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{23}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *TurnEnded) GetStopReason() StopReason {
@@ -2641,7 +2701,7 @@ type ModeChanged struct {
 
 func (x *ModeChanged) Reset() {
 	*x = ModeChanged{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[24]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2653,7 +2713,7 @@ func (x *ModeChanged) String() string {
 func (*ModeChanged) ProtoMessage() {}
 
 func (x *ModeChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[24]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2666,7 +2726,7 @@ func (x *ModeChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModeChanged.ProtoReflect.Descriptor instead.
 func (*ModeChanged) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{24}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ModeChanged) GetCurrentModeId() string {
@@ -2708,7 +2768,7 @@ type SessionMode struct {
 
 func (x *SessionMode) Reset() {
 	*x = SessionMode{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[25]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2720,7 +2780,7 @@ func (x *SessionMode) String() string {
 func (*SessionMode) ProtoMessage() {}
 
 func (x *SessionMode) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[25]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2733,7 +2793,7 @@ func (x *SessionMode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionMode.ProtoReflect.Descriptor instead.
 func (*SessionMode) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{25}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *SessionMode) GetModeId() string {
@@ -2766,7 +2826,7 @@ type ConfigOptions struct {
 
 func (x *ConfigOptions) Reset() {
 	*x = ConfigOptions{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[26]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2778,7 +2838,7 @@ func (x *ConfigOptions) String() string {
 func (*ConfigOptions) ProtoMessage() {}
 
 func (x *ConfigOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[26]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2791,7 +2851,7 @@ func (x *ConfigOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigOptions.ProtoReflect.Descriptor instead.
 func (*ConfigOptions) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{26}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ConfigOptions) GetOptions() []*ConfigOption {
@@ -2815,7 +2875,7 @@ type ConfigOption struct {
 
 func (x *ConfigOption) Reset() {
 	*x = ConfigOption{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[27]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2827,7 +2887,7 @@ func (x *ConfigOption) String() string {
 func (*ConfigOption) ProtoMessage() {}
 
 func (x *ConfigOption) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[27]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2840,7 +2900,7 @@ func (x *ConfigOption) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigOption.ProtoReflect.Descriptor instead.
 func (*ConfigOption) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{27}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ConfigOption) GetConfigOptionId() string {
@@ -2896,7 +2956,7 @@ type ConfigOptionValue struct {
 
 func (x *ConfigOptionValue) Reset() {
 	*x = ConfigOptionValue{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[28]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2908,7 +2968,7 @@ func (x *ConfigOptionValue) String() string {
 func (*ConfigOptionValue) ProtoMessage() {}
 
 func (x *ConfigOptionValue) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[28]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2921,7 +2981,7 @@ func (x *ConfigOptionValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigOptionValue.ProtoReflect.Descriptor instead.
 func (*ConfigOptionValue) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{28}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ConfigOptionValue) GetValueId() string {
@@ -2954,7 +3014,7 @@ type AgentSessionState struct {
 
 func (x *AgentSessionState) Reset() {
 	*x = AgentSessionState{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[29]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2966,7 +3026,7 @@ func (x *AgentSessionState) String() string {
 func (*AgentSessionState) ProtoMessage() {}
 
 func (x *AgentSessionState) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[29]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2979,7 +3039,7 @@ func (x *AgentSessionState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentSessionState.ProtoReflect.Descriptor instead.
 func (*AgentSessionState) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{29}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *AgentSessionState) GetState() AgentActivity {
@@ -3000,7 +3060,7 @@ type BridgeError struct {
 
 func (x *BridgeError) Reset() {
 	*x = BridgeError{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[30]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3012,7 +3072,7 @@ func (x *BridgeError) String() string {
 func (*BridgeError) ProtoMessage() {}
 
 func (x *BridgeError) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[30]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3025,7 +3085,7 @@ func (x *BridgeError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeError.ProtoReflect.Descriptor instead.
 func (*BridgeError) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{30}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *BridgeError) GetKind() BridgeErrorKind {
@@ -3057,7 +3117,7 @@ type AgentExited struct {
 
 func (x *AgentExited) Reset() {
 	*x = AgentExited{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[31]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3069,7 +3129,7 @@ func (x *AgentExited) String() string {
 func (*AgentExited) ProtoMessage() {}
 
 func (x *AgentExited) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[31]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3082,7 +3142,7 @@ func (x *AgentExited) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentExited.ProtoReflect.Descriptor instead.
 func (*AgentExited) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{31}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *AgentExited) GetResult() isAgentExited_Result {
@@ -3130,7 +3190,7 @@ type CredentialUpdate struct {
 
 func (x *CredentialUpdate) Reset() {
 	*x = CredentialUpdate{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[32]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3142,7 +3202,7 @@ func (x *CredentialUpdate) String() string {
 func (*CredentialUpdate) ProtoMessage() {}
 
 func (x *CredentialUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[32]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3155,7 +3215,7 @@ func (x *CredentialUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CredentialUpdate.ProtoReflect.Descriptor instead.
 func (*CredentialUpdate) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{32}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *CredentialUpdate) GetKind() VendorCredentialKind {
@@ -3185,7 +3245,7 @@ type UnknownUpdate struct {
 
 func (x *UnknownUpdate) Reset() {
 	*x = UnknownUpdate{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[33]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3197,7 +3257,7 @@ func (x *UnknownUpdate) String() string {
 func (*UnknownUpdate) ProtoMessage() {}
 
 func (x *UnknownUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[33]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3210,7 +3270,7 @@ func (x *UnknownUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnknownUpdate.ProtoReflect.Descriptor instead.
 func (*UnknownUpdate) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{33}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *UnknownUpdate) GetSessionUpdate() string {
@@ -3247,7 +3307,7 @@ type BridgeInput struct {
 
 func (x *BridgeInput) Reset() {
 	*x = BridgeInput{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[34]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3259,7 +3319,7 @@ func (x *BridgeInput) String() string {
 func (*BridgeInput) ProtoMessage() {}
 
 func (x *BridgeInput) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[34]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3272,7 +3332,7 @@ func (x *BridgeInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeInput.ProtoReflect.Descriptor instead.
 func (*BridgeInput) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{34}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *BridgeInput) GetInputId() string {
@@ -3381,15 +3441,13 @@ type PromptInput struct {
 	// A guest path that the prompt text mentions (the previous transcript
 	// file). The bridge does not read it.
 	AttachmentPath *string `protobuf:"bytes,2,opt,name=attachment_path,json=attachmentPath,proto3,oneof" json:"attachment_path,omitempty"`
-	// The canonical SendMessage idempotency ID. Creation prompts omit it.
-	ClientMessageId string `protobuf:"bytes,3,opt,name=client_message_id,json=clientMessageId,proto3" json:"client_message_id,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *PromptInput) Reset() {
 	*x = PromptInput{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[35]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3401,7 +3459,7 @@ func (x *PromptInput) String() string {
 func (*PromptInput) ProtoMessage() {}
 
 func (x *PromptInput) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[35]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3414,7 +3472,7 @@ func (x *PromptInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromptInput.ProtoReflect.Descriptor instead.
 func (*PromptInput) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{35}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *PromptInput) GetText() string {
@@ -3431,13 +3489,6 @@ func (x *PromptInput) GetAttachmentPath() string {
 	return ""
 }
 
-func (x *PromptInput) GetClientMessageId() string {
-	if x != nil {
-		return x.ClientMessageId
-	}
-	return ""
-}
-
 type PermissionAnswerInput struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	PermissionRequestId string                 `protobuf:"bytes,1,opt,name=permission_request_id,json=permissionRequestId,proto3" json:"permission_request_id,omitempty"`
@@ -3448,7 +3499,7 @@ type PermissionAnswerInput struct {
 
 func (x *PermissionAnswerInput) Reset() {
 	*x = PermissionAnswerInput{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[36]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3460,7 +3511,7 @@ func (x *PermissionAnswerInput) String() string {
 func (*PermissionAnswerInput) ProtoMessage() {}
 
 func (x *PermissionAnswerInput) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[36]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3473,7 +3524,7 @@ func (x *PermissionAnswerInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PermissionAnswerInput.ProtoReflect.Descriptor instead.
 func (*PermissionAnswerInput) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{36}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *PermissionAnswerInput) GetPermissionRequestId() string {
@@ -3498,7 +3549,7 @@ type CancelTurnInput struct {
 
 func (x *CancelTurnInput) Reset() {
 	*x = CancelTurnInput{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[37]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3510,7 +3561,7 @@ func (x *CancelTurnInput) String() string {
 func (*CancelTurnInput) ProtoMessage() {}
 
 func (x *CancelTurnInput) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[37]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3523,7 +3574,7 @@ func (x *CancelTurnInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelTurnInput.ProtoReflect.Descriptor instead.
 func (*CancelTurnInput) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{37}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{38}
 }
 
 type SetModeInput struct {
@@ -3539,7 +3590,7 @@ type SetModeInput struct {
 
 func (x *SetModeInput) Reset() {
 	*x = SetModeInput{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[38]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3551,7 +3602,7 @@ func (x *SetModeInput) String() string {
 func (*SetModeInput) ProtoMessage() {}
 
 func (x *SetModeInput) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[38]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3564,7 +3615,7 @@ func (x *SetModeInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetModeInput.ProtoReflect.Descriptor instead.
 func (*SetModeInput) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{38}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *SetModeInput) GetTarget() isSetModeInput_Target {
@@ -3619,7 +3670,7 @@ type SetConfigOptionInput struct {
 
 func (x *SetConfigOptionInput) Reset() {
 	*x = SetConfigOptionInput{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[39]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3631,7 +3682,7 @@ func (x *SetConfigOptionInput) String() string {
 func (*SetConfigOptionInput) ProtoMessage() {}
 
 func (x *SetConfigOptionInput) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[39]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3644,7 +3695,7 @@ func (x *SetConfigOptionInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetConfigOptionInput.ProtoReflect.Descriptor instead.
 func (*SetConfigOptionInput) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{39}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *SetConfigOptionInput) GetConfigOptionId() string {
@@ -3679,7 +3730,7 @@ type BridgeStartConfig struct {
 
 func (x *BridgeStartConfig) Reset() {
 	*x = BridgeStartConfig{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[40]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3691,7 +3742,7 @@ func (x *BridgeStartConfig) String() string {
 func (*BridgeStartConfig) ProtoMessage() {}
 
 func (x *BridgeStartConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[40]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3704,7 +3755,7 @@ func (x *BridgeStartConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeStartConfig.ProtoReflect.Descriptor instead.
 func (*BridgeStartConfig) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{40}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *BridgeStartConfig) GetSessionId() string {
@@ -3759,7 +3810,7 @@ type ConfigOptionSelection struct {
 
 func (x *ConfigOptionSelection) Reset() {
 	*x = ConfigOptionSelection{}
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[41]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3771,7 +3822,7 @@ func (x *ConfigOptionSelection) String() string {
 func (*ConfigOptionSelection) ProtoMessage() {}
 
 func (x *ConfigOptionSelection) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[41]
+	mi := &file_delino_sandcrew_v1_bridge_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3784,7 +3835,7 @@ func (x *ConfigOptionSelection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigOptionSelection.ProtoReflect.Descriptor instead.
 func (*ConfigOptionSelection) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{41}
+	return file_delino_sandcrew_v1_bridge_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ConfigOptionSelection) GetConfigOptionId() string {
@@ -3805,7 +3856,7 @@ var File_delino_sandcrew_v1_bridge_proto protoreflect.FileDescriptor
 
 const file_delino_sandcrew_v1_bridge_proto_rawDesc = "" +
 	"\n" +
-	"\x1fdelino/sandcrew/v1/bridge.proto\x12\x12delino.sandcrew.v1\x1a\x1fdelino/sandcrew/v1/common.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd3\f\n" +
+	"\x1fdelino/sandcrew/v1/bridge.proto\x12\x12delino.sandcrew.v1\x1a\x1fdelino/sandcrew/v1/common.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x9c\r\n" +
 	"\vBridgeEvent\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x04R\bsequence\x12$\n" +
 	"\x0elog_end_offset\x18\x02 \x01(\x04R\flogEndOffset\x12.\n" +
@@ -3832,7 +3883,8 @@ const file_delino_sandcrew_v1_bridge_proto_rawDesc = "" +
 	"\x11credential_update\x18\x1b \x01(\v2$.delino.sandcrew.v1.CredentialUpdateH\x00R\x10credentialUpdate\x12J\n" +
 	"\x0eunknown_update\x18\x1c \x01(\v2!.delino.sandcrew.v1.UnknownUpdateH\x00R\runknownUpdate\x12A\n" +
 	"\vagent_ready\x18\x1d \x01(\v2\x1e.delino.sandcrew.v1.AgentReadyH\x00R\n" +
-	"agentReadyB\a\n" +
+	"agentReady\x12G\n" +
+	"\rprompt_queued\x18\x1e \x01(\v2 .delino.sandcrew.v1.PromptQueuedH\x00R\fpromptQueuedB\a\n" +
 	"\x05event\"=\n" +
 	"\x0fProtocolVersion\x12\x14\n" +
 	"\x05major\x18\x01 \x01(\rR\x05major\x12\x14\n" +
@@ -3854,17 +3906,18 @@ const file_delino_sandcrew_v1_bridge_proto_rawDesc = "" +
 	"\x10agent_session_id\x18\x02 \x01(\tR\x0eagentSessionId\x12\x1d\n" +
 	"\n" +
 	"agent_name\x18\x03 \x01(\tR\tagentName\x124\n" +
-	"\x16agent_reported_version\x18\x04 \x01(\tR\x14agentReportedVersion\"t\n" +
+	"\x16agent_reported_version\x18\x04 \x01(\tR\x14agentReportedVersion\"\x89\x01\n" +
 	"\rInputAccepted\x12\x19\n" +
-	"\binput_id\x18\x01 \x01(\tR\ainputId\x12H\n" +
-	"!dropped_prompt_client_message_ids\x18\x02 \x03(\tR\x1ddroppedPromptClientMessageIds\"l\n" +
+	"\binput_id\x18\x01 \x01(\tR\ainputId\x124\n" +
+	"\x16dropped_queued_prompts\x18\x03 \x01(\bR\x14droppedQueuedPromptsJ\x04\b\x02\x10\x03R!dropped_prompt_client_message_ids\")\n" +
+	"\fPromptQueued\x12\x19\n" +
+	"\binput_id\x18\x01 \x01(\tR\ainputId\"l\n" +
 	"\rInputRejected\x12\x19\n" +
 	"\binput_id\x18\x01 \x01(\tR\ainputId\x12@\n" +
-	"\x06reason\x18\x02 \x01(\x0e2(.delino.sandcrew.v1.InputRejectionReasonR\x06reason\"\xa5\x01\n" +
+	"\x06reason\x18\x02 \x01(\x0e2(.delino.sandcrew.v1.InputRejectionReasonR\x06reason\"\x92\x01\n" +
 	"\fContentChunk\x12:\n" +
-	"\acontent\x18\x01 \x01(\v2 .delino.sandcrew.v1.ContentBlockR\acontent\x12<\n" +
-	"\x18prompt_client_message_id\x18\x02 \x01(\tH\x00R\x15promptClientMessageId\x88\x01\x01B\x1b\n" +
-	"\x19_prompt_client_message_id\"\x9a\x01\n" +
+	"\acontent\x18\x01 \x01(\v2 .delino.sandcrew.v1.ContentBlockR\acontent\x12&\n" +
+	"\x0fprompt_input_id\x18\x03 \x01(\tR\rpromptInputIdJ\x04\b\x02\x10\x03R\x18prompt_client_message_id\"\x9a\x01\n" +
 	"\fContentBlock\x12\x14\n" +
 	"\x04text\x18\x01 \x01(\tH\x00R\x04text\x12G\n" +
 	"\rresource_link\x18\x02 \x01(\v2 .delino.sandcrew.v1.ResourceLinkH\x00R\fresourceLink\x12\"\n" +
@@ -4000,12 +4053,11 @@ const file_delino_sandcrew_v1_bridge_proto_rawDesc = "" +
 	"cancelTurn\x12=\n" +
 	"\bset_mode\x18\r \x01(\v2 .delino.sandcrew.v1.SetModeInputH\x00R\asetMode\x12V\n" +
 	"\x11set_config_option\x18\x0e \x01(\v2(.delino.sandcrew.v1.SetConfigOptionInputH\x00R\x0fsetConfigOptionB\a\n" +
-	"\x05input\"\x8f\x01\n" +
+	"\x05input\"|\n" +
 	"\vPromptInput\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12,\n" +
-	"\x0fattachment_path\x18\x02 \x01(\tH\x00R\x0eattachmentPath\x88\x01\x01\x12*\n" +
-	"\x11client_message_id\x18\x03 \x01(\tR\x0fclientMessageIdB\x12\n" +
-	"\x10_attachment_path\"h\n" +
+	"\x0fattachment_path\x18\x02 \x01(\tH\x00R\x0eattachmentPath\x88\x01\x01B\x12\n" +
+	"\x10_attachment_pathJ\x04\b\x03\x10\x04R\x11client_message_id\"h\n" +
 	"\x15PermissionAnswerInput\x122\n" +
 	"\x15permission_request_id\x18\x01 \x01(\tR\x13permissionRequestId\x12\x1b\n" +
 	"\toption_id\x18\x02 \x01(\tR\boptionId\"\x11\n" +
@@ -4121,7 +4173,7 @@ func file_delino_sandcrew_v1_bridge_proto_rawDescGZIP() []byte {
 }
 
 var file_delino_sandcrew_v1_bridge_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
-var file_delino_sandcrew_v1_bridge_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
+var file_delino_sandcrew_v1_bridge_proto_msgTypes = make([]protoimpl.MessageInfo, 43)
 var file_delino_sandcrew_v1_bridge_proto_goTypes = []any{
 	(ToolKind)(0),                 // 0: delino.sandcrew.v1.ToolKind
 	(ToolCallStatus)(0),           // 1: delino.sandcrew.v1.ToolCallStatus
@@ -4140,122 +4192,124 @@ var file_delino_sandcrew_v1_bridge_proto_goTypes = []any{
 	(*BridgeHello)(nil),           // 14: delino.sandcrew.v1.BridgeHello
 	(*AgentReady)(nil),            // 15: delino.sandcrew.v1.AgentReady
 	(*InputAccepted)(nil),         // 16: delino.sandcrew.v1.InputAccepted
-	(*InputRejected)(nil),         // 17: delino.sandcrew.v1.InputRejected
-	(*ContentChunk)(nil),          // 18: delino.sandcrew.v1.ContentChunk
-	(*ContentBlock)(nil),          // 19: delino.sandcrew.v1.ContentBlock
-	(*ResourceLink)(nil),          // 20: delino.sandcrew.v1.ResourceLink
-	(*ToolCall)(nil),              // 21: delino.sandcrew.v1.ToolCall
-	(*ToolCallUpdate)(nil),        // 22: delino.sandcrew.v1.ToolCallUpdate
-	(*ToolCallContentList)(nil),   // 23: delino.sandcrew.v1.ToolCallContentList
-	(*ToolCallLocationList)(nil),  // 24: delino.sandcrew.v1.ToolCallLocationList
-	(*ToolCallContent)(nil),       // 25: delino.sandcrew.v1.ToolCallContent
-	(*Diff)(nil),                  // 26: delino.sandcrew.v1.Diff
-	(*Terminal)(nil),              // 27: delino.sandcrew.v1.Terminal
-	(*ToolCallLocation)(nil),      // 28: delino.sandcrew.v1.ToolCallLocation
-	(*Plan)(nil),                  // 29: delino.sandcrew.v1.Plan
-	(*PlanEntry)(nil),             // 30: delino.sandcrew.v1.PlanEntry
-	(*PermissionRequest)(nil),     // 31: delino.sandcrew.v1.PermissionRequest
-	(*PermissionOption)(nil),      // 32: delino.sandcrew.v1.PermissionOption
-	(*PermissionResponse)(nil),    // 33: delino.sandcrew.v1.PermissionResponse
-	(*TurnEnded)(nil),             // 34: delino.sandcrew.v1.TurnEnded
-	(*ModeChanged)(nil),           // 35: delino.sandcrew.v1.ModeChanged
-	(*SessionMode)(nil),           // 36: delino.sandcrew.v1.SessionMode
-	(*ConfigOptions)(nil),         // 37: delino.sandcrew.v1.ConfigOptions
-	(*ConfigOption)(nil),          // 38: delino.sandcrew.v1.ConfigOption
-	(*ConfigOptionValue)(nil),     // 39: delino.sandcrew.v1.ConfigOptionValue
-	(*AgentSessionState)(nil),     // 40: delino.sandcrew.v1.AgentSessionState
-	(*BridgeError)(nil),           // 41: delino.sandcrew.v1.BridgeError
-	(*AgentExited)(nil),           // 42: delino.sandcrew.v1.AgentExited
-	(*CredentialUpdate)(nil),      // 43: delino.sandcrew.v1.CredentialUpdate
-	(*UnknownUpdate)(nil),         // 44: delino.sandcrew.v1.UnknownUpdate
-	(*BridgeInput)(nil),           // 45: delino.sandcrew.v1.BridgeInput
-	(*PromptInput)(nil),           // 46: delino.sandcrew.v1.PromptInput
-	(*PermissionAnswerInput)(nil), // 47: delino.sandcrew.v1.PermissionAnswerInput
-	(*CancelTurnInput)(nil),       // 48: delino.sandcrew.v1.CancelTurnInput
-	(*SetModeInput)(nil),          // 49: delino.sandcrew.v1.SetModeInput
-	(*SetConfigOptionInput)(nil),  // 50: delino.sandcrew.v1.SetConfigOptionInput
-	(*BridgeStartConfig)(nil),     // 51: delino.sandcrew.v1.BridgeStartConfig
-	(*ConfigOptionSelection)(nil), // 52: delino.sandcrew.v1.ConfigOptionSelection
-	(*timestamppb.Timestamp)(nil), // 53: google.protobuf.Timestamp
-	(AgentVendor)(0),              // 54: delino.sandcrew.v1.AgentVendor
-	(GuestOs)(0),                  // 55: delino.sandcrew.v1.GuestOs
-	(PermissionMode)(0),           // 56: delino.sandcrew.v1.PermissionMode
-	(VendorCredentialKind)(0),     // 57: delino.sandcrew.v1.VendorCredentialKind
+	(*PromptQueued)(nil),          // 17: delino.sandcrew.v1.PromptQueued
+	(*InputRejected)(nil),         // 18: delino.sandcrew.v1.InputRejected
+	(*ContentChunk)(nil),          // 19: delino.sandcrew.v1.ContentChunk
+	(*ContentBlock)(nil),          // 20: delino.sandcrew.v1.ContentBlock
+	(*ResourceLink)(nil),          // 21: delino.sandcrew.v1.ResourceLink
+	(*ToolCall)(nil),              // 22: delino.sandcrew.v1.ToolCall
+	(*ToolCallUpdate)(nil),        // 23: delino.sandcrew.v1.ToolCallUpdate
+	(*ToolCallContentList)(nil),   // 24: delino.sandcrew.v1.ToolCallContentList
+	(*ToolCallLocationList)(nil),  // 25: delino.sandcrew.v1.ToolCallLocationList
+	(*ToolCallContent)(nil),       // 26: delino.sandcrew.v1.ToolCallContent
+	(*Diff)(nil),                  // 27: delino.sandcrew.v1.Diff
+	(*Terminal)(nil),              // 28: delino.sandcrew.v1.Terminal
+	(*ToolCallLocation)(nil),      // 29: delino.sandcrew.v1.ToolCallLocation
+	(*Plan)(nil),                  // 30: delino.sandcrew.v1.Plan
+	(*PlanEntry)(nil),             // 31: delino.sandcrew.v1.PlanEntry
+	(*PermissionRequest)(nil),     // 32: delino.sandcrew.v1.PermissionRequest
+	(*PermissionOption)(nil),      // 33: delino.sandcrew.v1.PermissionOption
+	(*PermissionResponse)(nil),    // 34: delino.sandcrew.v1.PermissionResponse
+	(*TurnEnded)(nil),             // 35: delino.sandcrew.v1.TurnEnded
+	(*ModeChanged)(nil),           // 36: delino.sandcrew.v1.ModeChanged
+	(*SessionMode)(nil),           // 37: delino.sandcrew.v1.SessionMode
+	(*ConfigOptions)(nil),         // 38: delino.sandcrew.v1.ConfigOptions
+	(*ConfigOption)(nil),          // 39: delino.sandcrew.v1.ConfigOption
+	(*ConfigOptionValue)(nil),     // 40: delino.sandcrew.v1.ConfigOptionValue
+	(*AgentSessionState)(nil),     // 41: delino.sandcrew.v1.AgentSessionState
+	(*BridgeError)(nil),           // 42: delino.sandcrew.v1.BridgeError
+	(*AgentExited)(nil),           // 43: delino.sandcrew.v1.AgentExited
+	(*CredentialUpdate)(nil),      // 44: delino.sandcrew.v1.CredentialUpdate
+	(*UnknownUpdate)(nil),         // 45: delino.sandcrew.v1.UnknownUpdate
+	(*BridgeInput)(nil),           // 46: delino.sandcrew.v1.BridgeInput
+	(*PromptInput)(nil),           // 47: delino.sandcrew.v1.PromptInput
+	(*PermissionAnswerInput)(nil), // 48: delino.sandcrew.v1.PermissionAnswerInput
+	(*CancelTurnInput)(nil),       // 49: delino.sandcrew.v1.CancelTurnInput
+	(*SetModeInput)(nil),          // 50: delino.sandcrew.v1.SetModeInput
+	(*SetConfigOptionInput)(nil),  // 51: delino.sandcrew.v1.SetConfigOptionInput
+	(*BridgeStartConfig)(nil),     // 52: delino.sandcrew.v1.BridgeStartConfig
+	(*ConfigOptionSelection)(nil), // 53: delino.sandcrew.v1.ConfigOptionSelection
+	(*timestamppb.Timestamp)(nil), // 54: google.protobuf.Timestamp
+	(AgentVendor)(0),              // 55: delino.sandcrew.v1.AgentVendor
+	(GuestOs)(0),                  // 56: delino.sandcrew.v1.GuestOs
+	(PermissionMode)(0),           // 57: delino.sandcrew.v1.PermissionMode
+	(VendorCredentialKind)(0),     // 58: delino.sandcrew.v1.VendorCredentialKind
 }
 var file_delino_sandcrew_v1_bridge_proto_depIdxs = []int32{
-	53, // 0: delino.sandcrew.v1.BridgeEvent.time:type_name -> google.protobuf.Timestamp
+	54, // 0: delino.sandcrew.v1.BridgeEvent.time:type_name -> google.protobuf.Timestamp
 	14, // 1: delino.sandcrew.v1.BridgeEvent.hello:type_name -> delino.sandcrew.v1.BridgeHello
 	16, // 2: delino.sandcrew.v1.BridgeEvent.input_accepted:type_name -> delino.sandcrew.v1.InputAccepted
-	17, // 3: delino.sandcrew.v1.BridgeEvent.input_rejected:type_name -> delino.sandcrew.v1.InputRejected
-	18, // 4: delino.sandcrew.v1.BridgeEvent.user_message_chunk:type_name -> delino.sandcrew.v1.ContentChunk
-	18, // 5: delino.sandcrew.v1.BridgeEvent.agent_message_chunk:type_name -> delino.sandcrew.v1.ContentChunk
-	18, // 6: delino.sandcrew.v1.BridgeEvent.agent_thought_chunk:type_name -> delino.sandcrew.v1.ContentChunk
-	21, // 7: delino.sandcrew.v1.BridgeEvent.tool_call:type_name -> delino.sandcrew.v1.ToolCall
-	22, // 8: delino.sandcrew.v1.BridgeEvent.tool_call_update:type_name -> delino.sandcrew.v1.ToolCallUpdate
-	29, // 9: delino.sandcrew.v1.BridgeEvent.plan:type_name -> delino.sandcrew.v1.Plan
-	31, // 10: delino.sandcrew.v1.BridgeEvent.permission_request:type_name -> delino.sandcrew.v1.PermissionRequest
-	33, // 11: delino.sandcrew.v1.BridgeEvent.permission_response:type_name -> delino.sandcrew.v1.PermissionResponse
-	34, // 12: delino.sandcrew.v1.BridgeEvent.turn_ended:type_name -> delino.sandcrew.v1.TurnEnded
-	35, // 13: delino.sandcrew.v1.BridgeEvent.mode_changed:type_name -> delino.sandcrew.v1.ModeChanged
-	37, // 14: delino.sandcrew.v1.BridgeEvent.config_options:type_name -> delino.sandcrew.v1.ConfigOptions
-	40, // 15: delino.sandcrew.v1.BridgeEvent.session_state:type_name -> delino.sandcrew.v1.AgentSessionState
-	41, // 16: delino.sandcrew.v1.BridgeEvent.bridge_error:type_name -> delino.sandcrew.v1.BridgeError
-	42, // 17: delino.sandcrew.v1.BridgeEvent.agent_exited:type_name -> delino.sandcrew.v1.AgentExited
-	43, // 18: delino.sandcrew.v1.BridgeEvent.credential_update:type_name -> delino.sandcrew.v1.CredentialUpdate
-	44, // 19: delino.sandcrew.v1.BridgeEvent.unknown_update:type_name -> delino.sandcrew.v1.UnknownUpdate
+	18, // 3: delino.sandcrew.v1.BridgeEvent.input_rejected:type_name -> delino.sandcrew.v1.InputRejected
+	19, // 4: delino.sandcrew.v1.BridgeEvent.user_message_chunk:type_name -> delino.sandcrew.v1.ContentChunk
+	19, // 5: delino.sandcrew.v1.BridgeEvent.agent_message_chunk:type_name -> delino.sandcrew.v1.ContentChunk
+	19, // 6: delino.sandcrew.v1.BridgeEvent.agent_thought_chunk:type_name -> delino.sandcrew.v1.ContentChunk
+	22, // 7: delino.sandcrew.v1.BridgeEvent.tool_call:type_name -> delino.sandcrew.v1.ToolCall
+	23, // 8: delino.sandcrew.v1.BridgeEvent.tool_call_update:type_name -> delino.sandcrew.v1.ToolCallUpdate
+	30, // 9: delino.sandcrew.v1.BridgeEvent.plan:type_name -> delino.sandcrew.v1.Plan
+	32, // 10: delino.sandcrew.v1.BridgeEvent.permission_request:type_name -> delino.sandcrew.v1.PermissionRequest
+	34, // 11: delino.sandcrew.v1.BridgeEvent.permission_response:type_name -> delino.sandcrew.v1.PermissionResponse
+	35, // 12: delino.sandcrew.v1.BridgeEvent.turn_ended:type_name -> delino.sandcrew.v1.TurnEnded
+	36, // 13: delino.sandcrew.v1.BridgeEvent.mode_changed:type_name -> delino.sandcrew.v1.ModeChanged
+	38, // 14: delino.sandcrew.v1.BridgeEvent.config_options:type_name -> delino.sandcrew.v1.ConfigOptions
+	41, // 15: delino.sandcrew.v1.BridgeEvent.session_state:type_name -> delino.sandcrew.v1.AgentSessionState
+	42, // 16: delino.sandcrew.v1.BridgeEvent.bridge_error:type_name -> delino.sandcrew.v1.BridgeError
+	43, // 17: delino.sandcrew.v1.BridgeEvent.agent_exited:type_name -> delino.sandcrew.v1.AgentExited
+	44, // 18: delino.sandcrew.v1.BridgeEvent.credential_update:type_name -> delino.sandcrew.v1.CredentialUpdate
+	45, // 19: delino.sandcrew.v1.BridgeEvent.unknown_update:type_name -> delino.sandcrew.v1.UnknownUpdate
 	15, // 20: delino.sandcrew.v1.BridgeEvent.agent_ready:type_name -> delino.sandcrew.v1.AgentReady
-	12, // 21: delino.sandcrew.v1.BridgeHello.protocol_version:type_name -> delino.sandcrew.v1.ProtocolVersion
-	54, // 22: delino.sandcrew.v1.BridgeHello.vendor:type_name -> delino.sandcrew.v1.AgentVendor
-	55, // 23: delino.sandcrew.v1.BridgeHello.guest_os:type_name -> delino.sandcrew.v1.GuestOs
-	13, // 24: delino.sandcrew.v1.AgentReady.agent_capabilities:type_name -> delino.sandcrew.v1.AgentCapabilities
-	10, // 25: delino.sandcrew.v1.InputRejected.reason:type_name -> delino.sandcrew.v1.InputRejectionReason
-	19, // 26: delino.sandcrew.v1.ContentChunk.content:type_name -> delino.sandcrew.v1.ContentBlock
-	20, // 27: delino.sandcrew.v1.ContentBlock.resource_link:type_name -> delino.sandcrew.v1.ResourceLink
-	0,  // 28: delino.sandcrew.v1.ToolCall.kind:type_name -> delino.sandcrew.v1.ToolKind
-	1,  // 29: delino.sandcrew.v1.ToolCall.status:type_name -> delino.sandcrew.v1.ToolCallStatus
-	25, // 30: delino.sandcrew.v1.ToolCall.content:type_name -> delino.sandcrew.v1.ToolCallContent
-	28, // 31: delino.sandcrew.v1.ToolCall.locations:type_name -> delino.sandcrew.v1.ToolCallLocation
-	0,  // 32: delino.sandcrew.v1.ToolCallUpdate.kind:type_name -> delino.sandcrew.v1.ToolKind
-	1,  // 33: delino.sandcrew.v1.ToolCallUpdate.status:type_name -> delino.sandcrew.v1.ToolCallStatus
-	23, // 34: delino.sandcrew.v1.ToolCallUpdate.content:type_name -> delino.sandcrew.v1.ToolCallContentList
-	24, // 35: delino.sandcrew.v1.ToolCallUpdate.locations:type_name -> delino.sandcrew.v1.ToolCallLocationList
-	25, // 36: delino.sandcrew.v1.ToolCallContentList.items:type_name -> delino.sandcrew.v1.ToolCallContent
-	28, // 37: delino.sandcrew.v1.ToolCallLocationList.items:type_name -> delino.sandcrew.v1.ToolCallLocation
-	19, // 38: delino.sandcrew.v1.ToolCallContent.block:type_name -> delino.sandcrew.v1.ContentBlock
-	26, // 39: delino.sandcrew.v1.ToolCallContent.diff:type_name -> delino.sandcrew.v1.Diff
-	27, // 40: delino.sandcrew.v1.ToolCallContent.terminal:type_name -> delino.sandcrew.v1.Terminal
-	30, // 41: delino.sandcrew.v1.Plan.entries:type_name -> delino.sandcrew.v1.PlanEntry
-	2,  // 42: delino.sandcrew.v1.PlanEntry.priority:type_name -> delino.sandcrew.v1.PlanEntryPriority
-	3,  // 43: delino.sandcrew.v1.PlanEntry.status:type_name -> delino.sandcrew.v1.PlanEntryStatus
-	32, // 44: delino.sandcrew.v1.PermissionRequest.options:type_name -> delino.sandcrew.v1.PermissionOption
-	22, // 45: delino.sandcrew.v1.PermissionRequest.tool_call:type_name -> delino.sandcrew.v1.ToolCallUpdate
-	4,  // 46: delino.sandcrew.v1.PermissionOption.kind:type_name -> delino.sandcrew.v1.PermissionOptionKind
-	5,  // 47: delino.sandcrew.v1.PermissionResponse.outcome:type_name -> delino.sandcrew.v1.PermissionOutcome
-	6,  // 48: delino.sandcrew.v1.TurnEnded.stop_reason:type_name -> delino.sandcrew.v1.StopReason
-	36, // 49: delino.sandcrew.v1.ModeChanged.available_modes:type_name -> delino.sandcrew.v1.SessionMode
-	56, // 50: delino.sandcrew.v1.ModeChanged.permission_mode:type_name -> delino.sandcrew.v1.PermissionMode
-	38, // 51: delino.sandcrew.v1.ConfigOptions.options:type_name -> delino.sandcrew.v1.ConfigOption
-	7,  // 52: delino.sandcrew.v1.ConfigOption.category:type_name -> delino.sandcrew.v1.ConfigOptionCategory
-	39, // 53: delino.sandcrew.v1.ConfigOption.values:type_name -> delino.sandcrew.v1.ConfigOptionValue
-	8,  // 54: delino.sandcrew.v1.AgentSessionState.state:type_name -> delino.sandcrew.v1.AgentActivity
-	9,  // 55: delino.sandcrew.v1.BridgeError.kind:type_name -> delino.sandcrew.v1.BridgeErrorKind
-	57, // 56: delino.sandcrew.v1.CredentialUpdate.kind:type_name -> delino.sandcrew.v1.VendorCredentialKind
-	53, // 57: delino.sandcrew.v1.BridgeInput.create_time:type_name -> google.protobuf.Timestamp
-	46, // 58: delino.sandcrew.v1.BridgeInput.prompt:type_name -> delino.sandcrew.v1.PromptInput
-	47, // 59: delino.sandcrew.v1.BridgeInput.permission_answer:type_name -> delino.sandcrew.v1.PermissionAnswerInput
-	48, // 60: delino.sandcrew.v1.BridgeInput.cancel_turn:type_name -> delino.sandcrew.v1.CancelTurnInput
-	49, // 61: delino.sandcrew.v1.BridgeInput.set_mode:type_name -> delino.sandcrew.v1.SetModeInput
-	50, // 62: delino.sandcrew.v1.BridgeInput.set_config_option:type_name -> delino.sandcrew.v1.SetConfigOptionInput
-	56, // 63: delino.sandcrew.v1.SetModeInput.permission_mode:type_name -> delino.sandcrew.v1.PermissionMode
-	54, // 64: delino.sandcrew.v1.BridgeStartConfig.vendor:type_name -> delino.sandcrew.v1.AgentVendor
-	57, // 65: delino.sandcrew.v1.BridgeStartConfig.credential_kind:type_name -> delino.sandcrew.v1.VendorCredentialKind
-	56, // 66: delino.sandcrew.v1.BridgeStartConfig.permission_mode:type_name -> delino.sandcrew.v1.PermissionMode
-	52, // 67: delino.sandcrew.v1.BridgeStartConfig.config_options:type_name -> delino.sandcrew.v1.ConfigOptionSelection
-	68, // [68:68] is the sub-list for method output_type
-	68, // [68:68] is the sub-list for method input_type
-	68, // [68:68] is the sub-list for extension type_name
-	68, // [68:68] is the sub-list for extension extendee
-	0,  // [0:68] is the sub-list for field type_name
+	17, // 21: delino.sandcrew.v1.BridgeEvent.prompt_queued:type_name -> delino.sandcrew.v1.PromptQueued
+	12, // 22: delino.sandcrew.v1.BridgeHello.protocol_version:type_name -> delino.sandcrew.v1.ProtocolVersion
+	55, // 23: delino.sandcrew.v1.BridgeHello.vendor:type_name -> delino.sandcrew.v1.AgentVendor
+	56, // 24: delino.sandcrew.v1.BridgeHello.guest_os:type_name -> delino.sandcrew.v1.GuestOs
+	13, // 25: delino.sandcrew.v1.AgentReady.agent_capabilities:type_name -> delino.sandcrew.v1.AgentCapabilities
+	10, // 26: delino.sandcrew.v1.InputRejected.reason:type_name -> delino.sandcrew.v1.InputRejectionReason
+	20, // 27: delino.sandcrew.v1.ContentChunk.content:type_name -> delino.sandcrew.v1.ContentBlock
+	21, // 28: delino.sandcrew.v1.ContentBlock.resource_link:type_name -> delino.sandcrew.v1.ResourceLink
+	0,  // 29: delino.sandcrew.v1.ToolCall.kind:type_name -> delino.sandcrew.v1.ToolKind
+	1,  // 30: delino.sandcrew.v1.ToolCall.status:type_name -> delino.sandcrew.v1.ToolCallStatus
+	26, // 31: delino.sandcrew.v1.ToolCall.content:type_name -> delino.sandcrew.v1.ToolCallContent
+	29, // 32: delino.sandcrew.v1.ToolCall.locations:type_name -> delino.sandcrew.v1.ToolCallLocation
+	0,  // 33: delino.sandcrew.v1.ToolCallUpdate.kind:type_name -> delino.sandcrew.v1.ToolKind
+	1,  // 34: delino.sandcrew.v1.ToolCallUpdate.status:type_name -> delino.sandcrew.v1.ToolCallStatus
+	24, // 35: delino.sandcrew.v1.ToolCallUpdate.content:type_name -> delino.sandcrew.v1.ToolCallContentList
+	25, // 36: delino.sandcrew.v1.ToolCallUpdate.locations:type_name -> delino.sandcrew.v1.ToolCallLocationList
+	26, // 37: delino.sandcrew.v1.ToolCallContentList.items:type_name -> delino.sandcrew.v1.ToolCallContent
+	29, // 38: delino.sandcrew.v1.ToolCallLocationList.items:type_name -> delino.sandcrew.v1.ToolCallLocation
+	20, // 39: delino.sandcrew.v1.ToolCallContent.block:type_name -> delino.sandcrew.v1.ContentBlock
+	27, // 40: delino.sandcrew.v1.ToolCallContent.diff:type_name -> delino.sandcrew.v1.Diff
+	28, // 41: delino.sandcrew.v1.ToolCallContent.terminal:type_name -> delino.sandcrew.v1.Terminal
+	31, // 42: delino.sandcrew.v1.Plan.entries:type_name -> delino.sandcrew.v1.PlanEntry
+	2,  // 43: delino.sandcrew.v1.PlanEntry.priority:type_name -> delino.sandcrew.v1.PlanEntryPriority
+	3,  // 44: delino.sandcrew.v1.PlanEntry.status:type_name -> delino.sandcrew.v1.PlanEntryStatus
+	33, // 45: delino.sandcrew.v1.PermissionRequest.options:type_name -> delino.sandcrew.v1.PermissionOption
+	23, // 46: delino.sandcrew.v1.PermissionRequest.tool_call:type_name -> delino.sandcrew.v1.ToolCallUpdate
+	4,  // 47: delino.sandcrew.v1.PermissionOption.kind:type_name -> delino.sandcrew.v1.PermissionOptionKind
+	5,  // 48: delino.sandcrew.v1.PermissionResponse.outcome:type_name -> delino.sandcrew.v1.PermissionOutcome
+	6,  // 49: delino.sandcrew.v1.TurnEnded.stop_reason:type_name -> delino.sandcrew.v1.StopReason
+	37, // 50: delino.sandcrew.v1.ModeChanged.available_modes:type_name -> delino.sandcrew.v1.SessionMode
+	57, // 51: delino.sandcrew.v1.ModeChanged.permission_mode:type_name -> delino.sandcrew.v1.PermissionMode
+	39, // 52: delino.sandcrew.v1.ConfigOptions.options:type_name -> delino.sandcrew.v1.ConfigOption
+	7,  // 53: delino.sandcrew.v1.ConfigOption.category:type_name -> delino.sandcrew.v1.ConfigOptionCategory
+	40, // 54: delino.sandcrew.v1.ConfigOption.values:type_name -> delino.sandcrew.v1.ConfigOptionValue
+	8,  // 55: delino.sandcrew.v1.AgentSessionState.state:type_name -> delino.sandcrew.v1.AgentActivity
+	9,  // 56: delino.sandcrew.v1.BridgeError.kind:type_name -> delino.sandcrew.v1.BridgeErrorKind
+	58, // 57: delino.sandcrew.v1.CredentialUpdate.kind:type_name -> delino.sandcrew.v1.VendorCredentialKind
+	54, // 58: delino.sandcrew.v1.BridgeInput.create_time:type_name -> google.protobuf.Timestamp
+	47, // 59: delino.sandcrew.v1.BridgeInput.prompt:type_name -> delino.sandcrew.v1.PromptInput
+	48, // 60: delino.sandcrew.v1.BridgeInput.permission_answer:type_name -> delino.sandcrew.v1.PermissionAnswerInput
+	49, // 61: delino.sandcrew.v1.BridgeInput.cancel_turn:type_name -> delino.sandcrew.v1.CancelTurnInput
+	50, // 62: delino.sandcrew.v1.BridgeInput.set_mode:type_name -> delino.sandcrew.v1.SetModeInput
+	51, // 63: delino.sandcrew.v1.BridgeInput.set_config_option:type_name -> delino.sandcrew.v1.SetConfigOptionInput
+	57, // 64: delino.sandcrew.v1.SetModeInput.permission_mode:type_name -> delino.sandcrew.v1.PermissionMode
+	55, // 65: delino.sandcrew.v1.BridgeStartConfig.vendor:type_name -> delino.sandcrew.v1.AgentVendor
+	58, // 66: delino.sandcrew.v1.BridgeStartConfig.credential_kind:type_name -> delino.sandcrew.v1.VendorCredentialKind
+	57, // 67: delino.sandcrew.v1.BridgeStartConfig.permission_mode:type_name -> delino.sandcrew.v1.PermissionMode
+	53, // 68: delino.sandcrew.v1.BridgeStartConfig.config_options:type_name -> delino.sandcrew.v1.ConfigOptionSelection
+	69, // [69:69] is the sub-list for method output_type
+	69, // [69:69] is the sub-list for method input_type
+	69, // [69:69] is the sub-list for extension type_name
+	69, // [69:69] is the sub-list for extension extendee
+	0,  // [0:69] is the sub-list for field type_name
 }
 
 func init() { file_delino_sandcrew_v1_bridge_proto_init() }
@@ -4285,34 +4339,34 @@ func file_delino_sandcrew_v1_bridge_proto_init() {
 		(*BridgeEvent_CredentialUpdate)(nil),
 		(*BridgeEvent_UnknownUpdate)(nil),
 		(*BridgeEvent_AgentReady)(nil),
+		(*BridgeEvent_PromptQueued)(nil),
 	}
-	file_delino_sandcrew_v1_bridge_proto_msgTypes[7].OneofWrappers = []any{}
-	file_delino_sandcrew_v1_bridge_proto_msgTypes[8].OneofWrappers = []any{
+	file_delino_sandcrew_v1_bridge_proto_msgTypes[9].OneofWrappers = []any{
 		(*ContentBlock_Text)(nil),
 		(*ContentBlock_ResourceLink)(nil),
 		(*ContentBlock_Unsupported)(nil),
 	}
-	file_delino_sandcrew_v1_bridge_proto_msgTypes[9].OneofWrappers = []any{}
-	file_delino_sandcrew_v1_bridge_proto_msgTypes[11].OneofWrappers = []any{}
-	file_delino_sandcrew_v1_bridge_proto_msgTypes[14].OneofWrappers = []any{
+	file_delino_sandcrew_v1_bridge_proto_msgTypes[10].OneofWrappers = []any{}
+	file_delino_sandcrew_v1_bridge_proto_msgTypes[12].OneofWrappers = []any{}
+	file_delino_sandcrew_v1_bridge_proto_msgTypes[15].OneofWrappers = []any{
 		(*ToolCallContent_Block)(nil),
 		(*ToolCallContent_Diff)(nil),
 		(*ToolCallContent_Terminal)(nil),
 	}
-	file_delino_sandcrew_v1_bridge_proto_msgTypes[15].OneofWrappers = []any{}
-	file_delino_sandcrew_v1_bridge_proto_msgTypes[17].OneofWrappers = []any{}
-	file_delino_sandcrew_v1_bridge_proto_msgTypes[31].OneofWrappers = []any{
+	file_delino_sandcrew_v1_bridge_proto_msgTypes[16].OneofWrappers = []any{}
+	file_delino_sandcrew_v1_bridge_proto_msgTypes[18].OneofWrappers = []any{}
+	file_delino_sandcrew_v1_bridge_proto_msgTypes[32].OneofWrappers = []any{
 		(*AgentExited_Signal)(nil),
 	}
-	file_delino_sandcrew_v1_bridge_proto_msgTypes[34].OneofWrappers = []any{
+	file_delino_sandcrew_v1_bridge_proto_msgTypes[35].OneofWrappers = []any{
 		(*BridgeInput_Prompt)(nil),
 		(*BridgeInput_PermissionAnswer)(nil),
 		(*BridgeInput_CancelTurn)(nil),
 		(*BridgeInput_SetMode)(nil),
 		(*BridgeInput_SetConfigOption)(nil),
 	}
-	file_delino_sandcrew_v1_bridge_proto_msgTypes[35].OneofWrappers = []any{}
-	file_delino_sandcrew_v1_bridge_proto_msgTypes[38].OneofWrappers = []any{
+	file_delino_sandcrew_v1_bridge_proto_msgTypes[36].OneofWrappers = []any{}
+	file_delino_sandcrew_v1_bridge_proto_msgTypes[39].OneofWrappers = []any{
 		(*SetModeInput_ModeId)(nil),
 		(*SetModeInput_PermissionMode)(nil),
 	}
@@ -4322,7 +4376,7 @@ func file_delino_sandcrew_v1_bridge_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_sandcrew_v1_bridge_proto_rawDesc), len(file_delino_sandcrew_v1_bridge_proto_rawDesc)),
 			NumEnums:      11,
-			NumMessages:   42,
+			NumMessages:   43,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

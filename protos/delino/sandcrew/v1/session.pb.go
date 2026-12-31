@@ -321,6 +321,7 @@ type TranscriptEvent struct {
 	//	*TranscriptEvent_AgentExited
 	//	*TranscriptEvent_UnknownUpdate
 	//	*TranscriptEvent_AgentReady
+	//	*TranscriptEvent_PromptQueued
 	Event         isTranscriptEvent_Event `protobuf_oneof:"event"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -548,6 +549,15 @@ func (x *TranscriptEvent) GetAgentReady() *AgentReady {
 	return nil
 }
 
+func (x *TranscriptEvent) GetPromptQueued() *PromptQueued {
+	if x != nil {
+		if x, ok := x.Event.(*TranscriptEvent_PromptQueued); ok {
+			return x.PromptQueued
+		}
+	}
+	return nil
+}
+
 type isTranscriptEvent_Event interface {
 	isTranscriptEvent_Event()
 }
@@ -628,6 +638,10 @@ type TranscriptEvent_AgentReady struct {
 	AgentReady *AgentReady `protobuf:"bytes,29,opt,name=agent_ready,json=agentReady,proto3,oneof"`
 }
 
+type TranscriptEvent_PromptQueued struct {
+	PromptQueued *PromptQueued `protobuf:"bytes,30,opt,name=prompt_queued,json=promptQueued,proto3,oneof"`
+}
+
 func (*TranscriptEvent_Hello) isTranscriptEvent_Event() {}
 
 func (*TranscriptEvent_InputAccepted) isTranscriptEvent_Event() {}
@@ -665,6 +679,8 @@ func (*TranscriptEvent_AgentExited) isTranscriptEvent_Event() {}
 func (*TranscriptEvent_UnknownUpdate) isTranscriptEvent_Event() {}
 
 func (*TranscriptEvent_AgentReady) isTranscriptEvent_Event() {}
+
+func (*TranscriptEvent_PromptQueued) isTranscriptEvent_Event() {}
 
 type CreateSessionRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
@@ -1391,8 +1407,10 @@ func (x *SendMessageRequest) GetText() string {
 }
 
 type SendMessageResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Session       *Session               `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Session *Session               `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	// The stable inbox input ID. A retry returns the original ID when known.
+	InputId       string `protobuf:"bytes,2,opt,name=input_id,json=inputId,proto3" json:"input_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1432,6 +1450,13 @@ func (x *SendMessageResponse) GetSession() *Session {
 		return x.Session
 	}
 	return nil
+}
+
+func (x *SendMessageResponse) GetInputId() string {
+	if x != nil {
+		return x.InputId
+	}
+	return ""
 }
 
 type PauseSessionRequest struct {
@@ -2829,7 +2854,7 @@ const file_delino_sandcrew_v1_session_proto_rawDesc = "" +
 	"\x13previous_session_id\x18\x10 \x01(\tR\x11previousSessionId\x123\n" +
 	"\x05agent\x18\x11 \x01(\v2\x1d.delino.sandcrew.v1.AgentInfoR\x05agent\x12.\n" +
 	"\x13resume_wait_expired\x18\x12 \x01(\bR\x11resumeWaitExpired\x12*\n" +
-	"\x11ownsand_device_id\x18\x13 \x01(\tR\x0fownsandDeviceId\"\xf5\v\n" +
+	"\x11ownsand_device_id\x18\x13 \x01(\tR\x0fownsandDeviceId\"\xbe\f\n" +
 	"\x0fTranscriptEvent\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x04R\bsequence\x12.\n" +
 	"\x04time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x127\n" +
@@ -2854,7 +2879,8 @@ const file_delino_sandcrew_v1_session_proto_rawDesc = "" +
 	"\fagent_exited\x18\x1a \x01(\v2\x1f.delino.sandcrew.v1.AgentExitedH\x00R\vagentExited\x12J\n" +
 	"\x0eunknown_update\x18\x1c \x01(\v2!.delino.sandcrew.v1.UnknownUpdateH\x00R\runknownUpdate\x12A\n" +
 	"\vagent_ready\x18\x1d \x01(\v2\x1e.delino.sandcrew.v1.AgentReadyH\x00R\n" +
-	"agentReadyB\a\n" +
+	"agentReady\x12G\n" +
+	"\rprompt_queued\x18\x1e \x01(\v2 .delino.sandcrew.v1.PromptQueuedH\x00R\fpromptQueuedB\a\n" +
 	"\x05eventJ\x04\b\x1b\x10\x1cR\x11credential_update\"\xf1\x03\n" +
 	"\x14CreateSessionRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x127\n" +
@@ -2908,9 +2934,10 @@ const file_delino_sandcrew_v1_session_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12*\n" +
 	"\x11client_message_id\x18\x03 \x01(\tR\x0fclientMessageId\x12\x12\n" +
-	"\x04text\x18\x04 \x01(\tR\x04text\"L\n" +
+	"\x04text\x18\x04 \x01(\tR\x04text\"g\n" +
 	"\x13SendMessageResponse\x125\n" +
-	"\asession\x18\x01 \x01(\v2\x1b.delino.sandcrew.v1.SessionR\asession\"]\n" +
+	"\asession\x18\x01 \x01(\v2\x1b.delino.sandcrew.v1.SessionR\asession\x12\x19\n" +
+	"\binput_id\x18\x02 \x01(\tR\ainputId\"]\n" +
 	"\x13PauseSessionRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12\x1d\n" +
 	"\n" +
@@ -3094,7 +3121,8 @@ var file_delino_sandcrew_v1_session_proto_goTypes = []any{
 	(*AgentExited)(nil),                          // 60: delino.sandcrew.v1.AgentExited
 	(*UnknownUpdate)(nil),                        // 61: delino.sandcrew.v1.UnknownUpdate
 	(*AgentReady)(nil),                           // 62: delino.sandcrew.v1.AgentReady
-	(*ConfigOptionSelection)(nil),                // 63: delino.sandcrew.v1.ConfigOptionSelection
+	(*PromptQueued)(nil),                         // 63: delino.sandcrew.v1.PromptQueued
+	(*ConfigOptionSelection)(nil),                // 64: delino.sandcrew.v1.ConfigOptionSelection
 }
 var file_delino_sandcrew_v1_session_proto_depIdxs = []int32{
 	38, // 0: delino.sandcrew.v1.AgentInfo.available_modes:type_name -> delino.sandcrew.v1.SessionMode
@@ -3130,71 +3158,72 @@ var file_delino_sandcrew_v1_session_proto_depIdxs = []int32{
 	60, // 30: delino.sandcrew.v1.TranscriptEvent.agent_exited:type_name -> delino.sandcrew.v1.AgentExited
 	61, // 31: delino.sandcrew.v1.TranscriptEvent.unknown_update:type_name -> delino.sandcrew.v1.UnknownUpdate
 	62, // 32: delino.sandcrew.v1.TranscriptEvent.agent_ready:type_name -> delino.sandcrew.v1.AgentReady
-	40, // 33: delino.sandcrew.v1.CreateSessionRequest.vendor:type_name -> delino.sandcrew.v1.AgentVendor
-	63, // 34: delino.sandcrew.v1.CreateSessionRequest.config_options:type_name -> delino.sandcrew.v1.ConfigOptionSelection
-	44, // 35: delino.sandcrew.v1.CreateSessionRequest.permission_mode:type_name -> delino.sandcrew.v1.PermissionMode
-	1,  // 36: delino.sandcrew.v1.CreateSessionResponse.session:type_name -> delino.sandcrew.v1.Session
-	1,  // 37: delino.sandcrew.v1.RestartSessionFromTranscriptResponse.session:type_name -> delino.sandcrew.v1.Session
-	1,  // 38: delino.sandcrew.v1.GetSessionResponse.session:type_name -> delino.sandcrew.v1.Session
-	40, // 39: delino.sandcrew.v1.ListSessionsRequest.vendors:type_name -> delino.sandcrew.v1.AgentVendor
-	42, // 40: delino.sandcrew.v1.ListSessionsRequest.states:type_name -> delino.sandcrew.v1.SessionState
-	1,  // 41: delino.sandcrew.v1.ListSessionsResponse.sessions:type_name -> delino.sandcrew.v1.Session
-	1,  // 42: delino.sandcrew.v1.SendMessageResponse.session:type_name -> delino.sandcrew.v1.Session
-	1,  // 43: delino.sandcrew.v1.PauseSessionResponse.session:type_name -> delino.sandcrew.v1.Session
-	1,  // 44: delino.sandcrew.v1.ResumeSessionResponse.session:type_name -> delino.sandcrew.v1.Session
-	1,  // 45: delino.sandcrew.v1.AnswerPermissionResponse.session:type_name -> delino.sandcrew.v1.Session
-	1,  // 46: delino.sandcrew.v1.CancelTurnResponse.session:type_name -> delino.sandcrew.v1.Session
-	44, // 47: delino.sandcrew.v1.SetSessionModeRequest.permission_mode:type_name -> delino.sandcrew.v1.PermissionMode
-	1,  // 48: delino.sandcrew.v1.SetSessionModeResponse.session:type_name -> delino.sandcrew.v1.Session
-	1,  // 49: delino.sandcrew.v1.SetSessionConfigOptionResponse.session:type_name -> delino.sandcrew.v1.Session
-	40, // 50: delino.sandcrew.v1.GetAgentOptionsRequest.vendor:type_name -> delino.sandcrew.v1.AgentVendor
-	38, // 51: delino.sandcrew.v1.GetAgentOptionsResponse.available_modes:type_name -> delino.sandcrew.v1.SessionMode
-	39, // 52: delino.sandcrew.v1.GetAgentOptionsResponse.config_options:type_name -> delino.sandcrew.v1.ConfigOption
-	2,  // 53: delino.sandcrew.v1.ListSessionEventsResponse.events:type_name -> delino.sandcrew.v1.TranscriptEvent
-	32, // 54: delino.sandcrew.v1.WatchSessionResponse.keepalive:type_name -> delino.sandcrew.v1.Keepalive
-	2,  // 55: delino.sandcrew.v1.WatchSessionResponse.transcript_event:type_name -> delino.sandcrew.v1.TranscriptEvent
-	1,  // 56: delino.sandcrew.v1.WatchSessionResponse.session:type_name -> delino.sandcrew.v1.Session
-	33, // 57: delino.sandcrew.v1.WatchSessionResponse.caught_up:type_name -> delino.sandcrew.v1.CaughtUp
-	32, // 58: delino.sandcrew.v1.WatchSessionsResponse.keepalive:type_name -> delino.sandcrew.v1.Keepalive
-	1,  // 59: delino.sandcrew.v1.WatchSessionsResponse.session:type_name -> delino.sandcrew.v1.Session
-	36, // 60: delino.sandcrew.v1.WatchSessionsResponse.session_deleted:type_name -> delino.sandcrew.v1.SessionDeleted
-	3,  // 61: delino.sandcrew.v1.SessionService.CreateSession:input_type -> delino.sandcrew.v1.CreateSessionRequest
-	5,  // 62: delino.sandcrew.v1.SessionService.RestartSessionFromTranscript:input_type -> delino.sandcrew.v1.RestartSessionFromTranscriptRequest
-	7,  // 63: delino.sandcrew.v1.SessionService.GetSession:input_type -> delino.sandcrew.v1.GetSessionRequest
-	9,  // 64: delino.sandcrew.v1.SessionService.ListSessions:input_type -> delino.sandcrew.v1.ListSessionsRequest
-	11, // 65: delino.sandcrew.v1.SessionService.DeleteSession:input_type -> delino.sandcrew.v1.DeleteSessionRequest
-	13, // 66: delino.sandcrew.v1.SessionService.SendMessage:input_type -> delino.sandcrew.v1.SendMessageRequest
-	15, // 67: delino.sandcrew.v1.SessionService.PauseSession:input_type -> delino.sandcrew.v1.PauseSessionRequest
-	17, // 68: delino.sandcrew.v1.SessionService.ResumeSession:input_type -> delino.sandcrew.v1.ResumeSessionRequest
-	19, // 69: delino.sandcrew.v1.SessionService.AnswerPermission:input_type -> delino.sandcrew.v1.AnswerPermissionRequest
-	21, // 70: delino.sandcrew.v1.SessionService.CancelTurn:input_type -> delino.sandcrew.v1.CancelTurnRequest
-	23, // 71: delino.sandcrew.v1.SessionService.SetSessionMode:input_type -> delino.sandcrew.v1.SetSessionModeRequest
-	25, // 72: delino.sandcrew.v1.SessionService.SetSessionConfigOption:input_type -> delino.sandcrew.v1.SetSessionConfigOptionRequest
-	27, // 73: delino.sandcrew.v1.SessionService.GetAgentOptions:input_type -> delino.sandcrew.v1.GetAgentOptionsRequest
-	29, // 74: delino.sandcrew.v1.SessionService.ListSessionEvents:input_type -> delino.sandcrew.v1.ListSessionEventsRequest
-	31, // 75: delino.sandcrew.v1.SessionService.WatchSession:input_type -> delino.sandcrew.v1.WatchSessionRequest
-	35, // 76: delino.sandcrew.v1.SessionService.WatchSessions:input_type -> delino.sandcrew.v1.WatchSessionsRequest
-	4,  // 77: delino.sandcrew.v1.SessionService.CreateSession:output_type -> delino.sandcrew.v1.CreateSessionResponse
-	6,  // 78: delino.sandcrew.v1.SessionService.RestartSessionFromTranscript:output_type -> delino.sandcrew.v1.RestartSessionFromTranscriptResponse
-	8,  // 79: delino.sandcrew.v1.SessionService.GetSession:output_type -> delino.sandcrew.v1.GetSessionResponse
-	10, // 80: delino.sandcrew.v1.SessionService.ListSessions:output_type -> delino.sandcrew.v1.ListSessionsResponse
-	12, // 81: delino.sandcrew.v1.SessionService.DeleteSession:output_type -> delino.sandcrew.v1.DeleteSessionResponse
-	14, // 82: delino.sandcrew.v1.SessionService.SendMessage:output_type -> delino.sandcrew.v1.SendMessageResponse
-	16, // 83: delino.sandcrew.v1.SessionService.PauseSession:output_type -> delino.sandcrew.v1.PauseSessionResponse
-	18, // 84: delino.sandcrew.v1.SessionService.ResumeSession:output_type -> delino.sandcrew.v1.ResumeSessionResponse
-	20, // 85: delino.sandcrew.v1.SessionService.AnswerPermission:output_type -> delino.sandcrew.v1.AnswerPermissionResponse
-	22, // 86: delino.sandcrew.v1.SessionService.CancelTurn:output_type -> delino.sandcrew.v1.CancelTurnResponse
-	24, // 87: delino.sandcrew.v1.SessionService.SetSessionMode:output_type -> delino.sandcrew.v1.SetSessionModeResponse
-	26, // 88: delino.sandcrew.v1.SessionService.SetSessionConfigOption:output_type -> delino.sandcrew.v1.SetSessionConfigOptionResponse
-	28, // 89: delino.sandcrew.v1.SessionService.GetAgentOptions:output_type -> delino.sandcrew.v1.GetAgentOptionsResponse
-	30, // 90: delino.sandcrew.v1.SessionService.ListSessionEvents:output_type -> delino.sandcrew.v1.ListSessionEventsResponse
-	34, // 91: delino.sandcrew.v1.SessionService.WatchSession:output_type -> delino.sandcrew.v1.WatchSessionResponse
-	37, // 92: delino.sandcrew.v1.SessionService.WatchSessions:output_type -> delino.sandcrew.v1.WatchSessionsResponse
-	77, // [77:93] is the sub-list for method output_type
-	61, // [61:77] is the sub-list for method input_type
-	61, // [61:61] is the sub-list for extension type_name
-	61, // [61:61] is the sub-list for extension extendee
-	0,  // [0:61] is the sub-list for field type_name
+	63, // 33: delino.sandcrew.v1.TranscriptEvent.prompt_queued:type_name -> delino.sandcrew.v1.PromptQueued
+	40, // 34: delino.sandcrew.v1.CreateSessionRequest.vendor:type_name -> delino.sandcrew.v1.AgentVendor
+	64, // 35: delino.sandcrew.v1.CreateSessionRequest.config_options:type_name -> delino.sandcrew.v1.ConfigOptionSelection
+	44, // 36: delino.sandcrew.v1.CreateSessionRequest.permission_mode:type_name -> delino.sandcrew.v1.PermissionMode
+	1,  // 37: delino.sandcrew.v1.CreateSessionResponse.session:type_name -> delino.sandcrew.v1.Session
+	1,  // 38: delino.sandcrew.v1.RestartSessionFromTranscriptResponse.session:type_name -> delino.sandcrew.v1.Session
+	1,  // 39: delino.sandcrew.v1.GetSessionResponse.session:type_name -> delino.sandcrew.v1.Session
+	40, // 40: delino.sandcrew.v1.ListSessionsRequest.vendors:type_name -> delino.sandcrew.v1.AgentVendor
+	42, // 41: delino.sandcrew.v1.ListSessionsRequest.states:type_name -> delino.sandcrew.v1.SessionState
+	1,  // 42: delino.sandcrew.v1.ListSessionsResponse.sessions:type_name -> delino.sandcrew.v1.Session
+	1,  // 43: delino.sandcrew.v1.SendMessageResponse.session:type_name -> delino.sandcrew.v1.Session
+	1,  // 44: delino.sandcrew.v1.PauseSessionResponse.session:type_name -> delino.sandcrew.v1.Session
+	1,  // 45: delino.sandcrew.v1.ResumeSessionResponse.session:type_name -> delino.sandcrew.v1.Session
+	1,  // 46: delino.sandcrew.v1.AnswerPermissionResponse.session:type_name -> delino.sandcrew.v1.Session
+	1,  // 47: delino.sandcrew.v1.CancelTurnResponse.session:type_name -> delino.sandcrew.v1.Session
+	44, // 48: delino.sandcrew.v1.SetSessionModeRequest.permission_mode:type_name -> delino.sandcrew.v1.PermissionMode
+	1,  // 49: delino.sandcrew.v1.SetSessionModeResponse.session:type_name -> delino.sandcrew.v1.Session
+	1,  // 50: delino.sandcrew.v1.SetSessionConfigOptionResponse.session:type_name -> delino.sandcrew.v1.Session
+	40, // 51: delino.sandcrew.v1.GetAgentOptionsRequest.vendor:type_name -> delino.sandcrew.v1.AgentVendor
+	38, // 52: delino.sandcrew.v1.GetAgentOptionsResponse.available_modes:type_name -> delino.sandcrew.v1.SessionMode
+	39, // 53: delino.sandcrew.v1.GetAgentOptionsResponse.config_options:type_name -> delino.sandcrew.v1.ConfigOption
+	2,  // 54: delino.sandcrew.v1.ListSessionEventsResponse.events:type_name -> delino.sandcrew.v1.TranscriptEvent
+	32, // 55: delino.sandcrew.v1.WatchSessionResponse.keepalive:type_name -> delino.sandcrew.v1.Keepalive
+	2,  // 56: delino.sandcrew.v1.WatchSessionResponse.transcript_event:type_name -> delino.sandcrew.v1.TranscriptEvent
+	1,  // 57: delino.sandcrew.v1.WatchSessionResponse.session:type_name -> delino.sandcrew.v1.Session
+	33, // 58: delino.sandcrew.v1.WatchSessionResponse.caught_up:type_name -> delino.sandcrew.v1.CaughtUp
+	32, // 59: delino.sandcrew.v1.WatchSessionsResponse.keepalive:type_name -> delino.sandcrew.v1.Keepalive
+	1,  // 60: delino.sandcrew.v1.WatchSessionsResponse.session:type_name -> delino.sandcrew.v1.Session
+	36, // 61: delino.sandcrew.v1.WatchSessionsResponse.session_deleted:type_name -> delino.sandcrew.v1.SessionDeleted
+	3,  // 62: delino.sandcrew.v1.SessionService.CreateSession:input_type -> delino.sandcrew.v1.CreateSessionRequest
+	5,  // 63: delino.sandcrew.v1.SessionService.RestartSessionFromTranscript:input_type -> delino.sandcrew.v1.RestartSessionFromTranscriptRequest
+	7,  // 64: delino.sandcrew.v1.SessionService.GetSession:input_type -> delino.sandcrew.v1.GetSessionRequest
+	9,  // 65: delino.sandcrew.v1.SessionService.ListSessions:input_type -> delino.sandcrew.v1.ListSessionsRequest
+	11, // 66: delino.sandcrew.v1.SessionService.DeleteSession:input_type -> delino.sandcrew.v1.DeleteSessionRequest
+	13, // 67: delino.sandcrew.v1.SessionService.SendMessage:input_type -> delino.sandcrew.v1.SendMessageRequest
+	15, // 68: delino.sandcrew.v1.SessionService.PauseSession:input_type -> delino.sandcrew.v1.PauseSessionRequest
+	17, // 69: delino.sandcrew.v1.SessionService.ResumeSession:input_type -> delino.sandcrew.v1.ResumeSessionRequest
+	19, // 70: delino.sandcrew.v1.SessionService.AnswerPermission:input_type -> delino.sandcrew.v1.AnswerPermissionRequest
+	21, // 71: delino.sandcrew.v1.SessionService.CancelTurn:input_type -> delino.sandcrew.v1.CancelTurnRequest
+	23, // 72: delino.sandcrew.v1.SessionService.SetSessionMode:input_type -> delino.sandcrew.v1.SetSessionModeRequest
+	25, // 73: delino.sandcrew.v1.SessionService.SetSessionConfigOption:input_type -> delino.sandcrew.v1.SetSessionConfigOptionRequest
+	27, // 74: delino.sandcrew.v1.SessionService.GetAgentOptions:input_type -> delino.sandcrew.v1.GetAgentOptionsRequest
+	29, // 75: delino.sandcrew.v1.SessionService.ListSessionEvents:input_type -> delino.sandcrew.v1.ListSessionEventsRequest
+	31, // 76: delino.sandcrew.v1.SessionService.WatchSession:input_type -> delino.sandcrew.v1.WatchSessionRequest
+	35, // 77: delino.sandcrew.v1.SessionService.WatchSessions:input_type -> delino.sandcrew.v1.WatchSessionsRequest
+	4,  // 78: delino.sandcrew.v1.SessionService.CreateSession:output_type -> delino.sandcrew.v1.CreateSessionResponse
+	6,  // 79: delino.sandcrew.v1.SessionService.RestartSessionFromTranscript:output_type -> delino.sandcrew.v1.RestartSessionFromTranscriptResponse
+	8,  // 80: delino.sandcrew.v1.SessionService.GetSession:output_type -> delino.sandcrew.v1.GetSessionResponse
+	10, // 81: delino.sandcrew.v1.SessionService.ListSessions:output_type -> delino.sandcrew.v1.ListSessionsResponse
+	12, // 82: delino.sandcrew.v1.SessionService.DeleteSession:output_type -> delino.sandcrew.v1.DeleteSessionResponse
+	14, // 83: delino.sandcrew.v1.SessionService.SendMessage:output_type -> delino.sandcrew.v1.SendMessageResponse
+	16, // 84: delino.sandcrew.v1.SessionService.PauseSession:output_type -> delino.sandcrew.v1.PauseSessionResponse
+	18, // 85: delino.sandcrew.v1.SessionService.ResumeSession:output_type -> delino.sandcrew.v1.ResumeSessionResponse
+	20, // 86: delino.sandcrew.v1.SessionService.AnswerPermission:output_type -> delino.sandcrew.v1.AnswerPermissionResponse
+	22, // 87: delino.sandcrew.v1.SessionService.CancelTurn:output_type -> delino.sandcrew.v1.CancelTurnResponse
+	24, // 88: delino.sandcrew.v1.SessionService.SetSessionMode:output_type -> delino.sandcrew.v1.SetSessionModeResponse
+	26, // 89: delino.sandcrew.v1.SessionService.SetSessionConfigOption:output_type -> delino.sandcrew.v1.SetSessionConfigOptionResponse
+	28, // 90: delino.sandcrew.v1.SessionService.GetAgentOptions:output_type -> delino.sandcrew.v1.GetAgentOptionsResponse
+	30, // 91: delino.sandcrew.v1.SessionService.ListSessionEvents:output_type -> delino.sandcrew.v1.ListSessionEventsResponse
+	34, // 92: delino.sandcrew.v1.SessionService.WatchSession:output_type -> delino.sandcrew.v1.WatchSessionResponse
+	37, // 93: delino.sandcrew.v1.SessionService.WatchSessions:output_type -> delino.sandcrew.v1.WatchSessionsResponse
+	78, // [78:94] is the sub-list for method output_type
+	62, // [62:78] is the sub-list for method input_type
+	62, // [62:62] is the sub-list for extension type_name
+	62, // [62:62] is the sub-list for extension extendee
+	0,  // [0:62] is the sub-list for field type_name
 }
 
 func init() { file_delino_sandcrew_v1_session_proto_init() }
@@ -3224,6 +3253,7 @@ func file_delino_sandcrew_v1_session_proto_init() {
 		(*TranscriptEvent_AgentExited)(nil),
 		(*TranscriptEvent_UnknownUpdate)(nil),
 		(*TranscriptEvent_AgentReady)(nil),
+		(*TranscriptEvent_PromptQueued)(nil),
 	}
 	file_delino_sandcrew_v1_session_proto_msgTypes[9].OneofWrappers = []any{
 		(*ListSessionsRequest_OwnerUserId)(nil),

@@ -134,19 +134,11 @@ export type ChatItem =
   | AgentExitedItem
   | UnknownItem;
 
-export type PromptResolution =
-  | { sequence: bigint; clientMessageIds: readonly string[] }
-  | { sequence: bigint; text: string };
-
 /** The chat items and the agent state that the transcript describes. */
 export interface Transcript {
   items: ChatItem[];
-  /** Correlated starts and drops, plus starts without a client ID. */
-  promptResolutions: PromptResolution[];
-  /** Whether the current bridge identifies its prompt starts. */
-  promptIdsSupported: boolean;
-  /** The latest cancelled turn end, for matching uncorrelated starts. */
-  lastCancelledTurnSequence: bigint;
+  /** Inbox IDs already resolved by this session's transcript. */
+  settledInputIds: ReadonlySet<string>;
   /** The latest activity that the bridge reported. */
   activity: AgentActivity;
   currentModeId: string;
@@ -211,11 +203,17 @@ export function buildTranscript(
   const items: ChatItem[] = [];
   const toolCalls = new Map<string, ToolCallItem>();
   const permissions = new Map<string, PermissionItem>();
+  const admittedInputIds = new Set<string>();
+  const queuedPromptIds = new Set<string>();
+  const settledInputIds = new Set<string>();
+  const settleInput = (id: string) => {
+    admittedInputIds.delete(id);
+    queuedPromptIds.delete(id);
+    settledInputIds.add(id);
+  };
   const result: Transcript = {
     items,
-    promptResolutions: [],
-    promptIdsSupported: false,
-    lastCancelledTurnSequence: 0n,
+    settledInputIds,
     activity: AgentActivity.UNSPECIFIED,
     currentModeId: "",
     availableModes: [],
@@ -261,7 +259,6 @@ export function buildTranscript(
     toolCalls.set(update.toolCallId, next);
   };
   let previous: bigint | undefined;
-  let awaitingPrompt = true;
   for (const event of sorted) {
     if (event.sequence === previous) continue;
     previous = event.sequence;
@@ -272,28 +269,8 @@ export function buildTranscript(
       case "userMessageChunk":
       case "agentMessageChunk":
       case "agentThoughtChunk": {
-        if (e.case === "userMessageChunk") {
-          const id = e.value.promptClientMessageId;
-          if (id !== undefined || awaitingPrompt) {
-            awaitingPrompt = false;
-            if (id !== undefined && id !== "") {
-              result.promptResolutions.push({
-                sequence: event.sequence,
-                clientMessageIds: [id],
-              });
-            } else {
-              // An empty ID marks a bridge start for an older inbox input.
-              // Older bridges and collectors can also omit the marker, so
-              // only an unmarked chunk at a turn boundary can match by text.
-              const block = e.value.content?.block;
-              if (block?.case === "text") {
-                result.promptResolutions.push({
-                  sequence: event.sequence,
-                  text: block.value,
-                });
-              }
-            }
-          }
+        if (e.case === "userMessageChunk" && e.value.promptInputId) {
+          settleInput(e.value.promptInputId);
         }
         const kind =
           e.case === "userMessageChunk"
@@ -403,10 +380,6 @@ export function buildTranscript(
         break;
       }
       case "turnEnded":
-        awaitingPrompt = true;
-        if (e.value.stopReason === StopReason.CANCELLED) {
-          result.lastCancelledTurnSequence = event.sequence;
-        }
         items.push({
           kind: ChatItemKind.TurnEnded,
           key,
@@ -452,7 +425,11 @@ export function buildTranscript(
         // the Stop button, while the session still runs.
         if (isKnownActivity(e.value.state)) {
           result.activity = e.value.state;
-          awaitingPrompt = e.value.state === AgentActivity.IDLE;
+          // An older bridge or collector can omit start and cancellation
+          // metadata. IDLE proves this process drained the inputs it admitted.
+          if (e.value.state === AgentActivity.IDLE) {
+            for (const id of admittedInputIds) settleInput(id);
+          }
         }
         break;
       case "bridgeError":
@@ -467,6 +444,7 @@ export function buildTranscript(
         });
         break;
       case "inputRejected":
+        settleInput(e.value.inputId);
         items.push({
           kind: ChatItemKind.InputRejected,
           key,
@@ -491,12 +469,10 @@ export function buildTranscript(
         });
         break;
       case "hello":
-        result.promptIdsSupported =
-          e.value.protocolVersion?.major === 1 &&
-          e.value.protocolVersion.minor >= 4;
-        // Agents can replay their history during startup. The bridge can
-        // start another prompt once it has reported readiness.
-        awaitingPrompt = false;
+        // Do not let startup IDLE settle inputs from the previous process.
+        // The new process can report those prompts again when it recovers them.
+        admittedInputIds.clear();
+        queuedPromptIds.clear();
         // A hello starts a new bridge process. The collector drops the
         // requests that the previous process left open, so the API rejects an
         // answer to them: close each one as cancelled instead of leaving its
@@ -519,15 +495,16 @@ export function buildTranscript(
         }
         break;
       case "agentReady":
-        awaitingPrompt = true;
         break;
       case "inputAccepted":
-        if (e.value.droppedPromptClientMessageIds.length > 0) {
-          result.promptResolutions.push({
-            sequence: event.sequence,
-            clientMessageIds: e.value.droppedPromptClientMessageIds,
-          });
+        admittedInputIds.add(e.value.inputId);
+        if (e.value.droppedQueuedPrompts) {
+          for (const id of queuedPromptIds) settleInput(id);
         }
+        break;
+      case "promptQueued":
+        admittedInputIds.add(e.value.inputId);
+        queuedPromptIds.add(e.value.inputId);
         break;
       case undefined:
         // These cases keep their sequence and show no chat content.

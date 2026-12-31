@@ -5,10 +5,8 @@ package bridge
 import (
 	"errors"
 	"os"
-	"strings"
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/inbox"
-	"github.com/delinoio/mono/go/uuidv7"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 
@@ -185,16 +183,18 @@ func (b *Bridge) applyPrompt(id string, input *sandcrewv1.PromptInput, recovered
 	} else if !b.accept(id) {
 		return
 	}
-	b.prompts.Track(id)
 	prompt := queuedPrompt{id: id, text: input.GetText()}
-	if id := input.GetClientMessageId(); uuidv7.Valid(id) {
-		prompt.clientMessageID = strings.ToLower(id)
-	}
-	if b.turnActive {
-		b.queue = append(b.queue, prompt)
+	if !b.turnActive {
+		b.prompts.Track(id)
+		b.startTurnLocked(prompt)
 		return
 	}
-	b.startTurnLocked(prompt)
+	if b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_PromptQueued{
+		PromptQueued: &sandcrewv1.PromptQueued{InputId: id},
+	}}) {
+		b.prompts.Track(id)
+		b.queue = append(b.queue, prompt)
+	}
 }
 
 // apply validates one input, writes input_accepted or input_rejected and

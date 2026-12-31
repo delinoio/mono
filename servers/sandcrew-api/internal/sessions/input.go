@@ -57,7 +57,7 @@ func newInput(in *pb.BridgeInput) (encoded []byte, err error) {
 	return compact(in)
 }
 
-// encodePrompt checks the persisted prompt before adding optional delivery metadata.
+// encodePrompt checks the size of the actual inbox file.
 func encodePrompt(text string, restart bool) (id string, encoded []byte, err error) {
 	if text == "" {
 		return "", nil, invalid("The message is empty.")
@@ -77,8 +77,8 @@ func encodePrompt(text string, restart bool) (id string, encoded []byte, err err
 	return in.InputId, encoded, nil
 }
 
-func insertInput(ctx context.Context, tx pgx.Tx, session, id string, encoded []byte, promptClientMessageID *string) error {
-	_, err := tx.Exec(ctx, "INSERT INTO pending_inputs(input_id,session_id,encoded_input,created_at,prompt_client_message_id) VALUES($1,$2,$3,clock_timestamp(),$4)", id, session, encoded, promptClientMessageID)
+func insertInput(ctx context.Context, tx pgx.Tx, session, id string, encoded []byte) error {
+	_, err := tx.Exec(ctx, "INSERT INTO pending_inputs(input_id,session_id,encoded_input,created_at) VALUES($1,$2,$3,clock_timestamp())", id, session, encoded)
 	return err
 }
 
@@ -91,7 +91,8 @@ type Input struct {
 // Submit stores the input with its idempotency record and, on a paused
 // session, starts the resume. A repeated ID returns the first result. New
 // reports whether this call stored the input, and resumed whether it started a
-// resume.
+// resume. On success in.Message.InputId is the ID of the submitted input,
+// including on a retry. Records from older servers can have no input ID.
 func (s *Service) Submit(ctx context.Context, in Input) (result *pb.Session, created, resumed bool, err error) {
 	result, outstanding, err := s.firstResult(ctx, s.DB.Pool, in)
 	if err != nil {
@@ -159,12 +160,17 @@ func resumeError(err error) error {
 // return yet, or whose resume failed.
 func (s *Service) firstResult(ctx context.Context, q querier, in Input) (result *pb.Session, outstanding bool, err error) {
 	var raw []byte
-	err = q.QueryRow(ctx, "SELECT result FROM input_idempotency WHERE session_id=$1 AND client_message_id=$2", in.SessionID, in.ClientMessageID).Scan(&raw)
+	var inputID string
+	err = q.QueryRow(ctx, "SELECT result,COALESCE(input_id::text,'') FROM input_idempotency WHERE session_id=$1 AND client_message_id=$2", in.SessionID, in.ClientMessageID).Scan(&raw, &inputID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
-	if err != nil || len(raw) == 0 {
-		return nil, err == nil, err
+	if err != nil {
+		return nil, false, err
+	}
+	in.Message.InputId = inputID
+	if len(raw) == 0 {
+		return nil, true, nil
 	}
 	result = new(pb.Session)
 	return result, false, proto.Unmarshal(raw, result)
@@ -179,10 +185,6 @@ func (t *Tx) accept(ctx context.Context, in Input, encoded []byte) error {
 		return precondition("A read-only session accepts only messages and turn cancellation.")
 	}
 	keep := in.Message.GetPrompt() != nil
-	var promptClientMessageID *string
-	if keep {
-		promptClientMessageID = &in.ClientMessageID
-	}
 	if answer := in.Message.GetPermissionAnswer(); answer != nil {
 		keep = true
 		p, ok := t.Runtime.Permissions[answer.PermissionRequestId]
@@ -213,13 +215,13 @@ func (t *Tx) accept(ctx context.Context, in Input, encoded []byte) error {
 			return precondition("The session is paused. Resume it first.")
 		}
 	}
-	if err := insertInput(ctx, t, t.ID, in.Message.InputId, encoded, promptClientMessageID); err != nil {
+	if err := insertInput(ctx, t, t.ID, in.Message.InputId, encoded); err != nil {
 		return err
 	}
 	t.Pending++
 	t.Wake()
 	// An empty result marks the call as outstanding until it returns.
-	_, err := t.Exec(ctx, "INSERT INTO input_idempotency(session_id,client_message_id,result) VALUES($1,$2,'')", t.ID, in.ClientMessageID)
+	_, err := t.Exec(ctx, "INSERT INTO input_idempotency(session_id,client_message_id,result,input_id) VALUES($1,$2,'',$3)", t.ID, in.ClientMessageID, in.Message.InputId)
 	return err
 }
 
@@ -262,8 +264,7 @@ func (s *Service) Deliver(ctx context.Context, id string) error {
 			return nil
 		}
 		var encoded []byte
-		var promptClientMessageID *string
-		err = s.DB.Pool.QueryRow(ctx, "SELECT encoded_input,prompt_client_message_id::text FROM pending_inputs WHERE input_id=$1", input).Scan(&encoded, &promptClientMessageID)
+		err = s.DB.Pool.QueryRow(ctx, "SELECT encoded_input FROM pending_inputs WHERE input_id=$1", input).Scan(&encoded)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -274,20 +275,6 @@ func (s *Service) Deliver(ctx context.Context, id string) error {
 		var message pb.BridgeInput
 		if err := protojson.Unmarshal(encoded, &message); err != nil {
 			return err
-		}
-		// Older API workers decode the stored bytes strictly. Enrich only
-		// the file sent to a bridge that can report prompt client IDs.
-		if prompt := message.GetPrompt(); prompt != nil && promptClientMessageID != nil &&
-			cur.ProtocolMinor != nil && *cur.ProtocolMinor >= pb.BridgePromptCorrelationMinor {
-			prompt.ClientMessageId = *promptClientMessageID
-			enriched, err := compact(&message)
-			if err != nil {
-				return err
-			}
-			// The unchanged prompt still fits when the optional ID does not.
-			if len(enriched) <= MaxInputBytes {
-				encoded = enriched
-			}
 		}
 		if message.RequiresControlSignature() {
 			key, err := s.bridgeControlKey(ctx, cur)

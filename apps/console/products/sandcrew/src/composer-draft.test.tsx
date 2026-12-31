@@ -18,7 +18,14 @@ import {
   type SendMessageRequest,
   type TranscriptEvent,
 } from "@delino/sandcrew-protos/v1/session_pb";
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import { QueryClient } from "@tanstack/react-query";
 import {
   act,
@@ -34,6 +41,7 @@ import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
 import { QueryClientTracker } from "./testing/query-client-teardown.ts";
+import { buildTranscript } from "./transcript.ts";
 
 const auth: Auth = {
   isLoading: false,
@@ -117,12 +125,12 @@ async function submit(field: HTMLTextAreaElement, text: string) {
   await click(screen.getByRole("button", { name: "Send" }));
 }
 
-function userMessage(text: string, promptClientMessageId?: string) {
+function userMessage(text: string, promptInputId?: string) {
   return {
     case: "userMessageChunk" as const,
     value: {
       content: { block: { case: "text" as const, value: text } },
-      promptClientMessageId,
+      promptInputId,
     },
   };
 }
@@ -147,13 +155,19 @@ function holdSendReply(base: Transport, sendNumber: number) {
   return { transport, release };
 }
 
+function inboxId(clientMessageId: string) {
+  return `inbox-${clientMessageId}`;
+}
+
 function scriptedChat(
   activity: AgentActivity,
   sendMessage: (request: SendMessageRequest) => void = () => {},
   cancelTurn: () => void | Promise<void> = () => {},
+  legacyAPI = false,
 ) {
   const base = createMockTransport();
   const events: TranscriptEvent[] = [];
+  const inputIds = new Map<string, string>();
   const updates = new EventTarget();
   const publish = (
     event: NonNullable<MessageInitShape<typeof TranscriptEventSchema>["event"]>,
@@ -176,7 +190,9 @@ function scriptedChat(
       },
       sendMessage(request) {
         sendMessage(request);
-        return {};
+        const inputId = inboxId(request.clientMessageId);
+        inputIds.set(request.text, inputId);
+        return legacyAPI ? {} : { inputId };
       },
       async cancelTurn() {
         await cancelTurn();
@@ -227,7 +243,7 @@ function scriptedChat(
       );
     },
   };
-  return { transport, publish };
+  return { transport, publish, inputIds };
 }
 
 /**
@@ -392,7 +408,7 @@ describe("follow-up acknowledgement", () => {
   });
 
   test("acknowledges an accepted follow-up before busy activity arrives", async () => {
-    const { transport, publish } = scriptedChat(AgentActivity.IDLE);
+    const { transport, publish, inputIds } = scriptedChat(AgentActivity.IDLE);
     const field = await renderChat(transport);
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
     await submit(field, followUp);
@@ -410,7 +426,7 @@ describe("follow-up acknowledgement", () => {
         case: "turnEnded",
         value: { stopReason: StopReason.END_TURN },
       });
-      publish(userMessage(followUp));
+      publish(userMessage(followUp, inputIds.get(followUp)!));
     });
     await waitFor(() =>
       expect(screen.queryByText("Message accepted")).toBeNull(),
@@ -446,7 +462,7 @@ describe("follow-up acknowledgement", () => {
 
   test("preserves a pending receipt when retrying an earlier message that already started", async () => {
     const ids: string[] = [];
-    const { transport, publish } = scriptedChat(
+    const { transport, publish, inputIds } = scriptedChat(
       AgentActivity.IDLE,
       (request) => {
         if (request.text !== firstPrompt) return;
@@ -459,7 +475,7 @@ describe("follow-up acknowledgement", () => {
     const transcript = screen.getByRole("region", { name: "Transcript" });
     await submit(field, firstPrompt);
     await screen.findByText(/SandCrew is not available/);
-    await act(async () => publish(userMessage(firstPrompt)));
+    await act(async () => publish(userMessage(firstPrompt, inboxId(ids[0]!))));
     await within(transcript).findByText(firstPrompt);
 
     await submit(field, followUp);
@@ -474,7 +490,7 @@ describe("follow-up acknowledgement", () => {
         case: "turnEnded",
         value: { stopReason: StopReason.END_TURN },
       });
-      publish(userMessage(followUp));
+      publish(userMessage(followUp, inputIds.get(followUp)!));
     });
     await within(transcript).findByText(followUp);
     expect(screen.queryByText("Message accepted")).toBeNull();
@@ -500,7 +516,7 @@ describe("follow-up acknowledgement", () => {
     const { transport, publish } = scriptedChat(
       AgentActivity.WORKING,
       (request) => {
-        ids.push(request.clientMessageId);
+        ids.push(inboxId(request.clientMessageId));
       },
     );
     publish({
@@ -545,7 +561,7 @@ describe("follow-up acknowledgement", () => {
     const { transport, publish } = scriptedChat(
       AgentActivity.WORKING,
       (request) => {
-        ids.push(request.clientMessageId);
+        ids.push(inboxId(request.clientMessageId));
       },
     );
     publish({
@@ -562,13 +578,12 @@ describe("follow-up acknowledgement", () => {
     expect(ids).toHaveLength(2);
 
     await act(async () => {
+      publish({ case: "promptQueued", value: { inputId: ids[0]! } });
       publish({
         case: "inputAccepted",
-        value: {
-          inputId: "synthetic-stop",
-          droppedPromptClientMessageIds: [ids[0]!],
-        },
+        value: { inputId: "synthetic-stop", droppedQueuedPrompts: true },
       });
+      publish({ case: "promptQueued", value: { inputId: ids[1]! } });
       publish({
         case: "turnEnded",
         value: { stopReason: StopReason.CANCELLED },
@@ -581,76 +596,162 @@ describe("follow-up acknowledgement", () => {
     expect(screen.queryByText("Message accepted")).toBeNull();
   });
 
-  test("keeps the local receipt when an identical prompt starts from another client", async () => {
-    const ids: string[] = [];
-    const { transport, publish } = scriptedChat(
-      AgentActivity.IDLE,
-      (request) => {
-        ids.push(request.clientMessageId);
-      },
-    );
-    publish({
-      case: "hello",
-      value: { protocolVersion: { major: 1, minor: 4 } },
-    });
-    publish({ case: "agentReady", value: {} });
-    const field = await renderChat(transport);
-    const transcript = screen.getByRole("region", { name: "Transcript" });
-    await submit(field, followUp);
-    await screen.findByText("Message accepted");
-    await act(async () =>
-      publish(userMessage(followUp, "0194c200-0000-7000-8000-000000000095")),
-    );
-    await within(transcript).findByText(followUp);
-    expect(screen.getByText("Message accepted")).toBeTruthy();
-    await act(async () => {
-      publish({
-        case: "turnEnded",
-        value: { stopReason: StopReason.END_TURN },
-      });
-      publish(userMessage(followUp, ids[0]!));
-    });
-    await waitFor(() =>
-      expect(screen.queryByText("Message accepted")).toBeNull(),
-    );
-  });
-
   test.each([
-    { source: "a newer bridge with an older API input", minor: 4, id: "" },
-    {
-      source: "a newer bridge through an older collector",
-      minor: 4,
-      id: undefined,
-    },
-    { source: "a bridge after rollback", minor: 3, id: undefined },
-  ])("settles an uncorrelated start from $source", async ({ minor, id }) => {
-    const { transport, publish } = scriptedChat(AgentActivity.WORKING);
-    publish({
-      case: "hello",
-      value: { protocolVersion: { major: 1, minor: 4 } },
-    });
-    const field = await renderChat(transport);
-    const transcript = screen.getByRole("region", { name: "Transcript" });
-    await submit(field, followUp);
-    await screen.findByText("Message accepted");
-
-    await act(async () => {
-      if (minor === 3) {
-        publish({
-          case: "hello",
-          value: { protocolVersion: { major: 1, minor } },
-        });
-        publish({ case: "agentReady", value: {} });
-      } else {
+    { source: "an identified input", otherId: "other-tab-inbox-id" },
+    { source: "an input without an ID", otherId: undefined },
+  ])(
+    "keeps a pending receipt when another client starts $source with identical text",
+    async ({ otherId }) => {
+      const { transport, publish, inputIds } = scriptedChat(
+        AgentActivity.WORKING,
+      );
+      const field = await renderChat(transport);
+      const transcript = screen.getByRole("region", { name: "Transcript" });
+      await submit(field, followUp);
+      await screen.findByText("Message accepted");
+      await act(async () => {
         publish({
           case: "turnEnded",
           value: { stopReason: StopReason.END_TURN },
         });
-      }
-      publish(userMessage(followUp, id));
+        publish(userMessage(followUp, otherId));
+      });
+      await within(transcript).findByText(followUp);
+      expect(screen.getByText("Message accepted")).toBeTruthy();
+      await act(async () => {
+        publish({
+          case: "turnEnded",
+          value: { stopReason: StopReason.END_TURN },
+        });
+        publish(userMessage(followUp, inputIds.get(followUp)!));
+      });
+      await waitFor(() =>
+        expect(screen.queryByText("Message accepted")).toBeNull(),
+      );
+    },
+  );
+
+  test("clears a dropped receipt by its inbox ID before an unrelated turn ends", async () => {
+    const { transport, publish, inputIds } = scriptedChat(
+      AgentActivity.WORKING,
+    );
+    publish({
+      case: "hello",
+      value: { protocolVersion: { major: 1, minor: 4 } },
     });
-    await within(transcript).findByText(followUp);
+    const field = await renderChat(transport);
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    // The delivered prompt carries only the inbox ID, even at the size limit.
+    await act(async () => {
+      publish({
+        case: "promptQueued",
+        value: { inputId: inputIds.get(followUp)! },
+      });
+      publish({
+        case: "inputAccepted",
+        value: { inputId: "synthetic-stop", droppedQueuedPrompts: true },
+      });
+      publish({
+        case: "turnEnded",
+        value: { stopReason: StopReason.CANCELLED },
+      });
+      publish(userMessage("Unrelated synthetic prompt", "other-inbox-id"));
+    });
+    await screen.findByText("Unrelated synthetic prompt");
     expect(screen.queryByText("Message accepted")).toBeNull();
+  });
+
+  test("settles a cancellation of more than 32,768 queued inputs", () => {
+    const queued = Array.from({ length: 32_769 }, (_, index) =>
+      create(TranscriptEventSchema, {
+        sequence: BigInt(index + 1),
+        event: { case: "promptQueued", value: { inputId: `queue-${index}` } },
+      }),
+    );
+    const transcript = buildTranscript([
+      ...queued,
+      create(TranscriptEventSchema, {
+        sequence: 32_770n,
+        event: {
+          case: "inputAccepted",
+          value: { inputId: "synthetic-stop", droppedQueuedPrompts: true },
+        },
+      }),
+      create(TranscriptEventSchema, {
+        sequence: 32_771n,
+        event: { case: "promptQueued", value: { inputId: "after-stop" } },
+      }),
+    ]);
+    expect(transcript.settledInputIds.size).toBe(queued.length);
+    expect(transcript.settledInputIds.has("queue-32768")).toBe(true);
+    expect(transcript.settledInputIds.has("after-stop")).toBe(false);
+  });
+
+  test.each([
+    { source: "an older bridge", minor: 3 },
+    { source: "an older collector", minor: 4 },
+  ])(
+    "settles an admitted input on IDLE when using $source",
+    async ({ minor }) => {
+      const { transport, publish, inputIds } = scriptedChat(
+        AgentActivity.WORKING,
+      );
+      publish({
+        case: "hello",
+        value: { protocolVersion: { major: 1, minor } },
+      });
+      const field = await renderChat(transport);
+      await submit(field, followUp);
+      await screen.findByText("Message accepted");
+      await act(async () => {
+        publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+      });
+      expect(screen.getByText("Message accepted")).toBeTruthy();
+      await act(async () => {
+        publish({
+          case: "inputAccepted",
+          value: { inputId: inputIds.get(followUp)! },
+        });
+        publish(userMessage(followUp));
+        publish({
+          case: "sessionState",
+          value: { state: AgentActivity.WORKING },
+        });
+      });
+      await screen.findByText(followUp);
+      expect(screen.getByText("Message accepted")).toBeTruthy();
+      await act(async () => {
+        publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+      });
+      expect(screen.queryByText("Message accepted")).toBeNull();
+    },
+  );
+
+  test("briefly confirms a send when an older API supplies no inbox ID", async () => {
+    const { transport, publish } = scriptedChat(
+      AgentActivity.WORKING,
+      undefined,
+      undefined,
+      true,
+    );
+    const field = await renderChat(transport);
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await submit(field, followUp);
+      expect(screen.getByText("Message accepted")).toBeTruthy();
+      await act(async () => {
+        publish(userMessage(followUp, "unrelated-input"));
+        await rs.advanceTimersByTimeAsync(4_999);
+      });
+      expect(screen.getByText("Message accepted")).toBeTruthy();
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(1);
+      });
+      expect(screen.queryByText("Message accepted")).toBeNull();
+    } finally {
+      rs.useRealTimers();
+    }
   });
 
   test("keeps an acknowledgement when Stop is stored and the bridge rejects it", async () => {
@@ -698,16 +799,32 @@ describe("follow-up acknowledgement", () => {
   });
 
   test("keeps the acknowledgement through an in-turn echo and startup replay", async () => {
-    const { transport, publish } = scriptedChat(AgentActivity.WORKING);
+    const { transport, publish, inputIds } = scriptedChat(
+      AgentActivity.WORKING,
+    );
     const field = await renderChat(transport);
     await submit(field, followUp);
     await screen.findByText("Message accepted");
     const userChunk = userMessage(followUp);
-    await act(async () => publish(userChunk));
+    await act(async () => {
+      const inputId = inputIds.get(followUp)!;
+      publish({ case: "inputAccepted", value: { inputId } });
+      publish({ case: "promptQueued", value: { inputId } });
+      publish(userChunk);
+    });
     await screen.findByText(followUp);
     expect(screen.getByText("Message accepted")).toBeTruthy();
     await act(async () => {
       publish({ case: "hello", value: {} });
+      publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+      publish({
+        case: "promptQueued",
+        value: { inputId: "other-queued-input" },
+      });
+      publish({
+        case: "inputAccepted",
+        value: { inputId: "other-stop", droppedQueuedPrompts: true },
+      });
       publish(userChunk);
       publish({
         case: "agentMessageChunk",
@@ -721,8 +838,13 @@ describe("follow-up acknowledgement", () => {
     await screen.findByText("Synthetic replay finished");
     expect(screen.getByText("Message accepted")).toBeTruthy();
     await act(async () => {
+      const inputId = inputIds.get(followUp)!;
       publish({ case: "agentReady", value: {} });
-      publish(userChunk);
+      publish({ case: "promptQueued", value: { inputId } });
+      publish({
+        case: "inputAccepted",
+        value: { inputId: "synthetic-stop", droppedQueuedPrompts: true },
+      });
     });
     await waitFor(() =>
       expect(screen.queryByText("Message accepted")).toBeNull(),

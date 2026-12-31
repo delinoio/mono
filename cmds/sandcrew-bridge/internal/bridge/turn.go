@@ -20,17 +20,16 @@ type turnResult struct {
 
 // queuedPrompt is an accepted prompt that waits for the active turn.
 type queuedPrompt struct {
-	id              string
-	text            string
-	clientMessageID string
+	id   string
+	text string
 }
 
 // startTurnLocked starts the turn of the accepted prompt. The inbox file
 // of the prompt stays until the session/prompt is written.
 func (b *Bridge) startTurnLocked(prompt queuedPrompt) {
 	b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_UserMessageChunk{UserMessageChunk: &sandcrewv1.ContentChunk{
-		Content:               &sandcrewv1.ContentBlock{Block: &sandcrewv1.ContentBlock_Text{Text: prompt.text}},
-		PromptClientMessageId: &prompt.clientMessageID,
+		Content:       &sandcrewv1.ContentBlock{Block: &sandcrewv1.ContentBlock_Text{Text: prompt.text}},
+		PromptInputId: prompt.id,
 	}}})
 	b.turnActive = true
 	b.activePromptID = prompt.id
@@ -101,20 +100,9 @@ func (b *Bridge) cancelTurn(id string) {
 		b.reject(id, sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_UNSPECIFIED)
 		return
 	}
-	// The receipt metadata is optional. Limit it to 32,768 UUIDs (under
-	// 1.25 MiB of JSON) so a large queue still fits the 4 MiB event line.
-	const maxReportedPromptIDs = 32768
-	accepted := &sandcrewv1.InputAccepted{InputId: id}
-	for _, prompt := range b.queue {
-		if prompt.clientMessageID == "" {
-			continue
-		}
-		if len(accepted.DroppedPromptClientMessageIds) == maxReportedPromptIDs {
-			b.logger.Warn("cancel receipt metadata reached the event limit", "input_id", id, "reported_prompts", maxReportedPromptIDs)
-			break
-		}
-		accepted.DroppedPromptClientMessageIds = append(accepted.DroppedPromptClientMessageIds, prompt.clientMessageID)
-	}
+	// The queue is represented by prior events, so this acceptance has
+	// constant size regardless of how many prompts the cancel drops.
+	accepted := &sandcrewv1.InputAccepted{InputId: id, DroppedQueuedPrompts: len(b.queue) > 0}
 	// Recovery needs both the drop record and the acceptance. Sync the
 	// acceptance before stdout can acknowledge the cancel.
 	if !b.acceptWith(accepted, b.log.AppendSynced) {

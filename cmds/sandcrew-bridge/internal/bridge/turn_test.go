@@ -112,11 +112,11 @@ func TestPromptDuringTurnIsQueued(t *testing.T) {
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	const messageID = "0194c200-0000-7000-8000-000000000091"
-	followUp := prompt("second")
-	followUp.GetPrompt().ClientMessageId = messageID
-	second := h.write(followUp)
+	second := h.write(prompt("second"))
 	accepted := h.waitAccepted(idle, second)
+	h.waitFor(accepted, "prompt_queued", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetPromptQueued().GetInputId() == second
+	})
 	// The queued prompt is not sent before the first turn ends. Check the
 	// requests of the agent, not the events: the bridge could send the
 	// request early and emit its event later.
@@ -129,8 +129,8 @@ func TestPromptDuringTurnIsQueued(t *testing.T) {
 	secondChunk := h.waitFor(firstEnd, "second prompt", func(e *sandcrewv1.BridgeEvent) bool {
 		return e.GetUserMessageChunk().GetContent().GetText() == "second"
 	})
-	if got := h.events()[secondChunk].GetUserMessageChunk().GetPromptClientMessageId(); got != messageID {
-		t.Fatalf("started client message ID %q, want %q", got, messageID)
+	if got := h.events()[secondChunk].GetUserMessageChunk().GetPromptInputId(); got != second {
+		t.Fatalf("started input ID %q, want %q", got, second)
 	}
 	h.waitFor(secondChunk, "second answer", func(e *sandcrewv1.BridgeEvent) bool {
 		return e.GetAgentMessageChunk().GetContent().GetText() == "echo: second"
@@ -164,15 +164,13 @@ func TestCancelTurn(t *testing.T) {
 	// A blocked turn with a queued prompt.
 	h.write(prompt("block"))
 	working := h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
-	const droppedMessageID = "0194c200-0000-7000-8000-000000000092"
-	dropped := prompt("dropped")
-	dropped.GetPrompt().ClientMessageId = droppedMessageID
-	queued := h.write(dropped)
-	h.waitAccepted(working, queued)
-	accepted := h.waitAccepted(working, cancelInput())
-	droppedIDs := h.events()[accepted].GetInputAccepted().GetDroppedPromptClientMessageIds()
-	if !slices.Equal(droppedIDs, []string{droppedMessageID}) {
-		t.Fatalf("dropped client message IDs %v, want [%s]", droppedIDs, droppedMessageID)
+	queued := h.write(prompt("dropped"))
+	queuedAt := h.waitFor(working, "prompt_queued", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetPromptQueued().GetInputId() == queued
+	})
+	accepted := h.waitAccepted(queuedAt, cancelInput())
+	if !h.events()[accepted].GetInputAccepted().GetDroppedQueuedPrompts() {
+		t.Fatal("cancel acceptance did not report the queue drop")
 	}
 	h.agent.waitCancelled(t)
 	end := h.waitKind(accepted, "turn_ended")

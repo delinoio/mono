@@ -548,7 +548,7 @@ func (s *Service) commit(ctx context.Context, i *intent, dev *sandrunv1.DevSessi
  WHERE session_secret_id=ANY($2::uuid[]) AND organization_id=$3 AND owner_user_id=$4 FOR KEY SHARE`, i.SessionID, r.SecretIDs, i.OrganizationID, i.UserID); err != nil {
 			return err
 		}
-		if err = insertInput(ctx, tx, i.SessionID, r.InputID, i.Input, nil); err != nil {
+		if err = insertInput(ctx, tx, i.SessionID, r.InputID, i.Input); err != nil {
 			return err
 		}
 		if r.DelegateClientID == "" {
