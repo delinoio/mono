@@ -639,7 +639,12 @@ export function ConsoleTopBar({
 export interface ConsoleSidebarProps {
   org: Organization;
   activeSection:
-    "overview" | "members" | "permissions" | "billing" | ProductEntry["path"];
+    | "overview"
+    | "members"
+    | "permissions"
+    | "billing"
+    | ProductEntry["path"]
+    | null;
   onCreateOrganization: () => void;
 }
 

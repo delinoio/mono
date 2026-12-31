@@ -642,18 +642,20 @@ export function Directory({
     (rest[0] === "members" ||
       rest[0] === "permissions" ||
       rest[0] === "billing");
-  const activeSidebarSection = isSettings
-    ? (rest[0] as "members" | "permissions" | "billing")
-    : selected && access(membership, selected.product) && rest.length === 0
-      ? selected.path
-      : "overview";
-
   const isInvalidRoute =
     rest.length > 1 ||
     (section === "settings" && rest.length !== 1) ||
     (!isSettings &&
       ((section && (!selected || !access(membership, selected.product))) ||
         rest.length > 0));
+
+  const activeSidebarSection = isInvalidRoute
+    ? null
+    : isSettings
+      ? (rest[0] as "members" | "permissions" | "billing")
+      : selected && access(membership, selected.product) && rest.length === 0
+        ? selected.path
+        : "overview";
 
   const base = organizationPath(org.slug);
   const createdDate = formatTimestamp(org.createTime, lang);
