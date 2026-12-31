@@ -89,7 +89,14 @@
   "loading": "불러오는 중…",
   "failed": "오류가 발생했습니다. 다시 시도하세요.",
   "resolve": "결과 직접 입력",
-  "resolveHint": "작업을 반복하지 않고 입력한 결과로 계속합니다. 에이전트의 경우 텍스트를 입력하고 sessionId는 비워 두세요.",
+  "resolveHint": "작업을 반복하지 않고 입력한 결과로 계속합니다. 에이전트의 경우 텍스트를 입력하고 sessionId는 비워 두세요. 명령의 경우 exitCode를 0으로 설정하고 stdout과 stderr를 문자열로 입력하세요.",
   "resolveResult": "결과(JSON, ≤ 64 KiB)",
+  "resolveTooLarge": "결과가 UTF-8 기준 65,536바이트를 초과했습니다. 줄이고 다시 시도하세요.",
+  "resolveCommandShape": "명령 결과에는 exitCode, stdout, stderr만 포함되어야 합니다.",
+  "resolveCommandExitCode": "명령 결과에는 exitCode 0이 필요합니다. 입력한 exitCode는 {exitCode}입니다.",
+  "resolveCommandFields": "명령 결과에는 문자열 stdout과 stderr가 필요합니다.",
+  "resolveAgentShape": "에이전트 결과에는 sessionId와 text만 포함되어야 합니다.",
+  "resolveAgentSessionId": "에이전트 결과에는 빈 sessionId가 필요합니다.",
+  "resolveAgentText": "에이전트 결과에는 비어 있지 않은 text가 필요합니다.",
   "close": "닫기"
 }

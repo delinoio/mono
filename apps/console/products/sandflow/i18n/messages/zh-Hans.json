@@ -89,7 +89,14 @@
   "loading": "正在加载…",
   "failed": "出了点问题。请重试。",
   "resolve": "提供结果",
-  "resolveHint": "使用您提供的结果继续，不会重复执行工作。对于智能体，请输入文本并将 sessionId 留空。",
+  "resolveHint": "使用您提供的结果继续，不会重复执行工作。对于智能体，请输入文本并将 sessionId 留空。对于命令，请将 exitCode 设为 0，并以字符串形式提供 stdout 和 stderr。",
   "resolveResult": "结果 (JSON, ≤ 64 KiB)",
+  "resolveTooLarge": "结果超过 65,536 个 UTF-8 字节。请缩短后再试。",
+  "resolveCommandShape": "命令结果只能包含 exitCode、stdout 和 stderr。",
+  "resolveCommandExitCode": "命令结果要求 exitCode 为 0。提供的 exitCode 为 {exitCode}。",
+  "resolveCommandFields": "命令结果要求 stdout 和 stderr 为字符串。",
+  "resolveAgentShape": "智能体结果只能包含 sessionId 和 text。",
+  "resolveAgentSessionId": "智能体结果要求 sessionId 为空。",
+  "resolveAgentText": "智能体结果要求 text 非空。",
   "close": "关闭"
 }

@@ -89,7 +89,14 @@
   "loading": "Cargando…",
   "failed": "Se ha producido un error. Inténtelo de nuevo.",
   "resolve": "Proporcionar resultado",
-  "resolveHint": "Continúe con su resultado sin repetir el trabajo. Para agentes, introduzca el texto y deje sessionId vacío.",
+  "resolveHint": "Continúe con su resultado sin repetir el trabajo. Para agentes, introduzca el texto y deje sessionId vacío. Para comandos, establezca exitCode en 0 y proporcione stdout y stderr como cadenas.",
   "resolveResult": "Resultado (JSON, ≤ 64 KiB)",
+  "resolveTooLarge": "El resultado supera los 65.536 bytes en UTF-8. Acórtelo e inténtelo de nuevo.",
+  "resolveCommandShape": "Un resultado de comando solo debe contener exitCode, stdout y stderr.",
+  "resolveCommandExitCode": "Un resultado de comando requiere exitCode 0. El exitCode proporcionado es {exitCode}.",
+  "resolveCommandFields": "Un resultado de comando requiere stdout y stderr como cadenas.",
+  "resolveAgentShape": "Un resultado de agente solo debe contener sessionId y text.",
+  "resolveAgentSessionId": "Un resultado de agente requiere un sessionId vacío.",
+  "resolveAgentText": "Un resultado de agente requiere un text no vacío.",
   "close": "Cerrar"
 }
