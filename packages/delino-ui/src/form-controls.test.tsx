@@ -1817,6 +1817,52 @@ describe("NumberInput", () => {
     expect(onDraftChange).toHaveBeenLastCalledWith(false);
   });
 
+  test("steps an above-maximum draft back into range without lowering it", async () => {
+    const draftRef = createRef<NumberInputDraft>();
+    const onDraftChange = rs.fn();
+    const values: (number | null)[] = [];
+    render(
+      <NumberInput
+        label="Tickets"
+        defaultValue={0}
+        min={0}
+        max={10}
+        draftRef={draftRef}
+        validateDraftBounds
+        onDraftChange={onDraftChange}
+        onValueChange={(value) => values.push(value)}
+      />,
+    );
+    const input = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Tickets",
+    });
+    const increase = screen.getByRole("button", { name: "Increase" });
+    const decrease = screen.getByRole("button", { name: "Decrease" });
+    await act(async () => fireEvent.input(input, { target: { value: "20" } }));
+    expect(draftRef.current?.isInvalid()).toBe(true);
+    expect(decrease.hasAttribute("data-disabled")).toBe(false);
+    expect(increase.hasAttribute("data-disabled")).toBe(true);
+
+    // Increasing must not lower the above-maximum draft.
+    await act(async () => fireEvent.keyDown(input, { key: "ArrowUp" }));
+    expect(input.value).toBe("20");
+    expect(values).toEqual([]);
+
+    await act(async () => fireEvent.click(decrease));
+    expect(input.value).toBe("10");
+    expect(values).toEqual([10]);
+    expect(draftRef.current?.isInvalid()).toBe(false);
+    expect(onDraftChange).toHaveBeenLastCalledWith(false);
+    expect(increase.hasAttribute("data-disabled")).toBe(true);
+
+    await act(async () => fireEvent.input(input, { target: { value: "20" } }));
+    expect(decrease.hasAttribute("data-disabled")).toBe(false);
+    expect(increase.hasAttribute("data-disabled")).toBe(true);
+    await act(async () => fireEvent.keyDown(input, { key: "ArrowDown" }));
+    expect(input.value).toBe("10");
+    expect(draftRef.current?.isInvalid()).toBe(false);
+  });
+
   test("updates bounds validation independently of below-minimum preservation", async () => {
     const draftRef = createRef<NumberInputDraft>();
     const onDraftChange = rs.fn();

@@ -199,6 +199,29 @@ index c56b3e6ecc52a7078c4708b6256398ff0c0a2e77..75cded7d790caf12bd1b841310cac3da
      ...options.open === void 0 ? {} : { open: options.open }
    }),
    api: (context) => {
+diff --git a/dist/components/number-input/number-input-api.js b/dist/components/number-input/number-input-api.js
+index 7beec62bbba9d9a9a9c296d9fc140eb5d2640956..9744d14638c791082fea102e7e883094fb29a941 100644
+--- a/dist/components/number-input/number-input-api.js
++++ b/dist/components/number-input/number-input-api.js
+@@ -73,10 +73,16 @@ function canStep(state, direction, step = state.step) {
+   return !isLocked(state) && !atBound(state, direction, step);
+ }
+ function atBound(state, direction, step = state.step) {
+-  if (state.value === null) {
++  // Workaround: the stored value stays at the last accepted number while a
++  // typed draft is outside the bounds. Measure the bounds from the shown text,
++  // so Decrease and ArrowDown bring an above-maximum draft back into range and
++  // Increase does not lower it. Remove when the SDK measures bounds from the
++  // typed draft.
++  const shown = state.text.trim() === "" ? null : parseNumber(state.text, localeOf(state), state.format) ?? state.value;
++  if (shown === null) {
+     return false;
+   }
+-  return direction > 0 ? state.value >= maxOnGrid({ ...rangeOf(state), step }) : state.value <= state.min;
++  return direction > 0 ? shown >= maxOnGrid({ ...rangeOf(state), step }) : shown <= state.min;
+ }
+ function stepSize(event) {
+   return event.shiftKey ? "large" : event.altKey ? "small" : "step";
 diff --git a/dist/components/popover/popover.js b/dist/components/popover/popover.js
 index 2006e2268a033e10935d0b6282b31dcdb3bfdaf0..5f3941b54b51fc767f0cc5708ca3036fc29af357 100644
 --- a/dist/components/popover/popover.js
