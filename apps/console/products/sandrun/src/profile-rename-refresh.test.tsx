@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code, ConnectError, type Transport } from "@connectrpc/connect";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { QueryClient } from "@tanstack/react-query";
 import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   within,
 } from "@testing-library/react";
-import { Console } from "./App.tsx";
-import { type Auth, AuthContextProvider } from "./auth.tsx";
-import { AuthMode } from "./config.ts";
-import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
+import { createMockTransport } from "./mock/mock-api.ts";
+import { renderProfiles } from "./profile-test-support.tsx";
 
 let queryClient: QueryClient | undefined;
 
@@ -42,39 +39,6 @@ async function click(element: HTMLElement) {
   await settle();
 }
 
-function renderProfiles(transport: Transport) {
-  queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
-  const auth: Auth = {
-    isAuthenticated: true,
-    isLoading: false,
-    userId: MOCK_USER,
-    signIn: async () => {},
-    signInFailed: false,
-    signOut: async () => {},
-    signOutFailed: false,
-    getAccessToken: async () => "token",
-  };
-  window.history.replaceState(null, "", `/orgs/${MOCK_IDS.acme}/profiles`);
-  render(
-    <AuthContextProvider value={auth}>
-      <Console
-        config={{
-          apiOrigin: "https://api.test",
-          authMode: AuthMode.Mock,
-          logto: undefined,
-        }}
-        transport={transport}
-        queryClient={queryClient}
-      />
-    </AuthContextProvider>,
-  );
-}
-
 /** Opens Edit on the card whose runs-on label belongs to `name`. */
 async function openEdit(name: string) {
   const label = await screen.findByLabelText(`runs-on label of ${name}`);
@@ -88,7 +52,7 @@ describe("runner profile rename followed by a failed list refresh", () => {
     const mock = createMockTransport();
     let updated = false;
     let failingLists = 0;
-    renderProfiles({
+    queryClient = renderProfiles({
       ...mock,
       async unary(method, ...args) {
         if (method.name === "ListRunnerProfiles" && updated) {

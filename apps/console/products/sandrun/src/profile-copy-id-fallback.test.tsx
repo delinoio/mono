@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Transport } from "@connectrpc/connect";
 import {
   afterEach,
   beforeEach,
@@ -14,15 +13,12 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   within,
 } from "@testing-library/react";
 import { toast } from "delino-ui/toast";
-import { Console } from "./App.tsx";
-import { type Auth, AuthContextProvider } from "./auth.tsx";
-import { AuthMode } from "./config.ts";
-import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
+import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
+import { renderProfiles } from "./profile-test-support.tsx";
 
 let queryClient: QueryClient | undefined;
 let success: MockInstance;
@@ -58,39 +54,6 @@ async function click(element: HTMLElement) {
   await settle();
 }
 
-function renderProfiles(transport: Transport) {
-  queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
-  const auth: Auth = {
-    isAuthenticated: true,
-    isLoading: false,
-    userId: MOCK_USER,
-    signIn: async () => {},
-    signInFailed: false,
-    signOut: async () => {},
-    signOutFailed: false,
-    getAccessToken: async () => "token",
-  };
-  window.history.replaceState(null, "", `/orgs/${MOCK_IDS.acme}/profiles`);
-  render(
-    <AuthContextProvider value={auth}>
-      <Console
-        config={{
-          apiOrigin: "https://api.test",
-          authMode: AuthMode.Mock,
-          logto: undefined,
-        }}
-        transport={transport}
-        queryClient={queryClient}
-      />
-    </AuthContextProvider>,
-  );
-}
-
 async function linuxBuildCard() {
   const label = await screen.findByLabelText("runs-on label of linux-build");
   return label.closest("li")!;
@@ -98,7 +61,7 @@ async function linuxBuildCard() {
 
 describe("runner profile Copy ID fallback", () => {
   test("shows the full identifier as selectable text when the clipboard write fails", async () => {
-    renderProfiles(createMockTransport());
+    queryClient = renderProfiles(createMockTransport());
     const card = await linuxBuildCard();
     expect(within(card).queryByText(MOCK_IDS.linuxProfile)).toBeNull();
 
@@ -124,7 +87,7 @@ describe("runner profile Copy ID fallback", () => {
   });
 
   test("removes the identifier fallback after a later copy succeeds", async () => {
-    renderProfiles(createMockTransport());
+    queryClient = renderProfiles(createMockTransport());
     const card = await linuxBuildCard();
     const button = within(card).getByRole("button", {
       name: "Copy ID for linux-build",
