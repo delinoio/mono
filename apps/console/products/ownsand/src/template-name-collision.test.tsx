@@ -111,17 +111,28 @@ const rowOf = (label: string) =>
     (row) => [...row.querySelectorAll("code")].at(-1)?.textContent === label,
   );
 
-describe.each([
-  { abbreviations: "distinct", lastIdBytes: [1, 2] },
-  { abbreviations: "matching", lastIdBytes: [0, 0] },
-])(
-  "templates whose names look the same, with $abbreviations ID abbreviations",
-  ({ abbreviations, lastIdBytes }) => {
-    // The two names differ only in the length of the space run, which the
-    // rendered row collapses.
+// Each pair holds two names that render identically: one differs in the
+// length of a space run, the other is a canonical-equivalence pair (precomposed
+// `é` and `e` with a combining acute accent).
+const collidingNamePairs = [
+  { kind: "whitespace runs", names: ["Base image", "Base  image"] },
+  {
+    kind: "canonically equivalent names",
+    names: ["Caf\u00e9", "Cafe\u0301"],
+  },
+] as const;
+
+describe.each(
+  collidingNamePairs.flatMap(({ kind, names }) => [
+    { kind, names, abbreviations: "distinct", lastIdBytes: [1, 2] },
+    { kind, names, abbreviations: "matching", lastIdBytes: [0, 0] },
+  ]),
+)(
+  "templates whose names look the same, with $kind and $abbreviations ID abbreviations",
+  ({ abbreviations, lastIdBytes, names }) => {
     async function renderColliding() {
       const { ids, deleted } = await renderTemplates(
-        ["Base image", "Base  image"],
+        [names[0], names[1]],
         lastIdBytes,
       );
       const [first, second] = ids as [string, string];
@@ -199,7 +210,7 @@ describe.each([
       // The other template remains. Its name is unique now, so its row drops
       // the template id and keeps the plain wording.
       const remaining = templateRows().filter(
-        (row) => row.querySelector(".list-title")?.textContent === "Base image",
+        (row) => row.querySelector(".list-title")?.textContent === names[0],
       );
       expect(remaining).toHaveLength(1);
       expect(remaining[0]!.textContent).not.toContain("Template ");
