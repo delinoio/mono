@@ -1098,8 +1098,16 @@ h2 {
 }
 
 .markdown h3,
-.markdown h4 {
+.markdown h4,
+.markdown h5,
+.markdown h6 {
   margin: 12px 0 4px;
+}
+
+/* The browser sizes of deep headings are smaller than the message text. */
+.markdown h5,
+.markdown h6 {
+  font-size: 1em;
 }
 
 .markdown img {
