@@ -158,6 +158,15 @@ function rowKey({ Provider, Model }: PriceReview) {
   return `${Provider}\0${Model}`;
 }
 
+/** Identifies the same proposal even after a reload replaces its row. */
+function sameProposal(left: PriceReview, right: PriceReview) {
+  return (
+    left.Provider === right.Provider &&
+    left.Model === right.Model &&
+    left.Proposal === right.Proposal
+  );
+}
+
 function sourceLabel(source: PriceSource) {
   return source === PriceSource.Provider
     ? t("priceReview.sourceProvider")
@@ -228,7 +237,9 @@ export function PriceReviewCard({
         Proposal: review.Proposal,
         Decision: choice,
       });
-      setReviews((current) => current.filter((item) => item !== review));
+      setReviews((current) =>
+        current.filter((item) => !sameProposal(item, review)),
+      );
       setDone(
         t(
           choice === Decision.Accept
@@ -245,7 +256,9 @@ export function PriceReviewCard({
         (error.code === "already_exists" ||
           (error.code === "invalid_argument" && error.field === "/ID"))
       ) {
-        setReviews((current) => current.filter((item) => item !== review));
+        setReviews((current) =>
+          current.filter((item) => !sameProposal(item, review)),
+        );
         setRevision((n) => n + 1);
       }
     } finally {

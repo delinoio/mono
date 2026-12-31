@@ -247,6 +247,40 @@ test("a resolved proposal stays out of the list when reloading fails", async () 
   ).toHaveProperty("disabled", false);
 });
 
+test("an accepted proposal is removed when a refresh replaces its row", async () => {
+  const sample = { ...review, Provider: "alpha", Model: "sample" };
+  const { calls, results } = openModels({
+    "model.list": [{ Provider: "alpha", ID: "sample" }],
+    "model.review": [sample],
+  });
+  const accept = await screen.findByRole("button", {
+    name: "Accept new price of sample from alpha",
+  });
+  let finishDecision!: () => void;
+  results["model.resolve"] = new Promise<null>((resolve) => {
+    finishDecision = () => resolve(null);
+  });
+  fireEvent.click(accept);
+
+  results["model.review"] = [{ ...sample }];
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() =>
+    expect(calls.filter((call) => call.action === "model.list")).toHaveLength(
+      2,
+    ),
+  );
+  await act(async () => {});
+
+  results["model.review"] = failure("unavailable", 503);
+  finishDecision();
+  await screen.findByText("The new price for sample from alpha is now in use.");
+  await screen.findByText(/^Could not check for price changes\./);
+  expect(screen.queryAllByRole("button", { name: /price of sample/ })).toEqual(
+    [],
+  );
+  expect(screen.queryByText("Price changes to review")).toBeNull();
+});
+
 test("other proposals cannot be decided while reviews reload", async () => {
   const { calls, results } = openModels({
     "model.review": [review, otherReview],
