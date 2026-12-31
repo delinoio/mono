@@ -464,7 +464,7 @@
   "profiles.dialog.editDescription": "Les modifications s’appliquent aux exécuteurs qui démarrent après leur enregistrement.",
   "profiles.dialog.createSubmit": "Créer le profil",
   "profiles.dialog.name": "Nom",
-  "profiles.dialog.nameDescription": "En kebab-case, tout en minuscules. Un profil de tâche GitHub reçoit l’étiquette runs-on {label}.",
+  "profiles.dialog.nameDescription": "En kebab-case, tout en minuscules, de 1 à {max} caractères. Un profil de tâche GitHub reçoit l’étiquette runs-on {label}.",
   "profiles.dialog.workloadKind": "Type de charge de travail",
   "profiles.dialog.guestOsPlaceholder": "Sélectionner un système d’exploitation invité",
   "profiles.dialog.guestOsWindowsNotice": "Windows n’est pas encore disponible, car les invités Windows ne peuvent pas utiliser le réseau sortant dont SandRun a besoin.",

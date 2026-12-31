@@ -78,6 +78,41 @@ describe("runner profile validation feedback", () => {
     await app.screenshot("phone-failed-submit-shows-queue-wait-error");
   });
 
+  test("keeps a pasted name longer than 40 characters and exposes the limit", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/orgs/acme/sandrun/profiles");
+    await screen.getByRole("button", "Create runner profile").tap();
+
+    const dialog = screen.getByRole("dialog", "Create a runner profile");
+    const name = dialog.getByLabel("Name");
+    const intended = "a".repeat(43) + "-suffix";
+    // Copy the text in the field itself, so that the paste is a real one and
+    // the browser applies the field's length restriction to it.
+    await name.fill(intended);
+    await name.tap();
+    await browser.keyboard.press("ControlOrMeta+A");
+    await browser.keyboard.press("ControlOrMeta+C");
+    await browser.keyboard.press("Backspace");
+    await browser.keyboard.press("ControlOrMeta+V");
+    await expect(name).toHaveValue(intended);
+    await expect(
+      dialog.getByText(
+        "Lowercase kebab-case, 1 to 40 characters. A GitHub job profile gets the runs-on label sandrun-<name>.",
+      ),
+    ).toBeVisible();
+    await app.screenshot("pasted-overlong-profile-name-kept");
+
+    await dialog.getByRole("button", { name: "Create profile" }).tap();
+    await expect(
+      dialog.getByText("Use 1 to 40 lowercase letters", { exact: false }),
+    ).toBeVisible();
+    await expect(name).toHaveAttribute("aria-invalid", "true");
+    await app.screenshot("pasted-overlong-profile-name-rejected");
+  });
+
   test("focuses an invalid picker of a saved profile", async ({
     app,
     browser,

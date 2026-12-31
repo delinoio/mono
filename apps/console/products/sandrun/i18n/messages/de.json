@@ -464,7 +464,7 @@
   "profiles.dialog.editDescription": "Änderungen gelten für Runner, die danach starten.",
   "profiles.dialog.createSubmit": "Profil erstellen",
   "profiles.dialog.name": "Name",
-  "profiles.dialog.nameDescription": "Kebab-Case in Kleinbuchstaben. Ein Profil für GitHub-Jobs erhält das runs-on-Label {label}.",
+  "profiles.dialog.nameDescription": "Kebab-Case in Kleinbuchstaben, 1 bis {max} Zeichen. Ein Profil für GitHub-Jobs erhält das runs-on-Label {label}.",
   "profiles.dialog.workloadKind": "Workload-Typ",
   "profiles.dialog.guestOsPlaceholder": "Gastbetriebssystem auswählen",
   "profiles.dialog.guestOsWindowsNotice": "Windows ist noch nicht verfügbar, weil Windows-Gäste das ausgehende Netzwerk, das SandRun benötigt, nicht nutzen können.",
