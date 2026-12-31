@@ -959,6 +959,7 @@ h2 {
 
 .chat-permission p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .chat-permission-options {

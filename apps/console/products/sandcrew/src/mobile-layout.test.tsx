@@ -163,6 +163,12 @@ describe("mobile CSS cascade and responsive layout", () => {
     );
   });
 
+  test("wraps unbroken permission answers in their card", () => {
+    expect(css).toMatch(
+      /\.chat-permission p \{[^}]*overflow-wrap:\s*anywhere;/,
+    );
+  });
+
   test("shows the read-only policy row in the compact header without clipping", () => {
     expect(css).toMatch(
       /\.chat-page > \.page-header\.chat-context-bar\.chat-context-bar-readonly \{\s*flex-wrap:\s*wrap;\s*\}/,

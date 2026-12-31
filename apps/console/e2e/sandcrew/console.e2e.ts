@@ -2106,6 +2106,100 @@ describe("chat view", () => {
     await app.screenshot("chat-mode-divider-320px");
   });
 
+  for (const width of [320, 375]) {
+    test(`wraps a long mode name and a completed permission answer at ${width} px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const longPayload = "LongPayload".repeat(18);
+      await browser.emulateMedia({ reducedMotion: "reduce" });
+      await browser.setViewport({ width, height: 960 });
+      await browser.addInitScript((payload) => {
+        window.sessionStorage.setItem("sandcrew.mock-long-mode-name", payload);
+        window.sessionStorage.setItem(
+          "sandcrew.mock-long-permission-option",
+          payload,
+        );
+      }, longPayload);
+      await openConsole(
+        { app, screen },
+        `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      );
+      const divider = screen.getByText(
+        `Mode: ${longPayload} · Ask before tools run`,
+        { exact: true },
+      );
+      await expect(divider).toBeVisible();
+      const request = screen.getByRole("article", {
+        name: "Permission request for git clone https://github.com/example/uploader",
+      });
+      await expect(request).toBeVisible();
+      await expect(request).toContainText(`Answer: ${longPayload}`);
+
+      const layout = await browser.evaluate((payload) => {
+        const divider = Array.from(
+          document.querySelectorAll<HTMLElement>(".chat-divider"),
+        ).find((item) => item.textContent?.includes(payload));
+        const card = Array.from(
+          document.querySelectorAll<HTMLElement>(".chat-permission"),
+        ).find((item) => item.textContent?.includes(payload));
+        const answer = card
+          ? Array.from(card.querySelectorAll<HTMLElement>("p")).find((item) =>
+              item.textContent?.includes(payload),
+            )
+          : undefined;
+        const transcript = (divider ?? card)?.closest<HTMLElement>(
+          "section.chat",
+        );
+        if (!divider || !card || !answer || !transcript) {
+          throw new Error(
+            "The mode change divider or completed permission answer is not rendered",
+          );
+        }
+        const measure = (element: HTMLElement) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const lines = Array.from(range.getClientRects());
+          const bounds = element.getBoundingClientRect();
+          return {
+            lineCount: new Set(lines.map((line) => line.top)).size,
+            textFits: lines.every(
+              (line) =>
+                line.left >= bounds.left - 0.5 &&
+                line.right <= bounds.right + 0.5,
+            ),
+            fitsTranscript:
+              bounds.left >= transcript.getBoundingClientRect().left - 0.5 &&
+              bounds.right <= transcript.getBoundingClientRect().right + 0.5,
+          };
+        };
+        return {
+          divider: measure(divider),
+          answer: measure(answer),
+          transcriptOverflow: transcript.scrollWidth - transcript.clientWidth,
+          viewportWidth: window.innerWidth,
+          pageOverflow:
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
+        };
+      }, longPayload);
+
+      expect(layout.divider.lineCount).toBeGreaterThan(1);
+      expect(layout.divider.textFits).toBe(true);
+      expect(layout.divider.fitsTranscript).toBe(true);
+      expect(layout.answer.lineCount).toBeGreaterThan(1);
+      expect(layout.answer.textFits).toBe(true);
+      expect(layout.answer.fitsTranscript).toBe(true);
+      expect(layout.transcriptOverflow).toBeLessThanOrEqual(0);
+      expect(layout.viewportWidth).toBe(width);
+      expect(layout.pageOverflow).toBe(0);
+
+      await divider.scrollIntoView();
+      await app.screenshot(`chat-long-mode-and-answer-${width}px`);
+    });
+  }
+
   test("wraps a long bridge error diagnostic inside its notice at 320 px", async ({
     app,
     browser,
