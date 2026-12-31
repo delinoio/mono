@@ -129,20 +129,29 @@ export function UserSettingsPage({
 
   // A compact strip scrolls and hides its scrollbar, so a deep link can open
   // with the selected category outside it. Run again after a language change,
-  // which changes the label widths.
+  // which changes the label widths, and after the strip width changes, which
+  // moves the categories within the available width.
   useLayoutEffect(() => {
     const strip = categoryStrip.current;
-    const selected = strip?.querySelector('[aria-checked="true"]');
-    if (!strip || !selected) return;
-    const view = strip.getBoundingClientRect();
-    const item = selected.getBoundingClientRect();
-    // Scroll only the strip, because scrollIntoView would also move the page.
-    // Cover the overflow on the right without passing the item's left edge. A
-    // negative distance brings back an item that is left of the strip.
-    strip.scrollLeft += Math.min(
-      item.left - view.left,
-      Math.max(0, item.right - view.right),
-    );
+    if (!strip) return;
+    const revealSelected = () => {
+      const selected = strip.querySelector('[aria-checked="true"]');
+      if (!selected) return;
+      const view = strip.getBoundingClientRect();
+      const item = selected.getBoundingClientRect();
+      // Scroll only the strip, because scrollIntoView would also move the page.
+      // Cover the overflow on the right without passing the item's left edge. A
+      // negative distance brings back an item that is left of the strip.
+      strip.scrollLeft += Math.min(
+        item.left - view.left,
+        Math.max(0, item.right - view.right),
+      );
+    };
+    revealSelected();
+    if (typeof ResizeObserver === "undefined") return;
+    const resize = new ResizeObserver(revealSelected);
+    resize.observe(strip);
+    return () => resize.disconnect();
   }, [tab, lang]);
 
   const selectTab = (next: UserSettingsTab) => {
