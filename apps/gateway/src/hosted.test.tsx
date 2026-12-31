@@ -418,6 +418,51 @@ test("a hosted console calls its API with the access token only", async () => {
   expect(onSignOut).toHaveBeenCalledTimes(1);
 });
 
+test("virtual key rotation submits with the destructive action treatment and keeps its draft on failure", async () => {
+  permit([...actions, "key.rotate"]);
+  results["key.list"] = [
+    {
+      ID: "key-1",
+      Name: "primary",
+      Owner: "alice",
+      Versions: [{ ID: "v1" }],
+    },
+  ];
+  results["key.rotate"] = Response.json(
+    { code: "internal" },
+    { status: 500, headers: { "X-Request-ID": "rotate-request-1" } },
+  );
+  open("#!/virtual-keys");
+  const row = await screen.findByRole("row", { name: /primary/ });
+  fireEvent.click(
+    within(row).getByRole("button", { name: "Rotate primary (key-1)" }),
+  );
+  const dialog = within(screen.getByRole("dialog"));
+  const submit = dialog.getByRole<HTMLButtonElement>("button", {
+    name: "Rotate key",
+  });
+  expect(submit.className).toBe("danger");
+  expect(submit.className).not.toBe("primary");
+
+  const overlap = dialog.getByLabelText<HTMLInputElement>(
+    "Overlap in seconds (optional)",
+  );
+  fireEvent.change(overlap, { target: { value: "60" } });
+  fireEvent.submit(overlap.closest("form")!);
+
+  const alert = await dialog.findByRole("alert");
+  expect(alert.textContent).toBe(
+    "Request failed. Check its status before retrying. Request ID rotate-request-1",
+  );
+  expect(calls.find((call) => call.action === "key.rotate")?.input).toEqual({
+    KeyID: "key-1",
+    OverlapSeconds: 60,
+  });
+  expect(submit.className).toBe("danger");
+  expect(overlap.readOnly).toBe(false);
+  expect(overlap.value).toBe("60");
+});
+
 test("navigation and routes contain only the pages that the host offers", async () => {
   open("#!/health");
   await screen.findByText("https://api.example/v1");
