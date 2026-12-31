@@ -108,6 +108,59 @@ func TestWindowsReadSnapshotCleanupHeldFileOutsideSnapshotFails(t *testing.T) {
 	}
 }
 
+func TestWindowsReadStartupRepairsSnapshotHeldForWriting(t *testing.T) {
+	t.Parallel()
+	state, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(state, "reads")
+	old := filepath.Join(root, "snapshots-old")
+	if err := os.MkdirAll(old, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	addWindowsUsersWrite(t, old)
+	path := filepath.Join(old, "snapshot")
+	if err := os.WriteFile(path, []byte("partial snapshot"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := windowsStateSecurity(t, path).String(); !strings.Contains(got, ";;;BU)") {
+		t.Fatalf("fixture did not inherit the Users ACE: %s", got)
+	}
+	// The earlier worker's write handle shares reads and writes, like an
+	// open snapshot created by os.CreateTemp, and blocks deletion.
+	held, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if err := os.Remove(path); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		t.Fatalf("remove held snapshot = %v, want sharing violation", err)
+	}
+
+	cfg := Config{StateDir: state}
+	srv, err := New(cfg)
+	if err != nil {
+		t.Fatalf("start with a writer in the old snapshot tree: %v", err)
+	}
+	defer srv.Close()
+	if srv.reads.dir == old || filepath.Dir(srv.reads.dir) != root {
+		t.Fatalf("fresh snapshot directory = %q, want a different directory under %q", srv.reads.dir, root)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "partial snapshot" {
+		t.Fatalf("retained snapshot = %q, %v", got, err)
+	}
+	assertPrivateWindowsStateACL(t, path, false, false)
+
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	startAfterReadCleanupFailure(t, cfg, old)
+}
+
 func holdReadStartupFile(t *testing.T, path string) *os.File {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

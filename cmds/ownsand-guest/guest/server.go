@@ -97,8 +97,8 @@ type Server struct {
 
 var _ ownsandv1connect.GuestServiceHandler = (*Server)(nil)
 
-// New returns a server. It first takes the exclusive lock of the state
-// directory and fails with ErrStateDirInUse when another helper holds it, so
+// New prepares the state directory and takes its exclusive lock. It fails
+// with ErrStateDirInUse when another helper holds the lock, so
 // that a second helper never deletes the snapshots of a running one. Then it
 // clears read snapshots of an earlier process and registers the unfinished
 // writes that an earlier process recorded, so that the sweep removes their
