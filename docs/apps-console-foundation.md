@@ -38,7 +38,7 @@ While a team rename or an invitation is pending, only the button for that reques
 
 ## Interfaces and Contracts
 
-The home link in the top bar and the sign-in, loading and authentication error cards show the Delino Console logo. The product switcher and catalog show each product’s own logo. Each catalog shortcut shows “Open”, and its accessible name also contains the product name, so the links list tells the shortcuts apart.
+The home link in the top bar and the sign-in, loading and authentication error cards show the Delino Console logo. The product switcher and catalog show each product’s own logo. Each catalog shortcut shows “Open”, and its accessible name also contains the product name, so the links list tells the shortcuts apart. An inaccessible product card shows one “No access” status and no “Open” shortcut.
 
 The organization switcher shows each organization’s name and full slug. Long slugs wrap in the menu so their distinguishing suffix remains visible before switching.
 

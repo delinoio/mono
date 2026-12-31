@@ -478,11 +478,6 @@ a:where(:not(.dui-button)):focus-visible {
   color: var(--dui-color-accent-text);
 }
 
-.console-product-locked {
-  font-size: 13px;
-  color: var(--dui-color-text-muted);
-}
-
 /* Settings Stack */
 .console-settings-stack {
   display: flex;
