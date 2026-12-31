@@ -868,6 +868,68 @@ test("loads a conflicted workflow revision from the next page after a new workfl
   await waitFor(() => expect(target.source).toBe("Fresh change"));
 });
 
+test.each([
+  ["failed", false],
+  ["successful", true],
+])(
+  "keeps the confirmed workflow revision when reopening its row after a %s list refresh",
+  async (_label, refreshed) => {
+    let head = create(WorkflowSchema, {
+      workflowId: "one",
+      revision: 1,
+      name: "Task 1",
+      source: "Check the branch",
+      mode: Mode.GOAL,
+      organizationId: "studio",
+      runnerProfileId: "linux",
+    });
+    let offline = false;
+    let listReads = 0;
+    const saves: number[] = [];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => {
+        listReads += 1;
+        if (offline)
+          throw new ConnectError("list unavailable", Code.Unavailable);
+        return { workflows: [head] };
+      },
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({ runs: [] }),
+      saveWorkflow: ({ workflow }) => {
+        if (!workflow) throw new Error("missing workflow");
+        saves.push(workflow.revision);
+        head = create(WorkflowSchema, {
+          ...workflow,
+          revision: workflow.revision + 1,
+        });
+        offline = !refreshed;
+        return { workflow: head };
+      },
+    });
+    await screen.findByRole("heading", { name: "Task 1" });
+    tab(messages.edit);
+    enter(messages.name, "Edited");
+    tab(messages.save);
+    await screen.findByRole("heading", { name: "Edited" });
+    await waitFor(() => expect(listReads).toBeGreaterThanOrEqual(2));
+    if (!refreshed) await screen.findByText(/list unavailable/);
+
+    fireEvent.click(screen.getByTitle("one"));
+    await screen.findByRole("heading", { name: "Edited" });
+    tab(messages.edit);
+    expect(
+      (screen.getByLabelText(messages.name) as HTMLInputElement).value,
+    ).toBe("Edited");
+    enter(messages.name, "Edited again");
+    tab(messages.save);
+    await waitFor(() => expect(saves).toEqual([1, 2]));
+    expect(head.name).toBe("Edited again");
+    expect(head.revision).toBe(3);
+  },
+);
+
 test("flags a draft that a newer revision made stale before another save", async () => {
   let head = create(WorkflowSchema, {
     workflowId: "one",
