@@ -15,6 +15,22 @@ import {
 } from "delino-ui/app-shell";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import {
+  BillingIcon,
+  ConnectionsIcon,
+  DangerIcon,
+  HomeIcon,
+  InvoicesIcon,
+  MembersIcon,
+  OrganizationsIcon,
+  OverviewIcon,
+  PreferencesIcon,
+  ProfileIcon,
+  SecurityIcon,
+  SessionsIcon,
+  SettingsIcon,
+  UsageIcon,
+} from "delino-ui/icons";
+import {
   Menu,
   MenuContent,
   MenuGroup,
@@ -54,251 +70,33 @@ import { LanguageSelect } from "./language-select.tsx";
 function NavIcon({ kind }: { kind: string }) {
   switch (kind) {
     case "home":
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M3 9.5 10 3l7 6.5" />
-          <path d="M5 8.5V17h10V8.5" />
-        </svg>
-      );
+      return <HomeIcon />;
     case "billing":
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <rect x="2.5" y="4.5" width="15" height="11" rx="2" />
-          <path d="M2.5 8.5h15" />
-        </svg>
-      );
+      return <BillingIcon />;
     case "overview":
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <rect x="3" y="3" width="6" height="6" rx="1.2" />
-          <rect x="11" y="3" width="6" height="6" rx="1.2" />
-          <rect x="3" y="11" width="6" height="6" rx="1.2" />
-          <rect x="11" y="11" width="6" height="6" rx="1.2" />
-        </svg>
-      );
+      return <OverviewIcon />;
     case "usage":
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M4 15.5V9.5M10 15.5V4.5M16 15.5V12" />
-        </svg>
-      );
+      return <UsageIcon />;
     case "organizations":
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <rect x="7" y="3" width="6" height="4" rx="1" />
-          <rect x="2.5" y="13" width="5" height="4" rx="1" />
-          <rect x="12.5" y="13" width="5" height="4" rx="1" />
-          <path d="M10 7v3M5 13v-2a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v2" />
-        </svg>
-      );
+      return <OrganizationsIcon />;
     case "members":
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <circle cx="7.5" cy="7" r="2.75" />
-          <path d="M2.5 16c0-2.5 2.2-4 5-4s5 1.5 5 4" />
-          <circle cx="14" cy="7.5" r="2" />
-          <path d="M14 11.8c1.9.2 3.5 1.4 3.5 3.7" />
-        </svg>
-      );
+      return <MembersIcon />;
     case "invoices":
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M5 3h10v14l-2.5-1.5L10 17l-2.5-1.5L5 17V3z" />
-          <path d="M7.5 7.5h5M7.5 11h5" />
-        </svg>
-      );
+      return <InvoicesIcon />;
     case "profile":
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <circle cx="10" cy="7" r="3" />
-          <path d="M4.5 16.5c0-2.7 2.5-4.5 5.5-4.5s5.5 1.8 5.5 4.5" />
-        </svg>
-      );
+      return <ProfileIcon />;
     case "security":
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M10 2.5 16 5v4.5c0 3.7-2.5 6.8-6 8-3.5-1.2-6-4.3-6-8V5l6-2.5z" />
-          <path d="m7.5 10 1.8 1.8 3.4-3.6" />
-        </svg>
-      );
+      return <SecurityIcon />;
     case "sessions":
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <rect x="3" y="4" width="14" height="9.5" rx="1.5" />
-          <path d="M2 16h16" />
-        </svg>
-      );
+      return <SessionsIcon />;
     case "connections":
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M8.5 11.5 11.5 8.5" />
-          <path d="M7.5 8.5 6 10a2.8 2.8 0 0 0 4 4l1.5-1.5" />
-          <path d="M12.5 11.5 14 10a2.8 2.8 0 0 0-4-4L8.5 7.5" />
-        </svg>
-      );
+      return <ConnectionsIcon />;
     case "preferences":
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M3 6h14M3 10h14M3 14h14" />
-          <circle cx="7" cy="6" r="1.5" fill="currentColor" />
-          <circle cx="13" cy="10" r="1.5" fill="currentColor" />
-          <circle cx="8" cy="14" r="1.5" fill="currentColor" />
-        </svg>
-      );
+      return <PreferencesIcon />;
     case "danger":
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M10 3.2 17 16H3L10 3.2z" />
-          <path d="M10 8v3.5M10 14h.01" />
-        </svg>
-      );
+      return <DangerIcon />;
     default:
-      return (
-        <svg
-          viewBox="0 0 20 20"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <circle cx="10" cy="10" r="2.5" />
-          <path d="M10 3.2v1.6M10 15.2v1.6M3.2 10h1.6M15.2 10h1.6M5.2 5.2l1.1 1.1M13.7 13.7l1.1 1.1M14.8 5.2l-1.1 1.1M6.3 13.7l-1.1 1.1" />
-        </svg>
-      );
+      return <SettingsIcon />;
   }
 }
 
