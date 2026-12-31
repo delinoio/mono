@@ -342,12 +342,18 @@ h2 {
 
 .section-header > div {
   flex: 1 1 16rem;
+  min-width: 0;
 }
 
+/* A section link shares the header row with its heading and can carry a long
+   translation, so let it wrap inside the card at 320 px. */
 .section-link {
   font-size: 0.875rem;
   font-weight: 600;
-  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 /* Lists */
