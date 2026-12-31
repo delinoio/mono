@@ -104,8 +104,15 @@ async function click(element: HTMLElement) {
 async function clickShowMoreUntilGone() {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const showMore = screen.queryByRole("button", { name: "Show more" });
-    if (showMore === null) break;
+    if (showMore === null) return;
     await click(showMore);
+    // The click starts the continuation without waiting for it. Let the page
+    // settle before the next attempt reads the control state.
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Show more" })).not.toBe(
+        showMore,
+      );
+    });
   }
 }
 
