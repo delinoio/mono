@@ -787,7 +787,7 @@ describe("requests", () => {
     const activeSources = [
       "acme-robotics/firmware · build (ubuntu)",
       "acme-robotics/firmware · test (ubuntu)",
-      "—",
+      "mock-user-owner",
     ];
     await expect(table).toContainText("build (ubuntu)");
     await expect(endedRequest).toBeHidden();
