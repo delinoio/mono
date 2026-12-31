@@ -341,6 +341,36 @@ describe("create sandbox recovery after dismissal", () => {
     );
   });
 
+  test("shows the reason of a rejected replay with the uncertainty notice", async () => {
+    const api = holdCreateReplies(
+      new Map([
+        [1, new ConnectError("Change the team label.", Code.InvalidArgument)],
+      ]),
+    );
+    renderConsole(SANDBOXES, { transport: api.transport });
+    await submitAndDismiss("rejected-replay");
+    await end(api.replies[0], lost());
+
+    const dialog = await openForm();
+    await click(dialog, "Review earlier request");
+    await click(dialog, "Retry original request");
+    await settle();
+
+    const alert = dialog.getByRole("alert");
+    expect(alert.textContent).toContain("The sandbox may have been created.");
+    expect(alert.textContent).toContain("Change the team label.");
+    expect(dialog.getByLabelText<HTMLTextAreaElement>("Labels").disabled).toBe(
+      true,
+    );
+    expect(api.requests).toEqual([api.requests[0], api.requests[0]]);
+
+    // A later replay outcome clears the previous reason.
+    await click(dialog, "Retry original request");
+    await settle();
+    await end(api.replies[1]);
+    expect(createDialog()).toBeNull();
+  });
+
   test("keeps a replay that fails after another dismissal", async () => {
     const api = holdCreateReplies();
     renderConsole(SANDBOXES, { transport: api.transport });

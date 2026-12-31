@@ -18,7 +18,8 @@ type CreateResponse =
   | "valid"
   | "lost"
   | "lost-twice"
-  | "lost-unauthenticated";
+  | "lost-unauthenticated"
+  | "lost-invalid";
 
 interface ListOptions {
   hold?: { organizationId: string; includeEnded: boolean };
@@ -220,6 +221,29 @@ describe("sandbox create replies", () => {
       await expect(browser).toHaveURL(SANDBOXES);
       expect(await fixture.creates()).toEqual([first, first]);
       await app.screenshot("sandbox-create-lost-expired");
+    },
+  );
+
+  createSandbox(
+    "shows the reason of a rejected replay with the uncertainty notice",
+    async ({ app, browser, screen, fixture }) => {
+      await fixture.open("lost-invalid");
+      const dialog = screen.getByRole("dialog", "Create a sandbox");
+      const labels = dialog.getByLabel("Labels");
+      await labels.fill("team=rejected-replay");
+      await dialog.getByRole("button", "Create").tap();
+      const retry = dialog.getByRole("button", "Retry original request");
+      await expect(retry).toBeEnabled();
+      await retry.tap();
+
+      const alert = dialog.getByRole("alert");
+      await expect(alert).toContainText("The sandbox may have been created.");
+      await expect(alert).toContainText("Change the team label.");
+      await expect(labels).toBeDisabled();
+      await expect(browser).toHaveURL(SANDBOXES);
+      const [first] = await fixture.creates();
+      expect(await fixture.creates()).toEqual([first, first]);
+      await app.screenshot("sandbox-create-replay-rejected");
     },
   );
 
