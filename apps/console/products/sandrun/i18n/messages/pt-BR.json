@@ -3,6 +3,7 @@
   "common.notifications": "Notificações",
   "common.cancel": "Cancelar",
   "common.offlineConfirm": "Você está off-line. Reconecte-se para confirmar. Esta ação não é enviada enquanto você estiver off-line.",
+  "common.loadingPausedOffline": "Você está off-line. O carregamento fica pausado até a conexão retornar.",
   "common.done": "Concluído",
   "common.copy": "Copiar",
   "common.copied": "Copiado",

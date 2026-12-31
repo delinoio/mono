@@ -3,6 +3,7 @@
   "common.notifications": "Notifications",
   "common.cancel": "Cancel",
   "common.offlineConfirm": "You are offline. Reconnect to confirm. This action is not sent while you are offline.",
+  "common.loadingPausedOffline": "You are offline. Loading is paused until the connection returns.",
   "common.done": "Done",
   "common.copy": "Copy",
   "common.copied": "Copied",
