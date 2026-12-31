@@ -249,6 +249,9 @@ export function ProfilesPage() {
                 organizationId={organizationId}
                 title={t("profiles.empty.title")}
                 hiddenStep={admin ? undefined : SetupStep.CreateRunnerProfile}
+                onCreateProfile={
+                  admin ? (opener) => openForm("new", opener) : undefined
+                }
               >
                 {admin ? t("profiles.empty.admin") : t("profiles.empty.member")}
               </SetupEmpty>
