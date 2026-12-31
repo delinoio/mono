@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useHostLanguage } from "delino-i18n/react";
 import { HostLanguageBanner } from "delino-ui/app-shell";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Console } from "./App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
@@ -49,6 +49,8 @@ function Pages({ organizationPath, organizationId, origin, lang }: Props) {
 
 export default function OwnSand(props: Props) {
   const { userId, token, onSignOut, onReset } = props;
+  const currentReset = useRef(onReset);
+  currentReset.current = onReset;
   const [initial, setInitial] =
     useState<Awaited<ReturnType<typeof loadInitialLanguage>>>();
   useEffect(() => {
@@ -58,13 +60,13 @@ export default function OwnSand(props: Props) {
         if (active) setInitial(value);
       },
       () => {
-        if (active) onReset();
+        if (active) currentReset.current();
       },
     );
     return () => {
       active = false;
     };
-  }, [onReset]);
+  }, []);
   return initial ? (
     <I18nProvider initial={initial}>
       <style>{styles}</style>
