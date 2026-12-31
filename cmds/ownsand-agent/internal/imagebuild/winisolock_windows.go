@@ -25,17 +25,24 @@ func lockWindowsISOWithContention(ctx context.Context, path string, onContention
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	programData, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
+	dir, err := imageBuildLockDirectory()
 	if err != nil {
-		return nil, fmt.Errorf("find ProgramData: %w", err)
+		return nil, err
 	}
-	dir := filepath.Join(programData, "OwnSand-ImageBuildLocks")
 	directory, err := openISOLockDirectory(dir)
 	if err != nil {
 		return nil, fmt.Errorf("open the ISO lock directory: %w", err)
 	}
 	defer windows.CloseHandle(directory)
 	return lockISOFile(ctx, dir, path, onContention)
+}
+
+func imageBuildLockDirectory() (string, error) {
+	programData, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
+	if err != nil {
+		return "", fmt.Errorf("find ProgramData: %w", err)
+	}
+	return filepath.Join(programData, "OwnSand-ImageBuildLocks"), nil
 }
 
 // openISOLockDirectory gives elevated builders the same directory across
@@ -57,7 +64,7 @@ func openISOLockDirectory(dir string) (windows.Handle, error) {
 	if err := windows.CreateDirectory(name, &attributes); err != nil && !errors.Is(err, fs.ErrExist) {
 		return 0, err
 	}
-	handle, err := windows.CreateFile(name, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES,
+	handle, err := windows.CreateFile(name, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES|windows.FILE_TRAVERSE,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING,
 		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
@@ -76,14 +83,14 @@ func checkISOLockDirectory(handle windows.Handle, expected *windows.SECURITY_DES
 		return err
 	}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		return errors.New("the ISO lock directory must be a regular directory")
+		return errors.New("the image build lock directory must be a regular directory")
 	}
 	actual, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return err
 	}
 	if !protectedacl.Matches(actual, expected) {
-		return errors.New("the ISO lock directory must be owned by Administrators and grant access only to SYSTEM and Administrators")
+		return errors.New("the image build lock directory must be owned by Administrators and grant access only to SYSTEM and Administrators")
 	}
 	return nil
 }
@@ -93,31 +100,54 @@ func lockISOFile(ctx context.Context, dir, path string, onContention func()) (fu
 		return nil, err
 	}
 	key := sha256.Sum256([]byte(isoLockKey(path)))
-	name, err := windows.UTF16PtrFromString(filepath.Join(dir, fmt.Sprintf("%x.lock", key)))
-	if err != nil {
-		return nil, err
-	}
-	// Keep the file after release so all processes continue to lock the same
-	// file. Omit delete sharing while any builder has the file open.
-	handle, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	handle, err := openPathLockFile(filepath.Join(dir, fmt.Sprintf("%x.lock", key)))
 	if err != nil {
 		return nil, fmt.Errorf("open the lock file: %w", err)
 	}
+	release, err := lockWindowsFile(ctx, handle, onContention)
+	if err != nil {
+		return nil, err
+	}
+	return func() { _ = release() }, nil
+}
+
+func openPathLockFile(path string) (windows.Handle, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return 0, err
+	}
+	// Keep the file after release so all processes continue to lock the same
+	// file. Omit delete sharing while any builder has the file open.
+	return windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, 0)
+}
+
+// lockWindowsFile owns handle. It closes it on failure or when the caller
+// releases the lock.
+func lockWindowsFile(ctx context.Context, handle windows.Handle, onContention func()) (func() error, error) {
+	locked := false
+	defer func() {
+		if !locked {
+			_ = windows.CloseHandle(handle)
+		}
+	}()
 	const pollInterval = 50 * time.Millisecond
 	poll := time.NewTicker(pollInterval)
 	defer poll.Stop()
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var offset windows.Overlapped
 		err := windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &offset)
 		if err == nil {
-			return func() {
-				_ = windows.UnlockFileEx(handle, 0, 1, 0, &windows.Overlapped{})
-				_ = windows.CloseHandle(handle)
+			locked = true
+			return func() error {
+				unlockErr := windows.UnlockFileEx(handle, 0, 1, 0, &windows.Overlapped{})
+				return errors.Join(unlockErr, windows.CloseHandle(handle))
 			}, nil
 		}
 		if !errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
-			windows.CloseHandle(handle)
 			return nil, fmt.Errorf("lock the file: %w", err)
 		}
 		if onContention != nil {
@@ -125,7 +155,6 @@ func lockISOFile(ctx context.Context, dir, path string, onContention func()) (fu
 		}
 		select {
 		case <-ctx.Done():
-			windows.CloseHandle(handle)
 			return nil, ctx.Err()
 		case <-poll.C:
 		}

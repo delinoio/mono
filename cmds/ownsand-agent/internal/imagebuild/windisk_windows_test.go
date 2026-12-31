@@ -8,12 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,14 +22,14 @@ import (
 )
 
 const (
-	driveLetterHolderEnv     = "OWNSAND_TEST_DRIVE_LETTER_MUTEX"
+	driveLetterHolderEnv     = "OWNSAND_TEST_DRIVE_LETTER_LOCK_DIR"
 	driveLetterHolderFailure = "OWNSAND_TEST_DISKPART_FAILURE"
 	firstDrivePairMask       = 1<<('Z'-'A') | 1<<('Y'-'A')
 )
 
-func TestDriveLetterMutexHolder(t *testing.T) {
-	name := os.Getenv(driveLetterHolderEnv)
-	if name == "" {
+func TestDriveLetterLockHolder(t *testing.T) {
+	dir := os.Getenv(driveLetterHolderEnv)
+	if dir == "" {
 		t.Skip("subprocess helper")
 	}
 	scratch, err := os.Getwd()
@@ -40,7 +40,7 @@ func TestDriveLetterMutexHolder(t *testing.T) {
 	exitErr := errors.New("injected DiskPart failure")
 	disk := &attachedDisk{number: 42}
 	var release [1]byte
-	err = disk.partitionWith(context.Background(), scratch, name, func() (uint32, error) {
+	err = disk.partitionWith(context.Background(), scratch, fixtureDriveLetterLocker(dir, nil), func() (uint32, error) {
 		return 0, nil
 	}, func(_ context.Context, tool string, args ...string) (string, bool, error) {
 		script, err := os.ReadFile(args[1])
@@ -70,7 +70,7 @@ func TestDriveLetterMutexHolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Stay alive until the waiter finishes, so process exit cannot release
-	// the mutex on behalf of a partition call that failed to release it.
+	// the lock on behalf of a partition call that failed to release it.
 	if _, err := io.ReadFull(os.Stdin, release[:]); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func setDiskpartShutdownInterval(t *testing.T, d time.Duration) {
 }
 
 // diskpartStartTimeout bounds how long a fixture waits for the fake DiskPart
-// callback of a partition call that holds the drive-letter mutex.
+// callback of a partition call that holds the drive-letter lock.
 const diskpartStartTimeout = 10 * time.Second
 
 type diskpartStart int
@@ -120,7 +120,7 @@ func awaitDiskpartStart(started, finished <-chan struct{}, timeout time.Duration
 
 func TestAwaitDiskpartStartReportsSetupErrorPromptly(t *testing.T) {
 	setDiskpartShutdownInterval(t, time.Hour)
-	name := fmt.Sprintf(`Local\Delino.OwnSand.Test.DriveLetters.%d.%d`, os.Getpid(), time.Now().UnixNano())
+	lock := fixtureDriveLetterLocker(t.TempDir(), nil)
 	readErr := errors.New("injected mask failure")
 	started := make(chan struct{})
 	finished := make(chan struct{})
@@ -132,7 +132,7 @@ func TestAwaitDiskpartStartReportsSetupErrorPromptly(t *testing.T) {
 		defer close(finished)
 		// The mask failure returns before the fake DiskPart callback exists
 		// to be called, as every setup error before DiskPart does.
-		firstErr = (&attachedDisk{number: 5}).partitionWith(context.Background(), scratch, name,
+		firstErr = (&attachedDisk{number: 5}).partitionWith(context.Background(), scratch, lock,
 			func() (uint32, error) { return 0, readErr },
 			func(context.Context, string, ...string) (string, bool, error) {
 				close(started)
@@ -154,7 +154,7 @@ func setDiskpartShutdownWait(t *testing.T, wait func(time.Duration)) {
 	t.Cleanup(func() { diskpartShutdownWait = old })
 }
 
-func TestPartitionHoldsMutexAfterDiskpartReturns(t *testing.T) {
+func TestPartitionHoldsLockAfterDiskpartReturns(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		runErr  error
@@ -176,19 +176,19 @@ func TestPartitionHoldsMutexAfterDiskpartReturns(t *testing.T) {
 				inInterval <- d
 				<-releaseInterval
 			})
-			name := fmt.Sprintf(`Local\Delino.OwnSand.Test.DriveLetters.%d.%d`, os.Getpid(), time.Now().UnixNano())
+			lock := fixtureDriveLetterLocker(t.TempDir(), nil)
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			first := make(chan error, 1)
 			go func() {
 				d := &attachedDisk{number: 1}
-				first <- d.partitionWith(ctx, t.TempDir(), name, func() (uint32, error) { return 0, nil },
+				first <- d.partitionWith(ctx, t.TempDir(), lock, func() (uint32, error) { return 0, nil },
 					func(context.Context, string, ...string) (string, bool, error) {
 						return "", true, tc.runErr
 					})
 			}()
 			// Release the gate on every exit path so a failed assertion cannot
-			// leave the first operation holding the mutex.
+			// leave the first operation holding the lock.
 			var released atomic.Bool
 			release := func() {
 				if released.CompareAndSwap(false, true) {
@@ -198,7 +198,7 @@ func TestPartitionHoldsMutexAfterDiskpartReturns(t *testing.T) {
 			defer release()
 
 			// DiskPart has returned and the first operation waits for the
-			// shutdown interval with the mutex held.
+			// shutdown interval with the lock held.
 			select {
 			case got := <-inInterval:
 				if got != interval {
@@ -214,7 +214,7 @@ func TestPartitionHoldsMutexAfterDiskpartReturns(t *testing.T) {
 			// DiskPart. The first operation cannot leave the interval until the
 			// fixture releases it, so the waiter always ends by its own deadline.
 			waitCtx, stop := context.WithTimeout(ctx, 100*time.Millisecond)
-			err := (&attachedDisk{number: 2}).partitionWith(waitCtx, t.TempDir(), name, func() (uint32, error) {
+			err := (&attachedDisk{number: 2}).partitionWith(waitCtx, t.TempDir(), lock, func() (uint32, error) {
 				t.Error("canceled waiter read the drive mask")
 				return 0, nil
 			}, func(context.Context, string, ...string) (string, bool, error) {
@@ -231,11 +231,11 @@ func TestPartitionHoldsMutexAfterDiskpartReturns(t *testing.T) {
 			default:
 			}
 
-			// After the interval the next operation takes the mutex normally and
+			// After the interval the next operation takes the lock normally and
 			// reads a fresh mask only then.
 			release()
 			var maskRead, diskpartRan bool
-			err = (&attachedDisk{number: 3}).partitionWith(ctx, t.TempDir(), name, func() (uint32, error) {
+			err = (&attachedDisk{number: 3}).partitionWith(ctx, t.TempDir(), lock, func() (uint32, error) {
 				if !released.Load() {
 					t.Error("second mask read before the shutdown interval ended")
 				}
@@ -298,7 +298,7 @@ func TestPartitionSkipsShutdownWaitBeforeDiskpartStarts(t *testing.T) {
 			readMask: func() (uint32, error) { return 0, nil },
 			run: func(cancel context.CancelFunc) startedToolRunner {
 				return func(ctx context.Context, _ string, _ ...string) (string, bool, error) {
-					// The context ends after the mutex is held and before the
+					// The context ends after the lock is held and before the
 					// process starts, as exec.Cmd.Start reports it.
 					cancel()
 					return "", false, ctx.Err()
@@ -310,13 +310,13 @@ func TestPartitionSkipsShutdownWaitBeforeDiskpartStarts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// A one-hour interval makes any shutdown wait fail the fixture.
 			setDiskpartShutdownInterval(t, time.Hour)
-			name := fmt.Sprintf(`Local\Delino.OwnSand.Test.DriveLetters.%d.%d`, os.Getpid(), time.Now().UnixNano())
+			lock := fixtureDriveLetterLocker(t.TempDir(), nil)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			scratch := t.TempDir()
 			done := make(chan error, 1)
 			go func() {
-				done <- (&attachedDisk{number: 4}).partitionWith(ctx, scratch, name, tc.readMask, tc.run(cancel))
+				done <- (&attachedDisk{number: 4}).partitionWith(ctx, scratch, lock, tc.readMask, tc.run(cancel))
 			}()
 			select {
 			case err := <-done:
@@ -336,9 +336,9 @@ func TestPartitionSkipsShutdownWaitBeforeDiskpartStarts(t *testing.T) {
 				t.Fatalf("partition script after the failure: %v", err)
 			}
 
-			// The mutex is free: the next build takes it and reads a fresh mask.
+			// The lock is free: the next build takes it and reads a fresh mask.
 			var nextMask bool
-			err := (&attachedDisk{number: 5}).partitionWith(t.Context(), t.TempDir(), name, func() (uint32, error) {
+			err := (&attachedDisk{number: 5}).partitionWith(t.Context(), t.TempDir(), lock, func() (uint32, error) {
 				nextMask = true
 				return 0, readErr
 			}, func(context.Context, string, ...string) (string, bool, error) {
@@ -392,21 +392,65 @@ func TestRunToolStartedReportsProcessStart(t *testing.T) {
 	}
 }
 
-// onDriveLetterContention calls contended each time a wait for the drive-letter
-// mutex in this process times out, which proves that another owner holds it.
-// contended runs on the goroutine of the waiter. Call this function only while
-// no partition call runs in this process.
-func onDriveLetterContention(t *testing.T, contended func()) {
-	t.Helper()
-	old := waitForDriveLetterMutex
-	waitForDriveLetterMutex = func(mutex windows.Handle, milliseconds uint32) (uint32, error) {
-		result, err := windows.WaitForSingleObject(mutex, milliseconds)
-		if err == nil && result == uint32(windows.WAIT_TIMEOUT) {
-			contended()
+// fixtureDriveLetterLocker uses an ordinary temporary directory so Windows
+// tests can exercise real file contention without elevation.
+func fixtureDriveLetterLocker(dir string, onContention func()) func(context.Context) (func() error, error) {
+	return func(ctx context.Context) (func() error, error) {
+		handle, err := openPathLockFile(filepath.Join(dir, driveLetterLockFile))
+		if err != nil {
+			return nil, err
 		}
-		return result, err
+		return lockWindowsFile(ctx, handle, onContention)
 	}
-	t.Cleanup(func() { waitForDriveLetterMutex = old })
+}
+
+func TestPartitionRejectsInsecureDriveLetterLockDirectory(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), diskpartStartTimeout)
+	defer cancel()
+	lock := func(ctx context.Context) (func() error, error) {
+		return lockDriveLetters(ctx, dir, discardLogger())
+	}
+	err := (&attachedDisk{number: 42}).partitionWith(ctx, t.TempDir(), lock, func() (uint32, error) {
+		t.Fatal("read the drive mask with an insecure lock directory")
+		return 0, nil
+	}, func(context.Context, string, ...string) (string, bool, error) {
+		t.Fatal("ran DiskPart with an insecure lock directory")
+		return "", false, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "the image build lock directory must be owned by Administrators") {
+		t.Fatalf("partition error = %v, want the lock directory ACL error", err)
+	}
+}
+
+func TestDriveLetterLockLogsContentionOnce(t *testing.T) {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("creating an administrator-owned lock directory requires elevation")
+	}
+	dir := filepath.Join(t.TempDir(), "locks")
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	release, err := lockDriveLetters(t.Context(), dir, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := release(); err != nil {
+			t.Errorf("release the drive-letter lock: %v", err)
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	releaseWaiter, err := lockDriveLetters(ctx, dir, logger)
+	if releaseWaiter != nil {
+		_ = releaseWaiter()
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiting for the drive-letter lock: got %v, want deadline exceeded", err)
+	}
+	if got := strings.Count(logs.String(), "waiting for the Windows image build drive-letter lock"); got != 1 {
+		t.Fatalf("got %d contention logs, want 1; logs: %s", got, &logs)
+	}
 }
 
 func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
@@ -421,8 +465,7 @@ func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
 		{name: "holder failure", failHolder: true, system: "Z", windows: "Y"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			holderScratch, waiterScratch := t.TempDir(), t.TempDir()
-			name := fmt.Sprintf(`Local\Delino.OwnSand.Test.DriveLetters.%d.%d`, os.Getpid(), time.Now().UnixNano())
+			holderScratch, waiterScratch, lockDir := t.TempDir(), t.TempDir(), t.TempDir()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			// os.Args[0] can be relative to the directory of the parent, and
@@ -431,9 +474,9 @@ func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.CommandContext(ctx, executable, "-test.run=^TestDriveLetterMutexHolder$", "-test.v")
+			cmd := exec.CommandContext(ctx, executable, "-test.run=^TestDriveLetterLockHolder$", "-test.v")
 			cmd.Dir = holderScratch
-			cmd.Env = append(os.Environ(), driveLetterHolderEnv+"="+name,
+			cmd.Env = append(os.Environ(), driveLetterHolderEnv+"="+lockDir,
 				driveLetterHolderFailure+"="+strconv.FormatBool(tc.failHolder))
 			var output bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &output, &output
@@ -470,17 +513,17 @@ func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
 				}
 			}
 
-			// Cancel the first waiter only after it found the mutex held, so
+			// Cancel the first waiter only after it found the lock held, so
 			// its context cannot end before the attempt.
 			waiter := &attachedDisk{number: 43}
 			waitCtx, stop := context.WithCancel(ctx)
 			defer stop()
 			var canceledContended atomic.Bool
-			onDriveLetterContention(t, func() {
+			cancelLock := fixtureDriveLetterLocker(lockDir, func() {
 				canceledContended.Store(true)
 				stop()
 			})
-			err = waiter.partitionWith(waitCtx, waiterScratch, name, func() (uint32, error) {
+			err = waiter.partitionWith(waitCtx, waiterScratch, cancelLock, func() (uint32, error) {
 				t.Error("canceled waiter read the drive mask")
 				return 0, nil
 			}, func(context.Context, string, ...string) (string, bool, error) {
@@ -488,21 +531,26 @@ func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
 				return "", false, nil
 			})
 			if !canceledContended.Load() {
-				t.Fatalf("canceled waiter returned %v without finding the mutex held", err)
+				t.Fatalf("canceled waiter returned %v without finding the lock held", err)
 			}
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("canceled waiter error = %v, want canceled", err)
 			}
 
 			contended := make(chan struct{})
-			var closeContended sync.Once
-			onDriveLetterContention(t, func() { closeContended.Do(func() { close(contended) }) })
+			waitLock := fixtureDriveLetterLocker(lockDir, func() {
+				select {
+				case <-contended:
+				default:
+					close(contended)
+				}
+			})
 			var released atomic.Bool
 			waiterDone := make(chan struct{})
 			var waiterErr error
 			go func() {
 				defer close(waiterDone)
-				waiterErr = waiter.partitionWith(ctx, waiterScratch, name, func() (uint32, error) {
+				waiterErr = waiter.partitionWith(ctx, waiterScratch, waitLock, func() (uint32, error) {
 					if !released.Load() {
 						t.Error("waiter read the drive mask before the holder was released")
 					}
@@ -530,7 +578,7 @@ func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
 			case <-waiterDone:
 				t.Fatalf("waiter returned while the holder was still in DiskPart: %v", waiterErr)
 			case <-time.After(contentionTimeout):
-				t.Fatalf("waiter did not find the mutex held within %v", contentionTimeout)
+				t.Fatalf("waiter did not find the lock held within %v", contentionTimeout)
 			}
 			released.Store(true)
 			if _, err := stdin.Write([]byte{1}); err != nil {
@@ -560,9 +608,9 @@ func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
 
 func TestPartitionRequiresTwoFreeDriveLetters(t *testing.T) {
 	setDiskpartShutdownInterval(t, time.Hour)
-	name := fmt.Sprintf(`Local\Delino.OwnSand.Test.DriveLetters.%d.%d`, os.Getpid(), time.Now().UnixNano())
+	lock := fixtureDriveLetterLocker(t.TempDir(), nil)
 	disk := &attachedDisk{number: 42}
-	err := disk.partitionWith(context.Background(), t.TempDir(), name, func() (uint32, error) {
+	err := disk.partitionWith(context.Background(), t.TempDir(), lock, func() (uint32, error) {
 		return ^uint32(1 << ('Z' - 'A')), nil
 	}, func(context.Context, string, ...string) (string, bool, error) {
 		t.Fatal("started DiskPart with only one free letter")
