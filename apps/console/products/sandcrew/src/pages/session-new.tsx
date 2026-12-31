@@ -219,12 +219,21 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
       // same selection a different request.
       sessionSecretIds: [...selectedSecretIds].sort(),
       modeId: selectedModeId,
+      // Sorted by option ID, so that a refresh that reorders the agent's
+      // fields does not make a retry of the same selection a different
+      // request.
       configOptions: Array.from(
         selectedOptionValues,
         ([configOptionId, valueId]) => ({
           configOptionId,
           valueId,
         }),
+      ).sort((a, b) =>
+        a.configOptionId < b.configOptionId
+          ? -1
+          : a.configOptionId > b.configOptionId
+            ? 1
+            : 0,
       ),
     };
     const creation = beginCreation();

@@ -26,16 +26,20 @@ import {
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   AgentVendor,
+  CredentialScope,
   GuestOs,
   PermissionMode,
   Role,
   SessionEndReason,
   SessionState,
+  VendorCredentialKind,
 } from "@delino/sandcrew-protos/v1/common_pb";
 import {
   CredentialService,
   ListSessionSecretsResponseSchema,
+  ListVendorCredentialsResponseSchema,
   SessionSecretSchema,
+  VendorCredentialSchema,
 } from "@delino/sandcrew-protos/v1/credential_pb";
 import {
   DeletePushSubscriptionResponseSchema,
@@ -96,7 +100,13 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { allPagesKey, invalidateServices, uuidV7 } from "./api.ts";
+import {
+  allPagesKey,
+  createQueryClient,
+  invalidateServices,
+  uuidV7,
+} from "./api.ts";
+import { QUERY_STALE_TIME_MS } from "../../../src/shared/query-client.ts";
 import { Console, OrgPage } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { ChatItemView } from "./components/chat-items.tsx";
@@ -4374,6 +4384,183 @@ describe("session creation retry identity", () => {
       expect(fresh).not.toBe(changed);
     },
   );
+
+  test("keeps the request ID when refreshed agent options arrive in a different order", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let reversed = false;
+    const transported: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "CreateSession") {
+          throw new ConnectError("local failure", Code.Internal);
+        }
+        const response = await base.unary(method, ...rest);
+        if (isMessage(response.message, ListRunnerProfilesResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListRunnerProfilesResponseSchema, {
+              profiles: [
+                create(RunnerProfileSchema, {
+                  runnerProfileId: MOCK_IDS.linuxProfile,
+                  name: "Linux 4 vCPU",
+                  guestOs: GuestOs.LINUX,
+                  vcpuCount: 4,
+                  memoryMib: 8192n,
+                  diskGib: 64n,
+                  allowed: true,
+                  selectable: true,
+                }),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, ListVendorCredentialsResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListVendorCredentialsResponseSchema, {
+              credentials: [
+                create(VendorCredentialSchema, {
+                  vendorCredentialId: "credential-1",
+                  scope: CredentialScope.ORGANIZATION,
+                  vendor: AgentVendor.CLAUDE_CODE,
+                  kind: VendorCredentialKind.API_KEY,
+                }),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, ListSessionSecretsResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListSessionSecretsResponseSchema, {
+              secrets: [],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, GetAgentOptionsResponseSchema)) {
+          const options = [
+            create(ConfigOptionSchema, {
+              configOptionId: "main",
+              name: "Main model",
+              category: ConfigOptionCategory.MODEL,
+              values: [
+                create(ConfigOptionValueSchema, {
+                  valueId: "small",
+                  name: "Small",
+                }),
+                create(ConfigOptionValueSchema, {
+                  valueId: "large",
+                  name: "Large",
+                }),
+              ],
+            }),
+            create(ConfigOptionSchema, {
+              configOptionId: "review",
+              name: "Review model",
+              category: ConfigOptionCategory.MODEL,
+              values: [
+                create(ConfigOptionValueSchema, {
+                  valueId: "small",
+                  name: "Small",
+                }),
+                create(ConfigOptionValueSchema, {
+                  valueId: "large",
+                  name: "Large",
+                }),
+              ],
+            }),
+          ];
+          return {
+            ...response,
+            message: create(GetAgentOptionsResponseSchema, {
+              availableModes: [],
+              configOptions: reversed ? options.reverse() : options,
+            }),
+          } as never;
+        }
+        return response;
+      },
+    };
+    const { transport, calls } = recording(transported);
+    const requests = () =>
+      calls
+        .filter((call) => call.method === "CreateSession")
+        .map(
+          (call) =>
+            call.input as {
+              clientRequestId: string;
+              configOptions: { configOptionId: string; valueId: string }[];
+            },
+        );
+    let now = 1_700_000_000_000;
+    using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
+    const queryClient = createQueryClient();
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport, queryClient });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Continue",
+    );
+    await choose(
+      await screen.findByRole("combobox", { name: "Main model" }),
+      "Small",
+    );
+    await choose(
+      screen.getByRole("combobox", { name: "Review model" }),
+      "Large",
+    );
+    const submit = async () => {
+      const sent = requests().length;
+      const start = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Start session",
+      });
+      await waitFor(() => expect(start.disabled).toBe(false));
+      await click(start);
+      await waitFor(() => expect(requests()).toHaveLength(sent + 1));
+      await settle();
+    };
+    await submit();
+    await submit();
+
+    now += QUERY_STALE_TIME_MS + 1;
+    reversed = true;
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.method === "GetAgentOptions"),
+      ).toHaveLength(2),
+    );
+    await waitFor(() => {
+      const main = screen.getByText("Main model");
+      const review = screen.getByText("Review model");
+      expect(
+        review.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+    await settle();
+    await submit();
+
+    expect(requests()).toHaveLength(3);
+    for (const request of requests()) {
+      expect(request.clientRequestId).toMatch(UUID_V7);
+      expect(
+        request.configOptions.map(({ configOptionId, valueId }) => [
+          configOptionId,
+          valueId,
+        ]),
+      ).toEqual([
+        ["main", "small"],
+        ["review", "large"],
+      ]);
+    }
+    const [first, retry, afterRefresh] = requests();
+    expect(retry.clientRequestId).toBe(first.clientRequestId);
+    expect(afterRefresh.clientRequestId).toBe(first.clientRequestId);
+  });
 });
 
 describe("chat view", () => {
