@@ -2061,6 +2061,8 @@ strong.value {
 
 .toolbar-select {
   width: auto;
+  max-width: 100%;
+  min-width: 0;
   min-height: 38px;
   padding: 0 2rem 0 0.75rem;
   border-radius: 10px;
@@ -2212,6 +2214,11 @@ strong.value {
   border: 1px solid var(--gw-border);
   border-radius: var(--gw-radius-card);
   box-shadow: var(--gw-shadow-card);
+  min-width: 0;
+}
+
+.scope-bar > .row {
+  min-width: 0;
 }
 
 .policy-grid {
