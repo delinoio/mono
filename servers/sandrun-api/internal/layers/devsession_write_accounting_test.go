@@ -165,6 +165,7 @@ func TestDevSessionFileWriteAccountingOnLateAck(t *testing.T) {
 	}{
 		{name: "successful chunk", wantBytes: 3, wantForwarded: 1},
 		{name: "late acknowledged chunk", lateAck: true, contextErr: context.DeadlineExceeded, wantCode: connect.CodeDeadlineExceeded, wantBytes: 3, wantForwarded: 1},
+		{name: "canceled late acknowledged chunk", lateAck: true, contextErr: context.Canceled, wantCode: connect.CodeCanceled, wantBytes: 3, wantForwarded: 1},
 		{name: "elapsed deadline late acknowledged chunk", lateAck: true, elapsedDeadline: true, contextErr: context.DeadlineExceeded, wantCode: connect.CodeDeadlineExceeded, wantMessage: "request deadline exceeded", wantBytes: 3, wantForwarded: 1},
 		{name: "late acknowledged finish", final: true, lateAck: true, contextErr: context.Canceled, wantCode: connect.CodeCanceled, wantBytes: 3, wantForwarded: 1},
 		{name: "elapsed deadline late acknowledged finish", final: true, lateAck: true, elapsedDeadline: true, contextErr: context.DeadlineExceeded, wantCode: connect.CodeDeadlineExceeded, wantMessage: "request deadline exceeded", wantBytes: 3, wantForwarded: 1},
