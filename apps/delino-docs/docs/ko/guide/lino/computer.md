@@ -5,7 +5,7 @@ macOS 또는 Windows에서 **내 컴퓨터**를 사용하면 채팅 사용 여�
 ## 조직 준비
 
 1. [Delino Console](https://console.delino.io)에 로그인하세요. 작업을 실행할 기기가 속한 조직을 선택하세요. 다른 OwnSand 멤버도 해당 기기의 리소스를 사용할 수 있습니다.
-2. OwnSand, SandRun, SandCrew에 대한 액세스 권한이 있는지, [SandRun 연결](/ko/guide/sandrun/ownsand-link)이 같은 조직에 설정되어 있는지 확인하세요. 설정 과정에서 팀이나 연결이 생성되지는 않습니다.
+2. 해당 조직에서 OwnSand, SandRun, SandCrew에 대한 액세스 권한이 있는지 확인하세요. SandRun은 [해당 조직의 OwnSand 기기를 사용](/ko/guide/sandrun/ownsand-link)하므로 둘을 따로 연결할 필요가 없습니다. 설정 과정에서 팀이 생성되지는 않습니다.
 3. 소유자에게 [결제 연동](/ko/guide/accounts-billing#set-up-billing)을 요청하세요. [Delino Accounts](https://accounts.delino.io)에서 구독 상태와 잔액이 0보다 큰지 확인하세요. 기기는 OwnSand 소유자 또는 관리자가 등록해야 합니다.
 
 ## 컴퓨터 테스트

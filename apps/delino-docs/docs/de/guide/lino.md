@@ -10,9 +10,9 @@ Für die folgenden Schritte benötigen Sie Zugriff auf eine Version von Lino. Um
 2. Geben Sie unter **Chat** den Text `The blue chair arrived on Tuesday. Keep the box until Friday.` ein. Wählen Sie **Nur speichern**.
 3. Öffnen Sie **Erinnerungen** und suchen Sie nach `blue box`. Öffnen Sie das Ergebnis und prüfen Sie das Original. Es wurde weder eine Modellanfrage gestartet noch eine Erinnerung eingerichtet.
 
-## Nächste Schritte
-
 Wenn Lino meldet, dass zu viele Anfragen eingegangen sind, warten Sie einen Moment und versuchen Sie es erneut.
+
+## Nächste Schritte
 
 - [Erinnerungen finden und bearbeiten](/de/guide/lino/memories) und Ihre Notizen von der Interpretation eines Assistenten unterscheiden.
 - [Inhalte über ein Smartphone teilen](/de/guide/lino/sharing) und einen teilweise gespeicherten Entwurf wiederherstellen.

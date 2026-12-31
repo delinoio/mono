@@ -5,7 +5,7 @@ Use **Meu computador** no macOS ou no Windows para executar tarefas, com ou sem 
 ## Preparar a organização
 
 1. Entre no [Delino Console](https://console.delino.io). Escolha a organização cujos dispositivos devem executar os trabalhos. Outros membros do OwnSand também podem usar essa capacidade.
-2. Verifique o acesso ao OwnSand, ao SandRun e ao SandCrew e a [conexão do SandRun](/pt-BR/guide/sandrun/ownsand-link) com a mesma organização. A configuração não cria uma equipe nem uma conexão.
+2. Verifique se você tem acesso ao OwnSand, ao SandRun e ao SandCrew nessa organização. O SandRun [usa os dispositivos do OwnSand da organização](/pt-BR/guide/sandrun/ownsand-link), portanto não é preciso conectar os dois. A configuração não cria uma equipe.
 3. Peça ao proprietário que [vincule a conta de faturamento](/pt-BR/guide/accounts-billing#set-up-billing). Confira a assinatura e verifique se o saldo é positivo no [Delino Accounts](https://accounts.delino.io). Um proprietário ou administrador do OwnSand deve registrar o dispositivo.
 
 ## Testar o computador

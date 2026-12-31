@@ -5,7 +5,7 @@
 ## 准备组织
 
 1. 登录 [Delino Console](https://console.delino.io)。选择您希望使用其设备运行任务的组织。其他 OwnSand 成员也可以使用这些计算资源。
-2. 确认您有权访问 OwnSand、SandRun 和 SandCrew，并检查 [SandRun 连接](/zh-Hans/guide/sandrun/ownsand-link)是否指向同一组织。设置过程不会创建团队或连接。
+2. 确认您在该组织中有权访问 OwnSand、SandRun 和 SandCrew。SandRun [使用该组织的 OwnSand 设备](/zh-Hans/guide/sandrun/ownsand-link)，因此无需连接两者。设置过程不会创建团队。
 3. 请所有者[关联结算账户](/zh-Hans/guide/accounts-billing#set-up-billing)。在 [Delino Accounts](https://accounts.delino.io) 中检查订阅，并确认余额大于零。设备必须由 OwnSand 所有者或管理员注册。
 
 ## 测试计算机

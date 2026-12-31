@@ -10,9 +10,9 @@ Você precisa ter acesso a uma versão do Lino para seguir estas etapas. Para sa
 2. Em **Chat**, digite `The blue chair arrived on Tuesday. Keep the box until Friday.` Selecione **Apenas salvar**.
 3. Abra **Memórias** e pesquise `blue box`. Abra o resultado e confira o conteúdo original. Nenhum turno do modelo foi iniciado e nenhum lembrete foi criado.
 
-## Próximos passos
-
 Se o Lino informar que há muitas solicitações, aguarde um momento antes de tentar novamente.
+
+## Próximos passos
 
 - [Encontre e edite memórias](/pt-BR/guide/lino/memories) e diferencie suas notas da interpretação de um assistente.
 - [Compartilhe a partir de um celular](/pt-BR/guide/lino/sharing) e recupere um rascunho salvo parcialmente.

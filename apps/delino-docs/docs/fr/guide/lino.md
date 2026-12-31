@@ -10,9 +10,9 @@ Vous devez avoir accès à une version de Lino pour suivre ces étapes. Pour enr
 2. Dans **Discussion**, saisissez `The blue chair arrived on Tuesday. Keep the box until Friday.` Choisissez **Enregistrer uniquement**.
 3. Ouvrez **Souvenirs** et recherchez `blue box`. Ouvrez le résultat et vérifiez la note d’origine. Aucun appel au modèle n’a été lancé et aucun rappel n’a été programmé.
 
-## Que faire ensuite ?
-
 Si Lino signale un trop grand nombre de requêtes, patientez un instant avant de réessayer.
+
+## Que faire ensuite ?
 
 - [Retrouvez et modifiez vos souvenirs](/fr/guide/lino/memories) et distinguez vos notes de l’interprétation qu’en fait un assistant.
 - [Partagez du contenu depuis un téléphone](/fr/guide/lino/sharing) et récupérez un brouillon partiellement enregistré.
