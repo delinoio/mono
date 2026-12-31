@@ -409,7 +409,9 @@ export function SecretDialog({
  * invalidation belongs to the request and runs even after dismissal.
  * While the browser is offline, the confirm action stays disabled. React
  * Query would otherwise pause the request, close the dialog and send the
- * destructive request silently when the network returns.
+ * destructive request silently when the network returns. While the confirm
+ * action is unavailable, focus moves to Cancel inside the alert, and a failed
+ * request gives focus back to the confirm action for a retry.
  */
 export function ConfirmDialog({
   open,
@@ -449,6 +451,12 @@ export function ConfirmDialog({
     setPending(false);
     setError(undefined);
   }
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  // Set when the confirm action sends a request. A browser drops the focus
+  // of a disabled button, so a failed request uses this flag to give focus
+  // back to the confirm action for a retry.
+  const confirmAttempted = useRef(false);
 
   const online = useSyncExternalStore(
     (notify) => onlineManager.subscribe(notify),
@@ -457,10 +465,44 @@ export function ConfirmDialog({
   );
   const dialogOpening = useDialogOpening(open);
   const keyInFlight = pendingKey !== undefined && inFlight.has(pendingKey);
+  const confirmUnavailable =
+    pending || keyInFlight || confirmDisabled || !online;
+  useLayoutEffect(() => {
+    if (!open) {
+      confirmAttempted.current = false;
+      return;
+    }
+    const active = document.activeElement;
+    if (confirmUnavailable) {
+      // A browser drops the focus of a button that becomes disabled, to the
+      // body outside the alert. Keep the focus on Cancel, which stays enabled,
+      // while the confirm action is unavailable.
+      if (
+        active === confirmRef.current ||
+        active === null ||
+        active === document.body
+      ) {
+        cancelRef.current?.focus();
+      }
+      return;
+    }
+    if (!confirmAttempted.current) return;
+    confirmAttempted.current = false;
+    // A failed request keeps the alert open with the error notice. Put focus
+    // back on the confirm action so that it is the keyboard retry control.
+    if (
+      active === null ||
+      active === document.body ||
+      active === cancelRef.current
+    ) {
+      confirmRef.current?.focus();
+    }
+  }, [open, confirmUnavailable]);
   const confirm = async () => {
     if (pending || confirmDisabled || !onlineManager.isOnline()) return;
     if (pendingKey !== undefined && inFlightRef.current.has(pendingKey)) return;
     const opening = dialogOpening.begin();
+    confirmAttempted.current = true;
     setPending(true);
     setError(undefined);
     if (pendingKey !== undefined) {
@@ -504,10 +546,13 @@ export function ConfirmDialog({
           </div>
         )}
         <AlertDialogActions>
-          <AlertDialogClose>{t("common.cancel")}</AlertDialogClose>
+          <AlertDialogClose ref={cancelRef}>
+            {t("common.cancel")}
+          </AlertDialogClose>
           <Button
+            ref={confirmRef}
             variant={ButtonVariant.Danger}
-            disabled={pending || keyInFlight || confirmDisabled || !online}
+            disabled={confirmUnavailable}
             pendingAnnouncement={t("common.loading")}
             onClick={confirm}
           >
