@@ -11371,7 +11371,10 @@ describe("failed query refreshes", () => {
     fixture.fail(new ConnectError("directory unavailable", Code.Unavailable));
     await refetch(client);
     await screen.findByRole("button", { name: "Try again" });
-    expect(screen.queryByText(seededKey)).toBeNull();
+    expect(screen.getByText(seededKey).closest("[hidden]")).not.toBeNull();
+    expect(
+      screen.queryByRole("list", { name: "Personal API keys" }),
+    ).toBeNull();
   });
 
   test("keeps the one-time secret dialog after an organization refresh fails", async () => {

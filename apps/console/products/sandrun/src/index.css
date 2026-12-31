@@ -45,6 +45,14 @@ body {
   min-height: 0;
 }
 
+.dui-app-shell.sandrun-read-error .dui-app-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.dui-app-shell.sandrun-read-error .dui-app-main {
+  margin: 0 auto;
+}
+
 a:where(:not(.dui-button)) {
   color: var(--dui-color-accent-graphic);
   text-decoration: underline;
