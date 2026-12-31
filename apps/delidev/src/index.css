@@ -7,9 +7,14 @@
    targets, and >=320px responsiveness with mobile safe areas). */
 
 :root {
-  color-scheme: light dark;
   --dd-terminal-bg: #191f28;
   --dd-terminal-text: #f2f4f6;
+}
+
+/* Keep OS-following color-scheme only for System appearance so it does not
+   override delino-ui's layered :root[data-theme="light"|"dark"] color-scheme. */
+:root:not([data-theme]) {
+  color-scheme: light dark;
 }
 
 @media (prefers-color-scheme: dark) {
