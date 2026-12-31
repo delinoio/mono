@@ -291,6 +291,27 @@ export function formatTime(ts: Timestamp | undefined, lang: string): string {
   });
 }
 
+/**
+ * Formats an event time with seconds and the local time zone, for example
+ * "Jan 1, 2027, 9:00:15 PM GMT+9", so events in the same minute stay
+ * distinguishable.
+ */
+export function formatPreciseTime(
+  ts: Timestamp | undefined,
+  lang: string,
+): string {
+  if (ts === undefined) return "—";
+  return timestampDate(ts).toLocaleString(lang, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZoneName: "short",
+  });
+}
+
 /** Formats a length of time in milliseconds, for example "1 h 5 min". */
 export function formatSpan(ms: number, { lang, t }: Localizer): string {
   const n = new Intl.NumberFormat(lang).format;
