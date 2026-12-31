@@ -29,8 +29,11 @@ func (p Payloads) Matches(agent []byte) bool {
 	return true
 }
 
+// InstallerLockName is the Windows package's setup lock in the launcher directory.
+const InstallerLockName = "installer.lock"
+
 // IsServiceFile limits setup cleanup to files owned by the launcher.
 func IsServiceFile(name string) bool {
-	return name == "setup.lock" || name == payloadSelection || name == "ownsand-service.exe" ||
+	return name == InstallerLockName || name == "setup.lock" || name == payloadSelection || name == "ownsand-service.exe" ||
 		oldPayloadName.MatchString(name) || stagingPayloadName.MatchString(name) || stagingSelectionName.MatchString(name)
 }

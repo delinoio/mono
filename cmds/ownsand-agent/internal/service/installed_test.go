@@ -47,4 +47,7 @@ func TestInstallerMatchesHealthyCopiesOnly(t *testing.T) {
 			t.Fatalf("cleanup would delete %s", name)
 		}
 	}
+	if !IsServiceFile("installer.lock") {
+		t.Fatal("cleanup would miss installer.lock")
+	}
 }

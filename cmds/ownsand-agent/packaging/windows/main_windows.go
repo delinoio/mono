@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -24,6 +26,8 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/lockfile"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/protectedacl"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/service"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/version"
@@ -37,9 +41,11 @@ const (
 )
 
 var (
-	agent    []byte
-	notices  map[string][]byte
-	canceled = errors.New("setup canceled")
+	agent           []byte
+	notices         map[string][]byte
+	canceled        = errors.New("setup canceled")
+	errNotInstalled = errors.New("The OwnSand service is not installed")
+	errSetupRunning = errors.New("another installation may be running")
 )
 
 func message(text string, flags uint32) (int32, error) {
@@ -95,14 +101,6 @@ func run() error {
 	if process != 0 {
 		return errors.New("Use the OwnSand installer that matches your processor architecture")
 	}
-	name, _ := windows.UTF16PtrFromString(`Global\Delino.OwnSand.Setup`)
-	lock, err := windows.CreateMutex(nil, false, name)
-	if lock != 0 {
-		defer windows.CloseHandle(lock)
-	}
-	if err != nil {
-		return fmt.Errorf("another installation may be running: %w", err)
-	}
 	programFiles, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
 	if err != nil {
 		return err
@@ -121,17 +119,185 @@ func run() error {
 	}
 	defer mgr.Disconnect()
 	s := &setup{manager: mgr, dir: filepath.Join(programFiles, "OwnSand Agent"), state: filepath.Join(data, service.Name), env: []string{"SystemRoot=" + root, "ProgramData=" + data}}
+	remove := action == "--uninstall"
+	if remove {
+		if err := s.checkRemovalTarget(); err != nil {
+			return err
+		}
+	}
+	if err := service.CreateLauncherDirectory(s.dir); err != nil {
+		return err
+	}
+	const lockACL = "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)"
+	permissions, err := windows.SecurityDescriptorFromString(lockACL)
+	if err != nil {
+		return err
+	}
+	lock, err := acquireSetupLock(s.dir, permissions)
+	if err != nil {
+		return err
+	}
+	err = s.runLocked(lock, remove)
+	if remove {
+		return finishRemoval(lock, err)
+	}
+	return errors.Join(err, releaseSetupLock(lock))
+}
+
+func acquireSetupLock(dir string, permissions *windows.SECURITY_DESCRIPTOR) (*os.File, error) {
+	path := filepath.Join(dir, service.InstallerLockName)
+	name, err := windows.UTF16PtrFromString(store.Win32StatePath(path))
+	if err != nil {
+		return nil, err
+	}
+	attributes := windows.SecurityAttributes{
+		Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: permissions,
+	}
+	// Keep the same file in place while any setup holds a handle to it.
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, &attributes, windows.OPEN_ALWAYS,
+		windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, &fs.PathError{Op: "open setup lock", Path: path, Err: err}
+	}
+	if err := verifySetupLock(handle, permissions); err != nil {
+		return nil, errors.Join(err, windows.CloseHandle(handle))
+	}
+	lock := os.NewFile(uintptr(handle), path)
+	locked, err := lockfile.TryLock(lock, lockfile.Exclusive)
+	if err != nil {
+		return nil, errors.Join(err, lock.Close())
+	}
+	if !locked {
+		return nil, errors.Join(errSetupRunning, lock.Close())
+	}
+	return lock, nil
+}
+
+func verifySetupLock(handle windows.Handle, permissions *windows.SECURITY_DESCRIPTOR) error {
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
+		return err
+	}
+	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DIRECTORY) != 0 || info.NumberOfLinks != 1 {
+		return errors.New("the installer lock must be a regular file with one link")
+	}
+	// CreateFile applies the security descriptor only when it creates a file.
+	actual, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	if !protectedacl.Matches(actual, permissions) {
+		return errors.New("the installer lock must be owned by Administrators and grant access only to SYSTEM and Administrators")
+	}
+	return nil
+}
+
+func releaseSetupLock(lock *os.File) error {
+	return errors.Join(lockfile.Unlock(lock), lock.Close())
+}
+
+type setupRemovalState byte
+
+const (
+	removalUnconfirmed setupRemovalState = iota
+	removalComplete
+)
+
+func writeRemovalState(lock *os.File, state setupRemovalState) error {
+	_, err := lock.WriteAt([]byte{byte(state)}, 0)
+	return err
+}
+
+func finishRemoval(lock *os.File, setupErr error) error {
+	if setupErr == nil {
+		if err := writeRemovalState(lock, removalComplete); err != nil {
+			return errors.Join(err, releaseSetupLock(lock))
+		}
+		return removeLauncherDirectory(lock)
+	}
+	if !errors.Is(setupErr, errNotInstalled) {
+		return errors.Join(setupErr, releaseSetupLock(lock))
+	}
+	// An earlier removal may have finished service and package cleanup but
+	// failed to delete the lock. Verify the remainder while holding that lock.
+	onlyLock, err := launcherContainsOnlyLock(lock)
+	if err != nil || !onlyLock {
+		return errors.Join(setupErr, err, releaseSetupLock(lock))
+	}
+	var state [2]byte
+	n, err := lock.ReadAt(state[:], 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return errors.Join(setupErr, err, releaseSetupLock(lock))
+	}
+	err = removeLauncherDirectory(lock)
+	if n == 1 && setupRemovalState(state[0]) == removalComplete {
+		return err
+	}
+	return errors.Join(setupErr, err)
+}
+
+func launcherContainsOnlyLock(lock *os.File) (bool, error) {
+	entries, err := os.ReadDir(filepath.Dir(lock.Name()))
+	if err != nil || len(entries) != 1 || !strings.EqualFold(entries[0].Name(), service.InstallerLockName) {
+		return false, err
+	}
+	entry, err := entries[0].Info()
+	if err != nil || !entry.Mode().IsRegular() {
+		return false, err
+	}
+	lockedFile, err := lock.Stat()
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(entry, lockedFile), nil
+}
+
+func removeLauncherDirectory(lock *os.File) error {
+	if err := releaseSetupLock(lock); err != nil {
+		return err
+	}
+	// The lock handle does not share delete access. If another setup opens
+	// the file after release, leave its lock and directory in place.
+	if err := os.Remove(lock.Name()); errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		return fmt.Errorf("%w: %w", errSetupRunning, err)
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(filepath.Dir(lock.Name())); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func (s *setup) checkRemovalTarget() error {
+	if _, err := os.Lstat(s.dir); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	// With no launcher directory, check whether a service needs removal before
+	// creating one. Inspect the service configuration only after taking the lock.
+	serv, err := s.manager.OpenService(service.Name)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return errNotInstalled
+	}
+	if err != nil {
+		return err
+	}
+	return serv.Close()
+}
+
+func (s *setup) runLocked(lock *os.File, remove bool) error {
 	if err := s.inspect(); err != nil {
 		return err
 	}
 	if s.existing != nil {
 		defer s.existing.Close()
 	}
-	remove := action == "--uninstall"
 	if remove && s.existing == nil {
-		return errors.New("The OwnSand service is not installed")
+		return errNotInstalled
 	}
-	if err := service.CreateLauncherDirectory(s.dir); err != nil {
+	// A setup that acts on the installation supersedes earlier removal state.
+	if err := writeRemovalState(lock, removalUnconfirmed); err != nil {
 		return err
 	}
 	// Extract only the signed setup's embedded agent to a private location.
@@ -149,10 +315,7 @@ func run() error {
 		if err := s.remove(); err != nil {
 			return err
 		}
-		if err := os.RemoveAll(scratch); err != nil {
-			return err
-		}
-		return os.Remove(s.dir)
+		return os.RemoveAll(scratch)
 	}
 	return s.install()
 }
@@ -434,6 +597,9 @@ func (s *setup) remove() (err error) {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
+		if name == service.InstallerLockName {
+			continue
+		}
 		// The private launcher directory holds only service payloads and setup files.
 		if entry.Type().IsRegular() && (name == "package-state-dir" || service.IsServiceFile(name) || notices[name] != nil) {
 			if err := os.Remove(filepath.Join(s.dir, name)); err != nil {
