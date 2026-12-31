@@ -279,7 +279,7 @@
   "chat.composer.stop": "Parar",
   "chat.composer.sendAndResume": "Enviar e retomar",
   "chat.composer.send": "Enviar",
-  "chat.composer.queued": "Mensagens na fila ({count})",
+  "chat.composer.accepted": "Mensagem aceita",
   "chat.ended.error": "Digite a primeira mensagem da nova sessão.",
   "chat.ended.label": "Sessão encerrada",
   "chat.ended.title": "A sessão foi encerrada",

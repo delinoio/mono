@@ -137,6 +137,8 @@ export type ChatItem =
 /** The chat items and the agent state that the transcript describes. */
 export interface Transcript {
   items: ChatItem[];
+  /** The first user text chunk after each turn boundary. */
+  promptStarts: { sequence: bigint; text: string }[];
   /** The latest activity that the bridge reported. */
   activity: AgentActivity;
   currentModeId: string;
@@ -203,6 +205,7 @@ export function buildTranscript(
   const permissions = new Map<string, PermissionItem>();
   const result: Transcript = {
     items,
+    promptStarts: [],
     activity: AgentActivity.UNSPECIFIED,
     currentModeId: "",
     availableModes: [],
@@ -248,6 +251,7 @@ export function buildTranscript(
     toolCalls.set(update.toolCallId, next);
   };
   let previous: bigint | undefined;
+  let awaitingPrompt = true;
   for (const event of sorted) {
     if (event.sequence === previous) continue;
     previous = event.sequence;
@@ -258,6 +262,16 @@ export function buildTranscript(
       case "userMessageChunk":
       case "agentMessageChunk":
       case "agentThoughtChunk": {
+        if (e.case === "userMessageChunk" && awaitingPrompt) {
+          awaitingPrompt = false;
+          const block = e.value.content?.block;
+          if (block?.case === "text") {
+            result.promptStarts.push({
+              sequence: event.sequence,
+              text: block.value,
+            });
+          }
+        }
         const kind =
           e.case === "userMessageChunk"
             ? ChatItemKind.UserMessage
@@ -366,6 +380,7 @@ export function buildTranscript(
         break;
       }
       case "turnEnded":
+        awaitingPrompt = true;
         items.push({
           kind: ChatItemKind.TurnEnded,
           key,
@@ -409,7 +424,10 @@ export function buildTranscript(
         // sequence but leaves the last known activity in effect. Replacing
         // that activity would end a running turn in the console, and with it
         // the Stop button, while the session still runs.
-        if (isKnownActivity(e.value.state)) result.activity = e.value.state;
+        if (isKnownActivity(e.value.state)) {
+          result.activity = e.value.state;
+          awaitingPrompt = e.value.state === AgentActivity.IDLE;
+        }
         break;
       case "bridgeError":
         if (INSTALL_FAILURES.has(e.value.kind)) {
@@ -447,6 +465,9 @@ export function buildTranscript(
         });
         break;
       case "hello":
+        // Agents can replay their history during startup. The bridge can
+        // start another prompt once it has reported readiness.
+        awaitingPrompt = false;
         // A hello starts a new bridge process. The collector drops the
         // requests that the previous process left open, so the API rejects an
         // answer to them: close each one as cancelled instead of leaving its
@@ -469,10 +490,11 @@ export function buildTranscript(
         }
         break;
       case "agentReady":
+        awaitingPrompt = true;
+        break;
       case "inputAccepted":
       case undefined:
-        // agent_ready and input_accepted carry no chat content. An unknown case
-        // of a newer protocol minor keeps its sequence and shows nothing.
+        // These cases keep their sequence and show no chat content.
         break;
     }
   }
