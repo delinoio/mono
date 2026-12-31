@@ -8,10 +8,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -28,7 +30,7 @@ func TestWindowsReadSnapshotCleanupDenial(t *testing.T) {
 		{name: "denial first", held: "z-held", deny: "a-denied"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			requireReadCleanupDenyEnforced(t)
+			disableWindowsFixtureBackupPrivileges(t)
 			state := t.TempDir()
 			old := filepath.Join(state, "reads", "snapshots-old")
 			nested := filepath.Join(old, "nested")
@@ -43,6 +45,7 @@ func TestWindowsReadSnapshotCleanupDenial(t *testing.T) {
 			if tc.held != "" {
 				held = holdReadStartupFile(t, filepath.Join(nested, tc.held))
 			}
+			lock := prepareReadCleanupFixture(t, state)
 			restore := denyReadCleanupDeletion(t, denied)
 			if held != nil {
 				if err := os.Remove(held.Name()); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
@@ -52,7 +55,7 @@ func TestWindowsReadSnapshotCleanupDenial(t *testing.T) {
 
 			var logs bytes.Buffer
 			cfg := Config{StateDir: state, Logger: slog.New(slog.NewJSONHandler(&logs, nil))}
-			assertReadStartupCleanupFailure(t, cfg, windows.ERROR_ACCESS_DENIED, "snapshots-old")
+			assertPreparedReadCleanupFailure(t, lock, cfg.Logger, windows.ERROR_ACCESS_DENIED, "snapshots-old")
 			if logs.Len() != 0 {
 				t.Fatalf("unexpected warning on fatal cleanup: %s", &logs)
 			}
@@ -78,7 +81,7 @@ func TestWindowsReadSnapshotCleanupRootDenial(t *testing.T) {
 		{name: "root with held snapshot", heldFile: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			requireReadCleanupDenyEnforced(t)
+			disableWindowsFixtureBackupPrivileges(t)
 			state := t.TempDir()
 			root := filepath.Join(state, "reads")
 			if err := os.Mkdir(root, 0o700); err != nil {
@@ -90,10 +93,11 @@ func TestWindowsReadSnapshotCleanupRootDenial(t *testing.T) {
 				held = holdReadStartupFile(t, filepath.Join(root, "snapshots-old", "held"))
 				entries = []string{"snapshots-old"}
 			}
+			lock := prepareReadCleanupFixture(t, state)
 			restore := denyReadCleanupDeletion(t, root)
 
 			cfg := Config{StateDir: state}
-			assertReadStartupCleanupFailure(t, cfg, windows.ERROR_ACCESS_DENIED, entries...)
+			assertPreparedReadCleanupFailure(t, lock, slog.Default(), windows.ERROR_ACCESS_DENIED, entries...)
 			if held != nil {
 				if err := held.Close(); err != nil {
 					t.Fatal(err)
@@ -105,26 +109,59 @@ func TestWindowsReadSnapshotCleanupRootDenial(t *testing.T) {
 	}
 }
 
-func requireReadCleanupDenyEnforced(t *testing.T) {
+func disableWindowsFixtureBackupPrivileges(t *testing.T) {
 	t.Helper()
-	probeDir := t.TempDir()
-	probe := filepath.Join(probeDir, "deny-probe")
-	if err := os.WriteFile(probe, []byte("probe"), 0o600); err != nil {
+	// Windows directory operations can request backup intent. Test ordinary
+	// DACL enforcement even if the runner has backup or restore privileges.
+	runtime.LockOSThread()
+	t.Cleanup(runtime.UnlockOSThread)
+	if err := windows.ImpersonateSelf(windows.SecurityImpersonation); err != nil {
 		t.Fatal(err)
 	}
-	restoreParent := denyReadCleanupAccess(t, probeDir, 0x40)
-	restoreEntry := denyReadCleanupAccess(t, probe, windows.DELETE)
-	err := os.Remove(probe)
-	restoreEntry()
-	restoreParent()
-	if err == nil {
-		// Elevated runner tokens can bypass this DACL deny. Remove this skip
-		// when a non-bypassing Windows fixture is available.
-		t.Skip("current Windows token bypasses the deny DACL; cannot verify native deletion denial")
+	t.Cleanup(func() {
+		if err := windows.RevertToSelf(); err != nil {
+			t.Error(err)
+		}
+	})
+	var token windows.Token
+	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_ADJUST_PRIVILEGES, true, &token); err != nil {
+		t.Fatal(err)
 	}
-	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-		t.Fatalf("deny ACL probe: %v, want ERROR_ACCESS_DENIED (%d)", err, windows.ERROR_ACCESS_DENIED)
+	defer token.Close()
+	for _, name := range []string{"SeBackupPrivilege", "SeRestorePrivilege"} {
+		var id windows.LUID
+		if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr(name), &id); err != nil {
+			t.Fatal(err)
+		}
+		disabled := windows.Tokenprivileges{PrivilegeCount: 1, Privileges: [1]windows.LUIDAndAttributes{{Luid: id}}}
+		if err := windows.AdjustTokenPrivileges(token, false, &disabled, 0, nil, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
+}
+
+func prepareReadCleanupFixture(t *testing.T, state string) *stateLock {
+	t.Helper()
+	lock, err := lockStateDir(state)
+	if err != nil {
+		t.Fatalf("prepare state for cleanup: %v", err)
+	}
+	t.Cleanup(lock.release)
+	return lock
+}
+
+func assertPreparedReadCleanupFailure(t *testing.T, lock *stateLock, logger *slog.Logger, cause error, wantEntries ...string) {
+	t.Helper()
+	// Install the denial after state preparation. This is the same cleanup
+	// stage that New runs with the lock held.
+	defer lock.release()
+	root := filepath.Join(lock.dir, "reads")
+	reads, err := newReadManager(root, time.Now, logger)
+	if reads != nil {
+		reads.close(readCloseGrace)
+		t.Fatal("read manager started despite a fatal cleanup error")
+	}
+	assertReadCleanupFailure(t, root, err, cause, wantEntries...)
 }
 
 func TestWindowsReadSnapshotCleanupKeepsJunctionTarget(t *testing.T) {
@@ -249,10 +286,22 @@ func assertReadStartupCleanupFailure(t *testing.T, cfg Config, cause error, want
 	if !errors.Is(err, cause) || srv != nil {
 		t.Fatalf("start: server returned = %t, error = %v, want %v", srv != nil, err, cause)
 	}
+	assertReadCleanupFailure(t, filepath.Join(cfg.StateDir, "reads"), err, cause, wantEntries...)
+	lock, err := lockStateDir(cfg.StateDir)
+	if err != nil {
+		t.Fatalf("take state lock after failed start: %v", err)
+	}
+	lock.release()
+}
+
+func assertReadCleanupFailure(t *testing.T, root string, err, cause error, wantEntries ...string) {
+	t.Helper()
+	if !errors.Is(err, cause) {
+		t.Fatalf("cleanup error = %v, want %v", err, cause)
+	}
 	if want := "guest: clear read snapshots: " + cause.Error(); err.Error() != want {
 		t.Errorf("startup error = %q, want %q", err, want)
 	}
-	root := filepath.Join(cfg.StateDir, "reads")
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		t.Fatal(err)
@@ -264,11 +313,6 @@ func assertReadStartupCleanupFailure(t *testing.T, cfg Config, cause error, want
 	if !slices.Equal(names, wantEntries) {
 		t.Fatalf("reads after failed start: %v, want %v", names, wantEntries)
 	}
-	lock, err := lockStateDir(cfg.StateDir)
-	if err != nil {
-		t.Fatalf("take state lock after failed start: %v", err)
-	}
-	lock.release()
 }
 
 func startAfterReadCleanupFailure(t *testing.T, cfg Config, old string) {
@@ -323,6 +367,9 @@ func denyReadCleanupAccess(t *testing.T, path string, access windows.ACCESS_MASK
 	if err != nil {
 		t.Fatal(err)
 	}
+	var pins runtime.Pinner
+	pins.Pin(user.User.Sid)
+	defer pins.Unpin()
 	acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
 		AccessPermissions: access,
 		AccessMode:        windows.DENY_ACCESS,

@@ -125,6 +125,9 @@ func TestWindowsStateRejectsJunctionRoot(t *testing.T) {
 
 func TestWindowsStateRepairsUnreadableReadMarker(t *testing.T) {
 	t.Parallel()
+	// The standard library can open files with backup intent. Exercise the
+	// marker's ordinary read permissions before and after repair.
+	disableWindowsFixtureBackupPrivileges(t)
 	state := t.TempDir()
 	markers := &readManager{idDir: filepath.Join(state, readIDDirName)}
 	if err := os.Mkdir(markers.idDir, 0o700); err != nil {
