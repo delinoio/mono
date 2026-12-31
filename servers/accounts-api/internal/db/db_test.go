@@ -46,18 +46,6 @@ func TestOpenRejectsMalformedURLWithoutEchoingIt(t *testing.T) {
 	}
 }
 
-func TestOpenSucceedsWithUnreachableDatabase(t *testing.T) {
-	// Skip pgx service lookup so the fixture does not require a local service file.
-	t.Setenv("PGSERVICE", "")
-
-	// Verify that Open creates the pool even when the loopback port refuses connections.
-	d, err := db.Open(context.Background(), "postgres://user@127.0.0.1:1/none?connect_timeout=1")
-	if err != nil {
-		t.Fatalf("Open() error = %v", err)
-	}
-	d.Close()
-}
-
 func TestOpenRejectsNonPositiveHealthCheckPeriod(t *testing.T) {
 	// Skip pgx service lookup so the fixture does not require a local service file.
 	t.Setenv("PGSERVICE", "")
@@ -87,8 +75,10 @@ func TestOpenRejectsNonPositiveHealthCheckPeriod(t *testing.T) {
 }
 
 func TestOpenKeepsPositiveAndDefaultHealthCheckPeriod(t *testing.T) {
+	// Skip pgx service lookup so the fixture does not require a local service file.
 	t.Setenv("PGSERVICE", "")
 
+	// Verify that Open creates the pool even when the loopback port refuses connections.
 	for _, params := range []string{"", "&pool_health_check_period=30s"} {
 		d, err := db.Open(context.Background(), "postgres://user@127.0.0.1:1/none?connect_timeout=1"+params)
 		if err != nil {
