@@ -1536,6 +1536,49 @@ test("retries only the paused instance of a repeated step, retaining its attempt
   );
 });
 
+test("announces a repeated failure once across the run, steps and attempts", async () => {
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.PAUSED,
+        error: "runner quota exceeded",
+        steps: [
+          {
+            stepId: "first",
+            name: "First",
+            kind: Kind.COMMAND,
+            status: Status.PAUSED,
+            error: "runner quota exceeded",
+            attempts: [
+              { attemptId: "first-1", error: "runner quota exceeded" },
+            ],
+          },
+          {
+            stepId: "second",
+            name: "Second",
+            kind: Kind.COMMAND,
+            status: Status.PAUSED,
+            error: "runner quota exceeded",
+            attempts: [
+              { attemptId: "second-1", error: "runner quota exceeded" },
+            ],
+          },
+        ],
+      },
+    }),
+  });
+  await screen.findByText("First");
+  const alerts = screen.getAllByRole("alert");
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0].textContent).toBe("runner quota exceeded");
+  const failures = screen.getAllByText("runner quota exceeded");
+  expect(failures).toHaveLength(5);
+  expect(
+    failures.filter((failure) => failure.getAttribute("role") === "alert"),
+  ).toHaveLength(1);
+});
+
 test("shows the entire proposed batch before approval and sends JSON only to the requested event", async () => {
   const actions: InterveneRequest[] = [];
   mount(<Timeline runId="run" />, {
