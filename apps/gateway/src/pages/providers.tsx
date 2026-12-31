@@ -111,8 +111,14 @@ export function ProvidersPage({
   for (const row of rows) {
     const models = asRecord(row.Models);
     for (const health of Object.values(models)) {
+      const entry = asRecord(health);
+      const hasObservations =
+        (typeof entry.Attempts === "number" && entry.Attempts > 0) ||
+        !isZeroTime(entry.LastObserved) ||
+        typeof entry.SuccessRate === "number";
+      if (!hasObservations) continue;
       observedModels++;
-      const status = String(asRecord(health).Status ?? "").toLowerCase();
+      const status = String(entry.Status ?? "").toLowerCase();
       if (status === "healthy") healthyModels++;
       else if (status === "stale" || status === "unhealthy") staleOrBad++;
     }
