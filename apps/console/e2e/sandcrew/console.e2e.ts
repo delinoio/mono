@@ -3940,6 +3940,134 @@ describe("settings", () => {
     ).toBeVisible();
   });
 
+  test("shows the full push subscription origin at 320 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const origin = "https://updates.push.services.mozilla.com";
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/settings");
+    // Stub the permission and the push service, as in the opt-in test.
+    await browser.evaluate((endpoint) => {
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value:
+          "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0",
+      });
+      Object.defineProperty(Notification, "permission", {
+        configurable: true,
+        value: "granted",
+      });
+      Notification.requestPermission = async () => "granted";
+      PushManager.prototype.getSubscription = async () => null;
+      PushManager.prototype.subscribe = async () =>
+        ({
+          endpoint,
+          options: { userVisibleOnly: true },
+          getKey: (name: string) =>
+            new Uint8Array(name === "auth" ? 16 : 65).buffer,
+          unsubscribe: async () => true,
+        }) as PushSubscription;
+      return null;
+    }, `${origin}/send/e2e`);
+    // Open the settings again without a page load, so they read the stubs.
+    await screen.getByRole("link", "Sessions").tap();
+    await screen.getByRole("link", "Settings").tap();
+
+    await screen
+      .getByRole("button", "Turn on notifications on this browser")
+      .tap();
+    const list = screen.getByRole("list", "Notification subscriptions");
+    await expect(list).toContainText("Firefox on Linux");
+    await expect(list).toContainText(origin);
+
+    await browser.setViewport({ width: 320, height: 960 });
+    await waitForCompactTopBar(browser);
+    await list.scrollIntoView();
+    const layout = await browser.evaluate((expectedOrigin) => {
+      const list = document.querySelector(
+        '[aria-label="Notification subscriptions"]',
+      );
+      const row = list?.querySelector(".list-row");
+      const main = row?.querySelector(".list-main");
+      const details = main?.querySelector(".notification-origin");
+      if (!list || !row || !main || !details) {
+        throw new Error("Subscription origin not shown in the row details");
+      }
+      if (!details.textContent?.includes(expectedOrigin)) {
+        throw new Error("Unexpected subscription origin in the row details");
+      }
+      const mainBounds = main.getBoundingClientRect();
+      const listBounds = list.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(details);
+      const lines = Array.from(range.getClientRects());
+      return {
+        viewport: window.innerWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
+        listOverflow: list.scrollWidth - list.clientWidth,
+        mainOverflow: main.scrollWidth - main.clientWidth,
+        lineCount: lines.length,
+        linesInsideMain: lines.every(
+          (line) =>
+            line.left >= mainBounds.left - 0.5 &&
+            line.right <= mainBounds.right + 0.5,
+        ),
+        linesInsideList: lines.every(
+          (line) =>
+            line.left >= listBounds.left - 0.5 &&
+            line.right <= listBounds.right + 0.5,
+        ),
+      };
+    }, origin);
+    expect(layout.viewport).toBe(320);
+    expect(layout.pageOverflow).toBeLessThanOrEqual(0);
+    expect(layout.listOverflow).toBeLessThanOrEqual(0);
+    expect(layout.mainOverflow).toBeLessThanOrEqual(0);
+    expect(layout.lineCount).toBeGreaterThan(1);
+    expect(layout.linesInsideMain).toBe(true);
+    expect(layout.linesInsideList).toBe(true);
+    await app.screenshot("push-subscription-origin-320px");
+
+    await list
+      .getByRole("button", { name: /^Turn off notifications for Firefox/ })
+      .tap();
+    const dialog = screen.getByRole("alertdialog");
+    await expect(dialog).toContainText(origin);
+    await settleTransitions(browser);
+    const dialogLayout = await browser.evaluate((expectedOrigin) => {
+      const dialog = document.querySelector('[role="alertdialog"]');
+      const details = dialog?.querySelector(".notification-origin");
+      if (!dialog || !details) {
+        throw new Error("Subscription origin not shown in the confirmation");
+      }
+      if (!details.textContent?.includes(expectedOrigin)) {
+        throw new Error("Unexpected confirmation origin");
+      }
+      const dialogBounds = dialog.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(details);
+      const lines = Array.from(range.getClientRects());
+      return {
+        dialogOverflow: dialog.scrollWidth - dialog.clientWidth,
+        lineCount: lines.length,
+        linesInsideDialog: lines.every(
+          (line) =>
+            line.left >= dialogBounds.left - 0.5 &&
+            line.right <= dialogBounds.right + 0.5,
+        ),
+      };
+    }, origin);
+    expect(dialogLayout.dialogOverflow).toBeLessThanOrEqual(0);
+    expect(dialogLayout.lineCount).toBeGreaterThan(1);
+    expect(dialogLayout.linesInsideDialog).toBe(true);
+    await app.screenshot("push-subscription-origin-dialog-320px");
+    await dialog.getByRole("button", { name: "Cancel" }).tap();
+    await waitForDialogExit(browser);
+  });
+
   test("shows members that only owners and admins change organization settings", async ({
     app,
     screen,
