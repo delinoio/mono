@@ -1497,6 +1497,59 @@ test("retries only the paused instance of a repeated step, retaining its attempt
   );
 });
 
+test("keeps interleaved operations of one parallel group in a single section", async () => {
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.RUNNING,
+        steps: [
+          {
+            stepId: "manager",
+            kind: Kind.MANAGER,
+            name: "Plan",
+            status: Status.SUCCEEDED,
+          },
+          {
+            stepId: "first-a",
+            name: "First A",
+            kind: Kind.COMMAND,
+            status: Status.SUCCEEDED,
+            parentId: "manager",
+            groupId: "manager/first",
+          },
+          {
+            stepId: "second",
+            name: "Second",
+            kind: Kind.COMMAND,
+            status: Status.SUCCEEDED,
+            parentId: "manager",
+            groupId: "manager/second",
+          },
+          {
+            stepId: "first-b",
+            name: "First B",
+            kind: Kind.COMMAND,
+            status: Status.SUCCEEDED,
+            parentId: "manager",
+            groupId: "manager/first",
+          },
+        ],
+      },
+    }),
+  });
+  const summaries = await screen.findAllByText(/^Parallel group/);
+  expect(summaries).toHaveLength(2);
+  const first = summaries[0].closest("details");
+  const second = summaries[1].closest("details");
+  expect(first).not.toBeNull();
+  expect(second).not.toBeNull();
+  expect(within(first!).getByText("First A")).toBeTruthy();
+  expect(within(first!).getByText("First B")).toBeTruthy();
+  expect(within(first!).queryByText("Second")).toBeNull();
+  expect(within(second!).getByText("Second")).toBeTruthy();
+});
+
 test("shows the entire proposed batch before approval and sends JSON only to the requested event", async () => {
   const actions: InterveneRequest[] = [];
   mount(<Timeline runId="run" />, {
