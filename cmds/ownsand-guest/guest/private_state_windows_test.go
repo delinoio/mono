@@ -3,11 +3,13 @@
 package guest
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -109,6 +111,46 @@ func TestWindowsStateRejectsJunctionRoot(t *testing.T) {
 	}
 }
 
+func TestWindowsStateRepairsUnreadableReadMarker(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	markers := &readManager{idDir: filepath.Join(state, readIDDirName)}
+	if err := os.Mkdir(markers.idDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := markers.readIDMarker("old")
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	denyReadCleanupAccess(t, marker, windows.FILE_READ_DATA)
+	if _, err := os.ReadFile(marker); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("read fixture before startup = %v, want access denied", err)
+	}
+	id, err := identityOfPath(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := newHarness(t, func(cfg *Config) { cfg.StateDir = state })
+	if got, err := identityOfPath(marker); err != nil || got != id {
+		t.Fatalf("marker identity = %v, %v, want %v", got, err, id)
+	}
+	if _, err := os.ReadFile(marker); err != nil {
+		t.Fatalf("read repaired marker: %v", err)
+	}
+	assertPrivateWindowsStateACL(t, marker, false, false)
+	h.clock.Advance(inheritedMarkerRetention - time.Second)
+	h.srv.Sweep()
+	if !exists(t, marker) {
+		t.Fatal("inherited marker expired before the retention period")
+	}
+	h.clock.Advance(time.Second)
+	h.srv.Sweep()
+	if exists(t, marker) {
+		t.Fatal("inherited marker was not retired after retention")
+	}
+}
+
 func TestWindowsStateRejectsForeignOwners(t *testing.T) {
 	t.Parallel()
 	if !windows.GetCurrentProcessToken().IsElevated() {
@@ -129,25 +171,57 @@ func TestWindowsStateRejectsForeignOwners(t *testing.T) {
 		}
 	})
 	t.Run("record", func(t *testing.T) {
-		dir := t.TempDir()
-		writes := filepath.Join(dir, "writes")
-		if err := os.Mkdir(writes, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		record := filepath.Join(writes, "foreign.json")
-		if err := os.WriteFile(record, []byte("{}"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		h := newHarness(t, nil)
+		target, partial := startPartialWrite(t, h)
+		record := h.srv.writes.recordPath(partial.GetWriteId())
+		staging := tempPath(target, partial.GetWriteId())
+		denyReadCleanupAccess(t, record, windows.FILE_READ_DATA)
 		setWindowsForeignOwner(t, record)
-		// Exercise preparation directly so recovery cannot satisfy the
-		// assertion by discarding the empty fixture record itself.
-		lock, err := lockStateDir(dir)
-		if err != nil {
+
+		h = restart(t, h, nil)
+		if exists(t, record) {
+			t.Fatal("foreign-owned record survived startup")
+		}
+		h.clock.Advance(OperationRetention)
+		h.srv.Sweep()
+		if !exists(t, staging) {
+			t.Fatal("sweep removed staging after discarding its foreign-owned record")
+		}
+		if got, err := os.ReadFile(target); err != nil || string(got) != "old" {
+			t.Fatalf("destination contents = %q, %v", got, err)
+		}
+	})
+	t.Run("unknown marker owner", func(t *testing.T) {
+		dir := t.TempDir()
+		markers := filepath.Join(dir, readIDDirName)
+		if err := os.Mkdir(markers, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		defer lock.release()
-		if exists(t, record) {
-			t.Fatal("foreign-owned record survived state preparation")
+		marker := filepath.Join(markers, "existing")
+		if err := os.WriteFile(marker, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		setWindowsForeignOwner(t, marker)
+		restore := denyReadCleanupAccess(t, marker, windows.READ_CONTROL)
+		srv, err := New(Config{StateDir: dir})
+		if err == nil {
+			srv.Close()
+			t.Fatal("helper started with an unverified marker")
+		}
+		if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			t.Fatalf("start with unverified marker = %v, want access denied", err)
+		}
+		if !exists(t, marker) {
+			t.Fatal("helper removed the marker without verifying its owner")
+		}
+		restore()
+		srv, err = New(Config{StateDir: dir})
+		if err != nil {
+			t.Fatalf("start after restoring metadata access: %v", err)
+		}
+		defer srv.Close()
+		if exists(t, marker) {
+			t.Fatal("marker still exists after its owner could be verified")
 		}
 	})
 }

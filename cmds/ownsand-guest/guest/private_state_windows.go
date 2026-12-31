@@ -16,9 +16,7 @@ import (
 )
 
 const (
-	// Include data access so Windows enforces the share mode while the
-	// handle pins the name. Metadata-only opens do not pin it.
-	inspectStateEntry uint32 = windows.FILE_READ_DATA | windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL
+	inspectStateEntry uint32 = windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL
 	shareStateEntry          = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE
 )
 
@@ -60,6 +58,8 @@ func lockStateDir(dir string) (*stateLock, error) {
 		switch name {
 		case "reads":
 			kind = stateReadSnapshots
+		case readIDDirName:
+			kind = stateReadMarkers
 		case "write-reservations":
 			kind = stateReservationWorkspace
 		}
@@ -164,7 +164,7 @@ func (s *privateState) descriptor(control, inheritance string) (*windows.SECURIT
 
 func (s *privateState) openRoot(dir string, name *uint16, descriptor *windows.SECURITY_DESCRIPTOR) error {
 	open := func() (windows.Handle, error) {
-		return windows.CreateFile(name, inspectStateEntry|windows.WRITE_DAC, windows.FILE_SHARE_READ, nil,
+		return windows.CreateFile(name, inspectStateEntry|windows.FILE_LIST_DIRECTORY|windows.WRITE_DAC, windows.FILE_SHARE_READ, nil,
 			windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	}
 	h, err := open()
@@ -240,6 +240,7 @@ const (
 	stateReadSnapshots
 	stateSnapshotRoot
 	stateSnapshotEntry
+	stateReadMarkers
 )
 
 func (kind stateEntryKind) child(name string) stateEntryKind {
@@ -250,6 +251,8 @@ func (kind stateEntryKind) child(name string) stateEntryKind {
 		}
 	case stateSnapshotRoot, stateSnapshotEntry:
 		return stateSnapshotEntry
+	case stateReadMarkers:
+		return stateReadMarkers
 	}
 	return stateTree
 }
@@ -260,14 +263,16 @@ func (s *privateState) prepareEntry(parent windows.Handle, name string, kind sta
 		return nil
 	}
 	if err != nil {
-		return err
+		// An entry whose owner cannot be inspected may still be trusted.
+		// Keep it and stop before recovery can consume it.
+		return fmt.Errorf("inspect state entry: %w", err)
 	}
 	reject := isStateReparsePoint(info) || (!isStateDirectory(info) && info.NumberOfLinks != 1)
 	if !reject {
 		owner, err := stateEntryOwner(h)
 		if err != nil {
 			windows.CloseHandle(h)
-			return err
+			return fmt.Errorf("inspect state entry owner: %w", err)
 		}
 		reject = !s.trusts(owner)
 	}
@@ -308,36 +313,54 @@ func (s *privateState) repairStateChild(parent windows.Handle, name string, kind
 	if err != nil || (matches && (kind == stateFile || !isStateDirectory(info))) {
 		return err
 	}
-	// Keep the checked object pinned and deny open writers during repair.
-	target, current, err := openStateChild(parent, name, inspectStateEntry|windows.WRITE_DAC, windows.FILE_SHARE_READ)
+	access := inspectStateEntry | windows.WRITE_DAC
+	if kind != stateReadMarkers || isStateDirectory(info) {
+		// Data access enforces sharing and lets us enumerate directories.
+		access |= windows.FILE_READ_DATA
+	}
+	// Startup only needs marker metadata. Recheck the identity and owner
+	// before repair because a metadata-only handle does not pin the name.
+	target, current, err := openStateChild(parent, name, access, windows.FILE_SHARE_READ)
 	if err != nil {
+		return err
+	}
+	err = s.repairStateACL(target, info, current, descriptor, matches)
+	if err != nil || !isStateDirectory(info) || kind == stateFile {
+		windows.CloseHandle(target)
 		return err
 	}
 	f := os.NewFile(uintptr(target), name)
 	defer f.Close()
-	if isStateReparsePoint(current) || (!isStateDirectory(current) && current.NumberOfLinks != 1) {
-		return errors.New("state entry changed during ACL repair")
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return pathFree(err)
 	}
-	if !matches {
-		if err := descriptor.SetControl(windows.SE_DACL_AUTO_INHERIT_REQ, windows.SE_DACL_AUTO_INHERIT_REQ); err != nil {
+	for _, child := range names {
+		if err := s.prepareEntry(target, child, kind.child(child)); err != nil {
 			return err
-		}
-		if err := setStateDACL(target, descriptor); err != nil {
-			return err
-		}
-	}
-	if isStateDirectory(info) && kind != stateFile {
-		names, err := f.Readdirnames(-1)
-		if err != nil {
-			return pathFree(err)
-		}
-		for _, child := range names {
-			if err := s.prepareEntry(target, child, kind.child(child)); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
+}
+
+func (s *privateState) repairStateACL(target windows.Handle, before, current windows.ByHandleFileInformation, descriptor *windows.SECURITY_DESCRIPTOR, matches bool) error {
+	if !sameStateEntry(before, current) || (!isStateDirectory(current) && current.NumberOfLinks != 1) {
+		return errors.New("state entry changed during ACL repair")
+	}
+	owner, err := stateEntryOwner(target)
+	if err != nil {
+		return err
+	}
+	if !s.trusts(owner) {
+		return errors.New("state entry owner changed during ACL repair")
+	}
+	if matches {
+		return nil
+	}
+	if err := descriptor.SetControl(windows.SE_DACL_AUTO_INHERIT_REQ, windows.SE_DACL_AUTO_INHERIT_REQ); err != nil {
+		return err
+	}
+	return setStateDACL(target, descriptor)
 }
 
 func openStateChild(parent windows.Handle, name string, access, share uint32) (windows.Handle, windows.ByHandleFileInformation, error) {
@@ -351,9 +374,13 @@ func openStateChild(parent windows.Handle, name string, access, share uint32) (w
 	}
 	attrs := windows.OBJECT_ATTRIBUTES{RootDirectory: parent, ObjectName: objectName, Attributes: windows.OBJ_CASE_INSENSITIVE}
 	attrs.Length = uint32(unsafe.Sizeof(attrs))
+	options := uint32(windows.FILE_OPEN_REPARSE_POINT)
+	if access&windows.FILE_READ_DATA != 0 {
+		access |= windows.SYNCHRONIZE
+		options |= windows.FILE_SYNCHRONOUS_IO_NONALERT
+	}
 	var h windows.Handle
-	err = windows.NtCreateFile(&h, access|windows.SYNCHRONIZE, &attrs, &windows.IO_STATUS_BLOCK{}, nil, 0,
-		share, windows.FILE_OPEN, windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+	err = windows.NtCreateFile(&h, access, &attrs, &windows.IO_STATUS_BLOCK{}, nil, 0, share, windows.FILE_OPEN, options, 0, 0)
 	if err != nil {
 		var status windows.NTStatus
 		if errors.As(err, &status) {
@@ -366,6 +393,12 @@ func openStateChild(parent windows.Handle, name string, access, share uint32) (w
 		return 0, info, err
 	}
 	return h, info, nil
+}
+
+func sameStateEntry(a, b windows.ByHandleFileInformation) bool {
+	const kind = windows.FILE_ATTRIBUTE_DIRECTORY | windows.FILE_ATTRIBUTE_REPARSE_POINT
+	return a.VolumeSerialNumber == b.VolumeSerialNumber && a.FileIndexHigh == b.FileIndexHigh &&
+		a.FileIndexLow == b.FileIndexLow && a.FileAttributes&kind == b.FileAttributes&kind
 }
 
 func isStateDirectory(info windows.ByHandleFileInformation) bool {
@@ -386,31 +419,48 @@ func stateEntryOwner(h windows.Handle) (*windows.SID, error) {
 }
 
 func removeStateChild(parent windows.Handle, name string, expected *windows.ByHandleFileInformation) error {
-	h, info, err := openStateChild(parent, name, windows.DELETE|windows.FILE_READ_ATTRIBUTES|windows.FILE_READ_DATA, windows.FILE_SHARE_READ)
+	h, info, err := openStateChild(parent, name, windows.DELETE|windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ)
 	if err != nil {
 		return err
 	}
-	f := os.NewFile(uintptr(h), name)
-	defer f.Close()
-	if expected != nil && (info.VolumeSerialNumber != expected.VolumeSerialNumber ||
-		info.FileIndexHigh != expected.FileIndexHigh || info.FileIndexLow != expected.FileIndexLow) {
+	defer windows.CloseHandle(h)
+	if expected != nil && !sameStateEntry(*expected, info) {
 		return errors.New("state entry changed before removal")
 	}
 	if isStateDirectory(info) && !isStateReparsePoint(info) {
-		names, err := f.Readdirnames(-1)
-		if err != nil {
-			return pathFree(err)
-		}
-		for _, child := range names {
-			if err := removeStateChild(h, child, nil); err != nil {
-				return err
-			}
+		if err := removeStateChildContents(parent, name, info); err != nil {
+			return err
 		}
 	}
 	// Unlink only this name, including for read-only hard links. Clearing
 	// attributes before deletion would also change the other names.
 	flags := uint32(windows.FILE_DISPOSITION_DELETE | windows.FILE_DISPOSITION_POSIX_SEMANTICS | windows.FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE)
 	return windows.SetFileInformationByHandle(h, windows.FileDispositionInfoEx, (*byte)(unsafe.Pointer(&flags)), uint32(unsafe.Sizeof(flags)))
+}
+
+func removeStateChildContents(parent windows.Handle, name string, expected windows.ByHandleFileInformation) error {
+	// The caller already holds DELETE access. Share it while enumerating
+	// the verified directory so we can remove the contents first.
+	h, info, err := openStateChild(parent, name, windows.FILE_LIST_DIRECTORY|windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(h), name)
+	defer f.Close()
+	if !sameStateEntry(expected, info) {
+		return errors.New("state directory changed before removal")
+	}
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return pathFree(err)
+	}
+	for _, child := range names {
+		if err := removeStateChild(h, child, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func setStateDACL(h windows.Handle, sd *windows.SECURITY_DESCRIPTOR) error {
