@@ -94,6 +94,7 @@ import { ChatItemKind, type PermissionItem } from "./transcript.ts";
 import {
   createMockTransport,
   MOCK_IDS,
+  MOCK_OTHER_USER,
   MOCK_USER,
   type MockTransportOptions,
   SESSION_LIMIT_MESSAGE,
@@ -1261,10 +1262,55 @@ describe("session list", () => {
         within(list).getByText("Refactor the billing module"),
       ).toBeTruthy(),
     );
-    expect(within(list).getAllByText(/Another member/).length).toBeGreaterThan(
-      0,
-    );
+    expect(
+      within(list).getAllByText(new RegExp(MOCK_OTHER_USER)).length,
+    ).toBeGreaterThan(0);
     expect(window.localStorage.getItem("sandcrew.session-filter")).toBe("all");
+  });
+
+  test("shows each other session owner's id with All sessions", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const sessions = [
+      create(SessionSchema, {
+        sessionId: "teammate-a-session",
+        organizationId: ACME,
+        ownerUserId: "teammate-a",
+        label: "Teammate A session",
+        vendor: AgentVendor.CLAUDE_CODE,
+        state: SessionState.DISCONNECTED,
+      }),
+      create(SessionSchema, {
+        sessionId: "teammate-b-session",
+        organizationId: ACME,
+        ownerUserId: "teammate-b",
+        label: "Teammate B session",
+        vendor: AgentVendor.OPENAI_CODEX,
+        state: SessionState.ENDED,
+      }),
+    ];
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...args) {
+        const response = await base.unary(method, ...args);
+        if (method.name !== "ListSessions") return response;
+        return {
+          ...response,
+          message: {
+            ...(response.message as ListSessionsResponse),
+            sessions,
+            nextPageToken: "",
+          },
+        } as never;
+      },
+    };
+
+    renderConsole(`/orgs/${ACME}/sessions`, { transport });
+    await screen.findByRole("list", { name: "Sessions" });
+    await click(screen.getByRole("radio", { name: "All sessions" }));
+    const list = await screen.findByRole("list", { name: "Sessions" });
+
+    expect(within(list).getByText(/teammate-a/)).toBeTruthy();
+    expect(within(list).getByText(/teammate-b/)).toBeTruthy();
   });
 
   test("shows changes missed before the list stream reconnects", async () => {
