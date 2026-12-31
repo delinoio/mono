@@ -228,6 +228,8 @@ func stateList[T ~int32](states []T, enum string, names map[int32]string, open [
 			}
 			out[i] = int16(s)
 		}
+		slices.Sort(out)
+		out = slices.Compact(out)
 		return out, nil
 	}
 	if includeEnded {
