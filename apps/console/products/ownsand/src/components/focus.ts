@@ -173,6 +173,42 @@ export function useOpenerRemovalFocus(resetKey: unknown): OpenerRemovalFocus {
 }
 
 /**
+ * A ref callback for the mutually exclusive action buttons that a control
+ * swaps as its state changes (Pause and Resume on the sandbox detail page).
+ * A click focuses a button, so removing the focused action lets the keyboard
+ * focus fall back to the page body and the user loses their position.
+ *
+ * When the action holds the focus as it leaves, the focus moves after the
+ * commit to the action that replaced it, or to the page heading when the
+ * control has no action left. A focus on another element stays. Keep the
+ * returned callback stable: React detaches and attaches a changed callback
+ * on every render.
+ */
+export function useReplacedActionFocus(): (action: HTMLElement | null) => void {
+  const mounted = useRef<HTMLElement | null>(null);
+  const callback = useRef((action: HTMLElement | null) => {
+    if (action === null) return;
+    mounted.current = action;
+    return () => {
+      if (mounted.current === action) mounted.current = null;
+      // Ref cleanup runs before React removes the element.
+      if (document.activeElement !== action) return;
+      // Choose the target after the commit, which mounts the replacement.
+      queueMicrotask(() => {
+        const active = document.activeElement;
+        if (active !== null && active.isConnected && isHoldingFocus(active)) {
+          return;
+        }
+        const next = mounted.current;
+        if (next !== null && next.isConnected) next.focus();
+        else focusPageHeading();
+      });
+    };
+  });
+  return callback.current;
+}
+
+/**
  * A ref callback for a row action that the row removes once its request
  * succeeds (Export on Snapshots). Such an inline update opens no dialog and
  * navigates nowhere, so nothing restores the focus. When the action holds the
