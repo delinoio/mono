@@ -178,4 +178,34 @@ describe("billing accounts search", () => {
       expect(screen.queryByRole("link", { name: /Acme Robotics/ })).toBeNull();
     }
   });
+
+  test("matches Greek name prefixes regardless of letter case or sigma form", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 3);
+    const added = [...api.accounts.entries()]
+      .filter(([id]) => id !== ACCOUNT_ID)
+      .map(([, account]) => account);
+    added[0]!.name = "ΟΣΑ";
+    added[1]!.name = "οσα";
+    added[2]!.name = "Other";
+
+    renderApp("/billing", { api });
+    await screen.findByRole("link", { name: /Acme Robotics/ });
+    const search = screen.getByRole("searchbox", {
+      name: "Search billing accounts",
+    });
+    const greekMatches = () => screen.getAllByRole("link", { name: /ΟΣΑ|οσα/ });
+    const expectGreekMatches = () => {
+      expect(greekMatches()).toHaveLength(2);
+      expect(screen.queryByRole("link", { name: /Other/ })).toBeNull();
+      expect(screen.queryByRole("link", { name: /Acme Robotics/ })).toBeNull();
+    };
+
+    for (const query of ["Ο", "ΟΣ", "ΟΣΑ"]) {
+      await type(search, query);
+      expectGreekMatches();
+    }
+    await type(search, "οσ");
+    expectGreekMatches();
+  });
 });
