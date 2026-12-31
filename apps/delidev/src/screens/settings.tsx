@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useQuery } from "@tanstack/react-query";
 import { Banner, BannerVariant } from "delino-ui/banner";
+import { LanguageSelect as DelinoLanguageSelect } from "delino-ui/language-select";
 import { PageHeader } from "delino-ui/page-header";
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from "delino-ui/segmented-control";
-import { Select, SelectOption } from "delino-ui/select";
 import { Skeleton } from "delino-ui/skeleton";
 import { useState } from "react";
 import { loadAppInfo, PlatformFamily, WebviewRuntime } from "../app-info.ts";
@@ -69,12 +69,13 @@ function LanguageSelect() {
   const [select] = useState(createLatestSelection);
   const [failed, setFailed] = useState(false);
   return (
-    <Select
+    <DelinoLanguageSelect
+      showLabel
       label={t("app.language")}
+      locales={locales}
       value={pendingLanguage ?? lang}
       error={failed ? t("app.languageFailed") : undefined}
       onValueChange={(selected) => {
-        if (selected === null) return;
         setFailed(false);
         select(setLanguage(selected), (error) => {
           // The active language stays; the catalog of the selected one did
@@ -83,18 +84,7 @@ function LanguageSelect() {
           setFailed(true);
         });
       }}
-    >
-      {locales.map((locale) => (
-        <SelectOption
-          key={locale.lang}
-          value={locale.lang}
-          label={locale.label}
-          lang={locale.lang}
-        >
-          {locale.label}
-        </SelectOption>
-      ))}
-    </Select>
+    />
   );
 }
 
