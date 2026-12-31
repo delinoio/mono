@@ -383,7 +383,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                 variant={ButtonVariant.Secondary}
                 pendingAnnouncement={t("common.loading")}
                 disabled={pausePending || undefined}
-                aria-disabled={pausePending || undefined}
+                focusableWhenDisabled
                 aria-busy={pausePending || undefined}
                 onClick={() =>
                   act(
@@ -408,7 +408,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                 ref={stateActionFocus}
                 pendingAnnouncement={t("common.loading")}
                 disabled={resumePending || undefined}
-                aria-disabled={resumePending || undefined}
+                focusableWhenDisabled
                 aria-busy={resumePending || undefined}
                 onClick={() =>
                   act(
@@ -438,7 +438,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                 // a request is pending" test). Do not drop the return value.
                 pendingAnnouncement={t("common.loading")}
                 disabled={snapshotPending || undefined}
-                aria-disabled={snapshotPending || undefined}
+                focusableWhenDisabled
                 aria-busy={snapshotPending || undefined}
                 onClick={() =>
                   act(

@@ -30,10 +30,9 @@ afterEach(() => {
 
 function expectPending(button: HTMLElement) {
   expect(button.hasAttribute("aria-busy")).toBe(true);
-  expect(
-    button.hasAttribute("disabled") ||
-      button.getAttribute("aria-disabled") === "true",
-  ).toBe(true);
+  // Keep the pending button focusable, as the action focus tests require.
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(button.hasAttribute("disabled")).toBe(false);
 }
 
 function expectActive(button: HTMLElement) {
