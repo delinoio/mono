@@ -23,7 +23,7 @@ This table shows what you can do in each phase:
 | Change the billing link, transfer or delete the organization | Yes     | Yes       |
 
 - A new organization without a billing account is blocked from the moment it is created, and suspended 3 days later.
-- Removing another billing link less than 30 days after the last removal suspends the organization immediately. Otherwise, an organization in good standing has 72 hours before suspension.
+- Removing a billing link again less than 30 days after the last removal suspends the organization immediately. Otherwise, an organization in good standing has 72 hours before suspension.
 - If you unlink the billing account, or link another one that also has no credit, the 3 days do not start again.
 - A paused sandbox keeps its disk. If it has a maximum lifetime, that time keeps running, and OwnSand deletes the sandbox when it ends.
 - OwnSand does not delete exported snapshots because of non-payment. Their storage still costs money and increases the debt. Delete the snapshots that you do not need.

@@ -54,7 +54,7 @@ For OwnSand, SandRun, SandFlow and Gateway Cloud, open **Organizations** in Deli
 
 A billing account owner or admin can unlink the organization. This removes all its links to that account.
 
-OwnSand blocks the organization immediately. Removing another billing link less than 30 days after the last removal suspends the organization immediately. Otherwise, an organization in good standing has 72 hours before suspension.
+OwnSand blocks the organization immediately. Removing a billing link again less than 30 days after the last removal suspends the organization immediately. Otherwise, an organization in good standing has 72 hours before suspension.
 
 Usage from before the change stays on the previous billing account.
 

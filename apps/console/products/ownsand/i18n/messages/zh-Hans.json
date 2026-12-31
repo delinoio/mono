@@ -111,7 +111,7 @@
   "errors.unavailable": "OwnSand 暂时不可用，请稍后重试。",
   "errors.noDeviceAvailable": "目前没有可以运行沙箱的设备，因此未创建沙箱。服务器消息：{message}",
   "errors.billing": "由于计费问题，无法执行此操作。请前往 {url} 查看计费信息。",
-  "errors.billingAccountRequired": "此组织尚未关联结算账户。组织所有者必须在“设置”中关联一个结算账户。请前往 {url} 管理计费。",
+  "errors.billingAccountRequired": "此组织尚未关联结算账户。组织所有者必须在 Delino Accounts 中关联一个结算账户。请前往 {url} 管理计费。",
   "errors.billingBlocked": "关联的结算账户没有有效订阅或没有余额。请前往 {url} 管理计费。",
   "errors.billingSuspended": "由于计费问题，此组织已被暂停使用。请前往 {url} 管理计费。",
   "errors.resourceExhausted": "请求过多，请稍后重试。",

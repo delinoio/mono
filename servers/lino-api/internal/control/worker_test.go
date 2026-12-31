@@ -178,9 +178,7 @@ FOR EACH ROW EXECUTE FUNCTION synthetic_worker_failure('`+fault+`')`); err != ni
 			}
 
 			records := make(workerLogRecords, 16)
-			previous := slog.Default()
-			slog.SetDefault(slog.New(slog.NewJSONHandler(records, nil)))
-			defer slog.SetDefault(previous)
+			redirectLogs(t, records)
 			done := make(chan struct{})
 			rollbackState, savedWake := payload, due
 			go func() {

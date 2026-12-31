@@ -269,7 +269,7 @@ func applyImage(ctx context.Context, logger *slog.Logger, disk, scratch, wim str
 		}
 	}()
 	logger.Info("partitioning the image disk", "disk_number", d.number)
-	if err := d.partition(ctx, scratch); err != nil {
+	if err := d.partition(ctx, scratch, logger); err != nil {
 		return err
 	}
 	logger.Info("applying the Windows image; this takes several minutes", "index", index)
@@ -347,7 +347,7 @@ func openSetupRoot(path string) (windows.Handle, error) {
 	if err != nil {
 		return 0, err
 	}
-	if err := checkSetupEntry(handle, true); err != nil {
+	if err := checkImageBuildEntry(handle, true); err != nil {
 		windows.CloseHandle(handle)
 		return 0, err
 	}
@@ -415,14 +415,14 @@ func openSetupEntry(parent windows.Handle, name string, directory bool) (windows
 		windows.FILE_SHARE_READ, windows.FILE_OPEN_IF, options, 0, 0); err != nil {
 		return 0, err
 	}
-	if err := checkSetupEntry(handle, directory); err != nil {
+	if err := checkImageBuildEntry(handle, directory); err != nil {
 		windows.CloseHandle(handle)
 		return 0, err
 	}
 	return handle, nil
 }
 
-func checkSetupEntry(handle windows.Handle, directory bool) error {
+func checkImageBuildEntry(handle windows.Handle, directory bool) error {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
 		return err

@@ -109,6 +109,8 @@ The person must already have an account in the new installation, and must not ha
 
 Compatibility between preview versions is not guaranteed. Read the [release](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) notes first.
 
+Version 0.9.0 and later check the stored routing, account and monitoring records at startup, and do not start if a record is incomplete or invalid. Before you upgrade from an earlier version, [settle all uncertain requests](/guide/gateway/usage#settle).
+
 1. Write down the current version with `delino-gateway version` and keep the old executable or image.
 2. Make a database backup.
 3. Test the new version with a copy of the database on a separate host.

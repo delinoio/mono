@@ -145,6 +145,7 @@ La [documentación del paquete](https://pkg.go.dev/github.com/delinoio/mono/go/s
 - Si se interrumpe la conexión, `Exec` vuelve a conectarse y continúa desde la posición correcta. Si no puede continuar, devuelve un error de tipo `*sandrun.ExecStreamError` con el `ExecID` y las posiciones para `AttachExec`. Es posible que el comando siga ejecutándose en la sesión.
 - Los errores del servidor tienen un código. Consúltelo con `connect.CodeOf(err)`, por ejemplo, `connect.CodeFailedPrecondition` para una sesión que no está en ejecución.
 - `sandrun.ErrSyncLocked` y `sandrun.ErrNotGitWorkTree` identifican errores habituales de `Sync`. `*sandrun.LimitError` enumera los archivos demasiado grandes.
+- Para reintentar `CreateDevSession` después de un resultado incierto, asigne un UUID v7 a `ClientRequestId` en la primera llamada y reutilícelo con el mismo perfil y etiqueta. El reintento devuelve la primera sesión en lugar de crear otra.
 
 Cuando finaliza el contexto, `Exec` deja de leer la salida, pero el comando sigue ejecutándose en la sesión. Configure `Timeout` para detener el comando o elimine la sesión.
 

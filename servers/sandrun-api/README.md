@@ -2,7 +2,7 @@
 
 SandRun control plane served at <https://sandrun.api.delino.io>.
 
-Configure the [required Accounts and machine settings](../../docs/repository-environment-contract.md#required-hosted-product-settings) in the service development folder first.
+First, set the [required Accounts and machine settings](../../docs/repository-environment-contract.md#required-hosted-product-settings) in the service's Infisical folder for development.
 
 ```sh
 pnpm --filter @servers/sandrun-api dev

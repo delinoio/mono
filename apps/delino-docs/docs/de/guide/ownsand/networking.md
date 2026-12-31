@@ -30,7 +30,7 @@ OwnSand blockiert für jede Sandbox folgende Ziele:
 - auf einem Linux-Gerät mit einer Agent-Version nach 0.4.3 jedes Ziel, das eine IPv4-Routingregel (`ip rule`) nennt und an eine andere Routingtabelle mit eigener Standardroute weiterleitet,
 - alle anderen Sandboxes.
 
-Die Sperre gilt auch für Cloud-Metadatenadressen wie `169.254.169.254`. Wenn sich die Routen des Geräts ändern, passt OwnSand die Regeln an. OwnSand überprüft die Routen alle 30 Sekunden.
+Die Sperre gilt auch für Cloud-Metadatenadressen wie `169.254.169.254`. Wenn sich die Routen des Geräts ändern, passt OwnSand die Regeln an. OwnSand überprüft die Routen alle 30 Sekunden. Schlägt eine Überprüfung auf einem Mac oder einem Windows-Gerät fehl, haben die Sandboxes dort keine ausgehenden Verbindungen, bis eine spätere Überprüfung gelingt. Ein Linux-Gerät behält die bisherigen Regeln.
 
 Ein VPN, das den gesamten Datenverkehr des Geräts durch seinen Tunnel leitet, blockiert den Internetzugang der Sandboxes nicht. Die Sandboxes verwenden dann ebenfalls diesen Tunnel.
 

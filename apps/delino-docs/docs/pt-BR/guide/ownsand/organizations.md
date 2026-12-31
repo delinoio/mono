@@ -6,20 +6,20 @@ Uma organização reúne dispositivos, sandboxes, snapshots, membros e chaves de
 
 O proprietário administra todos os produtos. As demais pessoas, inclusive os administradores da organização, só podem usar o OwnSand se o proprietário conceder acesso em **Configurações** → **Permissões** no Delino Console. O proprietário escolhe **Administrador** ou **Membro**. A tabela abaixo se refere a essas funções.
 
-| Ação                                                             | Proprietário | Administrador | Membro | Chave de API |
-| ---------------------------------------------------------------- | ------------ | ------------- | ------ | ------------ |
-| Criar, usar, pausar e excluir sandboxes                          | Sim          | Sim           | Sim    | Sim          |
-| Criar, exportar e excluir snapshots e modelos                    | Sim          | Sim           | Sim    | Sim          |
-| Ver os dispositivos e a política de versões do agente            | Sim          | Sim           | Sim    | Sim          |
-| Ver o status do faturamento                                      | Sim          | Sim           | Sim    | Sim          |
-| Ver a organização e seus membros                                 | Sim          | Sim           | Sim    | Não          |
-| Criar tokens de registro, definir limites e remover dispositivos | Sim          | Sim           | Não    | Não          |
-| Alterar a política de versões do agente                          | Sim          | Sim           | Não    | Não          |
-| Criar e revogar chaves de API da organização                     | Sim          | Sim           | Não    | Não          |
-| Criar e revogar suas próprias chaves de API pessoais             | Sim          | Sim           | Sim    | Não          |
-| Ver o saldo e o uso                                              | Sim          | Sim           | Não    | Não          |
-| Vincular uma conta de faturamento                                | Sim          | Não           | Não    | Não          |
-| Transferir a propriedade, excluir a organização                  | Sim          | Não           | Não    | Não          |
+| Ação                                                                         | Proprietário | Administrador | Membro | Chave de API |
+| ---------------------------------------------------------------------------- | ------------ | ------------- | ------ | ------------ |
+| Criar, usar, pausar e excluir sandboxes                                      | Sim          | Sim           | Sim    | Sim          |
+| Criar, exportar e excluir snapshots e modelos                                | Sim          | Sim           | Sim    | Sim          |
+| Ver os dispositivos e a política de versões do agente                        | Sim          | Sim           | Sim    | Sim          |
+| Ver o status do faturamento                                                  | Sim          | Sim           | Sim    | Sim          |
+| Ver a organização e seus membros                                             | Sim          | Sim           | Sim    | Não          |
+| Adicionar e remover dispositivos, criar tokens de registro e definir limites | Sim          | Sim           | Não    | Não          |
+| Alterar a política de versões do agente                                      | Sim          | Sim           | Não    | Não          |
+| Criar e revogar chaves de API da organização                                 | Sim          | Sim           | Não    | Não          |
+| Criar e revogar suas próprias chaves de API pessoais                         | Sim          | Sim           | Sim    | Não          |
+| Ver o saldo e o uso                                                          | Sim          | Sim           | Não    | Não          |
+| Vincular uma conta de faturamento                                            | Sim          | Não           | Não    | Não          |
+| Transferir a propriedade, excluir a organização                              | Sim          | Não           | Não    | Não          |
 
 Os sandboxes, snapshots e modelos pertencem à organização, não à pessoa que os criou. Qualquer pessoa com acesso ao OwnSand, assim como qualquer chave de API, pode usá-los e excluí-los. A exceção são os sandboxes que o [SandRun](/pt-BR/guide/sandrun) cria para seus executores e sessões de desenvolvimento, aos quais só o SandRun tem acesso. Se os membros não puderem ver os sandboxes uns dos outros, use organizações separadas.
 
@@ -73,9 +73,9 @@ Não é possível restaurar uma chave revogada.
 
 ### Transferir a propriedade
 
-Em **Configurações** → **Membros**, o proprietário pode transferir a equipe para outro membro. O antigo proprietário passa a ser administrador da organização. Verifique o acesso aos produtos após a transferência.
+Em **Configurações** → **Membros**, o proprietário pode transferir a equipe para outro membro. O antigo proprietário passa a ser administrador da organização e perde o acesso aos produtos até que o novo proprietário o conceda novamente em **Configurações** → **Permissões**.
 
-**Aviso:** Desvincule a conta de faturamento antes de transferir ou excluir uma equipe. A organização fica bloqueada até que o novo proprietário vincule uma conta de faturamento. Se uma conta de faturamento for desvinculada antes de se completarem 30 dias desde a última desvinculação, a organização será suspensa imediatamente. Nos demais casos, uma organização com o faturamento em dia tem 72 horas antes da suspensão. Quando o OwnSand suspende a organização, ele pausa os sandboxes em execução e rejeita comandos e transferências de arquivos.
+**Aviso:** Antes de transferir ou excluir uma equipe, desvincule a conta de faturamento no Delino Accounts: abra **Organizações** na conta de faturamento, digite o slug da organização e selecione **Desvincular serviços**. A organização fica bloqueada até que o novo proprietário vincule uma conta de faturamento. Se uma conta de faturamento for desvinculada novamente antes de se completarem 30 dias desde a última desvinculação, a organização será suspensa imediatamente. Nos demais casos, uma organização com o faturamento em dia tem 72 horas antes da suspensão. Quando o OwnSand suspende a organização, ele pausa os sandboxes em execução e rejeita comandos e transferências de arquivos.
 
 ### Excluir a organização
 

@@ -16,7 +16,7 @@
 
 ## 始める前に
 
-Git、Docker、Go 1.26 以降が必要です。デバイスにまだ Linux イメージがない場合は、まず[イメージをダウンロードするかビルド](/ja/guide/ownsand/base-images#linux-image)してください。そのイメージの `vmlinux` が必要です。
+Git、Docker、Go 1.26.1 以降が必要です。デバイスにまだ Linux イメージがない場合は、まず[イメージをダウンロードするかビルド](/ja/guide/ownsand/base-images#linux-image)してください。そのイメージの `vmlinux` が必要です。
 
 コマンドでは `amd64` を使います。`arm64` デバイスの場合は、各コマンドの `amd64` を `arm64` に置き換えてください。
 

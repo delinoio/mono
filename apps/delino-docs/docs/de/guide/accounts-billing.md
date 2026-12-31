@@ -36,15 +36,15 @@ Sie benötigen ein Delino-Konto. Um eine Organisation zu verknüpfen, müssen Si
 
 1. Melden Sie sich bei [Delino Accounts](https://accounts.delino.io) an und öffnen Sie **Abrechnung**.
 2. Wählen Sie **Abrechnungskonto erstellen**, geben Sie einen Namen ein und wählen Sie **Erstellen**. Die Seite des neuen Abrechnungskontos öffnet sich. Sie sind der Inhaber des Kontos.
-3. Wählen Sie unter **Übersicht** die Option **Abonnement starten**. Schließen Sie die Zahlung auf der Zahlungsseite von Paddle ab.
+3. Wählen Sie unter **Übersicht** die Option **Abonnement abschließen**. Schließen Sie die Zahlung auf der Zahlungsseite von Paddle ab.
 4. Warten Sie, bis das Abonnement den Status **Aktiv** hat. Die Seite wird aktualisiert, sobald Paddle die Zahlung bestätigt. Das Guthaben erscheint unter **Kontostand**, manchmal erst kurz nach der Statusänderung.
 5. Öffnen Sie für OwnSand, SandRun, SandFlow und Gateway Cloud im Abrechnungskonto den Bereich **Organisationen**. Geben Sie den Slug der Organisation ein und wählen Sie **Dienste verknüpfen**. Dadurch werden alle vier Dienste zusammen verknüpft. Für neue kostenpflichtige Vorgänge sind ein aktives Abonnement und Guthaben erforderlich.
 
 Falls nur einige Dienste verknüpft sind, wiederholen Sie Schritt 5 für die übrigen Dienste. Zahlt ein anderes Konto für einen Dienst, bitten Sie dessen Inhaber oder einen Administrator, die Verknüpfung zuerst aufzuheben.
 
-Öffnen Sie in der [OwnSand-Konsole](https://console.delino.io/products/ownsand) die Organisation, dann **Einstellungen** und anschließend **Abrechnung und Nutzung**. Produktlinks öffnen Ihre persönliche Organisation. Um mit einem Team zu arbeiten, wählen Sie zuerst dessen Organisation in Delino Console aus und öffnen Sie das Produkt dann dort.
+Öffnen Sie in der [OwnSand-Konsole](https://console.delino.io/products/ownsand) die Organisation, dann **Einstellungen** und anschließend **Abrechnung & Nutzung**. Produktlinks öffnen Ihre persönliche Organisation. Um mit einem Team zu arbeiten, wählen Sie zuerst dessen Organisation in Delino Console aus und öffnen Sie das Produkt dann dort.
 
-Unter **Abrechnung und Nutzung** sehen Sie jetzt den Status **Aktiv**, den Namen des Abrechnungskontos und den Kontostand. In Delino Accounts erscheint die Organisation unter **Organisationen**.
+Unter **Abrechnung & Nutzung** sehen Sie jetzt den Status **Aktiv**, den Namen des Abrechnungskontos und den Kontostand. In Delino Accounts erscheint die Organisation unter **Organisationen**.
 
 Wenn für die Organisation die Meldung **Diese Organisation ist gesperrt** angezeigt wird, hat das Abrechnungskonto kein aktives Abonnement oder kein Guthaben. Siehe [Wenn das Guthaben aufgebraucht ist](/de/guide/accounts-billing/non-payment).
 

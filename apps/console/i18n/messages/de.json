@@ -116,7 +116,7 @@
   "permissionsDescription": "Vergeben Sie Produktzugriff unabhängig von der Organisationsrolle. Inhaber der Organisation haben immer Administratorzugriff auf jedes Produkt.",
   "permissionsOwnerNotice": "Produktrollen steuern den Zugriff innerhalb jedes Produkts. Änderungen werden sofort wirksam.",
   "permissionsReadOnlyNotice": "Nur Inhaber der Organisation können Produktberechtigungen ändern. Sie sehen den aktuellen Zugriff im Schreibschutzmodus.",
-  "permissionsFooter": "{count} Mitglieder · Inhaber verwalten die Berechtigungen aller Nicht-Inhaber-Mitglieder.",
+  "permissionsFooter": "Mitglieder: {count} · Inhaber verwalten die Berechtigungen aller Mitglieder, die keine Inhaber sind.",
   "permissionUpdated": "Produktberechtigung aktualisiert.",
   "billingDescription": "Abrechnungskonten, Guthaben und Rechnungen werden zentral in Delino Accounts verwaltet.",
   "billingCardTitle": "Abrechnung in Delino Accounts verwalten",

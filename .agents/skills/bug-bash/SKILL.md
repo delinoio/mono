@@ -1,12 +1,12 @@
 ---
 name: bug-bash
-description: Run a local Delino bug bash with configurable stopping conditions and file each finding in Linear AI Triage as soon as it is verified. Use only when a human explicitly invokes $bug-bash or requests this workflow.
+description: Run a local Delino bug bash with configurable stopping conditions and file each finding in Triage for https://linear.app/delinoio/team/AI as soon as it is verified. Use only when a human explicitly invokes $bug-bash or requests this workflow.
 disable-model-invocation: true
 ---
 
 # Delino bug bash
 
-Run only on explicit human request. In a full run, **file each verified finding in Linear AI Triage immediately**. For discovery only or a dry run, keep everything local and skip all Linear steps, including recovery. Creating, editing or describing the skill does not launch it.
+Run only on explicit human request. In a full run, **file each verified finding immediately in `Triage` for <https://linear.app/delinoio/team/AI>**. For discovery only or a dry run, keep everything local and skip all Linear steps, including recovery. Creating, editing or describing the skill does not launch it.
 
 ## Set the scope and budget
 
@@ -56,4 +56,4 @@ For a full run, immediately [file and verify](references/linear.md#file-each-new
 
 Run `node "$helper" finish "$run"`. For a custom stop or early finish also pass `--reason "…"` with the observed reason. This freezes the register and exports `findings.md`, `findings.csv`, `findings.jsonl` and `drafts.jsonl`. Preserve partial results. Stop owned workers and run `pnpm qa:down` only for a stack this run created, including on failure.
 
-For a full run with findings, [reconcile the complete run](references/linear.md#reconcile-the-complete-run) and recover only confirmed omissions. Never replay the full export. Respect cancellation and discovery-only requests. Report the revision, coverage, stop reason, accepted count, verified AI Triage count and any unresolved writes or omissions. Provide the issue index or links. Keep the run available for recovery within the worktree. Outside T3, deliver the requested outputs before cleaning temporary files.
+For a full run with findings, [reconcile the complete run](references/linear.md#reconcile-the-complete-run) and recover only confirmed omissions. Never replay the full export. Respect cancellation and discovery-only requests. Report the revision, coverage, stop reason, accepted count, number of verified `Triage` issues for <https://linear.app/delinoio/team/AI> and any unresolved writes or omissions. Provide the issue index or links. Keep the run available for recovery within the worktree. Outside T3, deliver the requested outputs before cleaning temporary files.

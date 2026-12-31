@@ -5,7 +5,7 @@ Use **My computer** on macOS or Windows to run tasks, with or without chat. Choo
 ## Prepare the organization
 
 1. Sign in to [Delino Console](https://console.delino.io). Choose the organization whose devices should run the work. Other OwnSand members can use that capacity too.
-2. Check access to OwnSand, SandRun and SandCrew and the [SandRun connection](/guide/sandrun/ownsand-link) to the same organization. Setup does not create a team or a connection.
+2. Check that you have access to OwnSand, SandRun and SandCrew in that organization. SandRun [uses the organization's OwnSand devices](/guide/sandrun/ownsand-link), so you do not need to connect the two. Setup does not create a team.
 3. Ask the owner to [link billing](/guide/accounts-billing#set-up-billing). Check the subscription and positive balance in [Delino Accounts](https://accounts.delino.io). An OwnSand owner or administrator must register the device.
 
 ## Test the computer

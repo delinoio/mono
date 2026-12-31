@@ -145,6 +145,7 @@ func run(ctx context.Context) error {
 - 如果连接中断，`Exec` 会重新连接并从正确的位置继续读取。如果无法继续，它会返回一个 `*sandrun.ExecStreamError`，其中包含 `ExecID` 和供 `AttachExec` 使用的位置信息。命令可能仍在会话中运行。
 - 服务器返回的错误带有错误码。使用 `connect.CodeOf(err)` 读取错误码，例如，会话未运行时的错误码为 `connect.CodeFailedPrecondition`。
 - `sandrun.ErrSyncLocked` 和 `sandrun.ErrNotGitWorkTree` 用于识别 `Sync` 的常见错误。`*sandrun.LimitError` 会列出过大的文件。
+- 如果要在结果不确定时重试 `CreateDevSession`，请在首次调用时将 `ClientRequestId` 设为一个 UUID v7，并在重试时使用相同的 ID、配置和标签。重试会返回最初创建的会话，而不会另建会话。
 
 上下文结束时，`Exec` 会停止读取，但命令会继续在会话中运行。要停止命令，请设置 `Timeout` 或删除会话。
 

@@ -39,7 +39,7 @@ Wenn Sie eine Sandbox auf Ihrem Computer ausführen, bleibt deren Festplatte lok
 
 ## Sicherheit und Transparenz
 
-- [Delino Docs](https://docs.delino.io) bietet öffentlich zugängliche Anleitungen für Delino Gateway, OwnSand, SandRun und BYOA by Delino.
+- [Delino Docs](https://docs.delino.io) bietet öffentlich zugängliche Anleitungen für Lino und die Entwicklertools von Delino.
 - Der Quellcode und die Prüfsummen der veröffentlichten Versionen (`SHA256SUMS`) sind auf [GitHub](https://github.com/delinoio/mono) verfügbar.
 
 Erfahren Sie mehr [über Delino](/de/about), entdecken Sie [Lino](/de/lino) oder sehen Sie sich die [Entwicklertools](/de/developers) an.

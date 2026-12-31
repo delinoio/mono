@@ -146,7 +146,7 @@ sudo systemctl stop ownsand-agent
 sudo ownsand-agent reset --yes
 ```
 
-要再次使用这台计算机，请使用新令牌注册计算机，安装基础镜像，然后启动服务。OwnSand 会将其视为新设备，因此各项限额均为 0。
+要再次使用这台计算机，请[注册设备](/zh-Hans/guide/ownsand/quickstart#enroll-the-device)，安装基础镜像，然后启动服务。OwnSand 会将其视为新设备，因此各项限额均为 0。
 
 ## 后续步骤
 

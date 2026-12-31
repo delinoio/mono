@@ -28,7 +28,7 @@ The first command creates the owner and prints the session. Protect this output 
 
 ## Sign in
 
-Add `--save` to keep the login for later commands. If the CLI cannot verify the saved Logto destination of a Cloud refresh token, run `cloud login --save` again. The CLI asks the server for your account and default workspace and stores the login in the OS keychain.
+Add `--save` to keep the login for later commands. The CLI asks the server for your account and default workspace and stores the login in the OS keychain.
 
 ```bash
 read -rs -p 'Password: ' password
@@ -50,6 +50,7 @@ delino-gateway login --token --save --url https://gateway.example.org < service-
 - Without a usable keychain, the CLI stores the token without encryption in `delino-gateway/logins.json` in your user configuration directory (for example `~/.config`) and tells you. Only your user can read the file. Set `DELINO_GATEWAY_LOGIN_STORE=file` when you sign in on a host where the keychain is locked, such as for a scheduled job.
 - `delino-gateway whoami` checks the login with the server and shows the server, account, workspace and expiry. It never shows a token.
 - `delino-gateway logout` ends the session on the server and deletes the saved login. A service token stays valid until a person calls `service.revoke`.
+- If the CLI cannot verify the saved Logto destination of a Cloud refresh token, run `delino-gateway cloud login --save` again.
 
 ### Keep the session in memory
 

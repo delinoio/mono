@@ -14,8 +14,10 @@
     "test": {
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/go.mod",
         "$TURBO_ROOT$/docs/servers-delino-gateway-contract.md",
-        "$TURBO_ROOT$/oss-servers/gateway/OPERATIONS.md"
+        "$TURBO_ROOT$/oss-servers/gateway/OPERATIONS.md",
+        "$TURBO_ROOT$/apps/gateway/i18n/messages/*.json"
       ]
     }
   }

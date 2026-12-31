@@ -7,14 +7,15 @@
 
 ## 등록 {#enrollment}
 
-| 메시지                                                           | 원인 및 해결 방법                                                                                                                                                              |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `invalid enrollment token`                                       | 토큰이 잘못되었거나, 만료되었거나, 폐기되었거나, 이미 사용되었습니다. 새 토큰을 만드세요                                                                                       |
-| `the enrollment token is empty`                                  | 토큰을 입력하지 않고 Enter 키를 눌렀거나 토큰 파일이 비어 있습니다                                                                                                             |
-| `this device is already enrolled; run ... reset first`           | 기기가 이미 조직에 속해 있습니다. 그 조직에서 기기를 제거하고 [기기를 초기화](/ko/guide/ownsand/manage-devices#reset)하세요                                                    |
-| `billing account required` 또는 `billing blocked`                | 지금은 조직에 기기를 추가할 수 없습니다. [결제](#billing)를 참조하세요                                                                                                         |
-| `enrollment timed out`, `connection refused` 또는 `no such host` | 기기가 TCP 포트 443을 통해 `ownsand-relay.api.delino.io`에 연결할 수 없습니다. [방화벽](/ko/guide/ownsand/networking#firewall)을 확인하고 같은 토큰으로 명령을 다시 실행하세요 |
-| 상태 디렉터리에 대한 `permission denied`                         | 루트 또는 관리자 권한으로 명령을 실행하세요                                                                                                                                    |
+| 메시지                                                              | 원인 및 해결 방법                                                                                                                                                              |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `invalid enrollment token`                                          | 토큰이 잘못되었거나, 만료되었거나, 폐기되었거나, 이미 사용되었습니다. 새 토큰을 만드세요                                                                                       |
+| `the enrollment token is empty`                                     | 토큰을 입력하지 않고 Enter 키를 눌렀거나 토큰 파일이 비어 있습니다                                                                                                             |
+| `enrollment link expired or closed. Run ownsand-agent enroll again` | 10분 이내에 링크를 승인하지 않았거나 링크를 더 이상 사용할 수 없습니다. 명령을 다시 실행하고 새 링크를 승인하세요                                                              |
+| `this device is already enrolled; run ... reset first`              | 기기가 이미 조직에 속해 있습니다. 그 조직에서 기기를 제거하고 [기기를 초기화](/ko/guide/ownsand/manage-devices#reset)하세요                                                    |
+| `billing account required` 또는 `billing blocked`                   | 지금은 조직에 기기를 추가할 수 없습니다. [결제](#billing)를 참조하세요                                                                                                         |
+| `enrollment timed out`, `connection refused` 또는 `no such host`    | 기기가 TCP 포트 443을 통해 `ownsand-relay.api.delino.io`에 연결할 수 없습니다. [방화벽](/ko/guide/ownsand/networking#firewall)을 확인하고 같은 토큰으로 명령을 다시 실행하세요 |
+| 상태 디렉터리에 대한 `permission denied`                            | 루트 또는 관리자 권한으로 명령을 실행하세요                                                                                                                                    |
 
 ## 기기가 오프라인 상태임 {#offline}
 

@@ -29,7 +29,7 @@ Wenn Sie Ihr Passwort vergessen haben, melden Sie sich mit Ihrer E-Mail-Adresse 
 
 ## Abmelden
 
-Wählen Sie oben auf der Seite **Abmelden**. In der Delino Console öffnen Sie auf einem Telefon oder in einem schmalen Fenster zuerst das Menü **Konto und Sprache**. Wenn die Seite meldet, dass die gemeinsame Abmeldung nicht gestartet wurde, wählen Sie **Abmeldung erneut versuchen**. Bis die Abmeldung erfolgreich ist, kann Ihre Delino-Sitzung im Browser weiterhin aktiv sein.
+Wählen Sie oben auf der Seite **Abmelden**. In der Delino Console öffnen Sie auf einem Telefon oder in einem schmalen Fenster zuerst das Menü **Konto und Sprache**. Wenn die Abmeldung fehlschlägt, wählen Sie in Delino Accounts **Abmeldung erneut versuchen** oder in der Delino Console erneut **Abmelden**. Bis die Abmeldung erfolgreich ist, kann Ihre Delino-Sitzung im Browser weiterhin aktiv sein.
 
 ## Sprache ändern
 

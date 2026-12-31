@@ -145,6 +145,8 @@ printf '%s\n' '{
 | `balanced`                | **Balanced**            | The least recently used account.                                                                                                     |
 | `ordered`                 | **Listed order**        | The first account in the list.                                                                                                       |
 
+To change the listed order in the console, select **Listed order** in **Edit pool**, and then use **Move up** and **Move down**. This requires version 0.10.1 or later. With the CLI, the order of `Members` is the listed order.
+
 An existing [session](/guide/gateway/routing#sessions) stays on its account as long as the account can answer. [Fallback](/guide/gateway/routing#fallback) and [blocked keys](/guide/gateway/routing#blocked-keys) work as for other routes. All of an account's API formats share its quota and its block.
 
 An account can have several providers, one for each base URL of the service. The gateway uses the first healthy provider that has the model and that the virtual key and the limits allow. If this provider fails, the account's next provider can answer the request.

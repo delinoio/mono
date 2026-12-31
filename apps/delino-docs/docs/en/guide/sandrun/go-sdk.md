@@ -145,6 +145,7 @@ The [package documentation](https://pkg.go.dev/github.com/delinoio/mono/go/sandr
 - If the connection breaks, `Exec` reconnects and continues at the correct position. If it cannot continue, it returns a `*sandrun.ExecStreamError` with the `ExecID` and the positions for `AttachExec`. The command may still be running in the session.
 - Errors from the server have a code. Read it with `connect.CodeOf(err)`, for example `connect.CodeFailedPrecondition` for a session that is not running.
 - `sandrun.ErrSyncLocked` and `sandrun.ErrNotGitWorkTree` identify common errors of `Sync`. `*sandrun.LimitError` lists files that are too large.
+- To retry `CreateDevSession` after an uncertain result, set `ClientRequestId` to a UUID v7 on the first call, and reuse it with the same profile and label. The retry returns the first session instead of creating another one.
 
 When the context ends, `Exec` stops reading, but the command continues in the session. Set `Timeout` to stop the command, or delete the session.
 

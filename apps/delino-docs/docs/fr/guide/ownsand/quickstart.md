@@ -7,7 +7,7 @@ Ce guide vous explique comment ajouter un appareil Linux, y créer un bac à sab
 Vous avez besoin des éléments suivants :
 
 - Une machine Linux équipée d’un processeur `amd64` ou `arm64`, de `systemd`, d’un accès root et de la virtualisation matérielle. Une machine virtuelle dans le cloud ne convient que si elle prend en charge la virtualisation imbriquée.
-- Git, Docker et Go 1.26 ou version ultérieure pour créer l’image de base. Vous pouvez créer l’image sur un autre ordinateur et la copier. Vous n’avez pas besoin de ces outils si vous [téléchargez l’image](/fr/guide/ownsand/base-images#download-the-linux-image) fournie par Delino.
+- Git, Docker et Go 1.26.1 ou version ultérieure pour créer l’image de base. Vous pouvez créer l’image sur un autre ordinateur et la copier. Vous n’avez pas besoin de ces outils si vous [téléchargez l’image](/fr/guide/ownsand/base-images#download-the-linux-image) fournie par Delino.
 - Un compte Delino. Vous pouvez le créer lors de votre connexion.
 
 Vérifiez que la machine a accès à KVM :
@@ -27,7 +27,7 @@ Exécutez cette vérification en tant que root. Si rien ne s’affiche, activez 
 
 ## 2. Associer un compte de facturation {#link-billing}
 
-Toute nouvelle organisation est bloquée tant qu’aucun compte de facturation ne lui est associé. Tant qu’elle est bloquée, vous ne pouvez pas créer de jetons d’inscription ni de bacs à sable.
+Toute nouvelle organisation est bloquée tant qu’aucun compte de facturation ne lui est associé. Tant qu’elle est bloquée, vous ne pouvez ni ajouter d’appareils ni créer de bacs à sable.
 
 1. Préparez un [compte de facturation](/fr/guide/accounts-billing) disposant d’un abonnement actif et de crédit.
 2. Dans Delino Accounts, ouvrez **Organisations** dans le compte de facturation. Saisissez le slug de l’organisation et sélectionnez **Associer les services**.
@@ -36,7 +36,7 @@ Le message de blocage en haut de la console disparaît.
 
 ## 3. Installer l’agent de l’appareil {#install-the-agent}
 
-Effectuez ces étapes sur la machine Linux.
+Effectuez ces étapes sur la machine Linux. Dans la console, **Ajouter un appareil** sur la page **Appareils** affiche également le lien de téléchargement et les commandes qui installent et inscrivent l’agent.
 
 1. Installez `ip` et `nft`. La plupart des distributions les fournissent dans les paquets `iproute2` (ou `iproute`) et `nftables`.
 2. Installez [Firecracker](https://github.com/firecracker-microvm/firecracker/releases/tag/v1.17.0) `v1.17.0`. Pour une machine `arm64`, remplacez `x86_64` par `aarch64`.

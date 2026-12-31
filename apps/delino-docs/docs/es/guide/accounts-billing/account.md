@@ -29,7 +29,7 @@ Si ha olvidado su contraseña, inicie sesión con su dirección de correo electr
 
 ## Cerrar sesión
 
-Seleccione **Cerrar sesión** en la parte superior de la página. En Delino Console, desde un teléfono o una ventana estrecha, abra primero el menú **Cuenta e idioma**. Si la página indica que no se ha iniciado el cierre de sesión compartido, seleccione **Volver a intentar cerrar sesión**. Hasta que se complete, su sesión de Delino puede seguir activa en el navegador.
+Seleccione **Cerrar sesión** en la parte superior de la página. En Delino Console, desde un teléfono o una ventana estrecha, abra primero el menú **Cuenta e idioma**. Si no se puede cerrar sesión, seleccione **Volver a intentar cerrar sesión** en Delino Accounts o vuelva a seleccionar **Cerrar sesión** en Delino Console. Hasta que se complete el cierre de sesión, su sesión de Delino puede seguir activa en el navegador.
 
 ## Cambiar el idioma
 

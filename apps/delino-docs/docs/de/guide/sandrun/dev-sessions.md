@@ -24,6 +24,7 @@ delino sandrun session create --label "fix login" --wait 10m macos-dev
 - Ohne `--wait` endet der Befehl sofort, und die Sitzung befindet sich in der Regel noch in der Warteschlange.
 - Mit `--wait` endet der Befehl, sobald die Sitzung läuft oder endet oder die angegebene Zeit abgelaufen ist. Der Exit-Code ist `1`, wenn die Sitzung zu diesem Zeitpunkt nicht läuft. Eine noch wartende Sitzung bleibt in der Warteschlange. Um erneut zu warten, führen Sie `delino sandrun session wait --timeout 10m <session-id>` aus.
 - Die Bezeichnung dient nur zur Anzeige und darf höchstens 100 Zeichen lang sein.
+- Damit ein erneuter Versuch keine zweite Sitzung erstellt, zum Beispiel nach einem Verbindungsabbruch, übergeben Sie beim ersten Versuch und bei jeder Wiederholung dieselbe UUID v7 als `--client-request-id`. Ein erneuter Versuch mit derselben ID, demselben Profil und derselben Bezeichnung gibt die erste Sitzung zurück. Mit einem anderen Profil oder einer anderen Bezeichnung lehnt SandRun die ID ab.
 
 Eine Sitzung kann folgende Status haben:
 

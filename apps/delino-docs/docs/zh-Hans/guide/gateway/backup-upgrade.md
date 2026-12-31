@@ -109,6 +109,8 @@ unset backup_password
 
 预览版之间不保证兼容。请先阅读[发行说明](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true)。
 
+0.9.0 及更高版本会在启动时检查已存储的路由、账号和监控记录，如果有记录不完整或无效，则不会启动。从更早的版本升级之前，请先[结算所有结果不确定的请求](/zh-Hans/guide/gateway/usage#settle)。
+
 1. 使用 `delino-gateway version` 查看并记下当前版本，保留旧版可执行文件或镜像。
 2. 备份数据库。
 3. 在单独的主机上使用数据库副本测试新版本。

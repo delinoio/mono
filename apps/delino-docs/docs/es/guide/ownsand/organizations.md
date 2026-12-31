@@ -6,20 +6,20 @@ Una organización contiene dispositivos, sandboxes, instantáneas, miembros y cl
 
 El propietario administra todos los productos. Los demás, incluidos los administradores de la organización, solo pueden usar OwnSand si el propietario les concede acceso en **Configuración** → **Permisos** de Delino Console. El propietario elige **Administrador** o **Miembro**. La tabla siguiente se refiere a estos roles.
 
-| Acción                                                                               | Propietario | Administrador | Miembro | Clave de API |
-| ------------------------------------------------------------------------------------ | ----------- | ------------- | ------- | ------------ |
-| Crear, usar, pausar y eliminar sandboxes                                             | Sí          | Sí            | Sí      | Sí           |
-| Crear, exportar y eliminar instantáneas y plantillas                                 | Sí          | Sí            | Sí      | Sí           |
-| Ver los dispositivos y la política de versiones del agente                           | Sí          | Sí            | Sí      | Sí           |
-| Ver el estado de facturación                                                         | Sí          | Sí            | Sí      | Sí           |
-| Ver la organización y sus miembros                                                   | Sí          | Sí            | Sí      | No           |
-| Crear tokens de registro, establecer límites de dispositivos y eliminar dispositivos | Sí          | Sí            | No      | No           |
-| Cambiar la política de versiones del agente                                          | Sí          | Sí            | No      | No           |
-| Crear y revocar claves de API de la organización                                     | Sí          | Sí            | No      | No           |
-| Crear y revocar sus propias claves de API personales                                 | Sí          | Sí            | Sí      | No           |
-| Ver el saldo y el uso                                                                | Sí          | Sí            | No      | No           |
-| Vincular una cuenta de facturación                                                   | Sí          | No            | No      | No           |
-| Transferir la propiedad y eliminar la organización                                   | Sí          | No            | No      | No           |
+| Acción                                                                                        | Propietario | Administrador | Miembro | Clave de API |
+| --------------------------------------------------------------------------------------------- | ----------- | ------------- | ------- | ------------ |
+| Crear, usar, pausar y eliminar sandboxes                                                      | Sí          | Sí            | Sí      | Sí           |
+| Crear, exportar y eliminar instantáneas y plantillas                                          | Sí          | Sí            | Sí      | Sí           |
+| Ver los dispositivos y la política de versiones del agente                                    | Sí          | Sí            | Sí      | Sí           |
+| Ver el estado de facturación                                                                  | Sí          | Sí            | Sí      | Sí           |
+| Ver la organización y sus miembros                                                            | Sí          | Sí            | Sí      | No           |
+| Añadir y eliminar dispositivos, crear tokens de registro y establecer límites de dispositivos | Sí          | Sí            | No      | No           |
+| Cambiar la política de versiones del agente                                                   | Sí          | Sí            | No      | No           |
+| Crear y revocar claves de API de la organización                                              | Sí          | Sí            | No      | No           |
+| Crear y revocar sus propias claves de API personales                                          | Sí          | Sí            | Sí      | No           |
+| Ver el saldo y el uso                                                                         | Sí          | Sí            | No      | No           |
+| Vincular una cuenta de facturación                                                            | Sí          | No            | No      | No           |
+| Transferir la propiedad y eliminar la organización                                            | Sí          | No            | No      | No           |
 
 Los sandboxes, las instantáneas y las plantillas pertenecen a la organización, no a la persona que los creó. Todas las personas con acceso a OwnSand, y todas las claves de API, pueden usarlos y eliminarlos. La excepción son los sandboxes que [SandRun](/es/guide/sandrun) crea para sus ejecutores y sesiones de desarrollo, a los que solo puede acceder SandRun. Si los miembros no deben ver los sandboxes de los demás, utilice organizaciones separadas.
 
@@ -73,9 +73,9 @@ No puede restaurar una clave revocada.
 
 ### Transferir la propiedad
 
-En **Configuración** → **Miembros**, el propietario puede transferir el equipo a otro miembro. El propietario anterior pasa a ser administrador de la organización. Compruebe los permisos de los productos tras la transferencia.
+En **Configuración** → **Miembros**, el propietario puede transferir el equipo a otro miembro. El propietario anterior pasa a ser administrador de la organización y pierde el acceso a los productos hasta que el nuevo propietario se lo vuelva a conceder en **Configuración** → **Permisos**.
 
-**Advertencia:** Desvincule la cuenta de facturación antes de transferir o eliminar un equipo. La organización queda bloqueada hasta que el nuevo propietario vincule una cuenta de facturación. Si se vuelve a desvincular una cuenta de facturación antes de que pasen 30 días desde la última desvinculación, la organización se suspende de inmediato. En los demás casos, una organización al día con sus pagos dispone de 72 horas antes de la suspensión. Cuando OwnSand suspende la organización, pone en pausa los sandboxes en ejecución y rechaza los comandos y las transferencias de archivos.
+**Advertencia:** Antes de transferir o eliminar un equipo, desvincule la cuenta de facturación en Delino Accounts: abra **Organizaciones** en la cuenta de facturación, introduzca el slug de la organización y seleccione **Desvincular servicios**. La organización queda bloqueada hasta que el nuevo propietario vincule una cuenta de facturación. Si se vuelve a desvincular una cuenta de facturación antes de que pasen 30 días desde la última desvinculación, la organización se suspende de inmediato. En los demás casos, una organización al día con sus pagos dispone de 72 horas antes de la suspensión. Cuando OwnSand suspende la organización, pone en pausa los sandboxes en ejecución y rechaza los comandos y las transferencias de archivos.
 
 ### Eliminar la organización
 

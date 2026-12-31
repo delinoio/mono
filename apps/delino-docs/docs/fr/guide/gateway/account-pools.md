@@ -145,6 +145,8 @@ printf '%s\n' '{
 | `balanced`                   | **Équilibrée**                              | Le compte inutilisé depuis le plus longtemps.                                                                                                                                            |
 | `ordered`                    | **Ordre de la liste**                       | Le premier compte de la liste.                                                                                                                                                           |
 
+Pour modifier l’ordre de la liste dans la console, sélectionnez **Ordre de la liste** dans **Modifier le pool**, puis utilisez **Monter** et **Descendre**. Cette fonction nécessite la version 0.10.1 ou ultérieure. Avec la CLI, l’ordre de `Members` est l’ordre de la liste.
+
 Une [session](/fr/guide/gateway/routing#sessions) existante reste sur son compte tant que celui-ci peut répondre. Le [basculement](/fr/guide/gateway/routing#fallback) et les [clés bloquées](/fr/guide/gateway/routing#blocked-keys) fonctionnent comme pour les autres routes. Tous les formats d’API d’un compte partagent son quota et son blocage.
 
 Un compte peut avoir plusieurs fournisseurs, un pour chaque URL de base du service. La passerelle utilise le premier fournisseur opérationnel qui propose le modèle et que la clé virtuelle et les limites autorisent. Si ce fournisseur échoue, le fournisseur suivant du même compte peut répondre à la requête.

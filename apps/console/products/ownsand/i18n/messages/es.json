@@ -111,7 +111,7 @@
   "errors.unavailable": "OwnSand no está disponible en este momento. Inténtelo de nuevo en unos instantes.",
   "errors.noDeviceAvailable": "Ahora mismo ningún dispositivo puede ejecutar el sandbox, por lo que no se ha creado ningún sandbox. Mensaje del servidor: {message}",
   "errors.billing": "Un problema de facturación impide realizar esta acción. Revise la facturación en {url}.",
-  "errors.billingAccountRequired": "No hay ninguna cuenta de facturación vinculada a esta organización. El propietario de la organización debe vincular una en Configuración. Gestione la facturación en {url}.",
+  "errors.billingAccountRequired": "No hay ninguna cuenta de facturación vinculada a esta organización. El propietario de la organización debe vincular una en Delino Accounts. Gestione la facturación en {url}.",
   "errors.billingBlocked": "La cuenta de facturación vinculada no tiene una suscripción activa o no tiene saldo. Gestione la facturación en {url}.",
   "errors.billingSuspended": "Esta organización está suspendida por un problema de facturación. Gestione la facturación en {url}.",
   "errors.resourceExhausted": "Demasiadas solicitudes. Espere un momento e inténtelo de nuevo.",

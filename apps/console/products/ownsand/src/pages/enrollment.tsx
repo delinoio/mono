@@ -7,10 +7,9 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, ButtonVariant } from "delino-ui/button";
-import { Select, SelectOption } from "delino-ui/select";
+import { Button } from "delino-ui/button";
+import { PlatformCommandTabs } from "delino-ui/platform-command-tabs";
 import { TextField } from "delino-ui/text-field";
-import { toast } from "delino-ui/toast";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import { useEffect, useState, type FormEvent } from "react";
 import { invalidateServices } from "../api.ts";
@@ -71,71 +70,42 @@ const platforms = [
   windowsAgent("arm64"),
 ];
 
-function Command({ command }: { command: string }) {
-  const { t } = useI18n();
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(command);
-      toast.success(t("secret.copied"));
-    } catch {
-      toast.error(t("secret.copyFailed"));
-    }
-  }
-  return (
-    <div className="cli-box">
-      <code style={{ whiteSpace: "pre-wrap" }}>{command}</code>
-      <Button
-        aria-label={t("secret.copy") + " " + command.split("\n")[0]}
-        variant={ButtonVariant.Secondary}
-        onClick={copy}
-      >
-        {t("secret.copy")}
-      </Button>
-    </div>
-  );
-}
-
 export function AddDevicePage() {
   const { organizationId } = useOrg();
   const { t } = useI18n();
-  const [platform, setPlatform] = useState(platforms[0]!);
   return (
     <>
       <PageHeader title={t("devices.add")} description={t("enroll.install")} />
       <section className="section form">
-        <Select
+        <PlatformCommandTabs
           label={t("devices.table.platform")}
-          value={platform.name}
-          onValueChange={(value) => {
-            const selected = platforms.find((item) => item.name === value);
-            if (selected) setPlatform(selected);
-          }}
-        >
-          {platforms.map((item) => (
-            <SelectOption key={item.name} value={item.name}>
-              {item.name}
-            </SelectOption>
-          ))}
-        </Select>
-        <p>
-          <a
-            href="https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true"
-            target="_blank"
-            rel="noreferrer"
-          >
-            {t("enroll.releases")}
-          </a>
-          {" · "}
-          <a
-            href={`https://docs.delino.io/guide/ownsand/${platform.guide}`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            {t("enroll.guide")}
-          </a>
-        </p>
-        <Command command={platform.install} />
-        <Command command={platform.command} />
+          copyLabel={t("secret.copy")}
+          copiedMessage={t("secret.copied")}
+          copyFailedMessage={t("secret.copyFailed")}
+          platforms={platforms.map(({ name, guide, install, command }) => ({
+            name,
+            commands: [install, command],
+            description: (
+              <div>
+                <a
+                  href="https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {t("enroll.releases")}
+                </a>
+                {" · "}
+                <a
+                  href={`https://docs.delino.io/guide/ownsand/${guide}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {t("enroll.guide")}
+                </a>
+              </div>
+            ),
+          }))}
+        />
         <p>{t("enroll.open")}</p>
       </section>
       <p className="muted">

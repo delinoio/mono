@@ -92,7 +92,7 @@ Copy-Item .\vmlinux, .\rootfs.ext4 $images
 
 代理程序使用 x64 版 Windows 安装 ISO 文件构建镜像。您需要自行提供 ISO 文件。您的组织有责任遵守 Windows 的许可条款。Delino 不提供 ISO 文件或产品密钥。
 
-1. 在安装了 Git 和 Go 1.26 或更高版本的计算机上，使用与您的代理程序版本对应的源代码构建来宾系统辅助程序。在 `bash` shell 中运行：
+1. 在安装了 Git 和 Go 1.26.1 或更高版本的计算机上，使用与您的代理程序版本对应的源代码构建来宾系统辅助程序。在 `bash` shell 中运行：
 
    ```bash
    git clone --depth 1 --branch ownsand-agent@<agent-version> https://github.com/delinoio/mono.git ownsand-source

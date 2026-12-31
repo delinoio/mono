@@ -232,8 +232,9 @@ a:where(:not(.dui-button)):focus-visible {
 }
 
 .console-global-banner {
-  max-width: 1360px;
-  margin: 16px auto 0;
+  width: 100%;
+  max-width: none;
+  margin: 16px 0 0;
   padding: 0 24px;
 }
 
@@ -368,7 +369,7 @@ a:where(:not(.dui-button)):focus-visible {
 }
 
 .console-product-denied {
-  max-width: 1040px;
+  max-width: 780px;
   margin: 0 auto;
   padding: 28px 24px;
   display: flex;

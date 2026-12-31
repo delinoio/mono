@@ -49,7 +49,7 @@ You do not need Firecracker or another hypervisor.
 
 To use the [image that Delino provides](/guide/ownsand/base-images#download-the-linux-image), run `sudo ownsand-agent image install`, and skip the two steps below. To build a small image instead:
 
-1. On this Mac or on another computer, build an `arm64` image. The build needs Git, Go 1.26 or later, and Docker.
+1. On this Mac or on another computer, build an `arm64` image. The build needs Git, Go 1.26.1 or later, and Docker.
 
    ```sh
    git clone https://github.com/delinoio/mono.git
@@ -70,7 +70,7 @@ To use a full Linux distribution, make a [larger Linux image](/guide/ownsand/lar
 
 The agent installs macOS into a new disk image. Unless you provide a restore image, it downloads from Apple the latest macOS version that this Mac supports. Your organization is responsible for the license terms of macOS.
 
-1. Build the guest helper from the source of your agent version. The agent installs it in the image. This step needs Git and Go 1.26 or later.
+1. Build the guest helper from the source of your agent version. The agent installs it in the image. This step needs Git and Go 1.26.1 or later.
 
    ```sh
    git clone --depth 1 --branch "ownsand-agent@$(ownsand-agent version)" https://github.com/delinoio/mono.git ownsand-source

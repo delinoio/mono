@@ -19,6 +19,8 @@ const (
 	writeReservationFileMode os.FileMode = 0o600
 )
 
+func statWriteParent(dir string) (os.FileInfo, error) { return os.Stat(dir) }
+
 // repairWriteReservationDir restores owner access to a reservation directory
 // that this helper just created in the workspace. It changes only the entry
 // named in the pinned workspace, so a replaced path cannot redirect it.

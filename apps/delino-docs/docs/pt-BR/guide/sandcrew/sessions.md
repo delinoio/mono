@@ -22,4 +22,4 @@ Uma sessão não tem duração máxima fixa, mas sessões pausadas podem expirar
 
 Uma sessão encerrada mantém a transcrição. Selecione **Iniciar nova sessão a partir da transcrição** e descreva o que fazer a seguir. O novo espaço de trabalho contém o arquivo `.sandcrew/previous-session.md` com mensagens, planos, títulos das ferramentas, alterações e registros de permissões, mas não inclui os arquivos originais nem a saída bruta das ferramentas. Faça novamente o checkout do trabalho salvo.
 
-**Excluir** remove permanentemente a sessão e a transcrição. Não use essa opção para pausar o trabalho.
+**Excluir sessão** remove permanentemente a sessão e a transcrição. Não use essa opção para pausar o trabalho.

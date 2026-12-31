@@ -285,7 +285,7 @@ func (m *writeManager) initialize(e *writeEntry, path string) error {
 	// system resolves "..", which follows symlinks first.
 	bound := nativePath(path)
 	dir, base := splitTarget(bound)
-	st, err := os.Stat(dir)
+	st, err := statWriteParent(dir)
 	switch {
 	case err == nil && st.IsDir():
 	case err == nil, errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):

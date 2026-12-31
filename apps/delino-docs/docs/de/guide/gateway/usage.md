@@ -23,7 +23,7 @@ printf '%s\n' '{
 
 ### Gruppieren und filtern {#group}
 
-`GroupBy` akzeptiert `workspace`, `user`, `team`, `customer`, `key`, `providerkey`, `model`, `alias`, `provider`, `account`, `run` und `tag:<name>`. Beispielsweise gruppiert `tag:project` nach dem Label `project` des [Headers `X-Delino-Gateway-Tags`](/de/guide/gateway/applications#labels). Datensätze ohne Wert gehören zur Gruppe mit leerem Namen. Die Konsole zeigt sie als `unknown` an.
+`GroupBy` akzeptiert `workspace`, `user`, `team`, `customer`, `key`, `providerkey`, `model`, `alias`, `provider`, `account`, `run` und `tag:<name>`. Beispielsweise gruppiert `tag:project` nach dem Label `project` des [Headers `X-Delino-Gateway-Tags`](/de/guide/gateway/applications#labels). Datensätze ohne Wert gehören zur Gruppe mit leerem Namen. Die Konsole zeigt sie als **Nicht erfasst** an.
 
 Diese Filter funktionieren mit beiden Aktionen: `Provider`, `Account`, `ProviderKey`, `Key`, `Customer`, `Model`, `Alias`, `Run`, `Team`, `User` und `Tags`. `Tags` ist ein Objekt, und ein Datensatz muss alle darin angegebenen Werte enthalten.
 

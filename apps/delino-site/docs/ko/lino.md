@@ -50,6 +50,6 @@ Lino 앱은 아직 공개 다운로드를 제공하지 않으므로 앱을 사�
 1. [Delino Accounts](https://accounts.delino.io)에서 계정을 만들거나 계정과 잔액을 관리하세요.
 2. macOS, Windows 또는 Linux에 Lino Desktop을 설치하고 브라우저를 통해 로그인하세요.
 3. macOS 또는 Windows에서 OwnSand를 설치하지 않고 기억을 저장하고 검색하려면 **채팅만 사용**을 선택하세요. 작업을 실행하려면 **내 컴퓨터**를 선택하고 설정 단계를 따르세요. Delino Accounts에 활성 구독이 있어야 하며 잔액이 0보다 커야 합니다.
-4. 백그라운드 작업을 실행하려면 [Delino Console](https://console.delino.io)에서 OwnSand, SandRun, SandCrew에 대한 액세스 권한이 있는 조직을 선택하세요. SandRun이 OwnSand에 연결되어 있는지 확인하고 SandCrew에서 AI 제공업체를 연결하세요. 해당 조직의 기기가 OwnSand 서비스를 실행하며 온라인 상태를 유지하면 Lino Desktop을 닫은 후에도 확인 작업이 계속 실행됩니다.
+4. 백그라운드 작업을 실행하려면 [Delino Console](https://console.delino.io)에서 OwnSand, SandRun, SandCrew에 대한 액세스 권한이 있는 조직을 선택하고 SandCrew에서 AI 제공업체를 연결하세요. 해당 조직의 기기가 OwnSand 서비스를 실행하며 온라인 상태를 유지하면 Lino Desktop을 닫은 후에도 확인 작업이 계속 실행됩니다.
 
 Delino가 파일, 기기, 권한을 어떻게 처리하는지 궁금하신가요? [개인정보 보호 및 하드웨어](/ko/privacy)를 읽어 보세요. 게이트웨이, 샌드박스, CI 러너를 찾고 계시다면 [개발자 도구](/ko/developers)를 살펴보세요.

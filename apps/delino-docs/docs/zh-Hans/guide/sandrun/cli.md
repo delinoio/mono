@@ -90,19 +90,20 @@ CLI 按以下顺序使用第一个可用的值：
 | `delino sandrun session resume <session-id>`                                | 将已暂停的会话加入队列以继续运行。            |
 | `delino sandrun session delete <session-id>`                                | 删除会话，如果会话仍在等待，则将其取消。      |
 
-| 命令     | 标志                      | 默认值 | 作用                           |
-| -------- | ------------------------- | ------ | ------------------------------ |
-| `create` | `--label <text>`          | —      | 显示名称，最多 100 个字符      |
-| `create` | `--wait <duration>`       | 不等待 | 等待会话开始运行或结束         |
-| `wait`   | `--timeout <duration>`    | 不限   | 在指定时间后停止等待           |
-| `list`   | `--all`                   | 关闭   | 包含其他成员的会话             |
-| `list`   | `--include-ended`         | 关闭   | 包含已结束的会话               |
-| `sync`   | `--force`                 | 关闭   | 移除已停止的 `sync` 留下的锁   |
-| `exec`   | `--cwd <directory>`       | 工作区 | 命令的工作目录                 |
-| `exec`   | `--env KEY=VALUE`         | —      | 环境变量。可以多次使用此标志。 |
-| `exec`   | `--timeout <duration>`    | 不限   | 在指定时间后停止命令           |
-| `attach` | `--stdout-offset <bytes>` | `0`    | 要显示的标准输出的起始字节     |
-| `attach` | `--stderr-offset <bytes>` | `0`    | 要显示的标准错误的起始字节     |
+| 命令     | 标志                         | 默认值 | 作用                           |
+| -------- | ---------------------------- | ------ | ------------------------------ |
+| `create` | `--label <text>`             | —      | 显示名称，最多 100 个字符      |
+| `create` | `--client-request-id <uuid>` | —      | 使重试返回同一会话的 UUID v7   |
+| `create` | `--wait <duration>`          | 不等待 | 等待会话开始运行或结束         |
+| `wait`   | `--timeout <duration>`       | 不限   | 在指定时间后停止等待           |
+| `list`   | `--all`                      | 关闭   | 包含其他成员的会话             |
+| `list`   | `--include-ended`            | 关闭   | 包含已结束的会话               |
+| `sync`   | `--force`                    | 关闭   | 移除已停止的 `sync` 留下的锁   |
+| `exec`   | `--cwd <directory>`          | 工作区 | 命令的工作目录                 |
+| `exec`   | `--env KEY=VALUE`            | —      | 环境变量。可以多次使用此标志。 |
+| `exec`   | `--timeout <duration>`       | 不限   | 在指定时间后停止命令           |
+| `attach` | `--stdout-offset <bytes>`    | `0`    | 要显示的标准输出的起始字节     |
+| `attach` | `--stderr-offset <bytes>`    | `0`    | 要显示的标准错误的起始字节     |
 
 时长由数字和单位组成，例如 `30s`、`10m`、`2h` 或 `1h30m`。以天为单位时，请使用整数，例如 `2d`。
 

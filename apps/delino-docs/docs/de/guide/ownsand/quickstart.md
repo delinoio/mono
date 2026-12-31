@@ -7,7 +7,7 @@ In dieser Anleitung fügen Sie ein Linux-Gerät hinzu, erstellen darauf eine San
 Sie benötigen:
 
 - Einen Linux-Rechner mit einem `amd64`- oder `arm64`-Prozessor, `systemd`, Root-Zugriff und Hardwarevirtualisierung. Eine virtuelle Maschine in der Cloud eignet sich nur, wenn sie verschachtelte Virtualisierung unterstützt.
-- Git, Docker und Go 1.26 oder höher zum Erstellen des Basis-Images. Sie können das Image auf einem anderen Computer erstellen und kopieren. Diese Tools benötigen Sie nicht, wenn Sie das von Delino bereitgestellte [Image herunterladen](/de/guide/ownsand/base-images#download-the-linux-image).
+- Git, Docker und Go 1.26.1 oder höher zum Erstellen des Basis-Images. Sie können das Image auf einem anderen Computer erstellen und kopieren. Diese Tools benötigen Sie nicht, wenn Sie das von Delino bereitgestellte [Image herunterladen](/de/guide/ownsand/base-images#download-the-linux-image).
 - Ein Delino-Konto. Sie können es bei der Anmeldung erstellen.
 
 Prüfen Sie, ob der Rechner Zugriff auf KVM hat:
@@ -27,7 +27,7 @@ Führen Sie die Prüfung als Root aus. Wenn keine Ausgabe erscheint, aktivieren 
 
 ## 2. Abrechnungskonto verknüpfen {#link-billing}
 
-Eine neue Organisation ist gesperrt, bis sie mit einem Abrechnungskonto verknüpft ist. Solange sie gesperrt ist, können Sie keine Registrierungstoken oder Sandboxes erstellen.
+Eine neue Organisation ist gesperrt, bis sie mit einem Abrechnungskonto verknüpft ist. Solange sie gesperrt ist, können Sie weder Geräte hinzufügen noch Sandboxes erstellen.
 
 1. Richten Sie ein [Abrechnungskonto](/de/guide/accounts-billing) mit einem aktiven Abonnement und Guthaben ein.
 2. Öffnen Sie in Delino Accounts im Abrechnungskonto den Bereich **Organisationen**. Geben Sie den Slug der Organisation ein und wählen Sie **Dienste verknüpfen**.
@@ -36,7 +36,7 @@ Der Hinweis auf die Sperre oben in der Konsole verschwindet.
 
 ## 3. Geräteagenten installieren {#install-the-agent}
 
-Führen Sie diese Schritte auf dem Linux-Rechner aus.
+Führen Sie diese Schritte auf dem Linux-Rechner aus. In der Konsole zeigt **Gerät hinzufügen** auf der Seite **Geräte** ebenfalls den Download-Link und die Befehle zum Installieren und Registrieren des Agenten.
 
 1. Installieren Sie `ip` und `nft`. Bei den meisten Distributionen sind sie in den Paketen `iproute2` (oder `iproute`) und `nftables` enthalten.
 2. Installieren Sie [Firecracker](https://github.com/firecracker-microvm/firecracker/releases/tag/v1.17.0) `v1.17.0`. Ersetzen Sie bei einem `arm64`-Rechner `x86_64` durch `aarch64`.

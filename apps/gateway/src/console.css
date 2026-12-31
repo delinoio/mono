@@ -1129,11 +1129,10 @@ header.topbar {
   flex: none;
 }
 
-/* Centered 2-column App Body (matching delino-ui .dui-app-body) */
+/* Full-width 2-column App Body (matching delino-ui .dui-app-body) */
 .app-body {
   width: 100%;
-  max-width: 1360px;
-  margin: 0 auto;
+  max-width: none;
   padding: 24px;
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
@@ -1260,7 +1259,7 @@ aside.app-sidebar {
 /* Main Workspace Column */
 #main.app-main {
   min-width: 0;
-  max-width: 1040px;
+  max-width: none;
   width: 100%;
   display: grid;
   gap: 1.25rem;

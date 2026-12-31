@@ -24,6 +24,7 @@ delino sandrun session create --label "fix login" --wait 10m macos-dev
 - 不使用 `--wait` 时，命令会立即返回，此时会话通常仍在排队。
 - 使用 `--wait` 时，命令会在会话开始运行、结束或达到指定等待时间时返回。如果此时会话未运行，命令会以退出码 `1` 退出。仍在等待的会话会保留在队列中。要再次等待，请运行 `delino sandrun session wait --timeout 10m <session-id>`。
 - 标签仅用于显示，最多可包含 100 个字符。
+- 如果要在连接中断等情况下重试而不重复创建会话，请在首次尝试和每次重试时通过 `--client-request-id` 传入同一个 UUID v7。ID、配置和标签均相同的重试会返回最初创建的会话。如果将该 ID 用于不同的配置或标签，SandRun 会拒绝请求。
 
 会话有以下几种状态：
 

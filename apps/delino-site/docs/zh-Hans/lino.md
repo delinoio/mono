@@ -50,6 +50,6 @@ Lino 应用目前尚未提供公开下载，因此您需要有可用的 Lino 版
 1. 在 [Delino Accounts](https://accounts.delino.io) 中创建或管理您的账户，并管理账户余额。
 2. 在 macOS、Windows 或 Linux 上安装 Lino Desktop，然后通过浏览器登录。
 3. 在 macOS 或 Windows 上，选择**仅聊天**，即可在不安装 OwnSand 的情况下保存和搜索记忆。如需运行任务，请选择**我的计算机**并按照提示完成设置。您需要在 Delino Accounts 中拥有有效的订阅，且账户余额必须大于零。
-4. 如需运行后台任务，请在 [Delino Console](https://console.delino.io) 中选择一个有权访问 OwnSand、SandRun 和 SandCrew 的组织。确认 SandRun 已关联到 OwnSand，并在 SandCrew 中连接您的 AI 提供商。只要该组织中有设备运行 OwnSand 服务并保持在线，即使您关闭了 Lino Desktop，检查也会继续执行。
+4. 如需运行后台任务，请在 [Delino Console](https://console.delino.io) 中选择一个有权访问 OwnSand、SandRun 和 SandCrew 的组织，并在 SandCrew 中连接您的 AI 提供商。只要该组织中有设备运行 OwnSand 服务并保持在线，即使您关闭了 Lino Desktop，检查也会继续执行。
 
 想了解 Delino 如何处理您的文件、设备和权限？请阅读[隐私与硬件](/zh-Hans/privacy)。如果您在寻找网关、沙箱和 CI 运行器，请浏览[开发者工具](/zh-Hans/developers)。

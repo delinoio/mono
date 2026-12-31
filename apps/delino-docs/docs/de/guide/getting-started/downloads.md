@@ -165,7 +165,7 @@ sudo install -m 0755 ownsand-agent-linux-amd64 /usr/local/bin/ownsand-agent
 sudo systemctl restart ownsand-agent
 ```
 
-**Warnung:** Ein Neustart des Agenten beendet alle laufenden Sandboxen auf dem Gerät. Warten Sie, bis auf dem Gerät keine Sandbox mehr läuft. Die **Richtlinie für Agentenversionen** in den Einstellungen der OwnSand-Organisation legt fest, welche Version auf den Geräten der Organisation installiert wird. Weitere Informationen zum Agenten finden Sie im [OwnSand-Leitfaden](/de/guide/ownsand).
+**Warnung:** Ein Neustart des Agenten beendet alle laufenden Sandboxen auf dem Gerät. Warten Sie, bis auf dem Gerät keine Sandbox mehr läuft. Die **Richtlinie für die Agent-Version** in den Einstellungen der OwnSand-Organisation legt fest, welche Version auf den Geräten der Organisation installiert wird. Weitere Informationen zum Agenten finden Sie im [OwnSand-Leitfaden](/de/guide/ownsand).
 
 Lesen Sie vor einer Aktualisierung von Delino Gateway den [Leitfaden zu Delino Gateway](/de/guide/gateway).
 

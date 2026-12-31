@@ -23,7 +23,7 @@ La borne `From` est incluse et la borne `To` est exclue. Vous devez disposer de 
 
 ### Regrouper et filtrer {#group}
 
-`GroupBy` accepte les valeurs `workspace`, `user`, `team`, `customer`, `key`, `providerkey`, `model`, `alias`, `provider`, `account`, `run` et `tag:<name>`. Par exemple, `tag:project` regroupe les relevés selon l’étiquette `project` de l’[en-tête `X-Delino-Gateway-Tags`](/fr/guide/gateway/applications#labels). Les relevés sans valeur sont placés dans le groupe dont le nom est vide. La console les affiche sous le nom `unknown`.
+`GroupBy` accepte les valeurs `workspace`, `user`, `team`, `customer`, `key`, `providerkey`, `model`, `alias`, `provider`, `account`, `run` et `tag:<name>`. Par exemple, `tag:project` regroupe les relevés selon l’étiquette `project` de l’[en-tête `X-Delino-Gateway-Tags`](/fr/guide/gateway/applications#labels). Les relevés sans valeur sont placés dans le groupe dont le nom est vide. La console les affiche sous le nom **Non renseigné**.
 
 Les filtres suivants fonctionnent avec les deux actions : `Provider`, `Account`, `ProviderKey`, `Key`, `Customer`, `Model`, `Alias`, `Run`, `Team`, `User` et `Tags`. `Tags` est un objet et un relevé doit contenir toutes ses valeurs.
 

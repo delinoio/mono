@@ -21,7 +21,7 @@
 
 ### enroll
 
-터미널에서 `ownsand-agent enroll`을 실행하세요. 신뢰할 수 있는 기기에서 링크를 열고 로그인한 다음 조직을 선택하세요. 기기 이름과 플랫폼을 확인하세요. 터미널에 표시된 코드를 입력하고 10분 이내에 승인하세요. 직접 시작한 요청만 승인하세요. 링크가 만료되면 명령어를 다시 실행하세요.
+터미널에서 `ownsand-agent enroll`을 실행하세요. 신뢰할 수 있는 기기에서 링크를 열고 로그인한 다음 조직을 선택하세요. 기기 이름과 플랫폼을 확인하세요. 터미널에 표시된 코드를 입력하고 10분 이내에 승인하세요. 직접 시작한 요청만 승인하세요. 소유자와 OwnSand [관리자](/ko/guide/ownsand/organizations#roles)만 기기를 승인할 수 있습니다. 링크가 만료되면 명령어를 다시 실행하세요.
 
 터미널 없이 SSH를 사용하는 경우 `--browser`로 링크를 출력하세요. 등록을 자동화하려면 **등록 토큰**에서 일회용 토큰을 생성한 다음 파이프를 통해 명령어에 전달하거나 `--token-file`을 사용하세요. 터미널에 토큰을 붙여넣으려면 `--token-stdin`을 사용하세요.
 
@@ -78,9 +78,7 @@ Snapshots: 1
 | `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`                        | 업데이트용 릴리스 목록                                                                     |
 | `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | 없음                                                                            | 업데이트용 추가 공개 키(쉼표로 구분)                                                       |
 
-마지막 변수 네 개는 변경할 필요가 없습니다. `OWNSAND_AGENT_RUNTIME`의 `process` 값은 OwnSand 자체를 테스트할 때 사용합니다.
-
-**경고:** 실제 기기에서는 절대로 `process` 런타임을 사용하지 마세요. 격리 없이 호스트에서 직접 명령을 실행합니다.
+마지막 변수 네 개는 변경할 필요가 없습니다. `OWNSAND_AGENT_RUNTIME`의 `process` 값은 OwnSand 자체를 테스트할 때 사용합니다. 이 값은 격리 없이 호스트에서 직접 명령을 실행하므로 에이전트의 개발 빌드에서만 사용할 수 있습니다. 릴리스된 에이전트는 이 값이 설정되어 있으면 시작되지 않습니다.
 
 ## 파일 {#files}
 

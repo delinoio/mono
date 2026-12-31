@@ -11,7 +11,7 @@ Dans l’organisation concernée, ouvrez **Paramètres** → **Vos identifiants 
 
 Votre identifiant est prioritaire sur celui de l’organisation pour ce fournisseur. Si vous supprimez le vôtre, les nouvelles sessions utilisent l’identifiant partagé s’il est utilisable. Les propriétaires et les administrateurs de SandCrew peuvent définir un identifiant par fournisseur dans **Paramètres de l’organisation**. Ne partagez un identifiant que si vous faites confiance à tous les membres qui peuvent l’utiliser.
 
-Pour OpenAI Codex, une organisation peut partager une clé API. Vous pouvez utiliser un fichier de connexion `auth.json` dans **Vos identifiants de fournisseurs**.
+Pour OpenAI Codex, l’organisation ne peut partager qu’une clé API. Un fichier de connexion `auth.json` ne peut servir que comme identifiant personnel, dans **Vos identifiants de fournisseurs**.
 
 SandCrew n’affiche plus les valeurs une fois enregistrées. Utilisez **Remplacer** pour modifier une valeur. La modification d’un identifiant de fournisseur ne révoque pas celui qu’une session en cours a reçu. En cas de fuite, révoquez-le auprès du fournisseur et remplacez-le avant de démarrer une nouvelle session.
 

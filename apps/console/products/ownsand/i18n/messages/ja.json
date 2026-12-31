@@ -111,7 +111,7 @@
   "errors.unavailable": "現在、OwnSand を利用できません。しばらくしてからもう一度お試しください。",
   "errors.noDeviceAvailable": "現在サンドボックスを実行できるデバイスがないため、サンドボックスは作成されませんでした。サーバーのメッセージ: {message}",
   "errors.billing": "請求に関する問題のため、この操作は実行できません。{url} で請求状況を確認してください。",
-  "errors.billingAccountRequired": "この組織には請求先アカウントがリンクされていません。組織のオーナーが「設定」で請求先アカウントをリンクする必要があります。請求の管理は {url} で行えます。",
+  "errors.billingAccountRequired": "この組織には請求先アカウントがリンクされていません。組織のオーナーが Delino Accounts で請求先アカウントをリンクする必要があります。請求の管理は {url} で行えます。",
   "errors.billingBlocked": "リンクされている請求先アカウントに有効なサブスクリプションがないか、残高がありません。請求の管理は {url} で行えます。",
   "errors.billingSuspended": "請求の問題により、この組織は利用停止になっています。請求の管理は {url} で行えます。",
   "errors.resourceExhausted": "リクエストが多すぎます。しばらく待ってからもう一度お試しください。",

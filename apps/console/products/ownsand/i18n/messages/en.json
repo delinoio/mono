@@ -115,7 +115,7 @@
   "errors.unavailable": "OwnSand is not available right now. Try again in a moment.",
   "errors.noDeviceAvailable": "No device can run the sandbox now, so no sandbox was created. Server message: {message}",
   "errors.billing": "A billing issue is blocking this action. Check billing at {url}.",
-  "errors.billingAccountRequired": "No billing account is linked to this organization. The organization owner must link one in Settings. Manage billing at {url}.",
+  "errors.billingAccountRequired": "No billing account is linked to this organization. The organization owner must link one in Delino Accounts. Manage billing at {url}.",
   "errors.billingBlocked": "The linked billing account has no active subscription or no balance. Manage billing at {url}.",
   "errors.billingSuspended": "This organization is suspended because of a billing issue. Manage billing at {url}.",
   "errors.resourceExhausted": "Too many requests. Wait a moment and try again.",

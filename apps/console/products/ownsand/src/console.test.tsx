@@ -5483,6 +5483,39 @@ describe("browser enrollment", () => {
     expect(await screen.findByText("sudo ownsand-agent enroll")).toBeTruthy();
   });
 
+  test("switches the agent file, commands and setup guide together", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/enroll`);
+    const tabs = within(
+      await screen.findByRole("tablist", { name: "Platform" }),
+    );
+    expect(
+      tabs.getByRole("tab", { name: "Linux · amd64", selected: true }),
+    ).toBeTruthy();
+    for (const [name, file, guide] of [
+      ["Linux · amd64", "linux-amd64", "quickstart#install-the-agent"],
+      ["Linux · arm64", "linux-arm64", "quickstart#install-the-agent"],
+      ["macOS · arm64", "darwin-arm64", "macos-devices"],
+      ["Windows · amd64", "windows-amd64.exe", "windows-devices"],
+      ["Windows · arm64", "windows-arm64.exe", "windows-devices"],
+    ] as const) {
+      fireEvent.click(tabs.getByRole("tab", { name }));
+      const panel = await screen.findByRole("tabpanel", { name });
+      const commands = panel.querySelectorAll("code");
+      expect(commands).toHaveLength(2);
+      expect(commands[0]?.textContent).toContain(`ownsand-agent-${file}`);
+      expect(commands[1]?.textContent).toBe(
+        file.endsWith(".exe")
+          ? ".\\ownsand-agent.exe enroll"
+          : "sudo ownsand-agent enroll",
+      );
+      expect(
+        within(panel)
+          .getByRole("link", { name: "Setup guide" })
+          .getAttribute("href"),
+      ).toBe(`https://docs.delino.io/guide/ownsand/${guide}`);
+    }
+  });
+
   test("opens the interactive setup and keeps unattended tokens available", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/devices`);
     fireEvent.click(await screen.findByRole("link", { name: "Add a device" }));

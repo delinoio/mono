@@ -92,7 +92,7 @@ Para utilizar una distribución completa de Linux, cree una [imagen de Linux má
 
 El agente crea la imagen a partir de una ISO de instalación de Windows para x64. Usted debe proporcionar la ISO. Su organización es responsable de cumplir los términos de la licencia de Windows. Delino no proporciona una ISO ni una clave de producto.
 
-1. En un equipo con Git y Go 1.26 o posterior, compile el programa auxiliar del sistema invitado a partir del código fuente de su versión del agente. En un shell `bash`:
+1. En un equipo con Git y Go 1.26.1 o posterior, compile el programa auxiliar del sistema invitado a partir del código fuente de su versión del agente. En un shell `bash`:
 
    ```bash
    git clone --depth 1 --branch ownsand-agent@<agent-version> https://github.com/delinoio/mono.git ownsand-source

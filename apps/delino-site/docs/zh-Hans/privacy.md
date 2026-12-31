@@ -39,7 +39,7 @@ outline: false
 
 ## 安全与透明度
 
-- [Delino Docs](https://docs.delino.io) 提供 Delino Gateway、OwnSand、SandRun 和 BYOA by Delino 的公开指南。
+- [Delino Docs](https://docs.delino.io) 提供 Lino 和 Delino 开发者工具的公开指南。
 - 源代码和发布版本的校验和（`SHA256SUMS`）均在 [GitHub](https://github.com/delinoio/mono) 上公布。
 
 进一步[了解 Delino](/zh-Hans/about)、探索 [Lino](/zh-Hans/lino) 或查看[开发者工具](/zh-Hans/developers)。

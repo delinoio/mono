@@ -6,11 +6,23 @@ import (
 	"crypto/rand"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+func statWriteParent(dir string) (os.FileInfo, error) {
+	// Keep the directory as an intermediate component during Win32 path
+	// normalization so the lookup names the parent of files written there.
+	// The child name is used only to normalize the path.
+	path, err := verbatimWritePath(siblingPath(dir, "file"))
+	if err != nil {
+		return nil, err
+	}
+	return os.Stat(filepath.Dir(path))
+}
 
 func mkdirWriteReservation(path string) error {
 	// Windows ignores Unix permission bits. Create the directory with a
@@ -76,7 +88,11 @@ func checkWriteWorkspaceAccess(f *os.File) error {
 	if err != nil {
 		return err
 	}
-	sd, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT,
+	return checkWriteWorkspaceHandleAccess(windows.Handle(f.Fd()), user.User.Sid)
+}
+
+func checkWriteWorkspaceHandleAccess(handle windows.Handle, user *windows.SID) error {
+	sd, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return err
@@ -90,7 +106,7 @@ func checkWriteWorkspaceAccess(f *os.File) error {
 	if err != nil {
 		return err
 	}
-	if !owner.Equals(user.User.Sid) || control&windows.SE_DACL_PROTECTED == 0 {
+	if !owner.Equals(user) || control&windows.SE_DACL_PROTECTED == 0 {
 		return errWriteWorkspaceRejected
 	}
 	acl, _, err := sd.DACL()
@@ -110,7 +126,7 @@ func checkWriteWorkspaceAccess(f *os.File) error {
 	)
 	sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 	if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags != inherit ||
-		ace.Mask != fileAllAccess || !sid.Equals(user.User.Sid) {
+		ace.Mask != fileAllAccess || !sid.Equals(user) {
 		return errWriteWorkspaceRejected
 	}
 	return nil

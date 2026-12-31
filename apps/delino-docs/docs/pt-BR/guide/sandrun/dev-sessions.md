@@ -24,6 +24,7 @@ O `session profiles` lista os perfis com os respectivos sistemas, recursos, cami
 - Sem `--wait`, o comando retorna imediatamente e, em geral, a sessão ainda está na fila.
 - Com `--wait`, o comando retorna quando a sessão entra em execução ou termina, ou quando o tempo especificado se esgota. Ele é encerrado com o código `1` se a sessão não estiver em execução nesse momento. Uma sessão ainda em espera permanece na fila. Para aguardar novamente, execute `delino sandrun session wait --timeout 10m <session-id>`.
 - O rótulo serve apenas para exibição e pode ter no máximo 100 caracteres.
+- Para tentar novamente sem criar uma segunda sessão, por exemplo, depois de perder a conexão, informe o mesmo UUID v7 em `--client-request-id` na primeira tentativa e em cada nova tentativa. Uma nova tentativa com o mesmo ID, perfil e rótulo retorna a primeira sessão. O SandRun rejeita o ID com um perfil ou rótulo diferente.
 
 Uma sessão pode ter os seguintes estados:
 

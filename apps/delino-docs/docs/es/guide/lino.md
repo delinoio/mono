@@ -10,9 +10,9 @@ Para seguir estos pasos, necesita acceso a una versión de Lino. Si desea guarda
 2. En **Chat**, escriba `The blue chair arrived on Tuesday. Keep the box until Friday.` Seleccione **Solo guardar**.
 3. Abra **Recuerdos** y busque `blue box`. Abra el resultado y compruebe el contenido original. No se ha iniciado ningún turno del modelo ni se ha creado ningún recordatorio.
 
-## Próximos pasos
-
 Si Lino indica que hay demasiadas solicitudes, espere un momento antes de volver a intentarlo.
+
+## Próximos pasos
 
 - [Buscar y editar recuerdos](/es/guide/lino/memories) y distinguir sus notas de la interpretación de un asistente.
 - [Compartir desde un teléfono](/es/guide/lino/sharing) y recuperar un borrador guardado parcialmente.

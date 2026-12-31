@@ -146,7 +146,7 @@ sudo systemctl stop ownsand-agent
 sudo ownsand-agent reset --yes
 ```
 
-コンピューターを再び使用するには、新しいトークンで登録し、ベースイメージをインストールして、サービスを起動します。OwnSand は新しいデバイスとして扱うため、上限は 0 になります。
+コンピューターを再び使用するには、[デバイスを登録](/ja/guide/ownsand/quickstart#enroll-the-device)し、ベースイメージをインストールして、サービスを起動します。OwnSand は新しいデバイスとして扱うため、上限は 0 になります。
 
 ## 次のステップ
 
