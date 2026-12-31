@@ -9375,6 +9375,75 @@ describe("settings", () => {
     expect(Number.isInteger(Number(delay.value))).toBe(true);
   });
 
+  test.each([
+    [
+      "Pause delay in minutes",
+      "Enter a whole number of minutes from 1 to 1,440.",
+      "pause_delay",
+      { pauseDelay: { seconds: 120n } },
+    ],
+    [
+      "Retention in days",
+      "Enter a whole number of days from 1 to 365.",
+      "paused_session_retention",
+      {
+        pausedSessionRetention: {
+          retention: { case: "duration", value: { seconds: 172_800n } },
+        },
+      },
+    ],
+  ] as const)(
+    "accepts the whole duration %s after a step out of a fractional draft",
+    async (name, error, path, settings) => {
+      for (const control of ["ArrowUp", "Increase"] as const) {
+        const { transport, calls } = recording(
+          createMockTransport({ agentStepMs: 5 }),
+        );
+        renderConsole(`/orgs/${ACME}/settings/organization`, {
+          transport,
+        });
+        const field = await screen.findByRole<HTMLInputElement>("textbox", {
+          name,
+        });
+        const save = screen.getByRole<HTMLButtonElement>("button", {
+          name: "Save settings",
+        });
+        const updates = () =>
+          calls.filter((call) => call.method === "UpdateOrganizationSettings");
+
+        await act(async () => field.focus());
+        await type(field, "1.2");
+        await act(async () => field.blur());
+        expect(await screen.findByText(error)).toBeTruthy();
+        expect(save.disabled).toBe(false);
+
+        await act(async () => field.focus());
+        if (control === "ArrowUp") {
+          await act(async () => fireEvent.keyDown(field, { key: "ArrowUp" }));
+        } else {
+          await click(
+            within(field.closest(".dui-number-input-group")!).getByRole(
+              "button",
+              { name: "Increase" },
+            ),
+          );
+        }
+        expect(field.value).toBe("2");
+        expect(screen.queryByText(error)).toBeNull();
+
+        await act(async () => field.blur());
+        expect(screen.queryByText(error)).toBeNull();
+        await click(save);
+        expect(updates()).toHaveLength(1);
+        expect(updates()[0]?.input).toMatchObject({
+          settings,
+          updateMask: { paths: [path] },
+        });
+        cleanup();
+      }
+    },
+  );
+
   test("keeps uncommitted retention text when the saved value refreshes", async () => {
     const base = createMockTransport();
     const service = createClient(OrganizationService, base);

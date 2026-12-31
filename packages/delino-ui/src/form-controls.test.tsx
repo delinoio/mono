@@ -1782,6 +1782,41 @@ describe("NumberInput", () => {
     expect(onDraftChange.mock.calls).toEqual([[true], [false], [false]]);
   });
 
+  test("reports a step out of a fractional draft as valid", async () => {
+    const onDraftChange = rs.fn();
+    render(
+      <NumberInput
+        label="Minutes"
+        defaultValue={10}
+        min={1}
+        max={1440}
+        validateDraftBounds
+        onDraftChange={onDraftChange}
+      />,
+    );
+    const input = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Minutes",
+    });
+    await act(async () => fireEvent.input(input, { target: { value: "1.2" } }));
+    expect(onDraftChange).toHaveBeenLastCalledWith(true);
+    await act(async () => fireEvent.blur(input));
+    expect(input.value).toBe("1.2");
+
+    await act(async () => fireEvent.keyDown(input, { key: "ArrowUp" }));
+    expect(input.value).toBe("2");
+    expect(onDraftChange).toHaveBeenLastCalledWith(false);
+    await act(async () => fireEvent.blur(input));
+    expect(onDraftChange).toHaveBeenLastCalledWith(false);
+
+    await act(async () => fireEvent.input(input, { target: { value: "1.2" } }));
+    expect(onDraftChange).toHaveBeenLastCalledWith(true);
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Increase" })),
+    );
+    expect(input.value).toBe("2");
+    expect(onDraftChange).toHaveBeenLastCalledWith(false);
+  });
+
   test("updates bounds validation independently of below-minimum preservation", async () => {
     const draftRef = createRef<NumberInputDraft>();
     const onDraftChange = rs.fn();
