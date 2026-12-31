@@ -91,6 +91,23 @@ const ORDER = [
   SetupStep.CreateRunnerProfile,
 ] as const;
 
+/** Returns the checklist steps whose prerequisites are known, in order. */
+export function setupChecklistSteps(
+  state: SetupState,
+  mounted: boolean,
+): Exclude<SetupStep, SetupStep.Done>[] {
+  return ORDER.filter((step) => {
+    if (mounted && step === SetupStep.LinkOwnSand) return false;
+    if (step === SetupStep.ConnectWorkSource) {
+      return state.hasGitHubInstallation !== undefined;
+    }
+    if (step === SetupStep.CreateRunnerProfile) {
+      return state.hasRunnerProfile !== undefined;
+    }
+    return true;
+  });
+}
+
 const listGitHubInstallations = GitHubService.method.listGitHubInstallations;
 
 function useActiveGitHubInstallation(organizationId: string) {
@@ -146,26 +163,27 @@ function useSetupGuidance(organizationId: string) {
   const linkState = mount
     ? OwnSandLinkState.ACTIVE
     : link.data && (link.data.link?.state ?? null);
-  const step = nextSetupStep({
+  const state: SetupState = {
     linkState,
     hasGitHubInstallation,
-    hasRunnerProfile: profilesData && profilesData.length > 0,
-  });
+    hasRunnerProfile:
+      profilesData === undefined ? undefined : profilesData.length > 0,
+  };
+  const step = nextSetupStep(state);
   if (step === undefined || step === SetupStep.Done) return undefined;
   const text: StepText =
     linkState === OwnSandLinkState.INVALID
       ? INVALID_LINK_TEXT
       : STEP_TEXT[step];
-  return { step, text };
+  return { step, text, steps: setupChecklistSteps(state, mount !== undefined) };
 }
 
 /** The setup checklist of the overview, while a step is not done. */
 export function SetupGuide({ organizationId }: { organizationId: string }) {
   const { t } = useI18n();
   const guidance = useSetupGuidance(organizationId);
-  const { mount } = useRouter();
   if (guidance === undefined) return null;
-  const steps = mount ? ORDER.slice(1) : ORDER;
+  const { steps } = guidance;
   const nextIndex = steps.indexOf(guidance.step);
   return (
     <section className="section setup-card" aria-labelledby="setup-title">

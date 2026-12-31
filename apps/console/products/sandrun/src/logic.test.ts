@@ -25,7 +25,11 @@ import { Translator } from "delino-i18n";
 import { WatchQueueEventKind } from "sandrun-sdk";
 import de from "../i18n/messages/de.json";
 import en from "../i18n/messages/en.json";
-import { nextSetupStep, SetupStep } from "./components/setup.tsx";
+import {
+  nextSetupStep,
+  setupChecklistSteps,
+  SetupStep,
+} from "./components/setup.tsx";
 import { AuthMode, DEFAULT_API_ORIGIN, readConsoleConfig } from "./config.ts";
 import { formatDuration, formatSpan, queueWaitMs } from "./format.ts";
 import {
@@ -2058,6 +2062,43 @@ describe("setup guide", () => {
     ],
   ] as const)("resolves partial setup data with %s", (_name, facts, step) => {
     expect(nextSetupStep({ ...unknown, ...facts })).toBe(step);
+  });
+
+  test("hides checklist steps whose prerequisite lookup is unknown", () => {
+    const known = {
+      linkState: OwnSandLinkState.ACTIVE,
+      hasGitHubInstallation: false,
+      hasRunnerProfile: false,
+    };
+    expect(
+      setupChecklistSteps(
+        { ...known, hasGitHubInstallation: undefined },
+        false,
+      ),
+    ).toEqual([SetupStep.LinkOwnSand, SetupStep.CreateRunnerProfile]);
+    expect(
+      setupChecklistSteps({ ...known, hasRunnerProfile: undefined }, false),
+    ).toEqual([SetupStep.LinkOwnSand, SetupStep.ConnectWorkSource]);
+    expect(
+      setupChecklistSteps(
+        {
+          linkState: OwnSandLinkState.ACTIVE,
+          hasGitHubInstallation: false,
+          hasRunnerProfile: undefined,
+        },
+        true,
+      ),
+    ).toEqual([SetupStep.ConnectWorkSource]);
+    expect(
+      setupChecklistSteps(
+        {
+          linkState: OwnSandLinkState.INVALID,
+          hasGitHubInstallation: undefined,
+          hasRunnerProfile: false,
+        },
+        false,
+      ),
+    ).toEqual([SetupStep.LinkOwnSand, SetupStep.CreateRunnerProfile]);
   });
 });
 
