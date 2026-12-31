@@ -2457,14 +2457,14 @@
     display: grid;
     grid-template-columns: 240px minmax(0, 1fr);
     gap: 28px;
-    max-width: 1360px;
-    margin: 0 auto;
+    width: 100%;
+    max-width: none;
     padding: 24px;
   }
 
   .dui-app-main {
     min-width: 0;
-    max-width: 1040px;
+    max-width: none;
     width: 100%;
   }
 
@@ -2556,8 +2556,9 @@
   }
 
   .dui-host-banner {
-    max-width: 1360px;
-    margin: 16px auto 0;
+    width: 100%;
+    max-width: none;
+    margin: 16px 0 0;
     padding: 0 24px;
   }
 

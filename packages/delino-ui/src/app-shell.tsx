@@ -647,7 +647,7 @@ export interface AppShellSkeletonProps {
 
 /**
  * Standard loading placeholder matching `AppShell`'s two-column grid (`240px`
- * sidebar + `1040px` main region) to avoid horizontal layout shift while a
+ * sidebar + fluid main region) to avoid horizontal layout shift while a
  * product bundle or organization context loads.
  */
 export function AppShellSkeleton({
@@ -730,7 +730,7 @@ export interface AppShellProps {
 
 /**
  * Unified Delino Suite application frame: sticky top bar, optional grouped
- * sidebar, and centered main content region.
+ * sidebar, and fluid main content region.
  */
 export function AppShell({
   topBar,

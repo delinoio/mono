@@ -501,6 +501,12 @@ test("console.css isolates element rules so none leak outside Gateway shells", (
   expect(leaked).toEqual([]);
 });
 
+test("console.css uses full-width desktop layout containers aligned with delino-ui AppShell", () => {
+  const css = readFileSync(new URL("./console.css", import.meta.url), "utf8");
+  expect(css).toMatch(/\.app-body\s*\{[^}]*max-width:\s*none;/);
+  expect(css).toMatch(/#main\.app-main\s*\{[^}]*max-width:\s*none;/);
+});
+
 test("embedded mode renders Gateway Cloud sidebar context header on desktop and inside compact drawer", async () => {
   const media = mockMatchMedia(false);
   setHost(
