@@ -1865,6 +1865,60 @@ describe("chat view", () => {
     expect(layout.pageOverflow).toBe(0);
   });
 
+  test("wraps a long bridge error diagnostic inside its notice at 320 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const diagnostic = "E".repeat(240);
+    await browser.setViewport({ width: 320, height: 960 });
+    await openConsole(
+      { app, screen },
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+    );
+    await expect(
+      screen.getByText(/The agent rejected the option thought_level\./),
+    ).toBeVisible();
+    const rendered = await browser.evaluate((label) => {
+      const paragraph =
+        document.querySelector<HTMLParagraphElement>(".chat-error p");
+      if (!paragraph)
+        throw new Error("Bridge error paragraph was not rendered");
+      paragraph.textContent = label;
+      return paragraph.textContent === label;
+    }, diagnostic);
+    expect(rendered).toBe(true);
+
+    const layout = await browser.evaluate((label) => {
+      const notice = document.querySelector<HTMLElement>(".chat-error")!;
+      const paragraph = notice.querySelector<HTMLParagraphElement>("p")!;
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      const lines = Array.from(range.getClientRects());
+      const noticeBounds = notice.getBoundingClientRect();
+      return {
+        textMatches: paragraph.textContent === label,
+        lineCount: new Set(lines.map((line) => line.top)).size,
+        textFitsNotice: lines.every(
+          (line) =>
+            line.left >= noticeBounds.left && line.right <= noticeBounds.right,
+        ),
+        noticeFitsViewport:
+          noticeBounds.right <= document.documentElement.clientWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
+      };
+    }, diagnostic);
+
+    expect(layout.textMatches).toBe(true);
+    expect(layout.lineCount).toBeGreaterThan(1);
+    expect(layout.textFitsNotice).toBe(true);
+    expect(layout.noticeFitsViewport).toBe(true);
+    expect(layout.pageOverflow).toBe(0);
+    await app.screenshot("bridge-error-diagnostic-320px");
+  });
+
   test("clears the sign-in notice after a permission retry without a session", async ({
     app,
     browser,
