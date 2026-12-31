@@ -624,6 +624,40 @@ test.each(["more pages", "failed read"])(
   },
 );
 
+test("retries the failed runner profile page and shows its entries", async () => {
+  let failOlder = true;
+  const requests: string[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: ({ pageToken }) => {
+      requests.push(pageToken);
+      if (pageToken === "older") {
+        if (failOlder)
+          throw new ConnectError("profiles older offline", Code.Internal);
+        return { profiles: [{ runnerProfileId: "gpu", name: "GPU dev" }] };
+      }
+      return {
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+        nextPageToken: "older",
+      };
+    },
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByText("Linux dev");
+  fireEvent.click(screen.getByRole("button", { name: messages.more }));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "profiles older offline",
+  );
+  expect(screen.queryByText("GPU dev")).toBeNull();
+  failOlder = false;
+  requests.length = 0;
+  fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+  await waitFor(() => expect(requests).toEqual(["older"]));
+  await screen.findByText("GPU dev");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: messages.more })).toBeNull();
+});
+
 test("brings a blank name or a failed save into view", async () => {
   const revealed: Element[] = [];
   const original = Element.prototype.scrollIntoView;
@@ -3154,6 +3188,39 @@ test("keeps the compact navigation drawer open when loading another page of work
   await within(drawer).findByRole("button", { name: /Next check/ });
   expect(screen.getByRole("dialog", { name: messages.workflows })).toBeTruthy();
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
+});
+
+test("retries the failed workflow page and shows its entries", async () => {
+  const firstPage = Array.from({ length: 20 }, (_, index) =>
+    savedWorkflow(`w${index + 1}`, `Workflow ${index + 1}`),
+  );
+  let failOlder = true;
+  const requests: string[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: ({ pageToken }) => {
+      requests.push(pageToken);
+      if (pageToken === "older") {
+        if (failOlder) throw new ConnectError("older offline", Code.Internal);
+        return { workflows: [savedWorkflow("w21", "Next check")] };
+      }
+      return { workflows: firstPage, nextPageToken: "older" };
+    },
+    listRunnerProfiles: () => ({ profiles: [] }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByRole("heading", { name: "Workflow 1" });
+  fireEvent.click(screen.getByRole("button", { name: messages.more }));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "older offline",
+  );
+  expect(screen.queryByRole("button", { name: /Next check/ })).toBeNull();
+  failOlder = false;
+  requests.length = 0;
+  fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+  await waitFor(() => expect(requests).toEqual(["older"]));
+  await screen.findByRole("button", { name: /Next check/ });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: messages.more })).toBeNull();
 });
 
 test("keeps the compact navigation drawer open when retrying a failed workflow list read", async () => {
