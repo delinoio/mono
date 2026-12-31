@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
+import { create } from "@bufbuild/protobuf";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import {
   Code,
   ConnectError,
   createClient,
+  createRouterTransport,
   type Transport,
 } from "@connectrpc/connect";
-import { AuditAction, AuditService } from "@delino/sandrun-protos/v1/audit_pb";
+import {
+  AuditAction,
+  AuditEventSchema,
+  AuditService,
+  AuditTargetKind,
+} from "@delino/sandrun-protos/v1/audit_pb";
 import {
   DeviceState,
   GuestOs,
@@ -29,6 +36,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { PAGE_SIZE } from "./api.ts";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
@@ -345,6 +353,119 @@ describe("dev session pause and resume", () => {
     );
     expect(rejected).toBe(1);
   });
+
+  test.each([
+    {
+      action: "Pause",
+      actionMethod: "PauseDevSession",
+      state: RequestState.RUNNING,
+    },
+    {
+      action: "Resume",
+      actionMethod: "ResumeDevSession",
+      state: RequestState.PAUSED,
+    },
+  ])(
+    "keeps an in-flight Audit continuation when $action is rejected",
+    async ({ action, actionMethod, state }) => {
+      const firstPage = Array.from({ length: PAGE_SIZE }, (_, index) =>
+        create(AuditEventSchema, {
+          auditEventId: `audit-${index}`,
+          organizationId,
+          action: AuditAction.DEV_SESSION_CREATED,
+          actorUserId: MOCK_USER,
+          targetKind: AuditTargetKind.DEV_SESSION,
+          targetId: OWN,
+          subjectUserId: MOCK_USER,
+          createTime: at,
+        }),
+      );
+      const olderEvent = create(AuditEventSchema, {
+        auditEventId: "audit-older",
+        organizationId,
+        action: AuditAction.DEV_SESSION_CREATED,
+        actorUserId: MOCK_USER,
+        targetKind: AuditTargetKind.DEV_SESSION,
+        targetId: OWN,
+        subjectUserId: MOCK_USER,
+        createTime: at,
+      });
+      const mock = pauseMock(state);
+      let actionCalls = 0;
+      let releaseAction!: () => void;
+      const actionGate = new Promise<void>((resolve) => {
+        releaseAction = resolve;
+      });
+      const auditCalls: string[] = [];
+      let releaseContinuation!: () => void;
+      const continuationGate = new Promise<void>((resolve) => {
+        releaseContinuation = resolve;
+      });
+      const audit = createRouterTransport((router) => {
+        router.service(AuditService, {
+          async listAuditEvents(req) {
+            auditCalls.push(req.pageToken);
+            if (req.pageToken === "") {
+              return { events: firstPage, nextPageToken: "cursor-1" };
+            }
+            await continuationGate;
+            return { events: [olderEvent], nextPageToken: "" };
+          },
+        });
+      });
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...args) {
+          if (method.name === actionMethod) {
+            actionCalls++;
+            await actionGate;
+            throw new ConnectError(
+              "Fixture rejected the action.",
+              Code.Internal,
+            );
+          }
+          return method.name === AuditService.method.listAuditEvents.name
+            ? audit.unary(method, ...args)
+            : mock.unary(method, ...args);
+        },
+      };
+      await renderSessions(transport);
+      await click(row(/own session/).getByRole("button", { name: action }));
+      expect(actionCalls).toBe(1);
+
+      await click(screen.getByRole("link", { name: "Audit events" }));
+      const table = await screen.findByRole("table", { name: "Audit events" });
+      expect(within(table).getAllByRole("row")).toHaveLength(PAGE_SIZE + 1);
+      expect(auditCalls).toEqual([""]);
+      await click(screen.getByRole("button", { name: "Show more" }));
+      await waitFor(() => expect(auditCalls).toEqual(["", "cursor-1"]));
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Show more" })
+          .disabled,
+      ).toBe(true);
+
+      await act(async () => {
+        releaseAction();
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      });
+      expect(auditCalls).toEqual(["", "cursor-1"]);
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Show more" })
+          .disabled,
+      ).toBe(true);
+
+      await act(async () => {
+        releaseContinuation();
+      });
+      await waitFor(() =>
+        expect(within(table).getAllByRole("row")).toHaveLength(PAGE_SIZE + 2),
+      );
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      expect(auditCalls).toEqual(["", "cursor-1"]);
+    },
+  );
 
   test("shows an offline device and the time of a waiting resume", async () => {
     await renderSessions(
