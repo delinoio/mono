@@ -273,6 +273,7 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                           <span className="caption cell-mono">
                             {ephemeral
                               ? [
+                                  id,
                                   t("keys.parent", {
                                     name: String(
                                       parentRow?.Name || row.ParentID,
