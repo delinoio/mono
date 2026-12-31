@@ -743,6 +743,13 @@ function ProfileDialog({
           incrementLabel={t("common.increase")}
           value={values.warmCount}
           onValueChange={(v) => set("warmCount", v)}
+          // An out-of-bounds draft changes no numeric value, so a draft that
+          // returns to the stored value emits only a draft change.
+          onDraftChange={(invalid) => {
+            if (!invalid) {
+              setErrors((e) => ({ ...e, warmCount: undefined }));
+            }
+          }}
           draftRef={warmCountDraft}
           validateDraftBounds
           min={0}
