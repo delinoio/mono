@@ -2,7 +2,7 @@
 
 ## Scope
 
-`apps/console/` is the browser application of [Delino Console](project-console.md). Product contracts continue to own their pages and operations. The directory layer shows access and activation at each product root. The shell and all five product modules share one workspace package, `@apps/console`. Each directory under `apps/console/products/` owns its lazy entry point, translations and tests. `apps/console/src/shared/` holds request helpers that several product modules share. They have no standalone development server or Pages deployment. Keep the self-hosted Gateway, Accounts, CLI and SDK entry points independent.
+`apps/console/` is the browser application of [Delino Console](project-console.md). Product contracts continue to own their pages and operations. The directory layer shows access and activation at each product root. The shell and all five product modules share one workspace package, `@apps/console`. Each directory under `apps/console/products/` owns its lazy entry point, translations and tests. `apps/console/src/shared/` holds request helpers that several product modules share, and the media query hook of the shell and the product modules. They have no standalone development server or Pages deployment. Keep the self-hosted Gateway, Accounts, CLI and SDK entry points independent.
 
 ## Runtime and Language
 
