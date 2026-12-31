@@ -458,16 +458,22 @@ impl Client<'_> {
             ));
         }
         let mut value = json!({"exitCode":result.as_ref().ok(),"stdout":String::from_utf8_lossy(&buffers.0[0]),"stderr":String::from_utf8_lossy(&buffers.0[1])});
-        if step.kind == Kind::Command {
-            state.output = Some(encode(&value));
-            if result? != 0 || state.truncated {
-                return Err(Error::Local("Command failed or exceeded its output limit."));
-            }
-        } else {
-            result?;
+        if step.kind == Kind::SandboxExec {
             value["truncated"] = json!(state.truncated);
         }
-        Ok(encode(value))
+        let output = encode(value);
+        let code = match result {
+            Ok(code) => code,
+            Err(err) => {
+                state.output = Some(output);
+                return Err(err);
+            }
+        };
+        if step.kind == Kind::Command && (code != 0 || state.truncated) {
+            state.output = Some(output);
+            return Err(Error::Local("Command failed or exceeded its output limit."));
+        }
+        Ok(output)
     }
 
     pub(super) async fn relay(&self, e: &Execution, step: &Step) -> AttemptResult<Response> {

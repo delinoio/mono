@@ -142,6 +142,19 @@ fn fixture(replies: Vec<Reply>, crew: bool) -> (Service, thread::JoinHandle<Vec<
 }
 
 async fn drive(kind: Kind, payload: Value, replies: Vec<Reply>) -> (Value, Vec<Vec<u8>>) {
+    let (step, requests) = drive_step(kind, payload, replies, Status::Succeeded).await;
+    (
+        serde_json::from_str(step.result.unwrap().get()).unwrap(),
+        requests,
+    )
+}
+
+async fn drive_step(
+    kind: Kind,
+    payload: Value,
+    replies: Vec<Reply>,
+    expected: Status,
+) -> (sandflow_worker::Step, Vec<Vec<u8>>) {
     let crew = matches!(kind, Kind::Agent | Kind::CrewSend);
     let (api, server) = fixture(replies, crew);
     let now = Utc::now();
@@ -182,15 +195,12 @@ async fn drive(kind: Kind, payload: Value, replies: Vec<Reply>) -> (Value, Vec<V
             ownsand::execute(&api, "owner", &e, step, deadline).await
         };
         let response = result.unwrap_or_else(|err| err.response(step.latest()));
-        assert!(response.error.is_empty(), "{}", response.error);
         e.run.consume(1, response, now);
         e = serde_json::from_str(encode(&e).get()).unwrap();
-        let step = &e.run.steps[1];
-        if step.status == Status::Succeeded {
-            return (
-                serde_json::from_str(step.result.as_ref().unwrap().get()).unwrap(),
-                server.join().unwrap(),
-            );
+        if matches!(e.run.steps[1].status, Status::Succeeded | Status::Paused) {
+            let step = e.run.steps.remove(1);
+            assert_eq!(step.status, expected, "{}", step.error);
+            return (step, server.join().unwrap());
         }
     }
     panic!("operation did not complete")
@@ -376,6 +386,51 @@ async fn relay_reconnects_without_restarting_and_bounds_output() {
     assert_eq!(attach.exec_id, req.exec_id);
     assert_eq!(attach.stdout_offset, 2);
     assert_eq!(req.binding_salt.len(), 32);
+}
+
+#[tokio::test]
+async fn timed_out_exec_keeps_bounded_attempt_output() {
+    use o::exec_event::Event;
+    let event = |e| o::ExecResponse {
+        event: Some(o::ExecEvent { event: Some(e) }),
+    };
+    let (step, _) = drive_step(
+        Kind::SandboxExec,
+        json!({"sandboxId":ID,"argv":["build"],"maxOutputBytes":5}),
+        vec![
+            grant(),
+            stream(
+                "/Exec",
+                vec![
+                    event(Event::Stdout(o::ExecOutput {
+                        offset: 0,
+                        data: b"ab".to_vec(),
+                    })),
+                    event(Event::Stderr(o::ExecOutput {
+                        offset: 0,
+                        data: b"error".to_vec(),
+                    })),
+                    event(Event::Exited(o::ExecExited {
+                        timed_out: true,
+                        ..Default::default()
+                    })),
+                ],
+            ),
+        ],
+        Status::Paused,
+    )
+    .await;
+    assert_eq!(step.latest().error, "The command exceeded its time limit.");
+    assert!(step.result.is_none());
+    let output = step
+        .latest()
+        .output
+        .as_ref()
+        .expect("saved exec diagnostics");
+    assert_eq!(
+        serde_json::from_str::<Value>(output.get()).unwrap(),
+        json!({"stdout":"ab","stderr":"err","exitCode":null,"truncated":true})
+    );
 }
 
 #[tokio::test]
