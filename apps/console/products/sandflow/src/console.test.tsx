@@ -36,7 +36,7 @@ import { AppShellNavProvider, AppTopBar } from "delino-ui/app-shell";
 import SandFlow from "./embed.tsx";
 import { Workflows } from "./Workflows.tsx";
 import { MemoryPanel } from "./Memory.tsx";
-import { formatJson, Timeline } from "./Runs.tsx";
+import { formatJson, Runs, Timeline } from "./Runs.tsx";
 import { I18nProvider } from "./i18n.ts";
 import messages from "../i18n/messages/en.json";
 import registry from "../i18n/locales.json";
@@ -2053,6 +2053,158 @@ test("names repeated approval controls and step articles for their step", async 
       stepId: "review",
     }),
   );
+});
+
+test("keeps a pending decision locked after switching to another run and back", async () => {
+  const actions: InterveneRequest[] = [];
+  let release: (() => void) | undefined;
+  const waitingRun = (runId: string) => ({
+    organizationId: "org",
+    runId,
+    status: Status.WAITING,
+    steps: [
+      {
+        stepId: "gate",
+        kind: Kind.APPROVAL,
+        name: `Gate ${runId}`,
+        status: Status.WAITING,
+      },
+    ],
+  });
+  const client = mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+    listRuns: () => ({
+      runs: [
+        { runId: "first", status: Status.WAITING },
+        { runId: "second", status: Status.WAITING },
+      ],
+    }),
+    getRun: ({ runId }) => ({ run: waitingRun(runId) }),
+    intervene: async (request) => {
+      actions.push(request);
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return {};
+    },
+  });
+  await screen.findByText("Gate first");
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: /^Approve 1 Gate first Approval Waiting$/,
+    }),
+  );
+  await waitFor(() => expect(actions).toHaveLength(1));
+  expect(actions[0]).toMatchObject({
+    runId: "first",
+    action: Action.APPROVE,
+    stepId: "gate",
+  });
+
+  const choices = document.querySelector(".choices") as HTMLElement;
+  fireEvent.click(within(choices).getByRole("button", { name: /second/ }));
+  await screen.findByText("Gate second");
+  fireEvent.click(within(choices).getByRole("button", { name: /first/ }));
+  await screen.findByText("Gate first");
+
+  const reject = screen.getByRole("button", {
+    name: /^Reject 1 Gate first Approval Waiting$/,
+  }) as HTMLButtonElement;
+  expect(reject.disabled).toBe(true);
+  fireEvent.click(reject);
+  await act(async () => {});
+  expect(actions).toHaveLength(1);
+
+  release?.();
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  await waitFor(() =>
+    expect(
+      (
+        screen.getByRole("button", {
+          name: /^Reject 1 Gate first Approval Waiting$/,
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false),
+  );
+});
+
+test("keeps pending cancellation locked after switching to another run and back", async () => {
+  const actions: InterveneRequest[] = [];
+  let release: (() => void) | undefined;
+  const waitingRun = (runId: string) => ({
+    organizationId: "org",
+    runId,
+    status: Status.WAITING,
+    steps: [
+      {
+        stepId: "gate",
+        kind: Kind.APPROVAL,
+        name: `Gate ${runId}`,
+        status: Status.WAITING,
+      },
+    ],
+  });
+  const client = mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+    listRuns: () => ({
+      runs: [
+        { runId: "first", status: Status.WAITING },
+        { runId: "second", status: Status.WAITING },
+      ],
+    }),
+    getRun: ({ runId }) => ({ run: waitingRun(runId) }),
+    intervene: async (request) => {
+      actions.push(request);
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return {};
+    },
+  });
+  await screen.findByText("Gate first");
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: /^Approve 1 Gate first Approval Waiting$/,
+    }),
+  );
+  await waitFor(() => expect(actions).toHaveLength(1));
+
+  const choices = document.querySelector(".choices") as HTMLElement;
+  fireEvent.click(within(choices).getByRole("button", { name: /second/ }));
+  await screen.findByText("Gate second");
+  fireEvent.click(within(choices).getByRole("button", { name: /first/ }));
+  await screen.findByText("Gate first");
+
+  const cancel = screen.getByRole("button", {
+    name: messages.cancel,
+  }) as HTMLButtonElement;
+  expect(cancel.disabled).toBe(true);
+  fireEvent.click(cancel);
+  await act(async () => {});
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(actions).toHaveLength(1);
+
+  release?.();
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  await waitFor(() =>
+    expect(
+      (
+        screen.getByRole("button", {
+          name: messages.cancel,
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false),
+  );
+  fireEvent.click(screen.getByRole("button", { name: messages.cancel }));
+  const dialog = await screen.findByRole("alertdialog", {
+    name: messages.cancel,
+  });
+  expect(
+    (
+      within(dialog).getByRole("button", {
+        name: messages.cancel,
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(false);
+  fireEvent.click(within(dialog).getByRole("button", { name: messages.close }));
 });
 
 test("names retry controls for each repeated paused step", async () => {

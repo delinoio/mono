@@ -27,7 +27,7 @@ import {
   AlertDialogTitle,
 } from "delino-ui/alert-dialog";
 import { Button, ButtonVariant } from "delino-ui/button";
-import { useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import {
@@ -417,7 +417,13 @@ export function Timeline({
   useResume(visible, query.refetch);
   const client = useQueryClient();
   const transport = useTransport();
+  // Keep a pending action locked when the run unmounts during another
+  // selection and mounts again before the request settles.
+  const pendingKey = ["intervene", runId] as const;
+  const sharedPending =
+    useIsMutating({ mutationKey: pendingKey, exact: true }) > 0;
   const action = useMutation(methods.intervene, {
+    mutationKey: pendingKey,
     onSuccess: async ({ run }) => {
       // Show the run that the server acknowledged even if the following read
       // fails, so a cancelled run does not keep its actions.
@@ -452,6 +458,7 @@ export function Timeline({
     actionErrorArea.current.focus({ preventScroll: true });
     actionErrorArea.current.scrollIntoView({ block: "nearest" });
   }, [visible, action.error]);
+  const pending = action.isPending || sharedPending;
   const run = query.data?.run;
   if (!run)
     return query.isPending ? (
@@ -460,13 +467,13 @@ export function Timeline({
       <Problem error={query.error} />
     );
   const send: Send = (actionType, stepId, valueJson) => {
-    if (!action.isPending)
+    if (client.isMutating({ mutationKey: pendingKey, exact: true }) === 0)
       action.mutate({ runId, action: actionType, stepId, valueJson });
   };
   const controls = {
     organizationId: run.organizationId,
     send,
-    pending: action.isPending,
+    pending,
     status: run.status,
     live: visible && !terminal(run.status),
   };
@@ -479,7 +486,7 @@ export function Timeline({
         {!terminal(run.status) && (
           <Button
             variant={ButtonVariant.Secondary}
-            disabled={action.isPending}
+            disabled={pending}
             onClick={() => setConfirmCancel(true)}
           >
             {t("cancel")}
@@ -504,7 +511,7 @@ export function Timeline({
             <AlertDialogClose
               value="confirm"
               variant={ButtonVariant.Danger}
-              disabled={action.isPending}
+              disabled={pending}
               action={() => {
                 send(Action.CANCEL);
                 setConfirmCancel(false);
