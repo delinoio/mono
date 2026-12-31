@@ -345,7 +345,9 @@ test("the selected Requests tab is brought into view on initial and restored rou
 
 function playgroundForm() {
   return {
+    token: screen.getByLabelText("Virtual API key"),
     aliases: screen.getByLabelText("Model aliases, comma-separated"),
+    prompt: screen.getByLabelText("Input"),
     consent: screen.getByRole("checkbox", {
       name: "I authorize these calls and charges",
     }) as HTMLInputElement,
@@ -371,6 +373,45 @@ test("the Playground charge consent ends when the aliases change", async () => {
   fireEvent.click(tab("Request log"));
   fireEvent.click(tab("Playground"));
   expect(playgroundForm().consent.checked).toBe(false);
+});
+
+test("the Playground charge consent ends when the prompt or token changes", async () => {
+  const submitted: { action: string; input: Values }[] = [];
+  openRequests("#!/requests/playground", [], submitted);
+  await screen.findByRole("tab", { name: "Playground", selected: true });
+  const form = playgroundForm();
+  fireEvent.change(form.token, { target: { value: "secret-token" } });
+  fireEvent.change(form.aliases, { target: { value: "alpha, beta" } });
+  fireEvent.change(form.prompt, { target: { value: "First prompt" } });
+  fireEvent.click(form.consent);
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Compare models" }));
+  });
+  expect(submitted).toHaveLength(1);
+
+  // A new prompt is a new set of calls and needs a new authorization.
+  fireEvent.change(form.prompt, { target: { value: "Second prompt" } });
+  expect(form.consent.checked).toBe(false);
+  fireEvent.click(form.consent);
+
+  // A new virtual key token changes the key that is charged.
+  fireEvent.change(form.token, { target: { value: "other-token" } });
+  expect(form.consent.checked).toBe(false);
+  fireEvent.click(form.consent);
+
+  // Both the model list and the prompt change together.
+  fireEvent.change(form.aliases, { target: { value: "gamma, delta" } });
+  fireEvent.change(form.prompt, { target: { value: "Third prompt" } });
+  expect(form.consent.checked).toBe(false);
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Compare models" }));
+  });
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Authorize these calls and charges before you run them.",
+  );
+  expect(submitted).toHaveLength(1);
 });
 
 test("Estimate cost copies the Playground alias and prompt, not its token", async () => {
