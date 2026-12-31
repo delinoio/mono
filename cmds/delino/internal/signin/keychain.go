@@ -36,10 +36,42 @@ var keychainCancelWait = 5 * time.Second
 
 var errKeychainBusy = errors.New("the OS keychain did not answer")
 
-// keyringMu serializes calls into the OS keychain within a process. A call can
-// still be running after its waiter stopped, so a later call, including cleanup
-// of an obsolete entry, must wait for it instead of overlapping it.
-var keyringMu sync.Mutex
+// keyringLocks serializes calls that use the same keychain entry within a
+// process. A call can still be running after its waiter stopped, so a later
+// call for the same entry must wait for it instead of overlapping it. Calls for
+// different entries proceed independently: a stalled cleanup of an obsolete
+// entry must not block reading or storing the active entry.
+var keyringLocks = struct {
+	sync.Mutex
+	entries map[string]*keyringEntryLock
+}{entries: map[string]*keyringEntryLock{}}
+
+type keyringEntryLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lockKeyringEntry serializes calls for entry and returns its unlock function.
+func lockKeyringEntry(entry string) func() {
+	keyringLocks.Lock()
+	l := keyringLocks.entries[entry]
+	if l == nil {
+		l = &keyringEntryLock{}
+		keyringLocks.entries[entry] = l
+	}
+	l.refs++
+	keyringLocks.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		keyringLocks.Lock()
+		l.refs--
+		if l.refs == 0 {
+			delete(keyringLocks.entries, entry)
+		}
+		keyringLocks.Unlock()
+	}
+}
 
 // Variables so that a test can change one of the calls.
 var (
@@ -51,15 +83,15 @@ var (
 // withKeychain runs call and waits for it at most keychainWait, or
 // keychainCancelWait after the end of ctx. It returns errKeychainBusy when it
 // stops waiting, and late then runs after call finishes.
-func withKeychain(ctx context.Context, call func() (string, error), late func()) (string, error) {
+func withKeychain(ctx context.Context, entry string, call func() (string, error), late func()) (string, error) {
 	type result struct {
 		value string
 		err   error
 	}
 	done, abandoned := make(chan result), make(chan struct{})
 	go func() {
-		keyringMu.Lock()
-		defer keyringMu.Unlock()
+		unlock := lockKeyringEntry(entry)
+		defer unlock()
 		value, err := call()
 		select {
 		case done <- result{value, err}:
@@ -85,21 +117,21 @@ func withKeychain(ctx context.Context, call func() (string, error), late func())
 }
 
 func getKeychain(entry string) (string, error) {
-	return withKeychain(context.Background(), func() (string, error) { return keyringGet(keychainService, entry) }, func() {})
+	return withKeychain(context.Background(), entry, func() (string, error) { return keyringGet(keychainService, entry) }, func() {})
 }
 
 // setKeychain stores secret in a new entry. When it returns errKeychainBusy,
 // nothing refers to the entry, so a call that still stores it later also
 // deletes it.
 func setKeychain(ctx context.Context, entry, secret string) error {
-	_, err := withKeychain(ctx,
+	_, err := withKeychain(ctx, entry,
 		func() (string, error) { return "", keyringSet(keychainService, entry, secret) },
 		func() { _ = keyringDelete(keychainService, entry) })
 	return err
 }
 
 func deleteKeychain(entry string) error {
-	_, err := withKeychain(context.Background(), func() (string, error) { return "", keyringDelete(keychainService, entry) }, func() {})
+	_, err := withKeychain(context.Background(), entry, func() (string, error) { return "", keyringDelete(keychainService, entry) }, func() {})
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil
 	}
@@ -116,8 +148,8 @@ func deleteKeychainUntil(ctx context.Context, deadline time.Time, entry string) 
 	}
 	done := make(chan error, 1)
 	go func() {
-		keyringMu.Lock()
-		defer keyringMu.Unlock()
+		unlock := lockKeyringEntry(entry)
+		defer unlock()
 		done <- keyringDelete(keychainService, entry)
 	}()
 	limit := time.NewTimer(keychainWait)

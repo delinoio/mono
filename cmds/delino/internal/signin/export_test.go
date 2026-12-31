@@ -76,6 +76,24 @@ func SetKeychainCancelWait(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { keychainCancelWait = previous })
 }
 
+// SetKeychainWait changes the wait for an unanswered keychain call until the
+// end of the test.
+func SetKeychainWait(t *testing.T, d time.Duration) {
+	previous := keychainWait
+	keychainWait = d
+	t.Cleanup(func() { keychainWait = previous })
+}
+
+// WrapKeychainDelete wraps every keychain deletion until the end of the test.
+// next performs the deletion that the wrapper replaces.
+func WrapKeychainDelete(t *testing.T, wrap func(entry string, next func() error) error) {
+	previous := keyringDelete
+	keyringDelete = func(service, user string) error {
+		return wrap(user, func() error { return previous(service, user) })
+	}
+	t.Cleanup(func() { keyringDelete = previous })
+}
+
 // FailKeychainDelete makes the keychain refuse every deletion until the end of
 // the test.
 func FailKeychainDelete(t *testing.T, err error) {

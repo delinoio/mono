@@ -3,8 +3,11 @@
 package signin_test
 
 import (
+	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/zalando/go-keyring"
 
@@ -87,5 +90,76 @@ func TestLoginWithFileStorageContinuesAfterObsoleteKeychainCleanupFailure(t *tes
 	}
 	if f.file(t) == "" {
 		t.Fatal("the file-backed login stored no credential file")
+	}
+}
+
+// A stalled deletion of an obsolete keychain entry must not block the read of
+// the active entry, so the next refresh continues with the stored credential.
+func TestRefreshContinuesWhileObsoleteKeychainDeleteStalls(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
+	keyring.MockInit()
+	signin.SetKeychainWait(t, 150*time.Millisecond)
+	f := newFixture(t)
+	delete(f.env, signin.EnvLoginStore)
+	f.logto.SetLifetime(0)
+	if s := f.login(t); s.Storage != signin.Keychain {
+		t.Fatalf("storage %q, want keychain", s.Storage)
+	}
+	var stored map[string]any
+	if err := json.Unmarshal([]byte(f.file(t)), &stored); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := stored["refresh_id"].(string); !ok {
+		t.Fatalf("stored record has no refresh_id: %v", stored)
+	}
+	st := credstore.Store{Dir: f.dir}
+	b, err := json.Marshal(map[string]any{
+		"version":                 1,
+		"session_id":              stored["session_id"],
+		"previous_keychain_entry": "obsolete-entry",
+		"record":                  stored,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SavePending(b); err != nil {
+		t.Fatal(err)
+	}
+	if err := keyring.Set("delino", "obsolete-entry", "refresh-old"); err != nil {
+		t.Fatal(err)
+	}
+
+	block := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(block) }) }
+	t.Cleanup(release)
+	signin.WrapKeychainDelete(t, func(entry string, next func() error) error {
+		if entry == "obsolete-entry" {
+			<-block
+		}
+		return next()
+	})
+
+	if token := f.token(t, signin.SandRun); token == "" {
+		t.Fatal("the refresh while the obsolete delete stalled returned an empty token")
+	}
+	if n := f.logto.Refreshes(signin.SandRun.Resource); n != 1 {
+		t.Fatalf("%d refreshes while the obsolete delete stalled, want 1", n)
+	}
+	release()
+	if token := f.token(t, signin.SandRun); token == "" {
+		t.Fatal("the refresh after the obsolete delete finished returned an empty token")
+	}
+	pending, err := st.PendingPublications()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("%d pending publications remain after cleanup recovery, want none", len(pending))
+	}
+	if _, err := keyring.Get("delino", "obsolete-entry"); !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatalf("obsolete keychain entry remained: %v", err)
+	}
+	if n := f.logto.Refreshes(signin.SandRun.Resource); n != 2 {
+		t.Fatalf("%d refreshes after recovery, want 2", n)
 	}
 }
