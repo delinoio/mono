@@ -694,6 +694,7 @@ The check does not cover the npm lockfiles in `cmds/sandcrew-bridge/internal/pin
 GitHub Actions schedules [Dependency audit](../.github/workflows/dependency-audit.yml) at 18:43 UTC each day (03:43 in Korea the next day) on `main`. A maintainer can also start it manually. It is not a pull request check, so a new advisory does not block unrelated changes. It runs these checks in separate jobs:
 
 - `govulncheck` on the root Go module for `linux`, `windows` and `darwin`, with the toolchain of `go.mod`. It fails on a vulnerability that the code can reach.
+- `govulncheck` on a macOS runner for `darwin/arm64` with cgo enabled. This checks the released macOS Virtualization code, including `vzrt` and `imagebuild`, which the Linux-hosted `darwin` pass cannot select because cgo is disabled.
 - `cargo audit` on `Cargo.lock`. It fails on a vulnerability advisory. Unmaintained and yanked crates are warnings.
 - `pnpm audit` on the workspace lockfile and `npm audit` on the adapter lockfiles in `cmds/sandcrew-bridge/internal/pins/npm/`. They fail on a `high` or `critical` advisory.
 

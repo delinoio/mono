@@ -43,6 +43,24 @@ jobs:
             GOOS="$goos" "$(go env GOPATH)/bin/govulncheck" ./... || status=$?
           done
           exit "$status"
+  go-darwin:
+    name: Go vulnerabilities (macOS cgo)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: "1"
+      GOARCH: arm64
+    steps:
+      - *checkout
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run govulncheck
+        run: |
+          set -euo pipefail
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
   rust:
     name: Rust vulnerabilities
     runs-on: ubuntu-latest
