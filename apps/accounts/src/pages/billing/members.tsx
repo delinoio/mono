@@ -5,14 +5,18 @@ import {
   useMutation,
   useTransport,
 } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useMutationState,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Avatar, AvatarSize } from "delino-ui/avatar";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useId, useRef, useState } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
 import {
   cancelPendingFirstRead,
   invalidateServices,
@@ -60,6 +64,93 @@ function renderedName(member: BillingAccountMember): string {
   return displayName(member).trim().replace(/\s+/g, " ");
 }
 
+function roleUpdateUserId(variables: unknown): string | undefined {
+  return (variables as { userId?: string } | undefined)?.userId;
+}
+
+const roleMutationKey = ["accounts", "updateMemberRole"];
+
+interface PendingRoleRefresh {
+  billingAccountId: string;
+  userId: string;
+}
+
+interface RoleRefreshStore {
+  subscribe(listener: () => void): () => void;
+  getSnapshot(): readonly PendingRoleRefresh[];
+  add(billingAccountId: string, userId: string): void;
+}
+
+const roleRefreshStores = new WeakMap<QueryClient, RoleRefreshStore>();
+
+function listMembersAccountId(
+  queryKey: readonly unknown[],
+): string | undefined {
+  if (queryKey[0] !== "connect-query") return undefined;
+  const props = queryKey[1];
+  if (typeof props !== "object" || props === null) return undefined;
+  const { serviceName, methodName, input } = props as {
+    serviceName?: unknown;
+    methodName?: unknown;
+    input?: unknown;
+  };
+  if (
+    serviceName !== BillingAccountService.typeName ||
+    methodName !== BillingAccountService.method.listMembers.name
+  ) {
+    return undefined;
+  }
+  if (typeof input !== "object" || input === null) return undefined;
+  const { billingAccountId } = input as { billingAccountId?: unknown };
+  return typeof billingAccountId === "string" ? billingAccountId : undefined;
+}
+
+function roleRefreshStore(queryClient: QueryClient): RoleRefreshStore {
+  const existing = roleRefreshStores.get(queryClient);
+  if (existing !== undefined) return existing;
+  let pending: readonly PendingRoleRefresh[] = [];
+  const listeners = new Set<() => void>();
+  const setPending = (next: readonly PendingRoleRefresh[]) => {
+    pending = next;
+    for (const listener of listeners) listener();
+  };
+  const store: RoleRefreshStore = {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => pending,
+    add(billingAccountId, userId) {
+      if (
+        pending.some(
+          (entry) =>
+            entry.billingAccountId === billingAccountId &&
+            entry.userId === userId,
+        )
+      ) {
+        return;
+      }
+      setPending([...pending, { billingAccountId, userId }]);
+    },
+  };
+  roleRefreshStores.set(queryClient, store);
+  queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated") return;
+    if (event.action.type !== "success" && event.action.type !== "error") {
+      return;
+    }
+    const billingAccountId = listMembersAccountId(event.query.queryKey);
+    if (billingAccountId === undefined) return;
+    const next = pending.filter(
+      (entry) => entry.billingAccountId !== billingAccountId,
+    );
+    if (next.length !== pending.length) setPending(next);
+  });
+  return store;
+}
+
 /**
  * The members tab: members and roles, removal, leaving, ownership transfer
  * and email invitations.
@@ -80,16 +171,46 @@ export function MembersSection() {
     (page) => ({ items: page.members, nextPageToken: page.nextPageToken }),
     (m) => m.userId,
   );
+  const roleUpdateFilters = {
+    mutationKey: [...roleMutationKey, billingAccountId],
+    exact: true,
+    status: "pending",
+  } as const;
+  const store = roleRefreshStore(queryClient);
+  const pendingRoleRefreshes = useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+  );
   const updateRole = useMutation(
     BillingAccountService.method.updateMemberRole,
     {
-      onSuccess: refresh,
+      mutationKey: roleUpdateFilters.mutationKey,
+      onSuccess: (_data, variables) => {
+        const { billingAccountId: accountId, userId } = variables;
+        if (accountId !== undefined && userId !== undefined) {
+          store.add(accountId, userId);
+        }
+        return refresh();
+      },
     },
   );
-  const roleUpdates = useRef(new Set<string>());
-  const [pendingRoleIds, setPendingRoleIds] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  // Both the mutation and its refresh outlive this section when the user
+  // changes tabs, so their pending state is held outside component state.
+  const pendingRoleUserIds = useMutationState({
+    filters: roleUpdateFilters,
+    select: (mutation) => roleUpdateUserId(mutation.state.variables),
+  });
+  const roleUpdatePending = (userId: string) =>
+    pendingRoleUserIds.includes(userId) ||
+    queryClient.isMutating({
+      ...roleUpdateFilters,
+      predicate: (mutation) =>
+        roleUpdateUserId(mutation.state.variables) === userId,
+    }) > 0 ||
+    pendingRoleRefreshes.some(
+      (entry) =>
+        entry.billingAccountId === billingAccountId && entry.userId === userId,
+    );
   const rowPrefix = useId();
   const removeMember = useMutation(BillingAccountService.method.removeMember, {
     onSuccess: refresh,
@@ -201,17 +322,15 @@ export function MembersSection() {
                             name: memberLabel(m),
                           })}
                           value={String(m.role)}
-                          disabled={pendingRoleIds.has(m.userId)}
+                          disabled={roleUpdatePending(m.userId)}
                           onValueChange={async (v) => {
                             if (
                               v === null ||
                               Number(v) === m.role ||
-                              roleUpdates.current.has(m.userId)
+                              roleUpdatePending(m.userId)
                             ) {
                               return;
                             }
-                            roleUpdates.current.add(m.userId);
-                            setPendingRoleIds(new Set(roleUpdates.current));
                             try {
                               await updateRole.mutateAsync({
                                 billingAccountId,
@@ -224,9 +343,6 @@ export function MembersSection() {
                               );
                             } catch (error) {
                               roleFailure.report(error);
-                            } finally {
-                              roleUpdates.current.delete(m.userId);
-                              setPendingRoleIds(new Set(roleUpdates.current));
                             }
                           }}
                         >

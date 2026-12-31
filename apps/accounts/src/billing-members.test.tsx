@@ -40,11 +40,25 @@ import {
   VIEWER,
 } from "./testing/fake-api.ts";
 import { holdFirstBillingAccountRead } from "./testing/first-billing-account-read.ts";
+import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
 /** A token of an earlier link that waits in `sessionStorage`. */
 const EARLIER_INVITATION_TOKEN = "bai_earlier-token";
 const INVITATION_PATH = "/billing/invitations/accept";
+
+function roleSelector(name: string) {
+  return screen.getByRole("combobox", { name: `Role of ${name}` }) as
+    HTMLButtonElement | HTMLDivElement;
+}
+
+function roleSelectorDisabled(name: string) {
+  const selector = roleSelector(name);
+  return (
+    selector.matches(":disabled") ||
+    selector.getAttribute("aria-disabled") === "true"
+  );
+}
 
 setupBillingTest();
 
@@ -197,6 +211,87 @@ describe("members", () => {
       expect.objectContaining({ userId: VIEWER, role: 2 }),
     ]);
     expect(calls(api, "ListMembers").length).toBeGreaterThan(listed);
+  });
+
+  test("keeps a member's role selector disabled across navigation while the update is pending", async () => {
+    const { api } = await renderAccount();
+    await openTab("Members");
+    await screen.findByRole("list", { name: "Members" });
+    const held = deferNextCall(api, "UpdateMemberRole");
+    try {
+      await click(
+        screen.getByRole("combobox", { name: "Role of Vera Viewer" }),
+      );
+      await click(screen.getByRole("option", { name: "Admin" }));
+      expect(roleSelectorDisabled("Vera Viewer")).toBe(true);
+      expect(roleSelectorDisabled("Adam Admin")).toBe(false);
+
+      await openTab("Organizations");
+      await screen.findByRole("heading", {
+        name: "Linked organizations",
+        level: 1,
+      });
+      await act(async () => {
+        window.history.back();
+      });
+      await settle();
+      await screen.findByRole("heading", { name: "Members", level: 1 });
+      expect(roleSelectorDisabled("Vera Viewer")).toBe(true);
+      expect(roleSelectorDisabled("Adam Admin")).toBe(false);
+      expect(calls(api, "UpdateMemberRole")).toHaveLength(1);
+    } finally {
+      held.release();
+    }
+    await settle(60);
+    expect(calls(api, "UpdateMemberRole")).toHaveLength(1);
+    await waitFor(() =>
+      expect(roleSelectorDisabled("Vera Viewer")).toBe(false),
+    );
+  });
+
+  test("keeps a member's role selector disabled across navigation while the refresh is pending", async () => {
+    const { api } = await renderAccount();
+    await openTab("Members");
+    await screen.findByRole("list", { name: "Members" });
+    const listed = calls(api, "ListMembers").length;
+    // A mock that delays every ListMembers response holds both the refresh
+    // started by the update and the refresh that restarts after Back.
+    const firstRefresh = deferNextCall(api, "ListMembers");
+    const returnRefresh = deferNextCall(api, "ListMembers");
+    try {
+      await click(
+        screen.getByRole("combobox", { name: "Role of Vera Viewer" }),
+      );
+      await click(screen.getByRole("option", { name: "Admin" }));
+      await waitFor(() =>
+        expect(calls(api, "ListMembers").length).toBeGreaterThan(listed),
+      );
+      expect(roleSelectorDisabled("Vera Viewer")).toBe(true);
+      expect(roleSelectorDisabled("Adam Admin")).toBe(false);
+
+      await openTab("Organizations");
+      await screen.findByRole("heading", {
+        name: "Linked organizations",
+        level: 1,
+      });
+      await act(async () => {
+        window.history.back();
+      });
+      await settle();
+      await screen.findByRole("heading", { name: "Members", level: 1 });
+      expect(calls(api, "ListMembers").length).toBeGreaterThan(listed + 1);
+      expect(roleSelectorDisabled("Vera Viewer")).toBe(true);
+      expect(roleSelectorDisabled("Adam Admin")).toBe(false);
+      expect(calls(api, "UpdateMemberRole")).toHaveLength(1);
+    } finally {
+      firstRefresh.release();
+      returnRefresh.release();
+    }
+    await settle(60);
+    expect(calls(api, "UpdateMemberRole")).toHaveLength(1);
+    await waitFor(() =>
+      expect(roleSelectorDisabled("Vera Viewer")).toBe(false),
+    );
   });
 
   test("removes a member and transfers ownership after confirmation", async () => {
