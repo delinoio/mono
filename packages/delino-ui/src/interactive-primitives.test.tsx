@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -159,6 +160,40 @@ describe("Interactive shared primitives", () => {
     expect(container.querySelector(".dui-sr-only")?.textContent).toBe(
       "Language",
     );
+  });
+
+  test("LanguageSelect reports choosing the current language again", async () => {
+    const onChange = rs.fn();
+    render(
+      <LanguageSelect
+        label="Language"
+        value="en"
+        locales={[
+          { lang: "en", label: "English" },
+          { lang: "ko", label: "한국어" },
+        ]}
+        onValueChange={onChange}
+      />,
+    );
+
+    const trigger = screen.getByRole("combobox", { name: "Language" });
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole("option", { name: "English" }));
+    });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith("en");
+
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
+    });
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenLastCalledWith("ko");
   });
 
   test("DialogContent wide sets data-wide and useDialogOpening tracks close vs unmount", () => {
