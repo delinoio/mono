@@ -24,6 +24,7 @@ function openRequests(
   shadowReplies: (Response | Promise<Response>)[] = [],
   submittedInputs?: { action: string; input: Values }[],
   playgroundReplies: (Response | Promise<Response>)[] = [],
+  permissions: string[] = ["manage", "view", "use"],
 ) {
   const shadowInputs: Values[] = [];
   const results: Values = {
@@ -36,7 +37,7 @@ function openRequests(
       Workspaces: [{ ID: "w", Name: "Workspace one" }],
       Services: [],
       Bindings: [],
-      Permissions: { w: ["manage", "view", "use"] },
+      Permissions: { w: permissions },
     },
     "request.list": [],
   };
@@ -227,6 +228,29 @@ test("a new Playground comparison clears the earlier comparison while pending an
       },
     },
   ]);
+});
+
+test("a view-only viewer sees empty Request log guidance without the Playground action", async () => {
+  openRequests("#!/requests/playground", [], undefined, [], ["view"]);
+  await screen.findByRole("tab", { name: "Request log", selected: true });
+  expect(screen.queryByRole("tab", { name: "Playground" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open Playground" })).toBeNull();
+  expect(
+    screen.getByText(
+      "Send an inference request to /v1 to see it in the request log.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Open Playground/)).toBeNull();
+});
+
+test("an operator with Playground permission sees the Playground empty guidance", async () => {
+  openRequests("#!/requests");
+  await screen.findByRole("tab", { name: "Request log", selected: true });
+  expect(
+    screen.getByText(
+      "Send an inference request to /v1 or select “Open Playground” above to compare models.",
+    ),
+  ).toBeTruthy();
 });
 
 function tab(name: string) {

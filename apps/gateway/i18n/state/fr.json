@@ -742,6 +742,7 @@
   "messages/requests.findById": "10d361132d220cefa8d377217a7632d01aa7b12400f73572a9ee8b86ee1ae991",
   "messages/requests.requestsViews": "dbc6c2fdb2c5aedfe1c192a0f94d638ca30500a6f06df294cd71a19758d60f45",
   "messages/requests.sendAnInferenceRequestTo": "78fe6aa80dfc29bf2b1c808facc40a8ed72f5dbf4831307f26d0a4154d00a509",
+  "messages/requests.sendAnInferenceRequestToV1": "d34c5afe64185a13cb008fdf1478a2a868a25242d3843fc7ffb42050227a6cf2",
   "messages/requests.filterRequests": "16b3fcfc95c98aa075d84766c08a4c559f777d7b8ed50b14df6dfde1844f5b71",
   "messages/requests.filterRequestsPlaceholder": "4f86c40bd0b8e9c1fc74151ed5694044da995a72a59a1581a6e0b91e54b10f9b",
   "messages/requests.requestFilter": "6e33efbe6efe39a970228719e9418145f789c2d0fc2d95aaf810123c017f2311",

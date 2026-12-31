@@ -758,6 +758,7 @@
   "requests.findById": "IDで検索",
   "requests.requestsViews": "リクエストの表示切り替え",
   "requests.sendAnInferenceRequestTo": "/v1に推論リクエストを送信するか、上の「Playgroundを開く」を選択してモデルを比較してください。",
+  "requests.sendAnInferenceRequestToV1": "/v1に推論リクエストを送信すると、リクエストログで確認できます。",
   "requests.filterRequests": "リクエストを絞り込み",
   "requests.filterRequestsPlaceholder": "リクエストを絞り込み…",
   "requests.requestFilter": "リクエストフィルター",

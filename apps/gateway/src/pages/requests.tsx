@@ -293,7 +293,11 @@ export function RequestsPage({
             {rows.length === 0 ? (
               <EmptyState
                 title={t("common.noRecordsYet")}
-                description={t("requests.sendAnInferenceRequestTo")}
+                description={
+                  canUse
+                    ? t("requests.sendAnInferenceRequestTo")
+                    : t("requests.sendAnInferenceRequestToV1")
+                }
               />
             ) : (
               <article className="table-card">

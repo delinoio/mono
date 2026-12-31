@@ -759,6 +759,7 @@
   "requests.findById": "Find by ID",
   "requests.requestsViews": "Requests views",
   "requests.sendAnInferenceRequestTo": "Send an inference request to /v1 or select “Open Playground” above to compare models.",
+  "requests.sendAnInferenceRequestToV1": "Send an inference request to /v1 to see it in the request log.",
   "requests.filterRequests": "Filter requests",
   "requests.filterRequestsPlaceholder": "Filter requests…",
   "requests.requestFilter": "Request filter",

@@ -758,6 +758,7 @@
   "requests.findById": "Nach ID suchen",
   "requests.requestsViews": "Anfrageansichten",
   "requests.sendAnInferenceRequestTo": "Senden Sie eine Inferenzanfrage an /v1 oder wählen Sie oben „Playground öffnen“, um Modelle zu vergleichen.",
+  "requests.sendAnInferenceRequestToV1": "Senden Sie eine Inferenzanfrage an /v1, um sie im Anfrageprotokoll anzuzeigen.",
   "requests.filterRequests": "Anfragen filtern",
   "requests.filterRequestsPlaceholder": "Anfragen filtern…",
   "requests.requestFilter": "Anfragefilter",

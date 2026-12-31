@@ -758,6 +758,7 @@
   "requests.findById": "按 ID 查找",
   "requests.requestsViews": "请求视图",
   "requests.sendAnInferenceRequestTo": "向 /v1 发送推理请求，或选择上方的“打开 Playground”比较模型。",
+  "requests.sendAnInferenceRequestToV1": "向 /v1 发送推理请求后，可在请求日志中查看。",
   "requests.filterRequests": "筛选请求",
   "requests.filterRequestsPlaceholder": "筛选请求…",
   "requests.requestFilter": "请求筛选条件",
