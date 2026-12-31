@@ -247,17 +247,43 @@ func TestInputEOFEndsMCPWithBlockedStdout(t *testing.T) {
 	for i := 3; i < 500; i++ {
 		fmt.Fprintf(&requests, `{"jsonrpc":"2.0","id":%d,"method":"tools/list"}`+"\n", i)
 	}
-	// Write from a goroutine: the server stops reading while its writes block.
+	stdinWritten := make(chan error, 1)
 	go func() {
-		_, _ = stdin.Write([]byte(requests.String()))
-		_ = stdin.Close()
+		_, err := stdin.Write([]byte(requests.String()))
+		stdinWritten <- err
 	}()
+	// Keep the input open until the transfer runs. The end of the input cancels
+	// the calls in flight, so an earlier end can cancel the tool call before it
+	// reaches the transfer.
 	select {
 	case <-started:
 	case <-ended:
 		t.Fatalf("SandRun exited before starting the transfer: %v", cmd.ProcessState)
 	case <-time.After(10 * time.Second):
 		t.Fatal("SandRun did not start the transfer")
+	}
+	// End the input only after a response write is pending on a full stdout pipe.
+	err = awaitBlockedPipe(readEnd, blockedStdoutTimeout, func() error {
+		select {
+		case <-ended:
+			return fmt.Errorf("SandRun exited before the end of its input: %v", cmd.ProcessState)
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		t.Fatalf("stdout was not blocked before the end of the input: %v", err)
+	}
+	select {
+	case err := <-stdinWritten:
+		if err != nil {
+			t.Fatalf("write the requests to SandRun stdin: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("SandRun did not read all of its input")
+	}
+	if err := stdin.Close(); err != nil {
+		t.Fatal(err)
 	}
 	// The input is closed and nothing reads stdout. Without the fix the
 	// process stays alive until the test ends.
