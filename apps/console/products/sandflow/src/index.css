@@ -329,6 +329,11 @@
 .sandflow-root details > .stack {
   padding: 6px 12px 12px;
 }
+.sandflow-root .sandflow-workflow-id {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
 .sandflow-root .number {
   font:
     600 12px ui-monospace,
