@@ -845,8 +845,10 @@ function Composer({
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     if (!historyLoaded || send.isPending) return;
-    const message = text.trim();
-    if (message === "") {
+    // Send the entered text unchanged so indentation and trailing whitespace
+    // reach the agent; only a message without non-whitespace is rejected.
+    const message = text;
+    if (message.trim() === "") {
       setError("chat.composer.error");
       return;
     }
@@ -1015,8 +1017,10 @@ function EndedPanel({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (restart.isPending) return;
-    const message = text.trim();
-    if (message === "") {
+    // Keep the entered text unchanged so indentation and trailing whitespace
+    // reach the agent; only a message without non-whitespace is rejected.
+    const message = text;
+    if (message.trim() === "") {
       setError("chat.ended.error");
       return;
     }

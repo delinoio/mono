@@ -188,10 +188,12 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (create.isPending || restoring || selectedProfile === undefined) return;
-    const text = message.trim();
+    // Keep the entered first message unchanged so indentation and trailing
+    // whitespace reach the agent; only whitespace-only text is rejected.
+    const text = message;
     const trimmedLabel = label.trim();
     const nextErrors: typeof errors = {};
-    if (text === "") nextErrors.message = "newSession.error.message";
+    if (text.trim() === "") nextErrors.message = "newSession.error.message";
     if (
       [...trimmedLabel].length > LABEL_LIMIT ||
       /\p{Cc}/u.test(trimmedLabel)
