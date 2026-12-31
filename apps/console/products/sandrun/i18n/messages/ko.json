@@ -283,6 +283,7 @@
   "devSessions.deleteDialog.confirm": "개발 세션 삭제",
   "runners.title": "러너",
   "runners.description": "러너 하나는 OwnSand 샌드박스 하나이며, 요청을 최대 하나만 처리합니다. 작업이 끝나면 SandRun이 러너를 삭제합니다.",
+  "runners.deviceNamesLoadFailed": "기기 이름을 불러오지 못했습니다.",
   "runners.filter.showEnded": "종료된 러너 표시",
   "runners.loading": "러너 불러오는 중",
   "runners.empty.title": "조건에 맞는 러너가 없습니다",
