@@ -389,14 +389,6 @@ function OwnerChat({ session }: { session: Session }) {
           }
         />
       )}
-      <StateBanner
-        session={session}
-        onResume={() =>
-          runDirectAction(() =>
-            resume.mutateAsync({ organizationId, sessionId }),
-          )
-        }
-      />
       {signInError ? <ErrorNotice error={signInError} /> : null}
       <TranscriptView
         transcript={transcript}
@@ -406,6 +398,14 @@ function OwnerChat({ session }: { session: Session }) {
         policy={readOnlyPolicy}
         notice={
           <>
+            <StateBanner
+              session={session}
+              onResume={() =>
+                runDirectAction(() =>
+                  resume.mutateAsync({ organizationId, sessionId }),
+                )
+              }
+            />
             {transcriptState.stream.status === StreamStatus.Reconnecting ? (
               <p className="muted" role="status">
                 {t("chat.reconnecting")}
@@ -663,9 +663,10 @@ export function TranscriptView({
   /** The session policy, shown at the top of the transcript when restricted. */
   policy?: ReactNode;
   /**
-   * Live-update status (reconnecting, stopped with a retry action). It renders
-   * at the end of the transcript, before the end marker, so a reader who
-   * follows new messages sees it instead of finding it far above the viewport.
+   * Connection and recovery notices (session state, reconnecting, stopped with
+   * a retry action). They render at the end of the transcript, before the end
+   * marker, so a reader who follows new messages sees them instead of finding
+   * them far above the viewport.
    */
   notice?: ReactNode;
   composerRef?: RefObject<HTMLElement | null>;
@@ -731,49 +732,45 @@ export function TranscriptView({
   }, [loaded, followEnd]);
   useLayoutEffect(() => {
     followEnd();
-  }, [followEnd, loaded, transcript]);
-  if (loadError !== undefined && !loaded) {
-    return (
-      <>
+  }, [followEnd, loaded, transcript, notice]);
+  return (
+    // Keep the notice at the same tree position across the loading, error and
+    // loaded branches so a recovery action that mounts while the transcript
+    // loads is not remounted and loses its DOM node. `chat-contents` makes the
+    // wrapper layout-neutral while the transcript is not loaded.
+    <section
+      ref={chat}
+      className={loaded ? "chat" : "chat-contents"}
+      aria-label={loaded ? t("chat.transcript.label") : undefined}
+    >
+      {loadError !== undefined && !loaded ? (
         <ErrorNotice
           title={t("chat.transcript.loadFailed")}
           error={loadError}
           onRetry={onRetry}
         />
-        {notice}
-      </>
-    );
-  }
-  if (!loaded) {
-    return (
-      <>
+      ) : !loaded ? (
         <Loading label={t("chat.transcript.loading")} />
-        {notice}
-      </>
-    );
-  }
-  return (
-    <section
-      ref={chat}
-      className="chat"
-      aria-label={t("chat.transcript.label")}
-    >
-      {/* Message headings start at `h3`, below this level of the outline. */}
-      <h2 className="dui-sr-only">{t("chat.transcript.label")}</h2>
-      {policy}
-      {count === 0 ? (
-        <p className="muted">{t("chat.transcript.empty")}</p>
       ) : (
-        transcript.items.map((item) => (
-          <ChatItemView
-            key={item.key}
-            item={item}
-            actions={{ answer, acceptedOption, pendingOption, ended }}
-          />
-        ))
+        <>
+          {/* Message headings start at `h3`, below this level of the outline. */}
+          <h2 className="dui-sr-only">{t("chat.transcript.label")}</h2>
+          {policy}
+          {count === 0 ? (
+            <p className="muted">{t("chat.transcript.empty")}</p>
+          ) : (
+            transcript.items.map((item) => (
+              <ChatItemView
+                key={item.key}
+                item={item}
+                actions={{ answer, acceptedOption, pendingOption, ended }}
+              />
+            ))
+          )}
+        </>
       )}
       {notice}
-      <div ref={end} />
+      {loaded ? <div ref={end} /> : null}
     </section>
   );
 }

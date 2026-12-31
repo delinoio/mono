@@ -5067,6 +5067,194 @@ describe("chat view", () => {
     ).toBeTruthy();
   });
 
+  test("surfaces reconnect and paused-session recovery at the end of a followed long chat", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const target = {
+      organizationId: ACME,
+      sessionId: MOCK_IDS.pausedSession,
+    };
+    const { session: paused } = await createClient(
+      SessionService,
+      base,
+    ).getSession(target);
+    const running: Session = {
+      ...paused!,
+      state: SessionState.RUNNING,
+      pausedAt: undefined,
+      resumeWaitExpired: false,
+      scheduledDeletionTime: undefined,
+    };
+    const events = Array.from({ length: 65 }, (_, index) => [
+      create(TranscriptEventSchema, {
+        sequence: BigInt(index * 2 + 1),
+        event: {
+          case: "userMessageChunk",
+          value: {
+            content: {
+              block: { case: "text", value: `Question ${index + 1}` },
+            },
+          },
+        },
+      }),
+      create(TranscriptEventSchema, {
+        sequence: BigInt(index * 2 + 2),
+        event: {
+          case: "agentMessageChunk",
+          value: {
+            content: {
+              block: { case: "text", value: `Paragraph ${index + 1}` },
+            },
+          },
+        },
+      }),
+    ]).flat();
+    events.push(
+      create(TranscriptEventSchema, {
+        sequence: 131n,
+        event: {
+          case: "sessionState",
+          value: { state: AgentActivity.WORKING },
+        },
+      }),
+    );
+    let watches = 0;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "GetSession") {
+          return {
+            ...response,
+            message: { ...(response.message as object), session: running },
+          } as never;
+        }
+        if (method.name !== "ListSessionEvents") return response;
+        return {
+          ...response,
+          message: create(ListSessionEventsResponseSchema, {
+            events,
+            nextSequence: 0n,
+          }),
+        } as never;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        watches++;
+        if (watches === 1) {
+          // The first watch catches up and then goes silent without ending.
+          return {
+            ...response,
+            message: (async function* () {
+              yield create(WatchSessionResponseSchema, {
+                event: { case: "caughtUp", value: {} },
+              });
+              await new Promise<void>((resolve) => {
+                if (rest[0]?.aborted) resolve();
+                else {
+                  rest[0]?.addEventListener("abort", () => resolve(), {
+                    once: true,
+                  });
+                }
+              });
+            })(),
+          } as never;
+        }
+        // The reopened watch delivers the paused snapshot, then stops with a
+        // terminal stream error.
+        return {
+          ...response,
+          message: (async function* () {
+            yield create(WatchSessionResponseSchema, {
+              event: { case: "session", value: paused! },
+            });
+            throw new ConnectError("permission denied", Code.PermissionDenied);
+          })(),
+        } as never;
+      },
+    };
+    const advance = (ms: number) =>
+      act(async () => {
+        await rs.advanceTimersByTimeAsync(ms);
+      });
+    const scrolls: Element[] = [];
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function () {
+      scrolls.push(this);
+    };
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        renderConsole(`/orgs/${ACME}/sessions/${target.sessionId}`, {
+          transport,
+        });
+      });
+      await advance(100);
+      const transcript = screen.getByRole("region", {
+        name: "Transcript",
+      });
+      expect(within(transcript).getByText("Paragraph 65")).toBeTruthy();
+      expect(watches).toBe(1);
+      expect(screen.queryByText("Reconnecting to the session…")).toBeNull();
+
+      // Remove the scrolls from the initial load so the assertions below
+      // check that the notices themselves keep the followed end in view.
+      scrolls.length = 0;
+      await advance(STREAM_IDLE_TIMEOUT_MS);
+      const reconnecting = within(transcript).getByText(
+        "Reconnecting to the session…",
+      );
+      expect(transcript.lastElementChild!.previousElementSibling).toBe(
+        reconnecting,
+      );
+      expect(scrolls.at(-1)).toBe(transcript.lastElementChild);
+
+      scrolls.length = 0;
+      await advance(1_000);
+      await advance(100);
+      expect(watches).toBe(2);
+      const stopped = within(transcript).getByRole("alert");
+      expect(stopped.textContent).toContain("Live updates stopped.");
+      const stateBanner = within(transcript).getByRole("status", {
+        name: "Session state",
+      });
+      expect(stateBanner.textContent).toContain(
+        "The wait to resume it exceeded the runner profile's limit",
+      );
+      const resumeAgain = within(stateBanner).getByRole("button", {
+        name: "Resume again",
+      });
+      expect(resumeAgain).toBeTruthy();
+      expect(
+        within(stopped).getByRole("button", { name: "Try again" }),
+      ).toBeTruthy();
+      expect(screen.getAllByRole("status", { name: "Session state" })).toEqual([
+        stateBanner,
+      ]);
+      expect(
+        within(transcript)
+          .getAllByRole("article")
+          .at(-1)!
+          .compareDocumentPosition(stateBanner) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        stateBanner.compareDocumentPosition(stopped) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      const end = transcript.lastElementChild!;
+      expect(end.childElementCount).toBe(0);
+      expect(
+        stopped.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(scrolls.at(-1)).toBe(end);
+    } finally {
+      cleanup();
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+      rs.useRealTimers();
+    }
+  });
+
   test("replaces the chat with the not-found notice when the stream reports a missing session", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     let caughtUp = false;
