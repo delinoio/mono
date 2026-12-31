@@ -146,7 +146,7 @@ sudo systemctl stop ownsand-agent
 sudo ownsand-agent reset --yes
 ```
 
-To use the machine again, enroll it with a new token, install the base images, and start the service. OwnSand treats it as a new device, so its limits are 0.
+To use the machine again, [enroll it](/guide/ownsand/quickstart#enroll-the-device), install the base images, and start the service. OwnSand treats it as a new device, so its limits are 0.
 
 ## Next steps
 

@@ -7,14 +7,15 @@ Recherchez le message ou le symptôme et appliquez la solution indiquée. Commen
 
 ## Inscription {#enrollment}
 
-| Message                                                        | Cause et solution                                                                                                                                                                                    |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invalid enrollment token`                                     | Le jeton est incorrect, a expiré, a été révoqué ou a déjà été utilisé. Créez-en un autre                                                                                                             |
-| `the enrollment token is empty`                                | Vous avez appuyé sur Entrée sans saisir de jeton, ou le fichier du jeton est vide                                                                                                                    |
-| `this device is already enrolled; run ... reset first`         | La machine appartient à une organisation. Retirez-la de cette organisation et [réinitialisez l’appareil](/fr/guide/ownsand/manage-devices#reset)                                                     |
-| `billing account required` ou `billing blocked`                | L’organisation ne peut pas ajouter d’appareils pour le moment. Consultez la section [Facturation](#billing)                                                                                          |
-| `enrollment timed out`, `connection refused` ou `no such host` | L’appareil ne peut pas joindre `ownsand-relay.api.delino.io` sur le port TCP 443. Vérifiez le [pare-feu](/fr/guide/ownsand/networking#firewall) et exécutez à nouveau la commande avec le même jeton |
-| `permission denied` pour le répertoire d’état                  | Exécutez la commande en tant que root ou administrateur                                                                                                                                              |
+| Message                                                             | Cause et solution                                                                                                                                                                                    |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid enrollment token`                                          | Le jeton est incorrect, a expiré, a été révoqué ou a déjà été utilisé. Créez-en un autre                                                                                                             |
+| `the enrollment token is empty`                                     | Vous avez appuyé sur Entrée sans saisir de jeton, ou le fichier du jeton est vide                                                                                                                    |
+| `enrollment link expired or closed. Run ownsand-agent enroll again` | Le lien n’a pas été approuvé dans les 10 minutes, ou il n’est plus disponible. Relancez la commande et approuvez le nouveau lien                                                                     |
+| `this device is already enrolled; run ... reset first`              | La machine appartient à une organisation. Retirez-la de cette organisation et [réinitialisez l’appareil](/fr/guide/ownsand/manage-devices#reset)                                                     |
+| `billing account required` ou `billing blocked`                     | L’organisation ne peut pas ajouter d’appareils pour le moment. Consultez la section [Facturation](#billing)                                                                                          |
+| `enrollment timed out`, `connection refused` ou `no such host`      | L’appareil ne peut pas joindre `ownsand-relay.api.delino.io` sur le port TCP 443. Vérifiez le [pare-feu](/fr/guide/ownsand/networking#firewall) et exécutez à nouveau la commande avec le même jeton |
+| `permission denied` pour le répertoire d’état                       | Exécutez la commande en tant que root ou administrateur                                                                                                                                              |
 
 ## L’appareil est hors ligne {#offline}
 

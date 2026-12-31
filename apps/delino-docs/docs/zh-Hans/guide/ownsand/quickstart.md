@@ -27,7 +27,7 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 
 ## 2. 关联结算账户 {#link-billing}
 
-新组织在关联结算账户之前处于受限状态。在受限状态下，您无法创建注册令牌或沙箱。
+新组织在关联结算账户之前处于受限状态。在受限状态下，您无法添加设备或创建沙箱。
 
 1. 准备一个订阅有效且有可用额度的[结算账户](/zh-Hans/guide/accounts-billing)。
 2. 在 Delino Accounts 的结算账户中打开**组织**，输入组织短标识符（slug），然后选择**关联服务**。
@@ -36,7 +36,7 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 
 ## 3. 安装设备代理程序 {#install-the-agent}
 
-在 Linux 机器上执行以下步骤。
+在 Linux 机器上执行以下步骤。您也可以在控制台的**设备**页面选择**添加设备**，查看下载链接以及安装和注册代理程序的命令。
 
 1. 安装 `ip` 和 `nft`。大多数发行版分别通过 `iproute2`（或 `iproute`）和 `nftables` 软件包提供这两个工具。
 2. 安装 [Firecracker](https://github.com/firecracker-microvm/firecracker/releases/tag/v1.17.0) `v1.17.0`。如果使用 `arm64` 机器，请将 `x86_64` 替换为 `aarch64`。

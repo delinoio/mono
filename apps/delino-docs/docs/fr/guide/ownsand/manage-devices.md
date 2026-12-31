@@ -146,7 +146,7 @@ sudo systemctl stop ownsand-agent
 sudo ownsand-agent reset --yes
 ```
 
-Pour réutiliser la machine, inscrivez-la avec un nouveau jeton, installez les images de base et démarrez le service. OwnSand la considère comme un nouvel appareil. Ses limites sont donc fixées à 0.
+Pour réutiliser la machine, [inscrivez-la](/fr/guide/ownsand/quickstart#enroll-the-device), installez les images de base et démarrez le service. OwnSand la considère comme un nouvel appareil. Ses limites sont donc fixées à 0.
 
 ## Étapes suivantes
 

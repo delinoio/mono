@@ -7,14 +7,15 @@ Encontre a mensagem ou o sintoma e aplique a solução. Comece com estes comando
 
 ## Registro {#enrollment}
 
-| Mensagem                                                       | Causa e solução                                                                                                                                                                                       |
-| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invalid enrollment token`                                     | O token está incorreto, expirou, foi revogado ou já foi usado. Crie outro                                                                                                                             |
-| `the enrollment token is empty`                                | Você pressionou Enter sem informar um token ou o arquivo do token está vazio                                                                                                                          |
-| `this device is already enrolled; run ... reset first`         | A máquina pertence a uma organização. Remova-a dessa organização e [redefina o dispositivo](/pt-BR/guide/ownsand/manage-devices#reset)                                                                |
-| `billing account required` ou `billing blocked`                | A organização não pode adicionar dispositivos no momento. Consulte [Faturamento](#billing)                                                                                                            |
-| `enrollment timed out`, `connection refused` ou `no such host` | O dispositivo não consegue acessar `ownsand-relay.api.delino.io` pela porta TCP 443. Verifique o [firewall](/pt-BR/guide/ownsand/networking#firewall) e execute o comando novamente com o mesmo token |
-| `permission denied` para o diretório de estado                 | Execute o comando como root ou administrador                                                                                                                                                          |
+| Mensagem                                                            | Causa e solução                                                                                                                                                                                       |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid enrollment token`                                          | O token está incorreto, expirou, foi revogado ou já foi usado. Crie outro                                                                                                                             |
+| `the enrollment token is empty`                                     | Você pressionou Enter sem informar um token ou o arquivo do token está vazio                                                                                                                          |
+| `enrollment link expired or closed. Run ownsand-agent enroll again` | O link não foi aprovado em até 10 minutos ou não está mais disponível. Execute o comando novamente e aprove o novo link                                                                               |
+| `this device is already enrolled; run ... reset first`              | A máquina pertence a uma organização. Remova-a dessa organização e [redefina o dispositivo](/pt-BR/guide/ownsand/manage-devices#reset)                                                                |
+| `billing account required` ou `billing blocked`                     | A organização não pode adicionar dispositivos no momento. Consulte [Faturamento](#billing)                                                                                                            |
+| `enrollment timed out`, `connection refused` ou `no such host`      | O dispositivo não consegue acessar `ownsand-relay.api.delino.io` pela porta TCP 443. Verifique o [firewall](/pt-BR/guide/ownsand/networking#firewall) e execute o comando novamente com o mesmo token |
+| `permission denied` para o diretório de estado                      | Execute o comando como root ou administrador                                                                                                                                                          |
 
 ## Dispositivo offline {#offline}
 

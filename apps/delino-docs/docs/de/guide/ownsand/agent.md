@@ -21,7 +21,7 @@ Alle Befehle akzeptieren `--state-dir <directory>` und `--no-color`. Auch die Va
 
 ### enroll
 
-Führen Sie `ownsand-agent enroll` in einem Terminal aus. Öffnen Sie den Link auf einem vertrauenswürdigen Gerät, melden Sie sich an und wählen Sie die Organisation aus. Überprüfen Sie den Gerätenamen und die Plattform. Geben Sie den Code aus dem Terminal ein und bestätigen Sie die Anfrage innerhalb von 10 Minuten. Bestätigen Sie nur Anfragen, die Sie selbst initiiert haben. Wenn der Link abläuft, führen Sie den Befehl erneut aus.
+Führen Sie `ownsand-agent enroll` in einem Terminal aus. Öffnen Sie den Link auf einem vertrauenswürdigen Gerät, melden Sie sich an und wählen Sie die Organisation aus. Überprüfen Sie den Gerätenamen und die Plattform. Geben Sie den Code aus dem Terminal ein und bestätigen Sie die Anfrage innerhalb von 10 Minuten. Bestätigen Sie nur Anfragen, die Sie selbst initiiert haben. Nur der Inhaber und OwnSand-[Administratoren](/de/guide/ownsand/organizations#roles) können ein Gerät bestätigen. Wenn der Link abläuft, führen Sie den Befehl erneut aus.
 
 Verwenden Sie bei SSH-Verbindungen ohne Terminal `--browser`, um den Link auszugeben. Erstellen Sie für die Automatisierung unter **Registrierungstoken** ein Einmaltoken und übergeben Sie es über eine Pipe an den Befehl oder verwenden Sie `--token-file`. Verwenden Sie `--token-stdin`, um ein Token in einem Terminal einzufügen.
 
@@ -78,9 +78,7 @@ Setzen Sie die Variablen, wenn Sie `service install` ausführen. Der Befehl übe
 | `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`                        | Liste der veröffentlichten Versionen für Aktualisierungen                                                                          |
 | `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | Keine                                                                           | Zusätzliche öffentliche Schlüssel für Aktualisierungen, durch Kommas getrennt                                                      |
 
-Die letzten vier Variablen müssen Sie nicht ändern. Der Wert `process` für `OWNSAND_AGENT_RUNTIME` ist für Tests von OwnSand selbst vorgesehen.
-
-**Warnung:** Verwenden Sie die Laufzeitumgebung `process` niemals auf einem echten Gerät. Sie führt Befehle ohne Isolation direkt auf dem Host aus.
+Die letzten vier Variablen müssen Sie nicht ändern. Der Wert `process` für `OWNSAND_AGENT_RUNTIME` ist für Tests von OwnSand selbst vorgesehen. Nur Entwicklungs-Builds des Agenten akzeptieren ihn, weil er Befehle ohne Isolation direkt auf dem Host ausführt. Ein veröffentlichter Agent startet mit diesem Wert nicht.
 
 ## Dateien {#files}
 

@@ -7,14 +7,15 @@
 
 ## 登録 {#enrollment}
 
-| メッセージ                                                         | 原因と対処方法                                                                                                                                                                               |
-| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invalid enrollment token`                                         | トークンが正しくないか、有効期限切れ、失効済み、または使用済みです。新しいトークンを作成してください                                                                                         |
-| `the enrollment token is empty`                                    | トークンを入力せずに Enter キーを押したか、トークンファイルが空です                                                                                                                          |
-| `this device is already enrolled; run ... reset first`             | マシンはすでに組織に所属しています。その組織からマシンを削除し、[デバイスをリセット](/ja/guide/ownsand/manage-devices#reset)してください                                                     |
-| `billing account required` または `billing blocked`                | 現在、この組織にはデバイスを追加できません。[請求](#billing)を参照してください                                                                                                               |
-| `enrollment timed out`、`connection refused` または `no such host` | デバイスから TCP ポート 443 で `ownsand-relay.api.delino.io` に接続できません。[ファイアウォール](/ja/guide/ownsand/networking#firewall)を確認し、同じトークンでコマンドを再実行してください |
-| 状態ディレクトリに対する `permission denied`                       | root または管理者としてコマンドを実行してください                                                                                                                                            |
+| メッセージ                                                          | 原因と対処方法                                                                                                                                                                               |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid enrollment token`                                          | トークンが正しくないか、有効期限切れ、失効済み、または使用済みです。新しいトークンを作成してください                                                                                         |
+| `the enrollment token is empty`                                     | トークンを入力せずに Enter キーを押したか、トークンファイルが空です                                                                                                                          |
+| `enrollment link expired or closed. Run ownsand-agent enroll again` | 10 分以内にリンクが承認されなかったか、リンクが使用できなくなりました。コマンドを再実行し、新しいリンクを承認してください                                                                    |
+| `this device is already enrolled; run ... reset first`              | マシンはすでに組織に所属しています。その組織からマシンを削除し、[デバイスをリセット](/ja/guide/ownsand/manage-devices#reset)してください                                                     |
+| `billing account required` または `billing blocked`                 | 現在、この組織にはデバイスを追加できません。[請求](#billing)を参照してください                                                                                                               |
+| `enrollment timed out`、`connection refused` または `no such host`  | デバイスから TCP ポート 443 で `ownsand-relay.api.delino.io` に接続できません。[ファイアウォール](/ja/guide/ownsand/networking#firewall)を確認し、同じトークンでコマンドを再実行してください |
+| 状態ディレクトリに対する `permission denied`                        | root または管理者としてコマンドを実行してください                                                                                                                                            |
 
 ## デバイスがオフライン {#offline}
 

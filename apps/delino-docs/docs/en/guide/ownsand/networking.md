@@ -30,7 +30,7 @@ OwnSand blocks these destinations for each sandbox:
 - on a Linux device with an agent version after 0.4.3, each destination that an IPv4 routing rule (`ip rule`) names and sends to another routing table with its own default route,
 - all other sandboxes.
 
-The block also covers cloud metadata addresses such as `169.254.169.254`. If the device's routes change, OwnSand updates the rules. It checks the routes every 30 seconds.
+The block also covers cloud metadata addresses such as `169.254.169.254`. If the device's routes change, OwnSand updates the rules. It checks the routes every 30 seconds. If a check fails on a Mac or a Windows device, its sandboxes have no outbound connections until a later check succeeds. A Linux device keeps its previous rules.
 
 A VPN that sends all of the device's traffic through its tunnel does not cut sandboxes off from the internet. The sandboxes then use the tunnel too.
 

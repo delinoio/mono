@@ -6,20 +6,20 @@ Eine Organisation umfasst Geräte, Sandboxes, Snapshots, Mitglieder und API-Schl
 
 Der Inhaber hat Administratorzugriff auf alle Produkte. Alle anderen, auch Administratoren der Organisation, können OwnSand nur verwenden, wenn der Inhaber ihnen in Delino Console unter **Einstellungen** → **Berechtigungen** Zugriff gewährt. Dabei wählt er **Administrator** oder **Mitglied**. Diese Rollen sind in der folgenden Tabelle gemeint.
 
-| Aktion                                                                  | Inhaber | Administrator | Mitglied | API-Schlüssel |
-| ----------------------------------------------------------------------- | ------- | ------------- | -------- | ------------- |
-| Sandboxes erstellen, verwenden, pausieren und löschen                   | Ja      | Ja            | Ja       | Ja            |
-| Snapshots und Vorlagen erstellen, exportieren und löschen               | Ja      | Ja            | Ja       | Ja            |
-| Geräte und die Versionsrichtlinie für den Agenten einsehen              | Ja      | Ja            | Ja       | Ja            |
-| Abrechnungsstatus einsehen                                              | Ja      | Ja            | Ja       | Ja            |
-| Organisation und ihre Mitglieder einsehen                               | Ja      | Ja            | Ja       | Nein          |
-| Registrierungstoken erstellen, Gerätelimits festlegen, Geräte entfernen | Ja      | Ja            | Nein     | Nein          |
-| Versionsrichtlinie für den Agenten ändern                               | Ja      | Ja            | Nein     | Nein          |
-| API-Schlüssel der Organisation erstellen und widerrufen                 | Ja      | Ja            | Nein     | Nein          |
-| Eigene persönliche API-Schlüssel erstellen und widerrufen               | Ja      | Ja            | Ja       | Nein          |
-| Kontostand und Nutzung einsehen                                         | Ja      | Ja            | Nein     | Nein          |
-| Abrechnungskonto verknüpfen                                             | Ja      | Nein          | Nein     | Nein          |
-| Inhaberschaft übertragen, Organisation löschen                          | Ja      | Nein          | Nein     | Nein          |
+| Aktion                                                                                 | Inhaber | Administrator | Mitglied | API-Schlüssel |
+| -------------------------------------------------------------------------------------- | ------- | ------------- | -------- | ------------- |
+| Sandboxes erstellen, verwenden, pausieren und löschen                                  | Ja      | Ja            | Ja       | Ja            |
+| Snapshots und Vorlagen erstellen, exportieren und löschen                              | Ja      | Ja            | Ja       | Ja            |
+| Geräte und die Versionsrichtlinie für den Agenten einsehen                             | Ja      | Ja            | Ja       | Ja            |
+| Abrechnungsstatus einsehen                                                             | Ja      | Ja            | Ja       | Ja            |
+| Organisation und ihre Mitglieder einsehen                                              | Ja      | Ja            | Ja       | Nein          |
+| Geräte hinzufügen und entfernen, Registrierungstoken erstellen, Gerätelimits festlegen | Ja      | Ja            | Nein     | Nein          |
+| Versionsrichtlinie für den Agenten ändern                                              | Ja      | Ja            | Nein     | Nein          |
+| API-Schlüssel der Organisation erstellen und widerrufen                                | Ja      | Ja            | Nein     | Nein          |
+| Eigene persönliche API-Schlüssel erstellen und widerrufen                              | Ja      | Ja            | Ja       | Nein          |
+| Kontostand und Nutzung einsehen                                                        | Ja      | Ja            | Nein     | Nein          |
+| Abrechnungskonto verknüpfen                                                            | Ja      | Nein          | Nein     | Nein          |
+| Inhaberschaft übertragen, Organisation löschen                                         | Ja      | Nein          | Nein     | Nein          |
 
 Sandboxes, Snapshots und Vorlagen gehören der Organisation, nicht der Person, die sie erstellt hat. Alle mit Zugriff auf OwnSand und alle API-Schlüssel können sie verwenden und löschen. Eine Ausnahme sind die Sandboxes, die [SandRun](/de/guide/sandrun) für seine Runner und Entwicklungssitzungen erstellt: Auf sie kann nur SandRun zugreifen. Wenn Personen die Sandboxes der anderen nicht sehen dürfen, verwenden Sie separate Organisationen.
 
@@ -73,9 +73,9 @@ Sie können einen widerrufenen Schlüssel nicht wiederherstellen.
 
 ### Inhaberschaft übertragen
 
-Unter **Einstellungen** → **Mitglieder** kann der Inhaber das Team an ein anderes Mitglied übertragen. Der bisherige Inhaber wird Administrator der Organisation. Prüfen Sie anschließend die Produktzugriffe.
+Unter **Einstellungen** → **Mitglieder** kann der Inhaber das Team an ein anderes Mitglied übertragen. Der bisherige Inhaber wird Administrator der Organisation und verliert den Produktzugriff, bis der neue Inhaber ihn unter **Einstellungen** → **Berechtigungen** erneut gewährt.
 
-**Warnung:** Heben Sie die Verknüpfung mit dem Abrechnungskonto auf, bevor Sie ein Team übertragen oder löschen. Die Organisation bleibt gesperrt, bis der neue Inhaber ein Abrechnungskonto verknüpft. Wird die Verknüpfung mit einem Abrechnungskonto weniger als 30 Tage nach der letzten Aufhebung erneut aufgehoben, wird die Organisation sofort ausgesetzt. Andernfalls hat eine Organisation mit aktiver Abrechnung 72 Stunden Zeit, bevor sie ausgesetzt wird. Setzt OwnSand die Organisation aus, pausiert es laufende Sandboxes und lehnt Befehle und Dateiübertragungen ab.
+**Warnung:** Bevor Sie ein Team übertragen oder löschen, heben Sie in Delino Accounts die Verknüpfung mit dem Abrechnungskonto auf: Öffnen Sie im Abrechnungskonto den Bereich **Organisationen**, geben Sie den Slug der Organisation ein und wählen Sie **Verknüpfung der Dienste aufheben**. Die Organisation bleibt gesperrt, bis der neue Inhaber ein Abrechnungskonto verknüpft. Wird die Verknüpfung mit einem Abrechnungskonto weniger als 30 Tage nach der letzten Aufhebung erneut aufgehoben, wird die Organisation sofort ausgesetzt. Andernfalls hat eine Organisation mit aktiver Abrechnung 72 Stunden Zeit, bevor sie ausgesetzt wird. Setzt OwnSand die Organisation aus, pausiert es laufende Sandboxes und lehnt Befehle und Dateiübertragungen ab.
 
 ### Organisation löschen
 

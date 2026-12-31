@@ -27,7 +27,7 @@ Führen Sie die Prüfung als Root aus. Wenn keine Ausgabe erscheint, aktivieren 
 
 ## 2. Abrechnungskonto verknüpfen {#link-billing}
 
-Eine neue Organisation ist gesperrt, bis sie mit einem Abrechnungskonto verknüpft ist. Solange sie gesperrt ist, können Sie keine Registrierungstoken oder Sandboxes erstellen.
+Eine neue Organisation ist gesperrt, bis sie mit einem Abrechnungskonto verknüpft ist. Solange sie gesperrt ist, können Sie weder Geräte hinzufügen noch Sandboxes erstellen.
 
 1. Richten Sie ein [Abrechnungskonto](/de/guide/accounts-billing) mit einem aktiven Abonnement und Guthaben ein.
 2. Öffnen Sie in Delino Accounts im Abrechnungskonto den Bereich **Organisationen**. Geben Sie den Slug der Organisation ein und wählen Sie **Dienste verknüpfen**.
@@ -36,7 +36,7 @@ Der Hinweis auf die Sperre oben in der Konsole verschwindet.
 
 ## 3. Geräteagenten installieren {#install-the-agent}
 
-Führen Sie diese Schritte auf dem Linux-Rechner aus.
+Führen Sie diese Schritte auf dem Linux-Rechner aus. In der Konsole zeigt **Gerät hinzufügen** auf der Seite **Geräte** ebenfalls den Download-Link und die Befehle zum Installieren und Registrieren des Agenten.
 
 1. Installieren Sie `ip` und `nft`. Bei den meisten Distributionen sind sie in den Paketen `iproute2` (oder `iproute`) und `nftables` enthalten.
 2. Installieren Sie [Firecracker](https://github.com/firecracker-microvm/firecracker/releases/tag/v1.17.0) `v1.17.0`. Ersetzen Sie bei einem `arm64`-Rechner `x86_64` durch `aarch64`.

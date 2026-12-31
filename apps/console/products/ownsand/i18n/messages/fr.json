@@ -111,7 +111,7 @@
   "errors.unavailable": "OwnSand est indisponible pour le moment. Réessayez dans un instant.",
   "errors.noDeviceAvailable": "Aucun appareil ne peut exécuter le bac à sable pour le moment : aucun bac à sable n’a donc été créé. Message du serveur : {message}",
   "errors.billing": "Un problème de facturation empêche cette action. Vérifiez votre facturation à l’adresse {url}.",
-  "errors.billingAccountRequired": "Aucun compte de facturation n’est associé à cette organisation. Le propriétaire de l’organisation doit en associer un dans les paramètres. Gérez la facturation à l’adresse {url}.",
+  "errors.billingAccountRequired": "Aucun compte de facturation n’est associé à cette organisation. Le propriétaire de l’organisation doit en associer un dans Delino Accounts. Gérez la facturation à l’adresse {url}.",
   "errors.billingBlocked": "Le compte de facturation associé n’a pas d’abonnement actif ou son solde est nul. Gérez la facturation à l’adresse {url}.",
   "errors.billingSuspended": "Cette organisation est suspendue en raison d’un problème de facturation. Gérez la facturation à l’adresse {url}.",
   "errors.resourceExhausted": "Trop de requêtes. Patientez un instant, puis réessayez.",

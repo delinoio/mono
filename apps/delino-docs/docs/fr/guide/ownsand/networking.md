@@ -30,7 +30,7 @@ OwnSand bloque les destinations suivantes pour chaque bac à sable :
 - sur un appareil Linux dont la version de l’agent est postérieure à la 0.4.3, chaque destination qu’une règle de routage IPv4 (`ip rule`) désigne et envoie vers une autre table de routage dotée de sa propre route par défaut,
 - tous les autres bacs à sable.
 
-Le blocage couvre également les adresses des services de métadonnées cloud telles que `169.254.169.254`. Si les routes de l’appareil changent, OwnSand adapte les règles. Il vérifie les routes toutes les 30 secondes.
+Le blocage couvre également les adresses des services de métadonnées cloud telles que `169.254.169.254`. Si les routes de l’appareil changent, OwnSand adapte les règles. Il vérifie les routes toutes les 30 secondes. Si une vérification échoue sur un Mac ou un appareil Windows, ses bacs à sable n’ont plus de connexions sortantes jusqu’à ce qu’une vérification ultérieure réussisse. Un appareil Linux conserve les règles précédentes.
 
 Un VPN qui fait passer tout le trafic de l’appareil par son tunnel ne bloque pas l’accès à Internet des bacs à sable. Les bacs à sable utilisent alors eux aussi ce tunnel.
 
