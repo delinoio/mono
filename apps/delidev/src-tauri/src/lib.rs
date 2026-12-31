@@ -18,6 +18,7 @@ mod http;
 mod launch;
 mod logging;
 mod operation;
+mod rustls_provider;
 mod sand;
 mod secret;
 mod telemetry;

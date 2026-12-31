@@ -134,7 +134,7 @@ async fn worker(pool: PgPool, clients: Arc<rpc::Clients>, scheduler: bool) {
 }
 
 async fn run() -> Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = sandflow_worker::rustls_provider::install_default();
     let clients = Arc::new(rpc::Clients::new()?);
     let pool = PgPoolOptions::new()
         .max_connections(6)

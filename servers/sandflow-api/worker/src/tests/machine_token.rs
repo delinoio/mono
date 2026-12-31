@@ -121,7 +121,7 @@ async fn configured_machine_identity() {
         Rejected,
     }
 
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = sandflow_worker::rustls_provider::install_default();
     let http = Client::builder().no_proxy().build().unwrap();
     let logs = Arc::new(StdMutex::new(Vec::new()));
     let captured = logs.clone();
@@ -248,7 +248,7 @@ async fn configured_machine_identity() {
 
 #[tokio::test]
 async fn expired_stream_waiters_do_not_start_or_log_a_token_fetch() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = sandflow_worker::rustls_provider::install_default();
     let logs = Arc::new(StdMutex::new(Vec::new()));
     let captured = logs.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -315,7 +315,7 @@ async fn sandbox_poll_deadline_after_token_fetch_is_silent() {
 }
 
 async fn check_sandbox_poll_timeout(stall_token: bool) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = sandflow_worker::rustls_provider::install_default();
     let logs = Arc::new(StdMutex::new(Vec::new()));
     let captured = logs.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -459,7 +459,7 @@ async fn worker_turn_deadline_logs_one_in_flight_accounts_token_timeout() {
 }
 
 async fn check_accounts_token_timeout(turn_expires_first: bool) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = sandflow_worker::rustls_provider::install_default();
     let logs = Arc::new(StdMutex::new(Vec::new()));
     let captured = logs.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -547,7 +547,7 @@ async fn check_accounts_token_timeout(turn_expires_first: bool) {
 
 #[tokio::test]
 async fn machine_token_logs_only_failed_fetches() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = sandflow_worker::rustls_provider::install_default();
     let logs = Arc::new(StdMutex::new(Vec::new()));
     let captured = logs.clone();
     let subscriber = tracing_subscriber::fmt()

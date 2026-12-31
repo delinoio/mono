@@ -152,7 +152,7 @@ pub async fn read_bytes(mut response: Response, max: usize) -> Result<Vec<u8>> {
 impl Auth {
     pub fn new() -> reqwest::Result<Self> {
         #[cfg(not(target_os = "ios"))]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crate::rustls_provider::install_default();
         let builder = Client::builder();
         #[cfg(target_os = "android")]
         let builder = builder.tls_certs_only(

@@ -180,7 +180,7 @@ pub fn run() {
         .nth(1)
         .is_some_and(|arg| arg == "--review-ownsand-removal")
     {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crate::rustls_provider::install_default();
         if tauri::async_runtime::block_on(service::remove_agent()).is_err() {
             std::process::exit(1);
         }
