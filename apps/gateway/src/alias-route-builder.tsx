@@ -11,6 +11,12 @@ enum RouteTarget {
   Pool = "Pool",
 }
 
+enum RouteFocusControl {
+  Up = "Up",
+  Down = "Down",
+  Target = "Target",
+}
+
 // Zero keeps the limit of the model, which a pool always takes from the catalog.
 const defaultContext: Record<RouteTarget, string> = {
   [RouteTarget.Provider]: "8192",
@@ -197,7 +203,11 @@ export function AliasRouteBuilder({
   const nextRouteId = useRef(0);
   const submittedRouteIds = useRef<number[]>([]);
   const routeTargetRefs = useRef(new Map<number, HTMLSelectElement>());
-  const pendingFocusRouteId = useRef<number | null>(null);
+  const routeMoveRefs = useRef(new Map<string, HTMLButtonElement>());
+  const pendingFocus = useRef<{
+    routeId: number;
+    control: RouteFocusControl;
+  } | null>(null);
   const [name, setName] = useState(initial?.Name ?? "");
   // The alias as stored before this edit. alias.set replaces the whole alias, so
   // the submission carries every setting that the form does not show.
@@ -211,10 +221,14 @@ export function AliasRouteBuilder({
       : [emptyRoute(nextRouteId.current++)];
   });
   useLayoutEffect(() => {
-    const routeId = pendingFocusRouteId.current;
-    if (routeId === null) return;
-    pendingFocusRouteId.current = null;
-    routeTargetRefs.current.get(routeId)?.focus();
+    const focus = pendingFocus.current;
+    if (!focus) return;
+    pendingFocus.current = null;
+    const moveButton =
+      focus.control === RouteFocusControl.Target
+        ? undefined
+        : routeMoveRefs.current.get(`${focus.routeId}:${focus.control}`);
+    (moveButton ?? routeTargetRefs.current.get(focus.routeId))?.focus();
   }, [routes]);
   const [localError, setLocalError] = useState("");
   // The name that the operator has seen the replacement warning for.
@@ -252,10 +266,13 @@ export function AliasRouteBuilder({
   }
 
   function moveRoute(index: number, delta: number) {
+    const target = index + delta;
+    if (target < 0 || target >= routes.length) return;
+    pendingFocus.current = {
+      routeId: routes[index].id,
+      control: delta < 0 ? RouteFocusControl.Up : RouteFocusControl.Down,
+    };
     setRoutes((current) => {
-      const target = index + delta;
-      if (target < 0 || target >= current.length) return current;
-      pendingFocusRouteId.current = current[index].id;
       const next = [...current];
       [next[index], next[target]] = [next[target], next[index]];
       return next;
@@ -265,7 +282,10 @@ export function AliasRouteBuilder({
   function removeRoute(index: number) {
     const adjacentRoute = routes[index + 1] ?? routes[index - 1];
     if (!adjacentRoute) return;
-    pendingFocusRouteId.current = adjacentRoute.id;
+    pendingFocus.current = {
+      routeId: adjacentRoute.id,
+      control: RouteFocusControl.Target,
+    };
     setRoutes((current) => current.filter((_, i) => i !== index));
   }
 
@@ -426,6 +446,11 @@ export function AliasRouteBuilder({
                 <div className="row">
                   {index > 0 && (
                     <button
+                      ref={(element) => {
+                        const key = `${route.id}:${RouteFocusControl.Up}`;
+                        if (element) routeMoveRefs.current.set(key, element);
+                        else routeMoveRefs.current.delete(key);
+                      }}
                       type="button"
                       className="ghost small"
                       onClick={() => moveRoute(index, -1)}
@@ -435,6 +460,11 @@ export function AliasRouteBuilder({
                   )}
                   {index < routes.length - 1 && (
                     <button
+                      ref={(element) => {
+                        const key = `${route.id}:${RouteFocusControl.Down}`;
+                        if (element) routeMoveRefs.current.set(key, element);
+                        else routeMoveRefs.current.delete(key);
+                      }}
                       type="button"
                       className="ghost small"
                       onClick={() => moveRoute(index, 1)}
