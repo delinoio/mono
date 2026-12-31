@@ -892,15 +892,6 @@ h2[tabindex="-1"]:focus {
   border-radius: var(--dui-radius-control, 12px);
 }
 
-.empty-title {
-  margin: 0 0 6px;
-  font-weight: 700;
-}
-
-.empty .muted {
-  margin: 0;
-}
-
 .empty-actions {
   display: flex;
   flex-wrap: wrap;
@@ -921,18 +912,6 @@ h2[tabindex="-1"]:focus {
 
 .dui-dialog-description + .form {
   margin-top: 16px;
-}
-
-.secret {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 16px 0;
-}
-
-.secret-label {
-  font-size: 0.875rem;
-  color: var(--dui-color-text-muted);
 }
 
 .secret-value {
