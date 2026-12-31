@@ -190,6 +190,7 @@ func TestMutationConfirmation(t *testing.T) {
 		wantBody string
 	}{
 		{[]string{"snapshot", "delete", resource}, ownsandv1connect.SnapshotServiceDeleteSnapshotProcedure, "Deleted snapshot " + resource + ".\n", resource},
+		{[]string{"pool", "delete", resource}, ownsandv1connect.WarmPoolServiceDeleteWarmPoolProcedure, "Deleted warm pool " + resource + ".\n", resource},
 		{[]string{"template", "delete", resource}, ownsandv1connect.SnapshotServiceDeleteTemplateProcedure, "Deleted template " + resource + ".\n", resource},
 	} {
 		writeDiagnostic := "error: " + errDiskFull.Error() + "\n"

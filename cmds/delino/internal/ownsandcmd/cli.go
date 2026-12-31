@@ -698,6 +698,9 @@ func init() {
 		"agent-version": {
 			"get": (*app).agentVersionGet, "set": (*app).agentVersionSet,
 		},
+		"pool": {
+			"create": (*app).poolCreate, "get": (*app).poolGet, "list": (*app).poolList, "update": (*app).poolUpdate, "delete": (*app).poolDelete,
+		},
 		"sandbox": {
 			"create": (*app).sandboxCreate, "get": (*app).sandboxGet, "list": (*app).sandboxList,
 			"delete": (*app).sandboxDelete, "pause": (*app).sandboxPause, "resume": (*app).sandboxResume,

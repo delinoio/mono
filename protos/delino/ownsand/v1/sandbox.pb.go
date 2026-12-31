@@ -268,6 +268,8 @@ type Sandbox struct {
 	Priority    SandboxPriority        `protobuf:"varint,23,opt,name=priority,proto3,enum=delino.ownsand.v1.SandboxPriority" json:"priority,omitempty"`
 	// Set for a sandbox admitted to the placement queue.
 	QueueDeadline *timestamppb.Timestamp `protobuf:"bytes,24,opt,name=queue_deadline,json=queueDeadline,proto3" json:"queue_deadline,omitempty"`
+	// Origin of a claimed sandbox. Empty for cold creates.
+	WarmPoolId    string `protobuf:"bytes,25,opt,name=warm_pool_id,json=warmPoolId,proto3" json:"warm_pool_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -468,6 +470,13 @@ func (x *Sandbox) GetQueueDeadline() *timestamppb.Timestamp {
 		return x.QueueDeadline
 	}
 	return nil
+}
+
+func (x *Sandbox) GetWarmPoolId() string {
+	if x != nil {
+		return x.WarmPoolId
+	}
+	return ""
 }
 
 type CreateSandboxRequest struct {
@@ -1282,7 +1291,7 @@ const file_delino_ownsand_v1_sandbox_proto_rawDesc = "" +
 	"\b_host_osB\a\n" +
 	"\x05_arch\"=\n" +
 	"\aNetwork\x122\n" +
-	"\x04mode\x18\x01 \x01(\x0e2\x1e.delino.ownsand.v1.NetworkModeR\x04mode\"\xb7\v\n" +
+	"\x04mode\x18\x01 \x01(\x0e2\x1e.delino.ownsand.v1.NetworkModeR\x04mode\"\xd9\v\n" +
 	"\aSandbox\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12'\n" +
@@ -1312,7 +1321,9 @@ const file_delino_ownsand_v1_sandbox_proto_rawDesc = "" +
 	"createTime\x125\n" +
 	"\bend_time\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\x12>\n" +
 	"\bpriority\x18\x17 \x01(\x0e2\".delino.ownsand.v1.SandboxPriorityR\bpriority\x12A\n" +
-	"\x0equeue_deadline\x18\x18 \x01(\v2\x1a.google.protobuf.TimestampR\rqueueDeadline\x1a9\n" +
+	"\x0equeue_deadline\x18\x18 \x01(\v2\x1a.google.protobuf.TimestampR\rqueueDeadline\x12 \n" +
+	"\fwarm_pool_id\x18\x19 \x01(\tR\n" +
+	"warmPoolId\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x13\n" +

@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package delino.ownsand.v1;
+
+import "delino/ownsand/v1/common.proto";
+import "delino/ownsand/v1/sandbox.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/delinoio/mono/protos/delino/ownsand/v1;ownsandv1";
+
+// WarmPoolService manages unclaimed capacity for ordinary sandbox creates.
+service WarmPoolService {
+  rpc CreateWarmPool(CreateWarmPoolRequest) returns (CreateWarmPoolResponse);
+  rpc GetWarmPool(GetWarmPoolRequest) returns (GetWarmPoolResponse);
+  rpc ListWarmPools(ListWarmPoolsRequest) returns (ListWarmPoolsResponse);
+  rpc UpdateWarmPool(UpdateWarmPoolRequest) returns (UpdateWarmPoolResponse);
+  rpc DeleteWarmPool(DeleteWarmPoolRequest) returns (DeleteWarmPoolResponse);
+}
+
+message WarmPool {
+  string warm_pool_id = 1;
+  string organization_id = 2;
+  string name = 3;
+  SandboxSource source = 4;
+  Resources resources = 5;
+  GuestOs guest_os = 6;
+  Network network = 7;
+  Placement placement = 8;
+  // Desired unclaimed sandboxes, from 0 to 50 inclusive.
+  int32 target_count = 9;
+  int32 ready_count = 10;
+  int32 creating_count = 11;
+  // TTLs and labels apply to new idle inventory. Claims use the caller's values.
+  google.protobuf.Duration idle_ttl = 12;
+  google.protobuf.Duration max_ttl = 13;
+  map<string, string> labels = 14;
+  Principal created_by = 15;
+  google.protobuf.Timestamp create_time = 16;
+  google.protobuf.Timestamp update_time = 17;
+}
+
+message CreateWarmPoolRequest {
+  string organization_id = 1;
+  string name = 2;
+  SandboxSource source = 3;
+  Resources resources = 4;
+  Network network = 5;
+  Placement placement = 6;
+  int32 target_count = 7;
+  google.protobuf.Duration idle_ttl = 8;
+  google.protobuf.Duration max_ttl = 9;
+  map<string, string> labels = 10;
+}
+message CreateWarmPoolResponse {
+  WarmPool warm_pool = 1;
+}
+message GetWarmPoolRequest {
+  string organization_id = 1;
+  string warm_pool_id = 2;
+}
+message GetWarmPoolResponse {
+  WarmPool warm_pool = 1;
+}
+message ListWarmPoolsRequest {
+  string organization_id = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+}
+message ListWarmPoolsResponse {
+  repeated WarmPool warm_pools = 1;
+  string next_page_token = 2;
+}
+
+message WarmPoolLabels {
+  map<string, string> labels = 1;
+}
+message UpdateWarmPoolRequest {
+  string organization_id = 1;
+  string warm_pool_id = 2;
+  optional int32 target_count = 3;
+  google.protobuf.Duration idle_ttl = 4;
+  google.protobuf.Duration max_ttl = 5;
+  bool clear_max_ttl = 6;
+  // Present replaces all labels. An empty message clears them.
+  WarmPoolLabels labels = 7;
+}
+message UpdateWarmPoolResponse {
+  WarmPool warm_pool = 1;
+}
+message DeleteWarmPoolRequest {
+  string organization_id = 1;
+  string warm_pool_id = 2;
+}
+message DeleteWarmPoolResponse {}

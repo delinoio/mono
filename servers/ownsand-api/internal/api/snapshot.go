@@ -392,6 +392,9 @@ func (h SnapshotHandler) DeleteSnapshot(ctx context.Context, req *connect.Reques
 		if templates {
 			return errPrecondition("a template references the snapshot")
 		}
+		if err := checkPoolReferences(ctx, tx, orgID, snapshotID, ""); err != nil {
+			return err
+		}
 		return h.deleteSnapshotRecordTx(ctx, tx, orgID, sn.pb.GetSnapshotId())
 	})
 	if err != nil {
@@ -506,12 +509,24 @@ func (h SnapshotHandler) DeleteTemplate(ctx context.Context, req *connect.Reques
 	if err != nil {
 		return nil, err
 	}
-	tag, err := h.DB.Pool.Exec(ctx, "DELETE FROM templates WHERE organization_id = $1 AND template_id = $2", orgID, templateID)
+	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
+		var locked int
+		err := tx.QueryRow(ctx, "SELECT 1 FROM templates WHERE organization_id=$1 AND template_id=$2 FOR UPDATE", orgID, templateID).Scan(&locked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound("template")
+		}
+		if err != nil {
+			return err
+		}
+		if err := checkPoolReferences(ctx, tx, orgID, "", templateID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM templates WHERE organization_id = $1 AND template_id = $2", orgID, templateID)
+		return err
+	})
 	if err != nil {
 		return nil, h.internal(ctx, "delete template", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return nil, errNotFound("template")
-	}
+
 	return connect.NewResponse(&ownsandv1.DeleteTemplateResponse{}), nil
 }

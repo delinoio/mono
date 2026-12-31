@@ -23,6 +23,8 @@ func commandKind(cmd *ownsandv1.AgentCommand) string {
 	switch cmd.GetCommand().(type) {
 	case *ownsandv1.AgentCommand_CreateSandbox:
 		return "create_sandbox"
+	case *ownsandv1.AgentCommand_ClaimWarmSandbox:
+		return "claim_warm_sandbox"
 	case *ownsandv1.AgentCommand_DeleteSandbox:
 		return "delete_sandbox"
 	case *ownsandv1.AgentCommand_PauseSandbox:
@@ -167,6 +169,10 @@ func (a *Agent) handleReceivedCommand(chanCtx, agentCtx context.Context, cmd *ow
 		if e != nil {
 			res.Result = &ownsandv1.AgentCommandResult_CreateSandbox{CreateSandbox: &ownsandv1.CreateSandboxResult{Sandbox: e}}
 		}
+	case *ownsandv1.AgentCommand_ClaimWarmSandbox:
+		var e *ownsandv1.SandboxStateEntry
+		e, err = a.Sandboxes.ClaimWarmSandbox(c.ClaimWarmSandbox)
+		setSandboxResult(res, e)
 	case *ownsandv1.AgentCommand_DeleteSandbox:
 		var e *ownsandv1.SandboxStateEntry
 		e, err = a.Sandboxes.Delete(agentCtx, c.DeleteSandbox)

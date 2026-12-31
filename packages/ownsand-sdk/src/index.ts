@@ -5,6 +5,7 @@ export {
   type OwnSandClientOptions,
   type SandboxSourceInput,
 } from "./client.ts";
+export type { WarmPool } from "@delino/ownsand-protos/v1/warm_pool_pb";
 export type { Clock } from "./clock.ts";
 export {
   DEFAULT_API_ORIGIN,

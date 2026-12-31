@@ -80,6 +80,37 @@ func (c *Client) APIKeys() *APIKeyService { return &APIKeyService{c} }
 // the Sandbox handle for the sandbox lifecycle and the data path.
 func (c *Client) Sandboxes() *SandboxService { return &SandboxService{c} }
 
+// WarmPools returns the WarmPoolService wrapper.
+func (c *Client) WarmPools() *WarmPoolService { return &WarmPoolService{c} }
+
+// WarmPoolService manages capacity for ordinary sandbox creates.
+type WarmPoolService struct{ c *Client }
+
+// Create calls CreateWarmPool with the client organization as the default.
+func (s *WarmPoolService) Create(ctx context.Context, req *ownsandv1.CreateWarmPoolRequest) (*ownsandv1.CreateWarmPoolResponse, error) {
+	return unary(ctx, s.c, s.c.warmPools.CreateWarmPool, req)
+}
+
+// Get calls GetWarmPool with the client organization as the default.
+func (s *WarmPoolService) Get(ctx context.Context, req *ownsandv1.GetWarmPoolRequest) (*ownsandv1.GetWarmPoolResponse, error) {
+	return unary(ctx, s.c, s.c.warmPools.GetWarmPool, req)
+}
+
+// List calls ListWarmPools with the client organization as the default.
+func (s *WarmPoolService) List(ctx context.Context, req *ownsandv1.ListWarmPoolsRequest) (*ownsandv1.ListWarmPoolsResponse, error) {
+	return unary(ctx, s.c, s.c.warmPools.ListWarmPools, req)
+}
+
+// Update calls UpdateWarmPool with the client organization as the default.
+func (s *WarmPoolService) Update(ctx context.Context, req *ownsandv1.UpdateWarmPoolRequest) (*ownsandv1.UpdateWarmPoolResponse, error) {
+	return unary(ctx, s.c, s.c.warmPools.UpdateWarmPool, req)
+}
+
+// Delete calls DeleteWarmPool with the client organization as the default.
+func (s *WarmPoolService) Delete(ctx context.Context, req *ownsandv1.DeleteWarmPoolRequest) (*ownsandv1.DeleteWarmPoolResponse, error) {
+	return unary(ctx, s.c, s.c.warmPools.DeleteWarmPool, req)
+}
+
 // Snapshots returns the SnapshotService wrapper, including templates.
 func (c *Client) Snapshots() *SnapshotService { return &SnapshotService{c} }
 

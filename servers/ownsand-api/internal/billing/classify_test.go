@@ -37,6 +37,13 @@ var wantClasses = map[string]map[string]RPCClass{
 		"RemoveDevice": RPCClassA, "GetAgentVersionPolicy": RPCClassB, "UpdateAgentVersionPolicy": RPCClassA,
 	},
 	"ApiKeyService": {"CreateApiKey": RPCClassA, "ListApiKeys": RPCClassB, "RevokeApiKey": RPCClassA},
+	"WarmPoolService": {
+		"CreateWarmPool": RPCClassA,
+		"GetWarmPool":    RPCClassB,
+		"ListWarmPools":  RPCClassB,
+		"UpdateWarmPool": RPCClassA,
+		"DeleteWarmPool": RPCClassA,
+	},
 	"SandboxService": {
 		"CreateSandbox": RPCClassA, "GetSandbox": RPCClassB, "GetSandboxByCreateRequest": RPCClassB,
 		"ListSandboxes": RPCClassB, "DeleteSandbox": RPCClassA,

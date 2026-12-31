@@ -139,6 +139,7 @@ type Client struct {
 	organizations ownsandv1connect.OrganizationServiceClient
 	devices       ownsandv1connect.DeviceServiceClient
 	apiKeys       ownsandv1connect.ApiKeyServiceClient
+	warmPools     ownsandv1connect.WarmPoolServiceClient
 	sandboxes     ownsandv1connect.SandboxServiceClient
 	snapshots     ownsandv1connect.SnapshotServiceClient
 	dataPath      ownsandv1connect.DataPathServiceClient
@@ -243,6 +244,7 @@ func New(opts Options) (*Client, error) {
 	c.organizations = ownsandv1connect.NewOrganizationServiceClient(c.httpClient, base, interceptors)
 	c.devices = ownsandv1connect.NewDeviceServiceClient(c.httpClient, base, interceptors)
 	c.apiKeys = ownsandv1connect.NewApiKeyServiceClient(c.httpClient, base, interceptors)
+	c.warmPools = ownsandv1connect.NewWarmPoolServiceClient(c.httpClient, base, interceptors)
 	c.sandboxes = ownsandv1connect.NewSandboxServiceClient(c.httpClient, base, interceptors)
 	c.snapshots = ownsandv1connect.NewSnapshotServiceClient(c.httpClient, base, interceptors)
 	c.dataPath = ownsandv1connect.NewDataPathServiceClient(c.httpClient, base, interceptors)
