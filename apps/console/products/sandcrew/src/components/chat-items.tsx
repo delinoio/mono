@@ -11,6 +11,7 @@ import {
 import type {
   ContentBlock,
   Diff,
+  PermissionOption,
   ToolCallContent,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import { BadgeVariant } from "delino-ui/badge";
@@ -281,6 +282,25 @@ function optionKind(kind: PermissionOptionKind): ByoaOptionKind {
   }
 }
 
+function permissionOptionLabel(
+  option: Pick<PermissionOption, "kind" | "name">,
+  t: ReturnType<typeof useI18n>["t"],
+): string {
+  if (option.name.trim() !== "") return option.name;
+  switch (option.kind) {
+    case PermissionOptionKind.ALLOW_ONCE:
+      return t("chat.permission.option.allowOnce");
+    case PermissionOptionKind.ALLOW_ALWAYS:
+      return t("chat.permission.option.allowAlways");
+    case PermissionOptionKind.REJECT_ONCE:
+      return t("chat.permission.option.rejectOnce");
+    case PermissionOptionKind.REJECT_ALWAYS:
+      return t("chat.permission.option.rejectAlways");
+    default:
+      return t("chat.permission.option.unknown");
+  }
+}
+
 function PermissionView({
   item,
   actions,
@@ -315,7 +335,9 @@ function PermissionView({
             />
           ) : null}{" "}
           {t("chat.permission.answer", {
-            option: option?.name ?? response.optionId,
+            option: option
+              ? permissionOptionLabel(option, t)
+              : response.optionId,
           })}
         </p>
       );
@@ -347,9 +369,12 @@ function PermissionView({
         ) : accepted !== undefined ? (
           <p>
             {t("chat.permission.answer", {
-              option:
-                item.options.find((o) => o.optionId === accepted)?.name ??
-                accepted,
+              option: (() => {
+                const option = item.options.find(
+                  (o) => o.optionId === accepted,
+                );
+                return option ? permissionOptionLabel(option, t) : accepted;
+              })(),
             })}
           </p>
         ) : (
@@ -357,7 +382,7 @@ function PermissionView({
             className="chat-permission-options"
             options={answerableOptions(item.options).map((option) => ({
               id: option.optionId,
-              label: option.name,
+              label: permissionOptionLabel(option, t),
               kind: optionKind(option.kind),
             }))}
             onAnswer={(id) => answer(item.permissionRequestId, id)}

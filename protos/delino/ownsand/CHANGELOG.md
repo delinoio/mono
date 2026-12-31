@@ -1,5 +1,11 @@
 # @delino/ownsand-protos
 
+## 0.5.2
+
+### Patch Changes
+
+- 1d94d29: Let organization administrators approve remote device enrollment with a short-lived link and a terminal code.
+
 ## 0.5.1
 
 ### Patch Changes

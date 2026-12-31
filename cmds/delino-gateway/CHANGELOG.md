@@ -1,5 +1,18 @@
 # delino-gateway
 
+## 0.10.2
+
+### Patch Changes
+
+- 941eaf1: Prevent model comparisons from exceeding the API's 32-model limit.
+- f5d118c: Show unknown model context capacity until a positive limit is known.
+- fdad87a: Name alias route groups for assistive technology.
+- 00667fb: Limit team and workspace creation to manageable parents.
+- 3c6be55: Align Gateway Cloud's embedded grid, sidebar context header, mobile drawer, and translation failure banner with Delino Console, pass organization context to embedded products, and use the two-column `AppShellSkeleton` during product bundle loads.
+- e30e742: Keep the selected provider key and its upstream account binding when you rotate or reconnect it.
+- 5db2173: Preserve policy form drafts when a replacement target lookup fails.
+- c0b907a: Show each price review proposal's source in its row.
+
 ## 0.10.1
 
 ### Patch Changes
