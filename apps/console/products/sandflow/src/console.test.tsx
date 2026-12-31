@@ -1623,6 +1623,62 @@ test("an owner can supply an agent result without inventing a session or repeati
   );
 });
 
+test("explains the required zero exit code for a manual command result", async () => {
+  let request: InterveneRequest | undefined;
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        organizationId: "pinned",
+        status: Status.PAUSED,
+        steps: [
+          {
+            stepId: "build",
+            kind: Kind.COMMAND,
+            name: "Build",
+            status: Status.PAUSED,
+          },
+        ],
+      },
+    }),
+    intervene: (r) => {
+      request = r;
+      return {};
+    },
+  });
+  const button = await screen.findByRole("button", { name: messages.resolve });
+  const textarea = screen.getByLabelText(
+    /Result \(JSON/,
+  ) as HTMLTextAreaElement;
+  expect(textarea.getAttribute("aria-invalid")).toBeNull();
+  fireEvent.change(textarea, {
+    target: { value: '{"exitCode":2,"stdout":"","stderr":""}' },
+  });
+  const error = screen.getByText(
+    messages.resolveCommandExitCode.replace("{exitCode}", "2"),
+  );
+  expect(error.getAttribute("role")).toBe("status");
+  expect(textarea.getAttribute("aria-invalid")).toBe("true");
+  expect(textarea.getAttribute("aria-describedby")).toBe(error.id);
+  expect(button.hasAttribute("disabled")).toBe(true);
+  expect(request).toBeUndefined();
+  fireEvent.change(textarea, {
+    target: { value: '{"exitCode":0,"stdout":"built","stderr":""}' },
+  });
+  expect(textarea.getAttribute("aria-invalid")).toBeNull();
+  expect(textarea.getAttribute("aria-describedby")).toBeNull();
+  expect(screen.queryByText(error.textContent ?? "")).toBeNull();
+  expect(button.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(request).toMatchObject({
+      action: Action.RESOLVE,
+      stepId: "build",
+      valueJson: '{"exitCode":0,"stdout":"built","stderr":""}',
+    }),
+  );
+});
+
 test("loads another page of runs and selects a historical result", async () => {
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({

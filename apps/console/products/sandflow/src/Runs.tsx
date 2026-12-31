@@ -27,7 +27,7 @@ import {
 } from "delino-ui/alert-dialog";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import {
   DateTime,
@@ -758,8 +758,51 @@ export function formatJson(text: string) {
   return out;
 }
 
+interface ResolveProblem {
+  key: MessageKey;
+  values?: Record<string, string>;
+}
+
+function previewJsonValue(value: unknown) {
+  const text = JSON.stringify(value) ?? String(value);
+  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
+}
+
+function resolveProblem(value: string, agent: boolean): ResolveProblem | null {
+  if (exceedsJsonLimit(value)) return { key: "resolveTooLarge" };
+  let result: unknown;
+  try {
+    result = JSON.parse(value);
+  } catch {
+    return { key: "invalidJson" };
+  }
+  const record =
+    typeof result === "object" && result !== null && !Array.isArray(result)
+      ? (result as Record<string, unknown>)
+      : null;
+  if (agent) {
+    if (!record || !hasOnlyKeys(record, ["sessionId", "text"]))
+      return { key: "resolveAgentShape" };
+    if (record.sessionId !== "") return { key: "resolveAgentSessionId" };
+    if (typeof record.text !== "string" || !record.text.trim())
+      return { key: "resolveAgentText" };
+    return null;
+  }
+  if (!record || !hasOnlyKeys(record, ["exitCode", "stdout", "stderr"]))
+    return { key: "resolveCommandShape" };
+  if (record.exitCode !== 0)
+    return {
+      key: "resolveCommandExitCode",
+      values: { exitCode: previewJsonValue(record.exitCode) },
+    };
+  if (typeof record.stdout !== "string" || typeof record.stderr !== "string")
+    return { key: "resolveCommandFields" };
+  return null;
+}
+
 function Resolve({ step, controls }: { step: Step; controls: Controls }) {
   const { t } = useI18n();
+  const errorId = useId();
   const agent = step.kind === Kind.AGENT;
   const [value, setValue] = useState(() =>
     JSON.stringify(
@@ -770,19 +813,7 @@ function Resolve({ step, controls }: { step: Step; controls: Controls }) {
       2,
     ),
   );
-  function valid() {
-    if (exceedsJsonLimit(value) || !isJson(value)) return false;
-    const result = JSON.parse(value);
-    return agent
-      ? result?.sessionId === "" &&
-          Object.keys(result).length === 2 &&
-          typeof result.text === "string" &&
-          !!result.text.trim()
-      : result?.exitCode === 0 &&
-          Object.keys(result).length === 3 &&
-          typeof result.stdout === "string" &&
-          typeof result.stderr === "string";
-  }
+  const problem = resolveProblem(value, agent);
   return (
     <details>
       <summary>{t("resolve")}</summary>
@@ -795,14 +826,21 @@ function Resolve({ step, controls }: { step: Step; controls: Controls }) {
             rows={5}
             spellCheck={false}
             disabled={controls.pending}
+            aria-invalid={problem ? true : undefined}
+            aria-describedby={problem ? errorId : undefined}
             value={value}
             onChange={(e) => setValue(e.target.value)}
           />
         </label>
+        {problem && (
+          <small id={errorId} className="field-error" role="status">
+            {t(problem.key, problem.values)}
+          </small>
+        )}
         <div>
           <Button
             variant={ButtonVariant.Secondary}
-            disabled={controls.pending || !valid()}
+            disabled={controls.pending || !!problem}
             onClick={() =>
               controls.send(
                 Action.RESOLVE,
