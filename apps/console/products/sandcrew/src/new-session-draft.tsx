@@ -2,9 +2,13 @@
 import { AgentVendor } from "@delino/sandcrew-protos/v1/common_pb";
 import {
   createContext,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
+  useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import { useAuth } from "./auth.tsx";
@@ -58,13 +62,27 @@ interface StoredDraft {
  */
 class NewSessionDraftStore {
   private readonly drafts = new Map<string, StoredDraft>();
+  private readonly listeners = new Set<() => void>();
 
   read(key: string): NewSessionDraft | undefined {
     return this.drafts.get(key)?.draft;
   }
 
+  /** Subscribes to changes of the stored drafts, for open untouched forms. */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private notify(): void {
+    for (const listener of [...this.listeners]) listener();
+  }
+
   write(key: string, draft: NewSessionDraft, writer: symbol): void {
     this.drafts.set(key, { draft, writer });
+    this.notify();
   }
 
   /**
@@ -73,7 +91,7 @@ class NewSessionDraftStore {
    * callbacks settle the request, also after the form is gone.
    */
   beginCreation(key: string, submitted: NewSessionDraft, writer: symbol) {
-    this.drafts.delete(key);
+    if (this.drafts.delete(key)) this.notify();
     return {
       /**
        * Drops a copy of the sent text that a change of the submitting form
@@ -88,6 +106,7 @@ class NewSessionDraftStore {
           stored.draft.label === submitted.label
         ) {
           this.drafts.delete(key);
+          this.notify();
         }
       },
       /** Puts the sent draft back, unless the user typed a newer one. */
@@ -99,7 +118,9 @@ class NewSessionDraftStore {
 
   /** Forgets every draft, for example when the user signs out. */
   clear(): void {
+    if (this.drafts.size === 0) return;
     this.drafts.clear();
+    this.notify();
   }
 }
 
@@ -134,13 +155,34 @@ export function useNewSessionDraft(key: string) {
     throw new Error("useNewSessionDraft needs a NewSessionDraftProvider");
   }
   const [form] = useState(() => Symbol("new-session-form"));
-  const [initial] = useState(() => store.read(key) ?? emptyDraft());
-  const [draft, setDraft] = useState(initial);
+  const [draft, setDraftState] = useState<NewSessionDraft>(
+    () => store.read(key) ?? emptyDraft(),
+  );
+  const touched = useRef(false);
+  const setDraft = useCallback<Dispatch<SetStateAction<NewSessionDraft>>>(
+    (action) => {
+      touched.current = true;
+      setDraftState(action);
+    },
+    [],
+  );
   useEffect(() => {
     // An untouched form stores nothing, so it cannot replace a draft that a
     // failed creation puts back.
-    if (draft !== initial) store.write(key, draft, form);
-  }, [store, key, draft, initial, form]);
+    if (touched.current) store.write(key, draft, form);
+  }, [store, key, draft, form]);
+  useEffect(
+    () =>
+      store.subscribe(() => {
+        // A form opened while a creation runs starts empty. Once that creation
+        // fails it puts the sent draft back, and an untouched form shows it.
+        // A changed form keeps its own text.
+        if (touched.current) return;
+        const stored = store.read(key);
+        if (stored !== undefined) setDraftState(stored);
+      }),
+    [store, key],
+  );
   return {
     draft,
     setDraft,
