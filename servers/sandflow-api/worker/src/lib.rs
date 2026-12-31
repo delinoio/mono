@@ -2,6 +2,7 @@
 
 //! One durable SandFlow turn. The caller persists the run between turns.
 mod decision;
+pub mod payload;
 pub mod replay;
 mod state;
 use chrono::Duration;

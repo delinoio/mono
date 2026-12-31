@@ -42,6 +42,36 @@ func TestPlacementTracksHostLoadAndAdmission(t *testing.T) {
 		t.Fatalf("low available memory: %v", err)
 	}
 	set(5, true, 0, 8192)
+	check := func(online bool) bool {
+		get, err := org.OwnerClient.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: first.ID}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := org.OwnerClient.Device.ListDevices(ctx, connect.NewRequest(&ownsandv1.ListDevicesRequest{OrganizationId: org.ID}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range list.Msg.Devices {
+			if d.DeviceId != first.ID {
+				continue
+			}
+			for _, got := range []*ownsandv1.Device{get.Msg.Device, d} {
+				load := got.HostLoad
+				if online {
+					if !got.NewWorkPaused || load == nil || load.CpuBusyPerMille == nil || load.GetCpuBusyPerMille() != 0 || load.GetAvailableMemoryMib() != 8192 || !load.SampleTime.AsTime().Equal(env.Clock.Now()) {
+						return false
+					}
+				} else if got.State != ownsandv1.DeviceState_DEVICE_STATE_OFFLINE || got.NewWorkPaused || load != nil {
+					return false
+				}
+			}
+			return true
+		}
+		return false
+	}
+	if !check(true) {
+		t.Fatal("get and list must include the current admission flag and sample")
+	}
 	if _, err := org.OwnerClient.Sandbox.CreateSandbox(ctx, connect.NewRequest(req)); connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Fatalf("admission paused: %v", err)
 	}
@@ -49,4 +79,6 @@ func TestPlacementTracksHostLoadAndAdmission(t *testing.T) {
 	if _, err := org.OwnerClient.Sandbox.CreateSandbox(ctx, connect.NewRequest(req)); err != nil {
 		t.Fatal(err)
 	}
+	agent.Close()
+	testenv.Eventually(t, "offline device without live telemetry", func() bool { return check(false) })
 }

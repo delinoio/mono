@@ -64,11 +64,22 @@ func (Adapter) Start(context.Context, *work.Guest) (work.StartResult, error) {
 }
 
 // SandboxEnded: an OwnSand TTL ends the session with SESSION_TTL_EXPIRED
-// and the runner with DELETED. Any other OwnSand end fails the runner and the
+// and the runner with DELETED. Queue exits end a still-waiting session
+// without a runner loss. Any other OwnSand end fails the runner and the
 // session: with RESTORE_FAILED when the device could not restore the paused
 // sandbox, and with RUNNER_LOST otherwise.
 func (Adapter) SandboxEnded(_ *work.Request, reason ownsandv1.SandboxEndReason) work.SandboxOutcome {
 	switch reason {
+	case ownsandv1.SandboxEndReason_SANDBOX_END_REASON_QUEUE_EXPIRED:
+		return work.SandboxOutcome{
+			RunnerState: sandrunv1.RunnerState_RUNNER_STATE_DELETED, RunnerReason: sandrunv1.RunnerEndReason_RUNNER_END_REASON_SANDBOX_ENDED,
+			Request: work.RequestEnd{State: sandrunv1.RequestState_REQUEST_STATE_EXPIRED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT},
+		}
+	case ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CANCELED:
+		return work.SandboxOutcome{
+			RunnerState: sandrunv1.RunnerState_RUNNER_STATE_DELETED, RunnerReason: sandrunv1.RunnerEndReason_RUNNER_END_REASON_SANDBOX_ENDED,
+			Request: work.RequestEnd{State: sandrunv1.RequestState_REQUEST_STATE_CANCELED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE},
+		}
 	case ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED:
 		return work.SandboxOutcome{
 			RunnerState: sandrunv1.RunnerState_RUNNER_STATE_DELETED, RunnerReason: sandrunv1.RunnerEndReason_RUNNER_END_REASON_SANDBOX_ENDED,

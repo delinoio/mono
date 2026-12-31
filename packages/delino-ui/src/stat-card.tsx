@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
-
-function joinClassName(base: string, className: string | undefined): string {
-  return className ? `${base} ${className}` : base;
-}
+import { joinClassNames } from "./class-name.ts";
 
 export enum StatTone {
   Default = "default",
@@ -21,7 +18,7 @@ export interface StatGridProps {
 /** Responsive grid of `StatCard` panels. */
 export function StatGrid({ children, className }: StatGridProps) {
   return (
-    <div className={joinClassName("dui-stat-grid", className)}>{children}</div>
+    <div className={joinClassNames("dui-stat-grid", className)}>{children}</div>
   );
 }
 
@@ -46,7 +43,10 @@ export function StatCard({
   className,
 }: StatCardProps) {
   return (
-    <div data-tone={tone} className={joinClassName("dui-stat-card", className)}>
+    <div
+      data-tone={tone}
+      className={joinClassNames("dui-stat-card", className)}
+    >
       <div className="dui-stat-header">
         <span className="dui-stat-label">{label}</span>
         {badge ? <span className="dui-stat-badge">{badge}</span> : null}

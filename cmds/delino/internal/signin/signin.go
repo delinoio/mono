@@ -69,8 +69,14 @@ var OwnSand = Service{Name: "ownsand", Resource: "https://ownsand.api.delino.io"
 // SandRun is the SandRun API.
 var SandRun = Service{Name: "sandrun", Resource: "https://sandrun.api.delino.io", Scope: "sandrun:use", EnvAPIKey: "SANDRUN_API_KEY"}
 
+// SandCrew is the SandCrew API.
+var SandCrew = Service{Name: "sandcrew", Resource: "https://sandcrew.api.delino.io", Scope: "sandcrew:use", EnvAPIKey: "SANDCREW_API_KEY"}
+
+// SandFlow is the SandFlow API.
+var SandFlow = Service{Name: "sandflow", Resource: "https://sandflow.api.delino.io", Scope: "sandflow:use", EnvAPIKey: "SANDFLOW_API_KEY"}
+
 // Services are the services that a new sign-in requests.
-var Services = []Service{OwnSand, SandRun}
+var Services = []Service{OwnSand, SandRun, SandCrew, SandFlow}
 
 const (
 	// refreshMargin renews an access token this long before it expires.

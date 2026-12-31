@@ -102,6 +102,8 @@ func TestSandboxEndedReasons(t *testing.T) {
 	for reason, want := range map[ownsandv1.SandboxEndReason]work.RequestEnd{
 		ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED: {State: sandrunv1.RequestState_REQUEST_STATE_ENDED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_SESSION_TTL_EXPIRED},
 		ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED:  {State: sandrunv1.RequestState_REQUEST_STATE_ENDED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_SESSION_TTL_EXPIRED},
+		ownsandv1.SandboxEndReason_SANDBOX_END_REASON_QUEUE_EXPIRED:    {State: sandrunv1.RequestState_REQUEST_STATE_EXPIRED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT},
+		ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CANCELED:         {State: sandrunv1.RequestState_REQUEST_STATE_CANCELED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE},
 		ownsandv1.SandboxEndReason_SANDBOX_END_REASON_RESTORE_FAILED:   {State: sandrunv1.RequestState_REQUEST_STATE_FAILED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_RESTORE_FAILED},
 		ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE:   {State: sandrunv1.RequestState_REQUEST_STATE_FAILED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST},
 		ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DEVICE_REMOVED:   {State: sandrunv1.RequestState_REQUEST_STATE_FAILED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST},
@@ -109,7 +111,7 @@ func TestSandboxEndedReasons(t *testing.T) {
 	} {
 		got := Adapter{}.SandboxEnded(nil, reason)
 		runner := sandrunv1.RunnerState_RUNNER_STATE_FAILED
-		if want.State == sandrunv1.RequestState_REQUEST_STATE_ENDED {
+		if want.State != sandrunv1.RequestState_REQUEST_STATE_FAILED {
 			runner = sandrunv1.RunnerState_RUNNER_STATE_DELETED
 		}
 		if got.Request != want || got.RunnerState != runner || got.KeepRequest || got.RunnerReason != sandrunv1.RunnerEndReason_RUNNER_END_REASON_SANDBOX_ENDED {

@@ -638,5 +638,9 @@
   "forms.labels.duplicateKey": "Usa cada clave de etiqueta una sola vez.",
   "sandboxes.createDialog.earlierDetails": "Etiquetas: {labels}. ID de solicitud: {requestId}.",
   "enrollmentTokens.howto.ssh": "Si su sesión SSH no dispone de una terminal interactiva, añada --browser para mostrar el enlace.",
-  "enrollmentTokens.howto.install": "Instrucciones de instalación del agente"
+  "enrollmentTokens.howto.install": "Instrucciones de instalación del agente",
+  "labels.sandboxState.queued": "En cola",
+  "labels.endReason.queueExpired": "Tiempo de espera en cola agotado",
+  "labels.endReason.canceled": "Cancelado",
+  "labels.sandboxStateLastKnown.queued": "Inaccesible (último estado: en cola)"
 }

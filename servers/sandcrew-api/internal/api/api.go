@@ -53,7 +53,7 @@ func DefaultWatchTiming() WatchTiming {
 	return WatchTiming{Recheck: membership.TTL, Deadline: 10 * time.Second, Keepalive: 25 * time.Second, Rotation: 13*time.Minute + 30*time.Second, Heartbeat: 30 * time.Second}
 }
 
-// Service implements the four public services.
+// Service implements the public services.
 type Service struct {
 	DB     *db.DB
 	Tokens TokenValidator
@@ -83,6 +83,7 @@ const maxRequestBytes = 8 << 20
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	options := []connect.HandlerOption{connect.WithInterceptors(&interceptor{s}), connect.WithReadMaxBytes(maxRequestBytes)}
+	mux.Handle(rpc.NewApiKeyServiceHandler(apiKeys{Service: s}, options...))
 	mux.Handle(rpc.NewOrganizationServiceHandler(organizations{Service: s}, options...))
 	mux.Handle(rpc.NewCredentialServiceHandler(credentials{Service: s}, options...))
 	mux.Handle(rpc.NewSessionServiceHandler(sessionAPI{Service: s}, options...))
@@ -109,11 +110,11 @@ func notFound(what string) error {
 
 // caller is the state of one RPC.
 type caller struct {
-	user, procedure    string
-	clientID           string // Only for delegated calls.
-	readOnly           bool
-	org                string
-	selected, memberID string
+	user, procedure, keyID string
+	clientID               string // Only for delegated calls.
+	readOnly               bool
+	org                    string
+	selected, memberID     string
 }
 type callerKey struct{}
 
@@ -157,21 +158,37 @@ func (i *interceptor) before(ctx context.Context, procedure, peer string, header
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
 		return ctx, c, unauthenticated
 	}
-	claims, err := i.s.Tokens.Validate(ctx, strings.TrimSpace(token))
-	if err != nil {
-		if errors.Is(err, auth.ErrInvalidToken) {
-			return ctx, c, unauthenticated
+	token = strings.TrimSpace(token)
+	if strings.HasPrefix(token, keyPrefix) {
+		if len(header.Values("Delino-Acting-User")) != 0 {
+			return ctx, c, invalidf("Delino-Acting-User requires a delegated token")
 		}
-		return ctx, c, err
-	}
-	if err := c.bind(claims, header.Values("Delino-Acting-User")); err != nil {
-		return ctx, c, err
+		if err := i.s.bindKey(ctx, c, token); err != nil {
+			return ctx, c, err
+		}
+	} else {
+		claims, err := i.s.Tokens.Validate(ctx, strings.TrimSpace(token))
+		if err != nil {
+			if errors.Is(err, auth.ErrInvalidToken) {
+				return ctx, c, unauthenticated
+			}
+			return ctx, c, err
+		}
+		if err := c.bind(claims, header.Values("Delino-Acting-User")); err != nil {
+			return ctx, c, err
+		}
 	}
 	if values := header.Values(productaccess.OrganizationHeader); len(values) != 0 {
 		if len(values) != 1 || !uuidv7.Valid(values[0]) {
 			return ctx, c, invalidf("invalid organization header")
 		}
 		c.selected = strings.ToLower(values[0])
+	}
+	if c.keyID != "" {
+		if c.selected != "" && c.selected != c.org {
+			return ctx, c, membership.ErrNotMember
+		}
+		c.selected = c.org
 	}
 	if c.clientID != "" && !c.readOnly {
 		ctx = sandrun.WithOrigin(ctx, c.clientID)
@@ -291,6 +308,9 @@ func (s *Service) require(ctx context.Context, access membership.Access) error {
 	member, err := s.Directory.Require(ctx, actor.user, actor.org, delegate, actor.memberID, access)
 	if err == nil {
 		actor.memberID = member
+		if actor.keyID != "" {
+			return s.touchKey(ctx, actor)
+		}
 	}
 	return err
 }

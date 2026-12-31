@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { SVGProps } from "react";
+import { joinClassNames } from "./class-name.ts";
 
 export type IconProps = Omit<
   SVGProps<SVGSVGElement>,
@@ -8,10 +9,6 @@ export type IconProps = Omit<
   /** Rendered width and height in pixels. Defaults to `18`. */
   size?: number;
 };
-
-function joinClassName(base: string, className: string | undefined): string {
-  return className ? `${base} ${className}` : base;
-}
 
 function StrokeIcon({
   size = 18,
@@ -31,7 +28,7 @@ function StrokeIcon({
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
-      className={joinClassName("dui-icon", className)}
+      className={joinClassNames("dui-icon", className)}
       {...props}
     >
       {children}
@@ -392,7 +389,7 @@ export function MoreHorizontalIcon({
       height={size}
       fill="currentColor"
       aria-hidden="true"
-      className={joinClassName("dui-icon", className)}
+      className={joinClassNames("dui-icon", className)}
       {...props}
     >
       <circle cx="5" cy="10" r="1.5" />

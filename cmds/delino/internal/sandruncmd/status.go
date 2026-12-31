@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -106,13 +107,25 @@ func (a *app) status(ctx context.Context, name string, args []string) error {
 	drows := make([][]string, 0, len(devices))
 	for _, d := range devices {
 		al := d.GetAllocation()
+		var cpu, memory, paused string
+		if load := d.GetHostLoad(); load != nil {
+			if load.CpuBusyPerMille != nil {
+				cpu = fmt.Sprintf("%.1f%%", float64(load.GetCpuBusyPerMille())/10)
+			}
+			if load.AvailableMemoryMib != nil {
+				memory = fmt.Sprintf("%d MiB", load.GetAvailableMemoryMib())
+			}
+		}
+		if d.GetHostLoad() != nil || d.GetNewWorkPaused() || d.GetState() == sandrunv1.DeviceState_DEVICE_STATE_ONLINE {
+			paused = strconv.FormatBool(d.GetNewWorkPaused())
+		}
 		drows = append(drows, []string{d.GetName(), protoview.EnumName(d.GetState()), d.GetHostOs() + "/" + d.GetArch(),
 			fmt.Sprintf("%d/%d", al.GetVcpuCount(), d.GetEffectiveVcpuLimit()),
 			fmt.Sprintf("%d/%d", al.GetMemoryMib(), d.GetLimits().GetMemoryMib()),
-			fmt.Sprintf("%d/%d", al.GetDiskGib(), d.GetLimits().GetDiskGib())})
+			fmt.Sprintf("%d/%d", al.GetDiskGib(), d.GetLimits().GetDiskGib()), cpu, memory, paused})
 	}
 	if len(drows) > 0 {
-		if err := a.printTable(w, []string{"device", "state", "platform", "vcpu", "memory MiB", "disk GiB"}, drows); err != nil {
+		if err := a.printTable(w, []string{"device", "state", "platform", "vcpu", "memory MiB", "disk GiB", "cpu busy", "available memory", "new work paused"}, drows); err != nil {
 			return err
 		}
 	}

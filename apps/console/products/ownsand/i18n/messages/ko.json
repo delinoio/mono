@@ -638,5 +638,9 @@
   "forms.labels.duplicateKey": "같은 라벨 키를 두 번 사용할 수 없습니다.",
   "sandboxes.createDialog.earlierDetails": "라벨: {labels}. 요청 ID: {requestId}.",
   "enrollmentTokens.howto.ssh": "SSH 세션에 대화형 터미널이 없는 경우 --browser 옵션을 추가하여 링크를 출력하세요.",
-  "enrollmentTokens.howto.install": "에이전트 설치 안내"
+  "enrollmentTokens.howto.install": "에이전트 설치 안내",
+  "labels.sandboxState.queued": "대기 중",
+  "labels.endReason.queueExpired": "대기 시간 만료",
+  "labels.endReason.canceled": "취소됨",
+  "labels.sandboxStateLastKnown.queued": "연결할 수 없음 (마지막 상태: 대기 중)"
 }

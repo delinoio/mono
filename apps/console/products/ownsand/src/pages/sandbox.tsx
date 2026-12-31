@@ -474,17 +474,21 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
             <div className="detail-kv-row">
               <dt>{t("sandbox.details.device")}</dt>
               <dd>
-                <Link
-                  to={routePath({
-                    id: RouteId.Device,
-                    organizationId,
-                    deviceId: s.deviceId,
-                  })}
-                >
-                  {deviceName === undefined || deviceName === ""
-                    ? s.deviceId
-                    : deviceName}
-                </Link>
+                {s.deviceId ? (
+                  <Link
+                    to={routePath({
+                      id: RouteId.Device,
+                      organizationId,
+                      deviceId: s.deviceId,
+                    })}
+                  >
+                    {deviceName === undefined || deviceName === ""
+                      ? s.deviceId
+                      : deviceName}
+                  </Link>
+                ) : (
+                  "—"
+                )}
               </dd>
             </div>
             <div className="detail-kv-row">

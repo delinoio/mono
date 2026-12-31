@@ -2,10 +2,7 @@
 import type * as React from "react";
 
 import { Badge, BadgeVariant } from "./badge.tsx";
-
-function joinClassName(base: string, className: string | undefined): string {
-  return className ? `${base} ${className}` : base;
-}
+import { joinClassNames } from "./class-name.ts";
 
 /** Visual emphasis of a `Card`. */
 export enum CardVariant {
@@ -41,7 +38,7 @@ export function Card({
   return (
     <section
       data-variant={variant !== CardVariant.Default ? variant : undefined}
-      className={joinClassName("dui-card", className)}
+      className={joinClassNames("dui-card", className)}
       {...props}
     />
   );
@@ -70,7 +67,7 @@ export function CardHeader({
 }: CardHeaderProps) {
   const Heading = headingLevel;
   return (
-    <div className={joinClassName("dui-card-header", className)}>
+    <div className={joinClassNames("dui-card-header", className)}>
       <div className="dui-card-header-main">
         <div className="dui-card-header-title-row">
           <Heading id={titleId} className="dui-card-header-title">
@@ -94,7 +91,7 @@ export type CardRowProps = React.ComponentProps<"div">;
 /** Flex row inside a card that aligns descriptive copy opposite an action control. */
 export function CardRow({ className, ...props }: CardRowProps) {
   return (
-    <div className={joinClassName("dui-card-row", className)} {...props} />
+    <div className={joinClassNames("dui-card-row", className)} {...props} />
   );
 }
 
@@ -103,7 +100,7 @@ export type CardTitleProps = React.ComponentProps<"h3">;
 /** The title of a card. A level 3 heading. */
 export function CardTitle({ className, ...props }: CardTitleProps) {
   return (
-    <h3 className={joinClassName("dui-card-title", className)} {...props} />
+    <h3 className={joinClassNames("dui-card-title", className)} {...props} />
   );
 }
 
@@ -113,7 +110,7 @@ export type CardDescriptionProps = React.ComponentProps<"p">;
 export function CardDescription({ className, ...props }: CardDescriptionProps) {
   return (
     <p
-      className={joinClassName("dui-card-description", className)}
+      className={joinClassNames("dui-card-description", className)}
       {...props}
     />
   );
@@ -124,6 +121,6 @@ export type CardActionsProps = React.ComponentProps<"div">;
 /** The row of buttons at the bottom of the card. */
 export function CardActions({ className, ...props }: CardActionsProps) {
   return (
-    <div className={joinClassName("dui-card-actions", className)} {...props} />
+    <div className={joinClassNames("dui-card-actions", className)} {...props} />
   );
 }

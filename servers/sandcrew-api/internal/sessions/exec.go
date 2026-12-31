@@ -37,17 +37,23 @@ var (
 	errCredentialGone = errors.New("the credential of the session was deleted")
 )
 
-// statePath joins the parts to the bridge state directory of the session with
-// the separator of the guest OS.
-func statePath(guest pb.GuestOs, workspace string, parts ...string) string {
+func stateDir(kind pb.ExecutorKind, session string) string {
+	// Existing and restored workspaces may already hold another session's inbox and log.
+	if kind == attach || kind == direct {
+		return ".sandcrew-" + session
+	}
+	return ".sandcrew"
+}
+
+func statePath(guest pb.GuestOs, workspace, dir string, parts ...string) string {
 	sep := "/"
 	if guest == pb.GuestOs_GUEST_OS_WINDOWS {
 		sep = `\`
 	}
-	return strings.Join(append([]string{strings.TrimSuffix(workspace, sep), ".sandcrew"}, parts...), sep)
+	return strings.Join(append([]string{strings.TrimSuffix(workspace, sep), dir}, parts...), sep)
 }
 func (s *Session) statePath(parts ...string) string {
-	return statePath(s.GuestOS, s.WorkspacePath, parts...)
+	return statePath(s.GuestOS, s.WorkspacePath, stateDir(s.ExecutorKind, s.ID), parts...)
 }
 
 // StatePath returns the absolute guest path of a file of the bridge.
@@ -136,7 +142,8 @@ func (s *Service) openSecrets(ctx context.Context, org, user string, ids []strin
 }
 
 // bridgeExec is the part of an ExecDevSession request that the limit covers.
-func bridgeExec(guest pb.GuestOs, workspace, session string, c *credential, selected []secret) *sandrunv1.ExecDevSessionRequest {
+func bridgeExec(guest pb.GuestOs, workspace, session string, c *credential, selected []secret, kind pb.ExecutorKind) *sandrunv1.ExecDevSessionRequest {
+	dir := stateDir(kind, session)
 	program := "sandcrew-bridge"
 	if guest == pb.GuestOs_GUEST_OS_WINDOWS {
 		program += ".exe"
@@ -154,7 +161,7 @@ func bridgeExec(guest pb.GuestOs, workspace, session string, c *credential, sele
 		env[envCredential] = string(c.value)
 	}
 	return &sandrunv1.ExecDevSessionRequest{
-		Command:          []string{statePath(guest, workspace, "bin", program), "run", "--state-dir", statePath(guest, workspace)},
+		Command:          []string{statePath(guest, workspace, dir, "bin", program), "run", "--state-dir", statePath(guest, workspace, dir)},
 		Env:              env,
 		WorkingDirectory: workspace,
 	}

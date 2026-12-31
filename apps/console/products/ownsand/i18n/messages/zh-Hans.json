@@ -638,5 +638,9 @@
   "forms.labels.duplicateKey": "每个标签键只能使用一次。",
   "sandboxes.createDialog.earlierDetails": "标签：{labels}。请求 ID：{requestId}。",
   "enrollmentTokens.howto.ssh": "如果您的 SSH 会话没有交互式终端，请添加 --browser 参数以输出链接。",
-  "enrollmentTokens.howto.install": "代理程序安装说明"
+  "enrollmentTokens.howto.install": "代理程序安装说明",
+  "labels.sandboxState.queued": "排队中",
+  "labels.endReason.queueExpired": "排队等待超时",
+  "labels.endReason.canceled": "已取消",
+  "labels.sandboxStateLastKnown.queued": "无法连接（上次状态：排队中）"
 }

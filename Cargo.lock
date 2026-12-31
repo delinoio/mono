@@ -1002,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "delidev"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "cef-dll-sys",
  "getrandom 0.4.4",
@@ -2798,7 +2798,7 @@ checksum = "4d9aae57673c1a235149777a74d152f3210ebd3e3b13346d2cdb6809e566bd3c"
 
 [[package]]
 name = "lino"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "base64 0.22.1",
  "cc",
@@ -4306,6 +4306,7 @@ dependencies = [
  "bytes",
  "chrono",
  "futures-util",
+ "getrandom 0.4.4",
  "prost",
  "prost-build",
  "prost-types",
@@ -4315,6 +4316,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "sqlx",
  "tokio",
  "tracing",

@@ -10,14 +10,12 @@ import {
   formatRelativeTime,
   statusTone,
 } from "../format";
+import { pageDefinition, pageLabel, type Page } from "../navigation";
 import {
   canOperate,
   execute,
   getHost,
-  pageDefinition,
-  pageLabel,
   type Directory,
-  type Page,
   type Values,
 } from "../operations";
 import { type MessageKey, plural, t } from "../i18n";

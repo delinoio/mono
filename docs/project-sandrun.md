@@ -2,13 +2,15 @@
 
 ## Goal
 
-SandRun runs GitHub Actions jobs and dev sessions on one shared pool of devices that a team already owns. The devices are the devices of an [OwnSand](project-ownsand.md) organization. SandRun gives every job and every session a fresh OwnSand sandbox, and deletes the sandbox when the work ends.
+SandRun runs GitHub Actions CI jobs on devices that a team manages in [OwnSand](project-ownsand.md). Each runner uses one sandbox for one job. OwnSand places runners alongside other sandbox workloads on its shared priority queue and can reclaim idle warm pool capacity for CI. SandRun deletes the sandbox when work ends. `WorkService.GetCapacity` and `delino sandrun status` show live host load and whether a device has paused new work.
 
-[SandCrew](project-sandcrew.md) starts a dev session for each coding agent. A team can share its devices between CI jobs and interactive development. The queue assigns capacity as it becomes available, including on Macs where each device runs at most two macOS guests.
+`DEV_SESSION` and `DevSessionService` are deprecated. Existing clients retain their RPCs, credentials and behavior. For new development workflows use OwnSand directly for sandboxes, [SandCrew](project-sandcrew.md) for coding agents and [SandFlow](project-sandflow.md) for workflows through the unified `delino` CLI and `delino mcp`.
 
-SandRun also lets a coding agent develop across platforms. An agent that works on one machine (for example, Claude Code or OpenAI Codex on a Linux machine) uses the `delino mcp` MCP server to create a dev session with another guest OS (for example, Windows or macOS), copy its local working tree into the session, run builds and tests there, and download the results. Dev sessions use the same queue and the same devices as the other work.
+When a user selects a legacy SandRun runner profile, SandCrew starts a dev session for the coding agent. A team can share its devices between CI jobs and interactive development. The queue assigns capacity as it becomes available, including on Macs where each device runs at most two macOS guests.
 
-SandRun owns GitHub integration, scheduling and priority rules. OwnSand supplies general-purpose sandboxes. SandCrew owns agent sessions and vendor credentials.
+The compatibility interface also lets a coding agent develop across platforms. An agent that works on one machine (for example, Claude Code or OpenAI Codex on a Linux machine) uses the `delino mcp` MCP server to create a dev session with another guest OS (for example, Windows or macOS), copy its local working tree into the session, run builds and tests there, and download the results. Dev sessions use the same queue and the same devices as the other work.
+
+SandRun owns GitHub integration, runner demand and profile priorities. OwnSand schedules sandbox placement across callers. SandCrew owns agent sessions and vendor credentials.
 
 Success criterion: a SandRun organization is linked to an OwnSand organization that has one Linux device, one macOS device and one Windows device. On this device pool:
 
@@ -57,7 +59,7 @@ The project has one hosted server deployable (the control plane on Fly.io in Ash
 ### Layering on OwnSand
 
 - SandRun uses OwnSand only through the public Connect RPC API of `ownsand-api`, with the [OwnSand Go SDK](packages-ownsand-sdk-foundation.md) and a Logto machine token for the same Accounts organization. SandRun never connects to a device agent and never imports code from `servers/ownsand-api/`.
-- OwnSand has no sandrun-specific behavior. SandRun uses the general [vCPU overcommit rule](servers-ownsand-api-foundation.md#vcpu-overcommit) and the [read by create request](protos-ownsand-api-contract.md#read-by-create-request). A later SandRun feature that needs another OwnSand capability must add it to the OwnSand contracts as a general sandbox capability.
+- OwnSand isolates managed SandRun sandboxes from other callers and excludes them from direct warm pool claims. SandRun uses the general [vCPU overcommit rule](servers-ownsand-api-foundation.md#vcpu-overcommit) and the [read by create request](protos-ownsand-api-contract.md#read-by-create-request). A later SandRun feature that needs another OwnSand capability must add it to the OwnSand contracts as a general sandbox capability.
 - When SandRun projects access, it creates an active OwnSand link to the same organization. Users cannot set or remove the link. SandRun dispatches runners only for an organization with an active link. One OwnSand organization links to at most one SandRun organization. Two SandRun organizations on the same devices would split the queue again, which is the problem that SandRun solves.
 - OwnSand stays the owner of devices, device limits and sandbox placement. SandRun decides only which request asks OwnSand for a sandbox next. The OwnSand scheduler selects the device.
 - Other callers of the same OwnSand organization (people, `delino ownsand` or other programs) can still create sandboxes. SandRun counts their resources as used capacity and never deletes their sandboxes.
@@ -75,6 +77,7 @@ The project has one hosted server deployable (the control plane on Fly.io in Ash
 
 - SandRun keeps one queue per SandRun organization for both workload kinds (`GITHUB_JOB` and `DEV_SESSION`). Each request waits in it with the priority and maximum queue wait of its runner profile.
 - Priorities use the enum `Priority`: `HIGH`, `NORMAL` and `LOW`. A new `GITHUB_JOB` runner profile has `HIGH`, and a new `DEV_SESSION` runner profile has `NORMAL`. An admin can change the priority of each runner profile.
+- SandRun passes the request priority and remaining queue wait to OwnSand for GitHub jobs. A queued sandbox reserves a runner for the pool without occupying a device. Legacy sessions and warm fills retain immediate placement with the corresponding request or profile priority.
 - SandRun does not preempt work in this version. It never stops, pauses or deletes a runner that serves a request in order to free capacity. SandRun frees capacity only by deleting warm runners. A pause that the owner of a dev session asks for is not preemption; its resume waits in the queue for capacity on the device that holds the sandbox.
 - SandRun uses the vCPU overcommit of OwnSand devices and does not overcommit on its own.
 - Each runner profile has a maximum queue wait. A request that waits longer ends with `EXPIRED`. External limits can end a request earlier: GitHub cancels a queued job after 24 hours, and OpenAI waits at most 5 minutes for an executor.

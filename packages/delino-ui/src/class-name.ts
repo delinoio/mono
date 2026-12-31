@@ -18,6 +18,10 @@ export function mergeClassName<State>(
   return joinClassNames(base, className);
 }
 
-function joinClassNames(base: string, extra: string | undefined): string {
+/** Appends a caller's class string to the package's own classes. */
+export function joinClassNames(
+  base: string,
+  extra: string | undefined,
+): string {
   return extra ? `${base} ${extra}` : base;
 }

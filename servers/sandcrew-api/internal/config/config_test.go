@@ -37,7 +37,7 @@ func TestLoad(t *testing.T) {
 		c.LogLevel != slog.LevelInfo ||
 		c.LogtoAudience != DefaultAudience ||
 		c.LogtoJWKSURL != m["LOGTO_ISSUER"]+"/jwks" ||
-		c.SandRunAPIOrigin != SandRunResource ||
+		c.SandRunAPIOrigin != SandRunResource || c.OwnSandAPIURL != OwnSandResource || c.EnableOwnSandSessions ||
 		c.R2Endpoint != "https://bucket.test" ||
 		c.VAPID != nil ||
 		c.PostHogHost != "https://us.i.posthog.com" ||
@@ -52,18 +52,19 @@ func TestLoad(t *testing.T) {
 		}
 	}
 	maps.Copy(m, map[string]string{"ADDR": ":8080",
-		"METRICS_ADDR":    "127.0.0.1:19700",
-		"CORS_ORIGINS":    "https://EXAMPLE.TEST:443, http://127.0.0.1:13700",
-		"RUN_MIGRATIONS":  "false",
-		"LOG_LEVEL":       "DEBUG",
-		"POSTHOG_API_KEY": "api",
-		"LOGTO_AUDIENCE":  "demo"})
+		"METRICS_ADDR":            "127.0.0.1:19700",
+		"CORS_ORIGINS":            "https://EXAMPLE.TEST:443, http://127.0.0.1:13700",
+		"RUN_MIGRATIONS":          "false",
+		"ENABLE_OWNSAND_SESSIONS": "true",
+		"LOG_LEVEL":               "DEBUG",
+		"POSTHOG_API_KEY":         "api",
+		"LOGTO_AUDIENCE":          "demo"})
 	c, err = load(m)
 	if err != nil ||
 		c.Addr != ":8080" ||
 		c.MetricsAddr != m["METRICS_ADDR"] ||
 		c.LogLevel != slog.LevelDebug ||
-		c.RunMigrations ||
+		c.RunMigrations || !c.EnableOwnSandSessions ||
 		c.LogtoAudience != "demo" ||
 		c.PostHogAPIKey != "api" || strings.Join(c.CORSOrigins, ",") != "https://example.test,http://127.0.0.1:13700" {
 		t.Fatal("overrides", err)
@@ -71,18 +72,20 @@ func TestLoad(t *testing.T) {
 }
 func TestInvalid(t *testing.T) {
 	for k, values := range map[string][]string{
-		"ACCOUNTS_API_URL":     {"https://accounts.example/path"},
-		"ADDR":                 {"invalid"},
-		"METRICS_ADDR":         {":99999"},
-		"LOG_LEVEL":            {"trace", "İNFO"},
-		"DATABASE_URL":         {"junk", "postgres:junk", "postgres://private@host:abc/test", "postgres://host/db?pool_health_check_period=0"},
-		"RUN_MIGRATIONS":       {"perhaps"},
-		"LOGTO_ISSUER":         {"https://host/oidc?"},
-		"LOGTO_TOKEN_ENDPOINT": {"file:///secret"},
-		"LOGTO_JWKS_URL":       {"http://:80"},
-		"SANDRUN_API_ORIGIN":   {"https://host/path"},
-		"CORS_ORIGINS":         {"*", " , ", "https://example.org/", "https://a#", "http://a?", "https://u:p@host", "http://bücher.test"},
-		"SANDCREW_SECRET_KEYS": {"private:bad", "private-material"}, "R2_BUCKET": {"a/b"}, "R2_ENDPOINT": {"https://r/path", "https://r/%2f", "https://r?", " https://r", "https://r\n", "https://r\u00a0", "https://r#", "https://r:99999", "http://private@host", "http://r\x7f"},
+		"ACCOUNTS_API_URL":        {"https://accounts.example/path"},
+		"ADDR":                    {"invalid"},
+		"METRICS_ADDR":            {":99999"},
+		"LOG_LEVEL":               {"trace", "İNFO"},
+		"DATABASE_URL":            {"junk", "postgres:junk", "postgres://private@host:abc/test", "postgres://host/db?pool_health_check_period=0"},
+		"RUN_MIGRATIONS":          {"perhaps"},
+		"ENABLE_OWNSAND_SESSIONS": {"perhaps"},
+		"LOGTO_ISSUER":            {"https://host/oidc?"},
+		"LOGTO_TOKEN_ENDPOINT":    {"file:///secret"},
+		"LOGTO_JWKS_URL":          {"http://:80"},
+		"SANDRUN_API_ORIGIN":      {"https://host/path"},
+		"OWNSAND_API_URL":         {"https://host/path", "http://host", "https://private@host"},
+		"CORS_ORIGINS":            {"*", " , ", "https://example.org/", "https://a#", "http://a?", "https://u:p@host", "http://bücher.test"},
+		"SANDCREW_SECRET_KEYS":    {"private:bad", "private-material"}, "R2_BUCKET": {"a/b"}, "R2_ENDPOINT": {"https://r/path", "https://r/%2f", "https://r?", " https://r", "https://r\n", "https://r\u00a0", "https://r#", "https://r:99999", "http://private@host", "http://r\x7f"},
 		"POSTHOG_HOST": {"ftp://host"},
 	} {
 		for _, v := range values {

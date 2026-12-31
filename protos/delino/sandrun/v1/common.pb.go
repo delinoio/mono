@@ -139,7 +139,10 @@ const (
 	WorkloadKind_WORKLOAD_KIND_UNSPECIFIED WorkloadKind = 0
 	// One queued GitHub Actions job.
 	WorkloadKind_WORKLOAD_KIND_GITHUB_JOB WorkloadKind = 1
-	// One dev session that a SandRun user asks for.
+	// Deprecated: retained for existing dev sessions. Use OwnSand, SandCrew
+	// or SandFlow for new development workflows.
+	//
+	// Deprecated: Marked as deprecated in delino/sandrun/v1/common.proto.
 	WorkloadKind_WORKLOAD_KIND_DEV_SESSION WorkloadKind = 3
 )
 
@@ -1001,11 +1004,11 @@ const file_delino_sandrun_v1_common_proto_rawDesc = "" +
 	"\x18INVITATION_STATE_PENDING\x10\x01\x12\x1d\n" +
 	"\x19INVITATION_STATE_ACCEPTED\x10\x02\x12\x1c\n" +
 	"\x18INVITATION_STATE_REVOKED\x10\x03\x12\x1c\n" +
-	"\x18INVITATION_STATE_EXPIRED\x10\x04*\x8d\x01\n" +
+	"\x18INVITATION_STATE_EXPIRED\x10\x04*\x91\x01\n" +
 	"\fWorkloadKind\x12\x1d\n" +
 	"\x19WORKLOAD_KIND_UNSPECIFIED\x10\x00\x12\x1c\n" +
-	"\x18WORKLOAD_KIND_GITHUB_JOB\x10\x01\x12\x1d\n" +
-	"\x19WORKLOAD_KIND_DEV_SESSION\x10\x03\"\x04\b\x02\x10\x02*\x1bWORKLOAD_KIND_AGENT_SESSION*a\n" +
+	"\x18WORKLOAD_KIND_GITHUB_JOB\x10\x01\x12!\n" +
+	"\x19WORKLOAD_KIND_DEV_SESSION\x10\x03\x1a\x02\b\x01\"\x04\b\x02\x10\x02*\x1bWORKLOAD_KIND_AGENT_SESSION*a\n" +
 	"\aGuestOs\x12\x18\n" +
 	"\x14GUEST_OS_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eGUEST_OS_LINUX\x10\x01\x12\x12\n" +

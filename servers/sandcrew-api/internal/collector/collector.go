@@ -182,7 +182,7 @@ func (c *Collector) collect(ctx context.Context) error {
 				return err
 			}
 		}
-		stream, err := c.Svc.SandRun.AttachDevSessionExec(ctx, cur.OwnerUserID, &sandrunv1.AttachDevSessionExecRequest{
+		stream, err := c.Svc.Executor(cur).AttachDevSessionExec(ctx, cur.OwnerUserID, &sandrunv1.AttachDevSessionExecRequest{
 			OrganizationId: cur.OrganizationID, DevSessionId: cur.DevSessionID, ExecId: *cur.BridgeExecID, StdoutOffset: cur.StdoutOffset, StderrOffset: c.stderr})
 		var why outcome
 		if err == nil {
@@ -361,7 +361,7 @@ func (c *Collector) recover(ctx context.Context, cur *sessions.Session, cause me
 		batch, size = nil, 0
 		return err
 	}
-	err := sandrun.ReadFile(ctx, c.Svc.SandRun, cur.Dev(), cur.StatePath("events.jsonl"), offset, func(chunk []byte) error {
+	err := c.Svc.Executor(cur).ReadFile(ctx, cur.Dev(), cur.StatePath("events.jsonl"), offset, func(chunk []byte) error {
 		return replay.write(chunk, func(l line) error {
 			p, _, err := c.ingestLine(ctx, l, metrics.Replay, apply)
 			if err != nil || p == nil {

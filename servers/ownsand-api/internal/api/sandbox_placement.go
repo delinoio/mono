@@ -113,6 +113,7 @@ func (s *Service) placementDevices(ctx context.Context, tx pgx.Tx, orgID string,
 
 // resolvedSource is the snapshot behind a snapshot or template source.
 type resolvedSource struct {
+	snapshotID string
 	snapshot   *snapshotRow
 	templateID string
 	copies     []string
@@ -135,6 +136,7 @@ func (s *Service) resolveSource(ctx context.Context, q db.Querier, orgID string,
 	if snapshotID == "" {
 		return nil, nil
 	}
+	res.snapshotID = snapshotID
 	if err := readSnapshotSource(ctx, q, orgID, snapshotID, &res); err != nil {
 		return nil, err
 	}
@@ -197,7 +199,7 @@ func readSnapshotSource(ctx context.Context, q db.Querier, orgID, snapshotID str
 // with a new copy list.
 func refreshPlacement(ctx context.Context, q db.Querier, orgID string, src *resolvedSource) error {
 	var fresh resolvedSource
-	if err := readSnapshotSource(ctx, q, orgID, src.snapshot.pb.GetSnapshotId(), &fresh); err != nil {
+	if err := readSnapshotSource(ctx, q, orgID, src.snapshotID, &fresh); err != nil {
 		return err
 	}
 	src.snapshot, src.copies, src.parts = fresh.snapshot, fresh.copies, fresh.parts

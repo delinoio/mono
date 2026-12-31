@@ -131,6 +131,16 @@ message Device {
   // device. A removed device reports 0. Treat DEVICE_STATE_REMOVED as newer
   // than any active revision for that device.
   optional int64 limits_revision = 17;
+  // Present only for a live channel with a host load sample.
+  DeviceHostLoad host_load = 18;
+  bool new_work_paused = 19;
+}
+
+message DeviceHostLoad {
+  optional uint32 cpu_busy_per_mille = 1;
+  optional int64 available_memory_mib = 2;
+  // When the control plane received this sample.
+  google.protobuf.Timestamp sample_time = 3;
 }
 
 message CreateEnrollmentTokenRequest {

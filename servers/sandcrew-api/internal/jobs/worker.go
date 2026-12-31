@@ -156,7 +156,7 @@ func (w *worker) step(ctx context.Context, cur *sessions.Session) time.Duration 
 			return max(time.Until(w.resuming.at), 0)
 		}
 		after(w.resuming.at)
-	case cur.State == pb.SessionState_SESSION_STATE_WAITING_FOR_INPUT:
+	case cur.SandboxOwned && cur.State == pb.SessionState_SESSION_STATE_WAITING_FOR_INPUT:
 		wait, err := s.PauseDue(ctx, cur)
 		if err == nil && wait <= 0 {
 			var pausing bool

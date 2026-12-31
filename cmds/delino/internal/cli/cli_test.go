@@ -105,7 +105,7 @@ func TestSignInCommands(t *testing.T) {
 	for _, want := range []string{
 		"warning: OWNSAND_API_KEY is set; 'delino ownsand' uses the API key and ignores the sign-in\n",
 		"Open https://login.example/device in a browser and enter the code ABCD-EFGH to sign in.\n",
-		"Signed in to ownsand, sandrun.\n",
+		"Signed in to ownsand, sandrun, sandcrew, sandflow.\n",
 		"which only your user can read.\n",
 	} {
 		if !strings.Contains(r.stderr, want) {
@@ -121,7 +121,7 @@ func TestSignInCommands(t *testing.T) {
 		Storage  string   `json:"storage"`
 	}
 	r = run(t.Context(), env, "whoami", "--output", "json")
-	if err := json.Unmarshal([]byte(r.stdout), &status); err != nil || status.UserID != signintest.UserID || len(status.Services) != 2 || status.Storage != "file" {
+	if err := json.Unmarshal([]byte(r.stdout), &status); err != nil || status.UserID != signintest.UserID || len(status.Services) != 4 || status.Storage != "file" {
 		t.Fatalf("whoami JSON: %+v, %v", r, err)
 	}
 	if r := run(t.Context(), env, "logout"); r.code != ExitOK || r.stderr != "Signed out.\n" || !l.Revoked() {

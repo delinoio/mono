@@ -121,7 +121,7 @@ func (b *Starter) start(ctx context.Context, cur *Session) (sandrun.ExecStream, 
 	if cur.BridgeRan() {
 		phase = metrics.ExecResume
 	}
-	req := bridgeExec(cur.GuestOS, cur.WorkspacePath, cur.ID, cred, selected)
+	req := bridgeExec(cur.GuestOS, cur.WorkspacePath, cur.ID, cred, selected, cur.ExecutorKind)
 	retryID := unconfirmedExecID(cur)
 	oversized := func() (sandrun.ExecStream, error) {
 		s.tooLarge(ctx, cur.Attrs(), phase, execSize(req), cred, selected)
@@ -144,7 +144,7 @@ func (b *Starter) start(ctx context.Context, cur *Session) (sandrun.ExecStream, 
 	req.Env[pb.BridgeControlKeyEnv] = base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
 	req.Env[pb.BridgeStartDigestEnv] = b.startDigest
 	req.OrganizationId, req.DevSessionId, req.ExecId = cur.OrganizationID, cur.DevSessionID, id
-	stream, err := s.SandRun.ExecDevSession(ctx, cur.OwnerUserID, req)
+	stream, err := s.Executor(cur).ExecDevSession(ctx, cur.OwnerUserID, req)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +247,7 @@ AND convert_from(encoded_input, 'UTF8')::jsonb ?| ARRAY['setMode', 'permissionAn
 func (b *Starter) provision(ctx context.Context, cur *Session, cred *credential, first bool) error {
 	s := b.Svc
 	write := func(data []byte, mode uint32, parts ...string) error {
-		return sandrun.WriteFile(ctx, s.SandRun, cur.Dev(), cur.statePath(parts...), data, mode)
+		return s.Executor(cur).WriteFile(ctx, cur.Dev(), cur.statePath(parts...), data, mode)
 	}
 	target, program, err := b.target(ctx, cur)
 	if err != nil {
@@ -331,7 +331,7 @@ func (b *Starter) probe(ctx context.Context, cur *Session, command []string) (st
 	if err != nil {
 		return "", err
 	}
-	stream, err := b.Svc.SandRun.ExecDevSession(ctx, cur.OwnerUserID, &sandrunv1.ExecDevSessionRequest{
+	stream, err := b.Svc.Executor(cur).ExecDevSession(ctx, cur.OwnerUserID, &sandrunv1.ExecDevSessionRequest{
 		OrganizationId: cur.OrganizationID, DevSessionId: cur.DevSessionID, ExecId: id, Command: command})
 	if err != nil {
 		return "", err

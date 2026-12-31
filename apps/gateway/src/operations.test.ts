@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { afterEach, rs, test } from "@rstest/core";
+import { pages } from "./navigation";
 import {
   type Action,
   type Directory,
@@ -11,7 +12,6 @@ import {
   canOperate,
   changedModel,
   confirmationAction,
-  pages,
   display,
   execute,
   inputFor,

@@ -96,7 +96,7 @@ fn transport(error: reqwest::Error) -> Error {
     }
 }
 
-fn retryable_poll(error: Error) -> bool {
+pub fn retryable_poll(error: Error) -> bool {
     matches!(
         error,
         Error::Wire(
@@ -149,8 +149,11 @@ pub struct Clients {
     billing: Service,
     pub crew: Service,
     pub run: Service,
+    pub own: Service,
 }
+#[derive(Clone)]
 pub struct Service {
+    grant: Option<String>,
     http: Client,
     base: String,
     resource: &'static str,
@@ -158,7 +161,7 @@ pub struct Service {
     token_url: Url,
     id: String,
     secret: String,
-    cache: Mutex<Option<(Instant, String)>>,
+    cache: std::sync::Arc<Mutex<Option<(Instant, String)>>>,
 }
 
 fn endpoint(value: &str, origin: bool) -> Result<Url> {
@@ -211,13 +214,18 @@ impl Clients {
         let make =
             |origin: &Url, resource: &'static str, scope: &'static str, service: &str| Service {
                 http: http.clone(),
-                base: format!("{origin}{service}/"),
+                base: if service.is_empty() {
+                    origin.to_string()
+                } else {
+                    format!("{origin}{service}/")
+                },
                 resource,
                 scope,
                 token_url: token_url.clone(),
                 id: id.clone(),
                 secret: secret.to_owned(),
-                cache: Mutex::new(None),
+                cache: Mutex::new(None).into(),
+                grant: None,
             };
         Ok(Self {
             directory: make(
@@ -241,6 +249,16 @@ impl Clients {
                 "https://sandcrew.api.delino.io",
                 "sandcrew:act-for-user",
                 "delino.sandcrew.v1.SessionService",
+            ),
+            own: make(
+                &endpoint(
+                    &setting("OWNSAND_API_URL", "https://ownsand.api.delino.io"),
+                    true,
+                )
+                .map_err(|_| "invalid OWNSAND_API_URL")?,
+                "https://ownsand.api.delino.io",
+                "ownsand:act-for-user",
+                "",
             ),
             run: make(
                 &endpoint(
@@ -406,6 +424,27 @@ impl Drop for TokenFetch<'_> {
 }
 
 impl Service {
+    pub fn relay(&self, origin: &str, grant: String) -> Call<Self> {
+        let origin = if origin.is_empty() {
+            &self.base
+        } else {
+            origin
+        };
+        let url = endpoint(origin, true).map_err(|_| "Invalid relay origin.")?;
+        if grant.is_empty()
+            || !(url.as_str() == self.base
+                || (self.base == "https://ownsand.api.delino.io/"
+                    && url.as_str() == "https://ownsand-relay.api.delino.io/"))
+        {
+            return Err("Unexpected OwnSand relay.");
+        }
+        Ok(Self {
+            base: format!("{url}delino.ownsand.v1.RelayService/"),
+            grant: Some(grant),
+            ..self.clone()
+        })
+    }
+
     fn log_token_failure(&self, failure: TokenFailure, error: Error) -> Error {
         let (kind, status) = match failure {
             TokenFailure::Request => ("request", None),
@@ -522,6 +561,9 @@ impl Service {
             .header("Connect-Protocol-Version", "1")
             .header("Content-Type", media)
             .body(data);
+        if let Some(grant) = &self.grant {
+            request = request.header("Ownsand-Relay-Grant-Id", grant);
+        }
         if !owner.is_empty() {
             request = request.header("Delino-Acting-User", owner);
         }
@@ -707,3 +749,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/native.rs"]
+mod native_tests;

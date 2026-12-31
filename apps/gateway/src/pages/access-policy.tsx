@@ -9,12 +9,12 @@ import {
   redactValue,
 } from "../format";
 import { plural, t } from "../i18n";
+import { pageDefinition } from "../navigation";
 import {
   canOperate,
   execute,
   friendly,
   maskGuardPatterns,
-  pageDefinition,
   type Values,
 } from "../operations";
 import { Badge, RawJsonDetails } from "../ui";

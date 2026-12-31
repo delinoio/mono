@@ -169,6 +169,7 @@ func newFakeServer(t testing.TB) *fakeServer {
 	mux.Handle(ownsandv1connect.NewOrganizationServiceHandler(&fakeOrg{f: f}))
 	mux.Handle(ownsandv1connect.NewApiKeyServiceHandler(&fakeKeys{f: f}))
 	mux.Handle(ownsandv1connect.NewDeviceServiceHandler(&fakeDevices{f: f}))
+	mux.Handle(ownsandv1connect.NewWarmPoolServiceHandler(&fakePool{f: f}))
 	mux.Handle(ownsandv1connect.NewSandboxServiceHandler(&fakeSandbox{f: f}))
 	mux.Handle(ownsandv1connect.NewDataPathServiceHandler(&fakeDataPath{f: f}))
 	mux.Handle(ownsandv1connect.NewRelayServiceHandler(&fakeRelay{f: f}))
@@ -260,6 +261,12 @@ func (h *fakeDevices) CreateEnrollmentToken(_ context.Context, r *connect.Reques
 	}), nil
 }
 
+func (h *fakeDevices) ListDevices(context.Context, *connect.Request[ownsandv1.ListDevicesRequest]) (*connect.Response[ownsandv1.ListDevicesResponse], error) {
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	return connect.NewResponse(&ownsandv1.ListDevicesResponse{Devices: []*ownsandv1.Device{h.deviceWithLimits(h.f.deviceLimits)}}), nil
+}
+
 func (h *fakeDevices) GetDevice(context.Context, *connect.Request[ownsandv1.GetDeviceRequest]) (*connect.Response[ownsandv1.GetDeviceResponse], error) {
 	h.f.mu.Lock()
 	limits := h.f.deviceLimits
@@ -288,6 +295,8 @@ func (h *fakeDevices) ReplaceDeviceLimits(_ context.Context, r *connect.Request[
 func (h *fakeDevices) deviceWithLimits(limits *ownsandv1.DeviceLimits) *ownsandv1.Device {
 	return &ownsandv1.Device{
 		DeviceId:                h.f.dev,
+		HostLoad:                &ownsandv1.DeviceHostLoad{CpuBusyPerMille: ptr(uint32(324)), AvailableMemoryMib: ptr(int64(8123))},
+		NewWorkPaused:           true,
 		Limits:                  limits,
 		EffectiveVcpuLimitCount: validate.EffectiveVCPULimit(limits),
 	}

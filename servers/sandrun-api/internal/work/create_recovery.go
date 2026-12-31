@@ -59,7 +59,7 @@ func (e *Engine) findCreatedSandbox(ctx context.Context, client ownsandclient.Cl
 			if match != nil {
 				return nil, errors.New("multiple active OwnSand sandboxes have the same runner label")
 			}
-			if sb.GetSandboxId() == "" || sb.GetDeviceId() == "" ||
+			if sb.GetSandboxId() == "" || (sb.GetDeviceId() == "" && sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_QUEUED) ||
 				labels[ownsandclient.LabelOrganizationID] != r.OrganizationID ||
 				labels[ownsandclient.LabelRunnerProfileID] != r.ProfileID ||
 				!proto.Equal(sb.GetSource(), req.GetSource()) ||

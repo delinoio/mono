@@ -11,6 +11,21 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
+func TestDeviceLiveLoadOutput(t *testing.T) {
+	r := newRunner(t)
+	for _, tc := range []struct{ args, want []string }{
+		{[]string{"device", "get", r.f.dev}, []string{"host_load.cpu_busy_per_mille: 324", "host_load.available_memory_mib: 8123", "new_work_paused: true"}},
+		{[]string{"device", "list"}, []string{"CPU_BUSY", "32.4%", "AVAILABLE_MEMORY", "8123 MiB", "NEW_WORK_PAUSED", "true"}},
+	} {
+		res := r.run(append(tc.args, "--no-color")...)
+		for _, s := range tc.want {
+			if res.code != ExitOK || !strings.Contains(res.stdout, s) {
+				t.Fatalf("missing %s: %+v", s, res)
+			}
+		}
+	}
+}
+
 func TestDeviceEffectiveVCPULimitOutput(t *testing.T) {
 	r := newRunner(t)
 

@@ -1,5 +1,14 @@
 # delino-ui
 
+## 0.0.11
+
+### Patch Changes
+
+- 4579124: Add shared `delino-ui/copy-value`, `delino-ui/secret-dialog`, `delino-ui/language-select`, and `DialogContent wide` / `useDialogOpening` helpers.
+- eaee1cd: Add explicit light and dark `[data-theme]` token overrides, standalone `delino-ui/brand-logos`, `delino-ui/icons`, `delino-ui/detail-list`, `delino-ui/short-id`, and layout enhancements (`AppMainSkeleton`, `Badge` dot, `CardHeader`/`CardRow`/`CardVariant.Danger`, `DataTable`, `EmptyStateVariant.Inset`, and `ListSkeleton`).
+- 01a3031: Add shared platform tabs for shell commands. On the OwnSand Add a device page, select the operating system and architecture to see the setup guide and copy the installation and enrollment commands separately.
+- 621c3b3: Expand the desktop `AppShell` and Gateway console layout containers to full viewport width while keeping narrow focused views bounded.
+
 ## 0.0.10
 
 ### Patch Changes

@@ -497,10 +497,24 @@ func CreateSandboxRequest(req *ownsandv1.CreateSandboxRequest) error {
 	if err := TTL(req.GetIdleTtl(), req.GetMaxTtl()); err != nil {
 		return err
 	}
+	if _, ok := ownsandv1.SandboxPriority_name[int32(req.GetPriority())]; !ok {
+		return fail("priority", "must be a defined sandbox priority")
+	}
+	if wait := req.GetMaxQueueWait(); wait != nil && (wait.CheckValid() != nil || wait.AsDuration() <= 0 || wait.AsDuration() > 24*time.Hour) {
+		return fail("max_queue_wait", "must be greater than zero and at most 24 hours")
+	}
 	if _, err := NetworkMode(req.GetNetwork()); err != nil {
 		return err
 	}
-	if p := req.GetPlacement(); p != nil {
+	if err := Placement(req.GetPlacement()); err != nil {
+		return err
+	}
+	return Labels(req.GetLabels())
+}
+
+// Placement validates optional device and platform filters.
+func Placement(p *ownsandv1.Placement) error {
+	if p != nil {
 		if p.DeviceId != nil {
 			if err := UUIDv7("placement.device_id", p.GetDeviceId()); err != nil {
 				return err
@@ -513,7 +527,7 @@ func CreateSandboxRequest(req *ownsandv1.CreateSandboxRequest) error {
 			return fail("placement.arch", "must not be unspecified when present")
 		}
 	}
-	return Labels(req.GetLabels())
+	return nil
 }
 
 // DeviceLimitsInput checks the limits of a ReplaceDeviceLimits request. All

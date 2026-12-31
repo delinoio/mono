@@ -1,6 +1,6 @@
 [package]
 name = "lino"
-version = "0.2.2"
+version = "0.2.3"
 description = "Lino desktop and mobile app"
 edition.workspace = true
 license.workspace = true
@@ -18,7 +18,7 @@ tauri-build = { version = "=3.0.0-alpha.5", features = [] }
 native-session = { path = "../../../crates/native-session" }
 reqwest = { version = "0.13", default-features = false, features = ["http2", "system-proxy", "form", "json"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "=1.0.157"
+serde_json = "1.0.157"
 tauri = { version = "=3.0.0-alpha.7", features = [] }
 tauri-plugin-opener = "=3.0.0-alpha.3"
 tokio = { version = "1", features = ["io-util", "net", "rt", "sync", "time"] }

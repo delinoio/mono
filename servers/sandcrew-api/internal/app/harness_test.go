@@ -173,7 +173,7 @@ func newEnv(t *testing.T, opts ...option) *env {
 			return
 		}
 		id, secret, _ := r.BasicAuth()
-		if id != "machine" || secret != "machine-secret-canary" || (r.FormValue("scope") != "sandrun:act-for-user" && r.FormValue("scope") != "accounts:product-access") {
+		if id != "machine" || secret != "machine-secret-canary" || (r.FormValue("scope") != "sandrun:act-for-user" && r.FormValue("scope") != "accounts:product-access" && !(r.FormValue("scope") == "ownsand:act-for-user" && r.FormValue("resource") == config.OwnSandResource)) {
 			w.WriteHeader(401)
 			return
 		}

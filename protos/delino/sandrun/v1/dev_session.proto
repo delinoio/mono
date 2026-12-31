@@ -12,7 +12,12 @@ option go_package = "github.com/delinoio/mono/protos/delino/sandrun/v1;sandrunv1
 
 // DevSessionService gives one user a sandbox of a chosen guest OS for builds
 // and tests. Its RPCs accept a Logto access token or a personal API key.
+//
+// Deprecated: retained for existing clients. Use OwnSand, SandCrew or
+// SandFlow through the unified Delino CLI or MCP for new workflows.
 service DevSessionService {
+  option deprecated = true;
+
   // List the DEV_SESSION runner profiles.
   rpc ListDevSessionProfiles(ListDevSessionProfilesRequest) returns (ListDevSessionProfilesResponse);
   // Create a dev session request for a profile. Returns at once with the dev

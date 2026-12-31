@@ -1808,11 +1808,11 @@ test("repository deployables use the documented targets", () => {
       .deploy.needs,
     ["@servers/ownsand-api"],
   );
-  // sandcrew-api calls sandrun-api, so sandrun-api deploys first.
+  // SandCrew calls both executors directly and needs both deployed first.
   assert.deepEqual(
     packages.find((p) => p.manifest.name === "@servers/sandcrew-api").manifest
       .deploy.needs,
-    ["@servers/sandrun-api"],
+    ["@servers/ownsand-api", "@servers/sandrun-api"],
   );
   assert.deepEqual(
     packages.find((p) => p.manifest.name === "@servers/lino-api").manifest
@@ -1822,7 +1822,7 @@ test("repository deployables use the documented targets", () => {
   assert.deepEqual(
     packages.find((p) => p.manifest.name === "@servers/sandflow-api").manifest
       .deploy.needs,
-    ["@servers/sandrun-api", "@servers/sandcrew-api"],
+    ["@servers/ownsand-api", "@servers/sandrun-api", "@servers/sandcrew-api"],
   );
   assert.deepEqual(
     result.staticSites.map((d) => [d.name, d.project, d.output]),

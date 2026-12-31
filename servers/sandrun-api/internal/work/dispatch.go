@@ -14,6 +14,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
@@ -200,6 +201,26 @@ func (e *Engine) passAll(ctx context.Context, passes *passScheduler) {
 	}
 }
 
+// Only defer when OwnSand reports a pause and there is no other live
+// candidate for this guest. OwnSand remains authoritative for placement,
+// including missing capability reports, empty pools and permanent refusals.
+func placementPaused(devices []*ownsandv1.Device, guest ownsandv1.GuestOs) bool {
+	paused := false
+	for _, d := range devices {
+		if d.GetState() == ownsandv1.DeviceState_DEVICE_STATE_OFFLINE || d.GetState() == ownsandv1.DeviceState_DEVICE_STATE_REMOVED {
+			continue
+		}
+		if guests := d.GetCapabilities().GetGuestOses(); len(guests) > 0 && !slices.Contains(guests, guest) {
+			continue
+		}
+		if !d.GetNewWorkPaused() {
+			return false
+		}
+		paused = true
+	}
+	return paused
+}
+
 // Pass runs one dispatcher pass for an organization: it ends the requests
 // whose maximum queue wait ended,
 // dispatches uncovered requests in queue order and creates warm runners.
@@ -233,6 +254,11 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 	// Cache lookups for this pass and credential revision. A later pass
 	// can recover from a provider error or a changed template.
 	templates := make(map[string]templateCheck)
+	devices := sync.OnceValues(func() ([]*ownsandv1.Device, error) {
+		readCtx, cancel := context.WithTimeout(ctx, e.timing.createTimeout())
+		defer cancel()
+		return client.ListDevices(readCtx)
+	})
 	byID := map[string]*profile.Profile{}
 	for _, p := range profiles {
 		byID[p.ID] = p
@@ -286,8 +312,15 @@ requests:
 		if !e.checkDispatch(ctx, a, req) {
 			continue
 		}
+		hosts, err := devices()
+		if err != nil {
+			return err
+		}
+		if placementPaused(hosts, profile.OwnSandGuestOS(p.GuestOS)) {
+			continue
+		}
 		if a.BindsAtDispatch() {
-			for warm := oldestWarm(runners, p.ID); warm != nil; warm = oldestWarm(runners, p.ID) {
+			for warm := oldestWarm(runners, p.ID, hosts); warm != nil; warm = oldestWarm(runners, p.ID, hosts) {
 				outcome, err := e.assignWarm(ctx, req, warm)
 				if err != nil {
 					e.svc.Logger.WarnContext(ctx, "dispatch_assign_failed", slog.String("request_id", req.ID), slog.Any("error", err))
@@ -322,6 +355,28 @@ requests:
 			return nil
 		}
 	}
+	// A reservation covers the job for deduplication, but consumes no
+	// capacity until placed. Other deferred requests must not block it.
+	if reclaim == reclaimNone && slices.ContainsFunc(runners, waitingForPlacement) {
+		placed := slices.DeleteFunc(slices.Clone(runners), waitingForPlacement)
+		// Only consider requests that lost coverage without the
+		// reservations. Some uncovered requests may have bound a warm
+		// runner during this pass, so their positions can change.
+		alreadyUncovered := make(map[string]bool, len(uncovered))
+		for _, req := range uncovered {
+			alreadyUncovered[req.ID] = true
+		}
+		for _, req := range e.uncovered(queued, placed) {
+			if alreadyUncovered[req.ID] {
+				continue
+			}
+			e.reclaimWarmForDemand(ctx, orgID, req, queued, runners, func(r *Runner) bool {
+				return r.ProfileID != req.ProfileID && r.DeviceID != ""
+			})
+			break
+		}
+		return nil
+	}
 	if len(uncovered) > 0 {
 		return nil
 	}
@@ -332,6 +387,13 @@ requests:
 		}
 		a := e.adapters[p.Kind]
 		if a == nil || p.WarmCount == 0 || !e.profiles.Eligible(p) {
+			continue
+		}
+		hosts, err := devices()
+		if err != nil {
+			return err
+		}
+		if placementPaused(hosts, profile.OwnSandGuestOS(p.GuestOS)) {
 			continue
 		}
 		if !a.BindsAtDispatch() {
@@ -573,6 +635,10 @@ func (e *Engine) openRunnersFrom(ctx context.Context, q rowQuerier, orgID string
 	})
 }
 
+func waitingForPlacement(r *Runner) bool {
+	return r.State == runCreating && r.SandboxID != "" && r.DeviceID == ""
+}
+
 // uncovered returns the queued requests that no runner covers, in queue
 // order. A request of a binding kind is covered only by its own runner, so
 // every QUEUED one is uncovered. For the other kinds, the oldest QUEUED
@@ -632,9 +698,11 @@ func (e *Engine) uncovered(queued []*Request, runners []*Runner) []*Request {
 	return out
 }
 
-func oldestWarm(runners []*Runner, profileID string) *Runner {
+func oldestWarm(runners []*Runner, profileID string, devices []*ownsandv1.Device) *Runner {
 	for _, r := range runners {
-		if idleWarmForProfile(r, profileID) {
+		if idleWarmForProfile(r, profileID) && !slices.ContainsFunc(devices, func(d *ownsandv1.Device) bool {
+			return d.GetNewWorkPaused() && d.GetDeviceId() == r.DeviceID
+		}) {
 			return r
 		}
 	}
@@ -803,6 +871,7 @@ func (e *Engine) reclaimWarmForDemand(ctx context.Context, orgID string, req *Re
 	}
 	// An overdue request is not demand, also when the create call that this
 	// reclamation follows pushed it past its deadline: the expiry loop owns it.
+	open = slices.DeleteFunc(open, waitingForPlacement)
 	if !slices.ContainsFunc(e.uncovered(e.liveQueued(current), open), func(r *Request) bool { return r.ID == req.ID }) {
 		e.svc.Logger.InfoContext(ctx, "warm_reclaim_skipped", slog.String("request_id", req.ID), slog.String("reason", "demand_ended"))
 		return reclaimNone

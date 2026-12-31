@@ -23,9 +23,15 @@ type Session struct {
 	ID, OrganizationID, OwnerUserID, Label string
 	Vendor                                 pb.AgentVendor
 	RunnerProfileID                        string
+	ExecutorKind                           pb.ExecutorKind
+	SandboxOwned                           bool
+	SandboxSpecJSON                        json.RawMessage
+	OutputSchemaJSON                       string
+	FallbackVendors                        []pb.AgentVendor
 	GuestOS                                pb.GuestOs
-	DevSessionID, WorkspacePath            string
-	DevState                               sandrunv1.RequestState
+	// DevSessionID is the executor handle, either a SandRun dev session ID or an OwnSand sandbox ID.
+	DevSessionID, WorkspacePath string
+	DevState                    sandrunv1.RequestState
 	// DevCleanup is true until SandRun deleted the dev session of a session
 	// that SandCrew ended.
 	DevCleanup         bool
@@ -219,7 +225,7 @@ func stamp(t *time.Time) *timestamppb.Timestamp {
 func (s *Session) Proto(viewer string) *pb.Session {
 	p := &pb.Session{
 		SessionId: s.ID, OrganizationId: s.OrganizationID, OwnerUserId: s.OwnerUserID, Label: s.Label, Vendor: s.Vendor,
-		RunnerProfileId: s.RunnerProfileID, GuestOs: s.GuestOS, State: s.State, PermissionMode: s.PermissionMode,
+		ExecutorKind: s.ExecutorKind, SandboxOwned: s.SandboxOwned, RunnerProfileId: s.RunnerProfileID, GuestOs: s.GuestOS, State: s.State, PermissionMode: s.PermissionMode,
 		CreatedAt: timestamppb.New(s.CreatedAt), StartedAt: stamp(s.StartedAt), PausedAt: stamp(s.PausedAt), EndedAt: stamp(s.EndedAt),
 	}
 	if s.EndReason != nil {
@@ -233,16 +239,21 @@ func (s *Session) Proto(viewer string) *pb.Session {
 		p.ResumeWaitExpired = s.Runtime.ResumeWaitExpired
 	}
 	if viewer == s.OwnerUserID {
+		if s.ExecutorKind == direct || s.ExecutorKind == attach {
+			p.OwnsandSandboxId = s.DevSessionID
+		}
+		p.OutputSchemaJson = s.OutputSchemaJSON
+		p.FallbackVendors = s.FallbackVendors
 		p.Agent = s.Agent
 		p.OwnsandDeviceId = s.Runtime.OwnSandDeviceID
 	}
 	return p
 }
 
-const columns = `delegate_client_id,session_id::text,organization_id::text,owner_user_id,label,vendor,runner_profile_id::text,guest_os,dev_session_id::text,
+const columns = `delegate_client_id,session_id::text,organization_id::text,owner_user_id,label,vendor,coalesce(runner_profile_id::text,''),guest_os,coalesce(dev_session_id,ownsand_sandbox_id)::text,
  workspace_path,dev_state,dev_cleanup,state,end_reason,permission_mode,vendor_credential_id::text,user_generation,previous_session_id::text,
  client_request_id::text,request_fingerprint,bridge_version,protocol_major,protocol_minor,agent_version,last_sequence,log_end_offset,
- bridge_exec_id::text,stdout_offset,created_at,started_at,paused_at,scheduled_deletion_at,ended_at,waiting_since,agent_options,runtime`
+ bridge_exec_id::text,stdout_offset,created_at,started_at,paused_at,scheduled_deletion_at,ended_at,waiting_since,agent_options,runtime,executor_kind,sandbox_owned,sandbox_spec_json,output_schema_json,fallback_vendors`
 
 type scanner interface{ Scan(...any) error }
 
@@ -252,7 +263,7 @@ func scan(row scanner) (*Session, error) {
 	if err := row.Scan(&s.DelegateClientID, &s.ID, &s.OrganizationID, &s.OwnerUserID, &s.Label, &s.Vendor, &s.RunnerProfileID, &s.GuestOS, &s.DevSessionID,
 		&s.WorkspacePath, &s.DevState, &s.DevCleanup, &s.State, &s.EndReason, &s.PermissionMode, &s.CredentialID, &s.UserGeneration, &s.PreviousSessionID,
 		&s.ClientRequestID, &s.RequestFingerprint, &s.BridgeVersion, &s.ProtocolMajor, &s.ProtocolMinor, &s.AgentVersion, &s.LastSequence, &s.LogEndOffset,
-		&s.BridgeExecID, &s.StdoutOffset, &s.CreatedAt, &s.StartedAt, &s.PausedAt, &s.ScheduledDeletion, &s.EndedAt, &s.WaitingSince, &agent, &runtime); err != nil {
+		&s.BridgeExecID, &s.StdoutOffset, &s.CreatedAt, &s.StartedAt, &s.PausedAt, &s.ScheduledDeletion, &s.EndedAt, &s.WaitingSince, &agent, &runtime, &s.ExecutorKind, &s.SandboxOwned, &s.SandboxSpecJSON, &s.OutputSchemaJSON, &s.FallbackVendors); err != nil {
 		return nil, err
 	}
 	if agent != nil {

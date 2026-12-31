@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file delino/sandflow/v1/sandflow.proto.
  */
 export const file_delino_sandflow_v1_sandflow: GenFile = /*@__PURE__*/
-  fileDesc("CiFkZWxpbm8vc2FuZGZsb3cvdjEvc2FuZGZsb3cucHJvdG8SEmRlbGluby5zYW5kZmxvdy52MSK0AgoIV29ya2Zsb3cSEwoLd29ya2Zsb3dfaWQYASABKAkSDAoEbmFtZRgCIAEoCRImCgRtb2RlGAMgASgOMhguZGVsaW5vLnNhbmRmbG93LnYxLk1vZGUSDgoGc291cmNlGAQgASgJEhMKC2NvbnN0cmFpbnRzGAUgASgJEhcKD29yZ2FuaXphdGlvbl9pZBgGIAEoCRIZChFydW5uZXJfcHJvZmlsZV9pZBgHIAEoCRIqCgZ2ZW5kb3IYCCABKA4yGi5kZWxpbm8uc2FuZGZsb3cudjEuVmVuZG9yEhgKEGludGVydmFsX3NlY29uZHMYCSABKA0SEgoKZXZlbnRfbmFtZRgKIAEoCRIQCghyZXZpc2lvbhgLIAEoDRIYChBhbGxvd19kZWxlZ2F0aW9uGAwgASgIIskCCgNSdW4SDgoGcnVuX2lkGAEgASgJEhMKC3dvcmtmbG93X2lkGAIgASgJEioKBnN0YXR1cxgDIAEoDjIaLmRlbGluby5zYW5kZmxvdy52MS5TdGF0dXMSJwoFc3RlcHMYBCADKAsyGC5kZWxpbm8uc2FuZGZsb3cudjEuU3RlcBIuCgpjcmVhdGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIrCgd3YWtlX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtvdXRwdXRfanNvbhgIIAEoCRINCgVlcnJvchgJIAEoCRIXCg9vcmdhbml6YXRpb25faWQYCiABKAkitAIKBFN0ZXASDwoHc3RlcF9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEhEKCXBhcmVudF9pZBgDIAEoCRIQCghncm91cF9pZBgEIAEoCRImCgRraW5kGAUgASgOMhguZGVsaW5vLnNhbmRmbG93LnYxLktpbmQSKgoGc3RhdHVzGAYgASgOMhouZGVsaW5vLnNhbmRmbG93LnYxLlN0YXR1cxIUCgxwYXlsb2FkX2pzb24YByABKAkSLQoIYXR0ZW1wdHMYCCADKAsyGy5kZWxpbm8uc2FuZGZsb3cudjEuQXR0ZW1wdBITCgtyZXN1bHRfanNvbhgJIAEoCRINCgVlcnJvchgKIAEoCRIrCgd3YWtlX2F0GAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCLWAQoHQXR0ZW1wdBISCgphdHRlbXB0X2lkGAEgASgJEhEKCWRldmljZV9pZBgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEg0KBWVycm9yGAQgASgJEi4KCnN0YXJ0ZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCGVuZGVkX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtvdXRwdXRfanNvbhgHIAEoCRIOCgZtYW51YWwYCCABKAgiXAoGTWVtb3J5EhAKCG1hcmtkb3duGAEgASgJEhAKCHJldmlzaW9uGAIgASgNEi4KCmNyZWF0ZWRfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIkUKE1NhdmVXb3JrZmxvd1JlcXVlc3QSLgoId29ya2Zsb3cYASABKAsyHC5kZWxpbm8uc2FuZGZsb3cudjEuV29ya2Zsb3ciRgoUU2F2ZVdvcmtmbG93UmVzcG9uc2USLgoId29ya2Zsb3cYASABKAsyHC5kZWxpbm8uc2FuZGZsb3cudjEuV29ya2Zsb3ciKgoUTGlzdFdvcmtmbG93c1JlcXVlc3QSEgoKcGFnZV90b2tlbhgBIAEoCSJhChVMaXN0V29ya2Zsb3dzUmVzcG9uc2USLwoJd29ya2Zsb3dzGAEgAygLMhwuZGVsaW5vLnNhbmRmbG93LnYxLldvcmtmbG93EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSJiCg9TdGFydFJ1blJlcXVlc3QSEwoLd29ya2Zsb3dfaWQYASABKAkSEgoKaW5wdXRfanNvbhgCIAEoCRISCgpldmVudF9uYW1lGAMgASgJEhIKCnJlcXVlc3RfaWQYBCABKAkiOAoQU3RhcnRSdW5SZXNwb25zZRIkCgNydW4YASABKAsyFy5kZWxpbm8uc2FuZGZsb3cudjEuUnVuIh8KDUdldFJ1blJlcXVlc3QSDgoGcnVuX2lkGAEgASgJIjYKDkdldFJ1blJlc3BvbnNlEiQKA3J1bhgBIAEoCzIXLmRlbGluby5zYW5kZmxvdy52MS5SdW4iOgoPTGlzdFJ1bnNSZXF1ZXN0EhMKC3dvcmtmbG93X2lkGAEgASgJEhIKCnBhZ2VfdG9rZW4YAiABKAkiUgoQTGlzdFJ1bnNSZXNwb25zZRIlCgRydW5zGAEgAygLMhcuZGVsaW5vLnNhbmRmbG93LnYxLlJ1bhIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkicwoQSW50ZXJ2ZW5lUmVxdWVzdBIOCgZydW5faWQYASABKAkSKgoGYWN0aW9uGAIgASgOMhouZGVsaW5vLnNhbmRmbG93LnYxLkFjdGlvbhIPCgdzdGVwX2lkGAMgASgJEhIKCnZhbHVlX2pzb24YBCABKAkiOQoRSW50ZXJ2ZW5lUmVzcG9uc2USJAoDcnVuGAEgASgLMhcuZGVsaW5vLnNhbmRmbG93LnYxLlJ1biJMChFTYXZlTWVtb3J5UmVxdWVzdBITCgt3b3JrZmxvd19pZBgBIAEoCRIQCghtYXJrZG93bhgCIAEoCRIQCghyZXZpc2lvbhgDIAEoDSJAChJTYXZlTWVtb3J5UmVzcG9uc2USKgoGbWVtb3J5GAEgASgLMhouZGVsaW5vLnNhbmRmbG93LnYxLk1lbW9yeSJLChFMaXN0TWVtb3J5UmVxdWVzdBITCgt3b3JrZmxvd19pZBgBIAEoCRINCgVxdWVyeRgCIAEoCRISCgpwYWdlX3Rva2VuGAMgASgJIlsKEkxpc3RNZW1vcnlSZXNwb25zZRIsCghtZW1vcmllcxgBIAMoCzIaLmRlbGluby5zYW5kZmxvdy52MS5NZW1vcnkSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIjUKDE9yZ2FuaXphdGlvbhIXCg9vcmdhbml6YXRpb25faWQYASABKAkSDAoEbmFtZRgCIAEoCSI4Cg1SdW5uZXJQcm9maWxlEhkKEXJ1bm5lcl9wcm9maWxlX2lkGAEgASgJEgwKBG5hbWUYAiABKAkiSAoZTGlzdFJ1bm5lclByb2ZpbGVzUmVxdWVzdBIXCg9vcmdhbml6YXRpb25faWQYASABKAkSEgoKcGFnZV90b2tlbhgCIAEoCSKnAQoaTGlzdFJ1bm5lclByb2ZpbGVzUmVzcG9uc2USOwoNb3JnYW5pemF0aW9ucxgBIAMoCzIgLmRlbGluby5zYW5kZmxvdy52MS5Pcmdhbml6YXRpb25CAhgBEjMKCHByb2ZpbGVzGAIgAygLMiEuZGVsaW5vLnNhbmRmbG93LnYxLlJ1bm5lclByb2ZpbGUSFwoPbmV4dF9wYWdlX3Rva2VuGAMgASgJKkAKBE1vZGUSFAoQTU9ERV9VTlNQRUNJRklFRBAAEhMKD01PREVfVFlQRVNDUklQVBABEg0KCU1PREVfR09BTBACKlEKBlZlbmRvchIWChJWRU5ET1JfVU5TUEVDSUZJRUQQABIWChJWRU5ET1JfQ0xBVURFX0NPREUQARIXChNWRU5ET1JfT1BFTkFJX0NPREVYEAIqhwEKBlN0YXR1cxIWChJTVEFUVVNfVU5TUEVDSUZJRUQQABISCg5TVEFUVVNfUlVOTklORxABEhIKDlNUQVRVU19XQUlUSU5HEAISEQoNU1RBVFVTX1BBVVNFRBADEhQKEFNUQVRVU19TVUNDRUVERUQQBBIUChBTVEFUVVNfQ0FOQ0VMTEVEEAUqlAEKBEtpbmQSFAoQS0lORF9VTlNQRUNJRklFRBAAEg4KCktJTkRfQUdFTlQQARIQCgxLSU5EX0NPTU1BTkQQAhIOCgpLSU5EX1NMRUVQEAMSDgoKS0lORF9FVkVOVBAEEhEKDUtJTkRfQVBQUk9WQUwQBRIQCgxLSU5EX01BTkFHRVIQBhIPCgtLSU5EX1NDUklQVBAHKpIBCgZBY3Rpb24SFgoSQUNUSU9OX1VOU1BFQ0lGSUVEEAASEAoMQUNUSU9OX1JFVFJZEAESEgoOQUNUSU9OX0FQUFJPVkUQAhIRCg1BQ1RJT05fUkVKRUNUEAMSEAoMQUNUSU9OX0VWRU5UEAQSEQoNQUNUSU9OX0NBTkNFTBAFEhIKDkFDVElPTl9SRVNPTFZFEAYy4gYKD1dvcmtmbG93U2VydmljZRJzChJMaXN0UnVubmVyUHJvZmlsZXMSLS5kZWxpbm8uc2FuZGZsb3cudjEuTGlzdFJ1bm5lclByb2ZpbGVzUmVxdWVzdBouLmRlbGluby5zYW5kZmxvdy52MS5MaXN0UnVubmVyUHJvZmlsZXNSZXNwb25zZRJhCgxTYXZlV29ya2Zsb3cSJy5kZWxpbm8uc2FuZGZsb3cudjEuU2F2ZVdvcmtmbG93UmVxdWVzdBooLmRlbGluby5zYW5kZmxvdy52MS5TYXZlV29ya2Zsb3dSZXNwb25zZRJkCg1MaXN0V29ya2Zsb3dzEiguZGVsaW5vLnNhbmRmbG93LnYxLkxpc3RXb3JrZmxvd3NSZXF1ZXN0GikuZGVsaW5vLnNhbmRmbG93LnYxLkxpc3RXb3JrZmxvd3NSZXNwb25zZRJVCghTdGFydFJ1bhIjLmRlbGluby5zYW5kZmxvdy52MS5TdGFydFJ1blJlcXVlc3QaJC5kZWxpbm8uc2FuZGZsb3cudjEuU3RhcnRSdW5SZXNwb25zZRJVCghMaXN0UnVucxIjLmRlbGluby5zYW5kZmxvdy52MS5MaXN0UnVuc1JlcXVlc3QaJC5kZWxpbm8uc2FuZGZsb3cudjEuTGlzdFJ1bnNSZXNwb25zZRJPCgZHZXRSdW4SIS5kZWxpbm8uc2FuZGZsb3cudjEuR2V0UnVuUmVxdWVzdBoiLmRlbGluby5zYW5kZmxvdy52MS5HZXRSdW5SZXNwb25zZRJYCglJbnRlcnZlbmUSJC5kZWxpbm8uc2FuZGZsb3cudjEuSW50ZXJ2ZW5lUmVxdWVzdBolLmRlbGluby5zYW5kZmxvdy52MS5JbnRlcnZlbmVSZXNwb25zZRJbCgpTYXZlTWVtb3J5EiUuZGVsaW5vLnNhbmRmbG93LnYxLlNhdmVNZW1vcnlSZXF1ZXN0GiYuZGVsaW5vLnNhbmRmbG93LnYxLlNhdmVNZW1vcnlSZXNwb25zZRJbCgpMaXN0TWVtb3J5EiUuZGVsaW5vLnNhbmRmbG93LnYxLkxpc3RNZW1vcnlSZXF1ZXN0GiYuZGVsaW5vLnNhbmRmbG93LnYxLkxpc3RNZW1vcnlSZXNwb25zZUI/Wj1naXRodWIuY29tL2RlbGlub2lvL21vbm8vcHJvdG9zL2RlbGluby9zYW5kZmxvdy92MTtzYW5kZmxvd3YxYgZwcm90bzM", [file_google_protobuf_timestamp]);
+  fileDesc("CiFkZWxpbm8vc2FuZGZsb3cvdjEvc2FuZGZsb3cucHJvdG8SEmRlbGluby5zYW5kZmxvdy52MSK0AgoIV29ya2Zsb3cSEwoLd29ya2Zsb3dfaWQYASABKAkSDAoEbmFtZRgCIAEoCRImCgRtb2RlGAMgASgOMhguZGVsaW5vLnNhbmRmbG93LnYxLk1vZGUSDgoGc291cmNlGAQgASgJEhMKC2NvbnN0cmFpbnRzGAUgASgJEhcKD29yZ2FuaXphdGlvbl9pZBgGIAEoCRIZChFydW5uZXJfcHJvZmlsZV9pZBgHIAEoCRIqCgZ2ZW5kb3IYCCABKA4yGi5kZWxpbm8uc2FuZGZsb3cudjEuVmVuZG9yEhgKEGludGVydmFsX3NlY29uZHMYCSABKA0SEgoKZXZlbnRfbmFtZRgKIAEoCRIQCghyZXZpc2lvbhgLIAEoDRIYChBhbGxvd19kZWxlZ2F0aW9uGAwgASgIIskCCgNSdW4SDgoGcnVuX2lkGAEgASgJEhMKC3dvcmtmbG93X2lkGAIgASgJEioKBnN0YXR1cxgDIAEoDjIaLmRlbGluby5zYW5kZmxvdy52MS5TdGF0dXMSJwoFc3RlcHMYBCADKAsyGC5kZWxpbm8uc2FuZGZsb3cudjEuU3RlcBIuCgpjcmVhdGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIrCgd3YWtlX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtvdXRwdXRfanNvbhgIIAEoCRINCgVlcnJvchgJIAEoCRIXCg9vcmdhbml6YXRpb25faWQYCiABKAkitAIKBFN0ZXASDwoHc3RlcF9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEhEKCXBhcmVudF9pZBgDIAEoCRIQCghncm91cF9pZBgEIAEoCRImCgRraW5kGAUgASgOMhguZGVsaW5vLnNhbmRmbG93LnYxLktpbmQSKgoGc3RhdHVzGAYgASgOMhouZGVsaW5vLnNhbmRmbG93LnYxLlN0YXR1cxIUCgxwYXlsb2FkX2pzb24YByABKAkSLQoIYXR0ZW1wdHMYCCADKAsyGy5kZWxpbm8uc2FuZGZsb3cudjEuQXR0ZW1wdBITCgtyZXN1bHRfanNvbhgJIAEoCRINCgVlcnJvchgKIAEoCRIrCgd3YWtlX2F0GAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCLWAQoHQXR0ZW1wdBISCgphdHRlbXB0X2lkGAEgASgJEhEKCWRldmljZV9pZBgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEg0KBWVycm9yGAQgASgJEi4KCnN0YXJ0ZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCGVuZGVkX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtvdXRwdXRfanNvbhgHIAEoCRIOCgZtYW51YWwYCCABKAgiXAoGTWVtb3J5EhAKCG1hcmtkb3duGAEgASgJEhAKCHJldmlzaW9uGAIgASgNEi4KCmNyZWF0ZWRfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIkUKE1NhdmVXb3JrZmxvd1JlcXVlc3QSLgoId29ya2Zsb3cYASABKAsyHC5kZWxpbm8uc2FuZGZsb3cudjEuV29ya2Zsb3ciRgoUU2F2ZVdvcmtmbG93UmVzcG9uc2USLgoId29ya2Zsb3cYASABKAsyHC5kZWxpbm8uc2FuZGZsb3cudjEuV29ya2Zsb3ciKgoUTGlzdFdvcmtmbG93c1JlcXVlc3QSEgoKcGFnZV90b2tlbhgBIAEoCSJhChVMaXN0V29ya2Zsb3dzUmVzcG9uc2USLwoJd29ya2Zsb3dzGAEgAygLMhwuZGVsaW5vLnNhbmRmbG93LnYxLldvcmtmbG93EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSJiCg9TdGFydFJ1blJlcXVlc3QSEwoLd29ya2Zsb3dfaWQYASABKAkSEgoKaW5wdXRfanNvbhgCIAEoCRISCgpldmVudF9uYW1lGAMgASgJEhIKCnJlcXVlc3RfaWQYBCABKAkiOAoQU3RhcnRSdW5SZXNwb25zZRIkCgNydW4YASABKAsyFy5kZWxpbm8uc2FuZGZsb3cudjEuUnVuIh8KDUdldFJ1blJlcXVlc3QSDgoGcnVuX2lkGAEgASgJIjYKDkdldFJ1blJlc3BvbnNlEiQKA3J1bhgBIAEoCzIXLmRlbGluby5zYW5kZmxvdy52MS5SdW4iOgoPTGlzdFJ1bnNSZXF1ZXN0EhMKC3dvcmtmbG93X2lkGAEgASgJEhIKCnBhZ2VfdG9rZW4YAiABKAkiUgoQTGlzdFJ1bnNSZXNwb25zZRIlCgRydW5zGAEgAygLMhcuZGVsaW5vLnNhbmRmbG93LnYxLlJ1bhIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkicwoQSW50ZXJ2ZW5lUmVxdWVzdBIOCgZydW5faWQYASABKAkSKgoGYWN0aW9uGAIgASgOMhouZGVsaW5vLnNhbmRmbG93LnYxLkFjdGlvbhIPCgdzdGVwX2lkGAMgASgJEhIKCnZhbHVlX2pzb24YBCABKAkiOQoRSW50ZXJ2ZW5lUmVzcG9uc2USJAoDcnVuGAEgASgLMhcuZGVsaW5vLnNhbmRmbG93LnYxLlJ1biJMChFTYXZlTWVtb3J5UmVxdWVzdBITCgt3b3JrZmxvd19pZBgBIAEoCRIQCghtYXJrZG93bhgCIAEoCRIQCghyZXZpc2lvbhgDIAEoDSJAChJTYXZlTWVtb3J5UmVzcG9uc2USKgoGbWVtb3J5GAEgASgLMhouZGVsaW5vLnNhbmRmbG93LnYxLk1lbW9yeSJLChFMaXN0TWVtb3J5UmVxdWVzdBITCgt3b3JrZmxvd19pZBgBIAEoCRINCgVxdWVyeRgCIAEoCRISCgpwYWdlX3Rva2VuGAMgASgJIlsKEkxpc3RNZW1vcnlSZXNwb25zZRIsCghtZW1vcmllcxgBIAMoCzIaLmRlbGluby5zYW5kZmxvdy52MS5NZW1vcnkSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIjUKDE9yZ2FuaXphdGlvbhIXCg9vcmdhbml6YXRpb25faWQYASABKAkSDAoEbmFtZRgCIAEoCSI4Cg1SdW5uZXJQcm9maWxlEhkKEXJ1bm5lcl9wcm9maWxlX2lkGAEgASgJEgwKBG5hbWUYAiABKAkiSAoZTGlzdFJ1bm5lclByb2ZpbGVzUmVxdWVzdBIXCg9vcmdhbml6YXRpb25faWQYASABKAkSEgoKcGFnZV90b2tlbhgCIAEoCSKnAQoaTGlzdFJ1bm5lclByb2ZpbGVzUmVzcG9uc2USOwoNb3JnYW5pemF0aW9ucxgBIAMoCzIgLmRlbGluby5zYW5kZmxvdy52MS5Pcmdhbml6YXRpb25CAhgBEjMKCHByb2ZpbGVzGAIgAygLMiEuZGVsaW5vLnNhbmRmbG93LnYxLlJ1bm5lclByb2ZpbGUSFwoPbmV4dF9wYWdlX3Rva2VuGAMgASgJIvcBChRTdWJtaXRQcm9ncmFtUmVxdWVzdBIXCg9vcmdhbml6YXRpb25faWQYASABKAkSDAoEbmFtZRgCIAEoCRIOCgZzb3VyY2UYAyABKAkSEgoKaW5wdXRfanNvbhgEIAEoCRISCgpyZXF1ZXN0X2lkGAUgASgJEjcKDmRlZmF1bHRfdmVuZG9yGAYgASgOMhouZGVsaW5vLnNhbmRmbG93LnYxLlZlbmRvckgAiAEBEh4KEXJ1bm5lcl9wcm9maWxlX2lkGAcgASgJSAGIAQFCEQoPX2RlZmF1bHRfdmVuZG9yQhQKEl9ydW5uZXJfcHJvZmlsZV9pZCI9ChVTdWJtaXRQcm9ncmFtUmVzcG9uc2USJAoDcnVuGAEgASgLMhcuZGVsaW5vLnNhbmRmbG93LnYxLlJ1biJsChBTZW5kRXZlbnRSZXF1ZXN0Eg4KBnJ1bl9pZBgBIAEoCRISCgpldmVudF9uYW1lGAIgASgJEhIKCnZhbHVlX2pzb24YAyABKAkSFAoHc3RlcF9pZBgEIAEoCUgAiAEBQgoKCF9zdGVwX2lkIjkKEVNlbmRFdmVudFJlc3BvbnNlEiQKA3J1bhgBIAEoCzIXLmRlbGluby5zYW5kZmxvdy52MS5SdW4iIQoPV2F0Y2hSdW5SZXF1ZXN0Eg4KBnJ1bl9pZBgBIAEoCSILCglLZWVwYWxpdmUidwoQV2F0Y2hSdW5SZXNwb25zZRIyCglrZWVwYWxpdmUYASABKAsyHS5kZWxpbm8uc2FuZGZsb3cudjEuS2VlcGFsaXZlSAASJgoDcnVuGAIgASgLMhcuZGVsaW5vLnNhbmRmbG93LnYxLlJ1bkgAQgcKBWV2ZW50KkAKBE1vZGUSFAoQTU9ERV9VTlNQRUNJRklFRBAAEhMKD01PREVfVFlQRVNDUklQVBABEg0KCU1PREVfR09BTBACKlEKBlZlbmRvchIWChJWRU5ET1JfVU5TUEVDSUZJRUQQABIWChJWRU5ET1JfQ0xBVURFX0NPREUQARIXChNWRU5ET1JfT1BFTkFJX0NPREVYEAIqhwEKBlN0YXR1cxIWChJTVEFUVVNfVU5TUEVDSUZJRUQQABISCg5TVEFUVVNfUlVOTklORxABEhIKDlNUQVRVU19XQUlUSU5HEAISEQoNU1RBVFVTX1BBVVNFRBADEhQKEFNUQVRVU19TVUNDRUVERUQQBBIUChBTVEFUVVNfQ0FOQ0VMTEVEEAUqkQMKBEtpbmQSFAoQS0lORF9VTlNQRUNJRklFRBAAEg4KCktJTkRfQUdFTlQQARIQCgxLSU5EX0NPTU1BTkQQAhIOCgpLSU5EX1NMRUVQEAMSDgoKS0lORF9FVkVOVBAEEhEKDUtJTkRfQVBQUk9WQUwQBRIQCgxLSU5EX01BTkFHRVIQBhIPCgtLSU5EX1NDUklQVBAHEhoKFktJTkRfU0FOREJPWF9QUk9WSVNJT04QCBIVChFLSU5EX1NBTkRCT1hfRVhFQxAJEhoKFktJTkRfU0FOREJPWF9SRUFEX0ZJTEUQChIbChdLSU5EX1NBTkRCT1hfV1JJVEVfRklMRRALEhkKFUtJTkRfU0FOREJPWF9TTkFQU0hPVBAMEhYKEktJTkRfU0FOREJPWF9QQVVTRRANEhcKE0tJTkRfU0FOREJPWF9SRVNVTUUQDhIYChRLSU5EX1NBTkRCT1hfUkVMRUFTRRAPEhUKEUtJTkRfREVWSUNFU19MSVNUEBASEgoOS0lORF9DUkVXX1NFTkQQESqSAQoGQWN0aW9uEhYKEkFDVElPTl9VTlNQRUNJRklFRBAAEhAKDEFDVElPTl9SRVRSWRABEhIKDkFDVElPTl9BUFBST1ZFEAISEQoNQUNUSU9OX1JFSkVDVBADEhAKDEFDVElPTl9FVkVOVBAEEhEKDUFDVElPTl9DQU5DRUwQBRISCg5BQ1RJT05fUkVTT0xWRRAGMvsICg9Xb3JrZmxvd1NlcnZpY2USZAoNU3VibWl0UHJvZ3JhbRIoLmRlbGluby5zYW5kZmxvdy52MS5TdWJtaXRQcm9ncmFtUmVxdWVzdBopLmRlbGluby5zYW5kZmxvdy52MS5TdWJtaXRQcm9ncmFtUmVzcG9uc2USWAoJU2VuZEV2ZW50EiQuZGVsaW5vLnNhbmRmbG93LnYxLlNlbmRFdmVudFJlcXVlc3QaJS5kZWxpbm8uc2FuZGZsb3cudjEuU2VuZEV2ZW50UmVzcG9uc2USVwoIV2F0Y2hSdW4SIy5kZWxpbm8uc2FuZGZsb3cudjEuV2F0Y2hSdW5SZXF1ZXN0GiQuZGVsaW5vLnNhbmRmbG93LnYxLldhdGNoUnVuUmVzcG9uc2UwARJzChJMaXN0UnVubmVyUHJvZmlsZXMSLS5kZWxpbm8uc2FuZGZsb3cudjEuTGlzdFJ1bm5lclByb2ZpbGVzUmVxdWVzdBouLmRlbGluby5zYW5kZmxvdy52MS5MaXN0UnVubmVyUHJvZmlsZXNSZXNwb25zZRJhCgxTYXZlV29ya2Zsb3cSJy5kZWxpbm8uc2FuZGZsb3cudjEuU2F2ZVdvcmtmbG93UmVxdWVzdBooLmRlbGluby5zYW5kZmxvdy52MS5TYXZlV29ya2Zsb3dSZXNwb25zZRJkCg1MaXN0V29ya2Zsb3dzEiguZGVsaW5vLnNhbmRmbG93LnYxLkxpc3RXb3JrZmxvd3NSZXF1ZXN0GikuZGVsaW5vLnNhbmRmbG93LnYxLkxpc3RXb3JrZmxvd3NSZXNwb25zZRJVCghTdGFydFJ1bhIjLmRlbGluby5zYW5kZmxvdy52MS5TdGFydFJ1blJlcXVlc3QaJC5kZWxpbm8uc2FuZGZsb3cudjEuU3RhcnRSdW5SZXNwb25zZRJVCghMaXN0UnVucxIjLmRlbGluby5zYW5kZmxvdy52MS5MaXN0UnVuc1JlcXVlc3QaJC5kZWxpbm8uc2FuZGZsb3cudjEuTGlzdFJ1bnNSZXNwb25zZRJPCgZHZXRSdW4SIS5kZWxpbm8uc2FuZGZsb3cudjEuR2V0UnVuUmVxdWVzdBoiLmRlbGluby5zYW5kZmxvdy52MS5HZXRSdW5SZXNwb25zZRJYCglJbnRlcnZlbmUSJC5kZWxpbm8uc2FuZGZsb3cudjEuSW50ZXJ2ZW5lUmVxdWVzdBolLmRlbGluby5zYW5kZmxvdy52MS5JbnRlcnZlbmVSZXNwb25zZRJbCgpTYXZlTWVtb3J5EiUuZGVsaW5vLnNhbmRmbG93LnYxLlNhdmVNZW1vcnlSZXF1ZXN0GiYuZGVsaW5vLnNhbmRmbG93LnYxLlNhdmVNZW1vcnlSZXNwb25zZRJbCgpMaXN0TWVtb3J5EiUuZGVsaW5vLnNhbmRmbG93LnYxLkxpc3RNZW1vcnlSZXF1ZXN0GiYuZGVsaW5vLnNhbmRmbG93LnYxLkxpc3RNZW1vcnlSZXNwb25zZUI/Wj1naXRodWIuY29tL2RlbGlub2lvL21vbm8vcHJvdG9zL2RlbGluby9zYW5kZmxvdy92MTtzYW5kZmxvd3YxYgZwcm90bzM", [file_google_protobuf_timestamp]);
 
 /**
  * @generated from message delino.sandflow.v1.Workflow
@@ -51,6 +51,8 @@ export type Workflow = Message<"delino.sandflow.v1.Workflow"> & {
   organizationId: string;
 
   /**
+   * Empty selects direct OwnSand execution.
+   *
    * @generated from field: string runner_profile_id = 7;
    */
   runnerProfileId: string;
@@ -741,6 +743,182 @@ export const ListRunnerProfilesResponseSchema: GenMessage<ListRunnerProfilesResp
   messageDesc(file_delino_sandflow_v1_sandflow, 24);
 
 /**
+ * @generated from message delino.sandflow.v1.SubmitProgramRequest
+ */
+export type SubmitProgramRequest = Message<"delino.sandflow.v1.SubmitProgramRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string source = 3;
+   */
+  source: string;
+
+  /**
+   * @generated from field: string input_json = 4;
+   */
+  inputJson: string;
+
+  /**
+   * Canonical lowercase UUID v7, unique within the submitting membership.
+   *
+   * @generated from field: string request_id = 5;
+   */
+  requestId: string;
+
+  /**
+   * @generated from field: optional delino.sandflow.v1.Vendor default_vendor = 6;
+   */
+  defaultVendor?: Vendor | undefined;
+
+  /**
+   * @generated from field: optional string runner_profile_id = 7;
+   */
+  runnerProfileId?: string | undefined;
+};
+
+/**
+ * Describes the message delino.sandflow.v1.SubmitProgramRequest.
+ * Use `create(SubmitProgramRequestSchema)` to create a new message.
+ */
+export const SubmitProgramRequestSchema: GenMessage<SubmitProgramRequest> = /*@__PURE__*/
+  messageDesc(file_delino_sandflow_v1_sandflow, 25);
+
+/**
+ * @generated from message delino.sandflow.v1.SubmitProgramResponse
+ */
+export type SubmitProgramResponse = Message<"delino.sandflow.v1.SubmitProgramResponse"> & {
+  /**
+   * @generated from field: delino.sandflow.v1.Run run = 1;
+   */
+  run?: Run | undefined;
+};
+
+/**
+ * Describes the message delino.sandflow.v1.SubmitProgramResponse.
+ * Use `create(SubmitProgramResponseSchema)` to create a new message.
+ */
+export const SubmitProgramResponseSchema: GenMessage<SubmitProgramResponse> = /*@__PURE__*/
+  messageDesc(file_delino_sandflow_v1_sandflow, 26);
+
+/**
+ * @generated from message delino.sandflow.v1.SendEventRequest
+ */
+export type SendEventRequest = Message<"delino.sandflow.v1.SendEventRequest"> & {
+  /**
+   * @generated from field: string run_id = 1;
+   */
+  runId: string;
+
+  /**
+   * @generated from field: string event_name = 2;
+   */
+  eventName: string;
+
+  /**
+   * @generated from field: string value_json = 3;
+   */
+  valueJson: string;
+
+  /**
+   * Omit to resolve all currently waiting steps for this event.
+   *
+   * @generated from field: optional string step_id = 4;
+   */
+  stepId?: string | undefined;
+};
+
+/**
+ * Describes the message delino.sandflow.v1.SendEventRequest.
+ * Use `create(SendEventRequestSchema)` to create a new message.
+ */
+export const SendEventRequestSchema: GenMessage<SendEventRequest> = /*@__PURE__*/
+  messageDesc(file_delino_sandflow_v1_sandflow, 27);
+
+/**
+ * @generated from message delino.sandflow.v1.SendEventResponse
+ */
+export type SendEventResponse = Message<"delino.sandflow.v1.SendEventResponse"> & {
+  /**
+   * @generated from field: delino.sandflow.v1.Run run = 1;
+   */
+  run?: Run | undefined;
+};
+
+/**
+ * Describes the message delino.sandflow.v1.SendEventResponse.
+ * Use `create(SendEventResponseSchema)` to create a new message.
+ */
+export const SendEventResponseSchema: GenMessage<SendEventResponse> = /*@__PURE__*/
+  messageDesc(file_delino_sandflow_v1_sandflow, 28);
+
+/**
+ * @generated from message delino.sandflow.v1.WatchRunRequest
+ */
+export type WatchRunRequest = Message<"delino.sandflow.v1.WatchRunRequest"> & {
+  /**
+   * @generated from field: string run_id = 1;
+   */
+  runId: string;
+};
+
+/**
+ * Describes the message delino.sandflow.v1.WatchRunRequest.
+ * Use `create(WatchRunRequestSchema)` to create a new message.
+ */
+export const WatchRunRequestSchema: GenMessage<WatchRunRequest> = /*@__PURE__*/
+  messageDesc(file_delino_sandflow_v1_sandflow, 29);
+
+/**
+ * @generated from message delino.sandflow.v1.Keepalive
+ */
+export type Keepalive = Message<"delino.sandflow.v1.Keepalive"> & {
+};
+
+/**
+ * Describes the message delino.sandflow.v1.Keepalive.
+ * Use `create(KeepaliveSchema)` to create a new message.
+ */
+export const KeepaliveSchema: GenMessage<Keepalive> = /*@__PURE__*/
+  messageDesc(file_delino_sandflow_v1_sandflow, 30);
+
+/**
+ * @generated from message delino.sandflow.v1.WatchRunResponse
+ */
+export type WatchRunResponse = Message<"delino.sandflow.v1.WatchRunResponse"> & {
+  /**
+   * @generated from oneof delino.sandflow.v1.WatchRunResponse.event
+   */
+  event: {
+    /**
+     * @generated from field: delino.sandflow.v1.Keepalive keepalive = 1;
+     */
+    value: Keepalive;
+    case: "keepalive";
+  } | {
+    /**
+     * @generated from field: delino.sandflow.v1.Run run = 2;
+     */
+    value: Run;
+    case: "run";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message delino.sandflow.v1.WatchRunResponse.
+ * Use `create(WatchRunResponseSchema)` to create a new message.
+ */
+export const WatchRunResponseSchema: GenMessage<WatchRunResponse> = /*@__PURE__*/
+  messageDesc(file_delino_sandflow_v1_sandflow, 31);
+
+/**
  * @generated from enum delino.sandflow.v1.Mode
  */
 export enum Mode {
@@ -876,6 +1054,56 @@ export enum Kind {
    * @generated from enum value: KIND_SCRIPT = 7;
    */
   SCRIPT = 7,
+
+  /**
+   * @generated from enum value: KIND_SANDBOX_PROVISION = 8;
+   */
+  SANDBOX_PROVISION = 8,
+
+  /**
+   * @generated from enum value: KIND_SANDBOX_EXEC = 9;
+   */
+  SANDBOX_EXEC = 9,
+
+  /**
+   * @generated from enum value: KIND_SANDBOX_READ_FILE = 10;
+   */
+  SANDBOX_READ_FILE = 10,
+
+  /**
+   * @generated from enum value: KIND_SANDBOX_WRITE_FILE = 11;
+   */
+  SANDBOX_WRITE_FILE = 11,
+
+  /**
+   * @generated from enum value: KIND_SANDBOX_SNAPSHOT = 12;
+   */
+  SANDBOX_SNAPSHOT = 12,
+
+  /**
+   * @generated from enum value: KIND_SANDBOX_PAUSE = 13;
+   */
+  SANDBOX_PAUSE = 13,
+
+  /**
+   * @generated from enum value: KIND_SANDBOX_RESUME = 14;
+   */
+  SANDBOX_RESUME = 14,
+
+  /**
+   * @generated from enum value: KIND_SANDBOX_RELEASE = 15;
+   */
+  SANDBOX_RELEASE = 15,
+
+  /**
+   * @generated from enum value: KIND_DEVICES_LIST = 16;
+   */
+  DEVICES_LIST = 16,
+
+  /**
+   * @generated from enum value: KIND_CREW_SEND = 17;
+   */
+  CREW_SEND = 17,
 }
 
 /**
@@ -936,6 +1164,30 @@ export const ActionSchema: GenEnum<Action> = /*@__PURE__*/
  * @generated from service delino.sandflow.v1.WorkflowService
  */
 export const WorkflowService: GenService<{
+  /**
+   * @generated from rpc delino.sandflow.v1.WorkflowService.SubmitProgram
+   */
+  submitProgram: {
+    methodKind: "unary";
+    input: typeof SubmitProgramRequestSchema;
+    output: typeof SubmitProgramResponseSchema;
+  },
+  /**
+   * @generated from rpc delino.sandflow.v1.WorkflowService.SendEvent
+   */
+  sendEvent: {
+    methodKind: "unary";
+    input: typeof SendEventRequestSchema;
+    output: typeof SendEventResponseSchema;
+  },
+  /**
+   * @generated from rpc delino.sandflow.v1.WorkflowService.WatchRun
+   */
+  watchRun: {
+    methodKind: "server_streaming";
+    input: typeof WatchRunRequestSchema;
+    output: typeof WatchRunResponseSchema;
+  },
   /**
    * @generated from rpc delino.sandflow.v1.WorkflowService.ListRunnerProfiles
    */

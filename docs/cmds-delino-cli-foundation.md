@@ -9,6 +9,7 @@ This contract owns the shared parts of the `delino` command, component `delino-c
 - `cmds/delino/internal/signin`: the sign-in and the access tokens of the services.
 - `cmds/delino/internal/protoview`: the values that the service commands print from protobuf messages: JSON field names, the `key: value` pairs of text mode, enum names and times.
 - `cmds/delino/internal/term`: colors, escaping of untrusted text, the log format and the Unicode list of emoji variation bases that the text tables use to measure cells.
+- `cmds/delino/internal/sandcrewcmd` and `cmds/delino/internal/sandflowcmd`: session and workflow commands. They share flags and output in `sandcmd` and authenticated Connect clients and request types in `sandapi`.
 - `cmds/delino/internal/version`: the release version.
 
 The credential file is in `cmds/internal/credstore` and the Logto device flow is in `internal/logto`. The command uses Apache-2.0 and must not import code from `servers/`.
@@ -29,10 +30,12 @@ The credential file is in `cmds/internal/credstore` and the Logto device flow is
 
 ### Services
 
-| Service   | Contract                                           |
-| --------- | -------------------------------------------------- |
-| `ownsand` | [OwnSand commands](cmds-ownsand-cli-foundation.md) |
-| `sandrun` | [SandRun commands](cmds-sandrun-cli-foundation.md) |
+| Service    | Contract                                           |
+| ---------- | -------------------------------------------------- |
+| `ownsand`  | [OwnSand commands](cmds-ownsand-cli-foundation.md) |
+| `sandrun`  | [SandRun commands](cmds-sandrun-cli-foundation.md) |
+| `sandcrew` | [Agent sessions](#sandcrew-commands)               |
+| `sandflow` | [Workflows and runs](#sandflow-commands)           |
 
 ### Commands
 
@@ -52,13 +55,41 @@ The credential file is in `cmds/internal/credstore` and the Logto device flow is
 - Text output escapes control characters and other non-printable characters of every value that a server or the user supplied.
 - The first interrupt cancels the command. A second interrupt ends the process.
 
+### SandCrew and SandFlow flags
+
+Both groups accept `--org`, `--api-url`, `--output text|json`, `--no-color`, `--verbose` and `--help` before the command or among its arguments. The shared exit statuses apply. Use `SANDCREW_ORG` or `SANDFLOW_ORG` for an organization and `SANDCREW_API_URL` or `SANDFLOW_API_URL` for the HTTP or HTTPS origin. Explicit flags take precedence. The service resource below is the default origin. Each service reads its own saved `organization_id` in `<configuration directory>/<service>/config.json` when both organization overrides are absent. Send the selected `Delino-Organization-Id` on each organization request. Never follow redirects with credentials.
+
+- Text mode escapes keys and values and shows lists as tables or indexed records. JSON mode uses protobuf field names, prints a single record or a page with its cursor, and prints one record per line for watches. Use `--page-token` to continue a paginated list.
+- Both groups support `api-key create --name NAME [--expires-in 30d]`, `api-key list` and `api-key revoke ID`. Use a Logto user for key administration. In text mode, only the new secret goes to stdout and metadata goes to stderr. JSON mode prints one object containing the metadata and `secret`.
+- File and stdin inputs are limited to 1 MiB before service-specific limits. Reads can be interrupted. Commands that accept a retry ID generate a lowercase UUID v7 when omitted. Reuse an ID only for retries of identical input.
+
+### SandCrew commands
+
+The [SandCrew API](protos-sandcrew-api-contract.md) owns the session and credential rules.
+
+- `org list` ignores organization selection. `credential list` and `secret list` show metadata. Use `credential delete ID` and `secret delete ID` to remove entries. Use `credential set --vendor V [--scope user|organization] [--kind api-key|claude-oauth-token|codex-auth-json]` or `secret set --name NAME`. The defaults are user scope and API key. Read private values from stdin (remove a final line ending) or `--value-file PATH` (preserve file bytes). Never take the value as an argument or repeat it in output, logs or diagnostics.
+- `session create --vendor V --os linux|macos|windows --vcpu N --memory MiB --disk GiB` creates a direct OwnSand executor. Choose a matching `--image` (default guest OS), `--snapshot ID` or `--template ID`. Optional flags are `--priority low|normal|high`, `--max-queue-wait DURATION` and `--workspace PATH`. For legacy sessions use `--profile ID` alone as the executor selection.
+- `session attach SANDBOX-ID --vendor V` passes `existing_sandbox_id` for a running sandbox, with an optional `--workspace PATH`. SandCrew does not own that sandbox.
+- Both take `--message TEXT` or stdin, `--label`, `--client-request-id`, `--permission-mode auto-approve|ask|read-only`, `--output-schema-file PATH`, repeatable `--secret ID` and `--fallback-vendor V`. Vendors are `claude-code` and `openai-codex`. A fallback must differ from the primary. Read-only sessions cannot use secrets.
+- `session list` lists sessions. `session get|pause|resume|delete ID` acts on one. `session send ID` accepts `--message` or stdin and `--client-message-id`. `session events ID` reads a transcript page with `--after-sequence` and `--page-size`.
+
+### SandFlow commands
+
+The [SandFlow API](protos-sandflow-api-contract.md) owns workflow revisions and run state.
+
+- `workflow list` and `workflow save --name NAME` list and save definitions. Supply source through `--file PATH` or stdin. Use `--mode typescript|goal`, `--vendor`, `--profile`, `--constraints`, `--allow-delegation`, `--event-name` and `--interval-seconds` as needed. Updates require `--workflow-id` and the current `--revision`.
+- `run submit --name NAME` calls `SubmitProgram` directly with TypeScript from `--file PATH` or stdin, optional `--vendor` and `--profile`. `--wait` follows the returned run with `WatchRun`. `run start WORKFLOW-ID` starts a saved workflow with an optional `--event-name`. Both accept `--input-json` and `--request-id`.
+- `run list WORKFLOW-ID` lists runs. `run get RUN-ID` reads one. `run watch RUN-ID` reports histories, ignores keepalives, reconnects after stream rotation and stops on success or cancellation.
+- `run event RUN-ID --name NAME --value-json JSON` optionally targets `--step-id`. `run intervene RUN-ID --action retry|approve|reject|event|resolve|cancel` takes `--step-id` except for cancellation and `--value-json` for event or resolution. `run cancel RUN-ID` sends the cancel action.
+- `memory list WORKFLOW-ID [--query TEXT]` searches revisions. `memory save WORKFLOW-ID [--revision N]` reads Markdown from `--file PATH` or stdin. Revision zero starts a history. Saving empty Markdown deletes the revision history.
+
 ### Shared MCP server
 
 `delino mcp` serves one client over stdio. It replaces both product-specific commands. Only `search` and `execute` appear in the tool list. Direct calls to individual operations fail. Both tools take one `code` string containing a JavaScript function expression, including an async arrow function. Only the returned JSON reaches the client. Arrays, scalars and null are wrapped in an object under `value`. Use BigInt for integers outside the safe JavaScript range.
 
 - `search` has a local `tools` array of available operation definitions, including their input and output schemas. It cannot call operations.
 - `execute` has `call(name, args = {})`, which runs an operation synchronously and returns its result or throws. An execution can combine up to 32 calls. An error leaves earlier effects in place. A confirmation preview goes directly to the client and prevents further operations in that execution. A form response can resume only the pending operation, once, in the same session within ten minutes. The server keeps up to 16 pending forms.
-- The default `--service all` enables [Gateway](cmds-delino-gateway-contract.md#mcp-server) at `--allow read` and [SandRun](cmds-sandrun-cli-foundation.md#mcp-server) when an organization is selected. Use `--service gateway` or `--service sandrun` to limit discovery and execution to one product. SandRun alone requires an organization. Credentials and authority stay separate. Gateway access levels do not limit SandRun, which can run guest commands and transfer local files.
+- The default `--service all` enables [Gateway](cmds-delino-gateway-contract.md#mcp-server) at `--allow read` and each Sand service with a selected organization. The [Code Mode operations contract](cmds-delino-mcp-foundation.md) defines service filters, origins and organization selection. Credentials and authority stay separate. Gateway access levels do not limit Sand operations, including guest commands and [SandRun local file transfers](cmds-sandrun-cli-foundation.md#mcp-server).
 - `delino mcp install claude-code|codex|opencode` registers a single `delino` entry. It records the executable path, service and target flags and the names of forwarded variables. It stores no credential. The [operator setup rules](cmds-delino-gateway-contract.md#mcp-server) cover backups, preview and undo. Replace manually configured product entries when switching.
 - `cmds/delino/internal/codemode` runs each request in a fresh JavaScript interpreter with dynamic code generation disabled. It exposes no direct host filesystem, environment, network or standard stream access. Limit the server to four concurrent evaluations, 32 MiB of JavaScript heap each, 64 KiB of source, 1 MiB per operation input, operation result and script result, 3 seconds for search and 55 seconds for execution. The caller can cancel earlier. Only explicitly registered operations can access external services. Logs never contain the program or its output.
 
@@ -67,10 +98,12 @@ The credential file is in `cmds/internal/credstore` and the Logto device flow is
 - `delino login` uses the Logto device authorization flow. The program is one Logto native application with device flow and `offline_access`.
 - One sign-in requests every service of this table. The [access token of a service](repository-auth-contract.md#token-validation) is valid for that service only.
 
-| Service   | API resource                    | Scope         | Variable that replaces the sign-in |
-| --------- | ------------------------------- | ------------- | ---------------------------------- |
-| `ownsand` | `https://ownsand.api.delino.io` | `ownsand:use` | `OWNSAND_API_KEY`                  |
-| `sandrun` | `https://sandrun.api.delino.io` | `sandrun:use` | `SANDRUN_API_KEY`                  |
+| Service    | API resource                     | Scope          | Variable that replaces the sign-in |
+| ---------- | -------------------------------- | -------------- | ---------------------------------- |
+| `ownsand`  | `https://ownsand.api.delino.io`  | `ownsand:use`  | `OWNSAND_API_KEY`                  |
+| `sandrun`  | `https://sandrun.api.delino.io`  | `sandrun:use`  | `SANDRUN_API_KEY`                  |
+| `sandcrew` | `https://sandcrew.api.delino.io` | `sandcrew:use` | `SANDCREW_API_KEY`                 |
+| `sandflow` | `https://sandflow.api.delino.io` | `sandflow:use` | `SANDFLOW_API_KEY`                 |
 
 - An interrupt before `delino login` writes `credentials.json` keeps the previous sign-in, removes the new keychain entry and exits with `130`. When the keychain has not answered, the command first waits up to 5 seconds for it. An entry that the keychain stores after the process ended can stay. The command does not revoke its new token: Logto uses one grant for all sign-ins of a browser session to the application, so a revocation could also end the previous sign-in.
 - Logto issues an access token only for a resource that the device authorization named. When a release adds a service, a stored sign-in does not cover it. The commands of that service then tell the user to run `delino login` again; the other services keep working.

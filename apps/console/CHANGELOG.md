@@ -1,5 +1,31 @@
 # @apps/console
 
+## 0.3.3
+
+### Patch Changes
+
+- 66aa327: Keep the latest SandCrew reply visible above a tall draft on short landscape screens.
+- 6c88eac: Adopt shared `delino-ui` components (`AppSidebarContextHeader`, `AppMainSkeleton`, `ListSkeleton`, `EmptyState`, `DataTableRegion`, `DetailItem`, `ShortId`, `SecretDialog`, `CopyValue`, `LanguageSelect`, `DialogContent wide`, `useDialogOpening`, `Button`, and `delino-ui/icons`) across the Console host and product modules.
+- ddbb9dd: Share the request helpers of the Console product modules.
+- 0bfdb59: Tell OwnSand users to link a billing account in Delino Accounts, not in the organization settings.
+- 7cba3d5: Show how to approve a remote device from a phone or computer on the OwnSand Enrollment tokens page. Link to agent installation instructions and explain when to use a token.
+- 01a3031: Add shared platform tabs for shell commands. On the OwnSand Add a device page, select the operating system and architecture to see the setup guide and copy the installation and enrollment commands separately.
+- aaaf751: Show the session owner ID in the SandCrew session list for sessions owned by another member.
+- e06121a: Remove unused Console page header and product loading styles.
+- fd7526d: Show the member count on the Permissions page without a wrong plural, and fix the Japanese and Korean wording about ownership transfer.
+- ec5717e: Show a localized, permission-kind label when a SandCrew permission choice has no display name.
+- bc8a523: Explain the session secret limit and prevent Add secret from opening at capacity.
+- 6ee2c2e: Keep Gateway Cloud installation details usable when reported dates exceed the browser's supported range.
+- ab9b0b4: Replace the separate SandRun and Gateway MCP servers with `delino mcp`. Register one client entry and use `search` and `execute` to discover and combine operations in JavaScript. Remove old manual entries when upgrading.
+- 621c3b3: Expand the desktop `AppShell` and Gateway console layout containers to full viewport width while keeping narrow focused views bounded.
+- Updated dependencies [4579124]
+- Updated dependencies [eaee1cd]
+- Updated dependencies [59dc25b]
+- Updated dependencies [01a3031]
+- Updated dependencies [621c3b3]
+  - delino-ui@0.0.11
+  - @apps/gateway@0.6.3
+
 ## 0.3.2
 
 ### Patch Changes

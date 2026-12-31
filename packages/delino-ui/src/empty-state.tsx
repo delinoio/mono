@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
-
-function joinClassName(base: string, className: string | undefined): string {
-  return className ? `${base} ${className}` : base;
-}
+import { joinClassNames } from "./class-name.ts";
 
 /** Visual container style for an `EmptyState`. */
 export enum EmptyStateVariant {
@@ -34,7 +31,7 @@ export function EmptyState({
   return (
     <div
       data-variant={variant !== EmptyStateVariant.Default ? variant : undefined}
-      className={joinClassName("dui-empty-state", className)}
+      className={joinClassNames("dui-empty-state", className)}
     >
       {icon ? (
         <div className="dui-empty-state-icon" aria-hidden="true">

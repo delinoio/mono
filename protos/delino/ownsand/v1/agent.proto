@@ -203,6 +203,7 @@ message CapabilityReport {
   bool pause_fence_supported = 6;
   HostLoad host_load = 7;
   bool new_work_paused = 8;
+  bool warm_claim_supported = 9;
 }
 
 // State of one sandbox on the device.
@@ -307,6 +308,7 @@ message AgentCommand {
     DeleteSnapshotCommand delete_snapshot = 11;
     WithdrawAgentUpdateCommand withdraw_agent_update = 12;
     FenceResumeCommand fence_resume = 13;
+    ClaimWarmSandboxCommand claim_warm_sandbox = 14;
   }
 }
 
@@ -331,6 +333,15 @@ message CreateSandboxCommand {
   DeviceLimits limits = 11;
   // True when the scheduler allows a memory-state restore attempt.
   bool memory_restore_allowed = 12;
+}
+
+// Reset the lifetime of this exact running revision before exposing it.
+message ClaimWarmSandboxCommand {
+  string sandbox_id = 1;
+  SandboxRevision expected_revision = 2;
+  google.protobuf.Timestamp create_time = 3;
+  google.protobuf.Duration idle_ttl = 4;
+  google.protobuf.Duration max_ttl = 5;
 }
 
 message DeleteSandboxCommand {

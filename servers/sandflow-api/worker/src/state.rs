@@ -26,7 +26,7 @@ pub enum Mode {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     Manager,
     Script,
@@ -35,6 +35,30 @@ pub enum Kind {
     Approval,
     Sleep,
     Event,
+    SandboxProvision,
+    SandboxExec,
+    SandboxReadFile,
+    SandboxWriteFile,
+    SandboxSnapshot,
+    SandboxPause,
+    SandboxResume,
+    SandboxRelease,
+    DevicesList,
+    CrewSend,
+}
+
+impl Kind {
+    pub fn billable(self) -> bool {
+        matches!(
+            self,
+            Self::Command
+                | Self::Agent
+                | Self::CrewSend
+                | Self::SandboxProvision
+                | Self::SandboxExec
+                | Self::SandboxSnapshot
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]

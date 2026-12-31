@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 mod agent;
+mod ownsand;
+
+#[allow(dead_code, clippy::all)]
+mod own {
+    include!(concat!(env!("OUT_DIR"), "/delino.ownsand.v1.rs"));
+}
 mod rpc;
 mod sandbox;
 mod store;
@@ -71,20 +77,23 @@ async fn advance(pool: &PgPool, clients: &rpc::Clients, turn_deadline: Instant) 
             if owner.trim().is_empty()
                 || owner.trim() != owner
                 || owner.contains([',', '\r', '\n'])
-                || [&e.organization_id, &e.runner_profile_id, &step.latest().id]
+                || !e.runner_profile_id.is_empty()
+                    && !uuid::Uuid::parse_str(&e.runner_profile_id)
+                        .is_ok_and(|v| v.get_version_num() == 7)
+                || [&e.organization_id, &step.latest().id]
                     .iter()
                     .any(|id| !uuid::Uuid::parse_str(id).is_ok_and(|v| v.get_version_num() == 7))
             {
                 return Err("Invalid workflow identity or runner profile.".into());
             }
             match step.kind {
-                Kind::Manager | Kind::Agent => {
+                Kind::Manager | Kind::Agent | Kind::CrewSend => {
                     agent::execute(&clients.crew, owner, e, step, deadline).await
                 }
-                Kind::Script | Kind::Command => {
+                Kind::Script | Kind::Command if !e.runner_profile_id.is_empty() => {
                     sandbox::execute(&clients.run, owner, e, step, deadline).await
                 }
-                _ => Err("Unknown operation.".into()),
+                _ => ownsand::execute(&clients.own, owner, e, step, deadline).await,
             }
         }
         .await
@@ -96,9 +105,7 @@ async fn advance(pool: &PgPool, clients: &rpc::Clients, turn_deadline: Instant) 
     for (index, response, ended) in responses {
         claim.execution.run.consume(index, response, ended);
         let step = &claim.execution.run.steps[index];
-        if matches!(step.kind, Kind::Command | Kind::Agent)
-            && step.status == sandflow_worker::Status::Succeeded
-        {
+        if step.kind.billable() && step.status == sandflow_worker::Status::Succeeded {
             completed += 1;
         }
     }

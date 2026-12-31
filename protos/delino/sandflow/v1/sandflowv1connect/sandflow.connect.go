@@ -35,6 +35,15 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// WorkflowServiceSubmitProgramProcedure is the fully-qualified name of the WorkflowService's
+	// SubmitProgram RPC.
+	WorkflowServiceSubmitProgramProcedure = "/delino.sandflow.v1.WorkflowService/SubmitProgram"
+	// WorkflowServiceSendEventProcedure is the fully-qualified name of the WorkflowService's SendEvent
+	// RPC.
+	WorkflowServiceSendEventProcedure = "/delino.sandflow.v1.WorkflowService/SendEvent"
+	// WorkflowServiceWatchRunProcedure is the fully-qualified name of the WorkflowService's WatchRun
+	// RPC.
+	WorkflowServiceWatchRunProcedure = "/delino.sandflow.v1.WorkflowService/WatchRun"
 	// WorkflowServiceListRunnerProfilesProcedure is the fully-qualified name of the WorkflowService's
 	// ListRunnerProfiles RPC.
 	WorkflowServiceListRunnerProfilesProcedure = "/delino.sandflow.v1.WorkflowService/ListRunnerProfiles"
@@ -65,6 +74,9 @@ const (
 
 // WorkflowServiceClient is a client for the delino.sandflow.v1.WorkflowService service.
 type WorkflowServiceClient interface {
+	SubmitProgram(context.Context, *connect.Request[v1.SubmitProgramRequest]) (*connect.Response[v1.SubmitProgramResponse], error)
+	SendEvent(context.Context, *connect.Request[v1.SendEventRequest]) (*connect.Response[v1.SendEventResponse], error)
+	WatchRun(context.Context, *connect.Request[v1.WatchRunRequest]) (*connect.ServerStreamForClient[v1.WatchRunResponse], error)
 	ListRunnerProfiles(context.Context, *connect.Request[v1.ListRunnerProfilesRequest]) (*connect.Response[v1.ListRunnerProfilesResponse], error)
 	SaveWorkflow(context.Context, *connect.Request[v1.SaveWorkflowRequest]) (*connect.Response[v1.SaveWorkflowResponse], error)
 	ListWorkflows(context.Context, *connect.Request[v1.ListWorkflowsRequest]) (*connect.Response[v1.ListWorkflowsResponse], error)
@@ -87,6 +99,24 @@ func NewWorkflowServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 	baseURL = strings.TrimRight(baseURL, "/")
 	workflowServiceMethods := v1.File_delino_sandflow_v1_sandflow_proto.Services().ByName("WorkflowService").Methods()
 	return &workflowServiceClient{
+		submitProgram: connect.NewClient[v1.SubmitProgramRequest, v1.SubmitProgramResponse](
+			httpClient,
+			baseURL+WorkflowServiceSubmitProgramProcedure,
+			connect.WithSchema(workflowServiceMethods.ByName("SubmitProgram")),
+			connect.WithClientOptions(opts...),
+		),
+		sendEvent: connect.NewClient[v1.SendEventRequest, v1.SendEventResponse](
+			httpClient,
+			baseURL+WorkflowServiceSendEventProcedure,
+			connect.WithSchema(workflowServiceMethods.ByName("SendEvent")),
+			connect.WithClientOptions(opts...),
+		),
+		watchRun: connect.NewClient[v1.WatchRunRequest, v1.WatchRunResponse](
+			httpClient,
+			baseURL+WorkflowServiceWatchRunProcedure,
+			connect.WithSchema(workflowServiceMethods.ByName("WatchRun")),
+			connect.WithClientOptions(opts...),
+		),
 		listRunnerProfiles: connect.NewClient[v1.ListRunnerProfilesRequest, v1.ListRunnerProfilesResponse](
 			httpClient,
 			baseURL+WorkflowServiceListRunnerProfilesProcedure,
@@ -146,6 +176,9 @@ func NewWorkflowServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 
 // workflowServiceClient implements WorkflowServiceClient.
 type workflowServiceClient struct {
+	submitProgram      *connect.Client[v1.SubmitProgramRequest, v1.SubmitProgramResponse]
+	sendEvent          *connect.Client[v1.SendEventRequest, v1.SendEventResponse]
+	watchRun           *connect.Client[v1.WatchRunRequest, v1.WatchRunResponse]
 	listRunnerProfiles *connect.Client[v1.ListRunnerProfilesRequest, v1.ListRunnerProfilesResponse]
 	saveWorkflow       *connect.Client[v1.SaveWorkflowRequest, v1.SaveWorkflowResponse]
 	listWorkflows      *connect.Client[v1.ListWorkflowsRequest, v1.ListWorkflowsResponse]
@@ -155,6 +188,21 @@ type workflowServiceClient struct {
 	intervene          *connect.Client[v1.InterveneRequest, v1.InterveneResponse]
 	saveMemory         *connect.Client[v1.SaveMemoryRequest, v1.SaveMemoryResponse]
 	listMemory         *connect.Client[v1.ListMemoryRequest, v1.ListMemoryResponse]
+}
+
+// SubmitProgram calls delino.sandflow.v1.WorkflowService.SubmitProgram.
+func (c *workflowServiceClient) SubmitProgram(ctx context.Context, req *connect.Request[v1.SubmitProgramRequest]) (*connect.Response[v1.SubmitProgramResponse], error) {
+	return c.submitProgram.CallUnary(ctx, req)
+}
+
+// SendEvent calls delino.sandflow.v1.WorkflowService.SendEvent.
+func (c *workflowServiceClient) SendEvent(ctx context.Context, req *connect.Request[v1.SendEventRequest]) (*connect.Response[v1.SendEventResponse], error) {
+	return c.sendEvent.CallUnary(ctx, req)
+}
+
+// WatchRun calls delino.sandflow.v1.WorkflowService.WatchRun.
+func (c *workflowServiceClient) WatchRun(ctx context.Context, req *connect.Request[v1.WatchRunRequest]) (*connect.ServerStreamForClient[v1.WatchRunResponse], error) {
+	return c.watchRun.CallServerStream(ctx, req)
 }
 
 // ListRunnerProfiles calls delino.sandflow.v1.WorkflowService.ListRunnerProfiles.
@@ -204,6 +252,9 @@ func (c *workflowServiceClient) ListMemory(ctx context.Context, req *connect.Req
 
 // WorkflowServiceHandler is an implementation of the delino.sandflow.v1.WorkflowService service.
 type WorkflowServiceHandler interface {
+	SubmitProgram(context.Context, *connect.Request[v1.SubmitProgramRequest]) (*connect.Response[v1.SubmitProgramResponse], error)
+	SendEvent(context.Context, *connect.Request[v1.SendEventRequest]) (*connect.Response[v1.SendEventResponse], error)
+	WatchRun(context.Context, *connect.Request[v1.WatchRunRequest], *connect.ServerStream[v1.WatchRunResponse]) error
 	ListRunnerProfiles(context.Context, *connect.Request[v1.ListRunnerProfilesRequest]) (*connect.Response[v1.ListRunnerProfilesResponse], error)
 	SaveWorkflow(context.Context, *connect.Request[v1.SaveWorkflowRequest]) (*connect.Response[v1.SaveWorkflowResponse], error)
 	ListWorkflows(context.Context, *connect.Request[v1.ListWorkflowsRequest]) (*connect.Response[v1.ListWorkflowsResponse], error)
@@ -222,6 +273,24 @@ type WorkflowServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewWorkflowServiceHandler(svc WorkflowServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	workflowServiceMethods := v1.File_delino_sandflow_v1_sandflow_proto.Services().ByName("WorkflowService").Methods()
+	workflowServiceSubmitProgramHandler := connect.NewUnaryHandler(
+		WorkflowServiceSubmitProgramProcedure,
+		svc.SubmitProgram,
+		connect.WithSchema(workflowServiceMethods.ByName("SubmitProgram")),
+		connect.WithHandlerOptions(opts...),
+	)
+	workflowServiceSendEventHandler := connect.NewUnaryHandler(
+		WorkflowServiceSendEventProcedure,
+		svc.SendEvent,
+		connect.WithSchema(workflowServiceMethods.ByName("SendEvent")),
+		connect.WithHandlerOptions(opts...),
+	)
+	workflowServiceWatchRunHandler := connect.NewServerStreamHandler(
+		WorkflowServiceWatchRunProcedure,
+		svc.WatchRun,
+		connect.WithSchema(workflowServiceMethods.ByName("WatchRun")),
+		connect.WithHandlerOptions(opts...),
+	)
 	workflowServiceListRunnerProfilesHandler := connect.NewUnaryHandler(
 		WorkflowServiceListRunnerProfilesProcedure,
 		svc.ListRunnerProfiles,
@@ -278,6 +347,12 @@ func NewWorkflowServiceHandler(svc WorkflowServiceHandler, opts ...connect.Handl
 	)
 	return "/delino.sandflow.v1.WorkflowService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case WorkflowServiceSubmitProgramProcedure:
+			workflowServiceSubmitProgramHandler.ServeHTTP(w, r)
+		case WorkflowServiceSendEventProcedure:
+			workflowServiceSendEventHandler.ServeHTTP(w, r)
+		case WorkflowServiceWatchRunProcedure:
+			workflowServiceWatchRunHandler.ServeHTTP(w, r)
 		case WorkflowServiceListRunnerProfilesProcedure:
 			workflowServiceListRunnerProfilesHandler.ServeHTTP(w, r)
 		case WorkflowServiceSaveWorkflowProcedure:
@@ -304,6 +379,18 @@ func NewWorkflowServiceHandler(svc WorkflowServiceHandler, opts ...connect.Handl
 
 // UnimplementedWorkflowServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedWorkflowServiceHandler struct{}
+
+func (UnimplementedWorkflowServiceHandler) SubmitProgram(context.Context, *connect.Request[v1.SubmitProgramRequest]) (*connect.Response[v1.SubmitProgramResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.sandflow.v1.WorkflowService.SubmitProgram is not implemented"))
+}
+
+func (UnimplementedWorkflowServiceHandler) SendEvent(context.Context, *connect.Request[v1.SendEventRequest]) (*connect.Response[v1.SendEventResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.sandflow.v1.WorkflowService.SendEvent is not implemented"))
+}
+
+func (UnimplementedWorkflowServiceHandler) WatchRun(context.Context, *connect.Request[v1.WatchRunRequest], *connect.ServerStream[v1.WatchRunResponse]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("delino.sandflow.v1.WorkflowService.WatchRun is not implemented"))
+}
 
 func (UnimplementedWorkflowServiceHandler) ListRunnerProfiles(context.Context, *connect.Request[v1.ListRunnerProfilesRequest]) (*connect.Response[v1.ListRunnerProfilesResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.sandflow.v1.WorkflowService.ListRunnerProfiles is not implemented"))

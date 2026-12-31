@@ -7,6 +7,10 @@ package agent
 import (
 	"errors"
 	"testing"
+	"time"
+
+	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/testcp"
@@ -43,6 +47,13 @@ func TestPauseNewWorkSurvivesRestartAndKeepsCurrentWork(t *testing.T) {
 		var ce *sandboxes.CommandError
 		if err := create(a, next); !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
 			t.Fatalf("admitted work while paused: %v", err)
+		}
+		_, err := a.Sandboxes.ClaimWarmSandbox(&ownsandv1.ClaimWarmSandboxCommand{
+			SandboxId: running, ExpectedRevision: a.Sandboxes.Entries()[0].Revision,
+			CreateTime: timestamppb.Now(), IdleTtl: durationpb.New(time.Minute),
+		})
+		if !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+			t.Fatalf("admitted a warm claim while paused: %v", err)
 		}
 	}()
 	a := start()

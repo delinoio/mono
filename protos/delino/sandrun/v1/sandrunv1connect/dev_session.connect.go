@@ -71,6 +71,8 @@ const (
 )
 
 // DevSessionServiceClient is a client for the delino.sandrun.v1.DevSessionService service.
+//
+// Deprecated: do not use.
 type DevSessionServiceClient interface {
 	// List the DEV_SESSION runner profiles.
 	ListDevSessionProfiles(context.Context, *connect.Request[v1.ListDevSessionProfilesRequest]) (*connect.Response[v1.ListDevSessionProfilesResponse], error)
@@ -122,6 +124,8 @@ type DevSessionServiceClient interface {
 //
 // The URL supplied here should be the base URL for the Connect or gRPC server (for example,
 // http://api.acme.com or https://acme.com/grpc).
+//
+// Deprecated: do not use.
 func NewDevSessionServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) DevSessionServiceClient {
 	baseURL = strings.TrimRight(baseURL, "/")
 	devSessionServiceMethods := v1.File_delino_sandrun_v1_dev_session_proto.Services().ByName("DevSessionService").Methods()
@@ -266,6 +270,8 @@ func (c *devSessionServiceClient) WriteDevSessionFile(ctx context.Context, req *
 }
 
 // DevSessionServiceHandler is an implementation of the delino.sandrun.v1.DevSessionService service.
+//
+// Deprecated: do not use.
 type DevSessionServiceHandler interface {
 	// List the DEV_SESSION runner profiles.
 	ListDevSessionProfiles(context.Context, *connect.Request[v1.ListDevSessionProfilesRequest]) (*connect.Response[v1.ListDevSessionProfilesResponse], error)
@@ -315,6 +321,8 @@ type DevSessionServiceHandler interface {
 //
 // By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
 // and JSON codecs. They also support gzip compression.
+//
+// Deprecated: do not use.
 func NewDevSessionServiceHandler(svc DevSessionServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	devSessionServiceMethods := v1.File_delino_sandrun_v1_dev_session_proto.Services().ByName("DevSessionService").Methods()
 	devSessionServiceListDevSessionProfilesHandler := connect.NewUnaryHandler(

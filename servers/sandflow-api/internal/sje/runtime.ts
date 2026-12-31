@@ -66,3 +66,90 @@ function __sandflowNondeterministic() {
 Math.random = __sandflowNondeterministic;
 globalThis.Date = __sandflowNondeterministic;
 console.log = () => {};
+
+const sand = {
+  devices(options) {
+    return __sandflowCall("devices_list", "sand.devices", {}, options);
+  },
+  provision(spec, options) {
+    return __sandflowCall("sandbox_provision", "sand.provision", spec, options);
+  },
+  exec(sandboxId, argv, execOptions = {}, options) {
+    return __sandflowCall(
+      "sandbox_exec",
+      "sand.exec",
+      { ...execOptions, sandboxId, argv },
+      options,
+    );
+  },
+  readFile(sandboxId, path, options) {
+    return __sandflowCall(
+      "sandbox_read_file",
+      "sand.readFile",
+      { sandboxId, path },
+      options,
+    );
+  },
+  writeFile(sandboxId, path, content, fileOptions = {}, options) {
+    return __sandflowCall(
+      "sandbox_write_file",
+      "sand.writeFile",
+      { ...fileOptions, sandboxId, path, content },
+      options,
+    );
+  },
+  snapshot(sandboxId, options) {
+    return __sandflowCall(
+      "sandbox_snapshot",
+      "sand.snapshot",
+      { sandboxId },
+      options,
+    );
+  },
+  pause(sandboxId, options) {
+    return __sandflowCall(
+      "sandbox_pause",
+      "sand.pause",
+      { sandboxId },
+      options,
+    );
+  },
+  resume(sandboxId, options) {
+    return __sandflowCall(
+      "sandbox_resume",
+      "sand.resume",
+      { sandboxId },
+      options,
+    );
+  },
+  release(sandboxId, options) {
+    return __sandflowCall(
+      "sandbox_release",
+      "sand.release",
+      { sandboxId },
+      options,
+    );
+  },
+};
+
+const crew = {
+  run(spec, options) {
+    return __sandflowCall(
+      "agent",
+      spec.label || "crew.run",
+      { ...spec, crew: true },
+      options,
+    );
+  },
+  attach(sandboxId, spec, options) {
+    return crew.run({ ...spec, existingSandboxId: sandboxId }, options);
+  },
+  send(sessionId, text, options) {
+    return __sandflowCall(
+      "crew_send",
+      "crew.send",
+      { sessionId, text },
+      options,
+    );
+  },
+};

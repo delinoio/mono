@@ -197,13 +197,44 @@ func TestCreateSandboxRequestWithoutMaxTTL(t *testing.T) {
 	}
 }
 
+func TestQueuedCreateAndWait(t *testing.T) {
+	t.Parallel()
+	p := validParams()
+	p.MaxQueueWait, p.Priority = 24*time.Hour, ownsandv1.SandboxPriority_SANDBOX_PRIORITY_HIGH
+	req := p.request(mustID(t), mustID(t))
+	if req.GetPriority() != p.Priority || req.GetMaxQueueWait().AsDuration() != p.MaxQueueWait {
+		t.Fatal(req)
+	}
+	cp := newFakeCP(t)
+	reads := 0
+	cp.onGetSandbox = func(sb *ownsandv1.Sandbox) {
+		reads++
+		if reads == 1 {
+			sb.State = ownsandv1.SandboxState_SANDBOX_STATE_QUEUED
+		}
+	}
+	sb, err := cp.client(t, TransportRelay).Sandbox("", cp.sandboxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	got, err := sb.WaitStable(ctx)
+	if err != nil || got.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		t.Fatal(got, err)
+	}
+}
+
 func TestCreateSandboxValidatesBeforeRequest(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
 	c := cp.client(t, TransportRelay)
 	cases := map[string]func(*CreateSandboxParams){
-		"missing idle ttl": func(p *CreateSandboxParams) { p.IdleTTL = 0 },
-		"negative max ttl": func(p *CreateSandboxParams) { p.MaxTTL = -time.Hour },
+		"invalid priority":     func(p *CreateSandboxParams) { p.Priority = 4 },
+		"negative queue wait":  func(p *CreateSandboxParams) { p.MaxQueueWait = -1 },
+		"excessive queue wait": func(p *CreateSandboxParams) { p.MaxQueueWait = 24*time.Hour + 1 },
+		"missing idle ttl":     func(p *CreateSandboxParams) { p.IdleTTL = 0 },
+		"negative max ttl":     func(p *CreateSandboxParams) { p.MaxTTL = -time.Hour },
 		"idle above 7 days without max": func(p *CreateSandboxParams) {
 			p.IdleTTL, p.MaxTTL = 7*24*time.Hour+time.Nanosecond, 0
 		},

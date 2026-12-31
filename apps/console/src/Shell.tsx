@@ -55,6 +55,7 @@ import {
 } from "./catalog.ts";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import { followConsoleLink, navigateConsole } from "./navigation.ts";
+import { useMediaQuery } from "./shared/use-media-query.ts";
 
 export {
   CreateOrganizationDialog,
@@ -142,34 +143,6 @@ export function ShieldAlertIcon() {
 
 export function PlusIcon() {
   return <DelinoPlusIcon size={14} />;
-}
-
-export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(() => {
-    if (
-      typeof window === "undefined" ||
-      typeof window.matchMedia !== "function"
-    ) {
-      return false;
-    }
-    return window.matchMedia(query).matches;
-  });
-
-  useEffect(() => {
-    if (
-      typeof window === "undefined" ||
-      typeof window.matchMedia !== "function"
-    ) {
-      return;
-    }
-    const list = window.matchMedia(query);
-    const update = () => setMatches(list.matches);
-    update();
-    list.addEventListener("change", update);
-    return () => list.removeEventListener("change", update);
-  }, [query]);
-
-  return matches;
 }
 
 export function MoreHorizontalIcon() {

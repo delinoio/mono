@@ -13,7 +13,7 @@ import (
 func TestSandboxListValidatesStateBeforeSetup(t *testing.T) {
 	t.Parallel()
 
-	const wantUsage = "--state must be creating, running, paused, deleting, deleted, failed or unreachable"
+	const wantUsage = "--state must be queued, creating, running, paused, deleting, deleted, failed or unreachable"
 
 	for _, tc := range []struct {
 		name string
@@ -59,6 +59,7 @@ func TestSandboxListSendsStateFilter(t *testing.T) {
 		args []string
 		want *ownsandv1.SandboxState
 	}{
+		{name: "queued", args: []string{"--state", "queued"}, want: ptr(ownsandv1.SandboxState_SANDBOX_STATE_QUEUED)},
 		{name: "running", args: []string{"--state", "running"}, want: ptr(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)},
 		{name: "upper case", args: []string{"--state", "PAUSED"}, want: ptr(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)},
 		{name: "no filter", args: nil, want: nil},

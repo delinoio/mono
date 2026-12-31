@@ -10,6 +10,7 @@
     "port": 8080,
     "upstreamProtocol": "h2c",
     "needs": [
+      "@servers/ownsand-api",
       "@servers/sandrun-api",
       "@servers/sandcrew-api"
     ]

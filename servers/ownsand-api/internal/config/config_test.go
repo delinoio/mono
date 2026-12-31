@@ -1163,3 +1163,24 @@ func TestRequiredAccountsSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestDelegatedClientIDs(t *testing.T) {
+	v := minimal()
+	cfg, err := Load(env(v))
+	if err != nil || len(cfg.ActForUserClientIDs) != 0 {
+		t.Fatal("delegation should default to off", err)
+	}
+	v[EnvSandCrewClientID] = "crew"
+	v[EnvSandFlowClientID] = "flow"
+	v[EnvActForUserClientIDs] = "one, two"
+	cfg, err = Load(env(v))
+	if err != nil || !slices.Equal(cfg.ActForUserClientIDs, []string{"crew", "flow", "one", "two"}) {
+		t.Fatal(cfg.ActForUserClientIDs, err)
+	}
+	for _, bad := range []string{"sandrun", "ownsand", "a,,b", "a b"} {
+		v[EnvActForUserClientIDs] = bad
+		if _, err := Load(env(v)); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+}

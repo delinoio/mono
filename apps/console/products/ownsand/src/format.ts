@@ -53,6 +53,7 @@ export const labels = {
   } satisfies Record<Role, MessageKey>,
   sandboxState: {
     [SandboxState.UNSPECIFIED]: "labels.sandboxState.unspecified",
+    [SandboxState.QUEUED]: "labels.sandboxState.queued",
     [SandboxState.CREATING]: "labels.sandboxState.creating",
     [SandboxState.RUNNING]: "labels.sandboxState.running",
     [SandboxState.PAUSED]: "labels.sandboxState.paused",
@@ -72,6 +73,8 @@ export const labels = {
     [SandboxEndReason.CREATE_FAILED]: "labels.endReason.createFailed",
     [SandboxEndReason.LOST_ON_DEVICE]: "labels.endReason.lostOnDevice",
     [SandboxEndReason.RESTORE_FAILED]: "labels.endReason.restoreFailed",
+    [SandboxEndReason.QUEUE_EXPIRED]: "labels.endReason.queueExpired",
+    [SandboxEndReason.CANCELED]: "labels.endReason.canceled",
   } satisfies Record<SandboxEndReason, MessageKey>,
   restorePath: {
     [SandboxRestorePath.UNSPECIFIED]: "labels.restorePath.unspecified",
@@ -182,6 +185,7 @@ export const labels = {
    */
   sandboxStateLastKnown: {
     [SandboxState.UNSPECIFIED]: "labels.sandboxStateLastKnown.unspecified",
+    [SandboxState.QUEUED]: "labels.sandboxStateLastKnown.queued",
     [SandboxState.CREATING]: "labels.sandboxStateLastKnown.creating",
     [SandboxState.RUNNING]: "labels.sandboxStateLastKnown.running",
     [SandboxState.PAUSED]: "labels.sandboxStateLastKnown.paused",

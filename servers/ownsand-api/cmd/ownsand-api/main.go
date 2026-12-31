@@ -165,9 +165,10 @@ func run() (runErr error) {
 	directory := productaccess.New(cfg.Accounts.APIOrigin, cfg.Accounts.TokenEndpoint, cfg.Accounts.ClientID, cfg.Accounts.ClientSecret, accountsv1.Product_PRODUCT_OWNSAND)
 	a, err := app.New(app.Options{
 		Directory: directory, SandRunClientID: cfg.SandRunClientID,
-		DB:                database,
-		SyncAgentReleases: useTestReleaseCatalog != "1",
-		Logger:            logger,
+		ActForUserClientIDs: cfg.ActForUserClientIDs,
+		DB:                  database,
+		SyncAgentReleases:   useTestReleaseCatalog != "1",
+		Logger:              logger,
 		Logto: auth.NewLogtoValidator(auth.LogtoConfig{
 			Issuer:   cfg.LogtoIssuer,
 			Audience: cfg.LogtoAudience,

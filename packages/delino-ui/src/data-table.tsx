@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type * as React from "react";
-
-function joinClassName(base: string, className: string | undefined): string {
-  return className ? `${base} ${className}` : base;
-}
+import { joinClassNames } from "./class-name.ts";
 
 export type DataTableRegionProps = React.ComponentProps<"div">;
 
@@ -21,7 +18,7 @@ export function DataTableRegion({
     <div
       role={role}
       tabIndex={tabIndex}
-      className={joinClassName("dui-table-region", className)}
+      className={joinClassNames("dui-table-region", className)}
       {...props}
     />
   );
@@ -31,5 +28,7 @@ export type DataTableProps = React.ComponentProps<"table">;
 
 /** Styled data table for use inside `DataTableRegion`. */
 export function DataTable({ className, ...props }: DataTableProps) {
-  return <table className={joinClassName("dui-table", className)} {...props} />;
+  return (
+    <table className={joinClassNames("dui-table", className)} {...props} />
+  );
 }

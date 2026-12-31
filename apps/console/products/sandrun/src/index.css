@@ -1078,27 +1078,6 @@ h2 {
   margin-top: 16px;
 }
 
-.secret {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 16px 0;
-}
-
-.secret-label {
-  font-size: 0.875rem;
-  color: var(--dui-color-text-muted);
-}
-
-.secret-value {
-  display: block;
-  padding: 12px 14px;
-  border-radius: var(--dui-radius-control, 8px);
-  background: var(--dui-color-neutral);
-  overflow-wrap: anywhere;
-  user-select: all;
-}
-
 .id {
   white-space: nowrap;
 }
@@ -1110,10 +1089,6 @@ h2 {
 
 .short-id summary {
   cursor: pointer;
-}
-
-.short-id-full {
-  overflow-wrap: anywhere;
 }
 
 /* A full Logto client ID has no break points, so it wraps anywhere. */

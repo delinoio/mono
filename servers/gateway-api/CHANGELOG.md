@@ -1,5 +1,11 @@
 # @servers/gateway-api
 
+## 0.9.1
+
+### Patch Changes
+
+- ab9b0b4: Replace the separate SandRun and Gateway MCP servers with `delino mcp`. Register one client entry and use `search` and `execute` to discover and combine operations in JavaScript. Remove old manual entries when upgrading.
+
 ## 0.9.0
 
 ### Minor Changes

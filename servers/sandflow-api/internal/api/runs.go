@@ -38,13 +38,23 @@ var statuses = map[engine.Status]v1.Status{
 	engine.StatusCancelled: v1.Status_STATUS_CANCELLED,
 }
 var kinds = map[engine.Kind]v1.Kind{
-	engine.KindScript:   v1.Kind_KIND_SCRIPT,
-	engine.KindAgent:    v1.Kind_KIND_AGENT,
-	engine.KindCommand:  v1.Kind_KIND_COMMAND,
-	engine.KindManager:  v1.Kind_KIND_MANAGER,
-	engine.KindSleep:    v1.Kind_KIND_SLEEP,
-	engine.KindEvent:    v1.Kind_KIND_EVENT,
-	engine.KindApproval: v1.Kind_KIND_APPROVAL,
+	engine.KindSandboxProvision: v1.Kind_KIND_SANDBOX_PROVISION,
+	engine.KindSandboxExec:      v1.Kind_KIND_SANDBOX_EXEC,
+	engine.KindSandboxReadFile:  v1.Kind_KIND_SANDBOX_READ_FILE,
+	engine.KindSandboxWriteFile: v1.Kind_KIND_SANDBOX_WRITE_FILE,
+	engine.KindSandboxSnapshot:  v1.Kind_KIND_SANDBOX_SNAPSHOT,
+	engine.KindSandboxPause:     v1.Kind_KIND_SANDBOX_PAUSE,
+	engine.KindSandboxResume:    v1.Kind_KIND_SANDBOX_RESUME,
+	engine.KindSandboxRelease:   v1.Kind_KIND_SANDBOX_RELEASE,
+	engine.KindDevicesList:      v1.Kind_KIND_DEVICES_LIST,
+	engine.KindCrewSend:         v1.Kind_KIND_CREW_SEND,
+	engine.KindScript:           v1.Kind_KIND_SCRIPT,
+	engine.KindAgent:            v1.Kind_KIND_AGENT,
+	engine.KindCommand:          v1.Kind_KIND_COMMAND,
+	engine.KindManager:          v1.Kind_KIND_MANAGER,
+	engine.KindSleep:            v1.Kind_KIND_SLEEP,
+	engine.KindEvent:            v1.Kind_KIND_EVENT,
+	engine.KindApproval:         v1.Kind_KIND_APPROVAL,
 }
 var actions = map[v1.Action]engine.Action{
 	v1.Action_ACTION_RESOLVE: engine.ActionResolve,
@@ -276,12 +286,22 @@ func (s *Service) Intervene(ctx context.Context, r *connect.Request[v1.Intervene
 	if !ok || !validID(m.RunId) || len(m.ValueJson) > 64<<10 {
 		return nil, invalid("invalid action, run or value")
 	}
+	run, err := s.updateRun(ctx, m.RunId, func(run *engine.Run) error {
+		return run.Intervene(action, m.StepId, json.RawMessage(m.ValueJson), time.Now().UTC())
+	})
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&v1.InterveneResponse{Run: run}), nil
+}
+
+func (s *Service) updateRun(ctx context.Context, runID string, apply func(*engine.Run) error) (*v1.Run, error) {
 	var e execution
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		var raw []byte
 		var leased bool
 		err := tx.QueryRow(ctx, `SELECT state,coalesce(lease_until>clock_timestamp(),false) FROM runs JOIN workflows USING(workflow_id)
-  WHERE owner_id=$1 AND run_id=$2 AND membership_id = $3::uuid FOR UPDATE OF runs`, owner(ctx), m.RunId, membership(ctx)).Scan(&raw, &leased)
+  WHERE owner_id=$1 AND run_id=$2 AND membership_id = $3::uuid FOR UPDATE OF runs`, owner(ctx), runID, membership(ctx)).Scan(&raw, &leased)
 		if err != nil {
 			return err
 		}
@@ -294,7 +314,7 @@ func (s *Service) Intervene(ctx context.Context, r *connect.Request[v1.Intervene
 		if err := json.Unmarshal(raw, &e); err != nil {
 			return err
 		}
-		if err := e.Run.Intervene(action, m.StepId, json.RawMessage(m.ValueJson), time.Now().UTC()); err != nil {
+		if err := apply(e.Run); err != nil {
 			return rpcError(connect.CodeFailedPrecondition, "operation does not match the current step")
 		}
 		return save(ctx, tx, e)
@@ -302,7 +322,7 @@ func (s *Service) Intervene(ctx context.Context, r *connect.Request[v1.Intervene
 	if err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&v1.InterveneResponse{Run: e.history()}), nil
+	return e.history(), nil
 }
 
 // The caller has locked this run and checked its lease or established that

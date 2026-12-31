@@ -237,6 +237,23 @@ func TestLogtoValidator(t *testing.T) {
 	if _, err := v.Validate(ctx, raw); err == nil {
 		t.Fatal("machine token accepted for direct access")
 	}
+	if _, err := v.ValidateDelegated(ctx, raw); err == nil {
+		t.Fatal("accepted managed scope for delegation")
+	}
+	if _, err := v.ValidateDelegated(ctx, f.sign(t, "at+jwt", base())); !errors.Is(err, ErrUserToken) {
+		t.Fatal(err)
+	}
+	machine["scope"] = "openid " + DelegatedScope
+	if client, err := v.ValidateDelegated(ctx, f.sign(t, "at+jwt", machine)); err != nil || client != "app-1" {
+		t.Fatal(client, err)
+	}
+	wrongAudience := base()
+	wrongAudience["sub"] = "app-1"
+	wrongAudience["scope"] = DelegatedScope
+	wrongAudience["aud"] = "https://sandrun.api.delino.io"
+	if _, err := v.ValidateDelegated(ctx, f.sign(t, "at+jwt", wrongAudience)); err == nil {
+		t.Fatal("accepted another audience")
+	}
 	machine["scope"] = RequiredScope
 	if err := v.ValidateManaged(ctx, f.sign(t, "at+jwt", machine), "app-1"); err == nil {
 		t.Fatal("user scope accepted as machine")

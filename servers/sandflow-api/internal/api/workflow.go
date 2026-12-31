@@ -43,13 +43,13 @@ func validateWorkflow(w *v1.Workflow) error {
 	if w.Mode != v1.Mode_MODE_TYPESCRIPT && w.Mode != v1.Mode_MODE_GOAL {
 		return invalid("choose a workflow mode")
 	}
-	if w.Vendor != v1.Vendor_VENDOR_CLAUDE_CODE && w.Vendor != v1.Vendor_VENDOR_OPENAI_CODEX {
+	if !(w.Mode == v1.Mode_MODE_TYPESCRIPT && w.Vendor == v1.Vendor_VENDOR_UNSPECIFIED) && w.Vendor != v1.Vendor_VENDOR_CLAUDE_CODE && w.Vendor != v1.Vendor_VENDOR_OPENAI_CODEX {
 		return invalid("choose an agent vendor")
 	}
 	if w.IntervalSeconds != 0 && (w.IntervalSeconds < 60 || w.IntervalSeconds > 365*24*3600) {
 		return invalid("interval must be between one minute and one year")
 	}
-	if !validID(w.OrganizationId) || !validID(w.RunnerProfileId) {
+	if !validID(w.OrganizationId) || w.RunnerProfileId != "" && !validID(w.RunnerProfileId) {
 		return invalid("invalid organization or runner profile")
 	}
 	if w.WorkflowId != "" && !validID(w.WorkflowId) {
@@ -63,7 +63,7 @@ func lockWorkflow(ctx context.Context, tx pgx.Tx, id string) (*v1.Workflow, erro
 		return nil, invalid("invalid workflow ID")
 	}
 	var raw []byte
-	if err := tx.QueryRow(ctx, "SELECT definition FROM workflows WHERE owner_id=$1 AND workflow_id=$2 AND membership_id = $3::uuid FOR UPDATE", owner(ctx), id, membership(ctx)).Scan(&raw); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT definition FROM workflows WHERE inline_request_id IS NULL AND owner_id=$1 AND workflow_id=$2 AND membership_id = $3::uuid FOR UPDATE", owner(ctx), id, membership(ctx)).Scan(&raw); err != nil {
 		return nil, err
 	}
 	w := new(v1.Workflow)
@@ -129,7 +129,7 @@ func (s *Service) ListWorkflows(ctx context.Context, r *connect.Request[v1.ListW
 		return nil, err
 	}
 	rows, err := s.DB.Pool.Query(ctx, `SELECT definition FROM workflows
- WHERE owner_id=$1 AND ($2::uuid IS NULL OR workflow_id<$2) AND membership_id = $4::uuid
+ WHERE inline_request_id IS NULL AND owner_id=$1 AND ($2::uuid IS NULL OR workflow_id<$2) AND membership_id = $4::uuid
  ORDER BY workflow_id DESC LIMIT $3`, owner(ctx), cursor, pageSize+1, membership(ctx))
 	if err != nil {
 		return nil, err

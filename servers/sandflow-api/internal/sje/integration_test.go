@@ -151,3 +151,26 @@ func TestSJEFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestSJEHandlesAndOptions(t *testing.T) {
+	entries := evaluate(t, `async function run() {
+        await Promise.all([
+            sand.devices(),sand.provision({baseImage:"linux"}),sand.exec("box",["echo"],{env:{K:"value"}},{group:"work"}),
+            sand.readFile("box","/a"),sand.writeFile("box","/a","hello"),sand.snapshot("box"),
+            sand.pause("box"),sand.resume("box"),sand.release("box"),
+            crew.run({vendor:"openai_codex",prompt:"go"}),crew.attach("box",{prompt:"go"}),crew.send("session","more")
+        ])
+    }`, []outcome{})
+	want := []string{"devices_list", "sandbox_provision", "sandbox_exec", "sandbox_read_file", "sandbox_write_file", "sandbox_snapshot", "sandbox_pause", "sandbox_resume", "sandbox_release", "agent", "agent", "crew_send"}
+	if len(entries) != len(want) {
+		t.Fatalf("journal length: %d", len(entries))
+	}
+	for i, kind := range want {
+		if entries[i].Step.Ordinal != i+1 || entries[i].Step.Kind != kind {
+			t.Fatalf("unexpected operation %d", i)
+		}
+	}
+	if entries[2].Step.Group != "work" || !strings.Contains(string(entries[10].Step.Payload), `"existingSandboxId":"box"`) {
+		t.Fatal("lost group or sandbox binding")
+	}
+}

@@ -618,3 +618,75 @@ fn missing_executor_output_cannot_complete_a_paid_step() {
         assert!(run.steps[1].result.is_none());
     }
 }
+
+#[test]
+fn native_replay_checks_nested_values_and_manager_boundaries() {
+    let mut run = fresh(Mode::Typescript);
+    let op = json!({"kind":"sandbox_provision","name":"guest","ordinal":1,"payload":{"labels":{"a":"b"},"placement":{"arch":"arm64"}}});
+    let line = format!("sandflow:{}", json!({"step":op}));
+    let decision = replay::decode(&run, line.as_bytes()).unwrap();
+    consume(
+        &mut run,
+        0,
+        Response {
+            output: Some(decision),
+            ..Default::default()
+        },
+    );
+    consume(
+        &mut run,
+        1,
+        Response {
+            output: Some(encode(json!({"sandboxId":"guest"}))),
+            ..Default::default()
+        },
+    );
+    let journal = format!("{line}\nsandflow:{{\"output\":null}}");
+    assert!(replay::decode(&run, journal.as_bytes()).is_some());
+    assert!(replay::decode(&run, journal.replace("arm64", "amd64").as_bytes()).is_none());
+    for op in [
+        op,
+        json!({"kind":"agent","name":"work","payload":{"crew":true,"prompt":"test","vendor":"openai_codex"}}),
+    ] {
+        let mut goal = fresh(Mode::Goal);
+        decide(&mut goal, json!({"steps":[op]}));
+        assert_eq!(goal.status, Status::Paused);
+        assert_eq!(goal.steps.len(), 1);
+    }
+    let mut call: Operation = serde_json::from_value(
+        json!({"kind":"devices_list","name":"inventory","ordinal":4096,"payload":{}}),
+    )
+    .unwrap();
+    assert!(call.valid());
+    call.ordinal += 1;
+    assert!(!call.valid());
+}
+
+#[test]
+fn paid_operations_exclude_housekeeping_and_controller_turns() {
+    for kind in [
+        Kind::Command,
+        Kind::Agent,
+        Kind::SandboxExec,
+        Kind::CrewSend,
+        Kind::SandboxProvision,
+        Kind::SandboxSnapshot,
+    ] {
+        assert!(kind.billable());
+    }
+    for kind in [
+        Kind::Script,
+        Kind::Manager,
+        Kind::DevicesList,
+        Kind::SandboxReadFile,
+        Kind::SandboxWriteFile,
+        Kind::SandboxPause,
+        Kind::SandboxResume,
+        Kind::SandboxRelease,
+        Kind::Sleep,
+        Kind::Approval,
+        Kind::Event,
+    ] {
+        assert!(!kind.billable());
+    }
+}

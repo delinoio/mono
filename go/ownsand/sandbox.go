@@ -43,6 +43,10 @@ type CreateSandboxParams struct {
 	// maximum lifetime and ends only by a delete, its idle TTL, the removal of
 	// its device, the deletion of its organization or a failure.
 	MaxTTL time.Duration
+	// Priority defaults to NORMAL. MaxQueueWait enables queueing for up to
+	// 24 hours on a transient placement refusal. Zero requires immediate placement.
+	Priority     ownsandv1.SandboxPriority
+	MaxQueueWait time.Duration
 	// DeviceID pins the sandbox to one device.
 	DeviceID string
 	// HostOS and Arch filter the device. Nil means no filter.
@@ -63,6 +67,7 @@ func (p *CreateSandboxParams) request(org, key string) *ownsandv1.CreateSandboxR
 	req := &ownsandv1.CreateSandboxRequest{
 		OrganizationId: org,
 		IdempotencyKey: key,
+		Priority:       p.Priority,
 		Source:         &ownsandv1.SandboxSource{},
 		Resources: &ownsandv1.Resources{
 			VcpuCount: p.Resources.VCPUCount,
@@ -83,6 +88,9 @@ func (p *CreateSandboxParams) request(org, key string) *ownsandv1.CreateSandboxR
 	}
 	if p.IdleTTL != 0 {
 		req.IdleTtl = durationpb.New(p.IdleTTL)
+	}
+	if p.MaxQueueWait != 0 {
+		req.MaxQueueWait = durationpb.New(p.MaxQueueWait)
 	}
 	if p.MaxTTL != 0 {
 		req.MaxTtl = durationpb.New(p.MaxTTL)
@@ -108,10 +116,35 @@ func (p *CreateSandboxParams) request(org, key string) *ownsandv1.CreateSandboxR
 	return req
 }
 
+// WarmPoolRequest builds a pool with the same source, placement, resources,
+// network and lifetime as a sandbox. Pool scheduling always yields to callers.
+func (p CreateSandboxParams) WarmPoolRequest(name string, target int32) (*ownsandv1.CreateWarmPoolRequest, error) {
+	r := p.request(p.OrganizationID, "")
+	if err := validate.SandboxSource(r.Source); err != nil {
+		return nil, err
+	}
+	if err := validate.Resources(r.Resources); err != nil {
+		return nil, err
+	}
+	if err := validate.Placement(r.Placement); err != nil {
+		return nil, err
+	}
+	if err := validate.TTL(r.IdleTtl, r.MaxTtl); err != nil {
+		return nil, err
+	}
+	if err := validate.Labels(r.Labels); err != nil {
+		return nil, err
+	}
+	if _, err := validate.NetworkMode(r.Network); err != nil {
+		return nil, err
+	}
+	return &ownsandv1.CreateWarmPoolRequest{OrganizationId: r.OrganizationId, Name: name, TargetCount: target, Source: r.Source, Resources: r.Resources, Network: r.Network, Placement: r.Placement, IdleTtl: r.IdleTtl, MaxTtl: r.MaxTtl, Labels: r.Labels}, nil
+}
+
 // CreateSandbox validates the parameters, generates one idempotency key and
 // sends CreateSandbox. It retries a lost response (a transport
 // interruption, unavailable or deadline_exceeded) with the same key for up
-// to 60 seconds. Normally the returned handle holds the sandbox in CREATING.
+// to 60 seconds. Normally the returned handle holds the sandbox in CREATING or QUEUED.
 // A replay of the same idempotency key returns the sandbox in its current
 // state, which can be RUNNING, PAUSED, FAILED or DELETED. So does a create
 // that the control plane ended during reconciliation, before it sent the

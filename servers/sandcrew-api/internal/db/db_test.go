@@ -17,7 +17,7 @@ func TestSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	var count int
-	if err := d.Pool.QueryRow(ctx, "select count(*) from pg_tables where schemaname = current_schema() and tablename <> 'goose_db_version'").Scan(&count); err != nil || count != 19 {
+	if err := d.Pool.QueryRow(ctx, "select count(*) from pg_tables where schemaname = current_schema() and tablename <> 'goose_db_version'").Scan(&count); err != nil || count != 20 {
 		t.Fatalf("tables %d, %v", count, err)
 	}
 	org, id := dbtest.Session(t, d)
