@@ -498,11 +498,21 @@ function Branches({
 }) {
   const { t } = useI18n();
   const groups: Branch[][] = [];
+  const byGroup = new Map<string, Branch[]>();
   for (const node of nodes) {
-    const last = groups.at(-1);
-    if (last && node.step.groupId && last[0].step.groupId === node.step.groupId)
-      last.push(node);
-    else groups.push([node]);
+    const { groupId } = node.step;
+    if (groupId) {
+      const existing = byGroup.get(groupId);
+      if (existing) {
+        existing.push(node);
+        continue;
+      }
+      const group = [node];
+      byGroup.set(groupId, group);
+      groups.push(group);
+    } else {
+      groups.push([node]);
+    }
   }
   return (
     <ol className="steps">

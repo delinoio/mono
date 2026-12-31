@@ -283,6 +283,7 @@
   "devSessions.deleteDialog.confirm": "Entwicklungssitzung löschen",
   "runners.title": "Runner",
   "runners.description": "Jeder Runner ist eine OwnSand-Sandbox und bearbeitet höchstens eine Anfrage. SandRun löscht die Sandbox, sobald die Arbeit beendet ist.",
+  "runners.deviceNamesLoadFailed": "Gerätenamen konnten nicht geladen werden.",
   "runners.filter.showEnded": "Beendete Runner anzeigen",
   "runners.loading": "Runner werden geladen",
   "runners.empty.title": "Keine passenden Runner",
