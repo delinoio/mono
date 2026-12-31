@@ -58,7 +58,14 @@ import {
   test,
 } from "@rstest/core";
 import { QueryClient } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
@@ -412,6 +419,17 @@ describe.each(LANGUAGES)(
         `· ${unknown} ·`,
       );
       expect(first!.textContent).toContain(unknownPriority);
+
+      // Copy ID, Edit and Delete are the card actions.
+      await act(async () => {
+        fireEvent.click(within(first!).getAllByRole("button")[1]!);
+      });
+      const dialog = await screen.findByRole("dialog");
+      const selects = within(dialog)
+        .getAllByRole("combobox")
+        .map((select) => select.textContent);
+      expect(selects.filter((text) => text === unknown)).toHaveLength(2);
+      expect(selects).not.toContain(String(NEWER));
     });
 
     test("labels member and invitation roles", async () => {

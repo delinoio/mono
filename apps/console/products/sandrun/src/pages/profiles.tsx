@@ -630,6 +630,13 @@ function ProfileDialog({
           onValueChange={(v) => v && setWorkloadKind(Number(v) as WorkloadKind)}
           disabled={!creating}
         >
+          {/* A workload kind from a newer server still needs an option, or
+              the closed select shows its number. */}
+          {!KINDS.includes(values.workloadKind) ? (
+            <SelectOption value={String(values.workloadKind)} disabled>
+              {t(enumLabel(labels.workloadKind, values.workloadKind))}
+            </SelectOption>
+          ) : null}
           {KINDS.map((k) => (
             <SelectOption key={k} value={String(k)}>
               {t(labels.workloadKind[k])}
@@ -755,6 +762,14 @@ function ProfileDialog({
           value={String(values.priority)}
           onValueChange={(v) => v && set("priority", Number(v) as Priority)}
         >
+          {/* A priority from a newer server still needs an option, or the
+              closed select shows its number. */}
+          {!PRIORITIES.includes(values.priority) &&
+          !(creating && values.priority === Priority.UNSPECIFIED) ? (
+            <SelectOption value={String(values.priority)} disabled>
+              {t(enumLabel(labels.priority, values.priority))}
+            </SelectOption>
+          ) : null}
           {creating ? (
             // Only CreateRunnerProfile resolves UNSPECIFIED to the default
             // of the workload kind; UpdateRunnerProfile requires a priority.
