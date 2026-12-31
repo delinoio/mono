@@ -13,8 +13,7 @@ configure({
   // every test file of Delino Accounts; a passing wait still ends as soon as
   // its condition is true, and testTimeout in rstest.config.ts stays the
   // limit of a whole test. A wait that is expected to fail takes the full
-  // 5 s ("a failed setup restores the browser stubs and propagates the
-  // failure" in src/billing-paging.test.tsx). Remove it when the list tests render
-  // fewer rows or finish their waits within 1 s in CI.
+  // 5 s. Remove it when the list tests render fewer rows or finish their
+  // waits within 1 s in CI.
   asyncUtilTimeout: 5_000,
 });
