@@ -272,7 +272,14 @@ export function MemoryPanel({
         className="row"
         onSubmit={(e) => {
           e.preventDefault();
-          setSearch(query.trim());
+          const next = query.trim();
+          if (next !== search) {
+            setSearch(next);
+            return;
+          }
+          // Submitting the active query again reads it again, so a failed
+          // search retries without clearing the field.
+          if (search && !tooLong) void matches.refetch();
         }}
       >
         <input

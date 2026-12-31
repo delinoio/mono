@@ -2908,6 +2908,45 @@ test("reports an over-limit or failed memory search without an empty result", as
   expect(queries).toEqual(["", "absent", "broken", "한".repeat(170)]);
 });
 
+test("retries a failed memory search when the owner submits the same query again", async () => {
+  const revisions = [
+    { revision: 2, markdown: "Current notes" },
+    { revision: 1, markdown: "Prior notes" },
+  ];
+  const queries: string[] = [];
+  let fail = true;
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: ({ query }) => {
+      if (!query) return { memories: revisions };
+      queries.push(query);
+      if (fail) throw new ConnectError("search failed", Code.Internal);
+      return { memories: revisions.filter((m) => m.markdown.includes(query)) };
+    },
+  });
+  await screen.findByDisplayValue("Current notes");
+  const submit = (value: string) => {
+    enter(messages.search, value);
+    fireEvent.submit(
+      screen.getByRole("button", { name: messages.search }).closest("form")!,
+    );
+  };
+  // A failed read shows its error, never an empty result.
+  submit(" Prior ");
+  await screen.findByText(/search failed/);
+  expect(screen.queryByText(messages.empty)).toBeNull();
+  fail = false;
+  // Submitting the same trimmed query again retries the failed read.
+  submit(" Prior ");
+  await screen.findByText("Prior notes", { selector: "pre" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(messages.empty)).toBeNull();
+  // A successful search with no matches stays a result, not a failure.
+  submit("Absent");
+  await screen.findByText(messages.empty);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(queries).toEqual(["Prior", "Prior", "Absent"]);
+});
+
 test("does not start a run with input over 64 KiB of UTF-8", async () => {
   let starts = 0;
   mount(<Workflows organizationId="studio" />, {
