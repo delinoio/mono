@@ -4033,6 +4033,70 @@ describe("new-session draft", () => {
     },
   );
 
+  test.each(["fails", "returns without a session"])(
+    "restores the submitted draft in the reopened untouched form when the request %s",
+    async (outcome) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const held = holdResponse();
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name === "ListSessionSecrets") {
+            return {
+              ...(await base.unary(method, ...rest)),
+              message: create(ListSessionSecretsResponseSchema, {
+                secrets: [],
+              }),
+            } as never;
+          }
+          if (method.name === "CreateSession") {
+            await held.promise;
+            if (outcome === "fails") {
+              throw new ConnectError("invalid_argument", Code.InvalidArgument);
+            }
+            const response = await base.unary(method, ...rest);
+            return {
+              ...response,
+              message: { ...(response.message as object), session: undefined },
+            } as never;
+          }
+          return base.unary(method, ...rest);
+        },
+      };
+      renderConsole(newSessionPath, { transport });
+      await type(await messageField(), "Build");
+      await choose(
+        await screen.findByRole("combobox", { name: "Mode" }),
+        "Plan",
+      );
+      await click(startButton());
+      await click(
+        await screen.findByRole("link", {
+          name: "Add one in your settings",
+        }),
+      );
+      expect(window.location.pathname).toBe(`/orgs/${ACME}/settings`);
+      await back();
+      expect(window.location.pathname).toBe(newSessionPath);
+      expect(value(await messageField())).toBe("");
+
+      await act(async () => {
+        if (outcome === "fails") {
+          held.reject(
+            new ConnectError("invalid_argument", Code.InvalidArgument),
+          );
+        } else {
+          held.resolve();
+        }
+      });
+      await settle();
+      expect(value(await messageField())).toBe("Build");
+      expect(
+        screen.getByRole("combobox", { name: "Mode" }).textContent,
+      ).toContain("Plan");
+    },
+  );
+
   test("keeps a newer draft when an earlier creation fails", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const held = holdResponse();
