@@ -19,7 +19,14 @@ import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   cancelPendingFirstRead,
   invalidateServices,
@@ -308,6 +315,65 @@ function applyConfirmedRevocation(
 }
 
 /**
+ * Whether `element` is something the user is working with. The page body and
+ * an element inside a dialog that has finished closing hold no focus: the UI
+ * SDK removes `data-open` from a dialog when it closes, and a test DOM that
+ * has not yet moved the focus out of the hidden dialog still reports its
+ * button as active.
+ */
+function isHoldingFocus(element: Element | null): boolean {
+  if (element === null || element === document.body || !element.isConnected) {
+    return false;
+  }
+  const popup = element.closest('[role="dialog"], [role="alertdialog"]');
+  return popup === null || popup.hasAttribute("data-open");
+}
+
+/** The first control of a roster row that can take keyboard focus. */
+function firstRowControl(row: Element): HTMLElement | null {
+  const controls = row.querySelectorAll<HTMLElement>(
+    "button, a[href], input, select, textarea, [tabindex]",
+  );
+  for (const control of controls) {
+    if (
+      control.tabIndex >= 0 &&
+      !control.matches(":disabled") &&
+      control.getAttribute("aria-hidden") !== "true" &&
+      control.closest("[inert]") === null
+    ) {
+      return control;
+    }
+  }
+  return null;
+}
+
+/**
+ * The control of the row next to a removed row in a list: the row that takes
+ * the removed row's place first, then the rows after it, then the rows before
+ * it. `fallback` is the target when no remaining row has a control.
+ */
+function adjacentRowControl(
+  list: HTMLElement | null,
+  removedIndex: number,
+  fallback: HTMLElement | null,
+): HTMLElement | null {
+  if (list === null) return fallback;
+  const rows = Array.from(list.children).filter(
+    (child) => child.tagName === "LI",
+  ) as HTMLElement[];
+  const start = Math.max(0, Math.min(removedIndex, rows.length));
+  for (let index = start; index < rows.length; index++) {
+    const control = firstRowControl(rows[index]!);
+    if (control !== null) return control;
+  }
+  for (let index = Math.min(start - 1, rows.length - 1); index >= 0; index--) {
+    const control = firstRowControl(rows[index]!);
+    if (control !== null) return control;
+  }
+  return fallback;
+}
+
+/**
  * The members tab: members and roles, removal, leaving, ownership transfer
  * and email invitations.
  */
@@ -377,6 +443,11 @@ export function MembersSection() {
         entry.billingAccountId === billingAccountId && entry.userId === userId,
     );
   const rowPrefix = useId();
+  const membersListRef = useRef<HTMLUListElement>(null);
+  // The member whose role selector was disabled by a pending role update, and
+  // the member row whose removal a confirmed dialog waits for.
+  const roleFocus = useRef<string | null>(null);
+  const removalFocus = useRef<{ userId: string; index: number } | null>(null);
   const removeMember = useMutation(BillingAccountService.method.removeMember, {
     onSuccess: refresh,
   });
@@ -442,6 +513,51 @@ export function MembersSection() {
     setTransferringId(undefined);
   }
 
+  // A role update disables its selector while the update and the refresh
+  // run, which drops the focus of a browser to the page body. When the
+  // selector is enabled again, return the focus to it unless the user moved
+  // the focus to another control meanwhile.
+  useLayoutEffect(() => {
+    const focusedUserId = roleFocus.current;
+    if (focusedUserId === null) return;
+    const index = members.items.findIndex(
+      (member) => member.userId === focusedUserId,
+    );
+    if (index === -1 || !manageable(members.items[index]!)) {
+      roleFocus.current = null;
+      return;
+    }
+    if (roleUpdatePending(focusedUserId)) return;
+    roleFocus.current = null;
+    if (isHoldingFocus(document.activeElement)) return;
+    const row = membersListRef.current?.children[index];
+    const selector = row?.querySelector<HTMLButtonElement>(
+      'button[role="combobox"]',
+    );
+    if (selector === undefined || selector === null) return;
+    if (selector.matches(":disabled")) return;
+    selector.focus({ preventScroll: true });
+  });
+
+  // A confirmed removal removes the row that opened the dialog while the
+  // dialog closes. The opener is then gone, so the focus falls to the page
+  // body. Move it to the next or previous remaining roster control, or to
+  // the roster itself when no row has one.
+  useLayoutEffect(() => {
+    const request = removalFocus.current;
+    if (request === null) return;
+    if (members.items.some((member) => member.userId === request.userId)) {
+      return;
+    }
+    if (removing !== undefined) return;
+    removalFocus.current = null;
+    if (isHoldingFocus(document.activeElement)) return;
+    const roster = membersListRef.current;
+    adjacentRowControl(roster, request.index, roster)?.focus({
+      preventScroll: true,
+    });
+  });
+
   return (
     <div className="stack">
       <section className="section" aria-label={t("members.title")}>
@@ -464,7 +580,13 @@ export function MembersSection() {
           <ErrorNotice error={members.error} onRetry={members.refetch} />
         ) : (
           <>
-            <ul className="list" role="list" aria-label={t("members.title")}>
+            <ul
+              className="list"
+              role="list"
+              aria-label={t("members.title")}
+              ref={membersListRef}
+              tabIndex={-1}
+            >
               {members.items.map((m, index) => {
                 const self = hasCallerId && m.userId === userId;
                 const nameId = `${rowPrefix}-${index}-name`;
@@ -508,6 +630,7 @@ export function MembersSection() {
                             ) {
                               return;
                             }
+                            roleFocus.current = m.userId;
                             try {
                               await updateRole.mutateAsync({
                                 billingAccountId,
@@ -587,10 +710,14 @@ export function MembersSection() {
         confirmLabel={t("members.removeDialog.confirm")}
         onConfirm={async () => {
           if (removing === undefined) return;
+          const index = members.items.findIndex(
+            (member) => member.userId === removing.userId,
+          );
           await removeMember.mutateAsync({
             billingAccountId,
             userId: removing.userId,
           });
+          removalFocus.current = { userId: removing.userId, index };
         }}
       />
       <ConfirmDialog
@@ -655,6 +782,12 @@ function Invitations() {
   const { lang, t } = i18n;
   const currentI18n = useCurrentI18n(i18n);
   const refresh = () => invalidateServices(queryClient, BillingAccountService);
+  const invitationsSectionRef = useRef<HTMLElement>(null);
+  const invitationsListRef = useRef<HTMLUListElement>(null);
+  // The invitation whose Revoke button started the pending revocation.
+  const revokeFocus = useRef<{ invitationId: string; index: number } | null>(
+    null,
+  );
   const list = useAllPages(
     BillingAccountService.method.listInvitations,
     { billingAccountId },
@@ -794,8 +927,40 @@ function Invitations() {
     setCreating(open);
   };
 
+  // A revoked invitation row disappears while its Revoke button has the
+  // focus, which falls to the page body. Move the focus to the next or
+  // previous remaining Revoke button, or to the Invite button when none
+  // remains.
+  useLayoutEffect(() => {
+    const request = revokeFocus.current;
+    if (request === null) return;
+    if (
+      list.items.some(
+        (invitation) => invitation.invitationId === request.invitationId,
+      )
+    ) {
+      return;
+    }
+    revokeFocus.current = null;
+    if (isHoldingFocus(document.activeElement)) return;
+    const invite = invitationsSectionRef.current?.querySelector<HTMLElement>(
+      ".section-header button",
+    );
+    adjacentRowControl(
+      invitationsListRef.current,
+      request.index,
+      invite !== undefined && invite !== null && !invite.matches(":disabled")
+        ? invite
+        : null,
+    )?.focus({ preventScroll: true });
+  });
+
   return (
-    <section className="section" aria-labelledby="invitations-title">
+    <section
+      className="section"
+      aria-labelledby="invitations-title"
+      ref={invitationsSectionRef}
+    >
       <div className="section-header">
         <h2 id="invitations-title">{t("invitations.title")}</h2>
         <Button
@@ -816,7 +981,12 @@ function Invitations() {
       ) : (
         <>
           {list.items.length > 0 ? (
-            <ul className="list" role="list" aria-label={t("invitations.list")}>
+            <ul
+              className="list"
+              role="list"
+              aria-label={t("invitations.list")}
+              ref={invitationsListRef}
+            >
               {list.items.map((i) => (
                 <li key={i.invitationId} className="list-row">
                   <div className="list-main">
@@ -834,6 +1004,14 @@ function Invitations() {
                     aria-label={`${t("invitations.revoke")} ${i.email}`}
                     pendingAnnouncement={t("common.loading")}
                     onClick={async () => {
+                      const index = list.items.findIndex(
+                        (invitation) =>
+                          invitation.invitationId === i.invitationId,
+                      );
+                      revokeFocus.current = {
+                        invitationId: i.invitationId,
+                        index,
+                      };
                       try {
                         await revoke.mutateAsync({
                           billingAccountId,
@@ -844,6 +1022,11 @@ function Invitations() {
                           currentI18n.current.t("invitations.revoked"),
                         );
                       } catch (error) {
+                        if (
+                          revokeFocus.current?.invitationId === i.invitationId
+                        ) {
+                          revokeFocus.current = null;
+                        }
                         revokeFailure.report(error);
                         if (
                           error instanceof ConnectError &&
