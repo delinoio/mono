@@ -474,6 +474,10 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   const vcpuDraft = useRef<NumberInputDraft>(null);
   const [draft, setDraft] = useState<DeviceLimitsDraft>({});
   const [fieldError, setFieldError] = useState<DeviceLimitError | null>(null);
+  // Whether the text in the vCPU input fails draft validation. The input
+  // keeps such text, and the committed draft stays at the previous valid
+  // value, so the effective limit preview must not use that value.
+  const [vcpuDraftInvalid, setVcpuDraftInvalid] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const device = query.data?.device;
   const showError = query.data === undefined || showsFullError(query);
@@ -512,10 +516,13 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
     !admin &&
     !showError &&
     !pending &&
-    (fieldError !== null || Object.values(draft).some((v) => v !== undefined))
+    (fieldError !== null ||
+      vcpuDraftInvalid ||
+      Object.values(draft).some((v) => v !== undefined))
   ) {
     setDraft({});
     setFieldError(null);
+    setVcpuDraftInvalid(false);
   }
 
   if (query.isPending) return <Loading label={t("device.loading")} />;
@@ -537,7 +544,13 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   const overcommit =
     edits.overcommit ??
     (d.limits ? String(d.limits.vcpuOvercommitPercent || 100) : "100");
-  const effective = effectiveVcpuLimit(vcpu ?? 0, Number(overcommit));
+  // A blank vCPU limit cannot be saved, and a read-only form has no draft to
+  // validate: it always shows the saved limits.
+  const vcpuInvalid = admin && vcpuDraftInvalid;
+  const effective =
+    vcpuInvalid || vcpu === null
+      ? null
+      : effectiveVcpuLimit(vcpu, Number(overcommit));
 
   const errorOf = (field: DeviceLimitField) =>
     fieldError?.field === field
@@ -767,7 +780,8 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
               onInput={() => clearError(DeviceLimitField.Vcpu)}
               draftRef={vcpuDraft}
               preserveBelowMin
-              validateDraftBounds="max"
+              validateDraftBounds
+              onDraftChange={setVcpuDraftInvalid}
               min={0}
               max={MAX_INT32}
               error={errorOf(DeviceLimitField.Vcpu)}
@@ -822,9 +836,13 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
               role="status"
               aria-label={t("device.limits.effective")}
             >
-              {rich("device.limits.effectiveValue", {
-                value: <strong>{formatPlainNumber(effective, lang)}</strong>,
-              })}
+              {effective === null
+                ? t("device.limits.effectiveUnavailable")
+                : rich("device.limits.effectiveValue", {
+                    value: (
+                      <strong>{formatPlainNumber(effective, lang)}</strong>
+                    ),
+                  })}
             </p>
             {admin ? (
               <Button type="submit" disabled={pending}>

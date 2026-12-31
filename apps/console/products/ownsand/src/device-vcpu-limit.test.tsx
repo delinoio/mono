@@ -30,18 +30,20 @@ afterEach(() => {
   toast.dismiss();
 });
 
+const BUILD_BOX_LIMITS = {
+  vcpuCount: 16,
+  memoryMib: 65536n,
+  diskGib: 500n,
+  vcpuOvercommitPercent: 150,
+};
+
 /** A mock control plane whose build box has 16 vCPUs, and that records saves. */
-async function recordingTransport() {
+async function recordingTransport(limits = BUILD_BOX_LIMITS) {
   const mock = createMockTransport();
   await createClient(DeviceService, mock).replaceDeviceLimits({
     organizationId: MOCK_IDS.acme,
     deviceId: MOCK_IDS.buildBox,
-    limits: {
-      vcpuCount: 16,
-      memoryMib: 65536n,
-      diskGib: 500n,
-      vcpuOvercommitPercent: 150,
-    },
+    limits,
   });
   const replaced: DeviceLimitsInput[] = [];
   const transport: Transport = {
@@ -141,5 +143,33 @@ describe("device vCPU limit", () => {
       });
     },
     4 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "the effective vCPU limit preview is unavailable while the visible draft cannot be saved",
+    async () => {
+      const { transport } = await recordingTransport({
+        vcpuCount: 8,
+        memoryMib: 65536n,
+        diskGib: 500n,
+        vcpuOvercommitPercent: 100,
+      });
+      renderConsole(`/orgs/${MOCK_IDS.acme}/devices/${MOCK_IDS.buildBox}`, {
+        transport,
+      });
+      const effective = () =>
+        screen.getByRole("status", { name: "Effective vCPU limit" })
+          .textContent ?? "";
+      await waitFor(() => expect(vcpuInput().value).toBe("8"), WAIT);
+      expect(effective()).toContain("Effective vCPU limit: 8");
+      for (const value of ["-1", "12.5", "2147483648", ""]) {
+        await commit(value);
+        expect(vcpuInput().value).toBe(value);
+        expect(effective()).toContain("Effective vCPU limit: unavailable");
+      }
+      await commit("10");
+      expect(effective()).toContain("Effective vCPU limit: 10");
+    },
+    2 * WAIT.timeout + TEST_SETUP_MS,
   );
 });

@@ -365,6 +365,7 @@
   "device.limits.overcommitValue": "{percent} ({ratio}×)",
   "device.limits.effective": "Limite efetivo de vCPUs",
   "device.limits.effectiveValue": "Limite efetivo de vCPUs: {value}",
+  "device.limits.effectiveUnavailable": "Limite efetivo de vCPUs: indisponível",
   "device.limits.save": "Salvar limites",
   "device.remove.title": "Remover dispositivo",
   "device.remove.description": "Revoga as credenciais do dispositivo e encerra seus sandboxes. Um agente offline exclui seus dados locais se voltar a se conectar em até 1 ano após a remoção. Depois disso, um operador precisa executar ownsand-agent reset --yes na máquina para excluir os dados.",
