@@ -72,6 +72,7 @@ import {
   type Session,
   type TranscriptEvent,
   type WatchSessionResponse,
+  type WatchSessionsResponse,
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { create, isMessage } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
@@ -2496,6 +2497,161 @@ describe("session list", () => {
           delete (document as { visibilityState?: string }).visibilityState;
         }
       }
+    });
+
+    test("keeps a failed Show more and its retry after switching filters", async () => {
+      window.localStorage.setItem("sandcrew.session-filter", "all");
+      const base = createMockTransport({ singleRowListPages: true });
+      const queryClient = testQueryClient();
+      const state = {
+        firstPages: { all: 0, mine: 0 },
+        continuations: [] as string[],
+      };
+      interface ControlledWatch {
+        keepalive: () => void;
+        end: () => void;
+      }
+      const watches: ControlledWatch[] = [];
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name !== "ListSessions")
+            return base.unary(method, ...rest);
+          const input = rest[3] as Partial<ListSessionsRequest>;
+          if (input.pageToken) {
+            state.continuations.push(input.pageToken);
+            throw new ConnectError("continuation failed", Code.Unavailable);
+          }
+          const response = await base.unary(method, ...rest);
+          const page = response.message as ListSessionsResponse;
+          expect(page.sessions.length).toBeGreaterThan(0);
+          state.firstPages[
+            input.owner?.case === "ownedByCaller" ? "mine" : "all"
+          ]++;
+          page.nextPageToken = "next-page";
+          return response;
+        },
+        async stream(method, ...rest) {
+          const response = await base.stream(method, ...rest);
+          if (method.name !== "WatchSessions") return response;
+          const signal = rest[0] as AbortSignal;
+          const frames: WatchSessionsResponse[] = [];
+          let wake: (() => void) | undefined;
+          let ended = false;
+          const wakeGenerator = () => {
+            const next = wake;
+            wake = undefined;
+            next?.();
+          };
+          const abort = () => {
+            ended = true;
+            wakeGenerator();
+          };
+          signal.addEventListener("abort", abort, { once: true });
+          watches.push({
+            keepalive() {
+              frames.push(
+                create(WatchSessionsResponseSchema, {
+                  event: { case: "keepalive", value: {} },
+                }),
+              );
+              wakeGenerator();
+            },
+            end() {
+              ended = true;
+              wakeGenerator();
+            },
+          });
+          const message = (async function* () {
+            try {
+              while (!signal.aborted) {
+                const frame = frames.shift();
+                if (frame !== undefined) {
+                  yield frame;
+                  continue;
+                }
+                if (ended) return;
+                const gate = holdResponse();
+                wake = gate.resolve;
+                await gate.promise;
+              }
+            } finally {
+              signal.removeEventListener("abort", abort);
+            }
+          })();
+          return {
+            ...response,
+            message: message as unknown as typeof response.message,
+          };
+        },
+      };
+      const allKey = createConnectQueryKey({
+        schema: SessionService.method.listSessions,
+        input: { organizationId: ACME },
+        transport,
+        cardinality: "infinite",
+      });
+      const activeWatch = () => {
+        const watch = watches.at(-1);
+        if (watch === undefined) throw new Error("no watch stream is open");
+        return watch;
+      };
+      const idle = () =>
+        waitFor(() => {
+          const queries = queryClient
+            .getQueryCache()
+            .findAll({ queryKey: allKey });
+          expect(queries.length).toBeGreaterThan(0);
+          expect(
+            queries.every((query) => query.state.fetchStatus === "idle"),
+          ).toBe(true);
+        });
+
+      renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
+      await screen.findByRole("button", { name: "Show more" });
+      await waitFor(() => expect(watches).toHaveLength(1));
+      await idle();
+
+      // The first keepalive reconciles the healthy first page.
+      const reconciledBefore = state.firstPages.all;
+      await act(async () => activeWatch().keepalive());
+      await waitFor(() =>
+        expect(state.firstPages.all).toBe(reconciledBefore + 1),
+      );
+      await idle();
+
+      await click(screen.getByRole("button", { name: "Show more" }));
+      await screen.findByRole("button", { name: "Try again" });
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      expect(state.continuations).toEqual(["next-page"]);
+
+      // A clean server rotation reconciles the failed list and keeps the retry.
+      await act(async () => activeWatch().end());
+      await waitFor(() => expect(watches).toHaveLength(2), { timeout: 3_000 });
+      const rotatedBefore = state.firstPages.all;
+      await act(async () => activeWatch().keepalive());
+      await waitFor(() => expect(state.firstPages.all).toBe(rotatedBefore + 1));
+      await idle();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      expect(state.continuations).toEqual(["next-page"]);
+
+      // Switching filters and back keeps the failure while the page is missing.
+      await click(screen.getByRole("radio", { name: "My sessions" }));
+      await waitFor(() => expect(watches).toHaveLength(3));
+      await act(async () => activeWatch().keepalive());
+      await waitFor(() => expect(state.firstPages.mine).toBeGreaterThan(0));
+      await idle();
+
+      await click(screen.getByRole("radio", { name: "All sessions" }));
+      await waitFor(() => expect(watches).toHaveLength(4));
+      await act(async () => activeWatch().keepalive());
+      await waitFor(() => expect(state.firstPages.all).toBeGreaterThan(0));
+      await idle();
+      await settle();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      expect(state.continuations).toEqual(["next-page"]);
     });
 
     test("refreshes a healthy list when the tab regains focus", async () => {
