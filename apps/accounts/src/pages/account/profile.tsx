@@ -13,6 +13,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Avatar, AvatarSize } from "delino-ui/avatar";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { CopyButton } from "delino-ui/copy-value";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
 import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
@@ -235,23 +236,6 @@ export function ProfileSection() {
     }
   };
 
-  const onCopyAccountId = async () => {
-    if (!userId) return;
-    try {
-      // Clipboard access may be absent outside secure contexts or reject in a
-      // restricted browser context, so only a resolved write counts as success.
-      const clipboard = navigator.clipboard as Clipboard | undefined;
-      if (clipboard === undefined) {
-        toast.error(t("account.profile.accountIdCopyFailed"));
-        return;
-      }
-      await clipboard.writeText(userId);
-      toast.success(t("account.profile.accountIdCopied"));
-    } catch {
-      toast.error(t("account.profile.accountIdCopyFailed"));
-    }
-  };
-
   return (
     <>
       <PageHeader
@@ -359,15 +343,15 @@ export function ProfileSection() {
                   <span className="account-id-value">
                     <code>{userId}</code>
                     {userId ? (
-                      <Button
-                        type="button"
-                        variant={ButtonVariant.Secondary}
-                        size={ButtonSize.Small}
+                      <CopyButton
+                        value={userId}
+                        label={t("account.profile.copyAccountId")}
                         aria-label={t("account.profile.copyAccountId")}
-                        onClick={onCopyAccountId}
-                      >
-                        {t("account.profile.copyAccountId")}
-                      </Button>
+                        copiedMessage={t("account.profile.accountIdCopied")}
+                        copyFailedMessage={t(
+                          "account.profile.accountIdCopyFailed",
+                        )}
+                      />
                     ) : null}
                   </span>
                 </Detail>

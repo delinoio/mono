@@ -2,6 +2,7 @@
 import { useInfiniteQuery } from "@connectrpc/connect-query";
 import { Badge } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { DataTable, DataTableRegion } from "delino-ui/data-table";
 import { useState } from "react";
 import { LIST_PAGE_SIZE } from "../../api.ts";
 import { useBillingAccount } from "../../components/shell.tsx";
@@ -165,13 +166,11 @@ function UsageSummary() {
               <Empty title={t("usage.empty")} />
             ) : null
           ) : (
-            <div
+            <DataTableRegion
               className="table-wrap"
-              role="region"
               aria-labelledby="usage-table-caption"
-              tabIndex={0}
             >
-              <table className="table">
+              <DataTable className="table">
                 <caption id="usage-table-caption" className="visually-hidden">
                   {t("usage.caption")}
                 </caption>
@@ -225,8 +224,8 @@ function UsageSummary() {
                     );
                   })}
                 </tbody>
-              </table>
-            </div>
+              </DataTable>
+            </DataTableRegion>
           )}
           {summary.hasNextPage ? (
             <Button

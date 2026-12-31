@@ -150,19 +150,10 @@ h2 {
    it never covers the navigation, and it wraps inside narrow viewports. */
 .topbar-language-error {
   max-width: 18rem;
-  margin: 4px 0 0;
   font-size: 0.8125rem;
-  line-height: 1.4;
-  color: var(--dui-color-danger-text);
-}
-
-.topbar-language .dui-text-field {
-  gap: 0;
 }
 
 .topbar-language .dui-select {
-  min-height: 36px;
-  font-size: 14px;
   border-color: var(--dui-color-border-subtle);
 }
 
@@ -175,42 +166,7 @@ h2 {
 }
 
 .page-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px 16px;
   margin-bottom: var(--app-gap);
-}
-
-.page-header p {
-  margin: 6px 0 0;
-  max-width: 60ch;
-}
-
-/* The title and description are one flex item. A long name without break
-   opportunities, such as a 100-character billing account name, would keep the
-   item at its content width and push the page into horizontal scroll, so let
-   the item shrink and break the title anywhere. */
-.page-header > :first-child {
-  min-width: 0;
-  flex: 1 1 220px;
-}
-
-.page-header h1 {
-  overflow-wrap: anywhere;
-}
-
-h1[tabindex="-1"]:focus {
-  outline: none;
-}
-
-.page-header-action {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
 }
 
 .stack {
@@ -638,45 +594,26 @@ h1[tabindex="-1"]:focus {
 }
 
 .table-wrap {
-  overflow-x: auto;
   margin-bottom: 12px;
-  border: 1px solid var(--dui-color-border-subtle);
   border-radius: var(--dui-radius-control, 12px);
 }
 
-.table-wrap:focus-visible {
-  outline: 2px solid var(--dui-color-focus-ring);
-  outline-offset: 2px;
-}
-
 .table {
-  width: 100%;
-  border-collapse: collapse;
   font-size: 0.9375rem;
 }
 
 .table th,
 .table td {
-  padding: 14px 16px;
-  text-align: start;
-  vertical-align: middle;
-  border-bottom: 1px solid var(--dui-color-border-subtle);
   white-space: nowrap;
 }
 
 .table th {
-  color: var(--dui-color-text-muted);
   font-size: 0.8125rem;
-  font-weight: 600;
 }
 
 .table .numeric {
   text-align: end;
   font-variant-numeric: tabular-nums;
-}
-
-.table tr:last-child td {
-  border-bottom: none;
 }
 
 .org-cell {
@@ -762,32 +699,9 @@ h1[tabindex="-1"]:focus {
   color: var(--dui-color-danger-text);
 }
 
-.empty {
-  padding: 36px 24px;
-  border: 1px solid var(--dui-color-border-subtle);
-  border-radius: var(--dui-radius-panel, 20px);
-  background: var(--dui-color-surface);
-  text-align: center;
-}
-
 .section .empty {
   border-style: dashed;
   border-radius: var(--dui-radius-control, 12px);
-}
-
-.empty-title {
-  margin: 0 0 4px;
-  font-weight: 700;
-}
-
-.empty .muted {
-  margin: 0;
-}
-
-.loading {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 .dui-dialog-description + .form {
@@ -809,55 +723,6 @@ h1[tabindex="-1"]:focus {
 .sign-in-card {
   max-width: 480px;
   margin: 8vh auto 0;
-}
-
-/* Explicit light/dark appearance overrides selected in Account Preferences. */
-:root[data-theme="light"] {
-  color-scheme: light;
-  --dui-color-text: #191f28;
-  --dui-color-text-muted: #4e5968;
-  --dui-color-canvas: #f2f4f6;
-  --dui-color-surface: #ffffff;
-  --dui-color-border: #8b95a1;
-  --dui-color-border-subtle: #e5e8eb;
-  --dui-color-accent-graphic: #1b64da;
-  --dui-color-accent-subtle: #e8f1fe;
-  --dui-color-accent-text: #1b64da;
-  --dui-color-neutral: #f2f4f6;
-  --dui-color-neutral-hover: #e5e8eb;
-  --dui-color-success-bg: #e6f7ee;
-  --dui-color-success-text: #0a733f;
-  --dui-color-warning-bg: #fef5e6;
-  --dui-color-warning-text: #945200;
-  --dui-color-danger-text: #d22030;
-  --dui-color-danger-subtle: #fdecee;
-  --dui-color-danger-border: #f3c4c8;
-  --dui-color-danger-inverse: #ff6b78;
-  --dui-color-focus-ring: #3182f6;
-}
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --dui-color-text: #f9fafb;
-  --dui-color-text-muted: #b0b8c1;
-  --dui-color-canvas: #101013;
-  --dui-color-surface: #1e1e24;
-  --dui-color-border: #6b7684;
-  --dui-color-border-subtle: #2e2e38;
-  --dui-color-accent-graphic: #4593fc;
-  --dui-color-accent-subtle: #1a2b4a;
-  --dui-color-accent-text: #7bb4ff;
-  --dui-color-neutral: #2c2c35;
-  --dui-color-neutral-hover: #3c3c47;
-  --dui-color-success-bg: #132e22;
-  --dui-color-success-text: #5cd697;
-  --dui-color-warning-bg: #332512;
-  --dui-color-warning-text: #f5b856;
-  --dui-color-danger-text: #ff6b78;
-  --dui-color-danger-subtle: #38171c;
-  --dui-color-danger-border: #6b262e;
-  --dui-color-danger-inverse: #d22030;
-  --dui-color-focus-ring: #4593fc;
 }
 
 /* Account management pages */
