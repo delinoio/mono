@@ -25,14 +25,11 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 )
 
-func (h *Handler) visibleRunner() string {
-
-	return `(request_id IS NULL OR EXISTS (SELECT 1 FROM requests AS direct WHERE direct.request_id=runners.request_id AND direct.session_client=''))`
-}
+const directRunnerVisibility = `(request_id IS NULL OR request_delegated IS FALSE)`
 
 func (h *Handler) requireDirectRequest(ctx context.Context, query db.Querier, id string) error {
 	// Historical projection tests purge the request table during repair.
-	// Hosted requests must prove direct ownership even for orphan runners.
+	// Hosted requests must prove direct ownership.
 	if h.e.svc.Fixture != nil || id == "" {
 		return nil
 	}
@@ -451,7 +448,7 @@ func (h *Handler) ListRunners(ctx context.Context, req *connect.Request[sandrunv
 		return nil, err
 	}
 	rows, err := s.DB.Pool.Query(ctx, "SELECT "+runnerColumns+` FROM runners
-		WHERE organization_id = $1 AND `+h.visibleRunner()+` AND runner_id > $2 AND ($3 = '' OR runner_profile_id::text = $3) AND ($4::smallint[] IS NULL OR state = ANY($4))
+		WHERE organization_id = $1 AND `+directRunnerVisibility+` AND runner_id > $2 AND ($3 = '' OR runner_profile_id::text = $3) AND ($4::smallint[] IS NULL OR state = ANY($4))
 		ORDER BY runner_id LIMIT $5`, c.OrganizationID, api.AfterKey(after), profileID, states, limit)
 	if err != nil {
 		return nil, s.Internal(ctx, "list runners", err)
@@ -474,6 +471,28 @@ func (h *Handler) ListRunners(ctx context.Context, req *connect.Request[sandrunv
 	return connect.NewResponse(resp), nil
 }
 
+func getDirectRunner(ctx context.Context, q db.Querier, orgID, id string, lock bool) (*Runner, error) {
+	// Keep the row selection and lock ahead of the long projection so they
+	// remain visible in PostgreSQL activity reports that truncate queries.
+	selected := `SELECT * FROM runners WHERE organization_id = $1 AND runner_id = $2`
+	if lock {
+		selected += ` FOR UPDATE`
+	}
+	var visible bool
+	r, err := scanRunner(q.QueryRow(ctx, `WITH selected_runner AS (`+selected+`)
+		SELECT `+runnerColumns+`, `+directRunnerVisibility+` FROM selected_runner AS runners`, orgID, id), &visible)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, api.ErrNotFound("runner")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !visible {
+		return nil, api.ErrNotFound("request")
+	}
+	return r, nil
+}
+
 func (h *Handler) GetRunner(ctx context.Context, req *connect.Request[sandrunv1.GetRunnerRequest]) (*connect.Response[sandrunv1.GetRunnerResponse], error) {
 	s := h.e.svc
 	c, err := s.Authorize(ctx, s.DB.Pool, req.Msg.GetOrganizationId(), authz.ActionRead)
@@ -484,12 +503,9 @@ func (h *Handler) GetRunner(ctx context.Context, req *connect.Request[sandrunv1.
 	if err != nil {
 		return nil, err
 	}
-	r, err := h.e.GetRunner(ctx, s.DB.Pool, c.OrganizationID, id)
+	r, err := getDirectRunner(ctx, s.DB.Pool, c.OrganizationID, id, false)
 	if err != nil {
 		return nil, s.Internal(ctx, "get runner", err)
-	}
-	if err := h.requireDirectRequest(ctx, s.DB.Pool, r.RequestID); err != nil {
-		return nil, s.Internal(ctx, "check runner visibility", err)
 	}
 	return connect.NewResponse(&sandrunv1.GetRunnerResponse{Runner: r.Proto()}), nil
 }
@@ -517,16 +533,14 @@ func (h *Handler) DeleteRunner(ctx context.Context, req *connect.Request[sandrun
 		if err := s.RecheckMembershipLocked(ctx, tx, c, authz.ActionDeleteRunner); err != nil {
 			return err
 		}
-		if cur, err = e.GetRunner(ctx, tx, c.OrganizationID, id); err != nil {
+		if cur, err = getDirectRunner(ctx, tx, c.OrganizationID, id, true); err != nil {
 			return err
 		}
-		if err := h.requireDirectRequest(ctx, tx, cur.RequestID); err != nil {
+		deleted, _, _, err := e.deleteLockedRunnerTx(ctx, tx, cur, sandrunv1.RunnerEndReason_RUNNER_END_REASON_DELETED_BY_USER, DeleteByUser)
+		if err != nil || deleted == nil {
 			return err
 		}
-		d, err = e.DeleteRunnerTx(ctx, tx, c.OrganizationID, id, sandrunv1.RunnerEndReason_RUNNER_END_REASON_DELETED_BY_USER, DeleteByUser)
-		if err != nil || d == nil {
-			return err
-		}
+		d = &Deletion{runner: deleted}
 		return s.WriteAudit(ctx, tx, api.AuditEvent{
 			OrganizationID: c.OrganizationID, Action: sandrunv1.AuditAction_AUDIT_ACTION_RUNNER_DELETED, Actor: c.Principal,
 			TargetKind: sandrunv1.AuditTargetKind_AUDIT_TARGET_KIND_RUNNER, TargetID: id,
