@@ -192,7 +192,11 @@ export function MemoryPanel({
   // A saved confirmation belongs to the saved document, not to a later draft.
   // A failed background read with a new draft reports the read failure and
   // keeps the draft unsaved.
-  const unrefreshed = save.isSuccess && current.isRefetchError && !draft;
+  const savedNotRefreshed = save.isSuccess && current.isRefetchError && !draft;
+  // A failed read hides the newer revision of a rejected save conflict too.
+  const conflictNotRefreshed =
+    current.isRefetchError && save.error?.code === Code.Aborted;
+  const unrefreshed = savedNotRefreshed || conflictNotRefreshed;
   return (
     <div className="stack">
       <small>
@@ -200,7 +204,11 @@ export function MemoryPanel({
       </small>
       {unrefreshed ? (
         <div className="row">
-          <p role="alert">{t("savedNotRefreshed")}</p>
+          <p role="alert">
+            {t(
+              savedNotRefreshed ? "savedNotRefreshed" : "conflictNotRefreshed",
+            )}
+          </p>
           <Button
             variant={ButtonVariant.Secondary}
             disabled={

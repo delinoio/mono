@@ -3538,6 +3538,44 @@ test("discarding a conflicting memory draft shows the newer revision and saves a
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+test("surfaces a failed memory refresh after a save conflict and retries it with the draft kept", async () => {
+  let head = { revision: 1, markdown: "revision A" };
+  let offline = false;
+  let reads = 0;
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: () => {
+      reads += 1;
+      if (offline) throw new ConnectError("refresh failed", Code.Internal);
+      return { memories: [head] };
+    },
+    saveMemory: () => {
+      head = { revision: 2, markdown: "revision C" };
+      offline = true;
+      throw new ConnectError("memory changed", Code.Aborted);
+    },
+  });
+  await screen.findByDisplayValue("revision A");
+  enter("Markdown", "stale draft");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await screen.findByText(messages.conflictNotRefreshed);
+  const editor = screen.getByLabelText("Markdown") as HTMLTextAreaElement;
+  expect(editor.value).toBe("stale draft");
+  expect(screen.queryByText(messages.savedNotRefreshed)).toBeNull();
+  expect(screen.queryByText(/refresh failed/)).toBeNull();
+  expect(screen.getAllByRole("button", { name: messages.retry })).toHaveLength(
+    1,
+  );
+  offline = false;
+  fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+  await waitFor(() =>
+    expect(screen.queryByText(messages.conflictNotRefreshed)).toBeNull(),
+  );
+  expect(editor.value).toBe("stale draft");
+  await screen.findByText(messages.changed);
+  expect(screen.getByText("revision C", { selector: "pre" })).toBeTruthy();
+  expect(reads).toBe(3);
+});
+
 test.each(["processed update", ""])(
   "keeps a confirmed memory save of %j visible when the history refresh fails",
   async (markdown) => {
