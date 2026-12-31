@@ -2108,6 +2108,7 @@ test("SandFlow worker Go inputs select the Linux Rust jobs only", async (t) => {
     ["protos/delino/ownsand/v1/relay.pb.go", true],
     ["go/ownsand/relaybinding/request.go", true],
     ["go/sandrun/client.go", true],
+    ["internal/redaction/redaction.go", true],
     ["go.mod", true],
     ["go.sum", true],
     ["servers/sandflow-api/Dockerfile", false],
