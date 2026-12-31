@@ -1639,6 +1639,64 @@ test.each([
   },
 );
 
+test.each([
+  ["sandflow", "SandFlow"],
+  ["gateway", "Gateway Cloud"],
+] as const)(
+  "keeps the product switcher on a missing %s page and reselects its root",
+  async (path, label) => {
+    using assign = rs
+      .spyOn(window.location, "assign")
+      .mockImplementation(() => {});
+    mount(
+      `/orgs/studio/${path}/unknown`,
+      {},
+      { [path]: () => <p>{label} root</p> },
+    );
+    await screen.findByText(messages.missing);
+    expect(screen.queryByText(`${label} root`)).toBeNull();
+    expect(
+      screen.getAllByRole("button", { name: `Switch product: ${label}` }),
+    ).toHaveLength(1);
+    const reselect = async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: `Switch product: ${label}` }),
+      );
+      fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+    };
+
+    await reselect();
+    expect(window.location.pathname).toBe(`/orgs/studio/${path}`);
+    expect(assign).not.toHaveBeenCalled();
+    await screen.findByText(`${label} root`);
+
+    using push = rs.spyOn(window.history, "pushState");
+    await reselect();
+    expect(push).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+  },
+);
+
+test("hides the product switcher on a missing page of an inaccessible product", async () => {
+  mount("/orgs/studio/sandflow/unknown", {
+    listOrganizations: () => ({
+      organizations: [
+        personal,
+        {
+          ...team,
+          membership: {
+            ...owner,
+            role: OrganizationRole.ADMIN,
+            grants: [{ product: Product.SANDRUN, role: ProductRole.MEMBER }],
+          },
+        },
+      ],
+    }),
+  });
+  await screen.findByText(messages.missing);
+  expect(screen.queryByRole("button", { name: /^Switch product:/ })).toBeNull();
+});
+
 test("keeps a rename made elsewhere until the owner edits the name", async () => {
   let name = team.name;
   const renames: string[] = [];
