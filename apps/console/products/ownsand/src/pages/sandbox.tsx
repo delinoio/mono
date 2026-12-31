@@ -7,7 +7,7 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { SandboxState } from "@delino/ownsand-protos/v1/common_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
@@ -108,6 +108,17 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   const queryClient = useQueryClient();
   const transport = useTransport();
   const ids = { organizationId, sandboxId };
+  const actionKey = (method: string) =>
+    ["sandbox-action", method, organizationId, sandboxId] as const;
+  const pauseKey = actionKey(SandboxService.method.pauseSandbox.name);
+  const resumeKey = actionKey(SandboxService.method.resumeSandbox.name);
+  const snapshotKey = actionKey(SnapshotService.method.createSnapshot.name);
+  const pausePending =
+    useIsMutating({ mutationKey: pauseKey, exact: true }) > 0;
+  const resumePending =
+    useIsMutating({ mutationKey: resumeKey, exact: true }) > 0;
+  const snapshotPending =
+    useIsMutating({ mutationKey: snapshotKey, exact: true }) > 0;
   const query = useQuery(SandboxService.method.getSandbox, ids, {
     refetchInterval: (q) => {
       // Stale settling data must not poll after a terminal error; a manual
@@ -134,9 +145,11 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   const refresh = () =>
     invalidateServices(queryClient, SandboxService, SnapshotService);
   const pause = useMutation(SandboxService.method.pauseSandbox, {
+    mutationKey: pauseKey,
     onSuccess: refresh,
   });
   const resume = useMutation(SandboxService.method.resumeSandbox, {
+    mutationKey: resumeKey,
     onSuccess: refresh,
   });
   // Deleting a sandbox frees its allocation on the device. DeleteSandbox
@@ -149,6 +162,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     },
   });
   const snapshot = useMutation(SnapshotService.method.createSnapshot, {
+    mutationKey: snapshotKey,
     // A snapshot list read that started before the snapshot existed, and has no
     // cached data yet, is still pending when the create succeeds. Invalidation
     // reuses that pending read, so the list would cache the older result and
@@ -251,10 +265,16 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     }
   }
   const act = async <T,>(
+    key: readonly unknown[],
     run: () => Promise<T>,
     notify: (response: T) => void,
     onUnavailable?: () => Promise<void>,
   ) => {
+    // Guard before React can disable the button, and keep the action pending
+    // across a return from the sandbox list while its request and refresh run.
+    if (queryClient.isMutating({ mutationKey: key, exact: true }) > 0) {
+      return;
+    }
     const action = startAction();
     try {
       const response = await run();
@@ -370,8 +390,12 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                 ref={stateActionFocus}
                 variant={ButtonVariant.Secondary}
                 pendingAnnouncement={t("common.loading")}
+                disabled={pausePending || undefined}
+                focusableWhenDisabled
+                aria-busy={pausePending || undefined}
                 onClick={() =>
                   act(
+                    pauseKey,
                     () => pause.mutateAsync(ids),
                     ({ sandbox }) => {
                       if (sandbox?.state === SandboxState.PAUSED) {
@@ -391,8 +415,12 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
               <Button
                 ref={stateActionFocus}
                 pendingAnnouncement={t("common.loading")}
+                disabled={resumePending || undefined}
+                focusableWhenDisabled
+                aria-busy={resumePending || undefined}
                 onClick={() =>
                   act(
+                    resumeKey,
                     () => resume.mutateAsync(ids),
                     ({ sandbox }) => {
                       if (sandbox?.state === SandboxState.RUNNING) {
@@ -417,8 +445,12 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                 // activations send one request (see the "Take snapshot while
                 // a request is pending" test). Do not drop the return value.
                 pendingAnnouncement={t("common.loading")}
+                disabled={snapshotPending || undefined}
+                focusableWhenDisabled
+                aria-busy={snapshotPending || undefined}
                 onClick={() =>
                   act(
+                    snapshotKey,
                     () => snapshot.mutateAsync(ids),
                     () => toast.success(latestT("sandbox.snapshotStarted")),
                   )
