@@ -146,6 +146,9 @@ func (l *logInterceptor) log(ctx context.Context, procedure string, info *rpcInf
 		slog.String("code", connectcode.Name(err)),
 		slog.Int64("duration_ms", l.now().Sub(start).Milliseconds()),
 	}
+	if info.principal.DelegatedClient != "" {
+		attrs = append(attrs, slog.String("acting_user", info.principal.ID), slog.String("client_id", info.principal.DelegatedClient))
+	}
 	info.mu.Unlock()
 	l.logger.LogAttrs(ctx, slog.LevelInfo, "rpc", attrs...)
 }
@@ -181,7 +184,7 @@ type authInterceptor struct {
 
 func (a *authInterceptor) authenticate(ctx context.Context, procedure string, header http.Header) (context.Context, error) {
 	policy := policyFor(procedure)
-	if policy == policyNone {
+	if policy == policyNone && len(header.Values(actingUserHeader)) == 0 {
 		return ctx, nil
 	}
 	// The relay request gate authenticates before the request body is read
@@ -192,10 +195,9 @@ func (a *authInterceptor) authenticate(ctx context.Context, procedure string, he
 	}
 	var p auth.Principal
 	var err error
-	if header.Get("Delino-Acting-User") != "" {
-		return ctx, errPermission("acting user delegation is not supported")
-	}
-	if org := header.Get(productaccess.ManagedOrganizationHeader); org != "" {
+	if len(header.Values(actingUserHeader)) != 0 {
+		p, err = a.authn.delegated(ctx, header)
+	} else if org := header.Get(productaccess.ManagedOrganizationHeader); org != "" {
 		p, err = a.authn.managed(ctx, procedure, org, header.Get("Authorization"))
 	} else {
 		p, err = a.authn.Authenticate(ctx, header.Get("Authorization"), clientAddr(ctx))
@@ -216,6 +218,9 @@ func (a *authInterceptor) authenticate(ctx context.Context, procedure string, he
 			info.organizationID = p.OrganizationID
 		}
 		info.mu.Unlock()
+	}
+	if p.DelegatedClient != "" && !delegatedProcedure(procedure) {
+		return ctx, errPermission("unsupported delegated operation")
 	}
 	switch policy {
 	case policyDevice:

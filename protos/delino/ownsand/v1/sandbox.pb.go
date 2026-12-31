@@ -260,11 +260,14 @@ type Sandbox struct {
 	// The idle deadline that the agent last reported.
 	IdleDeadline *timestamppb.Timestamp `protobuf:"bytes,17,opt,name=idle_deadline,json=idleDeadline,proto3" json:"idle_deadline,omitempty"`
 	// create_time plus max_ttl. Absent when max_ttl is absent.
-	MaxDeadline   *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=max_deadline,json=maxDeadline,proto3" json:"max_deadline,omitempty"`
-	RestorePath   SandboxRestorePath     `protobuf:"varint,19,opt,name=restore_path,json=restorePath,proto3,enum=delino.ownsand.v1.SandboxRestorePath" json:"restore_path,omitempty"`
-	CreatedBy     *Principal             `protobuf:"bytes,20,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
-	CreateTime    *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
-	EndTime       *timestamppb.Timestamp `protobuf:"bytes,22,opt,name=end_time,json=endTime,proto3" json:"end_time,omitempty"`
+	MaxDeadline *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=max_deadline,json=maxDeadline,proto3" json:"max_deadline,omitempty"`
+	RestorePath SandboxRestorePath     `protobuf:"varint,19,opt,name=restore_path,json=restorePath,proto3,enum=delino.ownsand.v1.SandboxRestorePath" json:"restore_path,omitempty"`
+	CreatedBy   *Principal             `protobuf:"bytes,20,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	CreateTime  *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	EndTime     *timestamppb.Timestamp `protobuf:"bytes,22,opt,name=end_time,json=endTime,proto3" json:"end_time,omitempty"`
+	Priority    SandboxPriority        `protobuf:"varint,23,opt,name=priority,proto3,enum=delino.ownsand.v1.SandboxPriority" json:"priority,omitempty"`
+	// Set for a sandbox admitted to the placement queue.
+	QueueDeadline *timestamppb.Timestamp `protobuf:"bytes,24,opt,name=queue_deadline,json=queueDeadline,proto3" json:"queue_deadline,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -453,6 +456,20 @@ func (x *Sandbox) GetEndTime() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Sandbox) GetPriority() SandboxPriority {
+	if x != nil {
+		return x.Priority
+	}
+	return SandboxPriority_SANDBOX_PRIORITY_UNSPECIFIED
+}
+
+func (x *Sandbox) GetQueueDeadline() *timestamppb.Timestamp {
+	if x != nil {
+		return x.QueueDeadline
+	}
+	return nil
+}
+
 type CreateSandboxRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	OrganizationId string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
@@ -471,7 +488,11 @@ type CreateSandboxRequest struct {
 	// Absent means NETWORK_MODE_OUTBOUND.
 	Network *Network `protobuf:"bytes,8,opt,name=network,proto3" json:"network,omitempty"`
 	// At most 32 entries; keys at most 63 bytes, values at most 255 bytes.
-	Labels        map[string]string `protobuf:"bytes,9,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Labels map[string]string `protobuf:"bytes,9,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// UNSPECIFIED selects NORMAL.
+	Priority SandboxPriority `protobuf:"varint,10,opt,name=priority,proto3,enum=delino.ownsand.v1.SandboxPriority" json:"priority,omitempty"`
+	// Omit for immediate placement only. Must be positive and at most 24 hours.
+	MaxQueueWait  *durationpb.Duration `protobuf:"bytes,11,opt,name=max_queue_wait,json=maxQueueWait,proto3" json:"max_queue_wait,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -565,6 +586,20 @@ func (x *CreateSandboxRequest) GetNetwork() *Network {
 func (x *CreateSandboxRequest) GetLabels() map[string]string {
 	if x != nil {
 		return x.Labels
+	}
+	return nil
+}
+
+func (x *CreateSandboxRequest) GetPriority() SandboxPriority {
+	if x != nil {
+		return x.Priority
+	}
+	return SandboxPriority_SANDBOX_PRIORITY_UNSPECIFIED
+}
+
+func (x *CreateSandboxRequest) GetMaxQueueWait() *durationpb.Duration {
+	if x != nil {
+		return x.MaxQueueWait
 	}
 	return nil
 }
@@ -1247,8 +1282,7 @@ const file_delino_ownsand_v1_sandbox_proto_rawDesc = "" +
 	"\b_host_osB\a\n" +
 	"\x05_arch\"=\n" +
 	"\aNetwork\x122\n" +
-	"\x04mode\x18\x01 \x01(\x0e2\x1e.delino.ownsand.v1.NetworkModeR\x04mode\"\xb4\n" +
-	"\n" +
+	"\x04mode\x18\x01 \x01(\x0e2\x1e.delino.ownsand.v1.NetworkModeR\x04mode\"\xb7\v\n" +
 	"\aSandbox\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12'\n" +
@@ -1276,12 +1310,14 @@ const file_delino_ownsand_v1_sandbox_proto_rawDesc = "" +
 	"created_by\x18\x14 \x01(\v2\x1c.delino.ownsand.v1.PrincipalR\tcreatedBy\x12;\n" +
 	"\vcreate_time\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"createTime\x125\n" +
-	"\bend_time\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\x1a9\n" +
+	"\bend_time\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\x12>\n" +
+	"\bpriority\x18\x17 \x01(\x0e2\".delino.ownsand.v1.SandboxPriorityR\bpriority\x12A\n" +
+	"\x0equeue_deadline\x18\x18 \x01(\v2\x1a.google.protobuf.TimestampR\rqueueDeadline\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x13\n" +
 	"\x11_last_known_stateB\r\n" +
-	"\v_end_reason\"\xc2\x04\n" +
+	"\v_end_reason\"\xc3\x05\n" +
 	"\x14CreateSandboxRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12'\n" +
 	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\x128\n" +
@@ -1291,7 +1327,10 @@ const file_delino_ownsand_v1_sandbox_proto_rawDesc = "" +
 	"\amax_ttl\x18\x06 \x01(\v2\x19.google.protobuf.DurationR\x06maxTtl\x12:\n" +
 	"\tplacement\x18\a \x01(\v2\x1c.delino.ownsand.v1.PlacementR\tplacement\x124\n" +
 	"\anetwork\x18\b \x01(\v2\x1a.delino.ownsand.v1.NetworkR\anetwork\x12K\n" +
-	"\x06labels\x18\t \x03(\v23.delino.ownsand.v1.CreateSandboxRequest.LabelsEntryR\x06labels\x1a9\n" +
+	"\x06labels\x18\t \x03(\v23.delino.ownsand.v1.CreateSandboxRequest.LabelsEntryR\x06labels\x12>\n" +
+	"\bpriority\x18\n" +
+	" \x01(\x0e2\".delino.ownsand.v1.SandboxPriorityR\bpriority\x12?\n" +
+	"\x0emax_queue_wait\x18\v \x01(\v2\x19.google.protobuf.DurationR\fmaxQueueWait\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"M\n" +
@@ -1395,6 +1434,7 @@ var file_delino_ownsand_v1_sandbox_proto_goTypes = []any{
 	(*timestamppb.Timestamp)(nil), // 29: google.protobuf.Timestamp
 	(SandboxRestorePath)(0),       // 30: delino.ownsand.v1.SandboxRestorePath
 	(*Principal)(nil),             // 31: delino.ownsand.v1.Principal
+	(SandboxPriority)(0),          // 32: delino.ownsand.v1.SandboxPriority
 }
 var file_delino_ownsand_v1_sandbox_proto_depIdxs = []int32{
 	20, // 0: delino.ownsand.v1.SandboxSource.base_image:type_name -> delino.ownsand.v1.BaseImage
@@ -1419,41 +1459,45 @@ var file_delino_ownsand_v1_sandbox_proto_depIdxs = []int32{
 	31, // 19: delino.ownsand.v1.Sandbox.created_by:type_name -> delino.ownsand.v1.Principal
 	29, // 20: delino.ownsand.v1.Sandbox.create_time:type_name -> google.protobuf.Timestamp
 	29, // 21: delino.ownsand.v1.Sandbox.end_time:type_name -> google.protobuf.Timestamp
-	0,  // 22: delino.ownsand.v1.CreateSandboxRequest.source:type_name -> delino.ownsand.v1.SandboxSource
-	26, // 23: delino.ownsand.v1.CreateSandboxRequest.resources:type_name -> delino.ownsand.v1.Resources
-	28, // 24: delino.ownsand.v1.CreateSandboxRequest.idle_ttl:type_name -> google.protobuf.Duration
-	28, // 25: delino.ownsand.v1.CreateSandboxRequest.max_ttl:type_name -> google.protobuf.Duration
-	1,  // 26: delino.ownsand.v1.CreateSandboxRequest.placement:type_name -> delino.ownsand.v1.Placement
-	2,  // 27: delino.ownsand.v1.CreateSandboxRequest.network:type_name -> delino.ownsand.v1.Network
-	19, // 28: delino.ownsand.v1.CreateSandboxRequest.labels:type_name -> delino.ownsand.v1.CreateSandboxRequest.LabelsEntry
-	3,  // 29: delino.ownsand.v1.CreateSandboxResponse.sandbox:type_name -> delino.ownsand.v1.Sandbox
-	3,  // 30: delino.ownsand.v1.GetSandboxResponse.sandbox:type_name -> delino.ownsand.v1.Sandbox
-	24, // 31: delino.ownsand.v1.ListSandboxesRequest.state:type_name -> delino.ownsand.v1.SandboxState
-	3,  // 32: delino.ownsand.v1.ListSandboxesResponse.sandboxes:type_name -> delino.ownsand.v1.Sandbox
-	3,  // 33: delino.ownsand.v1.DeleteSandboxResponse.sandbox:type_name -> delino.ownsand.v1.Sandbox
-	3,  // 34: delino.ownsand.v1.PauseSandboxResponse.sandbox:type_name -> delino.ownsand.v1.Sandbox
-	3,  // 35: delino.ownsand.v1.ResumeSandboxResponse.sandbox:type_name -> delino.ownsand.v1.Sandbox
-	4,  // 36: delino.ownsand.v1.GetSandboxByCreateRequestRequest.create_request:type_name -> delino.ownsand.v1.CreateSandboxRequest
-	3,  // 37: delino.ownsand.v1.GetSandboxByCreateRequestResponse.sandbox:type_name -> delino.ownsand.v1.Sandbox
-	4,  // 38: delino.ownsand.v1.SandboxService.CreateSandbox:input_type -> delino.ownsand.v1.CreateSandboxRequest
-	6,  // 39: delino.ownsand.v1.SandboxService.GetSandbox:input_type -> delino.ownsand.v1.GetSandboxRequest
-	8,  // 40: delino.ownsand.v1.SandboxService.ListSandboxes:input_type -> delino.ownsand.v1.ListSandboxesRequest
-	10, // 41: delino.ownsand.v1.SandboxService.DeleteSandbox:input_type -> delino.ownsand.v1.DeleteSandboxRequest
-	12, // 42: delino.ownsand.v1.SandboxService.PauseSandbox:input_type -> delino.ownsand.v1.PauseSandboxRequest
-	14, // 43: delino.ownsand.v1.SandboxService.ResumeSandbox:input_type -> delino.ownsand.v1.ResumeSandboxRequest
-	16, // 44: delino.ownsand.v1.SandboxService.GetSandboxByCreateRequest:input_type -> delino.ownsand.v1.GetSandboxByCreateRequestRequest
-	5,  // 45: delino.ownsand.v1.SandboxService.CreateSandbox:output_type -> delino.ownsand.v1.CreateSandboxResponse
-	7,  // 46: delino.ownsand.v1.SandboxService.GetSandbox:output_type -> delino.ownsand.v1.GetSandboxResponse
-	9,  // 47: delino.ownsand.v1.SandboxService.ListSandboxes:output_type -> delino.ownsand.v1.ListSandboxesResponse
-	11, // 48: delino.ownsand.v1.SandboxService.DeleteSandbox:output_type -> delino.ownsand.v1.DeleteSandboxResponse
-	13, // 49: delino.ownsand.v1.SandboxService.PauseSandbox:output_type -> delino.ownsand.v1.PauseSandboxResponse
-	15, // 50: delino.ownsand.v1.SandboxService.ResumeSandbox:output_type -> delino.ownsand.v1.ResumeSandboxResponse
-	17, // 51: delino.ownsand.v1.SandboxService.GetSandboxByCreateRequest:output_type -> delino.ownsand.v1.GetSandboxByCreateRequestResponse
-	45, // [45:52] is the sub-list for method output_type
-	38, // [38:45] is the sub-list for method input_type
-	38, // [38:38] is the sub-list for extension type_name
-	38, // [38:38] is the sub-list for extension extendee
-	0,  // [0:38] is the sub-list for field type_name
+	32, // 22: delino.ownsand.v1.Sandbox.priority:type_name -> delino.ownsand.v1.SandboxPriority
+	29, // 23: delino.ownsand.v1.Sandbox.queue_deadline:type_name -> google.protobuf.Timestamp
+	0,  // 24: delino.ownsand.v1.CreateSandboxRequest.source:type_name -> delino.ownsand.v1.SandboxSource
+	26, // 25: delino.ownsand.v1.CreateSandboxRequest.resources:type_name -> delino.ownsand.v1.Resources
+	28, // 26: delino.ownsand.v1.CreateSandboxRequest.idle_ttl:type_name -> google.protobuf.Duration
+	28, // 27: delino.ownsand.v1.CreateSandboxRequest.max_ttl:type_name -> google.protobuf.Duration
+	1,  // 28: delino.ownsand.v1.CreateSandboxRequest.placement:type_name -> delino.ownsand.v1.Placement
+	2,  // 29: delino.ownsand.v1.CreateSandboxRequest.network:type_name -> delino.ownsand.v1.Network
+	19, // 30: delino.ownsand.v1.CreateSandboxRequest.labels:type_name -> delino.ownsand.v1.CreateSandboxRequest.LabelsEntry
+	32, // 31: delino.ownsand.v1.CreateSandboxRequest.priority:type_name -> delino.ownsand.v1.SandboxPriority
+	28, // 32: delino.ownsand.v1.CreateSandboxRequest.max_queue_wait:type_name -> google.protobuf.Duration
+	3,  // 33: delino.ownsand.v1.CreateSandboxResponse.sandbox:type_name -> delino.ownsand.v1.Sandbox
+	3,  // 34: delino.ownsand.v1.GetSandboxResponse.sandbox:type_name -> delino.ownsand.v1.Sandbox
+	24, // 35: delino.ownsand.v1.ListSandboxesRequest.state:type_name -> delino.ownsand.v1.SandboxState
+	3,  // 36: delino.ownsand.v1.ListSandboxesResponse.sandboxes:type_name -> delino.ownsand.v1.Sandbox
+	3,  // 37: delino.ownsand.v1.DeleteSandboxResponse.sandbox:type_name -> delino.ownsand.v1.Sandbox
+	3,  // 38: delino.ownsand.v1.PauseSandboxResponse.sandbox:type_name -> delino.ownsand.v1.Sandbox
+	3,  // 39: delino.ownsand.v1.ResumeSandboxResponse.sandbox:type_name -> delino.ownsand.v1.Sandbox
+	4,  // 40: delino.ownsand.v1.GetSandboxByCreateRequestRequest.create_request:type_name -> delino.ownsand.v1.CreateSandboxRequest
+	3,  // 41: delino.ownsand.v1.GetSandboxByCreateRequestResponse.sandbox:type_name -> delino.ownsand.v1.Sandbox
+	4,  // 42: delino.ownsand.v1.SandboxService.CreateSandbox:input_type -> delino.ownsand.v1.CreateSandboxRequest
+	6,  // 43: delino.ownsand.v1.SandboxService.GetSandbox:input_type -> delino.ownsand.v1.GetSandboxRequest
+	8,  // 44: delino.ownsand.v1.SandboxService.ListSandboxes:input_type -> delino.ownsand.v1.ListSandboxesRequest
+	10, // 45: delino.ownsand.v1.SandboxService.DeleteSandbox:input_type -> delino.ownsand.v1.DeleteSandboxRequest
+	12, // 46: delino.ownsand.v1.SandboxService.PauseSandbox:input_type -> delino.ownsand.v1.PauseSandboxRequest
+	14, // 47: delino.ownsand.v1.SandboxService.ResumeSandbox:input_type -> delino.ownsand.v1.ResumeSandboxRequest
+	16, // 48: delino.ownsand.v1.SandboxService.GetSandboxByCreateRequest:input_type -> delino.ownsand.v1.GetSandboxByCreateRequestRequest
+	5,  // 49: delino.ownsand.v1.SandboxService.CreateSandbox:output_type -> delino.ownsand.v1.CreateSandboxResponse
+	7,  // 50: delino.ownsand.v1.SandboxService.GetSandbox:output_type -> delino.ownsand.v1.GetSandboxResponse
+	9,  // 51: delino.ownsand.v1.SandboxService.ListSandboxes:output_type -> delino.ownsand.v1.ListSandboxesResponse
+	11, // 52: delino.ownsand.v1.SandboxService.DeleteSandbox:output_type -> delino.ownsand.v1.DeleteSandboxResponse
+	13, // 53: delino.ownsand.v1.SandboxService.PauseSandbox:output_type -> delino.ownsand.v1.PauseSandboxResponse
+	15, // 54: delino.ownsand.v1.SandboxService.ResumeSandbox:output_type -> delino.ownsand.v1.ResumeSandboxResponse
+	17, // 55: delino.ownsand.v1.SandboxService.GetSandboxByCreateRequest:output_type -> delino.ownsand.v1.GetSandboxByCreateRequestResponse
+	49, // [49:56] is the sub-list for method output_type
+	42, // [42:49] is the sub-list for method input_type
+	42, // [42:42] is the sub-list for extension type_name
+	42, // [42:42] is the sub-list for extension extendee
+	0,  // [0:42] is the sub-list for field type_name
 }
 
 func init() { file_delino_ownsand_v1_sandbox_proto_init() }

@@ -70,6 +70,15 @@ enum SandboxState {
   // The device of a non-terminal sandbox is offline. The sandbox reports its
   // last known state in `last_known_state`.
   SANDBOX_STATE_UNREACHABLE = 7;
+  // Waiting for placement without holding device capacity.
+  SANDBOX_STATE_QUEUED = 8;
+}
+
+enum SandboxPriority {
+  SANDBOX_PRIORITY_UNSPECIFIED = 0;
+  SANDBOX_PRIORITY_LOW = 1;
+  SANDBOX_PRIORITY_NORMAL = 2;
+  SANDBOX_PRIORITY_HIGH = 3;
 }
 
 // Why a sandbox ended.
@@ -88,6 +97,8 @@ enum SandboxEndReason {
   // The sandbox did not boot cold, because its processes would be lost without
   // notice.
   SANDBOX_END_REASON_RESTORE_FAILED = 8;
+  SANDBOX_END_REASON_QUEUE_EXPIRED = 9;
+  SANDBOX_END_REASON_CANCELED = 10;
 }
 
 // How a sandbox started.

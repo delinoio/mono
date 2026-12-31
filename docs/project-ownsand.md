@@ -66,7 +66,7 @@ The project has one hosted server deployable (the control plane on the shared VP
 
 ### Identity and access
 
-- With the [Accounts directory](servers-ownsand-api-foundation.md#shared-directory), Accounts supplies the organization and product grant. Personal API keys have the same limited operations as organization keys and require a current membership and grant. SandRun uses its own machine credential for managed sandboxes.
+- With the [Accounts directory](servers-ownsand-api-foundation.md#shared-directory), Accounts supplies the organization and product grant. Personal API keys have the same limited operations as organization keys and require a current membership and grant. SandRun uses its own machine credential for managed sandboxes. SandCrew and SandFlow can [act for a user](servers-ownsand-api-foundation.md#delegated-authentication) on ordinary organization resources with live Accounts access checks.
 
 - People authenticate with Logto access tokens according to the [authentication contract](repository-auth-contract.md). The Logto user ID (`sub`) is the user ID in every OwnSand table.
 - OwnSand retains organization and membership projections for resource ownership, locking and cleanup. Accounts manages invitations and roles.
@@ -81,6 +81,7 @@ The project has one hosted server deployable (the control plane on the shared VP
 
 - New persisted entities use UUID v7 identifiers: organizations, memberships, invitations, devices, enrollment tokens, API keys, sandboxes, snapshots, templates and audit events. Callers generate the `exec_id`, `read_id` and `write_id` values as UUID v7; the control plane does not persist them and does not trust them as server identifiers. The create `idempotency_key` is also caller-generated; the control plane stores it with the reservation for 24 hours.
 - Sandbox, device, snapshot and agent-version-policy states use the enums in the [protos contract](protos-ownsand-api-contract.md#enums). Components must not compare free-form state strings.
+- Members can inspect live host load and pause status before requesting a sandbox. Creation tries immediate placement first. Callers can opt into a [priority queue](servers-ownsand-api-foundation.md#placement-queue) for up to 24 hours. A queued sandbox has no device or allocation.
 - A sandbox stays on the device that created it for its whole life. OwnSand never moves a sandbox to another device. When a device goes offline, its non-terminal sandboxes change to `unreachable`; `deleted` and `failed` sandboxes keep their state, according to the [control plane contract](servers-ownsand-api-foundation.md#agent-channel). When the agent reconnects, the agent reports the actual state and the control plane reconciles the stored state with it according to the [control plane contract](servers-ownsand-api-foundation.md#agent-channel).
 
 ### Long-lived sandboxes

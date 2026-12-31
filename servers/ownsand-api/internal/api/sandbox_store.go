@@ -21,6 +21,8 @@ import (
 // sandboxRow is a stored sandbox with the state of its device.
 type sandboxRow struct {
 	Managed             bool
+	Priority            ownsandv1.SandboxPriority
+	QueueDeadline       *time.Time
 	ID, OrgID, DeviceID string
 	AgentState          ownsandv1.SandboxState
 	EndReason           ownsandv1.SandboxEndReason
@@ -57,13 +59,13 @@ type sandboxRow struct {
 // default track_activity_query_size, pg_stat_activity shows only the first
 // 1023 bytes of a statement, and operators and lock tests identify a blocked
 // statement by the condition that follows this text.
-const sandboxSelect = `SELECT s.sandbox_id::text, s.organization_id::text, s.device_id::text, s.agent_state, COALESCE(s.end_reason,0),
-	s.revision_epoch, s.revision_counter, s.delete_pending, COALESCE(s.delete_end_reason,0), COALESCE(s.delete_actor_kind,0), COALESCE(s.delete_actor_id,''),
-	COALESCE(s.source_base_image,0), COALESCE(s.source_snapshot_id::text,''), COALESCE(s.source_template_id::text,''), COALESCE(s.resolved_snapshot_id::text,''),
-	s.vcpu_count, s.memory_mib, s.disk_gib, s.guest_os, s.host_os, s.arch, s.network_mode, s.labels,
-	COALESCE(s.idle_ttl_ns,s.idle_ttl_ms*1000000), COALESCE(s.max_ttl_ns,s.max_ttl_ms*1000000), s.idle_deadline, s.idle_deadline_ns_remainder,
-	s.no_max_ttl, s.max_deadline, s.max_deadline_ns_remainder, s.restore_path, COALESCE(s.machine_lineage::text,''),
-	s.created_by_kind, s.created_by_id, s.create_time, s.create_time_ns_remainder, s.end_time, COALESCE(d.state,3), s.managed FROM sandboxes s LEFT JOIN devices d USING (device_id)`
+const sandboxSelect = `SELECT s.sandbox_id::text, s.organization_id::text, s.device_id::text, agent_state, COALESCE(end_reason,0),
+	revision_epoch, revision_counter, delete_pending, COALESCE(delete_end_reason,0), COALESCE(delete_actor_kind,0), COALESCE(delete_actor_id,''),delete_client_id,
+	COALESCE(source_base_image,0), COALESCE(source_snapshot_id::text,''), COALESCE(source_template_id::text,''), COALESCE(resolved_snapshot_id::text,''),
+	vcpu_count, memory_mib, disk_gib, guest_os, s.host_os, s.arch, network_mode, labels,
+	COALESCE(idle_ttl_ns,idle_ttl_ms*1000000), COALESCE(max_ttl_ns,max_ttl_ms*1000000), idle_deadline, idle_deadline_ns_remainder,
+	no_max_ttl, max_deadline, max_deadline_ns_remainder, restore_path, COALESCE(machine_lineage::text,''),
+	created_by_kind, created_by_id, s.create_time, create_time_ns_remainder, end_time, COALESCE(d.state,3), managed, priority, queue_deadline, queue_deadline_ns_remainder FROM sandboxes s LEFT JOIN devices d USING (device_id)`
 
 // noMaxTTLPlaceholder is the maximum TTL that the NOT NULL columns max_ttl_ms
 // and max_deadline of a sandbox without a maximum lifetime describe: 100 years
@@ -77,6 +79,8 @@ const sandboxPointLookup = sandboxSelect + " WHERE s.organization_id = $1 AND s.
 
 func scanSandbox(row pgx.Row) (*sandboxRow, error) {
 	var r sandboxRow
+	var deviceID *string
+	var queueRemainder int16
 	var agentState, endReason, delReason, delKind, base, guest, host, arch, network, restore, createdKind, devState int16
 	var counter int64
 	var labels []byte
@@ -84,11 +88,17 @@ func scanSandbox(row pgx.Row) (*sandboxRow, error) {
 	var idleRemainder, maxRemainder, createdRemainder int16
 	var noMaxTTL bool
 	var maxDeadline time.Time
-	if err := row.Scan(&r.ID, &r.OrgID, &r.DeviceID, &agentState, &endReason, &r.Epoch, &counter, &r.DeletePending, &delReason, &delKind, &r.DeleteActor.ID,
+	if err := row.Scan(&r.ID, &r.OrgID, &deviceID, &agentState, &endReason, &r.Epoch, &counter, &r.DeletePending, &delReason, &delKind, &r.DeleteActor.ID, &r.DeleteActor.DelegatedClient,
 		&base, &r.SourceSnapshotID, &r.SourceTemplateID, &r.ResolvedSnapshotID, &r.VCPUCount, &r.MemoryMiB, &r.DiskGiB, &guest, &host, &arch, &network, &labels,
 		&idleNs, &maxNs, &r.IdleDeadline, &idleRemainder, &noMaxTTL, &maxDeadline, &maxRemainder, &restore, &r.MachineLineage,
-		&createdKind, &r.CreatedBy.ID, &r.CreateTime, &createdRemainder, &r.EndTime, &devState, &r.Managed); err != nil {
+		&createdKind, &r.CreatedBy.ID, &r.CreateTime, &createdRemainder, &r.EndTime, &devState, &r.Managed, &r.Priority, &r.QueueDeadline, &queueRemainder); err != nil {
 		return nil, err
+	}
+	if deviceID != nil {
+		r.DeviceID = *deviceID
+	}
+	if r.QueueDeadline != nil {
+		*r.QueueDeadline = r.QueueDeadline.Add(time.Duration(queueRemainder))
 	}
 	r.AgentState = ownsandv1.SandboxState(agentState)
 	r.EndReason = ownsandv1.SandboxEndReason(endReason)
@@ -153,7 +163,7 @@ func isTerminal(state ownsandv1.SandboxState) bool {
 // DELETING; a non-terminal sandbox on a device that is not online shows as
 // UNREACHABLE.
 func (r *sandboxRow) shownState() (ownsandv1.SandboxState, ownsandv1.SandboxState) {
-	if isTerminal(r.AgentState) {
+	if isTerminal(r.AgentState) || r.AgentState == ownsandv1.SandboxState_SANDBOX_STATE_QUEUED {
 		return r.AgentState, 0
 	}
 	state := r.AgentState
@@ -169,10 +179,11 @@ func (r *sandboxRow) shownState() (ownsandv1.SandboxState, ownsandv1.SandboxStat
 func (r *sandboxRow) proto() *ownsandv1.Sandbox {
 	state, last := r.shownState()
 	sb := &ownsandv1.Sandbox{
-		SandboxId:        r.ID,
-		OrganizationId:   r.OrgID,
-		DeviceId:         r.DeviceID,
-		State:            state,
+		SandboxId:      r.ID,
+		OrganizationId: r.OrgID,
+		DeviceId:       r.DeviceID,
+		State:          state,
+		Priority:       r.Priority, QueueDeadline: tsPtr(r.QueueDeadline),
 		SourceSnapshotId: r.ResolvedSnapshotID,
 		Resources:        &ownsandv1.Resources{VcpuCount: r.VCPUCount, MemoryMib: r.MemoryMiB, DiskGib: r.DiskGiB},
 		GuestOs:          r.GuestOS,

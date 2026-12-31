@@ -128,6 +128,8 @@ The SDKs expose the public services of the [protos contract](protos-ownsand-api-
 
 `create` requires `idleTtl` (Go: `IdleTTL`; TypeScript: milliseconds) and the resources. `maxTtl` (Go: `MaxTTL`) is optional: when TypeScript omits it, or in Go when it is zero, the SDK sends no `max_ttl` and the sandbox has no maximum lifetime. `idleTtl` is then at most 7 days. TypeScript rejects a `maxTtl` of zero or `null`. The SDK generates one `idempotency_key` for each logical create and reuses it for every retry of that create. The SDKs do not supply a default TTL.
 
+The optional `priority` (Go `Priority`) uses `SandboxPriority` and defaults to normal. To wait for capacity, set `maxQueueWait` in milliseconds or Go `MaxQueueWait` as a duration. Omission or Go zero requests immediate placement only. Both SDKs validate priorities and the positive wait of at most 24 hours before sending. `waitUntilStable` and `WaitStable` poll through `QUEUED` and `CREATING`. Device results expose the optional host load and admission flag through their generated fields.
+
 ### Billing errors
 
 Status: implemented in both SDKs. The billing reasons are those of the [protos contract](protos-ownsand-api-contract.md#billing).

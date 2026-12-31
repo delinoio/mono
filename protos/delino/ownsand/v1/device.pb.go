@@ -420,8 +420,11 @@ type Device struct {
 	// device. A removed device reports 0. Treat DEVICE_STATE_REMOVED as newer
 	// than any active revision for that device.
 	LimitsRevision *int64 `protobuf:"varint,17,opt,name=limits_revision,json=limitsRevision,proto3,oneof" json:"limits_revision,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Present only for a live channel with a host load sample.
+	HostLoad      *DeviceHostLoad `protobuf:"bytes,18,opt,name=host_load,json=hostLoad,proto3" json:"host_load,omitempty"`
+	NewWorkPaused bool            `protobuf:"varint,19,opt,name=new_work_paused,json=newWorkPaused,proto3" json:"new_work_paused,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Device) Reset() {
@@ -566,6 +569,81 @@ func (x *Device) GetLimitsRevision() int64 {
 	return 0
 }
 
+func (x *Device) GetHostLoad() *DeviceHostLoad {
+	if x != nil {
+		return x.HostLoad
+	}
+	return nil
+}
+
+func (x *Device) GetNewWorkPaused() bool {
+	if x != nil {
+		return x.NewWorkPaused
+	}
+	return false
+}
+
+type DeviceHostLoad struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	CpuBusyPerMille    *uint32                `protobuf:"varint,1,opt,name=cpu_busy_per_mille,json=cpuBusyPerMille,proto3,oneof" json:"cpu_busy_per_mille,omitempty"`
+	AvailableMemoryMib *int64                 `protobuf:"varint,2,opt,name=available_memory_mib,json=availableMemoryMib,proto3,oneof" json:"available_memory_mib,omitempty"`
+	// When the control plane received this sample.
+	SampleTime    *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=sample_time,json=sampleTime,proto3" json:"sample_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeviceHostLoad) Reset() {
+	*x = DeviceHostLoad{}
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeviceHostLoad) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeviceHostLoad) ProtoMessage() {}
+
+func (x *DeviceHostLoad) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeviceHostLoad.ProtoReflect.Descriptor instead.
+func (*DeviceHostLoad) Descriptor() ([]byte, []int) {
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *DeviceHostLoad) GetCpuBusyPerMille() uint32 {
+	if x != nil && x.CpuBusyPerMille != nil {
+		return *x.CpuBusyPerMille
+	}
+	return 0
+}
+
+func (x *DeviceHostLoad) GetAvailableMemoryMib() int64 {
+	if x != nil && x.AvailableMemoryMib != nil {
+		return *x.AvailableMemoryMib
+	}
+	return 0
+}
+
+func (x *DeviceHostLoad) GetSampleTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.SampleTime
+	}
+	return nil
+}
+
 type CreateEnrollmentTokenRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	OrganizationId string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
@@ -577,7 +655,7 @@ type CreateEnrollmentTokenRequest struct {
 
 func (x *CreateEnrollmentTokenRequest) Reset() {
 	*x = CreateEnrollmentTokenRequest{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[5]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -589,7 +667,7 @@ func (x *CreateEnrollmentTokenRequest) String() string {
 func (*CreateEnrollmentTokenRequest) ProtoMessage() {}
 
 func (x *CreateEnrollmentTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[5]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -602,7 +680,7 @@ func (x *CreateEnrollmentTokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateEnrollmentTokenRequest.ProtoReflect.Descriptor instead.
 func (*CreateEnrollmentTokenRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{5}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CreateEnrollmentTokenRequest) GetOrganizationId() string {
@@ -631,7 +709,7 @@ type CreateEnrollmentTokenResponse struct {
 
 func (x *CreateEnrollmentTokenResponse) Reset() {
 	*x = CreateEnrollmentTokenResponse{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[6]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -643,7 +721,7 @@ func (x *CreateEnrollmentTokenResponse) String() string {
 func (*CreateEnrollmentTokenResponse) ProtoMessage() {}
 
 func (x *CreateEnrollmentTokenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[6]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -656,7 +734,7 @@ func (x *CreateEnrollmentTokenResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateEnrollmentTokenResponse.ProtoReflect.Descriptor instead.
 func (*CreateEnrollmentTokenResponse) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{6}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CreateEnrollmentTokenResponse) GetToken() *EnrollmentToken {
@@ -684,7 +762,7 @@ type ListEnrollmentTokensRequest struct {
 
 func (x *ListEnrollmentTokensRequest) Reset() {
 	*x = ListEnrollmentTokensRequest{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[7]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -696,7 +774,7 @@ func (x *ListEnrollmentTokensRequest) String() string {
 func (*ListEnrollmentTokensRequest) ProtoMessage() {}
 
 func (x *ListEnrollmentTokensRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[7]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -709,7 +787,7 @@ func (x *ListEnrollmentTokensRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEnrollmentTokensRequest.ProtoReflect.Descriptor instead.
 func (*ListEnrollmentTokensRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{7}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ListEnrollmentTokensRequest) GetOrganizationId() string {
@@ -743,7 +821,7 @@ type ListEnrollmentTokensResponse struct {
 
 func (x *ListEnrollmentTokensResponse) Reset() {
 	*x = ListEnrollmentTokensResponse{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[8]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -755,7 +833,7 @@ func (x *ListEnrollmentTokensResponse) String() string {
 func (*ListEnrollmentTokensResponse) ProtoMessage() {}
 
 func (x *ListEnrollmentTokensResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[8]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -768,7 +846,7 @@ func (x *ListEnrollmentTokensResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEnrollmentTokensResponse.ProtoReflect.Descriptor instead.
 func (*ListEnrollmentTokensResponse) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{8}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ListEnrollmentTokensResponse) GetTokens() []*EnrollmentToken {
@@ -795,7 +873,7 @@ type RevokeEnrollmentTokenRequest struct {
 
 func (x *RevokeEnrollmentTokenRequest) Reset() {
 	*x = RevokeEnrollmentTokenRequest{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[9]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -807,7 +885,7 @@ func (x *RevokeEnrollmentTokenRequest) String() string {
 func (*RevokeEnrollmentTokenRequest) ProtoMessage() {}
 
 func (x *RevokeEnrollmentTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[9]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -820,7 +898,7 @@ func (x *RevokeEnrollmentTokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeEnrollmentTokenRequest.ProtoReflect.Descriptor instead.
 func (*RevokeEnrollmentTokenRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{9}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RevokeEnrollmentTokenRequest) GetOrganizationId() string {
@@ -846,7 +924,7 @@ type RevokeEnrollmentTokenResponse struct {
 
 func (x *RevokeEnrollmentTokenResponse) Reset() {
 	*x = RevokeEnrollmentTokenResponse{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[10]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -858,7 +936,7 @@ func (x *RevokeEnrollmentTokenResponse) String() string {
 func (*RevokeEnrollmentTokenResponse) ProtoMessage() {}
 
 func (x *RevokeEnrollmentTokenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[10]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -871,7 +949,7 @@ func (x *RevokeEnrollmentTokenResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeEnrollmentTokenResponse.ProtoReflect.Descriptor instead.
 func (*RevokeEnrollmentTokenResponse) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{10}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *RevokeEnrollmentTokenResponse) GetToken() *EnrollmentToken {
@@ -894,7 +972,7 @@ type ListDevicesRequest struct {
 
 func (x *ListDevicesRequest) Reset() {
 	*x = ListDevicesRequest{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[11]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -906,7 +984,7 @@ func (x *ListDevicesRequest) String() string {
 func (*ListDevicesRequest) ProtoMessage() {}
 
 func (x *ListDevicesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[11]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -919,7 +997,7 @@ func (x *ListDevicesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDevicesRequest.ProtoReflect.Descriptor instead.
 func (*ListDevicesRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{11}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ListDevicesRequest) GetOrganizationId() string {
@@ -960,7 +1038,7 @@ type ListDevicesResponse struct {
 
 func (x *ListDevicesResponse) Reset() {
 	*x = ListDevicesResponse{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[12]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -972,7 +1050,7 @@ func (x *ListDevicesResponse) String() string {
 func (*ListDevicesResponse) ProtoMessage() {}
 
 func (x *ListDevicesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[12]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -985,7 +1063,7 @@ func (x *ListDevicesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDevicesResponse.ProtoReflect.Descriptor instead.
 func (*ListDevicesResponse) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{12}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ListDevicesResponse) GetDevices() []*Device {
@@ -1012,7 +1090,7 @@ type GetDeviceRequest struct {
 
 func (x *GetDeviceRequest) Reset() {
 	*x = GetDeviceRequest{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[13]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1024,7 +1102,7 @@ func (x *GetDeviceRequest) String() string {
 func (*GetDeviceRequest) ProtoMessage() {}
 
 func (x *GetDeviceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[13]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1037,7 +1115,7 @@ func (x *GetDeviceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDeviceRequest.ProtoReflect.Descriptor instead.
 func (*GetDeviceRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{13}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GetDeviceRequest) GetOrganizationId() string {
@@ -1063,7 +1141,7 @@ type GetDeviceResponse struct {
 
 func (x *GetDeviceResponse) Reset() {
 	*x = GetDeviceResponse{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[14]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1075,7 +1153,7 @@ func (x *GetDeviceResponse) String() string {
 func (*GetDeviceResponse) ProtoMessage() {}
 
 func (x *GetDeviceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[14]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1088,7 +1166,7 @@ func (x *GetDeviceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDeviceResponse.ProtoReflect.Descriptor instead.
 func (*GetDeviceResponse) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{14}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GetDeviceResponse) GetDevice() *Device {
@@ -1114,7 +1192,7 @@ type ReplaceDeviceLimitsRequest struct {
 
 func (x *ReplaceDeviceLimitsRequest) Reset() {
 	*x = ReplaceDeviceLimitsRequest{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[15]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1126,7 +1204,7 @@ func (x *ReplaceDeviceLimitsRequest) String() string {
 func (*ReplaceDeviceLimitsRequest) ProtoMessage() {}
 
 func (x *ReplaceDeviceLimitsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[15]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1139,7 +1217,7 @@ func (x *ReplaceDeviceLimitsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplaceDeviceLimitsRequest.ProtoReflect.Descriptor instead.
 func (*ReplaceDeviceLimitsRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{15}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ReplaceDeviceLimitsRequest) GetOrganizationId() string {
@@ -1179,7 +1257,7 @@ type ReplaceDeviceLimitsResponse struct {
 
 func (x *ReplaceDeviceLimitsResponse) Reset() {
 	*x = ReplaceDeviceLimitsResponse{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[16]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1191,7 +1269,7 @@ func (x *ReplaceDeviceLimitsResponse) String() string {
 func (*ReplaceDeviceLimitsResponse) ProtoMessage() {}
 
 func (x *ReplaceDeviceLimitsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[16]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1204,7 +1282,7 @@ func (x *ReplaceDeviceLimitsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplaceDeviceLimitsResponse.ProtoReflect.Descriptor instead.
 func (*ReplaceDeviceLimitsResponse) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{16}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ReplaceDeviceLimitsResponse) GetDevice() *Device {
@@ -1224,7 +1302,7 @@ type RemoveDeviceRequest struct {
 
 func (x *RemoveDeviceRequest) Reset() {
 	*x = RemoveDeviceRequest{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[17]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1236,7 +1314,7 @@ func (x *RemoveDeviceRequest) String() string {
 func (*RemoveDeviceRequest) ProtoMessage() {}
 
 func (x *RemoveDeviceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[17]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1249,7 +1327,7 @@ func (x *RemoveDeviceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveDeviceRequest.ProtoReflect.Descriptor instead.
 func (*RemoveDeviceRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{17}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *RemoveDeviceRequest) GetOrganizationId() string {
@@ -1275,7 +1353,7 @@ type RemoveDeviceResponse struct {
 
 func (x *RemoveDeviceResponse) Reset() {
 	*x = RemoveDeviceResponse{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[18]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1287,7 +1365,7 @@ func (x *RemoveDeviceResponse) String() string {
 func (*RemoveDeviceResponse) ProtoMessage() {}
 
 func (x *RemoveDeviceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[18]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1300,7 +1378,7 @@ func (x *RemoveDeviceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveDeviceResponse.ProtoReflect.Descriptor instead.
 func (*RemoveDeviceResponse) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{18}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *RemoveDeviceResponse) GetDevice() *Device {
@@ -1331,7 +1409,7 @@ type AgentVersionPolicy struct {
 
 func (x *AgentVersionPolicy) Reset() {
 	*x = AgentVersionPolicy{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[19]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1343,7 +1421,7 @@ func (x *AgentVersionPolicy) String() string {
 func (*AgentVersionPolicy) ProtoMessage() {}
 
 func (x *AgentVersionPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[19]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1356,7 +1434,7 @@ func (x *AgentVersionPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentVersionPolicy.ProtoReflect.Descriptor instead.
 func (*AgentVersionPolicy) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{19}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *AgentVersionPolicy) GetOrganizationId() string {
@@ -1410,7 +1488,7 @@ type GetAgentVersionPolicyRequest struct {
 
 func (x *GetAgentVersionPolicyRequest) Reset() {
 	*x = GetAgentVersionPolicyRequest{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[20]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1422,7 +1500,7 @@ func (x *GetAgentVersionPolicyRequest) String() string {
 func (*GetAgentVersionPolicyRequest) ProtoMessage() {}
 
 func (x *GetAgentVersionPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[20]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1435,7 +1513,7 @@ func (x *GetAgentVersionPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentVersionPolicyRequest.ProtoReflect.Descriptor instead.
 func (*GetAgentVersionPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{20}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *GetAgentVersionPolicyRequest) GetOrganizationId() string {
@@ -1454,7 +1532,7 @@ type GetAgentVersionPolicyResponse struct {
 
 func (x *GetAgentVersionPolicyResponse) Reset() {
 	*x = GetAgentVersionPolicyResponse{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[21]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1466,7 +1544,7 @@ func (x *GetAgentVersionPolicyResponse) String() string {
 func (*GetAgentVersionPolicyResponse) ProtoMessage() {}
 
 func (x *GetAgentVersionPolicyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[21]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1479,7 +1557,7 @@ func (x *GetAgentVersionPolicyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentVersionPolicyResponse.ProtoReflect.Descriptor instead.
 func (*GetAgentVersionPolicyResponse) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{21}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *GetAgentVersionPolicyResponse) GetPolicy() *AgentVersionPolicy {
@@ -1502,7 +1580,7 @@ type UpdateAgentVersionPolicyRequest struct {
 
 func (x *UpdateAgentVersionPolicyRequest) Reset() {
 	*x = UpdateAgentVersionPolicyRequest{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[22]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1514,7 +1592,7 @@ func (x *UpdateAgentVersionPolicyRequest) String() string {
 func (*UpdateAgentVersionPolicyRequest) ProtoMessage() {}
 
 func (x *UpdateAgentVersionPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[22]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1527,7 +1605,7 @@ func (x *UpdateAgentVersionPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAgentVersionPolicyRequest.ProtoReflect.Descriptor instead.
 func (*UpdateAgentVersionPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{22}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *UpdateAgentVersionPolicyRequest) GetOrganizationId() string {
@@ -1560,7 +1638,7 @@ type UpdateAgentVersionPolicyResponse struct {
 
 func (x *UpdateAgentVersionPolicyResponse) Reset() {
 	*x = UpdateAgentVersionPolicyResponse{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[23]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1572,7 +1650,7 @@ func (x *UpdateAgentVersionPolicyResponse) String() string {
 func (*UpdateAgentVersionPolicyResponse) ProtoMessage() {}
 
 func (x *UpdateAgentVersionPolicyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[23]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1585,7 +1663,7 @@ func (x *UpdateAgentVersionPolicyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAgentVersionPolicyResponse.ProtoReflect.Descriptor instead.
 func (*UpdateAgentVersionPolicyResponse) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{23}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *UpdateAgentVersionPolicyResponse) GetPolicy() *AgentVersionPolicy {
@@ -1605,7 +1683,7 @@ type GetEnrollmentSessionRequest struct {
 
 func (x *GetEnrollmentSessionRequest) Reset() {
 	*x = GetEnrollmentSessionRequest{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[24]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1617,7 +1695,7 @@ func (x *GetEnrollmentSessionRequest) String() string {
 func (*GetEnrollmentSessionRequest) ProtoMessage() {}
 
 func (x *GetEnrollmentSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[24]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1630,7 +1708,7 @@ func (x *GetEnrollmentSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEnrollmentSessionRequest.ProtoReflect.Descriptor instead.
 func (*GetEnrollmentSessionRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{24}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *GetEnrollmentSessionRequest) GetOrganizationId() string {
@@ -1662,7 +1740,7 @@ type GetEnrollmentSessionResponse struct {
 
 func (x *GetEnrollmentSessionResponse) Reset() {
 	*x = GetEnrollmentSessionResponse{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[25]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1674,7 +1752,7 @@ func (x *GetEnrollmentSessionResponse) String() string {
 func (*GetEnrollmentSessionResponse) ProtoMessage() {}
 
 func (x *GetEnrollmentSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[25]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1687,7 +1765,7 @@ func (x *GetEnrollmentSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEnrollmentSessionResponse.ProtoReflect.Descriptor instead.
 func (*GetEnrollmentSessionResponse) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{25}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *GetEnrollmentSessionResponse) GetName() string {
@@ -1743,7 +1821,7 @@ type ApproveEnrollmentRequest struct {
 
 func (x *ApproveEnrollmentRequest) Reset() {
 	*x = ApproveEnrollmentRequest{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[26]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1755,7 +1833,7 @@ func (x *ApproveEnrollmentRequest) String() string {
 func (*ApproveEnrollmentRequest) ProtoMessage() {}
 
 func (x *ApproveEnrollmentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[26]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1768,7 +1846,7 @@ func (x *ApproveEnrollmentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveEnrollmentRequest.ProtoReflect.Descriptor instead.
 func (*ApproveEnrollmentRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{26}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ApproveEnrollmentRequest) GetOrganizationId() string {
@@ -1800,7 +1878,7 @@ type ApproveEnrollmentResponse struct {
 
 func (x *ApproveEnrollmentResponse) Reset() {
 	*x = ApproveEnrollmentResponse{}
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[27]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1812,7 +1890,7 @@ func (x *ApproveEnrollmentResponse) String() string {
 func (*ApproveEnrollmentResponse) ProtoMessage() {}
 
 func (x *ApproveEnrollmentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_device_proto_msgTypes[27]
+	mi := &file_delino_ownsand_v1_device_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1825,7 +1903,7 @@ func (x *ApproveEnrollmentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveEnrollmentResponse.ProtoReflect.Descriptor instead.
 func (*ApproveEnrollmentResponse) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{27}
+	return file_delino_ownsand_v1_device_proto_rawDescGZIP(), []int{28}
 }
 
 var File_delino_ownsand_v1_device_proto protoreflect.FileDescriptor
@@ -1870,7 +1948,7 @@ const file_delino_ownsand_v1_device_proto_rawDesc = "" +
 	"\x11macos_guest_count\x18\x04 \x01(\x05R\x0fmacosGuestCount\x12-\n" +
 	"\x10vcpu_total_count\x18\x05 \x01(\x03H\x00R\x0evcpuTotalCount\x88\x01\x01B\x13\n" +
 	"\x11_vcpu_total_countJ\x04\b\x01\x10\x02R\n" +
-	"vcpu_count\"\x93\a\n" +
+	"vcpu_count\"\xfb\a\n" +
 	"\x06Device\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12'\n" +
 	"\x0forganization_id\x18\x02 \x01(\tR\x0eorganizationId\x12\x12\n" +
@@ -1891,8 +1969,17 @@ const file_delino_ownsand_v1_device_proto_rawDesc = "" +
 	"\x0elast_seen_time\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\flastSeenTime\x12H\n" +
 	"\x12pending_idle_since\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\x10pendingIdleSince\x12;\n" +
 	"\x1aeffective_vcpu_limit_count\x18\x10 \x01(\x03R\x17effectiveVcpuLimitCount\x12,\n" +
-	"\x0flimits_revision\x18\x11 \x01(\x03H\x00R\x0elimitsRevision\x88\x01\x01B\x12\n" +
-	"\x10_limits_revisionJ\x04\b\v\x10\fR\x14effective_vcpu_limit\"t\n" +
+	"\x0flimits_revision\x18\x11 \x01(\x03H\x00R\x0elimitsRevision\x88\x01\x01\x12>\n" +
+	"\thost_load\x18\x12 \x01(\v2!.delino.ownsand.v1.DeviceHostLoadR\bhostLoad\x12&\n" +
+	"\x0fnew_work_paused\x18\x13 \x01(\bR\rnewWorkPausedB\x12\n" +
+	"\x10_limits_revisionJ\x04\b\v\x10\fR\x14effective_vcpu_limit\"\xe6\x01\n" +
+	"\x0eDeviceHostLoad\x120\n" +
+	"\x12cpu_busy_per_mille\x18\x01 \x01(\rH\x00R\x0fcpuBusyPerMille\x88\x01\x01\x125\n" +
+	"\x14available_memory_mib\x18\x02 \x01(\x03H\x01R\x12availableMemoryMib\x88\x01\x01\x12;\n" +
+	"\vsample_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"sampleTimeB\x15\n" +
+	"\x13_cpu_busy_per_milleB\x17\n" +
+	"\x15_available_memory_mib\"t\n" +
 	"\x1cCreateEnrollmentTokenRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12+\n" +
 	"\x03ttl\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\x03ttl\"\x84\x01\n" +
@@ -2000,115 +2087,118 @@ func file_delino_ownsand_v1_device_proto_rawDescGZIP() []byte {
 	return file_delino_ownsand_v1_device_proto_rawDescData
 }
 
-var file_delino_ownsand_v1_device_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_delino_ownsand_v1_device_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
 var file_delino_ownsand_v1_device_proto_goTypes = []any{
 	(*EnrollmentToken)(nil),                  // 0: delino.ownsand.v1.EnrollmentToken
 	(*HypervisorCheck)(nil),                  // 1: delino.ownsand.v1.HypervisorCheck
 	(*DeviceCapabilities)(nil),               // 2: delino.ownsand.v1.DeviceCapabilities
 	(*DeviceAllocation)(nil),                 // 3: delino.ownsand.v1.DeviceAllocation
 	(*Device)(nil),                           // 4: delino.ownsand.v1.Device
-	(*CreateEnrollmentTokenRequest)(nil),     // 5: delino.ownsand.v1.CreateEnrollmentTokenRequest
-	(*CreateEnrollmentTokenResponse)(nil),    // 6: delino.ownsand.v1.CreateEnrollmentTokenResponse
-	(*ListEnrollmentTokensRequest)(nil),      // 7: delino.ownsand.v1.ListEnrollmentTokensRequest
-	(*ListEnrollmentTokensResponse)(nil),     // 8: delino.ownsand.v1.ListEnrollmentTokensResponse
-	(*RevokeEnrollmentTokenRequest)(nil),     // 9: delino.ownsand.v1.RevokeEnrollmentTokenRequest
-	(*RevokeEnrollmentTokenResponse)(nil),    // 10: delino.ownsand.v1.RevokeEnrollmentTokenResponse
-	(*ListDevicesRequest)(nil),               // 11: delino.ownsand.v1.ListDevicesRequest
-	(*ListDevicesResponse)(nil),              // 12: delino.ownsand.v1.ListDevicesResponse
-	(*GetDeviceRequest)(nil),                 // 13: delino.ownsand.v1.GetDeviceRequest
-	(*GetDeviceResponse)(nil),                // 14: delino.ownsand.v1.GetDeviceResponse
-	(*ReplaceDeviceLimitsRequest)(nil),       // 15: delino.ownsand.v1.ReplaceDeviceLimitsRequest
-	(*ReplaceDeviceLimitsResponse)(nil),      // 16: delino.ownsand.v1.ReplaceDeviceLimitsResponse
-	(*RemoveDeviceRequest)(nil),              // 17: delino.ownsand.v1.RemoveDeviceRequest
-	(*RemoveDeviceResponse)(nil),             // 18: delino.ownsand.v1.RemoveDeviceResponse
-	(*AgentVersionPolicy)(nil),               // 19: delino.ownsand.v1.AgentVersionPolicy
-	(*GetAgentVersionPolicyRequest)(nil),     // 20: delino.ownsand.v1.GetAgentVersionPolicyRequest
-	(*GetAgentVersionPolicyResponse)(nil),    // 21: delino.ownsand.v1.GetAgentVersionPolicyResponse
-	(*UpdateAgentVersionPolicyRequest)(nil),  // 22: delino.ownsand.v1.UpdateAgentVersionPolicyRequest
-	(*UpdateAgentVersionPolicyResponse)(nil), // 23: delino.ownsand.v1.UpdateAgentVersionPolicyResponse
-	(*GetEnrollmentSessionRequest)(nil),      // 24: delino.ownsand.v1.GetEnrollmentSessionRequest
-	(*GetEnrollmentSessionResponse)(nil),     // 25: delino.ownsand.v1.GetEnrollmentSessionResponse
-	(*ApproveEnrollmentRequest)(nil),         // 26: delino.ownsand.v1.ApproveEnrollmentRequest
-	(*ApproveEnrollmentResponse)(nil),        // 27: delino.ownsand.v1.ApproveEnrollmentResponse
-	(EnrollmentTokenState)(0),                // 28: delino.ownsand.v1.EnrollmentTokenState
-	(*Principal)(nil),                        // 29: delino.ownsand.v1.Principal
-	(*timestamppb.Timestamp)(nil),            // 30: google.protobuf.Timestamp
-	(GuestOs)(0),                             // 31: delino.ownsand.v1.GuestOs
-	(BaseImage)(0),                           // 32: delino.ownsand.v1.BaseImage
-	(DeviceState)(0),                         // 33: delino.ownsand.v1.DeviceState
-	(HostOs)(0),                              // 34: delino.ownsand.v1.HostOs
-	(Arch)(0),                                // 35: delino.ownsand.v1.Arch
-	(AgentUpdateState)(0),                    // 36: delino.ownsand.v1.AgentUpdateState
-	(*DeviceLimits)(nil),                     // 37: delino.ownsand.v1.DeviceLimits
-	(*durationpb.Duration)(nil),              // 38: google.protobuf.Duration
-	(*DeviceLimitsInput)(nil),                // 39: delino.ownsand.v1.DeviceLimitsInput
-	(AgentVersionPolicyMode)(0),              // 40: delino.ownsand.v1.AgentVersionPolicyMode
+	(*DeviceHostLoad)(nil),                   // 5: delino.ownsand.v1.DeviceHostLoad
+	(*CreateEnrollmentTokenRequest)(nil),     // 6: delino.ownsand.v1.CreateEnrollmentTokenRequest
+	(*CreateEnrollmentTokenResponse)(nil),    // 7: delino.ownsand.v1.CreateEnrollmentTokenResponse
+	(*ListEnrollmentTokensRequest)(nil),      // 8: delino.ownsand.v1.ListEnrollmentTokensRequest
+	(*ListEnrollmentTokensResponse)(nil),     // 9: delino.ownsand.v1.ListEnrollmentTokensResponse
+	(*RevokeEnrollmentTokenRequest)(nil),     // 10: delino.ownsand.v1.RevokeEnrollmentTokenRequest
+	(*RevokeEnrollmentTokenResponse)(nil),    // 11: delino.ownsand.v1.RevokeEnrollmentTokenResponse
+	(*ListDevicesRequest)(nil),               // 12: delino.ownsand.v1.ListDevicesRequest
+	(*ListDevicesResponse)(nil),              // 13: delino.ownsand.v1.ListDevicesResponse
+	(*GetDeviceRequest)(nil),                 // 14: delino.ownsand.v1.GetDeviceRequest
+	(*GetDeviceResponse)(nil),                // 15: delino.ownsand.v1.GetDeviceResponse
+	(*ReplaceDeviceLimitsRequest)(nil),       // 16: delino.ownsand.v1.ReplaceDeviceLimitsRequest
+	(*ReplaceDeviceLimitsResponse)(nil),      // 17: delino.ownsand.v1.ReplaceDeviceLimitsResponse
+	(*RemoveDeviceRequest)(nil),              // 18: delino.ownsand.v1.RemoveDeviceRequest
+	(*RemoveDeviceResponse)(nil),             // 19: delino.ownsand.v1.RemoveDeviceResponse
+	(*AgentVersionPolicy)(nil),               // 20: delino.ownsand.v1.AgentVersionPolicy
+	(*GetAgentVersionPolicyRequest)(nil),     // 21: delino.ownsand.v1.GetAgentVersionPolicyRequest
+	(*GetAgentVersionPolicyResponse)(nil),    // 22: delino.ownsand.v1.GetAgentVersionPolicyResponse
+	(*UpdateAgentVersionPolicyRequest)(nil),  // 23: delino.ownsand.v1.UpdateAgentVersionPolicyRequest
+	(*UpdateAgentVersionPolicyResponse)(nil), // 24: delino.ownsand.v1.UpdateAgentVersionPolicyResponse
+	(*GetEnrollmentSessionRequest)(nil),      // 25: delino.ownsand.v1.GetEnrollmentSessionRequest
+	(*GetEnrollmentSessionResponse)(nil),     // 26: delino.ownsand.v1.GetEnrollmentSessionResponse
+	(*ApproveEnrollmentRequest)(nil),         // 27: delino.ownsand.v1.ApproveEnrollmentRequest
+	(*ApproveEnrollmentResponse)(nil),        // 28: delino.ownsand.v1.ApproveEnrollmentResponse
+	(EnrollmentTokenState)(0),                // 29: delino.ownsand.v1.EnrollmentTokenState
+	(*Principal)(nil),                        // 30: delino.ownsand.v1.Principal
+	(*timestamppb.Timestamp)(nil),            // 31: google.protobuf.Timestamp
+	(GuestOs)(0),                             // 32: delino.ownsand.v1.GuestOs
+	(BaseImage)(0),                           // 33: delino.ownsand.v1.BaseImage
+	(DeviceState)(0),                         // 34: delino.ownsand.v1.DeviceState
+	(HostOs)(0),                              // 35: delino.ownsand.v1.HostOs
+	(Arch)(0),                                // 36: delino.ownsand.v1.Arch
+	(AgentUpdateState)(0),                    // 37: delino.ownsand.v1.AgentUpdateState
+	(*DeviceLimits)(nil),                     // 38: delino.ownsand.v1.DeviceLimits
+	(*durationpb.Duration)(nil),              // 39: google.protobuf.Duration
+	(*DeviceLimitsInput)(nil),                // 40: delino.ownsand.v1.DeviceLimitsInput
+	(AgentVersionPolicyMode)(0),              // 41: delino.ownsand.v1.AgentVersionPolicyMode
 }
 var file_delino_ownsand_v1_device_proto_depIdxs = []int32{
-	28, // 0: delino.ownsand.v1.EnrollmentToken.state:type_name -> delino.ownsand.v1.EnrollmentTokenState
-	29, // 1: delino.ownsand.v1.EnrollmentToken.created_by:type_name -> delino.ownsand.v1.Principal
-	30, // 2: delino.ownsand.v1.EnrollmentToken.create_time:type_name -> google.protobuf.Timestamp
-	30, // 3: delino.ownsand.v1.EnrollmentToken.expire_time:type_name -> google.protobuf.Timestamp
-	30, // 4: delino.ownsand.v1.EnrollmentToken.use_time:type_name -> google.protobuf.Timestamp
-	31, // 5: delino.ownsand.v1.DeviceCapabilities.guest_oses:type_name -> delino.ownsand.v1.GuestOs
-	32, // 6: delino.ownsand.v1.DeviceCapabilities.built_base_images:type_name -> delino.ownsand.v1.BaseImage
+	29, // 0: delino.ownsand.v1.EnrollmentToken.state:type_name -> delino.ownsand.v1.EnrollmentTokenState
+	30, // 1: delino.ownsand.v1.EnrollmentToken.created_by:type_name -> delino.ownsand.v1.Principal
+	31, // 2: delino.ownsand.v1.EnrollmentToken.create_time:type_name -> google.protobuf.Timestamp
+	31, // 3: delino.ownsand.v1.EnrollmentToken.expire_time:type_name -> google.protobuf.Timestamp
+	31, // 4: delino.ownsand.v1.EnrollmentToken.use_time:type_name -> google.protobuf.Timestamp
+	32, // 5: delino.ownsand.v1.DeviceCapabilities.guest_oses:type_name -> delino.ownsand.v1.GuestOs
+	33, // 6: delino.ownsand.v1.DeviceCapabilities.built_base_images:type_name -> delino.ownsand.v1.BaseImage
 	1,  // 7: delino.ownsand.v1.DeviceCapabilities.hypervisor_checks:type_name -> delino.ownsand.v1.HypervisorCheck
-	33, // 8: delino.ownsand.v1.Device.state:type_name -> delino.ownsand.v1.DeviceState
-	34, // 9: delino.ownsand.v1.Device.host_os:type_name -> delino.ownsand.v1.HostOs
-	35, // 10: delino.ownsand.v1.Device.arch:type_name -> delino.ownsand.v1.Arch
-	36, // 11: delino.ownsand.v1.Device.update_state:type_name -> delino.ownsand.v1.AgentUpdateState
+	34, // 8: delino.ownsand.v1.Device.state:type_name -> delino.ownsand.v1.DeviceState
+	35, // 9: delino.ownsand.v1.Device.host_os:type_name -> delino.ownsand.v1.HostOs
+	36, // 10: delino.ownsand.v1.Device.arch:type_name -> delino.ownsand.v1.Arch
+	37, // 11: delino.ownsand.v1.Device.update_state:type_name -> delino.ownsand.v1.AgentUpdateState
 	2,  // 12: delino.ownsand.v1.Device.capabilities:type_name -> delino.ownsand.v1.DeviceCapabilities
-	37, // 13: delino.ownsand.v1.Device.limits:type_name -> delino.ownsand.v1.DeviceLimits
+	38, // 13: delino.ownsand.v1.Device.limits:type_name -> delino.ownsand.v1.DeviceLimits
 	3,  // 14: delino.ownsand.v1.Device.allocation:type_name -> delino.ownsand.v1.DeviceAllocation
-	30, // 15: delino.ownsand.v1.Device.create_time:type_name -> google.protobuf.Timestamp
-	30, // 16: delino.ownsand.v1.Device.last_seen_time:type_name -> google.protobuf.Timestamp
-	30, // 17: delino.ownsand.v1.Device.pending_idle_since:type_name -> google.protobuf.Timestamp
-	38, // 18: delino.ownsand.v1.CreateEnrollmentTokenRequest.ttl:type_name -> google.protobuf.Duration
-	0,  // 19: delino.ownsand.v1.CreateEnrollmentTokenResponse.token:type_name -> delino.ownsand.v1.EnrollmentToken
-	0,  // 20: delino.ownsand.v1.ListEnrollmentTokensResponse.tokens:type_name -> delino.ownsand.v1.EnrollmentToken
-	0,  // 21: delino.ownsand.v1.RevokeEnrollmentTokenResponse.token:type_name -> delino.ownsand.v1.EnrollmentToken
-	33, // 22: delino.ownsand.v1.ListDevicesRequest.state:type_name -> delino.ownsand.v1.DeviceState
-	4,  // 23: delino.ownsand.v1.ListDevicesResponse.devices:type_name -> delino.ownsand.v1.Device
-	4,  // 24: delino.ownsand.v1.GetDeviceResponse.device:type_name -> delino.ownsand.v1.Device
-	39, // 25: delino.ownsand.v1.ReplaceDeviceLimitsRequest.limits:type_name -> delino.ownsand.v1.DeviceLimitsInput
-	4,  // 26: delino.ownsand.v1.ReplaceDeviceLimitsResponse.device:type_name -> delino.ownsand.v1.Device
-	4,  // 27: delino.ownsand.v1.RemoveDeviceResponse.device:type_name -> delino.ownsand.v1.Device
-	40, // 28: delino.ownsand.v1.AgentVersionPolicy.mode:type_name -> delino.ownsand.v1.AgentVersionPolicyMode
-	30, // 29: delino.ownsand.v1.AgentVersionPolicy.update_time:type_name -> google.protobuf.Timestamp
-	29, // 30: delino.ownsand.v1.AgentVersionPolicy.updated_by:type_name -> delino.ownsand.v1.Principal
-	19, // 31: delino.ownsand.v1.GetAgentVersionPolicyResponse.policy:type_name -> delino.ownsand.v1.AgentVersionPolicy
-	40, // 32: delino.ownsand.v1.UpdateAgentVersionPolicyRequest.mode:type_name -> delino.ownsand.v1.AgentVersionPolicyMode
-	19, // 33: delino.ownsand.v1.UpdateAgentVersionPolicyResponse.policy:type_name -> delino.ownsand.v1.AgentVersionPolicy
-	34, // 34: delino.ownsand.v1.GetEnrollmentSessionResponse.host_os:type_name -> delino.ownsand.v1.HostOs
-	35, // 35: delino.ownsand.v1.GetEnrollmentSessionResponse.arch:type_name -> delino.ownsand.v1.Arch
-	30, // 36: delino.ownsand.v1.GetEnrollmentSessionResponse.expire_time:type_name -> google.protobuf.Timestamp
-	24, // 37: delino.ownsand.v1.DeviceService.GetEnrollmentSession:input_type -> delino.ownsand.v1.GetEnrollmentSessionRequest
-	26, // 38: delino.ownsand.v1.DeviceService.ApproveEnrollment:input_type -> delino.ownsand.v1.ApproveEnrollmentRequest
-	5,  // 39: delino.ownsand.v1.DeviceService.CreateEnrollmentToken:input_type -> delino.ownsand.v1.CreateEnrollmentTokenRequest
-	7,  // 40: delino.ownsand.v1.DeviceService.ListEnrollmentTokens:input_type -> delino.ownsand.v1.ListEnrollmentTokensRequest
-	9,  // 41: delino.ownsand.v1.DeviceService.RevokeEnrollmentToken:input_type -> delino.ownsand.v1.RevokeEnrollmentTokenRequest
-	11, // 42: delino.ownsand.v1.DeviceService.ListDevices:input_type -> delino.ownsand.v1.ListDevicesRequest
-	13, // 43: delino.ownsand.v1.DeviceService.GetDevice:input_type -> delino.ownsand.v1.GetDeviceRequest
-	15, // 44: delino.ownsand.v1.DeviceService.ReplaceDeviceLimits:input_type -> delino.ownsand.v1.ReplaceDeviceLimitsRequest
-	17, // 45: delino.ownsand.v1.DeviceService.RemoveDevice:input_type -> delino.ownsand.v1.RemoveDeviceRequest
-	20, // 46: delino.ownsand.v1.DeviceService.GetAgentVersionPolicy:input_type -> delino.ownsand.v1.GetAgentVersionPolicyRequest
-	22, // 47: delino.ownsand.v1.DeviceService.UpdateAgentVersionPolicy:input_type -> delino.ownsand.v1.UpdateAgentVersionPolicyRequest
-	25, // 48: delino.ownsand.v1.DeviceService.GetEnrollmentSession:output_type -> delino.ownsand.v1.GetEnrollmentSessionResponse
-	27, // 49: delino.ownsand.v1.DeviceService.ApproveEnrollment:output_type -> delino.ownsand.v1.ApproveEnrollmentResponse
-	6,  // 50: delino.ownsand.v1.DeviceService.CreateEnrollmentToken:output_type -> delino.ownsand.v1.CreateEnrollmentTokenResponse
-	8,  // 51: delino.ownsand.v1.DeviceService.ListEnrollmentTokens:output_type -> delino.ownsand.v1.ListEnrollmentTokensResponse
-	10, // 52: delino.ownsand.v1.DeviceService.RevokeEnrollmentToken:output_type -> delino.ownsand.v1.RevokeEnrollmentTokenResponse
-	12, // 53: delino.ownsand.v1.DeviceService.ListDevices:output_type -> delino.ownsand.v1.ListDevicesResponse
-	14, // 54: delino.ownsand.v1.DeviceService.GetDevice:output_type -> delino.ownsand.v1.GetDeviceResponse
-	16, // 55: delino.ownsand.v1.DeviceService.ReplaceDeviceLimits:output_type -> delino.ownsand.v1.ReplaceDeviceLimitsResponse
-	18, // 56: delino.ownsand.v1.DeviceService.RemoveDevice:output_type -> delino.ownsand.v1.RemoveDeviceResponse
-	21, // 57: delino.ownsand.v1.DeviceService.GetAgentVersionPolicy:output_type -> delino.ownsand.v1.GetAgentVersionPolicyResponse
-	23, // 58: delino.ownsand.v1.DeviceService.UpdateAgentVersionPolicy:output_type -> delino.ownsand.v1.UpdateAgentVersionPolicyResponse
-	48, // [48:59] is the sub-list for method output_type
-	37, // [37:48] is the sub-list for method input_type
-	37, // [37:37] is the sub-list for extension type_name
-	37, // [37:37] is the sub-list for extension extendee
-	0,  // [0:37] is the sub-list for field type_name
+	31, // 15: delino.ownsand.v1.Device.create_time:type_name -> google.protobuf.Timestamp
+	31, // 16: delino.ownsand.v1.Device.last_seen_time:type_name -> google.protobuf.Timestamp
+	31, // 17: delino.ownsand.v1.Device.pending_idle_since:type_name -> google.protobuf.Timestamp
+	5,  // 18: delino.ownsand.v1.Device.host_load:type_name -> delino.ownsand.v1.DeviceHostLoad
+	31, // 19: delino.ownsand.v1.DeviceHostLoad.sample_time:type_name -> google.protobuf.Timestamp
+	39, // 20: delino.ownsand.v1.CreateEnrollmentTokenRequest.ttl:type_name -> google.protobuf.Duration
+	0,  // 21: delino.ownsand.v1.CreateEnrollmentTokenResponse.token:type_name -> delino.ownsand.v1.EnrollmentToken
+	0,  // 22: delino.ownsand.v1.ListEnrollmentTokensResponse.tokens:type_name -> delino.ownsand.v1.EnrollmentToken
+	0,  // 23: delino.ownsand.v1.RevokeEnrollmentTokenResponse.token:type_name -> delino.ownsand.v1.EnrollmentToken
+	34, // 24: delino.ownsand.v1.ListDevicesRequest.state:type_name -> delino.ownsand.v1.DeviceState
+	4,  // 25: delino.ownsand.v1.ListDevicesResponse.devices:type_name -> delino.ownsand.v1.Device
+	4,  // 26: delino.ownsand.v1.GetDeviceResponse.device:type_name -> delino.ownsand.v1.Device
+	40, // 27: delino.ownsand.v1.ReplaceDeviceLimitsRequest.limits:type_name -> delino.ownsand.v1.DeviceLimitsInput
+	4,  // 28: delino.ownsand.v1.ReplaceDeviceLimitsResponse.device:type_name -> delino.ownsand.v1.Device
+	4,  // 29: delino.ownsand.v1.RemoveDeviceResponse.device:type_name -> delino.ownsand.v1.Device
+	41, // 30: delino.ownsand.v1.AgentVersionPolicy.mode:type_name -> delino.ownsand.v1.AgentVersionPolicyMode
+	31, // 31: delino.ownsand.v1.AgentVersionPolicy.update_time:type_name -> google.protobuf.Timestamp
+	30, // 32: delino.ownsand.v1.AgentVersionPolicy.updated_by:type_name -> delino.ownsand.v1.Principal
+	20, // 33: delino.ownsand.v1.GetAgentVersionPolicyResponse.policy:type_name -> delino.ownsand.v1.AgentVersionPolicy
+	41, // 34: delino.ownsand.v1.UpdateAgentVersionPolicyRequest.mode:type_name -> delino.ownsand.v1.AgentVersionPolicyMode
+	20, // 35: delino.ownsand.v1.UpdateAgentVersionPolicyResponse.policy:type_name -> delino.ownsand.v1.AgentVersionPolicy
+	35, // 36: delino.ownsand.v1.GetEnrollmentSessionResponse.host_os:type_name -> delino.ownsand.v1.HostOs
+	36, // 37: delino.ownsand.v1.GetEnrollmentSessionResponse.arch:type_name -> delino.ownsand.v1.Arch
+	31, // 38: delino.ownsand.v1.GetEnrollmentSessionResponse.expire_time:type_name -> google.protobuf.Timestamp
+	25, // 39: delino.ownsand.v1.DeviceService.GetEnrollmentSession:input_type -> delino.ownsand.v1.GetEnrollmentSessionRequest
+	27, // 40: delino.ownsand.v1.DeviceService.ApproveEnrollment:input_type -> delino.ownsand.v1.ApproveEnrollmentRequest
+	6,  // 41: delino.ownsand.v1.DeviceService.CreateEnrollmentToken:input_type -> delino.ownsand.v1.CreateEnrollmentTokenRequest
+	8,  // 42: delino.ownsand.v1.DeviceService.ListEnrollmentTokens:input_type -> delino.ownsand.v1.ListEnrollmentTokensRequest
+	10, // 43: delino.ownsand.v1.DeviceService.RevokeEnrollmentToken:input_type -> delino.ownsand.v1.RevokeEnrollmentTokenRequest
+	12, // 44: delino.ownsand.v1.DeviceService.ListDevices:input_type -> delino.ownsand.v1.ListDevicesRequest
+	14, // 45: delino.ownsand.v1.DeviceService.GetDevice:input_type -> delino.ownsand.v1.GetDeviceRequest
+	16, // 46: delino.ownsand.v1.DeviceService.ReplaceDeviceLimits:input_type -> delino.ownsand.v1.ReplaceDeviceLimitsRequest
+	18, // 47: delino.ownsand.v1.DeviceService.RemoveDevice:input_type -> delino.ownsand.v1.RemoveDeviceRequest
+	21, // 48: delino.ownsand.v1.DeviceService.GetAgentVersionPolicy:input_type -> delino.ownsand.v1.GetAgentVersionPolicyRequest
+	23, // 49: delino.ownsand.v1.DeviceService.UpdateAgentVersionPolicy:input_type -> delino.ownsand.v1.UpdateAgentVersionPolicyRequest
+	26, // 50: delino.ownsand.v1.DeviceService.GetEnrollmentSession:output_type -> delino.ownsand.v1.GetEnrollmentSessionResponse
+	28, // 51: delino.ownsand.v1.DeviceService.ApproveEnrollment:output_type -> delino.ownsand.v1.ApproveEnrollmentResponse
+	7,  // 52: delino.ownsand.v1.DeviceService.CreateEnrollmentToken:output_type -> delino.ownsand.v1.CreateEnrollmentTokenResponse
+	9,  // 53: delino.ownsand.v1.DeviceService.ListEnrollmentTokens:output_type -> delino.ownsand.v1.ListEnrollmentTokensResponse
+	11, // 54: delino.ownsand.v1.DeviceService.RevokeEnrollmentToken:output_type -> delino.ownsand.v1.RevokeEnrollmentTokenResponse
+	13, // 55: delino.ownsand.v1.DeviceService.ListDevices:output_type -> delino.ownsand.v1.ListDevicesResponse
+	15, // 56: delino.ownsand.v1.DeviceService.GetDevice:output_type -> delino.ownsand.v1.GetDeviceResponse
+	17, // 57: delino.ownsand.v1.DeviceService.ReplaceDeviceLimits:output_type -> delino.ownsand.v1.ReplaceDeviceLimitsResponse
+	19, // 58: delino.ownsand.v1.DeviceService.RemoveDevice:output_type -> delino.ownsand.v1.RemoveDeviceResponse
+	22, // 59: delino.ownsand.v1.DeviceService.GetAgentVersionPolicy:output_type -> delino.ownsand.v1.GetAgentVersionPolicyResponse
+	24, // 60: delino.ownsand.v1.DeviceService.UpdateAgentVersionPolicy:output_type -> delino.ownsand.v1.UpdateAgentVersionPolicyResponse
+	50, // [50:61] is the sub-list for method output_type
+	39, // [39:50] is the sub-list for method input_type
+	39, // [39:39] is the sub-list for extension type_name
+	39, // [39:39] is the sub-list for extension extendee
+	0,  // [0:39] is the sub-list for field type_name
 }
 
 func init() { file_delino_ownsand_v1_device_proto_init() }
@@ -2119,15 +2209,16 @@ func file_delino_ownsand_v1_device_proto_init() {
 	file_delino_ownsand_v1_common_proto_init()
 	file_delino_ownsand_v1_device_proto_msgTypes[3].OneofWrappers = []any{}
 	file_delino_ownsand_v1_device_proto_msgTypes[4].OneofWrappers = []any{}
-	file_delino_ownsand_v1_device_proto_msgTypes[11].OneofWrappers = []any{}
-	file_delino_ownsand_v1_device_proto_msgTypes[19].OneofWrappers = []any{}
+	file_delino_ownsand_v1_device_proto_msgTypes[5].OneofWrappers = []any{}
+	file_delino_ownsand_v1_device_proto_msgTypes[12].OneofWrappers = []any{}
+	file_delino_ownsand_v1_device_proto_msgTypes[20].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_ownsand_v1_device_proto_rawDesc), len(file_delino_ownsand_v1_device_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   28,
+			NumMessages:   29,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

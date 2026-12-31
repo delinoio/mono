@@ -66,6 +66,30 @@ func (v *LogtoValidator) Validate(ctx context.Context, raw string) (string, erro
 	return token.Subject, nil
 }
 
+// ErrUserToken distinguishes a signed user token mixed with delegation headers.
+var ErrUserToken = errors.New("unexpected user token")
+
+const DelegatedScope = "ownsand:act-for-user"
+
+// ValidateDelegated checks the OwnSand audience and machine token before
+// returning the client ID for the service allowlist.
+func (v *LogtoValidator) ValidateDelegated(ctx context.Context, raw string) (string, error) {
+	token, err := v.validate(ctx, raw)
+	if err != nil {
+		return "", err
+	}
+	if !token.MachineToMachine() {
+		return "", ErrUserToken
+	}
+	if token.Type != "at+jwt" {
+		return "", &InvalidTokenError{reason: rejectTokenKind}
+	}
+	if !token.HasScope(DelegatedScope) {
+		return "", &InvalidTokenError{reason: rejectMissingScope}
+	}
+	return token.ClientID, nil
+}
+
 // ValidateManaged accepts only the configured machine on the OwnSand audience.
 // It reports the caller's own context error as Validate does.
 func (v *LogtoValidator) ValidateManaged(ctx context.Context, raw, client string) error {

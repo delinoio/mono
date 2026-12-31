@@ -19,8 +19,10 @@ type Principal struct {
 	OrganizationID string
 	// ManagedClient is the authenticated SandRun machine, never a user claim.
 	ManagedClient string
-	KeyCreator    string
-	KeyMembership string
+	// DelegatedClient is the verified machine acting as the user in ID.
+	DelegatedClient string
+	KeyCreator      string
+	KeyMembership   string
 }
 
 // MembershipSnapshot is the membership and last control event visible when

@@ -353,6 +353,8 @@ const (
 	// The device of a non-terminal sandbox is offline. The sandbox reports its
 	// last known state in `last_known_state`.
 	SandboxState_SANDBOX_STATE_UNREACHABLE SandboxState = 7
+	// Waiting for placement without holding device capacity.
+	SandboxState_SANDBOX_STATE_QUEUED SandboxState = 8
 )
 
 // Enum value maps for SandboxState.
@@ -366,6 +368,7 @@ var (
 		5: "SANDBOX_STATE_DELETED",
 		6: "SANDBOX_STATE_FAILED",
 		7: "SANDBOX_STATE_UNREACHABLE",
+		8: "SANDBOX_STATE_QUEUED",
 	}
 	SandboxState_value = map[string]int32{
 		"SANDBOX_STATE_UNSPECIFIED": 0,
@@ -376,6 +379,7 @@ var (
 		"SANDBOX_STATE_DELETED":     5,
 		"SANDBOX_STATE_FAILED":      6,
 		"SANDBOX_STATE_UNREACHABLE": 7,
+		"SANDBOX_STATE_QUEUED":      8,
 	}
 )
 
@@ -406,6 +410,58 @@ func (SandboxState) EnumDescriptor() ([]byte, []int) {
 	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{6}
 }
 
+type SandboxPriority int32
+
+const (
+	SandboxPriority_SANDBOX_PRIORITY_UNSPECIFIED SandboxPriority = 0
+	SandboxPriority_SANDBOX_PRIORITY_LOW         SandboxPriority = 1
+	SandboxPriority_SANDBOX_PRIORITY_NORMAL      SandboxPriority = 2
+	SandboxPriority_SANDBOX_PRIORITY_HIGH        SandboxPriority = 3
+)
+
+// Enum value maps for SandboxPriority.
+var (
+	SandboxPriority_name = map[int32]string{
+		0: "SANDBOX_PRIORITY_UNSPECIFIED",
+		1: "SANDBOX_PRIORITY_LOW",
+		2: "SANDBOX_PRIORITY_NORMAL",
+		3: "SANDBOX_PRIORITY_HIGH",
+	}
+	SandboxPriority_value = map[string]int32{
+		"SANDBOX_PRIORITY_UNSPECIFIED": 0,
+		"SANDBOX_PRIORITY_LOW":         1,
+		"SANDBOX_PRIORITY_NORMAL":      2,
+		"SANDBOX_PRIORITY_HIGH":        3,
+	}
+)
+
+func (x SandboxPriority) Enum() *SandboxPriority {
+	p := new(SandboxPriority)
+	*p = x
+	return p
+}
+
+func (x SandboxPriority) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SandboxPriority) Descriptor() protoreflect.EnumDescriptor {
+	return file_delino_ownsand_v1_common_proto_enumTypes[7].Descriptor()
+}
+
+func (SandboxPriority) Type() protoreflect.EnumType {
+	return &file_delino_ownsand_v1_common_proto_enumTypes[7]
+}
+
+func (x SandboxPriority) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SandboxPriority.Descriptor instead.
+func (SandboxPriority) EnumDescriptor() ([]byte, []int) {
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{7}
+}
+
 // Why a sandbox ended.
 type SandboxEndReason int32
 
@@ -424,20 +480,24 @@ const (
 	// The sandbox did not boot cold, because its processes would be lost without
 	// notice.
 	SandboxEndReason_SANDBOX_END_REASON_RESTORE_FAILED SandboxEndReason = 8
+	SandboxEndReason_SANDBOX_END_REASON_QUEUE_EXPIRED  SandboxEndReason = 9
+	SandboxEndReason_SANDBOX_END_REASON_CANCELED       SandboxEndReason = 10
 )
 
 // Enum value maps for SandboxEndReason.
 var (
 	SandboxEndReason_name = map[int32]string{
-		0: "SANDBOX_END_REASON_UNSPECIFIED",
-		1: "SANDBOX_END_REASON_DELETED_BY_CALLER",
-		2: "SANDBOX_END_REASON_IDLE_TTL_EXPIRED",
-		3: "SANDBOX_END_REASON_MAX_TTL_EXPIRED",
-		4: "SANDBOX_END_REASON_DEVICE_REMOVED",
-		5: "SANDBOX_END_REASON_ORGANIZATION_DELETED",
-		6: "SANDBOX_END_REASON_CREATE_FAILED",
-		7: "SANDBOX_END_REASON_LOST_ON_DEVICE",
-		8: "SANDBOX_END_REASON_RESTORE_FAILED",
+		0:  "SANDBOX_END_REASON_UNSPECIFIED",
+		1:  "SANDBOX_END_REASON_DELETED_BY_CALLER",
+		2:  "SANDBOX_END_REASON_IDLE_TTL_EXPIRED",
+		3:  "SANDBOX_END_REASON_MAX_TTL_EXPIRED",
+		4:  "SANDBOX_END_REASON_DEVICE_REMOVED",
+		5:  "SANDBOX_END_REASON_ORGANIZATION_DELETED",
+		6:  "SANDBOX_END_REASON_CREATE_FAILED",
+		7:  "SANDBOX_END_REASON_LOST_ON_DEVICE",
+		8:  "SANDBOX_END_REASON_RESTORE_FAILED",
+		9:  "SANDBOX_END_REASON_QUEUE_EXPIRED",
+		10: "SANDBOX_END_REASON_CANCELED",
 	}
 	SandboxEndReason_value = map[string]int32{
 		"SANDBOX_END_REASON_UNSPECIFIED":          0,
@@ -449,6 +509,8 @@ var (
 		"SANDBOX_END_REASON_CREATE_FAILED":        6,
 		"SANDBOX_END_REASON_LOST_ON_DEVICE":       7,
 		"SANDBOX_END_REASON_RESTORE_FAILED":       8,
+		"SANDBOX_END_REASON_QUEUE_EXPIRED":        9,
+		"SANDBOX_END_REASON_CANCELED":             10,
 	}
 )
 
@@ -463,11 +525,11 @@ func (x SandboxEndReason) String() string {
 }
 
 func (SandboxEndReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[7].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[8].Descriptor()
 }
 
 func (SandboxEndReason) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[7]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[8]
 }
 
 func (x SandboxEndReason) Number() protoreflect.EnumNumber {
@@ -476,7 +538,7 @@ func (x SandboxEndReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SandboxEndReason.Descriptor instead.
 func (SandboxEndReason) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{7}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{8}
 }
 
 // How a sandbox started.
@@ -519,11 +581,11 @@ func (x SandboxRestorePath) String() string {
 }
 
 func (SandboxRestorePath) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[8].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[9].Descriptor()
 }
 
 func (SandboxRestorePath) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[8]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[9]
 }
 
 func (x SandboxRestorePath) Number() protoreflect.EnumNumber {
@@ -532,7 +594,7 @@ func (x SandboxRestorePath) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SandboxRestorePath.Descriptor instead.
 func (SandboxRestorePath) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{8}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{9}
 }
 
 // State of a snapshot. A deleted snapshot has no state: its record is removed.
@@ -575,11 +637,11 @@ func (x SnapshotState) String() string {
 }
 
 func (SnapshotState) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[9].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[10].Descriptor()
 }
 
 func (SnapshotState) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[9]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[10]
 }
 
 func (x SnapshotState) Number() protoreflect.EnumNumber {
@@ -588,7 +650,7 @@ func (x SnapshotState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SnapshotState.Descriptor instead.
 func (SnapshotState) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{9}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{10}
 }
 
 // Export state of a snapshot.
@@ -631,11 +693,11 @@ func (x SnapshotExportState) String() string {
 }
 
 func (SnapshotExportState) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[10].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[11].Descriptor()
 }
 
 func (SnapshotExportState) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[10]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[11]
 }
 
 func (x SnapshotExportState) Number() protoreflect.EnumNumber {
@@ -644,7 +706,7 @@ func (x SnapshotExportState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SnapshotExportState.Descriptor instead.
 func (SnapshotExportState) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{10}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{11}
 }
 
 // Network mode of a sandbox.
@@ -684,11 +746,11 @@ func (x NetworkMode) String() string {
 }
 
 func (NetworkMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[11].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[12].Descriptor()
 }
 
 func (NetworkMode) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[11]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[12]
 }
 
 func (x NetworkMode) Number() protoreflect.EnumNumber {
@@ -697,7 +759,7 @@ func (x NetworkMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use NetworkMode.Descriptor instead.
 func (NetworkMode) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{11}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{12}
 }
 
 // Agent version policy of an organization.
@@ -737,11 +799,11 @@ func (x AgentVersionPolicyMode) String() string {
 }
 
 func (AgentVersionPolicyMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[12].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[13].Descriptor()
 }
 
 func (AgentVersionPolicyMode) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[12]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[13]
 }
 
 func (x AgentVersionPolicyMode) Number() protoreflect.EnumNumber {
@@ -750,7 +812,7 @@ func (x AgentVersionPolicyMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AgentVersionPolicyMode.Descriptor instead.
 func (AgentVersionPolicyMode) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{12}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{13}
 }
 
 // Kind of an authenticated principal.
@@ -793,11 +855,11 @@ func (x PrincipalKind) String() string {
 }
 
 func (PrincipalKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[13].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[14].Descriptor()
 }
 
 func (PrincipalKind) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[13]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[14]
 }
 
 func (x PrincipalKind) Number() protoreflect.EnumNumber {
@@ -806,7 +868,7 @@ func (x PrincipalKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PrincipalKind.Descriptor instead.
 func (PrincipalKind) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{13}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{14}
 }
 
 // State of an enrollment token.
@@ -849,11 +911,11 @@ func (x EnrollmentTokenState) String() string {
 }
 
 func (EnrollmentTokenState) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[14].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[15].Descriptor()
 }
 
 func (EnrollmentTokenState) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[14]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[15]
 }
 
 func (x EnrollmentTokenState) Number() protoreflect.EnumNumber {
@@ -862,7 +924,7 @@ func (x EnrollmentTokenState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EnrollmentTokenState.Descriptor instead.
 func (EnrollmentTokenState) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{14}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{15}
 }
 
 // State of an invitation.
@@ -905,11 +967,11 @@ func (x InvitationState) String() string {
 }
 
 func (InvitationState) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[15].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[16].Descriptor()
 }
 
 func (InvitationState) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[15]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[16]
 }
 
 func (x InvitationState) Number() protoreflect.EnumNumber {
@@ -918,7 +980,7 @@ func (x InvitationState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use InvitationState.Descriptor instead.
 func (InvitationState) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{15}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{16}
 }
 
 // State of an API key.
@@ -955,11 +1017,11 @@ func (x ApiKeyState) String() string {
 }
 
 func (ApiKeyState) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[16].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[17].Descriptor()
 }
 
 func (ApiKeyState) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[16]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[17]
 }
 
 func (x ApiKeyState) Number() protoreflect.EnumNumber {
@@ -968,7 +1030,7 @@ func (x ApiKeyState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ApiKeyState.Descriptor instead.
 func (ApiKeyState) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{16}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{17}
 }
 
 // Update state of a device agent.
@@ -1017,11 +1079,11 @@ func (x AgentUpdateState) String() string {
 }
 
 func (AgentUpdateState) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[17].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[18].Descriptor()
 }
 
 func (AgentUpdateState) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[17]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[18]
 }
 
 func (x AgentUpdateState) Number() protoreflect.EnumNumber {
@@ -1030,7 +1092,7 @@ func (x AgentUpdateState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AgentUpdateState.Descriptor instead.
 func (AgentUpdateState) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{17}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{18}
 }
 
 // Why a data path session or a relay stream ended.
@@ -1081,11 +1143,11 @@ func (x SessionEndReason) String() string {
 }
 
 func (SessionEndReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[18].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[19].Descriptor()
 }
 
 func (SessionEndReason) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[18]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[19]
 }
 
 func (x SessionEndReason) Number() protoreflect.EnumNumber {
@@ -1094,7 +1156,7 @@ func (x SessionEndReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SessionEndReason.Descriptor instead.
 func (SessionEndReason) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{18}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{19}
 }
 
 // Transport of the data path.
@@ -1131,11 +1193,11 @@ func (x DataPathTransport) String() string {
 }
 
 func (DataPathTransport) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[19].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[20].Descriptor()
 }
 
 func (DataPathTransport) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[19]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[20]
 }
 
 func (x DataPathTransport) Number() protoreflect.EnumNumber {
@@ -1144,7 +1206,7 @@ func (x DataPathTransport) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DataPathTransport.Descriptor instead.
 func (DataPathTransport) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{19}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{20}
 }
 
 // Operation that a relay grant covers.
@@ -1189,11 +1251,11 @@ func (x RelayOperationKind) String() string {
 }
 
 func (RelayOperationKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[20].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[21].Descriptor()
 }
 
 func (RelayOperationKind) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[20]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[21]
 }
 
 func (x RelayOperationKind) Number() protoreflect.EnumNumber {
@@ -1202,7 +1264,7 @@ func (x RelayOperationKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RelayOperationKind.Descriptor instead.
 func (RelayOperationKind) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{20}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{21}
 }
 
 // Result of a relay grant on the agent.
@@ -1239,11 +1301,11 @@ func (x RelayGrantResult) String() string {
 }
 
 func (RelayGrantResult) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[21].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[22].Descriptor()
 }
 
 func (RelayGrantResult) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[21]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[22]
 }
 
 func (x RelayGrantResult) Number() protoreflect.EnumNumber {
@@ -1252,7 +1314,7 @@ func (x RelayGrantResult) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RelayGrantResult.Descriptor instead.
 func (RelayGrantResult) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{21}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{22}
 }
 
 // Error code carried inside frames and agent channel results. The numeric
@@ -1333,11 +1395,11 @@ func (x ErrorCode) String() string {
 }
 
 func (ErrorCode) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[22].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[23].Descriptor()
 }
 
 func (ErrorCode) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[22]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[23]
 }
 
 func (x ErrorCode) Number() protoreflect.EnumNumber {
@@ -1346,7 +1408,7 @@ func (x ErrorCode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ErrorCode.Descriptor instead.
 func (ErrorCode) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{22}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{23}
 }
 
 // Why a public RPC could not place a sandbox. A value other than UNSPECIFIED
@@ -1384,11 +1446,11 @@ func (x PlacementFailureReason) String() string {
 }
 
 func (PlacementFailureReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[23].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[24].Descriptor()
 }
 
 func (PlacementFailureReason) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[23]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[24]
 }
 
 func (x PlacementFailureReason) Number() protoreflect.EnumNumber {
@@ -1397,7 +1459,7 @@ func (x PlacementFailureReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PlacementFailureReason.Descriptor instead.
 func (PlacementFailureReason) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{23}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{24}
 }
 
 // Why billing enforcement rejected a public RPC. Each value except
@@ -1445,11 +1507,11 @@ func (x BillingReason) String() string {
 }
 
 func (BillingReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[24].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[25].Descriptor()
 }
 
 func (BillingReason) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[24]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[25]
 }
 
 func (x BillingReason) Number() protoreflect.EnumNumber {
@@ -1458,7 +1520,7 @@ func (x BillingReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use BillingReason.Descriptor instead.
 func (BillingReason) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{24}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{25}
 }
 
 // An authenticated principal.
@@ -2031,7 +2093,7 @@ const file_delino_ownsand_v1_common_proto_rawDesc = "" +
 	"\x18DEVICE_STATE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13DEVICE_STATE_ONLINE\x10\x01\x12\x18\n" +
 	"\x14DEVICE_STATE_OFFLINE\x10\x02\x12\x18\n" +
-	"\x14DEVICE_STATE_REMOVED\x10\x03*\xee\x01\n" +
+	"\x14DEVICE_STATE_REMOVED\x10\x03*\x88\x02\n" +
 	"\fSandboxState\x12\x1d\n" +
 	"\x19SANDBOX_STATE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16SANDBOX_STATE_CREATING\x10\x01\x12\x19\n" +
@@ -2040,7 +2102,13 @@ const file_delino_ownsand_v1_common_proto_rawDesc = "" +
 	"\x16SANDBOX_STATE_DELETING\x10\x04\x12\x19\n" +
 	"\x15SANDBOX_STATE_DELETED\x10\x05\x12\x18\n" +
 	"\x14SANDBOX_STATE_FAILED\x10\x06\x12\x1d\n" +
-	"\x19SANDBOX_STATE_UNREACHABLE\x10\a*\xf9\x02\n" +
+	"\x19SANDBOX_STATE_UNREACHABLE\x10\a\x12\x18\n" +
+	"\x14SANDBOX_STATE_QUEUED\x10\b*\x85\x01\n" +
+	"\x0fSandboxPriority\x12 \n" +
+	"\x1cSANDBOX_PRIORITY_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14SANDBOX_PRIORITY_LOW\x10\x01\x12\x1b\n" +
+	"\x17SANDBOX_PRIORITY_NORMAL\x10\x02\x12\x19\n" +
+	"\x15SANDBOX_PRIORITY_HIGH\x10\x03*\xc0\x03\n" +
 	"\x10SandboxEndReason\x12\"\n" +
 	"\x1eSANDBOX_END_REASON_UNSPECIFIED\x10\x00\x12(\n" +
 	"$SANDBOX_END_REASON_DELETED_BY_CALLER\x10\x01\x12'\n" +
@@ -2050,7 +2118,10 @@ const file_delino_ownsand_v1_common_proto_rawDesc = "" +
 	"'SANDBOX_END_REASON_ORGANIZATION_DELETED\x10\x05\x12$\n" +
 	" SANDBOX_END_REASON_CREATE_FAILED\x10\x06\x12%\n" +
 	"!SANDBOX_END_REASON_LOST_ON_DEVICE\x10\a\x12%\n" +
-	"!SANDBOX_END_REASON_RESTORE_FAILED\x10\b*\xaf\x01\n" +
+	"!SANDBOX_END_REASON_RESTORE_FAILED\x10\b\x12$\n" +
+	" SANDBOX_END_REASON_QUEUE_EXPIRED\x10\t\x12\x1f\n" +
+	"\x1bSANDBOX_END_REASON_CANCELED\x10\n" +
+	"*\xaf\x01\n" +
 	"\x12SandboxRestorePath\x12$\n" +
 	" SANDBOX_RESTORE_PATH_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fSANDBOX_RESTORE_PATH_BASE_IMAGE\x10\x01\x12'\n" +
@@ -2169,7 +2240,7 @@ func file_delino_ownsand_v1_common_proto_rawDescGZIP() []byte {
 	return file_delino_ownsand_v1_common_proto_rawDescData
 }
 
-var file_delino_ownsand_v1_common_proto_enumTypes = make([]protoimpl.EnumInfo, 25)
+var file_delino_ownsand_v1_common_proto_enumTypes = make([]protoimpl.EnumInfo, 26)
 var file_delino_ownsand_v1_common_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_delino_ownsand_v1_common_proto_goTypes = []any{
 	(Role)(0),                   // 0: delino.ownsand.v1.Role
@@ -2179,41 +2250,42 @@ var file_delino_ownsand_v1_common_proto_goTypes = []any{
 	(BaseImage)(0),              // 4: delino.ownsand.v1.BaseImage
 	(DeviceState)(0),            // 5: delino.ownsand.v1.DeviceState
 	(SandboxState)(0),           // 6: delino.ownsand.v1.SandboxState
-	(SandboxEndReason)(0),       // 7: delino.ownsand.v1.SandboxEndReason
-	(SandboxRestorePath)(0),     // 8: delino.ownsand.v1.SandboxRestorePath
-	(SnapshotState)(0),          // 9: delino.ownsand.v1.SnapshotState
-	(SnapshotExportState)(0),    // 10: delino.ownsand.v1.SnapshotExportState
-	(NetworkMode)(0),            // 11: delino.ownsand.v1.NetworkMode
-	(AgentVersionPolicyMode)(0), // 12: delino.ownsand.v1.AgentVersionPolicyMode
-	(PrincipalKind)(0),          // 13: delino.ownsand.v1.PrincipalKind
-	(EnrollmentTokenState)(0),   // 14: delino.ownsand.v1.EnrollmentTokenState
-	(InvitationState)(0),        // 15: delino.ownsand.v1.InvitationState
-	(ApiKeyState)(0),            // 16: delino.ownsand.v1.ApiKeyState
-	(AgentUpdateState)(0),       // 17: delino.ownsand.v1.AgentUpdateState
-	(SessionEndReason)(0),       // 18: delino.ownsand.v1.SessionEndReason
-	(DataPathTransport)(0),      // 19: delino.ownsand.v1.DataPathTransport
-	(RelayOperationKind)(0),     // 20: delino.ownsand.v1.RelayOperationKind
-	(RelayGrantResult)(0),       // 21: delino.ownsand.v1.RelayGrantResult
-	(ErrorCode)(0),              // 22: delino.ownsand.v1.ErrorCode
-	(PlacementFailureReason)(0), // 23: delino.ownsand.v1.PlacementFailureReason
-	(BillingReason)(0),          // 24: delino.ownsand.v1.BillingReason
-	(*Principal)(nil),           // 25: delino.ownsand.v1.Principal
-	(*Resources)(nil),           // 26: delino.ownsand.v1.Resources
-	(*DeviceLimits)(nil),        // 27: delino.ownsand.v1.DeviceLimits
-	(*DeviceLimitsInput)(nil),   // 28: delino.ownsand.v1.DeviceLimitsInput
-	(*ErrorDetail)(nil),         // 29: delino.ownsand.v1.ErrorDetail
-	(*RequestAccepted)(nil),     // 30: delino.ownsand.v1.RequestAccepted
-	(*Keepalive)(nil),           // 31: delino.ownsand.v1.Keepalive
-	(*SandboxRevision)(nil),     // 32: delino.ownsand.v1.SandboxRevision
-	(*durationpb.Duration)(nil), // 33: google.protobuf.Duration
+	(SandboxPriority)(0),        // 7: delino.ownsand.v1.SandboxPriority
+	(SandboxEndReason)(0),       // 8: delino.ownsand.v1.SandboxEndReason
+	(SandboxRestorePath)(0),     // 9: delino.ownsand.v1.SandboxRestorePath
+	(SnapshotState)(0),          // 10: delino.ownsand.v1.SnapshotState
+	(SnapshotExportState)(0),    // 11: delino.ownsand.v1.SnapshotExportState
+	(NetworkMode)(0),            // 12: delino.ownsand.v1.NetworkMode
+	(AgentVersionPolicyMode)(0), // 13: delino.ownsand.v1.AgentVersionPolicyMode
+	(PrincipalKind)(0),          // 14: delino.ownsand.v1.PrincipalKind
+	(EnrollmentTokenState)(0),   // 15: delino.ownsand.v1.EnrollmentTokenState
+	(InvitationState)(0),        // 16: delino.ownsand.v1.InvitationState
+	(ApiKeyState)(0),            // 17: delino.ownsand.v1.ApiKeyState
+	(AgentUpdateState)(0),       // 18: delino.ownsand.v1.AgentUpdateState
+	(SessionEndReason)(0),       // 19: delino.ownsand.v1.SessionEndReason
+	(DataPathTransport)(0),      // 20: delino.ownsand.v1.DataPathTransport
+	(RelayOperationKind)(0),     // 21: delino.ownsand.v1.RelayOperationKind
+	(RelayGrantResult)(0),       // 22: delino.ownsand.v1.RelayGrantResult
+	(ErrorCode)(0),              // 23: delino.ownsand.v1.ErrorCode
+	(PlacementFailureReason)(0), // 24: delino.ownsand.v1.PlacementFailureReason
+	(BillingReason)(0),          // 25: delino.ownsand.v1.BillingReason
+	(*Principal)(nil),           // 26: delino.ownsand.v1.Principal
+	(*Resources)(nil),           // 27: delino.ownsand.v1.Resources
+	(*DeviceLimits)(nil),        // 28: delino.ownsand.v1.DeviceLimits
+	(*DeviceLimitsInput)(nil),   // 29: delino.ownsand.v1.DeviceLimitsInput
+	(*ErrorDetail)(nil),         // 30: delino.ownsand.v1.ErrorDetail
+	(*RequestAccepted)(nil),     // 31: delino.ownsand.v1.RequestAccepted
+	(*Keepalive)(nil),           // 32: delino.ownsand.v1.Keepalive
+	(*SandboxRevision)(nil),     // 33: delino.ownsand.v1.SandboxRevision
+	(*durationpb.Duration)(nil), // 34: google.protobuf.Duration
 }
 var file_delino_ownsand_v1_common_proto_depIdxs = []int32{
-	13, // 0: delino.ownsand.v1.Principal.kind:type_name -> delino.ownsand.v1.PrincipalKind
-	22, // 1: delino.ownsand.v1.ErrorDetail.code:type_name -> delino.ownsand.v1.ErrorCode
-	33, // 2: delino.ownsand.v1.ErrorDetail.retry_after:type_name -> google.protobuf.Duration
-	18, // 3: delino.ownsand.v1.ErrorDetail.session_end_reason:type_name -> delino.ownsand.v1.SessionEndReason
-	24, // 4: delino.ownsand.v1.ErrorDetail.billing_reason:type_name -> delino.ownsand.v1.BillingReason
-	23, // 5: delino.ownsand.v1.ErrorDetail.placement_failure_reason:type_name -> delino.ownsand.v1.PlacementFailureReason
+	14, // 0: delino.ownsand.v1.Principal.kind:type_name -> delino.ownsand.v1.PrincipalKind
+	23, // 1: delino.ownsand.v1.ErrorDetail.code:type_name -> delino.ownsand.v1.ErrorCode
+	34, // 2: delino.ownsand.v1.ErrorDetail.retry_after:type_name -> google.protobuf.Duration
+	19, // 3: delino.ownsand.v1.ErrorDetail.session_end_reason:type_name -> delino.ownsand.v1.SessionEndReason
+	25, // 4: delino.ownsand.v1.ErrorDetail.billing_reason:type_name -> delino.ownsand.v1.BillingReason
+	24, // 5: delino.ownsand.v1.ErrorDetail.placement_failure_reason:type_name -> delino.ownsand.v1.PlacementFailureReason
 	6,  // [6:6] is the sub-list for method output_type
 	6,  // [6:6] is the sub-list for method input_type
 	6,  // [6:6] is the sub-list for extension type_name
@@ -2232,7 +2304,7 @@ func file_delino_ownsand_v1_common_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_ownsand_v1_common_proto_rawDesc), len(file_delino_ownsand_v1_common_proto_rawDesc)),
-			NumEnums:      25,
+			NumEnums:      26,
 			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   0,

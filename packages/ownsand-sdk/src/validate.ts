@@ -9,6 +9,7 @@ import {
   BaseImage,
   HostOs,
   NetworkMode,
+  SandboxPriority,
 } from "@delino/ownsand-protos/v1/common_pb";
 import type {
   Placement,
@@ -148,6 +149,38 @@ export function validatePlacement(placement: Placement | undefined): void {
     throw new OwnSandValidationError(
       "placement.arch",
       "must not be unspecified when present",
+    );
+  }
+}
+
+export function validateQueue(
+  priority: SandboxPriority | undefined,
+  waitMs: number | undefined,
+): void {
+  if (
+    priority !== undefined &&
+    ![
+      SandboxPriority.UNSPECIFIED,
+      SandboxPriority.LOW,
+      SandboxPriority.NORMAL,
+      SandboxPriority.HIGH,
+    ].includes(priority)
+  ) {
+    throw new OwnSandValidationError(
+      "priority",
+      "must be a defined sandbox priority",
+    );
+  }
+  if (
+    waitMs !== undefined &&
+    (!Number.isFinite(waitMs) ||
+      waitMs <= 0 ||
+      waitMs > 86_400_000 ||
+      nanosFromMs(waitMs) <= 0n)
+  ) {
+    throw new OwnSandValidationError(
+      "max_queue_wait",
+      "must be greater than zero and at most 24 hours",
     );
   }
 }

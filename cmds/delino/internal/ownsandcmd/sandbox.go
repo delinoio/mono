@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/delinoio/mono/cmds/delino/internal/protoview"
 	"github.com/delinoio/mono/cmds/delino/internal/term"
@@ -60,6 +61,8 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 	template := fs.String("template", "", "source template ID")
 	idle := fs.String("idle-ttl", "", "idle TTL, for example 30m (required)")
 	maxTTL := fs.String("max-ttl", "", "maximum TTL, at most 7d; without it the sandbox has no maximum lifetime")
+	priority := nonEmptyStringVar(fs, "priority", "queue priority: low, normal (default) or high")
+	queueWait := nonEmptyStringVar(fs, "max-queue-wait", "wait for capacity for up to 24h (default: immediate placement only)")
 	vcpu := int32Var(fs, "vcpu", 0, "vCPU count (required)")
 	memory := fs.Int64("memory", 0, "memory in MiB (required)")
 	disk := fs.Int64("disk", 0, "disk in GiB (required)")
@@ -104,6 +107,25 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 		return usageErr("--vcpu, --memory (MiB) and --disk (GiB) are required and must be greater than zero")
 	}
 	var err error
+	switch *priority {
+	case "":
+	case "low":
+		p.Priority = ownsandv1.SandboxPriority_SANDBOX_PRIORITY_LOW
+	case "normal":
+		p.Priority = ownsandv1.SandboxPriority_SANDBOX_PRIORITY_NORMAL
+	case "high":
+		p.Priority = ownsandv1.SandboxPriority_SANDBOX_PRIORITY_HIGH
+	default:
+		return usageErr("--priority must be low, normal or high")
+	}
+	if *queueWait != "" {
+		if p.MaxQueueWait, err = parseDuration("max-queue-wait", *queueWait); err != nil {
+			return err
+		}
+		if p.MaxQueueWait <= 0 || p.MaxQueueWait > 24*time.Hour {
+			return usageErr("--max-queue-wait must be greater than zero and at most 24h")
+		}
+	}
 	if p.IdleTTL, err = parseDuration("idle-ttl", *idle); err != nil {
 		return err
 	}

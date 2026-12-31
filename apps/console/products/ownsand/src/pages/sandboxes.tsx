@@ -557,7 +557,7 @@ function SandboxRow({
         <SandboxStateBadge state={s.state} lastKnownState={s.lastKnownState} />
       </td>
       <td data-card-slot="meta" data-label={t("sandboxes.table.device")}>
-        {deviceName ?? <ShortId id={s.deviceId} />}
+        {s.deviceId ? (deviceName ?? <ShortId id={s.deviceId} />) : "—"}
       </td>
       <td data-card-slot="meta" data-label={t("sandboxes.table.resources")}>
         {resourcesText(s.resources, i18n)}

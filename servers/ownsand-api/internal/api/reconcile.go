@@ -186,7 +186,9 @@ func (s *Service) applySandboxEntry(ctx context.Context, tx pgx.Tx, deviceID str
 		}
 		endReason := e.GetEndReason()
 		if endReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED &&
-			!validAgentEnum(int32(endReason), ownsandv1.SandboxEndReason_name) {
+			(!validAgentEnum(int32(endReason), ownsandv1.SandboxEndReason_name) ||
+				endReason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_QUEUE_EXPIRED ||
+				endReason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CANCELED) {
 			s.Logger.WarnContext(ctx, "agent_report_field_rejected", slog.String("device_id", deviceID),
 				slog.String("field", "end_reason"), slog.String("reason", "undefined_enum"))
 			endReason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED

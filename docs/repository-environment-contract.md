@@ -107,6 +107,8 @@ Set the following in each service's Infisical folder for development and product
 | SandFlow API and worker | `ACCOUNTS_API_URL`    | `LOGTO_TOKEN_ENDPOINT`    | `LOGTO_M2M_CLIENT_ID`, `LOGTO_M2M_CLIENT_SECRET`       |                      |
 | Gateway Cloud           | `ACCOUNTS_API_URL`    | Derived from Logto issuer | `LOGTO_M2M_CLIENT_ID`, `LOGTO_M2M_CLIENT_SECRET`       |                      |
 
+To enable [OwnSand delegation](servers-ownsand-api-foundation.md#delegated-authentication), set the optional `SANDCREW_CLIENT_ID`, `SANDFLOW_CLIENT_ID` or comma-separated `ACT_FOR_USER_CLIENT_IDS` in the OwnSand folder. Give those callers the `ownsand:act-for-user` scope on the OwnSand audience.
+
 Register each client in Accounts with product access and the scopes for its own usage reporting and delegated operations. Follow the [client upgrade instructions](project-console.md#upgrading-clients).
 
 ## Workflow and assistant credentials

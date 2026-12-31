@@ -638,5 +638,9 @@
   "forms.labels.duplicateKey": "ラベルキーはそれぞれ一度だけ使用してください。",
   "sandboxes.createDialog.earlierDetails": "ラベル: {labels}。リクエスト ID: {requestId}。",
   "enrollmentTokens.howto.ssh": "SSH セッションに対話型ターミナルがない場合は、--browser を追加してリンクを表示してください。",
-  "enrollmentTokens.howto.install": "エージェントのインストール手順"
+  "enrollmentTokens.howto.install": "エージェントのインストール手順",
+  "labels.sandboxState.queued": "待機中",
+  "labels.endReason.queueExpired": "待機時間切れ",
+  "labels.endReason.canceled": "キャンセル済み",
+  "labels.sandboxStateLastKnown.queued": "接続不可（最終状態：待機中）"
 }

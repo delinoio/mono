@@ -34,6 +34,7 @@ import type {
   DataPathTransport,
   HostOs,
   NetworkMode,
+  SandboxPriority,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { DataPathService } from "@delino/ownsand-protos/v1/data_path_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
@@ -68,6 +69,7 @@ import {
   validateLabels,
   validateNetworkMode,
   validatePlacement,
+  validateQueue,
   validateResources,
   validateSandboxSource,
   validateTtl,
@@ -125,6 +127,10 @@ export interface CreateSandboxInput {
    * of its device, the deletion of its organization or a failure.
    */
   maxTtl?: number | undefined;
+  /** Scheduling priority. Defaults to NORMAL. */
+  priority?: SandboxPriority | undefined;
+  /** Positive queue wait in milliseconds, up to 24 hours. Omit for immediate placement only. */
+  maxQueueWait?: number | undefined;
   placement?: { deviceId?: string; hostOs?: HostOs; arch?: Arch };
   network?: NetworkMode;
   labels?: Record<string, string>;
@@ -297,6 +303,8 @@ export class OwnSandClient {
     const callerSignal = input.signal;
     assertTransportAvailable(this.#forced, this.#Peer);
     validateTtl(input.idleTtl, input.maxTtl);
+    const { priority, maxQueueWait } = input;
+    validateQueue(priority, maxQueueWait);
     validateResources(input.resources);
     validateLabels(input.labels);
     const source = validateSandboxSource(input.source);
@@ -324,6 +332,9 @@ export class OwnSandClient {
         memoryMib: BigInt(input.resources.memoryMib),
         diskGib: BigInt(input.resources.diskGib),
       },
+      priority,
+      maxQueueWait:
+        maxQueueWait === undefined ? undefined : durationFromMs(maxQueueWait),
       idleTtl: durationFromMs(input.idleTtl),
       maxTtl:
         input.maxTtl === undefined ? undefined : durationFromMs(input.maxTtl),

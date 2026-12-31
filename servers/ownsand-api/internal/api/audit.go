@@ -39,9 +39,9 @@ func (s *Service) writeAudit(ctx context.Context, q db.Querier, e auditEvent) er
 	if id == "" {
 		id = newID()
 	}
-	_, err := q.Exec(ctx, `INSERT INTO audit_events (audit_event_id, organization_id, action, actor_kind, actor_id, end_reason, target_kind, target_id, request_id, create_time)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		id, e.OrganizationID, int16(e.Action), int16(e.Actor.Kind), e.Actor.ID, endReason, int16(e.TargetKind), e.TargetID, requestID(ctx), s.now())
+	_, err := q.Exec(ctx, `INSERT INTO audit_events (audit_event_id, organization_id, action, actor_kind, actor_id, end_reason, target_kind, target_id, request_id, create_time, client_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''))`,
+		id, e.OrganizationID, int16(e.Action), int16(e.Actor.Kind), e.Actor.ID, endReason, int16(e.TargetKind), e.TargetID, requestID(ctx), s.now(), e.Actor.DelegatedClient)
 	return err
 }
 

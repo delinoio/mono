@@ -43,6 +43,10 @@ type CreateSandboxParams struct {
 	// maximum lifetime and ends only by a delete, its idle TTL, the removal of
 	// its device, the deletion of its organization or a failure.
 	MaxTTL time.Duration
+	// Priority defaults to NORMAL. MaxQueueWait enables queueing for up to
+	// 24 hours on a transient placement refusal. Zero requires immediate placement.
+	Priority     ownsandv1.SandboxPriority
+	MaxQueueWait time.Duration
 	// DeviceID pins the sandbox to one device.
 	DeviceID string
 	// HostOS and Arch filter the device. Nil means no filter.
@@ -63,6 +67,7 @@ func (p *CreateSandboxParams) request(org, key string) *ownsandv1.CreateSandboxR
 	req := &ownsandv1.CreateSandboxRequest{
 		OrganizationId: org,
 		IdempotencyKey: key,
+		Priority:       p.Priority,
 		Source:         &ownsandv1.SandboxSource{},
 		Resources: &ownsandv1.Resources{
 			VcpuCount: p.Resources.VCPUCount,
@@ -83,6 +88,9 @@ func (p *CreateSandboxParams) request(org, key string) *ownsandv1.CreateSandboxR
 	}
 	if p.IdleTTL != 0 {
 		req.IdleTtl = durationpb.New(p.IdleTTL)
+	}
+	if p.MaxQueueWait != 0 {
+		req.MaxQueueWait = durationpb.New(p.MaxQueueWait)
 	}
 	if p.MaxTTL != 0 {
 		req.MaxTtl = durationpb.New(p.MaxTTL)
@@ -111,7 +119,7 @@ func (p *CreateSandboxParams) request(org, key string) *ownsandv1.CreateSandboxR
 // CreateSandbox validates the parameters, generates one idempotency key and
 // sends CreateSandbox. It retries a lost response (a transport
 // interruption, unavailable or deadline_exceeded) with the same key for up
-// to 60 seconds. Normally the returned handle holds the sandbox in CREATING.
+// to 60 seconds. Normally the returned handle holds the sandbox in CREATING or QUEUED.
 // A replay of the same idempotency key returns the sandbox in its current
 // state, which can be RUNNING, PAUSED, FAILED or DELETED. So does a create
 // that the control plane ended during reconciliation, before it sent the

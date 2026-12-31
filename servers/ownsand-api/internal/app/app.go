@@ -39,11 +39,12 @@ import (
 
 // Options configures the control plane.
 type Options struct {
-	Directory       api.Directory
-	SandRunClientID string
-	DB              *db.DB
-	Logger          *slog.Logger
-	Now             func() time.Time
+	Directory           api.Directory
+	SandRunClientID     string
+	ActForUserClientIDs []string
+	DB                  *db.DB
+	Logger              *slog.Logger
+	Now                 func() time.Time
 	// CommandElapsed overrides the elapsed-time source of the command
 	// retention window; nil selects the process monotonic clock (tests).
 	CommandElapsed func() time.Duration
@@ -208,6 +209,7 @@ func build(opts Options, setup func(*api.Service)) (*App, error) {
 	}
 	svc := &api.Service{
 		Directory: opts.Directory, SandRunClientID: opts.SandRunClientID,
+		ActForUserClientIDs:   opts.ActForUserClientIDs,
 		DB:                    opts.DB,
 		Logger:                opts.Logger,
 		Now:                   opts.Now,
@@ -356,6 +358,7 @@ func (a *App) Run(ctx context.Context) {
 		defer wg.Done()
 		a.Billing.Run(ctx)
 	}()
+	wg.Go(func() { a.Service.QueueWorker(ctx) })
 	if a.Service.Directory != nil {
 		wg.Go(func() { a.Service.DirectoryWorker(ctx) })
 		wg.Go(func() { a.Plane.WatchDirectory(ctx) })

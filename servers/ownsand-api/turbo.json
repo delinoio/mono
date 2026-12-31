@@ -35,6 +35,9 @@
         "ACCOUNTS_M2M_CLIENT_SECRET",
         "METRICS_ADDR",
         "SANDRUN_CLIENT_ID",
+        "SANDCREW_CLIENT_ID",
+        "SANDFLOW_CLIENT_ID",
+        "ACT_FOR_USER_CLIENT_IDS",
         "OTEL_*",
         "SENTRY_*",
         "PYROSCOPE_*"

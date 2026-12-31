@@ -143,6 +143,21 @@ func (s *Service) loadDevice(ctx context.Context, q db.Querier, orgID, deviceID 
 	return d, err
 }
 
+func (s *Service) addLiveReading(d *ownsandv1.Device) {
+	if d.GetState() != ownsandv1.DeviceState_DEVICE_STATE_ONLINE || s.Hub == nil {
+		return
+	}
+	if live := s.Hub.Live(d.DeviceId); live != nil {
+		reading, _ := live.Value(placementKey{}).(placementReading)
+		d.NewWorkPaused = reading.paused
+		if load := reading.load; load != nil {
+			d.HostLoad = &ownsandv1.DeviceHostLoad{
+				CpuBusyPerMille: load.CpuBusyPerMille, AvailableMemoryMib: load.AvailableMemoryMib, SampleTime: ts(reading.at),
+			}
+		}
+	}
+}
+
 func (h DeviceHandler) ListDevices(ctx context.Context, req *connect.Request[ownsandv1.ListDevicesRequest]) (*connect.Response[ownsandv1.ListDevicesResponse], error) {
 	orgID, err := normalizeID("organization_id", req.Msg.GetOrganizationId())
 	if err != nil {
@@ -181,6 +196,9 @@ func (h DeviceHandler) ListDevices(ctx context.Context, req *connect.Request[own
 		return nil, h.internal(ctx, "list devices", err)
 	}
 	last := ""
+	for _, d := range resp.Devices {
+		h.addLiveReading(d)
+	}
 	if n := len(resp.Devices); n > 0 {
 		last = resp.Devices[n-1].GetDeviceId()
 	}
@@ -204,6 +222,7 @@ func (h DeviceHandler) GetDevice(ctx context.Context, req *connect.Request[ownsa
 	if err != nil {
 		return nil, h.internal(ctx, "get device", err)
 	}
+	h.addLiveReading(d)
 	return connect.NewResponse(&ownsandv1.GetDeviceResponse{Device: d}), nil
 }
 

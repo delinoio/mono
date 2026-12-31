@@ -55,6 +55,9 @@ const (
 	EnvMetricsAddr              = "METRICS_ADDR"
 	EnvAllowTestRuntime         = "ALLOW_TEST_RUNTIME_PLACEMENT"
 	EnvSandRunClientID          = "SANDRUN_CLIENT_ID"
+	EnvSandCrewClientID         = "SANDCREW_CLIENT_ID"
+	EnvSandFlowClientID         = "SANDFLOW_CLIENT_ID"
+	EnvActForUserClientIDs      = "ACT_FOR_USER_CLIENT_IDS"
 )
 
 // Defaults.
@@ -169,8 +172,9 @@ type Config struct {
 	STUNRateBurstBytes     int
 
 	// Accounts configures usage reporting to Delino Accounts.
-	Accounts        Accounts
-	SandRunClientID string
+	Accounts            Accounts
+	SandRunClientID     string
+	ActForUserClientIDs []string
 	// MetricsAddr is the listen address of the internal Prometheus
 	// listener; empty turns it off.
 	MetricsAddr string
@@ -393,6 +397,23 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if cfg.SandRunClientID == cfg.Accounts.ClientID {
 		return Config{}, fmt.Errorf("%s must differ from %s", EnvSandRunClientID, EnvAccountsM2MClientID)
+	}
+	for _, name := range []string{EnvSandCrewClientID, EnvSandFlowClientID, EnvActForUserClientIDs} {
+		value := get(name)
+		if value == "" {
+			continue
+		}
+		ids := []string{value}
+		if name == EnvActForUserClientIDs {
+			ids = strings.Split(value, ",")
+		}
+		for _, id := range ids {
+			id = strings.TrimSpace(id)
+			if id == "" || id == cfg.SandRunClientID || id == cfg.Accounts.ClientID || strings.Contains(id, ",") || strings.ContainsFunc(id, unicode.IsSpace) || strings.ContainsFunc(id, unicode.IsControl) {
+				return Config{}, fmt.Errorf("invalid delegated client in %s", name)
+			}
+			cfg.ActForUserClientIDs = append(cfg.ActForUserClientIDs, id)
+		}
 	}
 	if err := validateURL(EnvLogtoTokenEndpoint, cfg.Accounts.TokenEndpoint); err != nil {
 		return Config{}, err
