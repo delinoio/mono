@@ -227,6 +227,25 @@ type Options struct {
 // syncFile flushes f. It is a variable so that a test can count the calls.
 var syncFile = func(f *os.File) error { return f.Sync() }
 
+// SetSyncFileForTest replaces the flush used by WriteFile and returns a
+// function that restores the previous flush. Tests use it to stall or fail a
+// sync; do not run it in parallel with another WriteFile call.
+func SetSyncFileForTest(sync func(*os.File) error) (restore func()) {
+	previous := syncFile
+	if sync == nil {
+		sync = func(f *os.File) error { return f.Sync() }
+	}
+	syncFile = sync
+	restored := false
+	restore = func() {
+		if !restored {
+			restored = true
+			syncFile = previous
+		}
+	}
+	return restore
+}
+
 // WriteFile replaces path with data. It creates a temporary file in the
 // directory of path, sets its mode, calls BeforeWrite, writes data, syncs the
 // file when opts.Sync is set, closes it and replaces path with it. On any
@@ -246,30 +265,61 @@ var syncFile = func(f *os.File) error { return f.Sync() }
 // A removal that fails because the file is already gone (for
 // example, a Replace hook moved it) is not a failure, and the first error is
 // returned unchanged. WriteFile does not retry the removal.
-func WriteFile(path string, data []byte, opts Options) (err error) {
+func WriteFile(path string, data []byte, opts Options) error {
+	staged, err := stageFile(path, data, opts)
+	if err != nil {
+		return err
+	}
+	if staged.owner != nil {
+		defer staged.owner.release()
+	}
+	if opts.Replace != nil {
+		err = opts.Replace(staged.name, path)
+	} else {
+		err = ReplaceObserved(context.Background(), staged.name, path, opts.ReplaceRetryTimeout, opts.ObserveReplace)
+	}
+	if err != nil {
+		return reportCleanupFailure(err, staged.name)
+	}
+	return nil
+}
+
+// stagedFile is a closed temporary file with the new content.
+type stagedFile struct {
+	name  string
+	owner *tempOwner
+}
+
+// stageFile creates the temporary file, writes data, syncs it when requested
+// and closes it. On failure it removes the temporary file and releases the
+// fixed staging claim. On success the caller publishes or removes name and
+// releases owner.
+func stageFile(path string, data []byte, opts Options) (staged stagedFile, err error) {
 	if opts.Perm == 0 {
-		return errors.New("atomicfile: permission mode is required")
+		return staged, errors.New("atomicfile: permission mode is required")
 	}
 	dir := filepath.Dir(path)
 	if err := checkTempPath(path, dir, opts.TempPath); err != nil {
-		return err
+		return staged, err
 	}
-	var owner *tempOwner
 	if opts.TempPath != "" {
 		// Own the fixed staging file until the write has finished or failed,
 		// so an overlapping writer cannot share the staging inode: after the
 		// owner renames it over path, a shared descriptor would write into
 		// the published file. A contender fails here and touches nothing.
-		var err error
-		owner, err = acquireTempPath(opts.TempPath, path)
+		owner, err := acquireTempPath(opts.TempPath, path)
 		if err != nil {
-			return err
+			return staged, err
 		}
-		defer owner.release()
+		staged.owner = owner
 	}
-	tmp, err := createTemp(path, dir, opts.TempPath, owner)
+	tmp, err := createTemp(path, dir, opts.TempPath, staged.owner)
 	if err != nil {
-		return err
+		if staged.owner != nil {
+			staged.owner.release()
+			staged.owner = nil
+		}
+		return staged, err
 	}
 	name := tmp.Name()
 	closed := false
@@ -278,33 +328,149 @@ func WriteFile(path string, data []byte, opts Options) (err error) {
 			_ = tmp.Close()
 		}
 		if err != nil {
+			if staged.owner != nil {
+				staged.owner.release()
+				staged.owner = nil
+			}
 			err = reportCleanupFailure(err, name)
 		}
 	}()
 	if err := tmp.Chmod(opts.Perm); err != nil && !errors.Is(err, errors.ErrUnsupported) {
-		return err
+		return staged, err
 	}
 	if opts.BeforeWrite != nil {
 		if err := opts.BeforeWrite(tmp); err != nil {
-			return err
+			return staged, err
 		}
 	}
 	if _, err := tmp.Write(data); err != nil {
-		return err
+		return staged, err
 	}
 	if opts.Sync {
 		if err := syncFile(tmp); err != nil {
-			return err
+			return staged, err
 		}
 	}
 	closed = true
 	if err := tmp.Close(); err != nil {
+		return staged, err
+	}
+	staged.name = name
+	return staged, nil
+}
+
+// WriteFileContext stages data like WriteFile and waits for the stage no
+// longer than ctx or deadline. Only a stage that finishes before the deadline
+// is published. If the caller stops waiting first, the stage still finishes
+// and removes its temporary file without replacing path.
+func WriteFileContext(ctx context.Context, deadline time.Time, path string, data []byte, opts Options) error {
+	if err := contextDeadlineError(ctx, deadline); err != nil {
 		return err
 	}
-	if opts.Replace != nil {
-		return opts.Replace(name, path)
+	type outcome struct {
+		staged stagedFile
+		err    error
 	}
-	return ReplaceObserved(context.Background(), name, path, opts.ReplaceRetryTimeout, opts.ObserveReplace)
+	stagedCh := make(chan outcome, 1)
+	decision := make(chan bool, 1)
+	result := make(chan error, 1)
+	go func() {
+		staged, err := stageFile(path, data, opts)
+		if err != nil {
+			stagedCh <- outcome{err: err}
+			return
+		}
+		stagedCh <- outcome{staged: staged}
+		if !<-decision {
+			cleanupStagedFile(staged)
+			return
+		}
+		if err := contextDeadlineError(ctx, deadline); err != nil {
+			result <- cleanupStagedFileError(staged, err)
+			return
+		}
+		var publishErr error
+		if opts.Replace != nil {
+			publishErr = opts.Replace(staged.name, path)
+		} else {
+			timeout := opts.ReplaceRetryTimeout
+			if !deadline.IsZero() {
+				remaining := time.Until(deadline)
+				if remaining <= 0 {
+					publishErr = context.DeadlineExceeded
+				} else if remaining < timeout {
+					timeout = remaining
+				}
+			}
+			if publishErr == nil {
+				publishErr = ReplaceContext(ctx, staged.name, path, timeout)
+			}
+		}
+		if publishErr != nil {
+			result <- cleanupStagedFileError(staged, publishErr)
+			return
+		}
+		if staged.owner != nil {
+			staged.owner.release()
+		}
+		result <- nil
+	}()
+	var expired <-chan time.Time
+	if !deadline.IsZero() {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			decision <- false
+			return context.DeadlineExceeded
+		}
+		timer := time.NewTimer(remaining)
+		defer timer.Stop()
+		expired = timer.C
+	}
+	select {
+	case o := <-stagedCh:
+		if o.err != nil {
+			return o.err
+		}
+		if err := contextDeadlineError(ctx, deadline); err != nil {
+			decision <- false
+			return err
+		}
+		decision <- true
+		return <-result
+	case <-ctx.Done():
+		decision <- false
+		return ctx.Err()
+	case <-expired:
+		decision <- false
+		if err := contextDeadlineError(ctx, deadline); err != nil {
+			return err
+		}
+		return context.DeadlineExceeded
+	}
+}
+
+func contextDeadlineError(ctx context.Context, deadline time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !deadline.IsZero() && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func cleanupStagedFile(staged stagedFile) {
+	if staged.owner != nil {
+		defer staged.owner.release()
+	}
+	_ = os.Remove(staged.name)
+}
+
+func cleanupStagedFileError(staged stagedFile, cause error) error {
+	if staged.owner != nil {
+		defer staged.owner.release()
+	}
+	return reportCleanupFailure(cause, staged.name)
 }
 
 // tempPathPlaceholder stands for the path of the temporary file in the message

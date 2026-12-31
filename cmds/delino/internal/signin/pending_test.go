@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/delinoio/mono/cmds/internal/credstore"
+	"github.com/delinoio/mono/internal/atomicfile"
 )
 
 // pendingTestStore returns a credential store with an empty fake keychain.
@@ -474,6 +476,122 @@ func TestLogoutWithoutCredentialFileReportsPendingRemovalFailure(t *testing.T) {
 		t.Fatalf("later logout: revoked %v, error %v", revoked, err)
 	}
 	requireNoPendingTestPublications(t, st)
+}
+
+// A stalled credential sync during pending recovery must end logout at its
+// deadline, release both locks, keep the pending state and not publish the
+// abandoned stage later.
+func TestLogoutEndsAStalledCredentialStage(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the atomicfile sync hook.
+	st := pendingTestStore(t)
+	old := pendingTestRecord("session-1", "")
+	old.RefreshToken = "refresh-old"
+	old.RefreshID = "old-id"
+	oldBytes := savePendingTestRecord(t, st, old)
+	rec := pendingTestRecord("session-1", "")
+	rec.RefreshToken = "refresh-new"
+	rec.RefreshID = "new-id"
+	writePendingTestPublication(t, st, pendingPublication{
+		Version:              pendingVersion,
+		SessionID:            rec.SessionID,
+		ExpectedRefreshToken: old.RefreshToken,
+		ExpectedRefreshID:    old.RefreshID,
+		Record:               rec,
+	})
+	c := pendingTestClient(st)
+	requirePendingTestPublicationCount(t, st, 1)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	finished := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseSync := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseSync)
+	restore := atomicfile.SetSyncFileForTest(func(f *os.File) error {
+		close(started)
+		<-release
+		err := f.Sync()
+		close(finished)
+		return err
+	})
+	t.Cleanup(restore)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	type logoutResult struct {
+		revoked bool
+		err     error
+	}
+	done := make(chan logoutResult, 1)
+	start := time.Now()
+	go func() {
+		revoked, err := c.Logout(ctx)
+		done <- logoutResult{revoked: revoked, err: err}
+	}()
+	select {
+	case <-started:
+	case r := <-done:
+		entries, _ := os.ReadDir(st.Dir)
+		names := []string{}
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("logout returned before its credential sync started: revoked %v, error %v, entries %v", r.revoked, r.err, names)
+	case <-time.After(2 * time.Second):
+		t.Fatal("logout credential sync did not start")
+	}
+	select {
+	case r := <-done:
+		var incomplete *IncompleteLogoutError
+		if r.revoked || !errors.As(r.err, &incomplete) || !errors.Is(r.err, context.DeadlineExceeded) {
+			t.Fatalf("logout: revoked %v, error %v, want an incomplete timeout error", r.revoked, r.err)
+		}
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("logout took %s, want it to end near the deadline", elapsed)
+		}
+	case <-time.After(time.Second):
+		releaseSync()
+		t.Fatal("logout kept waiting for a stalled credential sync")
+	}
+	if got, err := os.ReadFile(st.Path()); err != nil || !bytes.Equal(got, oldBytes) {
+		t.Fatalf("credential file after stalled logout = %q, error %v, want unchanged old record", got, err)
+	}
+	requirePendingTestPublicationCount(t, st, 1)
+	unlock, err := st.LockRefresh(t.Context(), time.Now().Add(time.Second))
+	if err != nil {
+		t.Fatalf("refresh lock stayed held after a stalled logout: %v", err)
+	}
+	unlock()
+	releaseSync()
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("released logout credential sync did not finish")
+	}
+	restore()
+	stop := time.Now().Add(2 * time.Second)
+	for {
+		entries, readErr := os.ReadDir(st.Dir)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		staged := false
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), "."+credstore.FileName+".tmp-") {
+				staged = true
+				break
+			}
+		}
+		if !staged {
+			break
+		}
+		if time.Now().After(stop) {
+			t.Fatal("temporary credential file remained after abandoned stage cleanup")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got, err := os.ReadFile(st.Path()); err != nil || !bytes.Equal(got, oldBytes) {
+		t.Fatalf("abandoned stage changed credential = %q, error %v, want unchanged old record", got, err)
+	}
+	requirePendingTestPublicationCount(t, st, 1)
 }
 
 // Logout keeps a pending publication until its keychain deletions succeed, so

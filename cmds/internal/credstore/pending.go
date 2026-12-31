@@ -38,6 +38,25 @@ var (
 	readPendingFileFn = os.ReadFile
 )
 
+// SetPendingFileReadHookForTest replaces the pending-publication file reader
+// and returns a function that restores it. Tests use it to stall or fail a
+// pending read; do not run it in parallel with another pending read.
+func SetPendingFileReadHookForTest(read func(string) ([]byte, error)) (restore func()) {
+	previous := readPendingFileFn
+	if read == nil {
+		read = os.ReadFile
+	}
+	readPendingFileFn = read
+	restored := false
+	restore = func() {
+		if !restored {
+			restored = true
+			readPendingFileFn = previous
+		}
+	}
+	return restore
+}
+
 // PendingPublications returns the pending publications in the store
 // directory. The names start with the creation time, so the order is
 // chronological. A missing store directory has no pending publications.
@@ -162,11 +181,13 @@ func (s Store) RemovePending(name string) error {
 }
 
 // Update runs fn while it holds the cross-process store lock. The wait for the
-// lock and the credential read end at ctx, retryDeadline or the store wait
-// limit, whichever comes first, and the write keeps its retries within the same
-// deadline. fn receives the current credential file content, or nil with exists
-// false when the file is absent, and returns the content to write and whether
-// to write it. fn must run only short local file operations and must not call a
+// lock, the credential read and the staging write end at ctx, retryDeadline or
+// the store wait limit, whichever comes first, and the write keeps its retries
+// within the same deadline. A stage that finishes after the caller stops
+// waiting removes its temporary file and does not replace the credential file.
+// fn receives the current credential file content, or nil with exists false
+// when the file is absent, and returns the content to write and whether to
+// write it. fn must run only short local file operations and must not call a
 // Store method that takes the store lock, because the lock is not reentrant.
 func (s Store) Update(ctx context.Context, retryDeadline time.Time, fn func(current []byte, exists bool) (next []byte, write bool, err error)) error {
 	if err := ctx.Err(); err != nil {
@@ -240,40 +261,29 @@ func writeFile(path string, content []byte) error {
 	})
 }
 
-// writeFileContext replaces path with content and keeps the final rename
-// retries within ctx and the operation deadline, as well as the store retry
-// timeout.
+// writeFileContext replaces path with content. Its staging write, sync and
+// final rename retries end at ctx, the operation deadline or the store wait
+// limit, whichever comes first. A stage that finishes after the caller stops
+// waiting removes its temporary file and does not replace path.
 func writeFileContext(ctx context.Context, deadline time.Time, path string, content []byte) error {
-	effective := deadline
-	if d, ok := ctx.Deadline(); ok && (effective.IsZero() || d.Before(effective)) {
+	effective := time.Now().Add(WaitLimit)
+	if !deadline.IsZero() && deadline.Before(effective) {
+		effective = deadline
+	}
+	if d, ok := ctx.Deadline(); ok && d.Before(effective) {
 		effective = d
 	}
-	return atomicfile.WriteFile(path, content, atomicfile.Options{
+	err := atomicfile.WriteFileContext(ctx, effective, path, content, atomicfile.Options{
 		Perm: 0o600,
 		// Restrict the file before it holds a secret.
-		BeforeWrite: func(f *os.File) error { return restrictFile(f, f.Name()) },
-		Sync:        true,
-		Replace: func(src, dst string) error {
-			if err := operationDeadlineError(ctx, effective); err != nil {
-				return err
-			}
-			timeout := replaceRetryTimeout
-			if !effective.IsZero() {
-				remaining := time.Until(effective)
-				if remaining <= 0 {
-					return operationDeadlineError(ctx, effective)
-				}
-				if remaining < timeout {
-					timeout = remaining
-				}
-			}
-			err := atomicfile.ReplaceContext(ctx, src, dst, timeout)
-			if err != nil {
-				if deadlineErr := operationDeadlineError(ctx, effective); deadlineErr != nil {
-					return deadlineErr
-				}
-			}
-			return err
-		},
+		BeforeWrite:         func(f *os.File) error { return restrictFile(f, f.Name()) },
+		Sync:                true,
+		ReplaceRetryTimeout: replaceRetryTimeout,
 	})
+	if err != nil {
+		if deadlineErr := operationDeadlineError(ctx, effective); deadlineErr != nil {
+			return deadlineErr
+		}
+	}
+	return err
 }
