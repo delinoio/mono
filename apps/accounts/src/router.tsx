@@ -190,7 +190,16 @@ interface RouterValue {
   search: string;
   navigate: (
     path: string,
-    options?: { replace?: boolean; preserveScroll?: boolean },
+    options?: {
+      replace?: boolean;
+      preserveScroll?: boolean;
+      /**
+       * Keeps the keyboard focus where it is instead of moving it to the
+       * heading of the new page, for an automatic URL correction that is not
+       * a user navigation.
+       */
+      preserveFocus?: boolean;
+    },
   ) => void;
   /**
    * Returns a function that tells whether no navigation (in-app or a history
@@ -279,15 +288,24 @@ export function RouterProvider({
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, [onNavigate, pathname]);
+  const shownPathname = useRef(pathname);
   const navigate = useCallback(
     (
       path: string,
-      options: { replace?: boolean; preserveScroll?: boolean } = {},
+      options: {
+        replace?: boolean;
+        preserveScroll?: boolean;
+        preserveFocus?: boolean;
+      } = {},
     ) => {
       visits.current += 1;
       const from = parseRoute(window.location.pathname);
       const url = new URL(path, window.location.origin);
       shownLocation.current = url.pathname + url.search;
+      if (options.preserveFocus) {
+        // The pathname effect below sees no new page to focus.
+        shownPathname.current = url.pathname;
+      }
       onNavigate?.(from, parseRoute(url.pathname));
       const target = url.pathname + url.search + url.hash;
       if (options.replace) {
@@ -303,7 +321,6 @@ export function RouterProvider({
     },
     [onNavigate],
   );
-  const shownPathname = useRef(pathname);
   useEffect(() => {
     if (shownPathname.current === pathname) return;
     shownPathname.current = pathname;

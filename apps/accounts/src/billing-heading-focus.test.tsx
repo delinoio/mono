@@ -11,6 +11,7 @@ import {
   ACCOUNT_ID,
   addBillingAccounts,
   createFakeApi,
+  VIEWER,
 } from "./testing/fake-api.ts";
 import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import { renderApp, settle } from "./testing/render.tsx";
@@ -83,6 +84,53 @@ describe("billing account heading focus", () => {
     renderApp(ACCOUNT_PATH, { api: createFakeApi() });
     await accountHeading();
     await settle();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  test("keeps the focus off the heading when a viewer's Invoices deep link falls back to Overview", async () => {
+    const api = createFakeApi();
+    api.userId = VIEWER;
+    const read = deferNextCall(api, "GetBillingAccount");
+    renderApp(`${ACCOUNT_PATH}/invoices`, { api });
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => read.release());
+    await accountHeading();
+    await waitFor(() => expect(window.location.pathname).toBe(ACCOUNT_PATH));
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  test("does not focus the heading when the language trigger had focus during a viewer's Invoices fallback", async () => {
+    const api = createFakeApi();
+    api.userId = VIEWER;
+    const read = deferNextCall(api, "GetBillingAccount");
+    renderApp(`${ACCOUNT_PATH}/invoices`, { api });
+    const language = screen.getByRole("combobox", { name: "Language" });
+    language.focus();
+    expect(document.activeElement).toBe(language);
+
+    await act(async () => read.release());
+    const heading = await accountHeading();
+    await waitFor(() => expect(window.location.pathname).toBe(ACCOUNT_PATH));
+    await settle();
+    expect(document.activeElement).not.toBe(heading);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  test("keeps an owner's empty Invoices deep link on Invoices without moving focus", async () => {
+    const api = createFakeApi();
+    api.accounts.get(ACCOUNT_ID)!.invoices = [];
+    const read = deferNextCall(api, "GetBillingAccount");
+    renderApp(`${ACCOUNT_PATH}/invoices`, { api });
+
+    await act(async () => read.release());
+    expect(
+      await screen.findByRole("heading", { name: "Invoices", level: 1 }),
+    ).toBeTruthy();
+    expect(await screen.findByText("No invoices yet")).toBeTruthy();
+    await settle();
+    expect(window.location.pathname).toBe(`${ACCOUNT_PATH}/invoices`);
     expect(document.activeElement).toBe(document.body);
   });
 
