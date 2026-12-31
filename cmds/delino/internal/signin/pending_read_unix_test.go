@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -83,6 +85,28 @@ func TestPendingPublicationRecoveryEndsAPendingRead(t *testing.T) { //nolint:par
 		t.Fatalf("later pending publication recovery: %v", err)
 	}
 	requireNoPendingTestPublications(t, st)
+}
+
+// A pending scan that fails without a credential file still reports the
+// incomplete logout and keeps the pending entry for a later retry.
+func TestLogoutWithoutCredentialFileReportsPendingScanError(t *testing.T) { //nolint:paralleltest // Uses a named pipe and the process-wide keyring.
+	st := pendingTestStore(t)
+	blocked := filepath.Join(st.Dir, "pending-00000000000000000000-blocked.json")
+	if err := syscall.Mkfifo(blocked, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(blocked) })
+	c := pendingTestClient(st)
+
+	revoked, err := c.Logout(t.Context())
+
+	var incomplete *IncompleteLogoutError
+	if revoked || !errors.As(err, &incomplete) || !strings.Contains(err.Error(), "pending credential publication") {
+		t.Fatalf("logout: revoked %v, error %v, want an incomplete cleanup error", revoked, err)
+	}
+	if _, err := os.Stat(blocked); err != nil {
+		t.Fatalf("pending entry was removed after a failed scan: %v", err)
+	}
 }
 
 func TestLogoutPendingPublicationRecoveryEndsAPendingRead(t *testing.T) { //nolint:paralleltest // Uses a named pipe, keyring and timing.

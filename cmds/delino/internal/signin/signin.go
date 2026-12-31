@@ -496,6 +496,22 @@ type pendingCleanup struct {
 	entries []string
 }
 
+// pendingCleanupError reports that the credential file is up to date but the
+// obsolete keychain entries or pending files could not be removed. A later
+// command retries the cleanup; publishing and login do not treat it as a
+// publication failure. Logout reports it as an incomplete logout.
+type pendingCleanupError struct {
+	err error
+}
+
+func (e *pendingCleanupError) Error() string { return e.err.Error() }
+func (e *pendingCleanupError) Unwrap() error { return e.err }
+
+func isPendingCleanupError(err error) bool {
+	var cleanupErr *pendingCleanupError
+	return errors.As(err, &cleanupErr)
+}
+
 // applyPendingLocked publishes the pending refresh results in order. The
 // caller holds the refresh lock. It takes the store lock through Update and
 // writes a pending record only when the stored sign-in still has its session
@@ -575,7 +591,7 @@ func (c *Client) applyPendingLocked(ctx context.Context, st credstore.Store) err
 		return err
 	}
 	if err := pendingDeadlineError(ctx, deadline); err != nil {
-		return err
+		return &pendingCleanupError{err: err}
 	}
 	seen := make(map[string]struct{}, len(cleanups))
 	failedEntries := make(map[string]struct{})
@@ -613,7 +629,10 @@ func (c *Client) applyPendingLocked(ctx context.Context, st credstore.Store) err
 			errs = append(errs, fmt.Errorf("remove pending publication: %w", err))
 		}
 	}
-	return errors.Join(errs...)
+	if joined := errors.Join(errs...); joined != nil {
+		return &pendingCleanupError{err: joined}
+	}
+	return nil
 }
 
 func (c *Client) lockRefresh(ctx context.Context, st credstore.Store) (func(), error) {
@@ -702,7 +721,10 @@ func (c *Client) Login(ctx context.Context, prompt func(url, code string) error,
 	}
 	defer unlock()
 	if err := c.applyPendingLocked(ctx, st); err != nil {
-		return Session{}, err
+		if !isPendingCleanupError(err) {
+			return Session{}, err
+		}
+		c.opts.Logger.Debug("delino deferred obsolete credential cleanup", "path", st.Path(), "error", err)
 	}
 	// Take over the keychain entry of the previous sign-in, so that save
 	// deletes it. An unreadable file has none that can be found.
@@ -770,7 +792,7 @@ func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 	if _, err := os.Stat(st.Path()); errors.Is(err, os.ErrNotExist) {
 		pending, err := pendingPublications(ctx, st, publicationDeadline(ctx))
 		if err != nil {
-			return false, err
+			return false, &IncompleteLogoutError{Left: "the logout is not complete: cannot clean up a pending credential publication; run 'delino logout' again", Cause: err}
 		}
 		if len(pending) == 0 {
 			return true, nil
@@ -1024,7 +1046,10 @@ func (s *Source) exchange(ctx context.Context, req *tokenRequest) (accessToken, 
 	}
 	defer unlock()
 	if err := s.c.applyPendingLocked(ctx, s.st); err != nil {
-		return none, err
+		if !isPendingCleanupError(err) {
+			return none, err
+		}
+		s.c.opts.Logger.Debug("delino deferred obsolete credential cleanup", "path", s.st.Path(), "error", err)
 	}
 	for {
 		if err := contextEnded(ctx); err != nil {
@@ -1099,7 +1124,11 @@ func (s *Source) exchange(ctx context.Context, req *tokenRequest) (accessToken, 
 		// publication. Drain no longer waits for the publication cleanup.
 		req.persisted()
 		if err := s.c.applyPendingLocked(publicationContext(ctx), s.st); err != nil {
-			s.c.opts.Logger.Debug("delino deferred the refreshed credential publication", "path", s.st.Path(), "error", err)
+			if isPendingCleanupError(err) {
+				s.c.opts.Logger.Debug("delino deferred obsolete credential cleanup", "path", s.st.Path(), "error", err)
+			} else {
+				s.c.opts.Logger.Debug("delino deferred the refreshed credential publication", "path", s.st.Path(), "error", err)
+			}
 		}
 		stored, err := s.load(ctx)
 		if err != nil {

@@ -84,6 +84,23 @@ func FailKeychainDelete(t *testing.T, err error) {
 	t.Cleanup(func() { keyringDelete = previous })
 }
 
+// KeychainDeleteFailure makes every keychain deletion fail with err until the
+// returned function restores the previous behavior. The test end restores it
+// too.
+func KeychainDeleteFailure(t *testing.T, err error) func() {
+	previous := keyringDelete
+	keyringDelete = func(string, string) error { return err }
+	restored := false
+	restore := func() {
+		if !restored {
+			restored = true
+			keyringDelete = previous
+		}
+	}
+	t.Cleanup(restore)
+	return restore
+}
+
 // FailPendingScanAfter lets the next allowed pending-publication scans use the
 // real reader and makes later scans return err until the end of the test.
 func FailPendingScanAfter(t *testing.T, allowed int, err error) {
