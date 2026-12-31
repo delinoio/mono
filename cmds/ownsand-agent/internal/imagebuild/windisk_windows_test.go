@@ -5,6 +5,7 @@ package imagebuild
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -423,11 +425,99 @@ func TestPartitionRejectsInsecureDriveLetterLockDirectory(t *testing.T) {
 	}
 }
 
-func TestDriveLetterLockLogsContentionOnce(t *testing.T) {
+func protectedDriveLetterLockFixture(t *testing.T) string {
+	t.Helper()
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		t.Skip("creating an administrator-owned lock directory requires elevation")
 	}
-	dir := filepath.Join(t.TempDir(), "locks")
+	return filepath.Join(t.TempDir(), "locks")
+}
+
+func TestPartitionWithUnavailableTestMutex(t *testing.T) {
+	dir := protectedDriveLetterLockFixture(t)
+	scratch := t.TempDir()
+	setDiskpartShutdownInterval(t, time.Millisecond)
+	name, err := windows.UTF16PtrFromString(`Local\OwnSand-DriveLetterLock-Test-` + rand.Text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep ownership on this thread while the partition fixture runs on a
+	// different thread. The random name confines the mutex to this test.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	mutex, err := windows.CreateMutex(nil, true, name)
+	if err != nil {
+		if mutex != 0 {
+			_ = windows.CloseHandle(mutex)
+		}
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(mutex)
+	defer windows.ReleaseMutex(mutex)
+
+	ctx, cancel := context.WithTimeout(t.Context(), diskpartStartTimeout)
+	defer cancel()
+	lock := func(ctx context.Context) (func() error, error) {
+		return lockDriveLetters(ctx, dir, discardLogger())
+	}
+	done := make(chan error, 1)
+	diskpartRan := false
+	go func() {
+		done <- (&attachedDisk{number: 42}).partitionWith(ctx, scratch, lock, func() (uint32, error) {
+			return 0, nil
+		}, func(_ context.Context, tool string, _ ...string) (string, bool, error) {
+			diskpartRan = tool == "diskpart.exe"
+			return "", true, nil
+		})
+	}()
+	if err := <-done; err != nil || !diskpartRan {
+		t.Fatalf("partition error = %v, ran fake DiskPart = %v", err, diskpartRan)
+	}
+}
+
+func TestPartitionRejectsDriveLetterLockFileWithIncorrectACL(t *testing.T) {
+	dir := protectedDriveLetterLockFixture(t)
+	directory, err := openISOLockDirectory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(directory)
+
+	// Create a file with the default inherited ACL and keep it locked so
+	// attempting acquisition before validation would enter the wait path.
+	release, err := fixtureDriveLetterLocker(dir, nil)(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := release(); err != nil {
+			t.Errorf("release the fixture lock: %v", err)
+		}
+	})
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	lock := func(ctx context.Context) (func() error, error) {
+		return lockDriveLetters(ctx, dir, logger)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), diskpartStartTimeout)
+	defer cancel()
+	err = (&attachedDisk{number: 42}).partitionWith(ctx, t.TempDir(), lock, func() (uint32, error) {
+		t.Fatal("read the drive mask with an incorrect lock file ACL")
+		return 0, nil
+	}, func(context.Context, string, ...string) (string, bool, error) {
+		t.Fatal("ran DiskPart with an incorrect lock file ACL")
+		return "", false, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "the drive-letter lock file must be owned by Administrators") {
+		t.Fatalf("partition error = %v, want the lock file ACL error", err)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("partition waited for the lock before checking its ACL: %s", &logs)
+	}
+}
+
+func TestDriveLetterLockLogsContentionOnce(t *testing.T) {
+	dir := protectedDriveLetterLockFixture(t)
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
 	release, err := lockDriveLetters(t.Context(), dir, logger)
