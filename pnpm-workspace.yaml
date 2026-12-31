@@ -13,6 +13,20 @@ packages:
   - cmds/sandcrew-bridge
   - oss-servers/gateway/dev
 
+overrides:
+  # GHSA-wp8c-jm64-5g84: unhead 2.1.19, pinned through @rspress/core 2.1.6,
+  # requires parse5 ^7.3.0 and resolves to 7.3.0. parse5 8.1.1 fixes the
+  # advisory and keeps the tree adapter API unhead uses. Remove when the
+  # Rspress release this repository pins depends on unhead with parse5 8.1.1
+  # or newer.
+  "parse5": 8.1.1
+  # GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w and
+  # GHSA-25qv-j4h4-x525: miniflare 5.20261201.0-beta, pinned through
+  # wrangler 4.171.0, pins ws 8.23.1. ws 8.23.4 fixes the advisories with the
+  # same API. Remove when the wrangler release this repository pins depends on
+  # miniflare with ws 8.23.4 or newer.
+  "ws": 8.23.4
+
 patchedDependencies:
   # Remove when the Codex preset supports setting and verifying reasoning effort for Bug Bash sessions.
   "@e2e-dev/acp@0.1.5": patches/@e2e-dev__acp@0.1.5.patch
