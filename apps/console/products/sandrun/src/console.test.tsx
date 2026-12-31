@@ -9471,6 +9471,48 @@ describe("work", () => {
       expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
     });
 
+    test("restarts the request list from the first page after an invalid page token", async () => {
+      let invalid = true;
+      let pageOne = firstPage;
+      const { transport, calls } = requestPages((token) => {
+        if (token === "") {
+          return { requests: pageOne, nextPageToken: "50" };
+        }
+        if (token === "50") {
+          if (invalid) {
+            throw new ConnectError("invalid page token", Code.InvalidArgument);
+          }
+          return { requests: [request(51)] };
+        }
+        throw new ConnectError("Unexpected page token", Code.InvalidArgument);
+      });
+      renderConsole(path(MOCK_IDS.globex), { transport });
+      const table = await screen.findByRole("table", { name: "Requests" });
+
+      await click(await screen.findByRole("button", { name: "Show more" }));
+      await screen.findByRole("button", { name: "Start over" });
+      // The rejected token can never succeed, so no plain retry is offered.
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      expect(screen.getByRole("table", { name: "Requests" })).toBe(table);
+      expect(sources()).toEqual(firstPage.map((row) => row.sourceKey));
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "50"]);
+
+      invalid = false;
+      pageOne = firstPage.map((row) => ({ ...row, sourceKey: "refreshed" }));
+      await click(screen.getByRole("button", { name: "Start over" }));
+      await waitFor(() => expect(sources()[0]).toBe("refreshed"));
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "50", ""]);
+      expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+      await click(await screen.findByRole("button", { name: "Show more" }));
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual([
+        "",
+        "50",
+        "",
+        "50",
+      ]);
+      expect(sources().at(-1)).toBe("request-51");
+    });
+
     test("uses the next token after a duplicate-only page to load and retry", async () => {
       let failContinuation = true;
       const { transport, calls } = requestPages((token) => {
