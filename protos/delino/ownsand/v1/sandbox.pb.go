@@ -501,9 +501,12 @@ type CreateSandboxRequest struct {
 	// UNSPECIFIED selects NORMAL.
 	Priority SandboxPriority `protobuf:"varint,10,opt,name=priority,proto3,enum=delino.ownsand.v1.SandboxPriority" json:"priority,omitempty"`
 	// Omit for immediate placement only. Must be positive and at most 24 hours.
-	MaxQueueWait  *durationpb.Duration `protobuf:"bytes,11,opt,name=max_queue_wait,json=maxQueueWait,proto3" json:"max_queue_wait,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	MaxQueueWait *durationpb.Duration `protobuf:"bytes,11,opt,name=max_queue_wait,json=maxQueueWait,proto3" json:"max_queue_wait,omitempty"`
+	// Delegated creates only. Delete the sandbox when this acting membership
+	// ends or loses OwnSand access. Empty leaves the lifetime independent.
+	LifetimeMembershipId string `protobuf:"bytes,12,opt,name=lifetime_membership_id,json=lifetimeMembershipId,proto3" json:"lifetime_membership_id,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *CreateSandboxRequest) Reset() {
@@ -611,6 +614,13 @@ func (x *CreateSandboxRequest) GetMaxQueueWait() *durationpb.Duration {
 		return x.MaxQueueWait
 	}
 	return nil
+}
+
+func (x *CreateSandboxRequest) GetLifetimeMembershipId() string {
+	if x != nil {
+		return x.LifetimeMembershipId
+	}
+	return ""
 }
 
 type CreateSandboxResponse struct {
@@ -1328,7 +1338,7 @@ const file_delino_ownsand_v1_sandbox_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x13\n" +
 	"\x11_last_known_stateB\r\n" +
-	"\v_end_reason\"\xc3\x05\n" +
+	"\v_end_reason\"\xf9\x05\n" +
 	"\x14CreateSandboxRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12'\n" +
 	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\x128\n" +
@@ -1341,7 +1351,8 @@ const file_delino_ownsand_v1_sandbox_proto_rawDesc = "" +
 	"\x06labels\x18\t \x03(\v23.delino.ownsand.v1.CreateSandboxRequest.LabelsEntryR\x06labels\x12>\n" +
 	"\bpriority\x18\n" +
 	" \x01(\x0e2\".delino.ownsand.v1.SandboxPriorityR\bpriority\x12?\n" +
-	"\x0emax_queue_wait\x18\v \x01(\v2\x19.google.protobuf.DurationR\fmaxQueueWait\x1a9\n" +
+	"\x0emax_queue_wait\x18\v \x01(\v2\x19.google.protobuf.DurationR\fmaxQueueWait\x124\n" +
+	"\x16lifetime_membership_id\x18\f \x01(\tR\x14lifetimeMembershipId\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"M\n" +

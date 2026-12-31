@@ -292,7 +292,7 @@ func TestOwnSandDirect(t *testing.T) {
 		t.Fatal(f.deletes, f.resumes, f.pauses, f.attaches)
 	}
 	r := f.create
-	if r.IdempotencyKey != id || r.Priority != os.SandboxPriority_SANDBOX_PRIORITY_HIGH || r.MaxQueueWait.AsDuration() != 15*time.Minute || r.IdleTtl.AsDuration() != 24*time.Hour || r.MaxTtl != nil || r.Labels["purpose"] != "review" {
+	if r.LifetimeMembershipId == "" || r.IdempotencyKey != id || r.Priority != os.SandboxPriority_SANDBOX_PRIORITY_HIGH || r.MaxQueueWait.AsDuration() != 15*time.Minute || r.IdleTtl.AsDuration() != 24*time.Hour || r.MaxTtl != nil || r.Labels["purpose"] != "review" {
 		t.Fatal(r)
 	}
 	if len(e.fake.Calls("CreateDevSession", "DeleteDevSession")) != 0 {

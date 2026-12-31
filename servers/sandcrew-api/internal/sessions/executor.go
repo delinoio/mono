@@ -126,7 +126,7 @@ func (s *Service) prepareExecutor(ctx context.Context, c *Creation, r *creationR
 		if err := protojson.Unmarshal(r.SandboxSpecJSON, spec); err != nil {
 			return err
 		}
-		if _, err := ownsand.Request(c.OrganizationID, id, spec); err != nil {
+		if _, err := ownsand.Request(c.OrganizationID, id, c.MembershipID, spec); err != nil {
 			return invalid("invalid sandbox_spec: " + err.Error())
 		}
 		r.GuestOS, r.WorkspacePath = spec.GuestOs, spec.WorkspacePath
@@ -181,7 +181,7 @@ func (i *intent) sandboxRequest() (*os.CreateSandboxRequest, error) {
 	if err := protojson.Unmarshal(i.Request.SandboxSpecJSON, spec); err != nil {
 		return nil, err
 	}
-	return ownsand.Request(i.OrganizationID, i.SessionID, spec)
+	return ownsand.Request(i.OrganizationID, i.SessionID, i.Request.MembershipID, spec)
 }
 
 func (s *Service) createExecutor(ctx context.Context, i *intent) (*run.DevSession, error) {

@@ -204,8 +204,9 @@ func (s *Service) Poll(ctx context.Context, id string) (*Session, error) {
 		}
 		dev, err := s.Executor(cur).GetDevSession(ctx, cur.OwnerUserID, cur.OrganizationID, cur.DevSessionID)
 		if sandrun.Code(err) == connect.CodeNotFound && err != nil {
-			// SandRun removed the dev session with the membership or the
-			// organization of its owner.
+			// Access loss ends collection. OwnSand enforces the lifetime
+			// membership independently, even if this user cannot delete.
+			// Attachments have no lifetime binding from SandCrew.
 			dev, err = &sandrunv1.DevSession{State: sandrunv1.RequestState_REQUEST_STATE_ENDED}, nil
 		}
 		if err != nil {

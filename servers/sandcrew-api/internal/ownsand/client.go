@@ -48,8 +48,8 @@ func New(origin string, tokens sandrun.TokenSource, log *slog.Logger) (*Client, 
 }
 
 // Request also reconstructs the exact lookup for an interrupted creation.
-func Request(org, id string, s *pb.SandboxSpec) (*os.CreateSandboxRequest, error) {
-	r := &os.CreateSandboxRequest{OrganizationId: org, IdempotencyKey: id,
+func Request(org, id, membership string, s *pb.SandboxSpec) (*os.CreateSandboxRequest, error) {
+	r := &os.CreateSandboxRequest{OrganizationId: org, IdempotencyKey: id, LifetimeMembershipId: membership,
 		Resources: &os.Resources{VcpuCount: s.VcpuCount, MemoryMib: s.MemoryMib, DiskGib: s.DiskGib},
 		Source:    &os.SandboxSource{}, Network: &os.Network{Mode: os.NetworkMode_NETWORK_MODE_OUTBOUND},
 		Priority: os.SandboxPriority(s.Priority), MaxQueueWait: s.MaxQueueWait, IdleTtl: s.IdleTtl, MaxTtl: s.MaxTtl, Labels: s.Labels}
