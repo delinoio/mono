@@ -27,14 +27,8 @@ import {
 } from "@delino/ownsand-protos/v1/device_pb";
 import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
-import {
-  type RefObject,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { useMediaQuery } from "../../../../src/shared/use-media-query.ts";
 import { invalidateServices } from "../api.ts";
 import { focusPageHeading } from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
@@ -71,27 +65,6 @@ const NARROW_MODES_QUERY = "(max-width: 480px)";
 // Widest viewport that stacks the Settings tabs. Long localized labels
 // (German) need over 450 px side by side.
 const NARROW_TABS_QUERY = "(max-width: 560px)";
-
-/**
- * Whether `mediaQuery` matches the current viewport. It is `false` where
- * `matchMedia` is missing (server rendering, unit tests).
- */
-function useMediaQuery(mediaQuery: string): boolean {
-  return useSyncExternalStore(
-    (notify) => {
-      if (typeof window.matchMedia !== "function") {
-        return () => {};
-      }
-      const query = window.matchMedia(mediaQuery);
-      query.addEventListener("change", notify);
-      return () => query.removeEventListener("change", notify);
-    },
-    () =>
-      typeof window.matchMedia === "function" &&
-      window.matchMedia(mediaQuery).matches,
-    () => false,
-  );
-}
 
 enum SettingsTab {
   General = "general",

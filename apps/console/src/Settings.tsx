@@ -47,9 +47,9 @@ import {
   formatTimestamp,
   LockIcon,
   orgRoleKey,
-  useMediaQuery,
   userInitials,
 } from "./Shell.tsx";
+import { useMediaQuery } from "./shared/use-media-query.ts";
 
 enum ConfirmKind {
   Transfer = "transfer",
