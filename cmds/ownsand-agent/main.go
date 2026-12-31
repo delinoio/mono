@@ -51,8 +51,9 @@ const (
 const usage = `Usage: ownsand-agent <command> [flags]
 
 Commands:
-  enroll         Approve a link in your browser (--browser without a terminal).
-                 For tokens, pipe one line or use --token-stdin or --token-file.
+  enroll         Add this device. Approve the printed link in a browser; without
+                 a terminal, pass --browser. To use a one-time token, pipe it on
+                 standard input or pass --token-stdin or --token-file.
   run            Run the agent service.
   impact         List live sandboxes and local data affected by removal as JSON.
   status         Print the enrollment, connection, sandbox and update state.
