@@ -80,28 +80,25 @@ func TestOneLoginCoversEveryService(t *testing.T) {
 	f := newFixture(t)
 	f.logto.SetPending(2)
 	s := f.login(t)
-	if s.UserID != signintest.UserID || s.Storage != signin.File || !slices.Equal(s.Services, []string{"ownsand", "sandrun"}) {
+	if s.UserID != signintest.UserID || s.Storage != signin.File || !slices.Equal(s.Services, []string{"ownsand", "sandrun", "sandcrew", "sandflow"}) {
 		t.Fatalf("session %+v", s)
 	}
 	resources, scope := f.logto.Requested()
-	if !slices.Equal(resources, []string{signin.OwnSand.Resource, signin.SandRun.Resource}) {
+	if !slices.Equal(resources, []string{signin.OwnSand.Resource, signin.SandRun.Resource, signin.SandCrew.Resource, signin.SandFlow.Resource}) {
 		t.Fatalf("requested resources %v", resources)
 	}
-	for _, want := range []string{"openid", "offline_access", "ownsand:use", "sandrun:use"} {
+	for _, want := range []string{"openid", "offline_access", "ownsand:use", "sandrun:use", "sandcrew:use", "sandflow:use"} {
 		if !slices.Contains(strings.Fields(scope), want) {
 			t.Fatalf("scope %q lacks %q", scope, want)
 		}
 	}
-	own, run := f.token(t, signin.OwnSand), f.token(t, signin.SandRun)
-	if own == run {
-		t.Fatalf("both services got %q", own)
-	}
-	// Later commands use the stored tokens.
-	if f.token(t, signin.OwnSand) != own || f.token(t, signin.SandRun) != run {
-		t.Fatal("a fresh access token was not reused")
-	}
-	if a, b := f.logto.Refreshes(signin.OwnSand.Resource), f.logto.Refreshes(signin.SandRun.Resource); a != 1 || b != 1 {
-		t.Fatalf("refreshes %d and %d, want 1 and 1", a, b)
+	seen := map[string]bool{}
+	for _, svc := range signin.Services {
+		token := f.token(t, svc)
+		if token == "" || seen[token] || f.token(t, svc) != token || f.logto.Refreshes(svc.Resource) != 1 {
+			t.Fatalf("%s must get and reuse its own access token", svc.Name)
+		}
+		seen[token] = true
 	}
 	if status, err := f.client().Status(t.Context()); err != nil || status.UserID != signintest.UserID {
 		t.Fatalf("status %+v, %v", status, err)
@@ -117,7 +114,7 @@ func TestConcurrentCommandsNeverReuseARefreshToken(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 12 {
 		wg.Go(func() {
-			src, err := f.client().Source(t.Context(), signin.Services[i%2])
+			src, err := f.client().Source(t.Context(), signin.Services[i%len(signin.Services)])
 			if err != nil {
 				t.Error(err)
 				return
@@ -694,5 +691,18 @@ func TestLogsHoldNoSecret(t *testing.T) {
 	}
 	if s := log.String(); !strings.Contains(s, "refreshed") || strings.Contains(s, "refresh-") || strings.Contains(s, "access-") {
 		t.Fatalf("log %q", s)
+	}
+}
+
+func TestTwoServiceLoginStillWorks(t *testing.T) {
+	f := newFixture(t)
+	signintest.Store(t, f.dir, f.logto.URL, "session", "refresh", []string{signin.OwnSand.Resource, signin.SandRun.Resource}, map[string]string{signin.OwnSand.Resource: "own", signin.SandRun.Resource: "run"})
+	for _, svc := range []signin.Service{signin.SandCrew, signin.SandFlow} {
+		if _, err := f.client().Source(t.Context(), svc); err == nil || !strings.Contains(err.Error(), "does not cover "+svc.Name) || !strings.Contains(err.Error(), "delino login") {
+			t.Fatalf("%s: %v", svc.Name, err)
+		}
+	}
+	if f.token(t, signin.OwnSand) != "own" || f.token(t, signin.SandRun) != "run" {
+		t.Fatal("legacy credentials lost")
 	}
 }

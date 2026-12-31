@@ -67,10 +67,12 @@ The credential file is in `cmds/internal/credstore` and the Logto device flow is
 - `delino login` uses the Logto device authorization flow. The program is one Logto native application with device flow and `offline_access`.
 - One sign-in requests every service of this table. The [access token of a service](repository-auth-contract.md#token-validation) is valid for that service only.
 
-| Service   | API resource                    | Scope         | Variable that replaces the sign-in |
-| --------- | ------------------------------- | ------------- | ---------------------------------- |
-| `ownsand` | `https://ownsand.api.delino.io` | `ownsand:use` | `OWNSAND_API_KEY`                  |
-| `sandrun` | `https://sandrun.api.delino.io` | `sandrun:use` | `SANDRUN_API_KEY`                  |
+| Service    | API resource                     | Scope          | Variable that replaces the sign-in |
+| ---------- | -------------------------------- | -------------- | ---------------------------------- |
+| `ownsand`  | `https://ownsand.api.delino.io`  | `ownsand:use`  | `OWNSAND_API_KEY`                  |
+| `sandrun`  | `https://sandrun.api.delino.io`  | `sandrun:use`  | `SANDRUN_API_KEY`                  |
+| `sandcrew` | `https://sandcrew.api.delino.io` | `sandcrew:use` | `SANDCREW_API_KEY`                 |
+| `sandflow` | `https://sandflow.api.delino.io` | `sandflow:use` | `SANDFLOW_API_KEY`                 |
 
 - An interrupt before `delino login` writes `credentials.json` keeps the previous sign-in, removes the new keychain entry and exits with `130`. When the keychain has not answered, the command first waits up to 5 seconds for it. An entry that the keychain stores after the process ended can stay. The command does not revoke its new token: Logto uses one grant for all sign-ins of a browser session to the application, so a revocation could also end the previous sign-in.
 - Logto issues an access token only for a resource that the device authorization named. When a release adds a service, a stored sign-in does not cover it. The commands of that service then tell the user to run `delino login` again; the other services keep working.
