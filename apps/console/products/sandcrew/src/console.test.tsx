@@ -10516,6 +10516,119 @@ describe("web push opt-in", () => {
     });
   });
 
+  test("moves focus to a surviving browser action after turning off notifications", async () => {
+    const ids = [
+      "0193b000-0000-7000-8000-0000000000c1",
+      "0193b000-0000-7000-8000-0000000000c2",
+      "0193b000-0000-7000-8000-0000000000c3",
+      "0193b000-0000-7000-8000-0000000000c4",
+    ];
+    const createdAt = [1798535700n, 1798622100n, 1798708500n, 1798794900n];
+    const rows = [
+      { label: "Chrome on Linux", at: createdAt[0]! },
+      { label: "Chrome on Linux", at: createdAt[1]! },
+      { label: "", at: createdAt[2]! },
+      { label: "", at: createdAt[3]! },
+    ].map(({ label, at }, index) =>
+      create(PushSubscriptionSchema, {
+        pushSubscriptionId: ids[index]!,
+        label,
+        endpointOrigin: "https://push.example.com",
+        createdAt: create(TimestampSchema, { seconds: at }),
+      }),
+    );
+    let subscriptions = rows;
+    const base = createMockTransport({ agentStepMs: 5 });
+    const listTransport: Transport = {
+      ...base,
+      async unary(method, ...args) {
+        if (method.name === "ListPushSubscriptions") {
+          return {
+            method,
+            header: new Headers(),
+            trailer: new Headers(),
+            stream: false,
+            service: method.parent,
+            message: create(ListPushSubscriptionsResponseSchema, {
+              subscriptions,
+            }),
+          } as never;
+        }
+        if (method.name === "DeletePushSubscription") {
+          const input = args[3] as { pushSubscriptionId?: string };
+          subscriptions = subscriptions.filter(
+            (subscription) =>
+              subscription.pushSubscriptionId !== input.pushSubscriptionId,
+          );
+          return {
+            method,
+            header: new Headers(),
+            trailer: new Headers(),
+            stream: false,
+            service: method.parent,
+            message: create(DeletePushSubscriptionResponseSchema, {}),
+          } as never;
+        }
+        return base.unary(method, ...args);
+      },
+    };
+    renderSettings(
+      {
+        hasPushManager: true,
+        notification: {
+          permission: "granted",
+          requestPermission: async () => "granted",
+        },
+        serviceWorker: {
+          register: async () => {
+            throw new Error("not called");
+          },
+        },
+      },
+      listTransport,
+    );
+    const list = await screen.findByRole("list", {
+      name: "Notification subscriptions",
+    });
+    const buttons = within(list).getAllByRole("button", {
+      name: /^Turn off notifications for /,
+    });
+    expect(buttons).toHaveLength(4);
+    const second = buttons[1]!;
+    const third = buttons[2]!;
+    act(() => second.focus());
+    await act(async () => {
+      fireEvent.keyDown(second, { key: "Enter" });
+      fireEvent.click(second);
+    });
+    await settle();
+    const dialog = await screen.findByRole("alertdialog");
+    // Escape returns focus to the row action that opened the prompt.
+    await act(async () => {
+      fireEvent.keyDown(dialog, { key: "Escape" });
+    });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(second));
+
+    // A successful keyboard confirmation removes the row; focus stays in the
+    // notification section on the surviving adjacent action.
+    await act(async () => {
+      fireEvent.keyDown(second, { key: "Enter" });
+      fireEvent.click(second);
+    });
+    await settle();
+    const opened = await screen.findByRole("alertdialog");
+    const confirm = within(opened).getByRole("button", { name: "Turn off" });
+    act(() => confirm.focus());
+    await act(async () => {
+      fireEvent.keyDown(confirm, { key: "Enter" });
+      fireEvent.click(confirm);
+    });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(within(list).queryByText(shortIdText(ids[1]!))).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(third));
+  });
+
   test("explains a permission that the user did not grant", async () => {
     renderSettings({
       hasPushManager: true,
