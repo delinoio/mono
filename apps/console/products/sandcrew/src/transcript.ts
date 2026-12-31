@@ -139,6 +139,8 @@ export interface Transcript {
   items: ChatItem[];
   /** Inbox IDs whose local receipt can be dismissed. */
   settledInputIds: ReadonlySet<string>;
+  /** Inbox IDs whose old receipt is hidden until a bridge reports it queued again. */
+  uncertainReceiptInputIds: ReadonlySet<string>;
   /** The latest activity that the bridge reported. */
   activity: AgentActivity;
   currentModeId: string;
@@ -206,16 +208,23 @@ export function buildTranscript(
   const admittedInputIds = new Set<string>();
   const priorProcessInputIds = new Set<string>();
   const queuedPromptIds = new Set<string>();
+  const unmatchedInputIds = new Set<string>();
+  const possibleLegacyTurnInputIds = new Set<string>();
   const settledInputIds = new Set<string>();
+  const uncertainReceiptInputIds = new Set<string>();
   const settleInput = (id: string) => {
     admittedInputIds.delete(id);
     priorProcessInputIds.delete(id);
     queuedPromptIds.delete(id);
+    unmatchedInputIds.delete(id);
+    possibleLegacyTurnInputIds.delete(id);
+    uncertainReceiptInputIds.delete(id);
     settledInputIds.add(id);
   };
   const result: Transcript = {
     items,
     settledInputIds,
+    uncertainReceiptInputIds,
     activity: AgentActivity.UNSPECIFIED,
     currentModeId: "",
     availableModes: [],
@@ -263,6 +272,15 @@ export function buildTranscript(
   let previous: bigint | undefined;
   let identifiedTurn = false;
   let endedUnidentifiedTurn = false;
+  let awaitingPromptStart = false;
+  let latestAdmissionId: string | undefined;
+  let possibleLegacyStart: string | undefined;
+  const recordLegacyStart = () => {
+    if (possibleLegacyStart && unmatchedInputIds.delete(possibleLegacyStart)) {
+      possibleLegacyTurnInputIds.add(possibleLegacyStart);
+    }
+    possibleLegacyStart = undefined;
+  };
   for (const event of sorted) {
     if (event.sequence === previous) continue;
     previous = event.sequence;
@@ -273,9 +291,23 @@ export function buildTranscript(
       case "userMessageChunk":
       case "agentMessageChunk":
       case "agentThoughtChunk": {
-        if (e.case === "userMessageChunk" && e.value.promptInputId) {
-          settleInput(e.value.promptInputId);
-          identifiedTurn = true;
+        if (e.case === "userMessageChunk") {
+          if (e.value.promptInputId) {
+            possibleLegacyStart = undefined;
+            settleInput(e.value.promptInputId);
+            identifiedTurn = true;
+          } else if (awaitingPromptStart) {
+            // An idle bridge can start the input it just accepted. A
+            // follow-up without an idle transition comes from its queue.
+            // Retain a single candidate in input order, ignoring the text.
+            possibleLegacyStart =
+              result.activity === AgentActivity.IDLE &&
+              latestAdmissionId &&
+              unmatchedInputIds.has(latestAdmissionId)
+                ? latestAdmissionId
+                : unmatchedInputIds.values().next().value;
+          }
+          awaitingPromptStart = false;
         }
         const kind =
           e.case === "userMessageChunk"
@@ -364,6 +396,17 @@ export function buildTranscript(
       case "permissionResponse": {
         const response = e.value;
         const item = permissions.get(response.permissionRequestId);
+        if (
+          latestAdmissionId &&
+          item &&
+          item.response === undefined &&
+          response.outcome === PermissionOutcome.SELECTED &&
+          !response.autoApproved
+        ) {
+          // The bridge accepts the explicit answer immediately before it
+          // reports the selection. That input cannot open a queued turn.
+          unmatchedInputIds.delete(latestAdmissionId);
+        }
         if (item === undefined) {
           // An answer without its request still records the decision.
           const orphan: PermissionItem = {
@@ -385,6 +428,8 @@ export function buildTranscript(
         break;
       }
       case "turnEnded":
+        recordLegacyStart();
+        awaitingPromptStart = true;
         endedUnidentifiedTurn ||= !identifiedTurn;
         identifiedTurn = false;
         items.push({
@@ -395,6 +440,8 @@ export function buildTranscript(
         break;
       case "modeChanged": {
         const changed = e.value;
+        if (changed.permissionInputId)
+          unmatchedInputIds.delete(changed.permissionInputId);
         const modeChanged =
           result.currentModeId !== "" &&
           changed.currentModeId !== result.currentModeId;
@@ -432,9 +479,18 @@ export function buildTranscript(
         // the Stop button, while the session still runs.
         if (isKnownActivity(e.value.state)) {
           result.activity = e.value.state;
+          if (
+            e.value.state === AgentActivity.WORKING ||
+            e.value.state === AgentActivity.WAITING_FOR_PERMISSION
+          ) {
+            recordLegacyStart();
+          }
           // An older bridge or collector can omit start and cancellation
           // metadata. IDLE proves this process drained the inputs it admitted.
           if (e.value.state === AgentActivity.IDLE) {
+            latestAdmissionId = undefined;
+            possibleLegacyStart = undefined;
+            awaitingPromptStart = true;
             for (const id of admittedInputIds) settleInput(id);
             // Recovery does not repeat input acceptance. If the bridge or
             // collector omitted turn identities, dismiss the old process's
@@ -490,6 +546,14 @@ export function buildTranscript(
         for (const id of admittedInputIds) priorProcessInputIds.add(id);
         admittedInputIds.clear();
         queuedPromptIds.clear();
+        // The old transcript cannot confirm whether a candidate was
+        // delivered. Stop showing its notice without settling the input.
+        for (const id of possibleLegacyTurnInputIds)
+          uncertainReceiptInputIds.add(id);
+        possibleLegacyTurnInputIds.clear();
+        latestAdmissionId = undefined;
+        possibleLegacyStart = undefined;
+        awaitingPromptStart = false;
         identifiedTurn = false;
         endedUnidentifiedTurn = false;
         // A hello starts a new bridge process. The collector drops the
@@ -519,11 +583,18 @@ export function buildTranscript(
         admittedInputIds.add(e.value.inputId);
         if (e.value.droppedQueuedPrompts) {
           for (const id of queuedPromptIds) settleInput(id);
+        } else if (!settledInputIds.has(e.value.inputId)) {
+          latestAdmissionId = e.value.inputId;
+          unmatchedInputIds.add(e.value.inputId);
         }
         break;
       case "promptQueued":
         admittedInputIds.add(e.value.inputId);
         queuedPromptIds.add(e.value.inputId);
+        uncertainReceiptInputIds.delete(e.value.inputId);
+        possibleLegacyTurnInputIds.delete(e.value.inputId);
+        if (!settledInputIds.has(e.value.inputId))
+          unmatchedInputIds.add(e.value.inputId);
         break;
       case undefined:
         // These cases keep their sequence and show no chat content.

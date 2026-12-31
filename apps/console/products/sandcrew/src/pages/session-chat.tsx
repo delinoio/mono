@@ -734,7 +734,9 @@ function Composer({
     (id) => !transcript.settledInputIds.has(id),
   );
   if (pending.length !== receiptInputIds.length) setReceiptInputIds(pending);
-  const showReceipt = pending.length > 0 || legacyReceipt !== undefined;
+  const showReceipt =
+    pending.some((id) => !transcript.uncertainReceiptInputIds.has(id)) ||
+    legacyReceipt !== undefined;
   useEffect(() => {
     if (legacyReceipt === undefined) return;
     // Without a server input ID we can only confirm the send briefly.

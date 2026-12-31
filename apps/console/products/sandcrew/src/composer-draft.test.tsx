@@ -9,6 +9,7 @@ import {
 import {
   AgentActivity,
   InputRejectionReason,
+  PermissionOutcome,
   StopReason,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
@@ -831,6 +832,153 @@ describe("follow-up acknowledgement", () => {
     await waitFor(() =>
       expect(screen.queryByText("Message accepted")).toBeNull(),
     );
+  });
+
+  test.each([
+    { start: "an idle legacy bridge starts the prompt", queued: false },
+    { start: "a legacy bridge starts its next queued prompt", queued: true },
+  ])(
+    "retires the old receipt after a restart when $start",
+    async ({ queued }) => {
+      const { transport, publish, inputIds } = scriptedChat(AgentActivity.IDLE);
+      const activity = (state: AgentActivity) =>
+        publish({ case: "sessionState", value: { state } });
+      const hello = (minor: number) =>
+        publish({
+          case: "hello",
+          value: { protocolVersion: { major: 1, minor } },
+        });
+      const accept = (text: string) =>
+        publish({
+          case: "inputAccepted",
+          value: { inputId: inputIds.get(text)! },
+        });
+      hello(3);
+      activity(AgentActivity.IDLE);
+      const field = await renderChat(transport);
+      await submit(field, followUp);
+      await screen.findByText("Message accepted");
+      await act(async () => {
+        accept(followUp);
+        publish(userMessage(followUp));
+        activity(AgentActivity.WORKING);
+      });
+
+      const later = "Synthetic prompt still queued when the bridge stops";
+      if (queued) {
+        const next = "Synthetic prompt that will start from the old queue";
+        await act(async () => {
+          publish({
+            case: "inputAccepted",
+            value: { inputId: "synthetic-mode" },
+          });
+          publish({
+            case: "modeChanged",
+            value: { permissionInputId: "synthetic-mode" },
+          });
+          publish({
+            case: "permissionRequest",
+            value: { permissionRequestId: "synthetic-permission" },
+          });
+          activity(AgentActivity.WAITING_FOR_PERMISSION);
+          publish({
+            case: "inputAccepted",
+            value: { inputId: "synthetic-answer" },
+          });
+          publish({
+            case: "permissionResponse",
+            value: {
+              permissionRequestId: "synthetic-permission",
+              outcome: PermissionOutcome.SELECTED,
+            },
+          });
+          activity(AgentActivity.WORKING);
+        });
+        await submit(field, next);
+        await waitFor(() => expect(field.value).toBe(""));
+        await act(async () => {
+          accept(next);
+          publish({
+            case: "turnEnded",
+            value: { stopReason: StopReason.END_TURN },
+          });
+          publish(userMessage(next));
+        });
+        await submit(field, later);
+        await waitFor(() => expect(field.value).toBe(""));
+        await act(async () => {
+          accept(later);
+          publish(userMessage(later));
+        });
+      }
+      await act(async () => {
+        activity(AgentActivity.WAITING_FOR_PERMISSION);
+        // The accepted turn was written to the old agent. No later process
+        // replays that start. It can still recover a queued prompt.
+        hello(4);
+        publish(userMessage("Synthetic adapter startup replay"));
+        activity(AgentActivity.IDLE);
+        hello(4);
+        publish({ case: "agentReady", value: {} });
+        activity(AgentActivity.IDLE);
+      });
+      if (queued) {
+        expect(screen.getByText("Message accepted")).toBeTruthy();
+        await act(async () =>
+          publish(userMessage(later, inputIds.get(later)!)),
+        );
+      } else {
+        await act(async () => {
+          publish(userMessage(followUp, "identified-prompt-from-another-tab"));
+          activity(AgentActivity.WORKING);
+          publish({
+            case: "turnEnded",
+            value: { stopReason: StopReason.END_TURN },
+          });
+          activity(AgentActivity.IDLE);
+        });
+      }
+      await waitFor(() =>
+        expect(screen.queryByText("Message accepted")).toBeNull(),
+      );
+    },
+  );
+
+  test("restores a receipt when the new bridge reports requeuing a possible old start", async () => {
+    const { transport, publish, inputIds } = scriptedChat(AgentActivity.IDLE);
+    const field = await renderChat(transport);
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    const inputId = inputIds.get(followUp)!;
+    await act(async () => {
+      publish({ case: "inputAccepted", value: { inputId } });
+      publish(userMessage(followUp));
+      publish({
+        case: "sessionState",
+        value: { state: AgentActivity.WORKING },
+      });
+      publish({ case: "hello", value: {} });
+      publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+    });
+    expect(screen.queryByText("Message accepted")).toBeNull();
+    await act(async () => {
+      publish(
+        userMessage("Synthetic turn before recovery", "new-bridge-active"),
+      );
+      publish({
+        case: "sessionState",
+        value: { state: AgentActivity.WORKING },
+      });
+      publish({ case: "promptQueued", value: { inputId } });
+    });
+    expect(screen.getByText("Message accepted")).toBeTruthy();
+    await act(async () =>
+      publish({
+        case: "inputAccepted",
+        value: { inputId: "synthetic-stop", droppedQueuedPrompts: true },
+      }),
+    );
+    expect(screen.queryByText("Message accepted")).toBeNull();
   });
 
   test("briefly confirms a send when an older API supplies no inbox ID", async () => {
