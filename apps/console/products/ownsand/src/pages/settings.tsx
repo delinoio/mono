@@ -385,7 +385,10 @@ function AgentPolicy({
             draft.mode ??
             (current.mode || AgentVersionPolicyMode.FOLLOW_DEFAULT);
           const version = draft.version ?? current.pinnedVersion;
-          const pinnedVersion = version.trim();
+          // The control plane rejects only ASCII space, tab, CR and LF in a
+          // pin. Trim only those at the edges so accepted stored pins, such
+          // as ones with U+00A0, reach the server unchanged.
+          const pinnedVersion = version.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
           const isPin = mode === AgentVersionPolicyMode.PIN;
 
           return (

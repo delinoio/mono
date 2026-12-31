@@ -458,6 +458,28 @@ describe("agent version policy during a refresh", () => {
     },
     5 * WAIT.timeout + TEST_SETUP_MS,
   );
+
+  test.each([
+    { name: "a leading nonbreaking space", pinned: "\u00a01.4.2" },
+    { name: "a trailing nonbreaking space", pinned: "1.4.2\u00a0" },
+  ])(
+    "preserves a stored pin with $name when saving an untouched policy",
+    async ({ pinned }) => {
+      const { render, serverChange, state } = controlPlane();
+      await serverChange(AgentVersionPolicyMode.PIN, pinned);
+      render();
+      await screen.findByRole("radio", { name: PIN }, WAIT);
+      expect(selected(PIN)).toBe("true");
+      expect(input().value).toBe(pinned);
+
+      await save();
+      await screen.findByText("Agent version policy saved.", {}, WAIT);
+      expect(state.saves).toHaveLength(1);
+      expect(state.saves[0]?.pinnedVersion).toBe(pinned);
+      expect(input().value).toBe(pinned);
+    },
+    3 * WAIT.timeout + TEST_SETUP_MS,
+  );
 });
 
 describe("agent version policy across settings sections", () => {
