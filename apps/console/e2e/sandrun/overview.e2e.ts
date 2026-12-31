@@ -126,7 +126,7 @@ describe("overview", () => {
         .getByRole("table", "Requests")
         .getByRole("row")
         .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
-      await job.getByRole("button", "Cancel").tap();
+      await job.getByRole("button", "Cancel request 0193b000…00e1").tap();
       const dialog = screen.getByRole("alertdialog", "Cancel this request?");
       await dialog.getByRole("button", "Cancel request").tap();
       await expect(dialog).toBeHidden();

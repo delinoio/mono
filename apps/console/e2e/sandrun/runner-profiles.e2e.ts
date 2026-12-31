@@ -328,7 +328,7 @@ describe("runner profile deletion refresh", () => {
       .getByRole("table", "Requests")
       .getByRole("row")
       .filter({ hasText: "0193b000…00e1" })
-      .getByRole("button", "Cancel");
+      .getByRole("button", "Cancel request 0193b000…00e1");
     await expect(action).toBeVisible();
     await screen.getByRole("link", "Runner profiles").tap();
     await screen

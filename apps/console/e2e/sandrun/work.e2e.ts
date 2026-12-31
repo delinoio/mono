@@ -185,7 +185,7 @@ describe("runners", () => {
     await expect(warm.getByRole("cell", "Warm")).toBeVisible();
     await expect(completed.getByRole("cell", "Work done")).toBeVisible();
 
-    await warm.getByRole("button", "Delete").tap();
+    await warm.getByRole("button", "Delete runner 0193b000…00f2").tap();
     const dialog = screen.getByRole("alertdialog", "Delete this runner?");
     await dialog.getByRole("button", "Delete runner").tap();
 
@@ -688,7 +688,9 @@ describe("requests", () => {
       );
     const firstPage = Array.from({ length: 50 }, (_, i) => `request-${i + 1}`);
 
-    await expect(terminal.getByRole("button", "Cancel")).toBeVisible();
+    await expect(
+      terminal.getByRole("button", "Cancel request fixture-25"),
+    ).toBeVisible();
     await screen.getByRole("checkbox", "Show ended requests").tap();
     await showMore.tap();
 
@@ -701,18 +703,26 @@ describe("requests", () => {
     await expect(
       terminal.getByRole("cell", "2 min", { exact: true }),
     ).toBeVisible();
-    await expect(terminal.getByRole("button", "Cancel")).toBeHidden();
-    await expect(queued.getByRole("button", "Cancel")).toBeVisible();
+    await expect(
+      terminal.getByRole("button", "Cancel request fixture-25"),
+    ).toBeHidden();
+    await expect(
+      queued.getByRole("button", "Cancel request fixture-49"),
+    ).toBeVisible();
     expect(await sources()).toEqual(firstPage);
 
     await showMore.tap();
     await expect(table.getByText("request-51", { exact: true })).toBeVisible();
     await expect(showMore).toBeHidden();
-    await expect(queued.getByRole("button", "Cancel")).toBeVisible();
+    await expect(
+      queued.getByRole("button", "Cancel request fixture-49"),
+    ).toBeVisible();
     await expect(
       terminal.getByRole("cell", "Expired", { exact: true }),
     ).toBeVisible();
-    await expect(terminal.getByRole("button", "Cancel")).toBeHidden();
+    await expect(
+      terminal.getByRole("button", "Cancel request fixture-25"),
+    ).toBeHidden();
     expect(await sources()).toEqual([...firstPage, "request-51"]);
   });
 
@@ -801,7 +811,9 @@ describe("requests", () => {
     const queuedJob = table
       .getByRole("row")
       .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
-    await expect(queuedJob.getByRole("button", "Cancel")).toBeVisible();
+    await expect(
+      queuedJob.getByRole("button", "Cancel request 0193b000…00e1"),
+    ).toBeVisible();
     await expect(endedRequest).toBeVisible();
     await expect(newerEndedRequest).toBeVisible();
     const runningJob = table.getByRole("row").filter({
