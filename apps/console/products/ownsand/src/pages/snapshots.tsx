@@ -49,6 +49,7 @@ import { cancelUncachedList } from "../pagination.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 import {
   LIST_SURFACES,
+  applyConfirmedSnapshotExport,
   cacheRulesOutSnapshotDeletion,
   cacheRulesOutTemplateSource,
   snapshotListOptions,
@@ -137,8 +138,17 @@ export function SnapshotsPage() {
   const snapshots = useSnapshots(organizationId, "management");
   const templates = useTemplates(organizationId, "management");
   const exportSnapshot = useMutation(SnapshotService.method.exportSnapshot, {
-    onSuccess: (_, { organizationId: submittedOrganizationId }) =>
-      refreshAfterWrite(submittedOrganizationId, "snapshots"),
+    onSuccess: ({ snapshot }, { organizationId: submittedOrganizationId }) => {
+      if (snapshot !== undefined && submittedOrganizationId !== undefined) {
+        applyConfirmedSnapshotExport(
+          queryClient,
+          transport,
+          submittedOrganizationId,
+          snapshot,
+        );
+      }
+      return refreshAfterWrite(submittedOrganizationId, "snapshots");
+    },
   });
   const deleteSnapshot = useMutation(SnapshotService.method.deleteSnapshot, {
     onSuccess: (_, { organizationId: submittedOrganizationId }) =>
