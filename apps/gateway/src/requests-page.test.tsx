@@ -25,6 +25,7 @@ function openRequests(
   submittedInputs?: { action: string; input: Values }[],
   playgroundReplies: (Response | Promise<Response>)[] = [],
   permissions: string[] = ["manage", "view", "use"],
+  requestList: Values[] = [],
 ) {
   const shadowInputs: Values[] = [];
   const results: Values = {
@@ -39,7 +40,7 @@ function openRequests(
       Bindings: [],
       Permissions: { w: permissions },
     },
-    "request.list": [],
+    "request.list": requestList,
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action, inputJson } = JSON.parse(String(options?.body));
@@ -76,6 +77,14 @@ function playgroundReport() {
     resultJson: JSON.stringify([
       { Model: "First", Output: "Synthetic First", Status: 200 },
       { Model: "Second", Output: "Synthetic Second", Status: 200 },
+    ]),
+  });
+}
+function playgroundComparison(model: string) {
+  return Response.json({
+    requestId: "request-playground",
+    resultJson: JSON.stringify([
+      { Model: model, Output: `Synthetic ${model}`, Status: 200 },
     ]),
   });
 }
@@ -251,6 +260,48 @@ test("an operator with Playground permission sees the Playground empty guidance"
       "Send an inference request to /v1 or select “Open Playground” above to compare models.",
     ),
   ).toBeTruthy();
+});
+
+test("a successful Playground comparison refreshes the Request log", async () => {
+  let resolveComparison!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    resolveComparison = resolve;
+  });
+  const requests: Values[] = [{ ID: "Seed" }];
+  openRequests(
+    "#!/requests/playground",
+    [],
+    undefined,
+    [pending],
+    ["manage", "view", "use"],
+    requests,
+  );
+  await screen.findByRole("tab", { name: "Playground", selected: true });
+  fireEvent.change(screen.getByLabelText("Virtual API key"), {
+    target: { value: "secret-token" },
+  });
+  fireEvent.change(screen.getByLabelText("Model aliases, comma-separated"), {
+    target: { value: "New" },
+  });
+  fireEvent.change(screen.getByLabelText("Input"), {
+    target: { value: "comparison-marker" },
+  });
+  fireEvent.click(screen.getByLabelText("I authorize these calls and charges"));
+  fireEvent.click(screen.getByRole("button", { name: "Compare models" }));
+  expect(
+    (
+      screen.getByRole("button", {
+        name: "Running models…",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+
+  requests.push({ ID: "New" });
+  await act(async () => resolveComparison(playgroundComparison("New")));
+  await screen.findByText("Synthetic New");
+  fireEvent.click(tab("Request log"));
+  await screen.findByText("New");
+  expect(screen.getByText("Seed")).toBeTruthy();
 });
 
 function tab(name: string) {
