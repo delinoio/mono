@@ -92,6 +92,91 @@ function usagePercent(used: bigint, limit: bigint): number {
   return Number((used * 100n) / limit);
 }
 
+interface DeviceRunnerCount {
+  state: RunnerState;
+  count: number;
+}
+
+function runnerCountList(
+  counts: ReadonlyMap<RunnerState, number>,
+  preferredStates: readonly RunnerState[] = [],
+): DeviceRunnerCount[] {
+  const preferred = [...new Set(preferredStates)];
+  const states = [
+    ...preferred,
+    ...RUNNER_ORDER.filter((state) => !preferred.includes(state)),
+    ...[...counts.keys()]
+      .filter(
+        (state) => !preferred.includes(state) && !RUNNER_ORDER.includes(state),
+      )
+      .sort((a, b) => a - b),
+  ];
+  return states.flatMap((state) => {
+    const count = counts.get(state) ?? 0;
+    return count > 0 ? [{ state, count }] : [];
+  });
+}
+
+function liveDeviceRunnerCounts(
+  runners: Iterable<{ ownsandDeviceId: string; state: RunnerState }>,
+): Map<string, DeviceRunnerCount[]> {
+  const countsByDevice = new Map<string, Map<RunnerState, number>>();
+  for (const runner of runners) {
+    if (runner.ownsandDeviceId === "") continue;
+    const counts = countsByDevice.get(runner.ownsandDeviceId) ?? new Map();
+    counts.set(runner.state, (counts.get(runner.state) ?? 0) + 1);
+    countsByDevice.set(runner.ownsandDeviceId, counts);
+  }
+  return new Map(
+    [...countsByDevice].map(([deviceId, counts]) => [
+      deviceId,
+      runnerCountList(counts),
+    ]),
+  );
+}
+
+function combinedDeviceRunnerCounts(
+  devices: readonly DeviceCapacity[],
+  liveCounts: ReadonlyMap<string, readonly DeviceRunnerCount[]>,
+): Map<string, DeviceRunnerCount[]> {
+  const combined = new Map<string, DeviceRunnerCount[]>();
+  for (const device of devices) {
+    const counts = new Map<RunnerState, number>();
+    for (const { state, count } of device.delegatedRunners) {
+      counts.set(state, (counts.get(state) ?? 0) + count);
+    }
+    for (const { state, count } of liveCounts.get(device.ownsandDeviceId) ??
+      []) {
+      counts.set(state, (counts.get(state) ?? 0) + count);
+    }
+    combined.set(
+      device.ownsandDeviceId,
+      runnerCountList(counts, [
+        ...new Set(device.runners.map((runner) => runner.state)),
+      ]),
+    );
+  }
+  return combined;
+}
+
+/**
+ * `GetCapacity` reports delegated and unknown-binding runners separately, as
+ * direct views such as `WatchQueue` omit them. Add the live direct runner
+ * counts to those capacity counts and keep the capacity snapshot state order.
+ */
+function useDeviceRunnerCounts(
+  devices: readonly DeviceCapacity[] | undefined,
+  liveCounts: ReadonlyMap<string, readonly DeviceRunnerCount[]> | undefined,
+): ReadonlyMap<string, DeviceRunnerCount[]> | undefined {
+  return useMemo(
+    () =>
+      devices === undefined || liveCounts === undefined
+        ? undefined
+        : combinedDeviceRunnerCounts(devices, liveCounts),
+    [devices, liveCounts],
+  );
+}
+
 /**
  * Route `overview`: the live queue from `WatchQueue` (reconnects with the
  * SDK helper), runners by state and the device pool from `GetCapacity`.
@@ -191,6 +276,11 @@ export function OverviewPage() {
   ).length;
   const awaitingFirstSnapshot =
     !view.hasSnapshot && view.live !== LiveState.Disconnected;
+  // Device runner counts combine the delegated runners from GetCapacity with
+  // the live direct runners from WatchQueue once its snapshot is available.
+  const liveRunnerCounts = view.hasSnapshot
+    ? liveDeviceRunnerCounts(view.runners.values())
+    : undefined;
 
   return (
     <>
@@ -426,6 +516,7 @@ export function OverviewPage() {
           <DeviceCapacityTable
             organizationId={organizationId}
             formatNumber={formatNumber}
+            liveRunnerCounts={liveRunnerCounts}
           />
         ) : (
           <QueryBoundary
@@ -438,6 +529,7 @@ export function OverviewPage() {
                 <DeviceCapacityTable
                   organizationId={organizationId}
                   formatNumber={formatNumber}
+                  liveRunnerCounts={liveRunnerCounts}
                 />
               ) : (
                 <Empty title={t("overview.devices.linkRequired.title")}>
@@ -460,13 +552,21 @@ export function OverviewPage() {
 function DeviceCapacityTable({
   organizationId,
   formatNumber,
+  liveRunnerCounts,
 }: {
   organizationId: string;
   formatNumber: Intl.NumberFormat["format"];
+  liveRunnerCounts:
+    ReadonlyMap<string, readonly DeviceRunnerCount[]> | undefined;
 }) {
   const { t } = useI18n();
   const mobileCards = useMobileTableLayout();
   const capacity = useQuery(WorkService.method.getCapacity, { organizationId });
+  const capacityData = usableQueryData(capacity);
+  const runnerCounts = useDeviceRunnerCounts(
+    capacityData?.devices,
+    liveRunnerCounts,
+  );
   // After a rejected key, the Overview swaps this table for the key replacement
   // guidance instead of offering a retry that cannot succeed. Other failures
   // keep their retry.
@@ -487,6 +587,11 @@ function DeviceCapacityTable({
               <DeviceCard
                 key={d.ownsandDeviceId}
                 device={d}
+                runners={
+                  runnerCounts === undefined
+                    ? d.runners
+                    : (runnerCounts.get(d.ownsandDeviceId) ?? [])
+                }
                 formatNumber={formatNumber}
               />
             ))}
@@ -515,6 +620,11 @@ function DeviceCapacityTable({
                   <DeviceRow
                     key={d.ownsandDeviceId}
                     device={d}
+                    runners={
+                      runnerCounts === undefined
+                        ? d.runners
+                        : (runnerCounts.get(d.ownsandDeviceId) ?? [])
+                    }
                     formatNumber={formatNumber}
                   />
                 ))}
@@ -541,13 +651,15 @@ function ResourceMeter({ percent }: { percent: number }) {
 
 function DeviceRow({
   device: d,
+  runners: deviceRunners,
   formatNumber,
 }: {
   device: DeviceCapacity;
+  runners: readonly DeviceRunnerCount[];
   formatNumber: Intl.NumberFormat["format"];
 }) {
   const { lang, t } = useI18n();
-  const runners = d.runners.reduce((sum, r) => sum + r.count, 0);
+  const runners = deviceRunners.reduce((sum, r) => sum + r.count, 0);
   const vcpuUsed = d.allocation?.vcpuCount ?? 0n;
   const vcpuLimit = d.effectiveVcpuLimit;
   const memUsed = d.allocation?.memoryMib ?? 0n;
@@ -615,7 +727,7 @@ function DeviceRow({
       </td>
       <td>
         {formatNumber(runners)}
-        {d.runners.length > 0 ? (
+        {deviceRunners.length > 0 ? (
           <span className="muted">
             {" "}
             {t("overview.devices.runnerBreakdown", {
@@ -623,7 +735,7 @@ function DeviceRow({
                 type: "unit",
                 style: "short",
               }).format(
-                d.runners
+                deviceRunners
                   .filter((r) => r.count > 0)
                   .map((r) =>
                     t("overview.devices.runnerCount", {
@@ -642,13 +754,15 @@ function DeviceRow({
 
 function DeviceCard({
   device: d,
+  runners: deviceRunners,
   formatNumber,
 }: {
   device: DeviceCapacity;
+  runners: readonly DeviceRunnerCount[];
   formatNumber: Intl.NumberFormat["format"];
 }) {
   const { lang, t } = useI18n();
-  const runners = d.runners.reduce((sum, r) => sum + r.count, 0);
+  const runners = deviceRunners.reduce((sum, r) => sum + r.count, 0);
   const vcpuUsed = d.allocation?.vcpuCount ?? 0n;
   const vcpuLimit = d.effectiveVcpuLimit;
   const memUsed = d.allocation?.memoryMib ?? 0n;
@@ -683,7 +797,7 @@ function DeviceCard({
           <dt>{t("overview.devices.column.runners")}</dt>
           <dd>
             {formatNumber(runners)}
-            {d.runners.length > 0 ? (
+            {deviceRunners.length > 0 ? (
               <span className="muted">
                 {" "}
                 {t("overview.devices.runnerBreakdown", {
@@ -691,7 +805,7 @@ function DeviceCard({
                     type: "unit",
                     style: "short",
                   }).format(
-                    d.runners
+                    deviceRunners
                       .filter((r) => r.count > 0)
                       .map((r) =>
                         t("overview.devices.runnerCount", {

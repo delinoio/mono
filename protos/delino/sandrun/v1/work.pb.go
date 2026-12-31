@@ -1421,8 +1421,10 @@ type DeviceCapacity struct {
 	HostLoad           *DeviceHostLoad     `protobuf:"bytes,10,opt,name=host_load,json=hostLoad,proto3" json:"host_load,omitempty"`
 	// OwnSand temporarily excludes this host from new placements.
 	NewWorkPaused bool `protobuf:"varint,11,opt,name=new_work_paused,json=newWorkPaused,proto3" json:"new_work_paused,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Runners whose binding is delegated or unknown, so direct views omit them.
+	DelegatedRunners []*RunnerStateCount `protobuf:"bytes,12,rep,name=delegated_runners,json=delegatedRunners,proto3" json:"delegated_runners,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *DeviceCapacity) Reset() {
@@ -1530,6 +1532,13 @@ func (x *DeviceCapacity) GetNewWorkPaused() bool {
 		return x.NewWorkPaused
 	}
 	return false
+}
+
+func (x *DeviceCapacity) GetDelegatedRunners() []*RunnerStateCount {
+	if x != nil {
+		return x.DelegatedRunners
+	}
+	return nil
 }
 
 type GetCapacityResponse struct {
@@ -1933,7 +1942,7 @@ const file_delino_sandrun_v1_work_proto_rawDesc = "" +
 	"\vsample_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"sampleTimeB\x15\n" +
 	"\x13_cpu_busy_per_milleB\x17\n" +
-	"\x15_available_memory_mib\"\x8a\x04\n" +
+	"\x15_available_memory_mib\"\xdc\x04\n" +
 	"\x0eDeviceCapacity\x12*\n" +
 	"\x11ownsand_device_id\x18\x01 \x01(\tR\x0fownsandDeviceId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x124\n" +
@@ -1948,7 +1957,8 @@ const file_delino_sandrun_v1_work_proto_rawDesc = "" +
 	"\arunners\x18\t \x03(\v2#.delino.sandrun.v1.RunnerStateCountR\arunners\x12>\n" +
 	"\thost_load\x18\n" +
 	" \x01(\v2!.delino.sandrun.v1.DeviceHostLoadR\bhostLoad\x12&\n" +
-	"\x0fnew_work_paused\x18\v \x01(\bR\rnewWorkPaused\"R\n" +
+	"\x0fnew_work_paused\x18\v \x01(\bR\rnewWorkPaused\x12P\n" +
+	"\x11delegated_runners\x18\f \x03(\v2#.delino.sandrun.v1.RunnerStateCountR\x10delegatedRunners\"R\n" +
 	"\x13GetCapacityResponse\x12;\n" +
 	"\adevices\x18\x01 \x03(\v2!.delino.sandrun.v1.DeviceCapacityR\adevices\"<\n" +
 	"\x11WatchQueueRequest\x12'\n" +
@@ -2054,32 +2064,33 @@ var file_delino_sandrun_v1_work_proto_depIdxs = []int32{
 	17, // 27: delino.sandrun.v1.DeviceCapacity.allocation:type_name -> delino.sandrun.v1.DeviceAllocation
 	18, // 28: delino.sandrun.v1.DeviceCapacity.runners:type_name -> delino.sandrun.v1.RunnerStateCount
 	19, // 29: delino.sandrun.v1.DeviceCapacity.host_load:type_name -> delino.sandrun.v1.DeviceHostLoad
-	20, // 30: delino.sandrun.v1.GetCapacityResponse.devices:type_name -> delino.sandrun.v1.DeviceCapacity
-	23, // 31: delino.sandrun.v1.WatchQueueResponse.keepalive:type_name -> delino.sandrun.v1.WatchQueueKeepalive
-	1,  // 32: delino.sandrun.v1.WatchQueueResponse.request:type_name -> delino.sandrun.v1.Request
-	2,  // 33: delino.sandrun.v1.WatchQueueResponse.runner:type_name -> delino.sandrun.v1.Runner
-	24, // 34: delino.sandrun.v1.WatchQueueResponse.snapshot_complete:type_name -> delino.sandrun.v1.WatchQueueSnapshotComplete
-	3,  // 35: delino.sandrun.v1.WorkService.ListRequests:input_type -> delino.sandrun.v1.ListRequestsRequest
-	5,  // 36: delino.sandrun.v1.WorkService.GetRequest:input_type -> delino.sandrun.v1.GetRequestRequest
-	7,  // 37: delino.sandrun.v1.WorkService.CancelRequest:input_type -> delino.sandrun.v1.CancelRequestRequest
-	9,  // 38: delino.sandrun.v1.WorkService.ListRunners:input_type -> delino.sandrun.v1.ListRunnersRequest
-	11, // 39: delino.sandrun.v1.WorkService.GetRunner:input_type -> delino.sandrun.v1.GetRunnerRequest
-	13, // 40: delino.sandrun.v1.WorkService.DeleteRunner:input_type -> delino.sandrun.v1.DeleteRunnerRequest
-	15, // 41: delino.sandrun.v1.WorkService.GetCapacity:input_type -> delino.sandrun.v1.GetCapacityRequest
-	22, // 42: delino.sandrun.v1.WorkService.WatchQueue:input_type -> delino.sandrun.v1.WatchQueueRequest
-	4,  // 43: delino.sandrun.v1.WorkService.ListRequests:output_type -> delino.sandrun.v1.ListRequestsResponse
-	6,  // 44: delino.sandrun.v1.WorkService.GetRequest:output_type -> delino.sandrun.v1.GetRequestResponse
-	8,  // 45: delino.sandrun.v1.WorkService.CancelRequest:output_type -> delino.sandrun.v1.CancelRequestResponse
-	10, // 46: delino.sandrun.v1.WorkService.ListRunners:output_type -> delino.sandrun.v1.ListRunnersResponse
-	12, // 47: delino.sandrun.v1.WorkService.GetRunner:output_type -> delino.sandrun.v1.GetRunnerResponse
-	14, // 48: delino.sandrun.v1.WorkService.DeleteRunner:output_type -> delino.sandrun.v1.DeleteRunnerResponse
-	21, // 49: delino.sandrun.v1.WorkService.GetCapacity:output_type -> delino.sandrun.v1.GetCapacityResponse
-	25, // 50: delino.sandrun.v1.WorkService.WatchQueue:output_type -> delino.sandrun.v1.WatchQueueResponse
-	43, // [43:51] is the sub-list for method output_type
-	35, // [35:43] is the sub-list for method input_type
-	35, // [35:35] is the sub-list for extension type_name
-	35, // [35:35] is the sub-list for extension extendee
-	0,  // [0:35] is the sub-list for field type_name
+	18, // 30: delino.sandrun.v1.DeviceCapacity.delegated_runners:type_name -> delino.sandrun.v1.RunnerStateCount
+	20, // 31: delino.sandrun.v1.GetCapacityResponse.devices:type_name -> delino.sandrun.v1.DeviceCapacity
+	23, // 32: delino.sandrun.v1.WatchQueueResponse.keepalive:type_name -> delino.sandrun.v1.WatchQueueKeepalive
+	1,  // 33: delino.sandrun.v1.WatchQueueResponse.request:type_name -> delino.sandrun.v1.Request
+	2,  // 34: delino.sandrun.v1.WatchQueueResponse.runner:type_name -> delino.sandrun.v1.Runner
+	24, // 35: delino.sandrun.v1.WatchQueueResponse.snapshot_complete:type_name -> delino.sandrun.v1.WatchQueueSnapshotComplete
+	3,  // 36: delino.sandrun.v1.WorkService.ListRequests:input_type -> delino.sandrun.v1.ListRequestsRequest
+	5,  // 37: delino.sandrun.v1.WorkService.GetRequest:input_type -> delino.sandrun.v1.GetRequestRequest
+	7,  // 38: delino.sandrun.v1.WorkService.CancelRequest:input_type -> delino.sandrun.v1.CancelRequestRequest
+	9,  // 39: delino.sandrun.v1.WorkService.ListRunners:input_type -> delino.sandrun.v1.ListRunnersRequest
+	11, // 40: delino.sandrun.v1.WorkService.GetRunner:input_type -> delino.sandrun.v1.GetRunnerRequest
+	13, // 41: delino.sandrun.v1.WorkService.DeleteRunner:input_type -> delino.sandrun.v1.DeleteRunnerRequest
+	15, // 42: delino.sandrun.v1.WorkService.GetCapacity:input_type -> delino.sandrun.v1.GetCapacityRequest
+	22, // 43: delino.sandrun.v1.WorkService.WatchQueue:input_type -> delino.sandrun.v1.WatchQueueRequest
+	4,  // 44: delino.sandrun.v1.WorkService.ListRequests:output_type -> delino.sandrun.v1.ListRequestsResponse
+	6,  // 45: delino.sandrun.v1.WorkService.GetRequest:output_type -> delino.sandrun.v1.GetRequestResponse
+	8,  // 46: delino.sandrun.v1.WorkService.CancelRequest:output_type -> delino.sandrun.v1.CancelRequestResponse
+	10, // 47: delino.sandrun.v1.WorkService.ListRunners:output_type -> delino.sandrun.v1.ListRunnersResponse
+	12, // 48: delino.sandrun.v1.WorkService.GetRunner:output_type -> delino.sandrun.v1.GetRunnerResponse
+	14, // 49: delino.sandrun.v1.WorkService.DeleteRunner:output_type -> delino.sandrun.v1.DeleteRunnerResponse
+	21, // 50: delino.sandrun.v1.WorkService.GetCapacity:output_type -> delino.sandrun.v1.GetCapacityResponse
+	25, // 51: delino.sandrun.v1.WorkService.WatchQueue:output_type -> delino.sandrun.v1.WatchQueueResponse
+	44, // [44:52] is the sub-list for method output_type
+	36, // [36:44] is the sub-list for method input_type
+	36, // [36:36] is the sub-list for extension type_name
+	36, // [36:36] is the sub-list for extension extendee
+	0,  // [0:36] is the sub-list for field type_name
 }
 
 func init() { file_delino_sandrun_v1_work_proto_init() }

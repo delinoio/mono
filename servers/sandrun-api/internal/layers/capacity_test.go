@@ -283,6 +283,70 @@ func (c capacityListDevicesClient) ListDevices(ctx context.Context) ([]*ownsandv
 	return c.Client.ListDevices(ctx)
 }
 
+func TestGetCapacityDelegatedRunnerCounts(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	w.fake.SetDevices(w.osOrg,
+		&ownsandv1.Device{DeviceId: "device-0", State: ownsandv1.DeviceState_DEVICE_STATE_ONLINE},
+		&ownsandv1.Device{DeviceId: "device-1", State: ownsandv1.DeviceState_DEVICE_STATE_ONLINE})
+	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	pool := w.env.DB.Pool
+	seed := func(device string, state sandrunv1.RunnerState, requestID any, delegated bool) {
+		t.Helper()
+		id := api.NewID()
+		if _, err := pool.Exec(t.Context(), `INSERT INTO runners (runner_id, organization_id, runner_profile_id, kind, guest_os, state,
+			request_id, idempotency_key, create_request, ownsand_device_id, create_time, update_time)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $1, '', $8, now(), now())`,
+			id, w.org.ID, profileID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION),
+			int16(sandrunv1.GuestOs_GUEST_OS_LINUX), int16(state), requestID, device); err != nil {
+			t.Fatal(err)
+		}
+		if delegated {
+			if _, err := pool.Exec(t.Context(), `UPDATE runners SET request_delegated = true WHERE runner_id = $1`, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	busy := sandrunv1.RunnerState_RUNNER_STATE_BUSY
+	warm := sandrunv1.RunnerState_RUNNER_STATE_WARM
+	waiting := sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	seed("device-0", busy, nil, false)
+	seed("device-0", busy, api.NewID(), true)
+	seed("device-0", warm, api.NewID(), false)
+	seed("device-1", waiting, api.NewID(), true)
+
+	resp, err := w.env.User(w.org.Member).Work.GetCapacity(t.Context(), connect.NewRequest(&sandrunv1.GetCapacityRequest{OrganizationId: w.org.ID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRunners := map[string][]*sandrunv1.RunnerStateCount{
+		"device-0": {{State: warm, Count: 1}, {State: busy, Count: 2}},
+		"device-1": {{State: waiting, Count: 1}},
+	}
+	wantDelegated := map[string][]*sandrunv1.RunnerStateCount{
+		"device-0": {{State: warm, Count: 1}, {State: busy, Count: 1}},
+		"device-1": {{State: waiting, Count: 1}},
+	}
+	devices := resp.Msg.GetDevices()
+	if len(devices) != len(wantRunners) {
+		t.Fatalf("GetCapacity returned %d devices, want %d", len(devices), len(wantRunners))
+	}
+	for _, device := range devices {
+		id := device.GetOwnsandDeviceId()
+		if !proto.Equal(&sandrunv1.DeviceCapacity{Runners: device.GetRunners()}, &sandrunv1.DeviceCapacity{Runners: wantRunners[id]}) {
+			t.Errorf("runners of %q = %v, want %v", id, device.GetRunners(), wantRunners[id])
+		}
+		if !proto.Equal(&sandrunv1.DeviceCapacity{DelegatedRunners: device.GetDelegatedRunners()}, &sandrunv1.DeviceCapacity{DelegatedRunners: wantDelegated[id]}) {
+			t.Errorf("delegated runners of %q = %v, want %v", id, device.GetDelegatedRunners(), wantDelegated[id])
+		}
+		delete(wantRunners, id)
+		delete(wantDelegated, id)
+	}
+	if len(wantRunners) != 0 || len(wantDelegated) != 0 {
+		t.Fatalf("GetCapacity omitted devices: runners %v, delegated %v", wantRunners, wantDelegated)
+	}
+}
+
 // TestGetCapacityCallerDeadline checks that an expired deadline of the caller's
 // own request is the caller's deadline_exceeded status. The "deadline
 // exceeded" case of the upstream error test covers the control: a provider

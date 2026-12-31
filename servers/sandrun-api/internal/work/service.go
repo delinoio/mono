@@ -27,6 +27,10 @@ import (
 
 const directRunnerVisibility = `(request_id IS NULL OR request_delegated IS FALSE)`
 
+// The complement of directRunnerVisibility: runners with a delegated or
+// unknown binding classification that direct views omit.
+const hiddenRunnerVisibility = `(request_id IS NOT NULL AND request_delegated IS NOT FALSE)`
+
 func (h *Handler) requireDirectRequest(ctx context.Context, query db.Querier, id string) error {
 	// Historical projection tests purge the request table during repair.
 	// Hosted requests must prove direct ownership.
@@ -612,21 +616,29 @@ func (h *Handler) GetCapacity(ctx context.Context, req *connect.Request[sandrunv
 		// and message without passing the upstream Connect error to Service.Internal.
 		return nil, s.Internal(ctx, "get capacity", fmt.Errorf("list devices: OwnSand answered %s: %s", upstream.Code(), upstream.Message()))
 	}
-	rows, err := s.DB.Pool.Query(ctx, `SELECT ownsand_device_id, state, count(*) FROM runners WHERE organization_id = $1 AND state = ANY($2) AND ownsand_device_id <> ''
+	rows, err := s.DB.Pool.Query(ctx, `SELECT ownsand_device_id, state, count(*),
+		SUM(CASE WHEN `+hiddenRunnerVisibility+` THEN 1 ELSE 0 END)
+		FROM runners WHERE organization_id = $1 AND state = ANY($2) AND ownsand_device_id <> ''
 		GROUP BY ownsand_device_id, state ORDER BY ownsand_device_id, state`, c.OrganizationID, openRunnerStates)
 	if err != nil {
 		return nil, s.Internal(ctx, "get capacity", err)
 	}
 	counts := map[string][]*sandrunv1.RunnerStateCount{}
+	delegatedCounts := map[string][]*sandrunv1.RunnerStateCount{}
 	for rows.Next() {
 		var device string
 		var state int16
 		var n int32
-		if err := rows.Scan(&device, &state, &n); err != nil {
+		var delegated int64
+		if err := rows.Scan(&device, &state, &n, &delegated); err != nil {
 			rows.Close()
 			return nil, s.Internal(ctx, "get capacity", err)
 		}
-		counts[device] = append(counts[device], &sandrunv1.RunnerStateCount{State: sandrunv1.RunnerState(state), Count: n})
+		count := &sandrunv1.RunnerStateCount{State: sandrunv1.RunnerState(state), Count: n}
+		counts[device] = append(counts[device], count)
+		if delegated > 0 {
+			delegatedCounts[device] = append(delegatedCounts[device], &sandrunv1.RunnerStateCount{State: sandrunv1.RunnerState(state), Count: int32(delegated)})
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -647,6 +659,7 @@ func (h *Handler) GetCapacity(ctx context.Context, req *connect.Request[sandrunv
 			EffectiveVcpuLimit: d.GetEffectiveVcpuLimitCount(),
 			Allocation:         &sandrunv1.DeviceAllocation{VcpuCount: a.GetVcpuTotalCount(), MemoryMib: a.GetMemoryMib(), DiskGib: a.GetDiskGib(), MacosGuestCount: a.GetMacosGuestCount()},
 			Runners:            counts[d.GetDeviceId()],
+			DelegatedRunners:   delegatedCounts[d.GetDeviceId()],
 		})
 	}
 	return connect.NewResponse(resp), nil
