@@ -147,6 +147,11 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 					sb.createCancel()
 				}
 				expired = append(expired, expiry{sb: sb, reason: reason})
+				if resend && !sb.rec.Acked {
+					// The end may fail to commit DELETING, so keep the
+					// last published record visible to the control plane.
+					unacked = append(unacked, sb.reportedRecordLocked().Entry(m.epoch))
+				}
 				continue
 			}
 			if reason := sb.retryReasonBeforeDeadline(); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {

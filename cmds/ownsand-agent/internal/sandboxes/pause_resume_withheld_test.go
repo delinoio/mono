@@ -4,8 +4,11 @@ package sandboxes
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -104,8 +107,22 @@ func TestMaxTTLAbortedPauseResumeStaysOutOfReports(t *testing.T) {
 				t.Fatalf("failed teardown sent %d updates", e.out.count()-sentBefore)
 			}
 			requireReportedEntry(t, e, id, published, "after the failed first teardown write")
+			// A tick without resend waits for the failed end retry without
+			// sending an update.
+			e.tickAndWait()
+			if e.out.count() != sentBefore {
+				t.Fatalf("tick without resend sent %d updates", e.out.count()-sentBefore)
+			}
+			// A tick with resend keeps the last published entry visible
+			// while the end retry cannot commit DELETING.
 			e.m.Tick(ctx, true)
 			e.m.bg.Wait()
+			if e.out.count() != sentBefore+1 {
+				t.Fatalf("resend after failed teardown sent %d updates, want 1", e.out.count()-sentBefore)
+			}
+			if resent := e.out.lastEntry(id); !proto.Equal(resent, published) {
+				t.Fatalf("resend after failed teardown = %v, want the last published entry %v", resent, published)
+			}
 			for _, sent := range e.out.entriesOf(id) {
 				if sent.GetRevision().GetCounter() == stored.Revision {
 					t.Fatalf("resend published the unpublished revision %d: %v", stored.Revision, sent)
@@ -119,8 +136,16 @@ func TestMaxTTLAbortedPauseResumeStaysOutOfReports(t *testing.T) {
 			if reason := endReason(e.m, id); reason != maxReason {
 				t.Fatalf("end reason %v, want MAX_TTL_EXPIRED", reason)
 			}
-			updates := e.out.entriesOf(id)
-			updates = updates[len(updates)-2:]
+			all := e.out.entriesOf(id)
+			for _, sent := range all {
+				if sent.GetRevision().GetCounter() == stored.Revision {
+					t.Fatalf("update published the unpublished revision %d: %v", stored.Revision, sent)
+				}
+			}
+			if !slices.ContainsFunc(all, func(sent *ownsandv1.SandboxStateEntry) bool { return proto.Equal(sent, published) }) {
+				t.Fatalf("updates %v do not include the last published entry %v", all, published)
+			}
+			updates := all[len(all)-2:]
 			if updates[0].GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETING || updates[1].GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED ||
 				updates[1].GetEndReason() != maxReason {
 				t.Fatalf("last updates %v, want DELETING then DELETED with MAX_TTL_EXPIRED", updates)
@@ -135,5 +160,36 @@ func TestMaxTTLAbortedPauseResumeStaysOutOfReports(t *testing.T) {
 				t.Fatalf("state report after the end = %v, want the DELETED entry %v", requireTerminalState, updates[1])
 			}
 		})
+	}
+}
+
+// TestTickResendsRetryAndOrdinaryLiveSandboxes checks that a live sandbox
+// whose end is due through the retry-before-deadline branch and an ordinary
+// unacknowledged live sandbox keep their existing resend entries.
+func TestTickResendsRetryAndOrdinaryLiveSandboxes(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	retry := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	ordinary := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	retryEntry := e.m.StateEntry(retry)
+	ordinaryEntry := e.m.StateEntry(ordinary)
+	e.m.mu.Lock()
+	e.m.sandboxes[retry].vmExitPending = true
+	e.m.mu.Unlock()
+
+	e.m.Tick(context.Background(), true)
+	e.m.bg.Wait()
+	foundRetry := false
+	for _, sent := range e.out.entriesOf(retry) {
+		if proto.Equal(sent, retryEntry) {
+			foundRetry = true
+			break
+		}
+	}
+	if !foundRetry {
+		t.Fatalf("updates %v do not include the retry resend %v", e.out.entriesOf(retry), retryEntry)
+	}
+	if got := e.out.lastEntry(ordinary); !proto.Equal(got, ordinaryEntry) {
+		t.Fatalf("ordinary resend = %v, want %v", got, ordinaryEntry)
 	}
 }
