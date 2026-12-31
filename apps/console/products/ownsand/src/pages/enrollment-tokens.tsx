@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { timestampMs } from "@bufbuild/protobuf/wkt";
 import {
   createInfiniteQueryOptions,
   useMutation,
@@ -51,6 +52,7 @@ import { useSecretMutation } from "../secret-mutation.ts";
 import { repeatedLabels } from "../revocation.ts";
 import { Link, RouteId, routePath } from "../router.tsx";
 import { enumText } from "../text.ts";
+import { useExpiryClock } from "../../../../src/shared/use-expiry-clock.ts";
 
 /** Token lifetimes that the console offers; the maximum is 24 hours. */
 const TTL_HOURS = [1, 6, 12, 24] as const;
@@ -79,6 +81,23 @@ function tokenStateVariant(state: EnrollmentTokenState): BadgeVariant {
   }
 }
 
+/**
+ * The state of a token at `now`. The control plane reports a token as expired
+ * only when the list is read, so a pending token whose expiry passes while
+ * the page is open counts as expired from that moment, as the server rule
+ * does: at or past its expiry.
+ */
+function effectiveTokenState(
+  token: EnrollmentToken,
+  now: number,
+): EnrollmentTokenState {
+  return token.state === EnrollmentTokenState.PENDING &&
+    token.expireTime !== undefined &&
+    timestampMs(token.expireTime) <= now
+    ? EnrollmentTokenState.EXPIRED
+    : token.state;
+}
+
 /** The loaded rows of the token list, one per token. */
 function tokenRows(
   data: InfiniteData<ListEnrollmentTokensResponse> | undefined,
@@ -95,10 +114,13 @@ function tokenRows(
 function isTokenInactive(
   tokens: readonly EnrollmentToken[],
   enrollmentTokenId: string,
+  now: number,
 ): boolean {
-  const state = tokens.find(
+  const token = tokens.find(
     (token) => token.enrollmentTokenId === enrollmentTokenId,
-  )?.state;
+  );
+  if (token === undefined) return false;
+  const state = effectiveTokenState(token, now);
   return (
     state === EnrollmentTokenState.USED ||
     state === EnrollmentTokenState.EXPIRED ||
@@ -134,14 +156,25 @@ export function EnrollmentTokensPage() {
   });
   const pages = useFollowAllPages(list);
   const tokens = useMemo(() => tokenRows(list.data), [list.data]);
+  const now = useExpiryClock(
+    tokens.flatMap((token) =>
+      token.state === EnrollmentTokenState.PENDING &&
+      token.expireTime !== undefined
+        ? [timestampMs(token.expireTime)]
+        : [],
+    ),
+  );
   const collisions = useMemo(
     () =>
       repeatedLabels(
         tokens
-          .filter((token) => token.state === EnrollmentTokenState.PENDING)
+          .filter(
+            (token) =>
+              effectiveTokenState(token, now) === EnrollmentTokenState.PENDING,
+          )
           .map((token) => token.tokenPrefix),
       ),
-    [tokens],
+    [tokens, now],
   );
   const create = useSecretMutation(DeviceService.method.createEnrollmentToken, {
     secretOf: (res) => res.enrollmentToken,
@@ -171,13 +204,13 @@ export function EnrollmentTokensPage() {
   if (
     revoking !== undefined &&
     (isTerminalError(pages.error) ||
-      isTokenInactive(tokens, revoking.enrollmentTokenId))
+      isTokenInactive(tokens, revoking.enrollmentTokenId, now))
   ) {
     setRevoking(undefined);
   }
 
   const activeTokens = tokens.filter(
-    (item) => item.state === EnrollmentTokenState.PENDING,
+    (item) => effectiveTokenState(item, now) === EnrollmentTokenState.PENDING,
   );
   const visibleTokens = filter === TokenFilter.Active ? activeTokens : tokens;
   const copyCommand = async () => {
@@ -268,15 +301,16 @@ export function EnrollmentTokensPage() {
               {visibleTokens.length > 0 ? (
                 <ul className="list" aria-label={t("enrollmentTokens.list")}>
                   {visibleTokens.map((t) => {
-                    const pending = t.state === EnrollmentTokenState.PENDING;
+                    const state = effectiveTokenState(t, now);
+                    const pending = state === EnrollmentTokenState.PENDING;
                     const showId = pending && collisions.has(t.tokenPrefix);
                     return (
                       <li key={t.enrollmentTokenId} className="list-row">
                         <div className="list-main">
                           <span className="list-title list-title-row">
                             <code>{t.tokenPrefix}…</code>
-                            <Badge variant={tokenStateVariant(t.state)}>
-                              {enumText(i18n, labels.tokenState, t.state)}
+                            <Badge variant={tokenStateVariant(state)}>
+                              {enumText(i18n, labels.tokenState, state)}
                             </Badge>
                           </span>
                           <span className="muted">
@@ -351,6 +385,7 @@ export function EnrollmentTokensPage() {
             isTokenInactive(
               tokenRows(current?.data),
               revoking.enrollmentTokenId,
+              Date.now(),
             )
           ) {
             setRevoking(undefined);

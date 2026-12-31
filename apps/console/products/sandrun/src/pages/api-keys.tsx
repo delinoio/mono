@@ -47,7 +47,7 @@ import {
   trimDisplayName,
   validateDisplayName,
 } from "../name.ts";
-import { useExpiryClock } from "../use-expiry-clock.ts";
+import { useExpiryClock } from "../../../../src/shared/use-expiry-clock.ts";
 
 enum ApiKeyFilter {
   All = "all",
