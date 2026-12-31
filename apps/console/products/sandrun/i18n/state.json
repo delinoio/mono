@@ -608,7 +608,9 @@
     "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324",
     "messages/profiles.action.copyId": "f3c7cfcebd6594606a8b4d776e235a5f9524a4678866b9ddee78b7b3564935ca",
     "messages/profiles.action.edit": "2313fe21ea84567f451e913cae39bd4ef9775a83458b23f3f440c2108e5363a1",
-    "messages/profiles.action.delete": "3cf8146e529f1e4296d40d7ea32ffc63bc2647d416851ed43921bfedf3097cb3"
+    "messages/profiles.action.delete": "3cf8146e529f1e4296d40d7ea32ffc63bc2647d416851ed43921bfedf3097cb3",
+    "messages/runners.action.delete": "ea50d30c020bb983c2d03b7e2f6fd9abe81371ac938a128700ff13751a70f7d7",
+    "messages/requests.action.cancel": "c3b83d4bb97a145c7e830abd28254e8a7106301f70f4a1b918fa36dd48e5b7cc"
   },
   "ja": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1219,7 +1221,9 @@
     "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324",
     "messages/profiles.action.copyId": "f3c7cfcebd6594606a8b4d776e235a5f9524a4678866b9ddee78b7b3564935ca",
     "messages/profiles.action.edit": "2313fe21ea84567f451e913cae39bd4ef9775a83458b23f3f440c2108e5363a1",
-    "messages/profiles.action.delete": "3cf8146e529f1e4296d40d7ea32ffc63bc2647d416851ed43921bfedf3097cb3"
+    "messages/profiles.action.delete": "3cf8146e529f1e4296d40d7ea32ffc63bc2647d416851ed43921bfedf3097cb3",
+    "messages/runners.action.delete": "ea50d30c020bb983c2d03b7e2f6fd9abe81371ac938a128700ff13751a70f7d7",
+    "messages/requests.action.cancel": "c3b83d4bb97a145c7e830abd28254e8a7106301f70f4a1b918fa36dd48e5b7cc"
   },
   "zh-Hans": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1830,7 +1834,9 @@
     "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324",
     "messages/profiles.action.copyId": "f3c7cfcebd6594606a8b4d776e235a5f9524a4678866b9ddee78b7b3564935ca",
     "messages/profiles.action.edit": "2313fe21ea84567f451e913cae39bd4ef9775a83458b23f3f440c2108e5363a1",
-    "messages/profiles.action.delete": "3cf8146e529f1e4296d40d7ea32ffc63bc2647d416851ed43921bfedf3097cb3"
+    "messages/profiles.action.delete": "3cf8146e529f1e4296d40d7ea32ffc63bc2647d416851ed43921bfedf3097cb3",
+    "messages/runners.action.delete": "ea50d30c020bb983c2d03b7e2f6fd9abe81371ac938a128700ff13751a70f7d7",
+    "messages/requests.action.cancel": "c3b83d4bb97a145c7e830abd28254e8a7106301f70f4a1b918fa36dd48e5b7cc"
   },
   "es": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -2441,7 +2447,9 @@
     "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324",
     "messages/profiles.action.copyId": "f3c7cfcebd6594606a8b4d776e235a5f9524a4678866b9ddee78b7b3564935ca",
     "messages/profiles.action.edit": "2313fe21ea84567f451e913cae39bd4ef9775a83458b23f3f440c2108e5363a1",
-    "messages/profiles.action.delete": "3cf8146e529f1e4296d40d7ea32ffc63bc2647d416851ed43921bfedf3097cb3"
+    "messages/profiles.action.delete": "3cf8146e529f1e4296d40d7ea32ffc63bc2647d416851ed43921bfedf3097cb3",
+    "messages/runners.action.delete": "ea50d30c020bb983c2d03b7e2f6fd9abe81371ac938a128700ff13751a70f7d7",
+    "messages/requests.action.cancel": "c3b83d4bb97a145c7e830abd28254e8a7106301f70f4a1b918fa36dd48e5b7cc"
   },
   "fr": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -3052,7 +3060,9 @@
     "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324",
     "messages/profiles.action.copyId": "f3c7cfcebd6594606a8b4d776e235a5f9524a4678866b9ddee78b7b3564935ca",
     "messages/profiles.action.edit": "2313fe21ea84567f451e913cae39bd4ef9775a83458b23f3f440c2108e5363a1",
-    "messages/profiles.action.delete": "3cf8146e529f1e4296d40d7ea32ffc63bc2647d416851ed43921bfedf3097cb3"
+    "messages/profiles.action.delete": "3cf8146e529f1e4296d40d7ea32ffc63bc2647d416851ed43921bfedf3097cb3",
+    "messages/runners.action.delete": "ea50d30c020bb983c2d03b7e2f6fd9abe81371ac938a128700ff13751a70f7d7",
+    "messages/requests.action.cancel": "c3b83d4bb97a145c7e830abd28254e8a7106301f70f4a1b918fa36dd48e5b7cc"
   },
   "de": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -3663,7 +3673,9 @@
     "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324",
     "messages/profiles.action.copyId": "f3c7cfcebd6594606a8b4d776e235a5f9524a4678866b9ddee78b7b3564935ca",
     "messages/profiles.action.edit": "2313fe21ea84567f451e913cae39bd4ef9775a83458b23f3f440c2108e5363a1",
-    "messages/profiles.action.delete": "3cf8146e529f1e4296d40d7ea32ffc63bc2647d416851ed43921bfedf3097cb3"
+    "messages/profiles.action.delete": "3cf8146e529f1e4296d40d7ea32ffc63bc2647d416851ed43921bfedf3097cb3",
+    "messages/runners.action.delete": "ea50d30c020bb983c2d03b7e2f6fd9abe81371ac938a128700ff13751a70f7d7",
+    "messages/requests.action.cancel": "c3b83d4bb97a145c7e830abd28254e8a7106301f70f4a1b918fa36dd48e5b7cc"
   },
   "pt-BR": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -4274,6 +4286,8 @@
     "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324",
     "messages/profiles.action.copyId": "f3c7cfcebd6594606a8b4d776e235a5f9524a4678866b9ddee78b7b3564935ca",
     "messages/profiles.action.edit": "2313fe21ea84567f451e913cae39bd4ef9775a83458b23f3f440c2108e5363a1",
-    "messages/profiles.action.delete": "3cf8146e529f1e4296d40d7ea32ffc63bc2647d416851ed43921bfedf3097cb3"
+    "messages/profiles.action.delete": "3cf8146e529f1e4296d40d7ea32ffc63bc2647d416851ed43921bfedf3097cb3",
+    "messages/runners.action.delete": "ea50d30c020bb983c2d03b7e2f6fd9abe81371ac938a128700ff13751a70f7d7",
+    "messages/requests.action.cancel": "c3b83d4bb97a145c7e830abd28254e8a7106301f70f4a1b918fa36dd48e5b7cc"
   }
 }

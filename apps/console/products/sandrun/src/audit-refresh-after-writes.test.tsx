@@ -122,7 +122,7 @@ const WRITES = [
     submit: () =>
       confirmRowAction(
         /acme-robotics\/firmware · test \(ubuntu\)/,
-        "Cancel",
+        "Cancel request 0193b000…00e1",
         "Cancel this request?",
         "Cancel request",
       ),
@@ -134,7 +134,7 @@ const WRITES = [
     submit: () =>
       confirmRowAction(
         /0193b000…00f2/,
-        "Delete",
+        "Delete runner 0193b000…00f2",
         "Delete this runner?",
         "Delete runner",
       ),

@@ -150,7 +150,9 @@ describe("live Overview updates and cached work lists", () => {
   test("reads Requests again after the live view changed", async () => {
     const reads = renderPage("requests");
     const row = await screen.findByRole("row", { name: /00a1/ });
-    expect(within(row).getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(
+      within(row).getByRole("button", { name: /^Cancel request / }),
+    ).toBeTruthy();
 
     await click(screen.getByRole("link", { name: "Overview" }));
     await click(
@@ -160,14 +162,18 @@ describe("live Overview updates and cached work lists", () => {
     await screen.findByRole("heading", { level: 1, name: "Requests" });
     await waitFor(() => expect(reads.requests).toBe(2));
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull(),
+      expect(
+        screen.queryByRole("button", { name: /^Cancel request / }),
+      ).toBeNull(),
     );
   });
 
   test("reads Runners again after the live view changed", async () => {
     const reads = renderPage("runners");
     const row = await screen.findByRole("row", { name: /00b1/ });
-    expect(within(row).getByRole("button", { name: "Delete" })).toBeTruthy();
+    expect(
+      within(row).getByRole("button", { name: /^Delete runner / }),
+    ).toBeTruthy();
 
     await click(screen.getByRole("link", { name: "Overview" }));
     await click(await screen.findByRole("button", { name: /Warm runners/ }));
@@ -175,7 +181,9 @@ describe("live Overview updates and cached work lists", () => {
     await screen.findByRole("heading", { level: 1, name: "Runners" });
     await waitFor(() => expect(reads.runners).toBe(2));
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Delete" })).toBeNull(),
+      expect(
+        screen.queryByRole("button", { name: /^Delete runner / }),
+      ).toBeNull(),
     );
   });
 

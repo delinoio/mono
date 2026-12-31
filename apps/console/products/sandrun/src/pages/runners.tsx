@@ -52,6 +52,7 @@ import {
   QueryBoundary,
   RefreshFailedNotice,
   ShortId,
+  shortIdText,
   showsFullError,
   StateBadge,
   usableQueryData,
@@ -405,6 +406,9 @@ export function RunnersPage() {
                         <Button
                           variant={ButtonVariant.Danger}
                           size={ButtonSize.Small}
+                          aria-label={t("runners.action.delete", {
+                            id: shortIdText(r.runnerId),
+                          })}
                           onClick={() => setDeletingId(r.runnerId)}
                         >
                           {t("common.delete")}
@@ -494,6 +498,9 @@ export function RunnersPage() {
                               <Button
                                 variant={ButtonVariant.Danger}
                                 size={ButtonSize.Small}
+                                aria-label={t("runners.action.delete", {
+                                  id: shortIdText(r.runnerId),
+                                })}
                                 onClick={() => setDeletingId(r.runnerId)}
                               >
                                 {t("common.delete")}

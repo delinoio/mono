@@ -8940,7 +8940,7 @@ describe("work", () => {
     const jobName = /acme-robotics\/firmware · test \(ubuntu\)/;
     const cancelJob = () =>
       within(table.getByRole("row", { name: jobName })).getByRole("button", {
-        name: "Cancel",
+        name: /^Cancel request /,
       });
     const dialogName = "Cancel this request?";
 
@@ -8974,7 +8974,9 @@ describe("work", () => {
     );
     for (const name of [/windows-dev/]) {
       const row = table.getByRole("row", { name });
-      expect(within(row).getByRole("button", { name: "Cancel" })).toBeTruthy();
+      expect(
+        within(row).getByRole("button", { name: /^Cancel request / }),
+      ).toBeTruthy();
     }
     expect(calls).toHaveLength(1);
   });
@@ -8988,7 +8990,7 @@ describe("work", () => {
     const jobName = /acme-robotics\/firmware · test \(ubuntu\)/;
     const cancelJob = () =>
       within(table.getByRole("row", { name: jobName })).getByRole("button", {
-        name: "Cancel",
+        name: /^Cancel request /,
       });
     const dialogName = "Cancel this request?";
     const openDialog = async () =>
@@ -9027,7 +9029,7 @@ describe("work", () => {
     const jobName = /acme-robotics\/firmware · test \(ubuntu\)/;
     const cancelJob = () =>
       within(table.getByRole("row", { name: jobName })).getByRole("button", {
-        name: "Cancel",
+        name: /^Cancel request /,
       });
     const dialogName = "Cancel this request?";
     const openDialog = async () =>
@@ -9060,11 +9062,13 @@ describe("work", () => {
       screen.queryByRole("alertdialog", { name: "Cancel this request?" });
     const jobRow = () => screen.getByRole("row", { name: queuedJob });
     const cancelJob = () =>
-      within(jobRow()).queryByRole("button", { name: "Cancel" });
+      within(jobRow()).queryByRole("button", { name: /^Cancel request / });
 
     async function openCancellation(rowName: RegExp) {
       const row = await screen.findByRole("row", { name: rowName });
-      await click(within(row).getByRole("button", { name: "Cancel" }));
+      await click(
+        within(row).getByRole("button", { name: /^Cancel request / }),
+      );
       return within(
         await screen.findByRole("alertdialog", {
           name: "Cancel this request?",
@@ -9324,7 +9328,9 @@ describe("work", () => {
         );
         const boundary = screen.getByRole("row", { name: /\brequest-50\b/ });
         expect(
-          within(boundary).queryAllByRole("button", { name: "Cancel" }),
+          within(boundary).queryAllByRole("button", {
+            name: /^Cancel request /,
+          }),
         ).toHaveLength(role === "admin" ? 1 : 0);
         expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
         expect(
@@ -9370,11 +9376,15 @@ describe("work", () => {
         terminal.getByRole("cell", { name: "Maximum queue wait reached" }),
       ).toBeTruthy();
       expect(terminal.getByRole("cell", { name: "2 min" })).toBeTruthy();
-      expect(terminal.queryByRole("button", { name: "Cancel" })).toBeNull();
+      expect(
+        terminal.queryByRole("button", { name: /^Cancel request / }),
+      ).toBeNull();
       const queued = within(
         screen.getByRole("row", { name: /\brequest-49\b/ }),
       );
-      expect(queued.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+      expect(
+        queued.getAllByRole("button", { name: /^Cancel request / }),
+      ).toHaveLength(1);
       expect(
         calls.map(({ pageToken, includeEnded }) => [pageToken, includeEnded]),
       ).toEqual([
@@ -9711,7 +9721,7 @@ describe("work", () => {
     const rowName = /0193b000…00a3/;
     const initial = await screen.findByRole("row", { name: rowName });
     expect(
-      within(initial).getByRole("button", { name: "Cancel" }),
+      within(initial).getByRole("button", { name: /^Cancel request / }),
     ).toBeTruthy();
     // Another organization's cached Requests list must survive the removal.
     const otherOrganization = createConnectQueryKey({
@@ -9748,7 +9758,9 @@ describe("work", () => {
     const ended = within(await screen.findByRole("row", { name: rowName }));
     expect(ended.getByRole("cell", { name: "Canceled" })).toBeTruthy();
     expect(ended.getByRole("cell", { name: "Member removed" })).toBeTruthy();
-    expect(ended.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(
+      ended.queryByRole("button", { name: /^Cancel request / }),
+    ).toBeNull();
     expect(client.getQueryData(otherOrganization)).toBe(otherData);
   });
 

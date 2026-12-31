@@ -52,6 +52,7 @@ import {
   PageHeader,
   QueryBoundary,
   ShortId,
+  shortIdText,
   StateBadge,
   usableQueryData,
 } from "../components/ui.tsx";
@@ -464,6 +465,9 @@ export function RequestsPage() {
                         <Button
                           variant={ButtonVariant.Danger}
                           size={ButtonSize.Small}
+                          aria-label={t("requests.action.cancel", {
+                            id: shortIdText(r.requestId),
+                          })}
                           onClick={() => {
                             setCancellationRejection(undefined);
                             setCanceling({
@@ -542,6 +546,9 @@ export function RequestsPage() {
                               <Button
                                 variant={ButtonVariant.Danger}
                                 size={ButtonSize.Small}
+                                aria-label={t("requests.action.cancel", {
+                                  id: shortIdText(r.requestId),
+                                })}
                                 onClick={() => {
                                   setCancellationRejection(undefined);
                                   setCanceling({

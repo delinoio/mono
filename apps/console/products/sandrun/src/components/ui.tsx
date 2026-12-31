@@ -26,7 +26,7 @@ import {
   useDialogOpening,
 } from "delino-ui/dialog";
 import { SecretDialog as DelinoSecretDialog } from "delino-ui/secret-dialog";
-import { ShortId as DelinoShortId } from "delino-ui/short-id";
+import { ShortId as DelinoShortId, shortIdText } from "delino-ui/short-id";
 import { ListSkeleton } from "delino-ui/skeleton";
 import { toast } from "delino-ui/toast";
 import {
@@ -42,6 +42,8 @@ import { useAuth } from "../auth.tsx";
 import { errorMessage } from "../format.ts";
 import { type Translate, useI18n } from "../i18n.ts";
 import { useRouter } from "../router.tsx";
+
+export { shortIdText };
 
 export function PageHeader({
   title,

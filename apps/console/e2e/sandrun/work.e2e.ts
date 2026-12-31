@@ -154,7 +154,9 @@ describe("runners", () => {
 
     const runners = screen.getByRole("table", "运行器", { exact: true });
     const warm = runners.getByRole("row").filter({ hasText: "0193b000…00f2" });
-    await warm.getByRole("button", "删除", { exact: true }).tap();
+    await warm
+      .getByRole("button", "删除运行器 0193b000…00f2", { exact: true })
+      .tap();
     const dialog = screen.getByRole("alertdialog", "删除此运行器？");
     await dialog.getByRole("button", "删除运行器").tap();
     await expect(dialog).toBeHidden();
@@ -384,14 +386,14 @@ describe("keyboard scrolling in tables", () => {
       path: "/requests",
       tableName: "Requests",
       state: "Ended",
-      action: "Cancel",
+      action: "Cancel request 0193b000…00e1",
       empty: "No requests match",
     },
     {
       path: "/runners",
       tableName: "Runners",
       state: "Deleted",
-      action: "Delete",
+      action: "Delete runner 0193b000…00f1",
       empty: "No runners match",
     },
     {
@@ -1096,7 +1098,9 @@ describe("request cancellation", () => {
       .getByRole("row")
       .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
     const dev = table.getByRole("row").filter({ hasText: "windows-dev" });
-    const cancel = job.getByRole("button", "Cancel", { exact: true });
+    const cancel = job.getByRole("button", "Cancel request 0193b000…00e1", {
+      exact: true,
+    });
     const dialog = screen.getByRole("alertdialog", "Cancel this request?");
     const confirm = dialog.getByRole("button", "Cancel request");
     const notice = screen.getByText("The request is no longer queued.");
@@ -1265,7 +1269,9 @@ describe("request cancellation", () => {
         job.getByRole("cell", destination, { exact: true }),
       ).toBeVisible();
       await expect(
-        job.getByRole("button", "Cancel", { exact: true }),
+        job.getByRole("button", "Cancel request 0193b000…00e1", {
+          exact: true,
+        }),
       ).toBeHidden();
       await app.screenshot(`request-cancellation-filter-${outcome}`);
 
@@ -1341,7 +1347,9 @@ describe("request cancellation", () => {
     await browser.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await waitForDialogExit(browser);
-    await dev.getByRole("button", "Cancel", { exact: true }).tap();
+    await dev
+      .getByRole("button", "Cancel request 0193b000…00e3", { exact: true })
+      .tap();
     await expect(dialog).toBeVisible();
     await browser.evaluate(() => {
       const fixture = window.sandrunRequestCancellationFixture!;

@@ -11,7 +11,7 @@ describe("work lists after confirmed mutations and live Overview changes", () =>
     {
       page: "runners",
       row: "0193b000…00f2",
-      opener: "Delete",
+      opener: "Delete runner 0193b000…00f2",
       title: "Delete this runner?",
       confirm: "Delete runner",
       after: "Deleted",
@@ -19,7 +19,7 @@ describe("work lists after confirmed mutations and live Overview changes", () =>
     {
       page: "requests",
       row: "acme-robotics/firmware · test (ubuntu)",
-      opener: "Cancel",
+      opener: "Cancel request 0193b000…00e1",
       title: "Cancel this request?",
       confirm: "Cancel request",
       after: "Canceled",
@@ -69,7 +69,7 @@ describe("work lists after confirmed mutations and live Overview changes", () =>
     const row = screen
       .getByRole("row")
       .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
-    await expect(row.getByRole("button", "Cancel")).toBeVisible();
+    await expect(row.getByRole("button", "Cancel request")).toBeVisible();
 
     await screen.getByRole("link", "Overview").tap();
     await expect(screen.getByText("Live", { exact: true })).toBeVisible();
@@ -84,7 +84,7 @@ describe("work lists after confirmed mutations and live Overview changes", () =>
     // The reset removed the cached rows, so the failed read shows no row and
     // no Cancel action.
     await expect(screen.getByRole("heading", "Requests")).toBeVisible();
-    await expect(row.getByRole("button", "Cancel")).toHaveCount(0);
+    await expect(row.getByRole("button", "Cancel request")).toHaveCount(0);
     await app.screenshot("work-list-requests-after-live-overview");
   });
 });
