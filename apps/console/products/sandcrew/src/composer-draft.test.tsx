@@ -945,11 +945,33 @@ describe("follow-up acknowledgement", () => {
   );
 
   test.each([
-    { control: "an option change", stopReason: StopReason.END_TURN },
-    { control: "Stop", stopReason: StopReason.CANCELLED },
+    {
+      control: "an option change",
+      stopReason: StopReason.END_TURN,
+      restart: "after a permission wait",
+      permissionWait: true,
+    },
+    {
+      control: "Stop",
+      stopReason: StopReason.CANCELLED,
+      restart: "after a permission wait",
+      permissionWait: true,
+    },
+    {
+      control: "an option change",
+      stopReason: StopReason.END_TURN,
+      restart: "with unchanged working activity",
+      permissionWait: false,
+    },
+    {
+      control: "Stop",
+      stopReason: StopReason.CANCELLED,
+      restart: "with unchanged working activity",
+      permissionWait: false,
+    },
   ])(
-    "dismisses a legacy receipt across restart when $control precedes the queued start",
-    async ({ control, stopReason }) => {
+    "dismisses a legacy receipt across restart $restart when $control precedes the queued start",
+    async ({ control, stopReason, permissionWait }) => {
       const { transport, publish, inputIds } = scriptedChat(
         AgentActivity.WORKING,
       );
@@ -983,9 +1005,9 @@ describe("follow-up acknowledgement", () => {
         });
         publish({ case: "turnEnded", value: { stopReason } });
         publish(userMessage(followUp));
-        activity(AgentActivity.WAITING_FOR_PERMISSION);
+        if (permissionWait) activity(AgentActivity.WAITING_FOR_PERMISSION);
       });
-      const later = "Synthetic follow-up admitted during the permission wait";
+      const later = "Synthetic follow-up admitted after the queued turn starts";
       await submit(field, later);
       await waitFor(() => expect(field.value).toBe(""));
       await act(async () => {
@@ -1069,16 +1091,13 @@ describe("follow-up acknowledgement", () => {
     const queue = (inputId: string) =>
       publish({ case: "promptQueued", value: { inputId } });
     publish({ case: "hello", value: {} });
+    publish({ case: "sessionState", value: { state: AgentActivity.WORKING } });
     publish({ case: "turnEnded", value: { stopReason: StopReason.END_TURN } });
     accept("synthetic-control-from-another-tab");
     accept("possible-start");
     accept("still-queued");
     publish(userMessage("Synthetic start with no inbox ID"));
     accept("admitted-after-start");
-    publish({
-      case: "sessionState",
-      value: { state: AgentActivity.WAITING_FOR_PERMISSION },
-    });
     expect(buildTranscript(events).uncertainReceiptInputIds.size).toBe(0);
 
     publish({ case: "hello", value: {} });
@@ -1093,7 +1112,12 @@ describe("follow-up acknowledgement", () => {
     ).toBe(false);
     expect(transcript.settledInputIds.size).toBe(0);
 
+    publish(userMessage("Synthetic intervening turn", "intervening-input"));
+    publish({ case: "sessionState", value: { state: AgentActivity.WORKING } });
     queue("still-queued");
+    publish({ case: "turnEnded", value: { stopReason: StopReason.END_TURN } });
+    publish(userMessage("Synthetic turn with an inbox ID", "confirmed-input"));
+    publish(userMessage("Synthetic in-turn adapter echo"));
     publish({ case: "hello", value: {} });
     publish(userMessage("Synthetic startup replay"));
     publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
@@ -1102,7 +1126,9 @@ describe("follow-up acknowledgement", () => {
     expect(
       transcript.uncertainReceiptInputIds.has("admitted-after-start"),
     ).toBe(false);
-    expect(transcript.settledInputIds.size).toBe(0);
+    expect(transcript.settledInputIds).toEqual(
+      new Set(["intervening-input", "confirmed-input"]),
+    );
   });
 
   test("briefly confirms a send when an older API supplies no inbox ID", async () => {
@@ -1211,6 +1237,8 @@ describe("follow-up acknowledgement", () => {
           },
         },
       });
+      publish({ case: "hello", value: {} });
+      publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
     });
     await screen.findByText("Synthetic replay finished");
     expect(screen.getByText("Message accepted")).toBeTruthy();

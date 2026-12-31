@@ -284,7 +284,7 @@ export function buildTranscript(
     toolCalls.set(update.toolCallId, next);
   };
   let previous: bigint | undefined;
-  let awaitingPromptStart = false;
+  let activityAtPromptBoundary: AgentActivity | undefined;
   let possibleLegacyStart: bigint | undefined;
   let activeLegacyStart: bigint | undefined;
   let endedLegacyStart: bigint | undefined;
@@ -303,10 +303,14 @@ export function buildTranscript(
             possibleLegacyStart = undefined;
             activeLegacyStart = undefined;
             settleInput(e.value.promptInputId);
-          } else if (awaitingPromptStart) {
+          } else if (activityAtPromptBoundary === AgentActivity.WORKING) {
+            // Queued turns can start directly after turnEnded without a new
+            // WORKING event. Keep that start even if the bridge stops here.
+            activeLegacyStart = event.sequence;
+          } else if (activityAtPromptBoundary !== undefined) {
             possibleLegacyStart = event.sequence;
           }
-          awaitingPromptStart = false;
+          activityAtPromptBoundary = undefined;
         }
         const kind =
           e.case === "userMessageChunk"
@@ -420,7 +424,7 @@ export function buildTranscript(
           activeLegacyStart ?? possibleLegacyStart ?? endedLegacyStart;
         possibleLegacyStart = undefined;
         activeLegacyStart = undefined;
-        awaitingPromptStart = true;
+        activityAtPromptBoundary = result.activity;
         items.push({
           kind: ChatItemKind.TurnEnded,
           key,
@@ -478,7 +482,7 @@ export function buildTranscript(
           if (e.value.state === AgentActivity.IDLE) {
             possibleLegacyStart = undefined;
             activeLegacyStart = undefined;
-            awaitingPromptStart = true;
+            activityAtPromptBoundary = AgentActivity.IDLE;
             for (const id of admittedInputIds) settleInput(id);
             // Recovery does not repeat the old acceptance. Startup idle
             // leaves earlier notices alone until a legacy turn has ended.
@@ -533,7 +537,7 @@ export function buildTranscript(
         possibleLegacyStart = undefined;
         activeLegacyStart = undefined;
         endedLegacyStart = undefined;
-        awaitingPromptStart = false;
+        activityAtPromptBoundary = undefined;
         // A hello starts a new bridge process. The collector drops the
         // requests that the previous process left open, so the API rejects an
         // answer to them: close each one as cancelled instead of leaving its
