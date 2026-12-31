@@ -248,24 +248,33 @@ describe("form dialogs with a pending request", () => {
       name: "Cancel",
     });
     const htmlForm = name.closest("form")!;
+    const fields = name.closest("fieldset")!;
     await type(name, "linux-saved");
     await click(save);
     await waitFor(() => expect(writes).toHaveLength(1));
 
-    expect(form.getByRole("status").textContent).toBe(
+    const savingStatus = form.getByRole("status");
+    expect(savingStatus.textContent).toBe(
       "Saving… Cancel only closes this form; it does not undo the change.",
     );
+    expect(savingStatus.closest('[aria-busy="true"]')).toBeNull();
+    expect(htmlForm.contains(savingStatus)).toBe(false);
     expect(htmlForm.getAttribute("aria-busy")).toBe("true");
+    expect(fields.getAttribute("aria-busy")).toBe("true");
     expect(isDisabled(name)).toBe(true);
     expect(isDisabled(save)).toBe(true);
     expect(isDisabled(cancel)).toBe(false);
 
     await act(async () => writes[0]());
     await waitFor(() => expect(reads).toHaveLength(1));
-    expect(form.getByRole("status").textContent).toBe(
+    const refreshingStatus = form.getByRole("status");
+    expect(refreshingStatus.textContent).toBe(
       "Saved. Refreshing… Cancel can no longer undo this change.",
     );
+    expect(refreshingStatus.closest('[aria-busy="true"]')).toBeNull();
+    expect(htmlForm.contains(refreshingStatus)).toBe(false);
     expect(htmlForm.getAttribute("aria-busy")).toBe("true");
+    expect(fields.getAttribute("aria-busy")).toBe("true");
     expect(isDisabled(name)).toBe(true);
     expect(isDisabled(save)).toBe(true);
     expect(isDisabled(cancel)).toBe(true);

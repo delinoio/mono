@@ -758,6 +758,13 @@ export function FormDialog({
         {description ? (
           <DialogDescription>{description}</DialogDescription>
         ) : null}
+        {/* Outside the busy form: an aria-busy container suppresses live
+            announcements for its descendants until the busy state clears. */}
+        {pending ? (
+          <p className="muted form-status" role="status">
+            {t(refreshing ? "common.savedRefreshing" : "common.saving")}
+          </p>
+        ) : null}
         <form
           ref={form}
           className="form"
@@ -778,11 +785,6 @@ export function FormDialog({
             {children}
           </fieldset>
           {error !== undefined ? <ErrorNotice error={error} /> : null}
-          {pending ? (
-            <p className="muted form-status" role="status">
-              {t(refreshing ? "common.savedRefreshing" : "common.saving")}
-            </p>
-          ) : null}
           <DialogActions>
             <DialogClose disabled={refreshing}>
               {t("common.cancel")}
