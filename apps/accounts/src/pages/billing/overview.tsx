@@ -503,6 +503,7 @@ function SubscriptionCard() {
       <ConfirmDialog
         open={cancelOpen}
         onOpenChange={setCanceling}
+        target={billingAccountId}
         title={t("subscription.cancelDialog.title")}
         description={
           // A past-due subscription lacks active standing, so its wording

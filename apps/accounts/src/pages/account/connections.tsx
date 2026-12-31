@@ -220,6 +220,7 @@ export function ConnectionsSection() {
         onOpenChange={(open) => {
           if (!open) setDisconnecting(undefined);
         }}
+        target={disconnecting?.target}
         title={t("account.connections.disconnectTitle", {
           provider: disconnecting?.name ?? "",
         })}

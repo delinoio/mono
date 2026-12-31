@@ -403,6 +403,7 @@ export function MembersSection() {
       <ConfirmDialog
         open={removing !== undefined}
         onOpenChange={(open) => !open && setRemovingId(undefined)}
+        target={removing?.userId}
         title={t("members.removeDialog.title", {
           name: removing ? memberLabel(removing) : "",
         })}
@@ -419,6 +420,7 @@ export function MembersSection() {
       <ConfirmDialog
         open={transferring !== undefined}
         onOpenChange={(open) => !open && setTransferringId(undefined)}
+        target={transferring?.userId}
         title={t("members.transferDialog.title", {
           name: transferring ? memberLabel(transferring) : "",
         })}
@@ -436,6 +438,7 @@ export function MembersSection() {
       <ConfirmDialog
         open={leaving && canLeave}
         onOpenChange={setLeaving}
+        target={leaveUserId}
         title={t("members.leaveDialog.title")}
         description={t("members.leaveDialog.description")}
         confirmLabel={t("members.leave")}

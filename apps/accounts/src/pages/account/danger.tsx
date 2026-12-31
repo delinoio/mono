@@ -47,7 +47,9 @@ export function DangerSection() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmInput, setConfirmInput] = useState("");
   const [confirmInputError, setConfirmInputError] = useState<string>();
-  const deletion = useDialogSubmission(confirmOpen);
+  const deletion = useDialogSubmission(confirmOpen, {
+    keepPendingOnClose: true,
+  });
 
   const status = query.data;
   const blockers = status?.blockingBillingAccounts ?? [];
