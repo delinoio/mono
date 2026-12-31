@@ -76,11 +76,12 @@ func (s *Service) warmVictims(ctx context.Context, tx pgx.Tx, org, lineage strin
 		memory, disk                                int64
 		pending, mac, unreported, base, ownsLineage bool
 	}
-	rows, err := tx.Query(ctx, `SELECT sandbox_id::text,device_id::text,vcpu_count,memory_mib,disk_gib,delete_pending,guest_os=2,
+	rows, err := tx.Query(ctx, `SELECT sandbox_id::text,device_id::text,vcpu_count,memory_mib,disk_gib,
+ delete_pending OR agent_state=4 AS pending_release,guest_os=2,
  agent_state=1 AND revision_epoch='' AND source_base_image IS NULL,source_base_image IS NOT NULL,
  COALESCE(machine_lineage::text=$2,false)
- FROM sandboxes WHERE organization_id=$1 AND warm_unclaimed AND agent_state IN (1,2)
- ORDER BY delete_pending DESC, agent_state, sandbox_id`, org, lineage)
+ FROM sandboxes WHERE organization_id=$1 AND warm_unclaimed AND agent_state IN (1,2,4)
+ ORDER BY pending_release DESC, agent_state, sandbox_id`, org, lineage)
 	if err != nil {
 		return nil, err
 	}

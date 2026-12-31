@@ -274,6 +274,49 @@ func TestWarmPoolEviction(t *testing.T) {
 	}
 }
 
+func TestWarmPoolEvictionWaitsForDeletingInventory(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := testenv.New(t)
+	org := env.NewOrg("alice")
+	c := org.OwnerClient
+	_, agent := setupAgent(t, env, org, &pb.DeviceLimits{
+		VcpuCount: 4, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 100,
+	})
+	agent.SetOnCommand(func(a *testenv.FakeAgent, cmd *pb.AgentCommand) *pb.AgentCommandResult {
+		if del := cmd.GetDeleteSandbox(); del != nil {
+			// Teardown has started but the VM still occupies its slot.
+			a.SendUpdate(a.SetSandbox(del.SandboxId, pb.SandboxState_SANDBOX_STATE_DELETING, del.EndReason))
+			return nil
+		}
+		return a.DefaultAnswer(cmd)
+	})
+	r, err := c.Pool.CreateWarmPool(ctx, connect.NewRequest(poolReq(org.ID, 2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := r.Msg.WarmPool.WarmPoolId
+	waitPool(t, c, org.ID, id, 2)
+	requestSlot := func() {
+		t.Helper()
+		req := createReq(org.ID)
+		req.Network = &pb.Network{Mode: pb.NetworkMode_NETWORK_MODE_NONE}
+		if _, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(req)); connect.CodeOf(err) != connect.CodeUnavailable {
+			t.Fatalf("create during teardown: %v", err)
+		}
+	}
+	requestSlot()
+	testenv.Eventually(t, "first eviction in progress", func() bool {
+		var deleting int
+		return env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM sandboxes WHERE warm_pool_id=$1 AND agent_state=4 AND delete_pending", id).Scan(&deleting) == nil && deleting == 1
+	})
+	requestSlot()
+	var pending int
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM sandboxes WHERE warm_pool_id=$1 AND delete_pending", id).Scan(&pending); err != nil || pending != 1 {
+		t.Fatalf("pending deletes after retry = %d, want 1: %v", pending, err)
+	}
+}
+
 func TestWarmPoolSnapshotAndScale(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
