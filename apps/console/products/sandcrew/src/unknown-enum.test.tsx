@@ -308,6 +308,60 @@ describe.each(LANGUAGES)(
       expect(missingTranslations()).toEqual([]);
     });
 
+    test("shows the localized unknown label for an undeclared permission mode in the header and selector", async () => {
+      const base = createMockTransport();
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          const reply = await base.unary(method, ...rest);
+          if (method.name === "GetSession") {
+            const { session } = reply.message as {
+              session?: { permissionMode: number };
+            };
+            if (session) session.permissionMode = UNDECLARED;
+          }
+          if (method.name === "ListSessionEvents") {
+            const page = reply.message as unknown as {
+              events: {
+                event: { case?: string; value?: { permissionMode?: number } };
+              }[];
+            };
+            for (const entry of page.events) {
+              if (entry.event.case === "modeChanged" && entry.event.value) {
+                entry.event.value.permissionMode = UNDECLARED;
+              }
+            }
+          }
+          return reply;
+        },
+      };
+      await renderConsole(
+        `/orgs/${ACME}/sessions/${MOCK_IDS.activeSession}`,
+        lang,
+        transport,
+      );
+      await screen.findByRole("button", {
+        name: messages["chat.options.title"],
+      });
+      expect(await screen.findByText(`Claude Code · ${unknown}`)).toBeTruthy();
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: messages["chat.options.title"],
+          }),
+        );
+      });
+      const dialog = await screen.findByRole("dialog", {
+        name: messages["chat.options.title"],
+      });
+      const permissions = within(dialog).getByRole("combobox", {
+        name: messages["chat.options.permissions"],
+      });
+      await waitFor(() => expect(permissions.textContent).toContain(unknown));
+      expect(permissions.textContent).not.toContain(String(UNDECLARED));
+      expect(missingTranslations()).toEqual([]);
+    });
+
     test("shows an unknown stop reason in the turn-end divider and keeps known ones", async () => {
       const unknownEvent = wire(TranscriptEventSchema, {
         sequence: 1n,
