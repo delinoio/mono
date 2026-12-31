@@ -325,6 +325,7 @@
   "userSettings.credentialsHelp": "在您的会话中，您的凭据会替代同一供应商的组织凭据。会话沙箱中的代码可以读取该会话的凭据。",
   "secrets.description": "可提供给会话的环境变量，例如 GitHub 令牌。可在新建会话表单中选择这些变量。",
   "secrets.add": "添加机密",
+  "secrets.limitReached": "会话机密已达到上限 {count} 个。请先删除一个机密，再添加新的机密。",
   "secrets.empty": "暂无会话机密",
   "secrets.valueSet": "值设置于 {time}",
   "secrets.replaceLabel": "替换 {name} 的值",

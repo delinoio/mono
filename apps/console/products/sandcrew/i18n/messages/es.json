@@ -325,6 +325,7 @@
   "userSettings.credentialsHelp": "En sus sesiones, su credencial sustituye a la de la organización para el mismo proveedor. El código del sandbox de una sesión puede leer la credencial de esa sesión.",
   "secrets.description": "Variables de entorno que puede proporcionar a sus sesiones, como un token de GitHub. Se seleccionan en el formulario de nueva sesión.",
   "secrets.add": "Añadir secreto",
+  "secrets.limitReached": "Has alcanzado el límite de {count} secretos de sesión. Elimina un secreto antes de añadir otro.",
   "secrets.empty": "No hay secretos de sesión",
   "secrets.valueSet": "Valor establecido: {time}",
   "secrets.replaceLabel": "Reemplazar el valor de {name}",

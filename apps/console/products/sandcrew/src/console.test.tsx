@@ -26,7 +26,11 @@ import {
   SessionEndReason,
   SessionState,
 } from "@delino/sandcrew-protos/v1/common_pb";
-import { CredentialService } from "@delino/sandcrew-protos/v1/credential_pb";
+import {
+  CredentialService,
+  ListSessionSecretsResponseSchema,
+  SessionSecretSchema,
+} from "@delino/sandcrew-protos/v1/credential_pb";
 import { NotificationService } from "@delino/sandcrew-protos/v1/notification_pb";
 import {
   GetOrganizationSettingsResponseSchema,
@@ -7620,6 +7624,69 @@ describe("settings", () => {
     expect(document.body.textContent).not.toContain("super-secret");
     expect(storedText()).not.toContain("super-secret");
   });
+
+  test.each([100, 99])(
+    "handles Add secret with %i listed session secrets",
+    async (count) => {
+      const base = createMockTransport();
+      const fixtureSecrets = Array.from({ length: count }, (_, index) => {
+        const id = String(index + 1).padStart(3, "0");
+        return create(SessionSecretSchema, {
+          sessionSecretId: `synthetic-session-secret-${id}`,
+          name: `SYNTHETIC_SECRET_${id}`,
+          valueSetAt: create(TimestampSchema, { seconds: 1n }),
+        });
+      });
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          const response = await base.unary(method, ...rest);
+          if (method.name === "ListSessionSecrets") {
+            return {
+              ...response,
+              message: create(ListSessionSecretsResponseSchema, {
+                secrets: fixtureSecrets,
+              }),
+            } as never;
+          }
+          return response;
+        },
+      };
+      const { transport: recorded, calls } = recording(transport);
+      renderConsole(`/orgs/${ACME}/settings`, { transport: recorded });
+      const add = await screen.findByRole("button", { name: "Add secret" });
+      const list = await screen.findByRole("list", { name: "Session secrets" });
+      await waitFor(() =>
+        expect(within(list).getAllByRole("listitem")).toHaveLength(count),
+      );
+
+      if (count === 100) {
+        expect(isDisabled(add)).toBe(true);
+        expect(
+          screen.getByText(
+            "You have reached the limit of 100 session secrets. Delete a secret before you add another one.",
+          ).textContent,
+        ).toBe(
+          "You have reached the limit of 100 session secrets. Delete a secret before you add another one.",
+        );
+        await click(add);
+        expect(screen.queryByRole("dialog")).toBeNull();
+      } else {
+        expect(isDisabled(add)).toBe(false);
+        expect(
+          screen.queryByText(
+            "You have reached the limit of 100 session secrets. Delete a secret before you add another one.",
+          ),
+        ).toBeNull();
+        await click(add);
+        expect(await screen.findByRole("dialog")).toBeTruthy();
+      }
+
+      expect(
+        calls.filter((call) => call.method === "SetSessionSecret"),
+      ).toHaveLength(0);
+    },
+  );
 
   test("rejects an Add name that a listed secret already uses and keeps Replace", async () => {
     const { transport, calls } = recording(createMockTransport());
