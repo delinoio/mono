@@ -452,6 +452,8 @@
   "profiles.item.priority.normal": "normal priority",
   "profiles.item.priority.low": "low priority",
   "profiles.item.warm": "{count} warm",
+  "profiles.item.idleTtl": "idle lifetime {duration}",
+  "profiles.item.maxTtl": "maximum lifetime {duration}",
   "profiles.item.maxQueueWait": "queue wait at most {duration}",
   "profiles.item.noMaxTtl": "no maximum lifetime",
   "profiles.item.windowsUnsupported": "Windows runner profiles are not supported yet, so this profile cannot run work. Edit it to use Linux or macOS, or delete it.",

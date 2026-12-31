@@ -447,6 +447,8 @@
   "profiles.item.priority.normal": "우선순위: 보통",
   "profiles.item.priority.low": "우선순위: 낮음",
   "profiles.item.warm": "사전 준비: {count}개",
+  "profiles.item.idleTtl": "유휴 수명 {duration}",
+  "profiles.item.maxTtl": "최대 수명 {duration}",
   "profiles.item.maxQueueWait": "최대 대기열 대기 시간: {duration}",
   "profiles.item.noMaxTtl": "최대 수명 없음",
   "profiles.item.windowsUnsupported": "Windows 러너 프로필은 아직 지원되지 않으므로 이 프로필은 작업을 실행할 수 없습니다. Linux 또는 macOS를 사용하도록 수정하거나 삭제하세요.",

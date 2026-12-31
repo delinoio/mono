@@ -447,6 +447,8 @@
   "profiles.item.priority.normal": "優先度：標準",
   "profiles.item.priority.low": "優先度：低",
   "profiles.item.warm": "起動済み：{count}",
+  "profiles.item.idleTtl": "アイドル時の有効期間 {duration}",
+  "profiles.item.maxTtl": "最大有効期間 {duration}",
   "profiles.item.maxQueueWait": "キュー待機時間：最大{duration}",
   "profiles.item.noMaxTtl": "最大有効期間なし",
   "profiles.item.windowsUnsupported": "Windows ランナープロファイルはまだサポートされていないため、このプロファイルでは作業を実行できません。Linux または macOS を使用するよう編集するか、削除してください。",

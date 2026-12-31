@@ -447,6 +447,8 @@
   "profiles.item.priority.normal": "priorité normale",
   "profiles.item.priority.low": "priorité basse",
   "profiles.item.warm": "{count} préchauffés",
+  "profiles.item.idleTtl": "durée de vie en inactivité {duration}",
+  "profiles.item.maxTtl": "durée de vie maximale {duration}",
   "profiles.item.maxQueueWait": "durée maximale en file d’attente : {duration}",
   "profiles.item.noMaxTtl": "sans durée de vie maximale",
   "profiles.item.windowsUnsupported": "Les profils d’exécuteur Windows ne sont pas encore pris en charge. Ce profil ne peut donc pas exécuter de tâches. Modifiez-le pour utiliser Linux ou macOS, ou supprimez-le.",

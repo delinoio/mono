@@ -447,6 +447,8 @@
   "profiles.item.priority.normal": "Normale Priorität",
   "profiles.item.priority.low": "Niedrige Priorität",
   "profiles.item.warm": "{count} vorgewärmt",
+  "profiles.item.idleTtl": "Leerlaufdauer {duration}",
+  "profiles.item.maxTtl": "maximale Lebensdauer {duration}",
   "profiles.item.maxQueueWait": "Wartezeit in der Warteschlange: max. {duration}",
   "profiles.item.noMaxTtl": "keine maximale Lebensdauer",
   "profiles.item.windowsUnsupported": "Windows-Runner-Profile werden noch nicht unterstützt, daher kann dieses Profil keine Aufgaben ausführen. Stellen Sie es auf Linux oder macOS um oder löschen Sie es.",
