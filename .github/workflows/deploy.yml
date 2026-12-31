@@ -1463,7 +1463,9 @@ jobs:
   publish-installers:
     needs: publish-binaries
     if: ${{ !cancelled() && needs.publish-binaries.result == 'success' && vars.GET_INSTALLERS == 'true' }}
-    uses: ./.github/workflows/installers.yml
+    # Both forms use the caller's commit. Keep ./ for this reusable workflow
+    # until actionlint accepts $/, then remove the self-repository exception.
+    uses: ./.github/workflows/installers.yml # zizmor: ignore[self-repository]
 
   publish-gateway-image:
     name: Publish Gateway image
