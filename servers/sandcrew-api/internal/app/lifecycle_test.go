@@ -528,8 +528,17 @@ func TestEndings(t *testing.T) {
 			e.eventually("the cleanup", func() bool {
 				return !scalar[bool](e, "SELECT dev_cleanup FROM sessions") && e.tail(s.SessionId) == 0
 			})
-			if n := len(e.fake.Calls("DeleteDevSession")); n != tc.deletes || e.metric("session_ends", strings.TrimPrefix(tc.want.String(), "SESSION_END_REASON_")) != 1 {
-				t.Fatal(n)
+			// The database commit is visible before the worker records the
+			// end metric and then logs the transition to ENDED.
+			e.eventually("the session end log", func() bool {
+				records := e.logs.records("session_state_changed")
+				return len(records) > 0 && records[len(records)-1]["state"] == "ENDED"
+			})
+			if n := len(e.fake.Calls("DeleteDevSession")); n != tc.deletes {
+				t.Fatalf("DeleteDevSession calls = %d, want %d", n, tc.deletes)
+			}
+			if n := e.metric("session_ends", strings.TrimPrefix(tc.want.String(), "SESSION_END_REASON_")); n != 1 {
+				t.Fatalf("session_ends for %s = %d, want 1", tc.want, n)
 			}
 
 			got := e.get(alice, s.SessionId)
