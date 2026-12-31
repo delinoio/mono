@@ -62,6 +62,7 @@ export function RequestsPage({
   data,
   initialOptions,
   open,
+  refresh,
 }: PageContext) {
   const [filter, setFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState<
@@ -265,6 +266,7 @@ export function RequestsPage({
         Confirm: true,
       });
       setPgResult({ data: res.data, id: res.id });
+      refresh();
     } catch (err) {
       setPgError(friendly(err));
     } finally {
