@@ -15,6 +15,8 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
@@ -24,6 +26,33 @@ func seedLink(t *testing.T, f *fixture, org string) {
 	t.Helper()
 	if !f.srv.AddOwnSandLink(org) {
 		t.Fatalf("could not seed the OwnSand link for %s", org)
+	}
+}
+
+func TestStatusHostLoad(t *testing.T) {
+	f := newFixture(t)
+	seedLink(t, f, f.org)
+	f.srv.AddDevice(&sandrunv1.DeviceCapacity{Name: "busy", NewWorkPaused: true, HostLoad: &sandrunv1.DeviceHostLoad{
+		CpuBusyPerMille: proto.Uint32(324), AvailableMemoryMib: proto.Int64(8123), SampleTime: &timestamppb.Timestamp{Seconds: 1},
+	}})
+	f.srv.AddDevice(&sandrunv1.DeviceCapacity{Name: "idle", HostLoad: &sandrunv1.DeviceHostLoad{CpuBusyPerMille: proto.Uint32(0)}})
+	text := f.ok("", "--org", f.org, "status").stdout
+	for _, want := range []string{"cpu busy", "available memory", "new work paused", "32.4%", "8123 MiB", "true", "0.0%", "false"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("status lacks %q: %s", want, text)
+		}
+	}
+	out := f.ok("", "--org", f.org, "--output", "json", "status").stdout
+	var got struct{ Devices []map[string]any }
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []map[string]any{
+		{"name": "busy", "new_work_paused": true, "host_load": map[string]any{"cpu_busy_per_mille": float64(324), "available_memory_mib": "8123", "sample_time": "1970-01-01T00:00:01Z"}},
+		{"name": "idle", "host_load": map[string]any{"cpu_busy_per_mille": float64(0)}},
+	}
+	if !reflect.DeepEqual(got.Devices, want) {
+		t.Errorf("status JSON = %s, want devices %v", out, want)
 	}
 }
 

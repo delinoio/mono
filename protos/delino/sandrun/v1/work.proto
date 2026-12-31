@@ -205,6 +205,13 @@ message RunnerStateCount {
   int32 count = 2;
 }
 
+// Latest host sample from OwnSand. An absent measurement is unknown.
+message DeviceHostLoad {
+  optional uint32 cpu_busy_per_mille = 1;
+  optional int64 available_memory_mib = 2;
+  google.protobuf.Timestamp sample_time = 3;
+}
+
 // One device of the linked OwnSand organization.
 message DeviceCapacity {
   string ownsand_device_id = 1;
@@ -218,6 +225,9 @@ message DeviceCapacity {
   int64 effective_vcpu_limit = 7;
   DeviceAllocation allocation = 8;
   repeated RunnerStateCount runners = 9;
+  DeviceHostLoad host_load = 10;
+  // OwnSand temporarily excludes this host from new placements.
+  bool new_work_paused = 11;
 }
 
 message GetCapacityResponse {

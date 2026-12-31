@@ -154,13 +154,17 @@ func TestOldestWarm(t *testing.T) {
 		{ID: "busy", ProfileID: "p", State: runBusy},
 		{ID: "bound", ProfileID: "p", State: runWarm, RequestID: "x"},
 		{ID: "other", ProfileID: "q", State: runWarm},
-		{ID: "w1", ProfileID: "p", State: runWarm},
+		{ID: "w1", ProfileID: "p", State: runWarm, DeviceID: "paused"},
 		{ID: "w2", ProfileID: "p", State: runWarm},
 	}
-	if r := oldestWarm(runners, "p"); r == nil || r.ID != "w1" {
+	if r := oldestWarm(runners, "p", nil); r == nil || r.ID != "w1" {
 		t.Fatalf("oldest warm = %v", r)
 	}
-	if oldestWarm(runners, "z") != nil {
+	hosts := []*ownsandv1.Device{{DeviceId: "paused", NewWorkPaused: true}, {DeviceId: "ready"}}
+	if r := oldestWarm(runners, "p", hosts); r == nil || r.ID != "w2" {
+		t.Fatalf("oldest warm on a host accepting new work = %v", r)
+	}
+	if oldestWarm(runners, "z", nil) != nil {
 		t.Fatal("warm runner of another profile")
 	}
 }
@@ -174,6 +178,16 @@ func TestSandboxRequest(t *testing.T) {
 		req.GetResources().GetMemoryMib() != 8192 || req.GetMaxTtl().AsDuration() != 2*time.Hour || req.GetNetwork().GetMode() != ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND ||
 		req.GetLabels()["sandrun.runner-id"] != "r1" || req.GetLabels()["sandrun.organization-id"] != "o1" || req.GetLabels()["sandrun.runner-profile-id"] != "p1" {
 		t.Fatalf("request %v", req)
+	}
+	for priority, want := range map[sandrunv1.Priority]ownsandv1.SandboxPriority{
+		sandrunv1.Priority_PRIORITY_HIGH:   ownsandv1.SandboxPriority_SANDBOX_PRIORITY_HIGH,
+		sandrunv1.Priority_PRIORITY_NORMAL: ownsandv1.SandboxPriority_SANDBOX_PRIORITY_NORMAL,
+		sandrunv1.Priority_PRIORITY_LOW:    ownsandv1.SandboxPriority_SANDBOX_PRIORITY_LOW,
+	} {
+		p.Priority = priority
+		if got := sandboxRequest(p, r); got.GetPriority() != want || got.GetMaxQueueWait() != nil {
+			t.Errorf("profile priority %v: %v", priority, got)
+		}
 	}
 	p.BaseImage, p.TemplateID = 0, "t1"
 	if sandboxRequest(p, r).GetSource().GetTemplateId() != "t1" {

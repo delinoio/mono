@@ -18,6 +18,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
@@ -31,6 +32,26 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
+
+func TestGetCapacityHostLoad(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	at := timestamppb.Now()
+	w.fake.SetDevices(w.osOrg,
+		&ownsandv1.Device{DeviceId: "paused", NewWorkPaused: true, HostLoad: &ownsandv1.DeviceHostLoad{CpuBusyPerMille: proto.Uint32(0), AvailableMemoryMib: proto.Int64(4096), SampleTime: at}},
+		&ownsandv1.Device{DeviceId: "partial", HostLoad: &ownsandv1.DeviceHostLoad{AvailableMemoryMib: proto.Int64(0), SampleTime: at}},
+		&ownsandv1.Device{DeviceId: "unknown"})
+	resp, err := w.env.User(w.org.Member).Work.GetCapacity(t.Context(), connect.NewRequest(&sandrunv1.GetCapacityRequest{OrganizationId: w.org.ID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	devices := resp.Msg.GetDevices()
+	if len(devices) != 3 || !devices[0].GetNewWorkPaused() || devices[1].GetNewWorkPaused() ||
+		!proto.Equal(devices[0].GetHostLoad(), &sandrunv1.DeviceHostLoad{CpuBusyPerMille: proto.Uint32(0), AvailableMemoryMib: proto.Int64(4096), SampleTime: at}) ||
+		!proto.Equal(devices[1].GetHostLoad(), &sandrunv1.DeviceHostLoad{AvailableMemoryMib: proto.Int64(0), SampleTime: at}) || devices[2].GetHostLoad() != nil {
+		t.Fatalf("unexpected capacity readings: %v", devices)
+	}
+}
 
 func TestGetCapacityEffectiveVCPULimit(t *testing.T) {
 	t.Parallel()

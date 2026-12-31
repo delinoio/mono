@@ -87,6 +87,10 @@ func TestFindCreatedSandbox(t *testing.T) {
 			ownsandclient.LabelRunnerProfileID: r.ProfileID,
 		},
 	}
+	queued := proto.CloneOf(sb)
+	queued.State, queued.DeviceId = ownsandv1.SandboxState_SANDBOX_STATE_QUEUED, ""
+	missingDevice := proto.CloneOf(sb)
+	missingDevice.DeviceId = ""
 	duplicate := proto.CloneOf(sb)
 	duplicate.SandboxId = "duplicate"
 	conflict := proto.CloneOf(sb)
@@ -127,6 +131,8 @@ func TestFindCreatedSandbox(t *testing.T) {
 		wantUnresolved bool
 	}{
 		{name: "second page match", first: other, second: sb, wantID: "original"},
+		{name: "queued without device", first: other, second: queued, wantID: "original"},
+		{name: "missing assigned device", first: other, second: missingDevice, wantUnresolved: true},
 		{name: "complete absence", first: other, second: other},
 		{name: "ended match", first: other, second: ended},
 		{name: "second page error", first: sb, secondErr: errors.New("list unavailable"), wantUnresolved: true},

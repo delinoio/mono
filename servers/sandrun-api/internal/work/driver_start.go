@@ -18,6 +18,11 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
 )
 
+func queueExit(sb *ownsandv1.Sandbox) bool {
+	return ownsand.IsTerminal(sb.GetState()) && (sb.GetEndReason() == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_QUEUE_EXPIRED ||
+		sb.GetEndReason() == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CANCELED)
+}
+
 // stepCreating creates the sandbox with the stored request and key and
 // waits for RUNNING. A retry can recover a lost response or a failed ID write.
 func (e *Engine) stepCreating(ctx context.Context, client ownsandclient.Client, r *Runner) time.Duration {
@@ -65,6 +70,18 @@ func (e *Engine) stepCreating(ctx context.Context, client ownsandclient.Client, 
 		}
 		return e.timing.SandboxPoll
 	}
+	if waitingForPlacement(r) {
+		// OwnSand holds a queued sandbox without a device. Its queue
+		// deadline governs this wait, independently of the boot timeout.
+		sb := e.checkSandbox(ctx, client, r)
+		if sb.GetSandboxId() != r.SandboxID || sb.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_QUEUED || sb.GetDeviceId() == "" {
+			return e.timing.SandboxPoll
+		}
+		if e.applyCreate(ctx, client, r, sb, nil, false) != createOK {
+			return e.timing.SandboxPoll
+		}
+		return 0
+	}
 	sb, next := e.startupSandbox(ctx, client, r)
 	if sb == nil {
 		return next
@@ -86,6 +103,10 @@ func (e *Engine) startupSandbox(ctx context.Context, client ownsandclient.Client
 		return nil, 0
 	}
 	startTime := r.CreateTime
+	if r.State == runCreating && r.sponsorRequestID != "" {
+		// The last CREATING update for CI demand records device assignment.
+		startTime = r.UpdateTime
+	}
 	if r.State == runWarm {
 		// Binding records the start time for a previously prepared runner.
 		startTime = r.UpdateTime
@@ -113,7 +134,7 @@ func (e *Engine) startupSandbox(ctx context.Context, client ownsandclient.Client
 	pollCtx, cancel := context.WithTimeout(ctx, readTimeout)
 	sb, err := client.GetSandbox(pollCtx, r.SandboxID)
 	cancel()
-	if err == nil && r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION && !ownsand.IsTerminal(sb.GetState()) {
+	if err == nil && r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION && !ownsand.IsTerminal(sb.GetState()) && sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_QUEUED {
 		e.recordDeviceState(ctx, r, sb)
 	}
 	next := e.timing.SandboxPoll
@@ -136,6 +157,11 @@ func (e *Engine) startupSandbox(ctx context.Context, client ownsandclient.Client
 		// intermediary's HTTP 404 falls through to the retry path.
 		e.startFailed(ctx, r, "sandbox_not_found")
 		return nil, e.timing.SandboxPoll
+	case err == nil && queueExit(sb):
+		e.sandboxEnded(ctx, r.ID, sb.GetEndReason())
+		return nil, e.timing.SandboxPoll
+	case err == nil && sb.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_QUEUED:
+		return nil, next
 	case err == nil && ownsand.IsTerminal(sb.GetState()):
 		cause := "sandbox_ended_before_start"
 		if creating {

@@ -2589,7 +2589,7 @@ const file_delino_sandrun_v1_dev_session_proto_rawDesc = "" +
 	"\x06length\x18\x03 \x01(\x03R\x06length\x12\x1a\n" +
 	"\bfinished\x18\x04 \x01(\bR\bfinished\x12\x1d\n" +
 	"\n" +
-	"size_bytes\x18\x05 \x01(\x03R\tsizeBytes2\xe0\t\n" +
+	"size_bytes\x18\x05 \x01(\x03R\tsizeBytes2\xe5\t\n" +
 	"\x11DevSessionService\x12}\n" +
 	"\x16ListDevSessionProfiles\x120.delino.sandrun.v1.ListDevSessionProfilesRequest\x1a1.delino.sandrun.v1.ListDevSessionProfilesResponse\x12k\n" +
 	"\x10CreateDevSession\x12*.delino.sandrun.v1.CreateDevSessionRequest\x1a+.delino.sandrun.v1.CreateDevSessionResponse\x12b\n" +
@@ -2601,7 +2601,7 @@ const file_delino_sandrun_v1_dev_session_proto_rawDesc = "" +
 	"\x0eExecDevSession\x12(.delino.sandrun.v1.ExecDevSessionRequest\x1a).delino.sandrun.v1.ExecDevSessionResponse0\x01\x12y\n" +
 	"\x14AttachDevSessionExec\x12..delino.sandrun.v1.AttachDevSessionExecRequest\x1a/.delino.sandrun.v1.AttachDevSessionExecResponse0\x01\x12s\n" +
 	"\x12ReadDevSessionFile\x12,.delino.sandrun.v1.ReadDevSessionFileRequest\x1a-.delino.sandrun.v1.ReadDevSessionFileResponse0\x01\x12t\n" +
-	"\x13WriteDevSessionFile\x12-.delino.sandrun.v1.WriteDevSessionFileRequest\x1a..delino.sandrun.v1.WriteDevSessionFileResponseB=Z;github.com/delinoio/mono/protos/delino/sandrun/v1;sandrunv1b\x06proto3"
+	"\x13WriteDevSessionFile\x12-.delino.sandrun.v1.WriteDevSessionFileRequest\x1a..delino.sandrun.v1.WriteDevSessionFileResponse\x1a\x03\x88\x02\x01B=Z;github.com/delinoio/mono/protos/delino/sandrun/v1;sandrunv1b\x06proto3"
 
 var (
 	file_delino_sandrun_v1_dev_session_proto_rawDescOnce sync.Once

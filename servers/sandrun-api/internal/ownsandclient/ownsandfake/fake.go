@@ -68,7 +68,7 @@ type Org struct {
 	// Templates maps a template ID to its guest OS.
 	Templates map[string]ownsandv1.GuestOs
 	// MaxSandboxes bounds the sandboxes that hold capacity: those that are
-	// neither ended nor PAUSED. CreateSandbox, and ResumeSandbox of a PAUSED
+	// neither ended, queued nor PAUSED. CreateSandbox, and ResumeSandbox of a PAUSED
 	// sandbox, fail with unavailable beyond it. Zero means no limit.
 	MaxSandboxes int
 	// PauseError and ResumeError, when set, are the errors of the next
@@ -106,6 +106,8 @@ type Org struct {
 	// test can delay a successful return past the relay cutoff. It runs
 	// without the fake lock.
 	OnFileReadDone func(context.Context, ownsand.FileReadParams)
+	// QueueCreates holds creates with a queue budget until PlaceSandbox.
+	QueueCreates bool
 	// StartRunning makes new sandboxes RUNNING at once (the default);
 	// false keeps them CREATING until the test calls SetRunning.
 	StartRunning bool
@@ -284,11 +286,19 @@ func (o *Org) active() int {
 func (o *Org) holding() int {
 	n := 0
 	for _, s := range o.sandboxes {
-		if !ownsand.IsTerminal(s.sb.GetState()) && s.sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+		if !ownsand.IsTerminal(s.sb.GetState()) && s.sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED && s.sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_QUEUED {
 			n++
 		}
 	}
 	return n
+}
+
+// PlaceSandbox assigns a queued sandbox to a device and begins booting.
+func (f *Fake) PlaceSandbox(orgID, sandboxID, deviceID string) {
+	f.Update(orgID, func(o *Org) {
+		sb := o.sandboxes[sandboxID].sb
+		sb.DeviceId, sb.State = deviceID, ownsandv1.SandboxState_SANDBOX_STATE_CREATING
+	})
 }
 
 // SetRunning moves a CREATING sandbox to RUNNING.
@@ -479,6 +489,9 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 		SandboxId: id, OrganizationId: o.ID, DeviceId: "device-" + strconv.Itoa(len(o.sandboxes)%2), State: state, GuestOs: guest,
 		Source: req.GetSource(), Resources: req.GetResources(), Labels: req.GetLabels(), IdleTtl: req.GetIdleTtl(), MaxTtl: req.GetMaxTtl(),
 	}
+	if o.QueueCreates && req.GetMaxQueueWait() != nil {
+		sb.State, sb.DeviceId = ownsandv1.SandboxState_SANDBOX_STATE_QUEUED, ""
+	}
 	o.sandboxes[id] = &fakeSandbox{sb: sb, files: map[string][]byte{}, writes: map[string]*fakeWrite{}, reads: map[string]*fakeRead{}}
 	o.keys[req.GetIdempotencyKey()] = id
 	o.requests[req.GetIdempotencyKey()] = encoded
@@ -628,6 +641,9 @@ func (c *client) DeleteSandbox(ctx context.Context, sandboxID string) (*ownsandv
 	}
 	if !o.DeletePending && !ownsand.IsTerminal(s.sb.GetState()) {
 		reason := ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER
+		if s.sb.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_QUEUED {
+			reason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CANCELED
+		}
 		s.sb.State, s.sb.EndReason = ownsandv1.SandboxState_SANDBOX_STATE_DELETED, &reason
 	}
 	return proto.Clone(s.sb).(*ownsandv1.Sandbox), nil
