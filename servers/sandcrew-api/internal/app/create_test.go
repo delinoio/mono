@@ -325,10 +325,10 @@ func TestIntentWithoutAttempt(t *testing.T) {
 }
 
 // inputBytes returns the message whose complete inbox file has the size.
-func inputBytes(t *testing.T, unit string, size int, restart bool) string {
+func inputBytes(t *testing.T, unit, clientMessageID string, size int, restart bool) string {
 	t.Helper()
 	measure := func(text string) int {
-		in := &pb.BridgeInput{InputId: dbtest.ID(t), CreateTime: seconds(), Input: &pb.BridgeInput_Prompt{Prompt: &pb.PromptInput{Text: text}}}
+		in := &pb.BridgeInput{InputId: dbtest.ID(t), CreateTime: seconds(), Input: &pb.BridgeInput_Prompt{Prompt: &pb.PromptInput{Text: text, ClientMessageId: clientMessageID}}}
 		if restart {
 			in.GetPrompt().Text = "The transcript of the previous session is in the file `.sandcrew/previous-session.md` in the workspace. Read it to continue the work. The workspace is otherwise empty.\n\n" + text
 			in.GetPrompt().AttachmentPath = proto.String(".sandcrew/previous-session.md")
@@ -366,9 +366,10 @@ func TestPromptSize(t *testing.T) {
 				who := fmt.Sprint("user-", user)
 				e.fake.SetMember(e.org, who, sandrunv1.Role_ROLE_MEMBER)
 				sessions, intents, inputs, records := e.count("sessions"), e.count("session_creation_intents"), e.count("pending_inputs"), e.count("input_idempotency")
-				req := e.creation(inputBytes(t, unit, size, false))
-				message := &pb.SendMessageRequest{OrganizationId: e.org, SessionId: s.SessionId, ClientMessageId: dbtest.ID(t), Text: req.FirstMessage}
-				restart := &pb.RestartSessionFromTranscriptRequest{OrganizationId: e.org, SessionId: old.SessionId, ClientRequestId: dbtest.ID(t), FirstMessage: inputBytes(t, unit, size, true)}
+				req := e.creation(inputBytes(t, unit, "", size, false))
+				messageID := dbtest.ID(t)
+				message := &pb.SendMessageRequest{OrganizationId: e.org, SessionId: s.SessionId, ClientMessageId: messageID, Text: inputBytes(t, unit, messageID, size, false)}
+				restart := &pb.RestartSessionFromTranscriptRequest{OrganizationId: e.org, SessionId: old.SessionId, ClientRequestId: dbtest.ID(t), FirstMessage: inputBytes(t, unit, "", size, true)}
 				if size > limit {
 					before := len(e.fake.Calls("CreateDevSession", "ListDevSessionProfiles"))
 					for _, msg := range []string{
@@ -393,14 +394,21 @@ func TestPromptSize(t *testing.T) {
 				if size <= limit && len(hold) != size {
 					t.Fatal(len(hold), size)
 				}
+				sentText := message.Text
 				one := call(t, e.as(alice).SendMessage, message).Session
 				message.Text = strings.Repeat("x", 2*limit)
 				if again := call(t, e.as(alice).SendMessage, message).Session; !proto.Equal(one, again) {
 					t.Fatal("first result")
 				}
 				in := m.g.TakeInput(t.Context())
-				if size <= limit && in.GetPrompt().Text != req.FirstMessage {
-					t.Fatal("delivered text")
+				if in.GetPrompt().GetClientMessageId() != messageID || in.GetPrompt().GetText() != sentText {
+					t.Fatal("the delivered prompt changed its identity or text")
+				}
+				if size <= limit {
+					raw := scalar[[]byte](e, "SELECT encoded_input FROM pending_inputs WHERE input_id=$1", in.InputId)
+					if len(raw) != size {
+						t.Fatalf("stored input has %d bytes, want %d", len(raw), size)
+					}
 				}
 				m.emit(accepted(in.InputId), turnEnded(), activity(idle))
 				e.reach(s.SessionId, waiting)

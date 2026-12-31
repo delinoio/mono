@@ -102,6 +102,7 @@ func TestRestartDeliversPromptAcceptedBeforeItsEffect(t *testing.T) {
 	h := newHarness(t)
 	input := prompt("lost between acceptance and delivery")
 	input.InputId = "01950000-0000-7000-8000-000000000001"
+	input.GetPrompt().ClientMessageId = "01950000-0000-7000-8000-000000000002"
 	h.write(input)
 	seedEvent(t, h.stateDir, acceptedEvent(input.InputId))
 
@@ -109,9 +110,12 @@ func TestRestartDeliversPromptAcceptedBeforeItsEffect(t *testing.T) {
 	h.waitIdle()
 	h.waitReceived("received lost between acceptance and delivery")
 	h.waitInboxFile(input.InputId, false)
-	h.waitFor(0, "user_message_chunk", func(e *sandcrewv1.BridgeEvent) bool {
+	started := h.waitFor(0, "user_message_chunk", func(e *sandcrewv1.BridgeEvent) bool {
 		return e.GetUserMessageChunk().GetContent().GetText() == "lost between acceptance and delivery"
 	})
+	if got := h.events()[started].GetUserMessageChunk().GetPromptClientMessageId(); got != input.GetPrompt().GetClientMessageId() {
+		t.Fatalf("recovered prompt has client message ID %q", got)
+	}
 	if n := countAccepted(h.events(), input.InputId); n != 0 {
 		t.Fatalf("the restarted bridge wrote %d input_accepted events for a recovered prompt", n)
 	}

@@ -1383,10 +1383,12 @@ func (x *AgentReady) GetAgentReportedVersion() string {
 }
 
 type InputAccepted struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	InputId       string                 `protobuf:"bytes,1,opt,name=input_id,json=inputId,proto3" json:"input_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	InputId string                 `protobuf:"bytes,1,opt,name=input_id,json=inputId,proto3" json:"input_id,omitempty"`
+	// Client message IDs of queued prompts dropped by this accepted cancel.
+	DroppedPromptClientMessageIds []string `protobuf:"bytes,2,rep,name=dropped_prompt_client_message_ids,json=droppedPromptClientMessageIds,proto3" json:"dropped_prompt_client_message_ids,omitempty"`
+	unknownFields                 protoimpl.UnknownFields
+	sizeCache                     protoimpl.SizeCache
 }
 
 func (x *InputAccepted) Reset() {
@@ -1424,6 +1426,13 @@ func (x *InputAccepted) GetInputId() string {
 		return x.InputId
 	}
 	return ""
+}
+
+func (x *InputAccepted) GetDroppedPromptClientMessageIds() []string {
+	if x != nil {
+		return x.DroppedPromptClientMessageIds
+	}
+	return nil
 }
 
 type InputRejected struct {
@@ -1480,10 +1489,13 @@ func (x *InputRejected) GetReason() InputRejectionReason {
 
 // One chunk of a user message, an agent message or an agent thought.
 type ContentChunk struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Content       *ContentBlock          `protobuf:"bytes,1,opt,name=content,proto3" json:"content,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Content *ContentBlock          `protobuf:"bytes,1,opt,name=content,proto3" json:"content,omitempty"`
+	// Set by the bridge at a prompt's turn start. Empty marks a start without
+	// a client message ID. Adapter chunks leave this field unset.
+	PromptClientMessageId *string `protobuf:"bytes,2,opt,name=prompt_client_message_id,json=promptClientMessageId,proto3,oneof" json:"prompt_client_message_id,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *ContentChunk) Reset() {
@@ -1521,6 +1533,13 @@ func (x *ContentChunk) GetContent() *ContentBlock {
 		return x.Content
 	}
 	return nil
+}
+
+func (x *ContentChunk) GetPromptClientMessageId() string {
+	if x != nil && x.PromptClientMessageId != nil {
+		return *x.PromptClientMessageId
+	}
+	return ""
 }
 
 // One ACP content block.
@@ -3362,8 +3381,10 @@ type PromptInput struct {
 	// A guest path that the prompt text mentions (the previous transcript
 	// file). The bridge does not read it.
 	AttachmentPath *string `protobuf:"bytes,2,opt,name=attachment_path,json=attachmentPath,proto3,oneof" json:"attachment_path,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The canonical SendMessage idempotency ID. Creation prompts omit it.
+	ClientMessageId string `protobuf:"bytes,3,opt,name=client_message_id,json=clientMessageId,proto3" json:"client_message_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *PromptInput) Reset() {
@@ -3406,6 +3427,13 @@ func (x *PromptInput) GetText() string {
 func (x *PromptInput) GetAttachmentPath() string {
 	if x != nil && x.AttachmentPath != nil {
 		return *x.AttachmentPath
+	}
+	return ""
+}
+
+func (x *PromptInput) GetClientMessageId() string {
+	if x != nil {
+		return x.ClientMessageId
 	}
 	return ""
 }
@@ -3826,14 +3854,17 @@ const file_delino_sandcrew_v1_bridge_proto_rawDesc = "" +
 	"\x10agent_session_id\x18\x02 \x01(\tR\x0eagentSessionId\x12\x1d\n" +
 	"\n" +
 	"agent_name\x18\x03 \x01(\tR\tagentName\x124\n" +
-	"\x16agent_reported_version\x18\x04 \x01(\tR\x14agentReportedVersion\"*\n" +
+	"\x16agent_reported_version\x18\x04 \x01(\tR\x14agentReportedVersion\"t\n" +
 	"\rInputAccepted\x12\x19\n" +
-	"\binput_id\x18\x01 \x01(\tR\ainputId\"l\n" +
+	"\binput_id\x18\x01 \x01(\tR\ainputId\x12H\n" +
+	"!dropped_prompt_client_message_ids\x18\x02 \x03(\tR\x1ddroppedPromptClientMessageIds\"l\n" +
 	"\rInputRejected\x12\x19\n" +
 	"\binput_id\x18\x01 \x01(\tR\ainputId\x12@\n" +
-	"\x06reason\x18\x02 \x01(\x0e2(.delino.sandcrew.v1.InputRejectionReasonR\x06reason\"J\n" +
+	"\x06reason\x18\x02 \x01(\x0e2(.delino.sandcrew.v1.InputRejectionReasonR\x06reason\"\xa5\x01\n" +
 	"\fContentChunk\x12:\n" +
-	"\acontent\x18\x01 \x01(\v2 .delino.sandcrew.v1.ContentBlockR\acontent\"\x9a\x01\n" +
+	"\acontent\x18\x01 \x01(\v2 .delino.sandcrew.v1.ContentBlockR\acontent\x12<\n" +
+	"\x18prompt_client_message_id\x18\x02 \x01(\tH\x00R\x15promptClientMessageId\x88\x01\x01B\x1b\n" +
+	"\x19_prompt_client_message_id\"\x9a\x01\n" +
 	"\fContentBlock\x12\x14\n" +
 	"\x04text\x18\x01 \x01(\tH\x00R\x04text\x12G\n" +
 	"\rresource_link\x18\x02 \x01(\v2 .delino.sandcrew.v1.ResourceLinkH\x00R\fresourceLink\x12\"\n" +
@@ -3969,10 +4000,11 @@ const file_delino_sandcrew_v1_bridge_proto_rawDesc = "" +
 	"cancelTurn\x12=\n" +
 	"\bset_mode\x18\r \x01(\v2 .delino.sandcrew.v1.SetModeInputH\x00R\asetMode\x12V\n" +
 	"\x11set_config_option\x18\x0e \x01(\v2(.delino.sandcrew.v1.SetConfigOptionInputH\x00R\x0fsetConfigOptionB\a\n" +
-	"\x05input\"c\n" +
+	"\x05input\"\x8f\x01\n" +
 	"\vPromptInput\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12,\n" +
-	"\x0fattachment_path\x18\x02 \x01(\tH\x00R\x0eattachmentPath\x88\x01\x01B\x12\n" +
+	"\x0fattachment_path\x18\x02 \x01(\tH\x00R\x0eattachmentPath\x88\x01\x01\x12*\n" +
+	"\x11client_message_id\x18\x03 \x01(\tR\x0fclientMessageIdB\x12\n" +
 	"\x10_attachment_path\"h\n" +
 	"\x15PermissionAnswerInput\x122\n" +
 	"\x15permission_request_id\x18\x01 \x01(\tR\x13permissionRequestId\x12\x1b\n" +
@@ -4254,6 +4286,7 @@ func file_delino_sandcrew_v1_bridge_proto_init() {
 		(*BridgeEvent_UnknownUpdate)(nil),
 		(*BridgeEvent_AgentReady)(nil),
 	}
+	file_delino_sandcrew_v1_bridge_proto_msgTypes[7].OneofWrappers = []any{}
 	file_delino_sandcrew_v1_bridge_proto_msgTypes[8].OneofWrappers = []any{
 		(*ContentBlock_Text)(nil),
 		(*ContentBlock_ResourceLink)(nil),

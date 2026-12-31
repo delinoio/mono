@@ -58,11 +58,11 @@ func newInput(in *pb.BridgeInput) (encoded []byte, err error) {
 }
 
 // encodePrompt builds the exact inbox file of a prompt and checks its size.
-func encodePrompt(text string, restart bool) (id string, encoded []byte, err error) {
+func encodePrompt(text, clientMessageID string, restart bool) (id string, encoded []byte, err error) {
 	if text == "" {
 		return "", nil, invalid("The message is empty.")
 	}
-	prompt := &pb.PromptInput{Text: text}
+	prompt := &pb.PromptInput{Text: text, ClientMessageId: clientMessageID}
 	if restart {
 		prompt.Text = restartIntro + text
 		prompt.AttachmentPath = proto.String(PreviousSessionPath)
@@ -103,7 +103,7 @@ func (s *Service) Submit(ctx context.Context, in Input) (result *pb.Session, cre
 	var encoded []byte
 	if !outstanding {
 		if prompt := in.Message.GetPrompt(); prompt != nil {
-			in.Message.InputId, encoded, err = encodePrompt(prompt.Text, false)
+			in.Message.InputId, encoded, err = encodePrompt(prompt.Text, in.ClientMessageID, false)
 		} else {
 			encoded, err = newInput(in.Message)
 		}

@@ -359,7 +359,7 @@ interface SessionRecord {
    * Prompts delivered while a turn is active, in acceptance order. The bridge
    * runs one turn at a time, so each starts when the turn before it ends.
    */
-  pendingPrompts: string[];
+  pendingPrompts: { text: string; clientMessageId: string }[];
 }
 
 type Listener<T> = (value: T) => void;
@@ -391,14 +391,15 @@ export const restartPromptText = (message: string) =>
  * Returns the size in bytes of the inbox file of a prompt: the compact
  * protobuf JSON of its `BridgeInput`, which is the file that the bridge limits.
  * The measure includes the envelope (`input_id`, `create_time` and, for a
- * restart, the attachment path), the JSON escaping of the text and the UTF-8
- * length of multi-byte text. A binary protobuf size would under-count the
- * escaping, so it cannot predict the rejection of the bridge.
+ * restart, the attachment path), the follow-up's client message ID, the JSON
+ * escaping of the text and the UTF-8 length of multi-byte text. Binary
+ * protobuf under-counts JSON escaping.
  */
 export const promptInputBytes = (
   text: string,
   createTimeMs: number,
   attachmentPath?: string,
+  clientMessageId?: string,
 ): number =>
   utf8.encode(
     toJsonString(
@@ -406,7 +407,10 @@ export const promptInputBytes = (
       create(BridgeInputSchema, {
         inputId: uuidV7(),
         createTime: timestampFromMs(createTimeMs),
-        input: { case: "prompt", value: { text, attachmentPath } },
+        input: {
+          case: "prompt",
+          value: { text, attachmentPath, clientMessageId },
+        },
       }),
     ),
   ).length;
@@ -882,7 +886,7 @@ export function createMockTransport(
     case: "hello",
     value: {
       bridgeVersion: "1.0.0",
-      protocolVersion: { major: 1, minor: 3 },
+      protocolVersion: { major: 1, minor: 4 },
       vendor,
       agentVersion: "2.1.0",
       adapterVersion: "0.9.0",
@@ -1692,9 +1696,14 @@ export function createMockTransport(
    * session, pending input or replay entry. A replay of an accepted
    * `client_message_id` returns the first result and never reaches it.
    */
-  const requirePromptFits = (text: string, attachmentPath?: string) => {
+  const requirePromptFits = (
+    text: string,
+    attachmentPath?: string,
+    clientMessageId?: string,
+  ) => {
     if (
-      promptInputBytes(text, now(), attachmentPath) > MAX_BRIDGE_INPUT_BYTES
+      promptInputBytes(text, now(), attachmentPath, clientMessageId) >
+      MAX_BRIDGE_INPUT_BYTES
     ) {
       throw new ConnectError(
         "the prompt is larger than the 1 MiB input limit",
@@ -1737,9 +1746,13 @@ export function createMockTransport(
     record: SessionRecord,
     turn: MockTurn,
     prompt: string,
+    clientMessageId = "",
   ) => {
     if (record.activeTurn !== turn || !isOpenTurn(record, turn)) return;
-    append(record, { case: "userMessageChunk", value: text(prompt) });
+    append(record, {
+      case: "userMessageChunk",
+      value: { ...text(prompt), promptClientMessageId: clientMessageId },
+    });
     append(record, {
       case: "sessionState",
       value: { state: AgentActivity.WORKING },
@@ -1866,7 +1879,12 @@ export function createMockTransport(
       return false;
     }
     const prompt = record.pendingPrompts.shift()!;
-    void runTurn(record, startTurn(record), prompt);
+    void runTurn(
+      record,
+      startTurn(record),
+      prompt.text,
+      prompt.clientMessageId,
+    );
     return true;
   };
 
@@ -1875,8 +1893,12 @@ export function createMockTransport(
    * that turn, which includes a turn that waits for a permission answer or
    * for CancelTurn.
    */
-  const deliverPrompt = (record: SessionRecord, prompt: string) => {
-    record.pendingPrompts.push(prompt);
+  const deliverPrompt = (
+    record: SessionRecord,
+    text: string,
+    clientMessageId: string,
+  ) => {
+    record.pendingPrompts.push({ text, clientMessageId });
     startNextPrompt(record);
   };
 
@@ -3041,10 +3063,19 @@ export function createMockTransport(
         const response = acceptInput(req, (record) => {
           requireText(req.text, "text");
           requireNotEnded(record);
-          requirePromptFits(req.text);
+          requirePromptFits(req.text, undefined, req.clientMessageId);
           // The turn starts at delivery, so a turn that runs later does not
           // replace the active turn of one that is still waiting.
-          submitInput(record, () => deliverPrompt(record, req.text), true);
+          submitInput(
+            record,
+            () =>
+              deliverPrompt(
+                record,
+                req.text,
+                req.clientMessageId.toLowerCase(),
+              ),
+            true,
+          );
         });
         if (options.dropSendMessageResponse?.()) {
           throw new ConnectError("send response was lost", Code.Unavailable);
@@ -3152,6 +3183,17 @@ export function createMockTransport(
               // Like the bridge, CancelTurn drops the prompts that wait
               // behind the turn, so none of them starts when the turn ends.
               // Inputs still pending stay queued.
+              if (record.pendingPrompts.length > 0) {
+                append(record, {
+                  case: "inputAccepted",
+                  value: {
+                    inputId: req.clientMessageId,
+                    droppedPromptClientMessageIds: record.pendingPrompts.map(
+                      ({ clientMessageId }) => clientMessageId,
+                    ),
+                  },
+                });
+              }
               record.pendingPrompts.length = 0;
               endTurn(record, turn, StopReason.CANCELLED);
               return;

@@ -134,12 +134,18 @@ export type ChatItem =
   | AgentExitedItem
   | UnknownItem;
 
+export type PromptResolution =
+  | { sequence: bigint; clientMessageIds: readonly string[] }
+  | { sequence: bigint; text: string };
+
 /** The chat items and the agent state that the transcript describes. */
 export interface Transcript {
   items: ChatItem[];
-  /** The first user text chunk after each turn boundary. */
-  promptStarts: { sequence: bigint; text: string }[];
-  /** The latest cancelled turn end, or zero before any cancellation. */
+  /** Correlated starts and drops, plus text starts from legacy bridges. */
+  promptResolutions: PromptResolution[];
+  /** Whether the current bridge identifies its prompt starts. */
+  promptIdsSupported: boolean;
+  /** The latest cancelled turn end on a legacy bridge. */
   lastCancelledTurnSequence: bigint;
   /** The latest activity that the bridge reported. */
   activity: AgentActivity;
@@ -207,7 +213,8 @@ export function buildTranscript(
   const permissions = new Map<string, PermissionItem>();
   const result: Transcript = {
     items,
-    promptStarts: [],
+    promptResolutions: [],
+    promptIdsSupported: false,
     lastCancelledTurnSequence: 0n,
     activity: AgentActivity.UNSPECIFIED,
     currentModeId: "",
@@ -265,14 +272,25 @@ export function buildTranscript(
       case "userMessageChunk":
       case "agentMessageChunk":
       case "agentThoughtChunk": {
-        if (e.case === "userMessageChunk" && awaitingPrompt) {
-          awaitingPrompt = false;
-          const block = e.value.content?.block;
-          if (block?.case === "text") {
-            result.promptStarts.push({
-              sequence: event.sequence,
-              text: block.value,
-            });
+        if (e.case === "userMessageChunk") {
+          const id = e.value.promptClientMessageId;
+          if (id !== undefined) {
+            awaitingPrompt = false;
+            if (id !== "") {
+              result.promptResolutions.push({
+                sequence: event.sequence,
+                clientMessageIds: [id],
+              });
+            }
+          } else if (awaitingPrompt && !result.promptIdsSupported) {
+            awaitingPrompt = false;
+            const block = e.value.content?.block;
+            if (block?.case === "text") {
+              result.promptResolutions.push({
+                sequence: event.sequence,
+                text: block.value,
+              });
+            }
           }
         }
         const kind =
@@ -384,7 +402,10 @@ export function buildTranscript(
       }
       case "turnEnded":
         awaitingPrompt = true;
-        if (e.value.stopReason === StopReason.CANCELLED) {
+        if (
+          !result.promptIdsSupported &&
+          e.value.stopReason === StopReason.CANCELLED
+        ) {
           result.lastCancelledTurnSequence = event.sequence;
         }
         items.push({
@@ -471,6 +492,9 @@ export function buildTranscript(
         });
         break;
       case "hello":
+        result.promptIdsSupported =
+          e.value.protocolVersion?.major === 1 &&
+          e.value.protocolVersion.minor >= 4;
         // Agents can replay their history during startup. The bridge can
         // start another prompt once it has reported readiness.
         awaitingPrompt = false;
@@ -499,6 +523,13 @@ export function buildTranscript(
         awaitingPrompt = true;
         break;
       case "inputAccepted":
+        if (e.value.droppedPromptClientMessageIds.length > 0) {
+          result.promptResolutions.push({
+            sequence: event.sequence,
+            clientMessageIds: e.value.droppedPromptClientMessageIds,
+          });
+        }
+        break;
       case undefined:
         // These cases keep their sequence and show no chat content.
         break;

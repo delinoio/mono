@@ -285,7 +285,7 @@ func (s *Service) existing(ctx context.Context, c *Creation, print []byte) (*Ses
 // prepare runs every check of the request before step 1. It writes nothing.
 func (s *Service) prepare(ctx context.Context, c *Creation, id string) (*creationRequest, []byte, error) {
 	restart := c.PreviousSessionID != ""
-	inputID, input, err := encodePrompt(c.Message, restart)
+	inputID, input, err := encodePrompt(c.Message, "", restart)
 	if err != nil {
 		return nil, nil, err
 	}
