@@ -152,8 +152,10 @@ export function RequestsPage() {
   const includeEnded = filters.read(FilterParam.Ended) === "1";
   const [canceling, setCanceling] =
     useState<Pick<Request, "requestId" | "startAttempts">>();
-  const [showCancellationRejection, setShowCancellationRejection] =
-    useState(false);
+  const [cancellationRejection, setCancellationRejection] = useState<{
+    requestId: string;
+    startAttempts: number;
+  }>();
   // Keep rejections with the query cache so they also cover stale filtered
   // lists and cached rows shown after navigating back to Requests.
   const rejectedCancellationsKey = [
@@ -276,6 +278,14 @@ export function RequestsPage() {
   if (canceling !== undefined && !cancelOpen) {
     setCanceling(undefined);
   }
+  const cancellationNotice = (() => {
+    if (cancellationRejection === undefined) return undefined;
+    const rejectedRequest = requests.get(cancellationRejection.requestId);
+    return rejectedRequest?.state === RequestState.QUEUED &&
+      rejectedRequest.startAttempts > cancellationRejection.startAttempts
+      ? t("requests.cancellationAttemptChanged")
+      : t("requests.cancellationRejected");
+  })();
 
   return (
     <>
@@ -372,9 +382,9 @@ export function RequestsPage() {
           </Button>
         ) : null}
       </div>
-      {showCancellationRejection ? (
+      {cancellationNotice !== undefined ? (
         <div className="notice" role="alert">
-          <p>{t("requests.cancellationRejected")}</p>
+          <p>{cancellationNotice}</p>
         </div>
       ) : null}
       <RunnerProfileNotice query={profiles} />
@@ -455,7 +465,7 @@ export function RequestsPage() {
                           variant={ButtonVariant.Danger}
                           size={ButtonSize.Small}
                           onClick={() => {
-                            setShowCancellationRejection(false);
+                            setCancellationRejection(undefined);
                             setCanceling({
                               requestId: r.requestId,
                               startAttempts: r.startAttempts,
@@ -533,7 +543,7 @@ export function RequestsPage() {
                                 variant={ButtonVariant.Danger}
                                 size={ButtonSize.Small}
                                 onClick={() => {
-                                  setShowCancellationRejection(false);
+                                  setCancellationRejection(undefined);
                                   setCanceling({
                                     requestId: r.requestId,
                                     startAttempts: r.startAttempts,
@@ -609,7 +619,7 @@ export function RequestsPage() {
                 ),
             );
             if (opening.isCurrent()) {
-              setShowCancellationRejection(true);
+              setCancellationRejection({ requestId, startAttempts });
               setCanceling(undefined);
             }
             await invalidateServices(
