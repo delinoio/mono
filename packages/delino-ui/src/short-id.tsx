@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState } from "react";
-
-function joinClassName(base: string, className: string | undefined): string {
-  return className ? `${base} ${className}` : base;
-}
+import { joinClassNames } from "./class-name.ts";
 
 /**
  * Shortens an identifier longer than 13 characters to its first 8 and last 4
@@ -37,7 +34,7 @@ export function ShortId({ id, expandable = false, className }: ShortIdProps) {
   if (!expandable || id.length <= 13) {
     return (
       <code
-        className={joinClassName("dui-short-id-code", className)}
+        className={joinClassNames("dui-short-id-code", className)}
         title={id}
       >
         {shortId}
@@ -47,7 +44,7 @@ export function ShortId({ id, expandable = false, className }: ShortIdProps) {
 
   return (
     <details
-      className={joinClassName("dui-short-id", className)}
+      className={joinClassNames("dui-short-id", className)}
       onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
       <summary aria-label={id}>
