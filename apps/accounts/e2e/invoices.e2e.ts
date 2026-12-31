@@ -37,6 +37,8 @@ async function installInvoiceFixture(
     transactionIds = ["txn_fixture"],
     createTime = timestampFromDate(INVOICE_DATE),
     holdEachInvoiceRequest = false,
+    callerRole = BillingAccountRole.OWNER,
+    holdAccountRead = false,
   }: {
     invoiceFailure?: {
       status: number;
@@ -53,6 +55,10 @@ async function installInvoiceFixture(
      * shared gate answers all requests.
      */
     holdEachInvoiceRequest?: boolean;
+    /** The caller's role in the initial GetBillingAccount reply. */
+    callerRole?: BillingAccountRole;
+    /** Holds the first GetBillingAccount reply until `releaseAccountRead`. */
+    holdAccountRead?: boolean;
   } = {},
 ) {
   await seedFixtureSession(browser, appOrigin);
@@ -70,10 +76,15 @@ async function installInvoiceFixture(
   const responseGate = new Promise<void>((resolve) => {
     release = resolve;
   });
+  let releaseAccountRead!: () => void;
+  const accountGate = new Promise<void>((resolve) => {
+    releaseAccountRead = resolve;
+  });
+  let accountReadHeld = false;
   const account = {
     billingAccountId: ACCOUNT_ID,
     name: ACCOUNT_NAME,
-    callerRole: BillingAccountRole.OWNER,
+    callerRole,
   };
   const responses = new Map([
     [
@@ -166,6 +177,10 @@ async function installInvoiceFixture(
       return;
     }
     const method = path.split("/").pop()!;
+    if (method === "GetBillingAccount" && holdAccountRead && !accountReadHeld) {
+      accountReadHeld = true;
+      await accountGate;
+    }
     if (method === "GetInvoiceUrl") {
       const { billingAccountId, paddleTransactionId } = fromBinary(
         GetInvoiceUrlRequestSchema,
@@ -284,11 +299,103 @@ async function installInvoiceFixture(
     },
     release() {
       release();
+      releaseAccountRead();
       // Answer the requests that a test left held, so that cleanup ends.
       for (const held of heldInvoices.values()) held.settle("success");
     },
+    /** Answers the held first GetBillingAccount request. */
+    releaseAccountRead() {
+      releaseAccountRead();
+    },
   };
 }
+
+describe("invoice fallback focus", () => {
+  for (const width of [320, 1280]) {
+    test(`keeps the focus off the Overview heading when a viewer opens an Invoices deep link at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const invoice = await installInvoiceFixture(browser, app.baseUrl, {
+        callerRole: BillingAccountRole.VIEWER,
+        holdAccountRead: true,
+      });
+      await browser.setViewport({ width, height: 844 });
+      await app.open(`${ACCOUNT_PATH}/invoices`);
+      await expect(
+        screen.getByRole("heading", ACCOUNT_NAME, { level: 1 }),
+      ).toHaveCount(0);
+      await expect
+        .poll(() =>
+          browser.evaluate(() => document.activeElement === document.body),
+        )
+        .toBe(true);
+
+      invoice.releaseAccountRead();
+      const heading = screen.getByRole("heading", ACCOUNT_NAME, { level: 1 });
+      await expect(heading).toBeVisible();
+      await expect(browser).toHaveURL(`${app.baseUrl}${ACCOUNT_PATH}`);
+      await expect(heading).not.toBeFocused();
+      await expect
+        .poll(() =>
+          browser.evaluate(() => document.activeElement?.tagName ?? ""),
+        )
+        .toBe("BODY");
+      await app.screenshot(`invoice-fallback-focus-${width}`);
+    });
+
+    test(`keeps the focus off the heading when the language trigger had focus during a viewer's Invoices fallback at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const invoice = await installInvoiceFixture(browser, app.baseUrl, {
+        callerRole: BillingAccountRole.VIEWER,
+        holdAccountRead: true,
+      });
+      await browser.setViewport({ width, height: 844 });
+      await app.open(`${ACCOUNT_PATH}/invoices`);
+      const language = screen.getByRole("combobox", "Language");
+      await language.focus();
+      await expect(language).toBeFocused();
+
+      invoice.releaseAccountRead();
+      const heading = screen.getByRole("heading", ACCOUNT_NAME, { level: 1 });
+      await expect(heading).toBeVisible();
+      await expect(browser).toHaveURL(`${app.baseUrl}${ACCOUNT_PATH}`);
+      await expect(heading).not.toBeFocused();
+      await expect
+        .poll(() =>
+          browser.evaluate(() => document.activeElement?.tagName ?? ""),
+        )
+        .toBe("BODY");
+    });
+  }
+
+  test("keeps an owner's empty Invoices deep link and its focus", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const invoice = await installInvoiceFixture(browser, app.baseUrl, {
+      transactionIds: [],
+      holdAccountRead: true,
+    });
+    await browser.setViewport({ width: 1280, height: 844 });
+    await app.open(`${ACCOUNT_PATH}/invoices`);
+    invoice.releaseAccountRead();
+
+    const heading = screen.getByRole("heading", "Invoices", { level: 1 });
+    await expect(heading).toBeVisible();
+    await expect(screen.getByText("No invoices yet")).toBeVisible();
+    await expect(browser).toHaveURL(`${app.baseUrl}${ACCOUNT_PATH}/invoices`);
+    await expect(heading).not.toBeFocused();
+    await expect
+      .poll(() => browser.evaluate(() => document.activeElement?.tagName ?? ""))
+      .toBe("BODY");
+  });
+});
 
 describe("invoice access", () => {
   test("keeps Overview selected when access returns on the open account", async ({

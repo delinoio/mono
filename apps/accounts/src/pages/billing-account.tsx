@@ -160,7 +160,9 @@ function BillingAccountBody({
   const { t } = useI18n();
 
   // Persist the fallback in the URL so restoring invoice access later does
-  // not unexpectedly reopen Invoices after the user landed on Overview.
+  // not unexpectedly reopen Invoices after the user landed on Overview. This
+  // corrects the shown address, so it keeps the keyboard focus where it is, as
+  // on the initial page load.
   useEffect(() => {
     if (requestedSection !== section) {
       navigate(
@@ -169,7 +171,7 @@ function BillingAccountBody({
           billingAccountId,
           section,
         }),
-        { replace: true },
+        { replace: true, preserveFocus: true },
       );
     }
   }, [billingAccountId, navigate, requestedSection, section]);
