@@ -1137,6 +1137,12 @@ function SessionOptionsDialog({
               );
             }}
           >
+            {permissionMode !== PermissionMode.AUTO_APPROVE &&
+            permissionMode !== PermissionMode.ASK ? (
+              <SelectOption value={String(permissionMode)} disabled>
+                {t(labels.permissionMode[permissionMode] ?? "enum.unknown")}
+              </SelectOption>
+            ) : null}
             <SelectOption value={String(PermissionMode.AUTO_APPROVE)}>
               {t(labels.permissionMode[PermissionMode.AUTO_APPROVE])}
             </SelectOption>
