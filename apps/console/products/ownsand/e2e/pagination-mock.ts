@@ -79,6 +79,10 @@ import {
 import { sandboxDeviceFilterTransport } from "./sandbox-device-filter-fixture.ts";
 import { sandboxDeviceLabelsTransport } from "./sandbox-device-labels-fixture.ts";
 import {
+  SANDBOX_ID_COLLISION_FIXTURE,
+  sandboxIdCollisionTransport,
+} from "./sandbox-id-collision-fixture.ts";
+import {
   SANDBOX_DELETE_FIXTURE,
   SandboxDeleteOutcome,
   sandboxDeleteTransport,
@@ -464,6 +468,9 @@ export function createMockTransport(): Transport {
   }
   if (sessionStorage.getItem("ownsand-e2e-device-labels") === "true") {
     return sandboxDeviceLabelsTransport();
+  }
+  if (sessionStorage.getItem(SANDBOX_ID_COLLISION_FIXTURE) === "true") {
+    return sandboxIdCollisionTransport();
   }
   const billingUsageRole = sessionStorage.getItem(
     "ownsand-e2e-billing-usage-role",

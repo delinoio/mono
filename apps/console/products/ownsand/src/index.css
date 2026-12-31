@@ -941,6 +941,13 @@ h2[tabindex="-1"]:focus {
   overflow-wrap: anywhere;
 }
 
+/* A full ID replaces the shortened ID when sandbox list abbreviations collide.
+   Let it wrap in narrow rows and cards instead of forcing horizontal overflow. */
+.id-full {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .role {
   color: var(--dui-color-text-muted);
   font-weight: 500;
