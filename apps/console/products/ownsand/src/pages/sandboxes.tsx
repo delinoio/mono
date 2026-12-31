@@ -210,6 +210,7 @@ export function SandboxesPage() {
     list.data?.pages.map((p) => p.sandboxes) ?? [],
     (s) => s.sandboxId,
   );
+  const idLabels = sandboxIdLabels(sandboxes);
   const normalizedSearch = search.trim().toLowerCase();
   const displaySearch = displayWhitespace(search).toLowerCase();
   const visibleSandboxes =
@@ -480,6 +481,9 @@ export function SandboxesPage() {
                         sandbox={s}
                         organizationId={organizationId}
                         deviceName={filterLabels.get(s.deviceId)}
+                        idLabel={
+                          idLabels.get(s.sandboxId) ?? shortIdText(s.sandboxId)
+                        }
                       />
                     ))}
                   </tbody>
@@ -543,14 +547,41 @@ export function resourcesText(
   });
 }
 
+/**
+ * The ID text of each row in the sandbox list, keyed by sandbox ID. The
+ * shortened ID text is unique in most lists. When two or more loaded rows
+ * shorten to the same text, each of them shows its full ID instead, so its
+ * visible and accessible link name stays distinct.
+ */
+function sandboxIdLabels(
+  sandboxes: readonly Sandbox[],
+): ReadonlyMap<string, string> {
+  const shortIdCounts = new Map<string, number>();
+  for (const { sandboxId } of sandboxes) {
+    const shortId = shortIdText(sandboxId);
+    shortIdCounts.set(shortId, (shortIdCounts.get(shortId) ?? 0) + 1);
+  }
+  return new Map(
+    sandboxes.map(({ sandboxId }) => {
+      const shortId = shortIdText(sandboxId);
+      return [
+        sandboxId,
+        shortIdCounts.get(shortId) === 1 ? shortId : sandboxId,
+      ];
+    }),
+  );
+}
+
 function SandboxRow({
   sandbox: s,
   organizationId,
   deviceName,
+  idLabel,
 }: {
   sandbox: Sandbox;
   organizationId: string;
   deviceName: string | undefined;
+  idLabel: string;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -566,7 +597,11 @@ function SandboxRow({
             sandboxId: s.sandboxId,
           })}
         >
-          <ShortId id={s.sandboxId} />
+          {idLabel === shortIdText(s.sandboxId) ? (
+            <ShortId id={s.sandboxId} />
+          ) : (
+            <code className="id">{idLabel}</code>
+          )}
         </Link>
       </td>
       <td data-card-slot="status">
