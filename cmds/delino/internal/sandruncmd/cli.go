@@ -573,8 +573,8 @@ Global flags:
 
 Authentication: SANDRUN_API_KEY selects a personal API key, which works only
 for 'delino sandrun session' and 'delino sandrun mcp'; otherwise the CLI uses
-the sign-in from 'delino login'. Credentials are read from standard input or from the
-file named by a --*-file flag, never from command-line arguments.
+the sign-in from 'delino login'. Credentials are never read from command-line
+arguments.
 `)
 	return w.Err
 }

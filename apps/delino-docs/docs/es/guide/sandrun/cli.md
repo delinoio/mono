@@ -90,19 +90,20 @@ Puede escribir las opciones globales antes o después del comando. En los comand
 | `delino sandrun session resume <session-id>`                                | Pone en cola una sesión en pausa para continuarla.                                             |
 | `delino sandrun session delete <session-id>`                                | Elimina una sesión o la cancela si está en espera.                                             |
 
-| Comando  | Opción                    | Valor predeterminado | Efecto                                                        |
-| -------- | ------------------------- | -------------------- | ------------------------------------------------------------- |
-| `create` | `--label <text>`          | —                    | Un nombre para mostrar, de hasta 100 caracteres               |
-| `create` | `--wait <duration>`       | sin espera           | Espera hasta que la sesión esté en ejecución o finalice       |
-| `wait`   | `--timeout <duration>`    | sin límite           | Deja de esperar una vez transcurrido este tiempo              |
-| `list`   | `--all`                   | desactivada          | Incluye las sesiones de otros miembros                        |
-| `list`   | `--include-ended`         | desactivada          | Incluye las sesiones que han finalizado                       |
-| `sync`   | `--force`                 | desactivada          | Elimina el bloqueo de una operación `sync` que se detuvo      |
-| `exec`   | `--cwd <directory>`       | espacio de trabajo   | El directorio del comando                                     |
-| `exec`   | `--env KEY=VALUE`         | —                    | Una variable de entorno. Puede repetir la opción.             |
-| `exec`   | `--timeout <duration>`    | sin límite           | Detiene el comando una vez transcurrido este tiempo           |
-| `attach` | `--stdout-offset <bytes>` | `0`                  | El primer byte de la salida estándar que se mostrará          |
-| `attach` | `--stderr-offset <bytes>` | `0`                  | El primer byte de la salida de error estándar que se mostrará |
+| Comando  | Opción                       | Valor predeterminado | Efecto                                                        |
+| -------- | ---------------------------- | -------------------- | ------------------------------------------------------------- |
+| `create` | `--label <text>`             | —                    | Un nombre para mostrar, de hasta 100 caracteres               |
+| `create` | `--client-request-id <uuid>` | —                    | Un UUID v7 para que un reintento devuelva la misma sesión     |
+| `create` | `--wait <duration>`          | sin espera           | Espera hasta que la sesión esté en ejecución o finalice       |
+| `wait`   | `--timeout <duration>`       | sin límite           | Deja de esperar una vez transcurrido este tiempo              |
+| `list`   | `--all`                      | desactivada          | Incluye las sesiones de otros miembros                        |
+| `list`   | `--include-ended`            | desactivada          | Incluye las sesiones que han finalizado                       |
+| `sync`   | `--force`                    | desactivada          | Elimina el bloqueo de una operación `sync` que se detuvo      |
+| `exec`   | `--cwd <directory>`          | espacio de trabajo   | El directorio del comando                                     |
+| `exec`   | `--env KEY=VALUE`            | —                    | Una variable de entorno. Puede repetir la opción.             |
+| `exec`   | `--timeout <duration>`       | sin límite           | Detiene el comando una vez transcurrido este tiempo           |
+| `attach` | `--stdout-offset <bytes>`    | `0`                  | El primer byte de la salida estándar que se mostrará          |
+| `attach` | `--stderr-offset <bytes>`    | `0`                  | El primer byte de la salida de error estándar que se mostrará |
 
 Una duración es un número con una unidad, como `30s`, `10m`, `2h` o `1h30m`. Para indicar días, use un número entero, como `2d`.
 

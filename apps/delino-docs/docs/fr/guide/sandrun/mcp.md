@@ -92,7 +92,7 @@ Tous les outils utilisent l’organisation du serveur. Un appel attend au maximu
 | Outil             | Arguments                                                                                                       | Résultat                                                                                                                     |
 | ----------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `list_profiles`   | —                                                                                                               | Les profils de session de développement : nom, système invité, ressources, chemin de l’espace de travail et limites de durée |
-| `create_session`  | `profile`, `label` (facultatif)                                                                                 | L’identifiant et l’état de la session. L’outil n’attend pas.                                                                 |
+| `create_session`  | `profile`, `label`, `client_request_id` (les deux derniers sont facultatifs)                                    | L’identifiant et l’état de la session. L’outil n’attend pas.                                                                 |
 | `wait_session`    | `session_id`, `wait_seconds` (facultatif)                                                                       | L’état de la session lorsqu’elle démarre ou se termine, ou à la fin du délai d’attente                                       |
 | `list_sessions`   | `include_ended` (facultatif)                                                                                    | Vos propres sessions                                                                                                         |
 | `get_session`     | `session_id`                                                                                                    | Une session                                                                                                                  |
@@ -105,6 +105,7 @@ Tous les outils utilisent l’organisation du serveur. Un appel attend au maximu
 
 - `wait_seconds` est un nombre entier compris entre 0 et 50. La valeur par défaut est 50.
 - `command` est une liste qui contient le programme et ses arguments, par exemple `["npm", "test"]`. Pour utiliser des tubes ou des variables, l’agent lance un interpréteur de commandes : `["sh", "-c", "npm test | tail"]`.
+- `client_request_id` est un UUID v7. Lorsque l’agent répète `create_session` avec le même identifiant, le même profil et le même libellé, il obtient la première session au lieu d’en créer une seconde.
 - `timeout_seconds` arrête la commande une fois ce délai écoulé. Par défaut, il n’y a pas de limite.
 - `local_path` est relatif au répertoire dans lequel le serveur s’exécute, généralement la racine du projet. Si vous omettez l’argument, `sync` utilise ce répertoire.
 - `exec` renvoie les 8 premiers Kio et les 24 derniers Kio de la nouvelle sortie. Le champ `omitted` indique les positions du reste de la sortie, que `exec_output` permet de lire.

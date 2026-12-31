@@ -92,7 +92,7 @@ Alle Tools verwenden die Organisation des Servers. Ein Aufruf wartet höchstens 
 | Tool              | Argumente                                                                                                 | Ergebnis                                                                                                |
 | ----------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `list_profiles`   | —                                                                                                         | Die Profile für Entwicklungssitzungen: Name, Gastsystem, Ressourcen, Arbeitsbereichspfad und Zeitlimits |
-| `create_session`  | `profile`, `label` (optional)                                                                             | Die Sitzungs-ID und der Status. Das Tool wartet nicht.                                                  |
+| `create_session`  | `profile`, `label`, `client_request_id` (die letzten beiden sind optional)                                | Die Sitzungs-ID und der Status. Das Tool wartet nicht.                                                  |
 | `wait_session`    | `session_id`, `wait_seconds` (optional)                                                                   | Der Status, sobald die Sitzung läuft oder endet oder die Wartezeit abgelaufen ist                       |
 | `list_sessions`   | `include_ended` (optional)                                                                                | Ihre eigenen Sitzungen                                                                                  |
 | `get_session`     | `session_id`                                                                                              | Eine einzelne Sitzung                                                                                   |
@@ -105,6 +105,7 @@ Alle Tools verwenden die Organisation des Servers. Ein Aufruf wartet höchstens 
 
 - `wait_seconds` ist eine ganze Zahl zwischen 0 und 50. Der Standardwert ist 50.
 - `command` ist eine Liste mit dem Programm und seinen Argumenten, zum Beispiel `["npm", "test"]`. Für Pipes oder Variablen startet der Agent eine Shell: `["sh", "-c", "npm test | tail"]`.
+- `client_request_id` ist eine UUID v7. Wiederholt der Agent `create_session` mit derselben ID, demselben Profil und derselben Bezeichnung, erhält er die erste Sitzung statt einer zweiten.
 - `timeout_seconds` beendet den Befehl nach der angegebenen Zeit. Standardmäßig gibt es kein Zeitlimit.
 - `local_path` ist relativ zu dem Verzeichnis, in dem der Server läuft, in der Regel also zum Stammverzeichnis des Projekts. `sync` verwendet dieses Verzeichnis, wenn Sie das Argument weglassen.
 - `exec` gibt die ersten 8 KiB und die letzten 24 KiB der neuen Ausgabe zurück. Das Feld `omitted` gibt die Positionen des übrigen Teils an, den `exec_output` lesen kann.

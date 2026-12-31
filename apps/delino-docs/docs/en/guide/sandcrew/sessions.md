@@ -22,4 +22,4 @@ A session has no fixed maximum lifetime, but paused sessions can expire. Save fi
 
 An ended session keeps its transcript. Select **Start new session from transcript** and describe what to do next. The new workspace contains `.sandcrew/previous-session.md` with messages, plans, tool titles, changes and permission records, not the original files or raw tool output. Check out the saved work again.
 
-**Delete** permanently removes the session and its transcript. Do not use it to pause work.
+**Delete session** permanently removes the session and its transcript. Do not use it to pause work.

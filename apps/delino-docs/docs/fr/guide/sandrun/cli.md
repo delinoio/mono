@@ -90,19 +90,20 @@ Vous pouvez placer les options globales avant ou après la commande. Pour les co
 | `delino sandrun session resume <session-id>`                                | Place une session en pause dans la file d’attente pour la poursuivre.                             |
 | `delino sandrun session delete <session-id>`                                | Supprime une session ou l’annule si elle est en attente.                                          |
 
-| Commande | Option                    | Par défaut        | Effet                                                       |
-| -------- | ------------------------- | ----------------- | ----------------------------------------------------------- |
-| `create` | `--label <text>`          | —                 | Nom à afficher, limité à 100 caractères                     |
-| `create` | `--wait <duration>`       | aucune attente    | Attend que la session démarre ou se termine                 |
-| `wait`   | `--timeout <duration>`    | aucune limite     | Arrête l’attente une fois ce délai écoulé                   |
-| `list`   | `--all`                   | désactivée        | Inclut les sessions des autres membres                      |
-| `list`   | `--include-ended`         | désactivée        | Inclut les sessions terminées                               |
-| `sync`   | `--force`                 | désactivée        | Supprime le verrou d’une opération `sync` interrompue       |
-| `exec`   | `--cwd <directory>`       | espace de travail | Répertoire d’exécution de la commande                       |
-| `exec`   | `--env KEY=VALUE`         | —                 | Variable d’environnement. Vous pouvez répéter cette option. |
-| `exec`   | `--timeout <duration>`    | aucune limite     | Arrête la commande une fois ce délai écoulé                 |
-| `attach` | `--stdout-offset <bytes>` | `0`               | Premier octet de la sortie standard à afficher              |
-| `attach` | `--stderr-offset <bytes>` | `0`               | Premier octet de la sortie d’erreur standard à afficher     |
+| Commande | Option                       | Par défaut        | Effet                                                       |
+| -------- | ---------------------------- | ----------------- | ----------------------------------------------------------- |
+| `create` | `--label <text>`             | —                 | Nom à afficher, limité à 100 caractères                     |
+| `create` | `--client-request-id <uuid>` | —                 | Un UUID v7 pour qu’un nouvel essai renvoie la même session  |
+| `create` | `--wait <duration>`          | aucune attente    | Attend que la session démarre ou se termine                 |
+| `wait`   | `--timeout <duration>`       | aucune limite     | Arrête l’attente une fois ce délai écoulé                   |
+| `list`   | `--all`                      | désactivée        | Inclut les sessions des autres membres                      |
+| `list`   | `--include-ended`            | désactivée        | Inclut les sessions terminées                               |
+| `sync`   | `--force`                    | désactivée        | Supprime le verrou d’une opération `sync` interrompue       |
+| `exec`   | `--cwd <directory>`          | espace de travail | Répertoire d’exécution de la commande                       |
+| `exec`   | `--env KEY=VALUE`            | —                 | Variable d’environnement. Vous pouvez répéter cette option. |
+| `exec`   | `--timeout <duration>`       | aucune limite     | Arrête la commande une fois ce délai écoulé                 |
+| `attach` | `--stdout-offset <bytes>`    | `0`               | Premier octet de la sortie standard à afficher              |
+| `attach` | `--stderr-offset <bytes>`    | `0`               | Premier octet de la sortie d’erreur standard à afficher     |
 
 Une durée s’exprime par un nombre suivi d’une unité, par exemple `30s`, `10m`, `2h` ou `1h30m`. Pour les jours, utilisez un nombre entier, par exemple `2d`.
 

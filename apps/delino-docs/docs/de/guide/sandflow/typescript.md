@@ -1,6 +1,6 @@
 # TypeScript-Workflows
 
-Wählen Sie im Editor TypeScript und ein Linux-Entwicklungssitzungsprofil aus. Dessen Image muss SJE, die Engine, die den Workflow-Code ausführt, unter `/usr/local/bin/sje` enthalten. Verwenden Sie ein einziges Modul mit einem asynchronen Standardexport. Der Runner stellt die Funktionen direkt bereit und entfernt die Typangaben, ohne sie zu prüfen. Importieren Sie keine Pakete und verlassen Sie sich nicht auf globale Node.js-Variablen.
+Wählen Sie im Editor TypeScript und ein Linux-Entwicklungssitzungsprofil aus. Dessen Image muss SJE, die Engine, die den Workflow-Code ausführt, unter `/usr/local/bin/sje` enthalten. Verwenden Sie ein einziges Modul, das mit einem asynchronen Standardexport beginnt. Davor dürfen nur Kommentare stehen, setzen Sie Typen und Hilfsfunktionen daher dahinter. Der Runner stellt die Funktionen direkt bereit und entfernt die Typangaben, ohne sie zu prüfen. Importieren Sie keine Pakete und verlassen Sie sich nicht auf globale Node.js-Variablen.
 
 ## Vor dem Ausführen von Befehlen um Genehmigung bitten
 

@@ -22,4 +22,4 @@ Las sesiones no tienen una duración máxima fija, pero las sesiones en pausa pu
 
 Las sesiones finalizadas conservan su transcripción. Seleccione **Iniciar una nueva sesión a partir de la transcripción** y describa qué hacer a continuación. El nuevo espacio de trabajo contiene el archivo `.sandcrew/previous-session.md` con los mensajes, los planes, los títulos de las herramientas, los cambios y los registros de permisos, pero no los archivos originales ni la salida sin procesar de las herramientas. Vuelva a obtener una copia del trabajo guardado.
 
-**Eliminar** borra permanentemente la sesión y su transcripción. No utilice esta opción para poner el trabajo en pausa.
+**Eliminar sesión** borra permanentemente la sesión y su transcripción. No utilice esta opción para poner el trabajo en pausa.
