@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type * as React from "react";
-
-function joinClassName(base: string, className: string | undefined): string {
-  return className ? `${base} ${className}` : base;
-}
+import { joinClassNames } from "./class-name.ts";
 
 export enum BannerVariant {
   Info = "info",
@@ -29,7 +26,7 @@ export function Banner({
   return (
     <section
       data-variant={variant}
-      className={joinClassName("dui-banner", className)}
+      className={joinClassNames("dui-banner", className)}
       {...props}
     >
       <div className="dui-banner-body">

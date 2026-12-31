@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type * as React from "react";
-
-function joinClassName(base: string, className: string | undefined): string {
-  return className ? `${base} ${className}` : base;
-}
+import { joinClassNames } from "./class-name.ts";
 
 /** Visual container style for a `DetailList`. */
 export enum DetailListVariant {
@@ -42,7 +39,7 @@ export function DetailList({
     <dl
       data-variant={variant}
       data-layout={layout}
-      className={joinClassName("dui-detail-list", className)}
+      className={joinClassNames("dui-detail-list", className)}
       {...props}
     />
   );
@@ -61,7 +58,7 @@ export function DetailItem({
   ...props
 }: DetailItemProps) {
   return (
-    <div className={joinClassName("dui-detail-item", className)} {...props}>
+    <div className={joinClassNames("dui-detail-item", className)} {...props}>
       <dt>{term}</dt>
       <dd>{children}</dd>
     </div>

@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode, Ref } from "react";
-
-function joinClassName(base: string, className: string | undefined): string {
-  return className ? `${base} ${className}` : base;
-}
+import { joinClassNames } from "./class-name.ts";
 
 export interface PageHeaderProps {
   title: ReactNode;
@@ -32,7 +29,7 @@ export function PageHeader({
   className,
 }: PageHeaderProps) {
   return (
-    <header className={joinClassName("dui-page-header", className)}>
+    <header className={joinClassNames("dui-page-header", className)}>
       <div className="dui-page-header-main">
         {breadcrumb ? (
           <div className="dui-page-breadcrumb">{breadcrumb}</div>

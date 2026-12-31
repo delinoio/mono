@@ -21,6 +21,7 @@ import {
   resolveDelinoProduct,
 } from "./brand-logos.tsx";
 import { Button, ButtonSize, ButtonVariant } from "./button.tsx";
+import { joinClassNames } from "./class-name.ts";
 import { Drawer, DrawerClose, DrawerContent, DrawerTitle } from "./drawer.tsx";
 import {
   Menu,
@@ -47,10 +48,6 @@ export const MOBILE_NAV_STATE_EVENT = "delino:mobile-nav-state";
 export const MOBILE_NAV_HOST_READY_EVENT = "delino:mobile-nav-host-ready";
 
 const COMPACT_NAV_MEDIA_QUERY = "(max-width: 900px)";
-
-function joinClassName(base: string, className: string | undefined): string {
-  return className ? `${base} ${className}` : base;
-}
 
 /** Tracks whether the viewport is in the compact mobile/tablet layout (`<= 900px`). */
 function useIsCompactViewport(): boolean {
@@ -215,7 +212,7 @@ export function MobileNavTrigger({
       type="button"
       variant={ButtonVariant.Secondary}
       size={ButtonSize.Small}
-      className={joinClassName("dui-mobile-nav-trigger", className)}
+      className={joinClassNames("dui-mobile-nav-trigger", className)}
       aria-label={nav.open ? closeLabel : label}
       aria-expanded={nav.open}
       onClick={nav.toggle}
@@ -310,7 +307,7 @@ export function AppTopBar({
     .join(" ");
 
   return (
-    <header ref={barRef} className={joinClassName(baseClass, className)}>
+    <header ref={barRef} className={joinClassNames(baseClass, className)}>
       {renderTrigger || left ? (
         <div className="dui-topbar-left">
           {renderTrigger ? (
@@ -500,7 +497,7 @@ export function AppSidebar({
             </DrawerClose>
           </div>
           <nav
-            className={joinClassName(
+            className={joinClassNames(
               "dui-sidebar dui-sidebar-in-drawer",
               className,
             )}
@@ -521,7 +518,7 @@ export function AppSidebar({
 
   return (
     <nav
-      className={joinClassName("dui-sidebar", className)}
+      className={joinClassNames("dui-sidebar", className)}
       aria-label={ariaLabel}
     >
       {header ? <div className="dui-sidebar-header">{header}</div> : null}
@@ -556,7 +553,7 @@ export function AppSidebarContextHeader({
   className,
 }: AppSidebarContextHeaderProps) {
   return (
-    <div className={joinClassName("dui-sidebar-context-header", className)}>
+    <div className={joinClassNames("dui-sidebar-context-header", className)}>
       <div className="dui-sidebar-context-top">
         <span className="dui-sidebar-context-identity">
           {product !== undefined ? (
@@ -595,7 +592,7 @@ export function HostLanguageBanner({
   className,
 }: HostLanguageBannerProps) {
   return (
-    <div className={joinClassName("dui-host-banner", className)}>
+    <div className={joinClassNames("dui-host-banner", className)}>
       <Banner
         variant={BannerVariant.Danger}
         role="alert"
@@ -636,7 +633,7 @@ export function AppMainSkeleton({
 }: AppMainSkeletonProps) {
   return (
     <div
-      className={joinClassName("dui-shell-skeleton-main", className)}
+      className={joinClassNames("dui-shell-skeleton-main", className)}
       role="status"
       aria-busy="true"
       aria-label={label}
@@ -673,7 +670,7 @@ export function AppShellSkeleton({
 }: AppShellSkeletonProps) {
   return (
     <div
-      className={joinClassName(
+      className={joinClassNames(
         sidebar
           ? "dui-app-body dui-shell-skeleton"
           : "dui-app-main dui-app-main-standalone dui-shell-skeleton",
@@ -719,7 +716,7 @@ export function AppSidebarGroup({
   className,
 }: AppSidebarGroupProps) {
   return (
-    <div className={joinClassName("dui-sidebar-group", className)}>
+    <div className={joinClassNames("dui-sidebar-group", className)}>
       {label ? <p className="dui-sidebar-group-label">{label}</p> : null}
       <ul className="dui-sidebar-list" role="list">
         {children}
@@ -762,7 +759,7 @@ export function AppShell({
   const drawerEnabled = Boolean(existingNav) || shouldWrapWithNav;
   const content = (
     <div
-      className={joinClassName("dui-app-shell", className)}
+      className={joinClassNames("dui-app-shell", className)}
       data-mobile-nav={drawerEnabled ? "drawer" : undefined}
     >
       {topBar}
