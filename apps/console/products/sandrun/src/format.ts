@@ -283,17 +283,6 @@ export const WARM_RUNNER_STATES: ReadonlySet<RunnerState> = new Set([
   RunnerState.WAITING_FOR_WORK,
 ]);
 
-/** Compares timestamps at nanosecond precision, treating a missing time as the epoch. */
-export function compareTimestamps(
-  a: Timestamp | undefined,
-  b: Timestamp | undefined,
-): number {
-  return (
-    Number((a?.seconds ?? 0n) - (b?.seconds ?? 0n)) ||
-    (a?.nanos ?? 0) - (b?.nanos ?? 0)
-  );
-}
-
 export function formatTime(ts: Timestamp | undefined, lang: string): string {
   if (ts === undefined) return "—";
   return timestampDate(ts).toLocaleString(lang, {
