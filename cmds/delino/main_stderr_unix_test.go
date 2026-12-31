@@ -54,7 +54,6 @@ func TestCLISecretWithStderrPipe(t *testing.T) {
 			defer cancel()
 
 			var stderr bytes.Buffer
-			var closeStderrReader func() error
 			cmd := exec.CommandContext(ctx, binary)
 			cmd.Stderr = &stderr
 			if tc.brokenStderr {
@@ -62,10 +61,16 @@ func TestCLISecretWithStderrPipe(t *testing.T) {
 				if err != nil {
 					t.Fatalf("create stderr pipe: %v", err)
 				}
-				defer reader.Close()
 				defer writer.Close()
+				// Close the read end before the CLI starts. Other tests in this
+				// package run in parallel and fork children. A child forked while
+				// this read end is open inherits it until it calls exec, so a
+				// close that happens after the fork does not fail the CLI's
+				// stderr write while such a child is between fork and exec.
+				if err := reader.Close(); err != nil {
+					t.Fatalf("close stderr reader: %v", err)
+				}
 				cmd.Stderr = writer
-				closeStderrReader = reader.Close
 			}
 
 			var calls atomic.Int32
@@ -73,13 +78,6 @@ func TestCLISecretWithStderrPipe(t *testing.T) {
 				func(_ context.Context, req *connect.Request[ownsandv1.CreateApiKeyRequest]) (*connect.Response[ownsandv1.CreateApiKeyResponse], error) {
 					if calls.Add(1) != 1 || req.Msg.GetOrganizationId() != orgID || req.Msg.GetName() != name || req.Header().Get("Authorization") != "Bearer "+token {
 						return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("unexpected create request"))
-					}
-					// Close the read end after the request arrives and before sending the secret.
-					if closeStderrReader != nil {
-						if err := closeStderrReader(); err != nil {
-							t.Errorf("close stderr reader: %v", err)
-							return nil, connect.NewError(connect.CodeInternal, err)
-						}
 					}
 					return connect.NewResponse(&ownsandv1.CreateApiKeyResponse{
 						ApiKey: &ownsandv1.ApiKey{
