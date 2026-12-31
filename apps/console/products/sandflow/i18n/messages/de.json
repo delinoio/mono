@@ -89,7 +89,14 @@
   "loading": "Wird geladen…",
   "failed": "Ein Fehler ist aufgetreten. Versuchen Sie es erneut.",
   "resolve": "Ergebnis eingeben",
-  "resolveHint": "Fahren Sie mit Ihrem Ergebnis fort, ohne die Arbeit zu wiederholen. Geben Sie bei Agenten den Text ein und lassen Sie sessionId leer.",
+  "resolveHint": "Fahren Sie mit Ihrem Ergebnis fort, ohne die Arbeit zu wiederholen. Geben Sie bei Agenten den Text ein und lassen Sie sessionId leer. Setzen Sie bei Befehlen exitCode auf 0 und geben Sie stdout und stderr als Zeichenketten an.",
   "resolveResult": "Ergebnis (JSON, ≤ 64 KiB)",
+  "resolveTooLarge": "Das Ergebnis ist in UTF-8 länger als 65.536 Byte. Kürzen Sie es und versuchen Sie es erneut.",
+  "resolveCommandShape": "Ein Befehlsergebnis darf nur exitCode, stdout und stderr enthalten.",
+  "resolveCommandExitCode": "Ein Befehlsergebnis erfordert exitCode 0. Der angegebene exitCode ist {exitCode}.",
+  "resolveCommandFields": "Ein Befehlsergebnis erfordert stdout und stderr als Zeichenketten.",
+  "resolveAgentShape": "Ein Agent-Ergebnis darf nur sessionId und text enthalten.",
+  "resolveAgentSessionId": "Ein Agent-Ergebnis erfordert eine leere sessionId.",
+  "resolveAgentText": "Ein Agent-Ergebnis erfordert einen nicht leeren text.",
   "close": "Schließen"
 }

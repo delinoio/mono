@@ -89,7 +89,14 @@
   "loading": "読み込み中…",
   "failed": "エラーが発生しました。もう一度お試しください。",
   "resolve": "結果を入力",
-  "resolveHint": "作業を繰り返さずに入力した結果で続行します。エージェントの場合はテキストを入力し、sessionId は空のままにしてください。",
+  "resolveHint": "作業を繰り返さずに入力した結果で続行します。エージェントの場合はテキストを入力し、sessionId は空のままにしてください。コマンドの場合は exitCode を 0 にし、stdout と stderr を文字列で指定してください。",
   "resolveResult": "結果（JSON、≤ 64 KiB）",
+  "resolveTooLarge": "結果が UTF-8 で 65,536 バイトを超えています。短くしてから再試行してください。",
+  "resolveCommandShape": "コマンドの結果には exitCode、stdout、stderr のみを含める必要があります。",
+  "resolveCommandExitCode": "コマンドの結果には exitCode 0 が必要です。指定された exitCode は {exitCode} です。",
+  "resolveCommandFields": "コマンドの結果には文字列の stdout と stderr が必要です。",
+  "resolveAgentShape": "エージェントの結果には sessionId と text のみを含める必要があります。",
+  "resolveAgentSessionId": "エージェントの結果には空の sessionId が必要です。",
+  "resolveAgentText": "エージェントの結果には空でない text が必要です。",
   "close": "閉じる"
 }
