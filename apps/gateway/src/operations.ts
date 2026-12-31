@@ -765,18 +765,29 @@ export function canAccess(action: Action, directory: Directory) {
   }
 }
 
+/** A local input failure that identifies the form field it came from. */
+export class FormInputError extends Error {
+  constructor(
+    message: string,
+    readonly field: string,
+  ) {
+    super(message);
+  }
+}
+
 export function inputFor(op: Operation, form: FormData): Values {
   const data: Values = {};
   for (const [field, label, type] of op.fields) {
     const raw = form.get(field);
     if (typeof raw !== "string" && raw !== null)
-      throw Error(t("form.check", { label: t(label) }));
+      throw new FormInputError(t("form.check", { label: t(label) }), field);
     const value =
       type === "password" || (op === operations.estimate && field === "Text")
         ? raw
         : raw?.trim();
     if (!value && field.endsWith("?")) continue;
-    if (!value) throw Error(t("form.check", { label: t(label) }));
+    if (!value)
+      throw new FormInputError(t("form.check", { label: t(label) }), field);
     const key = field.replace(/\?$/, "");
     switch (type) {
       case "date":
@@ -785,14 +796,20 @@ export function inputFor(op: Operation, form: FormData): Values {
       case "number": {
         const n = Number(value);
         if (!Number.isSafeInteger(n) || n < 0 || (key === "Context" && n === 0))
-          throw Error(t("form.enterAWholeNumberFor", { label: t(label) }));
+          throw new FormInputError(
+            t("form.enterAWholeNumberFor", { label: t(label) }),
+            field,
+          );
         data[key] = n;
         break;
       }
       case "list": {
         const parts = value.split(",").map((part) => part.trim());
         if (parts.includes(""))
-          throw Error(t("form.removeEmptyEntriesIn", { label: t(label) }));
+          throw new FormInputError(
+            t("form.removeEmptyEntriesIn", { label: t(label) }),
+            field,
+          );
         data[key] = parts;
         break;
       }
@@ -800,7 +817,10 @@ export function inputFor(op: Operation, form: FormData): Values {
         try {
           data[key] = JSON.parse(value);
         } catch {
-          throw Error(t("form.checkTheJsonIn", { label: t(label) }));
+          throw new FormInputError(
+            t("form.checkTheJsonIn", { label: t(label) }),
+            field,
+          );
         }
         break;
       case "check":

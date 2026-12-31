@@ -24,6 +24,7 @@ import {
   confirmationAction,
   execute,
   friendly,
+  FormInputError,
   inputFor,
   getHost,
   helpOf,
@@ -134,6 +135,14 @@ function isWide(view: DialogView) {
   return false;
 }
 
+// A validation alert above the footer can push a focused submit button out of
+// view, so keep focus on the field that failed validation.
+function focusInvalidField(form: HTMLFormElement, error: unknown) {
+  if (!(error instanceof FormInputError)) return;
+  const target = form.elements.namedItem(error.field);
+  if (target instanceof HTMLElement) target.focus();
+}
+
 function Input({
   field: [key, label, kind = "text", preset],
   initial,
@@ -241,8 +250,9 @@ function CredentialForm({
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     setLocalError("");
+    const form = event.currentTarget;
     try {
-      const formData = new FormData(event.currentTarget);
+      const formData = new FormData(form);
       if (sourceMode === "secret") formData.delete("Ref?");
       else formData.delete("Secret?");
       if (rotation) {
@@ -259,6 +269,7 @@ function CredentialForm({
           ? error.message
           : t("credentialForm.checkYourInput"),
       );
+      focusInvalidField(form, error);
     }
   }
 
@@ -710,8 +721,9 @@ export function OperationDialog({
     event.preventDefault();
     if (!("action" in view)) return;
     const op = operationFor(view.action);
+    const formElement = event.currentTarget;
     try {
-      const form = new FormData(event.currentTarget);
+      const form = new FormData(formElement);
       const params = inputFor(op, form);
       if (
         (view.action === "team.create" || view.action === "workspace.create") &&
@@ -736,6 +748,7 @@ export function OperationDialog({
       setNotice(
         error instanceof Error ? error.message : t("dialog.checkYourInput"),
       );
+      focusInvalidField(formElement, error);
     }
   }
 
