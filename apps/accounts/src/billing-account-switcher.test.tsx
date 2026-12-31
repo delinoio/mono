@@ -14,12 +14,14 @@ import {
   fireEvent,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import {
   ACCOUNT_ID,
   addBillingAccounts,
   createFakeApi,
 } from "./testing/fake-api.ts";
+import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import { HEAVY_LIST_WAIT_MS } from "./testing/list-rows.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
@@ -220,6 +222,89 @@ describe("billing account switcher", () => {
     ).toBeTruthy();
   });
 
+  test("keeps the loaded accounts and retries when an open switcher refresh fails", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 1);
+    const [alpha, beta] = [...api.accounts.values()];
+    alpha!.name = "Alpha";
+    beta!.name = "Beta";
+
+    renderApp(`/billing/${ACCOUNT_ID}/settings`, { api });
+    const nameField = await screen.findByRole("textbox", {
+      name: "Billing account name",
+    });
+    const pending = deferNextCall(api, "UpdateBillingAccount");
+    try {
+      await act(async () => {
+        fireEvent.input(nameField, { target: { value: "Renamed" } });
+      });
+      await click(
+        within(nameField.closest("form")!).getByRole("button", {
+          name: "Save",
+        }),
+      );
+      expect(
+        api.calls.filter((call) => call.method === "UpdateBillingAccount"),
+      ).toHaveLength(1);
+
+      // Open the switcher while the rename is still pending, so its first
+      // list read returns the names from before the rename.
+      await click(
+        screen.getByRole("button", { name: /, Switch billing account$/ }),
+      );
+      const menuItem = (text: string) =>
+        screen.queryByText(text, { selector: '[role="menuitem"]' });
+      expect(
+        await screen.findByText("Alpha", {
+          selector: '[role="menuitem"]',
+        }),
+      ).toBeTruthy();
+      expect(menuItem("Beta")).toBeTruthy();
+
+      // The rename completes, its account read returns the new name, and
+      // only the open switcher's list refresh fails.
+      api.failNext.set(
+        "ListBillingAccounts",
+        new ConnectError("internal error", Code.Internal),
+      );
+      await act(async () => pending.release());
+      await waitFor(() =>
+        expect(
+          api.calls.filter((call) => call.method === "ListBillingAccounts"),
+        ).toHaveLength(2),
+      );
+      expect(
+        await screen.findByRole("button", {
+          name: /Renamed, Switch billing account$/,
+        }),
+      ).toBeTruthy();
+
+      expect(
+        await screen.findByText("Something went wrong. Try again.", {
+          selector: '[role="menuitem"]',
+        }),
+      ).toBeTruthy();
+      expect(menuItem("Try again")).toBeTruthy();
+      expect(menuItem("Alpha")).toBeTruthy();
+      expect(menuItem("Beta")).toBeTruthy();
+
+      await click(menuItem("Try again")!);
+      expect(
+        await screen.findByText("Renamed", {
+          selector: '[role="menuitem"]',
+        }),
+      ).toBeTruthy();
+      expect(menuItem("Alpha")).toBeNull();
+      expect(menuItem("Try again")).toBeNull();
+      expect(menuItem("Something went wrong. Try again.")).toBeNull();
+      expect(
+        api.calls.filter((call) => call.method === "ListBillingAccounts"),
+      ).toHaveLength(3);
+    } finally {
+      pending.release();
+    }
+  });
+
   test("reads the list again when reopened after 30 seconds", async () => {
     rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
     const api = createFakeApi();
@@ -263,6 +348,51 @@ describe("billing account switcher", () => {
     await act(async () => release());
     expect(
       await screen.findByText("Renamed QA Café", {
+        selector: '[role="menuitem"]',
+      }),
+    ).toBeTruthy();
+  });
+
+  test("offers sign-in when an open switcher refresh fails with Unauthenticated", async () => {
+    rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    const api = createFakeApi();
+    addBillingAccounts(api, 1);
+    const secondAccount = [...api.accounts.values()].at(-1)!;
+
+    renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
+    const trigger = screen.getByRole("button", {
+      name: /, Switch billing account$/,
+    });
+    await click(trigger);
+    expect(
+      await screen.findByText(secondAccount.name, {
+        selector: '[role="menuitem"]',
+      }),
+    ).toBeTruthy();
+    await click(trigger);
+
+    rs.setSystemTime(Date.now() + 31_000);
+    api.failNext.set(
+      "ListBillingAccounts",
+      new ConnectError("token expired", Code.Unauthenticated),
+    );
+    await click(trigger);
+    expect(
+      await screen.findByText("Your session ended. Sign in again.", {
+        selector: '[role="menuitem"]',
+      }),
+    ).toBeTruthy();
+    expect(
+      await screen.findByText("Sign in with Delino", {
+        selector: '[role="menuitem"]',
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("Try again", { selector: '[role="menuitem"]' }),
+    ).toBeNull();
+    expect(
+      screen.getByText(secondAccount.name, {
         selector: '[role="menuitem"]',
       }),
     ).toBeTruthy();
