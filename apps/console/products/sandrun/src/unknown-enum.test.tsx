@@ -364,6 +364,10 @@ describe.each(LANGUAGES)(
     test("labels the Overview queue and devices", async () => {
       await renderConsole(`/orgs/${MOCK_IDS.acme}`, lang, {
         watchQueue(response: MessageShape<typeof WatchQueueResponseSchema>) {
+          if (response.event.case === "runner") {
+            response.event.value.state = NEWER as RunnerState;
+            return;
+          }
           if (response.event.case !== "request") return;
           response.event.value.kind = NEWER as WorkloadKind;
           response.event.value.priority = NEWER as Priority;

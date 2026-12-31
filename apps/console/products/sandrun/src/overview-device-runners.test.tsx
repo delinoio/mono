@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { MessageInitShape } from "@bufbuild/protobuf";
+import { createRouterTransport, type Transport } from "@connectrpc/connect";
+import {
+  DeviceState,
+  RunnerState,
+  WorkloadKind,
+} from "@delino/sandrun-protos/v1/common_pb";
+import {
+  type WatchQueueResponseSchema,
+  WorkService,
+} from "@delino/sandrun-protos/v1/work_pb";
+import { afterEach, expect, test } from "@rstest/core";
+import { QueryClient } from "@tanstack/react-query";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { Console } from "./App.tsx";
+import { type Auth, AuthContextProvider } from "./auth.tsx";
+import { AuthMode } from "./config.ts";
+import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
+
+const config = {
+  apiOrigin: "https://api.test",
+  authMode: AuthMode.Mock,
+  logto: undefined,
+};
+
+const queryClients = new Set<QueryClient>();
+
+afterEach(async () => {
+  cleanup();
+  const clients = [...queryClients];
+  queryClients.clear();
+  for (const queryClient of clients) {
+    await queryClient.cancelQueries();
+    queryClient.clear();
+  }
+});
+
+function renderConsole(path: string, transport: Transport) {
+  window.history.replaceState(null, "", path);
+  const auth: Auth = {
+    isLoading: false,
+    isAuthenticated: true,
+    userId: MOCK_USER,
+    signIn: async () => {},
+    signInFailed: false,
+    signOut: async () => {},
+    signOutFailed: false,
+    getAccessToken: async () => "token",
+  };
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+  queryClients.add(queryClient);
+  render(
+    <AuthContextProvider value={auth}>
+      <Console
+        config={config}
+        transport={transport}
+        queryClient={queryClient}
+      />
+    </AuthContextProvider>,
+  );
+}
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+function untilAbort(signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) resolve();
+    else signal.addEventListener("abort", () => resolve(), { once: true });
+  });
+}
+
+test("updates device runner counts from the live runner summary", async () => {
+  const busy = deferred();
+  const warm = deferred();
+  const ended = deferred();
+  const queue = createRouterTransport((routes) => {
+    routes.service(WorkService, {
+      getCapacity: () => ({
+        devices: [
+          {
+            ownsandDeviceId: MOCK_IDS.linuxDevice,
+            name: "build-box",
+            state: DeviceState.ONLINE,
+            hostOs: "linux",
+            arch: "amd64",
+            limits: {
+              vcpuCount: 16,
+              memoryMib: 65536n,
+              diskGib: 1000n,
+              vcpuOvercommitPercent: 100,
+            },
+            effectiveVcpuLimit: 16n,
+            allocation: { vcpuCount: 0n, memoryMib: 0n, diskGib: 0n },
+            runners: [],
+          },
+        ],
+      }),
+      async *watchQueue(
+        _request,
+        { signal },
+      ): AsyncGenerator<MessageInitShape<typeof WatchQueueResponseSchema>> {
+        yield { event: { case: "snapshotComplete", value: {} } };
+        const runner = (state: RunnerState) => ({
+          runnerId: "0193b000-0000-7000-8000-0000000000c1",
+          runnerProfileId: MOCK_IDS.linuxProfile,
+          kind: WorkloadKind.GITHUB_JOB,
+          state,
+          ownsandDeviceId: MOCK_IDS.linuxDevice,
+        });
+        for (const [step, state] of [
+          [busy, RunnerState.BUSY],
+          [warm, RunnerState.WARM],
+          [ended, RunnerState.DELETED],
+        ] as const) {
+          await Promise.race([step.promise, untilAbort(signal)]);
+          if (signal.aborted) return;
+          yield { event: { case: "runner", value: runner(state) } };
+        }
+        await untilAbort(signal);
+      },
+    });
+  });
+  const mock = createMockTransport();
+  const transport: Transport = {
+    ...mock,
+    unary: (method, ...rest) =>
+      (method.name === "GetCapacity" ? queue : mock).unary(method, ...rest),
+    stream: (method, ...rest) =>
+      (method.name === "WatchQueue" ? queue : mock).stream(method, ...rest),
+  };
+  renderConsole(`/orgs/${MOCK_IDS.acme}`, transport);
+
+  const table = await screen.findByRole("table", { name: "Devices" });
+  const deviceRow = within(table).getByText("build-box").closest("tr");
+  expect(deviceRow).not.toBeNull();
+  const runnerCell = () => within(deviceRow!).getAllByRole("cell").at(-1)!;
+  const busyCard = () =>
+    screen.getByRole("button", { name: /Busy runners/ }).textContent;
+  expect(runnerCell().textContent).toBe("0");
+  expect(busyCard()).toBe("Busy runners0");
+
+  busy.resolve();
+  await waitFor(() => expect(runnerCell().textContent).toBe("1 (Busy 1)"));
+  expect(busyCard()).toBe("Busy runners1");
+
+  warm.resolve();
+  await waitFor(() => expect(runnerCell().textContent).toBe("1 (Warm 1)"));
+  expect(busyCard()).toBe("Busy runners0");
+
+  ended.resolve();
+  await waitFor(() => expect(runnerCell().textContent).toBe("0"));
+});
