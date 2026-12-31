@@ -4,7 +4,11 @@ import {
   createConnectQueryKey,
   useInfiniteQuery,
 } from "@connectrpc/connect-query";
-import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
+import {
+  type AuditEvent,
+  AuditService,
+  type ListAuditEventsResponse,
+} from "@delino/sandrun-protos/v1/audit_pb";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { PAGE_SIZE } from "../api.ts";
@@ -80,6 +84,21 @@ function ActorVia({
   );
 }
 
+/** Lists each loaded audit event once, at its first position. */
+function auditEventsById(
+  data: { pages: readonly ListAuditEventsResponse[] } | undefined,
+) {
+  const events = new Map<string, AuditEvent>();
+  for (const page of data?.pages ?? []) {
+    for (const event of page.events) {
+      if (!events.has(event.auditEventId)) {
+        events.set(event.auditEventId, event);
+      }
+    }
+  }
+  return [...events.values()];
+}
+
 /** Route `audit`: audit events of the organization, newest first. */
 export function AuditPage() {
   const { lang, t } = useI18n();
@@ -94,7 +113,11 @@ export function AuditPage() {
   const input = { organizationId, pageSize: PAGE_SIZE, pageToken: "" };
   const list = useInfiniteQuery(AuditService.method.listAuditEvents, input, {
     pageParamKey: "pageToken",
-    getNextPageParam: (last) => last.nextPageToken || undefined,
+    // A repeated cursor cannot advance the list, so stop offering Show more.
+    getNextPageParam: (last, _pages, _lastPageParam, pageParams) => {
+      const next = last.nextPageToken;
+      return next !== "" && !pageParams.includes(next) ? next : undefined;
+    },
     // A failed continuation keeps its loaded rows and Start over until the
     // person acts. An automatic refresh would restart at the first page.
     refetchOnMount: refetchUnlessContinuationFailed,
@@ -121,7 +144,7 @@ export function AuditPage() {
       />
       <QueryBoundary query={list} loading={t("audit.loading")}>
         {(data) => {
-          const events = data.pages.flatMap((p) => p.events);
+          const events = auditEventsById(data);
           return events.length === 0 ? (
             <Empty title={t("audit.empty")} />
           ) : mobileCards ? (
