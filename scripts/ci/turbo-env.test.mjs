@@ -228,6 +228,7 @@ const expectedPassThroughEnv = {
     "METRICS_ADDR",
     "NO_PROXY",
     "OTEL_*",
+    "OWNSAND_API_URL",
     "POSTHOG_API_KEY",
     "POSTHOG_HOST",
     "R2_ACCESS_KEY_ID",
