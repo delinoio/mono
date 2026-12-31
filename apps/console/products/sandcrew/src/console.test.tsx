@@ -8047,6 +8047,87 @@ describe("settings", () => {
       MOCK_IDS.macosProfile,
     ]);
     expect(await screen.findByText("Settings saved")).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("checkbox", {
+          name: `Missing profile ${MOCK_IDS.deletedProfile}`,
+        }),
+      ).toBeNull(),
+    );
+  });
+
+  test("restores a cleared missing runner profile before saving", async () => {
+    const { transport, calls } = recording(
+      createMockTransport({ agentStepMs: 5 }),
+    );
+    renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    const name = `Missing profile ${MOCK_IDS.deletedProfile}`;
+    const missing = await screen.findByRole("checkbox", { name });
+    expect(missing.getAttribute("aria-checked")).toBe("true");
+    await choose(
+      screen.getByRole("combobox", { name: "Paused-session retention" }),
+      "Unlimited",
+    );
+    await click(missing);
+    const cleared = screen.getByRole("checkbox", { name });
+    expect(cleared.getAttribute("aria-checked")).toBe("false");
+    expect(
+      cleared.getAttribute("aria-disabled") ??
+        String((cleared as HTMLButtonElement).disabled),
+    ).toBe("false");
+    await click(cleared);
+    expect(
+      screen.getByRole("checkbox", { name }).getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(
+      screen.getByRole("combobox", { name: "Paused-session retention" })
+        .textContent,
+    ).toContain("Unlimited");
+    await click(screen.getByRole("button", { name: "Save settings" }));
+    const update = calls.find((c) => c.method === "UpdateOrganizationSettings")!
+      .input as { updateMask: { paths: string[] } };
+    expect(update.updateMask.paths).toEqual(["paused_session_retention"]);
+  });
+
+  test("restores a cleared ineligible runner profile before saving", async () => {
+    const { transport, calls } = recording(
+      createMockTransport({
+        agentStepMs: 5,
+        adminAllowedRunnerProfile: () => MOCK_IDS.windowsProfile,
+      }),
+    );
+    renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    const windows = await screen.findByRole("checkbox", {
+      name: "Windows 4 vCPU",
+    });
+    expect(windows.getAttribute("aria-checked")).toBe("true");
+    await choose(
+      screen.getByRole("combobox", { name: "Paused-session retention" }),
+      "Unlimited",
+    );
+    await click(windows);
+    const cleared = screen.getByRole("checkbox", {
+      name: "Windows 4 vCPU",
+    });
+    expect(cleared.getAttribute("aria-checked")).toBe("false");
+    expect(
+      cleared.getAttribute("aria-disabled") ??
+        String((cleared as HTMLButtonElement).disabled),
+    ).toBe("false");
+    await click(cleared);
+    expect(
+      screen
+        .getByRole("checkbox", { name: "Windows 4 vCPU" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(
+      screen.getByRole("combobox", { name: "Paused-session retention" })
+        .textContent,
+    ).toContain("Unlimited");
+    await click(screen.getByRole("button", { name: "Save settings" }));
+    const update = calls.find((c) => c.method === "UpdateOrganizationSettings")!
+      .input as { updateMask: { paths: string[] } };
+    expect(update.updateMask.paths).toEqual(["paused_session_retention"]);
   });
 
   test("keeps a profile that another admin allowed while the list has unsaved edits", async () => {

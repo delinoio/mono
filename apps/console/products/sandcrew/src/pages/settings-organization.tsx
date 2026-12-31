@@ -447,6 +447,7 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
           {(list) => (
             <ProfileChoices
               profiles={list}
+              saved={saved.allowedRunnerProfileIds}
               allowed={draft.allowedRunnerProfileIds}
               onToggle={toggleProfile}
               disabled={saving}
@@ -558,11 +559,13 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
 
 function ProfileChoices({
   profiles,
+  saved,
   allowed,
   onToggle,
   disabled,
 }: {
   profiles: readonly RunnerProfile[];
+  saved: readonly string[];
   allowed: readonly string[];
   onToggle: (id: string, on: boolean) => void;
   disabled: boolean;
@@ -570,7 +573,12 @@ function ProfileChoices({
   const i18n = useI18n();
   const { t, lang } = i18n;
   const known = new Set(profiles.map((p) => p.runnerProfileId));
-  const missing = allowed.filter((id) => !known.has(id));
+  const savedIds = new Set(saved);
+  // A cleared missing profile stays visible until the removal is saved, so the
+  // user can restore it.
+  const missing = [...new Set([...saved, ...allowed])].filter(
+    (id) => !known.has(id),
+  );
   if (profiles.length === 0 && missing.length === 0) {
     return <p className="muted">{t("orgSettings.noProfiles")}</p>;
   }
@@ -595,8 +603,12 @@ function ProfileChoices({
                   })
             }
             checked={checked}
-            // A profile that is not selectable can still be removed.
-            disabled={disabled || (!p.selectable && !checked)}
+            // A profile that is not selectable can still be removed, and an
+            // unsaved removal can be restored.
+            disabled={
+              disabled ||
+              (!p.selectable && !checked && !savedIds.has(p.runnerProfileId))
+            }
             onCheckedChange={(on) => onToggle(p.runnerProfileId, on === true)}
           />
         );
@@ -606,7 +618,7 @@ function ProfileChoices({
           key={id}
           label={t("orgSettings.missingProfile", { id })}
           description={t("orgSettings.missingProfileHelp")}
-          checked
+          checked={allowed.includes(id)}
           disabled={disabled}
           onCheckedChange={(on) => onToggle(id, on === true)}
         />
