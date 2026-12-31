@@ -692,6 +692,10 @@ export function Directory({
     : isSettings
       ? t(rest[0] as "members" | "permissions" | "billing")
       : (selected?.name ?? t("products"));
+  // A missing path under an accessible product keeps its switcher, so the
+  // current product reselects its root from there.
+  const selectedProduct =
+    selected && access(membership, selected.product) ? selected : undefined;
 
   return (
     <>
@@ -703,6 +707,7 @@ export function Directory({
           <ConsoleTopBar
             organizations={directory.data}
             currentOrg={org}
+            selectedProduct={selectedProduct}
             onCreateOrganization={() => setCreateOpen(true)}
             showAccountActions={Boolean(onSignOut)}
             onSignOut={onSignOut}
