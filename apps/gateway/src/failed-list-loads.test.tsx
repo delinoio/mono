@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { Console } from "./console";
 import { source } from "./i18n";
@@ -23,8 +24,9 @@ afterEach(() => {
 /**
  * Signs in as an owner on `route` and returns the requests for `action`.
  * An `Error` reply fails the request, and a `Response` or `Promise` reply is
- * returned directly so the test can keep a request pending. Each entry of
- * `later` answers one later request, and the last reply repeats.
+ * returned directly so the test can keep a request pending. A function reply
+ * receives the request input. Each entry of `later` answers one later
+ * request, and the last reply repeats.
  */
 function openConsole(
   route: string,
@@ -47,6 +49,7 @@ function openConsole(
       Permissions: { w: ["manage_keys", "manage", "view"] },
     },
     "config.get": {},
+    "provider.list": [],
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const request = JSON.parse(String(options?.body));
@@ -56,7 +59,11 @@ function openConsole(
       });
     }
     requests.push(JSON.parse(request.inputJson));
-    const result = replies.length > 1 ? replies.shift() : replies[0];
+    const chosen = replies.length > 1 ? replies.shift() : replies[0];
+    const result =
+      typeof chosen === "function"
+        ? chosen(requests[requests.length - 1]!)
+        : chosen;
     if (result instanceof Promise) return result;
     if (result instanceof Response) return result.clone();
     if (result instanceof Error) {
@@ -297,4 +304,74 @@ test("a pending preset search hides earlier matches until the new search settles
   expect(await screen.findByText(noPresets)).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(requests).toEqual([{}, { Query: "beta" }, { Query: "beta" }]);
+});
+
+test("reopening the Preset catalog retries a failed search with the visible query", async () => {
+  const alpha = { ID: "alpha", Name: "Alpha" };
+  const beta = { ID: "beta", Name: "Beta" };
+  let initialFailed = false;
+  let betaFailed = false;
+  const requests = openConsole(
+    "providers/presets",
+    "catalog.search",
+    (request: Values) => {
+      if (request.Query === undefined) {
+        if (!initialFailed) {
+          initialFailed = true;
+          return new Error("initial failure");
+        }
+        return [alpha, beta];
+      }
+      if (request.Query === "beta") {
+        if (!betaFailed) {
+          betaFailed = true;
+          return new Error("beta failure");
+        }
+        return [beta];
+      }
+      return [];
+    },
+  );
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Request failed.",
+  );
+
+  fireEvent.change(
+    screen.getByRole("searchbox", { name: "Search provider presets" }),
+    { target: { value: "beta" } },
+  );
+  searchPresets();
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Find presets" })).toBeTruthy(),
+  );
+  expect(screen.getByRole("alert").textContent).toContain("Request failed.");
+  expect(requests).toEqual([{}, { Query: "beta" }]);
+
+  selectTab("Configured (0)");
+  selectTab("Preset catalog");
+  await waitFor(() =>
+    expect(requests).toEqual([{}, { Query: "beta" }, { Query: "beta" }]),
+  );
+  expect(await screen.findByText("Beta")).toBeTruthy();
+  expect(screen.queryByText("Alpha")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  const input = screen.getByRole("searchbox", {
+    name: "Search provider presets",
+  }) as HTMLInputElement;
+  expect(input.value).toBe("beta");
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Find presets" })).toBeTruthy(),
+  );
+
+  fireEvent.submit(input.closest("form")!);
+  await waitFor(() =>
+    expect(requests).toEqual([
+      {},
+      { Query: "beta" },
+      { Query: "beta" },
+      { Query: "beta" },
+    ]),
+  );
+  expect(await screen.findByText("Beta")).toBeTruthy();
+  expect(screen.queryByText("Alpha")).toBeNull();
 });

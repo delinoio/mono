@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState, type SubmitEvent } from "react";
+import { useEffect, useEffectEvent, useState, type SubmitEvent } from "react";
 import {
   asArray,
   asRecord,
@@ -70,7 +70,7 @@ export function ProvidersPage({
   const presets =
     presetResult && "presets" in presetResult ? presetResult.presets : null;
 
-  async function searchPresets(query = presetQuery) {
+  async function searchPresets(query: string) {
     // A new search must not expose the earlier query's matches or setup actions.
     setPresetResult(null);
     setPresetBusy(true);
@@ -96,10 +96,16 @@ export function ProvidersPage({
     { id: "presets", label: t("providers.presetCatalog") },
   ]);
 
+  // Open the catalog lazily and retry a failed search on return with the
+  // query visible in the search field.
+  const searchOnOpen = useEffectEvent(() => {
+    if (tab !== "presets" || presetBusy) return;
+    if (presetResult !== null && "presets" in presetResult) return;
+    void searchPresets(presetQuery);
+  });
+
   useEffect(() => {
-    if (tab === "presets" && presetResult === null && !presetBusy) {
-      void searchPresets("");
-    }
+    searchOnOpen();
   }, [tab]);
 
   const realCount = rows.filter((p) => !p.Mock && !p.Local).length;
