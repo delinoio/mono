@@ -641,6 +641,7 @@
   "policyForm.enterAWholeNumberFor": "Informe um número inteiro em {field}.",
   "policyForm.enterAJsonObjectFor": "Insira um objeto JSON válido em “{label}”.",
   "policyForm.enterSafeIntegersIn": "Insira números inteiros de até {max} em “{label}”.",
+  "policyForm.limitCannotBeDisplayed": "O valor de {field} não pode ser exibido no modo Guiado.",
   "policyForm.virtualKeyIdOptionalBlank": "ID da chave virtual (opcional — em branco para a política do espaço de trabalho)",
   "policyForm.leaveBlankForWorkspaceDefault": "Deixe em branco para o padrão do espaço de trabalho",
   "policyForm.policyEditorMode": "Modo do editor de políticas",

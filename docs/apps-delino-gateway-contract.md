@@ -103,6 +103,8 @@ When a route targets an account pool, hide earlier validation feedback and its r
 
 An incomplete or fractional guided numeric limit keeps Guided open with a localized whole-number error and removes nothing; only an intentionally empty guided input removes its limit.
 
+A limit value in Limits JSON that a guided number field cannot show keeps the Advanced JSON editor open with the typed JSON intact and a localized error that names the field.
+
 After a replacement fails, the form shows the error for the current target. Selecting a different virtual key or returning to the workspace policy clears the previous error and its request ID.
 
 On Policies, the **Queue & priority** card shows whether requests can queue (`Queue.Enabled`) in both the workspace and the virtual key scope. It shows `Enabled` as a success badge only when `Queue.Enabled` is `true`, and `Disabled` otherwise, including when the field is missing, so a disabled queue with stored depth or wait values is distinct from an enabled queue. The card also shows the queue depth (`Queue.Depth`) and the maximum wait (`Queue.MaxWaitSeconds`) that `policy.get` returns. A zero or missing value shows `Default`.

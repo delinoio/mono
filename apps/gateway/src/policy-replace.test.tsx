@@ -482,6 +482,42 @@ test("an edit that the other mode cannot show keeps the mode open", async () => 
   expect(form.sent).toEqual([]);
 });
 
+test.each([
+  ['{"RPM":"a"}', "RPM"],
+  ['{"RPM":"60"}', "RPM"],
+  ['{"Budget":true}', "Budget"],
+  ['{"Concurrency":[]}', "Concurrency"],
+  ['{"Requests":{}}', "Requests"],
+  ['{"Tokens":""}', "Tokens"],
+])(
+  "a limit that %s cannot display keeps the JSON editor open",
+  async (json, field) => {
+    const stored = record({
+      Limits: { ...(record().Limits as Values), RPM: 300 },
+    });
+    const form = await openForm({ workspace: stored });
+    form.mode("Advanced JSON");
+    form.type("Limits (JSON)", json);
+    form.mode("Guided");
+    expect(form.alert()).toBe(
+      `The value of ${field} cannot be displayed in Guided mode.`,
+    );
+    expect(
+      form.dialog
+        .getByRole("button", { name: "Guided" })
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
+    expect(form.field("Limits (JSON)").value).toBe(json);
+    expect(form.dialog.queryByLabelText("Requests / min (RPM)")).toBeNull();
+    expect(form.sent).toEqual([]);
+
+    form.type("Limits (JSON)", '{"RPM":300}');
+    form.mode("Guided");
+    expect(form.alert()).toBeUndefined();
+    expect(form.field("Requests / min (RPM)").value).toBe("300");
+  },
+);
+
 test("invalid JSON names its field in the selected language", async () => {
   const form = await openForm({ workspace: record() });
   const confirm = () => {

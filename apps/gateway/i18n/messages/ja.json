@@ -641,6 +641,7 @@
   "policyForm.enterAWholeNumberFor": "{field}には整数を入力してください。",
   "policyForm.enterAJsonObjectFor": "「{label}」に有効なJSONオブジェクトを入力してください。",
   "policyForm.enterSafeIntegersIn": "「{label}」には {max} 以下の整数を入力してください。",
+  "policyForm.limitCannotBeDisplayed": "「{field}」の値はガイド形式では表示できません。",
   "policyForm.virtualKeyIdOptionalBlank": "仮想キーID (任意。ワークスペースのポリシーの場合は空欄)",
   "policyForm.leaveBlankForWorkspaceDefault": "ワークスペースのデフォルトの場合は空欄",
   "policyForm.policyEditorMode": "ポリシーエディターのモード",
