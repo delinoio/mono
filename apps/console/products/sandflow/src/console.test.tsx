@@ -996,6 +996,70 @@ test.each([Code.Unknown, Code.Unavailable, Code.Internal])(
   },
 );
 
+test.each([undefined, Code.Internal])(
+  "warns before a second create when a save response omits the workflow or fails with %s",
+  async (code) => {
+    const stored: Workflow[] = [];
+    let sent = 0;
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [...stored] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({ runs: [] }),
+      saveWorkflow: ({ workflow }) => {
+        if (!workflow) throw new Error("missing workflow");
+        sent += 1;
+        const created = create(WorkflowSchema, {
+          ...workflow,
+          workflowId: "workflow-" + sent,
+          revision: 1,
+        });
+        stored.unshift(created);
+        if (code === undefined) return {};
+        // The server stored the first workflow, but its response was lost.
+        if (sent === 1) throw new ConnectError("response lost", code);
+        return { workflow: created };
+      },
+    });
+    await screen.findByText("Linux dev");
+    enter(messages.name, "Release check");
+    enter(messages.goal, "Check the branch");
+    enter(messages.profile, "linux");
+    const save = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: messages.save }));
+      });
+    await save();
+    await screen.findByText(messages.saveUncertain);
+    // The stored workflow appears, and the editor keeps the warning.
+    await screen.findByRole("button", { name: /Release check/ });
+    expect(
+      (screen.getByLabelText(messages.name) as HTMLInputElement).value,
+    ).toBe("Release check");
+
+    await save();
+    const dialog = screen.getByRole("alertdialog", { name: messages.saveCopy });
+    expect(dialog.textContent).toContain(messages.saveCopyConfirm);
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: messages.close }),
+      );
+    });
+    expect(sent).toBe(1);
+
+    await save();
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByRole("alertdialog")).getByRole("button", {
+          name: messages.saveAnyway,
+        }),
+      );
+    });
+    await waitFor(() => expect(sent).toBe(2));
+  },
+);
+
 test("sends a rejected create again without a confirmation", async () => {
   let sent = 0;
   mount(<Workflows organizationId="studio" />, {
