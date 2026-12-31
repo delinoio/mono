@@ -248,6 +248,22 @@ function focusLaterHeading(): () => void {
   return stop;
 }
 
+/**
+ * Moves the keyboard focus to the heading of the page at `pathname`. Returns
+ * the function that stops waiting when a billing account heading mounts
+ * later.
+ */
+function focusPageHeading(pathname: string): (() => void) | undefined {
+  const heading = document.querySelector<HTMLElement>(PAGE_HEADING);
+  if (heading !== null) {
+    heading.focus({ preventScroll: true });
+    return undefined;
+  }
+  // A billing account page shows its heading only after the account loads.
+  if (parseRoute(pathname).id !== RouteId.BillingAccount) return undefined;
+  return focusLaterHeading();
+}
+
 /** Listeners that run before every in-app navigation. */
 type NavigationListener = (from: Route, to: Route) => void;
 
@@ -298,16 +314,32 @@ export function RouterProvider({
         preserveFocus?: boolean;
       } = {},
     ) => {
-      visits.current += 1;
-      const from = parseRoute(window.location.pathname);
       const url = new URL(path, window.location.origin);
+      const target = url.pathname + url.search + url.hash;
+      const current =
+        window.location.pathname +
+        window.location.search +
+        window.location.hash;
+      // Reselecting the current page keeps its history entry and still moves
+      // focus to the heading like an in-app navigation.
+      if (target === current) {
+        if (!options.preserveScroll) {
+          if (!options.preserveFocus) {
+            focusPageHeading(url.pathname);
+          }
+          window.scrollTo?.(0, 0);
+        }
+        return;
+      }
+      const fromPathname = window.location.pathname;
+      visits.current += 1;
+      const from = parseRoute(fromPathname);
       shownLocation.current = url.pathname + url.search;
       if (options.preserveFocus) {
         // The pathname effect below sees no new page to focus.
         shownPathname.current = url.pathname;
       }
       onNavigate?.(from, parseRoute(url.pathname));
-      const target = url.pathname + url.search + url.hash;
       if (options.replace) {
         window.history.replaceState(null, "", target);
       } else {
@@ -324,14 +356,7 @@ export function RouterProvider({
   useEffect(() => {
     if (shownPathname.current === pathname) return;
     shownPathname.current = pathname;
-    const heading = document.querySelector<HTMLElement>(PAGE_HEADING);
-    if (heading !== null) {
-      heading.focus({ preventScroll: true });
-      return;
-    }
-    // A billing account page shows its heading only after the account loads.
-    if (parseRoute(pathname).id !== RouteId.BillingAccount) return;
-    return focusLaterHeading();
+    return focusPageHeading(pathname);
   }, [pathname]);
   const beginVisit = useCallback(() => {
     const started = visits.current;
