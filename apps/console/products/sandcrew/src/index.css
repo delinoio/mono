@@ -497,6 +497,9 @@ h2 {
 
 .notice p {
   margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .notice-error {
