@@ -33,6 +33,7 @@
 
 - [Project index](project-delino-cli.md)
 - [Command and sign-in foundation](cmds-delino-cli-foundation.md)
+- [Shared Code Mode operations](cmds-delino-mcp-foundation.md)
 
 ### delino-gateway
 

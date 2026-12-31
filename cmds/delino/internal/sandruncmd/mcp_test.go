@@ -233,6 +233,11 @@ type mcpExit struct {
 // the exit report, for tests that end the client session and observe the exit.
 func startMCPCommandExit(t *testing.T, f *fixture) (context.Context, *mcp.ClientSession, *mcpExit) {
 	t.Helper()
+	return startMCPWithFlags(t, f, "--org", f.org, "--pass-env", "NPM_TOKEN")
+}
+
+func startMCPWithFlags(t *testing.T, f *fixture, flags ...string) (context.Context, *mcp.ClientSession, *mcpExit) {
+	t.Helper()
 	serverT, clientT := mcp.NewInMemoryTransports()
 	old := mcpTransport
 	mcpTransport = func(Env) mcp.Transport { return serverT }
@@ -260,7 +265,7 @@ func startMCPCommandExit(t *testing.T, f *fixture) (context.Context, *mcp.Client
 	})
 	go func() {
 		exit.code = RunMCP(ctx, Env{
-			Args: []string{"mcp", "--org", f.org, "--pass-env", "NPM_TOKEN"}, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb,
+			Args: append([]string{"mcp"}, flags...), Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb,
 			LookupEnv:  func(k string) (string, bool) { v, ok := f.env[k]; return v, ok },
 			HTTPClient: f.httpClient,
 			Getwd:      func() (string, error) { return f.wd, nil },
