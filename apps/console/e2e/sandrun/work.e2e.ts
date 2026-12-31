@@ -1331,13 +1331,18 @@ describe("request cancellation", () => {
     browser,
     screen,
   }) => {
-    const { job, dev, dialog, confirm, notice, cancellations, refreshCalls } =
+    const { job, dev, dialog, notice, cancellations, refreshCalls } =
       await openRequests({ app, browser, screen });
     await browser.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await waitForDialogExit(browser);
     await dev.getByRole("button", "Cancel", { exact: true }).tap();
-    await expect(dialog).toBeVisible();
+    const devDialog = screen.getByRole(
+      "alertdialog",
+      `Cancel request ${MOCK_IDS.queuedDev}?`,
+    );
+    const devConfirm = devDialog.getByRole("button", "Cancel request");
+    await expect(devDialog).toBeVisible();
     await browser.evaluate(() => {
       const fixture = window.sandrunRequestCancellationFixture!;
       fixture.completeCancellation("running");
@@ -1347,13 +1352,13 @@ describe("request cancellation", () => {
     await expect.poll(refreshCalls).toBe(1);
     await expect(job.getByText("Running", { exact: true })).toBeVisible();
     await expect(notice).toHaveCount(0);
-    await expect(confirm).toBeEnabled();
+    await expect(devConfirm).toBeEnabled();
     await app.screenshot(
       "request-cancellation-next-confirmation-after-late-rejection",
     );
 
-    await confirm.tap();
-    await expect(dialog).toHaveCount(0);
+    await devConfirm.tap();
+    await expect(devDialog).toHaveCount(0);
     await expect(dev).toHaveCount(0);
     expect(await cancellations()).toEqual([
       MOCK_IDS.queuedJob,
