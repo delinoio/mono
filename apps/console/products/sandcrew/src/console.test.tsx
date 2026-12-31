@@ -8875,14 +8875,17 @@ describe("web push opt-in", () => {
     ).toBeNull();
   });
 
-  function watchedEnvironment(permission: NotificationPermission) {
+  function watchedEnvironment(
+    permission: NotificationPermission,
+    requested: NotificationPermission = "granted",
+  ) {
     const listeners = new Set<() => void>();
     const calls: string[] = [];
     const notification = {
       permission,
       requestPermission: async () => {
         calls.push("requestPermission");
-        return "granted" as NotificationPermission;
+        return requested;
       },
     };
     const env: PushEnvironment = {
@@ -8942,6 +8945,39 @@ describe("web push opt-in", () => {
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: turnOnName })).toBeNull();
     expect(calls).toEqual([]);
+  });
+
+  test("replaces a dismissed opt-in warning when the user blocks the site", async () => {
+    const { env, change } = watchedEnvironment("default", "default");
+    renderSettings(env);
+    await click(await screen.findByRole("button", { name: turnOnName }));
+    expect(
+      await screen.findByText(/Notifications are not allowed for this site/),
+    ).toBeTruthy();
+    change("denied");
+    expect(
+      await screen.findByText(/Notifications are blocked for this site/),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(/Notifications are not allowed for this site/),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: turnOnName })).toBeNull();
+  });
+
+  test("clears a dismissed opt-in warning after the user allows the site", async () => {
+    const { env, change } = watchedEnvironment("default", "default");
+    renderSettings(env);
+    await click(await screen.findByRole("button", { name: turnOnName }));
+    expect(
+      await screen.findByText(/Notifications are not allowed for this site/),
+    ).toBeTruthy();
+    change("granted");
+    await waitFor(() => {
+      expect(
+        screen.queryByText(/Notifications are not allowed for this site/),
+      ).toBeNull();
+    });
+    expect(screen.getByRole("button", { name: turnOnName })).toBeTruthy();
   });
 
   test("stops watching the permission when the page closes", async () => {
