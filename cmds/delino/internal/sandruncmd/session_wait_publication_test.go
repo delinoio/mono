@@ -286,7 +286,7 @@ func TestSessionWaitPublishesRotationAfterLockRelease(t *testing.T) { //nolint:p
 	var r result
 	select {
 	case r = <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("session wait did not finish after the store lock was released")
 	}
 	l.Hold(nil)
@@ -345,7 +345,7 @@ func TestSessionWaitRetriesUnpublishedRotationBeforePoll(t *testing.T) { //nolin
 	var r result
 	select {
 	case r = <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("session wait did not finish after the store lock was released")
 	}
 	l.Hold(nil)

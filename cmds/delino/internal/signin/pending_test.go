@@ -624,7 +624,10 @@ func TestLoginSaveReconcilesCommittedRenameAfterDeadline(t *testing.T) { //nolin
 	t.Cleanup(restore)
 
 	r := pendingTestRecord("session-save", "")
-	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	// The hook blocks after the rename, so the deadline expires while the
+	// committed file is already in place. Keep enough time for Windows staging
+	// and sync before that deadline.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	saveDone := make(chan error, 1)
 	go func() { saveDone <- c.save(ctx, st, r, "refresh-save", Keychain) }()
@@ -632,7 +635,7 @@ func TestLoginSaveReconcilesCommittedRenameAfterDeadline(t *testing.T) { //nolin
 	case <-renameCommitted:
 	case err := <-saveDone:
 		t.Fatalf("save ended before the replacement committed: %v", err)
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("save did not commit the replacement")
 	}
 	select {
@@ -640,7 +643,7 @@ func TestLoginSaveReconcilesCommittedRenameAfterDeadline(t *testing.T) { //nolin
 		if err != nil {
 			t.Fatalf("first save error = %v, want reconciled success", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Second):
 		release()
 		t.Fatal("save kept waiting for a replacement that had already committed")
 	}

@@ -257,7 +257,7 @@ func TestRepeatedRefreshReplaysShareOneStalledObsoleteDelete(t *testing.T) { //n
 
 func TestShortDeadlineRefreshContinuesWhileObsoleteKeychainDeleteStalls(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	signin.MockKeychain(t)
-	signin.SetKeychainWait(t, 5*time.Second)
+	signin.SetKeychainWait(t, 10*time.Second)
 	f := newFixture(t)
 	delete(f.env, signin.EnvLoginStore)
 	f.logto.SetLifetime(0)
@@ -300,14 +300,16 @@ func TestShortDeadlineRefreshContinuesWhileObsoleteKeychainDeleteStalls(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	// Keep the deadline below the stalled cleanup wait but above normal
+	// local file, keychain mock and HTTP work on slower Windows runners.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	start := time.Now()
 	token, err := src.Token(ctx)
 	if err != nil || token == "" {
 		t.Fatalf("short-deadline refresh token = %q, error = %v", token, err)
 	}
-	if elapsed := time.Since(start); elapsed > time.Second {
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
 		t.Fatalf("short-deadline refresh took %s, want it to continue without waiting for obsolete cleanup", elapsed)
 	}
 	if n := f.logto.Refreshes(signin.SandRun.Resource); n != 1 {
