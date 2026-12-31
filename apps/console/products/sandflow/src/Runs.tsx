@@ -27,7 +27,7 @@ import {
   AlertDialogTitle,
 } from "delino-ui/alert-dialog";
 import { Button, ButtonVariant } from "delino-ui/button";
-import { useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import {
@@ -417,7 +417,13 @@ export function Timeline({
   useResume(visible, query.refetch);
   const client = useQueryClient();
   const transport = useTransport();
+  // Keep a pending action locked when the run unmounts during another
+  // selection and mounts again before the request settles.
+  const pendingKey = ["intervene", runId] as const;
+  const sharedPending =
+    useIsMutating({ mutationKey: pendingKey, exact: true }) > 0;
   const action = useMutation(methods.intervene, {
+    mutationKey: pendingKey,
     onSuccess: async ({ run }) => {
       // Show the run that the server acknowledged even if the following read
       // fails, so a cancelled run does not keep its actions.
@@ -460,13 +466,13 @@ export function Timeline({
       <Problem error={query.error} />
     );
   const send: Send = (actionType, stepId, valueJson) => {
-    if (!action.isPending)
+    if (client.isMutating({ mutationKey: pendingKey, exact: true }) === 0)
       action.mutate({ runId, action: actionType, stepId, valueJson });
   };
   const controls = {
     organizationId: run.organizationId,
     send,
-    pending: action.isPending,
+    pending: action.isPending || sharedPending,
     status: run.status,
     live: visible && !terminal(run.status),
   };
