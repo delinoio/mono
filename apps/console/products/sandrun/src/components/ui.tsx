@@ -679,7 +679,12 @@ export function FormDialog({
     submission: FormSubmission,
   ) => Promise<unknown>;
   onOpenChange: (open: boolean) => void;
-  children: ReactNode;
+  /**
+   * Renders the fields. A function receives the message of an `AlreadyExists`
+   * rejection, so the form can show it beside the field that it describes
+   * instead of in the error notice below the fields.
+   */
+  children: ReactNode | ((conflict: string | undefined) => ReactNode);
 }) {
   const { t } = useI18n();
   const [error, setError] = useState<unknown>();
@@ -703,6 +708,12 @@ export function FormDialog({
   const form = useRef<HTMLFormElement>(null);
   // Counts the rejected submits, so that each one moves to the invalid field.
   const [rejections, setRejections] = useState(0);
+  // A field that owns the rejected value shows an `AlreadyExists` message
+  // inline, so the submit moves to that field instead of an error notice.
+  const showsInlineConflict = (value: unknown): value is ConnectError =>
+    typeof children === "function" &&
+    value instanceof ConnectError &&
+    value.code === Code.AlreadyExists;
   // A long form on a short screen can show no sign of a failed submit. The
   // fields stay enabled for a rejected submit, so their invalid state is in
   // the document of this commit.
@@ -754,11 +765,19 @@ export function FormDialog({
         },
       });
     } catch (e) {
-      if (opening.isCurrent()) setError(e);
+      if (opening.isCurrent()) {
+        setError(e);
+        if (showsInlineConflict(e)) {
+          setRejections((count) => count + 1);
+        }
+      }
     } finally {
       if (opening.isCurrent()) setPhase(FormSubmitPhase.Idle);
     }
   };
+  const conflict = showsInlineConflict(error)
+    ? errorMessage(error, t)
+    : undefined;
   return (
     <Dialog
       open={open}
@@ -801,9 +820,11 @@ export function FormDialog({
             disabled={pending}
             aria-busy={pending ? true : undefined}
           >
-            {children}
+            {typeof children === "function" ? children(conflict) : children}
           </fieldset>
-          {error !== undefined ? <ErrorNotice error={error} /> : null}
+          {error !== undefined && conflict === undefined ? (
+            <ErrorNotice error={error} />
+          ) : null}
           <DialogActions>
             <DialogClose disabled={refreshing}>
               {t("common.cancel")}

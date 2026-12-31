@@ -78,6 +78,30 @@ describe("runner profile validation feedback", () => {
     await app.screenshot("phone-failed-submit-shows-queue-wait-error");
   });
 
+  test("shows a duplicate profile name error on a short screen after Enter", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 375, height: 500 });
+    await app.open("/orgs/acme/sandrun/profiles");
+    await screen.getByRole("button", { name: "Create runner profile" }).tap();
+
+    const dialog = screen.getByRole("dialog", "Create a runner profile");
+    const name = dialog.getByLabel("Name");
+    const conflict = dialog.getByText(
+      "a runner profile with this name already exists",
+    );
+    await name.fill("linux-check");
+    await name.tap();
+    await browser.keyboard.press("Enter");
+    await expect(conflict).toBeVisible();
+    await expect(conflict).toBeInViewport();
+    await expect(name).toBeFocused();
+    await expect(name).toHaveAttribute("aria-invalid", "true");
+    await app.screenshot("short-screen-profile-name-conflict");
+  });
+
   test("keeps a pasted name longer than 40 characters and exposes the limit", async ({
     app,
     browser,
