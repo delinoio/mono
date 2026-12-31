@@ -1,5 +1,17 @@
 # @apps/console
 
+## 0.3.4
+
+### Patch Changes
+
+- 9c0df0e: Share one media query hook across the Console host and product modules.
+- 84567c8: Show live host load and let callers queue sandbox creation by priority when capacity is temporarily unavailable. Allow configured SandCrew and SandFlow services to act for users on ordinary organization resources.
+- fcce8d3: Remove style rules that the move to the shared `delino-ui` components left unused.
+- 1b51adc: Submit and watch durable TypeScript programs with membership-bound personal keys. Manage OwnSand sandboxes, start or attach SandCrew sessions, send follow-up messages and deliver named events to waiting runs. The console identifies the new operations in run history.
+- Updated dependencies [f2f39fe]
+  - delino-ui@0.0.12
+  - @apps/gateway@0.6.4
+
 ## 0.3.3
 
 ### Patch Changes

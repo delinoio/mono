@@ -1,5 +1,11 @@
 # @servers/sandflow-api
 
+## 0.1.1
+
+### Patch Changes
+
+- 1b51adc: Submit and watch durable TypeScript programs with membership-bound personal keys. Manage OwnSand sandboxes, start or attach SandCrew sessions, send follow-up messages and deliver named events to waiting runs. The console identifies the new operations in run history.
+
 ## 0.1.0
 
 ### Minor Changes

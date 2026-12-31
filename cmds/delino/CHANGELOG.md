@@ -1,5 +1,14 @@
 # delino-cli
 
+## 0.4.1
+
+### Patch Changes
+
+- 6dcc566: Sign in to SandCrew and SandFlow with Delino, manage sessions and workflows from the CLI, and compose OwnSand, SandCrew and SandFlow operations in Code Mode.
+- 84567c8: Show live host load and let callers queue sandbox creation by priority when capacity is temporarily unavailable. Allow configured SandCrew and SandFlow services to act for users on ordinary organization resources.
+- 41986f5: Manage OwnSand warm pools from the CLI or SDKs. Matching sandbox requests can take a running VM with fresh deadlines. Idle capacity yields to ordinary workloads.
+- a9b7fce: Queue GitHub Actions runners on OwnSand with their request priority and show live CPU, available memory and paused admission in `delino sandrun status`. Existing SandRun dev sessions and MCP clients remain supported during deprecation.
+
 ## 0.4.0
 
 ### Minor Changes
