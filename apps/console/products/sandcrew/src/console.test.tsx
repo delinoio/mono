@@ -37,7 +37,12 @@ import {
   ListSessionSecretsResponseSchema,
   SessionSecretSchema,
 } from "@delino/sandcrew-protos/v1/credential_pb";
-import { NotificationService } from "@delino/sandcrew-protos/v1/notification_pb";
+import {
+  DeletePushSubscriptionResponseSchema,
+  ListPushSubscriptionsResponseSchema,
+  NotificationService,
+  PushSubscriptionSchema,
+} from "@delino/sandcrew-protos/v1/notification_pb";
 import {
   GetOrganizationSettingsResponseSchema,
   ListRunnerProfilesResponseSchema,
@@ -9821,14 +9826,16 @@ describe("web push opt-in", () => {
 
   test("names an unlabeled subscription without claiming it is this browser", async () => {
     const transport = createMockTransport({ agentStepMs: 5 });
-    await createClient(NotificationService, transport).registerPushSubscription(
-      {
-        endpoint: "https://push.example.com/send/elsewhere",
-        p256dhKey: "AgA",
-        authKey: "AQA",
-        label: "",
-      },
-    );
+    const registered = await createClient(
+      NotificationService,
+      transport,
+    ).registerPushSubscription({
+      endpoint: "https://push.example.com/send/elsewhere",
+      p256dhKey: "AgA",
+      authKey: "AQA",
+      label: "",
+    });
+    const shortId = shortIdText(registered.subscription!.pushSubscriptionId);
     renderSettings(
       {
         hasPushManager: false,
@@ -9843,17 +9850,102 @@ describe("web push opt-in", () => {
     expect(within(list).getByText("Browser")).toBeTruthy();
     await click(
       within(list).getByRole("button", {
-        name: "Turn off notifications for Browser",
+        name: `Turn off notifications for Browser (${shortId})`,
       }),
     );
     const dialog = await screen.findByRole("alertdialog");
     expect(
-      within(dialog).getByText("Turn off notifications for Browser?"),
+      within(dialog).getByText(
+        `Turn off notifications for Browser (${shortId})?`,
+      ),
     ).toBeTruthy();
     expect(within(dialog).queryByText(/this browser/i)).toBeNull();
     await click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(within(list).getByText("Browser")).toBeTruthy();
+  });
+
+  test("distinguishes identically labeled subscriptions when turning one off", async () => {
+    const ids = [
+      "0193b000-0000-7000-8000-0000000000b1",
+      "0193b000-0000-7000-8000-0000000000b2",
+    ];
+    const createdAt = create(TimestampSchema, { seconds: 1798535700n });
+    const subscriptions = ids.map((pushSubscriptionId) =>
+      create(PushSubscriptionSchema, {
+        pushSubscriptionId,
+        label: "Chrome on Linux",
+        endpointOrigin: "https://push.example.com",
+        createdAt,
+      }),
+    );
+    const base = createMockTransport({ agentStepMs: 5 });
+    const listTransport: Transport = {
+      ...base,
+      async unary(method, ...args) {
+        if (method.name === "ListPushSubscriptions") {
+          return {
+            method,
+            header: new Headers(),
+            trailer: new Headers(),
+            stream: false,
+            service: method.parent,
+            message: create(ListPushSubscriptionsResponseSchema, {
+              subscriptions,
+            }),
+          } as never;
+        }
+        if (method.name === "DeletePushSubscription") {
+          return {
+            method,
+            header: new Headers(),
+            trailer: new Headers(),
+            stream: false,
+            service: method.parent,
+            message: create(DeletePushSubscriptionResponseSchema, {}),
+          } as never;
+        }
+        return base.unary(method, ...args);
+      },
+    };
+    const { transport, calls } = recording(listTransport);
+    renderSettings(
+      {
+        hasPushManager: false,
+        notification: undefined,
+        serviceWorker: undefined,
+      },
+      transport,
+    );
+    const list = await screen.findByRole("list", {
+      name: "Notification subscriptions",
+    });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).not.toBe(rows[1]?.textContent);
+    expect(within(list).getByText(shortIdText(ids[0]!))).toBeTruthy();
+    expect(within(list).getByText(shortIdText(ids[1]!))).toBeTruthy();
+    const name = `Chrome on Linux (${shortIdText(ids[0]!)})`;
+    await click(
+      within(list).getByRole("button", {
+        name: `Turn off notifications for ${name}`,
+      }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(
+      within(dialog).getByText(`Turn off notifications for ${name}?`),
+    ).toBeTruthy();
+    expect(dialog.textContent).toContain("https://push.example.com");
+    expect(within(dialog).getByText(/Added /)).toBeTruthy();
+    await click(within(dialog).getByRole("button", { name: "Turn off" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    const deletes = calls.filter(
+      (call) => call.method === "DeletePushSubscription",
+    );
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0]?.input).toMatchObject({
+      pushSubscriptionId: ids[0],
+    });
   });
 
   test("explains a permission that the user did not grant", async () => {
