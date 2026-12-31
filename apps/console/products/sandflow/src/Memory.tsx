@@ -22,7 +22,7 @@ import {
   type Memory,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
 import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useI18n } from "./i18n.ts";
 import {
   DateTime,
@@ -120,12 +120,17 @@ export function MemoryPanel({
     (!latest?.markdown || latest.revision !== confirmDelete)
   )
     setConfirmDelete(undefined);
-  const text = draft?.markdown ?? latest?.markdown ?? "";
-  const revision = draft?.revision ?? latest?.revision ?? 0;
+  const latestMarkdown = latest?.markdown ?? "";
+  // A draft that matches the saved text has no remaining changes. Hide it while
+  // the effect below clears the stored draft and its rejected-save error.
+  const activeDraft =
+    draft && draft.markdown !== latestMarkdown ? draft : undefined;
+  const text = activeDraft?.markdown ?? latestMarkdown;
+  const revision = activeDraft?.revision ?? latest?.revision ?? 0;
   const tooLarge = new TextEncoder().encode(text).length > documentByteLimit;
   // The textarea shows a draft of an older revision than the head. The owner has
   // not reviewed the head, so the draft must go before a deletion can start.
-  const stale = !!draft && revision !== (latest?.revision ?? 0);
+  const stale = !!activeDraft && revision !== (latest?.revision ?? 0);
   const refresh = useRefresh();
   const client = useQueryClient();
   const transport = useTransport();
@@ -162,14 +167,25 @@ export function MemoryPanel({
     // A conflict means the cached head is stale. Read the newer revision.
     onError: (error) => (error.code === Code.Aborted ? refresh() : undefined),
   });
+  // Clear a matching draft for good so newer refreshes cannot reactivate it,
+  // and drop the rejected-save error that belonged to it.
+  useEffect(() => {
+    if (draft && draft.markdown === latestMarkdown) {
+      edit(undefined);
+      if (save.isError) save.reset();
+    }
+  }, [draft, latestMarkdown, save]);
   function submit(markdown: string, baseRevision = revision) {
     if (!save.isPending)
       save.mutate({ workflowId, revision: baseRevision, markdown });
   }
-  function discard() {
+  function clearDraft() {
     edit(undefined);
     // Only a rejected save has an error that belongs to the discarded draft.
     if (save.isError) save.reset();
+  }
+  function discard() {
+    clearDraft();
     // The draft can hide a revision that another client saved.
     void current.refetch();
   }
@@ -205,7 +221,11 @@ export function MemoryPanel({
               aria-invalid={tooLarge}
               value={text}
               disabled={save.isPending}
-              onChange={(e) => edit({ revision, markdown: e.target.value })}
+              onChange={(e) => {
+                const markdown = e.target.value;
+                if (markdown === latestMarkdown) clearDraft();
+                else edit({ revision, markdown });
+              }}
             />
           </label>
           {stale && <p role="alert">{t("changed")}</p>}
@@ -213,13 +233,17 @@ export function MemoryPanel({
           <div className="row">
             <Button
               disabled={
-                !draft || stale || save.isPending || !text.trim() || tooLarge
+                !activeDraft ||
+                stale ||
+                save.isPending ||
+                !text.trim() ||
+                tooLarge
               }
               onClick={() => submit(text)}
             >
               {t("save")}
             </Button>
-            {draft && (
+            {activeDraft && (
               <Button
                 variant={ButtonVariant.Secondary}
                 disabled={save.isPending}
