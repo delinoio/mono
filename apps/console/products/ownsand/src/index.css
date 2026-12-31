@@ -502,6 +502,16 @@ h2[tabindex="-1"]:focus {
   overflow-wrap: anywhere;
 }
 
+.enrollment-steps {
+  margin: 0;
+  padding-inline-start: 1.5rem;
+}
+
+.enrollment-steps .muted {
+  margin: 8px 0 16px;
+  font-size: 0.9375rem;
+}
+
 /* CLI snippet callout box */
 .cli-box {
   display: flex;

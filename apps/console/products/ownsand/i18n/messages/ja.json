@@ -436,7 +436,7 @@
   "apiKeys.revokeDialog.description": "このキーを使用しているプログラムは直ちに動作しなくなります。この操作は取り消せません。",
   "apiKeys.revokeDialog.confirm": "キーを失効させる",
   "enrollmentTokens.title": "登録トークン",
-  "enrollmentTokens.description": "1つのトークンで、この組織にデバイスを1台だけ追加できます。トークンは1回限り使用でき、24時間以内に有効期限が切れます。",
+  "enrollmentTokens.description": "無人セットアップを行うには、パイプでトークンを ownsand-agent enroll に渡してください。各トークンは、この組織にデバイスを1台追加するために1回だけ使用でき、24時間以内に有効期限が切れます。",
   "enrollmentTokens.create": "トークンを作成",
   "enrollmentTokens.loading": "登録トークンを読み込み中",
   "enrollmentTokens.empty": "登録トークンはありません",
@@ -590,7 +590,7 @@
   "device.meter.hostDisk": "ホスト空きディスク: {disk}",
   "snapshots.view": "スナップショットとテンプレート",
   "enrollmentTokens.howto.title": "デバイスの登録方法",
-  "enrollmentTokens.howto.description": "セットアップを自動化するには、以下のコマンドにパイプでトークンを渡してください。対話形式でセットアップするには、ターミナルでコマンドを実行し、表示されたリンクを開いてください。",
+  "enrollmentTokens.howto.description": "追加するデバイスのターミナルで、管理者としてこのコマンドを実行してください。トークンは不要です。",
   "enrollmentTokens.filter": "登録トークンのフィルター",
   "enrollmentTokens.filter.all": "すべてのトークン",
   "enrollmentTokens.filter.active": "アクティブ",
@@ -624,7 +624,7 @@
   "enroll.install": "同じリリースからエージェントと SHA256SUMS をダウンロードしてください。お使いの OS のセットアップガイドに従い、管理者権限でコマンドを実行してください。",
   "enroll.releases": "エージェントをダウンロード",
   "enroll.guide": "セットアップガイド",
-  "enroll.open": "ターミナルに表示されたリンクを信頼できるデバイスで開いてください。ログインしてこの組織を選択し、10 分以内にコードを入力してください。登録が完了するまでターミナルを開いたままにしてください。",
+  "enroll.open": "スマートフォンまたはコンピューターでリンクを開いてください。ログインしてこの組織を選択し、ターミナルに表示された8文字のコードを10分以内に入力してください。デバイスを承認し、登録が完了するまでターミナルを開いたままにしてください。",
   "enroll.advanced": "無人セットアップには、ワンタイムトークンを使用してください。",
   "enroll.title": "デバイスの登録",
   "enroll.confirm": "デバイスを登録",
@@ -636,5 +636,7 @@
   "enroll.pending": "承認されました。エージェントが登録を完了するのを待っています…",
   "enroll.closed": "このリンクは有効期限が切れているか、この組織では利用できません。組織を確認するか、デバイスで登録をやり直してください。",
   "forms.labels.duplicateKey": "ラベルキーはそれぞれ一度だけ使用してください。",
-  "sandboxes.createDialog.earlierDetails": "ラベル: {labels}。リクエスト ID: {requestId}。"
+  "sandboxes.createDialog.earlierDetails": "ラベル: {labels}。リクエスト ID: {requestId}。",
+  "enrollmentTokens.howto.ssh": "SSH セッションに対話型ターミナルがない場合は、--browser を追加してリンクを表示してください。",
+  "enrollmentTokens.howto.install": "エージェントのインストール手順"
 }

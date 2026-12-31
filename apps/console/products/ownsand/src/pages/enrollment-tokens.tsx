@@ -49,6 +49,7 @@ import {
 } from "../pagination.ts";
 import { useSecretMutation } from "../secret-mutation.ts";
 import { repeatedLabels } from "../revocation.ts";
+import { Link, RouteId, routePath } from "../router.tsx";
 import { enumText } from "../text.ts";
 
 /** Token lifetimes that the console offers; the maximum is 24 hours. */
@@ -57,7 +58,7 @@ const TTL_HOURS = [1, 6, 12, 24] as const;
 /** The lifetime that each opening of the create dialog starts with. */
 const DEFAULT_TTL_HOURS = String(TTL_HOURS[0]);
 
-/** CLI command for enrolling a host with a one-time enrollment token. */
+/** Interactive enrollment also accepts a piped token for unattended setup. */
 const ENROLL_COMMAND = "ownsand-agent enroll";
 
 enum TokenFilter {
@@ -206,19 +207,33 @@ export function EnrollmentTokensPage() {
         }
       />
       <section className="section" aria-labelledby="enroll-howto-title">
-        <h2 id="enroll-howto-title">{t("enrollmentTokens.howto.title")}</h2>
-        <p className="muted">{t("enrollmentTokens.howto.description")}</p>
-        <div className="cli-box">
-          <code>{ENROLL_COMMAND}</code>
-          <Button
-            type="button"
-            variant={ButtonVariant.Secondary}
-            size={ButtonSize.Small}
-            onClick={copyCommand}
+        <div className="section-header">
+          <h2 id="enroll-howto-title">{t("enrollmentTokens.howto.title")}</h2>
+          <Link
+            className="inline-link"
+            to={routePath({ id: RouteId.Enrollment, organizationId })}
           >
-            {t("secret.copy")}
-          </Button>
+            {t("enrollmentTokens.howto.install")}
+          </Link>
         </div>
+        <ol className="enrollment-steps">
+          <li>
+            {t("enrollmentTokens.howto.description")}
+            <div className="cli-box">
+              <code>{ENROLL_COMMAND}</code>
+              <Button
+                type="button"
+                variant={ButtonVariant.Secondary}
+                size={ButtonSize.Small}
+                onClick={copyCommand}
+              >
+                {t("secret.copy")}
+              </Button>
+            </div>
+            <p className="muted">{t("enrollmentTokens.howto.ssh")}</p>
+          </li>
+          <li>{t("enroll.open")}</li>
+        </ol>
       </section>
       <div className="subnav-bar">
         <SegmentedControl
