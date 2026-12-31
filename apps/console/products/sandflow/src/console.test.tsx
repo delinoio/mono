@@ -4039,6 +4039,62 @@ test("reports a failed background memory read without claiming an unsaved draft 
   expect(saves).toEqual(["Saved edit"]);
 });
 
+test("offers an in-panel retry when the initial memory read leaves the editor unavailable", async () => {
+  const notes = [
+    { revision: 2, markdown: "Current notes" },
+    { revision: 1, markdown: "Prior notes" },
+  ];
+  const reads: string[] = [];
+  let offline = true;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),
+    listRuns: () => ({ runs: [] }),
+    listMemory: ({ query }) => {
+      reads.push(query);
+      if (!query && offline) {
+        offline = false;
+        throw new ConnectError("memory offline", Code.Unavailable);
+      }
+      return {
+        memories: query
+          ? notes.filter((item) => item.markdown.includes(query))
+          : notes,
+      };
+    },
+  });
+  await screen.findByRole("heading", { name: "First" });
+  tab(messages.memory);
+  // The first read of the document fails. The panel reports the failure with
+  // an in-panel retry and leaves the editor unavailable.
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "memory offline",
+  );
+  expect(screen.queryByLabelText("Markdown")).toBeNull();
+  screen.getByRole("button", { name: messages.retry });
+
+  // A matching search shows its result while the document stays unavailable;
+  // the retry remains in the panel.
+  enter(messages.search, "Prior");
+  fireEvent.click(screen.getByRole("button", { name: messages.search }));
+  await screen.findByText("Prior notes", { selector: "pre" });
+  expect(screen.queryByLabelText("Markdown")).toBeNull();
+  expect(screen.getAllByRole("button", { name: messages.retry })).toHaveLength(
+    1,
+  );
+
+  // Clearing the search returns to the failed document, and the retry loads
+  // the editor and full history once reads recover.
+  enter(messages.search, "");
+  fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+  await screen.findByDisplayValue("Current notes");
+  await screen.findByText("Prior notes", { selector: "pre" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(
+    (screen.getByLabelText(messages.search) as HTMLInputElement).value,
+  ).toBe("");
+  expect(reads).toEqual(["", "Prior", ""]);
+});
+
 test("reports an over-limit or failed memory search without an empty result", async () => {
   const queries: string[] = [];
   mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
