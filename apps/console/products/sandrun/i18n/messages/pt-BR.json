@@ -431,6 +431,7 @@
   "profiles.title": "Perfis de executor",
   "profiles.description": "Um perfil de executor descreve um tipo de executor. Os jobs do GitHub selecionam um perfil pelo rótulo {label}; as sessões de desenvolvimento indicam o perfil pelo nome.",
   "profiles.create": "Criar perfil de executor",
+  "profiles.created": "Perfil de executor {name} criado.",
   "profiles.loading": "Carregando perfis de executor",
   "profiles.empty.title": "Nenhum perfil de executor",
   "profiles.empty.admin": "Crie um perfil de executor para iniciar executores para suas tarefas.",

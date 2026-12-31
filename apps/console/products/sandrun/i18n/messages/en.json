@@ -436,6 +436,7 @@
   "profiles.title": "Runner profiles",
   "profiles.description": "A runner profile describes one kind of runner. GitHub jobs select a profile with its {label} label and dev sessions name a profile.",
   "profiles.create": "Create runner profile",
+  "profiles.created": "Runner profile {name} created.",
   "profiles.loading": "Loading runner profiles",
   "profiles.empty.title": "No runner profiles",
   "profiles.empty.admin": "Create a runner profile to start runners for your work.",

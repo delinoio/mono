@@ -431,6 +431,7 @@
   "profiles.title": "ランナープロファイル",
   "profiles.description": "ランナープロファイルは、ランナーの種類ごとの設定です。GitHubのジョブは{label}ラベルでプロファイルを選択します。開発セッションではプロファイル名を指定します。",
   "profiles.create": "ランナープロファイルを作成",
+  "profiles.created": "ランナープロファイル {name} を作成しました。",
   "profiles.loading": "ランナープロファイルを読み込み中",
   "profiles.empty.title": "ランナープロファイルがありません",
   "profiles.empty.admin": "ランナーを起動するには、ランナープロファイルを作成してください。",

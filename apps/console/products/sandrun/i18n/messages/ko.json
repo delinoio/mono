@@ -431,6 +431,7 @@
   "profiles.title": "러너 프로필",
   "profiles.description": "러너 프로필은 러너 유형 하나를 정의합니다. GitHub 작업은 {label} 레이블로 프로필을 선택하고, 개발 세션은 프로필 이름을 지정합니다.",
   "profiles.create": "러너 프로필 만들기",
+  "profiles.created": "러너 프로필 {name}을(를) 만들었습니다.",
   "profiles.loading": "러너 프로필 불러오는 중",
   "profiles.empty.title": "러너 프로필 없음",
   "profiles.empty.admin": "작업에 사용할 러너를 시작하려면 러너 프로필을 만드세요.",
