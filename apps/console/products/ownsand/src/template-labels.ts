@@ -2,10 +2,12 @@
 import type { Template } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { shortIdText } from "./components/ui.tsx";
 
-// Rendered text collapses whitespace runs. The API accepts interior runs of
-// spaces, so "Base image" and "Base  image" are two templates with one visible
-// name.
-const renderedName = (name: string) => name.replace(/\s+/g, " ").trim();
+// Rendered text collapses whitespace runs and shows canonically equivalent
+// spellings the same way. The API accepts interior runs of spaces and stores
+// names unchanged, so "Base image" and "Base  image", and "Café" with U+00E9
+// and with "e" followed by U+0301, are two templates with one visible name.
+const renderedName = (name: string) =>
+  name.normalize("NFC").replace(/\s+/g, " ").trim();
 
 /**
  * The ID text of each template whose name looks like the name of another
