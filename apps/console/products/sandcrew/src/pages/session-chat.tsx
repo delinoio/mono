@@ -44,6 +44,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useAnswerRetryStore } from "../answer-retry.tsx";
+import { agentChoiceLabels } from "../agent-choice-labels.ts";
 import { invalidateServices, uuidV7 } from "../api.ts";
 import { ChatItemView } from "../components/chat-items.tsx";
 import {
@@ -1135,6 +1136,13 @@ function SessionOptionsDialog({
   const modes = modeSnapshot
     ? transcript.availableModes
     : (session.agent?.availableModes ?? []);
+  const modeLabels = agentChoiceLabels(
+    modes.map((m) => ({
+      id: m.modeId,
+      name: m.name,
+      description: m.description,
+    })),
+  );
   const currentModeId = modeSnapshot
     ? transcript.currentModeId || NO_VALUE
     : (session.agent?.currentModeId ?? NO_VALUE);
@@ -1213,13 +1221,20 @@ function SessionOptionsDialog({
             >
               {modes.map((m) => (
                 <SelectOption key={m.modeId} value={m.modeId}>
-                  {m.name}
+                  {modeLabels.get(m.modeId) ?? m.name}
                 </SelectOption>
               ))}
             </Select>
           ) : null}
           {configOptions.map((o) => {
             const noChoices = o.values.length === 0;
+            const labels = agentChoiceLabels(
+              o.values.map((value) => ({
+                id: value.valueId,
+                name: value.name,
+                description: value.description,
+              })),
+            );
             return (
               <Select
                 key={o.configOptionId}
@@ -1244,7 +1259,7 @@ function SessionOptionsDialog({
               >
                 {o.values.map((value) => (
                   <SelectOption key={value.valueId} value={value.valueId}>
-                    {value.name}
+                    {labels.get(value.valueId) ?? value.name}
                   </SelectOption>
                 ))}
               </Select>
