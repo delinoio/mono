@@ -1,18 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
-import { QueryClient } from "@tanstack/react-query";
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { focusManager, QueryClient } from "@tanstack/react-query";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import {
   DeviceService,
   type GetDeviceResponse,
 } from "@delino/ownsand-protos/v1/device_pb";
+import { createQueryClient } from "./api.ts";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
 import {
   TEST_SETUP_MS,
   holdingTransport,
   renderConsole,
+  settle,
 } from "./test-support.tsx";
 
 const WAIT = { timeout: 10_000 };
@@ -27,7 +36,52 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  focusManager.setFocused(undefined);
+  rs.useRealTimers();
 });
+
+/**
+ * Moves the focus away from the window and back, as a user does when they
+ * switch to another tab and return. React Query refetches a stale entry
+ * that has an observer when the focus returns.
+ */
+async function refocusWindow() {
+  await act(async () => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+  await settle(60);
+}
+
+/**
+ * A control plane whose GetDevice names the device `state.name`, or returns
+ * `not_found` while `state.missing` is set. GetSandbox stays healthy.
+ */
+function transportWithNamedDevice(state: { name: string; missing: boolean }) {
+  const mock = createMockTransport();
+  const calls = { GetDevice: 0, GetSandbox: 0 };
+  const transport: Transport = {
+    ...mock,
+    async unary(method, ...rest) {
+      if (method.name === "GetSandbox") calls.GetSandbox += 1;
+      if (method.name !== "GetDevice") return mock.unary(method, ...rest);
+      calls.GetDevice += 1;
+      if (state.missing) {
+        throw new ConnectError("device not found", Code.NotFound);
+      }
+      const response = await mock.unary(method, ...rest);
+      const { device } = response.message as GetDeviceResponse;
+      return {
+        ...response,
+        message: {
+          ...response.message,
+          device: { ...device, name: state.name },
+        },
+      } as typeof response;
+    },
+  };
+  return { transport, calls };
+}
 
 /**
  * A control plane whose first ListDevices page never contains any device and
@@ -154,6 +208,72 @@ describe("sandbox detail device name", () => {
     // Setup allowance plus the three sequential waits (call, link, error)
     // and the final link lookup.
     TEST_SETUP_MS + 4 * LOOKUP_WAIT.timeout,
+  );
+
+  test(
+    "drops the cached host name when the device lookup returns not_found",
+    async () => {
+      const startMs = Date.UTC(2027, 0, 1);
+      rs.useFakeTimers({ toFake: ["Date"] });
+      rs.setSystemTime(startMs);
+      const state = { name: "Test host", missing: false };
+      const { transport, calls } = transportWithNamedDevice(state);
+      renderConsole(SANDBOX, { transport, queryClient: createQueryClient() });
+
+      const placement = await screen.findByRole(
+        "region",
+        { name: "Placement & source" },
+        WAIT,
+      );
+      const hostLink = await within(placement).findByRole(
+        "link",
+        { name: "Test host" },
+        WAIT,
+      );
+      expect(hostLink.getAttribute("href")).toContain(
+        `/devices/${MOCK_IDS.buildBox}`,
+      );
+
+      // Return to the tab after the 10 s stale time with the sandbox healthy
+      // and the device lookup now reporting not_found.
+      rs.setSystemTime(startMs + 11_000);
+      state.missing = true;
+      await refocusWindow();
+
+      await waitFor(() => expect(calls.GetDevice).toBe(2), WAIT);
+      const fallback = await within(placement).findByRole(
+        "link",
+        { name: MOCK_IDS.buildBox },
+        WAIT,
+      );
+      expect(fallback.textContent).toBe(MOCK_IDS.buildBox);
+      expect(fallback.getAttribute("href")).toContain(
+        `/devices/${MOCK_IDS.buildBox}`,
+      );
+      expect(
+        within(placement).queryByRole("link", { name: "Test host" }),
+      ).toBeNull();
+      expect(calls.GetSandbox).toBeGreaterThan(1);
+
+      // A later successful refresh replaces the fallback with the new name.
+      state.missing = false;
+      state.name = "Recovered host";
+      rs.setSystemTime(startMs + 22_000);
+      await refocusWindow();
+
+      await waitFor(() => expect(calls.GetDevice).toBe(3), WAIT);
+      expect(
+        await within(placement).findByRole(
+          "link",
+          { name: "Recovered host" },
+          WAIT,
+        ),
+      ).toBeTruthy();
+      expect(
+        within(placement).queryByRole("link", { name: MOCK_IDS.buildBox }),
+      ).toBeNull();
+    },
+    TEST_SETUP_MS + 5 * WAIT.timeout,
   );
 
   test(
