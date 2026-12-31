@@ -22,6 +22,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from "delino-ui/segmented-control";
+import { ShortId, shortIdText } from "delino-ui/short-id";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -37,7 +38,12 @@ import {
   QueryBoundary,
 } from "../components/ui.tsx";
 import { formatTime } from "../format.ts";
-import { type MessageKey, useI18n, useLatestTranslate } from "../i18n.ts";
+import {
+  type MessageKey,
+  type Translate,
+  useI18n,
+  useLatestTranslate,
+} from "../i18n.ts";
 import { usePushSubscriptions, useSessionSecrets } from "../queries.ts";
 import { useRouter } from "../router.tsx";
 import { secretNameError } from "../session-secret.ts";
@@ -79,6 +85,15 @@ function optInFailureApplies(
       // permission, and a granted permission makes the warning obsolete.
       return support === PushSupport.Available && permission === "default";
   }
+}
+
+/** The display name of a push subscription, with its short registration ID. */
+function pushSubscriptionName(
+  subscription: Pick<PushSubscription, "label" | "pushSubscriptionId">,
+  t: Translate,
+): string {
+  const browser = subscription.label || t("notifications.browser");
+  return `${browser} (${shortIdText(subscription.pushSubscriptionId)})`;
 }
 
 enum UserSettingsTab {
@@ -458,6 +473,8 @@ function NotificationsSection({
     optInFailureApplies(optIn.failure, support, permission)
       ? PUSH_OPT_IN_MESSAGES[optIn.failure]
       : undefined;
+  const deletingName =
+    deleting === undefined ? "" : pushSubscriptionName(deleting, t);
 
   const turnOn = async () => {
     if (pending) return;
@@ -537,6 +554,8 @@ function NotificationsSection({
                         time: formatTime(s.createdAt, lang),
                       })}
                       {s.endpointOrigin ? ` · ${s.endpointOrigin}` : ""}
+                      {" · "}
+                      <ShortId id={s.pushSubscriptionId} />
                     </span>
                   </div>
                   <Button
@@ -544,7 +563,7 @@ function NotificationsSection({
                     variant={ButtonVariant.Danger}
                     onClick={() => setDeleting(s)}
                     aria-label={t("notifications.turnOffLabel", {
-                      browser: s.label || t("notifications.browser"),
+                      browser: pushSubscriptionName(s, t),
                     })}
                   >
                     {t("notifications.turnOff")}
@@ -559,9 +578,24 @@ function NotificationsSection({
         open={deleting !== undefined}
         onOpenChange={(open) => !open && setDeleting(undefined)}
         title={t("notifications.turnOffTitle", {
-          browser: deleting?.label || t("notifications.browser"),
+          browser: deletingName,
         })}
-        description={t("notifications.turnOffDescription")}
+        description={
+          deleting === undefined ? (
+            t("notifications.turnOffDescription")
+          ) : (
+            <>
+              {t("notifications.turnOffDescription")}
+              <br />
+              <span className="muted">
+                {t("notifications.added", {
+                  time: formatTime(deleting.createdAt, lang),
+                })}
+                {deleting.endpointOrigin ? ` · ${deleting.endpointOrigin}` : ""}
+              </span>
+            </>
+          )
+        }
         confirmLabel={t("notifications.turnOff")}
         onConfirm={() =>
           remove.mutateAsync({
