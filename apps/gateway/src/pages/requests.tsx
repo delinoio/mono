@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import { useEffect, useId, useRef, useState, type SubmitEvent } from "react";
 import {
   asArray,
   asRecord,
@@ -67,6 +67,7 @@ export function RequestsPage({
     asRecord((await execute(session, "request.get", { ID: id })).data),
   );
   const inspectorRef = useRef<HTMLElement>(null);
+  const inspectorId = useId();
 
   // Playground state
   const [pgToken, setPgToken] = useState("");
@@ -152,6 +153,10 @@ export function RequestsPage({
   const activeRow =
     selectedTrace ?? selectedMatch ?? (directLookup ? null : matches[0]);
   const showInspector = Boolean(activeRow) || showSelectedDetail;
+  const inspectedId = String(activeRow?.ID ?? selectedId);
+  const inspectorLabel = inspectedId
+    ? t("requests.requestTrace", { id: inspectedId })
+    : t("common.requests");
   const attempts = asArray<Values>(activeRow?.Attempts);
   const settlementId =
     activeRow?.ReconciliationEligible === true &&
@@ -338,6 +343,10 @@ export function RequestsPage({
                                   type="button"
                                   className="row-select-btn mono"
                                   aria-label={t("requests.inspect", { id })}
+                                  aria-pressed={isSelected}
+                                  aria-controls={
+                                    showInspector ? inspectorId : undefined
+                                  }
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     selectRequest(id);
@@ -404,7 +413,11 @@ export function RequestsPage({
             {showInspector && (
               <article
                 ref={inspectorRef}
+                id={inspectorId}
                 className="surface-card inspector-panel"
+                role="region"
+                aria-live="polite"
+                aria-label={inspectorLabel}
               >
                 {showSelectedDetail && traceBusy ? (
                   <p className="caption" role="status">
