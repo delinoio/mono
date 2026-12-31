@@ -83,6 +83,10 @@ function mount(
   path: string,
   methods: Partial<ServiceImpl<typeof OrganizationService>> = {},
   modules?: ComponentProps<typeof Directory>["modules"],
+  language: { lang: string; messages: typeof messages } = {
+    lang: "en",
+    messages,
+  },
 ) {
   window.history.replaceState(null, "", path);
   const transport = createRouterTransport((router) =>
@@ -97,7 +101,7 @@ function mount(
     }),
   );
   render(
-    <I18nProvider initial={{ lang: "en", messages }}>
+    <I18nProvider initial={language}>
       <TransportProvider transport={transport}>
         <QueryClientProvider client={client}>
           <Directory modules={modules} />
@@ -2931,4 +2935,47 @@ test("shows an ordinary member the roster and Leave without management controls"
   expect(
     screen.queryByRole("button", { name: messages.deleteOrganization }),
   ).toBeNull();
+});
+
+test.each([
+  ["/orgs/studio/settings/members", "Members", "Members · Delino Console"],
+  [
+    "/orgs/studio/settings/permissions",
+    "Permissions",
+    "Permissions · Delino Console",
+  ],
+  ["/orgs/studio/settings/billing", "Billing", "Billing · Delino Console"],
+  ["/orgs/studio/", "Studio", "Products · Delino Console"],
+] as const)("sets the document title for %s", async (path, heading, title) => {
+  document.title = "Delino Console";
+  mount(path, {
+    listOrganizationMembers: () => ({ members: [owner] }),
+  });
+  await screen.findByRole("heading", { level: 1, name: heading });
+  expect(document.title).toBe(title);
+});
+
+test("localizes the document title for the active section", async () => {
+  document.title = "Delino Console";
+  mount(
+    "/orgs/studio/settings/members",
+    { listOrganizationMembers: () => ({ members: [owner] }) },
+    undefined,
+    { lang: "ko", messages: ko },
+  );
+  await screen.findByRole("heading", { level: 1, name: ko.members });
+  expect(document.title).toBe(`${ko.members} · Delino Console`);
+});
+
+test("sets the document title on the invitation and access-denied pages", async () => {
+  document.title = "Delino Console";
+  mount(`/invite/${invitationId}`);
+  await screen.findByRole("heading", { name: messages.inviteTitle });
+  expect(document.title).toBe(`${messages.inviteTitle} · Delino Console`);
+  cleanup();
+  client.clear();
+  document.title = "Delino Console";
+  mount("/orgs/missing/sandrun");
+  await screen.findByText(messages.missing);
+  expect(document.title).toBe(`${messages.accessDeniedTitle} · Delino Console`);
 });

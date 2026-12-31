@@ -62,6 +62,7 @@ import {
   readStoredSessionIdentity,
   shouldReloadForStorageEvent,
 } from "./session-storage.ts";
+import { useDocumentTitle } from "./shared/document-title.tsx";
 import { ACCOUNTS_ORIGIN, ConsoleTopBar, ExternalArrowIcon } from "./Shell.tsx";
 
 const OwnSand = lazy(() => import("../products/ownsand/src/embed.tsx"));
@@ -79,6 +80,8 @@ function StandaloneNotice({
   showAccountActions?: boolean;
   onSignOut?: () => void;
 }) {
+  const { t } = useI18n();
+  useDocumentTitle(t("signInTitle"));
   return (
     <AppShell
       narrow
