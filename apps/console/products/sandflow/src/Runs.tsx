@@ -141,6 +141,12 @@ export function Runs({
   const compact = useCompactViewport();
   const { workflowId, eventName } = workflow;
   const [selected, select] = useState<string>();
+  // A delayed start keeps a run that the owner selected after it began.
+  const selectionVersion = useRef(0);
+  const choose = (runId: string) => {
+    selectionVersion.current += 1;
+    select(runId);
+  };
   const list = useInfiniteQuery(
     methods.listRuns,
     { workflowId, pageToken: "" },
@@ -161,14 +167,19 @@ export function Runs({
   return (
     <div className="stack">
       <div className={showPicker ? "runs-controls" : undefined}>
-        <Start workflowId={workflowId} eventName={eventName} select={select} />
+        <Start
+          workflowId={workflowId}
+          eventName={eventName}
+          select={choose}
+          selectionVersion={selectionVersion}
+        />
         {showPicker && (
           <div className="run-picker row start">
             <label className="grow">
               {t("runs")}
               <select
                 value={runId ?? ""}
-                onChange={(e) => select(e.target.value)}
+                onChange={(e) => choose(e.target.value)}
               >
                 {runId && !items.some((item) => item.runId === runId) && (
                   <option value={runId} title={runId}>
@@ -200,7 +211,7 @@ export function Runs({
                 type="button"
                 title={item.runId}
                 aria-current={runId === item.runId}
-                onClick={() => select(item.runId)}
+                onClick={() => choose(item.runId)}
               >
                 <State value={item.status} />
                 <small>
@@ -229,10 +240,12 @@ function Start({
   workflowId,
   eventName,
   select,
+  selectionVersion,
 }: {
   workflowId: string;
   eventName: string;
   select(id: string): void;
+  selectionVersion: { current: number };
 }) {
   const { t } = useI18n();
   const refresh = useRefresh();
@@ -266,6 +279,7 @@ function Start({
         const name = event ? eventName : "";
         if (last.current?.input !== input || last.current.eventName !== name)
           last.current = { input, eventName: name, id: requestId() };
+        const startedSelection = selectionVersion.current;
         start.mutate(
           {
             workflowId,
@@ -277,7 +291,10 @@ function Start({
             onSuccess: ({ run }) => {
               if (run) {
                 last.current = null;
-                select(run.runId);
+                // A delayed start must not replace a run that the owner
+                // selected after it began.
+                if (selectionVersion.current === startedSelection)
+                  select(run.runId);
               }
             },
           },
