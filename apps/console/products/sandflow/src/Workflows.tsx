@@ -181,12 +181,27 @@ export function Workflows({
   // The library keeps its scroll position when a workflow is added to it.
   function revealRow(row: HTMLButtonElement | null) {
     if (!row) return;
-    // A small screen stacks the library above the open workflow. Scroll only the
-    // library there, so that the page does not leave the workflow. The library
-    // lists the newest workflow first.
-    const scroller = row.closest<HTMLElement>(".choices");
-    if (compact && scroller) scroller.scrollTop = 0;
-    else row.scrollIntoView({ block: "nearest" });
+    // A small screen stacks the library above the open workflow and the compact
+    // drawer scrolls its sidebar body. Scroll only that container, so that the
+    // page does not leave the workflow, and bring the saved row into view even
+    // when another workflow appears before it.
+    let scroller: HTMLElement | null = null;
+    if (compact) {
+      const drawer = row.closest(".dui-sidebar-in-drawer");
+      scroller = row.closest<HTMLElement>(
+        drawer ? ".dui-sidebar-groups" : ".choices",
+      );
+    }
+    if (scroller) {
+      const view = scroller.getBoundingClientRect();
+      const item = row.getBoundingClientRect();
+      scroller.scrollTop += Math.min(
+        item.top - view.top,
+        Math.max(0, item.bottom - view.bottom),
+      );
+    } else {
+      row.scrollIntoView({ block: "nearest" });
+    }
     setUnrevealed(undefined);
   }
   // A save can finish after the owner opened another view. Stay in that view.
