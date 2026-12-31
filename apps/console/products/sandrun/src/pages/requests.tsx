@@ -305,18 +305,22 @@ export function RequestsPage() {
           <StatCard
             label={t("requests.kpi.queued")}
             value={formatNumber(summary.queued)}
+            detail={list.hasNextPage ? t("requests.kpi.loadedOnly") : undefined}
           />
           <StatCard
             label={t("requests.kpi.running")}
             value={formatNumber(summary.running)}
+            detail={list.hasNextPage ? t("requests.kpi.loadedOnly") : undefined}
           />
           <StatCard
             label={t("requests.kpi.ended")}
             value={formatNumber(summary.ended)}
+            detail={list.hasNextPage ? t("requests.kpi.loadedOnly") : undefined}
           />
           <StatCard
             label={t("requests.kpi.failed")}
             value={formatNumber(summary.failed)}
+            detail={list.hasNextPage ? t("requests.kpi.loadedOnly") : undefined}
           />
         </StatGrid>
       ) : null}
