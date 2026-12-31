@@ -14,6 +14,7 @@ import (
 	"github.com/delinoio/mono/go/ownsand/validate"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
@@ -45,8 +46,8 @@ func scanInvitation(row pgx.Row) (*invitationRow, error) {
 	}
 	inv.Role = ownsandv1.Role(role)
 	inv.CreatedBy = principalProto(kind, createdBy)
-	inv.CreateTime = ts(created)
-	inv.ExpireTime = ts(decoded.expires)
+	inv.CreateTime = prototime.Timestamp(created)
+	inv.ExpireTime = prototime.Timestamp(decoded.expires)
 	return &decoded, nil
 }
 
@@ -372,7 +373,7 @@ func (h MemberHandler) AcceptInvitation(ctx context.Context, req *connect.Reques
 		}
 		resp = &ownsandv1.AcceptInvitationResponse{
 			Organization: organizationProto(orgID, orgName, orgCreated, ownsandv1.Role(role)),
-			Member:       &ownsandv1.Member{OrganizationId: orgID, UserId: p.ID, Role: ownsandv1.Role(role), JoinTime: ts(joinTime)},
+			Member:       &ownsandv1.Member{OrganizationId: orgID, UserId: p.ID, Role: ownsandv1.Role(role), JoinTime: prototime.Timestamp(joinTime)},
 		}
 		return nil
 	})
@@ -412,7 +413,7 @@ func (h MemberHandler) ListMembers(ctx context.Context, req *connect.Request[own
 		}
 		m.OrganizationId = orgID
 		m.Role = ownsandv1.Role(role)
-		m.JoinTime = ts(joined)
+		m.JoinTime = prototime.Timestamp(joined)
 		resp.Members = append(resp.Members, &m)
 		userIDs = append(userIDs, m.UserId)
 	}
@@ -608,7 +609,7 @@ func (h MemberHandler) UpdateMemberRole(ctx context.Context, req *connect.Reques
 		}); err != nil {
 			return err
 		}
-		resp = &ownsandv1.UpdateMemberRoleResponse{Member: &ownsandv1.Member{OrganizationId: orgID, UserId: target, Role: role, JoinTime: ts(joined)}}
+		resp = &ownsandv1.UpdateMemberRoleResponse{Member: &ownsandv1.Member{OrganizationId: orgID, UserId: target, Role: role, JoinTime: prototime.Timestamp(joined)}}
 		return nil
 	})
 	if err != nil {

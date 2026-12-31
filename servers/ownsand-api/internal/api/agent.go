@@ -19,6 +19,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/internal/connectcode"
 	"github.com/delinoio/mono/servers/internal/productaccess"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 )
@@ -299,7 +300,7 @@ func (h AgentHandler) CreateChallenge(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, h.internal(ctx, "issue nonce", err)
 	}
-	return connect.NewResponse(&ownsandv1.CreateChallengeResponse{Nonce: nonce, ExpireTime: ts(expiry)}), nil
+	return connect.NewResponse(&ownsandv1.CreateChallengeResponse{Nonce: nonce, ExpireTime: prototime.Timestamp(expiry)}), nil
 }
 
 // deviceAuthRecord is the part of a device row that Authenticate and
@@ -377,7 +378,7 @@ func (h AgentHandler) Authenticate(ctx context.Context, req *connect.Request[own
 		setRPCOrganization(ctx, rec.orgID)
 		if rec.state == ownsandv1.DeviceState_DEVICE_STATE_REMOVED {
 			resp = &ownsandv1.AuthenticateResponse{Result: &ownsandv1.AuthenticateResponse_RemovalNotice{
-				RemovalNotice: &ownsandv1.RemovalNotice{RemoveTime: tsPtr(rec.removed)},
+				RemovalNotice: &ownsandv1.RemovalNotice{RemoveTime: prototime.TimestampPtr(rec.removed)},
 			}}
 			return nil
 		}
@@ -395,7 +396,7 @@ func (h AgentHandler) Authenticate(ctx context.Context, req *connect.Request[own
 		}
 		resp = &ownsandv1.AuthenticateResponse{Result: &ownsandv1.AuthenticateResponse_Session{Session: &ownsandv1.DeviceSession{
 			DeviceSessionCredential: secret.Value,
-			ExpireTime:              ts(expires),
+			ExpireTime:              prototime.Timestamp(expires),
 			ExpiresIn:               durationpb.New(deviceSessionLifetime),
 			OrganizationId:          rec.orgID,
 		}}}

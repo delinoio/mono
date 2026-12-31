@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	pb "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/scheduler"
@@ -81,7 +82,7 @@ func (s *Service) claimWarm(ctx context.Context, tx pgx.Tx, m *pb.CreateSandboxR
 	}
 	now := s.now()
 	cmd := &pb.AgentCommand{CommandId: newID(), Command: &pb.AgentCommand_ClaimWarmSandbox{ClaimWarmSandbox: &pb.ClaimWarmSandboxCommand{
-		SandboxId: id, ExpectedRevision: &pb.SandboxRevision{Epoch: epoch, Counter: uint64(revision)}, CreateTime: ts(now), IdleTtl: m.IdleTtl, MaxTtl: m.MaxTtl,
+		SandboxId: id, ExpectedRevision: &pb.SandboxRevision{Epoch: epoch, Counter: uint64(revision)}, CreateTime: prototime.Timestamp(now), IdleTtl: m.IdleTtl, MaxTtl: m.MaxTtl,
 	}}}
 	wait := s.Hub.Commands.Register(cmd.CommandId)
 	defer s.Hub.Commands.Cancel(cmd.CommandId)

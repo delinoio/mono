@@ -14,6 +14,7 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
@@ -36,10 +37,10 @@ func (s *Service) scanAPIKey(row pgx.Row) (*sandrunv1.ApiKey, error) {
 	if err := row.Scan(&k.ApiKeyId, &k.OrganizationId, &k.Name, &k.DisplayPrefix, &created, &expires, &lastUsed, &revoked); err != nil {
 		return nil, err
 	}
-	k.CreatedAt = Timestamp(created)
-	k.ExpiresAt = TimestampPtr(expires)
-	k.LastUsedAt = TimestampPtr(lastUsed)
-	k.RevokedAt = TimestampPtr(revoked)
+	k.CreatedAt = prototime.Timestamp(created)
+	k.ExpiresAt = prototime.TimestampPtr(expires)
+	k.LastUsedAt = prototime.TimestampPtr(lastUsed)
+	k.RevokedAt = prototime.TimestampPtr(revoked)
 	k.State = apiKeyState(s.NowUTC(), expires, revoked)
 	return &k, nil
 }

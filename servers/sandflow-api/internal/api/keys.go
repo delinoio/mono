@@ -18,6 +18,7 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	v1 "github.com/delinoio/mono/protos/delino/sandflow/v1"
 	"github.com/delinoio/mono/servers/internal/productaccess"
+	"github.com/delinoio/mono/servers/internal/prototime"
 )
 
 const keyPrefix = "sandflow_"
@@ -75,7 +76,7 @@ func scanKey(row pgx.Row) (*v1.ApiKey, error) {
 	if err := row.Scan(&k.ApiKeyId, &k.OrganizationId, &k.Name, &k.DisplayPrefix, &created, &expires, &last, &revoked); err != nil {
 		return nil, err
 	}
-	k.CreatedAt, k.ExpiresAt, k.LastUsedAt, k.RevokedAt = timestamp(&created), timestamp(expires), timestamp(last), timestamp(revoked)
+	k.CreatedAt, k.ExpiresAt, k.LastUsedAt, k.RevokedAt = prototime.TimestampPtr(&created), prototime.TimestampPtr(expires), prototime.TimestampPtr(last), prototime.TimestampPtr(revoked)
 	switch {
 	case revoked != nil:
 		k.State = v1.ApiKeyState_API_KEY_STATE_REVOKED

@@ -12,6 +12,7 @@ import (
 
 	"github.com/delinoio/mono/go/ownsand/validate"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
@@ -47,9 +48,9 @@ func (s *Service) scanEnrollmentTokenAt(row pgx.Row, cutoff time.Time) (*ownsand
 	created = created.Add(time.Duration(createdRemainder))
 	expires = expires.Add(time.Duration(expiresRemainder))
 	t.CreatedBy = principalProto(kind, createdBy)
-	t.CreateTime = ts(created)
-	t.ExpireTime = ts(expires)
-	t.UseTime = tsPtr(used)
+	t.CreateTime = prototime.Timestamp(created)
+	t.ExpireTime = prototime.Timestamp(expires)
+	t.UseTime = prototime.TimestampPtr(used)
 	switch {
 	case used != nil:
 		t.State = ownsandv1.EnrollmentTokenState_ENROLLMENT_TOKEN_STATE_USED

@@ -12,6 +12,7 @@ import (
 
 	"github.com/delinoio/mono/go/ownsand/validate"
 	pb "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 )
@@ -82,7 +83,7 @@ func (h WarmPoolHandler) CreateWarmPool(ctx context.Context, req *connect.Reques
 		return nil, errInvalid(err)
 	}
 	canonicalizeSource(m.Source, m.Placement)
-	now := ts(h.now())
+	now := prototime.Timestamp(h.now())
 	pool := &pb.WarmPool{WarmPoolId: newID(), OrganizationId: org, Name: m.Name, Source: m.Source, Resources: m.Resources,
 		Network: &pb.Network{Mode: mode}, Placement: m.Placement, TargetCount: m.TargetCount, IdleTtl: m.IdleTtl, MaxTtl: m.MaxTtl, Labels: m.Labels,
 		CreatedBy: actor.Proto(), CreateTime: now, UpdateTime: now, GuestOs: guestOfBaseImage(m.Source.GetBaseImage())}
@@ -230,7 +231,7 @@ func (h WarmPoolHandler) UpdateWarmPool(ctx context.Context, req *connect.Reques
 		if err := validatePoolSettings(p); err != nil {
 			return err
 		}
-		p.UpdateTime = ts(h.now())
+		p.UpdateTime = prototime.Timestamp(h.now())
 		p.ReadyCount, p.CreatingCount = 0, 0
 		data, err := proto.Marshal(p)
 		if err != nil {

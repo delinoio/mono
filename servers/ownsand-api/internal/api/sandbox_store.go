@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
@@ -188,7 +189,7 @@ func (r *sandboxRow) proto() *ownsandv1.Sandbox {
 		OrganizationId: r.OrgID,
 		DeviceId:       r.DeviceID,
 		State:          state,
-		Priority:       r.Priority, QueueDeadline: tsPtr(r.QueueDeadline),
+		Priority:       r.Priority, QueueDeadline: prototime.TimestampPtr(r.QueueDeadline),
 		SourceSnapshotId: r.ResolvedSnapshotID,
 		Resources:        &ownsandv1.Resources{VcpuCount: r.VCPUCount, MemoryMib: r.MemoryMiB, DiskGib: r.DiskGiB},
 		GuestOs:          r.GuestOS,
@@ -197,12 +198,12 @@ func (r *sandboxRow) proto() *ownsandv1.Sandbox {
 		Network:          &ownsandv1.Network{Mode: r.NetworkMode},
 		Labels:           r.Labels,
 		IdleTtl:          durationpb.New(r.IdleTTL),
-		IdleDeadline:     tsPtr(r.IdleDeadline),
-		MaxDeadline:      tsPtr(r.MaxDeadline),
+		IdleDeadline:     prototime.TimestampPtr(r.IdleDeadline),
+		MaxDeadline:      prototime.TimestampPtr(r.MaxDeadline),
 		RestorePath:      r.RestorePath,
 		CreatedBy:        r.CreatedBy.Proto(),
-		CreateTime:       ts(r.CreateTime),
-		EndTime:          tsPtr(r.EndTime),
+		CreateTime:       prototime.Timestamp(r.CreateTime),
+		EndTime:          prototime.TimestampPtr(r.EndTime),
 	}
 	if r.MaxTTL != nil {
 		sb.MaxTtl = durationpb.New(*r.MaxTTL)

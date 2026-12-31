@@ -14,6 +14,7 @@ import (
 	v1 "github.com/delinoio/mono/protos/delino/lino/v1"
 	"github.com/delinoio/mono/protos/delino/lino/v1/linov1connect"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/lino-api/internal/assistant"
 	"github.com/delinoio/mono/servers/lino-api/internal/memory"
@@ -203,7 +204,7 @@ func (s *service) GetHome(ctx context.Context, _ *connect.Request[v1.GetHomeRequ
 	}
 	for _, b := range state.Briefings {
 		out.Briefings = append(out.Briefings, &v1.Briefing{BriefingId: b.ID, TaskId: b.TaskID, Text: b.Text, Evidence: b.Evidence,
-			Urgent: b.Urgent, Read: b.Read, CreatedAt: stamp(b.CreatedAt), MemoryIds: b.MemoryIDs})
+			Urgent: b.Urgent, Read: b.Read, CreatedAt: prototime.Timestamp(b.CreatedAt), MemoryIds: b.MemoryIDs})
 	}
 	return connect.NewResponse(out), nil
 }
