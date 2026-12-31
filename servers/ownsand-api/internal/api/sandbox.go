@@ -812,8 +812,8 @@ func (h SandboxHandler) DeleteSandbox(ctx context.Context, req *connect.Request[
 			return h.endSandboxTx(ctx, tx, sb, ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CANCELED, p)
 		}
 		if !sb.DeletePending {
-			if _, err := tx.Exec(ctx, `UPDATE sandboxes SET delete_pending = true, delete_end_reason = $2, delete_actor_kind = $3, delete_actor_id = $4
-				WHERE sandbox_id = $1`, sandboxID, int16(ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER), int16(p.Kind), p.ID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE sandboxes SET delete_pending = true, delete_end_reason = $2, delete_actor_kind = $3, delete_actor_id = $4, delete_client_id = $5
+				WHERE sandbox_id = $1`, sandboxID, int16(ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER), int16(p.Kind), p.ID, p.DelegatedClient); err != nil {
 				return err
 			}
 		}

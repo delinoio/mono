@@ -66,7 +66,7 @@ The project has one hosted server deployable (the control plane on the shared VP
 
 ### Identity and access
 
-- With the [Accounts directory](servers-ownsand-api-foundation.md#shared-directory), Accounts supplies the organization and product grant. Personal API keys have the same limited operations as organization keys and require a current membership and grant. SandRun uses its own machine credential for managed sandboxes.
+- With the [Accounts directory](servers-ownsand-api-foundation.md#shared-directory), Accounts supplies the organization and product grant. Personal API keys have the same limited operations as organization keys and require a current membership and grant. SandRun uses its own machine credential for managed sandboxes. SandCrew and SandFlow can [act for a user](servers-ownsand-api-foundation.md#delegated-authentication) on ordinary organization resources with live Accounts access checks.
 
 - People authenticate with Logto access tokens according to the [authentication contract](repository-auth-contract.md). The Logto user ID (`sub`) is the user ID in every OwnSand table.
 - OwnSand retains organization and membership projections for resource ownership, locking and cleanup. Accounts manages invitations and roles.

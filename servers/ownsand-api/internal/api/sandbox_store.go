@@ -60,7 +60,7 @@ type sandboxRow struct {
 // 1023 bytes of a statement, and operators and lock tests identify a blocked
 // statement by the condition that follows this text.
 const sandboxSelect = `SELECT s.sandbox_id::text, s.organization_id::text, s.device_id::text, agent_state, COALESCE(end_reason,0),
-	revision_epoch, revision_counter, delete_pending, COALESCE(delete_end_reason,0), COALESCE(delete_actor_kind,0), COALESCE(delete_actor_id,''),
+	revision_epoch, revision_counter, delete_pending, COALESCE(delete_end_reason,0), COALESCE(delete_actor_kind,0), COALESCE(delete_actor_id,''),delete_client_id,
 	COALESCE(source_base_image,0), COALESCE(source_snapshot_id::text,''), COALESCE(source_template_id::text,''), COALESCE(resolved_snapshot_id::text,''),
 	vcpu_count, memory_mib, disk_gib, guest_os, s.host_os, s.arch, network_mode, labels,
 	COALESCE(idle_ttl_ns,idle_ttl_ms*1000000), COALESCE(max_ttl_ns,max_ttl_ms*1000000), idle_deadline, idle_deadline_ns_remainder,
@@ -88,7 +88,7 @@ func scanSandbox(row pgx.Row) (*sandboxRow, error) {
 	var idleRemainder, maxRemainder, createdRemainder int16
 	var noMaxTTL bool
 	var maxDeadline time.Time
-	if err := row.Scan(&r.ID, &r.OrgID, &deviceID, &agentState, &endReason, &r.Epoch, &counter, &r.DeletePending, &delReason, &delKind, &r.DeleteActor.ID,
+	if err := row.Scan(&r.ID, &r.OrgID, &deviceID, &agentState, &endReason, &r.Epoch, &counter, &r.DeletePending, &delReason, &delKind, &r.DeleteActor.ID, &r.DeleteActor.DelegatedClient,
 		&base, &r.SourceSnapshotID, &r.SourceTemplateID, &r.ResolvedSnapshotID, &r.VCPUCount, &r.MemoryMiB, &r.DiskGiB, &guest, &host, &arch, &network, &labels,
 		&idleNs, &maxNs, &r.IdleDeadline, &idleRemainder, &noMaxTTL, &maxDeadline, &maxRemainder, &restore, &r.MachineLineage,
 		&createdKind, &r.CreatedBy.ID, &r.CreateTime, &createdRemainder, &r.EndTime, &devState, &r.Managed, &r.Priority, &r.QueueDeadline, &queueRemainder); err != nil {

@@ -82,16 +82,17 @@ func DefaultLimits(now func() time.Time) Limits {
 
 // Service holds the dependencies of every handler.
 type Service struct {
-	enrollments     enrollmentSessions
-	Fixture         *ProjectionFixture
-	Directory       Directory
-	SandRunClientID string
-	DB              *db.DB
-	Logger          *slog.Logger
-	Now             func() time.Time
-	Nonces          *auth.NonceIssuer
-	Limits          Limits
-	DisplayNames    DisplayNameSource
+	enrollments         enrollmentSessions
+	Fixture             *ProjectionFixture
+	Directory           Directory
+	SandRunClientID     string
+	ActForUserClientIDs []string
+	DB                  *db.DB
+	Logger              *slog.Logger
+	Now                 func() time.Time
+	Nonces              *auth.NonceIssuer
+	Limits              Limits
+	DisplayNames        DisplayNameSource
 	// Notify, when set, tells the lease holder's event processor that a
 	// transaction wrote control events, so it does not wait for its next
 	// poll.

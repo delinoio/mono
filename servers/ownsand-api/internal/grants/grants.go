@@ -245,7 +245,8 @@ func (r *Registry) countsLocked(deviceID string, p auth.Principal, without *Gran
 		if g.DeviceID == deviceID {
 			device++
 		}
-		if g.Principal == p {
+		// All services acting for one user share that user's quota.
+		if g.Principal == p || (p.IsUser() && g.Principal.IsUser() && g.Principal.ID == p.ID) {
 			principal++
 		}
 	}

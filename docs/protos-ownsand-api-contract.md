@@ -53,6 +53,8 @@ With the [Accounts directory](servers-ownsand-api-foundation.md#shared-directory
 
 For `ApiKeyService`, set the request header `Delino-Key-Scope` to `personal` to create, list or revoke the caller's keys for this membership. Omit the header or use `organization` for admin-managed organization keys. Both use the existing secret format and API key permissions. A personal key needs the current product grant and original membership. An organization key remains valid after the creator leaves. Direct sandbox operations never include [managed sandboxes](servers-ownsand-api-foundation.md#managed-sandboxes).
 
+For [delegated calls](servers-ownsand-api-foundation.md#delegated-authentication), supply a scoped machine token and exactly one `Delino-Acting-User` value. The user remains the principal. Never send this header with direct credentials or `Delino-Managed-Organization`.
+
 ### General rules
 
 - Package: `delino.ownsand.v1`. A breaking change needs a new package version (`v2`). Within `v1`, do not reuse or renumber fields, do not change field types, and reserve the numbers and names of removed fields.

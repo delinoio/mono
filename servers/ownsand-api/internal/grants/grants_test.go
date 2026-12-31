@@ -161,6 +161,11 @@ func TestLimitsReleaseAndRejection(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	delegated := req("delegated", "busy", "x")
+	delegated.Principal.DelegatedClient = "crew"
+	if _, _, err := r.Reserve(delegated, newID); !errors.Is(err, ErrLimit) {
+		t.Fatalf("delegated call exceeded the user limit: %v", err)
+	}
 	if _, _, err := r.Reserve(req("p-over", "busy", "x"), newID); !errors.Is(err, ErrLimit) {
 		t.Fatalf("per-principal limit: %v", err)
 	}
