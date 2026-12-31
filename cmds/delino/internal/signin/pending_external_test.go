@@ -87,6 +87,35 @@ func storedSigninRecord(t *testing.T, dir string) map[string]any {
 	return rec
 }
 
+func writeStoredSigninRecord(t *testing.T, dir string, rec map[string]any) {
+	t.Helper()
+	b, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (credstore.Store{Dir: dir}).Save(b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitForPendingTestPublications(t *testing.T, dir string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		pending, err := (credstore.Store{Dir: dir}).PendingPublications()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pending) == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d pending publications remain, want %d", len(pending), want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // Token must report the caller's absolute deadline even when ctx.Err is still
 // nil and the immediate publication could not take the credential store lock.
 // The lock is taken while the refresh request is in flight, after the initial
@@ -200,6 +229,184 @@ func TestRefreshCleanupFailureReplaysKeychainPublication(t *testing.T) { //nolin
 	}
 	if _, err := keyring.Get("delino", firstEntry); !errors.Is(err, keyring.ErrNotFound) {
 		t.Fatalf("superseded keychain entry still present: %v", err)
+	}
+	if f.logto.Revoked() {
+		t.Fatal("refresh token was revoked")
+	}
+}
+
+// A refresh response can keep the refresh token and still issue a new access
+// token. The stored credential must record the new access token so the next
+// command does not refresh again.
+func TestRefreshKeepingRefreshTokenStoresAccessToken(t *testing.T) { //nolint:paralleltest // Uses timing and credential storage.
+	f := newFixture(t)
+	f.logto.SetAccessToken("rotated-access")
+	f.logto.SignIn(t, f.dir, nil)
+	f.logto.SetKeepRefreshToken(true)
+
+	if token := f.token(t, signin.SandRun); token != "rotated-access" {
+		t.Fatalf("first token = %q, want rotated-access", token)
+	}
+	if token := f.token(t, signin.SandRun); token != "rotated-access" {
+		t.Fatalf("second token = %q, want stored rotated-access", token)
+	}
+	if n := f.logto.Refreshes(signin.SandRun.Resource); n != 1 {
+		t.Fatalf("%d refreshes, want 1", n)
+	}
+	if f.logto.Revoked() {
+		t.Fatal("refresh token was revoked")
+	}
+	pending, err := (credstore.Store{Dir: f.dir}).PendingPublications()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("%d pending publications remain, want none", len(pending))
+	}
+}
+
+// A publication error must not authorize a token for a removed or replaced
+// sign-in. The stored session and generation are checked even when the pending
+// scan fails, and the pending result stays for recovery.
+func TestRefreshPublicationErrorChecksStoredSession(t *testing.T) { //nolint:paralleltest // Uses real credential storage and timing.
+	for _, tc := range []struct {
+		name    string
+		mutate  func(dir string) error
+		wantErr error
+		want    string
+	}{
+		{
+			name:   "unchanged",
+			mutate: func(string) error { return nil },
+			want:   "refreshed-token",
+		},
+		{
+			name: "removed",
+			mutate: func(dir string) error {
+				return os.Remove(filepath.Join(dir, credstore.FileName))
+			},
+			wantErr: signin.ErrRemoved,
+		},
+		{
+			name: "replaced",
+			mutate: func(dir string) error {
+				path := filepath.Join(dir, credstore.FileName)
+				b, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				var rec map[string]any
+				if err := json.Unmarshal(b, &rec); err != nil {
+					return err
+				}
+				rec["session_id"] = "other-session"
+				b, err = json.Marshal(rec)
+				if err != nil {
+					return err
+				}
+				return (credstore.Store{Dir: dir}).Save(b)
+			},
+			wantErr: signin.ErrReplaced,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.logto.SetAccessToken("refreshed-token")
+			f.logto.SignIn(t, f.dir, nil)
+			c := f.client()
+			src, err := c.Source(t.Context(), signin.SandRun)
+			if err != nil {
+				t.Fatal(err)
+			}
+			signin.FailPendingScanAfter(t, 1, errors.New("pending scan failed"))
+			holdErr := make(chan error, 1)
+			f.logto.Hold(func(string) { holdErr <- tc.mutate(f.dir) })
+
+			token, err := src.Token(t.Context())
+			if gotErr := <-holdErr; gotErr != nil {
+				t.Fatalf("change stored sign-in during refresh: %v", gotErr)
+			}
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) || token != "" {
+					t.Fatalf("token = %q, error = %v, want %v without a token", token, err, tc.wantErr)
+				}
+			} else if err != nil || token != tc.want {
+				t.Fatalf("token = %q, error = %v, want %q", token, err, tc.want)
+			}
+			if n := f.logto.Refreshes(signin.SandRun.Resource); n != 1 {
+				t.Fatalf("%d refreshes, want 1", n)
+			}
+			pending, err := (credstore.Store{Dir: f.dir}).PendingPublications()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(pending) != 1 {
+				t.Fatalf("%d pending publications remain, want the recoverable result", len(pending))
+			}
+			if !c.Drain(5 * time.Second) {
+				t.Fatal("the token request did not finish")
+			}
+			if f.logto.Revoked() {
+				t.Fatal("refresh token was revoked")
+			}
+			f.logto.Hold(nil)
+		})
+	}
+}
+
+// Drain returns once the rotated credential is in a pending publication, even
+// while its immediate publication waits for a held store lock.
+func TestDrainReturnsOncePendingPublicationIsSaved(t *testing.T) { //nolint:paralleltest // Uses a real credential store lock and timing.
+	f := newFixture(t)
+	f.logto.SetAccessToken("refreshed-token")
+	f.logto.SignIn(t, f.dir, nil)
+	c := f.client()
+	src, err := c.Source(t.Context(), signin.SandRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holdCh := make(chan *heldPendingStoreLock, 1)
+	f.logto.Hold(func(string) { holdCh <- startHeldPendingStoreLock(f.dir) })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := src.Token(ctx)
+		done <- err
+	}()
+	hold := <-holdCh
+	if !hold.held {
+		hold.releaseLock(t)
+		t.Fatalf("hold credential store lock: %v", hold.err)
+	}
+	defer hold.releaseLock(t)
+	waitForPendingTestPublications(t, f.dir, 1)
+
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("token error = %v, want canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("token call did not return after cancellation")
+	}
+	f.logto.Hold(nil)
+	if !c.Drain(2 * time.Second) {
+		t.Fatal("Drain waited for publication cleanup after the pending result was saved")
+	}
+
+	hold.releaseLock(t)
+	signin.WaitForTokenRequests(c)
+	pending, err := (credstore.Store{Dir: f.dir}).PendingPublications()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) > 1 {
+		t.Fatalf("%d pending publications remain, want at most the deferred result", len(pending))
+	}
+	if n := f.logto.Refreshes(signin.SandRun.Resource); n != 1 {
+		t.Fatalf("%d refreshes, want 1", n)
 	}
 	if f.logto.Revoked() {
 		t.Fatal("refresh token was revoked")

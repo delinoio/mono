@@ -162,6 +162,7 @@ func TestCanceledCallerKeepsTheRotatedToken(t *testing.T) {
 	if !c.Drain(10 * time.Second) {
 		t.Fatal("the token request did not finish")
 	}
+	signin.WaitForTokenRequests(c)
 	f.logto.Hold(nil)
 	f.token(t, signin.OwnSand)
 	f.token(t, signin.SandRun)
@@ -647,6 +648,7 @@ func TestRefreshCanceledInTheKeychainStoresTheRotatedToken(t *testing.T) { //nol
 	if !c.Drain(10 * time.Second) {
 		t.Fatal("the token request did not finish")
 	}
+	signin.WaitForTokenRequests(c)
 	f.token(t, signin.OwnSand)
 	f.token(t, signin.SandRun)
 	if f.logto.Revoked() || f.logto.Refreshes(signin.OwnSand.Resource) != 1 {

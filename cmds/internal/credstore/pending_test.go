@@ -5,6 +5,8 @@ package credstore
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -26,5 +28,50 @@ func TestUpdateHonorsPassedDeadlineBeforeWrite(t *testing.T) {
 	got, err := s.Load(context.Background(), time.Time{})
 	if err != nil || string(got) != "old" {
 		t.Fatalf("stored content = %q, error %v, want old", got, err)
+	}
+}
+
+func TestPendingPublicationsUntilStopsAtDeadline(t *testing.T) { //nolint:paralleltest // Replaces the pending file read seam.
+	s := Store{Dir: t.TempDir()}
+	name := filepath.Join(s.Dir, pendingPrefix+"00000000000000000001-blocked"+pendingSuffix)
+	if err := os.WriteFile(name, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	previous := readPendingFileFn
+	readPendingFileFn = func(path string) ([]byte, error) {
+		close(started)
+		<-release
+		return os.ReadFile(path)
+	}
+	t.Cleanup(func() {
+		readPendingFileFn = previous
+		close(release)
+	})
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		_, err := s.PendingPublicationsUntil(deadlineOnlyContext{
+			Context:  context.Background(),
+			deadline: time.Now().Add(100 * time.Millisecond),
+		}, time.Time{})
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("pending file read did not start")
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("pending scan error = %v, want the caller deadline", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("pending scan did not stop at its deadline")
+	}
+	if elapsed := time.Since(start); elapsed > 700*time.Millisecond {
+		t.Fatalf("pending scan took %s, want it bounded by the 100ms deadline", elapsed)
 	}
 }

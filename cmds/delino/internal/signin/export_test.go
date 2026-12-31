@@ -3,6 +3,8 @@
 package signin
 
 import (
+	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -10,6 +12,11 @@ import (
 
 	"github.com/delinoio/mono/cmds/internal/credstore"
 )
+
+// WaitForTokenRequests waits until every token request goroutine of c returned.
+// Drain can return once a rotated credential is recoverable; tests use this to
+// wait for the remaining publication cleanup before their seams are restored.
+func WaitForTokenRequests(c *Client) { c.requests.Wait() }
 
 // OnKeychainGet runs f in every read of the keychain until the end of the
 // test.
@@ -61,6 +68,20 @@ func FailKeychainDelete(t *testing.T, err error) {
 	previous := keyringDelete
 	keyringDelete = func(string, string) error { return err }
 	t.Cleanup(func() { keyringDelete = previous })
+}
+
+// FailPendingScanAfter lets the next allowed pending-publication scans use the
+// real reader and makes later scans return err until the end of the test.
+func FailPendingScanAfter(t *testing.T, allowed int, err error) {
+	previous := pendingPublications
+	var calls atomic.Int32
+	pendingPublications = func(ctx context.Context, st credstore.Store, deadline time.Time) ([]credstore.PendingPublication, error) {
+		if int(calls.Add(1)) > allowed {
+			return nil, err
+		}
+		return previous(ctx, st, deadline)
+	}
+	t.Cleanup(func() { pendingPublications = previous })
 }
 
 // FailPendingRemoval makes the next count pending-publication removals return

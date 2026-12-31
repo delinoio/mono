@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -100,12 +102,17 @@ func writePendingTestPublication(t *testing.T, st credstore.Store, pub pendingPu
 
 func requireNoPendingTestPublications(t *testing.T, st credstore.Store) {
 	t.Helper()
+	requirePendingTestPublicationCount(t, st, 0)
+}
+
+func requirePendingTestPublicationCount(t *testing.T, st credstore.Store, want int) {
+	t.Helper()
 	pending, err := st.PendingPublications()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pending) != 0 {
-		t.Fatalf("%d pending publications remain", len(pending))
+	if len(pending) != want {
+		t.Fatalf("%d pending publications remain, want %d", len(pending), want)
 	}
 }
 
@@ -116,6 +123,15 @@ func applyPendingTestPublication(t *testing.T, st credstore.Store) {
 	}
 }
 
+func pendingTestClient(st credstore.Store) *Client {
+	return New(Options{LookupEnv: func(k string) (string, bool) {
+		if k == EnvConfigDir {
+			return st.Dir, true
+		}
+		return "", false
+	}})
+}
+
 // A pending publication left behind after its record reached the credential
 // file must keep the active keychain entry of the stored sign-in and finish the
 // cleanup of the superseded entry.
@@ -124,13 +140,17 @@ func TestPendingPublicationReplayKeepsPublishedKeychainEntry(t *testing.T) { //n
 	setPendingTestEntry(t, "old-entry", "refresh-old")
 	setPendingTestEntry(t, "new-entry", "refresh-new")
 	active := pendingTestRecord("session-1", "new-entry")
+	active.RefreshID = "refresh-new"
 	published := savePendingTestRecord(t, st, active)
+	record := pendingTestRecord("session-1", "new-entry")
+	record.RefreshID = active.RefreshID
 	writePendingTestPublication(t, st, pendingPublication{
 		Version:               pendingVersion,
 		SessionID:             active.SessionID,
 		ExpectedKeychainEntry: "old-entry",
+		ExpectedRefreshID:     "refresh-old",
 		PreviousKeychainEntry: "old-entry",
-		Record:                pendingTestRecord("session-1", "new-entry"),
+		Record:                record,
 	})
 
 	applyPendingTestPublication(t, st)
@@ -229,7 +249,9 @@ func TestPendingPublicationCleanupFailureReplaysSafely(t *testing.T) { //nolint:
 		return original(st, name)
 	}
 
-	applyPendingTestPublication(t, st)
+	if err := New(Options{}).applyPendingLocked(t.Context(), st); err == nil {
+		t.Fatal("first apply reported no cleanup failure")
+	}
 
 	pending, err := st.PendingPublications()
 	if err != nil {
@@ -301,6 +323,7 @@ func TestPendingPublicationCleanupHonorsDeadline(t *testing.T) { //nolint:parall
 	previousDelete := keyringDelete
 	blocked := make(chan struct{})
 	released := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(released) })
 	keyringDelete = func(string, string) error {
 		close(blocked)
 		<-released
@@ -309,17 +332,18 @@ func TestPendingPublicationCleanupHonorsDeadline(t *testing.T) { //nolint:parall
 	t.Cleanup(func() {
 		keyringDelete = previousDelete
 		keychainWait = previousWait
-		close(released)
+		releaseOnce()
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
 
 	start := time.Now()
-	if err := New(Options{}).applyPendingLocked(ctx, st); err != nil {
-		t.Fatalf("apply pending publications: %v", err)
-	}
+	err := New(Options{}).applyPendingLocked(ctx, st)
 	elapsed := time.Since(start)
 
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("apply pending publications = %v, want the caller deadline", err)
+	}
 	if elapsed > time.Second {
 		t.Fatalf("cleanup took %s, want it bounded by the 300ms deadline", elapsed)
 	}
@@ -329,11 +353,20 @@ func TestPendingPublicationCleanupHonorsDeadline(t *testing.T) { //nolint:parall
 		t.Fatal("keychain cleanup was not attempted")
 	}
 	requirePendingTestEntry(t, "new-entry", "refresh-new")
+	requirePendingTestEntry(t, "old-entry", "refresh-old")
+	requirePendingTestPublicationCount(t, st, 1)
+
+	releaseOnce()
+	keyringDelete = previousDelete
+	keychainWait = previousWait
+	applyPendingTestPublication(t, st)
+	requirePendingTestEntry(t, "new-entry", "refresh-new")
+	requireNoPendingTestEntry(t, "old-entry")
 	requireNoPendingTestPublications(t, st)
 }
 
-// A keychain deletion failure during publication does not remove the entry
-// that the published record references and does not keep the pending file.
+// A keychain deletion failure during publication keeps the active entry and
+// the pending file so a later command retries the obsolete entry deletion.
 func TestPendingPublicationKeychainDeleteFailureKeepsPublishedEntry(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	st := pendingTestStore(t)
 	setPendingTestEntry(t, "old-entry", "refresh-old")
@@ -346,14 +379,135 @@ func TestPendingPublicationKeychainDeleteFailureKeepsPublishedEntry(t *testing.T
 		PreviousKeychainEntry: "old-entry",
 		Record:                pendingTestRecord("session-1", "new-entry"),
 	})
-	FailKeychainDelete(t, errors.New("keychain locked"))
+	previousDelete := keyringDelete
+	deleteErr := errors.New("keychain locked")
+	FailKeychainDelete(t, deleteErr)
 
-	applyPendingTestPublication(t, st)
+	if err := New(Options{}).applyPendingLocked(t.Context(), st); !errors.Is(err, deleteErr) {
+		t.Fatalf("first apply error = %v, want the keychain deletion failure", err)
+	}
 
 	got, _ := readPendingTestRecord(t, st)
 	if got.KeychainEntry != "new-entry" {
 		t.Fatalf("stored record entry = %q, want new-entry", got.KeychainEntry)
 	}
 	requirePendingTestEntry(t, "new-entry", "refresh-new")
+	requirePendingTestEntry(t, "old-entry", "refresh-old")
+	requirePendingTestPublicationCount(t, st, 1)
+
+	keyringDelete = previousDelete
+	applyPendingTestPublication(t, st)
+	requirePendingTestEntry(t, "new-entry", "refresh-new")
+	requireNoPendingTestEntry(t, "old-entry")
+	requireNoPendingTestPublications(t, st)
+}
+
+// A refresh that keeps the same refresh token still stores its new access
+// token because the publication has a new RefreshID.
+func TestPendingPublicationSameRefreshTokenUpdatesAccessToken(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
+	st := pendingTestStore(t)
+	cur := pendingTestRecord("session-1", "")
+	cur.KeychainEntry = ""
+	cur.RefreshToken = "refresh-same"
+	cur.RefreshID = "refresh-old"
+	cur.AccessTokens = map[string]accessToken{
+		SandRun.Resource: {Token: "old-access", Expiry: time.Now().Add(time.Hour)},
+	}
+	savePendingTestRecord(t, st, cur)
+	next := pendingTestRecord("session-1", "")
+	next.KeychainEntry = ""
+	next.RefreshToken = "refresh-same"
+	next.RefreshID = "refresh-new"
+	next.AccessTokens = map[string]accessToken{
+		SandRun.Resource: {Token: "new-access", Expiry: time.Now().Add(time.Hour)},
+	}
+	writePendingTestPublication(t, st, pendingPublication{
+		Version:              pendingVersion,
+		SessionID:            "session-1",
+		ExpectedRefreshToken: "refresh-same",
+		ExpectedRefreshID:    "refresh-old",
+		Record:               next,
+	})
+
+	applyPendingTestPublication(t, st)
+
+	got, _ := readPendingTestRecord(t, st)
+	if got.RefreshID != "refresh-new" || got.AccessTokens[SandRun.Resource].Token != "new-access" {
+		t.Fatalf("stored record = id %q token %q, want refresh-new and new-access", got.RefreshID, got.AccessTokens[SandRun.Resource].Token)
+	}
+	if got.RefreshToken != "refresh-same" {
+		t.Fatalf("stored refresh token = %q, want refresh-same", got.RefreshToken)
+	}
+	requireNoPendingTestPublications(t, st)
+}
+
+// Logout without a credential file must report a pending cleanup failure and
+// keep the pending file so a later logout retries the cleanup.
+func TestLogoutWithoutCredentialFileReportsPendingRemovalFailure(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring and removePending.
+	st := pendingTestStore(t)
+	rec := pendingTestRecord("session-1", "")
+	rec.KeychainEntry = ""
+	rec.RefreshToken = "refresh-new"
+	writePendingTestPublication(t, st, pendingPublication{
+		Version:   pendingVersion,
+		SessionID: "session-1",
+		Record:    rec,
+	})
+	FailPendingRemoval(t, 1, errors.New("remove pending failed"))
+	c := pendingTestClient(st)
+
+	revoked, err := c.Logout(t.Context())
+	var incomplete *IncompleteLogoutError
+	if revoked || !errors.As(err, &incomplete) || !strings.Contains(err.Error(), "pending credential publication") {
+		t.Fatalf("logout: revoked %v, error %v, want an incomplete cleanup error", revoked, err)
+	}
+	pending, err := st.PendingPublications()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || !bytes.Contains(pending[0].Content, []byte("refresh-new")) {
+		t.Fatalf("%d pending publications remain, want the rotated credential for retry", len(pending))
+	}
+
+	revoked, err = c.Logout(t.Context())
+	if err != nil || !revoked {
+		t.Fatalf("later logout: revoked %v, error %v", revoked, err)
+	}
+	requireNoPendingTestPublications(t, st)
+}
+
+// Logout keeps a pending publication until its keychain deletions succeed, so
+// the entry names remain available for a later retry.
+func TestLogoutRetainsPendingUntilKeychainCleanupSucceeds(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
+	st := pendingTestStore(t)
+	setPendingTestEntry(t, "old-entry", "refresh-old")
+	setPendingTestEntry(t, "new-entry", "refresh-new")
+	writePendingTestPublication(t, st, pendingPublication{
+		Version:               pendingVersion,
+		SessionID:             "session-1",
+		ExpectedKeychainEntry: "old-entry",
+		PreviousKeychainEntry: "old-entry",
+		Record:                pendingTestRecord("session-1", "new-entry"),
+	})
+	previousDelete := keyringDelete
+	FailKeychainDelete(t, errors.New("keychain locked"))
+	c := pendingTestClient(st)
+
+	revoked, err := c.Logout(t.Context())
+	var incomplete *IncompleteLogoutError
+	if revoked || !errors.As(err, &incomplete) {
+		t.Fatalf("logout: revoked %v, error %v, want an incomplete cleanup error", revoked, err)
+	}
+	requirePendingTestPublicationCount(t, st, 1)
+	requirePendingTestEntry(t, "new-entry", "refresh-new")
+	requirePendingTestEntry(t, "old-entry", "refresh-old")
+
+	keyringDelete = previousDelete
+	revoked, err = c.Logout(t.Context())
+	if err != nil || !revoked {
+		t.Fatalf("later logout: revoked %v, error %v", revoked, err)
+	}
+	requireNoPendingTestEntry(t, "new-entry")
+	requireNoPendingTestEntry(t, "old-entry")
 	requireNoPendingTestPublications(t, st)
 }

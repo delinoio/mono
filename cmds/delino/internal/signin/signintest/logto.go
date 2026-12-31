@@ -45,6 +45,9 @@ type Logto struct {
 	refreshes map[string]int
 	lifetime  int
 	access    string
+	// keepRefresh makes refresh responses keep the current refresh token and
+	// omit its replacement, as a tenant may do.
+	keepRefresh bool
 }
 
 // NewLogto starts a tenant.
@@ -64,6 +67,14 @@ func (l *Logto) SetLifetime(seconds int) { l.mu.Lock(); defer l.mu.Unlock(); l.l
 
 // SetAccessToken makes the tenant issue token in place of a numbered one.
 func (l *Logto) SetAccessToken(token string) { l.mu.Lock(); defer l.mu.Unlock(); l.access = token }
+
+// SetKeepRefreshToken makes refresh responses omit a replacement refresh token,
+// so the caller keeps the current one.
+func (l *Logto) SetKeepRefreshToken(keep bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.keepRefresh = keep
+}
 
 // Hold runs f in every refresh request, after the tenant spent the token and
 // before it answers.
@@ -192,12 +203,16 @@ func (l *Logto) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		l.issued++
-		l.current = fmt.Sprintf("refresh-%d", l.issued)
+		replacement := ""
+		if !l.keepRefresh {
+			l.current = fmt.Sprintf("refresh-%d", l.issued)
+			replacement = l.current
+		}
 		access := l.access
 		if access == "" {
 			access = fmt.Sprintf("access-%d", l.issued)
 		}
-		answer := fmt.Sprintf(`{"access_token":%q,"refresh_token":%q,"expires_in":%d}`, access, l.current, l.lifetime)
+		answer := fmt.Sprintf(`{"access_token":%q,"refresh_token":%q,"expires_in":%d}`, access, replacement, l.lifetime)
 		if hold := l.hold; hold != nil {
 			l.mu.Unlock()
 			hold(resource)

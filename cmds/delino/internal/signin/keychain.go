@@ -5,6 +5,7 @@ package signin
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/zalando/go-keyring"
@@ -35,6 +36,11 @@ var keychainCancelWait = 5 * time.Second
 
 var errKeychainBusy = errors.New("the OS keychain did not answer")
 
+// keyringMu serializes calls into the OS keychain within a process. A call can
+// still be running after its waiter stopped, so a later call, including cleanup
+// of an obsolete entry, must wait for it instead of overlapping it.
+var keyringMu sync.Mutex
+
 // Variables so that a test can change one of the calls.
 var (
 	keyringGet    = keyring.Get
@@ -52,6 +58,8 @@ func withKeychain(ctx context.Context, call func() (string, error), late func())
 	}
 	done, abandoned := make(chan result), make(chan struct{})
 	go func() {
+		keyringMu.Lock()
+		defer keyringMu.Unlock()
 		value, err := call()
 		select {
 		case done <- result{value, err}:
@@ -107,7 +115,11 @@ func deleteKeychainUntil(ctx context.Context, deadline time.Time, entry string) 
 		return err
 	}
 	done := make(chan error, 1)
-	go func() { done <- keyringDelete(keychainService, entry) }()
+	go func() {
+		keyringMu.Lock()
+		defer keyringMu.Unlock()
+		done <- keyringDelete(keychainService, entry)
+	}()
 	limit := time.NewTimer(keychainWait)
 	defer limit.Stop()
 	if d, ok := ctx.Deadline(); ok && (deadline.IsZero() || d.Before(deadline)) {

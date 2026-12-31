@@ -127,10 +127,15 @@ type Client struct {
 	opts Options
 
 	mu sync.Mutex
-	// inflight counts the token requests that still have to be stored. idle is
-	// closed when it returns to zero and exists while it is positive.
-	inflight int
-	idle     chan struct{}
+	// unsettled counts token requests that have spent a refresh token and not
+	// yet stored its result in a pending publication. idle is closed when it
+	// returns to zero and exists while it is positive.
+	unsettled int
+	idle      chan struct{}
+	// requests tracks running token request goroutines. Drain stops waiting once
+	// a request result is recoverable; tests wait here before ending a test so
+	// its background publication does not overlap another test's seams.
+	requests sync.WaitGroup
 }
 
 // New returns a client of the sign-in of the current user.
@@ -198,9 +203,13 @@ type record struct {
 	// KeychainEntry names the keychain entry of the refresh token. Each write
 	// uses a new random name, so a call that the keychain finishes too late
 	// cannot change a newer token. When it is empty, RefreshToken holds it.
-	KeychainEntry string                 `json:"keychain_entry,omitempty"`
-	RefreshToken  string                 `json:"refresh_token,omitempty"`
-	AccessTokens  map[string]accessToken `json:"access_tokens,omitempty"`
+	KeychainEntry string `json:"keychain_entry,omitempty"`
+	RefreshToken  string `json:"refresh_token,omitempty"`
+	// RefreshID identifies one refresh result. Each refresh writes a new ID,
+	// even when the service keeps the refresh token, so a pending publication
+	// can tell whether its result is already stored. It is empty for old files.
+	RefreshID    string                 `json:"refresh_id,omitempty"`
+	AccessTokens map[string]accessToken `json:"access_tokens,omitempty"`
 }
 
 type accessToken struct {
@@ -223,6 +232,7 @@ type pendingPublication struct {
 	SessionID             string  `json:"session_id"`
 	ExpectedKeychainEntry string  `json:"expected_keychain_entry,omitempty"`
 	ExpectedRefreshToken  string  `json:"expected_refresh_token,omitempty"`
+	ExpectedRefreshID     string  `json:"expected_refresh_id,omitempty"`
 	PreviousKeychainEntry string  `json:"previous_keychain_entry,omitempty"`
 	Record                *record `json:"record"`
 }
@@ -278,6 +288,7 @@ func load(ctx context.Context, st credstore.Store) (*record, error) {
 func (c *Client) sealRefresh(ctx context.Context, st credstore.Store, r *record, refreshToken string, storage Storage) (string, error) {
 	previous := r.KeychainEntry
 	r.KeychainEntry, r.RefreshToken = "", refreshToken
+	r.RefreshID = rand.Text()
 	if storage == Keychain {
 		entry := rand.Text()
 		err := setKeychain(ctx, entry, refreshToken)
@@ -363,10 +374,18 @@ func contextEnded(ctx context.Context) error {
 // which is unique for each refresh token write and needs no keychain call under
 // the store lock.
 func sameGeneration(cur *record, pub *pendingPublication) bool {
-	if cur.KeychainEntry != pub.ExpectedKeychainEntry {
+	if cur.KeychainEntry != pub.ExpectedKeychainEntry ||
+		cur.RefreshID != pub.ExpectedRefreshID {
 		return false
 	}
 	return cur.RefreshToken == pub.ExpectedRefreshToken
+}
+
+// pendingPublications reads pending publications. It is a test seam: tests
+// replace it to make a publication scan fail. Production code never reassigns
+// it, so the behavior is the same as calling st.PendingPublicationsUntil.
+var pendingPublications = func(ctx context.Context, st credstore.Store, deadline time.Time) ([]credstore.PendingPublication, error) {
+	return st.PendingPublicationsUntil(ctx, deadline)
 }
 
 // removePending removes one pending publication after applyPendingLocked
@@ -375,14 +394,75 @@ func sameGeneration(cur *record, pub *pendingPublication) bool {
 // st.RemovePending directly.
 var removePending = func(st credstore.Store, name string) error { return st.RemovePending(name) }
 
+// publicationDeadline bounds one publication pass: the caller's deadline or the
+// store wait limit, whichever comes first.
+func publicationDeadline(ctx context.Context) time.Time {
+	deadline := time.Now().Add(credstore.WaitLimit)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	return deadline
+}
+
+// pendingDeadlineError reports a finished caller context, an elapsed caller
+// deadline, or the store wait deadline. The caller deadline wins when both
+// elapsed.
+func pendingDeadlineError(ctx context.Context, deadline time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+		return context.DeadlineExceeded
+	}
+	if !deadline.IsZero() && !time.Now().Before(deadline) {
+		return credstore.ErrLockTimeout
+	}
+	return nil
+}
+
+// removePendingUntil removes a pending publication and stops waiting at ctx or
+// deadline. When it reports an error the file may still be present, so a later
+// pass can retry the removal.
+func removePendingUntil(ctx context.Context, deadline time.Time, st credstore.Store, name string) error {
+	if err := pendingDeadlineError(ctx, deadline); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- removePending(st, name) }()
+	var expired <-chan time.Time
+	if !deadline.IsZero() {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return pendingDeadlineError(ctx, deadline)
+		}
+		timer := time.NewTimer(remaining)
+		defer timer.Stop()
+		expired = timer.C
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			return err
+		}
+		return pendingDeadlineError(ctx, deadline)
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-expired:
+		return pendingDeadlineError(ctx, deadline)
+	}
+}
+
 // alreadyPublished reports whether cur already holds the result of pub. A
 // process can store the result and stop before it removes the pending file.
 // The stored record then references the publication's keychain entry, so a
-// replay must keep that entry.
+// replay must keep that entry. The RefreshID is required so a refresh that kept
+// the same refresh token is not mistaken for an already stored result.
 func alreadyPublished(cur *record, pub *pendingPublication) bool {
-	return cur.SessionID == pub.SessionID &&
+	return pub.Record.RefreshID != "" &&
+		cur.SessionID == pub.SessionID &&
 		cur.KeychainEntry == pub.Record.KeychainEntry &&
-		cur.RefreshToken == pub.Record.RefreshToken
+		cur.RefreshToken == pub.Record.RefreshToken &&
+		cur.RefreshID == pub.Record.RefreshID
 }
 
 // validPendingPublication reports whether pub has a readable version and
@@ -393,6 +473,13 @@ func validPendingPublication(pub *pendingPublication) bool {
 		pub.Record.Version == recordVersion && pub.Record.SessionID == pub.SessionID
 }
 
+// pendingCleanup is the cleanup of one processed pending publication. Its file
+// stays in place until every keychain entry named here is deleted.
+type pendingCleanup struct {
+	name    string
+	entries []string
+}
+
 // applyPendingLocked publishes the pending refresh results in order. The
 // caller holds the refresh lock. It takes the store lock through Update and
 // writes a pending record only when the stored sign-in still has its session
@@ -400,17 +487,16 @@ func validPendingPublication(pub *pendingPublication) bool {
 // state intact and discards the pending record. A pending record that the
 // stored sign-in already holds is removed without changing the stored state.
 // Obsolete keychain entries are deleted after the store lock is released only
-// when the stored sign-in does not reference them.
+// when the stored sign-in does not reference them. A pending file whose keychain
+// cleanup fails stays for a later pass. The returned error reports incomplete
+// cleanup; publication can still have reached the credential file.
 func (c *Client) applyPendingLocked(ctx context.Context, st credstore.Store) error {
-	pending, err := st.PendingPublications()
+	deadline := publicationDeadline(ctx)
+	pending, err := pendingPublications(ctx, st, deadline)
 	if err != nil || len(pending) == 0 {
 		return err
 	}
-	deadline := time.Now().Add(credstore.WaitLimit)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
-		deadline = d
-	}
-	var remove, entries []string
+	var cleanups []pendingCleanup
 	var activeEntry string
 	err = st.Update(ctx, deadline, func(current []byte, exists bool) ([]byte, bool, error) {
 		var cur *record
@@ -423,11 +509,12 @@ func (c *Client) applyPendingLocked(ctx context.Context, st credstore.Store) err
 		var out []byte
 		write := false
 		for _, file := range pending {
+			cl := pendingCleanup{name: file.Name}
 			var pub pendingPublication
 			if json.Unmarshal(file.Content, &pub) != nil || !validPendingPublication(&pub) {
 				// An invalid or unknown pending file is discarded. Do not
 				// include its content, which can hold tokens.
-				remove = append(remove, file.Name)
+				cleanups = append(cleanups, cl)
 				continue
 			}
 			switch {
@@ -435,9 +522,8 @@ func (c *Client) applyPendingLocked(ctx context.Context, st credstore.Store) err
 				// A previous process stored this result and stopped before it
 				// removed the pending file. Keep the entry that the stored
 				// record references and finish the superseded cleanup.
-				remove = append(remove, file.Name)
 				if pub.PreviousKeychainEntry != "" && pub.PreviousKeychainEntry != pub.Record.KeychainEntry {
-					entries = append(entries, pub.PreviousKeychainEntry)
+					cl.entries = append(cl.entries, pub.PreviousKeychainEntry)
 				}
 			case cur != nil && cur.SessionID == pub.SessionID && sameGeneration(cur, &pub):
 				b, err := json.Marshal(pub.Record)
@@ -446,23 +532,22 @@ func (c *Client) applyPendingLocked(ctx context.Context, st credstore.Store) err
 				}
 				out, write = b, true
 				cur = pub.Record
-				remove = append(remove, file.Name)
 				if pub.PreviousKeychainEntry != "" && pub.PreviousKeychainEntry != pub.Record.KeychainEntry {
-					entries = append(entries, pub.PreviousKeychainEntry)
+					cl.entries = append(cl.entries, pub.PreviousKeychainEntry)
 				}
 			default:
-				remove = append(remove, file.Name)
 				// Keep any entry that the stored sign-in still references.
 				// Everything else in the discarded publication is superseded.
 				if pub.Record.KeychainEntry != "" && pub.Record.KeychainEntry != pub.PreviousKeychainEntry &&
 					(cur == nil || cur.KeychainEntry != pub.Record.KeychainEntry) {
-					entries = append(entries, pub.Record.KeychainEntry)
+					cl.entries = append(cl.entries, pub.Record.KeychainEntry)
 				}
 				if pub.PreviousKeychainEntry != "" && pub.PreviousKeychainEntry != pub.Record.KeychainEntry &&
 					(cur == nil || cur.KeychainEntry != pub.PreviousKeychainEntry) {
-					entries = append(entries, pub.PreviousKeychainEntry)
+					cl.entries = append(cl.entries, pub.PreviousKeychainEntry)
 				}
 			}
+			cleanups = append(cleanups, cl)
 		}
 		activeEntry = ""
 		if cur != nil {
@@ -473,24 +558,46 @@ func (c *Client) applyPendingLocked(ctx context.Context, st credstore.Store) err
 	if err != nil {
 		return err
 	}
-	seen := make(map[string]struct{}, len(entries))
-	for _, entry := range entries {
-		if entry == "" || entry == activeEntry {
+	if err := pendingDeadlineError(ctx, deadline); err != nil {
+		return err
+	}
+	seen := make(map[string]struct{}, len(cleanups))
+	failedEntries := make(map[string]struct{})
+	var errs []error
+	for _, cl := range cleanups {
+		for _, entry := range cl.entries {
+			if entry == "" || entry == activeEntry {
+				continue
+			}
+			if _, ok := seen[entry]; ok {
+				continue
+			}
+			seen[entry] = struct{}{}
+			// An old or discarded entry is unreachable now. It must not outlive
+			// the token, but a locked keychain cannot stop the publication or
+			// its caller's deadline.
+			if err := deleteKeychainUntil(ctx, deadline, entry); err != nil {
+				failedEntries[entry] = struct{}{}
+				errs = append(errs, fmt.Errorf("delete obsolete keychain entry: %w", err))
+			}
+		}
+	}
+	for _, cl := range cleanups {
+		keep := false
+		for _, entry := range cl.entries {
+			if _, ok := failedEntries[entry]; ok {
+				keep = true
+				break
+			}
+		}
+		if keep {
 			continue
 		}
-		if _, ok := seen[entry]; ok {
-			continue
+		if err := removePendingUntil(ctx, deadline, st, cl.name); err != nil {
+			errs = append(errs, fmt.Errorf("remove pending publication: %w", err))
 		}
-		seen[entry] = struct{}{}
-		// An old or discarded entry is unreachable now. It must not outlive the
-		// token, but a locked keychain cannot stop the publication or its
-		// caller's deadline.
-		_ = deleteKeychainUntil(ctx, deadline, entry)
 	}
-	for _, name := range remove {
-		_ = removePending(st, name)
-	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (c *Client) lockRefresh(ctx context.Context, st credstore.Store) (func(), error) {
@@ -645,7 +752,7 @@ func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 		return false, err
 	}
 	if _, err := os.Stat(st.Path()); errors.Is(err, os.ErrNotExist) {
-		pending, err := st.PendingPublications()
+		pending, err := pendingPublications(ctx, st, publicationDeadline(ctx))
 		if err != nil {
 			return false, err
 		}
@@ -658,7 +765,7 @@ func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 		}
 		defer unlock()
 		if err := c.applyPendingLocked(ctx, st); err != nil {
-			return false, err
+			return false, &IncompleteLogoutError{Left: "the logout is not complete: cannot clean up a pending credential publication; run 'delino logout' again", Cause: err}
 		}
 		return true, nil
 	}
@@ -668,7 +775,7 @@ func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 	}
 	defer unlock()
 	if err := c.applyPendingLocked(ctx, st); err != nil {
-		return false, err
+		return false, &IncompleteLogoutError{Left: "the logout is not complete: cannot clean up a pending credential publication; run 'delino logout' again", Cause: err}
 	}
 	r, loadErr := load(ctx, st)
 	var token string
@@ -864,10 +971,10 @@ func (s *Source) Token(ctx context.Context) (string, error) {
 		err   error
 	}
 	done := make(chan result, 1)
-	end := s.c.begin()
+	req := s.c.begin()
 	go func() {
-		defer end()
-		token, err := s.exchange(ctx)
+		defer req.finish()
+		token, err := s.exchange(ctx, req)
 		if err == nil {
 			s.mu.Lock()
 			s.cached = token
@@ -890,7 +997,7 @@ func (s *Source) Token(ctx context.Context) (string, error) {
 
 // exchange gets an access token under the refresh lock: the one that another
 // process stored meanwhile, or a new one.
-func (s *Source) exchange(ctx context.Context) (accessToken, error) {
+func (s *Source) exchange(ctx context.Context, req *tokenRequest) (accessToken, error) {
 	none := accessToken{}
 	if err := contextEnded(ctx); err != nil {
 		return none, err
@@ -926,6 +1033,7 @@ func (s *Source) exchange(ctx context.Context) (accessToken, error) {
 		cfg.Resource = s.service.Resource
 		// From here on, the refresh token can be spent. The caller cannot end the
 		// request, so that the rotated token always reaches the store.
+		req.startSpend()
 		call, cancel := context.WithTimeout(context.WithoutCancel(ctx), exchangeTimeout)
 		tok, err := cfg.Refresh(call, refreshToken)
 		cancel()
@@ -943,7 +1051,7 @@ func (s *Source) exchange(ctx context.Context) (accessToken, error) {
 		// Keep the identifiers of the generation that this refresh spent before
 		// sealRefresh replaces them. A later publication compares them with the
 		// stored sign-in under the store lock.
-		expectedKeychain, expectedRefresh := r.KeychainEntry, r.RefreshToken
+		expectedKeychain, expectedRefresh, expectedRefreshID := r.KeychainEntry, r.RefreshToken, r.RefreshID
 		storage := r.storage()
 		previous, err := s.c.sealRefresh(context.WithoutCancel(ctx), s.st, r, refreshToken, storage)
 		if err != nil {
@@ -954,6 +1062,7 @@ func (s *Source) exchange(ctx context.Context) (accessToken, error) {
 			SessionID:             r.SessionID,
 			ExpectedKeychainEntry: expectedKeychain,
 			ExpectedRefreshToken:  expectedRefresh,
+			ExpectedRefreshID:     expectedRefreshID,
 			PreviousKeychainEntry: previous,
 			Record:                r,
 		}
@@ -967,16 +1076,25 @@ func (s *Source) exchange(ctx context.Context) (accessToken, error) {
 			}
 			return none, err
 		}
+		// The rotated credential is now recoverable from the pending
+		// publication. Drain no longer waits for the publication cleanup.
+		req.persisted()
 		if err := s.c.applyPendingLocked(publicationContext(ctx), s.st); err != nil {
 			s.c.opts.Logger.Debug("delino deferred the refreshed credential publication", "path", s.st.Path(), "error", err)
-			s.c.opts.Logger.Debug("delino refreshed the access token", "service", s.service.Name)
-			return t, nil
 		}
 		stored, err := s.load(ctx)
 		if err != nil {
 			return none, err
 		}
 		if alreadyPublished(stored, &pub) {
+			s.c.opts.Logger.Debug("delino refreshed the access token", "service", s.service.Name)
+			return t, nil
+		}
+		if stored.SessionID == pub.SessionID && sameGeneration(stored, &pub) {
+			// The stored sign-in still has the session and spent generation of
+			// this refresh, and its result is in the pending publication. Do
+			// not use it for a removed or replaced sign-in; a later command
+			// publishes the pending result.
 			s.c.opts.Logger.Debug("delino refreshed the access token", "service", s.service.Name)
 			return t, nil
 		}
@@ -987,29 +1105,61 @@ func (s *Source) exchange(ctx context.Context) (accessToken, error) {
 	}
 }
 
-// begin records one token request and returns the function that ends it.
-func (c *Client) begin() func() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.inflight == 0 {
-		c.idle = make(chan struct{})
+// begin records one token request.
+func (c *Client) begin() *tokenRequest {
+	c.requests.Add(1)
+	return &tokenRequest{c: c}
+}
+
+// tokenRequest tracks one token request for Drain. A request is unsettled only
+// after it spends a refresh token and until its rotated credential is stored in
+// a pending publication or the request ends.
+type tokenRequest struct {
+	c        *Client
+	spending bool
+}
+
+func (r *tokenRequest) startSpend() {
+	r.c.mu.Lock()
+	defer r.c.mu.Unlock()
+	if r.spending {
+		return
 	}
-	c.inflight++
-	return func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if c.inflight--; c.inflight == 0 {
-			close(c.idle)
-		}
+	r.spending = true
+	if r.c.unsettled == 0 {
+		r.c.idle = make(chan struct{})
+	}
+	r.c.unsettled++
+}
+
+func (r *tokenRequest) persisted() { r.settle() }
+func (r *tokenRequest) finish() {
+	r.settle()
+	r.c.requests.Done()
+}
+
+func (r *tokenRequest) settle() {
+	r.c.mu.Lock()
+	defer r.c.mu.Unlock()
+	if !r.spending {
+		return
+	}
+	r.spending = false
+	r.c.unsettled--
+	if r.c.unsettled == 0 {
+		close(r.c.idle)
 	}
 }
 
-// Drain waits until no token request is pending and reports false when the
-// timeout ends first. Call it before the process exits: a request that its
-// caller left can hold the only copy of the rotated refresh token.
+// Drain waits until no token request has spent a refresh token whose rotated
+// credential is not yet stored in a pending publication, and reports false
+// when the timeout ends first. Call it before the process exits: a request
+// whose caller left can hold the only copy of the rotated refresh token. Once
+// the pending publication is saved, the result is recoverable and Drain does
+// not wait for its publication cleanup.
 func (c *Client) Drain(timeout time.Duration) bool {
 	c.mu.Lock()
-	pending, idle := c.inflight > 0, c.idle
+	pending, idle := c.unsettled > 0, c.idle
 	c.mu.Unlock()
 	if !pending {
 		return true

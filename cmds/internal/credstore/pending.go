@@ -29,11 +29,36 @@ type PendingPublication struct {
 	Content []byte
 }
 
+// readPendingDirFn and readPendingFileFn are the directory and file reads
+// that PendingPublicationsUntil makes. They are test seams: tests wrap them to
+// block a read past a deadline. Production code never reassigns them, so the
+// behavior is the same as calling os.ReadDir and os.ReadFile directly.
+var (
+	readPendingDirFn  = os.ReadDir
+	readPendingFileFn = os.ReadFile
+)
+
 // PendingPublications returns the pending publications in the store
 // directory. The names start with the creation time, so the order is
 // chronological. A missing store directory has no pending publications.
 func (s Store) PendingPublications() ([]PendingPublication, error) {
-	entries, err := os.ReadDir(s.Dir)
+	return s.PendingPublicationsUntil(context.Background(), time.Now().Add(WaitLimit))
+}
+
+// PendingPublicationsUntil returns the pending publications in the store
+// directory and stops its directory and file reads at ctx, retryDeadline or
+// WaitLimit, whichever comes first. A pending entry that is not a regular file
+// is an error, because reading it could block or return something other than a
+// publication record.
+func (s Store) PendingPublicationsUntil(ctx context.Context, retryDeadline time.Time) ([]PendingPublication, error) {
+	deadline := retryDeadline
+	if limit := time.Now().Add(WaitLimit); limit.Before(deadline) || deadline.IsZero() {
+		deadline = limit
+	}
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	entries, err := pendingIOUntil(ctx, deadline, func() ([]os.DirEntry, error) { return readPendingDirFn(s.Dir) })
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -46,7 +71,12 @@ func (s Store) PendingPublications() ([]PendingPublication, error) {
 		if entry.IsDir() || !strings.HasPrefix(name, pendingPrefix) || !strings.HasSuffix(name, pendingSuffix) {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(s.Dir, name))
+		if !entry.Type().IsRegular() {
+			return nil, fmt.Errorf("credstore: pending publication %q is not a regular file", name)
+		}
+		b, err := pendingIOUntil(ctx, deadline, func() ([]byte, error) {
+			return readPendingFileFn(filepath.Join(s.Dir, name))
+		})
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -57,6 +87,47 @@ func (s Store) PendingPublications() ([]PendingPublication, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// pendingIOUntil runs fn and waits for its result no longer than the caller
+// context, deadline or WaitLimit. A read that finishes at or after the deadline
+// reports the deadline error instead of its result so a late read cannot extend
+// publication work past the caller's deadline.
+func pendingIOUntil[T any](ctx context.Context, deadline time.Time, fn func() (T, error)) (T, error) {
+	var zero T
+	if err := operationDeadlineError(ctx, deadline); err != nil {
+		return zero, err
+	}
+	type result struct {
+		value T
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		value, err := fn()
+		done <- result{value: value, err: err}
+	}()
+	var expired <-chan time.Time
+	if !deadline.IsZero() {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return zero, operationDeadlineError(ctx, deadline)
+		}
+		timer := time.NewTimer(remaining)
+		defer timer.Stop()
+		expired = timer.C
+	}
+	select {
+	case r := <-done:
+		if err := operationDeadlineError(ctx, deadline); err != nil {
+			return zero, err
+		}
+		return r.value, r.err
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	case <-expired:
+		return zero, operationDeadlineError(ctx, deadline)
+	}
 }
 
 // SavePending writes content to a new private file in the store directory and
