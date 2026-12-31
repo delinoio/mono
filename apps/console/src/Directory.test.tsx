@@ -195,6 +195,17 @@ test("an empty organization path cannot select a team named undefined", async ()
   await screen.findByText(messages.missing);
 });
 
+test.each([
+  "/orgs/studio/settings/other",
+  "/orgs/studio/settings",
+  "/orgs/studio/settings/members/extra",
+  "/orgs/studio/unknown",
+])("marks no sidebar destination current on invalid route %s", async (path) => {
+  mount(path);
+  await screen.findByText(messages.missing);
+  expect(document.querySelectorAll('a[aria-current="page"]')).toHaveLength(0);
+});
+
 test("explains an access change on the catalog when SandCrew returns to it", async () => {
   mount("/orgs/studio/?left=1");
   await screen.findByRole("heading", { name: team.name });
