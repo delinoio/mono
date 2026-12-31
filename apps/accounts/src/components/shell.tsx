@@ -209,6 +209,7 @@ function BillingAccountSwitcher({
   if (!label) {
     return null;
   }
+  const listError = accounts.error ?? accounts.refreshError;
   return (
     <div className="account-switcher">
       <Menu
@@ -289,30 +290,31 @@ function BillingAccountSwitcher({
               <MenuItem value="__loading" disabled ref={trackTransientRow}>
                 {t("billingAccounts.loading")}
               </MenuItem>
-            ) : accounts.error !== undefined ? (
-              <>
-                <MenuItem value="__error" disabled ref={trackTransientRow}>
-                  {errorMessage(accounts.error, i18n)}
-                </MenuItem>
-                {isUnauthenticated(accounts.error) ? (
-                  <MenuItem
-                    value={SwitcherAction.SignIn}
-                    ref={trackTransientRow}
-                  >
-                    {t("auth.signInWithDelino")}
-                  </MenuItem>
-                ) : (
-                  <MenuItem
-                    value={SwitcherAction.Retry}
-                    closeOnSelect={false}
-                    ref={trackTransientRow}
-                  >
-                    {t("common.tryAgain")}
-                  </MenuItem>
-                )}
-              </>
             ) : (
               <>
+                {listError !== undefined ? (
+                  <>
+                    <MenuItem value="__error" disabled ref={trackTransientRow}>
+                      {errorMessage(listError, i18n)}
+                    </MenuItem>
+                    {isUnauthenticated(listError) ? (
+                      <MenuItem
+                        value={SwitcherAction.SignIn}
+                        ref={trackTransientRow}
+                      >
+                        {t("auth.signInWithDelino")}
+                      </MenuItem>
+                    ) : (
+                      <MenuItem
+                        value={SwitcherAction.Retry}
+                        closeOnSelect={false}
+                        ref={trackTransientRow}
+                      >
+                        {t("common.tryAgain")}
+                      </MenuItem>
+                    )}
+                  </>
+                ) : null}
                 {items.map((account) => {
                   const current = sameBillingAccountId(
                     account.billingAccountId,
