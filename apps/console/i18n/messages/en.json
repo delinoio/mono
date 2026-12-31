@@ -146,5 +146,6 @@
   "accountMenu": "Account and language",
   "confirmationClosed": "The member list or your role changed, so the confirmation was closed. Review the page and try again.",
   "enroll.title": "Choose an organization for this device",
-  "enroll.hint": "Select where to enroll your OwnSand device. You can review the device before you approve."
+  "enroll.hint": "Select where to enroll your OwnSand device. You can review the device before you approve.",
+  "changeQueuedOffline": "You are offline. This change is queued and will be sent when you reconnect. Cancel to discard it."
 }

@@ -550,6 +550,24 @@ export function Directory({
                   )}
                 </Banner>
               ) : null}
+              {change.isPaused ? (
+                <Banner
+                  variant={BannerVariant.Warning}
+                  role="status"
+                  className="console-invite-alert"
+                  actions={
+                    <Button
+                      variant={ButtonVariant.Secondary}
+                      size={ButtonSize.Small}
+                      onClick={change.cancelQueued}
+                    >
+                      {t("cancel")}
+                    </Button>
+                  }
+                >
+                  {t("changeQueuedOffline")}
+                </Banner>
+              ) : null}
               <Button
                 variant={ButtonVariant.Primary}
                 size={ButtonSize.Large}

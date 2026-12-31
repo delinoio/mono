@@ -39,7 +39,7 @@ import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { access, organizationPath, products } from "./catalog.ts";
-import { useDirectoryMutation } from "./changes.ts";
+import { QueuedChangeCancelled, useDirectoryMutation } from "./changes.ts";
 import { useI18n, useLatestTranslate } from "./i18n.ts";
 import {
   ACCOUNTS_BILLING_URL,
@@ -124,6 +124,27 @@ function confirmationAvailable(
 enum ClipboardStatus {
   Copied = "copied",
   Failed = "failed",
+}
+
+function QueuedChangeBanner({ onCancel }: { onCancel: () => void }) {
+  const { t } = useI18n();
+  return (
+    <Banner
+      variant={BannerVariant.Warning}
+      role="status"
+      actions={
+        <Button
+          variant={ButtonVariant.Secondary}
+          size={ButtonSize.Small}
+          onClick={onCancel}
+        >
+          {t("cancel")}
+        </Button>
+      }
+    >
+      {t("changeQueuedOffline")}
+    </Banner>
+  );
 }
 
 function InvitationLink({
@@ -603,6 +624,10 @@ export function Settings({
       await runConfirmation(confirmation);
       setConfirmation(null);
     } catch (error) {
+      if (error instanceof QueuedChangeCancelled) {
+        setConfirmation(null);
+        return;
+      }
       setConfirmationFailed(true);
       // Rejecting keeps the dialog open for a retry or a cancellation.
       throw error;
@@ -668,6 +693,10 @@ export function Settings({
           <Banner variant={BannerVariant.Danger} role="alert">
             {t("failed")}
           </Banner>
+        ) : null}
+
+        {change.isPaused ? (
+          <QueuedChangeBanner onCancel={change.cancelQueued} />
         ) : null}
 
         <Banner variant={BannerVariant.Info}>
@@ -1046,6 +1075,10 @@ export function Settings({
         <Banner variant={BannerVariant.Danger} role="alert">
           {t("failed")}
         </Banner>
+      ) : null}
+
+      {change.isPaused ? (
+        <QueuedChangeBanner onCancel={change.cancelQueued} />
       ) : null}
 
       {confirmationClosed ? (
@@ -1431,6 +1464,7 @@ export function Settings({
         open={confirmation !== null && !confirmationStale}
         onOpenChange={(next) => {
           if (!next) {
+            if (change.isPaused) change.cancelQueued();
             setConfirmation(null);
             setConfirmationFailed(false);
           }
@@ -1441,7 +1475,9 @@ export function Settings({
           <AlertDialogDescription className="console-confirm-description">
             {confirmDescription}
           </AlertDialogDescription>
-          {confirmationFailed ? (
+          {change.isPaused ? (
+            <QueuedChangeBanner onCancel={change.cancelQueued} />
+          ) : confirmationFailed ? (
             <Banner variant={BannerVariant.Danger} role="alert">
               {t("failed")}
             </Banner>

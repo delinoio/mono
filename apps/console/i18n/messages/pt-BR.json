@@ -146,5 +146,6 @@
   "accountMenu": "Conta e idioma",
   "confirmationClosed": "A lista de membros ou a sua função mudou, por isso a confirmação foi fechada. Revise a página e tente novamente.",
   "enroll.title": "Escolha uma organização para este dispositivo",
-  "enroll.hint": "Selecione onde registrar seu dispositivo OwnSand. Você pode revisar os dados do dispositivo antes de aprovar o registro."
+  "enroll.hint": "Selecione onde registrar seu dispositivo OwnSand. Você pode revisar os dados do dispositivo antes de aprovar o registro.",
+  "changeQueuedOffline": "Você está offline. Esta alteração está na fila e será enviada quando você se reconectar. Cancele para descartá-la."
 }
