@@ -88,6 +88,8 @@
   "product.sandflow.description": "Scheduled and event-driven automation workflows.",
   "product.gateway.description": "Hosted LLM gateway, routing, and spend budgets.",
   "membersDescription": "Invite teammates, manage organization roles, and configure {name} settings.",
+  "membersAdminDescription": "Invite teammates, remove ordinary members, and view the organization roster.",
+  "membersMemberDescription": "View the organization roster and leave the team.",
   "personalMembersDescription": "Your personal organization belongs only to your account. Create a team organization to collaborate with teammates.",
   "inviteSectionTitle": "Invite member",
   "emailPlaceholder": "teammate@company.com",

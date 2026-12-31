@@ -970,7 +970,11 @@ export function Settings({
         headingRef={membersHeading}
         description={
           isTeam
-            ? t("membersDescription", { name: org.name })
+            ? isOwner
+              ? t("membersDescription", { name: org.name })
+              : isAdmin
+                ? t("membersAdminDescription")
+                : t("membersMemberDescription")
             : t("personalMembersDescription")
         }
       />

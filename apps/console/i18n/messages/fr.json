@@ -88,6 +88,8 @@
   "product.sandflow.description": "Flux de travail d’automatisation planifiés et événementiels.",
   "product.gateway.description": "Passerelle LLM hébergée, routage et budgets de dépenses.",
   "membersDescription": "Invitez des membres de votre équipe, gérez les rôles de l’organisation et configurez {name}.",
+  "membersAdminDescription": "Invitez des membres de votre équipe, retirez les membres ordinaires et consultez la liste des membres de l’organisation.",
+  "membersMemberDescription": "Consultez la liste des membres de l’organisation et quittez l’équipe.",
   "personalMembersDescription": "Votre organisation personnelle appartient uniquement à votre compte. Créez une organisation d’équipe pour collaborer avec d’autres membres.",
   "inviteSectionTitle": "Inviter un membre",
   "emailPlaceholder": "teammate@company.com",
