@@ -1092,7 +1092,7 @@ test("unified suite shell renders top bar brand, actor chip, sign-in highlights,
   mockGateway({
     "provider.list": [{ Name: "openai", BaseURL: "https://api.openai.com/v1" }],
     "credential.list": [{ ID: "cred-1", Provider: "openai" }],
-    "alias.list": [{ Name: "coding-primary" }],
+    "alias.list": [{ Name: "coding-primary", Routes: [{ Model: "large" }] }],
     "key.list": [{ ID: "key-1", Name: "prod", Versions: [{ ID: "v1" }] }],
   });
 

@@ -258,7 +258,10 @@ export function OverviewPage({
         };
     }
     if (page === "Aliases" && summary.aliases) {
-      const total = summary.aliases.length;
+      const total = summary.aliases.reduce(
+        (count, alias) => count + asArray(alias.Routes).length,
+        0,
+      );
       if (total > 0)
         return {
           done: true,
