@@ -6,14 +6,14 @@ This contract defines where repository work is tracked and how pull requests ref
 
 ## Tracker ownership
 
-- The Linear team `ENG` (Mono) at https://linear.app/delinoio/team/ENG/ is the primary issue tracker. Track all development work there, including bugs, features, tasks, chores, investigations and follow-ups from reviews, QA and static analysis.
-- Issues that an automated process creates go to the Linear team `AI` at https://linear.app/delinoio/team/AI/, not to `ENG`. Automated processes include scheduled tasks, automations, CI jobs, bots and agent workflows that create issues without a human directing each issue.
+- The Mono team at <https://linear.app/delinoio/team/ENG> is the primary issue tracker. Track all development work there, including bugs, features, tasks, chores, investigations and follow-ups from reviews, QA and static analysis.
+- Automated processes must file issues in <https://linear.app/delinoio/team/AI> instead of <https://linear.app/delinoio/team/ENG>. Automated processes include scheduled tasks, automations, CI jobs, bots and agent workflows that create issues without a human directing each issue.
 - GitHub Issues in this repository are for customer support only. Do not create GitHub issues for development work.
-- Linear issue identifiers use the form `ENG-<number>` in the `ENG` team and `AI-<number>` in the `AI` team.
+- Linear issue identifiers use the form `ENG-<number>` for <https://linear.app/delinoio/team/ENG> and `AI-<number>` for <https://linear.app/delinoio/team/AI>.
 
 ## Linear issue style
 
-These rules apply to issues in the `ENG` and `AI` teams.
+These rules apply to issues in <https://linear.app/delinoio/team/ENG> and <https://linear.app/delinoio/team/AI>.
 
 - Write Linear issue titles and explanatory body text in English. Preserve exact code, commands, paths, diagnostic messages, search queries, direct quotations and localized UI strings when their original text is required. Explain non-English evidence in English. Translate existing non-English issue prose without changing requirements, evidence, references, attachments or issue state.
 - Use issue titles in the format `<domain>: <description>`. `<domain>` uses stable lowercase identifiers from project and domain contracts, such as `tooling` or `docs`. `<description>` is concise and specific, and starts with a lowercase verb phrase when possible.

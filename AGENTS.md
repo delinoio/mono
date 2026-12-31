@@ -43,4 +43,4 @@ Checks enforce the repository rules that a program can decide. Before you finish
 
 ## Issues
 
-- Development work goes to the Linear team `ENG`; issues that an automated process creates go to the team `AI`; GitHub Issues are for customer support only. Write issues in English and follow [the issue tracker contract](docs/repository-issue-tracker-contract.md) for titles and sections.
+- Track development work in <https://linear.app/delinoio/team/ENG>. File issues created by automated processes in <https://linear.app/delinoio/team/AI>. Use GitHub Issues for customer support only. Write issues in English and follow [the issue tracker contract](docs/repository-issue-tracker-contract.md) for titles and sections.

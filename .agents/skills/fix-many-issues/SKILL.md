@@ -1,6 +1,6 @@
 ---
 name: fix-many-issues
-description: Work through Linear AI Todo issues by priority across T3 Code environments and repair main CI in separate PRs. Publish independent fixes in parallel, stack dependent changes and follow each PR through repair and merge. Only a human or a T3 Code automation configured by a human may explicitly start this workflow.
+description: Work through Todo issues for https://linear.app/delinoio/team/AI by priority across T3 Code environments and repair main CI in separate PRs. Publish independent fixes in parallel, stack dependent changes and follow each PR through repair and merge. Only a human or a T3 Code automation configured by a human may explicitly start this workflow.
 disable-model-invocation: true
 ---
 
