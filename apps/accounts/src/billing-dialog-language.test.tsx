@@ -103,11 +103,12 @@ function expectTranslated(
   english: string,
   translated: string,
   field: HTMLElement,
+  invalid = true,
 ) {
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByText(translated)).toBeTruthy();
   expect(within(dialog).queryByText(english)).toBeNull();
-  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(field.getAttribute("aria-invalid")).toBe(invalid ? "true" : null);
 }
 
 test("the Create billing account dialog translates a visible name error", async () => {
@@ -142,7 +143,11 @@ test("the Create billing account dialog translates a visible unconfirmed notice"
     english,
     french["createAccount.unconfirmed"],
     screen.getByRole("textbox", { name: french["createAccount.name"] }),
+    false,
   );
+  expect(
+    within(screen.getByRole("dialog")).getByRole("alert").textContent,
+  ).toBe(french["createAccount.unconfirmed"]);
   expect(calls(api, "CreateBillingAccount")).toHaveLength(1);
 });
 
