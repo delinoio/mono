@@ -433,8 +433,10 @@ export function buildTranscript(
         break;
       case "modeChanged": {
         const changed = e.value;
+        // The first mode event is the initial snapshot. A later event is a
+        // change even when the snapshot reported an empty current mode.
         const modeChanged =
-          result.currentModeId !== "" &&
+          result.modeSnapshotSeen &&
           changed.currentModeId !== result.currentModeId;
         const permissionChanged =
           changed.permissionMode !== PermissionMode.UNSPECIFIED &&
