@@ -1739,6 +1739,99 @@ test.each([
   },
 );
 
+test.each(["wide", "compact"])(
+  "keeps the selected run and its event draft when a delayed start finishes on a %s viewport",
+  async (viewport) => {
+    if (viewport === "compact")
+      stubMatchMedia((query) => query.includes("max-width: 900px"));
+    let runs: { runId: string; status: Status }[] = [
+      { runId: "run-first", status: Status.WAITING },
+      { runId: "run-second", status: Status.WAITING },
+    ];
+    let release: (() => void) | undefined;
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({
+        workflows: [savedWorkflow("one", "Check")],
+      }),
+      listRuns: () => ({ runs }),
+      getRun: ({ runId }) => ({
+        run: {
+          runId,
+          status: Status.WAITING,
+          steps: [
+            {
+              stepId: "wait",
+              kind: Kind.EVENT,
+              status: Status.WAITING,
+              payloadJson: '{"event":"build"}',
+            },
+          ],
+        },
+      }),
+      startRun: async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return { run: { runId: "run-third", status: Status.RUNNING } };
+      },
+    });
+    await screen.findByText("run-first", { selector: "code" });
+    fireEvent.click(screen.getByRole("button", { name: messages.start }));
+    await waitFor(() => expect(release).toBeDefined());
+    const picker = () =>
+      screen.getByLabelText(messages.runs) as HTMLSelectElement;
+    const choices = () =>
+      document.querySelector("aside.choices") as HTMLElement;
+    if (viewport === "compact")
+      fireEvent.change(picker(), { target: { value: "run-second" } });
+    else fireEvent.click(within(choices()).getByText("n-second"));
+    await screen.findByText("run-second", { selector: "code" });
+    const timeline = () =>
+      screen
+        .getByRole("heading", { name: messages.timeline })
+        .closest("section") as HTMLElement;
+    const draft = '{"ok":true}';
+    fireEvent.change(within(timeline()).getByLabelText(messages.input), {
+      target: { value: draft },
+    });
+    runs = [
+      { runId: "run-third", status: Status.RUNNING },
+      { runId: "run-first", status: Status.WAITING },
+      { runId: "run-second", status: Status.WAITING },
+    ];
+    await act(async () => release?.());
+    await waitFor(() =>
+      expect(
+        viewport === "compact"
+          ? picker().options.length
+          : within(choices()).getAllByRole("button").length,
+      ).toBe(3),
+    );
+    if (viewport === "compact") expect(picker().value).toBe("run-second");
+    else
+      expect(
+        within(choices())
+          .getByText("n-second")
+          .closest("button")
+          ?.getAttribute("aria-current"),
+      ).toBe("true");
+    expect(
+      within(timeline()).getByText("run-second", { selector: "code" }),
+    ).toBeTruthy();
+    expect(
+      (within(timeline()).getByLabelText(messages.input) as HTMLInputElement)
+        .value,
+    ).toBe(draft);
+    if (viewport === "compact")
+      fireEvent.change(picker(), { target: { value: "run-second" } });
+    else fireEvent.click(within(choices()).getByText("n-second"));
+    expect(
+      (within(timeline()).getByLabelText(messages.input) as HTMLInputElement)
+        .value,
+    ).toBe(draft);
+  },
+);
+
 test("keeps a session ID as text when the run lacks its organization", async () => {
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({ workflows: [savedWorkflow("one", "Check")] }),
