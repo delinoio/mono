@@ -708,7 +708,9 @@ function SessionRow({ session, own }: { session: Session; own: boolean }) {
               : "sessions.row",
             {
               vendor: vendorName(session.vendor, t),
-              owner: own ? t("sessions.ownerYou") : t("sessions.ownerOther"),
+              owner: own
+                ? t("sessions.ownerYou")
+                : session.ownerUserId || t("sessions.ownerOther"),
               created: formatTime(session.createdAt, lang),
               ended: formatTime(session.endedAt, lang),
             },
