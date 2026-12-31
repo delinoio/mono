@@ -218,6 +218,41 @@ function endDevSession(
   return changed ? { ...data, pages } : data;
 }
 
+function devSessionListQueryKey(transport: Transport, organizationId: string) {
+  return createConnectQueryKey({
+    schema: DevSessionService.method.listDevSessions,
+    input: { organizationId },
+    transport,
+    cardinality: "infinite",
+  });
+}
+
+function applyEndedDevSessions(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+  ended: readonly EndedDevSession[],
+  skipQueryHash?: string,
+): void {
+  for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
+    if (query.queryHash === skipQueryHash) continue;
+    const keepEnded = listsEndedSessions(query.queryKey);
+    queryClient.setQueryData<InfiniteData<ListDevSessionsResponse>>(
+      query.queryKey,
+      (data) => {
+        if (data === undefined) return undefined;
+        let next = data;
+        for (const session of ended) {
+          next = endDevSession(next, session, keepEnded);
+        }
+        // Returning `undefined` skips the write. A write with unchanged data
+        // would still turn an error state into success, clear the error and
+        // advance `dataUpdatedAt` in a list that holds no matching active row.
+        return next === data ? undefined : next;
+      },
+    );
+  }
+}
+
 /**
  * Applies the terminal result of a successful work mutation to the cached
  * Dev Sessions lists of an organization, before the lists refetch. A list that
@@ -234,30 +269,124 @@ export async function endCachedDevSession(
   ended: EndedDevSession | undefined,
 ): Promise<void> {
   if (ended === undefined) return;
-  const queryKey = createConnectQueryKey({
-    schema: DevSessionService.method.listDevSessions,
-    input: { organizationId },
-    transport,
-    cardinality: "infinite",
-  });
+  const queryKey = devSessionListQueryKey(transport, organizationId);
   // A read that started before the mutation can finish with the old state
   // after the update below. Cancel it; invalidation restarts the active lists.
   await queryClient.cancelQueries({ queryKey, fetchStatus: "fetching" });
-  for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
-    queryClient.setQueryData<InfiniteData<ListDevSessionsResponse>>(
-      query.queryKey,
-      (data) => {
-        if (data === undefined) return undefined;
-        const next = endDevSession(
-          data,
-          ended,
-          listsEndedSessions(query.queryKey),
-        );
-        // Returning `undefined` skips the write. A write with unchanged data
-        // would still turn an error state into success, clear the error and
-        // advance `dataUpdatedAt` in a list that holds no matching active row.
-        return next === data ? undefined : next;
-      },
-    );
+  applyEndedDevSessions(queryClient, queryKey, [ended]);
+}
+
+/**
+ * Applies the ended dev sessions that a Dev Sessions list page returned to the
+ * cached Dev Sessions lists of the organization, before the read publishes its
+ * page, and keeps every session that the cached lists already know has ended
+ * terminal or omits it in the returned page. Every owner and ended filter
+ * therefore keeps a known ended session terminal or omits its row, even when
+ * switching back to a cached filter or a stale read returns the old state.
+ * Other rows, filters and pages stay as they are, and a list that holds no
+ * matching active row keeps its data, error and timestamp.
+ */
+export function syncListedDevSessions(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+  sourceQueryKey: readonly unknown[],
+  page: ListDevSessionsResponse,
+): ListDevSessionsResponse {
+  const queryKey = devSessionListQueryKey(transport, organizationId);
+  const ended: EndedDevSession[] = [];
+  for (const session of page.devSessions) {
+    if (!TERMINAL_REQUEST_STATES.has(session.state)) continue;
+    ended.push({
+      devSessionId: session.devSessionId,
+      state: session.state,
+      endReason: session.endReason,
+      endedAt: session.endedAt,
+    });
   }
+  const sourceQueryHash = queryClient
+    .getQueryCache()
+    .find({ queryKey: sourceQueryKey, exact: true })?.queryHash;
+  if (ended.length > 0) {
+    applyEndedDevSessions(queryClient, queryKey, ended, sourceQueryHash);
+  }
+  const knownEnded = new Map<string, EndedDevSession>();
+  for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
+    const data = queryClient.getQueryData<
+      InfiniteData<ListDevSessionsResponse>
+    >(query.queryKey);
+    for (const listPage of data?.pages ?? []) {
+      for (const session of listPage.devSessions) {
+        if (
+          !TERMINAL_REQUEST_STATES.has(session.state) ||
+          knownEnded.has(session.devSessionId)
+        ) {
+          continue;
+        }
+        knownEnded.set(session.devSessionId, {
+          devSessionId: session.devSessionId,
+          state: session.state,
+          endReason: session.endReason,
+          endedAt: session.endedAt,
+        });
+      }
+    }
+  }
+  for (const session of ended) {
+    if (!knownEnded.has(session.devSessionId)) {
+      knownEnded.set(session.devSessionId, session);
+    }
+  }
+  const keepEnded = listsEndedSessions(sourceQueryKey);
+  let changed = false;
+  const devSessions: DevSession[] = [];
+  for (const session of page.devSessions) {
+    if (TERMINAL_REQUEST_STATES.has(session.state)) {
+      devSessions.push(session);
+      continue;
+    }
+    const endedSession = knownEnded.get(session.devSessionId);
+    if (endedSession === undefined) {
+      devSessions.push(session);
+      continue;
+    }
+    changed = true;
+    if (!keepEnded) continue;
+    devSessions.push({
+      ...session,
+      state: endedSession.state,
+      endReason: endedSession.endReason,
+      endedAt: endedSession.endedAt ?? session.endedAt,
+    });
+  }
+  return changed ? { ...page, devSessions } : page;
+}
+
+/**
+ * Whether any cached Dev Sessions list of the organization holds the dev
+ * session in a terminal state. A delete confirmation uses it to reject a stale
+ * row that another filter already knows has ended before it sends a delete.
+ */
+export function cachedDevSessionEnded(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+  devSessionId: string,
+): boolean {
+  const queryKey = devSessionListQueryKey(transport, organizationId);
+  return queryClient
+    .getQueryCache()
+    .findAll({ queryKey })
+    .some((query) => {
+      const data = queryClient.getQueryData<
+        InfiniteData<ListDevSessionsResponse>
+      >(query.queryKey);
+      return data?.pages.some((page) =>
+        page.devSessions.some(
+          (session) =>
+            session.devSessionId === devSessionId &&
+            TERMINAL_REQUEST_STATES.has(session.state),
+        ),
+      );
+    });
 }
