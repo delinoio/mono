@@ -2280,6 +2280,66 @@ test("closes the compact navigation drawer for New and for a workflow", async ()
   expect(screen.getByRole("heading", { name: "Old check" })).toBeTruthy();
 });
 
+test("shows the heading and name field of the new workflow editor from a scrolled compact Memory view", async () => {
+  stubMatchMedia((query) => query === "(max-width: 900px)");
+  const markdown = Array.from(
+    { length: 80 },
+    (_, index) => `Line ${index + 1} of the long revision`,
+  ).join("\n");
+  const scrolled: {
+    target: Element;
+    options?: ScrollIntoViewOptions;
+  }[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (
+    options?: ScrollIntoViewOptions,
+  ) {
+    scrolled.push({ target: this, options });
+  };
+  try {
+    mount(
+      <AppShellNavProvider>
+        <AppTopBar />
+        <Workflows organizationId="studio" />
+      </AppShellNavProvider>,
+      {
+        listWorkflows: () => ({
+          workflows: [savedWorkflow("old", "Old check")],
+        }),
+        listMemory: () => ({ memories: [{ revision: 1, markdown }] }),
+        listRunnerProfiles: () => ({ profiles: [] }),
+        listRuns: () => ({ runs: [] }),
+      },
+    );
+    await screen.findByRole("heading", { name: "Old check" });
+    tab(messages.memory);
+    expect(
+      ((await screen.findByLabelText("Markdown")) as HTMLTextAreaElement).value,
+    ).toBe(markdown);
+    fireEvent.click(await screen.findByText(/#1/, { selector: "summary" }));
+    // The drawer opens above the scrolled Memory view.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open navigation menu" }),
+    );
+    const drawer = within(
+      await screen.findByRole("dialog", { name: messages.workflows }),
+    );
+    fireEvent.click(drawer.getByRole("button", { name: `+ ${messages.new}` }));
+    const heading = await screen.findByRole("heading", {
+      name: messages.newWorkflow,
+    });
+    await waitFor(() =>
+      expect(scrolled).toContainEqual({
+        target: heading,
+        options: { block: "nearest" },
+      }),
+    );
+    expect(screen.getByLabelText(messages.name)).toBeTruthy();
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});
+
 test("keeps the compact navigation drawer open when loading another page of workflows", async () => {
   stubMatchMedia((query) => query === "(max-width: 900px)");
   const firstPage = Array.from({ length: 20 }, (_, index) =>
@@ -3021,6 +3081,8 @@ test.each([
     enter(messages.name, "Release check");
     enter(messages.goal, "Check the branch");
     enter(messages.profile, "linux");
+    // Opening the New editor scrolled its heading. This test checks the row.
+    revealed.length = 0;
     library.scrollTop = 200;
     fireEvent.click(screen.getByRole("button", { name: messages.save }));
     await screen.findByRole("heading", { name: "Release check" });

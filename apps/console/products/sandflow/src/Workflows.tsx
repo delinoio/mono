@@ -35,6 +35,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -114,12 +115,24 @@ export function Workflows({
   const [view, setView] = useState(View.Runs);
   // A new workflow whose row the library has not shown yet.
   const [unrevealed, setUnrevealed] = useState<string>();
+  const newWorkflowHeading = useRef<HTMLHeadingElement>(null);
+  // Counts each request for the editor of a new workflow, so that drafting in
+  // an already shown editor does not scroll it again.
+  const [newWorkflowOpened, setNewWorkflowOpened] = useState(0);
   function open(workflow?: Workflow) {
     setUnrevealed(undefined);
     select(workflow);
     setCreating(!workflow);
     setView(workflow ? View.Runs : View.Edit);
+    if (!workflow) setNewWorkflowOpened((count) => count + 1);
   }
+  // The compact drawer closes and the editor replaces the previous view, which
+  // kept the document scroll position. Bring the heading and the first field
+  // of the new workflow editor into view once it renders.
+  useLayoutEffect(() => {
+    if (!newWorkflowOpened) return;
+    newWorkflowHeading.current?.scrollIntoView({ block: "nearest" });
+  }, [newWorkflowOpened]);
   function created(workflow: Workflow) {
     open(workflow);
     setUnrevealed(workflow.workflowId);
@@ -349,7 +362,11 @@ export function Workflows({
             </>
           ) : newWorkflowShown ? (
             <>
-              <PageHeader className="main-header" title={t("newWorkflow")} />
+              <PageHeader
+                headingRef={newWorkflowHeading}
+                className="main-header"
+                title={t("newWorkflow")}
+              />
               <Card className="sandflow-panel">
                 <Editor
                   saved={created}
