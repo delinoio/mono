@@ -20,6 +20,8 @@ import { pendingInvitation } from "./invitation.ts";
 import { afterSignInPath } from "./pages/callback.tsx";
 import {
   ACCOUNT_PATH,
+  BACKGROUND_FAILURE,
+  BUSY,
   calls,
   click,
   holdAcceptance,
@@ -32,6 +34,8 @@ import {
   ACCOUNT_ID,
   ADMIN,
   addBillingAccounts,
+  addInvitations,
+  addMembers,
   createFakeApi,
   INVITATION_TOKEN,
   OUTSIDER,
@@ -58,6 +62,15 @@ function roleSelectorDisabled(name: string) {
     selector.matches(":disabled") ||
     selector.getAttribute("aria-disabled") === "true"
   );
+}
+
+/** An owner, three other members and two pending invitations. */
+function memberFixture() {
+  const api = createFakeApi();
+  const account = api.accounts.get(ACCOUNT_ID)!;
+  addMembers(account, 1);
+  addInvitations(account, 1);
+  return api;
 }
 
 setupBillingTest();
@@ -407,6 +420,125 @@ describe("members", () => {
     await settle(60);
     expect(calls(api, "RevokeInvitation")).toHaveLength(1);
     expect(await screen.findByText("No pending invitations")).toBeTruthy();
+  });
+
+  test("applies the transferred owner and previous owner role before a failed account refresh", async () => {
+    const api = memberFixture();
+    await renderAccount(OWNER, { api });
+    await openTab("Members");
+    let list = await screen.findByRole("list", { name: "Members" });
+    expect(
+      within(list).getAllByRole("button", { name: /^Make owner / }),
+    ).toHaveLength(3);
+    api.failNext.set("GetBillingAccount", BACKGROUND_FAILURE);
+    await click(screen.getByRole("button", { name: "Make owner Adam Admin" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await click(
+      within(dialog).getByRole("button", { name: "Transfer ownership" }),
+    );
+    await settle(60);
+    expect(calls(api, "TransferOwnership")).toEqual([
+      expect.objectContaining({ userId: ADMIN }),
+    ]);
+    // The failed account refresh keeps its retry notice and the confirmed
+    // transfer response.
+    expect(screen.getByText(BUSY)).toBeTruthy();
+    expect(
+      screen.queryAllByRole("button", { name: /^Make owner / }),
+    ).toHaveLength(0);
+    list = screen.getByRole("list", { name: "Members" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(
+      rows
+        .find((row) => row.textContent?.includes("Olivia Owner"))
+        ?.querySelector(".role")?.textContent,
+    ).toBe("Admin");
+    expect(
+      rows
+        .find((row) => row.textContent?.includes("Adam Admin"))
+        ?.querySelector(".role")?.textContent,
+    ).toBe("Owner");
+    const before = calls(api, "GetBillingAccount").length;
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await settle(60);
+    expect(calls(api, "GetBillingAccount").length).toBeGreaterThan(before);
+    expect(screen.queryByText(BUSY)).toBeNull();
+    expect(
+      screen.queryAllByRole("button", { name: /^Make owner / }),
+    ).toHaveLength(0);
+    list = screen.getByRole("list", { name: "Members" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .find((row) => row.textContent?.includes("Olivia Owner"))
+        ?.querySelector(".role")?.textContent,
+    ).toBe("Admin");
+  });
+
+  test("applies a member role change before a failed member list refresh", async () => {
+    const api = memberFixture();
+    await renderAccount(OWNER, { api });
+    await openTab("Members");
+    await screen.findByRole("list", { name: "Members" });
+    api.failNext.set("ListMembers", BACKGROUND_FAILURE);
+    await click(screen.getByRole("combobox", { name: "Role of Adam Admin" }));
+    await click(await screen.findByRole("option", { name: "Viewer" }));
+    await settle(60);
+    expect(calls(api, "UpdateMemberRole")).toEqual([
+      expect.objectContaining({
+        userId: ADMIN,
+        role: BillingAccountRole.VIEWER,
+      }),
+    ]);
+    expect(screen.getByText(BUSY)).toBeTruthy();
+    expect(roleSelector("Adam Admin").textContent).toContain("Viewer");
+    expect(roleSelectorDisabled("Adam Admin")).toBe(false);
+    expect(screen.getByRole("list", { name: "Members" }).textContent).toContain(
+      "Vera Viewer",
+    );
+    expect(screen.getAllByRole("button", { name: /^Revoke / })).toHaveLength(2);
+    const before = calls(api, "ListMembers").length;
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await settle(60);
+    expect(calls(api, "ListMembers").length).toBeGreaterThan(before);
+    expect(screen.queryByText(BUSY)).toBeNull();
+    expect(roleSelector("Adam Admin").textContent).toContain("Viewer");
+  });
+
+  test("removes a revoked invitation before a failed invitation list refresh", async () => {
+    const api = memberFixture();
+    await renderAccount(OWNER, { api });
+    await openTab("Members");
+    const beforeList = await screen.findByRole("list", {
+      name: "Pending invitations",
+    });
+    expect(
+      within(beforeList).getAllByRole("button", { name: /^Revoke / }),
+    ).toHaveLength(2);
+    api.failNext.set("ListInvitations", BACKGROUND_FAILURE);
+    await click(
+      screen.getByRole("button", { name: "Revoke pending@example.com" }),
+    );
+    await settle(60);
+    expect(calls(api, "RevokeInvitation")).toHaveLength(1);
+    expect(screen.getByText(BUSY)).toBeTruthy();
+    const list = screen.getByRole("list", { name: "Pending invitations" });
+    expect(
+      within(list).getAllByRole("button", { name: /^Revoke / }),
+    ).toHaveLength(1);
+    expect(within(list).queryByText("pending@example.com")).toBeNull();
+    expect(within(list).getByText("invitee-0001@example.com")).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Members" })).toBeTruthy();
+    const before = calls(api, "ListInvitations").length;
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await settle(60);
+    expect(calls(api, "ListInvitations").length).toBeGreaterThan(before);
+    expect(screen.queryByText(BUSY)).toBeNull();
+    expect(
+      within(
+        screen.getByRole("list", { name: "Pending invitations" }),
+      ).getAllByRole("button", { name: /^Revoke / }),
+    ).toHaveLength(1);
   });
 });
 

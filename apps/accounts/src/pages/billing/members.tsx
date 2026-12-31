@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code, ConnectError } from "@connectrpc/connect";
+import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import {
   createConnectQueryKey,
   useMutation,
   useTransport,
 } from "@connectrpc/connect-query";
 import {
+  type InfiniteData,
   type QueryClient,
+  type QueryKey,
   useMutationState,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -43,9 +45,14 @@ import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import { initialsOf } from "../../initials.ts";
 import { useAllPages } from "../../paging.ts";
 import {
+  type BillingAccount,
   type BillingAccountMember,
   BillingAccountRole,
   BillingAccountService,
+  type GetBillingAccountResponse,
+  InvitationState,
+  type ListInvitationsResponse,
+  type ListMembersResponse,
 } from "@delino/accounts-protos/v1/billing_account_pb";
 import { can, canManageMember, Permission } from "../../roles.ts";
 import { parseRoute, RouteId, routePath, useRouter } from "../../router.tsx";
@@ -139,7 +146,10 @@ function roleRefreshStore(queryClient: QueryClient): RoleRefreshStore {
   roleRefreshStores.set(queryClient, store);
   queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated") return;
-    if (event.action.type !== "success" && event.action.type !== "error") {
+    if (
+      event.action.type !== "error" &&
+      (event.action.type !== "success" || event.action.manual === true)
+    ) {
       return;
     }
     const billingAccountId = listMembersAccountId(event.query.queryKey);
@@ -152,6 +162,124 @@ function roleRefreshStore(queryClient: QueryClient): RoleRefreshStore {
   return store;
 }
 
+function updateInfinitePages<Page>(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  update: (page: Page) => Page,
+): void {
+  queryClient.setQueryData<InfiniteData<Page>>(queryKey, (data) => {
+    if (data === undefined) return undefined;
+    const pages = data.pages.map(update);
+    if (pages.every((page, index) => page === data.pages[index])) return data;
+    return { ...data, pages };
+  });
+}
+
+function membersListKey(transport: Transport, billingAccountId: string) {
+  return createConnectQueryKey({
+    schema: BillingAccountService.method.listMembers,
+    transport,
+    input: { billingAccountId, pageSize: LIST_PAGE_SIZE },
+    cardinality: "infinite",
+    pageParamKey: "pageToken",
+  });
+}
+
+function applyConfirmedMemberRole(
+  queryClient: QueryClient,
+  transport: Transport,
+  billingAccountId: string,
+  member: BillingAccountMember,
+): void {
+  updateInfinitePages<ListMembersResponse>(
+    queryClient,
+    membersListKey(transport, billingAccountId),
+    (page) => {
+      if (!page.members.some((m) => m.userId === member.userId)) return page;
+      return {
+        ...page,
+        members: page.members.map((m) =>
+          m.userId === member.userId ? member : m,
+        ),
+      };
+    },
+  );
+}
+
+function applyConfirmedOwnershipTransfer(
+  queryClient: QueryClient,
+  transport: Transport,
+  billingAccountId: string,
+  newOwnerUserId: string | undefined,
+  billingAccount: BillingAccount,
+): void {
+  queryClient.setQueryData<GetBillingAccountResponse>(
+    createConnectQueryKey({
+      schema: BillingAccountService.method.getBillingAccount,
+      transport,
+      input: { billingAccountId },
+      cardinality: "finite",
+    }),
+    (data) => (data === undefined ? undefined : { ...data, billingAccount }),
+  );
+  if (newOwnerUserId === undefined) return;
+  queryClient.setQueryData<InfiniteData<ListMembersResponse>>(
+    membersListKey(transport, billingAccountId),
+    (data) => {
+      if (data === undefined) return undefined;
+      if (
+        !data.pages.some((page) =>
+          page.members.some((member) => member.userId === newOwnerUserId),
+        )
+      ) {
+        return data;
+      }
+      let changed = false;
+      const pages = data.pages.map((page) => {
+        let pageChanged = false;
+        const members = page.members.map((member) => {
+          if (member.userId === newOwnerUserId) {
+            if (member.role === BillingAccountRole.OWNER) return member;
+            pageChanged = true;
+            changed = true;
+            return { ...member, role: BillingAccountRole.OWNER };
+          }
+          if (member.role === BillingAccountRole.OWNER) {
+            pageChanged = true;
+            changed = true;
+            return { ...member, role: BillingAccountRole.ADMIN };
+          }
+          return member;
+        });
+        return pageChanged ? { ...page, members } : page;
+      });
+      return changed ? { ...data, pages } : data;
+    },
+  );
+}
+
+function applyConfirmedRevocation(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  invitationId: string,
+): void {
+  updateInfinitePages<ListInvitationsResponse>(
+    queryClient,
+    queryKey,
+    (page) => {
+      if (!page.invitations.some((i) => i.invitationId === invitationId)) {
+        return page;
+      }
+      return {
+        ...page,
+        invitations: page.invitations.filter(
+          (i) => i.invitationId !== invitationId,
+        ),
+      };
+    },
+  );
+}
+
 /**
  * The members tab: members and roles, removal, leaving, ownership transfer
  * and email invitations.
@@ -161,6 +289,7 @@ export function MembersSection() {
   const { userId } = useAuth();
   const { navigate } = useRouter();
   const queryClient = useQueryClient();
+  const transport = useTransport();
   const roleFailure = useActionFailure();
   const i18n = useI18n();
   const { lang, t } = i18n;
@@ -186,10 +315,18 @@ export function MembersSection() {
     BillingAccountService.method.updateMemberRole,
     {
       mutationKey: roleUpdateFilters.mutationKey,
-      onSuccess: (_data, variables) => {
+      onSuccess: (response, variables) => {
         const { billingAccountId: accountId, userId } = variables;
         if (accountId !== undefined && userId !== undefined) {
           store.add(accountId, userId);
+          if (response.member !== undefined) {
+            applyConfirmedMemberRole(
+              queryClient,
+              transport,
+              accountId,
+              response.member,
+            );
+          }
         }
         return refresh();
       },
@@ -222,7 +359,19 @@ export function MembersSection() {
   // the hook-level one, so leaving uses its own mutation.
   const leave = useMutation(BillingAccountService.method.removeMember);
   const transfer = useMutation(BillingAccountService.method.transferOwnership, {
-    onSuccess: refresh,
+    onSuccess: (response, variables) => {
+      const account = response.billingAccount;
+      if (account !== undefined) {
+        applyConfirmedOwnershipTransfer(
+          queryClient,
+          transport,
+          variables.billingAccountId ?? account.billingAccountId,
+          variables.userId,
+          account,
+        );
+      }
+      return refresh();
+    },
   });
   const [removingId, setRemovingId] = useState<string>();
   const [transferringId, setTransferringId] = useState<string>();
@@ -508,7 +657,22 @@ function Invitations() {
     },
   });
   const revoke = useMutation(BillingAccountService.method.revokeInvitation, {
-    onSuccess: refresh,
+    onSuccess: (response, variables) => {
+      const invitation = response.invitation;
+      const accountId = variables.billingAccountId;
+      if (
+        invitation !== undefined &&
+        invitation.state === InvitationState.REVOKED &&
+        accountId !== undefined
+      ) {
+        applyConfirmedRevocation(
+          queryClient,
+          invitationList(accountId).queryKey,
+          invitation.invitationId,
+        );
+      }
+      return refresh();
+    },
   });
   const [creating, setCreating] = useState(false);
   const [email, setEmail] = useState("");
