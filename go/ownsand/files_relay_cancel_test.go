@@ -216,14 +216,21 @@ func TestWriteChunkRelayLateAckAfterCancel(t *testing.T) {
 	t.Parallel()
 	const writeID = "0192f4b6-7c3a-7def-8abc-0123456789ad"
 	for _, tc := range []struct {
-		name         string
-		cancelOnCall int // 1-based relay write call whose acknowledgement arrives after cancellation; 0 for none
-		wantAcked    int
-		wantErr      error
+		name          string
+		cancelBefore  bool
+		cancelOnCall  int // 1-based relay write call whose acknowledgement arrives after cancellation; 0 for none
+		finish        bool
+		wantAcked     int
+		wantErr       error
+		wantWrites    int
+		wantResOffset int64 // expected offset of the response returned with wantErr; -1 when there is no response
+		wantFinished  bool
 	}{
-		{name: "cancel_first_chunk", cancelOnCall: 1, wantAcked: 0, wantErr: context.Canceled},
-		{name: "cancel_after_acknowledged_chunk", cancelOnCall: 2, wantAcked: 1, wantErr: context.Canceled},
-		{name: "live", wantAcked: 2},
+		{name: "canceled_before_send", cancelBefore: true, wantErr: context.Canceled, wantWrites: 0, wantResOffset: -1},
+		{name: "cancel_first_chunk", cancelOnCall: 1, wantErr: context.Canceled, wantWrites: 1, wantResOffset: 0},
+		{name: "cancel_after_acknowledged_chunk", cancelOnCall: 2, wantAcked: 1, wantErr: context.Canceled, wantWrites: 2, wantResOffset: 2},
+		{name: "cancel_finish", cancelOnCall: 1, finish: true, wantErr: context.Canceled, wantWrites: 1, wantResOffset: 0, wantFinished: true},
+		{name: "live", wantAcked: 2, wantWrites: 2, wantResOffset: -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -248,14 +255,18 @@ func TestWriteChunkRelayLateAckAfterCancel(t *testing.T) {
 					resp.Body = io.NopCloser(bytes.NewReader(grant))
 				case ownsandv1connect.RelayServiceWriteFileProcedure:
 					writes++
-					if writes > 2 {
+					if writes > tc.wantWrites {
 						return nil, fmt.Errorf("unexpected relay write retry")
 					}
-					ack, err := proto.Marshal(&ownsandv1.WriteFileResponse{
+					ackMsg := &ownsandv1.WriteFileResponse{
 						WriteId: writeID,
 						Offset:  int64(writes-1) * 2,
 						Length:  2,
-					})
+					}
+					if tc.finish {
+						ackMsg.Finished, ackMsg.SizeBytes = true, 2
+					}
+					ack, err := proto.Marshal(ackMsg)
 					if err != nil {
 						return nil, err
 					}
@@ -287,24 +298,49 @@ func TestWriteChunkRelayLateAckAfterCancel(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if tc.cancelBefore {
+				cancel()
+			}
+			calls := 2
+			if tc.finish {
+				calls = 1
+			}
 			acked := 0
+			var lastRes *ownsandv1.WriteFileResponse
 			var lastErr error
-			for i := range 2 {
-				res, err := fw.WriteChunk(ctx, int64(i)*2, []byte("ab"))
+			for i := range calls {
+				var res *ownsandv1.WriteFileResponse
+				var err error
+				wantOffset := int64(i) * 2
+				if tc.finish {
+					wantOffset = 0
+					res, err = fw.Finish(ctx, 0, []byte("ab"), 2, 0o644)
+				} else {
+					res, err = fw.WriteChunk(ctx, wantOffset, []byte("ab"))
+				}
 				if err != nil {
-					lastErr = err
+					lastRes, lastErr = res, err
 					break
 				}
-				if res.GetOffset() != int64(i)*2 {
-					t.Fatalf("chunk %d acknowledged offset %d", i, res.GetOffset())
+				if res.GetOffset() != wantOffset || res.GetLength() != 2 || res.GetFinished() != tc.finish || (tc.finish && res.GetSizeBytes() != 2) {
+					t.Fatalf("call %d acknowledged %v", i, res)
 				}
 				acked++
 			}
 			if acked != tc.wantAcked || lastErr != tc.wantErr {
 				t.Errorf("acknowledged %d chunks, error %v; want %d, %v", acked, lastErr, tc.wantAcked, tc.wantErr)
 			}
-			if tc.cancelOnCall != 0 && writes != tc.cancelOnCall {
-				t.Errorf("got %d relay writes, want %d (no retry after cancellation)", writes, tc.cancelOnCall)
+			if tc.wantErr != nil {
+				if tc.wantResOffset < 0 {
+					if lastRes != nil {
+						t.Errorf("got response %v with %v, want no response", lastRes, tc.wantErr)
+					}
+				} else if lastRes == nil || lastRes.GetOffset() != tc.wantResOffset || lastRes.GetLength() != 2 || lastRes.GetFinished() != tc.wantFinished || (tc.wantFinished && lastRes.GetSizeBytes() != 2) {
+					t.Errorf("response with %v = %v, want offset %d length 2 finished %t", tc.wantErr, lastRes, tc.wantResOffset, tc.wantFinished)
+				}
+			}
+			if writes != tc.wantWrites {
+				t.Errorf("got %d relay writes, want %d (no retry after cancellation)", writes, tc.wantWrites)
 			}
 		})
 	}
