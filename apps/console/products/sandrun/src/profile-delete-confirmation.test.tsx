@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createClient, type Transport } from "@connectrpc/connect";
-import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
+import {
+  Code,
+  ConnectError,
+  createClient,
+  type Transport,
+} from "@connectrpc/connect";
+import { GuestOs } from "@delino/sandrun-protos/v1/common_pb";
+import {
+  type ListRunnerProfilesResponse,
+  RunnerProfileService,
+} from "@delino/sandrun-protos/v1/runner_profile_pb";
 import {
   afterEach,
   beforeEach,
@@ -53,23 +62,7 @@ async function click(element: HTMLElement) {
   });
 }
 
-/**
- * Renders the Runner profiles page. The second client stands for another
- * browser tab that changes profiles without this console's cache.
- */
-async function openDeleteConfirmation() {
-  const mock = createMockTransport();
-  const deleted: string[] = [];
-  const transport: Transport = {
-    ...mock,
-    async unary(method, ...args) {
-      if (method.name === "DeleteRunnerProfile") {
-        const input = args[3] as { runnerProfileId?: string };
-        deleted.push(input.runnerProfileId ?? "");
-      }
-      return mock.unary(method, ...args);
-    },
-  };
+function renderProfiles(transport: Transport) {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, staleTime: QUERY_STALE_TIME_MS },
@@ -101,6 +94,27 @@ async function openDeleteConfirmation() {
       />
     </AuthContextProvider>,
   );
+  return client;
+}
+
+/**
+ * Renders the Runner profiles page. The second client stands for another
+ * browser tab that changes profiles without this console's cache.
+ */
+async function openDeleteConfirmation() {
+  const mock = createMockTransport();
+  const deleted: string[] = [];
+  const transport: Transport = {
+    ...mock,
+    async unary(method, ...args) {
+      if (method.name === "DeleteRunnerProfile") {
+        const input = args[3] as { runnerProfileId?: string };
+        deleted.push(input.runnerProfileId ?? "");
+      }
+      return mock.unary(method, ...args);
+    },
+  };
+  const client = renderProfiles(transport);
   const otherTab = createClient(RunnerProfileService, mock);
   const { profiles } = await otherTab.listRunnerProfiles({
     organizationId: MOCK_IDS.acme,
@@ -178,5 +192,75 @@ describe("runner profile deletion confirmation", () => {
 
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(fixture.deleted).toEqual([]);
+  });
+
+  test("retires the deleted profile when the follow-up list refresh fails", async () => {
+    const mock = createMockTransport();
+    const deleted: string[] = [];
+    let failing = false;
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (method.name === "ListRunnerProfiles" && failing) {
+          throw new ConnectError("the list is unavailable", Code.Internal);
+        }
+        if (method.name === "DeleteRunnerProfile") {
+          const input = args[3] as { runnerProfileId?: string };
+          deleted.push(input.runnerProfileId ?? "");
+        }
+        const response = await mock.unary(method, ...args);
+        if (method.name === "ListRunnerProfiles") {
+          const message = response.message as ListRunnerProfilesResponse;
+          message.profiles = message.profiles.filter(
+            (profile) => profile.guestOs === GuestOs.LINUX,
+          );
+        }
+        if (method.name === "DeleteRunnerProfile") failing = true;
+        return response;
+      },
+    };
+    renderProfiles(transport);
+    const buildLabel = await screen.findByLabelText(
+      "runs-on label of linux-build",
+    );
+    await click(
+      within(buildLabel.closest("li")!).getByRole("button", {
+        name: "Delete linux-build",
+      }),
+    );
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete linux-build?",
+    });
+    await click(within(dialog).getByRole("button", { name: "Delete profile" }));
+
+    expect(await screen.findByText(/The last refresh failed/)).toBeTruthy();
+    expect(deleted).toEqual([MOCK_IDS.linuxProfile]);
+    expect(screen.queryByLabelText("runs-on label of linux-build")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Delete linux-build" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Edit linux-build" }),
+    ).toBeNull();
+
+    const survivor = screen
+      .getByText("linux-check · Dev session · Linux")
+      .closest("li")!;
+    expect(
+      within(survivor).getByRole("button", { name: "Edit linux-check" }),
+    ).toBeTruthy();
+    expect(
+      within(survivor).getByRole("button", { name: "Delete linux-check" }),
+    ).toBeTruthy();
+
+    failing = false;
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull(),
+    );
+    expect(screen.getByText("linux-check · Dev session · Linux")).toBeTruthy();
+    expect(screen.queryByLabelText("runs-on label of linux-build")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(deleted).toEqual([MOCK_IDS.linuxProfile]);
   });
 });
