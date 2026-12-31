@@ -206,6 +206,8 @@
   "sessions.empty.body": "Inicie uma sessão para atribuir uma tarefa a um agente de programação em um sandbox.",
   "sessions.empty.start": "Iniciar uma sessão",
   "sessions.empty.all": "A organização ainda não tem sessões",
+  "sessions.empty.loadedTitle": "Nenhuma sessão entre as carregadas até agora",
+  "sessions.empty.loadedBody": "Sessões mais antigas podem estar disponíveis em páginas posteriores.",
   "sessions.row": "{vendor} · {owner} · criada em {created}",
   "sessions.rowEnded": "{vendor} · {owner} · criada em {created} · encerrada em {ended}",
   "sessions.ownerYou": "Você",

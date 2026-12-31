@@ -667,6 +667,13 @@ export function SessionListPage() {
         {(data) => {
           const sessions = data.pages.flatMap((p) => p.sessions);
           if (sessions.length === 0) {
+            if (list.hasNextPage) {
+              return (
+                <Empty title={t("sessions.empty.loadedTitle")}>
+                  {t("sessions.empty.loadedBody")}
+                </Empty>
+              );
+            }
             return filter === SessionFilter.Mine ? (
               <Empty title={t("sessions.empty.mine")}>
                 {t("sessions.empty.body")}{" "}

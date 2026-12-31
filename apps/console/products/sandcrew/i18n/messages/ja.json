@@ -206,6 +206,8 @@
   "sessions.empty.body": "セッションを開始して、サンドボックス内のコーディングエージェントにタスクを依頼できます。",
   "sessions.empty.start": "セッションを開始",
   "sessions.empty.all": "組織にはまだセッションがありません",
+  "sessions.empty.loadedTitle": "これまでに読み込んだページにセッションはありません",
+  "sessions.empty.loadedBody": "古いセッションが後続のページにある可能性があります。",
   "sessions.row": "{vendor} · {owner} · 作成：{created}",
   "sessions.rowEnded": "{vendor} · {owner} · 作成：{created} · 終了：{ended}",
   "sessions.ownerYou": "あなた",
