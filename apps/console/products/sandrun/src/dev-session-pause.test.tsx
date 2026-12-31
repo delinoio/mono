@@ -440,9 +440,10 @@ describe("dev session pause and resume", () => {
       await click(screen.getByRole("button", { name: "Show more" }));
       await waitFor(() => expect(auditCalls).toEqual(["", "cursor-1"]));
       expect(
-        screen.getByRole<HTMLButtonElement>("button", { name: "Show more" })
-          .disabled,
-      ).toBe(true);
+        screen
+          .getByRole("button", { name: "Show more" })
+          .getAttribute("aria-disabled"),
+      ).toBe("true");
 
       await act(async () => {
         releaseAction();
@@ -452,9 +453,10 @@ describe("dev session pause and resume", () => {
       });
       expect(auditCalls).toEqual(["", "cursor-1"]);
       expect(
-        screen.getByRole<HTMLButtonElement>("button", { name: "Show more" })
-          .disabled,
-      ).toBe(true);
+        screen
+          .getByRole("button", { name: "Show more" })
+          .getAttribute("aria-disabled"),
+      ).toBe("true");
 
       await act(async () => {
         releaseContinuation();

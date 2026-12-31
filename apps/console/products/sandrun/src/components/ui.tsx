@@ -331,6 +331,44 @@ export function QueryBoundary<T>({
   );
 }
 
+const TABBABLE_SELECTOR = [
+  "a[href]",
+  "button",
+  "input:not([type='hidden'])",
+  "select",
+  "textarea",
+  "summary",
+  "[tabindex]",
+].join(",");
+
+/** Elements in `root` that a Tab press can reach, in DOM order. */
+function tabbableElements(root: ParentNode): HTMLElement[] {
+  return Array.from(
+    root.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR),
+  ).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.hasAttribute("disabled") &&
+      !element.closest("[hidden], [inert], [aria-hidden='true']"),
+  );
+}
+
+function loadedPageCount(data: unknown): number {
+  if (typeof data !== "object" || data === null || !("pages" in data)) {
+    return 0;
+  }
+  return Array.isArray(data.pages) ? data.pages.length : 0;
+}
+
+interface PendingPageLoad {
+  /** Number of loaded pages when the request started. */
+  pages: number;
+  /** List content before the pagination controls. */
+  list: HTMLElement | null;
+  /** Last control of that content before the request started. */
+  anchor: HTMLElement | null;
+}
+
 /** Retries the continuation separately from a refresh of the loaded pages. */
 export function ListPagination({
   query,
@@ -356,13 +394,38 @@ export function ListPagination({
   repeatedContinuation?: boolean;
 }) {
   const { t } = useI18n();
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const pendingLoad = useRef<PendingPageLoad | null>(null);
+
+  useLayoutEffect(() => {
+    const pending = pendingLoad.current;
+    if (pending === null || isRefreshing(query)) return;
+    if (query.isFetchNextPageError) {
+      pendingLoad.current = null;
+      const wrapper = wrapperRef.current;
+      const retry = wrapper ? tabbableElements(wrapper)[0] : undefined;
+      retry?.focus({ preventScroll: true });
+      return;
+    }
+    if (loadedPageCount(query.data) <= pending.pages) return;
+    pendingLoad.current = null;
+    const anchor = pending.anchor;
+    if (anchor?.isConnected && anchor.tabIndex >= 0) {
+      anchor.focus({ preventScroll: true });
+      return;
+    }
+    if (pending.list?.isConnected) {
+      tabbableElements(pending.list)[0]?.focus({ preventScroll: true });
+    }
+  }, [query.data, query.fetchStatus, query.isFetchNextPageError]);
+
   if (showsFullError(query)) return null;
 
   const busy = isRefreshing(query);
   if (repeatedContinuation) {
     const restart = onRestart ?? (() => void query.refetch());
     return (
-      <div className="list-pagination">
+      <div className="list-pagination" ref={wrapperRef}>
         <div className="notice notice-error" role="alert">
           <p>{t("errors.repeatedContinuation")}</p>
           <Button
@@ -380,7 +443,19 @@ export function ListPagination({
   }
   if (!query.hasNextPage) return null;
 
-  const loadMore = () => void query.fetchNextPage({ cancelRefetch: false });
+  const loadMore = () => {
+    if (isRefreshing(query)) return;
+    const wrapper = wrapperRef.current;
+    const sibling = wrapper?.previousElementSibling;
+    const list = sibling instanceof HTMLElement ? sibling : null;
+    const focusable = list ? tabbableElements(list) : [];
+    pendingLoad.current = {
+      pages: loadedPageCount(query.data),
+      list,
+      anchor: focusable[focusable.length - 1] ?? null,
+    };
+    void query.fetchNextPage({ cancelRefetch: false });
+  };
   if (query.isFetchNextPageError && !busy) {
     if (
       onRestart &&
@@ -388,7 +463,7 @@ export function ListPagination({
       query.error.code === Code.InvalidArgument
     ) {
       return (
-        <div className="list-pagination">
+        <div className="list-pagination" ref={wrapperRef}>
           <ErrorNotice
             error={query.error}
             retryLabel={t("common.startOver")}
@@ -398,16 +473,17 @@ export function ListPagination({
       );
     }
     return (
-      <div className="list-pagination">
+      <div className="list-pagination" ref={wrapperRef}>
         <ErrorNotice error={query.error} onRetry={loadMore} />
       </div>
     );
   }
   return (
-    <div className="list-pagination">
+    <div className="list-pagination" ref={wrapperRef}>
       <Button
         variant={ButtonVariant.Secondary}
         disabled={busy}
+        focusableWhenDisabled={pendingLoad.current !== null}
         onClick={loadMore}
       >
         {t("common.showMore")}
