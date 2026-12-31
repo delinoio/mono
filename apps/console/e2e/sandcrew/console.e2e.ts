@@ -3892,6 +3892,69 @@ describe("settings", () => {
     await app.screenshot("settings-category-deep-link-320px");
   });
 
+  for (const startWidth of [1280, 980]) {
+    test(`keeps the selected settings category visible when the viewport narrows from ${startWidth} px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await openConsole({ app, screen }, "/orgs/acme/sandcrew/settings");
+      // German labels push the last categories out of the 320 px strip.
+      await screen.getByRole("combobox", "Language").tap();
+      await screen.getByRole("option", "Deutsch").tap();
+      await browser.setViewport({ width: startWidth, height: 720 });
+      const selected = screen.getByRole("radio", "Benachrichtigungen");
+      await selected.tap();
+      await expect(selected).toBeChecked();
+
+      const layout = () =>
+        browser.evaluate(() => {
+          const strip = document.querySelector(".tabs-toolbar");
+          const item = strip?.querySelector(
+            '[role="radio"][aria-checked="true"]',
+          );
+          if (!strip || !item) throw new Error("Selected category not found");
+          const stripBox = strip.getBoundingClientRect();
+          const itemBox = item.getBoundingClientRect();
+          return {
+            viewport: window.innerWidth,
+            stripLeft: stripBox.left,
+            stripRight: stripBox.right,
+            itemLeft: itemBox.left,
+            itemRight: itemBox.right,
+            pageScroll: window.scrollY,
+          };
+        });
+
+      await browser.setViewport({ width: 320, height: 720 });
+      await waitForCompactTopBar(browser);
+      const resized = await layout();
+      expect(resized.viewport).toBe(320);
+      // Sub-pixel scroll positions can leave a fraction of a pixel outside.
+      expect(resized.itemLeft).toBeGreaterThanOrEqual(resized.stripLeft - 1);
+      expect(resized.itemRight).toBeLessThanOrEqual(resized.stripRight + 1);
+      expect(resized.pageScroll).toBe(0);
+
+      await openConsole(
+        { app, screen },
+        "/orgs/acme/sandcrew/settings?tab=notifications",
+      );
+      await waitForCompactTopBar(browser);
+      await expect(
+        screen.getByRole("radio", "Benachrichtigungen"),
+      ).toBeChecked();
+      const reloaded = await layout();
+      expect(reloaded.itemLeft).toBeGreaterThanOrEqual(reloaded.stripLeft - 1);
+      expect(reloaded.itemRight).toBeLessThanOrEqual(reloaded.stripRight + 1);
+      expect(
+        Math.abs(resized.itemLeft - reloaded.itemLeft),
+      ).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(resized.itemRight - reloaded.itemRight),
+      ).toBeLessThanOrEqual(1);
+    });
+  }
+
   test("shows how to allow notifications that the browser blocks", async ({
     app,
     screen,
