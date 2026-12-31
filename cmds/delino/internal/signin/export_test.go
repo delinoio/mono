@@ -18,6 +18,20 @@ import (
 // wait for the remaining publication cleanup before their seams are restored.
 func WaitForTokenRequests(c *Client) { c.requests.Wait() }
 
+// BeforeClientSpend runs f before a refresh of c spends its refresh token
+// until the end of the test. Tests use it to hold the transition into spending
+// while they cancel the caller and drain the client. Production sets no hook.
+func BeforeClientSpend(t *testing.T, c *Client, f func()) {
+	c.mu.Lock()
+	c.beforeStartSpend = f
+	c.mu.Unlock()
+	t.Cleanup(func() {
+		c.mu.Lock()
+		c.beforeStartSpend = nil
+		c.mu.Unlock()
+	})
+}
+
 // OnKeychainGet runs f in every read of the keychain until the end of the
 // test.
 func OnKeychainGet(t *testing.T, f func()) {

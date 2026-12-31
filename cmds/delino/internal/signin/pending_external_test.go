@@ -412,3 +412,56 @@ func TestDrainReturnsOncePendingPublicationIsSaved(t *testing.T) { //nolint:para
 		t.Fatal("refresh token was revoked")
 	}
 }
+
+// Drain must not declare a safe exit while a canceled token request can still
+// start a refresh. The request is held between its last cancellation check and
+// the transition into spending.
+func TestDrainStopsRefreshBeforeSpend(t *testing.T) { //nolint:paralleltest // Uses timing and credential storage.
+	f := newFixture(t)
+	f.logto.SignIn(t, f.dir, nil)
+	c := f.client()
+	src, err := c.Source(t.Context(), signin.SandRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOnce)
+	signin.BeforeClientSpend(t, c, func() {
+		close(entered)
+		<-release
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := src.Token(ctx)
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("token request did not reach the spend transition")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error %v, want canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("token call did not return after cancellation")
+	}
+	if !c.Drain(5 * time.Second) {
+		t.Fatal("Drain reported no pending token request")
+	}
+	releaseOnce()
+	signin.WaitForTokenRequests(c)
+	if n := f.logto.Refreshes(signin.SandRun.Resource); n != 0 {
+		t.Fatalf("%d refreshes started after Drain reported a safe exit, want 0", n)
+	}
+	if f.logto.Revoked() {
+		t.Fatal("refresh token was revoked")
+	}
+}

@@ -136,6 +136,22 @@ type Client struct {
 	// a request result is recoverable; tests wait here before ending a test so
 	// its background publication does not overlap another test's seams.
 	requests sync.WaitGroup
+	// draining prevents a refresh from entering spending after Drain reported
+	// that the client is safe to exit.
+	draining bool
+	// beforeStartSpend runs before a refresh spends its token. Tests set it
+	// through BeforeClientSpend to hold the transition into spending.
+	// Production leaves it nil.
+	beforeStartSpend func()
+}
+
+func (c *Client) runBeforeStartSpend() {
+	c.mu.Lock()
+	hook := c.beforeStartSpend
+	c.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 }
 
 // New returns a client of the sign-in of the current user.
@@ -1031,9 +1047,12 @@ func (s *Source) exchange(ctx context.Context, req *tokenRequest) (accessToken, 
 		}
 		cfg := r.config(s.c.opts.HTTPClient)
 		cfg.Resource = s.service.Resource
+		s.c.runBeforeStartSpend()
 		// From here on, the refresh token can be spent. The caller cannot end the
 		// request, so that the rotated token always reaches the store.
-		req.startSpend()
+		if err := req.startSpend(ctx); err != nil {
+			return none, err
+		}
 		call, cancel := context.WithTimeout(context.WithoutCancel(ctx), exchangeTimeout)
 		tok, err := cfg.Refresh(call, refreshToken)
 		cancel()
@@ -1111,6 +1130,10 @@ func (c *Client) begin() *tokenRequest {
 	return &tokenRequest{c: c}
 }
 
+// errClientEnding reports that a refresh did not spend its token because
+// Drain started the process exit.
+var errClientEnding = errors.New("the sign-in client is ending")
+
 // tokenRequest tracks one token request for Drain. A request is unsettled only
 // after it spends a refresh token and until its rotated credential is stored in
 // a pending publication or the request ends.
@@ -1119,17 +1142,27 @@ type tokenRequest struct {
 	spending bool
 }
 
-func (r *tokenRequest) startSpend() {
+// startSpend atomically checks that the caller context is live and the client
+// is not draining before it marks the request unsettled. Drain takes the same
+// lock, so once it reports a safe exit no request can enter spending.
+func (r *tokenRequest) startSpend(ctx context.Context) error {
 	r.c.mu.Lock()
 	defer r.c.mu.Unlock()
+	if r.c.draining {
+		return errClientEnding
+	}
+	if err := contextEnded(ctx); err != nil {
+		return err
+	}
 	if r.spending {
-		return
+		return nil
 	}
 	r.spending = true
 	if r.c.unsettled == 0 {
 		r.c.idle = make(chan struct{})
 	}
 	r.c.unsettled++
+	return nil
 }
 
 func (r *tokenRequest) persisted() { r.settle() }
@@ -1159,6 +1192,7 @@ func (r *tokenRequest) settle() {
 // not wait for its publication cleanup.
 func (c *Client) Drain(timeout time.Duration) bool {
 	c.mu.Lock()
+	c.draining = true
 	pending, idle := c.unsettled > 0, c.idle
 	c.mu.Unlock()
 	if !pending {
