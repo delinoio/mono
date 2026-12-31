@@ -19,9 +19,11 @@ import {
 } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { QueryClient, type InfiniteData } from "@tanstack/react-query";
 import {
+  cachedDevSessionEnded,
   canceledDevSession,
   deletedRunnerDevSession,
   endCachedDevSession,
+  syncListedDevSessions,
 } from "./dev-session-cache.ts";
 
 const ORG = "0193b000-0000-7000-8000-000000000001";
@@ -169,6 +171,114 @@ describe("dev session cache after a work mutation", () => {
     await endCachedDevSession(queryClient, transport, ORG, undefined);
 
     expect(queryClient.getQueryData(history)).toBe(before);
+  });
+});
+
+describe("dev session cache from list reads", () => {
+  function listKey(input: { includeEnded: boolean; ownedByCaller?: boolean }) {
+    return createConnectQueryKey({
+      schema: DevSessionService.method.listDevSessions,
+      input: {
+        organizationId: ORG,
+        includeEnded: input.includeEnded,
+        owner:
+          input.ownedByCaller === true
+            ? { case: "ownedByCaller", value: true }
+            : { case: undefined },
+      },
+      transport,
+      cardinality: "infinite",
+    });
+  }
+
+  test("applies ended sessions from a list page to every cached filter", () => {
+    const queryClient = new QueryClient();
+    const active = seed(
+      queryClient,
+      ORG,
+      { includeEnded: false },
+      page(session("a"), session("b")),
+    );
+    const mine = seed(
+      queryClient,
+      ORG,
+      { includeEnded: false, ownedByCaller: true },
+      page(session("a")),
+    );
+    const history = seed(
+      queryClient,
+      ORG,
+      { includeEnded: true },
+      page(session("a"), session("b")),
+    );
+    const otherOrganization = seed(
+      queryClient,
+      OTHER_ORG,
+      { includeEnded: true },
+      page(session("a")),
+    );
+    const source = listKey({ includeEnded: true, ownedByCaller: true });
+    const returned = syncListedDevSessions(
+      queryClient,
+      transport,
+      ORG,
+      source,
+      page(session("a", RequestState.EXPIRED), session("b")),
+    );
+
+    expect(returned.devSessions.map((s) => [s.devSessionId, s.state])).toEqual([
+      ["a", RequestState.EXPIRED],
+      ["b", RequestState.RUNNING],
+    ]);
+    expect(read(queryClient, active)).toEqual([
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+    expect(read(queryClient, mine)).toEqual([]);
+    expect(read(queryClient, history)).toEqual([
+      ["a", RequestState.EXPIRED, RequestEndReason.UNSPECIFIED],
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+    expect(read(queryClient, otherOrganization)).toEqual([
+      ["a", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+    expect(cachedDevSessionEnded(queryClient, transport, ORG, "a")).toBe(true);
+    expect(cachedDevSessionEnded(queryClient, transport, ORG, "b")).toBe(false);
+  });
+
+  test("keeps a session known ended terminal or omitted in a stale list page", () => {
+    const queryClient = new QueryClient();
+    seed(
+      queryClient,
+      ORG,
+      { includeEnded: true },
+      page(session("a", RequestState.EXPIRED), session("b")),
+    );
+    const active = listKey({ includeEnded: false });
+    const activePage = syncListedDevSessions(
+      queryClient,
+      transport,
+      ORG,
+      active,
+      page(session("a"), session("b")),
+    );
+    expect(
+      activePage.devSessions.map((s) => [s.devSessionId, s.state]),
+    ).toEqual([["b", RequestState.RUNNING]]);
+
+    const history = listKey({ includeEnded: true });
+    const historyPage = syncListedDevSessions(
+      queryClient,
+      transport,
+      ORG,
+      history,
+      page(session("a"), session("b")),
+    );
+    expect(
+      historyPage.devSessions.map((s) => [s.devSessionId, s.state]),
+    ).toEqual([
+      ["a", RequestState.EXPIRED],
+      ["b", RequestState.RUNNING],
+    ]);
   });
 });
 

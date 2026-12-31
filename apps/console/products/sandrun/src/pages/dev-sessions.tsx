@@ -56,8 +56,10 @@ import {
 } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import {
+  cachedDevSessionEnded,
   deletedDevSession,
   endCachedDevSession,
+  syncListedDevSessions,
   updateCachedDevSession,
 } from "../dev-session-cache.ts";
 import {
@@ -141,6 +143,16 @@ export function DevSessionsPage() {
   );
   const list = useInfiniteQuery({
     ...listOptions,
+    queryFn: async (context) => {
+      const page = await listOptions.queryFn(context);
+      return syncListedDevSessions(
+        queryClient,
+        transport,
+        organizationId,
+        context.queryKey,
+        page,
+      );
+    },
     refetchInterval: (query) =>
       query.state.data?.pages.some((page) =>
         page.devSessions.some((s) => PAUSE_TRANSITION_STATES.has(s.state)),
@@ -583,6 +595,12 @@ export function DevSessionsPage() {
         onConfirm={async () => {
           if (
             deletingId === undefined ||
+            cachedDevSessionEnded(
+              queryClient,
+              transport,
+              organizationId,
+              deletingId,
+            ) ||
             !canDeleteSelection(
               usableQueryData(queryClient.getQueryState(listOptions.queryKey)),
             )
