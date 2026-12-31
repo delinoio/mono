@@ -6,20 +6,20 @@ Une organisation regroupe des appareils, des bacs à sable, des instantanés, de
 
 Le propriétaire administre tous les produits. Les autres personnes, y compris les administrateurs de l’organisation, ne peuvent utiliser OwnSand que si le propriétaire leur accorde un accès sous **Paramètres** → **Autorisations** dans Delino Console. Le propriétaire choisit **Administrateur** ou **Membre**. Le tableau ci-dessous désigne ces rôles.
 
-| Action                                                                                     | Propriétaire | Administrateur | Membre | Clé API |
-| ------------------------------------------------------------------------------------------ | ------------ | -------------- | ------ | ------- |
-| Créer, utiliser, mettre en pause et supprimer des bacs à sable                             | Oui          | Oui            | Oui    | Oui     |
-| Créer, exporter et supprimer des instantanés et des modèles                                | Oui          | Oui            | Oui    | Oui     |
-| Consulter les appareils et la politique de gestion des versions de l’agent                 | Oui          | Oui            | Oui    | Oui     |
-| Consulter l’état de la facturation                                                         | Oui          | Oui            | Oui    | Oui     |
-| Consulter l’organisation et ses membres                                                    | Oui          | Oui            | Oui    | Non     |
-| Créer des jetons d’inscription, définir les limites des appareils et retirer des appareils | Oui          | Oui            | Non    | Non     |
-| Modifier la politique de gestion des versions de l’agent                                   | Oui          | Oui            | Non    | Non     |
-| Créer et révoquer des clés API de l’organisation                                           | Oui          | Oui            | Non    | Non     |
-| Créer et révoquer ses propres clés API personnelles                                        | Oui          | Oui            | Oui    | Non     |
-| Consulter le solde et la consommation                                                      | Oui          | Oui            | Non    | Non     |
-| Associer un compte de facturation                                                          | Oui          | Non            | Non    | Non     |
-| Transférer la propriété, supprimer l’organisation                                          | Oui          | Non            | Non    | Non     |
+| Action                                                                                                | Propriétaire | Administrateur | Membre | Clé API |
+| ----------------------------------------------------------------------------------------------------- | ------------ | -------------- | ------ | ------- |
+| Créer, utiliser, mettre en pause et supprimer des bacs à sable                                        | Oui          | Oui            | Oui    | Oui     |
+| Créer, exporter et supprimer des instantanés et des modèles                                           | Oui          | Oui            | Oui    | Oui     |
+| Consulter les appareils et la politique de gestion des versions de l’agent                            | Oui          | Oui            | Oui    | Oui     |
+| Consulter l’état de la facturation                                                                    | Oui          | Oui            | Oui    | Oui     |
+| Consulter l’organisation et ses membres                                                               | Oui          | Oui            | Oui    | Non     |
+| Ajouter et retirer des appareils, créer des jetons d’inscription et définir les limites des appareils | Oui          | Oui            | Non    | Non     |
+| Modifier la politique de gestion des versions de l’agent                                              | Oui          | Oui            | Non    | Non     |
+| Créer et révoquer des clés API de l’organisation                                                      | Oui          | Oui            | Non    | Non     |
+| Créer et révoquer ses propres clés API personnelles                                                   | Oui          | Oui            | Oui    | Non     |
+| Consulter le solde et la consommation                                                                 | Oui          | Oui            | Non    | Non     |
+| Associer un compte de facturation                                                                     | Oui          | Non            | Non    | Non     |
+| Transférer la propriété, supprimer l’organisation                                                     | Oui          | Non            | Non    | Non     |
 
 Les bacs à sable, les instantanés et les modèles appartiennent à l’organisation, et non à la personne qui les a créés. Toute personne ayant accès à OwnSand, ainsi que toute clé API, peut les utiliser et les supprimer. Font exception les bacs à sable que [SandRun](/fr/guide/sandrun) crée pour ses exécuteurs et ses sessions de développement : seul SandRun peut y accéder. Si les membres ne doivent pas voir les bacs à sable des autres, utilisez des organisations distinctes.
 
@@ -73,9 +73,9 @@ Vous ne pouvez pas restaurer une clé révoquée.
 
 ### Transférer la propriété
 
-Sous **Paramètres** → **Membres**, le propriétaire peut transférer l’équipe à un autre membre. L’ancien propriétaire devient administrateur de l’organisation. Vérifiez les accès aux produits après le transfert.
+Sous **Paramètres** → **Membres**, le propriétaire peut transférer l’équipe à un autre membre. L’ancien propriétaire devient administrateur de l’organisation et perd l’accès aux produits jusqu’à ce que le nouveau propriétaire le lui accorde de nouveau sous **Paramètres** → **Autorisations**.
 
-**Avertissement :** Dissociez le compte de facturation avant de transférer ou de supprimer une équipe. L’organisation reste bloquée jusqu’à ce que le nouveau propriétaire associe un compte de facturation. Si un compte de facturation est de nouveau dissocié moins de 30 jours après la dernière dissociation, l’organisation est immédiatement suspendue. Dans les autres cas, une organisation à jour de ses paiements dispose de 72 heures avant la suspension. Lorsqu’OwnSand suspend l’organisation, il met en pause les bacs à sable en cours d’exécution et refuse les commandes et les transferts de fichiers.
+**Avertissement :** Avant de transférer ou de supprimer une équipe, dissociez le compte de facturation dans Delino Accounts : ouvrez **Organisations** dans le compte de facturation, saisissez le slug de l’organisation et sélectionnez **Dissocier les services**. L’organisation reste bloquée jusqu’à ce que le nouveau propriétaire associe un compte de facturation. Si un compte de facturation est de nouveau dissocié moins de 30 jours après la dernière dissociation, l’organisation est immédiatement suspendue. Dans les autres cas, une organisation à jour de ses paiements dispose de 72 heures avant la suspension. Lorsqu’OwnSand suspend l’organisation, il met en pause les bacs à sable en cours d’exécution et refuse les commandes et les transferts de fichiers.
 
 ### Supprimer l’organisation
 

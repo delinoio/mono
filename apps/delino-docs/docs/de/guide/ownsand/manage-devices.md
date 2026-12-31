@@ -146,7 +146,7 @@ sudo systemctl stop ownsand-agent
 sudo ownsand-agent reset --yes
 ```
 
-Um den Computer wieder zu verwenden, registrieren Sie ihn mit einem neuen Token, installieren Sie die Basis-Images und starten Sie den Dienst. OwnSand behandelt ihn als neues Gerät, daher sind seine Limits auf 0 gesetzt.
+Um den Computer wieder zu verwenden, [registrieren Sie ihn](/de/guide/ownsand/quickstart#enroll-the-device), installieren Sie die Basis-Images und starten Sie den Dienst. OwnSand behandelt ihn als neues Gerät, daher sind seine Limits auf 0 gesetzt.
 
 ## Nächste Schritte
 

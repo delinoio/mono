@@ -21,7 +21,7 @@ Todos os comandos aceitam `--state-dir <directory>` e `--no-color`. A variável 
 
 ### enroll
 
-Execute `ownsand-agent enroll` em um terminal. Abra o link em um dispositivo confiável, entre na sua conta e escolha a organização. Confira o nome e a plataforma do dispositivo. Insira o código exibido no terminal e aprove a solicitação em até 10 minutos. Aprove apenas as solicitações que você iniciou. Se o link expirar, execute o comando novamente.
+Execute `ownsand-agent enroll` em um terminal. Abra o link em um dispositivo confiável, entre na sua conta e escolha a organização. Confira o nome e a plataforma do dispositivo. Insira o código exibido no terminal e aprove a solicitação em até 10 minutos. Aprove apenas as solicitações que você iniciou. Somente o proprietário e os [administradores](/pt-BR/guide/ownsand/organizations#roles) do OwnSand podem aprovar um dispositivo. Se o link expirar, execute o comando novamente.
 
 Para usar SSH sem terminal, use `--browser` para exibir o link. Para automação, crie um token de uso único em **Tokens de registro** e encaminhe-o para o comando por um pipe ou use `--token-file`. Para colar um token em um terminal, use `--token-stdin`.
 
@@ -78,9 +78,7 @@ Defina as variáveis ao executar `service install`. O comando copia todas as var
 | `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`               | Lista de versões para atualizações                                                                |
 | `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | Nenhuma                                                                | Chaves públicas adicionais para atualizações, separadas por vírgulas                              |
 
-Você não precisa alterar as últimas quatro variáveis. O valor `process` de `OWNSAND_AGENT_RUNTIME` serve para testar o próprio OwnSand.
-
-**Aviso:** nunca use o ambiente de execução `process` em um dispositivo real. Ele executa comandos diretamente no host, sem isolamento.
+Você não precisa alterar as últimas quatro variáveis. O valor `process` de `OWNSAND_AGENT_RUNTIME` serve para testar o próprio OwnSand. Somente compilações de desenvolvimento do agente o aceitam, porque ele executa comandos diretamente no host, sem isolamento. Um agente lançado não inicia com esse valor.
 
 ## Arquivos {#files}
 

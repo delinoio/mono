@@ -21,7 +21,7 @@ All commands accept `--state-dir <directory>` and `--no-color`. The variable `NO
 
 ### enroll
 
-Run `ownsand-agent enroll` in a terminal. Open the link on a trusted device, sign in and choose the organization. Check the device name and platform. Enter the code from the terminal and approve within 10 minutes. Only approve requests you started. If the link expires, run the command again.
+Run `ownsand-agent enroll` in a terminal. Open the link on a trusted device, sign in and choose the organization. Check the device name and platform. Enter the code from the terminal and approve within 10 minutes. Only approve requests you started. Only the owner and OwnSand [admins](/guide/ownsand/organizations#roles) can approve a device. If the link expires, run the command again.
 
 For SSH without a terminal, use `--browser` to print the link. For automation, create a one-time token under **Enrollment tokens** and pipe it to the command, or use `--token-file`. To paste a token in a terminal, use `--token-stdin`.
 
@@ -78,9 +78,7 @@ Set the variables when you run `service install`. The command copies every varia
 | `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`               | List of releases for updates                                                        |
 | `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | none                                                                   | Additional public keys for updates, separated by commas                             |
 
-You do not need to change the last four variables. The value `process` for `OWNSAND_AGENT_RUNTIME` is for testing OwnSand itself.
-
-**Warning:** Never use the `process` runtime on a real device. It runs commands directly on the host, without isolation.
+You do not need to change the last four variables. The value `process` for `OWNSAND_AGENT_RUNTIME` is for testing OwnSand itself. Only development builds of the agent accept it, because it runs commands directly on the host, without isolation. A released agent does not start with this value.
 
 ## Files {#files}
 

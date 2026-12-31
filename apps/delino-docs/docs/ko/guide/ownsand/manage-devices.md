@@ -146,7 +146,7 @@ sudo systemctl stop ownsand-agent
 sudo ownsand-agent reset --yes
 ```
 
-컴퓨터를 다시 사용하려면 새 토큰으로 등록하고 기본 이미지를 설치한 다음 서비스를 시작하세요. OwnSand는 이 컴퓨터를 새 기기로 처리하므로 한도는 0입니다.
+컴퓨터를 다시 사용하려면 [기기를 등록](/ko/guide/ownsand/quickstart#enroll-the-device)하고 기본 이미지를 설치한 다음 서비스를 시작하세요. OwnSand는 이 컴퓨터를 새 기기로 처리하므로 한도는 0입니다.
 
 ## 다음 단계
 

@@ -7,14 +7,15 @@
 
 ## 注册 {#enrollment}
 
-| 消息                                                           | 原因和解决方法                                                                                                                                             |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invalid enrollment token`                                     | 令牌不正确、已过期、已撤销或已使用。请创建新令牌                                                                                                           |
-| `the enrollment token is empty`                                | 您没有输入令牌就按了 Enter 键，或者令牌文件为空                                                                                                            |
-| `this device is already enrolled; run ... reset first`         | 这台计算机已属于某个组织。请从该组织中移除它，然后[重置设备](/zh-Hans/guide/ownsand/manage-devices#reset)                                                  |
-| `billing account required` 或 `billing blocked`                | 该组织目前无法添加设备。请参阅[计费](#billing)                                                                                                             |
-| `enrollment timed out`、`connection refused` 或 `no such host` | 设备无法通过 TCP 端口 443 连接到 `ownsand-relay.api.delino.io`。请检查[防火墙](/zh-Hans/guide/ownsand/networking#firewall)，然后使用同一个令牌重新运行命令 |
-| 访问状态目录时出现 `permission denied`                         | 以 root 或管理员身份运行命令                                                                                                                               |
+| 消息                                                                | 原因和解决方法                                                                                                                                             |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid enrollment token`                                          | 令牌不正确、已过期、已撤销或已使用。请创建新令牌                                                                                                           |
+| `the enrollment token is empty`                                     | 您没有输入令牌就按了 Enter 键，或者令牌文件为空                                                                                                            |
+| `enrollment link expired or closed. Run ownsand-agent enroll again` | 链接未在 10 分钟内获得批准，或已无法使用。请重新运行该命令，并批准新链接                                                                                   |
+| `this device is already enrolled; run ... reset first`              | 这台计算机已属于某个组织。请从该组织中移除它，然后[重置设备](/zh-Hans/guide/ownsand/manage-devices#reset)                                                  |
+| `billing account required` 或 `billing blocked`                     | 该组织目前无法添加设备。请参阅[计费](#billing)                                                                                                             |
+| `enrollment timed out`、`connection refused` 或 `no such host`      | 设备无法通过 TCP 端口 443 连接到 `ownsand-relay.api.delino.io`。请检查[防火墙](/zh-Hans/guide/ownsand/networking#firewall)，然后使用同一个令牌重新运行命令 |
+| 访问状态目录时出现 `permission denied`                              | 以 root 或管理员身份运行命令                                                                                                                               |
 
 ## 设备离线 {#offline}
 

@@ -30,7 +30,7 @@ OwnSand bloquea los siguientes destinos para cada sandbox:
 - en un dispositivo Linux con una versión del agente posterior a la 0.4.3, cada destino que una regla de enrutamiento IPv4 (`ip rule`) indica y envía a otra tabla de enrutamiento con su propia ruta predeterminada,
 - todos los demás sandboxes.
 
-El bloqueo también abarca las direcciones de metadatos de la nube, como `169.254.169.254`. Si cambian las rutas del dispositivo, OwnSand actualiza las reglas. Comprueba las rutas cada 30 segundos.
+El bloqueo también abarca las direcciones de metadatos de la nube, como `169.254.169.254`. Si cambian las rutas del dispositivo, OwnSand actualiza las reglas. Comprueba las rutas cada 30 segundos. Si una comprobación falla en un Mac o en un dispositivo Windows, sus sandboxes no tendrán conexiones salientes hasta que otra comprobación posterior tenga éxito. Un dispositivo Linux conserva las reglas anteriores.
 
 Una VPN que dirige todo el tráfico del dispositivo a través de su túnel no bloquea el acceso a internet de los sandboxes. En ese caso, los sandboxes también utilizan ese túnel.
 

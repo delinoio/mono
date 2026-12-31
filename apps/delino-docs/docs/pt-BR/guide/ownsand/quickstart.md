@@ -27,7 +27,7 @@ Execute a verificação como root. Se o comando não exibir nada, habilite a vir
 
 ## 2. Vincule uma conta de faturamento {#link-billing}
 
-Uma nova organização fica bloqueada até que tenha uma conta de faturamento. Enquanto ela estiver bloqueada, você não poderá criar tokens de registro nem sandboxes.
+Uma nova organização fica bloqueada até que tenha uma conta de faturamento. Enquanto ela estiver bloqueada, você não poderá adicionar dispositivos nem criar sandboxes.
 
 1. Prepare uma [conta de faturamento](/pt-BR/guide/accounts-billing) com uma assinatura ativa e saldo disponível.
 2. No Delino Accounts, abra **Organizações** na conta de faturamento. Digite o slug da organização e selecione **Vincular serviços**.
@@ -36,7 +36,7 @@ A mensagem de bloqueio na parte superior do console desaparece.
 
 ## 3. Instale o agente do dispositivo {#install-the-agent}
 
-Siga estas etapas na máquina Linux.
+Siga estas etapas na máquina Linux. No console, **Adicionar dispositivo** na página **Dispositivos** também mostra o link de download e os comandos que instalam e registram o agente.
 
 1. Instale `ip` e `nft`. Na maioria das distribuições, eles estão nos pacotes `iproute2` (ou `iproute`) e `nftables`.
 2. Instale o [Firecracker](https://github.com/firecracker-microvm/firecracker/releases/tag/v1.17.0) `v1.17.0`. Em uma máquina `arm64`, substitua `x86_64` por `aarch64`.

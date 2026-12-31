@@ -27,7 +27,7 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 
 ## 2. 결제 계정 연결하기 {#link-billing}
 
-새 조직은 결제 계정을 연결할 때까지 사용이 차단됩니다. 차단된 동안에는 등록 토큰이나 샌드박스를 만들 수 없습니다.
+새 조직은 결제 계정을 연결할 때까지 사용이 차단됩니다. 차단된 동안에는 기기를 추가하거나 샌드박스를 만들 수 없습니다.
 
 1. 활성 구독과 크레딧이 있는 [결제 계정](/ko/guide/accounts-billing)을 준비합니다.
 2. Delino Accounts의 결제 계정에서 **조직**을 여세요. 조직 슬러그를 입력하고 **서비스 연결**을 선택하세요.
@@ -36,7 +36,7 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 
 ## 3. 기기 에이전트 설치하기 {#install-the-agent}
 
-Linux 머신에서 다음 단계를 진행하세요.
+Linux 머신에서 다음 단계를 진행하세요. 콘솔의 **기기** 페이지에서 **기기 추가**를 선택해도 다운로드 링크와 에이전트를 설치하고 등록하는 명령을 확인할 수 있습니다.
 
 1. `ip`와 `nft`를 설치합니다. 대부분의 배포판에서는 각각 `iproute2`(또는 `iproute`)와 `nftables` 패키지에 포함되어 있습니다.
 2. [Firecracker](https://github.com/firecracker-microvm/firecracker/releases/tag/v1.17.0) `v1.17.0`을 설치합니다. `arm64` 머신에서는 `x86_64`를 `aarch64`로 바꾸세요.

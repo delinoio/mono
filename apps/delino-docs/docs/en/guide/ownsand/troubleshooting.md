@@ -7,14 +7,15 @@ Find your message or symptom, and apply the fix. Start with these commands:
 
 ## Enrollment {#enrollment}
 
-| Message                                                        | Cause and fix                                                                                                                                                                  |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `invalid enrollment token`                                     | The token is incorrect, expired, revoked or already used. Create a new one                                                                                                     |
-| `the enrollment token is empty`                                | You pressed Enter without a token, or the token file is empty                                                                                                                  |
-| `this device is already enrolled; run ... reset first`         | The machine belongs to an organization. Remove it there, and [reset the device](/guide/ownsand/manage-devices#reset)                                                           |
-| `billing account required` or `billing blocked`                | The organization cannot add devices right now. See [Billing](#billing)                                                                                                         |
-| `enrollment timed out`, `connection refused` or `no such host` | The device cannot reach `ownsand-relay.api.delino.io` on TCP port 443. Check the [firewall](/guide/ownsand/networking#firewall), and run the command again with the same token |
-| `permission denied` for the state directory                    | Run the command as root or administrator                                                                                                                                       |
+| Message                                                             | Cause and fix                                                                                                                                                                  |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `invalid enrollment token`                                          | The token is incorrect, expired, revoked or already used. Create a new one                                                                                                     |
+| `the enrollment token is empty`                                     | You pressed Enter without a token, or the token file is empty                                                                                                                  |
+| `enrollment link expired or closed. Run ownsand-agent enroll again` | The link was not approved within 10 minutes, or it is no longer available. Run the command again and approve the new link                                                      |
+| `this device is already enrolled; run ... reset first`              | The machine belongs to an organization. Remove it there, and [reset the device](/guide/ownsand/manage-devices#reset)                                                           |
+| `billing account required` or `billing blocked`                     | The organization cannot add devices right now. See [Billing](#billing)                                                                                                         |
+| `enrollment timed out`, `connection refused` or `no such host`      | The device cannot reach `ownsand-relay.api.delino.io` on TCP port 443. Check the [firewall](/guide/ownsand/networking#firewall), and run the command again with the same token |
+| `permission denied` for the state directory                         | Run the command as root or administrator                                                                                                                                       |
 
 ## Device is offline {#offline}
 

@@ -21,7 +21,7 @@
 
 ### enroll
 
-在终端中运行 `ownsand-agent enroll`。在受信任的设备上打开链接，登录并选择组织。核对设备名称和平台。输入终端中显示的代码，并在 10 分钟内批准请求。请仅批准您自己发起的请求。如果链接过期，请重新运行该命令。
+在终端中运行 `ownsand-agent enroll`。在受信任的设备上打开链接，登录并选择组织。核对设备名称和平台。输入终端中显示的代码，并在 10 分钟内批准请求。请仅批准您自己发起的请求。只有所有者和 OwnSand [管理员](/zh-Hans/guide/ownsand/organizations#roles)可以批准设备。如果链接过期，请重新运行该命令。
 
 通过 SSH 连接且没有终端时，请使用 `--browser` 输出链接。如需自动执行注册，请在**注册令牌**下创建一次性令牌，并通过管道将其传给命令，或使用 `--token-file`。如需在终端中粘贴令牌，请使用 `--token-stdin`。
 
@@ -78,9 +78,7 @@ Snapshots: 1
 | `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`                     | 用于更新的版本列表                                                                   |
 | `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | 无                                                                           | 用于更新的附加公钥，以逗号分隔                                                       |
 
-您无需更改最后四个变量。`OWNSAND_AGENT_RUNTIME` 的 `process` 值仅用于测试 OwnSand 本身。
-
-**警告：** 切勿在实际设备上使用 `process` 运行时。它会直接在主机上运行命令，不提供任何隔离。
+您无需更改最后四个变量。`OWNSAND_AGENT_RUNTIME` 的 `process` 值仅用于测试 OwnSand 本身。由于它会直接在主机上运行命令且不提供任何隔离，只有代理程序的开发版本接受该值。设置该值后，正式发布的代理程序无法启动。
 
 ## 文件 {#files}
 

@@ -27,7 +27,7 @@ Run the check as root. If it prints nothing, enable virtualization in the machin
 
 ## 2. Link a billing account {#link-billing}
 
-A new organization is blocked until it has a billing account. While it is blocked, you cannot create enrollment tokens or sandboxes.
+A new organization is blocked until it has a billing account. While it is blocked, you cannot add devices or create sandboxes.
 
 1. Prepare a [billing account](/guide/accounts-billing) with an active subscription and credit.
 2. In Delino Accounts, open **Organizations** in the billing account. Enter the organization slug and select **Link services**.
@@ -36,7 +36,7 @@ The blocked message at the top of the console disappears.
 
 ## 3. Install the device agent {#install-the-agent}
 
-Do these steps on the Linux machine.
+Do these steps on the Linux machine. In the console, **Add a device** on the **Devices** page also shows the download link and the commands that install and enroll the agent.
 
 1. Install `ip` and `nft`. Most distributions have them in the packages `iproute2` (or `iproute`) and `nftables`.
 2. Install [Firecracker](https://github.com/firecracker-microvm/firecracker/releases/tag/v1.17.0) `v1.17.0`. For an `arm64` machine, replace `x86_64` with `aarch64`.
