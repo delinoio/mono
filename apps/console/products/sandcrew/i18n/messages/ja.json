@@ -313,6 +313,7 @@
   "orgSettings.save": "設定を保存",
   "orgSettings.noProfiles": "この組織には開発セッションのランナープロファイルがありません。SandRun コンソールで作成してください。",
   "orgSettings.notSelectable": "選択できません：{reasons}。",
+  "orgSettings.ineligibleProfileHelp": "許可リストへの変更を保存する前に、このプロファイルを削除するにはチェックを外してください。",
   "orgSettings.cannotUse": "SandCrew はこのプロファイルを使用できません",
   "orgSettings.missingProfile": "プロファイル {id} が見つかりません",
   "orgSettings.missingProfileHelp": "このプロファイルは SandRun で削除されました。選択を解除すると、リストから削除されます。",

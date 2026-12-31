@@ -313,6 +313,7 @@
   "orgSettings.save": "Salvar configurações",
   "orgSettings.noProfiles": "A organização não tem perfis de executor de sessões de desenvolvimento. Crie um no console do SandRun.",
   "orgSettings.notSelectable": "Não é possível selecionar: {reasons}.",
+  "orgSettings.ineligibleProfileHelp": "Desmarque esta caixa para remover este perfil antes de salvar as alterações na lista de perfis permitidos.",
   "orgSettings.cannotUse": "O SandCrew não pode usar este perfil",
   "orgSettings.missingProfile": "Perfil {id} não encontrado",
   "orgSettings.missingProfileHelp": "O perfil foi excluído no SandRun. Desmarque a caixa para removê-lo da lista.",

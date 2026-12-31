@@ -313,6 +313,7 @@
   "orgSettings.save": "설정 저장",
   "orgSettings.noProfiles": "조직에 개발 세션 러너 프로필이 없습니다. SandRun 콘솔에서 프로필을 생성하세요.",
   "orgSettings.notSelectable": "선택할 수 없음: {reasons}.",
+  "orgSettings.ineligibleProfileHelp": "허용 목록의 변경 사항을 저장하기 전에 이 프로필을 제거하려면 선택을 해제하세요.",
   "orgSettings.cannotUse": "SandCrew에서 이 프로필을 사용할 수 없습니다",
   "orgSettings.missingProfile": "프로필 {id} 없음",
   "orgSettings.missingProfileHelp": "SandRun에서 삭제된 프로필입니다. 선택을 해제하면 목록에서 제거됩니다.",

@@ -316,6 +316,7 @@
   "orgSettings.save": "Save settings",
   "orgSettings.noProfiles": "The organization has no dev session runner profiles. Create one in the SandRun console.",
   "orgSettings.notSelectable": "Not selectable: {reasons}.",
+  "orgSettings.ineligibleProfileHelp": "Clear the checkbox to remove this profile before saving changes to the allowed list.",
   "orgSettings.cannotUse": "SandCrew cannot use this profile",
   "orgSettings.missingProfile": "Missing profile {id}",
   "orgSettings.missingProfileHelp": "The profile was deleted in SandRun. Clear the checkbox to remove it from the list.",

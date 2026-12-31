@@ -313,6 +313,7 @@
   "orgSettings.save": "Einstellungen speichern",
   "orgSettings.noProfiles": "Die Organisation hat keine Runner-Profile für Entwicklungssitzungen. Erstellen Sie eines in der SandRun-Konsole.",
   "orgSettings.notSelectable": "Nicht auswählbar: {reasons}.",
+  "orgSettings.ineligibleProfileHelp": "Heben Sie die Auswahl dieses Profils auf, bevor Sie Änderungen an der Liste der zulässigen Profile speichern.",
   "orgSettings.cannotUse": "SandCrew kann dieses Profil nicht verwenden",
   "orgSettings.missingProfile": "Profil {id} fehlt",
   "orgSettings.missingProfileHelp": "Das Profil wurde in SandRun gelöscht. Heben Sie die Auswahl auf, um es aus der Liste zu entfernen.",
