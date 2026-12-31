@@ -16,7 +16,7 @@
 
 ## 시작하기 전에
 
-Git, Docker, Go 1.26 이상이 필요합니다. 기기에 아직 Linux 이미지가 없다면 먼저 [이미지를 내려받거나 빌드](/ko/guide/ownsand/base-images#linux-image)하세요. 그 이미지의 `vmlinux`가 필요합니다.
+Git, Docker, Go 1.26.1 이상이 필요합니다. 기기에 아직 Linux 이미지가 없다면 먼저 [이미지를 내려받거나 빌드](/ko/guide/ownsand/base-images#linux-image)하세요. 그 이미지의 `vmlinux`가 필요합니다.
 
 예제 명령에서는 `amd64`를 사용합니다. `arm64` 기기에서는 각 명령의 `amd64`를 `arm64`로 바꾸세요.
 

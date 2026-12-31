@@ -16,7 +16,7 @@ The example on this page does all of this, and it does not need root access on y
 
 ## Before you start
 
-You need Git, Docker, and Go 1.26 or later. If the device has no Linux image yet, first [download or build one](/guide/ownsand/base-images#linux-image). You need its `vmlinux`.
+You need Git, Docker, and Go 1.26.1 or later. If the device has no Linux image yet, first [download or build one](/guide/ownsand/base-images#linux-image). You need its `vmlinux`.
 
 The commands use `amd64`. For an `arm64` device, replace `amd64` with `arm64` in each command.
 

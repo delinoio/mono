@@ -49,7 +49,7 @@ Firecracker나 다른 하이퍼바이저는 필요하지 않습니다.
 
 [Delino에서 제공하는 이미지](/ko/guide/ownsand/base-images#download-the-linux-image)를 사용하려면 `sudo ownsand-agent image install`을 실행하고 아래 두 단계를 건너뛰세요. 대신 용량이 작은 이미지를 직접 빌드하려면 다음 단계를 따르세요.
 
-1. 이 Mac이나 다른 컴퓨터에서 `arm64` 이미지를 빌드하세요. 빌드에는 Git, Go 1.26 이상, Docker가 필요합니다.
+1. 이 Mac이나 다른 컴퓨터에서 `arm64` 이미지를 빌드하세요. 빌드에는 Git, Go 1.26.1 이상, Docker가 필요합니다.
 
    ```sh
    git clone https://github.com/delinoio/mono.git
@@ -70,7 +70,7 @@ Firecracker나 다른 하이퍼바이저는 필요하지 않습니다.
 
 에이전트는 새 디스크 이미지에 macOS를 설치합니다. 복원 이미지를 직접 제공하지 않으면 에이전트가 이 Mac에서 지원하는 최신 macOS 버전을 Apple에서 다운로드합니다. macOS 라이선스 약관을 준수할 책임은 조직에 있습니다.
 
-1. 사용 중인 에이전트 버전의 소스 코드에서 게스트 도우미를 빌드하세요. 에이전트가 이 도우미를 이미지에 설치합니다. 이 단계에는 Git과 Go 1.26 이상이 필요합니다.
+1. 사용 중인 에이전트 버전의 소스 코드에서 게스트 도우미를 빌드하세요. 에이전트가 이 도우미를 이미지에 설치합니다. 이 단계에는 Git과 Go 1.26.1 이상이 필요합니다.
 
    ```sh
    git clone --depth 1 --branch "ownsand-agent@$(ownsand-agent version)" https://github.com/delinoio/mono.git ownsand-source

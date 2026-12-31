@@ -49,7 +49,7 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
 
 如需使用 [Delino 提供的镜像](/zh-Hans/guide/ownsand/base-images#download-the-linux-image)，请运行 `sudo ownsand-agent image install`，然后跳过以下两个步骤。如果您想自行构建小型镜像，请按以下步骤操作：
 
-1. 在这台 Mac 或另一台计算机上构建 `arm64` 镜像。构建需要 Git、Go 1.26 或更高版本以及 Docker。
+1. 在这台 Mac 或另一台计算机上构建 `arm64` 镜像。构建需要 Git、Go 1.26.1 或更高版本以及 Docker。
 
    ```sh
    git clone https://github.com/delinoio/mono.git
@@ -70,7 +70,7 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
 
 代理程序会将 macOS 安装到新的磁盘镜像中。除非您提供恢复镜像，否则代理程序会从 Apple 下载这台 Mac 支持的最新 macOS 版本。您的组织有责任遵守 macOS 的许可条款。
 
-1. 使用与您的代理程序版本对应的源代码构建客户机辅助程序。代理程序会将其安装到镜像中。此步骤需要 Git 和 Go 1.26 或更高版本。
+1. 使用与您的代理程序版本对应的源代码构建客户机辅助程序。代理程序会将其安装到镜像中。此步骤需要 Git 和 Go 1.26.1 或更高版本。
 
    ```sh
    git clone --depth 1 --branch "ownsand-agent@$(ownsand-agent version)" https://github.com/delinoio/mono.git ownsand-source

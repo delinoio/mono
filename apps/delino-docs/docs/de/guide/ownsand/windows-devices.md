@@ -92,7 +92,7 @@ Um eine vollständige Linux-Distribution zu verwenden, erstellen Sie ein [größ
 
 Der Agent erstellt das Image aus einer Windows-Installations-ISO für x64. Sie stellen die ISO-Datei bereit. Ihre Organisation ist für die Einhaltung der Windows-Lizenzbedingungen verantwortlich. Delino stellt weder eine ISO-Datei noch einen Product Key bereit.
 
-1. Kompilieren Sie auf einem Computer mit Git und Go 1.26 oder höher das Hilfsprogramm für das Gastsystem aus dem Quellcode Ihrer Agentenversion. Führen Sie dazu in einer `bash`-Shell die folgenden Befehle aus:
+1. Kompilieren Sie auf einem Computer mit Git und Go 1.26.1 oder höher das Hilfsprogramm für das Gastsystem aus dem Quellcode Ihrer Agentenversion. Führen Sie dazu in einer `bash`-Shell die folgenden Befehle aus:
 
    ```bash
    git clone --depth 1 --branch ownsand-agent@<agent-version> https://github.com/delinoio/mono.git ownsand-source

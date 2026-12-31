@@ -92,7 +92,7 @@ Copy-Item .\vmlinux, .\rootfs.ext4 $images
 
 에이전트는 x64용 Windows 설치 ISO로 이미지를 빌드합니다. ISO는 직접 준비해야 합니다. Windows 라이선스 약관을 준수할 책임은 사용자 조직에 있습니다. Delino는 ISO나 제품 키를 제공하지 않습니다.
 
-1. Git과 Go 1.26 이상이 설치된 컴퓨터에서 사용 중인 에이전트 버전의 소스 코드로 게스트 도우미를 빌드하세요. `bash` 셸에서 다음 명령을 실행하세요.
+1. Git과 Go 1.26.1 이상이 설치된 컴퓨터에서 사용 중인 에이전트 버전의 소스 코드로 게스트 도우미를 빌드하세요. `bash` 셸에서 다음 명령을 실행하세요.
 
    ```bash
    git clone --depth 1 --branch ownsand-agent@<agent-version> https://github.com/delinoio/mono.git ownsand-source

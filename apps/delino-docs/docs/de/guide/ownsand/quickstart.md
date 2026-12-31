@@ -7,7 +7,7 @@ In dieser Anleitung fügen Sie ein Linux-Gerät hinzu, erstellen darauf eine San
 Sie benötigen:
 
 - Einen Linux-Rechner mit einem `amd64`- oder `arm64`-Prozessor, `systemd`, Root-Zugriff und Hardwarevirtualisierung. Eine virtuelle Maschine in der Cloud eignet sich nur, wenn sie verschachtelte Virtualisierung unterstützt.
-- Git, Docker und Go 1.26 oder höher zum Erstellen des Basis-Images. Sie können das Image auf einem anderen Computer erstellen und kopieren. Diese Tools benötigen Sie nicht, wenn Sie das von Delino bereitgestellte [Image herunterladen](/de/guide/ownsand/base-images#download-the-linux-image).
+- Git, Docker und Go 1.26.1 oder höher zum Erstellen des Basis-Images. Sie können das Image auf einem anderen Computer erstellen und kopieren. Diese Tools benötigen Sie nicht, wenn Sie das von Delino bereitgestellte [Image herunterladen](/de/guide/ownsand/base-images#download-the-linux-image).
 - Ein Delino-Konto. Sie können es bei der Anmeldung erstellen.
 
 Prüfen Sie, ob der Rechner Zugriff auf KVM hat:

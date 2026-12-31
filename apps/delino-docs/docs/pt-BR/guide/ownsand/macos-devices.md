@@ -49,7 +49,7 @@ Você não precisa do Firecracker nem de outro hipervisor.
 
 Para usar a [imagem fornecida pela Delino](/pt-BR/guide/ownsand/base-images#download-the-linux-image), execute `sudo ownsand-agent image install` e pule as duas etapas abaixo. Se preferir criar uma imagem pequena:
 
-1. Neste Mac ou em outro computador, crie uma imagem `arm64`. Para criar a imagem, você precisa do Git, do Go 1.26 ou posterior e do Docker.
+1. Neste Mac ou em outro computador, crie uma imagem `arm64`. Para criar a imagem, você precisa do Git, do Go 1.26.1 ou posterior e do Docker.
 
    ```sh
    git clone https://github.com/delinoio/mono.git
@@ -70,7 +70,7 @@ Para usar uma distribuição Linux completa, crie uma [imagem Linux maior](/pt-B
 
 O agente instala o macOS em uma nova imagem de disco. Se você não fornecer uma imagem de restauração, o agente baixará da Apple a versão mais recente do macOS compatível com este Mac. Sua organização é responsável por cumprir os termos de licença do macOS.
 
-1. Compile o programa auxiliar do sistema convidado a partir do código-fonte da versão do seu agente. O agente instala o programa na imagem. Esta etapa requer o Git e o Go 1.26 ou posterior.
+1. Compile o programa auxiliar do sistema convidado a partir do código-fonte da versão do seu agente. O agente instala o programa na imagem. Esta etapa requer o Git e o Go 1.26.1 ou posterior.
 
    ```sh
    git clone --depth 1 --branch "ownsand-agent@$(ownsand-agent version)" https://github.com/delinoio/mono.git ownsand-source

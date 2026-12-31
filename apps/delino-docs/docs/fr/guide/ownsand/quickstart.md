@@ -7,7 +7,7 @@ Ce guide vous explique comment ajouter un appareil Linux, y créer un bac à sab
 Vous avez besoin des éléments suivants :
 
 - Une machine Linux équipée d’un processeur `amd64` ou `arm64`, de `systemd`, d’un accès root et de la virtualisation matérielle. Une machine virtuelle dans le cloud ne convient que si elle prend en charge la virtualisation imbriquée.
-- Git, Docker et Go 1.26 ou version ultérieure pour créer l’image de base. Vous pouvez créer l’image sur un autre ordinateur et la copier. Vous n’avez pas besoin de ces outils si vous [téléchargez l’image](/fr/guide/ownsand/base-images#download-the-linux-image) fournie par Delino.
+- Git, Docker et Go 1.26.1 ou version ultérieure pour créer l’image de base. Vous pouvez créer l’image sur un autre ordinateur et la copier. Vous n’avez pas besoin de ces outils si vous [téléchargez l’image](/fr/guide/ownsand/base-images#download-the-linux-image) fournie par Delino.
 - Un compte Delino. Vous pouvez le créer lors de votre connexion.
 
 Vérifiez que la machine a accès à KVM :
