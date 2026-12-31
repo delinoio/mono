@@ -1514,6 +1514,47 @@ test("a pool route needs the name of a pool", async () => {
   expect(calls.some((call) => call.action === "alias.set")).toBe(false);
 });
 
+test("a local-only alias explains its restriction and keeps account pools unavailable", async () => {
+  const { dialog, calls } = await openAliasDialog("Edit");
+  expect(
+    dialog.getByText(
+      "This alias is local only, so its routes can use only self-hosted or mock providers. Account pools are not available.",
+    ),
+  ).toBeTruthy();
+  const target = dialog.getAllByLabelText("Route to")[0] as HTMLSelectElement;
+  const accountPool = within(target).getByRole("option", {
+    name: "Account pool",
+  }) as HTMLOptionElement;
+  expect(accountPool.disabled).toBe(true);
+  fireEvent.change(target, { target: { value: "Pool" } });
+  expect(target.value).toBe("Provider");
+  expect(dialog.queryByLabelText("Pool name")).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: "Bind alias" }));
+  await waitFor(() =>
+    expect(calls.some((call) => call.action === "alias.set")).toBe(true),
+  );
+  const input = calls.find((call) => call.action === "alias.set")!.input;
+  expect(input).toMatchObject({ Name: "chat", LocalOnly: true });
+  expect((input.Routes as Values[])[0]).toMatchObject({
+    Provider: "local",
+    Model: "large",
+  });
+  expect((input.Routes as Values[])[0]).not.toHaveProperty("Pool");
+});
+
+test("a local-only alias blocks a stored account pool route before submission", async () => {
+  const { dialog, calls } = await openAliasDialog("Edit", {
+    ...storedAlias,
+    Rules: [],
+    Routes: [{ Pool: "pool1", Model: "large", Context: 0 }],
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Bind alias" }));
+  expect(dialog.getByRole("alert").textContent).toBe(
+    "Route 1 cannot use an account pool because this alias is local only. Choose “Provider” in “Route to”.",
+  );
+  expect(calls.some((call) => call.action === "alias.set")).toBe(false);
+});
+
 test.each([
   {
     field: "Provider",
@@ -1614,6 +1655,7 @@ test("alias provider feedback follows its submitted route after reordering", asy
   });
   const stored = {
     ...storedAlias,
+    LocalOnly: false,
     Rules: [],
     Routes: [
       storedAlias.Routes[0],
@@ -1660,7 +1702,7 @@ test("alias provider feedback follows its submitted route after reordering", asy
 test("alias provider feedback stays hidden after its route is retargeted and moved", async () => {
   const { dialog } = await openAliasDialog(
     "Edit",
-    storedAlias,
+    { ...storedAlias, LocalOnly: false },
     Response.json(
       {
         code: "invalid_argument",

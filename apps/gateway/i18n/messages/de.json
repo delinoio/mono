@@ -542,6 +542,8 @@
   "aliasForm.keyPriorityOptional": "Schlüsselpriorität, niedriger läuft zuerst (optional)",
   "aliasForm.routePriorityNeedsAWholeNumber": "Route {number} benötigt eine ganze Zahl für die Priorität.",
   "aliasForm.routeKeyPriorityNeedsAWholeNumber": "Route {number} benötigt eine ganze Zahl für die Schlüsselpriorität.",
+  "aliasForm.localOnlyRestriction": "Dieser Alias ist nur lokal, daher können seine Routen nur selbst gehostete Anbieter oder Mock-Anbieter verwenden. Konto-Pools sind nicht verfügbar.",
+  "aliasForm.localOnlyPoolRoute": "Route {number} kann keinen Konto-Pool verwenden, da dieser Alias nur lokal ist. Wählen Sie unter „Weiterleiten an“ „Anbieter“ aus.",
   "credentialForm.checkYourInput": "Prüfen Sie Ihre Eingabe.",
   "credentialForm.credentialSource": "Quelle der Zugangsdaten",
   "credentialForm.directSecret": "Direktes Secret",

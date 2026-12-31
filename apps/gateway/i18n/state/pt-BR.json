@@ -534,6 +534,8 @@
   "messages/aliasForm.keyPriorityOptional": "7b8a779e8f359f02c20f7f7e3fd8af058491a56cf2ddd0ab064933380a3ef7cd",
   "messages/aliasForm.routePriorityNeedsAWholeNumber": "f98e536fef866db2572e13ce0b4b576efa840e205bd88f3fbf902904caac807c",
   "messages/aliasForm.routeKeyPriorityNeedsAWholeNumber": "d04fc4056b48da440cf7c014379b24ed7712340c6e4380dd71bb39b0e3e9cb55",
+  "messages/aliasForm.localOnlyRestriction": "b41f436dc1177bd6ed5a482649e7dbff5fec904a605673c61b0cae0f71fb886b",
+  "messages/aliasForm.localOnlyPoolRoute": "d5eaa87ea2dacd69564a2d9348f755e3048ad2c99aa5ce7679089efa1ad32f4f",
   "messages/credentialForm.checkYourInput": "b128ab2bcc70a03e449bc8ffa47c64c2d5f5a8a43d9c23244699f8452e033cd9",
   "messages/credentialForm.credentialSource": "221bee24f0605be600a7d1e981a0c02bf2c67232a2de7be509fa03ad24cbc483",
   "messages/credentialForm.directSecret": "cf8a66b8aba9062dbabfc68d66d646346774534a9d4fcb99a6dd907eceaf1914",

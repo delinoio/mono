@@ -543,6 +543,8 @@
   "aliasForm.keyPriorityOptional": "Key priority, lower runs first (optional)",
   "aliasForm.routePriorityNeedsAWholeNumber": "Enter a whole number for Priority in route {number}.",
   "aliasForm.routeKeyPriorityNeedsAWholeNumber": "Enter a whole number for Key priority in route {number}.",
+  "aliasForm.localOnlyRestriction": "This alias is local only, so its routes can use only self-hosted or mock providers. Account pools are not available.",
+  "aliasForm.localOnlyPoolRoute": "Route {number} cannot use an account pool because this alias is local only. Choose “Provider” in “Route to”.",
   "credentialForm.checkYourInput": "Check your input.",
   "credentialForm.credentialSource": "Credential source",
   "credentialForm.directSecret": "Direct secret",
