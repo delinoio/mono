@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -168,7 +167,6 @@ func TestConsoleDrainPreservesRestorePrefixBeforeFallback(t *testing.T) {
 
 func TestConsoleDrainAbortsWhenWriterRemainsOpen(t *testing.T) {
 	t.Parallel()
-	skipIfPipeReadCannotBeInterrupted(t)
 
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -195,7 +193,6 @@ func TestConsoleDrainAbortsWhenWriterRemainsOpen(t *testing.T) {
 
 func TestConsoleDrainEndsWhenReaderClosesEarly(t *testing.T) {
 	t.Parallel()
-	skipIfPipeReadCannotBeInterrupted(t)
 
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -419,7 +416,6 @@ func (l *recordingGatedLog) written() []string {
 // evaluated inside the destination and sees the detach.
 func TestConsoleDrainDetachAtTheBoundaryBeforeTheLogWritesNothing(t *testing.T) {
 	t.Parallel()
-	skipIfPipeReadCannotBeInterrupted(t)
 	dest := &recordingGatedLog{}
 	probe := newGateProbeLog(dest)
 	r, w, err := os.Pipe()
@@ -461,7 +457,6 @@ func TestConsoleDrainDetachAtTheBoundaryBeforeTheLogWritesNothing(t *testing.T) 
 // must not reach the file or use up its cap.
 func TestConsoleDrainDelayedRestoreWriteCannotUseTheFallbackLog(t *testing.T) {
 	t.Parallel()
-	skipIfPipeReadCannotBeInterrupted(t)
 	const stallSize = 200_000 // above the buffer of a pipe, so the file write stalls
 	destRead, destWrite, err := os.Pipe()
 	if err != nil {
@@ -617,16 +612,5 @@ func TestConsoleDrainDrainsToEOFThroughAnUnblockedSlowLog(t *testing.T) {
 	}
 	if got := log.written(); len(got) != 1 || got[0] != "all output" {
 		t.Fatalf("log writes = %q, want the whole output", got)
-	}
-}
-
-func skipIfPipeReadCannotBeInterrupted(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		// Closing the read end of a Windows os.Pipe can wait for a synchronous
-		// ReadFile to finish (https://github.com/golang/go/issues/28477).
-		// The production console drain runs only on macOS. Remove this skip
-		// when Go cancels synchronous pipe reads on Close.
-		t.Skip("closing a Windows pipe does not reliably interrupt a pending read")
 	}
 }
