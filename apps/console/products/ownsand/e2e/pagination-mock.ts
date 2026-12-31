@@ -1575,13 +1575,21 @@ export function createMockTransport(): Transport {
         if (
           (createResponse === "lost" && creates.length === 1) ||
           (createResponse === "lost-twice" && creates.length <= 2) ||
-          (createResponse === "lost-unauthenticated" && creates.length === 1)
+          (createResponse === "lost-unauthenticated" && creates.length === 1) ||
+          (createResponse === "lost-invalid" && creates.length === 1)
         ) {
           throw new ConnectError("Response lost", Code.Unavailable);
         }
         if (createResponse === "lost-unauthenticated" && creates.length === 2) {
           // The session ended before the replay.
           throw new ConnectError("Session expired", Code.Unauthenticated);
+        }
+        if (createResponse === "lost-invalid" && creates.length === 2) {
+          // The replay was rejected after the first delivery was lost.
+          throw new ConnectError(
+            "Change the team label.",
+            Code.InvalidArgument,
+          );
         }
         if (createResponse === "held-lost" && creates.length === 1) {
           await new Promise<void>((resolve) => {
