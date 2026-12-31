@@ -314,6 +314,8 @@
   "overview.live.connecting": "接続中",
   "overview.live.live": "ライブ",
   "overview.live.reconnecting": "再接続中",
+  "overview.live.retrying.one": "接続の試行が {count} 回失敗しました。自動的に再試行します…",
+  "overview.live.retrying.other": "接続の試行が {count} 回失敗しました。自動的に再試行します…",
   "overview.live.disconnected": "未接続",
   "overview.queue.title": "待機中のリクエスト",
   "overview.queue.loading": "キューを読み込み中",

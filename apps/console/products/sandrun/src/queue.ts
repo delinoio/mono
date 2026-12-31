@@ -13,7 +13,8 @@ export enum LiveState {
   Live = "live",
   /**
    * The stream ended and a new one loads its snapshot. The view keeps the
-   * last state until the new snapshot is complete.
+   * last state until the new snapshot completes. Before the first snapshot,
+   * the failed attempts still count in `failures`.
    */
   Reconnecting = "reconnecting",
   /** The stream stopped with an error. The view keeps any published snapshot. */
@@ -30,8 +31,11 @@ export interface QueueView {
   pending:
     | { requests: Map<string, Request>; runners: Map<string, Runner> }
     | undefined;
-  /** Number of reconnects since the view opened. */
-  reconnects: number;
+  /**
+   * Consecutive streams that ended before their snapshot completed, from the
+   * latest `Gap`. 0 while connected and after a completed snapshot.
+   */
+  failures: number;
 }
 
 /** Kinds of the view actions that do not come from `watchQueue`. */
@@ -57,7 +61,7 @@ export function initialQueueView(): QueueView {
     requests: new Map(),
     runners: new Map(),
     pending: { requests: new Map(), runners: new Map() },
-    reconnects: 0,
+    failures: 0,
   };
 }
 
@@ -77,11 +81,12 @@ function upsert<T>(
  * Applies one `watchQueue` event or view action. A gap or a restart starts a
  * new snapshot, because the changes between two streams are lost; the view
  * keeps showing the last state until the new snapshot is complete and then
- * replaces it. Only a gap counts as a reconnect. Terminal
- * requests and runners leave the view. Snapshot items go into the pending
- * maps in place (set and delete are idempotent, so a repeated reducer call
- * in React strict mode is harmless) and render once the snapshot is
- * complete.
+ * replaces it. A gap shows `Reconnecting` even before the first snapshot and
+ * keeps the failed attempt count until a snapshot completes, a restart starts
+ * or the stream fails. Terminal requests and runners leave the view. Snapshot
+ * items go into the pending maps in place (set and delete are idempotent, so
+ * a repeated reducer call in React strict mode is harmless) and render once
+ * the snapshot is complete.
  */
 export function applyQueueEvent(
   view: QueueView,
@@ -89,22 +94,30 @@ export function applyQueueEvent(
 ): QueueView {
   switch (event.kind) {
     case QueueViewActionKind.StreamFailed:
-      return { ...view, live: LiveState.Disconnected, pending: undefined };
+      return {
+        ...view,
+        live: LiveState.Disconnected,
+        pending: undefined,
+        failures: 0,
+      };
     case QueueViewActionKind.Restart:
       return {
         ...view,
         live: view.hasSnapshot ? LiveState.Reconnecting : LiveState.Connecting,
         pending: { requests: new Map(), runners: new Map() },
+        failures: 0,
       };
     case WatchQueueEventKind.Gap:
       return {
         ...view,
-        live: view.hasSnapshot ? LiveState.Reconnecting : LiveState.Connecting,
+        live: LiveState.Reconnecting,
         pending: { requests: new Map(), runners: new Map() },
-        reconnects: view.reconnects + 1,
+        failures: event.failures,
       };
     case WatchQueueEventKind.SnapshotComplete:
-      if (view.pending === undefined) return { ...view, live: LiveState.Live };
+      if (view.pending === undefined) {
+        return { ...view, live: LiveState.Live, failures: 0 };
+      }
       return {
         ...view,
         live: LiveState.Live,
@@ -112,6 +125,7 @@ export function applyQueueEvent(
         requests: view.pending.requests,
         runners: view.pending.runners,
         pending: undefined,
+        failures: 0,
       };
     case WatchQueueEventKind.Request: {
       const r = event.request;
