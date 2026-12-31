@@ -1343,6 +1343,67 @@ func (x *RunnerStateCount) GetCount() int32 {
 	return 0
 }
 
+// Latest host sample from OwnSand. An absent measurement is unknown.
+type DeviceHostLoad struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	CpuBusyPerMille    *uint32                `protobuf:"varint,1,opt,name=cpu_busy_per_mille,json=cpuBusyPerMille,proto3,oneof" json:"cpu_busy_per_mille,omitempty"`
+	AvailableMemoryMib *int64                 `protobuf:"varint,2,opt,name=available_memory_mib,json=availableMemoryMib,proto3,oneof" json:"available_memory_mib,omitempty"`
+	SampleTime         *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=sample_time,json=sampleTime,proto3" json:"sample_time,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *DeviceHostLoad) Reset() {
+	*x = DeviceHostLoad{}
+	mi := &file_delino_sandrun_v1_work_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeviceHostLoad) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeviceHostLoad) ProtoMessage() {}
+
+func (x *DeviceHostLoad) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_sandrun_v1_work_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeviceHostLoad.ProtoReflect.Descriptor instead.
+func (*DeviceHostLoad) Descriptor() ([]byte, []int) {
+	return file_delino_sandrun_v1_work_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *DeviceHostLoad) GetCpuBusyPerMille() uint32 {
+	if x != nil && x.CpuBusyPerMille != nil {
+		return *x.CpuBusyPerMille
+	}
+	return 0
+}
+
+func (x *DeviceHostLoad) GetAvailableMemoryMib() int64 {
+	if x != nil && x.AvailableMemoryMib != nil {
+		return *x.AvailableMemoryMib
+	}
+	return 0
+}
+
+func (x *DeviceHostLoad) GetSampleTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.SampleTime
+	}
+	return nil
+}
+
 // One device of the linked OwnSand organization.
 type DeviceCapacity struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
@@ -1357,13 +1418,16 @@ type DeviceCapacity struct {
 	EffectiveVcpuLimit int64               `protobuf:"varint,7,opt,name=effective_vcpu_limit,json=effectiveVcpuLimit,proto3" json:"effective_vcpu_limit,omitempty"`
 	Allocation         *DeviceAllocation   `protobuf:"bytes,8,opt,name=allocation,proto3" json:"allocation,omitempty"`
 	Runners            []*RunnerStateCount `protobuf:"bytes,9,rep,name=runners,proto3" json:"runners,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	HostLoad           *DeviceHostLoad     `protobuf:"bytes,10,opt,name=host_load,json=hostLoad,proto3" json:"host_load,omitempty"`
+	// OwnSand temporarily excludes this host from new placements.
+	NewWorkPaused bool `protobuf:"varint,11,opt,name=new_work_paused,json=newWorkPaused,proto3" json:"new_work_paused,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DeviceCapacity) Reset() {
 	*x = DeviceCapacity{}
-	mi := &file_delino_sandrun_v1_work_proto_msgTypes[19]
+	mi := &file_delino_sandrun_v1_work_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1375,7 +1439,7 @@ func (x *DeviceCapacity) String() string {
 func (*DeviceCapacity) ProtoMessage() {}
 
 func (x *DeviceCapacity) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandrun_v1_work_proto_msgTypes[19]
+	mi := &file_delino_sandrun_v1_work_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1388,7 +1452,7 @@ func (x *DeviceCapacity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceCapacity.ProtoReflect.Descriptor instead.
 func (*DeviceCapacity) Descriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_work_proto_rawDescGZIP(), []int{19}
+	return file_delino_sandrun_v1_work_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *DeviceCapacity) GetOwnsandDeviceId() string {
@@ -1454,6 +1518,20 @@ func (x *DeviceCapacity) GetRunners() []*RunnerStateCount {
 	return nil
 }
 
+func (x *DeviceCapacity) GetHostLoad() *DeviceHostLoad {
+	if x != nil {
+		return x.HostLoad
+	}
+	return nil
+}
+
+func (x *DeviceCapacity) GetNewWorkPaused() bool {
+	if x != nil {
+		return x.NewWorkPaused
+	}
+	return false
+}
+
 type GetCapacityResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Devices       []*DeviceCapacity      `protobuf:"bytes,1,rep,name=devices,proto3" json:"devices,omitempty"`
@@ -1463,7 +1541,7 @@ type GetCapacityResponse struct {
 
 func (x *GetCapacityResponse) Reset() {
 	*x = GetCapacityResponse{}
-	mi := &file_delino_sandrun_v1_work_proto_msgTypes[20]
+	mi := &file_delino_sandrun_v1_work_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1475,7 +1553,7 @@ func (x *GetCapacityResponse) String() string {
 func (*GetCapacityResponse) ProtoMessage() {}
 
 func (x *GetCapacityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandrun_v1_work_proto_msgTypes[20]
+	mi := &file_delino_sandrun_v1_work_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1488,7 +1566,7 @@ func (x *GetCapacityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCapacityResponse.ProtoReflect.Descriptor instead.
 func (*GetCapacityResponse) Descriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_work_proto_rawDescGZIP(), []int{20}
+	return file_delino_sandrun_v1_work_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *GetCapacityResponse) GetDevices() []*DeviceCapacity {
@@ -1507,7 +1585,7 @@ type WatchQueueRequest struct {
 
 func (x *WatchQueueRequest) Reset() {
 	*x = WatchQueueRequest{}
-	mi := &file_delino_sandrun_v1_work_proto_msgTypes[21]
+	mi := &file_delino_sandrun_v1_work_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1519,7 +1597,7 @@ func (x *WatchQueueRequest) String() string {
 func (*WatchQueueRequest) ProtoMessage() {}
 
 func (x *WatchQueueRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandrun_v1_work_proto_msgTypes[21]
+	mi := &file_delino_sandrun_v1_work_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1532,7 +1610,7 @@ func (x *WatchQueueRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchQueueRequest.ProtoReflect.Descriptor instead.
 func (*WatchQueueRequest) Descriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_work_proto_rawDescGZIP(), []int{21}
+	return file_delino_sandrun_v1_work_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *WatchQueueRequest) GetOrganizationId() string {
@@ -1550,7 +1628,7 @@ type WatchQueueKeepalive struct {
 
 func (x *WatchQueueKeepalive) Reset() {
 	*x = WatchQueueKeepalive{}
-	mi := &file_delino_sandrun_v1_work_proto_msgTypes[22]
+	mi := &file_delino_sandrun_v1_work_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1562,7 +1640,7 @@ func (x *WatchQueueKeepalive) String() string {
 func (*WatchQueueKeepalive) ProtoMessage() {}
 
 func (x *WatchQueueKeepalive) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandrun_v1_work_proto_msgTypes[22]
+	mi := &file_delino_sandrun_v1_work_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1575,7 +1653,7 @@ func (x *WatchQueueKeepalive) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchQueueKeepalive.ProtoReflect.Descriptor instead.
 func (*WatchQueueKeepalive) Descriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_work_proto_rawDescGZIP(), []int{22}
+	return file_delino_sandrun_v1_work_proto_rawDescGZIP(), []int{23}
 }
 
 type WatchQueueSnapshotComplete struct {
@@ -1586,7 +1664,7 @@ type WatchQueueSnapshotComplete struct {
 
 func (x *WatchQueueSnapshotComplete) Reset() {
 	*x = WatchQueueSnapshotComplete{}
-	mi := &file_delino_sandrun_v1_work_proto_msgTypes[23]
+	mi := &file_delino_sandrun_v1_work_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1598,7 +1676,7 @@ func (x *WatchQueueSnapshotComplete) String() string {
 func (*WatchQueueSnapshotComplete) ProtoMessage() {}
 
 func (x *WatchQueueSnapshotComplete) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandrun_v1_work_proto_msgTypes[23]
+	mi := &file_delino_sandrun_v1_work_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1611,7 +1689,7 @@ func (x *WatchQueueSnapshotComplete) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchQueueSnapshotComplete.ProtoReflect.Descriptor instead.
 func (*WatchQueueSnapshotComplete) Descriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_work_proto_rawDescGZIP(), []int{23}
+	return file_delino_sandrun_v1_work_proto_rawDescGZIP(), []int{24}
 }
 
 type WatchQueueResponse struct {
@@ -1629,7 +1707,7 @@ type WatchQueueResponse struct {
 
 func (x *WatchQueueResponse) Reset() {
 	*x = WatchQueueResponse{}
-	mi := &file_delino_sandrun_v1_work_proto_msgTypes[24]
+	mi := &file_delino_sandrun_v1_work_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1641,7 +1719,7 @@ func (x *WatchQueueResponse) String() string {
 func (*WatchQueueResponse) ProtoMessage() {}
 
 func (x *WatchQueueResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandrun_v1_work_proto_msgTypes[24]
+	mi := &file_delino_sandrun_v1_work_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1654,7 +1732,7 @@ func (x *WatchQueueResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchQueueResponse.ProtoReflect.Descriptor instead.
 func (*WatchQueueResponse) Descriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_work_proto_rawDescGZIP(), []int{24}
+	return file_delino_sandrun_v1_work_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *WatchQueueResponse) GetEvent() isWatchQueueResponse_Event {
@@ -1848,7 +1926,14 @@ const file_delino_sandrun_v1_work_proto_rawDesc = "" +
 	"\x11macos_guest_count\x18\x04 \x01(\x05R\x0fmacosGuestCount\"^\n" +
 	"\x10RunnerStateCount\x124\n" +
 	"\x05state\x18\x01 \x01(\x0e2\x1e.delino.sandrun.v1.RunnerStateR\x05state\x12\x14\n" +
-	"\x05count\x18\x02 \x01(\x05R\x05count\"\xa2\x03\n" +
+	"\x05count\x18\x02 \x01(\x05R\x05count\"\xe6\x01\n" +
+	"\x0eDeviceHostLoad\x120\n" +
+	"\x12cpu_busy_per_mille\x18\x01 \x01(\rH\x00R\x0fcpuBusyPerMille\x88\x01\x01\x125\n" +
+	"\x14available_memory_mib\x18\x02 \x01(\x03H\x01R\x12availableMemoryMib\x88\x01\x01\x12;\n" +
+	"\vsample_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"sampleTimeB\x15\n" +
+	"\x13_cpu_busy_per_milleB\x17\n" +
+	"\x15_available_memory_mib\"\x8a\x04\n" +
 	"\x0eDeviceCapacity\x12*\n" +
 	"\x11ownsand_device_id\x18\x01 \x01(\tR\x0fownsandDeviceId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x124\n" +
@@ -1860,7 +1945,10 @@ const file_delino_sandrun_v1_work_proto_rawDesc = "" +
 	"\n" +
 	"allocation\x18\b \x01(\v2#.delino.sandrun.v1.DeviceAllocationR\n" +
 	"allocation\x12=\n" +
-	"\arunners\x18\t \x03(\v2#.delino.sandrun.v1.RunnerStateCountR\arunners\"R\n" +
+	"\arunners\x18\t \x03(\v2#.delino.sandrun.v1.RunnerStateCountR\arunners\x12>\n" +
+	"\thost_load\x18\n" +
+	" \x01(\v2!.delino.sandrun.v1.DeviceHostLoadR\bhostLoad\x12&\n" +
+	"\x0fnew_work_paused\x18\v \x01(\bR\rnewWorkPaused\"R\n" +
 	"\x13GetCapacityResponse\x12;\n" +
 	"\adevices\x18\x01 \x03(\v2!.delino.sandrun.v1.DeviceCapacityR\adevices\"<\n" +
 	"\x11WatchQueueRequest\x12'\n" +
@@ -1897,7 +1985,7 @@ func file_delino_sandrun_v1_work_proto_rawDescGZIP() []byte {
 	return file_delino_sandrun_v1_work_proto_rawDescData
 }
 
-var file_delino_sandrun_v1_work_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_delino_sandrun_v1_work_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_delino_sandrun_v1_work_proto_goTypes = []any{
 	(*GitHubJob)(nil),                  // 0: delino.sandrun.v1.GitHubJob
 	(*Request)(nil),                    // 1: delino.sandrun.v1.Request
@@ -1918,77 +2006,80 @@ var file_delino_sandrun_v1_work_proto_goTypes = []any{
 	(*DeviceLimits)(nil),               // 16: delino.sandrun.v1.DeviceLimits
 	(*DeviceAllocation)(nil),           // 17: delino.sandrun.v1.DeviceAllocation
 	(*RunnerStateCount)(nil),           // 18: delino.sandrun.v1.RunnerStateCount
-	(*DeviceCapacity)(nil),             // 19: delino.sandrun.v1.DeviceCapacity
-	(*GetCapacityResponse)(nil),        // 20: delino.sandrun.v1.GetCapacityResponse
-	(*WatchQueueRequest)(nil),          // 21: delino.sandrun.v1.WatchQueueRequest
-	(*WatchQueueKeepalive)(nil),        // 22: delino.sandrun.v1.WatchQueueKeepalive
-	(*WatchQueueSnapshotComplete)(nil), // 23: delino.sandrun.v1.WatchQueueSnapshotComplete
-	(*WatchQueueResponse)(nil),         // 24: delino.sandrun.v1.WatchQueueResponse
-	(WorkloadKind)(0),                  // 25: delino.sandrun.v1.WorkloadKind
-	(RequestState)(0),                  // 26: delino.sandrun.v1.RequestState
-	(RequestEndReason)(0),              // 27: delino.sandrun.v1.RequestEndReason
-	(Priority)(0),                      // 28: delino.sandrun.v1.Priority
-	(*timestamppb.Timestamp)(nil),      // 29: google.protobuf.Timestamp
-	(RunnerState)(0),                   // 30: delino.sandrun.v1.RunnerState
-	(RunnerEndReason)(0),               // 31: delino.sandrun.v1.RunnerEndReason
-	(GuestOs)(0),                       // 32: delino.sandrun.v1.GuestOs
-	(DeviceState)(0),                   // 33: delino.sandrun.v1.DeviceState
+	(*DeviceHostLoad)(nil),             // 19: delino.sandrun.v1.DeviceHostLoad
+	(*DeviceCapacity)(nil),             // 20: delino.sandrun.v1.DeviceCapacity
+	(*GetCapacityResponse)(nil),        // 21: delino.sandrun.v1.GetCapacityResponse
+	(*WatchQueueRequest)(nil),          // 22: delino.sandrun.v1.WatchQueueRequest
+	(*WatchQueueKeepalive)(nil),        // 23: delino.sandrun.v1.WatchQueueKeepalive
+	(*WatchQueueSnapshotComplete)(nil), // 24: delino.sandrun.v1.WatchQueueSnapshotComplete
+	(*WatchQueueResponse)(nil),         // 25: delino.sandrun.v1.WatchQueueResponse
+	(WorkloadKind)(0),                  // 26: delino.sandrun.v1.WorkloadKind
+	(RequestState)(0),                  // 27: delino.sandrun.v1.RequestState
+	(RequestEndReason)(0),              // 28: delino.sandrun.v1.RequestEndReason
+	(Priority)(0),                      // 29: delino.sandrun.v1.Priority
+	(*timestamppb.Timestamp)(nil),      // 30: google.protobuf.Timestamp
+	(RunnerState)(0),                   // 31: delino.sandrun.v1.RunnerState
+	(RunnerEndReason)(0),               // 32: delino.sandrun.v1.RunnerEndReason
+	(GuestOs)(0),                       // 33: delino.sandrun.v1.GuestOs
+	(DeviceState)(0),                   // 34: delino.sandrun.v1.DeviceState
 }
 var file_delino_sandrun_v1_work_proto_depIdxs = []int32{
-	25, // 0: delino.sandrun.v1.Request.kind:type_name -> delino.sandrun.v1.WorkloadKind
-	26, // 1: delino.sandrun.v1.Request.state:type_name -> delino.sandrun.v1.RequestState
-	27, // 2: delino.sandrun.v1.Request.end_reason:type_name -> delino.sandrun.v1.RequestEndReason
-	28, // 3: delino.sandrun.v1.Request.priority:type_name -> delino.sandrun.v1.Priority
-	29, // 4: delino.sandrun.v1.Request.queued_at:type_name -> google.protobuf.Timestamp
-	29, // 5: delino.sandrun.v1.Request.started_at:type_name -> google.protobuf.Timestamp
-	29, // 6: delino.sandrun.v1.Request.ended_at:type_name -> google.protobuf.Timestamp
+	26, // 0: delino.sandrun.v1.Request.kind:type_name -> delino.sandrun.v1.WorkloadKind
+	27, // 1: delino.sandrun.v1.Request.state:type_name -> delino.sandrun.v1.RequestState
+	28, // 2: delino.sandrun.v1.Request.end_reason:type_name -> delino.sandrun.v1.RequestEndReason
+	29, // 3: delino.sandrun.v1.Request.priority:type_name -> delino.sandrun.v1.Priority
+	30, // 4: delino.sandrun.v1.Request.queued_at:type_name -> google.protobuf.Timestamp
+	30, // 5: delino.sandrun.v1.Request.started_at:type_name -> google.protobuf.Timestamp
+	30, // 6: delino.sandrun.v1.Request.ended_at:type_name -> google.protobuf.Timestamp
 	0,  // 7: delino.sandrun.v1.Request.github_job:type_name -> delino.sandrun.v1.GitHubJob
-	25, // 8: delino.sandrun.v1.Runner.kind:type_name -> delino.sandrun.v1.WorkloadKind
-	30, // 9: delino.sandrun.v1.Runner.state:type_name -> delino.sandrun.v1.RunnerState
-	31, // 10: delino.sandrun.v1.Runner.end_reason:type_name -> delino.sandrun.v1.RunnerEndReason
-	29, // 11: delino.sandrun.v1.Runner.created_at:type_name -> google.protobuf.Timestamp
-	29, // 12: delino.sandrun.v1.Runner.ended_at:type_name -> google.protobuf.Timestamp
-	32, // 13: delino.sandrun.v1.Runner.guest_os:type_name -> delino.sandrun.v1.GuestOs
-	25, // 14: delino.sandrun.v1.ListRequestsRequest.kind:type_name -> delino.sandrun.v1.WorkloadKind
-	26, // 15: delino.sandrun.v1.ListRequestsRequest.states:type_name -> delino.sandrun.v1.RequestState
+	26, // 8: delino.sandrun.v1.Runner.kind:type_name -> delino.sandrun.v1.WorkloadKind
+	31, // 9: delino.sandrun.v1.Runner.state:type_name -> delino.sandrun.v1.RunnerState
+	32, // 10: delino.sandrun.v1.Runner.end_reason:type_name -> delino.sandrun.v1.RunnerEndReason
+	30, // 11: delino.sandrun.v1.Runner.created_at:type_name -> google.protobuf.Timestamp
+	30, // 12: delino.sandrun.v1.Runner.ended_at:type_name -> google.protobuf.Timestamp
+	33, // 13: delino.sandrun.v1.Runner.guest_os:type_name -> delino.sandrun.v1.GuestOs
+	26, // 14: delino.sandrun.v1.ListRequestsRequest.kind:type_name -> delino.sandrun.v1.WorkloadKind
+	27, // 15: delino.sandrun.v1.ListRequestsRequest.states:type_name -> delino.sandrun.v1.RequestState
 	1,  // 16: delino.sandrun.v1.ListRequestsResponse.requests:type_name -> delino.sandrun.v1.Request
 	1,  // 17: delino.sandrun.v1.GetRequestResponse.request:type_name -> delino.sandrun.v1.Request
 	1,  // 18: delino.sandrun.v1.CancelRequestResponse.request:type_name -> delino.sandrun.v1.Request
-	30, // 19: delino.sandrun.v1.ListRunnersRequest.states:type_name -> delino.sandrun.v1.RunnerState
+	31, // 19: delino.sandrun.v1.ListRunnersRequest.states:type_name -> delino.sandrun.v1.RunnerState
 	2,  // 20: delino.sandrun.v1.ListRunnersResponse.runners:type_name -> delino.sandrun.v1.Runner
 	2,  // 21: delino.sandrun.v1.GetRunnerResponse.runner:type_name -> delino.sandrun.v1.Runner
 	2,  // 22: delino.sandrun.v1.DeleteRunnerResponse.runner:type_name -> delino.sandrun.v1.Runner
-	30, // 23: delino.sandrun.v1.RunnerStateCount.state:type_name -> delino.sandrun.v1.RunnerState
-	33, // 24: delino.sandrun.v1.DeviceCapacity.state:type_name -> delino.sandrun.v1.DeviceState
-	16, // 25: delino.sandrun.v1.DeviceCapacity.limits:type_name -> delino.sandrun.v1.DeviceLimits
-	17, // 26: delino.sandrun.v1.DeviceCapacity.allocation:type_name -> delino.sandrun.v1.DeviceAllocation
-	18, // 27: delino.sandrun.v1.DeviceCapacity.runners:type_name -> delino.sandrun.v1.RunnerStateCount
-	19, // 28: delino.sandrun.v1.GetCapacityResponse.devices:type_name -> delino.sandrun.v1.DeviceCapacity
-	22, // 29: delino.sandrun.v1.WatchQueueResponse.keepalive:type_name -> delino.sandrun.v1.WatchQueueKeepalive
-	1,  // 30: delino.sandrun.v1.WatchQueueResponse.request:type_name -> delino.sandrun.v1.Request
-	2,  // 31: delino.sandrun.v1.WatchQueueResponse.runner:type_name -> delino.sandrun.v1.Runner
-	23, // 32: delino.sandrun.v1.WatchQueueResponse.snapshot_complete:type_name -> delino.sandrun.v1.WatchQueueSnapshotComplete
-	3,  // 33: delino.sandrun.v1.WorkService.ListRequests:input_type -> delino.sandrun.v1.ListRequestsRequest
-	5,  // 34: delino.sandrun.v1.WorkService.GetRequest:input_type -> delino.sandrun.v1.GetRequestRequest
-	7,  // 35: delino.sandrun.v1.WorkService.CancelRequest:input_type -> delino.sandrun.v1.CancelRequestRequest
-	9,  // 36: delino.sandrun.v1.WorkService.ListRunners:input_type -> delino.sandrun.v1.ListRunnersRequest
-	11, // 37: delino.sandrun.v1.WorkService.GetRunner:input_type -> delino.sandrun.v1.GetRunnerRequest
-	13, // 38: delino.sandrun.v1.WorkService.DeleteRunner:input_type -> delino.sandrun.v1.DeleteRunnerRequest
-	15, // 39: delino.sandrun.v1.WorkService.GetCapacity:input_type -> delino.sandrun.v1.GetCapacityRequest
-	21, // 40: delino.sandrun.v1.WorkService.WatchQueue:input_type -> delino.sandrun.v1.WatchQueueRequest
-	4,  // 41: delino.sandrun.v1.WorkService.ListRequests:output_type -> delino.sandrun.v1.ListRequestsResponse
-	6,  // 42: delino.sandrun.v1.WorkService.GetRequest:output_type -> delino.sandrun.v1.GetRequestResponse
-	8,  // 43: delino.sandrun.v1.WorkService.CancelRequest:output_type -> delino.sandrun.v1.CancelRequestResponse
-	10, // 44: delino.sandrun.v1.WorkService.ListRunners:output_type -> delino.sandrun.v1.ListRunnersResponse
-	12, // 45: delino.sandrun.v1.WorkService.GetRunner:output_type -> delino.sandrun.v1.GetRunnerResponse
-	14, // 46: delino.sandrun.v1.WorkService.DeleteRunner:output_type -> delino.sandrun.v1.DeleteRunnerResponse
-	20, // 47: delino.sandrun.v1.WorkService.GetCapacity:output_type -> delino.sandrun.v1.GetCapacityResponse
-	24, // 48: delino.sandrun.v1.WorkService.WatchQueue:output_type -> delino.sandrun.v1.WatchQueueResponse
-	41, // [41:49] is the sub-list for method output_type
-	33, // [33:41] is the sub-list for method input_type
-	33, // [33:33] is the sub-list for extension type_name
-	33, // [33:33] is the sub-list for extension extendee
-	0,  // [0:33] is the sub-list for field type_name
+	31, // 23: delino.sandrun.v1.RunnerStateCount.state:type_name -> delino.sandrun.v1.RunnerState
+	30, // 24: delino.sandrun.v1.DeviceHostLoad.sample_time:type_name -> google.protobuf.Timestamp
+	34, // 25: delino.sandrun.v1.DeviceCapacity.state:type_name -> delino.sandrun.v1.DeviceState
+	16, // 26: delino.sandrun.v1.DeviceCapacity.limits:type_name -> delino.sandrun.v1.DeviceLimits
+	17, // 27: delino.sandrun.v1.DeviceCapacity.allocation:type_name -> delino.sandrun.v1.DeviceAllocation
+	18, // 28: delino.sandrun.v1.DeviceCapacity.runners:type_name -> delino.sandrun.v1.RunnerStateCount
+	19, // 29: delino.sandrun.v1.DeviceCapacity.host_load:type_name -> delino.sandrun.v1.DeviceHostLoad
+	20, // 30: delino.sandrun.v1.GetCapacityResponse.devices:type_name -> delino.sandrun.v1.DeviceCapacity
+	23, // 31: delino.sandrun.v1.WatchQueueResponse.keepalive:type_name -> delino.sandrun.v1.WatchQueueKeepalive
+	1,  // 32: delino.sandrun.v1.WatchQueueResponse.request:type_name -> delino.sandrun.v1.Request
+	2,  // 33: delino.sandrun.v1.WatchQueueResponse.runner:type_name -> delino.sandrun.v1.Runner
+	24, // 34: delino.sandrun.v1.WatchQueueResponse.snapshot_complete:type_name -> delino.sandrun.v1.WatchQueueSnapshotComplete
+	3,  // 35: delino.sandrun.v1.WorkService.ListRequests:input_type -> delino.sandrun.v1.ListRequestsRequest
+	5,  // 36: delino.sandrun.v1.WorkService.GetRequest:input_type -> delino.sandrun.v1.GetRequestRequest
+	7,  // 37: delino.sandrun.v1.WorkService.CancelRequest:input_type -> delino.sandrun.v1.CancelRequestRequest
+	9,  // 38: delino.sandrun.v1.WorkService.ListRunners:input_type -> delino.sandrun.v1.ListRunnersRequest
+	11, // 39: delino.sandrun.v1.WorkService.GetRunner:input_type -> delino.sandrun.v1.GetRunnerRequest
+	13, // 40: delino.sandrun.v1.WorkService.DeleteRunner:input_type -> delino.sandrun.v1.DeleteRunnerRequest
+	15, // 41: delino.sandrun.v1.WorkService.GetCapacity:input_type -> delino.sandrun.v1.GetCapacityRequest
+	22, // 42: delino.sandrun.v1.WorkService.WatchQueue:input_type -> delino.sandrun.v1.WatchQueueRequest
+	4,  // 43: delino.sandrun.v1.WorkService.ListRequests:output_type -> delino.sandrun.v1.ListRequestsResponse
+	6,  // 44: delino.sandrun.v1.WorkService.GetRequest:output_type -> delino.sandrun.v1.GetRequestResponse
+	8,  // 45: delino.sandrun.v1.WorkService.CancelRequest:output_type -> delino.sandrun.v1.CancelRequestResponse
+	10, // 46: delino.sandrun.v1.WorkService.ListRunners:output_type -> delino.sandrun.v1.ListRunnersResponse
+	12, // 47: delino.sandrun.v1.WorkService.GetRunner:output_type -> delino.sandrun.v1.GetRunnerResponse
+	14, // 48: delino.sandrun.v1.WorkService.DeleteRunner:output_type -> delino.sandrun.v1.DeleteRunnerResponse
+	21, // 49: delino.sandrun.v1.WorkService.GetCapacity:output_type -> delino.sandrun.v1.GetCapacityResponse
+	25, // 50: delino.sandrun.v1.WorkService.WatchQueue:output_type -> delino.sandrun.v1.WatchQueueResponse
+	43, // [43:51] is the sub-list for method output_type
+	35, // [35:43] is the sub-list for method input_type
+	35, // [35:35] is the sub-list for extension type_name
+	35, // [35:35] is the sub-list for extension extendee
+	0,  // [0:35] is the sub-list for field type_name
 }
 
 func init() { file_delino_sandrun_v1_work_proto_init() }
@@ -1998,7 +2089,8 @@ func file_delino_sandrun_v1_work_proto_init() {
 	}
 	file_delino_sandrun_v1_common_proto_init()
 	file_delino_sandrun_v1_work_proto_msgTypes[7].OneofWrappers = []any{}
-	file_delino_sandrun_v1_work_proto_msgTypes[24].OneofWrappers = []any{
+	file_delino_sandrun_v1_work_proto_msgTypes[19].OneofWrappers = []any{}
+	file_delino_sandrun_v1_work_proto_msgTypes[25].OneofWrappers = []any{
 		(*WatchQueueResponse_Keepalive)(nil),
 		(*WatchQueueResponse_Request)(nil),
 		(*WatchQueueResponse_Runner)(nil),
@@ -2010,7 +2102,7 @@ func file_delino_sandrun_v1_work_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_sandrun_v1_work_proto_rawDesc), len(file_delino_sandrun_v1_work_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   25,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

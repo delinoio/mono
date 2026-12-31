@@ -635,7 +635,12 @@ func (h *Handler) GetCapacity(ctx context.Context, req *connect.Request[sandrunv
 	resp := &sandrunv1.GetCapacityResponse{}
 	for _, d := range devices {
 		l, a := d.GetLimits(), d.GetAllocation()
+		var load *sandrunv1.DeviceHostLoad
+		if h := d.GetHostLoad(); h != nil {
+			load = &sandrunv1.DeviceHostLoad{CpuBusyPerMille: h.CpuBusyPerMille, AvailableMemoryMib: h.AvailableMemoryMib, SampleTime: h.GetSampleTime()}
+		}
 		resp.Devices = append(resp.Devices, &sandrunv1.DeviceCapacity{
+			HostLoad: load, NewWorkPaused: d.GetNewWorkPaused(),
 			OwnsandDeviceId: d.GetDeviceId(), Name: d.GetName(), State: deviceState(d.GetState()),
 			HostOs: label(d.GetHostOs(), "HOST_OS_"), Arch: label(d.GetArch(), "ARCH_"),
 			Limits:             &sandrunv1.DeviceLimits{VcpuCount: l.GetVcpuCount(), MemoryMib: l.GetMemoryMib(), DiskGib: l.GetDiskGib(), VcpuOvercommitPercent: l.GetVcpuOvercommitPercent()},

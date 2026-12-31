@@ -49,12 +49,25 @@ func (e *Engine) createSandbox(ctx context.Context, client ownsandclient.Client,
 	return client.CreateSandbox(ctx, req)
 }
 
+// The two APIs number HIGH and LOW in opposite orders.
+func sandboxPriority(p sandrunv1.Priority) ownsandv1.SandboxPriority {
+	switch p {
+	case sandrunv1.Priority_PRIORITY_HIGH:
+		return ownsandv1.SandboxPriority_SANDBOX_PRIORITY_HIGH
+	case sandrunv1.Priority_PRIORITY_LOW:
+		return ownsandv1.SandboxPriority_SANDBOX_PRIORITY_LOW
+	default:
+		return ownsandv1.SandboxPriority_SANDBOX_PRIORITY_NORMAL
+	}
+}
+
 // sandboxRequest builds the CreateSandbox request of a runner: no device
 // ID, the profile's source, resources, network and TTLs, and the SandRun
 // labels.
 func sandboxRequest(p *profile.Profile, r *Runner) *ownsandv1.CreateSandboxRequest {
 	req := &ownsandv1.CreateSandboxRequest{
 		IdempotencyKey: r.IdempotencyKey,
+		Priority:       sandboxPriority(p.Priority),
 		Source:         &ownsandv1.SandboxSource{},
 		Resources:      &ownsandv1.Resources{VcpuCount: p.Resources.VCPUCount, MemoryMib: p.Resources.MemoryMiB, DiskGib: p.Resources.DiskGiB},
 		IdleTtl:        durationpb.New(p.IdleTTL),
@@ -160,13 +173,8 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 	// The request is stored with the runner, so every retry sends the same
 	// parameters with the key.
 	sreq := sandboxRequest(p, r)
-	createReq, err := proto.MarshalOptions{Deterministic: true}.Marshal(sreq)
-	if err != nil {
-		e.svc.Logger.WarnContext(ctx, "dispatch_create_runner_failed", slog.String("organization_id", p.OrganizationID), slog.Any("error", err))
-		return createFailed
-	}
 	var expired bool
-	err = e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
+	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := api.LockOrganizationShare(ctx, tx, p.OrganizationID); err != nil {
 			return err
 		}
@@ -221,6 +229,8 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 			if cur.State != reqQueued {
 				return errSkip
 			}
+			// Queue priority belongs to the request even if its profile changed.
+			sreq.Priority = sandboxPriority(cur.Priority)
 			if bind {
 				expired, err = e.expireQueuedTx(ctx, tx, cur)
 				if err != nil || expired {
@@ -229,9 +239,21 @@ func (e *Engine) createRunner(ctx context.Context, client ownsandclient.Client, 
 				// The request stays QUEUED until OwnSand creates the sandbox.
 				// The bound runner keeps the next pass from dispatching it again.
 				r.RequestID = req.ID
+			} else if cur.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB {
+				// Only CI demand joins the shared placement queue. Preserve this
+				// duration on every replay because it is part of the create key.
+				wait := min(cur.QueueDeadline.Sub(e.svc.NowUTC()), profile.MaxQueueWait)
+				if wait <= 0 {
+					return errSkip
+				}
+				sreq.MaxQueueWait = durationpb.New(wait)
 			}
 		}
 		now := e.svc.NowUTC()
+		createReq, err := proto.MarshalOptions{Deterministic: true}.Marshal(sreq)
+		if err != nil {
+			return err
+		}
 		created, err := scanRunner(tx.QueryRow(ctx, `INSERT INTO runners (runner_id, organization_id, runner_profile_id, kind, guest_os, state, request_id, pool_key,
 			idempotency_key, create_request, workspace_path, create_time, update_time, warm_profile_revision, warm_link_revision, sponsor_request_id)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $13, $14, $15) RETURNING `+runnerColumns,
@@ -317,7 +339,11 @@ func (e *Engine) applyCreate(ctx context.Context, client ownsandclient.Client, r
 		return createStoreFailed
 	case err == nil:
 		uerr := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
-			tag, err := tx.Exec(ctx, "UPDATE runners SET ownsand_sandbox_id = $2, ownsand_device_id = $3, update_time = $4 WHERE runner_id = $1 AND ownsand_sandbox_id IS NULL",
+			// A queued reservation gets its device in a later poll. Both
+			// writes must refer to the same sandbox, including on replay.
+			tag, err := tx.Exec(ctx, `UPDATE runners SET ownsand_sandbox_id = $2, ownsand_device_id = $3, update_time = $4
+				WHERE runner_id = $1 AND (ownsand_sandbox_id IS NULL OR
+					(ownsand_sandbox_id = $2 AND ownsand_device_id = '' AND $3 <> ''))`,
 				r.ID, sb.GetSandboxId(), sb.GetDeviceId(), e.svc.NowUTC())
 			if err != nil || tag.RowsAffected() == 0 {
 				return err
@@ -335,6 +361,10 @@ func (e *Engine) applyCreate(ctx context.Context, client ownsandclient.Client, r
 			if cur.State != runCreating {
 				// A DELETING runner keeps the sandbox ID, so its driver deletes
 				// the sandbox, and starts nothing.
+				return nil
+			}
+			if sb.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_QUEUED || queueExit(sb) {
+				// A placement reservation alone is not a start attempt.
 				return nil
 			}
 			_, err = e.bindStartTx(ctx, tx, cur, cur.RequestID)

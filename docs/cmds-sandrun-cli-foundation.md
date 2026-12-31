@@ -6,6 +6,8 @@ Follow the [Accounts upgrade path](project-console.md#upgrading-clients). Manage
 
 This contract owns the `delino sandrun` commands, the SandRun command-line interface (CLI) of [`sandrun`](project-sandrun.md): the commands in `cmds/delino/internal/sandruncmd`, the SandRun MCP operations in `cmds/delino/internal/mcpserver` and the local sync sources in `cmds/delino/internal/syncpath`. The [`delino` contract](cmds-delino-cli-foundation.md) owns the program: its entry point, the sign-in, the credential storage and the distribution. It lets people inspect the queue, the runners and the device pool, manage organizations, runner profiles, integrations and personal API keys, and use dev sessions from a terminal. `delino mcp` serves the same dev session functions to coding agents as a local MCP server.
 
+Use SandRun to operate GitHub Actions CI runners on OwnSand's shared priority queue. Idle OwnSand warm pool capacity can yield to CI jobs. `DEV_SESSION`, `DevSessionService` and `delino sandrun mcp` remain available for compatibility and are deprecated. For new work use OwnSand sandboxes, SandCrew coding sessions or SandFlow workflows through the unified Delino CLI and MCP.
+
 ## Runtime and Language
 
 - Language: Go in the root module `github.com/delinoio/mono`. Logging: `log/slog`.
@@ -35,6 +37,7 @@ This contract owns the `delino sandrun` commands, the SandRun command-line inter
 | `delino mcp`                  | Serve the MCP server on standard input and output.                                                             |
 
 - `delino sandrun status` shows the queue and runners by state for every OwnSand link state. The queue contains the `QUEUED` requests and the dev sessions in `RESUME_QUEUED`, which wait for the capacity of a resume. It reads device capacity only when the link is `ACTIVE`.
+- For an active link, the device table includes host CPU busy percentage to one decimal place, available host memory in MiB and whether new work is paused. Unknown measurements are blank. The pause flag is shown for online devices, devices with a load sample and devices reporting a pause. JSON keeps the `GetCapacity` fields `host_load` (optional `cpu_busy_per_mille`, optional `available_memory_mib` as a decimal string and `sample_time`) and `new_work_paused` (omitted when false). Zero measurements remain present.
 - Without an active link, the Devices section directs users to check OwnSand setup or access in Delino Console. Hosted SandRun uses OwnSand in the same organization without a user-supplied key.
 - In JSON mode, status prints one object with `queue`, `runners_by_state` and `devices`. Without an active link, `devices` is `[]` and the object includes `"ownsand_link_required": true`. With an active link, the object has the three standard keys and `devices` is an array, including `[]` when the pool is empty.
 - If a list, link lookup or attempted capacity request fails, status reports the error on standard error, exits with status `1` and prints no summary.

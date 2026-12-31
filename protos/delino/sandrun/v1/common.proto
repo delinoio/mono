@@ -34,8 +34,9 @@ enum WorkloadKind {
   WORKLOAD_KIND_GITHUB_JOB = 1;
   reserved 2;
   reserved "WORKLOAD_KIND_AGENT_SESSION";
-  // One dev session that a SandRun user asks for.
-  WORKLOAD_KIND_DEV_SESSION = 3;
+  // Deprecated: retained for existing dev sessions. Use OwnSand, SandCrew
+  // or SandFlow for new development workflows.
+  WORKLOAD_KIND_DEV_SESSION = 3 [deprecated = true];
 }
 
 // Operating system of a runner guest.
