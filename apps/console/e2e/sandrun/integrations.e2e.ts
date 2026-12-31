@@ -838,6 +838,47 @@ describe("integrations", () => {
       .filter({ hasText: "acme-robotics · Active" });
   }
 
+  test("explains an empty runner group list and refreshes it", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const installation = await openRunnerGroupFixture({ app, browser, screen });
+    await browser.evaluate(async () => {
+      await window.sandrunRunnerGroupFixture.setGroups([]);
+      return null;
+    });
+    await installation.getByRole("button", "Change runner group").tap();
+    const dialog = screen.getByRole("dialog", "Change the runner group");
+    const save = dialog.getByRole("button", "Save");
+
+    await expect(
+      dialog.getByText("No runner groups are available"),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText(/has no runner groups that SandRun can use/),
+    ).toBeVisible();
+    await expect(dialog.getByRole("combobox", "Runner group")).toBeHidden();
+    const refresh = dialog.getByRole("button", "Refresh");
+    await expect(refresh).toBeFocused();
+    await expect(save).toBeDisabled();
+    await app.screenshot("runner-group-empty");
+
+    await browser.evaluate(async () => {
+      await window.sandrunRunnerGroupFixture.setGroups();
+      return null;
+    });
+    await refresh.tap();
+    const group = dialog.getByRole("combobox", "Runner group");
+    await expect(group).toBeVisible();
+    await expect(group).toHaveText("Choose a runner group");
+    await expect(save).toBeDisabled();
+    await group.tap();
+    await screen.getByRole("option", "sandrun-private · selected").tap();
+    await expect(save).toBeEnabled();
+    await app.screenshot("runner-group-empty-refreshed");
+  });
+
   test("refreshes the runner group list after the server rejects a vanished group", async ({
     app,
     browser,

@@ -384,11 +384,20 @@ export function ListPagination({
 export function Empty({
   title,
   children,
+  action,
 }: {
   title: string;
   children?: ReactNode;
+  action?: ReactNode;
 }) {
-  return <EmptyState className="empty" title={title} description={children} />;
+  return (
+    <EmptyState
+      className="empty"
+      title={title}
+      description={children}
+      action={action}
+    />
+  );
 }
 
 /** A state label; failures use the danger color, active states the accent. */
