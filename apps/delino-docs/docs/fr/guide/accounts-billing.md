@@ -36,15 +36,15 @@ Vous devez disposer d’un compte Delino. Pour associer une organisation, vous d
 
 1. Connectez-vous à [Delino Accounts](https://accounts.delino.io) et ouvrez **Facturation**.
 2. Sélectionnez **Créer un compte de facturation**, saisissez un nom et sélectionnez **Créer**. La page du nouveau compte de facturation s’ouvre et vous en êtes propriétaire.
-3. Dans **Vue d’ensemble**, sélectionnez **Souscrire un abonnement**. Finalisez le paiement sur la page de paiement de Paddle.
+3. Dans **Vue d’ensemble**, sélectionnez **S’abonner**. Finalisez le paiement sur la page de paiement de Paddle.
 4. Attendez que l’abonnement affiche le statut **Actif**. La page se met à jour lorsque Paddle confirme le paiement. Le crédit apparaît dans **Solde**, parfois peu après le changement de statut.
 5. Pour OwnSand, SandRun, SandFlow et Gateway Cloud, ouvrez **Organisations** dans le compte de facturation. Saisissez le slug de l’organisation et sélectionnez **Associer les services**. Cette opération associe les quatre services en même temps. Pour lancer de nouvelles tâches payantes, vous devez disposer d’un abonnement actif et de crédit.
 
 Si seuls certains services sont associés, répétez l’étape 5 pour ajouter les autres. Si un autre compte paie un service, demandez d’abord à son propriétaire ou à un administrateur de le dissocier.
 
-Dans la [console OwnSand](https://console.delino.io/products/ownsand), ouvrez l’organisation, puis **Paramètres** et enfin **Facturation et utilisation**. Les liens vers les produits ouvrent votre organisation personnelle. Pour travailler avec une équipe, sélectionnez d’abord son organisation dans Delino Console, puis ouvrez le produit depuis cette organisation.
+Dans la [console OwnSand](https://console.delino.io/products/ownsand), ouvrez l’organisation, puis **Paramètres** et enfin **Facturation et consommation**. Les liens vers les produits ouvrent votre organisation personnelle. Pour travailler avec une équipe, sélectionnez d’abord son organisation dans Delino Console, puis ouvrez le produit depuis cette organisation.
 
-La page **Facturation et utilisation** affiche désormais le statut **Actif**, le nom du compte de facturation et le solde. Dans Delino Accounts, l’organisation apparaît dans **Organisations**.
+La page **Facturation et consommation** affiche désormais le statut **Actif**, le nom du compte de facturation et le solde. Dans Delino Accounts, l’organisation apparaît dans **Organisations**.
 
 Si le message **Cette organisation est bloquée** s’affiche, le compte de facturation n’a pas d’abonnement actif ou n’a plus de crédit. Consultez la page [Lorsque le crédit est épuisé](/fr/guide/accounts-billing/non-payment).
 
