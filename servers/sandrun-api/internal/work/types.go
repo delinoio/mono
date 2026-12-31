@@ -239,14 +239,15 @@ func (r *Runner) coversQueue() bool {
 	return !r.removalPending && !r.staleGroup && !r.staleLabel
 }
 
-func scanRunner(row scanner) (*Runner, error) {
+func scanRunner(row scanner, extra ...any) (*Runner, error) {
 	var r Runner
 	var kind, guest, state, reason int16
 	var device *int16
-	if err := row.Scan(&r.ID, &r.OrganizationID, &r.ProfileID, &kind, &guest, &state, &reason, &r.RequestID, &r.PoolKey, &r.IdempotencyKey,
+	columns := []any{&r.ID, &r.OrganizationID, &r.ProfileID, &kind, &guest, &state, &reason, &r.RequestID, &r.PoolKey, &r.IdempotencyKey,
 		&r.SandboxID, &r.DeviceID, &r.OwnSandEndReason, &r.WorkspacePath, &r.ProgramExecID, &r.pendingProgramExecID, &r.legacyProgramStart,
 		&r.CreateTime, &r.ReadyTime, &r.EndTime, &r.UpdateTime, &r.ChangeSeq, &r.warmProfileRevision, &r.warmLinkRevision, &r.sponsorRequestID, &r.removalPending,
-		&r.createUncertain, &r.createBillingFailures, &r.createBillingRetryAfter, &r.staleGroup, &r.staleLabel, &device); err != nil {
+		&r.createUncertain, &r.createBillingFailures, &r.createBillingRetryAfter, &r.staleGroup, &r.staleLabel, &device}
+	if err := row.Scan(append(columns, extra...)...); err != nil {
 		return nil, err
 	}
 	r.Kind, r.GuestOS, r.State, r.EndReason = sandrunv1.WorkloadKind(kind), sandrunv1.GuestOs(guest), sandrunv1.RunnerState(state), sandrunv1.RunnerEndReason(reason)

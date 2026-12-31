@@ -387,7 +387,7 @@ func (h *Handler) readWatchBatch(ctx context.Context, orgID, membershipID, check
 	if err := rows.Err(); err != nil {
 		return watchBatch{}, err
 	}
-	rows, err = tx.Query(ctx, "SELECT "+runnerColumns+" FROM runners WHERE organization_id = $1 AND "+h.visibleRunner()+" AND "+cond, runArgs...)
+	rows, err = tx.Query(ctx, "SELECT "+runnerColumns+" FROM runners WHERE organization_id = $1 AND "+directRunnerVisibility+" AND "+cond, runArgs...)
 	if err != nil {
 		return watchBatch{}, err
 	}
