@@ -440,11 +440,15 @@ func pendingDeadlineError(ctx context.Context, deadline time.Time) error {
 // deadline. When it reports an error the file may still be present, so a later
 // pass can retry the removal.
 func removePendingUntil(ctx context.Context, deadline time.Time, st credstore.Store, name string) error {
+	return removePendingUntilWith(ctx, deadline, st, name, removePending)
+}
+
+func removePendingUntilWith(ctx context.Context, deadline time.Time, st credstore.Store, name string, removeFn func(credstore.Store, string) error) error {
 	if err := pendingDeadlineError(ctx, deadline); err != nil {
 		return err
 	}
 	done := make(chan error, 1)
-	go func() { done <- removePending(st, name) }()
+	go func() { done <- removeFn(st, name) }()
 	var expired <-chan time.Time
 	if !deadline.IsZero() {
 		remaining := time.Until(deadline)
@@ -512,6 +516,25 @@ func isPendingCleanupError(err error) bool {
 	return errors.As(err, &cleanupErr)
 }
 
+// pendingCleanupOps holds the calls of one cleanup pass. Background cleanup
+// captures them when it starts so test hooks that are later restored do not
+// race the running goroutine.
+type pendingCleanupOps struct {
+	deleteEntry   func(context.Context, time.Time, string) error
+	removePending func(credstore.Store, string) error
+}
+
+func defaultPendingCleanupOps() pendingCleanupOps {
+	return pendingCleanupOps{
+		deleteEntry: deleteKeychainUntil,
+		removePending: func(st credstore.Store, name string) error {
+			return removePending(st, name)
+		},
+	}
+}
+
+var backgroundCleanupWG sync.WaitGroup
+
 // applyPendingLocked publishes the pending refresh results in order. The
 // caller holds the refresh lock. It takes the store lock through Update and
 // writes a pending record only when the stored sign-in still has its session
@@ -523,6 +546,19 @@ func isPendingCleanupError(err error) bool {
 // cleanup fails stays for a later pass. The returned error reports incomplete
 // cleanup; publication can still have reached the credential file.
 func (c *Client) applyPendingLocked(ctx context.Context, st credstore.Store) error {
+	return c.applyPendingLockedMode(ctx, st, false)
+}
+
+// applyPendingForRefreshLocked publishes pending publications under the store
+// lock and removes pending files that need no keychain cleanup before the
+// refresh continues. Obsolete keychain cleanup runs in the background; its
+// pending file stays until that cleanup succeeds, so a stalled keychain does
+// not consume the refresh deadline.
+func (c *Client) applyPendingForRefreshLocked(ctx context.Context, st credstore.Store) error {
+	return c.applyPendingLockedMode(ctx, st, true)
+}
+
+func (c *Client) applyPendingLockedMode(ctx context.Context, st credstore.Store, deferKeychainCleanup bool) error {
 	deadline := publicationDeadline(ctx)
 	pending, err := pendingPublications(ctx, st, deadline)
 	if err != nil || len(pending) == 0 {
@@ -593,6 +629,67 @@ func (c *Client) applyPendingLocked(ctx context.Context, st credstore.Store) err
 	if err := pendingDeadlineError(ctx, deadline); err != nil {
 		return &pendingCleanupError{err: err}
 	}
+	if deferKeychainCleanup {
+		return c.cleanupPendingAfterRefresh(ctx, st, deadline, cleanups, activeEntry)
+	}
+	return c.cleanupPending(ctx, st, deadline, cleanups, activeEntry, defaultPendingCleanupOps())
+}
+
+func (c *Client) cleanupPendingAfterRefresh(ctx context.Context, st credstore.Store, deadline time.Time, cleanups []pendingCleanup, activeEntry string) error {
+	var immediate, deferred []pendingCleanup
+	for _, cl := range cleanups {
+		needsDelete := false
+		for _, entry := range cl.entries {
+			if entry != "" && entry != activeEntry {
+				needsDelete = true
+				break
+			}
+		}
+		if needsDelete {
+			deferred = append(deferred, cl)
+		} else {
+			immediate = append(immediate, cl)
+		}
+	}
+	ops := defaultPendingCleanupOps()
+	var errs []error
+	for _, cl := range immediate {
+		if err := removePendingUntilWith(ctx, deadline, st, cl.name, ops.removePending); err != nil {
+			errs = append(errs, fmt.Errorf("remove pending publication: %w", err))
+		}
+	}
+	if len(deferred) > 0 {
+		c.startBackgroundCleanup(st, deferred, activeEntry)
+	}
+	if joined := errors.Join(errs...); joined != nil {
+		return &pendingCleanupError{err: joined}
+	}
+	return nil
+}
+
+func (c *Client) startBackgroundCleanup(st credstore.Store, cleanups []pendingCleanup, activeEntry string) {
+	deleteFn := keyringDelete
+	wait := keychainWait
+	removeFn := removePending
+	backgroundCleanupWG.Add(1)
+	go func() {
+		defer backgroundCleanupWG.Done()
+		ops := pendingCleanupOps{
+			deleteEntry: func(ctx context.Context, deadline time.Time, entry string) error {
+				return deleteKeychainUntilWith(ctx, deadline, entry, deleteFn, wait)
+			},
+			removePending: removeFn,
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), credstore.WaitLimit)
+		defer cancel()
+		deadline, _ := ctx.Deadline()
+		if err := c.cleanupPending(ctx, st, deadline, cleanups, activeEntry, ops); err != nil {
+			c.opts.Logger.Debug("delino deferred obsolete credential cleanup", "path", st.Path(), "error", err)
+		}
+	}()
+}
+
+func (c *Client) cleanupPending(ctx context.Context, st credstore.Store, deadline time.Time, cleanups []pendingCleanup, activeEntry string, ops pendingCleanupOps) error {
 	seen := make(map[string]struct{}, len(cleanups))
 	failedEntries := make(map[string]struct{})
 	var errs []error
@@ -608,7 +705,7 @@ func (c *Client) applyPendingLocked(ctx context.Context, st credstore.Store) err
 			// An old or discarded entry is unreachable now. It must not outlive
 			// the token, but a locked keychain cannot stop the publication or
 			// its caller's deadline.
-			if err := deleteKeychainUntil(ctx, deadline, entry); err != nil {
+			if err := ops.deleteEntry(ctx, deadline, entry); err != nil {
 				failedEntries[entry] = struct{}{}
 				errs = append(errs, fmt.Errorf("delete obsolete keychain entry: %w", err))
 			}
@@ -625,7 +722,7 @@ func (c *Client) applyPendingLocked(ctx context.Context, st credstore.Store) err
 		if keep {
 			continue
 		}
-		if err := removePendingUntil(ctx, deadline, st, cl.name); err != nil {
+		if err := removePendingUntilWith(ctx, deadline, st, cl.name, ops.removePending); err != nil {
 			errs = append(errs, fmt.Errorf("remove pending publication: %w", err))
 		}
 	}
@@ -1045,7 +1142,7 @@ func (s *Source) exchange(ctx context.Context, req *tokenRequest) (accessToken, 
 		return none, err
 	}
 	defer unlock()
-	if err := s.c.applyPendingLocked(ctx, s.st); err != nil {
+	if err := s.c.applyPendingForRefreshLocked(ctx, s.st); err != nil {
 		if !isPendingCleanupError(err) {
 			return none, err
 		}
@@ -1123,7 +1220,7 @@ func (s *Source) exchange(ctx context.Context, req *tokenRequest) (accessToken, 
 		// The rotated credential is now recoverable from the pending
 		// publication. Drain no longer waits for the publication cleanup.
 		req.persisted()
-		if err := s.c.applyPendingLocked(publicationContext(ctx), s.st); err != nil {
+		if err := s.c.applyPendingForRefreshLocked(publicationContext(ctx), s.st); err != nil {
 			if isPendingCleanupError(err) {
 				s.c.opts.Logger.Debug("delino deferred obsolete credential cleanup", "path", s.st.Path(), "error", err)
 			} else {

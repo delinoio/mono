@@ -343,6 +343,7 @@ func TestLoginStoresTheRefreshTokenInTheKeychain(t *testing.T) { //nolint:parall
 	}
 	f.token(t, signin.OwnSand)
 	f.token(t, signin.SandRun)
+	signin.WaitForBackgroundCleanup()
 	if f.logto.Revoked() || strings.Contains(f.file(t), "refresh_token") {
 		t.Fatal("the rotated refresh token did not stay in the keychain")
 	}
@@ -649,8 +650,10 @@ func TestRefreshCanceledInTheKeychainStoresTheRotatedToken(t *testing.T) { //nol
 		t.Fatal("the token request did not finish")
 	}
 	signin.WaitForTokenRequests(c)
+	signin.WaitForBackgroundCleanup()
 	f.token(t, signin.OwnSand)
 	f.token(t, signin.SandRun)
+	signin.WaitForBackgroundCleanup()
 	if f.logto.Revoked() || f.logto.Refreshes(signin.OwnSand.Resource) != 1 {
 		t.Fatal("the rotated refresh token or the access token was lost")
 	}

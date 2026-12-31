@@ -1041,6 +1041,87 @@ func TestWriteFileTempPathDifferentNamesInOneDirectoryAreIndependent(t *testing.
 	}
 }
 
+// WriteFileContext bounds a stalled final replacement by the caller deadline.
+// A newer generation can publish while the stalled hook is still blocked, and
+// releasing the hook later cannot overwrite it with stale content.
+func TestWriteFileContextStalledReplaceHonorsDeadlineAndPreventsStaleOverwrite(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseFn)
+	staleRenamed := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	first := make(chan error, 1)
+	go func() {
+		first <- WriteFileContext(ctx, time.Time{}, path, []byte("stale"), Options{
+			Perm: 0o600,
+			Replace: func(src, dst string) error {
+				close(started)
+				<-release
+				err := os.Rename(src, dst)
+				staleRenamed <- err
+				return err
+			},
+		})
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stalled replacement did not start")
+	}
+	select {
+	case err := <-first:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("WriteFileContext error = %v, want context deadline exceeded", err)
+		}
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("WriteFileContext took %s, want it to end near the deadline", elapsed)
+		}
+	case <-time.After(time.Second):
+		releaseFn()
+		t.Fatal("WriteFileContext kept waiting for the stalled replacement")
+	}
+
+	newer := make(chan error, 1)
+	go func() {
+		newer <- WriteFileContext(context.Background(), time.Time{}, path, []byte("new"), Options{Perm: 0o600})
+	}()
+	select {
+	case err := <-newer:
+		if err != nil {
+			t.Fatalf("newer generation: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		releaseFn()
+		t.Fatal("newer generation waited for the stalled replacement")
+	}
+	if got := readString(t, path); got != "new" {
+		t.Fatalf("published content = %q, want new", got)
+	}
+
+	releaseFn()
+	select {
+	case err := <-staleRenamed:
+		if err == nil {
+			t.Fatal("stalled replacement renamed stale content after its deadline")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("stalled replacement did not finish after release")
+	}
+	if got := readString(t, path); got != "new" {
+		t.Fatalf("content after stale replacement = %q, want new", got)
+	}
+}
+
 func TestWriteFileTempPathOwnershipReleasedAfterSuccessAndFailures(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

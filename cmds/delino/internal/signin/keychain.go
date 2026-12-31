@@ -143,6 +143,13 @@ func deleteKeychain(entry string) error {
 // after ctx ends for a keychain that does not answer. A call that finishes
 // later still deletes the entry.
 func deleteKeychainUntil(ctx context.Context, deadline time.Time, entry string) error {
+	return deleteKeychainUntilWith(ctx, deadline, entry, keyringDelete, keychainWait)
+}
+
+// deleteKeychainUntilWith is deleteKeychainUntil with the delete call and wait
+// bound captured by the caller, so deferred cleanup does not race edits of the
+// test hooks.
+func deleteKeychainUntilWith(ctx context.Context, deadline time.Time, entry string, deleteFn func(string, string) error, wait time.Duration) error {
 	if err := keychainDeadlineError(ctx, deadline); err != nil {
 		return err
 	}
@@ -150,9 +157,9 @@ func deleteKeychainUntil(ctx context.Context, deadline time.Time, entry string) 
 	go func() {
 		unlock := lockKeyringEntry(entry)
 		defer unlock()
-		done <- keyringDelete(keychainService, entry)
+		done <- deleteFn(keychainService, entry)
 	}()
-	limit := time.NewTimer(keychainWait)
+	limit := time.NewTimer(wait)
 	defer limit.Stop()
 	if d, ok := ctx.Deadline(); ok && (deadline.IsZero() || d.Before(deadline)) {
 		deadline = d

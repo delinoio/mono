@@ -32,6 +32,11 @@ func BeforeClientSpend(t *testing.T, c *Client, f func()) {
 	})
 }
 
+// WaitForBackgroundCleanup waits until every deferred obsolete-keychain
+// cleanup started by a refresh has finished. Tests call it before restoring
+// process-wide keychain hooks or inspecting pending files.
+func WaitForBackgroundCleanup() { backgroundCleanupWG.Wait() }
+
 // OnKeychainGet runs f in every read of the keychain until the end of the
 // test.
 func OnKeychainGet(t *testing.T, f func()) {

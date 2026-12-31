@@ -195,6 +195,7 @@ func TestRefreshCleanupFailureReplaysKeychainPublication(t *testing.T) { //nolin
 	if token := f.token(t, signin.SandRun); token == "" {
 		t.Fatal("the first refresh returned an empty token")
 	}
+	signin.WaitForBackgroundCleanup()
 	pending, err := (credstore.Store{Dir: f.dir}).PendingPublications()
 	if err != nil {
 		t.Fatal(err)
@@ -213,6 +214,7 @@ func TestRefreshCleanupFailureReplaysKeychainPublication(t *testing.T) { //nolin
 	if token := f.token(t, signin.SandRun); token == "" {
 		t.Fatal("the replayed refresh returned an empty token")
 	}
+	signin.WaitForBackgroundCleanup()
 	pending, err = (credstore.Store{Dir: f.dir}).PendingPublications()
 	if err != nil {
 		t.Fatal(err)

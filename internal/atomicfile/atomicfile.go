@@ -62,6 +62,94 @@ var (
 	tempOwners   = map[*tempOwner]struct{}{}
 )
 
+// replaceSlot serializes final replacements of one destination path in this
+// process. A replacement that outlives its caller's deadline keeps the slot
+// until it returns, or until its staged file is removed so it cannot rename
+// stale content over a newer generation.
+type replaceSlot struct {
+	token chan struct{}
+	refs  int
+	key   string
+}
+
+var (
+	replaceSlotsMu sync.Mutex
+	replaceSlots   = map[string]*replaceSlot{}
+)
+
+func replaceDestinationKey(path string) string {
+	key := filepath.Clean(path)
+	if abs, err := filepath.Abs(key); err == nil {
+		key = abs
+	}
+	return key
+}
+
+// acquireReplaceSlot claims the replacement turn of path. The caller must call
+// the returned function once to release the turn.
+func acquireReplaceSlot(ctx context.Context, deadline time.Time, path string) (func(), error) {
+	key := replaceDestinationKey(path)
+	replaceSlotsMu.Lock()
+	slot := replaceSlots[key]
+	if slot == nil {
+		slot = &replaceSlot{token: make(chan struct{}, 1), key: key}
+		slot.token <- struct{}{}
+		replaceSlots[key] = slot
+	}
+	slot.refs++
+	replaceSlotsMu.Unlock()
+	abandonRef := func() {
+		replaceSlotsMu.Lock()
+		slot.refs--
+		if slot.refs == 0 {
+			delete(replaceSlots, slot.key)
+		}
+		replaceSlotsMu.Unlock()
+	}
+	if err := contextDeadlineError(ctx, deadline); err != nil {
+		abandonRef()
+		return nil, err
+	}
+	var releaseOnce sync.Once
+	release := func() {
+		releaseOnce.Do(func() {
+			slot.token <- struct{}{}
+			replaceSlotsMu.Lock()
+			slot.refs--
+			if slot.refs == 0 {
+				delete(replaceSlots, slot.key)
+			}
+			replaceSlotsMu.Unlock()
+		})
+	}
+	var expired <-chan time.Time
+	var timer *time.Timer
+	if !deadline.IsZero() {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			abandonRef()
+			return nil, context.DeadlineExceeded
+		}
+		timer = time.NewTimer(remaining)
+		defer timer.Stop()
+		expired = timer.C
+	}
+	select {
+	case <-slot.token:
+		if err := contextDeadlineError(ctx, deadline); err != nil {
+			release()
+			return nil, err
+		}
+		return release, nil
+	case <-ctx.Done():
+		abandonRef()
+		return nil, ctx.Err()
+	case <-expired:
+		abandonRef()
+		return nil, context.DeadlineExceeded
+	}
+}
+
 // sameStage reports whether o and other claim the same staging file. staged
 // is the identity of the file at the path of other, when it exists. The claims
 // match by identical spelling, by the same name in the same directory
@@ -231,6 +319,30 @@ type Options struct {
 // syncFile flushes f. It is a variable so that a test can count the calls.
 var syncFile = func(f *os.File) error { return f.Sync() }
 
+// replaceContextFn performs the final replacement of WriteFileContext when a
+// caller did not supply Options.Replace. Tests replace it to stall a
+// replacement deterministically.
+var replaceContextFn = ReplaceContext
+
+// SetReplaceContextForTest replaces the final replacement used by
+// WriteFileContext and returns a function that restores it. Tests use it to
+// stall a rename; do not run it in parallel with another WriteFileContext call.
+func SetReplaceContextForTest(replace func(context.Context, string, string, time.Duration) error) (restore func()) {
+	previous := replaceContextFn
+	if replace == nil {
+		replace = ReplaceContext
+	}
+	replaceContextFn = replace
+	restored := false
+	restore = func() {
+		if !restored {
+			restored = true
+			replaceContextFn = previous
+		}
+	}
+	return restore
+}
+
 // SetSyncFileForTest replaces the flush used by WriteFile and returns a
 // function that restores the previous flush. Tests use it to stall or fail a
 // sync; do not run it in parallel with another WriteFile call.
@@ -277,6 +389,11 @@ func WriteFile(path string, data []byte, opts Options) error {
 	if staged.owner != nil {
 		defer staged.owner.release()
 	}
+	releaseReplace, err := acquireReplaceSlot(context.Background(), time.Time{}, path)
+	if err != nil {
+		return reportCleanupFailure(err, staged.name)
+	}
+	defer releaseReplace()
 	if opts.Replace != nil {
 		err = opts.Replace(staged.name, path)
 	} else {
@@ -366,10 +483,49 @@ func stageFile(path string, data []byte, opts Options) (staged stagedFile, err e
 	return staged, nil
 }
 
-// WriteFileContext stages data like WriteFile and waits for the stage no
-// longer than ctx or deadline. Only a stage that finishes before the deadline
-// is published. If the caller stops waiting first, the stage still finishes
-// and removes its temporary file without replacing path.
+// publishState shares the replacement turn of one WriteFileContext call with
+// the caller, so a caller that stops waiting can invalidate the staged file
+// before a late replacement overwrites a newer generation.
+type publishState struct {
+	mu    sync.Mutex
+	gate  func()
+	owner bool
+}
+
+func (p *publishState) setGate(release func()) {
+	p.mu.Lock()
+	p.gate = release
+	p.mu.Unlock()
+}
+
+// abandon removes a staged file after the caller stopped waiting. It releases
+// the replacement turn only when it removed the file: a hook blocked before
+// its rename then fails instead of overwriting a newer generation. Fixed
+// staging paths stay claimed by their owner and serialize their own cleanup.
+func (p *publishState) abandon(staged stagedFile) {
+	if p.owner {
+		return
+	}
+	go func() {
+		if err := os.Remove(staged.name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return
+		}
+		p.mu.Lock()
+		release := p.gate
+		p.mu.Unlock()
+		if release != nil {
+			release()
+		}
+	}()
+}
+
+// WriteFileContext stages data like WriteFile and waits for the stage,
+// replacement and failure cleanup no longer than ctx or deadline. Only a
+// replacement that finishes before the deadline is reported as published. If
+// the caller stops waiting first, the stage still finishes and removes its
+// temporary file without replacing path. A stalled replacement keeps its
+// destination turn until it returns or its staged file is removed, so it
+// cannot overwrite a newer generation.
 func WriteFileContext(ctx context.Context, deadline time.Time, path string, data []byte, opts Options) error {
 	if err := contextDeadlineError(ctx, deadline); err != nil {
 		return err
@@ -381,6 +537,7 @@ func WriteFileContext(ctx context.Context, deadline time.Time, path string, data
 	stagedCh := make(chan outcome, 1)
 	decision := make(chan bool, 1)
 	result := make(chan error, 1)
+	state := &publishState{owner: opts.TempPath != ""}
 	go func() {
 		staged, err := stageFile(path, data, opts)
 		if err != nil {
@@ -396,6 +553,12 @@ func WriteFileContext(ctx context.Context, deadline time.Time, path string, data
 			result <- cleanupStagedFileError(staged, err)
 			return
 		}
+		releaseGate, err := acquireReplaceSlot(ctx, deadline, path)
+		if err != nil {
+			result <- cleanupStagedFileError(staged, err)
+			return
+		}
+		state.setGate(releaseGate)
 		var publishErr error
 		if opts.Replace != nil {
 			publishErr = opts.Replace(staged.name, path)
@@ -410,9 +573,10 @@ func WriteFileContext(ctx context.Context, deadline time.Time, path string, data
 				}
 			}
 			if publishErr == nil {
-				publishErr = ReplaceContext(ctx, staged.name, path, timeout)
+				publishErr = replaceContextFn(ctx, staged.name, path, timeout)
 			}
 		}
+		releaseGate()
 		if publishErr != nil {
 			result <- cleanupStagedFileError(staged, publishErr)
 			return
@@ -443,7 +607,19 @@ func WriteFileContext(ctx context.Context, deadline time.Time, path string, data
 			return err
 		}
 		decision <- true
-		return <-result
+		select {
+		case err := <-result:
+			return err
+		case <-ctx.Done():
+			state.abandon(o.staged)
+			return ctx.Err()
+		case <-expired:
+			state.abandon(o.staged)
+			if err := contextDeadlineError(ctx, deadline); err != nil {
+				return err
+			}
+			return context.DeadlineExceeded
+		}
 	case <-ctx.Done():
 		decision <- false
 		return ctx.Err()

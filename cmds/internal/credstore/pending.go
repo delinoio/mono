@@ -19,6 +19,9 @@ import (
 const (
 	pendingPrefix = "pending-"
 	pendingSuffix = ".json"
+	// credentialStagePrefix is the temporary name prefix that atomicfile
+	// creates next to credentials.json.
+	credentialStagePrefix = "." + FileName + ".tmp-"
 )
 
 // PendingPublication is one pending replacement of the credential file.
@@ -180,11 +183,52 @@ func (s Store) RemovePending(name string) error {
 	return nil
 }
 
-// Update runs fn while it holds the cross-process store lock. The wait for the
-// lock, the credential read and the staging write end at ctx, retryDeadline or
-// the store wait limit, whichever comes first, and the write keeps its retries
-// within the same deadline. A stage that finishes after the caller stops
-// waiting removes its temporary file and does not replace the credential file.
+// cleanupAbandonedStages removes temporary credential stages left by an
+// interrupted or canceled writer. The caller holds the cross-process store
+// lock, so another process cannot be staging credentials now: an active writer
+// holds that lock until its stage is renamed or removed. Non-regular entries
+// are not touched.
+func (s Store) cleanupAbandonedStages(ctx context.Context, retryDeadline time.Time) error {
+	deadline := retryDeadline
+	if limit := time.Now().Add(WaitLimit); limit.Before(deadline) || deadline.IsZero() {
+		deadline = limit
+	}
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	entries, err := pendingIOUntil(ctx, deadline, func() ([]os.DirEntry, error) { return os.ReadDir(s.Dir) })
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("credstore: list credential stages: %w", err)
+	}
+	var errs []error
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, credentialStagePrefix) || !entry.Type().IsRegular() {
+			continue
+		}
+		path := filepath.Join(s.Dir, name)
+		_, err := pendingIOUntil(ctx, deadline, func() (struct{}, error) {
+			return struct{}{}, removeFile(path)
+		})
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("credstore: remove abandoned credential stage: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Update runs fn while it holds the cross-process store lock. Before it reads
+// the credential it removes abandoned credential staging files left by
+// canceled or exited writers; another process cannot be staging a credential
+// while this call holds the lock. The wait for the lock, the credential read,
+// the abandoned-stage recovery and the staging write end at ctx, retryDeadline
+// or the store wait limit, whichever comes first, and the write keeps its
+// retries and final replacement within the same deadline. A stage or
+// replacement that finishes after the caller stops waiting does not replace
+// the credential file with stale content.
 // fn receives the current credential file content, or nil with exists false
 // when the file is absent, and returns the content to write and whether to
 // write it. fn must run only short local file operations and must not call a
@@ -205,6 +249,9 @@ func (s Store) Update(ctx context.Context, retryDeadline time.Time, fn func(curr
 	}
 	defer unlock()
 	if err := operationDeadlineError(ctx, retryDeadline); err != nil {
+		return err
+	}
+	if err := s.cleanupAbandonedStages(ctx, retryDeadline); err != nil {
 		return err
 	}
 	current, err := s.readLocked(ctx, retryDeadline)

@@ -596,6 +596,110 @@ func TestLogoutEndsAStalledCredentialStage(t *testing.T) { //nolint:paralleltest
 
 // Logout keeps a pending publication until its keychain deletions succeed, so
 // the entry names remain available for a later retry.
+// Logout pending recovery must end at the caller deadline when the final
+// replacement stalls, release both locks, and keep the pending publication.
+func TestLogoutEndsAStalledCredentialReplacement(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the atomicfile replacement hook.
+	st := pendingTestStore(t)
+	setPendingTestEntry(t, "old-entry", "refresh-old")
+	setPendingTestEntry(t, "new-entry", "refresh-new")
+	old := pendingTestRecord("session-1", "old-entry")
+	old.RefreshID = "refresh-old"
+	savePendingTestRecord(t, st, old)
+	writePendingTestPublication(t, st, pendingPublication{
+		Version:               pendingVersion,
+		SessionID:             "session-1",
+		ExpectedKeychainEntry: "old-entry",
+		ExpectedRefreshID:     "refresh-old",
+		PreviousKeychainEntry: "old-entry",
+		Record:                pendingTestRecord("session-1", "new-entry"),
+	})
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseFn)
+	staleDone := make(chan error, 1)
+	var calls atomic.Int32
+	restore := atomicfile.SetReplaceContextForTest(func(ctx context.Context, src, dst string, timeout time.Duration) error {
+		if calls.Add(1) == 1 {
+			close(started)
+			<-release
+			err := os.Rename(src, dst)
+			staleDone <- err
+			return err
+		}
+		return os.Rename(src, dst)
+	})
+	t.Cleanup(restore)
+
+	c := pendingTestClient(st)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	type logoutResult struct {
+		revoked bool
+		err     error
+	}
+	done := make(chan logoutResult, 1)
+	start := time.Now()
+	go func() {
+		revoked, err := c.Logout(ctx)
+		done <- logoutResult{revoked: revoked, err: err}
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stalled logout credential replacement did not start")
+	}
+	select {
+	case r := <-done:
+		var incomplete *IncompleteLogoutError
+		if r.revoked || !errors.As(r.err, &incomplete) || !errors.Is(r.err, context.DeadlineExceeded) {
+			t.Fatalf("logout: revoked %v, error %v, want incomplete deadline error", r.revoked, r.err)
+		}
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("logout took %s, want it to end near the deadline", elapsed)
+		}
+	case <-time.After(time.Second):
+		releaseFn()
+		t.Fatal("logout kept waiting for the stalled credential replacement")
+	}
+	unlock, err := st.LockRefresh(t.Context(), time.Now().Add(time.Second))
+	if err != nil {
+		t.Fatalf("refresh lock stayed held after a stalled logout replacement: %v", err)
+	}
+	unlock()
+	locked := make(chan error, 1)
+	go func() { locked <- st.WithLock(func() error { return nil }) }()
+	select {
+	case err := <-locked:
+		if err != nil {
+			t.Fatalf("store lock after a stalled logout replacement: %v", err)
+		}
+	case <-time.After(time.Second):
+		releaseFn()
+		t.Fatal("store lock stayed held after a stalled logout replacement")
+	}
+	got, _ := readPendingTestRecord(t, st)
+	if got.KeychainEntry != "old-entry" || got.SessionID != old.SessionID || got.RefreshID != old.RefreshID {
+		t.Fatalf("credential file after stalled logout replacement = entry %q, want unchanged old record", got.KeychainEntry)
+	}
+	requirePendingTestPublicationCount(t, st, 1)
+
+	releaseFn()
+	select {
+	case err := <-staleDone:
+		if err == nil {
+			t.Fatal("stalled logout replacement committed stale content after its deadline")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("stalled logout replacement did not finish after release")
+	}
+	applyPendingTestPublication(t, st)
+	requirePendingTestPublicationCount(t, st, 0)
+	requireNoPendingTestEntry(t, "old-entry")
+	requirePendingTestEntry(t, "new-entry", "refresh-new")
+}
+
 func TestLogoutRetainsPendingUntilKeychainCleanupSucceeds(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	st := pendingTestStore(t)
 	setPendingTestEntry(t, "old-entry", "refresh-old")

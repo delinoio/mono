@@ -109,7 +109,15 @@ func (s Store) lockDir() (func(), error) {
 	if err := s.prepareDir(); err != nil {
 		return nil, err
 	}
-	return s.lock()
+	unlock, err := s.lock()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.cleanupAbandonedStages(context.Background(), time.Now().Add(WaitLimit)); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
 }
 
 func (s Store) prepareDir() error {
