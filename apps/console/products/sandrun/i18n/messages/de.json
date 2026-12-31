@@ -313,6 +313,8 @@
   "overview.live.connecting": "Verbindung wird hergestellt",
   "overview.live.live": "Live",
   "overview.live.reconnecting": "Verbindung wird wiederhergestellt",
+  "overview.live.retrying.one": "{count} Verbindungsversuch ist fehlgeschlagen. Erneuter Versuch erfolgt automatisch…",
+  "overview.live.retrying.other": "{count} Verbindungsversuche sind fehlgeschlagen. Erneuter Versuch erfolgt automatisch…",
   "overview.live.disconnected": "Nicht verbunden",
   "overview.queue.title": "Wartende Anfragen",
   "overview.queue.loading": "Warteschlange wird geladen",

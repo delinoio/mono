@@ -313,6 +313,8 @@
   "overview.live.connecting": "Conectando",
   "overview.live.live": "En directo",
   "overview.live.reconnecting": "Reconectando",
+  "overview.live.retrying.one": "Falló {count} intento de conexión. Se reintentará automáticamente…",
+  "overview.live.retrying.other": "Fallaron {count} intentos de conexión. Se reintentará automáticamente…",
   "overview.live.disconnected": "Sin conexión",
   "overview.queue.title": "Solicitudes en espera",
   "overview.queue.loading": "Cargando la cola",

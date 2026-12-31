@@ -7633,6 +7633,97 @@ describe("overview", () => {
     },
   );
 
+  test("shows failing initial connection attempts and retries until the first snapshot", async () => {
+    rs.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout"],
+      shouldAdvanceTime: true,
+    });
+    let streams = 0;
+    const router = createRouterTransport((routes) => {
+      routes.service(WorkService, {
+        async *watchQueue(
+          _request,
+          { signal },
+        ): AsyncGenerator<MessageInitShape<typeof WatchQueueResponseSchema>> {
+          streams++;
+          if (streams <= 4) {
+            throw new ConnectError("unavailable", Code.Unavailable);
+          }
+          yield { event: { case: "snapshotComplete", value: {} } };
+          if (!signal.aborted) {
+            await new Promise<void>((resolve) => {
+              signal.addEventListener("abort", () => resolve(), { once: true });
+            });
+          }
+        },
+      });
+    });
+    const mock = createMockTransport();
+    const transport: Transport = {
+      ...mock,
+      stream: (method, ...rest) =>
+        (method.name === "WatchQueue" ? router : mock).stream(method, ...rest),
+    };
+    try {
+      renderConsole(`/orgs/${MOCK_IDS.acme}`, { transport });
+      const status = within(
+        await screen.findByRole("status", { name: "Queue updates" }),
+      );
+      expect(status.getByText("Connecting")).toBeTruthy();
+      expect(
+        screen.getByRole("status", { name: "Loading the queue" }),
+      ).toBeTruthy();
+
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(1000);
+      });
+      expect(streams).toBe(2);
+      expect(status.getByText("Reconnecting")).toBeTruthy();
+      expect(
+        screen.getByText(
+          "1 connection attempt failed. Retrying automatically…",
+        ),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole("status", { name: "Loading the queue" }),
+      ).toBeTruthy();
+
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(2000);
+      });
+      expect(streams).toBe(3);
+      expect(
+        screen.getByText(
+          "2 connection attempts failed. Retrying automatically…",
+        ),
+      ).toBeTruthy();
+
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(4000);
+      });
+      expect(streams).toBe(4);
+      expect(status.getByText("Reconnecting")).toBeTruthy();
+      expect(
+        screen.getByText(
+          "3 connection attempts failed. Retrying automatically…",
+        ),
+      ).toBeTruthy();
+
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(8000);
+      });
+      expect(streams).toBe(5);
+      expect(status.getByText("Live").getAttribute("data-variant")).toBe(
+        "success",
+      );
+      expect(screen.queryByText(/connection attempt/)).toBeNull();
+      expect(screen.getByText("No request is waiting")).toBeTruthy();
+    } finally {
+      cleanup();
+      rs.useRealTimers();
+    }
+  });
+
   test.each([false, true])(
     "keeps the last snapshot after a terminal stream error (after an automatic reconnect: %s)",
     async (afterReconnect) => {
