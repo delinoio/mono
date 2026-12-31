@@ -11,7 +11,6 @@ export {
   createQueryClient,
   QUERY_STALE_TIME_MS,
 } from "../../../src/shared/query-client.ts";
-export { createApiTransport } from "../../../src/shared/transport.ts";
 
 /** Page size of the console's lists. */
 export const PAGE_SIZE = 50;

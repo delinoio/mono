@@ -20,7 +20,6 @@ import {
 } from "@tanstack/react-query";
 
 export { createQueryClient } from "../../../src/shared/query-client.ts";
-export { createApiTransport } from "../../../src/shared/transport.ts";
 export { uuidV7 } from "../../../src/shared/uuid.ts";
 
 /** The largest page that the control plane returns. */
