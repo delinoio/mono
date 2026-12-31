@@ -510,6 +510,7 @@
   "aliases.virtualKeyId": "가상 키 ID",
   "aliases.modelAlias": "모델 별칭",
   "aliases.running": "실행 중…",
+  "aliases.estimating": "추정 중…",
   "aliases.simulateRouting": "라우팅 시뮬레이션",
   "aliases.decisionPreview": "결정 미리보기",
   "aliases.requestId": "요청 ID {id}",

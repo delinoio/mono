@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 /** Opens Aliases with two aliases. Each `simulate` reply names its alias. */
-async function openAliases() {
+async function openAliases(estimateGate?: Promise<void>) {
   const results: Values = {
     "identity.list": {
       Actor: "owner",
@@ -40,6 +40,13 @@ async function openAliases() {
       return Response.json({
         requestId: `request-${requests}`,
         resultJson: JSON.stringify({ Decision: `decision-of-${Model}` }),
+      });
+    }
+    if (action === "estimate") {
+      await estimateGate;
+      return Response.json({
+        requestId: "estimate-1",
+        resultJson: JSON.stringify({ Cost: 0.01 }),
       });
     }
     return Response.json({
@@ -64,6 +71,36 @@ const enter = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const run = () =>
   fireEvent.click(screen.getByRole("button", { name: "Simulate routing" }));
+
+test("a pending estimate shows progress on Estimate cost, not Simulate routing", async () => {
+  let releaseEstimate!: () => void;
+  const estimateGate = new Promise<void>((resolve) => {
+    releaseEstimate = resolve;
+  });
+  await openAliases(estimateGate);
+  simulate("alpha");
+  enter("Virtual key ID", "vk_1");
+  fireEvent.click(screen.getByRole("button", { name: "Estimate cost" }));
+
+  const estimating = (await screen.findByRole("button", {
+    name: "Estimating…",
+  })) as HTMLButtonElement;
+  expect(estimating.disabled).toBe(true);
+  expect(
+    (
+      screen.getByRole("button", {
+        name: "Simulate routing",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  expect(screen.queryByRole("button", { name: "Running…" })).toBeNull();
+
+  releaseEstimate();
+  await screen.findByText("Request ID estimate-1");
+  expect(screen.queryByRole("button", { name: "Estimating…" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Estimate cost" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Simulate routing" })).toBeTruthy();
+});
 
 test("choosing another alias removes the decision of the earlier one", async () => {
   await openAliases();

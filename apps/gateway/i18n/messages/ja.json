@@ -510,6 +510,7 @@
   "aliases.virtualKeyId": "仮想キーID",
   "aliases.modelAlias": "モデルエイリアス",
   "aliases.running": "実行中…",
+  "aliases.estimating": "見積もり中…",
   "aliases.simulateRouting": "ルーティングをシミュレーション",
   "aliases.decisionPreview": "判定プレビュー",
   "aliases.requestId": "リクエストID {id}",

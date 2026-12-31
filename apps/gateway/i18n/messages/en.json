@@ -511,6 +511,7 @@
   "aliases.virtualKeyId": "Virtual key ID",
   "aliases.modelAlias": "Model alias",
   "aliases.running": "Running…",
+  "aliases.estimating": "Estimating…",
   "aliases.simulateRouting": "Simulate routing",
   "aliases.decisionPreview": "Decision preview",
   "aliases.requestId": "Request ID {id}",

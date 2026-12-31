@@ -510,6 +510,7 @@
   "aliases.virtualKeyId": "ID de clave virtual",
   "aliases.modelAlias": "Alias de modelo",
   "aliases.running": "Ejecutando…",
+  "aliases.estimating": "Estimando…",
   "aliases.simulateRouting": "Simular enrutamiento",
   "aliases.decisionPreview": "Vista previa de la decisión",
   "aliases.requestId": "ID de solicitud: {id}",

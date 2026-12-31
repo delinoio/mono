@@ -510,6 +510,7 @@
   "aliases.virtualKeyId": "虚拟密钥 ID",
   "aliases.modelAlias": "模型别名",
   "aliases.running": "正在运行…",
+  "aliases.estimating": "正在估算…",
   "aliases.simulateRouting": "模拟路由",
   "aliases.decisionPreview": "决策预览",
   "aliases.requestId": "请求 ID：{id}",
