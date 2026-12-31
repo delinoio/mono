@@ -611,7 +611,13 @@ function Editor({
       },
       {
         onSuccess: ({ workflow }) => {
-          if (!workflow) return;
+          // A successful response without the saved workflow cannot confirm
+          // the create. The mutation refreshes the list; keep the draft and
+          // warn, so that another create needs the owner's confirmation.
+          if (!workflow) {
+            setUncertain(true);
+            return;
+          }
           revert();
           saved(workflow);
         },
