@@ -527,5 +527,6 @@
   "meter.runStorage": "Speicherplatz für den Ausführungsverlauf",
   "account.danger.personalBillingTitle": "Abrechnung für die persönliche Organisation",
   "account.danger.personalBillingBlocked": "Öffnen Sie im Abrechnungskonto den Bereich „Organisationen“ und heben Sie die Verknüpfung der Dienste mit Ihrer persönlichen Organisation auf. Wenn Sie die Abrechnung nicht verwalten können, bitten Sie den Kontoinhaber oder einen Administrator darum.",
-  "account.danger.resolvePersonalBillingHint": "Heben Sie die Verknüpfung Ihrer persönlichen Organisation auf, um fortzufahren."
+  "account.danger.resolvePersonalBillingHint": "Heben Sie die Verknüpfung Ihrer persönlichen Organisation auf, um fortzufahren.",
+  "documentTitle.page": "{section} · Delino Accounts"
 }

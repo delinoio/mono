@@ -527,5 +527,6 @@
   "account.danger.confirmInputLabel": "Type DELETE to confirm",
   "account.danger.confirmInputMismatch": "Type DELETE to confirm account deletion.",
   "account.danger.dialogConfirm": "Delete account permanently",
-  "account.danger.deleted": "Your Delino account has been deleted."
+  "account.danger.deleted": "Your Delino account has been deleted.",
+  "documentTitle.page": "{section} · Delino Accounts"
 }
