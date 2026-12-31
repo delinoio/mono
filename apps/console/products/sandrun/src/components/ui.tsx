@@ -367,6 +367,8 @@ interface PendingPageLoad {
   list: HTMLElement | null;
   /** Last control of that content before the request started. */
   anchor: HTMLElement | null;
+  /** Whether focus was inside the pagination controls when the request started. */
+  focusOwned: boolean;
 }
 
 /** Retries the continuation separately from a refresh of the loaded pages. */
@@ -398,17 +400,52 @@ export function ListPagination({
   const pendingLoad = useRef<PendingPageLoad | null>(null);
 
   useLayoutEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      const pending = pendingLoad.current;
+      if (pending === null) return;
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      const wrapper = wrapperRef.current;
+      if (wrapper?.contains(target)) {
+        pending.focusOwned = true;
+      } else if (
+        target !== document.body &&
+        target !== document.documentElement
+      ) {
+        pending.focusOwned = false;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, []);
+
+  useLayoutEffect(() => {
     const pending = pendingLoad.current;
     if (pending === null || isRefreshing(query)) return;
+    const wrapper = wrapperRef.current;
+    const active = document.activeElement;
+    const activeInside =
+      wrapper !== null &&
+      active !== null &&
+      active.isConnected &&
+      wrapper.contains(active);
+    const activeOutside =
+      active !== null &&
+      active.isConnected &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      !activeInside;
+    const ownsFocus = !activeOutside && (pending.focusOwned || activeInside);
     if (query.isFetchNextPageError) {
       pendingLoad.current = null;
-      const wrapper = wrapperRef.current;
+      if (!ownsFocus) return;
       const retry = wrapper ? tabbableElements(wrapper)[0] : undefined;
       retry?.focus({ preventScroll: true });
       return;
     }
     if (loadedPageCount(query.data) <= pending.pages) return;
     pendingLoad.current = null;
+    if (!ownsFocus) return;
     const anchor = pending.anchor;
     if (anchor?.isConnected && anchor.tabIndex >= 0) {
       anchor.focus({ preventScroll: true });
@@ -449,10 +486,14 @@ export function ListPagination({
     const sibling = wrapper?.previousElementSibling;
     const list = sibling instanceof HTMLElement ? sibling : null;
     const focusable = list ? tabbableElements(list) : [];
+    const active = document.activeElement;
+    const focusOwned =
+      wrapper !== null && active !== null && wrapper.contains(active);
     pendingLoad.current = {
       pages: loadedPageCount(query.data),
       list,
       anchor: focusable[focusable.length - 1] ?? null,
+      focusOwned,
     };
     void query.fetchNextPage({ cancelRefetch: false });
   };

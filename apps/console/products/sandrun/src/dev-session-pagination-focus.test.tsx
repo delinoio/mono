@@ -116,7 +116,7 @@ function devSession(devSessionId: string) {
   };
 }
 
-function devSessionsPaginationFixture() {
+function devSessionsPaginationFixture({ fail = false } = {}) {
   const mock = createMockTransport();
   const firstPage = Array.from({ length: 50 }, (_, index) =>
     devSession(`session-${String(index + 1).padStart(3, "0")}`),
@@ -138,6 +138,9 @@ function devSessionsPaginationFixture() {
         }
         if (request.pageToken === "cursor-1") {
           await continuationHeld;
+          if (fail) {
+            throw new ConnectError("Continuation failed", Code.Unavailable);
+          }
           return { devSessions: lastPage };
         }
         throw new ConnectError("Unexpected page token", Code.InvalidArgument);
@@ -181,6 +184,33 @@ async function pressTab() {
   });
 }
 
+function devSessionRows(mobile: boolean) {
+  return mobile
+    ? within(screen.getByRole("list", { name: "Dev sessions" })).getAllByRole(
+        "listitem",
+      )
+    : within(screen.getByRole("table", { name: "Dev sessions" }))
+        .getAllByRole("row")
+        .slice(1);
+}
+
+async function activateShowMore() {
+  const showMore = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "Show more",
+  });
+  await act(async () => {
+    showMore.focus();
+  });
+  expect(document.activeElement).toBe(showMore);
+
+  // Enter on a native button sends a click; happy-dom does not synthesize it.
+  await act(async () => {
+    fireEvent.keyDown(showMore, { key: "Enter" });
+    fireEvent.click(showMore);
+  });
+  return showMore;
+}
+
 test.each([
   { layout: "table", mobile: false },
   { layout: "cards", mobile: true },
@@ -191,29 +221,10 @@ test.each([
     const fixture = devSessionsPaginationFixture();
     renderPage(`/orgs/${MOCK_IDS.acme}/dev-sessions`, fixture.transport);
 
-    const rows = () =>
-      mobile
-        ? within(
-            screen.getByRole("list", { name: "Dev sessions" }),
-          ).getAllByRole("listitem")
-        : within(screen.getByRole("table", { name: "Dev sessions" }))
-            .getAllByRole("row")
-            .slice(1);
+    const rows = () => devSessionRows(mobile);
 
     await waitFor(() => expect(rows()).toHaveLength(50));
-    const showMore = await screen.findByRole<HTMLButtonElement>("button", {
-      name: "Show more",
-    });
-    await act(async () => {
-      showMore.focus();
-    });
-    expect(document.activeElement).toBe(showMore);
-
-    // Enter on a native button sends a click; happy-dom does not synthesize it.
-    await act(async () => {
-      fireEvent.keyDown(showMore, { key: "Enter" });
-      fireEvent.click(showMore);
-    });
+    await activateShowMore();
     await waitFor(() => expect(fixture.pageTokens).toEqual(["", "cursor-1"]));
     await waitFor(() => {
       const loading = screen.getByRole<HTMLButtonElement>("button", {
@@ -254,3 +265,72 @@ test.each([
     }
   },
 );
+
+test("moves focus to the retry action after a focused continuation fails", async () => {
+  mockMobileLayout(false);
+  const fixture = devSessionsPaginationFixture({ fail: true });
+  renderPage(`/orgs/${MOCK_IDS.acme}/dev-sessions`, fixture.transport);
+  const rows = () => devSessionRows(false);
+
+  await waitFor(() => expect(rows()).toHaveLength(50));
+  await activateShowMore();
+  await waitFor(() => expect(fixture.pageTokens).toEqual(["", "cursor-1"]));
+
+  await act(async () => {
+    fixture.releaseContinuation();
+  });
+  const retry = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "Try again",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(retry));
+});
+
+test("does not steal focus when a continuation completes after focus leaves pagination", async () => {
+  mockMobileLayout(false);
+  const fixture = devSessionsPaginationFixture();
+  renderPage(`/orgs/${MOCK_IDS.acme}/dev-sessions`, fixture.transport);
+  const rows = () => devSessionRows(false);
+
+  await waitFor(() => expect(rows()).toHaveLength(50));
+  await activateShowMore();
+  await waitFor(() => expect(fixture.pageTokens).toEqual(["", "cursor-1"]));
+
+  const outside = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Hide CLI & MCP quick start",
+  });
+  await act(async () => {
+    outside.focus();
+  });
+  expect(document.activeElement).toBe(outside);
+
+  await act(async () => {
+    fixture.releaseContinuation();
+  });
+  await waitFor(() => expect(rows()).toHaveLength(99));
+  expect(document.activeElement).toBe(outside);
+});
+
+test("does not move focus to retry when a failed continuation completes after focus leaves pagination", async () => {
+  mockMobileLayout(false);
+  const fixture = devSessionsPaginationFixture({ fail: true });
+  renderPage(`/orgs/${MOCK_IDS.acme}/dev-sessions`, fixture.transport);
+  const rows = () => devSessionRows(false);
+
+  await waitFor(() => expect(rows()).toHaveLength(50));
+  await activateShowMore();
+  await waitFor(() => expect(fixture.pageTokens).toEqual(["", "cursor-1"]));
+
+  const outside = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Hide CLI & MCP quick start",
+  });
+  await act(async () => {
+    outside.focus();
+  });
+  expect(document.activeElement).toBe(outside);
+
+  await act(async () => {
+    fixture.releaseContinuation();
+  });
+  await screen.findByRole("button", { name: "Try again" });
+  expect(document.activeElement).toBe(outside);
+});
