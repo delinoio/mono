@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // An auto-following list must not send a continuation token that the server
 // rejected again, also when the restart from the first page fails.
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
+import { SnapshotState } from "@delino/ownsand-protos/v1/common_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import {
   act,
@@ -13,7 +21,7 @@ import {
   within,
 } from "@testing-library/react";
 import { toast } from "delino-ui/toast";
-import { invalidateServices } from "./api.ts";
+import { invalidateServices, POLL_INTERVAL_MS } from "./api.ts";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
 import { renderConsole, settle } from "./test-support.tsx";
 
@@ -27,6 +35,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  rs.useRealTimers();
   // The toaster is module state outside the rendered tree.
   toast.dismiss();
 });
@@ -231,7 +240,118 @@ describe("snapshot picker after the server rejects a continuation token", () => 
   );
 });
 
+/**
+ * Serves 200 snapshots on the first page, one of them CREATING, with its own
+ * continuation token for each first page. The server rejects the first token
+ * with `invalid_argument`; while `state.failFirstPage` is set, a first page
+ * fails with `internal`.
+ */
+function settlingSnapshotTransport() {
+  const mock = createMockTransport({ extraSnapshots: 200 });
+  const state = {
+    tokens: [] as string[],
+    firstPages: 0,
+    failFirstPage: false,
+    continuationTokens: new Map<string, string>(),
+  };
+  const transport: Transport = {
+    ...mock,
+    async unary(m, signal, timeout, header, input, contextValues) {
+      const send = (request: typeof input) =>
+        mock.unary(m, signal, timeout, header, request, contextValues);
+      if (m.name !== "ListSnapshots") return send(input);
+
+      const request = input as typeof input & { pageToken: string };
+      state.tokens.push(request.pageToken);
+      if (request.pageToken === "") {
+        if (state.failFirstPage) {
+          throw new ConnectError("the first page failed", Code.Internal);
+        }
+        const response = await send({ ...request, pageSize: 200 });
+        const message = response.message as unknown as {
+          snapshots: { state: SnapshotState }[];
+          nextPageToken: string;
+        };
+        message.snapshots[0]!.state = SnapshotState.CREATING;
+        state.firstPages += 1;
+        const next = state.firstPages === 1 ? "A" : "B";
+        state.continuationTokens.set(next, message.nextPageToken);
+        message.nextPageToken = next;
+        return response;
+      }
+      if (request.pageToken === "A") {
+        throw new ConnectError("invalid page token", Code.InvalidArgument);
+      }
+      const nextPageToken = state.continuationTokens.get(request.pageToken);
+      if (nextPageToken === undefined) {
+        throw new ConnectError("invalid page token", Code.InvalidArgument);
+      }
+      return send({ ...request, pageSize: 200, pageToken: nextPageToken });
+    },
+  };
+  return { transport, state };
+}
+
 describe("Snapshots page after the server rejects a Show more token", () => {
+  test(
+    "pauses polling after the rejected token's restart fails until a manual retry succeeds",
+    async () => {
+      rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      const { transport, state } = settlingSnapshotTransport();
+      renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots`, { transport });
+      const rows = () =>
+        document.querySelectorAll('ul[aria-label="Snapshots"] li');
+      await waitFor(() => expect(rows()).toHaveLength(200), WAIT);
+      expect(state.tokens).toEqual([""]);
+
+      await click(screen.getByRole("button", { name: "Show more snapshots" }));
+      await screen.findByText("Some snapshots are not shown yet.", {}, WAIT);
+      expect(state.tokens).toEqual(["", "A"]);
+      expect(rows()).toHaveLength(200);
+
+      state.tokens.length = 0;
+      state.failFirstPage = true;
+      await click(lastTryAgain());
+      await screen.findByText(/The last refresh failed/, {}, WAIT);
+      await settle(60);
+      expect(state.tokens).toEqual([""]);
+      expect(rows()).toHaveLength(200);
+      expect(
+        screen.getByText("Some snapshots are not shown yet."),
+      ).toBeTruthy();
+      expect(screen.getByText(/The last refresh failed/)).toBeTruthy();
+      expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(
+        2,
+      );
+
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(2 * POLL_INTERVAL_MS + 600);
+      });
+      expect(state.tokens).toEqual([""]);
+      expect(rows()).toHaveLength(200);
+      expect(
+        screen.getByText("Some snapshots are not shown yet."),
+      ).toBeTruthy();
+      expect(screen.getByText(/The last refresh failed/)).toBeTruthy();
+
+      state.tokens.length = 0;
+      state.failFirstPage = false;
+      await click(lastTryAgain());
+      await screen.findByRole("button", { name: "Show more snapshots" }, WAIT);
+      expect(state.tokens).toEqual([""]);
+      expect(
+        screen.queryByText("Some snapshots are not shown yet."),
+      ).toBeNull();
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+
+      await click(screen.getByRole("button", { name: "Show more snapshots" }));
+      await waitFor(() => expect(rows()).toHaveLength(201), WAIT);
+      expect(state.tokens).toEqual(["", "B"]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   test(
     "keeps Show more hidden on a page that mounts after the failed restart",
     async () => {

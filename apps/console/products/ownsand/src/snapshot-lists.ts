@@ -25,6 +25,7 @@ import {
   boundaryOf,
   hasRepeatedContinuation,
   lastRequestFailedOnLaterPage,
+  rejectedContinuationOf,
   uniqueRows,
   useFollowAllPages,
 } from "./pagination.ts";
@@ -71,11 +72,18 @@ export function useSnapshots(
     ...FOLLOW_ALL_PAGES_OPTIONS,
     enabled,
     refetchInterval: (q) => {
+      const laterPageFailed = lastRequestFailedOnLaterPage(q);
       if (
         surface !== "management" ||
         isTerminalError(q.state.error) ||
-        lastRequestFailedOnLaterPage(q) ||
-        hasRepeatedContinuation(q.state.data)
+        laterPageFailed ||
+        hasRepeatedContinuation(q.state.data) ||
+        rejectedContinuationOf({
+          data: q.state.data,
+          dataUpdatedAt: q.state.dataUpdatedAt,
+          error: q.state.error,
+          isFetchNextPageError: laterPageFailed,
+        }) !== null
       ) {
         return false;
       }
