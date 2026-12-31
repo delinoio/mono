@@ -140,6 +140,8 @@ export const MOCK_IDS = {
   endedSession: "0194c200-0000-7000-8000-000000000003",
   /** Ended because the agent could not be installed. */
   installFailedSession: "0194c200-0000-7000-8000-000000000004",
+  /** Ended because the paused-session retention period expired; added by a fixture. */
+  retentionExpiredSession: "0194c200-0000-7000-8000-00000000000e",
   /** Another member's running session. */
   otherSession: "0194c200-0000-7000-8000-000000000005",
   /** The device of this session is offline. */
@@ -212,6 +214,8 @@ export interface MockTransportOptions {
   chatActionFixture?: () => string | null;
   /** Controls list and watch timing in browser tests. */
   sessionRefreshFixture?: () => string | null;
+  /** Adds an ended session whose end reason is the expired paused-session retention. */
+  pausedRetentionExpiredSession?: () => boolean;
   /** Supplies the current VAPID key for notification tests. */
   vapidPublicKey?: () => string | null;
   /**
@@ -470,6 +474,7 @@ export function createMockTransport(
   const stepMs = options.agentStepMs ?? 400;
   let failSessionList = options.failFirstSessionList ?? false;
   let usedSessionRefreshFixture = false;
+  let addedPausedRetentionExpiredSession = false;
   // Resolve when the browser event fires or the optional signal aborts. An
   // abort removes the window listener so a cancelled handler leaves nothing
   // registered behind.
@@ -2957,6 +2962,41 @@ export function createMockTransport(
           throw new ConnectError(
             "states contains an unknown value",
             Code.InvalidArgument,
+          );
+        }
+        if (
+          !addedPausedRetentionExpiredSession &&
+          req.organizationId === MOCK_IDS.acme &&
+          options.pausedRetentionExpiredSession?.()
+        ) {
+          addedPausedRetentionExpiredSession = true;
+          const endedMs = now() - 2 * DAY_MS - 2 * 3600_000;
+          addSession(
+            {
+              sessionId: MOCK_IDS.retentionExpiredSession,
+              organizationId: MOCK_IDS.acme,
+              ownerUserId: MOCK_USER,
+              label: "Prune the preview environments",
+              vendor: AgentVendor.CLAUDE_CODE,
+              runnerProfileId: MOCK_IDS.linuxProfile,
+              state: SessionState.ENDED,
+              endReason: SessionEndReason.PAUSED_RETENTION_EXPIRED,
+              createdAt: timestampFromMs(endedMs - 2 * 3600_000),
+              startedAt: timestampFromMs(endedMs - 2 * 3600_000 + MINUTE_MS),
+              endedAt: timestampFromMs(endedMs),
+            },
+            [
+              hello(AgentVendor.CLAUDE_CODE, GuestOs.LINUX),
+              {
+                case: "userMessageChunk",
+                value: text("Prune the preview environments."),
+              },
+              {
+                case: "turnEnded",
+                value: { stopReason: StopReason.END_TURN },
+              },
+              { case: "sessionState", value: { state: AgentActivity.IDLE } },
+            ],
           );
         }
         const list = [...sessions.values()]

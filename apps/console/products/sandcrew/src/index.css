@@ -380,6 +380,16 @@ h2 {
   border-bottom: none;
 }
 
+/* The session state badge carries the localized end reason. Bound it to the
+   row and let it wrap so a long reason stays readable instead of clipping. */
+.list-row > .dui-badge {
+  max-inline-size: 100%;
+  padding-block: 4px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .list-link {
   display: flex;
   flex: 1;
