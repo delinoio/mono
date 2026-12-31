@@ -21,6 +21,7 @@ import {
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   AgentVendor,
+  GuestOs,
   PermissionMode,
   Role,
   SessionEndReason,
@@ -37,6 +38,7 @@ import {
   ListRunnerProfilesResponseSchema,
   OrganizationSchema,
   OrganizationService,
+  RunnerProfileSchema,
   UpdateOrganizationSettingsResponseSchema,
   type GetOrganizationSettingsResponse,
   type Organization,
@@ -8130,6 +8132,98 @@ describe("settings", () => {
       MOCK_IDS.macosProfile,
       MOCK_IDS.linuxProfile,
     ]);
+  });
+
+  test("blocks saving a changed allowed list that keeps a profile that is no longer selectable", async () => {
+    const extraId = "0194c100-0000-7000-8000-000000000006";
+    const base = createMockTransport({
+      agentStepMs: 5,
+      adminAllowedRunnerProfile: () => MOCK_IDS.shortProfile,
+    });
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (isMessage(response.message, ListRunnerProfilesResponseSchema)) {
+          response.message.profiles.push(
+            create(RunnerProfileSchema, {
+              runnerProfileId: extraId,
+              name: "Linux 8 vCPU",
+              guestOs: GuestOs.LINUX,
+              vcpuCount: 8,
+              memoryMib: 16_384n,
+              diskGib: 128n,
+              selectable: true,
+            }),
+          );
+        }
+        return response;
+      },
+    });
+    renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    const short = await screen.findByRole("checkbox", {
+      name: "Short-lived Linux",
+    });
+    expect(short.getAttribute("aria-checked")).toBe("true");
+    const message =
+      /Clear the checkbox to remove this profile before saving changes to the allowed list\./;
+    expect(screen.queryByText(message)).toBeNull();
+    const save = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Save settings",
+    });
+
+    // A change to another field does not send the allowed list.
+    const delay = screen.getByRole("textbox", {
+      name: "Pause delay in minutes",
+    });
+    await type(delay, "20");
+    await act(async () => fireEvent.blur(delay));
+    expect(save.disabled).toBe(false);
+    await click(save);
+    expect(
+      calls.find((call) => call.method === "UpdateOrganizationSettings")?.input,
+    ).toMatchObject({
+      settings: { pauseDelay: { seconds: 1200n } },
+      updateMask: { paths: ["pause_delay"] },
+    });
+    await waitFor(() => expect(save.disabled).toBe(true));
+
+    const extra = await screen.findByRole("checkbox", {
+      name: "Linux 8 vCPU",
+    });
+    await click(extra);
+    expect(save.disabled).toBe(true);
+    expect(screen.getByText(message)).toBeTruthy();
+    // Submitting the form directly does not send the rejected list.
+    await act(async () => fireEvent.submit(save.closest("form")!));
+    expect(
+      calls.filter((call) => call.method === "UpdateOrganizationSettings"),
+    ).toHaveLength(1);
+
+    await click(screen.getByRole("checkbox", { name: "Short-lived Linux" }));
+    expect(
+      screen
+        .getByRole("checkbox", { name: "Short-lived Linux" })
+        .getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(screen.queryByText(message)).toBeNull();
+    expect(save.disabled).toBe(false);
+    await click(save);
+    const updates = calls.filter(
+      (call) => call.method === "UpdateOrganizationSettings",
+    );
+    expect(updates).toHaveLength(2);
+    expect(updates[1]?.input).toMatchObject({
+      settings: {
+        allowedRunnerProfileIds: [
+          MOCK_IDS.linuxProfile,
+          MOCK_IDS.macosProfile,
+          MOCK_IDS.deletedProfile,
+          extraId,
+        ],
+      },
+      updateMask: { paths: ["allowed_runner_profile_ids"] },
+    });
   });
 
   test.each([

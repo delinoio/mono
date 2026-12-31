@@ -313,6 +313,7 @@
   "orgSettings.save": "保存设置",
   "orgSettings.noProfiles": "此组织没有开发会话运行器配置。请在 SandRun 控制台中创建一个。",
   "orgSettings.notSelectable": "无法选择：{reasons}。",
+  "orgSettings.ineligibleProfileHelp": "请在保存允许列表的更改前取消选中此配置，将其移除。",
   "orgSettings.cannotUse": "SandCrew 无法使用此配置",
   "orgSettings.missingProfile": "配置 {id} 不存在",
   "orgSettings.missingProfileHelp": "此配置已在 SandRun 中删除。取消选中即可将其从列表中移除。",
