@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,7 @@ func appServer(arguments []string) {
 		return
 	}
 	stream := byoatest.NewStream()
+	replyLog := os.Getenv("BYOA_FAKE_REPLY_LOG")
 	unsubscribed := 0
 	notify := func(method string, params message) { stream.Write(message{"method": method, "params": params}) }
 	item := func(method string, value message) {
@@ -59,6 +61,12 @@ func appServer(arguments []string) {
 			}
 			// The answer to the approval request.
 			answer, _ := json.Marshal(request["result"])
+			if replyLog != "" {
+				if file, err := os.OpenFile(replyLog, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+					_, _ = file.Write(append(answer, '\n'))
+					_ = file.Close()
+				}
+			}
 			notify("serverRequest/resolved", message{"threadId": "thread", "requestId": request["id"]})
 			item("item/completed", message{"type": "agentMessage", "id": "answer", "text": string(answer)})
 			if strings.Contains(string(answer), "cancel") {
@@ -146,6 +154,31 @@ func appServer(arguments []string) {
 					"threadId": "thread", "itemId": "c", "command": command, "commandActions": actions,
 					"availableDecisions": []any{"accept", "decline"},
 				}})
+			case "decline first", "decline session", "decline end", "decline amendment end", "decline last end", "cancel last end", "fit check":
+				name := prompt.(string)
+				decisions := map[string][]any{
+					"decline first":         {"decline", "accept"},
+					"decline session":       {"decline", "acceptForSession", "accept"},
+					"decline end":           {"decline", "accept"},
+					"decline amendment end": {"decline", message{"acceptWithExecpolicyAmendment": message{"execpolicy_amendment": []string{"rm"}}}},
+					"decline last end":      {"accept", "acceptForSession", "decline"},
+					"cancel last end":       {"accept", message{"acceptWithExecpolicyAmendment": message{"execpolicy_amendment": []string{"rm"}}}, "cancel"},
+				}[name]
+				if name == "fit check" {
+					for range 17 {
+						decisions = append(decisions, "decline", "accept")
+					}
+				}
+				stream.Write(message{"id": 90, "method": "item/commandExecution/requestApproval", "params": message{
+					"threadId": "thread", "itemId": "c", "command": "rm a", "reason": "why",
+					"availableDecisions": decisions,
+				}})
+				if strings.HasSuffix(name, " end") {
+					done("completed", nil)
+				}
+			case "file change end":
+				stream.Write(message{"id": 90, "method": "item/fileChange/requestApproval", "params": message{"threadId": "thread", "itemId": "f"}})
+				done("completed", nil)
 			case "approve", "subagent", "known subagent":
 				thread := "thread"
 				if prompt != "approve" {
@@ -374,17 +407,99 @@ func TestRunPermission(t *testing.T) { //nolint:paralleltest // Not parallel: ne
 	for _, test := range []struct {
 		prompt, option, answer string
 		outcome                byoav1.RunOutcome
+		request                string
 	}{
-		{"approve", "accept", `{"decision":"accept"}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED},
-		{"subagent", "rule-1", `{"decision":{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["rm"]}}}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED},
-		{"approve", "cancel", `{"decision":"cancel"}`, byoav1.RunOutcome_RUN_OUTCOME_REJECTED},
+		{"approve", "accept", `{"decision":"accept"}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED, request},
+		{"subagent", "rule-1", `{"decision":{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["rm"]}}}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED, request},
+		{"approve", "cancel", `{"decision":"cancel"}`, byoav1.RunOutcome_RUN_OUTCOME_REJECTED, request},
+		{
+			"decline first", "accept", `{"decision":"accept"}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED,
+			`permission c EXECUTE UNSPECIFIED "rm a" reason=why [decline:REJECT_ONCE:Reject] [accept:ALLOW_ONCE:Allow once]`,
+		},
+		{
+			"decline first", "decline", `{"decision":"decline"}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED,
+			`permission c EXECUTE UNSPECIFIED "rm a" reason=why [decline:REJECT_ONCE:Reject] [accept:ALLOW_ONCE:Allow once]`,
+		},
 	} {
 		t.Run(test.prompt+" "+test.option, func(t *testing.T) {
 			result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: test.prompt}, func(string) string { return test.option })
 			if result.Err != nil || result.Outcome != test.outcome {
 				t.Fatal(result.Outcome, result.Err)
 			}
-			result.Expect(t, "started thread new-model", request, "resolved "+test.option, fmt.Sprintf("message answer %q", test.answer))
+			result.Expect(t, "started thread new-model", test.request, "resolved "+test.option, fmt.Sprintf("message answer %q", test.answer))
+		})
+	}
+}
+
+// waitReply waits for an approval reply that the fake app-server recorded and
+// returns the result that byoa sent.
+func waitReply(t *testing.T, path string) map[string]any {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if data, err := os.ReadFile(path); err == nil {
+			if line, _, found := strings.Cut(string(data), "\n"); found {
+				var reply map[string]any
+				if err := json.Unmarshal([]byte(line), &reply); err != nil {
+					t.Fatal(err)
+				}
+				return reply
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the fake app-server recorded no approval reply")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// An approval request that closes without a user answer must send a reject
+// decision, even when Codex lists a reject option before an allow option.
+func TestRunUnansweredApprovalRejects(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
+	for _, test := range []struct {
+		name   string
+		prompt string
+		cancel bool
+		want   string
+	}{
+		{name: "decline before accept, cancelled", prompt: "decline first", cancel: true},
+		{name: "decline before accept, run ends", prompt: "decline end"},
+		{name: "decline before an execpolicy amendment, run ends", prompt: "decline amendment end"},
+		{name: "decline before acceptForSession and accept, cancelled", prompt: "decline session", cancel: true},
+		{name: "request fails the fit check", prompt: "fit check"},
+		{name: "existing order, run ends", prompt: "cancel last end", want: "cancel"},
+		{name: "decline last, run ends", prompt: "decline last end", want: "decline"},
+		{name: "file change, run ends", prompt: "file change end", want: "decline"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "replies")
+			t.Setenv("BYOA_FAKE_REPLY_LOG", path)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			result := byoatest.Execute(ctx, newDriver(t), agent.RunRequest{Prompt: test.prompt}, func(text string) string {
+				if test.cancel && strings.HasPrefix(text, "permission") {
+					cancel()
+				}
+				return ""
+			})
+			if test.cancel {
+				if !errors.Is(result.Err, context.Canceled) {
+					t.Fatalf("error = %v", result.Err)
+				}
+			} else if result.Err != nil {
+				t.Fatalf("error = %v", result.Err)
+			}
+			reply := waitReply(t, path)
+			decision, ok := reply["decision"].(string)
+			if !ok || decision != "decline" && decision != "cancel" {
+				t.Errorf("decision = %v", reply["decision"])
+			}
+			if test.want != "" && decision != test.want {
+				t.Errorf("decision = %q, want %q", decision, test.want)
+			}
+			if text, err := json.Marshal(reply); err != nil || strings.Contains(string(text), "execpolicy_amendment") {
+				t.Errorf("reply = %s, %v", text, err)
+			}
 		})
 	}
 }

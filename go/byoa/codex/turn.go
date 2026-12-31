@@ -465,11 +465,33 @@ func ruleLabel(prefix []string) string {
 	return "Always allow commands that start with \"" + strings.Join(prefix, " ") + "\""
 }
 
+// rejectionDecision returns the decision for a request that closes without a user
+// answer. It prefers a reject choice, so that an unanswered request never
+// allows the action or carries an execpolicy amendment. "decline" wins when
+// Codex offers it; otherwise the last reject choice is kept, which is "cancel"
+// for a command that offers no "decline".
+func rejectionDecision(choices []choice) any {
+	var fallback any
+	for _, choice := range choices {
+		if choice.option.GetKind() != rejectOnce {
+			continue
+		}
+		if decision, ok := choice.decision.(string); ok && decision == "decline" {
+			return decision
+		}
+		fallback = choice.decision
+	}
+	if fallback != nil {
+		return fallback
+	}
+	return choices[len(choices)-1].decision
+}
+
 func (t *turn) ask(id json.RawMessage, call *byoav1.ToolCall, reason string, choices []choice, response func(any) any) {
 	request := &byoav1.PermissionRequest{ToolCall: call, Reason: reason}
 	decisions := map[string]any{}
-	// Without an answer, stop the action and the turn.
-	rejection := choices[len(choices)-1].decision
+	// Without an answer, reject the action.
+	rejection := rejectionDecision(choices)
 	for _, choice := range choices {
 		request.Options = append(request.Options, choice.option)
 		decisions[choice.option.GetOptionId()] = choice.decision
