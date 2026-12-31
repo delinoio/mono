@@ -3119,6 +3119,133 @@ test("disables memory save and delete while the draft shows an older revision", 
   );
 });
 
+test("follows a newer memory revision after the owner restores the original text", async () => {
+  let head = { revision: 1, markdown: "Original notes" };
+  const saved: SaveMemoryRequest[] = [];
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: () => ({ memories: [head] }),
+    saveMemory: (request) => {
+      saved.push(request);
+      throw new ConnectError("invalid memory document", Code.InvalidArgument);
+    },
+  });
+  await screen.findByDisplayValue("Original notes");
+  enter("Markdown", "Temporary edit");
+  enter("Markdown", "Original notes");
+  // Restoring the saved text leaves no draft to submit.
+  expect(screen.queryByRole("button", { name: messages.discard })).toBeNull();
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  // Another client saves revision 2 before the owner returns to the view.
+  head = { revision: 2, markdown: "Newer notes" };
+  await act(async () => {
+    fireEvent(window, new Event("visibilitychange"));
+  });
+  await screen.findByDisplayValue("Newer notes");
+  expect(screen.queryByText(messages.changed)).toBeNull();
+  expect(screen.queryByText(/invalid memory document/)).toBeNull();
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  fireEvent.click(save);
+  await act(async () => {});
+  expect(saved).toHaveLength(0);
+});
+
+test("clears a draft that matches a newer memory revision before another refresh", async () => {
+  let head = { revision: 1, markdown: "Original notes" };
+  const saved: SaveMemoryRequest[] = [];
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: () => ({ memories: [head] }),
+    saveMemory: (request) => {
+      saved.push(request);
+      head = { revision: request.revision + 1, markdown: request.markdown };
+      return { memory: head };
+    },
+  });
+  await screen.findByDisplayValue("Original notes");
+  enter("Markdown", "Draft B");
+  // Another client saves the same text as revision 2.
+  head = { revision: 2, markdown: "Draft B" };
+  await act(async () => {
+    fireEvent(window, new Event("visibilitychange"));
+  });
+  await screen.findByDisplayValue("Draft B");
+  expect(screen.queryByText(messages.changed)).toBeNull();
+  expect(screen.queryByRole("button", { name: messages.discard })).toBeNull();
+  // A later refresh loads revision 3. The cleared draft must not return.
+  head = { revision: 3, markdown: "Revision C" };
+  await act(async () => {
+    fireEvent(window, new Event("visibilitychange"));
+  });
+  await screen.findByDisplayValue("Revision C");
+  expect(screen.queryByText(messages.changed)).toBeNull();
+  expect(screen.queryByRole("button", { name: messages.discard })).toBeNull();
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  fireEvent.click(save);
+  await act(async () => {});
+  expect(saved).toHaveLength(0);
+  const remove = screen.getByRole("button", {
+    name: messages.delete,
+  }) as HTMLButtonElement;
+  expect(remove.disabled).toBe(false);
+  await act(async () => {
+    fireEvent.click(remove);
+  });
+  await act(async () => {
+    fireEvent.click(
+      within(
+        screen.getByRole("alertdialog", { name: messages.delete }),
+      ).getByRole("button", { name: messages.delete }),
+    );
+  });
+  await waitFor(() =>
+    expect(saved).toEqual([
+      expect.objectContaining({
+        workflowId: "workflow",
+        revision: 3,
+        markdown: "",
+      }),
+    ]),
+  );
+});
+
+test("clears a rejected save error when a matching draft is cleared", async () => {
+  let head = { revision: 1, markdown: "Original notes" };
+  let saves = 0;
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: () => ({ memories: [head] }),
+    saveMemory: (request) => {
+      saves += 1;
+      if (request.revision !== head.revision)
+        throw new ConnectError("memory changed", Code.Aborted);
+      return {};
+    },
+  });
+  await screen.findByDisplayValue("Original notes");
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  enter("Markdown", "Shared text");
+  // Another client saves the same text just before this client submits.
+  head = { revision: 2, markdown: "Shared text" };
+  fireEvent.click(save);
+  // The rejected save refreshes to revision 2 and clears the matching draft.
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: messages.discard })).toBeNull(),
+  );
+  expect(saves).toBe(1);
+  expect(screen.getByDisplayValue("Shared text")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText(/memory changed/)).toBeNull());
+  expect(screen.queryByText(messages.changed)).toBeNull();
+});
+
 test("does not save a memory document over 64 KiB of UTF-8", async () => {
   const saved: SaveMemoryRequest[] = [];
   mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
