@@ -20,7 +20,7 @@ export interface DataChannelLike {
 }
 
 /** The W3C `RTCSdpType` values. */
-export type SdpTypeLike = "answer" | "offer" | "pranswer" | "rollback";
+type SdpTypeLike = "answer" | "offer" | "pranswer" | "rollback";
 
 export interface SessionDescriptionLike {
   type: SdpTypeLike;

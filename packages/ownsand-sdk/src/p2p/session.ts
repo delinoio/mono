@@ -99,13 +99,13 @@ const SEND_STALL_MS = 90_000;
  * Most frames that one stream queues for a consumer that is not ready, as in
  * the Go SDK.
  */
-export const STREAM_QUEUE_MAX_FRAMES = 64;
+const STREAM_QUEUE_MAX_FRAMES = 64;
 /**
  * Most payload bytes (file chunk and exec output data) that one stream
  * queues. It is at least one maximum frame, so a single frame never fails a
  * stream whose consumer is caught up.
  */
-export const STREAM_QUEUE_MAX_BYTES = 8 << 20;
+const STREAM_QUEUE_MAX_BYTES = 8 << 20;
 if (STREAM_QUEUE_MAX_BYTES < MAX_FRAME_SIZE) {
   throw new Error("the stream queue byte limit is below one frame");
 }

@@ -14,7 +14,7 @@ import { Timing } from "../relay/context.ts";
 import { backoffMs } from "../relay/recovery.ts";
 
 /** The message of the TypeError that the fake API raises for a `Disconnect`. */
-export const DISCONNECT_MESSAGE = "terminated: other side closed";
+const DISCONNECT_MESSAGE = "terminated: other side closed";
 
 /**
  * A `Disconnect` message that names its attempt, so that a fixture can tell
@@ -25,11 +25,11 @@ export function attemptDisconnectMessage(attempt: string): string {
 }
 
 /** The message of the failure that a relay stream OK end before `accepted` makes. */
-export const UNACCEPTED_STREAM_END_MESSAGE =
+const UNACCEPTED_STREAM_END_MESSAGE =
   "relay stream ended before the agent accepted it";
 
 /** The total back-off delay of the first `retries` recovery attempts. */
-export function totalBackoffMs(retries: number): number {
+function totalBackoffMs(retries: number): number {
   let total = 0;
   for (let attempt = 0; attempt < retries; attempt++) {
     total += backoffMs(attempt);

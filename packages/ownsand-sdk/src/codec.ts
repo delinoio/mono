@@ -56,7 +56,7 @@ export class FrameCodecError extends Error {
 }
 
 /** The stream_id of connection-level frames. */
-export const CONNECTION_STREAM_ID = 0n;
+const CONNECTION_STREAM_ID = 0n;
 
 /** A frame that breaks a framing rule of `validateFrame`. */
 export class FrameValidationError extends Error {
@@ -85,12 +85,12 @@ export class UnknownKindError extends FrameValidationError {
 }
 
 /** Reports whether the kind is a DataFrameKind of this schema version other than UNSPECIFIED. */
-export function isKnownKind(kind: number): boolean {
+function isKnownKind(kind: number): boolean {
   return kind >= DataFrameKind.RELAY_STREAM_OPEN && kind <= DataFrameKind.ERROR;
 }
 
 /** Reports whether the kind is sent only on stream_id 0 of a relay connection. */
-export function isConnectionKind(kind: number): boolean {
+function isConnectionKind(kind: number): boolean {
   return (
     kind === DataFrameKind.RELAY_KEEPALIVE ||
     kind === DataFrameKind.SUPPORTED_FRAME_KINDS

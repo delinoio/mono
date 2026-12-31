@@ -23,12 +23,12 @@ import type {
  */
 
 /** Largest encoding of an exec request's command, env and working directory. */
-export const MAX_EXEC_FIELDS_SIZE = 256 << 10;
+const MAX_EXEC_FIELDS_SIZE = 256 << 10;
 /** Longest sandbox TTL: 7 days. */
 export const MAX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_LABELS = 32;
-export const MAX_LABEL_KEY_SIZE = 63;
-export const MAX_LABEL_VALUE_SIZE = 255;
+const MAX_LABEL_KEY_SIZE = 63;
+const MAX_LABEL_VALUE_SIZE = 255;
 
 const utf8 = new TextEncoder();
 

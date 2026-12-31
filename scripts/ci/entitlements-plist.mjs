@@ -10,7 +10,7 @@
 // lists (`bplist00`) are rejected.
 
 // The entitlement that the signing job verifies on every signed executable.
-export const requiredEntitlement = "com.apple.security.virtualization";
+const requiredEntitlement = "com.apple.security.virtualization";
 
 const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 

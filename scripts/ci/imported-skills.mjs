@@ -104,7 +104,7 @@ const lockFields = [
 
 // The SHA-256 of the file content with CRLF line endings read as LF, so that a
 // checkout with `core.autocrlf` hashes like one without it.
-export function hashFile(path) {
+function hashFile(path) {
   const content = readFileSync(path);
   const normalized = Buffer.from(
     content.toString("latin1").replaceAll("\r\n", "\n"),

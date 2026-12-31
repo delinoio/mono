@@ -77,7 +77,7 @@ export class Trickle {
 /** Hangs until the request is aborted or the reader cancels. */
 export class Hang {}
 
-export type StreamStep =
+type StreamStep =
   Message | Sleep | Disconnect | Eof | Truncate | Trickle | Hang;
 
 export interface CallRecord {
@@ -89,7 +89,7 @@ export interface CallRecord {
   request: Message;
 }
 
-export interface CallContext {
+interface CallContext {
   headers: Headers;
   signal: AbortSignal;
   /** The number of earlier calls of this method. */
