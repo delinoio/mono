@@ -415,6 +415,29 @@ test("Advanced starts with empty filters when Usage is unfiltered", async () => 
   }
 });
 
+test("invalid Advanced JSON reports its error and keeps focus visible", async () => {
+  const fixture = openUsage([record("r1", "openai")]);
+  await screen.findByRole("region", { name: "Usage records table" });
+  fixture.reads.length = 0;
+
+  const dialog = openAdvanced();
+  const tags = dialog.getByLabelText<HTMLTextAreaElement>(
+    "Cost tags (JSON object) (optional)",
+  );
+  fireEvent.change(tags, { target: { value: "{" } });
+  const submit = dialog.getByRole<HTMLButtonElement>("button", {
+    name: "Group usage",
+  });
+  submit.focus();
+  fireEvent.click(submit);
+
+  expect(dialog.getByRole("alert").textContent).toBe(
+    "Check the JSON in Cost tags (JSON object).",
+  );
+  expect(document.activeElement).toBe(tags);
+  expect(fixture.reads).toEqual([]);
+});
+
 test.each(["From", "Until"])(
   "an incomplete %s filter keeps the applied report and sends no requests",
   async (label) => {
