@@ -20,7 +20,7 @@ import {
   type InterveneRequest,
   type SaveMemoryRequest,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
-import { afterEach, expect, test } from "@rstest/core";
+import { afterEach, expect, rs, test } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
@@ -1462,6 +1462,64 @@ test("keeps a session ID as text when the run lacks its organization", async () 
   });
   expect((await screen.findByText("session")).tagName).toBe("CODE");
   expect(screen.queryByText(/Open conversation/)).toBeNull();
+});
+
+test("updates an open attempt duration while unchanged polls keep the run waiting", async () => {
+  rs.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    const startedAt = 1_700_000_000_000;
+    rs.setSystemTime(startedAt + 449);
+    let calls = 0;
+    mount(<Timeline runId="run" />, {
+      getRun: () => {
+        calls += 1;
+        return {
+          run: {
+            organizationId: "org",
+            runId: "run",
+            status: Status.WAITING,
+            steps: [
+              {
+                stepId: "approval",
+                name: "Release",
+                kind: Kind.APPROVAL,
+                status: Status.WAITING,
+                attempts: [
+                  {
+                    attemptId: "attempt",
+                    startedAt: timestampFromMs(startedAt),
+                  },
+                ],
+              },
+            ],
+          },
+        };
+      },
+    });
+    await screen.findByText("Release");
+    expect(calls).toBe(1);
+    expect(document.querySelector(".attempt small")?.textContent).toContain(
+      "449 ms",
+    );
+
+    await act(async () => {
+      rs.advanceTimersByTime(2500);
+    });
+    await waitFor(() => expect(calls).toBe(2));
+    await act(async () => {
+      rs.advanceTimersByTime(2500);
+    });
+    await waitFor(() => expect(calls).toBe(3));
+    expect(document.querySelector(".attempt small")?.textContent).toContain(
+      "5,449 ms",
+    );
+
+    cleanup();
+    expect(rs.getTimerCount()).toBe(0);
+  } finally {
+    cleanup();
+    rs.useRealTimers();
+  }
 });
 
 test("retries only the paused instance of a repeated step, retaining its attempts and grouping siblings", async () => {
