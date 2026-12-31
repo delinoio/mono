@@ -181,8 +181,11 @@ export function Runs({
         )}
         {runId ? (
           <Timeline key={runId} runId={runId} visible={visible} />
+        ) : list.isPending ? (
+          <p role="status">{t("loading")}</p>
         ) : (
-          <p role="status">{t(list.isPending ? "loading" : "noRuns")}</p>
+          // A failed read has no result, so it is not an empty result.
+          list.isSuccess && <p role="status">{t("noRuns")}</p>
         )}
       </div>
     </div>
