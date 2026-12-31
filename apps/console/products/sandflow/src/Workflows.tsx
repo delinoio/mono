@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "@bufbuild/protobuf";
 import { Code } from "@connectrpc/connect";
-import { useInfiniteQuery, useMutation } from "@connectrpc/connect-query";
+import {
+  createConnectQueryKey,
+  useInfiniteQuery,
+  useMutation,
+  useTransport,
+} from "@connectrpc/connect-query";
 import {
   Mode,
   Vendor,
   WorkflowSchema,
   WorkflowService,
+  type ListWorkflowsResponse,
   type Workflow,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
+import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import {
   AlertDialog,
   AlertDialogActions,
@@ -105,12 +112,46 @@ export function Workflows({
   const { t } = useI18n();
   const compact = useCompactViewport();
   const nav = useAppShellNav();
+  const refresh = useRefresh();
+  const client = useQueryClient();
+  const transport = useTransport();
+  const listKey = createConnectQueryKey({
+    schema: methods.listWorkflows,
+    input: { pageToken: "" },
+    pageParamKey: pagination.pageParamKey,
+    cardinality: "infinite",
+    transport,
+  });
   const list = useInfiniteQuery(
     methods.listWorkflows,
     { pageToken: "" },
     pagination,
   );
   const [selected, select] = useState<Workflow>();
+  // A refresh can move the open workflow to a later page when another
+  // workflow arrives before it. Read the following pages until the open
+  // workflow is loaded again, so Edit reopens on its saved revision.
+  async function refreshSelected() {
+    await refresh();
+    const workflowId = selected?.workflowId;
+    if (!workflowId) return;
+    for (;;) {
+      const data =
+        client.getQueryData<InfiniteData<ListWorkflowsResponse>>(listKey);
+      if (
+        !data ||
+        data.pages.some((page) =>
+          page.workflows.some((workflow) => workflow.workflowId === workflowId),
+        )
+      )
+        return;
+      const last = data.pages.at(-1);
+      if (!last || !pagination.getNextPageParam(last, data.pages)) return;
+      const loaded = data.pages.length;
+      const result = await list.fetchNextPage();
+      if (result.isError || (result.data?.pages.length ?? 0) <= loaded) return;
+    }
+  }
   const [creating, setCreating] = useState(false);
   const [view, setView] = useState(View.Runs);
   // A new workflow whose row the library has not shown yet.
@@ -344,6 +385,7 @@ export function Workflows({
                       <Editor
                         initial={active}
                         saved={stored}
+                        reload={refreshSelected}
                         visible={visible}
                         organizationId={organizationId}
                       />
@@ -370,6 +412,7 @@ export function Workflows({
               <Card className="sandflow-panel">
                 <Editor
                   saved={created}
+                  reload={refreshSelected}
                   // Keep this editor, its draft and its messages if a later read
                   // finds a workflow. The first edit and a send both start a draft
                   // that only the owner may replace.
@@ -431,6 +474,7 @@ const sample = `export default async function workflow(input: unknown) {
 function Editor({
   initial,
   saved,
+  reload,
   drafting,
   organizationId,
   visible = true,
@@ -439,6 +483,7 @@ function Editor({
   organizationId: string;
   visible?: boolean;
   saved(workflow: Workflow): void;
+  reload(): Promise<void>;
   drafting?(): void;
 }) {
   const { t } = useI18n();
@@ -531,7 +576,7 @@ function Editor({
     onError: (error, request) => {
       // A conflict means that the cached revision is stale. Read the newer one,
       // so that the next editor starts from it.
-      if (error.code === Code.Aborted) return refresh();
+      if (error.code === Code.Aborted) return reload();
       if (request.workflow?.workflowId || storedNothing.has(error.code)) return;
       setUncertain(true);
       // Show the workflow if it was stored. Do not delay the warning for this.

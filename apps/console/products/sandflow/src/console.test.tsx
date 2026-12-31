@@ -797,6 +797,77 @@ test("reopens the editor on the current revision after a save conflict", async (
   await waitFor(() => expect(head.source).toBe("Fresh change"));
 });
 
+test("loads a conflicted workflow revision from the next page after a new workflow moves it there", async () => {
+  let stored = Array.from({ length: 20 }, (_, index) =>
+    savedWorkflow(`w${index + 1}`, `Workflow ${index + 1}`),
+  );
+  let target = stored[19];
+  let conflicted = false;
+  const pageTokens: string[] = [];
+  const revisions: number[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: ({ pageToken }) => {
+      pageTokens.push(pageToken);
+      const start = pageToken === "" ? 0 : 20;
+      return {
+        workflows: stored.slice(start, start + 20),
+        nextPageToken: pageToken === "" && stored.length > 20 ? "older" : "",
+      };
+    },
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      revisions.push(workflow.revision);
+      if (!conflicted) {
+        conflicted = true;
+        target = create(WorkflowSchema, {
+          ...target,
+          revision: 2,
+          name: "Workflow 20 renamed",
+          source: "Updated goal",
+        });
+        stored = [
+          savedWorkflow("newer", "Newer workflow"),
+          ...stored.slice(0, 19),
+          target,
+        ];
+        throw new ConnectError("workflow changed", Code.Aborted);
+      }
+      target = create(WorkflowSchema, {
+        ...workflow,
+        revision: workflow.revision + 1,
+      });
+      stored = [...stored.slice(0, 20), target];
+      return { workflow: target };
+    },
+  });
+  await screen.findByRole("heading", { name: "Workflow 1" });
+  fireEvent.click(screen.getByRole("button", { name: /Workflow 20/ }));
+  await screen.findByRole("heading", { name: "Workflow 20" });
+  tab(messages.edit);
+  enter(messages.goal, "Stale change");
+  tab(messages.save);
+  await screen.findByText(messages.saveConflict);
+  expect(
+    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).value,
+  ).toBe("Stale change");
+  // Leaving Edit discards the rejected draft and opens the refreshed revision
+  // that the newer workflow moved to the second page.
+  tab(messages.runs);
+  tab(messages.edit);
+  expect((screen.getByLabelText(messages.name) as HTMLInputElement).value).toBe(
+    "Workflow 20 renamed",
+  );
+  expect(pageTokens).toEqual(["", "", "older"]);
+  enter(messages.goal, "Fresh change");
+  tab(messages.save);
+  await waitFor(() => expect(revisions).toEqual([1, 2]));
+  await waitFor(() => expect(target.source).toBe("Fresh change"));
+});
+
 test("flags a draft that a newer revision made stale before another save", async () => {
   let head = create(WorkflowSchema, {
     workflowId: "one",
