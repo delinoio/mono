@@ -101,6 +101,7 @@ func init() {
 }
 
 func TestSecondInterruptEndsACommandThatIgnoresTheFirst(t *testing.T) {
+	t.Parallel()
 	runSecondInterruptTest(t, false, gateNone)
 }
 
@@ -108,6 +109,7 @@ func TestSecondInterruptEndsACommandThatIgnoresTheFirst(t *testing.T) {
 // ignored, as `nohup` or a shell trap does. The second interrupt must still end
 // the command, with exit status 130 because no default action applies.
 func TestSecondInterruptAfterInheritedIgnore(t *testing.T) {
+	t.Parallel()
 	runSecondInterruptTest(t, true, gateNone)
 }
 
@@ -115,12 +117,14 @@ func TestSecondInterruptAfterInheritedIgnore(t *testing.T) {
 // command stays blocked and run has not read the interrupt channel again since
 // the first interrupt. The signal must stay queued and end the process.
 func TestSecondInterruptBeforeRunReadsAgain(t *testing.T) {
+	t.Parallel()
 	runSecondInterruptTest(t, false, gateAfterCancel)
 }
 
 // TestSecondInterruptBeforeRunReadsAgainAfterInheritedIgnore is the same case
 // for a process that started with SIGINT ignored.
 func TestSecondInterruptBeforeRunReadsAgainAfterInheritedIgnore(t *testing.T) {
+	t.Parallel()
 	runSecondInterruptTest(t, true, gateAfterCancel)
 }
 
@@ -129,12 +133,14 @@ func TestSecondInterruptBeforeRunReadsAgainAfterInheritedIgnore(t *testing.T) {
 // queued, so that the first cancels the command and the second ends the
 // process.
 func TestSecondInterruptBeforeRunReadsTheFirst(t *testing.T) {
+	t.Parallel()
 	runSecondInterruptTest(t, false, gateBeforeFirstReceive)
 }
 
 // TestSecondInterruptBeforeRunReadsTheFirstAfterInheritedIgnore is the same
 // case for a process that started with SIGINT ignored.
 func TestSecondInterruptBeforeRunReadsTheFirstAfterInheritedIgnore(t *testing.T) {
+	t.Parallel()
 	runSecondInterruptTest(t, true, gateBeforeFirstReceive)
 }
 

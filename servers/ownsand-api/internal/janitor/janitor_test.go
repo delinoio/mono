@@ -52,6 +52,7 @@ func openInZone(t *testing.T, zone string) *db.DB {
 }
 
 func TestRetentionJobs(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -317,6 +318,7 @@ func TestRetentionCutoffsUseElapsedDurations(t *testing.T) {
 // control event only when it is older than the retention of 1 hour and the
 // lease holder has processed it (delivery ID up to its cursor).
 func TestControlEventsBoundByProcessedCursor(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -408,6 +410,7 @@ func TestControlEventsBoundByProcessedCursor(t *testing.T) {
 // exist first, then commits an event with an observable handler effect (a
 // connected agent receives a new configuration) and requires that effect.
 func TestControlEventsWiredToLeaseHolderCursor(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t)
 	ctx := context.Background()
 	org := env.NewOrg("alice")

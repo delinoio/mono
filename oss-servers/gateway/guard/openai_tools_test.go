@@ -8,6 +8,7 @@ import (
 )
 
 func TestOpenAIBuiltinToolPolicy(t *testing.T) {
+	t.Parallel()
 	for _, family := range []struct {
 		identity  string
 		spellings []string
@@ -69,6 +70,7 @@ func TestOpenAIBuiltinToolPolicy(t *testing.T) {
 }
 
 func TestOpenAIBuiltinAliasesPreserveOtherToolIdentities(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		payload, name, kind string
 		filter              func([]byte, ...Policy) ([]byte, []Event, error)
@@ -94,6 +96,7 @@ func TestOpenAIBuiltinAliasesPreserveOtherToolIdentities(t *testing.T) {
 }
 
 func TestOpenAIAllowedToolChoiceChecksEveryEntry(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{"tool_choice":{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"web_search_preview"},{"type":"web_search_preview"},{"type":"computer_use"}]}}`)
 	policy := Policy{
 		AllowNames: []string{"web_search", "web_search_preview", "computer"},
@@ -112,6 +115,7 @@ func TestOpenAIAllowedToolChoiceChecksEveryEntry(t *testing.T) {
 }
 
 func TestOpenAIChatAllowedToolChoiceChecksExactFunctionName(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","function":{"name":"web_search_preview"}}]}}}`)
 	out, events, err := Request(body, Policy{DenyNames: []string{"web_search_preview"}})
 	want := Event{Rule: "tool.deny_name", Tool: "web_search_preview", Outcome: "blocked"}
@@ -121,6 +125,7 @@ func TestOpenAIChatAllowedToolChoiceChecksExactFunctionName(t *testing.T) {
 }
 
 func TestOpenAIAllowedToolChoiceRequiresToolsArray(t *testing.T) {
+	t.Parallel()
 	policy := Policy{AllowTypes: []string{"allowed_tools"}}
 	for _, body := range []string{
 		`{"tool_choice":{"type":"allowed_tools","mode":"auto"}}`,

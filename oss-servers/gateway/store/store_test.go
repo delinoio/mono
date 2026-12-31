@@ -50,6 +50,7 @@ func TestRefuseLegacyInstallation(t *testing.T) {
 }
 
 func TestReplicas(t *testing.T) {
+	t.Parallel()
 	url := os.Getenv("DELINO_GATEWAY_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("requires isolated PostgreSQL")

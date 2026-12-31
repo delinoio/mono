@@ -57,6 +57,7 @@ func dirNames(t *testing.T, dir string) []string {
 }
 
 func TestNewRemovesAbandonedExecutableStaging(t *testing.T) {
+	t.Parallel()
 	exe, st := stagingFixture(t)
 	dir := filepath.Dir(exe)
 	staged := filepath.Join(dir, stagingStagedName)
@@ -102,6 +103,7 @@ func TestNewRemovesAbandonedExecutableStaging(t *testing.T) {
 }
 
 func TestNewKeepsUnrelatedExecutableDirectoryEntries(t *testing.T) {
+	t.Parallel()
 	exe, st := stagingFixture(t)
 	dir := filepath.Dir(exe)
 	files := map[string]string{
@@ -162,6 +164,7 @@ func TestNewKeepsUnrelatedExecutableDirectoryEntries(t *testing.T) {
 }
 
 func TestNewKeepsStagingWhileInstallationGuardIsHeld(t *testing.T) {
+	t.Parallel()
 	exe, st := stagingFixture(t)
 	dir := filepath.Dir(exe)
 	staged := filepath.Join(dir, stagingStagedName)
@@ -199,6 +202,7 @@ func TestNewKeepsStagingWhileInstallationGuardIsHeld(t *testing.T) {
 }
 
 func TestInstallHoldsGuardAndNewDoesNotRemoveItsStaging(t *testing.T) {
+	t.Parallel()
 	exe, st := stagingFixture(t)
 	dir := filepath.Dir(exe)
 	artifact := filepath.Join(t.TempDir(), "artifact")
@@ -240,6 +244,7 @@ func TestInstallHoldsGuardAndNewDoesNotRemoveItsStaging(t *testing.T) {
 }
 
 func TestStagingCleanupErrorsAreLoggedAndStartupContinues(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		installer func(dir string) ExecutableInstaller
@@ -291,6 +296,7 @@ func TestStagingCleanupErrorsAreLoggedAndStartupContinues(t *testing.T) {
 }
 
 func TestStagingCleanupIgnoresMissingDirectoryAndEmptyPath(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	ExecutableInstaller{Path: filepath.Join(t.TempDir(), "missing", stagingExeName)}.CleanupStaging(logger)
@@ -301,6 +307,7 @@ func TestStagingCleanupIgnoresMissingDirectoryAndEmptyPath(t *testing.T) {
 }
 
 func TestStagingCleanupSkipsWindows(t *testing.T) {
+	t.Parallel()
 	exe, _ := stagingFixture(t)
 	staged := filepath.Join(filepath.Dir(exe), stagingStagedName)
 	if err := os.WriteFile(staged, []byte("staged"), 0o755); err != nil {
@@ -315,6 +322,7 @@ func TestStagingCleanupSkipsWindows(t *testing.T) {
 // TestStagingCleanupLeavesEntryThatChangedAfterListing covers the window between the
 // listing and the removal: an entry that is no longer a regular file stays.
 func TestStagingCleanupLeavesEntryThatChangedAfterListing(t *testing.T) {
+	t.Parallel()
 	exe, _ := stagingFixture(t)
 	dir := filepath.Dir(exe)
 	staged := filepath.Join(dir, stagingStagedName)

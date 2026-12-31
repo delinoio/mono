@@ -50,7 +50,7 @@ func helperBuildRunners() []helperBuildRunner {
 // directory that recovery leaves behind, so a --guest-binary helper inside any
 // of them must stop both builds before staging changes. A helper in a sibling
 // directory stays usable.
-func TestReplacedImageProtectsGuestBinary(t *testing.T) {
+func TestReplacedImageProtectsGuestBinary(t *testing.T) { //nolint:paralleltest // Not parallel: t.Chdir changes the working directory.
 	const contents = "operator guest helper"
 	const stale = "stale staging marker"
 	for _, runner := range helperBuildRunners() {
@@ -156,6 +156,7 @@ func TestReplacedImageProtectsGuestBinary(t *testing.T) {
 // publishes a staged image over an installed image, its backup and a
 // recovery directory.
 func TestPublicationKeepsSiblingGuestBinary(t *testing.T) {
+	t.Parallel()
 	const contents = "operator guest helper"
 	root := t.TempDir()
 	dir := filepath.Join(root, images.WindowsDir)

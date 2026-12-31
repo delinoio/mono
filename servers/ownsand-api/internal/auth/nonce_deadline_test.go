@@ -9,6 +9,7 @@ import (
 
 // TestNonceExpiredDeadline checks that the expiry instant itself is expired.
 func TestNonceExpiredDeadline(t *testing.T) {
+	t.Parallel()
 	expiry := time.Unix(1_800_000_060, 0)
 	for _, tc := range []struct {
 		name string

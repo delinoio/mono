@@ -16,6 +16,7 @@ import (
 )
 
 func TestTTLExpiry(t *testing.T) {
+	t.Parallel()
 	e, ends := newTickEndEnv(t)
 	idle := e.create(10*time.Minute, time.Hour).GetSandboxId()
 	maxed := e.create(10*time.Minute, 20*time.Minute).GetSandboxId()
@@ -64,6 +65,7 @@ func TestTTLExpiry(t *testing.T) {
 }
 
 func TestTTLExpiryCancelsRunningCreate(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.rt.block = make(chan struct{})
 	e.rt.createStarted = make(chan struct{})
@@ -147,6 +149,7 @@ func (o *tickEndObserver) tick(e *env, id string, resend bool) int64 {
 // termination leaves the sandbox in DELETING and that a later Tick completes
 // the end exactly once.
 func TestTTLEndRetriesAfterStopFailure(t *testing.T) {
+	t.Parallel()
 	e, ends := newTickEndEnv(t)
 	id := e.create(10*time.Minute, time.Hour).GetSandboxId()
 	e.rt.mu.Lock()
@@ -206,6 +209,7 @@ func TestTTLEndRetriesAfterStopFailure(t *testing.T) {
 // DELETING keeps the selected TTL reason even if the idle deadline from
 // before the pause has also passed.
 func TestMaxTTLReasonSurvivesRetryOfPausedSandbox(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(10*time.Minute, time.Hour).GetSandboxId()
 	if en, err := e.m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: id}); err != nil || en.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
@@ -279,6 +283,7 @@ func (e *env) failCallerDelete(id string, pause bool) {
 // DELETED_BY_CALLER. The idle deadline from before the pause still makes the
 // retry due.
 func TestCallerDeleteRetryKeepsReasonWhenIdleDeadlinePassed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 24*time.Hour).GetSandboxId()
 	e.failCallerDelete(id, true)
@@ -300,6 +305,7 @@ func TestCallerDeleteRetryKeepsReasonWhenIdleDeadlinePassed(t *testing.T) {
 // TestCallerDeleteRetryKeepsReasonWhenMaxDeadlinePassed checks that the
 // recorded caller reason also wins over MAX_TTL_EXPIRED on a Tick retry.
 func TestCallerDeleteRetryKeepsReasonWhenMaxDeadlinePassed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(10*time.Minute, time.Hour).GetSandboxId()
 	e.failCallerDelete(id, true)
@@ -314,6 +320,7 @@ func TestCallerDeleteRetryKeepsReasonWhenMaxDeadlinePassed(t *testing.T) {
 // TestCallerDeleteRetryWaitsForDeadline checks that Tick waits for a TTL
 // deadline to retry a failed caller delete while its VM is still running.
 func TestCallerDeleteRetryWaitsForDeadline(t *testing.T) {
+	t.Parallel()
 	e, ends := newTickEndEnv(t)
 	id := e.create(time.Hour, 24*time.Hour).GetSandboxId()
 	e.failCallerDelete(id, false)
@@ -337,6 +344,7 @@ func TestCallerDeleteRetryWaitsForDeadline(t *testing.T) {
 // DELETED_BY_CALLER, also when the idle deadline or both deadlines passed
 // while the agent was stopped.
 func TestRestartKeepsCallerReasonOfDeletingSandbox(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		pause bool
@@ -369,6 +377,7 @@ func TestRestartKeepsCallerReasonOfDeletingSandbox(t *testing.T) {
 // reason when Tick retries it (see TestTTLEndRetriesAfterStopFailure and
 // TestMaxTTLReasonSurvivesRetryOfPausedSandbox for the Tick retry).
 func TestCallerDeleteEndsFailedTTLEnd(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(10*time.Minute, time.Hour).GetSandboxId()
 	e.rt.mu.Lock()
@@ -406,6 +415,7 @@ func TestCallerDeleteEndsFailedTTLEnd(t *testing.T) {
 // that a Tick after Close starts no end. Each sandbox has its own delete gate,
 // so a Close that waits for only one end cannot pass.
 func TestCloseWaitsForTTLEnds(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		releaseFirst int // index of the sandbox whose delete finishes first
@@ -509,6 +519,7 @@ func TestCloseWaitsForTTLEnds(t *testing.T) {
 }
 
 func TestEqualDeadlinesGiveMaxTTL(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	r := Record{State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, IdleDeadline: now, MaxDeadline: now}
 	if got := r.ttlReason(now); got != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED {
@@ -524,6 +535,7 @@ func TestEqualDeadlinesGiveMaxTTL(t *testing.T) {
 }
 
 func TestEndReasonAtKeepsRecordedReasonOfDeletingRecord(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	deleting := func(reason ownsandv1.SandboxEndReason, idle, max time.Time) Record {
 		return Record{State: ownsandv1.SandboxState_SANDBOX_STATE_DELETING, EndReason: reason, IdleDeadline: idle, MaxDeadline: max}
@@ -558,6 +570,7 @@ func TestEndReasonAtKeepsRecordedReasonOfDeletingRecord(t *testing.T) {
 // after the idle deadline elapsed does not renew it, while one before the
 // deadline does, and that a running exec or Touch (exec start/end) still renews.
 func TestTouchFileAfterIdleDeadline(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	t.Run("late file operation does not renew", func(t *testing.T) {
 		e := newEnv(t)

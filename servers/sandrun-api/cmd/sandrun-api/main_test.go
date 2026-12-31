@@ -379,6 +379,7 @@ func TestCanceledStartupReportsMetricsBindFailure(t *testing.T) {
 // (prior knowledge), which gRPC clients of the server streams need behind Caddy, and
 // that a cancelled context drains it.
 func TestServeH2CAndShutdown(t *testing.T) {
+	t.Parallel()
 	const (
 		requestTimeout = 5 * time.Second
 		drainTimeout   = time.Second
@@ -489,6 +490,7 @@ func (l *acceptFailureListener) Close() error {
 }
 
 func TestServeDrainsAfterPublicListenerFailure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		signalFirst  bool
@@ -662,6 +664,7 @@ func TestServeDrainsAfterPublicListenerFailure(t *testing.T) {
 // socket write that blocks: a server stream whose peer stopped reading
 // would otherwise keep its handler forever.
 func TestServerClosesConnectionWithBlockedWrites(t *testing.T) {
+	t.Parallel()
 	srv := newServer(http.NotFoundHandler(), slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	if srv.HTTP2 == nil || srv.HTTP2.WriteByteTimeout != writeByteTimeout || writeByteTimeout <= 0 {
 		t.Fatalf("HTTP2 config = %+v, want WriteByteTimeout %v", srv.HTTP2, writeByteTimeout)

@@ -39,6 +39,7 @@ func gitHubEnv(t *testing.T, keyPEM string) map[string]string {
 }
 
 func TestGitHubAppOffByDefault(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(lookup(baseEnv(t)))
 	if err != nil || cfg.GitHub != nil {
 		t.Fatalf("github = %+v, %v", cfg.GitHub, err)
@@ -46,6 +47,7 @@ func TestGitHubAppOffByDefault(t *testing.T) {
 }
 
 func TestGitHubAppOffIgnoresOrigins(t *testing.T) {
+	t.Parallel()
 	env := baseEnv(t)
 	env[EnvGitHubAPIOrigin] = "http://[::1]:65536"
 	env[EnvGitHubWebOrigin] = "http://[::1]:65536"
@@ -56,6 +58,7 @@ func TestGitHubAppOffIgnoresOrigins(t *testing.T) {
 }
 
 func TestGitHubApp(t *testing.T) {
+	t.Parallel()
 	keyPEM, key := testPEM(t, false)
 	cfg, err := Load(lookup(gitHubEnv(t, keyPEM)))
 	if err != nil {
@@ -78,6 +81,7 @@ func TestGitHubApp(t *testing.T) {
 }
 
 func TestGitHubAppWebhookSecretCountsCharacters(t *testing.T) {
+	t.Parallel()
 	keyPEM, _ := testPEM(t, false)
 	env := gitHubEnv(t, keyPEM)
 	secret := strings.Repeat("\u00e9", 16)
@@ -92,6 +96,7 @@ func TestGitHubAppWebhookSecretCountsCharacters(t *testing.T) {
 }
 
 func TestGitHubAppInvalid(t *testing.T) {
+	t.Parallel()
 	keyPEM, _ := testPEM(t, false)
 	for _, tc := range []struct{ name, value, want string }{
 		{EnvGitHubAppSlug, "", EnvGitHubAppSlug},

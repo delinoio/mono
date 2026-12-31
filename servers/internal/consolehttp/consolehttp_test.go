@@ -16,6 +16,7 @@ import (
 )
 
 func TestListeners(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	listen := func() net.Listener {
@@ -63,6 +64,7 @@ func TestListeners(t *testing.T) {
 }
 
 func TestCORS(t *testing.T) {
+	t.Parallel()
 	h := NewHandler([]string{"https://console.test"}, nil)
 	for _, origin := range []string{"https://console.test", "https://other.test"} {
 		r := httptest.NewRequest("OPTIONS", "/rpc", nil)

@@ -14,6 +14,7 @@ import (
 // TestConnSendRefusesEnvelopeWhenClosedDuringSend pauses a sender that saw an
 // open connection and closes the connection before the envelope is admitted.
 func TestConnSendRefusesEnvelopeWhenClosedDuringSend(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c := newTestConn(1, cancel)
@@ -45,6 +46,7 @@ func TestConnSendRefusesEnvelopeWhenClosedDuringSend(t *testing.T) {
 // queue does not grow after close returned, and that it holds exactly the
 // envelopes for which Send returned true.
 func TestConnSendConcurrentWithCloseAcceptsNothingAfterClosure(t *testing.T) {
+	t.Parallel()
 	const rounds, senders, sends = 200, 8, 4
 	env := heartbeatEnvelope()
 	for range rounds {

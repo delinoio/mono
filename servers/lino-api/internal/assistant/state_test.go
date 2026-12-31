@@ -13,6 +13,7 @@ import (
 )
 
 func TestConflictProposalQuietHoursAndOptOut(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.now = time.Date(2030, 7, 14, 14, 10, 0, 0, time.UTC)
 	settings := f.state.Settings
@@ -61,6 +62,7 @@ func TestConflictProposalQuietHoursAndOptOut(t *testing.T) {
 }
 
 func TestTurnLimitsIncludeDelegationAndResearch(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.state.Settings.DailyModelTurns = 1
 	f.state.Settings.Proactive = true
@@ -106,6 +108,7 @@ func TestTurnLimitsIncludeDelegationAndResearch(t *testing.T) {
 }
 
 func TestDeadlineWarningAndLocalRecurringReminders(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2030, 2, 2, 10, 5, 0, 0, time.UTC)
 	s := NewState()
 	if err := s.createTask(now, turn{}, result{Kind: monitor, Condition: "follow up", Deadline: now.Add(2 * time.Hour)}); err != nil {
@@ -141,6 +144,7 @@ func TestDeadlineWarningAndLocalRecurringReminders(t *testing.T) {
 }
 
 func TestTaskInterventionInvalidatesStaleTurn(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	s := &f.state
 	if err := s.createTask(f.now, turn{}, result{Kind: monitor, Condition: "old"}); err != nil {
@@ -182,6 +186,7 @@ func TestTaskInterventionInvalidatesStaleTurn(t *testing.T) {
 }
 
 func TestUntrustedResultsAreNotAuthority(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		op  operation
 		raw string
@@ -203,6 +208,7 @@ func TestUntrustedResultsAreNotAuthority(t *testing.T) {
 }
 
 func TestCorrectionAndDeletionInvalidateLinkedWork(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	s := &f.state
 	id := f.memory.evidence[0].ID
@@ -227,6 +233,7 @@ func TestCorrectionAndDeletionInvalidateLinkedWork(t *testing.T) {
 }
 
 func TestWorkspaceChangeRequiresConfirmation(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	if err := f.state.createTask(f.now, turn{}, result{Kind: monitor, Condition: "private watch"}); err != nil {
 		t.Fatal(err)
@@ -249,6 +256,7 @@ func TestWorkspaceChangeRequiresConfirmation(t *testing.T) {
 }
 
 func TestExpiredQueueRetainsPendingChat(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.message("a question")
 	f.crew.nextState = crew.SessionState_SESSION_STATE_QUEUED
@@ -272,6 +280,7 @@ func TestExpiredQueueRetainsPendingChat(t *testing.T) {
 }
 
 func TestPlanningCanStopAStalledSpecialist(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	for _, condition := range []string{"first", "second"} {
 		if err := f.state.createTask(f.now, turn{}, result{Kind: once, Condition: condition}); err != nil {
@@ -301,6 +310,7 @@ func TestPlanningCanStopAStalledSpecialist(t *testing.T) {
 }
 
 func TestSingleSlotPrioritizesDueMessageThenContinuesBackgroundWork(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.state.Settings.MaxConcurrent = 1
 	if err := f.state.createTask(f.now, turn{}, result{Kind: once, Condition: "investigate"}); err != nil {
@@ -324,6 +334,7 @@ func TestSingleSlotPrioritizesDueMessageThenContinuesBackgroundWork(t *testing.T
 }
 
 func TestBackgroundQueueLeavesRoomForMessage(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.state.Settings.Proactive = true
 	for range maxTurns {

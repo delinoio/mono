@@ -23,6 +23,7 @@ var environ = []string{
 }
 
 func TestClaudeEnvironment(t *testing.T) {
+	t.Parallel()
 	spec, _ := Lookup(sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE)
 	for kind, want := range map[sandcrewv1.VendorCredentialKind]string{
 		sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CLAUDE_OAUTH_TOKEN: "CLAUDE_CODE_OAUTH_TOKEN=secret",
@@ -40,6 +41,7 @@ func TestClaudeEnvironment(t *testing.T) {
 }
 
 func TestCodexEnvironment(t *testing.T) {
+	t.Parallel()
 	spec, _ := Lookup(sandcrewv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX)
 	state := filepath.Join("w", ".sandcrew")
 	launch, err := spec.Prepare(environ, Credential{Kind: sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_API_KEY, Value: "secret"}, state)
@@ -64,6 +66,7 @@ func TestCodexEnvironment(t *testing.T) {
 }
 
 func TestMissingCredentials(t *testing.T) {
+	t.Parallel()
 	claude, _ := Lookup(sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE)
 	codex, _ := Lookup(sandcrewv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX)
 	for name, check := range map[string]func() error{

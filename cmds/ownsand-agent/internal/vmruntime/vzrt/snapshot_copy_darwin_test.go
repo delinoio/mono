@@ -31,6 +31,7 @@ func (c *cancelStreamedCopy) Err() error {
 }
 
 func TestVirtualizationStreamedCopyStopsWhenCanceled(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "source"), filepath.Join(dir, "destination")
 	data := bytes.Repeat([]byte("disk image\n"), 1<<17)

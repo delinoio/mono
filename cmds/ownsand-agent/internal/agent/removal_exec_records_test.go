@@ -98,6 +98,7 @@ func expireExecRecords(clock *execRecordClock) {
 // cannot re-create execs.json after the device removal wiped the state
 // directory.
 func TestRemovalFencesExecRecordWrites(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	a, clock := newAgentWithExecRecordClock(t, cp, st, id)
@@ -125,6 +126,7 @@ func TestRemovalFencesExecRecordWrites(t *testing.T) {
 // TestFailedRemovalLiftsExecRecordFence checks that a removal that fails and
 // keeps the agent enrolled lets the exec retention persist again.
 func TestFailedRemovalLiftsExecRecordFence(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	a, clock := newAgentWithExecRecordClock(t, cp, st, id)

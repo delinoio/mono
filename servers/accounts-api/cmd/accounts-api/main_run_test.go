@@ -159,7 +159,7 @@ func serviceSSLMode(cfg *pgconn.Config) string {
 	}
 }
 
-func TestRunRejectsInvalidResourceValueBeforeStartup(t *testing.T) {
+func TestRunRejectsInvalidResourceValueBeforeStartup(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	originalLogger := slog.Default()
 	originalLogWriter, originalLogFlags := log.Writer(), log.Flags()
 	t.Cleanup(func() {
@@ -184,7 +184,7 @@ func TestRunRejectsInvalidResourceValueBeforeStartup(t *testing.T) {
 // TestRunFailsOnMetricsBindErrorBeforeStartingWorker verifies that a metrics
 // listener that cannot be bound fails run before the billing worker starts, so
 // no Paddle call can begin after run has returned.
-func TestRunFailsOnMetricsBindErrorBeforeStartingWorker(t *testing.T) {
+func TestRunFailsOnMetricsBindErrorBeforeStartingWorker(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes the process environment.
 	inheritedResources := map[string]string{
 		otelResourceAttributes: "invalid_fixture_attribute",
 		otelServiceName:        "inherited-accounts-test",
@@ -269,6 +269,7 @@ func assertRunMetricsBindError(t *testing.T) {
 }
 
 func TestMainExitDuringStartupMigration(t *testing.T) {
+	t.Parallel()
 	const childEnv = "ACCOUNTS_API_TEST_STARTUP_MIGRATION"
 	if os.Getenv(childEnv) == "1" {
 		main()
@@ -513,6 +514,7 @@ func signalWhenServing(ctx context.Context, addr string, timeout time.Duration, 
 }
 
 func TestMainExitLogs(t *testing.T) {
+	t.Parallel()
 	const childEnv = "ACCOUNTS_API_TEST_MAIN_EXIT_LOGS"
 	if os.Getenv(childEnv) == "1" {
 		main()

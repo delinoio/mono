@@ -51,6 +51,7 @@ func runPausedExec(t *testing.T, r *runner, onLine func(cancel context.CancelFun
 // TestExecReportsPausedSandbox checks that a wait for a paused sandbox prints
 // one line to standard error and changes nothing else.
 func TestExecReportsPausedSandbox(t *testing.T) {
+	t.Parallel()
 	for _, format := range []string{"text", "json"} {
 		t.Run(format, func(t *testing.T) {
 			r := newRunner(t)
@@ -79,6 +80,7 @@ func TestExecReportsPausedSandbox(t *testing.T) {
 }
 
 func TestExecInterruptedWhilePaused(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	res := runPausedExec(t, r, func(cancel context.CancelFunc) { cancel() },
 		"--no-color", "sandbox", "exec", r.f.sb, "--", "exit3")

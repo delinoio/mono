@@ -14,6 +14,7 @@ import (
 )
 
 func TestActingUserHeader(t *testing.T) {
+	t.Parallel()
 	token := logtojwt.Token{Subject: "machine", ClientID: "machine", Scopes: []string{auth.DelegatedScope}}
 	actor := caller{procedure: rpc.SessionServiceGetSessionProcedure}
 	for _, users := range [][]string{nil, {""}, {" "}, {"alice, bob"}, {"alice", "alice"}, {"a\nb"}, {"a\u0080b"}, {"a\xffb"}, {strings.Repeat("a", 129)}} {
@@ -27,6 +28,7 @@ func TestActingUserHeader(t *testing.T) {
 }
 
 func TestDelegatedProcedures(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		procedure          string
 		workflow, readOnly bool

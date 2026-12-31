@@ -96,6 +96,7 @@ func TestRunServersSkipsCanceledStartup(t *testing.T) {
 }
 
 func TestRunServersClosesActivePublicConnectionAtDrainDeadline(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		acceptErr    error
@@ -234,6 +235,7 @@ func (l *channelListener) Addr() net.Addr {
 }
 
 func TestRunServersWaitsForBillingWorker(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -346,6 +348,7 @@ func permanentAcceptMetrics(t *testing.T) func(context.Context) error {
 // metrics listener that fails after a successful bind stops the public server
 // without any signal or public listener failure and reports the original error.
 func TestRunServersShutsDownOnTerminalMetricsListenerError(t *testing.T) {
+	t.Parallel()
 	listener := newTestListener(t)
 	rig := startBackgroundRigWithListener(t, listener, permanentAcceptMetrics(t))
 
@@ -381,6 +384,7 @@ func newMetricsErrorGate(t *testing.T) (<-chan struct{}, func()) {
 // metrics listener error is not lost when the shutdown trigger fires first,
 // or at the same time, and runServers has already started the drain.
 func TestRunServersKeepsMetricsErrorWhenShutdownSignalRaces(t *testing.T) {
+	t.Parallel()
 	for i := 0; i < 20; i++ {
 		gate, release := newMetricsErrorGate(t)
 		rig := startBackgroundRig(t, func(context.Context) error {
@@ -410,6 +414,7 @@ func (l acceptSignalingListener) Accept() (net.Conn, error) {
 }
 
 func TestRunServersKeepsPermanentMetricsAcceptErrorDuringShutdown(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		publicErr error
@@ -471,6 +476,7 @@ func TestRunServersKeepsPermanentMetricsAcceptErrorDuringShutdown(t *testing.T) 
 // shutdown with a healthy metrics listener is not an error: the metrics
 // listener's http.ErrServerClosed outcome is filtered.
 func TestRunServersCleanShutdownWithMetricsReturnsNil(t *testing.T) {
+	t.Parallel()
 	listener := acceptSignalingListener{
 		Listener: newTestListener(t),
 		entered:  make(chan struct{}),
@@ -498,6 +504,7 @@ func TestRunServersCleanShutdownWithMetricsReturnsNil(t *testing.T) {
 // is what an empty METRICS_ADDR produces, starts no metrics task and still
 // shuts down cleanly.
 func TestRunServersWithoutMetricsListener(t *testing.T) {
+	t.Parallel()
 	rig := startBackgroundRig(t, nil)
 
 	rig.cancel()

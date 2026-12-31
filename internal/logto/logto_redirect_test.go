@@ -16,6 +16,7 @@ import (
 )
 
 func TestLogtoRedirectsStayOnTenantOrigin(t *testing.T) {
+	t.Parallel()
 	for _, client := range []struct {
 		name string
 		http *http.Client
@@ -133,6 +134,7 @@ func TestLogtoRedirectsStayOnTenantOrigin(t *testing.T) {
 }
 
 func TestLogtoRedirectKeepsCallerPolicy(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -249,6 +251,7 @@ func TestLogtoRedirectUseLastResponseKeepsChecks(t *testing.T) {
 }
 
 func TestLogtoRequestOrigin(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		tenant string
@@ -282,6 +285,7 @@ func TestLogtoRequestOrigin(t *testing.T) {
 }
 
 func TestLogtoRedirectChecksCallerRewrite(t *testing.T) {
+	t.Parallel()
 	requests := 0
 	caller := &http.Client{
 		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {

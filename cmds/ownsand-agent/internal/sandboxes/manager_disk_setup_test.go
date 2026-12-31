@@ -13,6 +13,7 @@ import (
 // TestDiskSetupCompleteSandboxIDs checks that a base-image create is listed
 // only after its runtime create returned, and only while it is still CREATING.
 func TestDiskSetupCompleteSandboxIDs(t *testing.T) {
+	t.Parallel()
 	const timeout = 5 * time.Second
 	e := newEnv(t)
 	e.rt.block = make(chan struct{})

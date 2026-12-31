@@ -145,7 +145,7 @@ func (f *memoryPauseFixture) requireDisk() {
 	}
 }
 
-func TestPauseToMemoryState(t *testing.T) {
+func TestPauseToMemoryState(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	f := newMemoryPauseFixture(t)
 	v := f.create()
 	info, err := f.pause(v)
@@ -173,7 +173,7 @@ func TestPauseToMemoryState(t *testing.T) {
 	f.requireComplete(true)
 }
 
-func TestPauseToMemoryStateSaveFailureResumesTheVM(t *testing.T) {
+func TestPauseToMemoryStateSaveFailureResumesTheVM(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	saveErr := &hcsError{op: "HcsSaveComputeSystem", hr: 0x80370105, waited: true}
 	t.Run("resumed", func(t *testing.T) {
 		f := newMemoryPauseFixture(t)
@@ -223,7 +223,7 @@ func TestPauseToMemoryStateSaveFailureResumesTheVM(t *testing.T) {
 	})
 }
 
-func TestPauseToMemoryStateFailureBeforeTheSave(t *testing.T) {
+func TestPauseToMemoryStateFailureBeforeTheSave(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	fail := errors.New("failed")
 	for _, tc := range []struct {
 		name  string
@@ -263,7 +263,7 @@ func TestPauseToMemoryStateFailureBeforeTheSave(t *testing.T) {
 
 // A saved state is complete only after the VM stopped, and a later pause
 // command finishes a pause whose stop was not confirmed.
-func TestPauseToMemoryStateUnconfirmedStop(t *testing.T) {
+func TestPauseToMemoryStateUnconfirmedStop(t *testing.T) { //nolint:paralleltest // Not parallel: replaces stopSystemTimeout.
 	shortStopTimeout(t)
 	f := newMemoryPauseFixture(t)
 	v := f.create()
@@ -287,7 +287,7 @@ func TestPauseToMemoryStateUnconfirmedStop(t *testing.T) {
 
 // A failed completion after the exit of the VM keeps the state, and a repeated
 // pause only completes it.
-func TestPauseToMemoryStateFailedCompletion(t *testing.T) {
+func TestPauseToMemoryStateFailedCompletion(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	f := newMemoryPauseFixture(t)
 	v := f.create()
 	record := filepath.Join(f.stateDir, savedStateRecordFile)
@@ -314,7 +314,7 @@ func TestPauseToMemoryStateFailedCompletion(t *testing.T) {
 	f.requireTracked(false)
 }
 
-func TestPauseToMemoryStateNeedsTheOption(t *testing.T) {
+func TestPauseToMemoryStateNeedsTheOption(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	f := newMemoryPauseFixture(t)
 	v := f.create()
 	if _, err := f.r.PauseToMemoryState(t.Context(), v, f.stateDir); !errors.Is(err, vmruntime.ErrUnsupported) {
@@ -323,7 +323,7 @@ func TestPauseToMemoryStateNeedsTheOption(t *testing.T) {
 	f.requireSteps()
 }
 
-func TestRestoreFromMemoryState(t *testing.T) {
+func TestRestoreFromMemoryState(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	for _, tc := range []struct {
 		name  string
 		state string
@@ -379,7 +379,7 @@ func TestRestoreFromMemoryState(t *testing.T) {
 	}
 }
 
-func TestRestoreFromMemoryStateFailure(t *testing.T) {
+func TestRestoreFromMemoryStateFailure(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	fail := errors.New("failed")
 	for _, tc := range []struct {
 		name  string
@@ -425,7 +425,7 @@ func TestRestoreFromMemoryStateFailure(t *testing.T) {
 	}
 }
 
-func TestRestoreFromMemoryStateRejectsWithoutAVM(t *testing.T) {
+func TestRestoreFromMemoryStateRejectsWithoutAVM(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	for _, tc := range []struct {
 		name  string
 		setup func(t *testing.T, f *memoryPauseFixture)
@@ -459,7 +459,7 @@ func TestRestoreFromMemoryStateRejectsWithoutAVM(t *testing.T) {
 	}
 }
 
-func TestSnapshotFromSavedState(t *testing.T) {
+func TestSnapshotFromSavedState(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	for _, tc := range []struct {
 		name  string
 		guest ownsandv1.GuestOs
@@ -503,7 +503,7 @@ func TestSnapshotFromSavedState(t *testing.T) {
 	})
 }
 
-func TestCapabilitiesReportMemoryStatePause(t *testing.T) {
+func TestCapabilitiesReportMemoryStatePause(t *testing.T) { //nolint:paralleltest // Not parallel: replaces processElevated.
 	loadErr := errors.New("no HcsSaveComputeSystem")
 	for _, tc := range []struct {
 		name     string
@@ -535,7 +535,7 @@ func TestCapabilitiesReportMemoryStatePause(t *testing.T) {
 
 // TestHCSRunTimeout checks the wait limit and the classification of the result
 // of a save and a start.
-func TestHCSRunTimeout(t *testing.T) {
+func TestHCSRunTimeout(t *testing.T) { //nolint:paralleltest // Not parallel: replaces nativeOperations.
 	const limit = 7 * time.Minute
 	for _, tc := range []struct {
 		name          string
@@ -579,6 +579,7 @@ func TestHCSRunTimeout(t *testing.T) {
 // TestCreateRuntimeStateFile calls the real HCS function, which needs no
 // elevated process. The created file is not a complete state on its own.
 func TestCreateRuntimeStateFile(t *testing.T) {
+	t.Parallel()
 	if err := hcsLoadMemoryState(); err != nil {
 		t.Skipf("no HCS memory state functions: %v", err)
 	}

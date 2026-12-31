@@ -150,6 +150,7 @@ func (f *signalFixture) drain(timeout time.Duration) error {
 // zombie, but a zombie holds no file descriptors, so the check does not depend
 // on reaping.
 func TestSignalStopsTheGroup(t *testing.T) {
+	t.Parallel()
 	f := startSignalFixture(t)
 	childPID := fixturePID(t, f)
 	if err := f.checkGroup(childPID); err != nil {
@@ -181,6 +182,7 @@ func fixturePID(t *testing.T, f *signalFixture) int {
 }
 
 func TestSignalNilProcess(t *testing.T) {
+	t.Parallel()
 	if err := Signal(nil, syscall.SIGTERM); err != nil {
 		t.Fatalf("Signal(nil) = %v", err)
 	}

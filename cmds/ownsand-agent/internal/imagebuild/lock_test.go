@@ -40,6 +40,7 @@ func lockTestLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Disc
 // that holds the lock of the image directory until its stdin closes or the
 // parent kills the process.
 func TestLockHolderHelper(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv(lockHelperEnv)
 	if dir == "" {
 		t.Skip("helper process of the multi-process lock tests")
@@ -217,6 +218,7 @@ func imageDir(t *testing.T, imagesDir string, os ownsandv1.GuestOs) string {
 // TestLockContenderHelper runs the contender in a separate process so the
 // parent can stop it even if acquiring the lock blocks.
 func TestLockContenderHelper(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv(lockContenderDirEnv)
 	if dir == "" {
 		t.Skip("helper process of the multi-process lock tests")
@@ -298,6 +300,7 @@ func runLockContender(t *testing.T, dir string, guest ownsandv1.GuestOs, guestBi
 }
 
 func TestBuildLockRefusesASecondProcessBeforeTouchingStaging(t *testing.T) {
+	t.Parallel()
 	dir := imageDir(t, t.TempDir(), ownsandv1.GuestOs_GUEST_OS_WINDOWS)
 	h := startLockHolder(t, dir)
 
@@ -320,6 +323,7 @@ func TestBuildLockRefusesASecondProcessBeforeTouchingStaging(t *testing.T) {
 }
 
 func TestBuildLockIsReleasedWhenTheHolderIsKilled(t *testing.T) {
+	t.Parallel()
 	imagesDir := t.TempDir()
 	dir := imageDir(t, imagesDir, ownsandv1.GuestOs_GUEST_OS_MACOS)
 	h := startLockHolder(t, dir)
@@ -338,6 +342,7 @@ func TestBuildLockIsReleasedWhenTheHolderIsKilled(t *testing.T) {
 }
 
 func TestBuildLockDistinctDestinationsDoNotContend(t *testing.T) {
+	t.Parallel()
 	imagesDir := t.TempDir()
 	macos := imageDir(t, imagesDir, ownsandv1.GuestOs_GUEST_OS_MACOS)
 	windows := imageDir(t, imagesDir, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
@@ -360,6 +365,7 @@ func TestBuildLockDistinctDestinationsDoNotContend(t *testing.T) {
 }
 
 func TestBuildLockSameProcessSecondHandleContends(t *testing.T) {
+	t.Parallel()
 	dir := imageDir(t, t.TempDir(), ownsandv1.GuestOs_GUEST_OS_WINDOWS)
 	first, err := acquireBuildLock(dir, lockTestLogger())
 	if err != nil {
@@ -394,6 +400,7 @@ func TestBuildLockSameProcessSecondHandleContends(t *testing.T) {
 }
 
 func TestWithBuildLockReleasesAfterAFailedBuild(t *testing.T) {
+	t.Parallel()
 	dir := imageDir(t, t.TempDir(), ownsandv1.GuestOs_GUEST_OS_MACOS)
 	boom := errors.New("boom")
 	if err := withBuildLock(dir, lockTestLogger(), func() error { return boom }); !errors.Is(err, boom) {
@@ -431,6 +438,7 @@ func fakeGuestBinary(t *testing.T, guest ownsandv1.GuestOs) string {
 // TestBuildRefusesWhileAnotherProcessBuilds checks that a build rejects an
 // unsupported host before it checks the destination lock for contention.
 func TestBuildRefusesWhileAnotherProcessBuilds(t *testing.T) {
+	t.Parallel()
 	macOS := ownsandv1.GuestOs_GUEST_OS_MACOS
 	windows := ownsandv1.GuestOs_GUEST_OS_WINDOWS
 	universal := fatMachO(

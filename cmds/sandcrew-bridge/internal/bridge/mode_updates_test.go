@@ -11,6 +11,7 @@ import (
 )
 
 func TestModeAndConfigOptionChanges(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.agent.incompleteReplyMode = "acceptEdits"
 	h.agent.modes = append(h.agent.modes, "acceptEdits")
@@ -153,6 +154,7 @@ func TestConfigOptionUpdatesPreserveOptionsWhenMalformed(t *testing.T) {
 }
 
 func TestRejectedPermissionModeSwitchKeepsTheMode(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.agent.rejectModes = []string{"default"}
 	h.run()
@@ -220,6 +222,7 @@ func TestStartPublishesMatchingAdvertisedModeOnce(t *testing.T) {
 }
 
 func TestStartConfigModeAndOptions(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, func(_ *harness, start *sandcrewv1.BridgeStartConfig) {
 		start.ModeId = "plan"
 		start.ConfigOptions = []*sandcrewv1.ConfigOptionSelection{

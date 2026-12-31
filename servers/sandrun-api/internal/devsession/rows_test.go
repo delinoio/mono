@@ -93,6 +93,7 @@ func (r *sessionRows) Err() error {
 var errSessionRows = errors.New("dev session row iteration failed")
 
 func TestDevSessionCompleteRows(t *testing.T) {
+	t.Parallel()
 	h := &Handler{}
 	t.Run("runner iteration fails", func(t *testing.T) {
 		// The profile rows are healthy, so only the runner Err check can fail.
@@ -138,6 +139,7 @@ func TestDevSessionCompleteRows(t *testing.T) {
 }
 
 func TestDevSessionListRequestRowError(t *testing.T) {
+	t.Parallel()
 	t.Run("iteration fails", func(t *testing.T) {
 		q := sessionQuery{rows: &sessionRows{iteration: errSessionRows}}
 		requests, err := listRequests(t.Context(), q, "org", api.AfterKey(""), "", "", nil, 10, sessionScope{})
@@ -170,6 +172,7 @@ func TestDevSessionListRequestRowError(t *testing.T) {
 }
 
 func TestDevSessionMembershipEndTxRowError(t *testing.T) {
+	t.Parallel()
 	// Include an open session. An incomplete read must return before the
 	// hook uses the work engine to end any session.
 	tx := sessionTx{rows: &sessionRows{remaining: 1, iteration: errSessionRows, scan: func(dest []any) error {
@@ -182,6 +185,7 @@ func TestDevSessionMembershipEndTxRowError(t *testing.T) {
 }
 
 func TestDevSessionMemberCleanupRunnerRows(t *testing.T) {
+	t.Parallel()
 	scanErr := errors.New("runner ID scan failed")
 	for _, tc := range []struct {
 		name      string

@@ -20,6 +20,7 @@ import (
 )
 
 func TestPrepare(t *testing.T) {
+	t.Parallel()
 	for _, in := range []Input{
 		{Text: "missing key"},
 		{RequestID: "empty", Text: " "},
@@ -54,6 +55,7 @@ func TestPrepare(t *testing.T) {
 }
 
 func TestDecodeLink(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ link, want string }{
 		{"", ""},
 		{"a+b%20c%2B%2f?q=%EC%98%A4", "a b c+/?q=오"},
@@ -69,6 +71,7 @@ func TestDecodeLink(t *testing.T) {
 }
 
 func TestClues(t *testing.T) {
+	t.Parallel()
 	for input, want := range map[string][]string{
 		"  ": nil, "%_": {"%_"},
 		"Rust로 만든 데이터베이스 Rust":         {"rust", "로", "만든", "데이터베이스"},
@@ -112,6 +115,7 @@ func mustSave(t *testing.T, s *Store, owner string, in Input) Evidence {
 }
 
 func TestRecallAndProvenance(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s := newStore(t)
 	in := Input{RequestID: "earlier", Text: "Kyoto ryokan 220000", URL: "https://example.org/ryokan", Name: "plan.md", Content: []byte("Spring day one. Breakfast at the inn.")}
@@ -162,6 +166,7 @@ func TestRecallAndProvenance(t *testing.T) {
 }
 
 func TestIsolationAndDeletion(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s := newStore(t)
 	in := Input{RequestID: "repeated", Text: "Old quote", Name: "room.jpg", Content: []byte{9, 0, 8}}
@@ -215,6 +220,7 @@ func TestIsolationAndDeletion(t *testing.T) {
 }
 
 func TestConcurrentGeneratedFile(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testPool(t)
 	s := New(pool)
@@ -243,6 +249,7 @@ func TestConcurrentGeneratedFile(t *testing.T) {
 }
 
 func TestReciprocalLinkLimit(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s := newStore(t)
 	main := mustSave(t, s, "owner", Input{RequestID: "main", Text: "main"})
@@ -266,6 +273,7 @@ func TestReciprocalLinkLimit(t *testing.T) {
 }
 
 func TestGeneratedSourcesAndUnlinkRetry(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s := newStore(t)
 	a := mustSave(t, s, "owner", Input{RequestID: "a", Text: "Kyoto ryokan"})
@@ -299,6 +307,7 @@ func TestGeneratedSourcesAndUnlinkRetry(t *testing.T) {
 }
 
 func TestDesktopEvidenceAndTransaction(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testPool(t)
 	s := New(pool)
@@ -337,6 +346,7 @@ func TestDesktopEvidenceAndTransaction(t *testing.T) {
 }
 
 func TestUndecodableLinkRecall(t *testing.T) {
+	t.Parallel()
 	s := newStore(t)
 	const link = "https://example.org/watch?v=1&title=%EC%98%A4%EC%82%AC%EC%B9%B4"
 	// Each owner holds one memory, so a result can only come from its own link.

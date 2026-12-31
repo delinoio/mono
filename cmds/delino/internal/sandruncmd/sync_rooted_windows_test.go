@@ -18,6 +18,7 @@ import (
 // opened, which shows where the command anchored the argument. The check runs
 // before any guest command, so the POSIX-only fake guest is not involved.
 func TestSessionSyncAnchorsRootedPathToDriveRoot(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.env[EnvOrganization] = f.org
 	f.env[EnvAPIKey] = f.srv.APIKey

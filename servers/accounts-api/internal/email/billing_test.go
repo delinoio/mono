@@ -8,6 +8,7 @@ import (
 )
 
 func TestNoticeMessage(t *testing.T) {
+	t.Parallel()
 	msg, err := NoticeMessage(Notice{
 		Kind:               KindLowBalance,
 		BillingAccountID:   "acct-1",

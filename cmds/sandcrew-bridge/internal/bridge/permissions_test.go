@@ -21,6 +21,7 @@ import (
 )
 
 func TestAutoApproveAnswersAndRecordsPermissionRequests(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.run()
 	idle := h.waitIdle()
@@ -60,6 +61,7 @@ func TestAutoApproveAnswersAndRecordsPermissionRequests(t *testing.T) {
 }
 
 func TestAutoApproveSendsEmptyPermissionOptionID(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.run()
 	idle := h.waitIdle()
@@ -108,6 +110,7 @@ func TestAutoApproveSendsEmptyPermissionOptionID(t *testing.T) {
 // pending request and publishes no permission event, so the turn does not wait
 // on a request that nobody can answer. A valid request after it works as usual.
 func TestMalformedPermissionRequestsAreRejectedWithoutPendingState(t *testing.T) {
+	t.Parallel()
 	for name, mode := range map[string]harnessOption{"auto-approve": nil, "ask": askMode} {
 		t.Run(name, func(t *testing.T) {
 			var options []harnessOption
@@ -171,6 +174,7 @@ func TestMalformedPermissionRequestsAreRejectedWithoutPendingState(t *testing.T)
 // error invalid params, with no pending request and no event. Messages for the
 // established session after them work as usual.
 func TestMessagesOfAnotherSessionAreDropped(t *testing.T) {
+	t.Parallel()
 	for name, mode := range map[string]harnessOption{"auto-approve": nil, "ask": askMode} {
 		t.Run(name, func(t *testing.T) {
 			var options []harnessOption
@@ -229,6 +233,7 @@ func askMode(_ *harness, start *sandcrewv1.BridgeStartConfig) {
 }
 
 func TestAskModeForwardsPermissionRequests(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, askMode)
 	h.run()
 	idle := h.waitIdle()
@@ -284,6 +289,7 @@ func TestAskModeForwardsPermissionRequests(t *testing.T) {
 }
 
 func TestBridgeAnswersPermissionsWhenTheAgentHasNoModes(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.agent.withoutModes = true
 	h.run()

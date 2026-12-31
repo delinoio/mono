@@ -12,6 +12,7 @@ import (
 )
 
 func TestWaitExitRetriesInconclusiveStatus(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -82,6 +83,7 @@ func TestWaitExitRetriesInconclusiveStatus(t *testing.T) {
 }
 
 func TestWaitExitStopsAfterTerminalSignal(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"callback only", "in-flight query", "retry delay"} {
 		for _, outcome := range []string{"callback", "handle closure", "cancellation"} {
 			t.Run(phase+"/"+outcome, func(t *testing.T) {
@@ -145,6 +147,7 @@ func TestWaitExitStopsAfterTerminalSignal(t *testing.T) {
 }
 
 func TestWatchExitConfirmsExitAfterDisconnect(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		confirmed  bool
@@ -195,6 +198,7 @@ func TestWatchExitConfirmsExitAfterDisconnect(t *testing.T) {
 }
 
 func TestWatchExitReleasedByCancellationWithoutDisconnect(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		s := newSystemExit("vm-id", func(string, time.Time) (bool, error) {

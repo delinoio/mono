@@ -46,6 +46,7 @@ func TestInitRPCPort(t *testing.T) {
 }
 
 func TestInitRetainsVsockListeners(t *testing.T) {
+	t.Parallel()
 	const (
 		fixture = "OWNSAND_GUEST_TEST_INIT_VSOCK"
 		runFlag = "-test.run=^TestInitRetainsVsockListeners$"
@@ -108,7 +109,7 @@ func TestInitRetainsVsockListeners(t *testing.T) {
 	}
 }
 
-func TestStandaloneGuestBindsVsock(t *testing.T) {
+func TestStandaloneGuestBindsVsock(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes the process environment.
 	probe := reserveInitFixtureVsock(t)
 	port := initFixtureVsockPort(t, probe)
 	probe.Close()
@@ -199,6 +200,7 @@ func checkInitChildListeners(t *testing.T, child initChildConfig, rpcPort, tunne
 }
 
 func TestDefaultLinuxGuestHome(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		home string
@@ -217,6 +219,7 @@ func TestDefaultLinuxGuestHome(t *testing.T) {
 }
 
 func TestWaitInitHelperReleasesPidfd(t *testing.T) {
+	t.Parallel()
 	const subprocess = "OWNSAND_GUEST_TEST_INIT_PIDFD"
 	if os.Getenv(subprocess) != "1" {
 		// Wait4(-1) must run outside the main test process so it cannot
@@ -398,6 +401,7 @@ func runInitSupervisorFixture(t *testing.T, dir string) {
 // reaps an adopted orphan during the retry delay while every start fails, and
 // that it still reaps a helper that exits and restarts.
 func TestSuperviseHelperReapsOrphansWhileStartFails(t *testing.T) {
+	t.Parallel()
 	const subprocess = "OWNSAND_GUEST_TEST_INIT_REAP"
 	if os.Getenv(subprocess) != "1" {
 		// Wait4(-1) must run outside the main test process so it cannot

@@ -118,6 +118,7 @@ func copyEnlargedDisk(ctx context.Context, src, dst string, size int64, cloneFil
 }
 
 func TestCopyEnlargedDiskKeepsSource(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		cloneFile func(string, string, int) error
@@ -145,6 +146,7 @@ func TestCopyEnlargedDiskKeepsSource(t *testing.T) {
 }
 
 func TestVirtualizationRejectsUndersizedSparseBaseDisk(t *testing.T) {
+	t.Parallel()
 	for _, tc := range baseDiskCases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -225,6 +227,7 @@ func TestVirtualizationRejectsUndersizedSparseBaseDisk(t *testing.T) {
 }
 
 func TestVirtualizationBaseImageDiskCapacity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range baseDiskCases {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := vzrt.Options{Kernel: os.Getenv(envKernel), Rootfs: os.Getenv(envRootfs)}

@@ -26,6 +26,7 @@ func loadAgent(t *testing.T, st *store.Store) *store.AgentState {
 // A verified manifest decision is saved as one unit: the checkpoint and the
 // running-version decision agree in the store and after a restart.
 func TestManifestCheckpointAndRevocationAgree(t *testing.T) {
+	t.Parallel()
 	revoking := newRelease(t, nil)
 	clearing := newRelease(t, func(m *Manifest, _ *[]byte) {
 		m.Sequence = 2
@@ -72,6 +73,7 @@ func TestManifestCheckpointAndRevocationAgree(t *testing.T) {
 }
 
 func TestManifestReconcilesSavedRevocationOfPreviousVersion(t *testing.T) {
+	t.Parallel()
 	const previous, running, next = "0.9.0", "1.1.0", "1.2.0"
 	writeFailure := errors.New("could not write agent.json")
 	for _, tc := range []struct {
@@ -173,6 +175,7 @@ func TestManifestReconcilesSavedRevocationOfPreviousVersion(t *testing.T) {
 // still advances the checkpoint, but it cannot save a running-version decision
 // or close the create gate that the newer command left open.
 func TestSupersededCommandCannotOverwriteDecision(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	busy := &atomic.Bool{}
 	busy.Store(true)
@@ -205,6 +208,7 @@ func TestSupersededCommandCannotOverwriteDecision(t *testing.T) {
 
 // Rejected manifests never touch a saved running-version decision.
 func TestRejectedManifestKeepsSavedRevocation(t *testing.T) {
+	t.Parallel()
 	revoking := newRelease(t, nil)
 	older := newRelease(t, func(m *Manifest, _ *[]byte) { m.Sequence = 0; m.RevokedVersions = nil })
 	u, _, _ := newUpdater(t, revoking, "0.9.0", &atomic.Bool{}, revoking.pub, older.pub)
@@ -247,6 +251,7 @@ func recordAgentWrites(t *testing.T, st *store.Store) *[]store.AgentState {
 // exactly one attempt saves the sequence, the digest, the revoked version and
 // the recovery target, and the store rejects any other attempt.
 func TestCheckpointAndRevocationAreOneAgentWrite(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	u, _, _ := newUpdater(t, r, "0.9.0", &atomic.Bool{})
 	attempts := recordAgentWrites(t, u.opts.Store)
@@ -270,6 +275,7 @@ func TestCheckpointAndRevocationAreOneAgentWrite(t *testing.T) {
 // A rejected combined write saves neither part and still closes the create
 // gate for the running process.
 func TestCombinedWriteFailureSavesNothingAndClosesGate(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	u, _, _ := newUpdater(t, r, "0.9.0", &atomic.Bool{})
 	sentinel := errors.New("injected agent.json write failure")

@@ -18,6 +18,7 @@ import (
 )
 
 func TestPersonalAPIKeyLifecycle(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t, withFakeDevSessions())
 	ctx := context.Background()
 	org := env.NewOrg("alice")
@@ -138,6 +139,7 @@ func TestPersonalAPIKeyLifecycle(t *testing.T) {
 }
 
 func TestPersonalAPIKeyExpiry(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t, withFakeDevSessions())
 	ctx := context.Background()
 	org := env.NewOrg("alice")
@@ -158,6 +160,7 @@ func TestPersonalAPIKeyExpiry(t *testing.T) {
 }
 
 func TestCreateApiKeyExpiryStoragePrecision(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		expiry     time.Duration
@@ -199,6 +202,7 @@ func TestCreateApiKeyExpiryStoragePrecision(t *testing.T) {
 }
 
 func TestCreateApiKeyChecksExpiryAfterLockWait(t *testing.T) {
+	t.Parallel()
 	for _, lock := range []struct {
 		name        string
 		hold        func(*testing.T, *testenv.Env, testenv.Org) heldTx
@@ -296,6 +300,7 @@ func wantAPIKeyCreationWrites(t *testing.T, env *testenv.Env, org testenv.Org, w
 // user's current membership: a demoted or removed user's key has no more
 // access than the user.
 func TestPersonalAPIKeyFollowsMembership(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t, withFakeDevSessions())
 	ctx := context.Background()
 	org := env.NewOrg("alice")
@@ -324,6 +329,7 @@ func TestPersonalAPIKeyFollowsMembership(t *testing.T) {
 // recently must not hold its own full-minute reservation. The next write is
 // due one interval after the stored write.
 func TestAPIKeyUseFollowsWriteOfAnotherInstance(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t, withFakeDevSessions())
 	replica := env.NewReplica(t, withFakeDevSessions())
 	ctx := context.Background()
@@ -370,6 +376,7 @@ func TestAPIKeyUseFollowsWriteOfAnotherInstance(t *testing.T) {
 // wait. Otherwise it keeps its own reservation and skips a write that is due
 // one interval after the stored write.
 func TestAPIKeyUseFollowsOverlappingWriteOfAnotherInstance(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t, withFakeDevSessions())
 	replica := env.NewReplica(t, withFakeDevSessions())
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -426,6 +433,7 @@ func TestAPIKeyUseFollowsOverlappingWriteOfAnotherInstance(t *testing.T) {
 // A key creation that passed Authorize before a membership removal committed
 // must not leave an unrevoked key behind.
 func TestCreateApiKeyAfterConcurrentRemoval(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()

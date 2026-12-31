@@ -176,6 +176,7 @@ const (
 )
 
 func TestProtocolErrors(t *testing.T) {
+	t.Parallel()
 	c := connect(t, Policy{})
 	c.send(`{"id":"1","listAgents":{}}`)
 	c.expectError("1", invalidRequest)
@@ -209,6 +210,7 @@ func TestProtocolErrors(t *testing.T) {
 }
 
 func TestRequestIDLimit(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	policy, err := NewPolicy([]string{directory}, false)
 	if err != nil {
@@ -246,6 +248,7 @@ func TestRequestIDLimit(t *testing.T) {
 }
 
 func TestLoginExcludesSecondLogin(t *testing.T) {
+	t.Parallel()
 	c := connect(t, Policy{}).hello()
 	c.send(`{"id":"1","login":{"agent":"AGENT_CODEX","method":"LOGIN_METHOD_BROWSER"}}`)
 	if got := c.receive(); got.GetRequestId() != "1" || got.GetLoginProgress().GetBrowser().GetUrl() == "" {
@@ -309,6 +312,7 @@ func (g *finalLogGate) Handle(_ context.Context, record slog.Record) error {
 }
 
 func TestRequestIDReservedUntilFinalMessage(t *testing.T) {
+	t.Parallel()
 	const list = `{"id":"1","listAgents":{}}`
 	for _, tc := range []struct {
 		name     string
@@ -370,6 +374,7 @@ func TestRequestIDReservedUntilFinalMessage(t *testing.T) {
 }
 
 func TestAcceptedCancellationEndsAsCancelled(t *testing.T) {
+	t.Parallel()
 	c := connect(t, Policy{}).hello()
 	c.driver.page = "late"
 	c.send(`{"id":"1","login":{"agent":"AGENT_CODEX"}}`)
@@ -383,6 +388,7 @@ func TestAcceptedCancellationEndsAsCancelled(t *testing.T) {
 }
 
 func TestTextOfAgentsFitsInMessages(t *testing.T) {
+	t.Parallel()
 	c := connect(t, Policy{}).hello()
 	c.driver.account = &byoav1.Account{DisplayName: "a\xffb", PlanName: "x" + strings.Repeat("ä", maximumLine)}
 	c.send(`{"id":"1","listAgents":{}}`)
@@ -398,6 +404,7 @@ func TestTextOfAgentsFitsInMessages(t *testing.T) {
 }
 
 func TestLogHoldsNoPrivateText(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	policy, err := NewPolicy([]string{directory}, false)
 	if err != nil {
@@ -449,6 +456,7 @@ func startRun(id, directory, mode, prompt, session string) string {
 }
 
 func TestReportedSessionIDContinuesTheSession(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	policy, err := NewPolicy([]string{directory}, false)
 	if err != nil {
@@ -488,6 +496,7 @@ func TestReportedSessionIDContinuesTheSession(t *testing.T) {
 }
 
 func TestMalformedSessionAndModel(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	policy, err := NewPolicy([]string{directory}, false)
 	if err != nil {
@@ -517,6 +526,7 @@ func TestMalformedSessionAndModel(t *testing.T) {
 }
 
 func TestRunPolicy(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	permitted, outside := filepath.Join(root, "work"), filepath.Join(root, "work-other")
 	inside := filepath.Join(permitted, "a")
@@ -567,6 +577,7 @@ func TestRunPolicy(t *testing.T) {
 }
 
 func TestNoPermittedDirectoryPermitsNoRun(t *testing.T) {
+	t.Parallel()
 	c := connect(t, Policy{}).hello()
 	c.send(startRun("r", t.TempDir(), "ASK", "x", ""))
 	c.expectError("r", byoav1.ErrorCode_ERROR_CODE_DIRECTORY_NOT_ALLOWED)
@@ -575,6 +586,7 @@ func TestNoPermittedDirectoryPermitsNoRun(t *testing.T) {
 }
 
 func TestRunPolicyPermittedDirectoryWithTrailingSeparator(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	permitted := filepath.Join(root, "work")
 	child := filepath.Join(permitted, "child")
@@ -601,6 +613,7 @@ func TestRunPolicyPermittedDirectoryWithTrailingSeparator(t *testing.T) {
 }
 
 func TestEmptyPolicySkipsDirectoryResolution(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "missing")
 	_, err := (Policy{}).requestDirectory(path, func(string) (resolvedDirectory, error) {
 		t.Fatal("empty policy called the resolver")
@@ -612,6 +625,7 @@ func TestEmptyPolicySkipsDirectoryResolution(t *testing.T) {
 }
 
 func TestRunDirectoryAuthorizesCanonicalPath(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	permitted := filepath.Join(root, "work")
 	alias := filepath.Join(permitted, "alias")
@@ -639,6 +653,7 @@ func TestRunDirectoryAuthorizesCanonicalPath(t *testing.T) {
 }
 
 func TestRunPolicyReturnsSameErrorForPathsOutsidePolicy(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	permitted := filepath.Join(root, "work")
 	if err := os.Mkdir(permitted, 0o755); err != nil {
@@ -671,6 +686,7 @@ func TestRunPolicyReturnsSameErrorForPathsOutsidePolicy(t *testing.T) {
 }
 
 func TestRunPolicyAcceptsSymlinkAlias(t *testing.T) {
+	t.Parallel()
 	// A temporary directory can have a symlinked ancestor. Use the resolved
 	// target to test the path stored in the policy alongside the configured link.
 	permitted, err := filepath.EvalSymlinks(t.TempDir())
@@ -706,6 +722,7 @@ func TestRunPolicyAcceptsSymlinkAlias(t *testing.T) {
 }
 
 func TestRunAnswerAndSessions(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	policy, err := NewPolicy([]string{directory}, true)
 	if err != nil {
@@ -746,6 +763,7 @@ func TestRunAnswerAndSessions(t *testing.T) {
 }
 
 func TestEndOfInputStopsEverything(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	policy, err := NewPolicy([]string{directory}, false)
 	if err != nil {
@@ -767,6 +785,7 @@ func TestEndOfInputStopsEverything(t *testing.T) {
 }
 
 func TestOverdueStop(t *testing.T) {
+	t.Parallel()
 	for closing, want := range map[time.Duration]bool{time.Second: false, time.Hour: true} {
 		synctest.Test(t, func(t *testing.T) {
 			var overdue atomic.Bool
@@ -804,6 +823,7 @@ func (l blockedLog) Handle(context.Context, slog.Record) error {
 }
 
 func TestBlockedLogDoesNotHideAnOverdueStop(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		released := make(chan struct{})
 		started := time.Now()
@@ -820,6 +840,7 @@ func TestBlockedLogDoesNotHideAnOverdueStop(t *testing.T) {
 }
 
 func TestCancellationIsAnError(t *testing.T) {
+	t.Parallel()
 	input, open := io.Pipe()
 	defer open.Close()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -840,6 +861,7 @@ func (w blockedWriter) Write([]byte) (int, error) {
 }
 
 func TestBlockedClientDoesNotKeepTheServer(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	policy, err := NewPolicy([]string{directory}, false)
 	if err != nil {
@@ -874,6 +896,7 @@ func TestBlockedClientDoesNotKeepTheServer(t *testing.T) {
 }
 
 func TestNewPolicyRejectsInvalidDirectories(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)

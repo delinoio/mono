@@ -12,7 +12,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/releasekeys"
 )
 
-func TestSignLinuxImage(t *testing.T) {
+func TestSignLinuxImage(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	f := newFixture(t)
 	for _, name := range []string{"vmlinux.gz", "rootfs.ext4.gz"} {
 		file, err := os.Create(filepath.Join(f.dir, name))

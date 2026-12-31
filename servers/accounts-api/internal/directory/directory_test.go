@@ -25,6 +25,7 @@ import (
 )
 
 func TestLogtoUser(t *testing.T) {
+	t.Parallel()
 	var tokens, rejectFirst atomic.Int32
 	rejectFirst.Store(1)
 	// firstAuth and retryAuth record the Authorization header of the forced-401
@@ -126,6 +127,7 @@ func TestLogtoUser(t *testing.T) {
 }
 
 func TestLogtoUserNotFoundRequiresErrorCode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		body    string
@@ -187,6 +189,7 @@ func TestLogtoUserNotFoundRequiresErrorCode(t *testing.T) {
 const retryWaitTimeout = 2 * time.Second
 
 func TestLogtoUserRetryDoesNotJoinCompletedRefresh(t *testing.T) {
+	t.Parallel()
 	f := newPausedLogFixture(t)
 	f.startLeader(t)
 
@@ -342,6 +345,7 @@ func (h *pausedTokenLoadedHandler) Handle(ctx context.Context, record slog.Recor
 }
 
 func TestLogtoUserEvictsTokenRejectedOnRetry(t *testing.T) {
+	t.Parallel()
 	l, trace := newLogtoRejectionClient(t, func(r *http.Request) bool {
 		return r.Header.Get("Authorization") == "Bearer tok3"
 	})
@@ -358,6 +362,7 @@ func TestLogtoUserEvictsTokenRejectedOnRetry(t *testing.T) {
 }
 
 func TestLogtoUserLateRetryRejectionPreservesNewToken(t *testing.T) {
+	t.Parallel()
 	retryStarted := make(chan struct{})
 	releaseRetry := make(chan struct{})
 	l, trace := newLogtoRejectionClient(t, func(r *http.Request) bool {
@@ -453,6 +458,7 @@ func newLogtoRejectionClient(t *testing.T, acceptProfile func(*http.Request) boo
 // replaces `<Endpoint>/api` in the token request, as a self-hosted Logto needs,
 // while the token and profile requests still go to the endpoint.
 func TestLogtoUserSelfHostedResource(t *testing.T) {
+	t.Parallel()
 	const resource = "https://default.logto.app/api"
 	var gotResource atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -486,6 +492,7 @@ func TestLogtoUserSelfHostedResource(t *testing.T) {
 }
 
 func TestLogtoTokenFailure(t *testing.T) {
+	t.Parallel()
 	// The token route rejects the request; a profile request would succeed, so
 	// an unexpected profile lookup is visible in the counters and in the result.
 	var tokens, profiles, unexpected atomic.Int32
@@ -604,6 +611,7 @@ func receive(t *testing.T, ch <-chan userResult, what string) userResult {
 }
 
 func TestLogtoCanceledWaiterReturnsWhileRefreshRuns(t *testing.T) {
+	t.Parallel()
 	s := newStalledTokenServer(t)
 	l := s.client(nil)
 
@@ -635,6 +643,7 @@ func TestLogtoCanceledWaiterReturnsWhileRefreshRuns(t *testing.T) {
 }
 
 func TestLogtoCanceledLeaderDoesNotAbortSharedRefresh(t *testing.T) {
+	t.Parallel()
 	s := newStalledTokenServer(t)
 	l := s.client(nil)
 
@@ -661,6 +670,7 @@ func TestLogtoCanceledLeaderDoesNotAbortSharedRefresh(t *testing.T) {
 }
 
 func TestLogtoCachedTokenIsReusedUntilExpiry(t *testing.T) {
+	t.Parallel()
 	s := newStalledTokenServer(t)
 	s.unblock()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -707,6 +717,7 @@ func TestLogtoCachedTokenIsReusedUntilExpiry(t *testing.T) {
 // the time it generates the response, so the cache must count from before the
 // request started.
 func TestLogtoTokenDeadlineStartsAtTheRequest(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	var mu sync.Mutex
 	now := start
@@ -784,6 +795,7 @@ func waitWaiters(t *testing.T, l *directory.Logto, n int) {
 }
 
 func TestLogtoFailedRefreshIsSharedByJoinedCallers(t *testing.T) {
+	t.Parallel()
 	var tokens atomic.Int32
 	started := make(chan struct{}, 8)
 	release := make(chan struct{})
@@ -857,6 +869,7 @@ func TestLogtoFailedRefreshIsSharedByJoinedCallers(t *testing.T) {
 }
 
 func TestLogtoCanceledWaiterDoesNotAffectSharedFailure(t *testing.T) {
+	t.Parallel()
 	var tokens atomic.Int32
 	started := make(chan struct{}, 8)
 	release := make(chan struct{})
@@ -909,6 +922,7 @@ func TestLogtoCanceledWaiterDoesNotAffectSharedFailure(t *testing.T) {
 type canceledWaiterKey struct{}
 
 func TestLogtoCanceledWaiterGetsItsContextErrorWhenFailedRefreshIsReady(t *testing.T) {
+	t.Parallel()
 	var tokens atomic.Int32
 	started := make(chan struct{}, 8)
 	release := make(chan struct{})
@@ -970,6 +984,7 @@ func TestLogtoCanceledWaiterGetsItsContextErrorWhenFailedRefreshIsReady(t *testi
 }
 
 func TestLogtoRejectsInvalidTokenLifetime(t *testing.T) {
+	t.Parallel()
 	maxLifetime := int64(math.MaxInt64 / int64(time.Second))
 	cases := []struct {
 		name      string
@@ -1033,6 +1048,7 @@ func TestLogtoRejectsInvalidTokenLifetime(t *testing.T) {
 // TestLogtoRejectsIncompleteJSONBodies covers token and user responses whose
 // body is not exactly one JSON value within the size bound.
 func TestLogtoRejectsIncompleteJSONBodies(t *testing.T) {
+	t.Parallel()
 	const tokenJSON = `{"access_token":"tok","expires_in":3600}`
 	const userJSON = `{"primaryEmail":"a@example.com","name":"Ann"}`
 	const noEmailJSON = `{"primaryEmail":null,"name":"Ann"}`
@@ -1138,6 +1154,7 @@ func (b *syncBuffer) String() string {
 // host name or port, so that a foreign origin never receives a request, and
 // that the error and the log record hold no credential or redirect target.
 func TestLogtoRedirectPolicy(t *testing.T) {
+	t.Parallel()
 	const secret = "s3cret-redirect-probe"
 	const tokenValue = "tok-redirect-probe"
 
@@ -1263,6 +1280,7 @@ func TestLogtoRedirectPolicy(t *testing.T) {
 // TestLogtoRedirectLimit checks that the default client keeps the limit of 10
 // redirects within the configured origin.
 func TestLogtoRedirectLimit(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)

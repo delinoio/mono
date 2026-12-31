@@ -53,6 +53,7 @@ func (e *env) tickAndWait() {
 // Delete, the retained VM handle and files stay until a Delete succeeds, and
 // no further Delete follows the success.
 func TestFailedCreateRetriesStopUntilItSucceeds(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	cmd := e.createCmd(1, time.Hour, time.Hour)
 	id := cmd.GetSandboxId()
@@ -112,6 +113,7 @@ func TestFailedCreateRetriesStopUntilItSucceeds(t *testing.T) {
 }
 
 func TestBusyUntilAllFailedCreateCleanupCompletes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.rt.createErr = errors.New("injected create failure")
 	e.rt.deleteFails = 1
@@ -188,6 +190,7 @@ func failCreateSave(t *testing.T, e *env, fault func(string) func()) (string, Re
 }
 
 func TestFailedCreateRetriesTerminalSaveBeforeCleanup(t *testing.T) {
+	t.Parallel()
 	for _, fault := range []string{"cleanup-marker", "revision", "record"} {
 		t.Run(fault, func(t *testing.T) {
 			e := newEnv(t)
@@ -252,6 +255,7 @@ func TestFailedCreateRetriesTerminalSaveBeforeCleanup(t *testing.T) {
 // one Tick after the store recovers commits FAILED without a TTL deadline,
 // without another runtime Delete or another exec-end notification.
 func TestFailedCreateRetriesTerminalSaveAfterRuntimeStops(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.m.runningAttempts = 1
 	cmd := e.createCmd(1, time.Hour, 2*time.Hour)
@@ -320,6 +324,7 @@ func TestFailedCreateRetriesTerminalSaveAfterRuntimeStops(t *testing.T) {
 }
 
 func TestFailedCreateRetryPreservesEndOwner(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		reason ownsandv1.SandboxEndReason
@@ -429,6 +434,7 @@ func checkFailedCreateFiles(t *testing.T, e *env, id string, present bool) {
 }
 
 func TestRemoveAllRetriesAcknowledgedFailedCreate(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := retainedFailedCreate(t, e, true)
 	e.rt.deleteFails = 1
@@ -461,6 +467,7 @@ func TestRemoveAllRetriesAcknowledgedFailedCreate(t *testing.T) {
 }
 
 func TestRemoveAllWaitsForFailedCreateCleanup(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		acknowledged   bool
@@ -555,6 +562,7 @@ func TestRemoveAllWaitsForFailedCreateCleanup(t *testing.T) {
 // TestSuccessfulCreateSchedulesNoCleanup checks that a successful create adds
 // no clean-up and that Tick makes no runtime Delete for a running sandbox.
 func TestSuccessfulCreateSchedulesNoCleanup(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, time.Hour).GetSandboxId()
 	if got := e.pendingCleanups(); got != 0 {
@@ -570,6 +578,7 @@ func TestSuccessfulCreateSchedulesNoCleanup(t *testing.T) {
 // sandbox alone while a live record with the same ID exists: that record owns
 // the VM and its own end calls the runtime Delete.
 func TestFailedCreateCleanupWaitsForLiveRecord(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, time.Hour).GetSandboxId()
 	e.m.mu.Lock()
@@ -587,6 +596,7 @@ func TestFailedCreateCleanupWaitsForLiveRecord(t *testing.T) {
 // TestFailedCreateCleanupStopsAfterClose checks that no retry starts after
 // Close.
 func TestFailedCreateCleanupStopsAfterClose(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	cmd := e.createCmd(1, time.Hour, time.Hour)
 	e.rt.createErr = errors.New("injected create failure")

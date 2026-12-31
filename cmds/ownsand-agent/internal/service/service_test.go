@@ -15,6 +15,7 @@ import (
 )
 
 func TestDefinitions(t *testing.T) {
+	t.Parallel()
 	unit, err := SystemdUnit("/usr/local/bin/ownsand-agent", []string{"OWNSAND_AGENT_RUNTIME=firecracker"})
 	if err != nil {
 		t.Fatal(err)
@@ -217,6 +218,7 @@ func checkLaunchdRestartPolicy(plist map[string]plistValue) error {
 }
 
 func TestLaunchdDaemonRunsWithLaunchdMarker(t *testing.T) {
+	t.Parallel()
 	doc, err := LaunchdDaemon("/usr/local/bin/ownsand-agent", []string{"A=<b>"})
 	if err != nil {
 		t.Fatal(err)
@@ -245,6 +247,7 @@ func TestLaunchdDaemonRunsWithLaunchdMarker(t *testing.T) {
 }
 
 func TestLaunchdDaemonRejectsInvalidPlist(t *testing.T) {
+	t.Parallel()
 	doc, err := LaunchdDaemon("/usr/local/bin/ownsand-agent", []string{"A=<b>"})
 	if err != nil {
 		t.Fatal(err)
@@ -300,6 +303,7 @@ func TestLaunchdDaemonRejectsInvalidPlist(t *testing.T) {
 // A carriage return must reach launchd as written: a literal CR or CRLF in
 // the XML text is normalized to LF by a parser, so the plist writes &#13;.
 func TestLaunchdDaemonRoundTripsLineBreaksAndSpecials(t *testing.T) {
+	t.Parallel()
 	values := []string{
 		"plain",
 		"cr\rlf",
@@ -334,6 +338,7 @@ func TestLaunchdDaemonRoundTripsLineBreaksAndSpecials(t *testing.T) {
 }
 
 func TestLaunchdDaemonRejectsTextXMLCannotRepresent(t *testing.T) {
+	t.Parallel()
 	bad := map[string]string{
 		"nul":             "a\x00b",
 		"bell":            "a\x07b",
@@ -364,6 +369,7 @@ func TestLaunchdDaemonRejectsTextXMLCannotRepresent(t *testing.T) {
 }
 
 func TestLaunchdExitCode(t *testing.T) {
+	t.Parallel()
 	// With KeepAlive SuccessfulExit=false, launchd restarts the job after a
 	// nonzero exit only. restarts is that predicate.
 	for _, tc := range []struct {
@@ -390,6 +396,7 @@ func TestLaunchdExitCode(t *testing.T) {
 }
 
 func TestWindowsExitStatus(t *testing.T) {
+	t.Parallel()
 	// With failure actions and the non-crash failure flag, the service
 	// control manager restarts the service after a nonzero exit status only.
 	for _, tc := range []struct {
@@ -418,6 +425,7 @@ func TestWindowsExitStatus(t *testing.T) {
 }
 
 func TestWindowsDefinitionWithoutEnvironmentPrintsTheRecoveryCommands(t *testing.T) {
+	t.Parallel()
 	source := `C:\Downloads\ownsand-agent.exe`
 	exe := `C:\Program Files\OwnSand Agent\ownsand-service.exe`
 	def, err := WindowsDefinition(source, exe, nil)
@@ -440,6 +448,7 @@ func TestWindowsDefinitionWithoutEnvironmentPrintsTheRecoveryCommands(t *testing
 }
 
 func TestWindowsDefinitionPrintsTheEnvironmentCommand(t *testing.T) {
+	t.Parallel()
 	env := []string{"OWNSAND_AGENT_LOG_LEVEL=debug", `OWNSAND_AGENT_STATE_DIR=D:\ownsand test\`}
 	def, err := WindowsDefinition(`C:\a.exe`, `C:\launcher.exe`, env)
 	if err != nil {
@@ -459,6 +468,7 @@ func TestWindowsDefinitionPrintsTheEnvironmentCommand(t *testing.T) {
 }
 
 func TestWindowsEnvironmentCommandAvoidsSeparatorsInValues(t *testing.T) {
+	t.Parallel()
 	// `\0` in a value must not be read as the default separator, and a
 	// separator character inside a value must not be chosen.
 	cmd, err := WindowsEnvironmentCommand([]string{`A=D:\0data#x`, `B=q r`})
@@ -477,6 +487,7 @@ func TestWindowsEnvironmentCommandAvoidsSeparatorsInValues(t *testing.T) {
 }
 
 func TestWindowsEnvironmentCommandErrorsWithoutAFreeSeparator(t *testing.T) {
+	t.Parallel()
 	all := "A=" + windowsSeparators
 	if _, err := WindowsEnvironmentCommand([]string{all}); err == nil {
 		t.Fatal("expected an error when every separator occurs in a value")
@@ -491,6 +502,7 @@ func TestWindowsEnvironmentCommandErrorsWithoutAFreeSeparator(t *testing.T) {
 }
 
 func TestWindowsDefinitionRejectsPercentSigns(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		env  []string
@@ -531,6 +543,7 @@ func TestWindowsDefinitionRejectsPercentSigns(t *testing.T) {
 }
 
 func TestWindowsDefinitionRejectsPercentSignsInPaths(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		source   string
@@ -564,6 +577,7 @@ func TestWindowsDefinitionRejectsPercentSignsInPaths(t *testing.T) {
 }
 
 func TestWindowsDefinitionKeepsASinglePercentSignInPaths(t *testing.T) {
+	t.Parallel()
 	// One percent sign per command line cannot delimit a variable name, so the
 	// shell keeps it and the printed commands carry the paths unchanged. The
 	// source and the launcher are on separate command lines.
@@ -579,6 +593,7 @@ func TestWindowsDefinitionKeepsASinglePercentSignInPaths(t *testing.T) {
 }
 
 func TestWindowsDefinitionKeepsASinglePercentSign(t *testing.T) {
+	t.Parallel()
 	// One percent sign cannot delimit a variable name, so the shell keeps it.
 	def, err := WindowsDefinition(`C:\a.exe`, `C:\launcher.exe`, []string{`A=D:\100% done`, "B=plain"})
 	if err != nil {
@@ -590,6 +605,7 @@ func TestWindowsDefinitionKeepsASinglePercentSign(t *testing.T) {
 }
 
 func TestWindowsDefinitionRejectsValuesThatCommandPromptChanges(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		env    []string
@@ -632,6 +648,7 @@ func TestWindowsDefinitionRejectsValuesThatCommandPromptChanges(t *testing.T) {
 }
 
 func TestWindowsEnvironmentCommandKeepsASingleExclamationMark(t *testing.T) {
+	t.Parallel()
 	// One `!` without a `^` stays literal with and without delayed expansion.
 	cmd, err := WindowsEnvironmentCommand([]string{`A=D:\wow!`, "B=plain"})
 	if err != nil {
@@ -643,6 +660,7 @@ func TestWindowsEnvironmentCommandKeepsASingleExclamationMark(t *testing.T) {
 }
 
 func TestWindowsEnvironmentCommandSeparatorSurvivesDelayedExpansion(t *testing.T) {
+	t.Parallel()
 	// `!` is never a separator, and `^` is not one next to a `!`.
 	cmd, err := WindowsEnvironmentCommand([]string{"A=#~|@$*?;:!", "B=x"})
 	if err != nil {
@@ -657,6 +675,7 @@ func TestWindowsEnvironmentCommandSeparatorSurvivesDelayedExpansion(t *testing.T
 }
 
 func TestInstallWindowsRecovery(t *testing.T) {
+	t.Parallel()
 	boom := errors.New("boom")
 	ok := func() error { return nil }
 	fail := func() error { return boom }
@@ -684,6 +703,7 @@ func TestInstallWindowsRecovery(t *testing.T) {
 }
 
 func TestInstallWindowsEnvironment(t *testing.T) {
+	t.Parallel()
 	env := []string{"OWNSAND_AGENT_STATE_DIR=D:\\secret-value"}
 	t.Run("no entries touch nothing", func(t *testing.T) {
 		err := InstallWindowsEnvironment(nil,
@@ -772,6 +792,7 @@ func decodeSystemdWord(s string) (string, string, error) {
 }
 
 func TestSystemdUnitEnvironmentQuotesSpecifiers(t *testing.T) {
+	t.Parallel()
 	values := []string{
 		"OWNSAND_AGENT_API_URL=https://h/a%20b",
 		"A=100%",
@@ -819,6 +840,7 @@ func TestSystemdUnitEnvironmentQuotesSpecifiers(t *testing.T) {
 // that systemd decodes and then drops, so SystemdUnit rejects it instead of
 // rendering a unit whose value differs from the input.
 func TestSystemdUnitRejectsInvalidUTF8(t *testing.T) {
+	t.Parallel()
 	bad := map[string]string{
 		"invalid byte":    "a\xffb",
 		"truncated UTF-8": "a\xe4\xb8",
@@ -846,6 +868,7 @@ func TestSystemdUnitRejectsInvalidUTF8(t *testing.T) {
 }
 
 func TestSystemdUnitEnvironmentWithoutPercentIsUnchanged(t *testing.T) {
+	t.Parallel()
 	unit, err := SystemdUnit("/usr/bin/ownsand-agent", []string{"A=b c", `B=q"\`})
 	if err != nil {
 		t.Fatal(err)
@@ -858,6 +881,7 @@ func TestSystemdUnitEnvironmentWithoutPercentIsUnchanged(t *testing.T) {
 }
 
 func TestSystemdUnitExecStartQuotesExecutable(t *testing.T) {
+	t.Parallel()
 	for _, exe := range []string{
 		"/usr/local/bin/ownsand-agent",
 		"/opt/OwnSand Agent/ownsand-agent",

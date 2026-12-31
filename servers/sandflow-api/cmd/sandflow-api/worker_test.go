@@ -16,7 +16,7 @@ import (
 	"github.com/delinoio/mono/servers/sandflow-api/internal/db"
 )
 
-func TestWorkerEvents(t *testing.T) {
+func TestWorkerEvents(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	var out bytes.Buffer
 	original := slog.Default()
 	defer slog.SetDefault(original)
@@ -35,7 +35,7 @@ func TestWorkerEvents(t *testing.T) {
 	}
 }
 
-func TestWorkerTokenFailureEvents(t *testing.T) {
+func TestWorkerTokenFailureEvents(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	var out bytes.Buffer
 	original := slog.Default()
 	defer slog.SetDefault(original)

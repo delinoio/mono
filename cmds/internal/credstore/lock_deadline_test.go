@@ -13,6 +13,7 @@ import (
 )
 
 func TestLockRetryDeadline(t *testing.T) {
+	t.Parallel()
 	type attempt struct {
 		duration time.Duration
 		acquires bool
@@ -122,6 +123,7 @@ func TestLockRetryDeadline(t *testing.T) {
 // context timer marks the context done, and the caller still has to get its
 // own deadline error and not ErrLockTimeout.
 func TestLockCallerDeadlineEqualToRetryDeadline(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	held := func(*os.File) (bool, error) { return false, nil }
 	for i := range 500 {

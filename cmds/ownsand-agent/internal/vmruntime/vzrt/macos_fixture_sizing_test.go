@@ -55,6 +55,7 @@ func sizeMacOSFixture(diskBytes int64, minimumVCPUs int32, minimumMemoryMiB int6
 }
 
 func TestSizeMacOSFixture(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name             string
 		diskGiB          int64

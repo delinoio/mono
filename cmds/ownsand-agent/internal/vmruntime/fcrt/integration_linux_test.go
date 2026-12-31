@@ -186,10 +186,12 @@ func (e *env) exec(sandboxID string, cmd ...string) (string, *ownsandv1.ExecExit
 }
 
 func TestFirecrackerIntegration(t *testing.T) {
+	t.Parallel()
 	testFirecrackerIntegration(t, envLifecycleRootfs, false)
 }
 
 func TestFirecrackerLinuxBaseDiskSizing(t *testing.T) {
+	t.Parallel()
 	testFirecrackerIntegration(t, envDiskSizingRootfs, true)
 }
 

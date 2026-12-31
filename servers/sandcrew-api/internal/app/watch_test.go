@@ -55,6 +55,7 @@ func (e *env) watchList(user, org string) *list {
 }
 
 func TestWatchFreshness(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"not_found", "unavailable", "timeout"} {
 		t.Run(mode, func(t *testing.T) {
 			e := newEnv(t).setup()
@@ -117,6 +118,7 @@ func TestWatchFreshness(t *testing.T) {
 }
 
 func TestWatchSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, m := e.idleSession(e.manual())
 	last := e.sequence(s.SessionId)
@@ -144,6 +146,7 @@ func TestWatchSession(t *testing.T) {
 
 // The viewer heartbeat runs while a deletion of its session is not committed.
 func TestWatchSessionDeletedDuringHeartbeat(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, _ := e.idleSession(e.manual())
 	w := e.watch(alice, s.SessionId, 0)
@@ -170,6 +173,7 @@ func TestWatchSessionDeletedDuringHeartbeat(t *testing.T) {
 }
 
 func TestWatchSessions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	c := e.manual()
 	w := e.watchList(carol, e.org)
@@ -209,6 +213,7 @@ func TestWatchSessions(t *testing.T) {
 }
 
 func TestWatchRotation(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, func(e *env) { e.options.Watch.Rotation = 300 * time.Millisecond }).setup()
 	s, _ := e.idleSession(e.manual())
 	w, all := e.watch(alice, s.SessionId, 0), e.watchList(alice, e.org)
@@ -236,6 +241,7 @@ func TestWatchRotation(t *testing.T) {
 // the loss signal, reach the open stream when the listener is back. Nothing
 // else wakes the stream here, and its rotation is far away.
 func TestWatchSessionListenerLoss(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"none", "events", "deletion"} {
 		t.Run(change, func(t *testing.T) {
 			var gate *dbtest.ListenGate

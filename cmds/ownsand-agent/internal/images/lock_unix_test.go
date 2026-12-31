@@ -40,6 +40,7 @@ func legacyLock(t *testing.T, lockPath func(dir string) string, mode os.FileMode
 }
 
 func TestImageLockPathsRepairLegacyMode(t *testing.T) {
+	t.Parallel()
 	for name, lockPath := range map[string]func(dir string) string{
 		"build":            LockPath,
 		"publication-gate": publicationGateLockPath,
@@ -71,6 +72,7 @@ func TestImageLockPathsRepairLegacyMode(t *testing.T) {
 }
 
 func TestImageLockRejectionNamesImageLock(t *testing.T) {
+	t.Parallel()
 	path := legacyLock(t, LockPath, 0o600)
 	if err := os.Link(path, path+".other"); err != nil {
 		t.Fatal(err)
@@ -82,6 +84,7 @@ func TestImageLockRejectionNamesImageLock(t *testing.T) {
 }
 
 func TestWaitLockCancelsWhileLegacyFileIsHeld(t *testing.T) {
+	t.Parallel()
 	path := legacyLock(t, publicationLockPath, 0o600)
 	holder, err := tryLock(path, lockfile.Exclusive)
 	if err != nil {

@@ -285,6 +285,7 @@ func createCommand(id string) *ownsandv1.AgentCommand {
 }
 
 func TestChannelLifecycleCommandsAndRemoval(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	h := start(t, cp, st, id)
@@ -408,6 +409,7 @@ func requireEmptyStateDir(t *testing.T, st *store.Store) {
 // the write, deletes the state directory afterwards, and no status write
 // (statusLoop or setConnected) re-creates a file.
 func TestRemovalFencesInFlightStatusWrite(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	a := newAgent(t, cp, st, id, nil)
@@ -496,6 +498,7 @@ func TestRemovalFencesInFlightStatusWrite(t *testing.T) {
 }
 
 func TestFreeDiskCapabilityAndAdmission(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		free int64
@@ -557,6 +560,7 @@ func TestFreeDiskCapabilityAndAdmission(t *testing.T) {
 }
 
 func TestHeartbeatReportsFreeDiskChanges(t *testing.T) {
+	t.Parallel()
 	const gib = 1 << 30
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
@@ -599,6 +603,7 @@ func TestHeartbeatReportsFreeDiskChanges(t *testing.T) {
 }
 
 func TestHeartbeatReportsSmallFreeDiskChangeAtPeriodicRefresh(t *testing.T) {
+	t.Parallel()
 	const lastFree = 10 << 30
 	const free = lastFree - (1 << 29)
 	cp := testcp.New(t)
@@ -807,6 +812,7 @@ func TestHeartbeatsAndAcksContinueDuringCapabilityProbe(t *testing.T) {
 // capabilities of the capability report that the agent sent, so that
 // `ownsand-agent status` can print the hypervisor checks.
 func TestStatusRecordsCapabilities(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	h := start(t, cp, st, id)
@@ -857,6 +863,7 @@ func TestStatusRecordsCapabilities(t *testing.T) {
 // keeps the agent enrolled and lifts the status fence, so the status file
 // renews while the removal retries.
 func TestFailedRemovalResumesStatusWrites(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	a := newAgent(t, cp, st, id, nil)
@@ -880,6 +887,7 @@ func TestFailedRemovalResumesStatusWrites(t *testing.T) {
 }
 
 func TestRemovalNoticeAtAuthenticate(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	cp.MarkRemoved(id.DeviceID)
@@ -929,6 +937,7 @@ func (g *confirmRemovalGate) ConfirmRemoval(ctx context.Context, req *connect.Re
 }
 
 func TestDeviceRemovalFencesDispatchedCreate(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"cleanup-command", "authenticate-notice"} {
 		t.Run(name, func(t *testing.T) {
 			cp := testcp.New(t)
@@ -1039,6 +1048,7 @@ func (r *hostCleanerRuntime) CleanupHost() error {
 // removed agent exits for good and never runs the clean-up of the next
 // start. A failed host clean-up is logged and does not stop the removal.
 func TestRemovalCleansUpHostNetwork(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -1162,6 +1172,7 @@ func loadAgentState(t fatalfer, st *store.Store, what string) *store.AgentState 
 // the removal (the interrupted-removal path of the next agent start) deletes
 // the sandbox again and confirms the removal only then.
 func TestRemovalRetriesFailedSandboxDeletion(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	var rt *failFirstDeleteRuntime
@@ -1219,6 +1230,7 @@ func TestRemovalRetriesFailedSandboxDeletion(t *testing.T) {
 }
 
 func TestInterruptedRemovalTreatsUnknownDeviceAsConfirmed(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	// An earlier process finished the clean-up and its confirmation
@@ -1261,6 +1273,7 @@ func (c unknownDeviceChallengeClient) CreateChallenge(ctx context.Context, req *
 }
 
 func TestUnknownDeviceKeepsData(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	cp.Forget(id.DeviceID)
@@ -1404,6 +1417,7 @@ func bucketWithHook(t *testing.T, hook func(r *http.Request) int) *httptest.Serv
 }
 
 func TestSnapshotExportImport(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	b := bucket(t)
 	cp.SetSignedURLBase(b.URL)
@@ -1736,6 +1750,7 @@ func settle() { time.Sleep(300 * time.Millisecond) }
 // TestConcurrentImportsOfOneSnapshotDownloadOnce checks that two imports of
 // the same absent snapshot return the same ready entry after one download.
 func TestConcurrentImportsOfOneSnapshotDownloadOnce(t *testing.T) {
+	t.Parallel()
 	id, _ := uuidv7.NewString()
 	gate, f := newGatedImportFixture(t, id, nil)
 	waiting := f.observeImportWaiter(t, id)
@@ -1763,6 +1778,7 @@ func TestConcurrentImportsOfOneSnapshotDownloadOnce(t *testing.T) {
 // downloading and publishing it nor deletes the copy it publishes, and that
 // a later import reuses the copy.
 func TestFailedImportDoesNotDeleteAPublishedCopy(t *testing.T) {
+	t.Parallel()
 	id, _ := uuidv7.NewString()
 	gate, f := newGatedImportFixture(t, id, nil)
 	waiting := f.observeImportWaiter(t, id)
@@ -1794,6 +1810,7 @@ func TestFailedImportDoesNotDeleteAPublishedCopy(t *testing.T) {
 // when the context ends during a download. A later import can restore the
 // snapshot after the interrupted attempt removes its partial files.
 func TestImportStopsWithItsChannelContext(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		timeout time.Duration
@@ -1878,6 +1895,7 @@ func TestImportStopsWithItsChannelContext(t *testing.T) {
 // TestImportCanceledBeforeSnapshotPublication cancels the channel after
 // extraction and checks that a later import can publish and restore the copy.
 func TestImportCanceledBeforeSnapshotPublication(t *testing.T) {
+	t.Parallel()
 	f := newImportFixture(t, nil)
 	a := f.h.agent
 	id, _ := uuidv7.NewString()
@@ -1918,6 +1936,7 @@ func TestImportCanceledBeforeSnapshotPublication(t *testing.T) {
 }
 
 func TestImportCleansUnpublishedReadOnlyContent(t *testing.T) {
+	t.Parallel()
 	f := newImportFixtureWithSource(t, nil, nil, func(root string) {
 		dir := filepath.Join(root, "read-only")
 		if err := os.Mkdir(dir, 0o700); err != nil {
@@ -1998,7 +2017,7 @@ func TestImportCleansUnpublishedReadOnlyContent(t *testing.T) {
 // command ends with RESOURCE_EXHAUSTED and a message without the state path,
 // that the failed publication leaves no usable snapshot and no directory, and
 // that a failure of another kind keeps the INTERNAL status.
-func TestImportReportsDiskExhaustionDuringPublication(t *testing.T) {
+func TestImportReportsDiskExhaustionDuringPublication(t *testing.T) { //nolint:paralleltest // Not parallel: replaces store.replaceSnapshotFile.
 	for _, tc := range []struct {
 		name    string
 		cause   error
@@ -2052,6 +2071,7 @@ func TestImportReportsDiskExhaustionDuringPublication(t *testing.T) {
 // TestSnapshotPublishFailure checks the classification of the errors that
 // staging and promotion of an imported record wrap, without a state path.
 func TestSnapshotPublishFailure(t *testing.T) {
+	t.Parallel()
 	pathErr := func(cause error) error {
 		return fmt.Errorf("sandboxes: stage imported snapshot: %w", &fs.PathError{Op: "write", Path: "/state/snapshots/id/.record.staged", Err: cause})
 	}
@@ -2085,6 +2105,7 @@ func TestSnapshotPublishFailure(t *testing.T) {
 // snapshot exists, and that the aborted imports leave no lock token behind, so
 // a later import with a live context reuses the ready copy.
 func TestImportWithCanceledContextAbortsEvenWithFreeLockAndReadyCopy(t *testing.T) {
+	t.Parallel()
 	id, _ := uuidv7.NewString()
 	f := newImportFixture(t, nil)
 	cmd := f.stage(t, id, false).GetImportSnapshot()
@@ -2132,6 +2153,7 @@ func TestImportWithCanceledContextAbortsEvenWithFreeLockAndReadyCopy(t *testing.
 // TestImportsOfDifferentSnapshotsStayConcurrent checks that an import that
 // waits on its download does not block the import of another snapshot.
 func TestImportsOfDifferentSnapshotsStayConcurrent(t *testing.T) {
+	t.Parallel()
 	slow, _ := uuidv7.NewString()
 	fast, _ := uuidv7.NewString()
 	gate, f := newGatedImportFixture(t, slow, nil)
@@ -2154,6 +2176,7 @@ func TestImportsOfDifferentSnapshotsStayConcurrent(t *testing.T) {
 // write leaves only the pending-key identity, so a retry with the same token
 // and key completes the enrollment.
 func TestEnrollRetriesAfterOriginWriteFailure(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, err := store.Open(t.TempDir())
 	if err != nil {
@@ -2212,6 +2235,7 @@ func TestEnrollRetriesAfterOriginWriteFailure(t *testing.T) {
 // command with success when no update is queued, and keeps reporting the
 // UP_TO_DATE update state.
 func TestNewRemovesAbandonedUpdateDownload(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	artifact := st.Path(store.UpdateDir, "ownsand-agent-1.1.0-1")
@@ -2225,6 +2249,7 @@ func TestNewRemovesAbandonedUpdateDownload(t *testing.T) {
 }
 
 func TestWithdrawAgentUpdateCommand(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	h := start(t, cp, st, id)
@@ -2362,6 +2387,7 @@ func (e *updateEnv) requireDeferredInstall(t *testing.T, h *harness, during stri
 // not call the installer while an import holds its reservation and installs
 // once after the import ended.
 func TestUpdateWaitsForRunningImport(t *testing.T) {
+	t.Parallel()
 	id, _ := uuidv7.NewString()
 	env := newUpdateEnv(t, true)
 	gate, f := newGatedImportFixture(t, id, env.tweak)
@@ -2387,6 +2413,7 @@ func TestUpdateWaitsForRunningImport(t *testing.T) {
 // TestFailedImportReleasesTransferReservation checks that an import that
 // fails its hash check does not keep the update from installing.
 func TestFailedImportReleasesTransferReservation(t *testing.T) {
+	t.Parallel()
 	id, _ := uuidv7.NewString()
 	env := newUpdateEnv(t, true)
 	gate, f := newGatedImportFixture(t, id, env.tweak)
@@ -2409,6 +2436,7 @@ func TestFailedImportReleasesTransferReservation(t *testing.T) {
 }
 
 func TestUpdateWaitsForSnapshotExportCleanup(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		name         string
 		uploadStatus int
@@ -2505,6 +2533,7 @@ func TestUpdateWaitsForSnapshotExportCleanup(t *testing.T) {
 // installation reserved the device, and that an import of a ready copy still
 // returns it.
 func TestTransfersRefusedWhileUpdateInstalls(t *testing.T) {
+	t.Parallel()
 	ready, _ := uuidv7.NewString()
 	fresh, _ := uuidv7.NewString()
 	env := newUpdateEnv(t, true)
@@ -2661,6 +2690,7 @@ func (f *importFixture) markedCopy(t *testing.T, id string, script *removalScrip
 // that a delete marked returns UNAVAILABLE once the installation started,
 // before it removes the copy, touches its directory or downloads a part.
 func TestMarkedImportRefusedWhileUpdateInstalls(t *testing.T) {
+	t.Parallel()
 	id, _ := uuidv7.NewString()
 	counter := &getCounter{id: id}
 	script := newRemovalScript()
@@ -2700,6 +2730,7 @@ func TestMarkedImportRefusedWhileUpdateInstalls(t *testing.T) {
 // the reservation first holds the installation back through the removal of
 // the marked copy and through the import itself.
 func TestUpdateWaitsForStaleCopyRemovalOfImport(t *testing.T) {
+	t.Parallel()
 	id, _ := uuidv7.NewString()
 	script := newRemovalScript()
 	env := newUpdateEnv(t, true)
@@ -2738,6 +2769,7 @@ func TestUpdateWaitsForStaleCopyRemovalOfImport(t *testing.T) {
 // the marked copy still stops the import, with the copy left in place, and
 // that the import releases its reservation.
 func TestImportStopsWhenStaleCopyRemovalFails(t *testing.T) {
+	t.Parallel()
 	id, _ := uuidv7.NewString()
 	counter := &getCounter{id: id}
 	script := newRemovalScript()
@@ -2786,6 +2818,7 @@ func TestImportStopsWhenStaleCopyRemovalFails(t *testing.T) {
 // TestUpdateDefersToSandboxDuringTransfers checks that a live sandbox still
 // defers the installation after the transfers ended.
 func TestUpdateDefersToSandboxDuringTransfers(t *testing.T) {
+	t.Parallel()
 	env := newUpdateEnv(t, false)
 	f := newImportFixtureWith(t, nil, env.tweak)
 	if res := f.h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_UpdateAgent{UpdateAgent: &ownsandv1.UpdateAgentCommand{TargetVersion: "1.1.0"}}}); res.GetError() != nil {
@@ -2836,10 +2869,12 @@ func (r *pauseResumeGateRuntime) wait(ctx context.Context) error {
 }
 
 func TestResumeFenceWaitsAcrossAgentChannels(t *testing.T) {
+	t.Parallel()
 	testSandboxFenceAcrossAgentChannels(t, false)
 }
 
 func TestPauseFenceWaitsAcrossAgentChannels(t *testing.T) {
+	t.Parallel()
 	testSandboxFenceAcrossAgentChannels(t, true)
 }
 
@@ -3017,6 +3052,7 @@ func reportsSandboxState(e *ownsandv1.AgentEnvelope, sandboxID string, match fun
 }
 
 func TestCreateSurvivesAgentChannelLoss(t *testing.T) {
+	t.Parallel()
 	h, gate, sandboxID, cp := startBlockedCreate(t)
 	close(gate.release)
 
@@ -3048,6 +3084,7 @@ func TestCreateSurvivesAgentChannelLoss(t *testing.T) {
 }
 
 func TestReconnectReportsCreateBeforeRegistration(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	h := start(t, cp, st, id)
@@ -3090,6 +3127,7 @@ func TestReconnectReportsCreateBeforeRegistration(t *testing.T) {
 }
 
 func TestDeleteAfterChannelLossStillCancelsCreate(t *testing.T) {
+	t.Parallel()
 	h, gate, sandboxID, cp := startBlockedCreate(t)
 	res := h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_DeleteSandbox{DeleteSandbox: &ownsandv1.DeleteSandboxCommand{SandboxId: sandboxID}}})
 	if res.GetSandbox().GetSandbox().GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
@@ -3114,6 +3152,7 @@ func TestDeleteAfterChannelLossStillCancelsCreate(t *testing.T) {
 // the worker still saves the failed create record, and the caller of Run may
 // delete the state directory as soon as Run returns.
 func TestShutdownWaitsForRunningCommandWorker(t *testing.T) {
+	t.Parallel()
 	h, gate, _, _ := startGated(t)
 	hold := make(chan struct{})
 	var release sync.Once
@@ -3166,6 +3205,7 @@ func (h *recordingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 func (h *recordingHandler) WithGroup(string) slog.Handler { return h }
 
 func TestCommandResultWithoutChannelIsLogged(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	rec := newRecordingHandler()
@@ -3218,6 +3258,7 @@ func (r *countingSnapshotRuntime) Snapshot(ctx context.Context, vm vmruntime.VM,
 }
 
 func TestSnapshotCanceledBeforeCapture(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	rt := &countingSnapshotRuntime{}
@@ -3277,6 +3318,7 @@ func TestSnapshotCanceledBeforeCapture(t *testing.T) {
 }
 
 func TestSnapshotRemovalFencesCapturesAfterLookup(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	rt := &countingSnapshotRuntime{}
@@ -3358,6 +3400,7 @@ func (r *snapshotCtxRuntime) Snapshot(ctx context.Context, vm vmruntime.VM, dir 
 // so the control plane fails it after a reconnect, and nothing reports a late
 // completion. Remove this test together with that limit.
 func TestSnapshotCaptureEndsWithItsChannel(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	chanCtx, cancel := context.WithCancel(t.Context())
@@ -3438,6 +3481,7 @@ func (r *processSnapshotGate) Snapshot(ctx context.Context, vm vmruntime.VM, dir
 }
 
 func TestProcessSnapshotCopyCanceledByChannelClose(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	snapID, _ := uuidv7.NewString()
@@ -3540,6 +3584,7 @@ func TestProcessSnapshotCopyCanceledByChannelClose(t *testing.T) {
 }
 
 func TestSnapshotCanceledAfterStagingWithFailedCleanup(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	h := start(t, cp, st, id)
@@ -3722,6 +3767,7 @@ func (r *retainedCreateRuntime) calls() int {
 }
 
 func TestRemovalRetriesRetainedFailedCreate(t *testing.T) {
+	t.Parallel()
 	testRemovalRetriesRetainedFailedCreate(t, func(_ *store.Store, o *Options) vmruntime.Runtime {
 		return o.Runtime
 	}, nil)
@@ -3836,6 +3882,7 @@ func testRemovalRetriesRetainedFailedCreate(t *testing.T, runtimeForStore func(*
 // a restart: the VM and its directory stay while the stop fails, and the
 // retry that succeeds stops the VM and removes the directory.
 func TestFailedCreateRetainedVMIsStoppedByRunningAgent(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	thirdDeleteEntered := make(chan struct{})

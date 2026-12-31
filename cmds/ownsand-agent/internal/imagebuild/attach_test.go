@@ -137,6 +137,7 @@ const attachPlistNoGUID = `<?xml version="1.0" encoding="UTF-8"?>
 `
 
 func TestAttachedWholeDisk(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, out, whole string
 		guid             bool
@@ -265,6 +266,7 @@ func (f *fakeHdiutil) detaches() [][]string {
 func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 func TestWithAttachedDiskDetachesAfterUse(t *testing.T) {
+	t.Parallel()
 	useErr := errors.New("convert the volume list: plutil exited")
 	normalErr := errors.New("resource busy")
 	forceErr := errors.New("still busy")
@@ -338,6 +340,7 @@ func TestWithAttachedDiskDetachesAfterUse(t *testing.T) {
 }
 
 func TestWithAttachedDiskNoDetachWithoutAttach(t *testing.T) {
+	t.Parallel()
 	attachErr := errors.New("hdiutil: attach failed")
 	f := &fakeHdiutil{attachErr: attachErr}
 	err := withAttachedDisk(context.Background(), f.run, openFakeDiskAttachment, "/build/disk.img", discardLogger(), func(string) error {
@@ -561,6 +564,7 @@ func TestRunHostToolPreservesOrdinaryFailure(t *testing.T) {
 }
 
 func TestWithAttachedDiskRecoversInterruptedAttach(t *testing.T) {
+	t.Parallel()
 	disk := stagedDisk(t)
 	const device = "/dev/disk4"
 	matched := diskInfoPlist(disk, device)
@@ -686,6 +690,7 @@ func TestWithAttachedDiskRecoversInterruptedAttach(t *testing.T) {
 // A canceled build context must not cancel the cleanup, and the cleanup is
 // bounded.
 func TestWithAttachedDiskDetachesAfterCancel(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	disk := stagedDisk(t)
 	f := &fakeHdiutil{attachOut: attachPlist, disk: disk}
@@ -715,6 +720,7 @@ func TestWithAttachedDiskDetachesAfterCancel(t *testing.T) {
 }
 
 func TestDataVolumeUnmountBeforeDetach(t *testing.T) {
+	t.Parallel()
 	const data = "disk5s1"
 	for _, tc := range []struct {
 		name        string

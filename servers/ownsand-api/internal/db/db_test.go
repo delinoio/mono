@@ -33,6 +33,7 @@ import (
 )
 
 func TestOpenRejectsMalformedDatabaseURL(t *testing.T) {
+	t.Parallel()
 	database, err := db.Open(t.Context(), "postgres://test:synthetic-password@127.0.0.1:badport/test")
 	if database != nil {
 		database.Close()
@@ -256,6 +257,7 @@ func withApplicationName(databaseURL, name string) string {
 }
 
 func TestOpenWithDirectUsesSessionPoolForMigrations(t *testing.T) {
+	t.Parallel()
 	// Both endpoints are disposable generated databases at the same start
 	// version, so a migration that runs on the wrong one is observable.
 	url := dbtest.NewURLAtVersion(t, 1)
@@ -313,6 +315,7 @@ func TestOpenWithDirectUsesSessionPoolForMigrations(t *testing.T) {
 }
 
 func TestOpenWithDirectClosesPoolWhenDirectPingFails(t *testing.T) {
+	t.Parallel()
 	url := dbtest.NewURL(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -403,6 +406,7 @@ var scrubbed = inventory{idleNull: true, capsNull: true, seenNull: true, overcom
 // removed row, while an active row keeps it and the tombstone keeps its
 // identity and expiry columns.
 func TestScrubRemovedDeviceTrigger(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := t.Context()
 	retained := []string{"device_id", "organization_id", "public_key", "state", "create_time", "remove_time", "tombstone_expire_time"}
@@ -493,6 +497,7 @@ func TestScrubRemovedDeviceTrigger(t *testing.T) {
 }
 
 func TestScrubRemovedDeviceLimitsRevisionMigration(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 38))
@@ -564,6 +569,7 @@ func TestScrubRemovedDeviceLimitsRevisionMigration(t *testing.T) {
 // legacy tombstone that holds inventory plus an active device, and then
 // applies the later migrations through the runner.
 func TestScrubRemovedDevicesMigration(t *testing.T) {
+	t.Parallel()
 	url := dbtest.NewURLAtVersion(t, 4)
 	ctx := context.Background()
 	d, err := db.Open(ctx, url)
@@ -696,6 +702,7 @@ func TestMigrateLogsCommittedVersionsOnPartialFailure(t *testing.T) {
 }
 
 func TestEmbeddedMigrationsLoadWithoutDatabase(t *testing.T) {
+	t.Parallel()
 	// Goose collects migration sources before it uses the SQL handle.
 	if _, err := goose.NewProvider(goose.DialectPostgres, new(sql.DB), db.Migrations(), goose.WithDisableGlobalRegistry(true)); err != nil {
 		t.Fatalf("load embedded migrations: %v", err)
@@ -705,6 +712,7 @@ func TestEmbeddedMigrationsLoadWithoutDatabase(t *testing.T) {
 // TestMigrateIsIdempotent applies the migrations to a migrated database
 // again and checks that goose records every embedded migration once.
 func TestMigrateIsIdempotent(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := context.Background()
 	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
@@ -716,6 +724,7 @@ func TestMigrateIsIdempotent(t *testing.T) {
 }
 
 func TestMigrateOwnerUnlinksPreservesResumeCommand(t *testing.T) {
+	t.Parallel()
 	const (
 		resumeVersion       = 17
 		ownerUnlinksVersion = 18
@@ -813,6 +822,7 @@ const deliveryIDMigration = 6
 // backfill, the sequence and an event that an old instance inserts while a
 // new instance polls (a rolling deployment).
 func TestDeliveryIDMigrationKeepsOldWritersWorking(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, deliveryIDMigration-1))
 	if err != nil {
@@ -868,6 +878,7 @@ func TestDeliveryIDMigrationKeepsOldWritersWorking(t *testing.T) {
 // TestDeliveryIDMigrationOnEmptyTable checks the sequence start on a database
 // without events.
 func TestDeliveryIDMigrationOnEmptyTable(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := context.Background()
 	if _, err := d.Pool.Exec(ctx, "INSERT INTO control_events (kind) VALUES (4)"); err != nil {
@@ -952,6 +963,7 @@ func appliedAt(t *testing.T, ctx context.Context, d *db.DB, version int64) time.
 // organization and an organization that a legacy writer created after
 // migration 0008, and checks the backfill and that existing rows stay.
 func TestLegacyWriterMigrationBackfill(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		key  string
@@ -1104,6 +1116,7 @@ func requireSessionTimeZone(t *testing.T, ctx context.Context, d *db.DB, want st
 // row when its transaction commits, a billing-aware writer's own row wins,
 // and an organization that does not survive its transaction gets no row.
 func TestLegacyWriterTrigger(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := context.Background()
 	created := time.Date(2030, 5, 6, 7, 8, 9, 0, time.UTC)
@@ -1255,6 +1268,7 @@ func waitForMigrationTestWorker(t *testing.T, ctx context.Context, done <-chan e
 // and one insert that arrives while the migration waits. Both organizations
 // end with exactly one unlinked status row.
 func TestLegacyWriterMigrationWithConcurrentCreates(t *testing.T) {
+	t.Parallel()
 	url := dbtest.NewURLAtVersion(t, legacyWriterMigration-1)
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
@@ -1342,6 +1356,7 @@ const linkAttemptMigration = 10
 // column list still writes rows, and that a link attempt row with a call
 // deadline is accepted while a deadline without an attempt ID is not.
 func TestLinkAttemptMigrationKeepsPendingUnlinks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, linkAttemptMigration-1))
 	if err != nil {
@@ -1392,6 +1407,7 @@ const optionalPendingUnlinkAccountMigration = 12
 // is accepted afterwards, and that the previous release's column list still
 // writes rows.
 func TestPendingUnlinkOptionalAccountMigrationKeepsRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, optionalPendingUnlinkAccountMigration-1))
 	if err != nil {
@@ -1441,6 +1457,7 @@ const sandboxTTLMigration = 11
 // readers use COALESCE(ns, ms * 1000000)), that the previous release's
 // column list still inserts rows, and that a row can carry both columns.
 func TestSandboxTTLMigrationKeepsMillisecondRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, sandboxTTLMigration-1))
 	if err != nil {
@@ -1504,6 +1521,7 @@ const exportVerificationMigration = 13
 // still insert snapshots and mark them EXPORTED, and that the columns accept
 // the values of the new release.
 func TestExportVerificationMigrationKeepsExportedRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, exportVerificationMigration-1))
 	if err != nil {
@@ -1563,6 +1581,7 @@ const pendingUnlinkGuardMigration = 14
 // no guard, that the previous release's column list still writes rows
 // without one, and that the column accepts a guard time.
 func TestPendingUnlinkGuardMigrationKeepsRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, pendingUnlinkGuardMigration-1))
 	if err != nil {
@@ -1606,6 +1625,7 @@ const flushReceiptMigration = 15
 // that they survive, that the receipt table starts empty and that the
 // counter write of the previous release, which uses no receipt, still works.
 func TestFlushReceiptMigrationKeepsUsageRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, flushReceiptMigration-1))
 	if err != nil {
@@ -1807,6 +1827,7 @@ const exportOwnerClaimGuardMigration = 26
 // a marker and keeps it, also when it re-selects the owner of the failed
 // attempt.
 func TestExportOwnerClaimGuardMigration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, exportOwnerClaimGuardMigration-1))
 	if err != nil {

@@ -260,6 +260,7 @@ func (c invalidMetricCollector) Collect(out chan<- prometheus.Metric) {
 }
 
 func TestMetricsHandlerGatherError(t *testing.T) {
+	t.Parallel()
 	const failure = "test metric collection failed"
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(invalidMetricCollector{
@@ -292,7 +293,7 @@ func TestMetricsHandlerGatherError(t *testing.T) {
 // TestPrometheusNames checks that the exposition keeps Prometheus names: a
 // _total suffix on counters, a unit suffix, no scope labels, and the Go
 // runtime metrics.
-func TestPrometheusNames(t *testing.T) {
+func TestPrometheusNames(t *testing.T) { //nolint:paralleltest // Not parallel: clearResourceEnv changes the process environment.
 	clearResourceEnv(t)
 	ctx := context.Background()
 	var out bytes.Buffer
@@ -869,7 +870,7 @@ func shutdownWithCollectors(t *testing.T, logHandler http.Handler) error {
 // TestShutdownFlushesLogsWhileMetricsExportStalls checks that a metrics
 // collector that never answers does not use up the shutdown deadline before
 // the log export starts: both exports run in parallel under the one deadline.
-func TestShutdownFlushesLogsWhileMetricsExportStalls(t *testing.T) {
+func TestShutdownFlushesLogsWhileMetricsExportStalls(t *testing.T) { //nolint:paralleltest // Not parallel: shutdownWithCollectors changes the process environment.
 	logCollector := &otlpServer{}
 	err := shutdownWithCollectors(t, logCollector)
 	if !errors.Is(err, context.DeadlineExceeded) {
@@ -884,7 +885,7 @@ func TestShutdownFlushesLogsWhileMetricsExportStalls(t *testing.T) {
 
 // TestShutdownReportsBothExportErrors checks that Shutdown joins the errors of
 // the metrics and the log export when both collectors stall.
-func TestShutdownReportsBothExportErrors(t *testing.T) {
+func TestShutdownReportsBothExportErrors(t *testing.T) { //nolint:paralleltest // Not parallel: shutdownWithCollectors changes the process environment.
 	err := shutdownWithCollectors(t, nil)
 	joined, ok := err.(interface{ Unwrap() []error })
 	if !ok || len(joined.Unwrap()) != 2 {
@@ -932,6 +933,7 @@ func missingExportErrors(err, metricsErr, logsErr error) error {
 // provider reaches the joined error, which the shared deadline error of
 // TestShutdownReportsBothExportErrors cannot tell apart.
 func TestShutdownReportsDistinctExportErrors(t *testing.T) {
+	t.Parallel()
 	metricsErr := errors.New("synthetic metrics export failure")
 	logsErr := errors.New("synthetic logs export failure")
 	tel := &Telemetry{
@@ -971,6 +973,7 @@ func (w stalledWriter) Write(p []byte) (int, error) {
 // that takes no more data does not hold Shutdown after its context ends, and
 // that Shutdown still returns the exporter error.
 func TestShutdownReturnsWhileFailureDiagnosticStalls(t *testing.T) {
+	t.Parallel()
 	writer := stalledWriter{entered: make(chan struct{}, 1), release: make(chan struct{})}
 	t.Cleanup(func() { close(writer.release) })
 	metricsErr := errors.New("synthetic metrics export failure")
@@ -1009,7 +1012,7 @@ func (w slowWriter) Write(p []byte) (int, error) {
 
 // TestShutdownReportsFailureAfterContextEnds checks that a shutdown that ran out
 // of time still writes its classified failure record before it returns.
-func TestShutdownReportsFailureAfterContextEnds(t *testing.T) {
+func TestShutdownReportsFailureAfterContextEnds(t *testing.T) { //nolint:paralleltest // Not parallel: replaces failureReportGrace.
 	// A loaded machine must not end the wait before the writer responds.
 	previous := failureReportGrace
 	failureReportGrace = 5 * time.Second

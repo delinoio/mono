@@ -219,7 +219,7 @@ func closed(ch <-chan struct{}) bool {
 // at once and keep the sandbox, its directories and its tracking, the exit
 // notifier open and the removal pending; Delete reports the incomplete cleanup
 // until the exit is confirmed.
-func TestCreateAbandonedStartKeepsOwnershipUntilHelperExitIsConfirmed(t *testing.T) {
+func TestCreateAbandonedStartKeepsOwnershipUntilHelperExitIsConfirmed(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: abandonTestRuntime sets TMPDIR.
 	start := newAbandonedStart()
 	rt, spec := abandonTestRuntime(t, start.launch)
@@ -283,7 +283,7 @@ func TestCreateAbandonedStartKeepsOwnershipUntilHelperExitIsConfirmed(t *testing
 
 // A verified exit of the original helper after an abandoned start ends the
 // background cleanup: the notifier closes and the files go.
-func TestCreateAbandonedStartRemovesFilesAfterVerifiedExit(t *testing.T) {
+func TestCreateAbandonedStartRemovesFilesAfterVerifiedExit(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: abandonTestRuntime sets TMPDIR.
 	start := newAbandonedStart()
 	rt, spec := abandonTestRuntime(t, start.launch)
@@ -307,7 +307,7 @@ func TestCreateAbandonedStartRemovesFilesAfterVerifiedExit(t *testing.T) {
 
 // A startup result that proves no helper started lets the cleanup remove the
 // files, also in the background.
-func TestCreateAbandonedStartRemovesFilesWhenNoHelperStarted(t *testing.T) {
+func TestCreateAbandonedStartRemovesFilesWhenNoHelperStarted(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: abandonTestRuntime sets TMPDIR.
 	start := newAbandonedStart()
 	rt, spec := abandonTestRuntime(t, start.launch)
@@ -321,7 +321,7 @@ func TestCreateAbandonedStartRemovesFilesWhenNoHelperStarted(t *testing.T) {
 
 // A start that failed with proof available at once is cleaned up before
 // Create returns, as before.
-func TestCreateStartFailureWithProofRemovesFilesBeforeReturning(t *testing.T) {
+func TestCreateStartFailureWithProofRemovesFilesBeforeReturning(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: abandonTestRuntime sets TMPDIR.
 	for _, verdict := range []helperExit{helperNeverStarted, helperExitVerified} {
 		// A subtest per verdict restores TMPDIR, so that the second pass does not
@@ -344,7 +344,7 @@ func TestCreateStartFailureWithProofRemovesFilesBeforeReturning(t *testing.T) {
 }
 
 // A start failure whose supervisor ended without proof keeps the sandbox.
-func TestCreateStartFailureWithoutProofKeepsSandbox(t *testing.T) {
+func TestCreateStartFailureWithoutProofKeepsSandbox(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: abandonTestRuntime sets TMPDIR.
 	rt, spec := abandonTestRuntime(t, func(context.Context, *exec.Cmd, *slog.Logger) (helperProcess, helperEnd, error) {
 		return helperProcess{}, settledEnd(helperExitUnconfirmed), errors.New("start failed")
@@ -367,7 +367,7 @@ func TestCreateStartFailureWithoutProofKeepsSandbox(t *testing.T) {
 // A tracked sandbox whose supervisor was reaped alone: Exited stays open, the
 // removal stays pending and Delete reports incomplete cleanup. A verified exit
 // then closes the notifier and removes the files.
-func TestDeleteOfTrackedSandboxWithUnconfirmedHelperExit(t *testing.T) {
+func TestDeleteOfTrackedSandboxWithUnconfirmedHelperExit(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: abandonTestRuntime sets TMPDIR.
 	rt, spec := abandonTestRuntime(t, nil)
 	if err := os.MkdirAll(filepath.Join(spec.Dir, rootDir), 0o700); err != nil {

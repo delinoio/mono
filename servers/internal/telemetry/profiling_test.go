@@ -62,7 +62,7 @@ func profilingEnv(values map[string]string) func(string) (string, bool) {
 	}
 }
 
-func TestProfilingOffWithoutAddress(t *testing.T) {
+func TestProfilingOffWithoutAddress(t *testing.T) { //nolint:paralleltest // Not parallel: clearResourceEnv changes the process environment.
 	clearResourceEnv(t)
 	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard,
 		LookupEnv: profilingEnv(map[string]string{EnvPyroscopeServerAddress: " \t"})})
@@ -75,7 +75,7 @@ func TestProfilingOffWithoutAddress(t *testing.T) {
 	}
 }
 
-func TestNewRejectsInvalidProfilingConfig(t *testing.T) {
+func TestNewRejectsInvalidProfilingConfig(t *testing.T) { //nolint:paralleltest // Not parallel: clearResourceEnv changes the process environment.
 	clearResourceEnv(t)
 	const secret = "profiling_secret_marker"
 	for _, tc := range []struct {
@@ -203,7 +203,7 @@ func TestProfilingUploadsProfilesOnShutdown(t *testing.T) {
 	}
 }
 
-func TestProfilingFailuresStayOnStdout(t *testing.T) {
+func TestProfilingFailuresStayOnStdout(t *testing.T) { //nolint:paralleltest // Not parallel: clearResourceEnv changes the process environment.
 	clearResourceEnv(t)
 	clearPyroscopeEnv(t)
 	fixture := &pyroscopeServer{status: http.StatusInternalServerError}

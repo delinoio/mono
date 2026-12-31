@@ -76,7 +76,7 @@ func awaitHeldDials(exited <-chan struct{}, output *syncBuffer, want int, limit 
 // connection. The signal is sent only after both are observed. Without the
 // background dial only the migration's dial is held, which the readiness
 // check must reject.
-func TestMainExitsPromptlyWhenSignalledDuringBlackholedDial(t *testing.T) {
+func TestMainExitsPromptlyWhenSignalledDuringBlackholedDial(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openDatabase.
 	const childEnv = "ACCOUNTS_API_TEST_BLACKHOLED_DIAL"
 	if os.Getenv(childEnv) == "1" {
 		holdChildDials()

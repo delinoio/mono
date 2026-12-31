@@ -29,7 +29,7 @@ func requireEntryMode(t *testing.T, path string, want os.FileMode) os.FileInfo {
 	return info
 }
 
-func TestRestoreOwnLockModeKeepsIdentity(t *testing.T) {
+func TestRestoreOwnLockModeKeepsIdentity(t *testing.T) { //nolint:paralleltest // Not parallel: replaces lockModeProcFdDir.
 	setLockModeSeams(t)
 	path := filepath.Join(t.TempDir(), "a.sock.lock")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
@@ -47,7 +47,7 @@ func TestRestoreOwnLockModeKeepsIdentity(t *testing.T) {
 	}
 }
 
-func TestRestoreOwnLockModeLeavesRejectedEntriesUnchanged(t *testing.T) {
+func TestRestoreOwnLockModeLeavesRejectedEntriesUnchanged(t *testing.T) { //nolint:paralleltest // Not parallel: replaces lockModeProcFdDir.
 	setLockModeSeams(t)
 	dir := t.TempDir()
 
@@ -119,7 +119,7 @@ func TestRestoreOwnLockModeLeavesRejectedEntriesUnchanged(t *testing.T) {
 // TestRestoreOwnLockModeSwappedPath replaces the path after the entry passed
 // the checks. The mode change must reach the verified file, not the entry that
 // took its place.
-func TestRestoreOwnLockModeSwappedPath(t *testing.T) {
+func TestRestoreOwnLockModeSwappedPath(t *testing.T) { //nolint:paralleltest // Not parallel: replaces afterLockModeVerify.
 	setLockModeSeams(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "swap.lock")

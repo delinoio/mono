@@ -343,7 +343,7 @@ func runResultAllowed(mode shutdownMode, err error) bool {
 // canceled sync released its guest lock, so a later unforced sync of the same
 // session succeeds instead of failing with ErrSyncLocked. The lock release is
 // held at the cleanup checkpoint to show that Run waits for it.
-func TestRunDrainsSyncBeforeReturning(t *testing.T) {
+func TestRunDrainsSyncBeforeReturning(t *testing.T) { //nolint:paralleltest // Not parallel: newTransferRepo changes the process environment.
 	for _, mode := range []shutdownMode{shutdownStdinEOF, shutdownInterrupt} {
 		t.Run(string(mode), func(t *testing.T) {
 			repo := newTransferRepo(t)
@@ -384,6 +384,7 @@ func TestRunDrainsSyncBeforeReturning(t *testing.T) {
 // directory whose name has glob syntax: the fixture lists literal directories,
 // so the entries are still found.
 func TestRunDrainsDownloadStagingCleanup(t *testing.T) {
+	t.Parallel()
 	// A directory name with glob characters is not valid on Windows, so skip
 	// before the parent directories are created (newShutdownFixture skips too
 	// late for them).
@@ -457,6 +458,7 @@ func TestRunDrainsDownloadStagingCleanup(t *testing.T) {
 // TestRunDrainDeadlineBoundsShutdown checks that a worker that cannot finish
 // delays Run by the drain timeout only, and that Run does not force it.
 func TestRunDrainDeadlineBoundsShutdown(t *testing.T) {
+	t.Parallel()
 	const drainTimeout = 200 * time.Millisecond
 	var logs syncBuffer
 	f := newShutdownFixture(t, Config{
@@ -519,6 +521,7 @@ func TestRunDrainDeadlineBoundsShutdown(t *testing.T) {
 // TestRunDoesNotWaitWithoutTransfers checks that the drain adds no delay when
 // no transfer runs.
 func TestRunDoesNotWaitWithoutTransfers(t *testing.T) {
+	t.Parallel()
 	f := newShutdownFixture(t, Config{drainTimeout: time.Minute}, sandrunv1connect.DevSessionServiceGetDevSessionProcedure)
 	begin := time.Now()
 	f.shutdown(shutdownStdinEOF)
@@ -532,7 +535,7 @@ func TestRunDoesNotWaitWithoutTransfers(t *testing.T) {
 // tool call ends its wait only: the original server wait ends while the sync
 // stays gated, then the sync keeps running, stays queryable by ID and
 // completes.
-func TestCanceledToolWaitKeepsTransferRunning(t *testing.T) {
+func TestCanceledToolWaitKeepsTransferRunning(t *testing.T) { //nolint:paralleltest // Not parallel: newTransferRepo changes the process environment.
 	repo := newTransferRepo(t)
 	if err := os.WriteFile(filepath.Join(repo, "main.c"), []byte("int main(){}"), 0o644); err != nil {
 		t.Fatal(err)

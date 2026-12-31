@@ -21,7 +21,7 @@ func setAllAgentEnv(t *testing.T) []string {
 	return want
 }
 
-func TestServiceEnvCarriesEveryAgentVariable(t *testing.T) {
+func TestServiceEnvCarriesEveryAgentVariable(t *testing.T) { //nolint:paralleltest // Not parallel: setAllAgentEnv changes the process environment.
 	want := setAllAgentEnv(t)
 	got := serviceEnv("")
 	if len(got) != 11 || strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -49,6 +49,7 @@ func TestServiceEnvSkipsUnsetAndEmptyVariables(t *testing.T) {
 }
 
 func TestEnvironmentNamesDropTheValues(t *testing.T) {
+	t.Parallel()
 	got := environmentNames([]string{"A=1", "B=x=y", "C="})
 	if strings.Join(got, ",") != "A,B,C" {
 		t.Fatalf("environmentNames() = %v", got)

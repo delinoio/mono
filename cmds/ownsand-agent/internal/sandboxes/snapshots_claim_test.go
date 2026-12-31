@@ -66,6 +66,7 @@ func lockSandbox(t *testing.T, e *env, sandboxID string) (unlock func()) {
 // that runs first finds the claim, and the create then returns ABORTED
 // without it capturing anything.
 func TestDeleteAfterClaimBeforeCreateRunsAbortsCreate(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -90,6 +91,7 @@ func TestDeleteAfterClaimBeforeCreateRunsAbortsCreate(t *testing.T) {
 // TestDeleteWhileCreateWaitsForSandboxLockAbortsCreate covers a create that
 // waits for the command lock of its sandbox while the delete arrives.
 func TestDeleteWhileCreateWaitsForSandboxLockAbortsCreate(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -105,6 +107,7 @@ func TestDeleteWhileCreateWaitsForSandboxLockAbortsCreate(t *testing.T) {
 }
 
 func TestDeleteSnapshotBeforeCaptureAbortsCreate(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -143,6 +146,7 @@ func TestDeleteSnapshotBeforeCaptureAbortsCreate(t *testing.T) {
 }
 
 func TestDeleteSnapshotDuringRuntimeError(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"cleanup succeeds", "cleanup retries"} {
 		t.Run(scenario, func(t *testing.T) {
 			e := newEnv(t)
@@ -209,6 +213,7 @@ func TestDeleteSnapshotDuringRuntimeError(t *testing.T) {
 // commands of one snapshot, which wait for the sandbox lock, are both
 // canceled by a delete that arrived after both.
 func TestDeleteCancelsEveryReceivedCreateOfTheSnapshot(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -228,6 +233,7 @@ func TestDeleteCancelsEveryReceivedCreateOfTheSnapshot(t *testing.T) {
 // waiting for the same sandbox lock return one published snapshot after a
 // single runtime capture.
 func TestDuplicateClaimedCreatesPublishOneSnapshot(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -256,6 +262,7 @@ func TestDuplicateClaimedCreatesPublishOneSnapshot(t *testing.T) {
 // received after the delete, while the canceled create still holds its claim,
 // publishes the snapshot.
 func TestCreateReceivedAfterDeleteIsNotCanceled(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -279,6 +286,7 @@ func TestCreateReceivedAfterDeleteIsNotCanceled(t *testing.T) {
 // of a snapshot without a received create succeeds, repeatedly, and leaves no
 // pending entry that would cancel a later create.
 func TestDeleteOfUnknownSnapshotWithoutCreateIsIdempotent(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -298,6 +306,7 @@ func TestDeleteOfUnknownSnapshotWithoutCreateIsIdempotent(t *testing.T) {
 // TestFailedCreatesReleaseTheirClaims checks that every early return of a
 // create ends its claim, so no pending entry outlives the command.
 func TestFailedCreatesReleaseTheirClaims(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	snapID, _ := uuidv7.NewString()
 	_, err := e.m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: "unknown"})

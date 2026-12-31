@@ -91,6 +91,7 @@ func (f *uncertainRemovalFixture) linkRows() int {
 // The final unlink COMMIT reaches PostgreSQL but its reply is lost. The RPC
 // fails, the link is durably gone and the cached client must not survive.
 func TestUnlinkEvictsOwnSandClientAfterLostCommitReply(t *testing.T) {
+	t.Parallel()
 	f := newUncertainRemovalFixture(t)
 	f.fault.Arm(dbfixture.CommitFaultLoseReply)
 	if err := f.unlink(); err == nil {
@@ -110,6 +111,7 @@ func TestUnlinkEvictsOwnSandClientAfterLostCommitReply(t *testing.T) {
 // Control: the connection drops before the COMMIT, PostgreSQL rolls the
 // unlink back and the link keeps its cached client.
 func TestUnlinkKeepsOwnSandClientAfterRollback(t *testing.T) {
+	t.Parallel()
 	f := newUncertainRemovalFixture(t)
 	before, _ := f.wired.Links.CachedRevisionForTest(f.org.ID)
 	f.fault.Arm(dbfixture.CommitFaultDropBeforeCommit)
@@ -130,6 +132,7 @@ func TestUnlinkKeepsOwnSandClientAfterRollback(t *testing.T) {
 // A durable removal that left its client cached is repaired by the next
 // lookup, which finds no link row.
 func TestClientLookupEvictsOwnSandClientOfRemovedLink(t *testing.T) {
+	t.Parallel()
 	f := newUncertainRemovalFixture(t)
 	if _, err := f.env.DB.Pool.Exec(f.ctx, "DELETE FROM ownsand_links WHERE organization_id = $1", f.org.ID); err != nil {
 		t.Fatal(err)
@@ -148,6 +151,7 @@ func TestClientLookupEvictsOwnSandClientOfRemovedLink(t *testing.T) {
 // An eviction that observed an older client must keep the client of a newer
 // credential revision.
 func TestEvictionKeepsOwnSandClientOfNewerRevision(t *testing.T) {
+	t.Parallel()
 	f := newUncertainRemovalFixture(t)
 	stale, _ := f.wired.Links.CachedRevisionForTest(f.org.ID)
 	// Set a replacement key: the revision changes and the client is rebuilt.
@@ -171,6 +175,7 @@ func TestEvictionKeepsOwnSandClientOfNewerRevision(t *testing.T) {
 // reconciles with the link row and evicts the client of the deleted
 // organization.
 func TestOrganizationDeletionEvictsOwnSandClientWhenOutcomeUnconfirmed(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	fake := ownsandfake.New()

@@ -17,6 +17,7 @@ import (
 )
 
 func TestInternalContextErrors(t *testing.T) {
+	t.Parallel()
 	explicit := connect.NewError(connect.CodeUnavailable, fmt.Errorf("upstream timeout: %w", context.DeadlineExceeded))
 	unexpected := errors.New("unexpected query failure")
 	tests := []struct {

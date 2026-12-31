@@ -20,8 +20,8 @@ import (
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db/dbtest"
 )
 
-func TestPersonalKeys(t *testing.T) {
-	e := newEnv(t)
+func TestPersonalKeys(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
+	e := newEnv(t, captureDefaultLogs)
 	keys := func(token string) rpc.ApiKeyServiceClient {
 		return rpc.NewApiKeyServiceClient(&http.Client{Transport: transport{token}}, e.url)
 	}

@@ -10,6 +10,7 @@ import (
 
 // TestMatrix checks the authorization matrix of the contract cell by cell.
 func TestMatrix(t *testing.T) {
+	t.Parallel()
 	type row struct{ owner, admin, member, apiKey bool }
 	want := map[Action]row{
 		ActionOwnerOnly:        {true, false, false, false},

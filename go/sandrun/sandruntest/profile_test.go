@@ -12,6 +12,7 @@ import (
 )
 
 func TestListRunnerProfilesFilters(t *testing.T) {
+	t.Parallel()
 	s := New()
 	t.Cleanup(s.Close)
 	org := s.AddOrganization("first").GetOrganizationId()

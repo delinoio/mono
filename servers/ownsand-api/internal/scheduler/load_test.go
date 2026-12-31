@@ -12,6 +12,7 @@ import (
 )
 
 func TestCurrentHostPressure(t *testing.T) {
+	t.Parallel()
 	busy, spare := linuxDevice("a"), linuxDevice("z")
 	busy.Capabilities.MemoryMib = 8192
 	spare.Allocation.VcpuTotalCount = proto.Int64(2)
@@ -40,6 +41,7 @@ func TestCurrentHostPressure(t *testing.T) {
 }
 
 func TestTransientHostAdmission(t *testing.T) {
+	t.Parallel()
 	d := linuxDevice("device")
 	r := linuxRequest()
 	r.DeviceID = d.ID

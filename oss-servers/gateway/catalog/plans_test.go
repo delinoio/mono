@@ -12,6 +12,7 @@ import (
 )
 
 func TestDocumentedPlans(t *testing.T) {
+	t.Parallel()
 	services := map[string]setup{}
 	for id, s := range setups {
 		for _, p := range append(s.tiers(), plans.Plan{Windows: s.windows}) {
@@ -48,6 +49,7 @@ func TestDocumentedPlans(t *testing.T) {
 }
 
 func TestServicePresets(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string][]string{
 		"opencode-go": {"opencode-go", "opencode-go-anthropic"}, "opencode-go-anthropic": {"opencode-go", "opencode-go-anthropic"},
 		"openai": {"openai"}, "kimi-code": {"kimi-code"}, "ollama": nil, "unknown": nil, "": nil,
@@ -63,6 +65,7 @@ func TestServicePresets(t *testing.T) {
 }
 
 func TestCompletePlan(t *testing.T) {
+	t.Parallel()
 	const base = "https://opencode.ai/inference/go/openai/v1/"
 	if p := CompletePlan(base, plans.Plan{}); p.FeeUSD != "" || len(p.Windows) != 3 {
 		t.Fatalf("%+v", p)

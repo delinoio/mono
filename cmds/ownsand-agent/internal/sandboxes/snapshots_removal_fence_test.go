@@ -28,6 +28,7 @@ func requireFailedPrecondition(t *testing.T, err error) {
 // publication is refused and writes no snapshot record, and a new import is
 // refused after the fence was set.
 func TestRemoveAllWaitsForRegisteredImportsAndRefusesLaterOnes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name               string
 		probeBeforeRemoval bool
@@ -123,6 +124,7 @@ func TestRemoveAllWaitsForRegisteredImportsAndRefusesLaterOnes(t *testing.T) {
 // with a fresh context keeps waiting for the original import (it does not
 // return early) and finishes only once that import ended.
 func TestRemoveAllWaitEndsWithItsContext(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		end, err := e.m.BeginSnapshotImport()
@@ -164,6 +166,7 @@ func TestRemoveAllWaitEndsWithItsContext(t *testing.T) {
 // TestSnapshotImportRegistrationWithoutRemoval checks that imports register
 // and publish as before while no removal runs.
 func TestSnapshotImportRegistrationWithoutRemoval(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	snapID, _ := uuidv7.NewString()
 	end, err := e.m.BeginSnapshotImport()

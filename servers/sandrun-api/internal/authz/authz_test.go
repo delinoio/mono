@@ -17,6 +17,7 @@ const (
 
 // TestMatrix checks every row of the contract's authorization matrix.
 func TestMatrix(t *testing.T) {
+	t.Parallel()
 	type row struct {
 		owner, admin, member, apiKey bool
 	}
@@ -59,6 +60,7 @@ func TestMatrix(t *testing.T) {
 // TestAPIKeyProcedures checks that a personal API key is accepted only on
 // DevSessionService RPCs.
 func TestAPIKeyProcedures(t *testing.T) {
+	t.Parallel()
 	accepted := []string{
 		sandrunv1connect.DevSessionServiceListDevSessionProfilesProcedure,
 		sandrunv1connect.DevSessionServiceCreateDevSessionProcedure,
@@ -136,6 +138,7 @@ func TestAPIKeyProcedures(t *testing.T) {
 }
 
 func TestDevSessionOwnerChecks(t *testing.T) {
+	t.Parallel()
 	if !CanOperateDevSession("u1", "u1") || CanOperateDevSession("u1", "u2") || CanOperateDevSession("", "") {
 		t.Fatal("operate: only the session owner")
 	}

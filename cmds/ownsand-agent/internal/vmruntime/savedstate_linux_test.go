@@ -33,7 +33,7 @@ func recordStateFlushes(t *testing.T, result error) *[]string {
 	return &calls
 }
 
-func TestInvalidateSavedStateFlushesTheRemoval(t *testing.T) {
+func TestInvalidateSavedStateFlushesTheRemoval(t *testing.T) { //nolint:paralleltest // Not parallel: replaces store.syncDir.
 	dir := stagedState(t)
 	if err := CompleteSavedState(dir); err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func TestInvalidateSavedStateFlushesTheRemoval(t *testing.T) {
 	}
 }
 
-func TestInvalidateSavedStateReportsAFailedFlush(t *testing.T) {
+func TestInvalidateSavedStateReportsAFailedFlush(t *testing.T) { //nolint:paralleltest // Not parallel: replaces store.syncDir.
 	dir := stagedState(t)
 	if err := CompleteSavedState(dir); err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestInvalidateSavedStateReportsAFailedFlush(t *testing.T) {
 	}
 }
 
-func TestInvalidateSavedStateDoesNotFlushAfterAFailedRemoval(t *testing.T) {
+func TestInvalidateSavedStateDoesNotFlushAfterAFailedRemoval(t *testing.T) { //nolint:paralleltest // Not parallel: replaces store.syncDir.
 	dir := stagedState(t)
 	blockRecord(t, dir)
 	calls := recordStateFlushes(t, nil)
@@ -80,6 +80,7 @@ func TestInvalidateSavedStateDoesNotFlushAfterAFailedRemoval(t *testing.T) {
 
 // The real flush accepts a directory that was never created.
 func TestInvalidateSavedStateWithoutADirectory(t *testing.T) {
+	t.Parallel()
 	if err := InvalidateSavedState(filepath.Join(t.TempDir(), "memory-state")); err != nil {
 		t.Fatal(err)
 	}

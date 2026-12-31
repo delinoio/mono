@@ -8,6 +8,7 @@ import (
 )
 
 func TestMeasurementPricesEachRoute(t *testing.T) {
+	t.Parallel()
 	// The request has one shared byte and two embedding inputs. With the
 	// narrower width, the five text bytes need more tokens than the two IDs.
 	// With the wider width, both items need two tokens by themselves. Keep the
@@ -63,6 +64,7 @@ func TestMeasurementPricesEachRoute(t *testing.T) {
 }
 
 func TestMeasurementUnavailable(t *testing.T) {
+	t.Parallel()
 	validPrice := Price{InputUSD: "1e-6"}
 	for _, test := range []struct {
 		name, body string

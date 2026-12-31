@@ -58,7 +58,7 @@ func (f *createFailureFixture) requireVMGone(t *testing.T) {
 	}
 }
 
-func TestCreateCallbackFailureStopsCreatedSystemAndConfirmedStopCleansUp(t *testing.T) {
+func TestCreateCallbackFailureStopsCreatedSystemAndConfirmedStopCleansUp(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	cbErr := errors.New("register callback failed")
 	f := newCreateFailureFixture(t, "cb-confirmed", exitsOnTerminate, cbErr)
 	v, err := f.r.createVM(t.Context(), f.spec, f.ops)
@@ -75,7 +75,7 @@ func TestCreateCallbackFailureStopsCreatedSystemAndConfirmedStopCleansUp(t *test
 	f.requireVMGone(t)
 }
 
-func TestCreateCallbackFailureKeepsRegistrationWhileStopUnconfirmed(t *testing.T) {
+func TestCreateCallbackFailureKeepsRegistrationWhileStopUnconfirmed(t *testing.T) { //nolint:paralleltest // Not parallel: replaces stopSystemTimeout.
 	shortStopTimeout(t)
 	cbErr := errors.New("register callback failed")
 	f := newCreateFailureFixture(t, "cb-unconfirmed", neverExits, cbErr)
@@ -127,7 +127,7 @@ func forbidOpenAfterCreate(t *testing.T, ops *vmCreateOps, msg string) {
 	})
 }
 
-func TestCreateRejectedSynchronouslyUnregistersWithoutStop(t *testing.T) {
+func TestCreateRejectedSynchronouslyUnregistersWithoutStop(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	rejected := &hcsError{op: "HcsCreateComputeSystem", hr: 0x80070005}
 	f := newCloseFixture(t, "rejected")
 	f.ops.createSystem = func(string, any) (*system, error) { return nil, rejected }
@@ -157,7 +157,7 @@ func newPendingCreateFixture(t *testing.T, id string, result *atomic.Pointer[err
 	return f, timeout
 }
 
-func TestCreateTimeoutKeepsTrackingUntilTheCreateFails(t *testing.T) {
+func TestCreateTimeoutKeepsTrackingUntilTheCreateFails(t *testing.T) { //nolint:paralleltest // Not parallel: replaces stopSystemTimeout.
 	shortStopTimeout(t)
 	var (
 		result   atomic.Pointer[error]
@@ -197,7 +197,7 @@ func TestCreateTimeoutKeepsTrackingUntilTheCreateFails(t *testing.T) {
 	}
 }
 
-func TestCreateTimeoutStopsTheSystemTheCreateFinallyCreated(t *testing.T) {
+func TestCreateTimeoutStopsTheSystemTheCreateFinallyCreated(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	shortStopTimeout(t)
 	var (
 		result   atomic.Pointer[error]
@@ -237,6 +237,7 @@ func TestCreateTimeoutStopsTheSystemTheCreateFinallyCreated(t *testing.T) {
 }
 
 func TestPendingCreateSettleOutcomes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		waitErr     error

@@ -55,6 +55,7 @@ func hideProcess(pid int) func(context.Context) ([]process, error) {
 // omitted. Delete signals the group behind the unreadable entry, reports the
 // incomplete inventory, and a retry with a complete listing succeeds.
 func TestProcessPauseUnreadableParentOfWorker(t *testing.T) {
+	t.Parallel()
 	rt, mgr, logs := newPauseManagerWithLogs(t)
 	target := createManagedSandbox(t, rt, mgr)
 	shell, child, assertProgress := startProgressWorker(t, target)
@@ -93,6 +94,7 @@ func TestProcessPauseUnreadableParentOfWorker(t *testing.T) {
 // listing hides the parent of a worker kills the worker group anyway, reports
 // the incomplete inventory and keeps the sandbox tracked for a retry.
 func TestDeleteSignalsGroupBehindUnreadableParent(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	v := createSandbox(t, rt)
 	shell, sleeper := startWorker(t, v)
@@ -119,6 +121,7 @@ func TestDeleteSignalsGroupBehindUnreadableParent(t *testing.T) {
 }
 
 func TestProcessPauseWaitsForAllWorkers(t *testing.T) {
+	t.Parallel()
 	rt, mgr := newPauseManager(t)
 	target := createManagedSandbox(t, rt, mgr)
 	other := createManagedSandbox(t, rt, mgr)
@@ -200,6 +203,7 @@ func TestProcessPauseWaitsForAllWorkers(t *testing.T) {
 }
 
 func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
+	t.Parallel()
 	probeErr := errors.New("worker state probe failed")
 	const testWorkerTimeout = 12 * time.Second
 	for _, tc := range []struct {
@@ -339,6 +343,7 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 }
 
 func TestProcessTransitionRollbackUncertainty(t *testing.T) {
+	t.Parallel()
 	moveErr := errors.New("injected transition failure")
 	rollbackErr := errors.New("injected rollback signal failure")
 	for _, transition := range []string{"pause", "resume"} {
@@ -407,6 +412,7 @@ func TestProcessTransitionRollbackUncertainty(t *testing.T) {
 // rollback observed the helper and the worker groups stopped, within a bounded
 // deadline that a canceled caller does not shorten.
 func TestProcessResumeRollbackConfirmsStop(t *testing.T) {
+	t.Parallel()
 	resumeErr := errors.New("injected helper resume failure")
 	for _, tc := range []struct {
 		name string
@@ -536,6 +542,7 @@ func TestProcessResumeRollbackConfirmsStop(t *testing.T) {
 }
 
 func TestProcessPauseAcceptsExitedWorkers(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	target := createSandbox(t, rt).(*vm)
 	if err := rt.Pause(context.Background(), target); err != nil {
@@ -743,6 +750,7 @@ type expiredDeadlineContext struct {
 func (c expiredDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
 
 func TestWaitWorkersStoppedEnforcesAbsoluteDeadline(t *testing.T) {
+	t.Parallel()
 	for _, withWorker := range []bool{false, true} {
 		name := "scan without workers"
 		if withWorker {

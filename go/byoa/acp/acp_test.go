@@ -162,7 +162,7 @@ func use(t *testing.T, account string, create func(string, *slog.Logger) *Driver
 	return d
 }
 
-func TestStatus(t *testing.T) {
+func TestStatus(t *testing.T) { //nolint:paralleltest // Not parallel: use changes the process environment.
 	for _, test := range []struct {
 		name, account string
 		create        func(string, *slog.Logger) *Driver
@@ -186,7 +186,7 @@ func TestStatus(t *testing.T) {
 	}
 }
 
-func TestLogin(t *testing.T) {
+func TestLogin(t *testing.T) { //nolint:paralleltest // Not parallel: use changes the process environment.
 	var progress []*byoav1.LoginProgress
 	collect := func(p *byoav1.LoginProgress) { progress = append(progress, p) }
 	if err := use(t, "user", NewGrok).Login(t.Context(), byoav1.LoginMethod_LOGIN_METHOD_DEVICE_CODE, collect); err != nil {
@@ -215,7 +215,7 @@ func TestLogin(t *testing.T) {
 	}
 }
 
-func TestRunEvents(t *testing.T) {
+func TestRunEvents(t *testing.T) { //nolint:paralleltest // Not parallel: use changes the process environment.
 	result := byoatest.Execute(t.Context(), use(t, "user", NewGrok), agent.RunRequest{Prompt: "work"}, nil)
 	if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
 		t.Fatal(result.Outcome, result.Err)
@@ -341,6 +341,7 @@ func TestOpenCodeKeepsInheritedConfig(t *testing.T) {
 }
 
 func TestOpenCodeKeepsInheritedPermission(t *testing.T) {
+	t.Parallel()
 	// byoa adds nothing to the value of the user after "read", so these rules
 	// are the end of each merged value.
 	const rest = `"glob":"allow","grep":"allow","list":"allow","lsp":"allow","skill":"allow","todowrite":"allow","question":"deny"}`
@@ -407,7 +408,7 @@ func TestOpenCode1AsksWithInheritedPermission(t *testing.T) {
 	})
 }
 
-func TestDefaultModelBelongsToDirectory(t *testing.T) {
+func TestDefaultModelBelongsToDirectory(t *testing.T) { //nolint:paralleltest // Not parallel: use changes the process environment.
 	d := use(t, "user", NewGrok)
 	for _, test := range []struct{ directory, model string }{{"/small", "small"}, {"/large", "large"}, {"/small", "small"}} {
 		for _, session := range []string{"", "old"} {
@@ -482,7 +483,7 @@ func TestOpenCodeRefreshesVersionBeforeAsking(t *testing.T) {
 	}
 }
 
-func TestRunPermission(t *testing.T) {
+func TestRunPermission(t *testing.T) { //nolint:paralleltest // Not parallel: use changes the process environment.
 	request := `permission t EXECUTE PENDING "rm a" [ok:ALLOW_ONCE:Yes] [stop:REJECT_ONCE:No]`
 	for option, outcome := range map[string]byoav1.RunOutcome{
 		"ok": byoav1.RunOutcome_RUN_OUTCOME_COMPLETED, "stop": byoav1.RunOutcome_RUN_OUTCOME_REJECTED,
@@ -496,7 +497,7 @@ func TestRunPermission(t *testing.T) {
 	}
 }
 
-func TestRunCancel(t *testing.T) {
+func TestRunCancel(t *testing.T) { //nolint:paralleltest // Not parallel: use changes the process environment.
 	ctx, cancel := context.WithCancel(t.Context())
 	d := use(t, "user", NewGrok)
 	result := byoatest.Execute(ctx, d, agent.RunRequest{Prompt: "ask"}, func(text string) string {
@@ -513,7 +514,7 @@ func TestRunCancel(t *testing.T) {
 	}
 }
 
-func TestRunErrors(t *testing.T) {
+func TestRunErrors(t *testing.T) { //nolint:paralleltest // Not parallel: use changes the process environment.
 	d := use(t, "user", NewGrok)
 	for name, test := range map[string]struct {
 		request agent.RunRequest

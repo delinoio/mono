@@ -56,6 +56,7 @@ func authenticate(t *testing.T, s *State, token, runID string, now time.Time, ok
 }
 
 func TestRotateSharedLimitsAndEarlyRevocation(t *testing.T) {
+	t.Parallel()
 	var s State
 	first := command[Issued](t, &s, "key.issue", args{"Owner": "service", "Requests": 3, "Tokens": 4, "MicroUSD": 5}, start)
 	second := command[Issued](t, &s, "key.rotate", args{"KeyID": first.KeyID, "OverlapSeconds": 60}, start)
@@ -89,6 +90,7 @@ func TestRotateSharedLimitsAndEarlyRevocation(t *testing.T) {
 }
 
 func TestScheduledRotation(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []string{"failed", "success", "revoked", "cancelled"} {
 		t.Run(outcome, func(t *testing.T) {
 			var s State
@@ -137,6 +139,7 @@ func TestScheduledRotation(t *testing.T) {
 }
 
 func TestDerivationAndCurrentPolicy(t *testing.T) {
+	t.Parallel()
 	var s State
 	p := command[Issued](t, &s, "key.issue", args{"Models": []string{"m1", "m2"}, "Providers": []string{"p1"}}, start)
 	end := start.Add(time.Hour)
@@ -157,6 +160,7 @@ func TestDerivationAndCurrentPolicy(t *testing.T) {
 }
 
 func TestRunLimitsStopAndTrace(t *testing.T) {
+	t.Parallel()
 	var s State
 	p := command[Issued](t, &s, "key.issue", args{}, start)
 	root := command[*Run](t, &s, "run.start", args{"KeyID": p.KeyID, "MicroUSD": 5000000}, start)
@@ -207,6 +211,7 @@ func TestRunLimitsStopAndTrace(t *testing.T) {
 }
 
 func TestIsolationAndValidation(t *testing.T) {
+	t.Parallel()
 	var s State
 	p := command[Issued](t, &s, "key.issue", args{"Models": []string{"m"}}, start)
 	r := command[*Run](t, &s, "run.start", args{"KeyID": p.KeyID}, start)

@@ -10,6 +10,7 @@ import (
 )
 
 func TestSessionMetaOnlyOnNewSession(t *testing.T) {
+	t.Parallel()
 	for _, extended := range []bool{false, true} {
 		t.Run(map[bool]string{false: "default", true: "metadata"}[extended], func(t *testing.T) {
 			client, adapter := net.Pipe()

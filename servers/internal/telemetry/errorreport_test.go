@@ -93,7 +93,7 @@ func fixtureDSN(srv *httptest.Server) string {
 	return strings.Replace(srv.URL, "http://", "http://publickey@", 1) + "/42"
 }
 
-func TestErrorReportsOffWithoutDSN(t *testing.T) {
+func TestErrorReportsOffWithoutDSN(t *testing.T) { //nolint:paralleltest // Not parallel: clearResourceEnv changes the process environment.
 	clearResourceEnv(t)
 	clearOTLPEnv(t)
 	clearSentryEnv(t)
@@ -112,7 +112,7 @@ func TestErrorReportsOffWithoutDSN(t *testing.T) {
 	}
 }
 
-func TestNewRejectsInvalidDSN(t *testing.T) {
+func TestNewRejectsInvalidDSN(t *testing.T) { //nolint:paralleltest // Not parallel: clearResourceEnv changes the process environment.
 	clearResourceEnv(t)
 	clearOTLPEnv(t)
 	clearSentryEnv(t)
@@ -262,7 +262,7 @@ func captureReportAttributes(t *testing.T, log func(*slog.Logger)) (reported, st
 	return reported, stdout
 }
 
-func TestErrorReportAttributePathsStayDistinct(t *testing.T) {
+func TestErrorReportAttributePathsStayDistinct(t *testing.T) { //nolint:paralleltest // Not parallel: captureReportAttributes changes the process environment.
 	reported, _ := captureReportAttributes(t, func(logger *slog.Logger) {
 		logger.Error("dotted_key",
 			slog.Int("request.attempt", 1),
@@ -305,7 +305,7 @@ func (m *nilMarshaler) MarshalJSON() ([]byte, error) { return json.Marshal(m.tex
 
 // TestErrorReportValuesMatchStdout compares the values of one report with the
 // values of the same record on standard output.
-func TestErrorReportValuesMatchStdout(t *testing.T) {
+func TestErrorReportValuesMatchStdout(t *testing.T) { //nolint:paralleltest // Not parallel: captureReportAttributes changes the process environment.
 	at := time.Date(2026, 3, 4, 5, 6, 7, 890000000, time.FixedZone("", 9*60*60))
 	attrs := []slog.Attr{
 		slog.String("text", "<a&b>"),
@@ -373,6 +373,7 @@ func TestErrorReportValuesMatchStdout(t *testing.T) {
 // the go.mod toolchain is Go 1.27 or later, move this value into
 // TestErrorReportValuesMatchStdout and remove this test.
 func TestReportValueRejectsTimeOutOfRange(t *testing.T) {
+	t.Parallel()
 	got := reportValue(slog.TimeValue(time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)))
 	if want := "!ERROR:time.Time year outside of range [0,9999]"; got != want {
 		t.Errorf("value = %#v, want %q", got, want)
@@ -381,7 +382,7 @@ func TestReportValueRejectsTimeOutOfRange(t *testing.T) {
 
 // TestErrorReportsFollowLogLevel checks that a minimum level above error also
 // applies to the error reports.
-func TestErrorReportsFollowLogLevel(t *testing.T) {
+func TestErrorReportsFollowLogLevel(t *testing.T) { //nolint:paralleltest // Not parallel: clearResourceEnv changes the process environment.
 	clearResourceEnv(t)
 	clearOTLPEnv(t)
 	clearSentryEnv(t)
@@ -433,7 +434,7 @@ func shutdownSnapshot(ctx context.Context, tel *Telemetry, out *syncBuffer) (str
 // TestErrorReportFailuresStayOnStdout checks that a rejected error report is
 // recorded on standard output without the response or the DSN, and that the
 // failure record does not cause another report.
-func TestErrorReportFailuresStayOnStdout(t *testing.T) {
+func TestErrorReportFailuresStayOnStdout(t *testing.T) { //nolint:paralleltest // Not parallel: clearResourceEnv changes the process environment.
 	clearResourceEnv(t)
 	clearOTLPEnv(t)
 	clearSentryEnv(t)
@@ -503,7 +504,7 @@ func exportFailureClasses(t *testing.T, stdout string) []string {
 
 // TestErrorReportRedirects checks that only the final response of a delivery
 // decides whether it failed.
-func TestErrorReportRedirects(t *testing.T) {
+func TestErrorReportRedirects(t *testing.T) { //nolint:paralleltest // Not parallel: clearSentryEnv changes the process environment.
 	clearSentryEnv(t)
 	for _, tc := range []struct {
 		name string
@@ -570,6 +571,7 @@ func TestErrorReportRedirects(t *testing.T) {
 // TestReportClientRejectsRedirectWithoutBody checks a 307 answer to a request
 // whose body the client cannot send again, so it does not follow the redirect.
 func TestReportClientRejectsRedirectWithoutBody(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
@@ -677,7 +679,7 @@ func TestReportFingerprint(t *testing.T) {
 // TestErrorReportsGroupHTTPPanics checks that two recovered handler panics
 // from different connections get the same fingerprint and keep the full
 // message.
-func TestErrorReportsGroupHTTPPanics(t *testing.T) {
+func TestErrorReportsGroupHTTPPanics(t *testing.T) { //nolint:paralleltest // Not parallel: clearResourceEnv changes the process environment.
 	clearResourceEnv(t)
 	clearOTLPEnv(t)
 	clearSentryEnv(t)
@@ -741,7 +743,7 @@ func waitForGoroutines(t *testing.T, needle string, want int) {
 	}
 }
 
-func TestCloseReportClientStopsClientWhenFlushTimesOut(t *testing.T) {
+func TestCloseReportClientStopsClientWhenFlushTimesOut(t *testing.T) { //nolint:paralleltest // Not parallel: clearSentryEnv changes the process environment.
 	clearSentryEnv(t)
 	baseline := countGoroutines(reportSchedulerWorker)
 	gate := make(chan struct{})
@@ -778,7 +780,7 @@ func TestCloseReportClientStopsClientWhenFlushTimesOut(t *testing.T) {
 	waitForGoroutines(t, reportSchedulerWorker, baseline)
 }
 
-func TestCloseReportClientStopsClientAfterFlush(t *testing.T) {
+func TestCloseReportClientStopsClientAfterFlush(t *testing.T) { //nolint:paralleltest // Not parallel: clearSentryEnv changes the process environment.
 	clearSentryEnv(t)
 	baseline := countGoroutines(reportSchedulerWorker)
 	collector := &glitchTipServer{}
@@ -885,7 +887,7 @@ func waitForSignal(t *testing.T, signal <-chan struct{}, what string) {
 
 // TestShutdownBoundsErrorReportDelivery checks Shutdown against a collector
 // that answers and against collectors that do not finish an answer.
-func TestShutdownBoundsErrorReportDelivery(t *testing.T) {
+func TestShutdownBoundsErrorReportDelivery(t *testing.T) { //nolint:paralleltest // Not parallel: clearResourceEnv changes the process environment.
 	deadline := func(ctx context.Context) (context.Context, context.CancelFunc) {
 		return context.WithTimeout(ctx, 200*time.Millisecond)
 	}
@@ -979,7 +981,7 @@ func (c *flushSignalContext) Done() <-chan struct{} {
 
 // TestReporterDropsRecordsAfterShutdownStarts logs through handlers that exist
 // before the shutdown while the shutdown still sends the queued reports.
-func TestReporterDropsRecordsAfterShutdownStarts(t *testing.T) {
+func TestReporterDropsRecordsAfterShutdownStarts(t *testing.T) { //nolint:paralleltest // Not parallel: clearSentryEnv changes the process environment.
 	clearSentryEnv(t)
 	collector, srv := newHoldingCollector(t, false)
 	reporter, err := newErrorReporter(fixtureDSN(srv), slog.New(slog.DiscardHandler))
@@ -1011,7 +1013,7 @@ func TestReporterDropsRecordsAfterShutdownStarts(t *testing.T) {
 
 // TestReporterShutdownReportsDeliveryAbortedByAnotherCall checks that a call
 // with time left does not report success when another call gave up.
-func TestReporterShutdownReportsDeliveryAbortedByAnotherCall(t *testing.T) {
+func TestReporterShutdownReportsDeliveryAbortedByAnotherCall(t *testing.T) { //nolint:paralleltest // Not parallel: clearSentryEnv changes the process environment.
 	clearSentryEnv(t)
 	collector, srv := newHoldingCollector(t, false)
 	reporter, err := newErrorReporter(fixtureDSN(srv), slog.New(slog.DiscardHandler))
@@ -1068,7 +1070,7 @@ type panickingError struct{}
 
 func (panickingError) Error() string { panic("boom in Error") }
 
-func TestErrorReportsSurvivePanickingErrorMethod(t *testing.T) {
+func TestErrorReportsSurvivePanickingErrorMethod(t *testing.T) { //nolint:paralleltest // Not parallel: clearResourceEnv changes the process environment.
 	clearResourceEnv(t)
 	clearOTLPEnv(t)
 	clearSentryEnv(t)
@@ -1143,7 +1145,7 @@ func TestErrorReportsSurvivePanickingErrorMethod(t *testing.T) {
 	}
 }
 
-func TestPanickingErrorMethodWithoutDSN(t *testing.T) {
+func TestPanickingErrorMethodWithoutDSN(t *testing.T) { //nolint:paralleltest // Not parallel: clearResourceEnv changes the process environment.
 	clearResourceEnv(t)
 	clearOTLPEnv(t)
 	clearSentryEnv(t)

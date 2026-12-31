@@ -11,6 +11,7 @@ import (
 
 // A frame boundary must not change the decision for an audio transcript.
 func TestStreamedAudioTranscriptFrames(t *testing.T) {
+	t.Parallel()
 	frame := func(index, transcript string) string {
 		return `data: {"choices":[{"index":` + index + `,"delta":{"audio":{"transcript":"` + transcript + `"}}}]}` + "\n\n"
 	}

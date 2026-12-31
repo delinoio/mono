@@ -24,7 +24,7 @@ import (
 // sandbox from the snapshot under a restrictive umask, and checks that every
 // copy keeps the modes of the source. Deleting both sandboxes and the
 // snapshot must still succeed for a user that is not root.
-func TestSnapshotAndRestorePreserveModesUnderUmask(t *testing.T) {
+func TestSnapshotAndRestorePreserveModesUnderUmask(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process umask.
 	// Linux uses abstract sockets. macOS also creates a temporary socket
 	// directory, whose creation is outside the snapshot copy, so the
 	// owner-masking umasks cover it too.

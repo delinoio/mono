@@ -110,6 +110,7 @@ func read(t *testing.T, path string) *Table {
 }
 
 func TestRemoveTrailingAndFit(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 16
 	path := newDisk(t, sectors)
 	if got := read(t, path).Partitions(); len(got) != 3 || got[2].TypeGUID != AppleAPFSRecovery || got[1].TypeGUID != appleAPFS {
@@ -192,6 +193,7 @@ func diskEntries(t *testing.T, f *os.File, headerLBA uint64) (entries []byte, he
 // partition. A growth of at most the array length puts the old backup header
 // inside the new backup entry array.
 func TestFitKeepsBothEntryArrays(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 16
 	for _, grow := range []uint64{1, 10, 31, 32, 33, 34, 1000, sectors} {
 		t.Run(fmt.Sprintf("grow%d", grow), func(t *testing.T) {
@@ -248,6 +250,7 @@ func TestFitKeepsBothEntryArrays(t *testing.T) {
 // has the requested size leaves an intact disk byte-identical and rejects a
 // disk whose backup header or backup entry array is damaged.
 func TestFitVerifiesBackupAtCurrentSize(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 14
 	damage := []struct {
 		name string
@@ -310,6 +313,7 @@ func rewriteBackupHeader(t *testing.T, path string, sectors uint64, edit func(*h
 // an independent copy, or it carries another disk GUID. Headers that agree
 // still pass without a write.
 func TestFitRejectsInconsistentBackupHeader(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 14
 	otherGUID := [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 	cases := []struct {
@@ -373,6 +377,7 @@ func TestFitRejectsInconsistentBackupHeader(t *testing.T) {
 // also tells Fit the size of the disk is wrong, so that such a header does
 // not send the disk down the grow path, which would rewrite it.
 func TestFitRejectsInconsistentPrimaryHeader(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 14
 	const lastUsableErr = "primary header declares sector %d as the last usable sector, not sector 16350 before the backup entry array"
 	cases := []struct {
@@ -413,6 +418,7 @@ func TestFitRejectsInconsistentPrimaryHeader(t *testing.T) {
 // size than the table, including a layout whose array has the same size in
 // bytes, and that it does not change the disk.
 func TestVerifyRejectsMismatchedEntryLayout(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 14
 	headers := []struct {
 		name string
@@ -470,6 +476,7 @@ func TestVerifyRejectsMismatchedEntryLayout(t *testing.T) {
 // sector than the table, including a range that overlaps the backup entry
 // array, and that it does not change the disk.
 func TestVerifyRejectsMismatchedUsableRange(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 14
 	headers := []struct {
 		name string
@@ -511,6 +518,7 @@ func TestVerifyRejectsMismatchedUsableRange(t *testing.T) {
 }
 
 func TestVerifyDetectsDamagedEntryArrays(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 14
 	for _, c := range []struct {
 		name string
@@ -538,6 +546,7 @@ func TestVerifyDetectsDamagedEntryArrays(t *testing.T) {
 }
 
 func TestReadRejectsCorruptTables(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 14
 	path := newDisk(t, sectors)
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
@@ -556,6 +565,7 @@ func TestReadRejectsCorruptTables(t *testing.T) {
 }
 
 func TestReadRejectsUnalignedDiskSize(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 14
 	const alignedSize = sectors * SectorSize
 	path := newDisk(t, sectors)
@@ -634,6 +644,7 @@ func headerOnlyDisk(t *testing.T, entriesLBA uint64, numEntries, entrySize, entr
 }
 
 func TestReadBoundsEntryArrayBeforeReading(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 14
 	// The checksum of the all-zero array that the spy serves; an unsupported
 	// array is never allocated here, and its checksum is never checked.
@@ -702,6 +713,7 @@ func TestReadBoundsEntryArrayBeforeReading(t *testing.T) {
 // TestFitAndRemoveTrailingRejectOversizedEntryArray checks that the failure
 // reaches the file based entry points and that nothing is written.
 func TestFitAndRemoveTrailingRejectOversizedEntryArray(t *testing.T) {
+	t.Parallel()
 	spy, size := headerOnlyDisk(t, 2, 4096, 0xFFFFFFF8, 0)
 	path := filepath.Join(t.TempDir(), "disk.img")
 	f, err := os.Create(path)
@@ -771,6 +783,7 @@ func (w *writeCounter) WriteAt(p []byte, _ int64) (int, error) {
 }
 
 func TestRejectUnwritableLayout(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		sectors    uint64
@@ -847,6 +860,7 @@ func TestRejectUnwritableLayout(t *testing.T) {
 }
 
 func TestFitAcceptsMaximumEntryArray(t *testing.T) {
+	t.Parallel()
 	const (
 		sectors     = 2 + 2*1024 + 2
 		firstUsable = 2 + 1024
@@ -924,6 +938,7 @@ func rewriteHeaderAt(t *testing.T, path string, lba uint64, edit func(*header)) 
 // when a header has a valid checksum but does not name the sector of the
 // other header. Reciprocal headers still pass.
 func TestFitRejectsWrongHeaderBacklinks(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 14
 	cases := []struct {
 		name      string
@@ -969,6 +984,7 @@ func TestFitRejectsWrongHeaderBacklinks(t *testing.T) {
 // table and does not clear the sector, whether it lies in free space of the
 // old layout or holds a header of another disk.
 func TestFitKeepsBytesWhenOldBackupHeaderIsUnconfirmed(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 14
 	// Sector 36 lies between the primary entry array (sectors 2 to 33) and
 	// the first partition (sector 40), outside the layout that Write produces.
@@ -1082,6 +1098,7 @@ func editEntry(t *testing.T, path string, index int, first, last uint64) {
 // touches both usable bounds stays valid on both paths and passes the
 // read-back check.
 func TestFitRejectsPartitionRangeOutsideUsableSectors(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 16
 	// Each entry is the third entry of newDisk. grown is the size of the disk
 	// that Fit must fit, and lastUsable the last usable sector at that size.
@@ -1146,6 +1163,7 @@ func TestFitRejectsPartitionRangeOutsideUsableSectors(t *testing.T) {
 // out-of-range used entry before its first write and that RemoveTrailing,
 // which writes through the same path, leaves the disk unchanged.
 func TestWriteAndRemoveTrailingRejectPartitionRange(t *testing.T) {
+	t.Parallel()
 	const sectors = 1 << 16
 	path := newDisk(t, sectors)
 	editEntry(t, path, 1, 5, 2000)

@@ -32,6 +32,7 @@ func makeReadOnlyTree(t *testing.T, root string) {
 }
 
 func TestRemoveAllDeletesReadOnlyDirectories(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	// The assertion is meaningful only if a plain removal fails, so that
 	// RemoveAll must repair the modes. Prove that on an identical tree.
@@ -54,12 +55,14 @@ func TestRemoveAllDeletesReadOnlyDirectories(t *testing.T) {
 }
 
 func TestRemoveAllMissingPathIsNotAnError(t *testing.T) {
+	t.Parallel()
 	if err := RemoveAll(filepath.Join(t.TempDir(), "missing")); err != nil {
 		t.Fatalf("RemoveAll: %v", err)
 	}
 }
 
 func TestRemoveAllDoesNotFollowSymlinks(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	outside := filepath.Join(parent, "outside")
 	if err := os.Mkdir(outside, 0o755); err != nil {
@@ -101,6 +104,7 @@ func TestRemoveAllDoesNotFollowSymlinks(t *testing.T) {
 }
 
 func TestRemoveAllStillReportsAnUndeletableTree(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root can remove entries of a read-only directory")
 	}
@@ -129,6 +133,7 @@ type unprintableError struct{}
 func (unprintableError) Error() string { panic("not user-visible") }
 
 func TestPrintable(t *testing.T) {
+	t.Parallel()
 	if !printable(errors.New("x")) {
 		t.Fatal("an ordinary error must be printable")
 	}
@@ -138,6 +143,7 @@ func TestPrintable(t *testing.T) {
 }
 
 func TestRemoveAllErrorIsPrintableWhenSymlinkCannotBeUnlinked(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root can remove entries of a read-only directory")
 	}

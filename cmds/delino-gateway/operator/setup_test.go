@@ -189,7 +189,7 @@ args = ["KEYFILE"]
 `, `"model": "delino-gateway/other",`},
 }
 
-func TestSetupMergesAndRestores(t *testing.T) {
+func TestSetupMergesAndRestores(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	for _, tt := range setupFixtures {
 		t.Run(string(tt.client), func(t *testing.T) {
 			home := setupHome(t)
@@ -267,7 +267,7 @@ func TestSetupMergesAndRestores(t *testing.T) {
 	}
 }
 
-func TestSetupUndoPreservesTOMLNaN(t *testing.T) {
+func TestSetupUndoPreservesTOMLNaN(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	home := setupHome(t)
 	path := filepath.Join(home, ".codex/config.toml")
 	before := "model = \"gpt\"\nx = nan\n"
@@ -285,6 +285,7 @@ func TestSetupUndoPreservesTOMLNaN(t *testing.T) {
 }
 
 func TestEqualConfigValuesTreatsOnlyMatchingTOMLNaNsAsEqual(t *testing.T) {
+	t.Parallel()
 	format := tomlConfig{}
 	left := map[string]any{"x": math.NaN(), "nested": []any{int64(1)}}
 	right := map[string]any{"x": math.NaN(), "nested": []any{int64(1)}}
@@ -300,7 +301,7 @@ func TestEqualConfigValuesTreatsOnlyMatchingTOMLNaNsAsEqual(t *testing.T) {
 	}
 }
 
-func TestSetupContext(t *testing.T) {
+func TestSetupContext(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	for _, tt := range []struct {
 		client, path, before, set string
 	}{
@@ -331,7 +332,7 @@ func TestSetupContext(t *testing.T) {
 	}
 }
 
-func TestSetupRerunsOnOneLineFile(t *testing.T) {
+func TestSetupRerunsOnOneLineFile(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	path := filepath.Join(setupHome(t), ".config/opencode/opencode.json")
 	setupWrite(t, path, `{"providers": {"other": {"name": "Other"}}}`)
 	for _, model := range []string{"first", "second"} {
@@ -353,7 +354,7 @@ func TestSetupRerunsOnOneLineFile(t *testing.T) {
 	}
 }
 
-func TestSetupUndoKeepsLaterChanges(t *testing.T) {
+func TestSetupUndoKeepsLaterChanges(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	for _, tt := range setupFixtures {
 		t.Run(string(tt.client), func(t *testing.T) {
 			home := setupHome(t)
@@ -414,7 +415,7 @@ func TestSetupUndoKeepsLaterChanges(t *testing.T) {
 	}
 }
 
-func TestSetupUndoFollowsLaterLinks(t *testing.T) {
+func TestSetupUndoFollowsLaterLinks(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	for _, tt := range setupFixtures {
 		// The user moves the file or its directory and leaves a link.
 		for _, moved := range []string{tt.path, filepath.Dir(tt.path)} {
@@ -440,7 +441,7 @@ func TestSetupUndoFollowsLaterLinks(t *testing.T) {
 	}
 }
 
-func TestSetupUndoFinishesAndKeepsData(t *testing.T) {
+func TestSetupUndoFinishesAndKeepsData(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	for _, tt := range setupFixtures {
 		t.Run(string(tt.client), func(t *testing.T) {
 			path, client := filepath.Join(setupHome(t), tt.path), string(tt.client)
@@ -516,7 +517,7 @@ func TestSetupUndoFinishesAndKeepsData(t *testing.T) {
 	}
 }
 
-func TestSetupUndoKeepsReferencedKey(t *testing.T) {
+func TestSetupUndoKeepsReferencedKey(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	for _, tt := range []struct {
 		name, client, path, old, new string
 		used                         bool
@@ -691,7 +692,7 @@ func TestSetupIssuesKey(t *testing.T) {
 	}
 }
 
-func TestSetupRejectsIssuedKeyWithoutWorkspace(t *testing.T) {
+func TestSetupRejectsIssuedKeyWithoutWorkspace(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	setupHome(t)
 	result := setupRun(t, setupTestKey, "codex", "--model", "coding")
 	files, err := newSetupFiles(clientCodex)
@@ -721,7 +722,7 @@ func TestSetupRejectsIssuedKeyWithoutWorkspace(t *testing.T) {
 	setupRun(t, "", "codex", "--undo")
 }
 
-func TestSetupUsesSavedLogin(t *testing.T) {
+func TestSetupUsesSavedLogin(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	setupHome(t)
 	keyring.MockInit()
 	type call struct{ token, action, workspace string }
@@ -911,7 +912,7 @@ func TestSetupFailureKeepsPreviousRecord(t *testing.T) {
 }
 
 // A lost answer leaves a key that the person must find.
-func TestSetupWithAnUnknownKey(t *testing.T) {
+func TestSetupWithAnUnknownKey(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes the process environment.
 	for _, tc := range []struct {
 		name   string
 		answer func(http.ResponseWriter)
@@ -1003,7 +1004,7 @@ func TestSetupReplacesKey(t *testing.T) {
 }
 
 // Previous values of a deleted file do not come back in a new file.
-func TestSetupAfterDeletedConfiguration(t *testing.T) {
+func TestSetupAfterDeletedConfiguration(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	for _, tt := range setupFixtures {
 		t.Run(string(tt.client), func(t *testing.T) {
 			path := filepath.Join(setupHome(t), tt.path)
@@ -1060,7 +1061,7 @@ func TestSetupAddressAndKeySources(t *testing.T) {
 	}
 }
 
-func TestSetupRefusesUnsafeConfiguration(t *testing.T) {
+func TestSetupRefusesUnsafeConfiguration(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes the process environment.
 	for _, tt := range []struct {
 		name, client, path, content, message string
 	}{
@@ -1112,7 +1113,7 @@ func TestSetupRefusesUnsafeConfiguration(t *testing.T) {
 	}
 }
 
-func TestSetupSelectsFile(t *testing.T) {
+func TestSetupSelectsFile(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	home := setupHome(t)
 	// A link to a dotfiles checkout stays a link.
 	target := filepath.Join(home, "dotfiles", "claude.json")
@@ -1146,7 +1147,7 @@ func TestSetupSelectsFile(t *testing.T) {
 	}
 }
 
-func TestSetupFollowsDirectoryLinks(t *testing.T) {
+func TestSetupFollowsDirectoryLinks(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	for _, tt := range setupFixtures {
 		// The link is the configuration directory or a parent of it.
 		for _, link := range slices.Compact([]string{filepath.Dir(tt.path), strings.Split(tt.path, "/")[0]}) {
@@ -1191,6 +1192,7 @@ func TestSetupFollowsDirectoryLinks(t *testing.T) {
 }
 
 func TestSetupArguments(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{
 		{}, {"cursor", "--model", "coding"}, {"codex"}, {"codex", "opencode", "--model", "a"}, {"codex", "--model"}, {"codex", "--model", "--undo"},
 		{"codex", "--model", "a b"}, {"codex", "--model", "a\nb"}, {"codex", "--model", "a", "--context", "0"}, {"codex", "--model", "a", "--context", "x"},
@@ -1207,6 +1209,7 @@ func TestSetupArguments(t *testing.T) {
 }
 
 func TestJSONConfigEdits(t *testing.T) {
+	t.Parallel()
 	c := jsonConfig{comments: true}
 	for _, tt := range []struct {
 		name, before, after string
@@ -1306,6 +1309,7 @@ func FuzzJSONConfig(f *testing.F) {
 }
 
 func TestTOMLTableSpans(t *testing.T) {
+	t.Parallel()
 	const (
 		primary = "[a.b]\nx = \"\"\"\n# heading\"\"\"\n\n[c]\ny = 1\n"
 		kept    = "\n[c]\ny = 1\n"

@@ -19,6 +19,7 @@ func env(m map[string]string) Lookup {
 }
 
 func TestEnvNamesPinTheDocumentedVariables(t *testing.T) {
+	t.Parallel()
 	want := []string{
 		"OWNSAND_AGENT_STATE_DIR",
 		"OWNSAND_AGENT_API_URL",
@@ -38,6 +39,7 @@ func TestEnvNamesPinTheDocumentedVariables(t *testing.T) {
 }
 
 func TestFromEnvLogLevel(t *testing.T) {
+	t.Parallel()
 	valid := map[string]string{
 		"debug": "DEBUG",
 		"DEBUG": "DEBUG",
@@ -70,6 +72,7 @@ func TestFromEnvLogLevel(t *testing.T) {
 }
 
 func TestFromEnv(t *testing.T) {
+	t.Parallel()
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
 	cfg, err := FromEnv(env(map[string]string{
 		EnvStateDir:          "/tmp/x",
@@ -172,6 +175,7 @@ func TestFromEnvStateDir(t *testing.T) {
 }
 
 func TestRedactedErrorNamesInvalidSettings(t *testing.T) {
+	t.Parallel()
 	const raw = "private-fixture-value"
 	for setting, reason := range map[string]string{
 		EnvRuntime:           "expected firecracker, virtualization, hyperv or process",
@@ -194,6 +198,7 @@ func TestRedactedErrorNamesInvalidSettings(t *testing.T) {
 // The release workflow publishes the manifest at the URL in the package
 // manifest; the default must name the same object.
 func TestDefaultReleaseManifestURLMatchesThePackageManifest(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("../../package.json")
 	if err != nil {
 		t.Fatal(err)
@@ -214,6 +219,7 @@ func TestDefaultReleaseManifestURLMatchesThePackageManifest(t *testing.T) {
 }
 
 func TestRunAPIURL(t *testing.T) {
+	t.Parallel()
 	if DefaultAPIURL != "https://ownsand-relay.api.delino.io" {
 		t.Fatalf("DefaultAPIURL = %q", DefaultAPIURL)
 	}
@@ -277,6 +283,7 @@ func TestFromEnvReleasePublicKeys(t *testing.T) {
 }
 
 func TestFromEnvMemoryStatePause(t *testing.T) {
+	t.Parallel()
 	for value, want := range map[string]bool{"": false, " ": false, "false": false, "0": false, "true": true, " 1 ": true} {
 		cfg, err := FromEnv(env(map[string]string{EnvMemoryStatePause: value}))
 		if err != nil || cfg.MemoryStatePause != want {

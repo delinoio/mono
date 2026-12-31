@@ -93,6 +93,7 @@ func requireVsockLoopback(t *testing.T) {
 // transport. The listener closes that connection before it can reach the
 // service.
 func TestVsockLoopbackPeerIsRejected(t *testing.T) {
+	t.Parallel()
 	requireVsockLoopback(t)
 
 	l, err := listenVsock(vsockPortAny)
@@ -151,7 +152,7 @@ func TestVsockLoopbackPeerIsRejected(t *testing.T) {
 	}
 }
 
-func TestInheritedVsockPeerAdmissionAcrossRestart(t *testing.T) {
+func TestInheritedVsockPeerAdmissionAcrossRestart(t *testing.T) { //nolint:paralleltest // Not parallel: replaces admitVsockPeer.
 	const (
 		fixture = "OWNSAND_GUEST_TEST_INHERITED_VSOCK"
 		reply   = "ready"
@@ -255,7 +256,7 @@ func TestInheritedVsockPeerAdmissionAcrossRestart(t *testing.T) {
 // kernel; it skips when the host has none. A stream carries no message
 // boundaries, so the payload is read to its full length and one case delivers
 // it in two writes.
-func TestVsockLoopback(t *testing.T) {
+func TestVsockLoopback(t *testing.T) { //nolint:paralleltest // Not parallel: replaces admitVsockPeer.
 	requireVsockLoopback(t)
 	// The test carries data over the loopback transport, whose peer the
 	// listener rejects in a guest.

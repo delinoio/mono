@@ -13,6 +13,7 @@ import (
 // transient condition, even when the control plane's manifest view has not
 // marked the version revoked yet.
 func TestRevokedPendingIdleIsTransientWithoutVersionRevoked(t *testing.T) {
+	t.Parallel()
 	d := linuxDevice("d1")
 	d.UpdateState = ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_REVOKED_PENDING_IDLE
 	d.VersionRevoked = false

@@ -19,6 +19,7 @@ import (
 )
 
 func TestMacOSImagePublication(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name            string
 		cancelAfterBoot bool
@@ -211,6 +212,7 @@ func TestFinishMacOSImageSkipsFirstBootWhenCanceled(t *testing.T) {
 // on independent cleanup contexts and can succeed after the build ended, so
 // the first boot must still be skipped.
 func TestFinishMacOSImageAfterCancelDuringDiskCleanup(t *testing.T) {
+	t.Parallel()
 	// The build deadline plus the one-second overshoot used by the fixture must
 	// stay inside both cleanup timeouts, or the cleanup contexts would expire
 	// together with the build context and the test would stop covering them.

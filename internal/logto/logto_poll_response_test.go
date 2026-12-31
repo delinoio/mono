@@ -29,6 +29,7 @@ func (b pollResponseBody) Close() error {
 }
 
 func TestPollTokenChecksContextAfterResponse(t *testing.T) {
+	t.Parallel()
 	for _, response := range []struct {
 		name   string
 		status int

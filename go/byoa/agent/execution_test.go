@@ -51,6 +51,7 @@ func execute(ctx context.Context, request RunRequest, run func(context.Context, 
 func codeOf(err error) byoav1.ErrorCode { return ProtoError(err).GetCode() }
 
 func TestExecutionForwardsPermissionRequests(t *testing.T) {
+	t.Parallel()
 	events, outcome, err := execute(t.Context(), RunRequest{}, func(_ context.Context, _ RunRequest, sink Sink) (byoav1.RunOutcome, error) {
 		sink.Started("s", "m")
 		answer := make(chan string, 1)
@@ -89,6 +90,7 @@ func TestExecutionForwardsPermissionRequests(t *testing.T) {
 }
 
 func TestExecutionRejectedOutcomeNeedsRejection(t *testing.T) {
+	t.Parallel()
 	_, _, err := execute(t.Context(), RunRequest{}, func(context.Context, RunRequest, Sink) (byoav1.RunOutcome, error) {
 		return byoav1.RunOutcome_RUN_OUTCOME_REJECTED, nil
 	}, nil)
@@ -98,6 +100,7 @@ func TestExecutionRejectedOutcomeNeedsRejection(t *testing.T) {
 }
 
 func TestExecutionAutoApproveSelectsSmallestPermission(t *testing.T) {
+	t.Parallel()
 	events, _, err := execute(t.Context(), RunRequest{AutoApprove: true}, func(_ context.Context, _ RunRequest, sink Sink) (byoav1.RunOutcome, error) {
 		answered := ""
 		sink.Permission(permissionRequest(), func(option string) { answered = option })
@@ -112,6 +115,7 @@ func TestExecutionAutoApproveSelectsSmallestPermission(t *testing.T) {
 }
 
 func TestExecutionCancellationClosesRequests(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	events, _, err := execute(ctx, RunRequest{}, func(ctx context.Context, _ RunRequest, sink Sink) (byoav1.RunOutcome, error) {
 		answer := make(chan string, 2)
@@ -135,6 +139,7 @@ func TestExecutionCancellationClosesRequests(t *testing.T) {
 }
 
 func TestExecutionWithdrawnRequest(t *testing.T) {
+	t.Parallel()
 	events, _, err := execute(t.Context(), RunRequest{}, func(_ context.Context, _ RunRequest, sink Sink) (byoav1.RunOutcome, error) {
 		answers := 0
 		sink.Permission(permissionRequest(), func(string) { answers++ })()
@@ -149,6 +154,7 @@ func TestExecutionWithdrawnRequest(t *testing.T) {
 }
 
 func TestExecutionKeepsSizeLimits(t *testing.T) {
+	t.Parallel()
 	text := strings.Repeat("\x01가", maximumChunk/2)
 	events, _, _ := execute(t.Context(), RunRequest{}, func(_ context.Context, _ RunRequest, sink Sink) (byoav1.RunOutcome, error) {
 		sink.Message("m", text)
@@ -176,6 +182,7 @@ func TestExecutionKeepsSizeLimits(t *testing.T) {
 }
 
 func TestFitToolCallLimitsEveryField(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("\x01", 2500)
 	diffs := make([]*byoav1.FileDiff, 2000)
 	paths := make([]string, 2000)
@@ -196,6 +203,7 @@ func TestFitToolCallLimitsEveryField(t *testing.T) {
 
 // Each byte of the texts needs six bytes in JSON, the worst case.
 func TestExecutionKeepsLineLimitForAllEvents(t *testing.T) {
+	t.Parallel()
 	huge := strings.Repeat("\x01", 5<<20)
 	request := func(options int, id string) *byoav1.PermissionRequest {
 		request := &byoav1.PermissionRequest{Reason: huge, ToolCall: &byoav1.ToolCall{ToolCallId: huge, Title: huge, Output: huge}}
@@ -233,6 +241,7 @@ func TestExecutionKeepsLineLimitForAllEvents(t *testing.T) {
 }
 
 func TestProtoErrorKeepsUnknownErrorsPrivate(t *testing.T) {
+	t.Parallel()
 	got := ProtoError(errors.New("secret path"))
 	if got.GetCode() != byoav1.ErrorCode_ERROR_CODE_INTERNAL || strings.Contains(got.GetMessage(), "secret") {
 		t.Fatalf("error = %v", got)

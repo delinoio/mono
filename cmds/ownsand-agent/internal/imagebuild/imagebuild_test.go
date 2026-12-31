@@ -15,6 +15,7 @@ import (
 )
 
 func TestParseGuestOS(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]ownsandv1.GuestOs{
 		"macos":   ownsandv1.GuestOs_GUEST_OS_MACOS,
 		"windows": ownsandv1.GuestOs_GUEST_OS_WINDOWS,
@@ -78,6 +79,7 @@ func minimalWindowsAMD64PE() []byte {
 // and each asserts the exact diagnostic so that a skipped check cannot pass
 // on the error that the unsupported-host stubs return.
 func TestBuildChecksTheGuestBinary(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	script := filepath.Join(dir, "ownsand-guest")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o755); err != nil {
@@ -142,6 +144,7 @@ func TestBuildChecksTheGuestBinary(t *testing.T) {
 }
 
 func TestBuildUnsupportedDoesNotCreateImagesDir(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("requires a host that cannot build either guest image")
 	}

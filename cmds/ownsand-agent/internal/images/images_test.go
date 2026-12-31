@@ -22,6 +22,7 @@ const (
 var macOSFiles = []string{images.MacOSDisk, images.MacOSAuxStorage, images.MacOSHardwareModel}
 
 func TestInstallReplacesTheImage(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		guestOS ownsandv1.GuestOs
 		files   []string
@@ -51,6 +52,7 @@ func TestInstallReplacesTheImage(t *testing.T) {
 }
 
 func TestInstallRejectsInvalidStaging(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		guestOS      ownsandv1.GuestOs
 		files        []string
@@ -123,6 +125,7 @@ func TestInstallRejectsInvalidStaging(t *testing.T) {
 }
 
 func TestInstallRejectsSymlinkedRequiredEntries(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		guestOS ownsandv1.GuestOs
 		files   []string
@@ -166,6 +169,7 @@ func TestInstallRejectsSymlinkedRequiredEntries(t *testing.T) {
 }
 
 func TestInstallRejectsIncompleteStagingWithoutACanonicalImage(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		guestOS ownsandv1.GuestOs
 		files   []string
@@ -223,6 +227,7 @@ func assertImageFiles(t *testing.T, dir, marker string, guestOS ownsandv1.GuestO
 }
 
 func TestDir(t *testing.T) {
+	t.Parallel()
 	for os, want := range map[ownsandv1.GuestOs]string{
 		ownsandv1.GuestOs_GUEST_OS_LINUX:   images.LinuxDir,
 		ownsandv1.GuestOs_GUEST_OS_MACOS:   images.MacOSDir,
@@ -269,6 +274,7 @@ func diskOf(t *testing.T, dir string) string {
 }
 
 func TestCompleteNeedsTheFilesOfTheGuestOS(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), images.MacOSDir)
 	if images.Complete(dir, macOS) {
 		t.Fatal("a missing directory is complete")
@@ -302,6 +308,7 @@ func TestCompleteNeedsTheFilesOfTheGuestOS(t *testing.T) {
 }
 
 func TestMacOSImageRecoveryRejectsLinkedStorage(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{images.MacOSDisk, images.MacOSAuxStorage} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -341,6 +348,7 @@ func TestMacOSImageRecoveryRejectsLinkedStorage(t *testing.T) {
 }
 
 func TestImageSelectionRejectsLinkedMetadata(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		guestOS ownsandv1.GuestOs
 		files   []string
@@ -400,6 +408,7 @@ func TestImageSelectionRejectsLinkedMetadata(t *testing.T) {
 // missing, the previous image is in dir.old and the new one is still in
 // dir.build.
 func TestRecoverRestoresTheBackupAfterAnInterruptedExchange(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), images.MacOSDir)
 	writeImage(t, dir+".old", "old")
 	writeImage(t, images.BuildDir(dir), "new")
@@ -424,6 +433,7 @@ func TestRecoverRestoresTheBackupAfterAnInterruptedExchange(t *testing.T) {
 // only complete generation when it fails and publishes the new one when it
 // succeeds.
 func TestInstallAfterAnInterruptedExchangeKeepsAndThenReplacesTheOnlyImage(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), images.MacOSDir)
 	writeImage(t, dir+".old", "old")
 	// A build without image.json cannot be installed.
@@ -456,7 +466,7 @@ func TestInstallAfterAnInterruptedExchangeKeepsAndThenReplacesTheOnlyImage(t *te
 	}
 }
 
-func TestInstallCancellationAroundExchange(t *testing.T) {
+func TestInstallCancellationAroundExchange(t *testing.T) { //nolint:paralleltest // Not parallel: replaces images.rename.
 	for _, afterRecovery := range []bool{true, false} {
 		name := "after exchange starts"
 		if afterRecovery {
@@ -503,7 +513,7 @@ func TestInstallCancellationAroundExchange(t *testing.T) {
 	}
 }
 
-func TestInstallKeepsTheOldImageWhenThePublishAndTheRestoreFail(t *testing.T) {
+func TestInstallKeepsTheOldImageWhenThePublishAndTheRestoreFail(t *testing.T) { //nolint:paralleltest // Not parallel: replaces images.rename.
 	dir := filepath.Join(t.TempDir(), images.MacOSDir)
 	build := images.BuildDir(dir)
 	old := images.OldDir(dir)
@@ -545,7 +555,7 @@ func TestInstallKeepsTheOldImageWhenThePublishAndTheRestoreFail(t *testing.T) {
 	}
 }
 
-func TestInstallRestoresTheOldImageWhenOnlyThePublishFails(t *testing.T) {
+func TestInstallRestoresTheOldImageWhenOnlyThePublishFails(t *testing.T) { //nolint:paralleltest // Not parallel: replaces images.rename.
 	dir := filepath.Join(t.TempDir(), images.MacOSDir)
 	writeImage(t, dir, "old")
 	writeImage(t, images.BuildDir(dir), "new")
@@ -568,6 +578,7 @@ func TestInstallRestoresTheOldImageWhenOnlyThePublishFails(t *testing.T) {
 
 // Layout 3: an unfinished build directory is never a recovery source.
 func TestRecoverNeverConsumesTheBuildDirectory(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), images.MacOSDir)
 	writeImage(t, images.BuildDir(dir), "unfinished")
 	res, err := images.Recover(dir, macOS)
@@ -590,6 +601,7 @@ func TestRecoverNeverConsumesTheBuildDirectory(t *testing.T) {
 
 // Layout 4: a complete canonical image wins over a leftover backup.
 func TestRecoverPrefersAValidCanonicalImage(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), images.MacOSDir)
 	writeImage(t, dir, "current")
 	writeImage(t, dir+".old", "stale")
@@ -612,6 +624,7 @@ func TestRecoverPrefersAValidCanonicalImage(t *testing.T) {
 }
 
 func TestRecoverReplacesAnInvalidCanonicalDirectory(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), images.MacOSDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -632,6 +645,7 @@ func TestRecoverReplacesAnInvalidCanonicalDirectory(t *testing.T) {
 }
 
 func TestRecoverWaitsForARunningInstall(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), images.MacOSDir)
 	writeImage(t, dir+".old", "old")
 	lock, err := images.TryLock(dir)
@@ -666,6 +680,7 @@ func TestRecoverWaitsForARunningInstall(t *testing.T) {
 }
 
 func TestRecoverCreatesNoLockFileWhenNothingIsToRestore(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, images.MacOSDir)
 	writeImage(t, dir, "current")
@@ -693,6 +708,7 @@ const (
 )
 
 func TestImageSelectionRequiresTheSlotGuestOS(t *testing.T) {
+	t.Parallel()
 	for _, slot := range []struct {
 		name                string
 		guest, foreign      ownsandv1.GuestOs
@@ -795,7 +811,7 @@ func TestImageSelectionRequiresTheSlotGuestOS(t *testing.T) {
 	}
 }
 
-func TestInstallPreservesMatchingBackupWhenPublicationFails(t *testing.T) {
+func TestInstallPreservesMatchingBackupWhenPublicationFails(t *testing.T) { //nolint:paralleltest // Not parallel: replaces images.rename.
 	for _, rollbackFails := range []bool{false, true} {
 		name := "rollback succeeds"
 		if rollbackFails {

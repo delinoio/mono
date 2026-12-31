@@ -40,6 +40,7 @@ func serveManifestBytes(t *testing.T, u *Updater, key ed25519.PrivateKey, raw []
 }
 
 func TestOlderManifestCannotClearRevocation(t *testing.T) {
+	t.Parallel()
 	current := newRelease(t, func(m *Manifest, _ *[]byte) { m.Sequence = 2 })
 	older := newRelease(t, func(m *Manifest, _ *[]byte) { m.RevokedVersions = nil })
 	newer := newRelease(t, func(m *Manifest, _ *[]byte) {
@@ -87,6 +88,7 @@ func TestOlderManifestCannotClearRevocation(t *testing.T) {
 }
 
 func TestOlderManifestCannotInstallRevokedTarget(t *testing.T) {
+	t.Parallel()
 	current := newRelease(t, func(m *Manifest, _ *[]byte) {
 		m.Sequence = 2
 		m.RevokedVersions = []string{"1.1.0"}
@@ -110,6 +112,7 @@ func TestOlderManifestCannotInstallRevokedTarget(t *testing.T) {
 }
 
 func TestManifestSameSequenceConflict(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, func(m *Manifest, _ *[]byte) { m.Sequence = 3 })
 	u, installer, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 	var logs bytes.Buffer
@@ -146,6 +149,7 @@ func TestManifestSameSequenceConflict(t *testing.T) {
 }
 
 func TestManifestWithoutSequenceRejected(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, func(m *Manifest, _ *[]byte) { m.Sequence = 0 })
 	u, _, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 	raw := bytes.Replace(r.manifest, []byte(`"sequence":0,`), nil, 1)
@@ -165,6 +169,7 @@ func TestManifestWithoutSequenceRejected(t *testing.T) {
 }
 
 func TestManifestCheckpointSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	current := newRelease(t, func(m *Manifest, _ *[]byte) { m.Sequence = 5 })
 	older := newRelease(t, func(m *Manifest, _ *[]byte) { m.Sequence = 4 })
 	u, _, _ := newUpdater(t, current, "1.0.0", &atomic.Bool{})
@@ -189,6 +194,7 @@ func TestManifestCheckpointSurvivesRestart(t *testing.T) {
 }
 
 func TestManifestCheckpointStoreFailure(t *testing.T) {
+	t.Parallel()
 	current := newRelease(t, nil)
 	newer := newRelease(t, func(m *Manifest, _ *[]byte) {
 		m.Sequence = 2
@@ -225,6 +231,7 @@ func TestManifestCheckpointStoreFailure(t *testing.T) {
 }
 
 func TestSupersededManifestAdvancesCheckpoint(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, func(m *Manifest, _ *[]byte) { m.Sequence = 7 })
 	u, _, _ := newUpdater(t, r, "0.9.0", &atomic.Bool{})
 	gate := newGateTransport(t, r.srv.Client().Transport)
@@ -312,6 +319,7 @@ func stageWithDelayedManifest(t *testing.T, running string, busy *atomic.Bool, h
 }
 
 func TestStaleManifestCannotQueueVerifiedArtifact(t *testing.T) {
+	t.Parallel()
 	u, installer, artifactGate, advance := stageWithDelayedManifest(t, "1.0.0", &atomic.Bool{}, true)
 	current, _ := startUpdateWorker(t, u, &ownsandv1.UpdateAgentCommand{TargetVersion: "1.1.0"}, u.NextOrder())
 	artifactGate.awaitStartedOrEnd(t, current)
@@ -325,6 +333,7 @@ func TestStaleManifestCannotQueueVerifiedArtifact(t *testing.T) {
 }
 
 func TestStaleManifestCannotInstallQueuedArtifact(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, running string
 		queued, final ownsandv1.AgentUpdateState
@@ -361,6 +370,7 @@ func TestStaleManifestCannotInstallQueuedArtifact(t *testing.T) {
 }
 
 func TestManifestAdvancePreservesAdmittedInstall(t *testing.T) {
+	t.Parallel()
 	u, _, _, advance := stageWithDelayedManifest(t, "1.0.0", &atomic.Bool{}, false)
 	if err := update(u, "1.1.0", false); err != nil {
 		t.Fatal(err)
@@ -397,6 +407,7 @@ func requireNoInstallOrStaging(t *testing.T, u *Updater, installer *fakeInstalle
 }
 
 func TestManifestSequenceIsAdditive(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	var old struct {
 		Schema          int       `json:"schema"`

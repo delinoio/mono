@@ -16,6 +16,7 @@ import (
 // TestFieldsKeepsTextFormats checks scalar formatting, nested keys, repeated
 // fields and the key order.
 func TestFieldsKeepsTextFormats(t *testing.T) {
+	t.Parallel()
 	v := map[string]any{}
 	dec := json.NewDecoder(strings.NewReader(`{"b":"text","a":{"y":true,"x":1000000},"list":[1000000,2,"s"],"objs":[{"k":1},{"k":2}]}`))
 	dec.UseNumber()
@@ -37,6 +38,7 @@ func TestFieldsKeepsTextFormats(t *testing.T) {
 }
 
 func TestEnumName(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		got, want string
 	}{
@@ -50,6 +52,7 @@ func TestEnumName(t *testing.T) {
 }
 
 func TestTime(t *testing.T) {
+	t.Parallel()
 	if got := Time(nil); got != "" {
 		t.Errorf("Time(nil) = %q, want empty", got)
 	}

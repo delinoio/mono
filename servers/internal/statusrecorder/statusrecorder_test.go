@@ -13,6 +13,7 @@ import (
 )
 
 func TestRecorderWroteHeader(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		do   func(*Recorder)
@@ -40,6 +41,7 @@ func TestRecorderWroteHeader(t *testing.T) {
 // httptest.ResponseRecorder also panics on an invalid code, which would hide
 // the recorder state under test.
 func TestRecorderInvalidStatusCodes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		code       int
 		wantWrote  bool
@@ -76,6 +78,7 @@ type hijackWriter struct{ *httptest.ResponseRecorder }
 func (hijackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) { return nil, nil, nil }
 
 func TestRecorderHijackState(t *testing.T) {
+	t.Parallel()
 	noop := func(*Recorder) {}
 	for _, tc := range []struct {
 		name       string
@@ -124,6 +127,7 @@ func (plainWriter) Write(body []byte) (int, error) { return len(body), nil }
 func (plainWriter) WriteHeader(int)                {}
 
 func TestRecorderFlushAndHijackState(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		inner      http.ResponseWriter
@@ -165,6 +169,7 @@ func TestRecorderFlushAndHijackState(t *testing.T) {
 }
 
 func TestRecorderBytes(t *testing.T) {
+	t.Parallel()
 	r := New(httptest.NewRecorder())
 	for _, body := range []string{"ab", "", "cde"} {
 		if _, err := r.Write([]byte(body)); err != nil {

@@ -27,6 +27,7 @@ func hideFirstListing(v *vm, hidden ...int) {
 // TestPauseStopsWorkerMissingFromFirstListing checks that Pause stops a worker
 // whose group the first enumeration did not return.
 func TestPauseStopsWorkerMissingFromFirstListing(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	v := createSandbox(t, rt).(*vm)
 	shell, sleeper := startWorker(t, v)

@@ -49,7 +49,7 @@ func envValue(t *testing.T, content, name string) string {
 	return match[1]
 }
 
-func TestInitWritesInstallation(t *testing.T) {
+func TestInitWritesInstallation(t *testing.T) { //nolint:paralleltest // Not parallel: replaces version.
 	release(t)
 	dir := filepath.Join(t.TempDir(), "nested", "it's here")
 	output, err := command(t, "", nil, "init", dir)
@@ -128,7 +128,7 @@ func TestInitWritesInstallation(t *testing.T) {
 	}
 }
 
-func TestInitKeepsExistingInstallation(t *testing.T) {
+func TestInitKeepsExistingInstallation(t *testing.T) { //nolint:paralleltest // Not parallel: replaces version.
 	release(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("mine\n.env\n"), 0o644); err != nil {
@@ -164,7 +164,7 @@ func TestInitKeepsExistingInstallation(t *testing.T) {
 	}
 }
 
-func TestInitRefusesUnsafeDirectory(t *testing.T) {
+func TestInitRefusesUnsafeDirectory(t *testing.T) { //nolint:paralleltest // Not parallel: replaces version.
 	release(t)
 	for _, tt := range []struct {
 		name    string
@@ -216,7 +216,7 @@ func TestInitRefusesUnsafeDirectory(t *testing.T) {
 	}
 }
 
-func TestInitChecksIgnoreRules(t *testing.T) {
+func TestInitChecksIgnoreRules(t *testing.T) { //nolint:paralleltest // Not parallel: replaces version.
 	for content, want := range map[string]bool{
 		"":                       false,
 		"mine\n":                 false,
@@ -260,6 +260,7 @@ func TestInitChecksIgnoreRules(t *testing.T) {
 }
 
 func TestInitDryRunAndArguments(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "new")
 	output, err := command(t, "", nil, "init", dir)
 	if output != "" || err == nil || !strings.Contains(err.Error(), "no published image") {

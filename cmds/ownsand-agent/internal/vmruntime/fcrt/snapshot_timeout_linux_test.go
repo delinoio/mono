@@ -17,12 +17,15 @@ import (
 )
 
 const (
-	snapshotTestMemoryMiB   = 8192
-	snapshotTestBaseTimeout = 50 * time.Millisecond
-	snapshotTestDelay       = 200 * time.Millisecond
+	snapshotTestMemoryMiB = 8192
+	// Leave time for the pause and resume HTTP calls under parallel load.
+	// The capture must still outlast the default timeout by a factor of four.
+	snapshotTestBaseTimeout = 500 * time.Millisecond
+	snapshotTestDelay       = 4 * snapshotTestBaseTimeout
 )
 
 func TestLiveSnapshotSurvivesDefaultAPITimeout(t *testing.T) {
+	t.Parallel()
 	r := newFlushCheckedRuntime(t)
 	dir := t.TempDir()
 	rec := &recorder{handleAPI: func(w http.ResponseWriter, req *http.Request, _ string) {
@@ -60,6 +63,7 @@ func TestLiveSnapshotSurvivesDefaultAPITimeout(t *testing.T) {
 }
 
 func TestSnapshotMemoryRequestsUseScaledDeadline(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	scaledTimeout := savedStateTimeout(snapshotTestMemoryMiB)
 	synctest.Test(t, func(t *testing.T) {

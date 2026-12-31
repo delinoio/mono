@@ -138,6 +138,7 @@ func TestScanGuestSessionKeepsCheckingSignaledMember(t *testing.T) {
 }
 
 func TestDeleteCleansSessionAfterKeeperExit(t *testing.T) {
+	t.Parallel()
 	for _, duringListing := range []bool{false, true} {
 		name := "before Delete"
 		if duringListing {
@@ -213,6 +214,7 @@ func TestDeleteCleansSessionAfterKeeperExit(t *testing.T) {
 }
 
 func TestDeleteKillsExecWorkersAfterSupervisorKill(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	rt.logger = slog.New(slog.NewTextHandler(t.Output(), nil))
 	v := createSandbox(t, rt).(*vm)

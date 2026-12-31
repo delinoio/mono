@@ -18,7 +18,7 @@ import (
 // ready record next to the partial content. After a restart the snapshot is
 // neither usable nor treated as ready by an import, a retry removes what is
 // left, and another ready snapshot stays usable.
-func TestPartiallyRemovedSnapshotStaysUnavailableAfterRestart(t *testing.T) {
+func TestPartiallyRemovedSnapshotStaysUnavailableAfterRestart(t *testing.T) { //nolint:paralleltest // Not parallel: replaces store.removeAll.
 	for _, tc := range []struct {
 		name    string
 		restart bool

@@ -27,6 +27,7 @@ import (
 const monotonicRunAhead = time.Second
 
 func TestNewHasVersionVariantAndTime(t *testing.T) {
+	t.Parallel()
 	before := time.Now().Add(-time.Millisecond)
 	id, err := New()
 	if err != nil {
@@ -49,6 +50,7 @@ func TestNewHasVersionVariantAndTime(t *testing.T) {
 }
 
 func TestNewStringIsStrictlyIncreasing(t *testing.T) {
+	t.Parallel()
 	previous := ""
 	for i := 0; i < 10_000; i++ {
 		id, err := NewString()
@@ -63,6 +65,7 @@ func TestNewStringIsStrictlyIncreasing(t *testing.T) {
 }
 
 func TestNewIsStrictlyIncreasingAcrossConcurrentCallers(t *testing.T) {
+	t.Parallel()
 	const workers, perWorker = 8, 2_000
 	ids := make(chan UUID, workers*perWorker)
 	var wg sync.WaitGroup
@@ -105,6 +108,7 @@ type failingReader struct{ err error }
 func (r failingReader) Read([]byte) (int, error) { return 0, r.err }
 
 func TestNewEntropyFailure(t *testing.T) {
+	t.Parallel()
 	before, err := NewString()
 	if err != nil {
 		t.Fatal(err)
@@ -124,6 +128,7 @@ func TestNewEntropyFailure(t *testing.T) {
 }
 
 func TestFromTime(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 11, 20, 12, 0, 0, 123_000_000, time.UTC)
 	entropy := []byte{0xab, 0xcd, 0xff, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07}
 	id, err := FromTime(at, bytes.NewReader(entropy))
@@ -145,6 +150,7 @@ func TestFromTime(t *testing.T) {
 }
 
 func TestFromTimePreservesEntropyReadErrors(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		bytes int
 		err   error
@@ -157,6 +163,7 @@ func TestFromTimePreservesEntropyReadErrors(t *testing.T) {
 }
 
 func TestParse(t *testing.T) {
+	t.Parallel()
 	valid := "0192f4b6-7c3a-7def-8abc-0123456789ab"
 	id, err := Parse(valid)
 	if err != nil {
@@ -196,6 +203,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestTimeUsesTheFirst48Bits(t *testing.T) {
+	t.Parallel()
 	id, err := Parse("ffffffff-ffff-7fff-bfff-ffffffffffff")
 	if err != nil {
 		t.Fatal(err)
@@ -210,6 +218,7 @@ func TestTimeUsesTheFirst48Bits(t *testing.T) {
 }
 
 func TestStringMatchesGoogleUUID(t *testing.T) {
+	t.Parallel()
 	canonical := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 	for range 1_000 {
 		id, err := New()
@@ -230,6 +239,7 @@ func wrapsToOneMs() time.Time {
 }
 
 func TestFromTimeTimestampBounds(t *testing.T) {
+	t.Parallel()
 	const wantErr = "uuidv7: timestamp out of range"
 	const maxUnixMillis = 1<<48 - 1
 	limit := time.UnixMilli(maxUnixMillis + 1)

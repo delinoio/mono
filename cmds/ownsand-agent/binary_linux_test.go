@@ -23,6 +23,7 @@ import (
 // end the worker and its child, while an unrelated process survives. A normal
 // shutdown must end them as before.
 func TestBinaryProcessRuntimeLinuxAgentExit(t *testing.T) {
+	t.Parallel()
 	bin := buildProcessRuntimeBinaries(t)
 	for _, stop := range []string{"sigkill", "sigterm"} {
 		t.Run(stop, func(t *testing.T) {

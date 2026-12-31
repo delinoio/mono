@@ -17,6 +17,7 @@ import (
 )
 
 func TestDefaultClientConnectTimeoutIsBelowTheRequestTimeout(t *testing.T) {
+	t.Parallel()
 	if defaultDialTimeout >= defaultRequestTimeout {
 		t.Fatalf("dial timeout %v is not below request timeout %v", defaultDialTimeout, defaultRequestTimeout)
 	}
@@ -40,6 +41,7 @@ func TestDefaultClientConnectTimeoutIsBelowTheRequestTimeout(t *testing.T) {
 }
 
 func TestClientKeepsACallerProvidedClient(t *testing.T) {
+	t.Parallel()
 	own := &http.Client{}
 	if (Config{HTTPClient: own}).client() != own {
 		t.Fatal("a caller-provided client was replaced")
@@ -54,6 +56,7 @@ func TestClientKeepsACallerProvidedClient(t *testing.T) {
 // LOGTO_REAL_NETWORK_PROBE=production uses the production dial timeout.
 // Any other non-empty value uses a 1 second dial timeout.
 func TestRealNetworkDialTimeout(t *testing.T) {
+	t.Parallel()
 	mode := os.Getenv("LOGTO_REAL_NETWORK_PROBE")
 	if mode == "" {
 		t.Skip("set LOGTO_REAL_NETWORK_PROBE=1 to enable the real network probe")

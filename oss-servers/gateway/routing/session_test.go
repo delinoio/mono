@@ -9,6 +9,7 @@ import (
 )
 
 func TestSessionStaysOnAccount(t *testing.T) {
+	t.Parallel()
 	req, a := fixture()
 	base := a.Candidates[0]
 	base.Provider = "pool"
@@ -68,6 +69,7 @@ func TestSessionStaysOnAccount(t *testing.T) {
 
 // The providers of an account can have different upstream IDs for one model.
 func TestSessionKeepsAMappedModel(t *testing.T) {
+	t.Parallel()
 	req, a := fixture()
 	base := a.Candidates[0]
 	add := func(account, provider, model, requested string) Candidate {
@@ -118,6 +120,7 @@ func TestSessionKeepsAMappedModel(t *testing.T) {
 }
 
 func TestSessionExpiry(t *testing.T) {
+	t.Parallel()
 	req, a := fixture()
 	var s State
 	s.Success(req, a.Candidates[1], start)
@@ -139,6 +142,7 @@ func TestSessionExpiry(t *testing.T) {
 }
 
 func TestStoredSessionRequiresAccountAndModel(t *testing.T) {
+	t.Parallel()
 	req, a := fixture()
 	var s State
 	s.Success(req, a.Candidates[1], start)

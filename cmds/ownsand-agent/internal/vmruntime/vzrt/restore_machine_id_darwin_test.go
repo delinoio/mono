@@ -21,6 +21,7 @@ import (
 // runs. The incomplete Runtime and nil VM cannot reach native configuration,
 // so a missing check would panic or fail on a different error.
 func TestRestoreRejectsEmptyMachineID(t *testing.T) {
+	t.Parallel()
 	r := &Runtime{}
 	for _, tc := range []struct {
 		name    string

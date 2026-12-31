@@ -9,6 +9,7 @@ import (
 )
 
 func TestMemoryRestoreEligible(t *testing.T) {
+	t.Parallel()
 	res := func(vcpu int32, mem, disk int64) *ownsandv1.Resources {
 		return &ownsandv1.Resources{VcpuCount: vcpu, MemoryMib: mem, DiskGib: disk}
 	}

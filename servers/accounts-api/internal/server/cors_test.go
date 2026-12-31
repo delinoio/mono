@@ -13,6 +13,7 @@ import (
 )
 
 func TestCORS(t *testing.T) {
+	t.Parallel()
 	const requestedHeaders = "authorization,content-type"
 
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
@@ -72,6 +73,7 @@ func TestCORS(t *testing.T) {
 // browser sends for an origin that config.Load canonicalized (lower-case host,
 // no default port) and keeps other ports distinct.
 func TestCORSMatchesBrowserSerializedOrigin(t *testing.T) {
+	t.Parallel()
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	h := NewHandler(logger, WithCORSOrigins([]string{"https://accounts.delino.io", "http://accounts.delino.localhost:8080", "http://127.0.0.1:3000", "https://[::1]"}))
 	for origin, want := range map[string]int{
@@ -108,6 +110,7 @@ func TestCORSMatchesBrowserSerializedOrigin(t *testing.T) {
 // response without CORS headers to a request from an allowed origin, and that
 // it keeps a Vary token that a handler sets.
 func TestCORSVaryOriginOnEveryResponse(t *testing.T) {
+	t.Parallel()
 	const allowed = "https://accounts.delino.io"
 	h := NewHandler(slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		WithCORSOrigins([]string{allowed}),

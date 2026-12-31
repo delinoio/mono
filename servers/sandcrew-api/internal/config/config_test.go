@@ -29,6 +29,7 @@ func load(m map[string]string) (Config, error) {
 	return Load(func(n string) (string, bool) { v, ok := m[n]; return v, ok })
 }
 func TestLoad(t *testing.T) {
+	t.Parallel()
 	m := valid()
 	c, err := load(m)
 	if err != nil ||
@@ -71,6 +72,7 @@ func TestLoad(t *testing.T) {
 	}
 }
 func TestInvalid(t *testing.T) {
+	t.Parallel()
 	for k, values := range map[string][]string{
 		"ACCOUNTS_API_URL":        {"https://accounts.example/path"},
 		"ADDR":                    {"invalid"},
@@ -98,6 +100,7 @@ func TestInvalid(t *testing.T) {
 	}
 }
 func TestInvalidSecretKeyEntry(t *testing.T) {
+	t.Parallel()
 	m := valid()
 	m["SANDCREW_SECRET_KEYS"] = m["SANDCREW_SECRET_KEYS"] + ",zqid-bravo:AAAA"
 	_, err := load(m)
@@ -107,6 +110,7 @@ func TestInvalidSecretKeyEntry(t *testing.T) {
 	}
 }
 func TestVAPID(t *testing.T) {
+	t.Parallel()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	pub, _ := key.PublicKey.Bytes()
 	priv, _ := key.Bytes()

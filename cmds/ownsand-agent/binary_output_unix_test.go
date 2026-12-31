@@ -22,6 +22,7 @@ import (
 // whose reader is closed. The command must exit 1 with its write diagnostic
 // and must not die from SIGPIPE.
 func TestBinaryClosedStdout(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ownsand-agent")
 	if output, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build ownsand-agent: %v\n%s", err, output)

@@ -24,6 +24,7 @@ import (
 // OWNSAND_FC_TEST_ROOTFS. It covers neither a host reboot nor an OUTBOUND
 // sandbox.
 func TestFirecrackerMemoryStatePause(t *testing.T) {
+	t.Parallel()
 	binary, kernel, rootfs := os.Getenv(envBinary), os.Getenv(envKernel), os.Getenv(envLifecycleRootfs)
 	if binary == "" || kernel == "" || rootfs == "" {
 		t.Skipf("set %s, %s and %s to run the Firecracker memory-state pause test", envBinary, envKernel, envLifecycleRootfs)

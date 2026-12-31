@@ -11,6 +11,7 @@ import (
 )
 
 func TestGeminiToolSpellings(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		tool     string
 		spelling [2]string
@@ -60,6 +61,7 @@ func TestGeminiToolSpellings(t *testing.T) {
 }
 
 func TestGeminiServerToolCalls(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []struct {
 		kind, camel, snake string
 	}{
@@ -121,6 +123,7 @@ func checkGeminiServerToolPolicies(t *testing.T, body []byte, canonical, alias s
 }
 
 func TestGeminiServerToolCallUnverifiable(t *testing.T) {
+	t.Parallel()
 	for _, call := range []string{
 		`{"toolType":"FUTURE_TOOL"}`,
 		`{"tool_type":"TOOL_TYPE_UNSPECIFIED"}`,
@@ -143,6 +146,7 @@ func TestGeminiServerToolCallUnverifiable(t *testing.T) {
 }
 
 func TestGeminiServerToolResponse(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{"contents":[{"parts":[{"toolResponse":{"toolType":"URL_CONTEXT","id":"call-1","response":{}}}]}]}`)
 	out, events, err := Request(body, Policy{DenyTypes: []string{"urlContext"}})
 	if err != nil || !bytes.Equal(out, body) || len(events) != 0 {
@@ -151,6 +155,7 @@ func TestGeminiServerToolResponse(t *testing.T) {
 }
 
 func TestGeminiServerToolTypeContentPolicy(t *testing.T) {
+	t.Parallel()
 	for _, fields := range []struct {
 		call, kind, allowed string
 	}{

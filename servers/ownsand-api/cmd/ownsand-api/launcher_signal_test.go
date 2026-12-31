@@ -960,15 +960,15 @@ func takeAdminSnapshot(t *testing.T, admin string) adminSnapshot {
 	return snap
 }
 
-func TestLauncherForwardsSIGQUITToServerOnGeneratedDatabase(t *testing.T) {
+func TestLauncherForwardsSIGQUITToServerOnGeneratedDatabase(t *testing.T) { //nolint:paralleltest // Not parallel: checkLauncherSignal changes the process environment.
 	checkLauncherSignal(t, syscall.SIGQUIT, 131)
 }
 
-func TestLauncherForwardsSIGTERMToServerOnGeneratedDatabase(t *testing.T) {
+func TestLauncherForwardsSIGTERMToServerOnGeneratedDatabase(t *testing.T) { //nolint:paralleltest // Not parallel: checkLauncherSignal changes the process environment.
 	checkLauncherSignal(t, syscall.SIGTERM, 143)
 }
 
-func TestLauncherForwardsSIGINTToServerOnGeneratedDatabase(t *testing.T) {
+func TestLauncherForwardsSIGINTToServerOnGeneratedDatabase(t *testing.T) { //nolint:paralleltest // Not parallel: checkLauncherSignal changes the process environment.
 	checkLauncherSignal(t, syscall.SIGINT, 130)
 }
 

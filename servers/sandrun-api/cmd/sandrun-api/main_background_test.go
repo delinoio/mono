@@ -61,6 +61,7 @@ func (l *startupListener) checkClosedWithoutServing(t *testing.T) {
 }
 
 func TestCanceledServingEntry(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"serve", "runServers without metrics", "runServers with metrics"} {
 		t.Run(mode, func(t *testing.T) {
 			public := bindStartupListener(t)
@@ -153,6 +154,7 @@ func checkHTTPStatusOK(t *testing.T, listener net.Listener, path string, timeout
 }
 
 func TestRunServersShutdown(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name           string
 		metricsEnabled bool
@@ -292,6 +294,7 @@ func (l *temporaryAcceptListener) Accept() (net.Conn, error) {
 }
 
 func TestRunServersAcceptErrors(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		publicFailure bool

@@ -20,6 +20,7 @@ import (
 )
 
 func TestLogBehindStartsFreshBackoffAfterSequenceGap(t *testing.T) {
+	t.Parallel()
 	const minBackoff = 100 * time.Millisecond
 	delay := backoff.Backoff{Min: minBackoff, Max: 800 * time.Millisecond}
 	c := &Collector{streamGapThrottle: newRecoveryThrottle(delay), logBehindThrottle: newRecoveryThrottle(delay)}
@@ -47,6 +48,7 @@ func TestLogBehindStartsFreshBackoffAfterSequenceGap(t *testing.T) {
 }
 
 func TestRecoveryThrottleCapsAndResetsWithVirtualSleep(t *testing.T) {
+	t.Parallel()
 	const minBackoff, maxBackoff = 10 * time.Millisecond, 40 * time.Millisecond
 	throttle := newRecoveryThrottle(backoff.Backoff{Min: minBackoff, Max: maxBackoff})
 	var waits []time.Duration
@@ -75,6 +77,7 @@ func TestRecoveryThrottleCapsAndResetsWithVirtualSleep(t *testing.T) {
 }
 
 func TestRecoveryThrottleKeepsCauseHistorySeparate(t *testing.T) {
+	t.Parallel()
 	const minBackoff, maxBackoff = 10 * time.Millisecond, 40 * time.Millisecond
 	delay := backoff.Backoff{Min: minBackoff, Max: maxBackoff}
 	gap, logBehind := newRecoveryThrottle(delay), newRecoveryThrottle(delay)
@@ -102,6 +105,7 @@ func TestRecoveryThrottleKeepsCauseHistorySeparate(t *testing.T) {
 }
 
 func TestRecoveryThrottlePropagatesCancellation(t *testing.T) {
+	t.Parallel()
 	throttle := newRecoveryThrottle(backoff.Backoff{Min: time.Second, Max: 4 * time.Second})
 	ctx, cancel := context.WithCancel(t.Context())
 	if err := throttle.wait(ctx, 2, backoff.Sleep); err != nil {
@@ -114,6 +118,7 @@ func TestRecoveryThrottlePropagatesCancellation(t *testing.T) {
 }
 
 func TestLargeLineWaitCancellation(t *testing.T) {
+	t.Parallel()
 	largeLinePermit <- struct{}{}
 	defer func() { <-largeLinePermit }()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -144,6 +149,7 @@ func TestLargeLineWaitCancellation(t *testing.T) {
 }
 
 func TestSplitter(t *testing.T) {
+	t.Parallel()
 	type got struct {
 		start, size int64
 		data        string
@@ -172,7 +178,7 @@ func TestSplitter(t *testing.T) {
 	}
 }
 
-func TestLongLineMemory(t *testing.T) {
+func TestLongLineMemory(t *testing.T) { //nolint:paralleltest // Not parallel: measures allocations across the process.
 	var s splitter
 	s.reset(0, false)
 	chunk := bytes.Repeat([]byte("x"), 1<<20)
@@ -205,6 +211,7 @@ func TestLongLineMemory(t *testing.T) {
 }
 
 func TestParse(t *testing.T) {
+	t.Parallel()
 	good := `{"sequence":"3","logEndOffset":"99","time":"2026-01-02T03:04:05Z","agentMessageChunk":{"content":{"text":"hi"}}}` + "\n"
 	p := parse(line{start: 5, size: int64(len(good)), data: []byte(good)})
 	if p.bad || p.end != 5+int64(len(good)) || p.stdoutOnly() {
@@ -239,6 +246,7 @@ func TestParse(t *testing.T) {
 
 // Every logged case keeps its content in the stored form.
 func TestTranscriptEventCases(t *testing.T) {
+	t.Parallel()
 	fields := (&pb.BridgeEvent{}).ProtoReflect().Descriptor().Oneofs().ByName("event").Fields()
 	for i := range fields.Len() {
 		fd := fields.Get(i)
@@ -256,6 +264,7 @@ func TestTranscriptEventCases(t *testing.T) {
 }
 
 func TestIdentifier(t *testing.T) {
+	t.Parallel()
 	if got := *identifier("1.2\x00\n" + strings.Repeat("é", 200)); len([]rune(got)) != 100 || strings.ContainsAny(got, "\x00\n") {
 		t.Fatal(got)
 	}

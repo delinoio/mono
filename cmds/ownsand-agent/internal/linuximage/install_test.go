@@ -53,6 +53,7 @@ func compressed(t *testing.T, data string) []byte {
 }
 
 func TestInstall(t *testing.T) {
+	t.Parallel()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -171,6 +172,7 @@ func TestInstall(t *testing.T) {
 }
 
 func TestPreserveLocalImageAndRespectBuildLock(t *testing.T) {
+	t.Parallel()
 	cfg := state(t)
 	dir := filepath.Join(cfg.StateDir, store.ImagesDir, images.LinuxDir)
 	if err := os.Mkdir(dir, 0o700); err != nil {
@@ -208,6 +210,7 @@ func TestPreserveLocalImageAndRespectBuildLock(t *testing.T) {
 }
 
 func TestReuseLinkedOperatorImage(t *testing.T) {
+	t.Parallel()
 	cfg := state(t)
 	dir := t.TempDir()
 	cfg.LinuxKernel = filepath.Join(dir, kernelName)
@@ -241,6 +244,7 @@ func TestReuseLinkedOperatorImage(t *testing.T) {
 }
 
 func TestCheckDeviceUnderEnrollmentLock(t *testing.T) {
+	t.Parallel()
 	cfg := state(t)
 	st, err := store.Open(cfg.StateDir)
 	if err != nil {

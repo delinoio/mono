@@ -19,7 +19,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
-func TestQueuedPauseResumeRechecksAdmission(t *testing.T) {
+func TestQueuedPauseResumeRechecksAdmission(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	for _, tc := range []struct {
 		name   string
 		change func(*testing.T, *Manager, string, context.CancelFunc)

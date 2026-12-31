@@ -160,6 +160,14 @@ type env struct {
 
 type option func(*env)
 
+// captureDefaultLogs includes messages from packages that use slog directly.
+// Only serial tests that check those messages or scan all logs for leaks use it.
+func captureDefaultLogs(e *env) {
+	previous := slog.Default()
+	slog.SetDefault(e.options.Log)
+	e.t.Cleanup(func() { slog.SetDefault(previous) })
+}
+
 func newEnv(t *testing.T, opts ...option) *env {
 	t.Helper()
 	e := &env{t: t, db: dbtest.New(t), fake: sandrunfake.New(t), store: &store{objects: map[string][]byte{}}, logs: &logs{}, posthog: &logs{},
@@ -212,8 +220,6 @@ func newEnv(t *testing.T, opts ...option) *env {
 		// The recovery and the reconciliation run only when a test asks for it.
 		Intervals: jobs.Intervals{Startup: time.Hour, Recover: fast, Reconcile: fast, Retention: fast, Sweep: fast, Reencrypt: time.Hour, Cleanup: time.Hour, Sample: fast, Lag: fast, Scan: fast},
 		Watch:     api.WatchTiming{Recheck: 150 * time.Millisecond, Deadline: time.Second, Keepalive: 100 * time.Millisecond, Rotation: time.Minute, Heartbeat: fast}}
-	// Some packages write to the default logger.
-	slog.SetDefault(e.options.Log)
 	for user, role := range map[string]sandrunv1.Role{alice: 1, bob: 2, carol: 3} {
 		e.fake.SetMember(e.org, user, role)
 	}

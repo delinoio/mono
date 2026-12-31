@@ -33,6 +33,7 @@ func assertNoOpenState(t *testing.T, c *Conn, grant string) {
 // Open is durably blocked on the full queue: a check that runs before that
 // wait has already run by then.
 func TestOpenAdmissionRechecksAfterWaitingForQueueRoom(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		c := NewConn(context.Background(), "device", 1, testLimits)
 		filler := fillOutbound(c)
@@ -97,6 +98,7 @@ func TestOpenAdmissionRechecksAfterWaitingForQueueRoom(t *testing.T) {
 // does not affect a stream that was admitted before: it stays open, keeps its
 // slots and is not sent a stream close frame.
 func TestOpenAdmissionRejectionKeepsOpenStreams(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, testLimits)
 	admitted, err := c.Open(context.Background(), "grant", "sandbox", WithAdmission(func(context.Context) error { return nil }))
 	if err != nil {
@@ -128,6 +130,7 @@ func TestOpenAdmissionRejectionKeepsOpenStreams(t *testing.T) {
 // check can read a database: it must not run under the connection lock, and
 // it runs with the open gate held so that opens keep their stream_id order.
 func TestOpenAdmissionChecksOutsideConnectionLock(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, testLimits)
 	var locked, gateHeld bool
 	s, err := c.Open(context.Background(), "grant", "sandbox", WithAdmission(func(context.Context) error {

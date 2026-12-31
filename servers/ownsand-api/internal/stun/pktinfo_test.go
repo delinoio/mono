@@ -65,6 +65,7 @@ func requireLinuxLoopbackRange(t *testing.T) {
 // on 127.0.0.1, so the response to a request for 127.0.0.2 would come from
 // the wrong address.
 func TestWildcardIPv4ReplyUsesRequestDestination(t *testing.T) {
+	t.Parallel()
 	requireLinuxLoopbackRange(t)
 	pc := startWildcard(t, "udp4", "0.0.0.0:0")
 	port := pc.LocalAddr().(*net.UDPAddr).Port
@@ -88,6 +89,7 @@ func TestWildcardIPv4ReplyUsesRequestDestination(t *testing.T) {
 // A dual-stack wildcard listener receives IPv4 requests as IPv4-mapped
 // traffic. It must answer them from the IPv4 address that they were sent to.
 func TestWildcardDualStackReplyUsesRequestDestination(t *testing.T) {
+	t.Parallel()
 	requireLinuxLoopbackRange(t)
 	pc := startWildcard(t, "udp", "[::]:0")
 	pio, _ := newPacketIO(pc, enablePktinfo)
@@ -112,6 +114,7 @@ func TestWildcardDualStackReplyUsesRequestDestination(t *testing.T) {
 // IPv6 requests to a wildcard listener are answered from the address they
 // were sent to, and the mapped address stays the client's.
 func TestWildcardIPv6ReplyUsesRequestDestination(t *testing.T) {
+	t.Parallel()
 	pc := startWildcard(t, "udp6", "[::]:0")
 	port := pc.LocalAddr().(*net.UDPAddr).Port
 	client, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6loopback})
@@ -130,6 +133,7 @@ func TestWildcardIPv6ReplyUsesRequestDestination(t *testing.T) {
 
 // A listener bound to a specific address keeps the plain path.
 func TestSpecificBindUsesPlainIO(t *testing.T) {
+	t.Parallel()
 	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -143,6 +147,7 @@ func TestSpecificBindUsesPlainIO(t *testing.T) {
 
 // Anything that is not a *net.UDPConn keeps the plain path.
 func TestNonUDPConnUsesPlainIO(t *testing.T) {
+	t.Parallel()
 	pc := newCleanupPacketConn(nil)
 	pio, unavailable := newPacketIO(pc, enablePktinfo)
 	if _, ok := pio.(plainIO); !ok || unavailable {
@@ -152,6 +157,7 @@ func TestNonUDPConnUsesPlainIO(t *testing.T) {
 
 // marshal must not pin the source for addresses that cannot be one.
 func TestPktinfoMarshalSkipsUnusableDestinations(t *testing.T) {
+	t.Parallel()
 	p := &pktinfoIO{v4: true, v6: true}
 	for _, ip := range []net.IP{nil, net.IPv4zero, net.IPv6unspecified, net.IPv4(224, 0, 0, 1), net.ParseIP("ff02::1")} {
 		if got := p.marshal(replyPath{dst: ip}); len(got) != 0 {

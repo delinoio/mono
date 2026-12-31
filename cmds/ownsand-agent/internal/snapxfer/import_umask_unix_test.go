@@ -22,6 +22,7 @@ import (
 )
 
 func TestImportUsesLastModeForCaseEquivalentDirectories(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	probe := filepath.Join(base, "probe")
 	if err := os.MkdirAll(filepath.Join(probe, "Data"), 0o700); err != nil {
@@ -92,7 +93,7 @@ func TestImportUsesLastModeForCaseEquivalentDirectories(t *testing.T) {
 	}
 }
 
-func TestImportRestoresOwnerAccessUnderUmask(t *testing.T) {
+func TestImportRestoresOwnerAccessUnderUmask(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process umask.
 	b := newBucket(t)
 	good := importModeArchive(t, false)
 	bad := importModeArchive(t, true)

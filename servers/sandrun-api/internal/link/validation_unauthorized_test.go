@@ -81,6 +81,7 @@ func storedLinks(ctx context.Context, t *testing.T, env *testenv.Env, orgID stri
 // Only an unauthenticated answer that OwnSand sent may blame the submitted
 // key. Neither failure stores the key or changes a stored link.
 func TestSetOwnSandLinkDistinguishesIntermediaryUnauthorized(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		replace bool
@@ -143,6 +144,7 @@ func TestSetOwnSandLinkDistinguishesIntermediaryUnauthorized(t *testing.T) {
 // The client of a stored link marks the link INVALID only for an answer that
 // OwnSand sent.
 func TestStoredLinkKeepsItsStateForIntermediaryUnauthorized(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		answer validationAnswer

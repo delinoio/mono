@@ -34,6 +34,7 @@ func TestSnapshotUnderOwnerMaskingUmask(t *testing.T) {
 		snapshotUnderUmask(t, mask)
 		return
 	}
+	t.Parallel()
 	for _, mask := range []string{"0100", "0077"} {
 		t.Run(mask, func(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSnapshotUnderOwnerMaskingUmask$", "-test.v")

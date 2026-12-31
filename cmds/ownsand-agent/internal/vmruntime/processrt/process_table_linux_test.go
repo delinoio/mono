@@ -28,6 +28,7 @@ func listProcProcesses(ctx context.Context, procDir string) ([]process, error) {
 }
 
 func TestListProcProcesses(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, name := range []string{"12", "23", "self", "sys"} {
 		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
@@ -60,6 +61,7 @@ func TestListProcProcesses(t *testing.T) {
 }
 
 func TestListProcProcessesUnreadableEntry(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root can read every stat file, so permission errors cannot occur")
 	}
@@ -110,6 +112,7 @@ func fixtureWorkerGroup(callerGroup int) int {
 }
 
 func TestUnreadableProcessHandling(t *testing.T) {
+	t.Parallel()
 	self := os.Getpid()
 	selfGroup, err := syscall.Getpgid(self)
 	if err != nil {
@@ -171,7 +174,7 @@ func stubProcessGroups(t *testing.T, groups map[int]int, failures map[int]error)
 // TestUnreadableEntryClassification checks that the enumeration and both
 // confirmation scans classify an unreadable entry in the same way, with
 // synthetic inventories and no real processes.
-func TestUnreadableEntryClassification(t *testing.T) {
+func TestUnreadableEntryClassification(t *testing.T) { //nolint:paralleltest // Not parallel: replaces getProcessGroup.
 	const (
 		helperPID   = 600
 		workerPID   = 4100
@@ -288,7 +291,7 @@ func stubProcessSessions(t *testing.T, sessions map[int]int, failures map[int]er
 // TestDescendantGroupsUnreadableParent checks the enumeration when the only
 // parent link between the helper and a readable worker is an unreadable
 // entry, with synthetic inventories and no real processes.
-func TestDescendantGroupsUnreadableParent(t *testing.T) {
+func TestDescendantGroupsUnreadableParent(t *testing.T) { //nolint:paralleltest // Not parallel: replaces getProcessGroup.
 	const (
 		helperPID   = 600
 		middlePID   = 4100
@@ -398,7 +401,7 @@ func TestDescendantGroupsUnreadableParent(t *testing.T) {
 // TestPendingWorkerFinalScanConfirmsNewReadableMember keeps the success
 // case of the final scan: a readable member that appears after the first
 // listing is still confirmed.
-func TestPendingWorkerFinalScanConfirmsNewReadableMember(t *testing.T) {
+func TestPendingWorkerFinalScanConfirmsNewReadableMember(t *testing.T) { //nolint:paralleltest // Not parallel: replaces getProcessGroup.
 	const (
 		group     = 4100
 		helperPID = 600

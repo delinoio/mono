@@ -11,6 +11,7 @@ import (
 )
 
 func TestVMExitReleaseEndsWatcherWithoutTerminalState(t *testing.T) {
+	t.Parallel()
 	states := make(chan vz.VirtualMachineState)
 	exit := WatchVMExit(states)
 	t.Cleanup(exit.watcher.cancel)
@@ -24,6 +25,7 @@ func TestVMExitReleaseEndsWatcherWithoutTerminalState(t *testing.T) {
 }
 
 func TestVMExitReleaseAfterNotificationDrivenExit(t *testing.T) {
+	t.Parallel()
 	states := make(chan vz.VirtualMachineState, 2)
 	exit := WatchVMExit(states)
 	t.Cleanup(exit.watcher.cancel)
@@ -58,6 +60,7 @@ func releaseVMExitWithinDeadline(t *testing.T, exit *VMExit, step string) {
 // confirmed a failed VM by reading its state: no notification carries the
 // state, and State must report the published Error, not the zero value.
 func TestVMExitStateReportsAStateThatCleanupPublished(t *testing.T) {
+	t.Parallel()
 	for _, want := range []vz.VirtualMachineState{vz.VirtualMachineStateError, vz.VirtualMachineStateStopped} {
 		exit := WatchVMExit(make(chan vz.VirtualMachineState))
 		t.Cleanup(exit.Release)

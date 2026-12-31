@@ -66,7 +66,7 @@ func invalidDSNEnv(name string) (string, bool) {
 	return "", false
 }
 
-func TestFailedNewKeepsInstalledErrorHandler(t *testing.T) {
+func TestFailedNewKeepsInstalledErrorHandler(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the OpenTelemetry error handler.
 	clearResourceEnv(t)
 	clearSentryEnv(t)
 	isolateErrorRoute(t)
@@ -90,7 +90,7 @@ func TestFailedNewKeepsInstalledErrorHandler(t *testing.T) {
 	}
 }
 
-func TestFailedNewKeepsPreviousRouteTarget(t *testing.T) {
+func TestFailedNewKeepsPreviousRouteTarget(t *testing.T) { //nolint:paralleltest // Not parallel: clearResourceEnv changes the process environment.
 	clearResourceEnv(t)
 	clearSentryEnv(t)
 	isolateErrorRoute(t)
@@ -138,7 +138,7 @@ func runErrorRouteHelper(t *testing.T, scenario string) (stdout, stderr string) 
 
 // TestErrorRouteHelperProcess is the body of the fresh-process scenarios. It
 // does nothing in an ordinary test run.
-func TestErrorRouteHelperProcess(t *testing.T) {
+func TestErrorRouteHelperProcess(t *testing.T) { //nolint:paralleltest // Not parallel: clearResourceEnv changes the process environment.
 	scenario := os.Getenv(helperEnv)
 	if scenario == "" {
 		t.Skip("runs only as a subprocess of the error route tests")
@@ -159,6 +159,7 @@ func TestErrorRouteHelperProcess(t *testing.T) {
 }
 
 func TestFailedNewKeepsDefaultErrorHandlerInFreshProcess(t *testing.T) {
+	t.Parallel()
 	stdout, stderr := runErrorRouteHelper(t, helperFailedNew)
 	if !strings.Contains(stdout, "writer_bytes=0\n") {
 		t.Errorf("failed New leaked its writer into the SDK error route: %q", stdout)

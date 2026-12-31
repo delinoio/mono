@@ -17,6 +17,7 @@ var block = Policy{Rules: []Rule{{ID: "secret", Pattern: "restricted", Action: B
 var denied = Policy{DenyNames: []string{"erase"}}
 
 func TestValidation(t *testing.T) {
+	t.Parallel()
 	for _, p := range []Policy{
 		{Rules: []Rule{{"id", "(", Mask}}},
 		{Rules: []Rule{{"id", "", Block}}},
@@ -35,6 +36,7 @@ func TestValidation(t *testing.T) {
 }
 
 func TestPrivacy(t *testing.T) {
+	t.Parallel()
 	b := []byte(`{"messages":[{"content":[{"text":"mail x@example.com"}]}],"input":["x@example.com"],"seed":9007199254740993,"tools":[]}`)
 	output, events, err := Request(b, email)
 	if err != nil || bytes.Count(output, []byte("[REDACTED]")) != 2 || !bytes.Contains(output, []byte("9007199254740993")) || !bytes.Contains(output, []byte(`"tools":[]`)) {
@@ -54,6 +56,7 @@ func TestPrivacy(t *testing.T) {
 }
 
 func TestNativeToolChecks(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{
 		`{"tools":[{"type":"function","function":{"name":"erase"}}]}`,
 		`{"functions":[{"name":"erase"}]}`,
@@ -90,6 +93,7 @@ func TestNativeToolChecks(t *testing.T) {
 }
 
 func TestChatWebSearchOption(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{`{}`, `{"search_context_size":"low"}`} {
 		body := []byte(`{"messages":[{"role":"user","content":"hello"}],"web_search_options":` + value + `}`)
 		for rule, policy := range map[string]Policy{
@@ -120,6 +124,7 @@ func TestChatWebSearchOption(t *testing.T) {
 }
 
 func TestMalformedProtectedPayload(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{
 		`{"tools":[{"name":"erase","name":"ok"}]}`,
 		`{"tools":[{"name":"erase"}],"\u0074ools":[]}`,
@@ -138,6 +143,7 @@ func TestMalformedProtectedPayload(t *testing.T) {
 }
 
 func TestFragmentedCall(t *testing.T) {
+	t.Parallel()
 	frames := []string{
 		": keepalive\r\n\r\n",
 		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"type":"function","function":{"name":"er","arguments":"{"}},{"index":1,"function":{"name":"read"}}]}}]}` + "\r\n\r\n",
@@ -168,6 +174,7 @@ func TestFragmentedCall(t *testing.T) {
 }
 
 func TestGuardedEventStreamFraming(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		frames []string
@@ -203,6 +210,7 @@ func TestGuardedEventStreamFraming(t *testing.T) {
 }
 
 func TestStreamingContent(t *testing.T) {
+	t.Parallel()
 	for _, fragments := range [][2]string{
 		{`{"choices":[{"delta":{"content":"restric"}}]}`, `{"choices":[{"delta":{"content":"ted"}}]}`},
 		{`{"type":"content_block_delta","delta":{"text":"restric"}}`, `{"type":"content_block_delta","delta":{"text":"ted"}}`},
@@ -237,6 +245,7 @@ data: [DONE]
 }
 
 func TestPassThroughAndBound(t *testing.T) {
+	t.Parallel()
 	raw := []byte("data: test\n\n")
 	s := NewStream(Policy{})
 	if out, _, err := s.Push(raw); err != nil || !bytes.Equal(out, raw) {
@@ -255,6 +264,7 @@ func TestPassThroughAndBound(t *testing.T) {
 }
 
 func TestPolicyIntersectionAndUTF8(t *testing.T) {
+	t.Parallel()
 	name := Policy{Rules: []Rule{{"user", "alex", Mask}}}
 	body := []byte(`"안녕하세요 alex@example.com"`)
 	want := `"안녕하세요 [REDACTED]"`
@@ -267,6 +277,7 @@ func TestPolicyIntersectionAndUTF8(t *testing.T) {
 }
 
 func TestNativeStreamDenials(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{
 		`{"type":"content_block_start","content_block":{"type":"tool_use","name":"erase","input":{}}}`,
 		`{"type":"response.output_item.added","item":{"type":"function_call","name":"erase"}}`,
@@ -281,6 +292,7 @@ func TestNativeStreamDenials(t *testing.T) {
 }
 
 func TestPreserveNameDeltasOnArgumentRedaction(t *testing.T) {
+	t.Parallel()
 	raw := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"re","arguments":"{\"email\":\"x@"}}]}}]}
 
 data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"ad","arguments":"example.com\"}"}}]}}]}
@@ -295,6 +307,7 @@ data: [DONE]
 }
 
 func TestToolPolicyIgnoresInertData(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{
 		`{"tools":[{"type":"function","function":{"name":"lookup","parameters":{"properties":{"tools":{"type":"string"}}}}}]}`,
 		`{"metadata":{"function_call":{"name":"erase"}},"response_format":{"json_schema":{"schema":{"properties":{"tools":{}}}}}}`,
@@ -314,6 +327,7 @@ func TestToolPolicyIgnoresInertData(t *testing.T) {
 }
 
 func TestApplicationJSONKeysAndLiterals(t *testing.T) {
+	t.Parallel()
 	regions := []struct {
 		name, body string
 	}{
@@ -360,6 +374,7 @@ func TestApplicationJSONKeysAndLiterals(t *testing.T) {
 }
 
 func TestApplicationJSONDoesNotMatchEnvelope(t *testing.T) {
+	t.Parallel()
 	p := Policy{Rules: []Rule{{ID: "protocol", Pattern: `^(messages|metadata|response_format|json_schema|schema|format|text|output_config|functionResponse|response|tag|451)$`, Action: Block}}}
 	body := `{"messages":[{"role":"user","content":"ping"}],"metadata":{"safe":"ping"},"response_format":{"json_schema":{"schema":{}}},"text":{"format":{"schema":{}}},"output_config":{"format":{"schema":{}}},"contents":[{"parts":[{"functionResponse":{"response":{}}}]}],"other":{"format":{"schema":{"tag":451}},"json_schema":{"schema":{"tag":451}},"schema":{"tag":451},"response":{"tag":451}},"seed":451}`
 	out, events, err := Request([]byte(body), p)
@@ -369,6 +384,7 @@ func TestApplicationJSONDoesNotMatchEnvelope(t *testing.T) {
 }
 
 func TestApplicationJSONStringMasking(t *testing.T) {
+	t.Parallel()
 	out, events, err := Request([]byte(`{"metadata":{"note":"mail x@example.com","labels":["y@example.com"]}}`), email)
 	if err != nil || string(out) != `{"metadata":{"labels":["[REDACTED]"],"note":"mail [REDACTED]"}}` || !slices.Equal(events, []Event{{Rule: "email", Outcome: "masked"}}) {
 		t.Fatalf("%s %v %v", out, events, err)
@@ -376,6 +392,7 @@ func TestApplicationJSONStringMasking(t *testing.T) {
 }
 
 func TestApplicationJSONOnResponse(t *testing.T) {
+	t.Parallel()
 	p := Policy{Rules: []Rule{{ID: "sample", Pattern: `^tag$`, Action: Block}}}
 	body := `{"type":"response.completed","response":{"metadata":{"tag":"safe"}}}`
 	for _, response := range []string{body, "data: " + body + "\n\n"} {
@@ -387,6 +404,7 @@ func TestApplicationJSONOnResponse(t *testing.T) {
 }
 
 func TestApplicationJSONInsideToolArguments(t *testing.T) {
+	t.Parallel()
 	p := Policy{Rules: []Rule{{ID: "sample", Pattern: `^tag$`, Action: Mask}}}
 	body := `{"contents":[{"parts":[{"functionCall":{"args":{"metadata":{"tag":"safe"}}}}]}]}`
 	out, events, err := Request([]byte(body), p)
@@ -396,6 +414,7 @@ func TestApplicationJSONInsideToolArguments(t *testing.T) {
 }
 
 func TestMaskPreservesToolArgumentJSON(t *testing.T) {
+	t.Parallel()
 	account := Policy{Rules: []Rule{{ID: "account", Pattern: "123456", Action: Mask}}}
 	blocked := []Event{{Rule: "account", Outcome: "blocked"}}
 	for _, raw := range []string{
@@ -476,6 +495,7 @@ data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"45
 }
 
 func TestMaskChecksStreamedToolArgumentsAssembled(t *testing.T) {
+	t.Parallel()
 	// The pattern matches single fragments but not the assembled arguments.
 	whole := Policy{Rules: []Rule{{ID: "whole", Pattern: "^123$", Action: Mask}}}
 	for _, raw := range []string{
@@ -517,6 +537,7 @@ data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":
 // SDKs group fragments by the numeric value of an index, so every spelling of
 // one value must join the same group.
 func TestStreamIndexForms(t *testing.T) {
+	t.Parallel()
 	for _, form := range []string{"1", "1.0", "1e0", "10e-1"} {
 		for name, raw := range map[string]string{
 			"tool call": `data: {"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"name":"read","arguments":"{\"q\":\"restr"}}]}}]}` + "\n\n" + `data: {"choices":[{"delta":{"tool_calls":[{"index":` + form + `,"function":{"arguments":"icted\"}"}}]}}]}` + "\n\n",
@@ -539,6 +560,7 @@ func TestStreamIndexForms(t *testing.T) {
 }
 
 func TestStreamInvalidIndex(t *testing.T) {
+	t.Parallel()
 	for _, form := range []string{`"1"`, "-1", "1.5", "true", "null", "{}", "1e400", "2147483648"} {
 		for name, raw := range map[string]string{
 			"tool call": `{"choices":[{"delta":{"tool_calls":[{"index":` + form + `,"function":{"arguments":"{}"}}]}}]}`,
@@ -559,6 +581,7 @@ func TestStreamInvalidIndex(t *testing.T) {
 // The decoder refuses duplicate keys and deep nesting, but such arguments are
 // still JSON documents, so a mask must not release them.
 func TestMaskBlocksRefusedToolArgumentDocuments(t *testing.T) {
+	t.Parallel()
 	acct := Policy{Rules: []Rule{{ID: "acct", Pattern: `a":"`, Action: Mask}}}
 	blocked := []Event{{Rule: "acct", Outcome: "blocked"}}
 	body := func(arguments string) []byte {

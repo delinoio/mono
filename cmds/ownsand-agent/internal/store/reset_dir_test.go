@@ -15,6 +15,7 @@ import (
 // ResetDir needs no healthy layout: it deletes an identity and a regular
 // file at images, which Open rejects, and keeps the directory itself.
 func TestResetDirDeletesDamagedLayout(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	dir := t.TempDir()
 	for _, name := range []string{IdentityFile, ImagesDir} {
@@ -38,6 +39,7 @@ func TestResetDirDeletesDamagedLayout(t *testing.T) {
 }
 
 func TestResetDirBeforeWipeHoldsLockAndPreservesStateOnFailure(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	dir := t.TempDir()
 	record := filepath.Join(dir, VMsDir, "sb1", "launch.json")
@@ -76,6 +78,7 @@ func TestResetDirBeforeWipeHoldsLockAndPreservesStateOnFailure(t *testing.T) {
 }
 
 func TestResetDirKeepsHeldLockAndStateUntilRetry(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	dir := t.TempDir()
 	unlock := lockEnrollment(t, openStore(t, dir))
@@ -115,6 +118,7 @@ func TestResetDirKeepsHeldLockAndStateUntilRetry(t *testing.T) {
 }
 
 func TestResetDirKeepsStateAfterDeadline(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	dir := t.TempDir()
 	lockEnrollment(t, openStore(t, dir))()
@@ -157,6 +161,7 @@ func TestResetDirKeepsStateAfterDeadline(t *testing.T) {
 }
 
 func TestResetDirHandlesEnrollmentLockCasing(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, strings.ToUpper(EnrollmentLockFile))
@@ -185,6 +190,7 @@ func TestResetDirHandlesEnrollmentLockCasing(t *testing.T) {
 }
 
 func TestResetDirRejectsMalformedEnrollmentLock(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, EnrollmentLockFile), 0o700); err != nil {
@@ -215,6 +221,7 @@ func TestResetDirRejectsMalformedEnrollmentLock(t *testing.T) {
 
 // An absent directory counts as empty and stays absent.
 func TestResetDirAbsentDirectoryIsEmpty(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "absent")
 	if err := ResetDir(dir); err != nil {
 		t.Fatalf("ResetDir: %v", err)
@@ -226,6 +233,7 @@ func TestResetDirAbsentDirectoryIsEmpty(t *testing.T) {
 
 // An empty path and a path that is a regular file are invalid.
 func TestResetDirRejectsInvalidDirectory(t *testing.T) {
+	t.Parallel()
 	if err := ResetDir(""); err == nil {
 		t.Error("ResetDir accepted an empty path")
 	}
@@ -242,7 +250,7 @@ func TestResetDirRejectsInvalidDirectory(t *testing.T) {
 }
 
 // A failed deletion is reported, and the other entries are still deleted.
-func TestResetDirReportsFailedDeletionAndContinues(t *testing.T) {
+func TestResetDirReportsFailedDeletionAndContinues(t *testing.T) { //nolint:paralleltest // Not parallel: replaces removeAll.
 	requireTrustedProcess(t)
 	dir := t.TempDir()
 	stuck := filepath.Join(dir, "a-stuck")

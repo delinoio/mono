@@ -21,8 +21,7 @@ import (
 )
 
 // setUmask sets the process umask for the test and restores it on cleanup.
-// The tests of this package do not run in parallel, so the process-wide
-// change does not reach another test.
+// Callers must run serially because the umask applies to the whole process.
 func setUmask(t *testing.T, mask int) {
 	t.Helper()
 	old := syscall.Umask(mask)
@@ -103,7 +102,7 @@ func requireModeTree(t *testing.T, dst string, rootMode fs.FileMode) {
 	}
 }
 
-func TestCopyTreePreservesModesUnderUmask(t *testing.T) {
+func TestCopyTreePreservesModesUnderUmask(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process umask.
 	for _, mask := range []int{0o022, 0o077, 0o277, 0o177} {
 		t.Run(fmt.Sprintf("umask%04o", mask), func(t *testing.T) {
 			src := buildModeTree(t)
@@ -152,7 +151,7 @@ func TestCopyTreePreservesModesUnderUmask(t *testing.T) {
 // Only the explicit child marker selects the subprocess branch. The mask
 // variable alone does not, so an inherited mask cannot turn the ordinary entry
 // into one child run without the five-mask matrix.
-func TestReadTarPreservesModesUnderUmask(t *testing.T) {
+func TestReadTarPreservesModesUnderUmask(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process umask.
 	const (
 		maskEnv   = "FSUTIL_TEST_TAR_UMASK"
 		markerEnv = "FSUTIL_TEST_TAR_UMASK_CHILD"
@@ -219,7 +218,7 @@ func envWithout(env []string, names ...string) []string {
 	return kept
 }
 
-func TestReadTarAppliesExplicitDirectoryModesAfterExtraction(t *testing.T) {
+func TestReadTarAppliesExplicitDirectoryModesAfterExtraction(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process umask.
 	dst := t.TempDir()
 	t.Cleanup(func() { makeDirsWritable(dst) })
 	archive := buildTar(t, []tarEntry{
@@ -249,6 +248,7 @@ func TestReadTarAppliesExplicitDirectoryModesAfterExtraction(t *testing.T) {
 }
 
 func TestReadTarAppliesModesDeepestFirstThroughRootAlias(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	dst := t.TempDir()
 	t.Cleanup(func() { makeDirsWritable(dst) })
@@ -269,6 +269,7 @@ func TestReadTarAppliesModesDeepestFirstThroughRootAlias(t *testing.T) {
 }
 
 func TestReadTarAppliesModesDeepestFirstThroughNestedAlias(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	dst := t.TempDir()
 	t.Cleanup(func() { makeDirsWritable(dst) })
@@ -286,6 +287,7 @@ func TestReadTarAppliesModesDeepestFirstThroughNestedAlias(t *testing.T) {
 }
 
 func TestReadTarUsesLastModeForEquivalentDirectoryNames(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		first string
@@ -319,6 +321,7 @@ func TestReadTarUsesLastModeForEquivalentDirectoryNames(t *testing.T) {
 }
 
 func TestReadTarUsesLastModeForResolvedDirectoryPaths(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	const direct = "real/deep/target/"
 	for _, tc := range []struct {
@@ -369,6 +372,7 @@ func TestReadTarUsesLastModeForResolvedDirectoryPaths(t *testing.T) {
 }
 
 func TestReadTarKeepsParentComponentsInDirectoryModePaths(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	dst := t.TempDir()
 	archive := buildTar(t, []tarEntry{
@@ -386,6 +390,7 @@ func TestReadTarKeepsParentComponentsInDirectoryModePaths(t *testing.T) {
 }
 
 func TestReadTarCreatesRegularFileParentThroughConfinedDirectoryLink(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	dst := t.TempDir()
 	archive := buildTar(t, []tarEntry{
@@ -405,7 +410,7 @@ func TestReadTarCreatesRegularFileParentThroughConfinedDirectoryLink(t *testing.
 	}
 }
 
-func TestReadTarPopulatesThroughConfinedDirectoryLinkUnderUmask(t *testing.T) {
+func TestReadTarPopulatesThroughConfinedDirectoryLinkUnderUmask(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process umask.
 	requireSymlinks(t)
 	dst := t.TempDir()
 	archive := buildTar(t, []tarEntry{
@@ -427,7 +432,7 @@ func TestReadTarPopulatesThroughConfinedDirectoryLinkUnderUmask(t *testing.T) {
 // A file or link directly below a dangling in-root directory link creates the
 // missing link target, like a deeper path does, with owner-only access until a
 // later directory header for the target sets its mode.
-func TestReadTarPopulatesDirectLinkParentForFileAndSymlink(t *testing.T) {
+func TestReadTarPopulatesDirectLinkParentForFileAndSymlink(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process umask.
 	requireSymlinks(t)
 	for _, tc := range []struct {
 		name  string
@@ -461,6 +466,7 @@ func TestReadTarPopulatesDirectLinkParentForFileAndSymlink(t *testing.T) {
 }
 
 func TestReadTarAppliesLaterTargetDirectoryModeAfterDirectLinkParent(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	dst := t.TempDir()
 	t.Cleanup(func() { makeDirsWritable(dst) })
@@ -481,6 +487,7 @@ func TestReadTarAppliesLaterTargetDirectoryModeAfterDirectLinkParent(t *testing.
 // A directory header for a dangling link stays an error: only a parent of a
 // file or link entry populates the link target.
 func TestReadTarRejectsDirectoryHeaderAtDanglingDirectoryLink(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	dst := t.TempDir()
 	archive := buildTar(t, []tarEntry{
@@ -492,7 +499,7 @@ func TestReadTarRejectsDirectoryHeaderAtDanglingDirectoryLink(t *testing.T) {
 	}
 }
 
-func TestCopyTreeCopiesReadOnlySourceRoot(t *testing.T) {
+func TestCopyTreeCopiesReadOnlySourceRoot(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process umask.
 	setUmask(t, 0o022)
 	src := filepath.Join(t.TempDir(), "src")
 	if err := os.Mkdir(src, 0o755); err != nil {
@@ -514,7 +521,7 @@ func TestCopyTreeCopiesReadOnlySourceRoot(t *testing.T) {
 	requireMode(t, filepath.Join(dst, "f"), 0o640)
 }
 
-func TestCopyFilePreservesModeUnderUmask(t *testing.T) {
+func TestCopyFilePreservesModeUnderUmask(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process umask.
 	setUmask(t, 0o077)
 	src := filepath.Join(t.TempDir(), "src")
 	if err := os.WriteFile(src, []byte("x"), 0o600); err != nil {
@@ -529,7 +536,7 @@ func TestCopyFilePreservesModeUnderUmask(t *testing.T) {
 
 // A failed copy still reports its error, and it leaves the directories that
 // it created writable, so removing the partial copy does not fail.
-func TestCopyTreeErrorIsReportedAndLeavesPartialCopyRemovable(t *testing.T) {
+func TestCopyTreeErrorIsReportedAndLeavesPartialCopyRemovable(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process umask.
 	setUmask(t, 0o022)
 	src := buildModeTree(t)
 	dst := filepath.Join(t.TempDir(), "dst")
@@ -551,7 +558,7 @@ func TestCopyTreeErrorIsReportedAndLeavesPartialCopyRemovable(t *testing.T) {
 	}
 }
 
-func TestCopyTreeContextCanceledLeavesPartialCopyRemovable(t *testing.T) {
+func TestCopyTreeContextCanceledLeavesPartialCopyRemovable(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process umask.
 	for _, mask := range []int{0o022, 0o277, 0o177} {
 		t.Run(fmt.Sprintf("umask%04o", mask), func(t *testing.T) {
 			src := buildModeTree(t)
@@ -572,7 +579,7 @@ func TestCopyTreeContextCanceledLeavesPartialCopyRemovable(t *testing.T) {
 	}
 }
 
-func TestCopyTreeContextCanceledDuringFinalizationStopsChmod(t *testing.T) {
+func TestCopyTreeContextCanceledDuringFinalizationStopsChmod(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process umask.
 	// The walk checks the context for the root, ro and ro/deep, which are
 	// the first three Err calls. The finalization then checks it after the
 	// walk and before each directory, deepest first: ro/deep, ro, then the
@@ -622,6 +629,7 @@ func TestCopyTreeContextCanceledDuringFinalizationStopsChmod(t *testing.T) {
 }
 
 func TestReadTarCreatesImplicitParentsForSymlinks(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	dst := t.TempDir()
 	t.Cleanup(func() { makeDirsWritable(dst) })
@@ -644,6 +652,7 @@ func TestReadTarCreatesImplicitParentsForSymlinks(t *testing.T) {
 }
 
 func TestReadTarSymlinkImplicitParentMode(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	dst := t.TempDir()
 	archive := buildTar(t, []tarEntry{
@@ -656,6 +665,7 @@ func TestReadTarSymlinkImplicitParentMode(t *testing.T) {
 }
 
 func TestReadTarSymlinkWithExplicitParentControl(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	dst := t.TempDir()
 	archive := buildTar(t, []tarEntry{

@@ -30,7 +30,7 @@ const unknownTransferID = "00000000-0000-4000-8000-000000000002"
 
 // TestMCPCommand checks sign-in guidance and wait validation through an
 // in-memory transport. The server writes logs to standard error.
-func TestMCPCommand(t *testing.T) {
+func TestMCPCommand(t *testing.T) { //nolint:paralleltest // Not parallel: replaces mcpTransport.
 	f := newFixture(t)
 	f.env[signin.EnvConfigDir] = t.TempDir() // no stored tokens
 	ctx, cs := startMCPCommand(t, f)
@@ -48,7 +48,7 @@ func TestMCPCommand(t *testing.T) {
 	}
 }
 
-func TestMCPCommandUnknownTransferWithCredential(t *testing.T) {
+func TestMCPCommandUnknownTransferWithCredential(t *testing.T) { //nolint:paralleltest // Not parallel: replaces mcpTransport.
 	for _, name := range []string{"API key", "expired Logto access token"} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -76,7 +76,7 @@ func TestMCPCommandUnknownTransferWithCredential(t *testing.T) {
 
 // TestMCPCommandUnknownTransferWithInvalidCredentialFile checks that a
 // credential file without a sign-in reports how to repair it.
-func TestMCPCommandUnknownTransferWithInvalidCredentialFile(t *testing.T) {
+func TestMCPCommandUnknownTransferWithInvalidCredentialFile(t *testing.T) { //nolint:paralleltest // Not parallel: replaces mcpTransport.
 	for _, content := range []string{"{}", "null"} {
 		t.Run(content, func(t *testing.T) {
 			f := newFixture(t)
@@ -100,7 +100,7 @@ func TestMCPCommandUnknownTransferWithInvalidCredentialFile(t *testing.T) {
 
 // A tool call that leaves during a token request does not stop the request,
 // and the server exits only after the rotated refresh token is stored.
-func TestMCPShutdownStoresTheRefreshedSignIn(t *testing.T) {
+func TestMCPShutdownStoresTheRefreshedSignIn(t *testing.T) { //nolint:paralleltest // Not parallel: replaces mcpTransport.
 	f := newFixture(t)
 	l := signintest.NewLogto(t)
 	l.SetAccessToken(f.srv.AccessToken)
@@ -135,7 +135,7 @@ func TestMCPShutdownStoresTheRefreshedSignIn(t *testing.T) {
 	}
 }
 
-func TestMCPCommandPicksUpLoginAfterStart(t *testing.T) {
+func TestMCPCommandPicksUpLoginAfterStart(t *testing.T) { //nolint:paralleltest // Not parallel: replaces mcpTransport.
 	f := newFixture(t)
 	f.env[signin.EnvConfigDir] = t.TempDir()
 	ctx, cs := startMCPCommand(t, f)
@@ -165,7 +165,7 @@ func TestMCPCommandPicksUpLoginAfterStart(t *testing.T) {
 }
 
 // A new sign-in replaces the client of the running server for the next call.
-func TestMCPCommandReloadsReplacedLogtoSession(t *testing.T) {
+func TestMCPCommandReloadsReplacedLogtoSession(t *testing.T) { //nolint:paralleltest // Not parallel: replaces mcpTransport.
 	f := newFixture(t)
 	f.storeSignIn(f.dir, "original", "rejected-access")
 	ctx, cs := startMCPCommand(t, f)
@@ -174,7 +174,7 @@ func TestMCPCommandReloadsReplacedLogtoSession(t *testing.T) {
 	checkMCPListSessions(t, ctx, cs, f, sandruntest.CredentialAccessToken)
 }
 
-func TestMCPCommandAPIKeyTakesPrecedenceOverLogtoSession(t *testing.T) {
+func TestMCPCommandAPIKeyTakesPrecedenceOverLogtoSession(t *testing.T) { //nolint:paralleltest // Not parallel: replaces mcpTransport.
 	f := newFixture(t)
 	f.env[EnvAPIKey] = f.srv.APIKey
 	ctx, cs := startMCPCommand(t, f)
@@ -309,6 +309,7 @@ func mcpCommandToolError(t *testing.T, ctx context.Context, cs *mcp.ClientSessio
 // help, rejects an effective JSON format before it serves, and keeps accepting
 // the text spellings.
 func TestMCPOutputFlag(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.env[EnvNoColor] = "1"
 
@@ -421,6 +422,7 @@ func (c *closableInput) Close() error {
 // input closable in Env.StdinCloser, and that the CLI does not close an input
 // that the embedder did not declare, even when its type has a Close method.
 func TestMCPShutdownClosesDeclaredInput(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		declared bool
@@ -530,6 +532,7 @@ func (f *fixture) runMCP(stdin string, args ...string) result {
 }
 
 func TestMCPInstallRejectsCredentialsInOrigin(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	for _, origin := range []string{"https://secret@example.org", "https://example.org?token=secret"} {
 		r := f.runMCP("", "mcp", "install", "codex", "--dry-run", "--api-url", origin)
@@ -539,7 +542,7 @@ func TestMCPInstallRejectsCredentialsInOrigin(t *testing.T) {
 	}
 }
 
-func TestUnifiedMCP(t *testing.T) {
+func TestUnifiedMCP(t *testing.T) { //nolint:paralleltest // Not parallel: replaces mcpTransport.
 	f := newFixture(t)
 	if r := f.run("", "mcp", "--org", f.org); r.code != ExitUsage {
 		t.Fatal("legacy SandRun server still available")

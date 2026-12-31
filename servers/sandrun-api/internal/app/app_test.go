@@ -104,6 +104,7 @@ func newDirectoryApp(o Options) (*App, error) {
 }
 
 func TestNewRejectsMissingAccounts(t *testing.T) {
+	t.Parallel()
 	if _, err := New(Options{}); err == nil || !strings.Contains(err.Error(), "Accounts") {
 		t.Fatalf("missing Accounts dependencies: %v", err)
 	}

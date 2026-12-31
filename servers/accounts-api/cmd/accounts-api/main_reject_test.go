@@ -179,6 +179,7 @@ func startRejectLogServerTerminal(t *testing.T, headerTimeout, idleTimeout time.
 }
 
 func TestNewServerLogsRequestsRejectedBeforeTheHandler(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		request    string
@@ -227,6 +228,7 @@ func TestNewServerLogsRequestsRejectedBeforeTheHandler(t *testing.T) {
 }
 
 func TestNewServerLogsHeaderReadTimeout(t *testing.T) {
+	t.Parallel()
 	const headerTimeout = 200 * time.Millisecond
 	const waitLimit = 5 * time.Second
 	for _, tc := range []struct {
@@ -276,6 +278,7 @@ const netHTTPBadRequest = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain;
 // client's response. net/http can detect a malformed line after the deadline,
 // even when the client stalled at a line boundary.
 func TestNewServerLogsTheOutcomeOfAHeaderReadTimeout(t *testing.T) {
+	t.Parallel()
 	const headerTimeout = 200 * time.Millisecond
 	for _, tc := range []struct {
 		name string
@@ -336,6 +339,7 @@ func TestNewServerLogsTheOutcomeOfAHeaderReadTimeout(t *testing.T) {
 // TestNewServerLogsTheBadRequestAfterAHeaderTimeoutOnAKeepAliveConnection is the
 // same stall after an answered request on the same connection.
 func TestNewServerLogsTheBadRequestAfterAHeaderTimeoutOnAKeepAliveConnection(t *testing.T) {
+	t.Parallel()
 	const headerTimeout = 200 * time.Millisecond
 	addr, logs, terminal := startRejectLogServer(t, headerTimeout, time.Minute)
 	conn := dialRaw(t, addr)
@@ -368,6 +372,7 @@ func TestNewServerLogsTheBadRequestAfterAHeaderTimeoutOnAKeepAliveConnection(t *
 // sends no response during a shutdown, whatever the line is, so the log holds
 // one header read timeout without a response.
 func TestNewServerLogsOneHeaderTimeoutForAPartialLineDuringShutdown(t *testing.T) {
+	t.Parallel()
 	const prefix = "GET /hea"
 	const guardTimeout = 5 * time.Second
 	readBlocked := make(chan struct{})
@@ -483,6 +488,7 @@ func waitForRejectedRecords(t *testing.T, logs *syncBuffer, terminal <-chan stru
 }
 
 func TestNewServerIdleKeepAliveTimeoutIsNotLogged(t *testing.T) {
+	t.Parallel()
 	const idleTimeout = 200 * time.Millisecond
 	// Measure the idle period on the server through ConnState. The time the
 	// client needs to read the response and notice the close depends on
@@ -538,6 +544,7 @@ func TestNewServerIdleKeepAliveTimeoutIsNotLogged(t *testing.T) {
 }
 
 func TestNewServerLogsPartialHeadTimeoutAfterKeepAliveRequest(t *testing.T) {
+	t.Parallel()
 	const headerTimeout = 200 * time.Millisecond
 	addr, logs, terminal := startRejectLogServer(t, headerTimeout, time.Minute)
 	conn := dialRaw(t, addr)
@@ -573,6 +580,7 @@ func TestNewServerLogsPartialHeadTimeoutAfterKeepAliveRequest(t *testing.T) {
 // extend it. The record measures the time since that start, not since the late
 // byte.
 func TestNewServerPartialHeadBufferedWithAnAnsweredRequestKeepsItsStart(t *testing.T) {
+	t.Parallel()
 	const headerTimeout = 1500 * time.Millisecond
 	const waitLimit = 10 * time.Second
 	addr, logs, observed := startReadDeadlineServer(t, headerTimeout, readTimeout)
@@ -627,6 +635,7 @@ func TestNewServerPartialHeadBufferedWithAnAnsweredRequestKeepsItsStart(t *testi
 }
 
 func TestNewServerNormalRequestLogsNoRejection(t *testing.T) {
+	t.Parallel()
 	addr, logs := startRequestLogServer(t)
 	response := exchange(t, addr, "GET /healthz HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
 	if !strings.HasPrefix(response, "HTTP/1.1 200 OK\r\n") {
@@ -646,6 +655,7 @@ func TestNewServerNormalRequestLogsNoRejection(t *testing.T) {
 // writes (the router rejects the request target "*") is one http_request record
 // and no http_request_rejected record.
 func TestNewServerHandlerAnswerIsNotARejection(t *testing.T) {
+	t.Parallel()
 	addr, logs := startRequestLogServer(t)
 	response := exchange(t, addr, "GET * HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
 	if got := statusOf(t, response); got != http.StatusBadRequest {
@@ -662,6 +672,7 @@ func TestNewServerHandlerAnswerIsNotARejection(t *testing.T) {
 }
 
 func TestNewServerKeepAliveSequenceEndingInMalformedRequestLogsEveryRequestOnce(t *testing.T) {
+	t.Parallel()
 	const get = "GET /healthz HTTP/1.1\r\nHost: test\r\n\r\n"
 	addr, logs := startRequestLogServer(t)
 	response := exchange(t, addr, get+get+"GARBAGE\r\n\r\n")
@@ -682,6 +693,7 @@ func TestNewServerKeepAliveSequenceEndingInMalformedRequestLogsEveryRequestOnce(
 }
 
 func TestNewServerOversizedHeadAfterBodyLogsRejectionOnce(t *testing.T) {
+	t.Parallel()
 	addr, logs := startRequestLogServer(t)
 	huge := "GET /healthz HTTP/1.1\r\nHost: test\r\nX-Fill: " + strings.Repeat("a", server.MaxHeaderBytes+8192) + "\r\n\r\n"
 	conn := dialRaw(t, addr)
@@ -703,6 +715,7 @@ func TestNewServerOversizedHeadAfterBodyLogsRejectionOnce(t *testing.T) {
 // TestNewServerStalledBodyIsNotAHeaderReadTimeout checks that the read timeout
 // of a request body, which is not a header timeout, is not logged as one.
 func TestNewServerStalledBodyIsNotAHeaderReadTimeout(t *testing.T) {
+	t.Parallel()
 	addr, logs, terminal := startShortTimeoutServer(t, 300*time.Millisecond)
 	conn := dialRaw(t, addr)
 	if _, err := io.WriteString(conn, "POST /healthz HTTP/1.1\r\nHost: test\r\nContent-Length: 100\r\n\r\n"); err != nil {
@@ -719,6 +732,7 @@ func TestNewServerStalledBodyIsNotAHeaderReadTimeout(t *testing.T) {
 // the handler's own read time out, which must not be reported as a header read
 // timeout of net/http.
 func TestNewServerHijackedConnectionIsNeverLogged(t *testing.T) {
+	t.Parallel()
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
 	hijacked := make(chan error, 1)

@@ -21,6 +21,7 @@ import (
 )
 
 func TestVirtualizationCreateCancelsDiskPreparation(t *testing.T) {
+	t.Parallel()
 	const (
 		linux = ownsandv1.GuestOs_GUEST_OS_LINUX
 		macos = ownsandv1.GuestOs_GUEST_OS_MACOS
@@ -154,6 +155,7 @@ func TestVirtualizationCreateCancelsDiskPreparation(t *testing.T) {
 }
 
 func TestVirtualizationCanceledBootAndRestoreSkipConfiguration(t *testing.T) {
+	t.Parallel()
 	r := &Runtime{}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

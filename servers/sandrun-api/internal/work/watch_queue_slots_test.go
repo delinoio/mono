@@ -11,6 +11,7 @@ import (
 // own one handler. The contract states that the WatchQueue limit applies per
 // instance, so the slot counts of two handlers must be independent.
 func TestWatchQueueSlotsAreIndependentPerInstance(t *testing.T) {
+	t.Parallel()
 	const limit = 2
 	now := time.Unix(0, 0)
 	clock := func() time.Time { return now }

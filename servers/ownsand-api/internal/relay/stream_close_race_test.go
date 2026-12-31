@@ -150,6 +150,7 @@ func raceStreamFrames(frames []*ownsandv1.DataFrame, id uint64) []*ownsandv1.Dat
 // its frame behind the final frame: it fails with ErrStreamClosed, returns its
 // token, and its write callback never runs.
 func TestLateSendAfterCloseIsRejected(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, closeTestLimits)
 	s, err := c.Open(context.Background(), "grant-a", "sandbox")
 	if err != nil {
@@ -198,6 +199,7 @@ func TestLateSendAfterCloseIsRejected(t *testing.T) {
 // closed rejects ordinary frames at once, even when the queue has no free
 // token, and takes no token.
 func TestSendOnClosedStreamFailsWithoutWaiting(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, closeTestLimits)
 	s, err := c.Open(context.Background(), "grant-a", "sandbox")
 	if err != nil {
@@ -230,6 +232,7 @@ func TestSendOnClosedStreamFailsWithoutWaiting(t *testing.T) {
 // TestLateWindowUpdateAfterCloseIsRejected is the Consumed variant: a credit
 // return that waits for a token when its stream closes is dropped.
 func TestLateWindowUpdateAfterCloseIsRejected(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, closeTestLimits)
 	s, err := c.Open(context.Background(), "grant-a", "sandbox")
 	if err != nil {
@@ -373,6 +376,7 @@ func TestWindowUpdateWaitStillQueuesOnLiveStream(t *testing.T) {
 // window update, closes the stream, and checks the writer sends them in that
 // order before the close frame, which is the only frame after the close.
 func TestQueuedFramesStayAheadOfTheFinalFrame(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, closeTestLimits)
 	s, err := c.Open(context.Background(), "grant-a", "sandbox")
 	if err != nil {
@@ -410,6 +414,7 @@ func TestQueuedFramesStayAheadOfTheFinalFrame(t *testing.T) {
 // of that stream takes no place, and another stream still enqueues once a
 // token is free.
 func TestFullQueueCloseNeverBlocksAndOtherStreamsEnqueue(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, closeTestLimits)
 	a, err := c.Open(context.Background(), "grant-a", "sandbox")
 	if err != nil {

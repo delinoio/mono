@@ -237,6 +237,7 @@ var (
 )
 
 func TestServeAcceptErrorDuringShutdown(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		acceptErr error
@@ -281,6 +282,7 @@ type acceptFuncListener struct {
 func (l acceptFuncListener) Accept() (net.Conn, error) { return l.accept() }
 
 func TestServeReturnsPermanentAcceptErrorBeforeShutdown(t *testing.T) {
+	t.Parallel()
 	listener := acceptFuncListener{
 		Listener: listenLoopback(t),
 		accept:   func() (net.Conn, error) { return nil, errPermanentAccept },
@@ -292,6 +294,7 @@ func TestServeReturnsPermanentAcceptErrorBeforeShutdown(t *testing.T) {
 }
 
 func TestServeRetriesTemporaryAcceptError(t *testing.T) {
+	t.Parallel()
 	bound := listenLoopback(t)
 	failed := false
 	listener := acceptFuncListener{
@@ -460,6 +463,7 @@ func TestServeDrainsActiveScrape(t *testing.T) {
 }
 
 func TestNilMetricsRecordNothing(t *testing.T) {
+	t.Parallel()
 	var m *metrics.Metrics
 	m.Webhook("a", "b")
 	m.TopUpAttempt("a", "b")

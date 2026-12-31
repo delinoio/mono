@@ -27,6 +27,7 @@ import (
 )
 
 func TestSecrets(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []SecretKind{SecretAPIKey, SecretEnrollmentToken, SecretInvitation, SecretDeviceSession} {
 		s, err := NewSecret(kind)
 		if err != nil {
@@ -120,6 +121,7 @@ func TestWellFormedAcceptsEveryAlphabetByte(t *testing.T) {
 }
 
 func TestNonces(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_800_000_000, 0)
 	clock := func() time.Time { return now }
 	key := []byte(strings.Repeat("k", 32))
@@ -156,6 +158,7 @@ func TestNonces(t *testing.T) {
 }
 
 func TestDeviceSignature(t *testing.T) {
+	t.Parallel()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	nonce := []byte("nonce")
 	sig := ed25519.Sign(priv, append([]byte(PurposeAuthenticate), nonce...))
@@ -204,6 +207,7 @@ func (f tokenFactory) jwks(t *testing.T) []byte {
 }
 
 func TestLogtoValidator(t *testing.T) {
+	t.Parallel()
 	key, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	f := tokenFactory{key: key, kid: "k1", issuer: "https://tenant.logto.app/oidc"}
 	var fetches atomic.Int32
@@ -310,6 +314,7 @@ func TestLogtoValidator(t *testing.T) {
 }
 
 func TestLogtoValidatorJWKSFile(t *testing.T) {
+	t.Parallel()
 	key, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	f := tokenFactory{key: key, kid: "test", issuer: "http://127.0.0.1:1/oidc"}
 	path := filepath.Join(t.TempDir(), "jwks.json")

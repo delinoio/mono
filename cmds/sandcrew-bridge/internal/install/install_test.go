@@ -265,6 +265,7 @@ func newInstaller(t *testing.T, p *pins.Pins, target pins.Target, runner *fakeRu
 }
 
 func TestInstallsRuntimeAndAdapter(t *testing.T) {
+	t.Parallel()
 	archive := nodeTarGz(t, "node-linux")
 	srv := newServer(t, archive, 0)
 	runner := &fakeRunner{}
@@ -797,6 +798,7 @@ func TestArchiveWithoutRequiredFilesIsNotPublished(t *testing.T) {
 }
 
 func TestInstallsZipRuntime(t *testing.T) {
+	t.Parallel()
 	archive := nodeZip(t, "node-win")
 	srv := newServer(t, archive, 0)
 	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetWindowsAMD64, &fakeRunner{})
@@ -1016,6 +1018,7 @@ func installKind(t *testing.T, err error) sandcrewv1.BridgeErrorKind {
 }
 
 func TestChecksumMismatchFailsWithoutRetry(t *testing.T) {
+	t.Parallel()
 	archive := nodeTarGz(t, "node-linux")
 	srv := newServer(t, archive, 0)
 	runner := &fakeRunner{}
@@ -1033,6 +1036,7 @@ func TestChecksumMismatchFailsWithoutRetry(t *testing.T) {
 }
 
 func TestDownloadFailsAfterThreeAttempts(t *testing.T) {
+	t.Parallel()
 	archive := nodeTarGz(t, "node-linux")
 	srv := newServer(t, archive, 100)
 	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, &fakeRunner{})
@@ -1046,6 +1050,7 @@ func TestDownloadFailsAfterThreeAttempts(t *testing.T) {
 }
 
 func TestDownloadRetriesATransientFailure(t *testing.T) {
+	t.Parallel()
 	archive := nodeTarGz(t, "node-linux")
 	srv := newServer(t, archive, 2)
 	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, &fakeRunner{})
@@ -1058,6 +1063,7 @@ func TestDownloadRetriesATransientFailure(t *testing.T) {
 }
 
 func TestDownloadBudgetLimitsTheAttempts(t *testing.T) {
+	t.Parallel()
 	const (
 		// budget is long enough for the first local request to fail before
 		// the Install deadline fires, even on a slow runner.
@@ -1099,6 +1105,7 @@ func TestDownloadBudgetLimitsTheAttempts(t *testing.T) {
 }
 
 func TestArchiveEntriesMustStayInside(t *testing.T) {
+	t.Parallel()
 	for name, archive := range map[string]func(*testing.T) ([]byte, pins.Target){
 		"tar": func(t *testing.T) ([]byte, pins.Target) {
 			return nodeTarGz(t, "node-linux", archiveFile{name: "../escape", body: "x"}), pins.TargetLinuxAMD64
@@ -1173,6 +1180,7 @@ func TestEscapedEntriesChecksTheStagingParent(t *testing.T) {
 }
 
 func TestNpmIntegrityMismatchIsAChecksumMismatch(t *testing.T) {
+	t.Parallel()
 	archive := nodeTarGz(t, "node-linux")
 	srv := newServer(t, archive, 0)
 	runner := &fakeRunner{npmOutputs: []string{"npm error code EINTEGRITY\nnpm error sha512-... integrity checksum failed"}}
@@ -1187,6 +1195,7 @@ func TestNpmIntegrityMismatchIsAChecksumMismatch(t *testing.T) {
 }
 
 func TestNpmFailureFailsAfterThreeAttempts(t *testing.T) {
+	t.Parallel()
 	archive := nodeTarGz(t, "node-linux")
 	srv := newServer(t, archive, 0)
 	runner := &fakeRunner{npmOutputs: []string{"npm error network ECONNRESET", "npm error network ECONNRESET", "npm error network ECONNRESET"}}
@@ -1288,6 +1297,7 @@ func writePackageFile(dir, version string) error {
 }
 
 func TestPreinstalledComponentsWithThePinnedVersion(t *testing.T) {
+	t.Parallel()
 	srv := newServer(t, nil, 100)
 	runner := &fakeRunner{version: "v" + testVersion}
 	installer := newInstaller(t, testPins(t, srv.URL+"/node", strings.Repeat("0", 64)), pins.TargetLinuxAMD64, runner)
@@ -1379,6 +1389,7 @@ func TestIncompletePreinstalledAdapterUsesLockedInstall(t *testing.T) {
 }
 
 func TestPreinstalledRuntimeWithAnotherAdapterVersion(t *testing.T) {
+	t.Parallel()
 	srv := newServer(t, nil, 100)
 	runner := &fakeRunner{version: "v" + testVersion}
 	installer := newInstaller(t, testPins(t, srv.URL+"/node", strings.Repeat("0", 64)), pins.TargetLinuxAMD64, runner)
@@ -1394,6 +1405,7 @@ func TestPreinstalledRuntimeWithAnotherAdapterVersion(t *testing.T) {
 }
 
 func TestPreinstalledAdapterWithAnotherAgentVersion(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(t *testing.T, prefix string){
 		// The hoisted agent has another patch version.
 		"hoisted": func(t *testing.T, prefix string) {
@@ -1434,6 +1446,7 @@ func TestPreinstalledAdapterWithAnotherAgentVersion(t *testing.T) {
 // real path, so it loads the agent from the workspace, not from the global
 // prefix that the link sits in.
 func TestPreinstalledLinkedAdapterResolvesTheAgentFromItsRealPath(t *testing.T) {
+	t.Parallel()
 	if !symlinksSupported(t) {
 		t.Skip("symbolic links are not available")
 	}
@@ -1529,6 +1542,7 @@ func TestResolvedVersionSkipsNodeModulesDirectoriesLikeNode(t *testing.T) {
 }
 
 func TestPreinstalledRuntimeWithAnotherVersionIsNotUsed(t *testing.T) {
+	t.Parallel()
 	archive := nodeTarGz(t, "node-linux")
 	srv := newServer(t, archive, 0)
 	runner := &fakeRunner{version: "v22.0.0"}
@@ -1742,6 +1756,7 @@ func TestPreinstalledRuntimeThroughASymlinkToTheLayoutExecutableIsUsed(t *testin
 }
 
 func TestUnsupportedTargetFails(t *testing.T) {
+	t.Parallel()
 	installer := newInstaller(t, testPins(t, "https://example.invalid/node", strings.Repeat("0", 64)), pins.TargetDarwinARM64, &fakeRunner{})
 	_, err := installer.Install(context.Background(), claude)
 	if kind := installKind(t, err); kind != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
