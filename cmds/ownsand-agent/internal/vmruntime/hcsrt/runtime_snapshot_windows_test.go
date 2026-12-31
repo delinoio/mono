@@ -33,6 +33,7 @@ const (
 // that Runtime.Snapshot returns for a failed snapshot. The fake HCS pause and
 // resume calls need no Hyper-V VM.
 func TestSnapshotSourceStateAfterFailedResume(t *testing.T) {
+	t.Parallel()
 	resumeErr := errors.New("hcs: resume rejected")
 	for _, tc := range []struct {
 		name         string
@@ -120,6 +121,7 @@ func joinedErrors(err error) []error {
 // Runtime.Snapshot returns when the HCS wait for the pause or the resume of
 // the snapshot timed out.
 func TestSnapshotUncertainTransitionOutcome(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		pauseFail bool
@@ -166,6 +168,7 @@ func TestSnapshotUncertainTransitionOutcome(t *testing.T) {
 // stale paused record does not decide the snapshot after an unconfirmed
 // transition.
 func TestSnapshotReconcilesLiveStateBeforeReadingThePausedRecord(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		recorded    bool

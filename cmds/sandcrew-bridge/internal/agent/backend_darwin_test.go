@@ -53,6 +53,7 @@ func processStateOf(pid int) int8 {
 }
 
 func TestDarwinObserveKeepsTheLeaderAndMatchesTheReapedStatus(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, script string
 		want         Exit
@@ -86,6 +87,7 @@ func TestDarwinObserveKeepsTheLeaderAndMatchesTheReapedStatus(t *testing.T) {
 }
 
 func TestDarwinOthersAliveDoesNotCountTheRetainedLeader(t *testing.T) {
+	t.Parallel()
 	_, b, out := startDarwinBackend(t, `sleep 60 & echo $!; exit 0`)
 	line, err := bufio.NewReader(out).ReadString('\n')
 	if err != nil {
@@ -114,6 +116,7 @@ func TestDarwinOthersAliveDoesNotCountTheRetainedLeader(t *testing.T) {
 }
 
 func TestDarwinOthersAliveConfirmsEmptyGroup(t *testing.T) {
+	t.Parallel()
 	const leaderPID = 100
 	leader := unix.KinfoProc{Proc: unix.ExternProc{P_pid: leaderPID, P_stat: processStateZombie}}
 	zombie := unix.KinfoProc{Proc: unix.ExternProc{P_pid: 101, P_stat: processStateZombie}}
@@ -188,6 +191,7 @@ func TestDarwinOthersAliveConfirmsEmptyGroup(t *testing.T) {
 }
 
 func TestDarwinEmptyGroupAfterNaturalExitFinishesEarly(t *testing.T) {
+	t.Parallel()
 	process, err := ExecProcess("sh", []string{"-c", "exit 3"}, t.TempDir(), nil, nil)
 	if err != nil {
 		t.Fatal(err)

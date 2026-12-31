@@ -38,6 +38,7 @@ func (c *snapshotCalls) run(wasPaused bool) (SnapshotInfo, error) {
 func (c *snapshotCalls) order() string { return strings.Join(c.calls, ",") }
 
 func TestSnapshotWithPauseSuccess(t *testing.T) {
+	t.Parallel()
 	c := &snapshotCalls{}
 	info, err := c.run(false)
 	if err != nil || info.SizeBytes != 7 || !info.HasMemoryState || info.SourceState != ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED {
@@ -49,6 +50,7 @@ func TestSnapshotWithPauseSuccess(t *testing.T) {
 }
 
 func TestSnapshotWithPauseResumeFailureFailsSnapshot(t *testing.T) {
+	t.Parallel()
 	resumeErr := errors.New("hcs: resume rejected")
 	c := &snapshotCalls{resumeErr: resumeErr}
 	info, err := c.run(false)
@@ -61,6 +63,7 @@ func TestSnapshotWithPauseResumeFailureFailsSnapshot(t *testing.T) {
 }
 
 func TestSnapshotWithPauseCaptureErrorWinsAndKeepsResumeDiagnostic(t *testing.T) {
+	t.Parallel()
 	captureErr := errors.New("disk copy failed")
 	resumeErr := errors.New("hcs: resume rejected")
 	c := &snapshotCalls{captureErr: captureErr, resumeErr: resumeErr}
@@ -83,6 +86,7 @@ func TestSnapshotWithPauseCaptureErrorWinsAndKeepsResumeDiagnostic(t *testing.T)
 }
 
 func TestSnapshotWithPauseCaptureErrorOnly(t *testing.T) {
+	t.Parallel()
 	captureErr := errors.New("disk copy failed")
 	c := &snapshotCalls{captureErr: captureErr}
 	info, err := c.run(false)
@@ -95,6 +99,7 @@ func TestSnapshotWithPauseCaptureErrorOnly(t *testing.T) {
 }
 
 func TestSnapshotWithPauseAlreadyPaused(t *testing.T) {
+	t.Parallel()
 	// The sandbox stays paused: no pause, no resume, even when a resume
 	// would fail.
 	c := &snapshotCalls{resumeErr: errors.New("must not run")}
@@ -112,6 +117,7 @@ func TestSnapshotWithPauseAlreadyPaused(t *testing.T) {
 }
 
 func TestSnapshotWithPausePauseFailure(t *testing.T) {
+	t.Parallel()
 	pauseErr := errors.New("pause rejected")
 	c := &snapshotCalls{pauseErr: pauseErr}
 	info, err := c.run(false)
@@ -121,6 +127,7 @@ func TestSnapshotWithPausePauseFailure(t *testing.T) {
 }
 
 func TestSnapshotWithPauseUncertainPause(t *testing.T) {
+	t.Parallel()
 	pauseErr := fmt.Errorf("%w after a wait timeout", ErrStateUncertain)
 	c := &snapshotCalls{pauseErr: pauseErr}
 	info, err := c.run(false)
@@ -135,6 +142,7 @@ func TestSnapshotWithPauseUncertainPause(t *testing.T) {
 }
 
 func TestSnapshotWithPauseUncertainResume(t *testing.T) {
+	t.Parallel()
 	resumeErr := fmt.Errorf("%w after a wait timeout", ErrStateUncertain)
 	want := SnapshotInfo{SourceState: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, SourceStateUncertain: true}
 
@@ -160,6 +168,7 @@ func TestSnapshotWithPauseUncertainResume(t *testing.T) {
 // rejection outcome: a resume that the runtime rejected is not an unknown
 // state.
 func TestSnapshotWithPauseDefiniteResumeRejectionIsNotUncertain(t *testing.T) {
+	t.Parallel()
 	c := &snapshotCalls{resumeErr: errors.New("hcs: invalid state")}
 	info, _ := c.run(false)
 	if info.SourceStateUncertain {

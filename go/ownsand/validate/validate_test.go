@@ -46,6 +46,7 @@ func validExec() *ownsandv1.ExecRequest {
 }
 
 func TestExecRequest(t *testing.T) {
+	t.Parallel()
 	if err := ExecRequest(validExec()); err != nil {
 		t.Fatal(err)
 	}
@@ -74,6 +75,7 @@ func TestExecRequest(t *testing.T) {
 }
 
 func TestExecRequestUTF8(t *testing.T) {
+	t.Parallel()
 	const bad = "secret\xff\xfe"
 	cases := []struct {
 		name   string
@@ -106,6 +108,7 @@ func TestExecRequestUTF8(t *testing.T) {
 }
 
 func TestExecRequestSizeLimit(t *testing.T) {
+	t.Parallel()
 	// The documented budget for command, env and working_directory is 256 KiB.
 	// Fixtures are sized with proto.Size on a message that carries only the
 	// budget fields, independent of ExecFieldsSize and MaxExecFieldsSize, so a
@@ -178,6 +181,7 @@ func TestExecRequestSizeLimit(t *testing.T) {
 }
 
 func TestExecIDRequiresLowercase(t *testing.T) {
+	t.Parallel()
 	if err := ExecID("exec_id", opID); err != nil {
 		t.Fatal(err)
 	}
@@ -202,6 +206,7 @@ func TestExecIDRequiresLowercase(t *testing.T) {
 // volume is `UNC`, a host and a share. An empty host or share still has its
 // separators, so counting separators alone accepts it.
 func TestGuestPathUNCEmptyComponents(t *testing.T) {
+	t.Parallel()
 	read := &ownsandv1.ReadFileRequest{OrganizationId: orgID, SandboxId: sandboxID, ReadId: opID, BindingSalt: make([]byte, 32)}
 	write := &ownsandv1.WriteFileRequest{OrganizationId: orgID, SandboxId: sandboxID, WriteId: opID, BindingSalt: make([]byte, 32)}
 	for _, path := range []string{
@@ -228,6 +233,7 @@ func TestGuestPathUNCEmptyComponents(t *testing.T) {
 }
 
 func TestAttachReadWrite(t *testing.T) {
+	t.Parallel()
 	if err := AttachExecRequest(&ownsandv1.AttachExecRequest{OrganizationId: orgID, SandboxId: sandboxID, ExecId: opID}); err != nil {
 		t.Fatal(err)
 	}
@@ -294,6 +300,7 @@ func TestAttachReadWrite(t *testing.T) {
 }
 
 func TestLabels(t *testing.T) {
+	t.Parallel()
 	// The accepted and rejected sizes are literals, not the production
 	// constants, so narrowing MaxLabelKeySize or MaxLabelValueSize fails here.
 	const (
@@ -337,6 +344,7 @@ func TestLabels(t *testing.T) {
 }
 
 func TestLabelsUTF8(t *testing.T) {
+	t.Parallel()
 	for _, ok := range []map[string]string{
 		{"k\u00e9\u4e16": "v\U0001F600"},
 		{"k\ufffd": "v\ufffd"},
@@ -358,6 +366,7 @@ func TestLabelsUTF8(t *testing.T) {
 }
 
 func TestNoNUL(t *testing.T) {
+	t.Parallel()
 	for _, ok := range []string{"", "host", "h\u00e9\u4e16", "a\x01b", "a\x7fb", "a\tb\n", "a\ufffdb"} {
 		if err := NoNUL("name", ok); err != nil {
 			t.Errorf("NoNUL(%q) = %v, want nil", ok, err)
@@ -373,6 +382,7 @@ func TestNoNUL(t *testing.T) {
 }
 
 func TestTTL(t *testing.T) {
+	t.Parallel()
 	d := durationpb.New
 	if err := TTL(d(time.Hour), d(7*24*time.Hour)); err != nil {
 		t.Fatalf("7 days rejected: %v", err)
@@ -401,6 +411,7 @@ func TestTTL(t *testing.T) {
 }
 
 func TestResourcesSourceNetwork(t *testing.T) {
+	t.Parallel()
 	if err := Resources(&ownsandv1.Resources{VcpuCount: 1, MemoryMib: 512, DiskGib: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -446,6 +457,7 @@ func TestResourcesSourceNetwork(t *testing.T) {
 }
 
 func TestCreateSandboxRequest(t *testing.T) {
+	t.Parallel()
 	valid := func() *ownsandv1.CreateSandboxRequest {
 		host := ownsandv1.HostOs_HOST_OS_LINUX
 		return &ownsandv1.CreateSandboxRequest{
@@ -488,6 +500,7 @@ func TestCreateSandboxRequest(t *testing.T) {
 }
 
 func TestDeviceLimitsInput(t *testing.T) {
+	t.Parallel()
 	i32 := func(v int32) *int32 { return &v }
 	i64 := func(v int64) *int64 { return &v }
 	full := func() *ownsandv1.DeviceLimitsInput {
@@ -551,6 +564,7 @@ func TestDeviceReplaceLimitsInputPreservingOvercommit(t *testing.T) {
 }
 
 func TestDeviceLimits(t *testing.T) {
+	t.Parallel()
 	for p := int32(100); p <= 400; p += 25 {
 		if err := DeviceLimits(&ownsandv1.DeviceLimits{VcpuCount: 8, MemoryMib: 1, DiskGib: 1, VcpuOvercommitPercent: p}); err != nil {
 			t.Errorf("percent %d rejected: %v", p, err)
@@ -581,6 +595,7 @@ func TestDeviceLimits(t *testing.T) {
 }
 
 func TestEnrollmentTokenTTLAndPageSize(t *testing.T) {
+	t.Parallel()
 	if err := EnrollmentTokenTTL(durationpb.New(24 * time.Hour)); err != nil {
 		t.Fatal(err)
 	}

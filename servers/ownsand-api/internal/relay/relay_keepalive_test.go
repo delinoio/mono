@@ -123,6 +123,7 @@ func (f *fullQueueFixture) releaseWriter() {
 }
 
 func TestKeepaliveEchoWhileOutboundQueueIsFull(t *testing.T) {
+	t.Parallel()
 	fx := newFullQueueFixture(t, outboundQueue+3)
 	ctx, c, clk, incoming, sent := fx.ctx, fx.c, fx.clk, fx.incoming, fx.sent
 	writerBlocked, done := fx.writerBlocked, fx.done
@@ -178,6 +179,7 @@ func TestKeepaliveEchoWhileOutboundQueueIsFull(t *testing.T) {
 }
 
 func TestKeepaliveEchoRestartsOutboundIdleInterval(t *testing.T) {
+	t.Parallel()
 	// The bubble makes the writer's progress observable: synctest.Wait returns
 	// only when the writer has stored lastSend for the frame it sent and is
 	// blocked again, so no store can land after the clock moves.

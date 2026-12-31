@@ -221,6 +221,7 @@ func runExitProcess(t *testing.T, env []string, clean bool) (map[string][]exitLo
 // TestServerExitProcess runs the production entry point with an isolated
 // environment and logger in a child process.
 func TestServerExitProcess(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("SANDRUN_TEST_EXIT_PROCESS") == "1" {
 		main()
 		os.Exit(0)

@@ -17,7 +17,7 @@ import (
 // TestWaitWorkersStoppedFollowsRegroupedWorker uses a synthetic process table:
 // the listing shows the running worker of the helper in a group that the first
 // enumeration did not return. The stop is confirmed only once it has stopped.
-func TestWaitWorkersStoppedFollowsRegroupedWorker(t *testing.T) {
+func TestWaitWorkersStoppedFollowsRegroupedWorker(t *testing.T) { //nolint:paralleltest // Not parallel: replaces getProcessGroup.
 	// The PIDs are above the largest PID of Linux and macOS, so the signals to
 	// these groups reach no real process.
 	const (
@@ -58,6 +58,7 @@ func TestWaitWorkersStoppedFollowsRegroupedWorker(t *testing.T) {
 // session of its own, so only the walk below the helper can find it: the
 // supervisor cleanup of the helper's session does not reach it.
 func TestDeleteKillsWorkerMissingFromFirstListing(t *testing.T) {
+	t.Parallel()
 	rt := newRuntime(t)
 	v := createSandbox(t, rt).(*vm)
 	shell, sleeper := startWorkerCommand(t, v, "setsid sleep 300 & echo $! $$; wait")

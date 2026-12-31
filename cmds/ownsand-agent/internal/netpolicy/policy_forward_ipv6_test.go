@@ -13,6 +13,7 @@ import (
 // once, with and without assignments, after the per-tap IPv4 source guards
 // and before the blocked4 drop. The blocked6 drop and set stay.
 func TestRulesetForwardDropsIPv6FromTap(t *testing.T) {
+	t.Parallel()
 	const ipv6Drop = `iifname "osb-*" meta nfproto ipv6 drop`
 	const blocked4Drop = `iifname "osb-*" ip daddr @blocked4 drop`
 	v4, v6 := Blocked(nil, nil)

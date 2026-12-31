@@ -25,6 +25,7 @@ func parsed(t *testing.T, path, body string) (*http.Request, Request) {
 }
 
 func TestOperations(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"/v1/chat/completions", "/v1/responses", "/v1/responses/input_tokens", "/v1/embeddings", "/v1/messages", "/v1/messages/count_tokens", "/v1/images/generations", "/v1/images/edits", "/v1/audio/speech", "/api/v1/videos", "/v1/rerank", "/v1/moderations", "/v1/ocr", "/v1/search"} {
 		_, q := parsed(t, path, `{"model":"code"}`)
 		if q.Model != "code" || q.Operation != path {
@@ -41,6 +42,7 @@ func TestOperations(t *testing.T) {
 }
 
 func TestSelectors(t *testing.T) {
+	t.Parallel()
 	_, q := parsed(t, "/v1/chat/completions", `{"model":"code","messages":[{"content":[{"type":"image_url"}]}],"tools":[],"response_format":{"type":"json_object"},"stream":true,"max_tokens":20,"seed":9007199254740993,"reasoning_effort":"high"}`)
 	if !q.Stream || !q.Images || !q.Tools || !q.Structured || !q.Reasoning || q.MaxTokens != 20 {
 		t.Fatal(q)
@@ -67,6 +69,7 @@ func TestSelectors(t *testing.T) {
 }
 
 func TestInvalidRequests(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{`{"model":"alias","model":"different"}`, `{"model":"alias","tools":[{"name":"a","name":"b"}]}`, `{"model":"code","unsupported":true}`, `{"model":"code","stream_options":{}}`, `{"model":"code","max_tokens":1,"max_completion_tokens":2}`, `{"model":"code","api_key":"other"}`, `{"model":"code","provider":"other"}`, `{"model":"code","max_tokens":0}`, `null`, `{"model":""}`, `{"model":null}`} {
 		if _, err := Parse(httptest.NewRequest("POST", "/v1/chat/completions", nil), []byte(body)); err == nil {
 			t.Error(body)
@@ -82,6 +85,7 @@ func TestInvalidRequests(t *testing.T) {
 // Calls on these paths can omit the model. The gateway routes them through the
 // workspace default alias, and Resolve adds the routed model to the body.
 func TestModellessRequests(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"/v1/chat/completions", "/v1/responses", "/v1/embeddings", "/v1/messages", "/v1/audio/speech"} {
 		_, q := parsed(t, path, `{}`)
 		if q.Model != "" || !q.NeedsDefaultAlias() {
@@ -105,6 +109,7 @@ func TestModellessRequests(t *testing.T) {
 }
 
 func TestMultipart(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"/v1/images/edits", "/v1/files", "/v1/audio/transcriptions"} {
 		var body bytes.Buffer
 		m := multipart.NewWriter(&body)
@@ -155,6 +160,7 @@ func TestMultipart(t *testing.T) {
 }
 
 func TestGeminiBatchEmbed(t *testing.T) {
+	t.Parallel()
 	path := "/v1beta/models/code:batchEmbedContents"
 	body := `{"requests":[{"model":"models/code","content":{"parts":[{"text":"a"}]},"taskType":"RETRIEVAL_DOCUMENT","title":"t","outputDimensionality":9007199254740993},{"content":{"parts":[{"text":"b"}]},"task_type":"RETRIEVAL_QUERY","output_dimensionality":8}]}`
 	_, q := parsed(t, path, body)
@@ -190,6 +196,7 @@ func TestGeminiBatchEmbed(t *testing.T) {
 }
 
 func TestGeminiEmbedContentModel(t *testing.T) {
+	t.Parallel()
 	for _, version := range []string{"v1", "v1beta"} {
 		path := "/" + version + "/models/code:embedContent"
 		_, q := parsed(t, path, `{"model":"models/code","content":{"parts":[{"text":"hi"}]},"taskType":"RETRIEVAL_DOCUMENT","title":"t","outputDimensionality":9007199254740993}`)
@@ -232,6 +239,7 @@ func TestGeminiEmbedContentModel(t *testing.T) {
 }
 
 func TestGeminiCountTokensGenerateContentRequest(t *testing.T) {
+	t.Parallel()
 	nested := `"model":"models/code","contents":[{"role":"user","parts":[{"text":"hi"}]}],"systemInstruction":{"parts":[{"text":"s"}]},"tools":[{"functionDeclarations":[{"name":"f"}]}],"generationConfig":{"maxOutputTokens":9,"responseMimeType":"application/json","seed":9007199254740993}`
 	body := `{"generateContentRequest":{` + nested + `}}`
 	for _, version := range []string{"v1", "v1beta"} {
@@ -280,6 +288,7 @@ func TestGeminiCountTokensGenerateContentRequest(t *testing.T) {
 }
 
 func TestOperationEvidenceMatchesClassifier(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for _, op := range Operations() {
 		method, path, ok := strings.Cut(op, " ")
@@ -304,6 +313,7 @@ func TestOperationEvidenceMatchesClassifier(t *testing.T) {
 }
 
 func TestAudioOutputSelectors(t *testing.T) {
+	t.Parallel()
 	const chat, gemini = "/v1/chat/completions", "/v1beta/models/voice:generateContent"
 	const count = "/v1beta/models/voice:countTokens"
 	for _, test := range []struct {
@@ -394,6 +404,7 @@ func goReadsExtendedFormName(t *testing.T) bool {
 // Disposition with the parsed name, no other client header and a content type
 // that names the boundary that the gateway used.
 func TestMultipartIsSerializedAgain(t *testing.T) {
+	t.Parallel()
 	const path = "/v1/audio/transcriptions"
 	const model = "model-b"
 	file := "--X\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\nContent-Type: audio/wav\n\nRIFF\n"
@@ -466,6 +477,7 @@ func TestMultipartIsSerializedAgain(t *testing.T) {
 // A normal SDK upload arrives intact, with its order, repeated array fields,
 // content types, a non-ASCII file name and the stream flag.
 func TestMultipartKeepsUploadContent(t *testing.T) {
+	t.Parallel()
 	var body bytes.Buffer
 	m := multipart.NewWriter(&body)
 	_ = m.SetBoundary("sdk-boundary")

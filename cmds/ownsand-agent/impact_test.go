@@ -11,6 +11,7 @@ import (
 )
 
 func TestImpactDoesNotCreateMissingState(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "unused")
 	var out, errOut bytes.Buffer
 	if code := run([]string{"impact", "--state-dir", path}, nil, &out, &errOut); code != exitOK || out.String() != `{"sandboxes":0,"snapshots":0,"images":0,"sandbox_ids":[]}`+"\n" {

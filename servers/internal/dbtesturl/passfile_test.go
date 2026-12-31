@@ -25,7 +25,7 @@ func writeAdminPassfile(t *testing.T, content string) string {
 	return path
 }
 
-func TestChildWithPassfileErrorsOmitSecrets(t *testing.T) {
+func TestChildWithPassfileErrorsOmitSecrets(t *testing.T) { //nolint:paralleltest // Not parallel: writeAdminPassfile changes the process environment.
 	const secret = "fake-admin-secret"
 	writeAdminPassfile(t, "127.0.0.1:5433:postgres:fixture:"+secret+"\n")
 	admin := "postgres://fixture@127.0.0.1:5433/postgres"

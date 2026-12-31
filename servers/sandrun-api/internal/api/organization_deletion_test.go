@@ -29,6 +29,7 @@ import (
 )
 
 func TestOrganizationDeletionRechecksOwnerBeforeCleanup(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
 		r.OnOrganizationDeletion(api.OrganizationDeletionHook{
@@ -79,6 +80,7 @@ func TestOrganizationDeletionRechecksOwnerBeforeCleanup(t *testing.T) {
 }
 
 func TestOrganizationDeletionSerializesWithoutOwnSandLink(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	preparing := make(chan struct{})
 	allowFailure := make(chan struct{})
@@ -140,6 +142,7 @@ func TestOrganizationDeletionSerializesWithoutOwnSandLink(t *testing.T) {
 }
 
 func TestOrganizationDeletionSessionLimit(t *testing.T) {
+	t.Parallel()
 	// unroutableHost is a TEST-NET-1 address (RFC 5737). The fallback case
 	// resolves the database host to this address first. The counting dialer
 	// refuses it without opening a socket.
@@ -287,6 +290,7 @@ func testOrganizationDeletionSessionLimit(t *testing.T, urlApplicationName strin
 }
 
 func TestOrganizationDeletionSessionLimitChecksOwnerFirst(t *testing.T) {
+	t.Parallel()
 	held := holdOrganizationDeletionSessions(t)
 	org := held.nextOrg
 	wantCode(t, "admin at capacity", held.deleteOrg(org.Admin, org.ID), connect.CodePermissionDenied)
@@ -360,6 +364,7 @@ func holdOrganizationDeletionSessions(t *testing.T, opts ...testenv.Option) *hel
 }
 
 func TestOrganizationDeletionReleasesSlotAfterFailure(t *testing.T) {
+	t.Parallel()
 	const message = "provider unavailable"
 	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
 		r.OnOrganizationDeletion(api.OrganizationDeletionHook{
@@ -386,6 +391,7 @@ func TestOrganizationDeletionReleasesSlotAfterFailure(t *testing.T) {
 }
 
 func TestOrganizationDeletionRecoversLostCommitResponse(t *testing.T) {
+	t.Parallel()
 	var prepared, acknowledged atomic.Int32
 	commit, err := (&pgproto3.Query{String: "commit"}).Encode(nil)
 	if err != nil {
@@ -484,6 +490,7 @@ func (f *organizationDeletionCommitFault) Read(p []byte) (int, error) {
 // issues SQL must clear the intent through its own session, even when the
 // ordinary pool has no free connection.
 func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
+	t.Parallel()
 	// busyPoolSize is the fixed size of the application pool in this test.
 	// The test holds every ordinary connection, so a pool size taken from the
 	// database URL could exceed the connections that remain next to the
@@ -688,6 +695,7 @@ func organizationRow(t *testing.T, env *testenv.Env, org testenv.Org) (present b
 // reply. The handler must confirm the commit on a fresh session, run the
 // after-commit hooks and return success.
 func TestOrganizationDeletionConfirmsLostFinalCommitReply(t *testing.T) {
+	t.Parallel()
 	hooks := &finalCommitHooks{}
 	fault := &testenv.SessionCommitFault{Nth: 2}
 	env := testenv.New(t, testenv.WithSessionCommitFault(t, fault), hooks.extension(false))
@@ -714,6 +722,7 @@ func TestOrganizationDeletionConfirmsLostFinalCommitReply(t *testing.T) {
 // A failure inside the final transaction rolls it back. The fresh read finds
 // the organization, so the abort hooks run and the RPC fails.
 func TestOrganizationDeletionAbortsConfirmedFinalRollback(t *testing.T) {
+	t.Parallel()
 	hooks := &finalCommitHooks{markerTable: "final_rollback_marker"}
 	env := testenv.New(t, hooks.extension(true))
 	org := env.NewOrg("alice")
@@ -755,6 +764,7 @@ func TestOrganizationDeletionAbortsConfirmedFinalRollback(t *testing.T) {
 // handler returns an error and must not run the abort hooks, because the
 // deletion may have committed.
 func TestOrganizationDeletionKeepsHooksWhenFinalOutcomeIsUnconfirmed(t *testing.T) {
+	t.Parallel()
 	hooks := &finalCommitHooks{}
 	fault := &testenv.SessionCommitFault{Nth: 2, FailLaterSessions: true}
 	env := testenv.New(t, testenv.WithSessionCommitFault(t, fault), hooks.extension(false))
@@ -914,6 +924,7 @@ func startFinalCommitDeletion(t *testing.T, env *testenv.Env, org testenv.Org) <
 // that the uncommitted DELETE still leaves visible, so a commit is confirmed
 // and runs the after-commit hooks, not the abort hooks.
 func TestOrganizationDeletionWaitsForInFlightFinalCommit(t *testing.T) {
+	t.Parallel()
 	hooks := &finalCommitHooks{}
 	env, org, gate := inFlightFinalCommitEnv(t, hooks)
 	deleted := startFinalCommitDeletion(t, env, org)
@@ -941,6 +952,7 @@ func TestOrganizationDeletionWaitsForInFlightFinalCommit(t *testing.T) {
 // When the in-flight final transaction settles as a rollback, the recovery
 // read finds the organization and the abort hooks run.
 func TestOrganizationDeletionAbortsAfterInFlightFinalRollback(t *testing.T) {
+	t.Parallel()
 	hooks := &finalCommitHooks{}
 	env, org, gate := inFlightFinalCommitEnv(t, hooks)
 	deleted := startFinalCommitDeletion(t, env, org)
@@ -967,6 +979,7 @@ func TestOrganizationDeletionAbortsAfterInFlightFinalRollback(t *testing.T) {
 // budget, the outcome is unconfirmed: no abort hook runs, even though the
 // transaction commits later.
 func TestOrganizationDeletionKeepsHooksWhenInFlightFinalCommitOutlastsRecovery(t *testing.T) {
+	t.Parallel()
 	hooks := &finalCommitHooks{}
 	env, org, gate := inFlightFinalCommitEnv(t, hooks)
 	deleted := startFinalCommitDeletion(t, env, org)
@@ -1008,6 +1021,7 @@ func TestOrganizationDeletionKeepsHooksWhenInFlightFinalCommitOutlastsRecovery(t
 // wait. Under the inherited default it would fail with a serialization error
 // (40001) and return Internal.
 func TestOrganizationDeletionIntentIgnoresSessionDefaultIsolation(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -1051,6 +1065,7 @@ func TestOrganizationDeletionIntentIgnoresSessionDefaultIsolation(t *testing.T) 
 // the transaction would fail with a serialization error (40001), run the abort
 // hooks and return Internal.
 func TestOrganizationDeletionFinalTransactionIgnoresSessionDefaultIsolation(t *testing.T) {
+	t.Parallel()
 	for _, isolation := range []pgx.TxIsoLevel{pgx.ReadCommitted, pgx.RepeatableRead} {
 		t.Run(string(isolation), func(t *testing.T) {
 			var committed, aborted atomic.Int32

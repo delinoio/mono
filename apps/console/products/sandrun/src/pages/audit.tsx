@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+import { type Timestamp, timestampDate } from "@bufbuild/protobuf/wkt";
 import {
   createConnectQueryKey,
   useInfiniteQuery,
 } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
 import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
+import { useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { PAGE_SIZE } from "../api.ts";
 import { refetchUnlessContinuationFailed } from "../complete-list-pagination.ts";
@@ -17,10 +18,25 @@ import {
   QueryBoundary,
   ShortId,
 } from "../components/ui.tsx";
-import { enumLabel, formatTime, labels, memberName } from "../format.ts";
+import { enumLabel, formatPreciseTime, labels, memberName } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { useMembers } from "../members.ts";
 import { useMobileTableLayout } from "../use-media-query.ts";
+
+/**
+ * The precise event time as visible text and a machine-readable timestamp.
+ * Seconds and the local time zone keep events in the same minute distinct on
+ * desktop and touch screens, where a hover title is unavailable.
+ */
+function EventTime({ ts, lang }: { ts: Timestamp | undefined; lang: string }) {
+  return ts === undefined ? (
+    <>—</>
+  ) : (
+    <time dateTime={timestampDate(ts).toISOString()}>
+      {formatPreciseTime(ts, lang)}
+    </time>
+  );
+}
 
 /**
  * The full ID of an audit target with a copy action, so reading or copying it
@@ -117,7 +133,7 @@ export function AuditPage() {
                       {t(enumLabel(labels.auditAction, e.action))}
                     </span>
                     <span className="muted data-card-time">
-                      {formatTime(e.createTime, lang)}
+                      <EventTime ts={e.createTime} lang={lang} />
                     </span>
                   </div>
                   <dl className="data-card-fields">
@@ -189,7 +205,9 @@ export function AuditPage() {
                 <tbody>
                   {events.map((e) => (
                     <tr key={e.auditEventId}>
-                      <td>{formatTime(e.createTime, lang)}</td>
+                      <td>
+                        <EventTime ts={e.createTime} lang={lang} />
+                      </td>
                       <td className="wrap">
                         {t(enumLabel(labels.auditAction, e.action))}
                       </td>

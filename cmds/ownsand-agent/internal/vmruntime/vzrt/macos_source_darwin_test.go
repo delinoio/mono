@@ -22,10 +22,12 @@ import (
 )
 
 func TestMacOSBaseImageGenerationWithNativeCopies(t *testing.T) {
+	t.Parallel()
 	testWithMacOSNativeCopies(t, testMacOSBaseImageGeneration)
 }
 
 func TestMacOSBaseImageRecoversLinkedStorageWithNativeCopies(t *testing.T) {
+	t.Parallel()
 	testWithMacOSNativeCopies(t, func(t *testing.T, copySource func(context.Context, string, string) error) {
 		testMacOSBaseImageRejectsLinkedStorage(t, func(ctx context.Context, src, dst string) error {
 			if err := copySource(ctx, src, dst); err != nil {
@@ -99,6 +101,7 @@ func copyMacOSNativeFixture(ctx context.Context, src, dst string, clone func(str
 }
 
 func TestMacOSRuntimeRejectsLinkedBaseStorage(t *testing.T) {
+	t.Parallel()
 	if !macOSGuestsSupported {
 		t.Skip("macOS guests need an Apple silicon Mac")
 	}
@@ -166,6 +169,7 @@ func newMacOSProbeRuntime(t *testing.T, base string) *Runtime {
 // as the hardware model, which no Mac supports, so a coherent read reports the
 // unsupported-model detail instead of the not-built or incomplete detail.
 func TestMacOSImageProbeReadsStableGeneration(t *testing.T) {
+	t.Parallel()
 	if !macOSGuestsSupported {
 		t.Skip("macOS guests need an Apple silicon Mac")
 	}

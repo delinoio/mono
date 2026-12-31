@@ -8,6 +8,7 @@ import (
 )
 
 func TestConfig(t *testing.T) {
+	t.Parallel()
 	settings := map[string]string{
 		"DATABASE_URL":               "postgres://localhost/lino",
 		"LOGTO_ISSUER":               "https://auth.example.test/oidc",

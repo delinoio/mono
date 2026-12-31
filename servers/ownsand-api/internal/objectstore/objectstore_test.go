@@ -22,6 +22,7 @@ import (
 // of the AWS Signature Version 4 documentation ("Authenticating Requests:
 // Using Query Parameters").
 func TestPresignAWSVector(t *testing.T) {
+	t.Parallel()
 	r := &R2{
 		Endpoint:        "https://examplebucket.s3.amazonaws.com",
 		AccessKeyID:     "AKIAIOSFODNN7EXAMPLE",
@@ -48,6 +49,7 @@ func TestPresignAWSVector(t *testing.T) {
 // the X-Amz-Date plus X-Amz-Expires encoded in the URL when the signing clock
 // has a fractional second.
 func TestPresignExpiryMatchesSignedValues(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 1, 2, 12, 0, 0, 900_000_000, time.UTC)
 	r := &R2{
 		Endpoint:        "https://acct.r2.cloudflarestorage.com",
@@ -163,6 +165,7 @@ func TestPresignLifetimeBounds(t *testing.T) {
 }
 
 func TestPathStyleKey(t *testing.T) {
+	t.Parallel()
 	r := &R2{Endpoint: "https://acct.r2.cloudflarestorage.com", Bucket: "snapshots", AccessKeyID: "k", SecretAccessKey: "s", Now: func() time.Time { return time.Unix(0, 0) }}
 	signed, _, err := r.PresignPut("organizations/o/snapshots/s/parts/1", 15*time.Minute)
 	if err != nil {
@@ -175,6 +178,7 @@ func TestPathStyleKey(t *testing.T) {
 }
 
 func TestDeletePrefix(t *testing.T) {
+	t.Parallel()
 	const prefix = "organizations/o/"
 	var mu sync.Mutex
 	objects := map[string]bool{}
@@ -269,6 +273,7 @@ func (f deleteFixtureTransport) RoundTrip(req *http.Request) (*http.Response, er
 }
 
 func TestDeletePrefixReportsProgressOnDeadline(t *testing.T) {
+	t.Parallel()
 	const listing = `<ListBucketResult>` +
 		`<Contents><Key>p/1</Key><Size>1</Size></Contents>` +
 		`<Contents><Key>p/2</Key><Size>1</Size></Contents>` +
@@ -294,6 +299,7 @@ func TestDeletePrefixReportsProgressOnDeadline(t *testing.T) {
 }
 
 func TestDeletePrefixMakesProgressWhenListingExceedsSweepBudget(t *testing.T) {
+	t.Parallel()
 	const firstPage = `<ListBucketResult><Contents><Key>p/1</Key><Size>1</Size></Contents>` +
 		`<IsTruncated>true</IsTruncated><NextContinuationToken>next</NextContinuationToken></ListBucketResult>`
 	const remainingPage = `<ListBucketResult><Contents><Key>p/2</Key><Size>1</Size></Contents></ListBucketResult>`
@@ -337,6 +343,7 @@ func TestDeletePrefixMakesProgressWhenListingExceedsSweepBudget(t *testing.T) {
 // Only a direct response to the signed DELETE may count as a deletion:
 // net/http turns a DELETE into a GET after a 301, 302 or 303.
 func TestDeletePrefixDoesNotFollowRedirects(t *testing.T) {
+	t.Parallel()
 	for _, status := range []int{
 		http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
 		http.StatusTemporaryRedirect, http.StatusPermanentRedirect,
@@ -421,6 +428,7 @@ func listServer(t *testing.T, prefix string, pages map[string]listPage) (*R2, fu
 // TestListPrefixFollowsContinuationTokens lists three pages and checks that
 // every key and its size is returned in order.
 func TestListPrefixFollowsContinuationTokens(t *testing.T) {
+	t.Parallel()
 	const prefix = "organizations/o/snapshots/s/attempts/a/"
 	r, tokens := listServer(t, prefix, map[string]listPage{
 		"": {body: `<ListBucketResult><Contents><Key>` + prefix + `1</Key><Size>5242880</Size></Contents>` +
@@ -446,6 +454,7 @@ func TestListPrefixFollowsContinuationTokens(t *testing.T) {
 // a continuation token and a failed request return an error instead of a
 // partial list.
 func TestListPrefixRejectsIncompleteListing(t *testing.T) {
+	t.Parallel()
 	const prefix = "p/"
 	const firstPage = `<ListBucketResult><Contents><Key>p/1</Key><Size>1</Size></Contents><IsTruncated>true</IsTruncated>`
 	for _, tc := range []struct {
@@ -484,6 +493,7 @@ func TestListPrefixRejectsIncompleteListing(t *testing.T) {
 }
 
 func TestListPrefixAndDeletePrefixRejectInvalidPages(t *testing.T) {
+	t.Parallel()
 	const prefix = "p/"
 	const wrongRoot = `<Error><Code>InternalError</Code></Error>`
 	const pageWithObject = `<ListBucketResult><Contents><Key>p/1</Key><Size>1</Size></Contents>`
@@ -617,6 +627,7 @@ func TestListPrefixAndDeletePrefixRejectInvalidPages(t *testing.T) {
 // invalid Size and IsTruncated text, an oversized body and trailing content
 // fail the whole listing without partial objects or deletes.
 func TestListPrefixRejectsMalformedValuesAndTrailingContent(t *testing.T) {
+	t.Parallel()
 	const prefix = "p/"
 	const root = `<ListBucketResult><Contents><Key>p/1</Key><Size>1</Size></Contents>`
 	const valid = root + `</ListBucketResult>`
@@ -677,6 +688,7 @@ func TestListPrefixRejectsMalformedValuesAndTrailingContent(t *testing.T) {
 // next to the rejected ones: a zero Size, a body of exactly the limit,
 // trailing whitespace and comments, and an absent IsTruncated.
 func TestListPrefixAcceptsValidDocumentsAtTheEdges(t *testing.T) {
+	t.Parallel()
 	const prefix = "p/"
 	const valid = `<ListBucketResult><Contents><Key>p/1</Key><Size>0</Size></Contents></ListBucketResult>`
 	for name, body := range map[string]string{
@@ -701,6 +713,7 @@ func TestListPrefixAcceptsValidDocumentsAtTheEdges(t *testing.T) {
 }
 
 func TestListPrefixAcceptsNamespacedEmptyListing(t *testing.T) {
+	t.Parallel()
 	const prefix = "p/"
 	r, _ := listServer(t, prefix, map[string]listPage{
 		"": {body: `<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>false</IsTruncated></ListBucketResult>`},
@@ -711,6 +724,7 @@ func TestListPrefixAcceptsNamespacedEmptyListing(t *testing.T) {
 }
 
 func TestListPrefixAcceptsSinglePageWithoutTruncationFlag(t *testing.T) {
+	t.Parallel()
 	const prefix = "p/"
 	r, tokens := listServer(t, prefix, map[string]listPage{
 		"": {body: `<ListBucketResult><Contents><Key>p/1</Key><Size>1</Size></Contents></ListBucketResult>`},
@@ -810,6 +824,7 @@ func finalPageStore(rt *finalPageRoundTripper) *R2 {
 // listing, discards the entries of earlier pages and stops DeletePrefix
 // before it deletes anything. An active context is the control.
 func TestListPrefixHonorsContextEndedDuringFinalPage(t *testing.T) {
+	t.Parallel()
 	// endContext ends the listing context from the body close of the final
 	// page and reports the context error that ListPrefix must wrap.
 	type endContext func(t *testing.T) (ctx context.Context, end func(), want error)

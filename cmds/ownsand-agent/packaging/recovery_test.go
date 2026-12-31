@@ -18,6 +18,7 @@ func (s *fakeSetupService) Start() error {
 }
 
 func TestRestartAfterSetupError(t *testing.T) {
+	t.Parallel()
 	queryErr := errors.New("service status query failed")
 	startErr := errors.New("service start failed")
 

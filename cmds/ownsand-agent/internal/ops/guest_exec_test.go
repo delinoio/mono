@@ -40,6 +40,7 @@ func (s *execAttemptStream) CloseResponse() error {
 }
 
 func TestGuestExecAttemptReleasesStream(t *testing.T) {
+	t.Parallel()
 	d := &Dispatcher{}
 	injected := errors.New("guest stream lost")
 	var previous context.Context
@@ -81,6 +82,7 @@ func TestGuestExecAttemptReleasesStream(t *testing.T) {
 }
 
 func TestGuestExecAttemptCancellationUnblocksReceive(t *testing.T) {
+	t.Parallel()
 	d := &Dispatcher{}
 	ctx, cancel := context.WithCancel(t.Context())
 	receiving := make(chan struct{})

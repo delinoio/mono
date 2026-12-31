@@ -51,6 +51,7 @@ func blockRecord(t *testing.T, dir string) (repair func()) {
 }
 
 func TestSavedStateIsCompleteOnlyAfterTheStop(t *testing.T) {
+	t.Parallel()
 	dir := stagedState(t)
 	if _, _, err := ReadSavedState(dir); !errors.Is(err, ErrIncompleteSavedState) {
 		t.Fatalf("a staged state reads as complete: %v", err)
@@ -76,6 +77,7 @@ func TestSavedStateIsCompleteOnlyAfterTheStop(t *testing.T) {
 // A failed file operation keeps the staged state for a repeated finish. A missing
 // or damaged state is lost.
 func TestFinishSavedState(t *testing.T) {
+	t.Parallel()
 	dir := stagedState(t)
 	repair := blockRecord(t, dir)
 	if _, err := FinishSavedState(dir); !errors.Is(err, ErrSaveUnfinished) || !errors.Is(err, ErrStateUncertain) {
@@ -104,6 +106,7 @@ func TestFinishSavedState(t *testing.T) {
 }
 
 func TestSavedStateRejectsDamage(t *testing.T) {
+	t.Parallel()
 	for name, damage := range map[string]func(dir string) error{
 		"missing file":   func(dir string) error { return os.Remove(filepath.Join(dir, "memory")) },
 		"truncated file": func(dir string) error { return os.Truncate(filepath.Join(dir, "memory"), 3) },
@@ -136,6 +139,7 @@ func TestSavedStateRejectsDamage(t *testing.T) {
 }
 
 func TestSavedStateCheckSpec(t *testing.T) {
+	t.Parallel()
 	s := NewSavedState(savedStateSpec())
 	for name, change := range map[string]func(*Spec){
 		"sandbox": func(s *Spec) { s.SandboxID = "other" },
@@ -153,6 +157,7 @@ func TestSavedStateCheckSpec(t *testing.T) {
 }
 
 func TestOffersMemoryStatePause(t *testing.T) {
+	t.Parallel()
 	check := func(id string, passed bool) *ownsandv1.HypervisorCheck {
 		return &ownsandv1.HypervisorCheck{CheckId: id, Passed: passed}
 	}

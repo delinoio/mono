@@ -33,6 +33,7 @@ func fixture() (Request, Alias) {
 }
 
 func TestPolicyIntersection(t *testing.T) {
+	t.Parallel()
 	scopes := []Policy{
 		{Models: []string{"small", "large"}, Providers: []string{"local", "remote"}, CIDRs: []string{"192.0.2.0/24", "2001:db8::/32"}, MaxRetentionDays: new(30)},
 		{Models: []string{"small"}, CIDRs: []string{"192.0.2.16/28", "2001:db8::1"}, MaxRetentionDays: new(0)},
@@ -73,6 +74,7 @@ func TestPolicyIntersection(t *testing.T) {
 }
 
 func TestRejectsBeforeSelection(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		change func(*Candidate)
@@ -124,6 +126,7 @@ func TestRejectsBeforeSelection(t *testing.T) {
 }
 
 func TestAffinityAndRules(t *testing.T) {
+	t.Parallel()
 	req, a := fixture()
 	req.Task = "review"
 	req.Text = "private text with KEYWORD"
@@ -164,6 +167,7 @@ func TestAffinityAndRules(t *testing.T) {
 }
 
 func TestOrdering(t *testing.T) {
+	t.Parallel()
 	req, a := fixture()
 	var s State
 	s.Observe(a.Candidates[0], Failure, time.Second, start, HealthConfig{})

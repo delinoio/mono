@@ -43,6 +43,7 @@ func (f profileFixture) ListDevSessionProfiles(_ context.Context, r *connect.Req
 }
 
 func TestProfilesUseActingUserAndFilterLinux(t *testing.T) {
+	t.Parallel()
 	f := profileFixture{t: t, organization: actor.OrganizationID}
 	mux := http.NewServeMux()
 

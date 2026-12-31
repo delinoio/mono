@@ -11,6 +11,7 @@ import (
 )
 
 func TestLoadExecsTopLevelValue(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	for _, test := range []struct {
 		name    string
@@ -58,6 +59,7 @@ func TestLoadExecsTopLevelValue(t *testing.T) {
 }
 
 func TestLoadExecsMissingFile(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	s, err := Open(t.TempDir())
 	if err != nil {

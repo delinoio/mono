@@ -17,6 +17,7 @@ import (
 // is run with the lower ID first and last, so neither the stable sort alone
 // nor the input order can produce the expected result.
 func TestPlaceTieBreaksOnLowestDeviceID(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		build func() map[string]Device

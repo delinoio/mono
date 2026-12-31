@@ -12,6 +12,7 @@ import (
 )
 
 func TestSharedReaderAuthenticatesEntireRelease(t *testing.T) {
+	t.Parallel()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

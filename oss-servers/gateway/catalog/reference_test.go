@@ -41,6 +41,7 @@ func document(models map[string]string) []byte {
 }
 
 func TestParseReference(t *testing.T) {
+	t.Parallel()
 	raw := document(map[string]string{
 		"openai": `{
 			"tiered":{"id":"tiered","name":"ignored","reasoning":true,"tool_call":true,"structured_output":true,"modalities":{"input":["text","image"],"output":["text"]},"limit":{"context":1000000,"output":5},
@@ -93,6 +94,7 @@ func TestParseReference(t *testing.T) {
 }
 
 func TestRejectReference(t *testing.T) {
+	t.Parallel()
 	for name, raw := range map[string][]byte{
 		"empty":           nil,
 		"HTML":            []byte("<html>"),
@@ -123,6 +125,7 @@ func TestRejectReference(t *testing.T) {
 }
 
 func TestPerToken(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{"": "", "0": "0", "0.0": "0", "1": "0.000001", "2.5": "0.0000025", "0.0028": "0.0000000028", "1e-7": "0.0000000000001", "1E2": "0.0001", "1000000": "1", "0.1": "0.0000001"} {
 		if got, err := perToken(json.Number(in)); got != want || err != nil {
 			t.Errorf("%s: %s %v", in, got, err)
@@ -131,6 +134,7 @@ func TestPerToken(t *testing.T) {
 }
 
 func TestEmbeddedReference(t *testing.T) {
+	t.Parallel()
 	r := EmbeddedReference()
 	if got := slices.Sorted(maps.Keys(r.Providers)); !slices.Equal(got, referenceIDs()) {
 		t.Fatalf("the snapshot covers %v. Run go generate ./oss-servers/gateway/catalog", got)
@@ -149,6 +153,7 @@ func TestEmbeddedReference(t *testing.T) {
 }
 
 func TestMapBaseURL(t *testing.T) {
+	t.Parallel()
 	for base, want := range map[string]Mapping{
 		"https://api.openai.com":                     {"openai", Metered},
 		"https://api.openai.com/v1/":                 {"openai", Metered},
@@ -170,6 +175,7 @@ func TestMapBaseURL(t *testing.T) {
 }
 
 func TestDownloadReference(t *testing.T) {
+	t.Parallel()
 	var mode string
 	var seen http.Header
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -231,6 +237,7 @@ type zeros struct{}
 func (zeros) Read(p []byte) (int, error) { return len(p), nil }
 
 func TestDownloadSchedule(t *testing.T) {
+	t.Parallel()
 	var d Download
 	now := day
 	for i, minimum := range []time.Duration{15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, 4 * time.Hour, 8 * time.Hour, 16 * time.Hour, 24 * time.Hour, 24 * time.Hour} {

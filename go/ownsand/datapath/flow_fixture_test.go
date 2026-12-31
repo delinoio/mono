@@ -344,6 +344,7 @@ func runFlowFixture(ctx context.Context, opts flowFixtureOptions) (result flowFi
 // of windows and checks that the receiver never buffers more than its
 // capacity.
 func TestFlowControlEndToEnd(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), flowFixtureDeadline)
 	defer cancel()
 	result, err := runFlowFixture(ctx, flowFixtureOptions{})
@@ -369,6 +370,7 @@ func TestFlowControlEndToEnd(t *testing.T) {
 // next large frame no longer fits in the window, so the sender must wait until
 // the receiver releases the held credit, and then the transfer finishes.
 func TestFlowControlDelayedCreditRelease(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), flowFixtureDeadline)
 	defer cancel()
 	const held = 3

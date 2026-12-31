@@ -26,6 +26,7 @@ import (
 )
 
 func TestDNSForwarder(t *testing.T) {
+	t.Parallel()
 	// Upstream: UDP and TCP echo with a marker, answering at once. The helpers
 	// retry with another candidate port when one of the two listeners cannot
 	// bind it.
@@ -59,6 +60,7 @@ func TestDNSForwarder(t *testing.T) {
 }
 
 func TestHostResolver(t *testing.T) {
+	t.Parallel()
 	p := filepath.Join(t.TempDir(), "resolv.conf")
 	os.WriteFile(p, []byte("# x\nsearch lan\nnameserver 192.0.2.53\nnameserver 192.0.2.54\n"), 0o644)
 	if got := HostResolver(p); got != "192.0.2.53:53" {
@@ -80,6 +82,7 @@ func TestHostResolver(t *testing.T) {
 }
 
 func TestDNSForwarderKeepsAdmittedUpstream(t *testing.T) {
+	t.Parallel()
 	first, second := startGatedUpstream(t), startGatedUpstream(t)
 	second.open()
 	hook, paused, resume := pauseAfterAdmit()
@@ -279,6 +282,7 @@ func tryDNSTCPQuery(t *testing.T, f *DNSForwarder, q string) ([]byte, error) {
 }
 
 func TestDNSForwarderBoundsUDPQueries(t *testing.T) {
+	t.Parallel()
 	g := startGatedUpstream(t)
 	var logs syncBuffer
 	f := startTestDNS(t, g.addr, slog.New(slog.NewJSONHandler(&logs, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 1})
@@ -351,6 +355,7 @@ func TestDNSForwarderBoundsUDPQueries(t *testing.T) {
 }
 
 func TestDNSForwarderBoundsTCPConns(t *testing.T) {
+	t.Parallel()
 	g := startGatedUpstream(t)
 	f := startTestDNS(t, g.addr, slog.New(slog.NewJSONHandler(io.Discard, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 1})
 	defer f.Close()
@@ -498,6 +503,7 @@ func answerFrame(c net.Conn, query []byte) {
 }
 
 func TestDNSForwarderUpstreamClosesFirst(t *testing.T) {
+	t.Parallel()
 	// The default 30-second deadline stays in place: the guest must see EOF
 	// long before it.
 	up := startTCPUpstream(t, answerThenClose)
@@ -550,6 +556,7 @@ func (c *closeGatedDNSConn) Close() error {
 }
 
 func TestDNSForwarderUpstreamEOFUnblocksRequestWrite(t *testing.T) {
+	t.Parallel()
 	const bound = 2 * time.Second
 	pipe, peer := net.Pipe()
 	defer pipe.Close()
@@ -593,6 +600,7 @@ func TestDNSForwarderUpstreamEOFUnblocksRequestWrite(t *testing.T) {
 }
 
 func TestDNSForwarderGuestClosesFirst(t *testing.T) {
+	t.Parallel()
 	sawEOF := make(chan struct{}, 1)
 	up := startTCPUpstream(t, func(c net.Conn) {
 		defer c.Close()
@@ -632,6 +640,7 @@ func TestDNSForwarderGuestClosesFirst(t *testing.T) {
 }
 
 func TestDNSForwarderEndsSilentConnAtDeadline(t *testing.T) {
+	t.Parallel()
 	const deadline = 300 * time.Millisecond
 	// The upstream reads the query and then stays silent and open.
 	up := startTCPUpstream(t, func(c net.Conn) {
@@ -657,6 +666,7 @@ func TestDNSForwarderEndsSilentConnAtDeadline(t *testing.T) {
 }
 
 func TestDNSForwarderLimitsAreIndependentPerForwarder(t *testing.T) {
+	t.Parallel()
 	g := startGatedUpstream(t)
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	a := startTestDNS(t, g.addr, logger, dnsLimits{maxUDPQueries: 1, maxTCPConns: 1})
@@ -709,6 +719,7 @@ func registerDNSShutdown(t *testing.T, closeForwarder func(), bound time.Duratio
 }
 
 func TestDNSForwarderRefusesConnAcceptedDuringClose(t *testing.T) {
+	t.Parallel()
 	// A silent upstream would hold a registered connection for the whole
 	// default 30-second deadline.
 	up := startTCPUpstream(t, func(c net.Conn) { io.Copy(io.Discard, c) })
@@ -758,6 +769,7 @@ func TestDNSForwarderRefusesConnAcceptedDuringClose(t *testing.T) {
 }
 
 func TestDNSForwarderRefusesConnAcceptedDuringCloseAtCapacity(t *testing.T) {
+	t.Parallel()
 	up := startTCPUpstream(t, func(c net.Conn) { io.Copy(io.Discard, c) })
 	hook, paused, resume := pauseAfterAdmit()
 	f := startTestDNS(t, up, slog.New(slog.NewJSONHandler(io.Discard, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 1, afterAdmit: hook})
@@ -806,6 +818,7 @@ func TestDNSForwarderRefusesConnAcceptedDuringCloseAtCapacity(t *testing.T) {
 }
 
 func TestDNSForwarderSlowDialCountsAgainstDeadline(t *testing.T) {
+	t.Parallel()
 	const (
 		deadline  = 600 * time.Millisecond
 		dialDelay = 400 * time.Millisecond
@@ -868,6 +881,7 @@ func TestDNSForwarderSlowDialCountsAgainstDeadline(t *testing.T) {
 // slow dial does, so only the upstream receipt tells the two apart. Here the
 // upstream must see no query.
 func TestDNSForwarderDialFailedBeforeConnectNeverForwards(t *testing.T) {
+	t.Parallel()
 	const deadline = 600 * time.Millisecond
 	received := make(chan struct{}, 1)
 	up := startTCPUpstream(t, func(c net.Conn) {
@@ -915,6 +929,7 @@ func requireTCPSlotFreeAfterDial(t *testing.T, f *DNSForwarder) {
 }
 
 func TestDNSForwarderFailedDialReleasesSlot(t *testing.T) {
+	t.Parallel()
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
 		return nil, errors.New("dial refused")
 	}
@@ -941,6 +956,7 @@ func requireClosedWithin(t *testing.T, what string, done <-chan struct{}, d time
 }
 
 func TestDNSForwarderCloseEndsSilentUpstreamConn(t *testing.T) {
+	t.Parallel()
 	const query = "silent"
 	// The default 30-second deadline stays in place: Close must end the
 	// connection long before it.
@@ -975,6 +991,7 @@ func TestDNSForwarderCloseEndsSilentUpstreamConn(t *testing.T) {
 }
 
 func TestDNSForwarderCloseEndsBlockedDial(t *testing.T) {
+	t.Parallel()
 	dialing := make(chan struct{})
 	var once sync.Once
 	// The dial blocks until its context ends, like a connect to an address
@@ -1000,6 +1017,7 @@ func TestDNSForwarderCloseEndsBlockedDial(t *testing.T) {
 }
 
 func TestDNSForwarderCloseDuringDialEndsUpstreamConn(t *testing.T) {
+	t.Parallel()
 	// The dial finishes while Close runs: the upstream connection that it
 	// returns must still be closed.
 	upstreamEOF := make(chan struct{})
@@ -1099,6 +1117,7 @@ func waitForSocketError(t *testing.T, logs *syncBuffer, transport DNSTransport, 
 }
 
 func TestDNSForwarderTCPSurvivesAcceptError(t *testing.T) {
+	t.Parallel()
 	up := startGatedUpstream(t)
 	up.open()
 	logs := &syncBuffer{}
@@ -1123,6 +1142,7 @@ func TestDNSForwarderTCPSurvivesAcceptError(t *testing.T) {
 }
 
 func TestDNSForwarderUDPSurvivesReadError(t *testing.T) {
+	t.Parallel()
 	up := startGatedUpstream(t)
 	up.open()
 	logs := &syncBuffer{}
@@ -1149,6 +1169,7 @@ func TestDNSForwarderUDPSurvivesReadError(t *testing.T) {
 }
 
 func TestDNSForwarderCloseDuringBackoff(t *testing.T) {
+	t.Parallel()
 	up := startGatedUpstream(t)
 	up.open()
 	logs := &syncBuffer{}
@@ -1178,6 +1199,7 @@ func TestDNSForwarderCloseDuringBackoff(t *testing.T) {
 // wait that ignores cancellation either stays pending or ends only after the
 // capped delay has passed on that clock. Both fail it.
 func TestDNSForwarderRetryServeCancelsPendingWait(t *testing.T) {
+	t.Parallel()
 	for _, transport := range []DNSTransport{DNSTransportTCP, DNSTransportUDP} {
 		t.Run(string(transport), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1249,6 +1271,7 @@ func isCappedDNSRetry(rec map[string]any) bool {
 // that. The test calls retryServe on a virtual clock: each wait lasts exactly
 // its delay, so the gaps between the record times do not depend on the host.
 func TestDNSForwarderThrottlesCappedRetryLogs(t *testing.T) {
+	t.Parallel()
 	for _, transport := range []DNSTransport{DNSTransportTCP, DNSTransportUDP} {
 		t.Run(string(transport), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

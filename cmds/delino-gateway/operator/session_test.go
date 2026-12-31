@@ -143,7 +143,7 @@ func decodeAccount(t *testing.T, raw string) account {
 	return a
 }
 
-func TestSavedSession(t *testing.T) {
+func TestSavedSession(t *testing.T) { //nolint:paralleltest // Not parallel: newSavedServer changes the process environment.
 	s := newSavedServer(t)
 	out, notice, err := invoke(t, "private-password\n", "login", "me@example.org", "--save", "--url", s.URL, "--json")
 	a := decodeAccount(t, out)
@@ -176,7 +176,7 @@ func TestSavedSession(t *testing.T) {
 	}
 }
 
-func TestSavedLoginFailures(t *testing.T) {
+func TestSavedLoginFailures(t *testing.T) { //nolint:paralleltest // Not parallel: newSavedServer changes the process environment.
 	s := newSavedServer(t)
 	if _, _, err := invoke(t, "wrong\n", "login", "me@example.org", "--save", "--url", s.URL); err == nil {
 		t.Fatal("saved a rejected login")
@@ -201,7 +201,7 @@ func TestSavedLoginFailures(t *testing.T) {
 	}
 }
 
-func TestSavedServiceToken(t *testing.T) {
+func TestSavedServiceToken(t *testing.T) { //nolint:paralleltest // Not parallel: newSavedServer changes the process environment.
 	s := newSavedServer(t)
 	s.tokens["dgsa_private-view"], s.tokens["dgsa_private-use"] = "service", "service"
 	s.denied["dgsa_private-use"] = true
@@ -228,7 +228,7 @@ func TestSavedServiceToken(t *testing.T) {
 	}
 }
 
-func TestSavedCloudServiceToken(t *testing.T) {
+func TestSavedCloudServiceToken(t *testing.T) { //nolint:paralleltest // Not parallel: newSavedServer changes the process environment.
 	s := newSavedServer(t)
 	s.tokens["dgsa_private-agent"] = "service"
 	if _, _, err := invoke(t, "dgsa_private-unknown", "cloud", "login", "--token", "--save", "--url", s.URL); err == nil {

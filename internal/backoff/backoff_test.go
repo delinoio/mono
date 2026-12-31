@@ -9,6 +9,7 @@ import (
 )
 
 func TestBackoffBounds(t *testing.T) {
+	t.Parallel()
 	b := Backoff{Min: time.Second, Max: 5 * time.Second}
 	prevMax := time.Duration(0)
 	for i := range 10 {

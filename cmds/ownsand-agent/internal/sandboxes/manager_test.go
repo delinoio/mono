@@ -568,6 +568,7 @@ func closeWithin(m *Manager, bound time.Duration) error {
 // background worker that does not stop, and that a restart completes after the
 // worker finishes.
 func TestRestartBoundsBlockedClose(t *testing.T) {
+	t.Parallel()
 	const bound = 200 * time.Millisecond
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
@@ -673,6 +674,7 @@ func endReason(m *Manager, id string) ownsandv1.SandboxEndReason {
 }
 
 func TestWithRunning(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	called := false

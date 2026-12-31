@@ -12,7 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func TestSandMCPSelection(t *testing.T) {
+func TestSandMCPSelection(t *testing.T) { //nolint:paralleltest // Not parallel: replaces mcpTransport.
 	for _, service := range []string{"all", "ownsand", "sandcrew", "sandflow", "sandrun", "gateway"} {
 		t.Run(service, func(t *testing.T) {
 			f := newFixture(t)

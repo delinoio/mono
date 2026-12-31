@@ -22,6 +22,7 @@ import (
 // drain returns after the write end closes, and the shared writer keeps the
 // first 64 bytes only.
 func TestDrainConsoleKeepsTheCapAndNeverBlocksTheProducer(t *testing.T) {
+	t.Parallel()
 	const limit = 64
 	path := filepath.Join(t.TempDir(), "console.log")
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -107,6 +108,7 @@ func cleanupConsolePipe(t *testing.T, r, w *os.File, producerDone, drained <-cha
 }
 
 func TestConsoleDrainPreservesRestorePrefixBeforeFallback(t *testing.T) {
+	t.Parallel()
 	const restoreOutput = "restore:"
 	const fallbackOutput = "boot output"
 	const limit = len(restoreOutput) + len("boot")
@@ -165,6 +167,7 @@ func TestConsoleDrainPreservesRestorePrefixBeforeFallback(t *testing.T) {
 }
 
 func TestConsoleDrainAbortsWhenWriterRemainsOpen(t *testing.T) {
+	t.Parallel()
 	skipIfPipeReadCannotBeInterrupted(t)
 
 	r, w, err := os.Pipe()
@@ -191,6 +194,7 @@ func TestConsoleDrainAbortsWhenWriterRemainsOpen(t *testing.T) {
 }
 
 func TestConsoleDrainEndsWhenReaderClosesEarly(t *testing.T) {
+	t.Parallel()
 	skipIfPipeReadCannotBeInterrupted(t)
 
 	r, w, err := os.Pipe()
@@ -247,6 +251,7 @@ func (l *blockingLog) written() []string {
 // releases the Write at cleanup, and the abandoned goroutine then ends
 // without writing the output that it never read.
 func TestConsoleDrainFinishIsBoundedWhenTheLogWriteBlocks(t *testing.T) {
+	t.Parallel()
 	log := newBlockingLog()
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -307,6 +312,7 @@ func TestConsoleDrainFinishIsBoundedWhenTheLogWriteBlocks(t *testing.T) {
 // TestConsoleDrainAbortIsBoundedWhenTheLogWriteBlocks covers the abort of an
 // attach that the caller does not use after all.
 func TestConsoleDrainAbortIsBoundedWhenTheLogWriteBlocks(t *testing.T) {
+	t.Parallel()
 	log := newBlockingLog()
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -343,6 +349,7 @@ func TestConsoleDrainAbortIsBoundedWhenTheLogWriteBlocks(t *testing.T) {
 // TestAttemptWriterDiscardsWritesAfterDetach checks the gate that keeps an
 // abandoned drain out of the log of a later attempt.
 func TestAttemptWriterDiscardsWritesAfterDetach(t *testing.T) {
+	t.Parallel()
 	var log bytes.Buffer
 	w := &attemptWriter{log: &log}
 	if n, err := w.Write([]byte("before")); n != 6 || err != nil {
@@ -411,6 +418,7 @@ func (l *recordingGatedLog) written() []string {
 // write go on. The destination must receive nothing, because the gate is
 // evaluated inside the destination and sees the detach.
 func TestConsoleDrainDetachAtTheBoundaryBeforeTheLogWritesNothing(t *testing.T) {
+	t.Parallel()
 	skipIfPipeReadCannotBeInterrupted(t)
 	dest := &recordingGatedLog{}
 	probe := newGateProbeLog(dest)
@@ -452,6 +460,7 @@ func TestConsoleDrainDetachAtTheBoundaryBeforeTheLogWritesNothing(t *testing.T) 
 // hold the stalled bytes and the fallback output only. The late restore bytes
 // must not reach the file or use up its cap.
 func TestConsoleDrainDelayedRestoreWriteCannotUseTheFallbackLog(t *testing.T) {
+	t.Parallel()
 	skipIfPipeReadCannotBeInterrupted(t)
 	const stallSize = 200_000 // above the buffer of a pipe, so the file write stalls
 	destRead, destWrite, err := os.Pipe()
@@ -556,6 +565,7 @@ func (l *enteredLog) WriteUnless(p []byte, canceled func() bool) (int, error) {
 // TestDiscardWhilePendingKeepsTheGateInTheLog checks that the wrapper of a
 // drain that started during a pending write passes the gate on.
 func TestDiscardWhilePendingKeepsTheGateInTheLog(t *testing.T) {
+	t.Parallel()
 	dest := &recordingGatedLog{}
 	pending := make(chan struct{})
 	w := &discardWhilePending{log: dest, pending: pending}
@@ -578,6 +588,7 @@ func TestDiscardWhilePendingKeepsTheGateInTheLog(t *testing.T) {
 // blocked-writer tests: a log that stalls for a short time and then accepts
 // writes still drains to EOF, with no timeout and no abandonment.
 func TestConsoleDrainDrainsToEOFThroughAnUnblockedSlowLog(t *testing.T) {
+	t.Parallel()
 	log := newBlockingLog()
 	r, w, err := os.Pipe()
 	if err != nil {

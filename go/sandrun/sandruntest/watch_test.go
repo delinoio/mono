@@ -351,6 +351,7 @@ func TestWatchQueueShutdownDiscardsScopedUpdates(t *testing.T) {
 }
 
 func TestWatchQueueRoutesUpdatesByOrganization(t *testing.T) {
+	t.Parallel()
 	s := New()
 	t.Cleanup(s.Close)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -377,6 +378,7 @@ func TestWatchQueueRoutesUpdatesByOrganization(t *testing.T) {
 }
 
 func TestWatchQueueCountsOnlyUpdatesSentToTheWatch(t *testing.T) {
+	t.Parallel()
 	s := New()
 	t.Cleanup(s.Close)
 	s.WatchEventLimit = 2 // snapshot marker and one update
@@ -401,6 +403,7 @@ func TestWatchQueueCountsOnlyUpdatesSentToTheWatch(t *testing.T) {
 }
 
 func TestWatchQueueSendsEachUpdateToOneWatch(t *testing.T) {
+	t.Parallel()
 	s := New()
 	t.Cleanup(s.Close)
 	s.WatchEventLimit = 2 // each watch takes one update

@@ -63,7 +63,7 @@ func entryNames(t *testing.T, dir string) []string {
 // A state root that another account owns is rejected before the agent changes
 // its mode or writes into it. This holds for startup and enrollment (Open) and
 // for the image build admission, which reads agent.json before Open.
-func TestStateRootOfAnotherOwnerIsRejected(t *testing.T) {
+func TestStateRootOfAnotherOwnerIsRejected(t *testing.T) { //nolint:paralleltest // Not parallel: replaces stateDirOwnerUID.
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +96,7 @@ func TestStateRootOfAnotherOwnerIsRejected(t *testing.T) {
 
 // A required subdirectory that another account owns gives that account control
 // over its records, so Open rejects it and leaves its mode.
-func TestStateSubdirOfAnotherOwnerIsRejected(t *testing.T) {
+func TestStateSubdirOfAnotherOwnerIsRejected(t *testing.T) { //nolint:paralleltest // Not parallel: replaces stateDirOwnerUID.
 	for _, sub := range stateSubdirs {
 		t.Run(sub, func(t *testing.T) {
 			root, err := filepath.EvalSymlinks(t.TempDir())
@@ -125,6 +125,7 @@ func TestStateSubdirOfAnotherOwnerIsRejected(t *testing.T) {
 // Directories that the agent account owns keep the documented permission setup,
 // also when an earlier umask removed owner access.
 func TestOwnedStateLayoutWithRestrictiveModesOpens(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	paths := []string{root}
 	for _, sub := range stateSubdirs {

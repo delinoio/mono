@@ -11,6 +11,7 @@ import (
 )
 
 func TestDecodeJSONLRejectsInvalidLines(t *testing.T) {
+	t.Parallel()
 	const first = `{"sequence":"1","inputAccepted":{"inputId":"prompt"}}` + "\n"
 	for _, tc := range []struct{ name, data string }{
 		{"malformed JSON", first + `{"sequence":"2","futureEvent":{"value":}}` + "\n"},
@@ -28,6 +29,7 @@ func TestDecodeJSONLRejectsInvalidLines(t *testing.T) {
 }
 
 func TestRestartDiff(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		old        *string
@@ -53,6 +55,7 @@ func TestRestartDiff(t *testing.T) {
 }
 
 func TestMarkdownPermissionRequestDiff(t *testing.T) {
+	t.Parallel()
 	events := []*pb.TranscriptEvent{
 		{Sequence: 1, Event: &pb.TranscriptEvent_PermissionRequest{PermissionRequest: &pb.PermissionRequest{
 			PermissionRequestId: "req-1",

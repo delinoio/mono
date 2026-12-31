@@ -34,6 +34,7 @@ func (emptyStreams) AttachDevSessionExec(_ context.Context, _ *connect.Request[s
 }
 
 func TestExecResponseWithoutEvent(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	mux.Handle(rpc.NewDevSessionServiceHandler(emptyStreams{}))
 	server := httptest.NewServer(mux)

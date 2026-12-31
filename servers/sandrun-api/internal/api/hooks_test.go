@@ -41,6 +41,7 @@ func (r *recorder) get() []string {
 }
 
 func TestMembershipEndHooks(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	var got api.MembershipEnd
 	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
@@ -119,6 +120,7 @@ func (p *membershipEndProbe) record(f func()) {
 }
 
 func TestMembershipEndHookErrorRollsBack(t *testing.T) {
+	t.Parallel()
 	var probe membershipEndProbe
 	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
 		r.OnMembershipEnd(api.MembershipEndHook{Name: "fails", InTx: func(ctx context.Context, tx pgx.Tx, e api.MembershipEnd) error {
@@ -175,6 +177,7 @@ func TestMembershipEndHookErrorRollsBack(t *testing.T) {
 }
 
 func TestDeleteOrganizationHooks(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	// orgGone records, for each AfterCommit callback, whether a separate
 	// session already saw the organization row deleted. The core runs the
@@ -305,6 +308,7 @@ func createHookRollbackMarkers(t *testing.T, env *testenv.Env) {
 // removes the marker that the first hook wrote through the final transaction
 // and leaves the organization in place.
 func TestDeleteOrganizationHooksFinalTransactionFailure(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	// markerInserts and markersSeen record what the first hook wrote through
 	// its transaction and what the failing hook saw in the same transaction.
@@ -390,6 +394,7 @@ func TestDeleteOrganizationHooksFinalTransactionFailure(t *testing.T) {
 // TestLeaseComponents checks that a component that a layer registers runs
 // on the lease holder.
 func TestLeaseComponents(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{}, 1)
 	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
 		r.AddLeaseComponent(lease.ComponentFunc{ComponentName: "test", RunFunc: func(ctx context.Context) error {
@@ -412,6 +417,7 @@ func TestLeaseComponents(t *testing.T) {
 // TestLeaseUsesDatabaseTime gives the holder and contender app clocks that
 // disagree with PostgreSQL and moves the local deadline independently.
 func TestLeaseUsesDatabaseTime(t *testing.T) {
+	t.Parallel()
 	start := time.Now()
 	var elapsed atomic.Int64
 	var contenderOptions app.Options

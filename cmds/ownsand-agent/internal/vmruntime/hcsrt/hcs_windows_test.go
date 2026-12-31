@@ -16,6 +16,7 @@ import (
 )
 
 func TestIsNotFoundOrStopped(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		err  error
 		want bool
@@ -37,6 +38,7 @@ func TestIsNotFoundOrStopped(t *testing.T) {
 }
 
 func TestConfirmedSystemExit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, json string
 		want       bool
@@ -66,6 +68,7 @@ func TestConfirmedSystemExit(t *testing.T) {
 }
 
 func TestVMWatcherReleasesHandleDuringStatusQuery(t *testing.T) {
+	t.Parallel()
 	sys := fakeSystem(neverExits)
 	registerFakeCallback(t, sys)
 	started := make(chan struct{})
@@ -88,6 +91,7 @@ func TestVMWatcherReleasesHandleDuringStatusQuery(t *testing.T) {
 }
 
 func TestWaitExitBoundsDisconnectQuery(t *testing.T) {
+	t.Parallel()
 	sys := fakeSystem(neverExits)
 	registerFakeCallback(t, sys)
 	type request struct {
@@ -130,6 +134,7 @@ func TestWaitExitBoundsDisconnectQuery(t *testing.T) {
 }
 
 func TestVMWatcherRetriesAfterDisconnect(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		first     []systemProperties
@@ -181,6 +186,7 @@ func TestVMWatcherRetriesAfterDisconnect(t *testing.T) {
 }
 
 func TestTransitionErrorMarksOnlyAWaitTimeoutUncertain(t *testing.T) {
+	t.Parallel()
 	timeout := &hcsError{op: "HcsPauseComputeSystem", hr: hrOperationTimeout, waited: true}
 	for _, tc := range []struct {
 		name          string
@@ -236,6 +242,7 @@ func TestTransitionErrorMarksOnlyAWaitTimeoutUncertain(t *testing.T) {
 }
 
 func TestSystemPauseResumeClassifyTheCallError(t *testing.T) {
+	t.Parallel()
 	timeout := &hcsError{op: "HcsPauseComputeSystem", hr: hrOperationTimeout, waited: true}
 	rejected := &hcsError{op: "HcsPauseComputeSystem", hr: 0x80370105, waited: true}
 	s := newSystem("fake", 0)
@@ -269,6 +276,7 @@ func TestSystemPauseResumeClassifyTheCallError(t *testing.T) {
 // after the HCS accepted the call, is uncertain and still matches
 // context.DeadlineExceeded; a deadline that ended before the call is not.
 func TestSystemPauseResumeClassifyTheDeadlineBoundWait(t *testing.T) {
+	t.Parallel()
 	deadline := time.Now().Add(time.Hour)
 	s := newSystem("fake", 0)
 	for name, call := range map[string]func(err error) error{
@@ -338,7 +346,7 @@ func installFakeNativeOps(t *testing.T, wait func(f *fakeNativeOps, timeout time
 	return f
 }
 
-func TestHCSRunContextCanceledBeforeTheCallStartsNoOperation(t *testing.T) {
+func TestHCSRunContextCanceledBeforeTheCallStartsNoOperation(t *testing.T) { //nolint:paralleltest // Not parallel: replaces nativeOperations.
 	f := installFakeNativeOps(t, func(*fakeNativeOps, time.Duration) opWaitResult { return opWaitResult{} })
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -349,7 +357,7 @@ func TestHCSRunContextCanceledBeforeTheCallStartsNoOperation(t *testing.T) {
 	}
 }
 
-func TestHCSRunContextCancelWhilePendingClosesTheOperationOnce(t *testing.T) {
+func TestHCSRunContextCancelWhilePendingClosesTheOperationOnce(t *testing.T) { //nolint:paralleltest // Not parallel: replaces nativeOperations.
 	ctx, cancel := context.WithCancel(t.Context())
 	f := installFakeNativeOps(t, func(f *fakeNativeOps, _ time.Duration) opWaitResult {
 		cancel() // the caller gives up during the first slice
@@ -364,7 +372,7 @@ func TestHCSRunContextCancelWhilePendingClosesTheOperationOnce(t *testing.T) {
 	}
 }
 
-func TestHCSRunContextDeadlineShorterThanTheInterval(t *testing.T) {
+func TestHCSRunContextDeadlineShorterThanTheInterval(t *testing.T) { //nolint:paralleltest // Not parallel: replaces nativeOperations.
 	f := installFakeNativeOps(t, func(*fakeNativeOps, time.Duration) opWaitResult { return opWaitResult{hr: hrOperationTimeout} })
 	ctx, cancel := context.WithDeadline(t.Context(), f.clock.Add(250*time.Millisecond))
 	defer cancel()
@@ -377,7 +385,7 @@ func TestHCSRunContextDeadlineShorterThanTheInterval(t *testing.T) {
 	}
 }
 
-func TestHCSRunContextFinalTimeoutKeepsTheHCSDiagnostic(t *testing.T) {
+func TestHCSRunContextFinalTimeoutKeepsTheHCSDiagnostic(t *testing.T) { //nolint:paralleltest // Not parallel: replaces nativeOperations.
 	f := installFakeNativeOps(t, func(*fakeNativeOps, time.Duration) opWaitResult {
 		return opWaitResult{hr: hrOperationTimeout, doc: `{"Error":-2143878888,"ErrorMessage":"still pending"}`}
 	})
@@ -391,7 +399,7 @@ func TestHCSRunContextFinalTimeoutKeepsTheHCSDiagnostic(t *testing.T) {
 	}
 }
 
-func TestHCSRunContextLiveContextReturnsResultAndFailure(t *testing.T) {
+func TestHCSRunContextLiveContextReturnsResultAndFailure(t *testing.T) { //nolint:paralleltest // Not parallel: replaces nativeOperations.
 	installFakeNativeOps(t, func(f *fakeNativeOps, _ time.Duration) opWaitResult {
 		if len(f.slices) == 1 {
 			return opWaitResult{hr: hrOperationTimeout}

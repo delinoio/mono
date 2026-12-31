@@ -204,6 +204,7 @@ func computeVectors(t testing.TB) vectorFile {
 }
 
 func TestGoldenVectors(t *testing.T) {
+	t.Parallel()
 	want := computeVectors(t)
 	if *update {
 		data, err := json.MarshalIndent(want, "", "  ")
@@ -245,6 +246,7 @@ func TestGoldenVectors(t *testing.T) {
 }
 
 func TestEnvKeysSortedByBytes(t *testing.T) {
+	t.Parallel()
 	for _, v := range computeVectors(t).Vectors {
 		if v.Name != "exec-env-key-byte-order" {
 			continue
@@ -261,6 +263,7 @@ func TestEnvKeysSortedByBytes(t *testing.T) {
 // The explicit encoding equals the encoding of the protobuf runtime, which
 // also writes fields in field-number order.
 func TestEncodeMatchesProtobufRuntime(t *testing.T) {
+	t.Parallel()
 	check := func(name string, b *ownsandv1.RelayRequestBinding) {
 		t.Helper()
 		runtime, err := proto.MarshalOptions{Deterministic: true}.Marshal(b)
@@ -322,6 +325,7 @@ func randomString(rng *rand.Rand) string {
 }
 
 func TestDigestBindsEveryField(t *testing.T) {
+	t.Parallel()
 	base := &ownsandv1.ExecRequest{
 		SandboxId: "s", ExecId: "e", Command: []string{"a", "b"},
 		Env: map[string]string{"K": "V"}, WorkingDirectory: "/w",
@@ -361,6 +365,7 @@ func TestDigestBindsEveryField(t *testing.T) {
 }
 
 func TestDigestOfFirstRequest(t *testing.T) {
+	t.Parallel()
 	exec := &ownsandv1.ExecRequest{SandboxId: "s", ExecId: "e", Command: []string{"x"}}
 	got, err := DigestOfFirstRequest(datapath.MustNewFrame(1, "s", exec))
 	if err != nil || !Equal(got, ExecDigest(exec)) {
@@ -385,6 +390,7 @@ func TestDigestOfFirstRequest(t *testing.T) {
 }
 
 func TestDigestOfFirstRequestTypedNilWrapper(t *testing.T) {
+	t.Parallel()
 	cases := map[string]*ownsandv1.DataFrame{
 		"exec":       {Payload: (*ownsandv1.DataFrame_ExecRequest)(nil)},
 		"read":       {Payload: (*ownsandv1.DataFrame_FileReadRequest)(nil)},
@@ -403,6 +409,7 @@ func TestDigestOfFirstRequestTypedNilWrapper(t *testing.T) {
 }
 
 func TestNewSaltAndEqual(t *testing.T) {
+	t.Parallel()
 	a, err := NewSalt()
 	if err != nil || len(a) != SaltSize {
 		t.Fatalf("salt %d %v", len(a), err)

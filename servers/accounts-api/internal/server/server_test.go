@@ -42,6 +42,7 @@ func decodeRecords(t *testing.T, logs *bytes.Buffer) []map[string]any {
 }
 
 func TestHealthz(t *testing.T) {
+	t.Parallel()
 	handler, logs := newTestHandler(t)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
@@ -71,6 +72,7 @@ func TestHealthz(t *testing.T) {
 }
 
 func TestUnknownRouteAndMethod(t *testing.T) {
+	t.Parallel()
 	handler, _ := newTestHandler(t)
 	for _, tc := range []struct {
 		method string
@@ -89,12 +91,18 @@ func TestUnknownRouteAndMethod(t *testing.T) {
 }
 
 // fixtureRequestTimeout bounds one request of a fixture client against a
-// loopback server, from the dial to the end of the body read. http.DefaultClient
-// has no deadline, so a response that is never completed would stall a test
+// loopback server, from the dial to the end of the body read. Without a
+// deadline, a response that is never completed would stall a test
 // before it reaches waitLogged and its teardown.
 const fixtureRequestTimeout = 10 * time.Second
 
-var fixtureClient = &http.Client{Timeout: fixtureRequestTimeout}
+// Each server owns its transport. Closing another httptest server can close
+// idle connections on the default transport while a request is in progress.
+func fixtureClient(ts *httptest.Server, timeout time.Duration) *http.Client {
+	client := ts.Client()
+	client.Timeout = timeout
+	return client
+}
 
 // fixtureLimits bounds the waits of the request-log fixture.
 type fixtureLimits struct {
@@ -144,6 +152,7 @@ func serveWithHandler(t *testing.T, handler http.HandlerFunc) (clientStatus int,
 }
 
 func TestRequestLogRecordsFirstCommittedStatus(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		handler http.HandlerFunc
@@ -283,7 +292,7 @@ func exchangeLogged(t *testing.T, report fixtureReporter, limits fixtureLimits, 
 	ts, logs, logged, stop := startLoggedServer(report, limits.stop, handler)
 	defer stop()
 
-	client := &http.Client{Timeout: limits.request}
+	client := fixtureClient(ts, limits.request)
 	resp, err := client.Get(ts.URL + "/probe")
 	failOnTimeout(report, limits.request, err)
 	exchange.clientErr = err
@@ -321,6 +330,7 @@ func serveRequest(t *testing.T, handler http.HandlerFunc) (clientErr error, clie
 // cannot fail under load: time.Since never reports less than the sleep. The
 // upper bound only catches a unit error.
 func TestRequestLogDurationIsMeasured(t *testing.T) {
+	t.Parallel()
 	const (
 		handlerDelay        = 20 * time.Millisecond
 		maxPlausibleSeconds = 5
@@ -356,6 +366,7 @@ func TestRequestLogDurationIsMeasured(t *testing.T) {
 // client body is read with serveCommittedRequest, so a flushed part that
 // reached the client before the abort is counted.
 func TestRequestLogOnPanic(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		handler        http.HandlerFunc
@@ -498,6 +509,7 @@ func hijackingHandler(response string, panics bool) http.HandlerFunc {
 // committed through http.ResponseController is logged with the status the
 // client received, also when the handler then panics.
 func TestRequestLogRecordsFlushedAndHijackedStatus(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		handler    http.HandlerFunc
@@ -608,6 +620,7 @@ func TestRequestLogRecordsFlushedAndHijackedStatus(t *testing.T) {
 }
 
 func TestRequestLogRepanicsSamePanicValue(t *testing.T) {
+	t.Parallel()
 	sentinel := errors.New("sentinel")
 	for _, value := range []any{sentinel, http.ErrAbortHandler} {
 		var logs bytes.Buffer
@@ -634,6 +647,7 @@ func TestRequestLogRepanicsSamePanicValue(t *testing.T) {
 // transmitted to the client: a HEAD response carries no body, so it logs 0 with
 // the same status as the equivalent GET, while GET logs the transmitted length.
 func TestRequestLogBytesForHead(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		method         string
 		path           string
@@ -658,7 +672,7 @@ func TestRequestLogBytesForHead(t *testing.T) {
 			if err != nil {
 				t.Fatalf("new request: %v", err)
 			}
-			resp, err := fixtureClient.Do(req)
+			resp, err := fixtureClient(ts, fixtureRequestTimeout).Do(req)
 			if err != nil {
 				t.Fatalf("do request: %v", err)
 			}
@@ -705,6 +719,7 @@ func TestRequestLogBytesForHead(t *testing.T) {
 // net/http with http.ErrContentLength and n == 0, so the record logs 0 bytes
 // although len(body) is 3. A recorder that added len(body) would log 3.
 func TestRequestLogBytesCountsAcceptedBytes(t *testing.T) {
+	t.Parallel()
 	var (
 		wroteN   int
 		writeErr error

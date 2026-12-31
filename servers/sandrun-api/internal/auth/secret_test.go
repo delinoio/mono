@@ -8,6 +8,7 @@ import (
 )
 
 func TestSecrets(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []SecretKind{SecretAPIKey, SecretInvitation} {
 		s, err := NewSecret(kind)
 		if err != nil {

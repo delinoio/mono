@@ -53,6 +53,7 @@ func holdRead(t *testing.T, s Store) (waitPending func()) {
 }
 
 func TestLoadEndsAPendingRead(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		context func(context.Context) (context.Context, context.CancelFunc)
@@ -94,6 +95,7 @@ func TestLoadEndsAPendingRead(t *testing.T) {
 }
 
 func TestLoadWithinStopsAtTheWaitLimit(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		// The abandoned read must finish inside the bubble.
@@ -113,6 +115,7 @@ func TestLoadWithinStopsAtTheWaitLimit(t *testing.T) {
 }
 
 func TestLoadWithinKeepsAReadThatFinishesInTime(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		c, err := (Store{Dir: "unused"}).loadWithin(t.Context(), func(string) ([]byte, error) {
 			time.Sleep(WaitLimit - time.Nanosecond)
@@ -127,6 +130,7 @@ func TestLoadWithinKeepsAReadThatFinishesInTime(t *testing.T) {
 // A caller reads once more after its retry deadline, so that deadline must not
 // end an ordinary read.
 func TestLoadReadsAfterTheRetryDeadline(t *testing.T) {
+	t.Parallel()
 	s := Store{Dir: t.TempDir()}
 	for _, deadline := range []time.Time{{}, time.Now().Add(-time.Second)} {
 		if _, err := s.Load(t.Context(), deadline); !errors.Is(err, ErrNotFound) {

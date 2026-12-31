@@ -72,8 +72,8 @@ jobs:
       - name: Vet Go module
         run: go vet ./...
       - name: Lint Go module
-        # .golangci.yml enables only paralleltest, which requires the
-        # top-level tests of the slowest test packages to call t.Parallel().
+        # .golangci.yml enables only paralleltest, which requires top-level
+        # tests across the module to call t.Parallel().
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0

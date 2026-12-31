@@ -12,6 +12,7 @@ import (
 )
 
 func TestRefusalClassification(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                       string
 		status                     int
@@ -65,6 +66,7 @@ func TestRefusalClassification(t *testing.T) {
 
 // A provider that never ends the error body must not hold the request.
 func TestRefusalBodyIsTimeBounded(t *testing.T) {
+	t.Parallel()
 	released := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(429)
@@ -83,6 +85,7 @@ func TestRefusalBodyIsTimeBounded(t *testing.T) {
 }
 
 func TestRealtimeRefusalKeepsRecovery(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "9")
 		w.WriteHeader(429)

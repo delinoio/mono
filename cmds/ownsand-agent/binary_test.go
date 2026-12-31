@@ -312,6 +312,7 @@ func requireProcessRuntimePathsRemoved(t *testing.T, paths ...string) {
 // binaries with the process test runtime, configured only through
 // environment variables, against the fake control plane.
 func TestBinaryWithProcessRuntime(t *testing.T) {
+	t.Parallel()
 	bin := buildProcessRuntimeBinaries(t)
 	cp := testcp.New(t)
 	stateDir := t.TempDir()

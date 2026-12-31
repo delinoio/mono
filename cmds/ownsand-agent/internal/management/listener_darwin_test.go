@@ -27,6 +27,7 @@ import (
 )
 
 func TestLocalSocketRequiresGrantedKernelPeer(t *testing.T) {
+	t.Parallel()
 	// Darwin limits socket paths to 104 bytes. Keep the directory prefix
 	// short even when the test runner supplies a long temporary root.
 	dir, err := os.MkdirTemp("", "ipc-")
@@ -92,6 +93,7 @@ func (l *scriptedListener) Close() error {
 }
 
 func TestServeRetriesTemporaryAcceptError(t *testing.T) {
+	t.Parallel()
 	dir, err := os.MkdirTemp("", "ipc-")
 	if err != nil {
 		t.Fatal(err)
@@ -138,6 +140,7 @@ func TestServeRetriesTemporaryAcceptError(t *testing.T) {
 }
 
 func TestServeStopsOnClosedListener(t *testing.T) {
+	t.Parallel()
 	listener := &scriptedListener{errors: []error{net.ErrClosed}, accepts: make(chan struct{}, 1)}
 	s := &Service{logger: slog.New(slog.NewTextHandler(io.Discard, nil)), listener: listener, failed: make(chan error, 1)}
 	s.serve(t.Context())
@@ -157,6 +160,7 @@ func TestServeStopsOnClosedListener(t *testing.T) {
 }
 
 func TestServiceCloseStopsMaximumAcceptRetryPromptly(t *testing.T) {
+	t.Parallel()
 	listener := &scriptedListener{accepts: make(chan struct{}, 16)}
 	s := &Service{logger: slog.New(slog.NewTextHandler(io.Discard, nil)), listener: listener, failed: make(chan error, 1)}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -182,6 +186,7 @@ func TestServiceCloseStopsMaximumAcceptRetryPromptly(t *testing.T) {
 }
 
 func TestDesktopAdmissionReachesControlPlane(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	s := fixture(t, io.Discard)
 	st, err := store.Open(s.st.Dir())

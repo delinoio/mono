@@ -33,6 +33,7 @@ func minimal() map[string]string {
 }
 
 func TestLoadDefaults(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(env(minimal()))
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +48,7 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestLoadDirectDatabaseURL(t *testing.T) {
+	t.Parallel()
 	v := minimal()
 	v[EnvDirectDatabaseURL] = " \t"
 	cfg, err := Load(env(v))
@@ -68,6 +70,7 @@ func TestLoadDirectDatabaseURL(t *testing.T) {
 }
 
 func TestLoadValues(t *testing.T) {
+	t.Parallel()
 	v := minimal()
 	v[EnvAddr] = "0.0.0.0:8080"
 	v[EnvLogLevel] = "DEBUG"
@@ -87,6 +90,7 @@ func TestLoadValues(t *testing.T) {
 }
 
 func TestLoadRejects(t *testing.T) {
+	t.Parallel()
 	for name, mutate := range map[string]func(map[string]string){
 		"missing database":  func(v map[string]string) { delete(v, EnvDatabaseURL) },
 		"missing issuer":    func(v map[string]string) { delete(v, EnvLogtoIssuer) },
@@ -117,6 +121,7 @@ func TestLoadRejects(t *testing.T) {
 }
 
 func TestLoadCORSOrigins(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, origins string
 		ok            bool
@@ -161,6 +166,7 @@ func TestLoadCORSOrigins(t *testing.T) {
 }
 
 func TestLoadCORSOriginOverrides(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, value string
 		want        []string
@@ -196,6 +202,7 @@ func TestLoadCORSOriginOverrides(t *testing.T) {
 }
 
 func TestLoadCanonicalizesCORSOrigins(t *testing.T) {
+	t.Parallel()
 	v := minimal()
 	v[EnvCORSOrigins] = "HTTPS://Console.Example.ORG:443, http://Console.Example.org:80, https://console.example.org:8443, http://localhost:443, http://[::1]:80, http://127.0.0.1:13100"
 	cfg, err := Load(env(v))
@@ -220,6 +227,7 @@ func TestLoadCanonicalizesCORSOrigins(t *testing.T) {
 // sends in the Origin header, and that a host that browsers reject stops the
 // server at startup.
 func TestLoadCanonicalizesIPv4CORSOrigins(t *testing.T) {
+	t.Parallel()
 	v := minimal()
 	v[EnvCORSOrigins] = "http://127.1:3000, http://0x7f.1:3000, http://2130706433:3000, http://0177.0.0.1:3000, http://127.0.0.1.:3000, http://127.0.0.1:80, http://127.0.0.1:3001"
 	cfg, err := Load(env(v))
@@ -253,6 +261,7 @@ func TestLoadCanonicalizesIPv4CORSOrigins(t *testing.T) {
 // with Punycode guidance, because a browser sends the Punycode form, and that
 // the Punycode spelling loads.
 func TestLoadRejectsUnicodeHostCORSOrigins(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"https://b\u00fccher.example", "https://b%C3%BCcher.example", "https://ownsand.example, https://B\u00dcCHER.example"} {
 		v := minimal()
 		v[EnvCORSOrigins] = value
@@ -277,6 +286,7 @@ func TestLoadRejectsUnicodeHostCORSOrigins(t *testing.T) {
 // Origin header, and that an address with a zone, which a browser rejects, stops
 // the server at startup.
 func TestLoadCanonicalizesIPv6CORSOrigins(t *testing.T) {
+	t.Parallel()
 	v := minimal()
 	v[EnvCORSOrigins] = "https://[0:0:0:0:0:0:0:1]:443, https://[::1]:8443, https://[::ffff:192.0.2.1]:8443, HTTP://[2001:DB8:0:0:1:0:0:1]:80"
 	cfg, err := Load(env(v))
@@ -302,6 +312,7 @@ func TestLoadCanonicalizesIPv6CORSOrigins(t *testing.T) {
 }
 
 func TestLoadR2AndSTUN(t *testing.T) {
+	t.Parallel()
 	v := minimal()
 	v[EnvSTUNURLs] = "stun:a:3478, stun:b:3478"
 	v[EnvR2Endpoint] = "https://acct.r2.cloudflarestorage.com"
@@ -367,6 +378,7 @@ func TestLoadSnapshotPartSize(t *testing.T) {
 }
 
 func TestLoadR2Endpoint(t *testing.T) {
+	t.Parallel()
 	setR2 := func(v map[string]string, endpoint string) {
 		v[EnvR2Endpoint], v[EnvR2Bucket], v[EnvR2AccessKeyID], v[EnvR2SecretAccessKey] = endpoint, "b", "k", "s"
 	}
@@ -436,6 +448,7 @@ func TestLoadR2Endpoint(t *testing.T) {
 }
 
 func TestLoadSTUNRateBurst(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"1", "799"} {
 		v := minimal()
 		v[EnvSTUNRateBurstBytes] = value
@@ -596,6 +609,7 @@ func TestLoadSTUNURLsKeepSpelling(t *testing.T) {
 }
 
 func TestLoadSTUNURLsDefault(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(env(minimal()))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -656,6 +670,7 @@ func TestLoadRelayOrigin(t *testing.T) {
 }
 
 func TestLoadClientAddressMode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		trust, allow string
@@ -688,6 +703,7 @@ func TestLoadClientAddressMode(t *testing.T) {
 }
 
 func TestLoadTestRuntimePlacement(t *testing.T) {
+	t.Parallel()
 	// The default excludes the nonisolating test runtime.
 	for value, want := range map[string]bool{"": false, "false": false, "true": true} {
 		v := minimal()
@@ -703,6 +719,7 @@ func TestLoadTestRuntimePlacement(t *testing.T) {
 }
 
 func TestLoadRejectsNonASCIILogLevelThatFoldsToLevelName(t *testing.T) {
+	t.Parallel()
 	for name, value := range map[string]string{
 		"U+0130 NFO":            "\u0130NFO",
 		"U+0130 nfo":            "\u0130nfo",
@@ -721,6 +738,7 @@ func TestLoadRejectsNonASCIILogLevelThatFoldsToLevelName(t *testing.T) {
 }
 
 func TestLoadAcceptsASCIILogLevelInAnyCase(t *testing.T) {
+	t.Parallel()
 	for value, want := range map[string]loglevel.Name{
 		"DEBUG": loglevel.Debug,
 		"WARN":  loglevel.Warn,
@@ -745,6 +763,7 @@ func TestLoadAcceptsASCIILogLevelInAnyCase(t *testing.T) {
 }
 
 func TestSTUNAddrDefaults(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(env(minimal()))
 	if err != nil || cfg.STUNAddr != "127.0.0.1:13478" {
 		t.Fatalf("default STUNAddr = %q, %v", cfg.STUNAddr, err)
@@ -758,6 +777,7 @@ func TestSTUNAddrDefaults(t *testing.T) {
 }
 
 func TestLoadAccountsAndMetrics(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(env(minimal()))
 	if err != nil {
 		t.Fatal(err)
@@ -807,6 +827,7 @@ func TestLoadAccountsAndMetrics(t *testing.T) {
 }
 
 func TestLoadAccountsAPIOriginQuery(t *testing.T) {
+	t.Parallel()
 	for _, origin := range []string{
 		"http://127.0.0.1:18100?",
 		"http://127.0.0.1:18100/?",
@@ -840,6 +861,7 @@ func TestLoadAccountsAPIOriginQuery(t *testing.T) {
 // stops the server at startup, and that the error names the variable without
 // echoing the credentials.
 func TestLoadAccountsAPIOriginUserInfo(t *testing.T) {
+	t.Parallel()
 	for _, origin := range []string{
 		"https://user@accounts.example.test",
 		"https://user:secret@accounts.example.test",
@@ -876,6 +898,7 @@ func TestLoadAccountsAPIOriginUserInfo(t *testing.T) {
 }
 
 func TestLoadRejectsHostlessURLs(t *testing.T) {
+	t.Parallel()
 	const rejected = "https://:443"
 	for _, tc := range []struct {
 		env, value string
@@ -910,6 +933,7 @@ func TestLoadRejectsHostlessURLs(t *testing.T) {
 // with Unicode whitespace or a control character stops startup for every URL
 // setting, with an error that names the setting and omits the value.
 func TestLoadRejectsUnicodeWhitespaceInURLHosts(t *testing.T) {
+	t.Parallel()
 	hosts := []string{
 		"svc\u3000.example.test",
 		"svc%C2%A0.example.test",
@@ -950,6 +974,7 @@ func TestLoadRejectsUnicodeWhitespaceInURLHosts(t *testing.T) {
 // TestLoadAcceptsValidURLHosts checks that the whitespace check keeps valid
 // DNS names, ports and internationalized host names.
 func TestLoadAcceptsValidURLHosts(t *testing.T) {
+	t.Parallel()
 	for _, authority := range []string{
 		"svc.example.test",
 		"svc.example.test:8443",
@@ -975,6 +1000,7 @@ func TestLoadAcceptsValidURLHosts(t *testing.T) {
 }
 
 func TestLoadRejectsLogtoIssuerQueryAndFragment(t *testing.T) {
+	t.Parallel()
 	for _, override := range []struct {
 		name, value string
 	}{
@@ -997,6 +1023,7 @@ func TestLoadRejectsLogtoIssuerQueryAndFragment(t *testing.T) {
 }
 
 func TestLoadAcceptsLoopbackURLs(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"http://127.0.0.1:13100", "http://[::1]:80"} {
 		t.Run(value, func(t *testing.T) {
 			v := minimal()
@@ -1011,6 +1038,7 @@ func TestLoadAcceptsLoopbackURLs(t *testing.T) {
 }
 
 func TestLoadOutboundEndpointPorts(t *testing.T) {
+	t.Parallel()
 	endpoints := []struct {
 		name, path string
 		value      func(Config) string
@@ -1077,6 +1105,7 @@ func TestLoadOutboundEndpointPorts(t *testing.T) {
 }
 
 func TestSharedDirectory(t *testing.T) {
+	t.Parallel()
 	v := minimal()
 	delete(v, EnvAccountsM2MClientID)
 	if _, err := Load(env(v)); err == nil {
@@ -1105,6 +1134,7 @@ func TestSharedDirectory(t *testing.T) {
 // whitespace-only value counts as unset, a nonblank invalid value fails, and a
 // previous key needs a nonblank current key.
 func TestLoadNonceKeySettings(t *testing.T) {
+	t.Parallel()
 	valid := strings.Repeat("A", 43)
 	const blank = " \t\n\v\f\r "
 	tests := []struct {
@@ -1155,6 +1185,7 @@ func TestLoadNonceKeySettings(t *testing.T) {
 func ptr(s string) *string { return &s }
 
 func TestRequiredAccountsSettings(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"ACCOUNTS_API_ORIGIN", "SANDRUN_CLIENT_ID", "ACCOUNTS_M2M_CLIENT_ID", "ACCOUNTS_M2M_CLIENT_SECRET", "LOGTO_TOKEN_ENDPOINT"} {
 		values := minimal()
 		delete(values, key)
@@ -1165,6 +1196,7 @@ func TestRequiredAccountsSettings(t *testing.T) {
 }
 
 func TestDelegatedClientIDs(t *testing.T) {
+	t.Parallel()
 	v := minimal()
 	cfg, err := Load(env(v))
 	if err != nil || len(cfg.ActForUserClientIDs) != 0 {

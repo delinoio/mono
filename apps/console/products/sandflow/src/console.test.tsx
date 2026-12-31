@@ -1536,6 +1536,102 @@ test("retries only the paused instance of a repeated step, retaining its attempt
   );
 });
 
+test("keeps interleaved operations of one parallel group in a single section", async () => {
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.RUNNING,
+        steps: [
+          {
+            stepId: "manager",
+            kind: Kind.MANAGER,
+            name: "Plan",
+            status: Status.SUCCEEDED,
+          },
+          {
+            stepId: "first-a",
+            name: "First A",
+            kind: Kind.COMMAND,
+            status: Status.SUCCEEDED,
+            parentId: "manager",
+            groupId: "manager/first",
+          },
+          {
+            stepId: "second",
+            name: "Second",
+            kind: Kind.COMMAND,
+            status: Status.SUCCEEDED,
+            parentId: "manager",
+            groupId: "manager/second",
+          },
+          {
+            stepId: "first-b",
+            name: "First B",
+            kind: Kind.COMMAND,
+            status: Status.SUCCEEDED,
+            parentId: "manager",
+            groupId: "manager/first",
+          },
+        ],
+      },
+    }),
+  });
+  const summaries = await screen.findAllByText(/^Parallel group/);
+  expect(summaries).toHaveLength(2);
+  const first = summaries[0].closest("details");
+  const second = summaries[1].closest("details");
+  expect(first).not.toBeNull();
+  expect(second).not.toBeNull();
+  expect(within(first!).getByText("First A")).toBeTruthy();
+  expect(within(first!).getByText("First B")).toBeTruthy();
+  expect(within(first!).queryByText("Second")).toBeNull();
+  expect(within(second!).getByText("Second")).toBeTruthy();
+});
+
+test("announces a repeated failure once across the run, steps and attempts", async () => {
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.PAUSED,
+        error: "runner quota exceeded",
+        steps: [
+          {
+            stepId: "first",
+            name: "First",
+            kind: Kind.COMMAND,
+            status: Status.PAUSED,
+            error: "runner quota exceeded",
+            attempts: [
+              { attemptId: "first-1", error: "runner quota exceeded" },
+            ],
+          },
+          {
+            stepId: "second",
+            name: "Second",
+            kind: Kind.COMMAND,
+            status: Status.PAUSED,
+            error: "runner quota exceeded",
+            attempts: [
+              { attemptId: "second-1", error: "runner quota exceeded" },
+            ],
+          },
+        ],
+      },
+    }),
+  });
+  await screen.findByText("First");
+  const alerts = screen.getAllByRole("alert");
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0].textContent).toBe("runner quota exceeded");
+  const failures = screen.getAllByText("runner quota exceeded");
+  expect(failures).toHaveLength(5);
+  expect(
+    failures.filter((failure) => failure.getAttribute("role") === "alert"),
+  ).toHaveLength(1);
+});
+
 test("shows the entire proposed batch before approval and sends JSON only to the requested event", async () => {
   const actions: InterveneRequest[] = [];
   mount(<Timeline runId="run" />, {
@@ -1660,6 +1756,29 @@ test("an owner can supply an agent result without inventing a session or repeati
       valueJson,
     }),
   );
+});
+
+test("reports a failed run history read without saying there are no runs", async () => {
+  let offline = true;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({
+      workflows: [{ workflowId: "one", name: "Check" }],
+    }),
+    listRuns: () => {
+      if (offline) throw new ConnectError("runs offline", Code.Unavailable);
+      return { runs: [] };
+    },
+  });
+  await screen.findByRole("heading", { name: "Check" });
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("runs offline");
+  expect(screen.queryByText(messages.noRuns)).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
+  offline = false;
+  tab(messages.edit);
+  tab(messages.runs);
+  await screen.findByText(messages.noRuns);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("loads another page of runs and selects a historical result", async () => {
@@ -1921,6 +2040,76 @@ test("closes the compact navigation drawer for New and for a workflow", async ()
   );
   await closed();
   expect(screen.getByRole("heading", { name: "Old check" })).toBeTruthy();
+});
+
+test("keeps the compact navigation drawer open when loading another page of workflows", async () => {
+  stubMatchMedia((query) => query === "(max-width: 900px)");
+  const firstPage = Array.from({ length: 20 }, (_, index) =>
+    savedWorkflow(`w${index + 1}`, `Workflow ${index + 1}`),
+  );
+  mount(
+    <AppShellNavProvider>
+      <AppTopBar />
+      <Workflows organizationId="studio" />
+    </AppShellNavProvider>,
+    {
+      listWorkflows: ({ pageToken }) =>
+        pageToken === "older"
+          ? { workflows: [savedWorkflow("w21", "Next check")] }
+          : { workflows: firstPage, nextPageToken: "older" },
+      listRunnerProfiles: () => ({ profiles: [] }),
+      listRuns: () => ({ runs: [] }),
+    },
+  );
+  await screen.findByRole("heading", { name: "Workflow 1" });
+  const trigger = screen.getByRole("button", { name: "Open navigation menu" });
+  fireEvent.click(trigger);
+  const drawer = await screen.findByRole("dialog", {
+    name: messages.workflows,
+  });
+  fireEvent.click(within(drawer).getByRole("button", { name: messages.more }));
+  await within(drawer).findByRole("button", { name: /Next check/ });
+  expect(screen.getByRole("dialog", { name: messages.workflows })).toBeTruthy();
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+});
+
+test("keeps the compact navigation drawer open when retrying a failed workflow list read", async () => {
+  stubMatchMedia((query) => query === "(max-width: 900px)");
+  let offline = true;
+  mount(
+    <AppShellNavProvider>
+      <AppTopBar />
+      <Workflows organizationId="studio" />
+    </AppShellNavProvider>,
+    {
+      listWorkflows: () => {
+        if (offline) throw new ConnectError("list offline", Code.Unavailable);
+        return { workflows: [savedWorkflow("one", "Check")] };
+      },
+      listRunnerProfiles: () => ({ profiles: [] }),
+      listRuns: () => ({ runs: [] }),
+    },
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain("list offline"),
+  );
+  const trigger = screen.getByRole("button", { name: "Open navigation menu" });
+  const openDrawer = async () => {
+    fireEvent.click(trigger);
+    return within(
+      await screen.findByRole("dialog", { name: messages.workflows }),
+    );
+  };
+  fireEvent.click(
+    (await openDrawer()).getByRole("button", { name: `+ ${messages.new}` }),
+  );
+  await screen.findByRole("heading", { name: messages.newWorkflow });
+  const drawer = await openDrawer();
+  offline = false;
+  fireEvent.click(drawer.getByRole("button", { name: messages.retry }));
+  await drawer.findByRole("button", { name: /Check/ });
+  expect(screen.getByRole("dialog", { name: messages.workflows })).toBeTruthy();
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
 });
 
 test.each([true, false])(

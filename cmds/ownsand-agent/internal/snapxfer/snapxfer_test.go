@@ -70,6 +70,7 @@ func (b *bucket) RequestURLs(_ context.Context, snapshotID string, op ownsandv1.
 }
 
 func TestExportImportRoundTrip(t *testing.T) {
+	t.Parallel()
 	b := newBucket(t)
 	tr := &Transfer{HTTP: b.srv.Client(), URLs: b, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), TempDir: t.TempDir()}
 	src := t.TempDir()
@@ -121,6 +122,7 @@ func TestExportImportRoundTrip(t *testing.T) {
 }
 
 func TestImportPublishesConfinedImplicitParent(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix resolves parent components after following the confined link")
 	}
@@ -212,6 +214,7 @@ func requireMode(t *testing.T, path string, want os.FileMode) {
 }
 
 func TestImportArchiveClassifiesExtractionFailure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		err   error
@@ -246,6 +249,7 @@ func TestImportArchiveClassifiesExtractionFailure(t *testing.T) {
 }
 
 func TestImportRejectsSparsePAXMetadata(t *testing.T) {
+	t.Parallel()
 	var archive bytes.Buffer
 	tw := tar.NewWriter(&archive)
 	for _, hdr := range []tar.Header{
@@ -297,6 +301,7 @@ func TestImportRejectsSparsePAXMetadata(t *testing.T) {
 // links resolve outside the snapshot directory and checks that nothing is
 // written there and that the import fails.
 func TestImportRejectsSymlinkEscape(t *testing.T) {
+	t.Parallel()
 	probe := t.TempDir()
 	if err := os.Symlink("target", filepath.Join(probe, "probe")); err != nil {
 		t.Skipf("symbolic links are not available: %v", err)
@@ -361,6 +366,7 @@ func TestImportRejectsSymlinkEscape(t *testing.T) {
 }
 
 func TestPartCountLimit(t *testing.T) {
+	t.Parallel()
 	const partSize = int64(64 << 20)
 	cases := []struct {
 		size, want int64
@@ -392,6 +398,7 @@ func (c *countingURLs) RequestURLs(context.Context, string, ownsandv1.SignedUrlO
 }
 
 func TestExportRejectsTooManyPartsBeforeUpload(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	// The tar adds 512-byte blocks, so a 12 KiB file exceeds 10,000 bytes.
 	if err := os.WriteFile(filepath.Join(dir, "big"), make([]byte, 12<<10), 0o644); err != nil {
@@ -539,6 +546,7 @@ func (b *clockedBucket) RequestURLs(_ context.Context, snapshotID string, _ owns
 // event when the hash of a part is ready, so the order HASH n, URL n, PUT n
 // fails when the URL request moves before the hash.
 func TestTransferRequestsEachPartURLRightBeforeUse(t *testing.T) {
+	t.Parallel()
 	b := newClockedBucket(t, 3*time.Minute)
 	tr := &Transfer{
 		HTTP:      b.srv.Client(),
@@ -618,6 +626,7 @@ func storeSnapshot(t *testing.T, content string, partSize int64) (*bucket, []*ow
 // of that part, before the extraction starts, leaves no content and no staging
 // directory, and removes the temporary archive.
 func TestImportRejectsACorruptDownload(t *testing.T) {
+	t.Parallel()
 	content := strings.Repeat("snapshot-", 2000)
 	cases := []struct {
 		name   string
@@ -701,6 +710,7 @@ func corruptDownloadStageProblem(err error, partCount, progress int, extracted b
 // connection and flushes it, so the client really receives a nonempty body
 // that is shorter than the declared length before the connection closes.
 func TestImportRejectsATruncatedBody(t *testing.T) {
+	t.Parallel()
 	const delivered = 100
 	data := bytes.Repeat([]byte("x"), 10000)
 	sum := sha256.Sum256(data)
@@ -840,6 +850,7 @@ func TestExportRejectsFileSource(t *testing.T) {
 }
 
 func TestExportStopsWhenTheContextIsDone(t *testing.T) {
+	t.Parallel()
 	src := t.TempDir()
 	os.WriteFile(filepath.Join(src, "disk"), []byte(strings.Repeat("snapshot-", 5000)), 0o600)
 	t.Run("before packing", func(t *testing.T) {
@@ -913,6 +924,7 @@ func (b cancelOnReadBody) Read([]byte) (int, error) {
 func (cancelOnReadBody) Close() error { return nil }
 
 func TestExportReturnsWhenTheTempArchiveCannotBeCreated(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	urls := &countingURLs{}
@@ -939,6 +951,7 @@ func TestExportReturnsWhenTheTempArchiveCannotBeCreated(t *testing.T) {
 // checks that a cancellation that arrives while the upload response body is
 // read is not reported as a successful upload, for the final part too.
 func TestExportReturnsTheContextErrorWhenItIsCancelledDuringTheResponseRead(t *testing.T) {
+	t.Parallel()
 	src := t.TempDir()
 	if err := os.WriteFile(filepath.Join(src, "disk"), []byte(strings.Repeat("snapshot-", 100)), 0o600); err != nil {
 		t.Fatal(err)
@@ -982,6 +995,7 @@ func TestExportReturnsTheContextErrorWhenItIsCancelledDuringTheResponseRead(t *t
 // after the final upload: a context that is done by then must not turn into
 // a successful export.
 func TestExportFailsWhenTheContextIsDoneAfterTheLastPart(t *testing.T) {
+	t.Parallel()
 	src := t.TempDir()
 	const disk = "snapshot disk contents"
 	if err := os.WriteFile(filepath.Join(src, "disk"), []byte(disk), 0o600); err != nil {
@@ -1055,6 +1069,7 @@ func (h recordHandler) Handle(_ context.Context, record slog.Record) error {
 }
 
 func TestImportStopsWhenTheContextIsDone(t *testing.T) {
+	t.Parallel()
 	b := newBucket(t)
 	src := t.TempDir()
 	makeProcessSnapshot(t, src, strings.Repeat("snapshot-", 5000))
@@ -1168,6 +1183,7 @@ func newStallingPartServer(t *testing.T, firstChunk int) *stallingPartServer {
 // no staging directory. Under a download that ignores the context, the read
 // of the body blocks until the server ends the response.
 func TestImportStopsAnActiveDownloadWhenTheContextIsDone(t *testing.T) {
+	t.Parallel()
 	const firstChunk = 2048
 	const wait = 5 * time.Second
 	s := newStallingPartServer(t, firstChunk)
@@ -1316,7 +1332,7 @@ func readDiskMarker(path string, off int64, marker string) (bool, error) {
 // whole process stay a small fraction of the part size. A transfer that
 // materializes the part allocates at least its size. After the import it
 // reads the marker in the middle of the imported disk with one ReadAt.
-func TestLargePartTransferUsesBoundedMemory(t *testing.T) {
+func TestLargePartTransferUsesBoundedMemory(t *testing.T) { //nolint:paralleltest // Not parallel: measures allocations across the process.
 	if testing.Short() {
 		t.Skip("writes about 150 MiB of temporary files")
 	}
@@ -1372,6 +1388,7 @@ func TestLargePartTransferUsesBoundedMemory(t *testing.T) {
 // TestPutSendsAnExactLengthReplayableBody checks the upload request: exact
 // Content-Length, the bytes of the archive and a body that can be replayed.
 func TestPutSendsAnExactLengthReplayableBody(t *testing.T) {
+	t.Parallel()
 	data := strings.Repeat("0123456789", 1000)
 	f, err := os.CreateTemp(t.TempDir(), "part")
 	if err != nil {
@@ -1678,6 +1695,7 @@ func TestImportKeepsTheLocalWriteErrorWhenTheBodyAlsoFails(t *testing.T) {
 }
 
 func TestImportReportsExtractedFileSyncError(t *testing.T) {
+	t.Parallel()
 	for _, cause := range []error{syscall.ENOSPC, syscall.EDQUOT, syscall.EIO} {
 		t.Run(cause.Error(), func(t *testing.T) {
 			const data = "snapshot disk"

@@ -50,11 +50,11 @@ func (m manual) sized(t *testing.T, size int) *pb.BridgeEvent {
 	return nil
 }
 
-func TestLineLimit(t *testing.T) {
+func TestLineLimit(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	for _, path := range []string{"STREAM", "REPLAY"} {
 		for _, kind := range []string{"exact", "LINE_TOO_LONG", "UNPARSABLE"} {
 			t.Run(path+"/"+kind, func(t *testing.T) {
-				e := newEnv(t).setup()
+				e := newEnv(t, captureDefaultLogs).setup()
 				c := e.manual()
 				s, m := e.idleSession(c)
 				last := e.sequence(s.SessionId)
@@ -120,6 +120,7 @@ func TestLineLimit(t *testing.T) {
 }
 
 func TestLargeLinesAcrossCollectors(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	e.fake.SetOutputChunkSize(4 << 20)
 	guests := e.manual()
@@ -193,6 +194,7 @@ AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND 
 
 // The bounded form of an oversize bridge event is an ordinary event.
 func TestBoundedEvent(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"STREAM", "REPLAY"} {
 		t.Run(path, func(t *testing.T) {
 			e := newEnv(t).setup()
@@ -217,6 +219,7 @@ func TestBoundedEvent(t *testing.T) {
 }
 
 func TestPartialLastLine(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, m := e.idleSession(e.manual())
 	last, position := e.sequence(s.SessionId), e.position(s.SessionId)
@@ -232,11 +235,11 @@ func TestPartialLastLine(t *testing.T) {
 	e.eventually("the completed line", func() bool { return e.sequence(s.SessionId) == last+1 })
 }
 
-func TestEventLogFailure(t *testing.T) {
+func TestEventLogFailure(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	diagnostic := bridgeError(pb.BridgeErrorKind_BRIDGE_ERROR_KIND_EVENT_LOG_WRITE_FAILED)
 	for _, outstanding := range []bool{false, true} {
 		t.Run(fmt.Sprint(outstanding), func(t *testing.T) {
-			e := newEnv(t).setup()
+			e := newEnv(t, captureDefaultLogs).setup()
 			s, m := e.idleSession(e.manual())
 			last, position := e.sequence(s.SessionId), e.position(s.SessionId)
 			if outstanding {
@@ -272,6 +275,7 @@ func TestEventLogFailure(t *testing.T) {
 
 // The diagnostic can be the first line when the log of a new session fails.
 func TestEventLogFailureAtStart(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	c := e.manual()
 	s := e.create(alice, "hi")
@@ -325,6 +329,7 @@ func (w *watcher) count() int { w.mu.Lock(); defer w.mu.Unlock(); return len(w.e
 // One event reaches the log and stdout after the replay read and before the
 // attach. The bridge then stays idle.
 func TestEventBetweenReplayAndAttach(t *testing.T) {
+	t.Parallel()
 	for _, late := range []bool{true, false} {
 		t.Run(fmt.Sprint(late), func(t *testing.T) {
 			e := newEnv(t).setup()
@@ -381,6 +386,7 @@ func TestEventBetweenReplayAndAttach(t *testing.T) {
 }
 
 func TestTruncatedStream(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, m := e.idleSession(e.manual())
 	last := e.sequence(s.SessionId)
@@ -407,6 +413,7 @@ func TestTruncatedStream(t *testing.T) {
 }
 
 func TestSequenceGap(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, m := e.idleSession(e.manual())
 	last := e.sequence(s.SessionId)
@@ -432,6 +439,7 @@ func TestSequenceGap(t *testing.T) {
 }
 
 func TestRepeatedEventLogFailureDiagnosticsBackOff(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, m := e.idleSession(e.manual())
 	const minBackoff = 100 * time.Millisecond
@@ -469,6 +477,7 @@ func TestRepeatedEventLogFailureDiagnosticsBackOff(t *testing.T) {
 }
 
 func TestProtocolVersions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	c := e.manual()
 	s := e.create(alice, "hi")
@@ -496,6 +505,7 @@ func TestProtocolVersions(t *testing.T) {
 
 // A response without its event breaks only its own stream.
 func TestResponseWithoutEvent(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	c := e.manual()
 	s, m := e.idleSession(c)
@@ -517,6 +527,7 @@ func TestResponseWithoutEvent(t *testing.T) {
 
 // A response without its event confirms no attach.
 func TestResponseWithoutEventBeforeAttach(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, m := e.idleSession(e.manual())
 	last := e.sequence(s.SessionId)
@@ -543,6 +554,7 @@ func TestResponseWithoutEventBeforeAttach(t *testing.T) {
 // SandRun answers a bridge start with a response without its event. The
 // collector attaches to that exec instead of starting another one.
 func TestResponseWithoutEventAtStart(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	c := e.manual()
 	var once sync.Once
@@ -593,6 +605,7 @@ const (
 // The database rejects the write of the attach state while the session runs.
 // The collector waits longer each time and replays nothing.
 func TestAttachStateFailure(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, m := e.idleSession(e.manual())
 	last := e.sequence(s.SessionId)
@@ -630,6 +643,7 @@ func TestAttachStateFailure(t *testing.T) {
 // A commit can apply although its call failed. The first attach of a collector
 // that had nothing to recover then still recovers nothing.
 func TestAttachStateFailureAfterCommit(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, m := e.idleSession(e.manual())
 	last := e.sequence(s.SessionId)
@@ -653,6 +667,7 @@ func TestAttachStateFailureAfterCommit(t *testing.T) {
 // A database failure on a stored event keeps the collector, which attaches
 // again after the wait.
 func TestStoreFailure(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	s, m := e.idleSession(e.manual())
 	last, attaches, recoveries := e.sequence(s.SessionId), len(m.g.Attaches(m.x)), e.metric("collector_recoveries")
@@ -666,6 +681,7 @@ func TestStoreFailure(t *testing.T) {
 
 // An attach that finds its session ended or deleted ends the collector.
 func TestAttachStateOfEndedSession(t *testing.T) {
+	t.Parallel()
 	for name, change := range map[string]string{
 		"ENDED":   "UPDATE sessions SET state=10,end_reason=1,ended_at=now() WHERE session_id=$1",
 		"DELETED": "DELETE FROM sessions WHERE session_id=$1",

@@ -11,6 +11,7 @@ import (
 )
 
 func TestRevoke(t *testing.T) {
+	t.Parallel()
 	status := http.StatusOK
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/oidc/token/revocation" || r.FormValue("client_id") != "native" || r.FormValue("token") != "private-refresh" || r.FormValue("token_type_hint") != "refresh_token" {

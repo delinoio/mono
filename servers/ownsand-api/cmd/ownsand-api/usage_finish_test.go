@@ -38,6 +38,7 @@ func (f *fakeUsage) FlushUsageFinal(ctx context.Context) error {
 // TestFinishUsageFlushesAfterDrain checks that the final flush runs after a
 // successful drain and the shutdown reports no error.
 func TestFinishUsageFlushesAfterDrain(t *testing.T) {
+	t.Parallel()
 	f := &fakeUsage{drain: func(context.Context) error { return nil }}
 	var logs bytes.Buffer
 	if err := finishUsage(f, slog.New(slog.NewJSONHandler(&logs, nil)), time.Second, time.Second); err != nil {
@@ -55,6 +56,7 @@ func TestFinishUsageFlushesAfterDrain(t *testing.T) {
 // completes ends within its bound, is logged and returned as an error, and
 // that the final flush still runs.
 func TestFinishUsageBoundedWhenHandlerNeverExits(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const drainTimeout = 50 * time.Millisecond
 		start := time.Now()
@@ -100,6 +102,7 @@ func TestFinishUsageBoundedWhenHandlerNeverExits(t *testing.T) {
 }
 
 func TestFinishUsageReturnsFinalFlushError(t *testing.T) {
+	t.Parallel()
 	drainErr := errors.New("requests still running")
 	flushErr := errors.New("failed to write usage counters")
 	tests := []struct {

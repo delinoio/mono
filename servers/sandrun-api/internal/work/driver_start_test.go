@@ -15,7 +15,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 )
 
-func TestSaveStartResultCancelsRetry(t *testing.T) {
+func TestSaveStartResultCancelsRetry(t *testing.T) { //nolint:paralleltest // Not parallel: newClosedPool changes the process environment.
 	// A closed pool fails the write without connecting to PostgreSQL.
 	pool := newClosedPool(t)
 

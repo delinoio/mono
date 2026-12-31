@@ -100,7 +100,7 @@ func TestWriteFileBeforeWriteFailureKeepsOldContent(t *testing.T) {
 	}
 }
 
-func TestWriteFileSyncsOnlyWhenRequested(t *testing.T) {
+func TestWriteFileSyncsOnlyWhenRequested(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: it replaces the package-level syncFile seam.
 	orig := syncFile
 	t.Cleanup(func() { syncFile = orig })
@@ -121,7 +121,7 @@ func TestWriteFileSyncsOnlyWhenRequested(t *testing.T) {
 	}
 }
 
-func TestWriteFileSyncFailureRemovesTemporaryFile(t *testing.T) {
+func TestWriteFileSyncFailureRemovesTemporaryFile(t *testing.T) { //nolint:paralleltest // Not parallel: see below.
 	// Not parallel: it replaces the package-level syncFile seam.
 	orig := syncFile
 	t.Cleanup(func() { syncFile = orig })
@@ -894,7 +894,7 @@ func TestWriteFileTempPathContenderThroughAliasLeavesOwnerFilesUntouched(t *test
 // complete content.
 //
 // Not parallel: it replaces the package-level afterAcquireTempPath seam.
-func TestWriteFileTempPathRejectsAliasClaimedBeforeOwnerOpensStage(t *testing.T) {
+func TestWriteFileTempPathRejectsAliasClaimedBeforeOwnerOpensStage(t *testing.T) { //nolint:paralleltest // Not parallel: see above.
 	dir := t.TempDir()
 	pathA := filepath.Join(dir, "a")
 	pathB := filepath.Join(dir, "b")
@@ -1356,6 +1356,7 @@ func TestReplaceWithRetryFirstAttemptRunsAfterLateContextCheck(t *testing.T) {
 // second name of the same file (a hard link) must not let a contender open
 // and truncate the file that the owner has published.
 func TestWriteFileTempPathRejectsAliasWhileOwnerObservesPublication(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	pathA := filepath.Join(dir, "a")
 	pathB := filepath.Join(dir, "b")

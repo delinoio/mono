@@ -14,6 +14,7 @@ import {
   WorkflowService,
   type Attempt,
   type GetRunResponse,
+  type Run,
   type Step,
   type Workflow,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
@@ -181,8 +182,11 @@ export function Runs({
         )}
         {runId ? (
           <Timeline key={runId} runId={runId} visible={visible} />
+        ) : list.isPending ? (
+          <p role="status">{t("loading")}</p>
         ) : (
-          <p role="status">{t(list.isPending ? "loading" : "noRuns")}</p>
+          // A failed read has no result, so it is not an empty result.
+          list.isSuccess && <p role="status">{t("noRuns")}</p>
         )}
       </div>
     </div>
@@ -298,6 +302,45 @@ interface Controls {
   status: Status;
 }
 
+function stepAlertKey(step: Step) {
+  return `step:${step.stepId}`;
+}
+
+function attemptAlertKey(step: Step, index: number) {
+  return `attempt:${step.stepId}:${index}`;
+}
+
+// A failure can appear on the run, its step and its attempt with the same
+// message. Claim the first occurrence so only one live alert announces it.
+function alertOwners(run: Run) {
+  const seen = new Set<string>();
+  const owners = new Set<string>();
+  const claim = (key: string, error: string) => {
+    if (!error || seen.has(error)) return;
+    seen.add(error);
+    owners.add(key);
+  };
+  claim("run", run.error);
+  const visit = (node: Branch) => {
+    claim(stepAlertKey(node.step), node.step.error);
+    node.step.attempts.forEach((attempt, i) =>
+      claim(attemptAlertKey(node.step, i), attempt.error),
+    );
+    node.children.forEach(visit);
+  };
+  for (const node of stepTree(run.steps)) visit(node);
+  return owners;
+}
+
+function Failure({ error, announce }: { error?: string; announce: boolean }) {
+  if (!error) return null;
+  return announce ? (
+    <p role="alert">{error}</p>
+  ) : (
+    <p className="field-error">{error}</p>
+  );
+}
+
 export function Timeline({
   runId,
   visible = true,
@@ -353,6 +396,7 @@ export function Timeline({
     pending: action.isPending,
     status: run.status,
   };
+  const alerts = alertOwners(run);
   return (
     <section className="stack timeline">
       <div className="row spread">
@@ -399,8 +443,8 @@ export function Timeline({
         <code>{run.runId}</code> · <DateTime value={run.createdAt} />
       </small>
       <Problem error={query.error ?? action.error} />
-      {run.error && <p role="alert">{run.error}</p>}
-      <Steps steps={run.steps} controls={controls} />
+      <Failure error={run.error} announce={alerts.has("run")} />
+      <Steps steps={run.steps} controls={controls} alerts={alerts} />
       {run.outputJson && (
         <>
           <h3>{t("result")}</h3>
@@ -429,31 +473,58 @@ export function stepTree(steps: Step[]) {
   return roots;
 }
 
-function Steps({ steps, controls }: { steps: Step[]; controls: Controls }) {
-  return <Branches nodes={stepTree(steps)} controls={controls} />;
+function Steps({
+  steps,
+  controls,
+  alerts,
+}: {
+  steps: Step[];
+  controls: Controls;
+  alerts: Set<string>;
+}) {
+  return (
+    <Branches nodes={stepTree(steps)} controls={controls} alerts={alerts} />
+  );
 }
 
 function Branches({
   nodes,
   controls,
+  alerts,
 }: {
   nodes: Branch[];
   controls: Controls;
+  alerts: Set<string>;
 }) {
   const { t } = useI18n();
   const groups: Branch[][] = [];
+  const byGroup = new Map<string, Branch[]>();
   for (const node of nodes) {
-    const last = groups.at(-1);
-    if (last && node.step.groupId && last[0].step.groupId === node.step.groupId)
-      last.push(node);
-    else groups.push([node]);
+    const { groupId } = node.step;
+    if (groupId) {
+      const existing = byGroup.get(groupId);
+      if (existing) {
+        existing.push(node);
+        continue;
+      }
+      const group = [node];
+      byGroup.set(groupId, group);
+      groups.push(group);
+    } else {
+      groups.push([node]);
+    }
   }
   return (
     <ol className="steps">
       {groups.map((group) => {
         const first = group[0].step;
         const content = group.map((node) => (
-          <StepItem key={node.step.stepId} node={node} controls={controls} />
+          <StepItem
+            key={node.step.stepId}
+            node={node}
+            controls={controls}
+            alerts={alerts}
+          />
         ));
         return (
           <li key={first.stepId}>
@@ -474,7 +545,15 @@ function Branches({
   );
 }
 
-function StepItem({ node, controls }: { node: Branch; controls: Controls }) {
+function StepItem({
+  node,
+  controls,
+  alerts,
+}: {
+  node: Branch;
+  controls: Controls;
+  alerts: Set<string>;
+}) {
   const { t, lang } = useI18n();
   const { step, index, children } = node;
   const kind = kinds[step.kind] ?? "unknown";
@@ -494,7 +573,10 @@ function StepItem({ node, controls }: { node: Branch; controls: Controls }) {
         </summary>
         <div className="stack compact">
           {step.payloadJson && <Output json={step.payloadJson} />}
-          {step.error && <p role="alert">{step.error}</p>}
+          <Failure
+            error={step.error}
+            announce={alerts.has(stepAlertKey(step))}
+          />
           {step.wakeAt && (
             <small>
               {t("wake")} <DateTime value={step.wakeAt} />
@@ -507,6 +589,7 @@ function StepItem({ node, controls }: { node: Branch; controls: Controls }) {
               index={i + 1}
               step={step}
               organizationId={controls.organizationId}
+              announce={alerts.has(attemptAlertKey(step, i))}
             />
           ))}
           {step.resultJson && <Output json={step.resultJson} />}
@@ -575,7 +658,7 @@ function StepItem({ node, controls }: { node: Branch; controls: Controls }) {
           <summary>
             {t("children")} · {children.length.toLocaleString(lang)}
           </summary>
-          <Branches nodes={children} controls={controls} />
+          <Branches nodes={children} controls={controls} alerts={alerts} />
         </details>
       )}
     </article>
@@ -587,11 +670,13 @@ function AttemptRow({
   attempt,
   index,
   organizationId,
+  announce,
 }: {
   step: Step;
   attempt: Attempt;
   index: number;
   organizationId: string;
+  announce: boolean;
 }) {
   const { t, lang } = useI18n();
   const duration = attempt.startedAt
@@ -641,7 +726,7 @@ function AttemptRow({
         ) : (
           <code>{attempt.sessionId}</code>
         ))}
-      {attempt.error && <p role="alert">{attempt.error}</p>}
+      <Failure error={attempt.error} announce={announce} />
       {attempt.outputJson && attempt.outputJson !== step.resultJson && (
         <Output json={attempt.outputJson} />
       )}

@@ -16,6 +16,7 @@ import (
 )
 
 func TestSnapshotDirectoriesFlushedBeforeRecord(t *testing.T) {
+	t.Parallel()
 	f := newImportFixtureWithSource(t, nil, nil, func(root string) {
 		dir := filepath.Join(root, "subdir")
 		if err := os.Mkdir(dir, 0o750); err != nil {
@@ -92,6 +93,7 @@ func TestSnapshotDirectoriesFlushedBeforeRecord(t *testing.T) {
 }
 
 func TestImportSnapshotFlushFailureCleansContent(t *testing.T) {
+	t.Parallel()
 	f := newImportFixture(t, nil)
 	a := f.h.agent
 	for _, tc := range []struct {

@@ -8,6 +8,7 @@ import (
 )
 
 func TestClientAddress(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ peer, forwarded, want string }{
 		{"203.0.113.9:1234", "", "203.0.113.9"},
 		// A direct client cannot choose its address.
@@ -30,6 +31,7 @@ func TestClientAddress(t *testing.T) {
 }
 
 func TestPages(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[int32]int{0: 50, 1: 1, 200: 200, 201: 200} {
 		if n, err := pageSize(in); err != nil || n != want {
 			t.Fatal(in, n, err)

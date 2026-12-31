@@ -70,6 +70,7 @@ func (f *preflightFixture) requireRefused(t *testing.T, id string, cmd *ownsandv
 // TestImportRefusesOutOfRangePartSizes checks that part sizes whose total or
 // doubled total leaves int64 never pass the free-disk check.
 func TestImportRefusesOutOfRangePartSizes(t *testing.T) {
+	t.Parallel()
 	f := newPreflightFixture(t)
 	for _, tc := range []struct {
 		name    string
@@ -102,6 +103,7 @@ func TestImportRefusesOutOfRangePartSizes(t *testing.T) {
 // TestImportNeedsTwiceTheSnapshotSize checks the threshold of the free-disk
 // check for a representable total.
 func TestImportNeedsTwiceTheSnapshotSize(t *testing.T) {
+	t.Parallel()
 	f := newPreflightFixture(t)
 	var total int64
 	for _, p := range f.parts {

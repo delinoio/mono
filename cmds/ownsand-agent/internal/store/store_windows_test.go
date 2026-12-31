@@ -193,6 +193,7 @@ func hasInheritedSID(aces []aceInfo, sid *windows.SID) bool {
 // A fresh state directory is protected, and the files that the store
 // creates later inherit the two entries.
 func TestOpenRestrictsStateDirACL(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	dir := filepath.Join(t.TempDir(), "state")
 	s, err := Open(dir)
@@ -241,6 +242,7 @@ func TestOpenRestrictsStateDirACL(t *testing.T) {
 // another account on a child. The Hyper-V group's inheritable grant is
 // removed, and a service log that another process holds open stays deletable.
 func TestOpenCorrectsExistingStateDirACL(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	// The ACL of the temporary directory differs between machines, so the
 	// parent gets an unwanted inheritable grant that the state directory
@@ -401,6 +403,7 @@ func openForRead(t *testing.T, path string) error {
 // entry. The test trusts the test user in addition to SYSTEM and
 // Administrators, so it needs no elevation.
 func TestResetChildrenRepairsEmptyDACL(t *testing.T) {
+	t.Parallel()
 	user, _, err := processIdentity()
 	if err != nil {
 		t.Fatal(err)
@@ -473,6 +476,7 @@ func TestResetChildrenRepairsEmptyDACL(t *testing.T) {
 // The open for an empty DACL does not apply to an entry that denies access
 // through its entries.
 func TestResetChildKeepsAccessDeniedForOtherDACL(t *testing.T) {
+	t.Parallel()
 	user, _, err := processIdentity()
 	if err != nil {
 		t.Fatal(err)
@@ -515,6 +519,7 @@ func TestResetChildKeepsAccessDeniedForOtherDACL(t *testing.T) {
 // root that is already compliant, and another child keeps its allowed explicit
 // entry.
 func TestOpenRepairsEmptyChildDACL(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	dir := filepath.Join(t.TempDir(), "state")
 	s, err := Open(dir)
@@ -563,6 +568,7 @@ func TestOpenRepairsEmptyChildDACL(t *testing.T) {
 // Wiping the local data recreates the subdirectories with the inherited
 // entries.
 func TestWipeLocalDataKeepsACL(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	s, err := Open(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
@@ -592,6 +598,7 @@ func TestWipeLocalDataKeepsACL(t *testing.T) {
 }
 
 func TestOwnerAllowed(t *testing.T) {
+	t.Parallel()
 	p, err := loadPrincipals()
 	if err != nil {
 		t.Fatal(err)
@@ -619,6 +626,7 @@ func TestOwnerAllowed(t *testing.T) {
 }
 
 func TestOpenKeepsPerVMEntriesAndDropsGroupWrite(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	dir := filepath.Join(t.TempDir(), "state")
 	st, err := Open(dir)
@@ -698,6 +706,7 @@ func TestOpenKeepsPerVMEntriesAndDropsGroupWrite(t *testing.T) {
 }
 
 func TestVMWorkerACERetention(t *testing.T) {
+	t.Parallel()
 	p, err := newPrincipals(nil, false)
 	if err != nil {
 		t.Fatal(err)
@@ -737,6 +746,7 @@ func TestVMWorkerACERetention(t *testing.T) {
 // its temporary directories), and no process gets that allowance for another
 // account or without elevation.
 func TestPrincipalsProcessUserOwner(t *testing.T) {
+	t.Parallel()
 	user := wellKnown(t, windows.WinBuiltinGuestsSid) // stands for the process user
 	other := wellKnown(t, windows.WinBuiltinUsersSid) // stands for another account
 	for _, tc := range []struct {
@@ -785,6 +795,7 @@ func TestPrincipalsProcessUserOwner(t *testing.T) {
 // the process is treated as elevated: the check reads the real owner of a
 // real directory with the real process user.
 func TestCheckOwnerProcessUser(t *testing.T) {
+	t.Parallel()
 	user, _, err := processIdentity()
 	if err != nil {
 		t.Fatal(err)
@@ -832,6 +843,7 @@ func TestCheckOwnerProcessUser(t *testing.T) {
 // Open fails closed, with a message that names the owner, when the owner of
 // the state directory is not trusted.
 func TestCheckOwnerRejectsUntrustedOwner(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
@@ -882,6 +894,7 @@ const shareReadWrite = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE
 // after it observes the first failed rename of the writer, so no sleep decides
 // whether the writer needs a retry: a writer limited to one attempt fails it.
 func TestWriteFileAtomicRetriesWhileReaderHoldsFile(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "status.json")
 	if err := WriteFileAtomic(path, []byte("old report"), 0o600); err != nil {
 		t.Fatal(err)
@@ -926,6 +939,7 @@ func TestWriteFileAtomicRetriesWhileReaderHoldsFile(t *testing.T) {
 // observes the writer's rename attempts, so a writer that gives up after one
 // attempt fails it, not only a writer that never fails.
 func TestWriteFileAtomicGivesUpOnStuckReader(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "status.json")
 	if err := WriteFileAtomic(path, []byte("old report"), 0o600); err != nil {
@@ -975,6 +989,7 @@ func TestWriteFileAtomicGivesUpOnStuckReader(t *testing.T) {
 // The status command uses a separate Store from the writer. The test only
 // needs a writable directory, so it also runs without elevation.
 func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
+	t.Parallel()
 	// The writer below publishes 300 reports back to back. A reader that
 	// rechecks under the shared lock polls LockFileEx with
 	// LOCKFILE_FAIL_IMMEDIATELY, which grants no fairness: the writer can take
@@ -1154,6 +1169,7 @@ func securityDescriptorString(t *testing.T, path string) string {
 }
 
 func TestWindowsStateRejectsRootJunction(t *testing.T) {
+	t.Parallel()
 	target := t.TempDir()
 	sentinel := filepath.Join(target, IdentityFile)
 	if err := os.WriteFile(sentinel, []byte("fixture"), 0o600); err != nil {
@@ -1190,6 +1206,7 @@ func TestWindowsStateRejectsRootJunction(t *testing.T) {
 }
 
 func TestWindowsStateRejectsUntrustedRootOwner(t *testing.T) {
+	t.Parallel()
 	user, elevated, err := processIdentity()
 	if err != nil {
 		t.Fatal(err)
@@ -1217,10 +1234,12 @@ func TestWindowsStateRejectsUntrustedRootOwner(t *testing.T) {
 }
 
 func TestWindowsStateRejectsFixedDirectoryJunctionBeforeOpen(t *testing.T) {
+	t.Parallel()
 	testFixedDirectoryJunctions(t, false)
 }
 
 func TestOpenRejectsFixedSubdirectoryJunction(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	testFixedDirectoryJunctions(t, true)
 }
@@ -1260,6 +1279,7 @@ func testFixedDirectoryJunctions(t *testing.T, fullOpen bool) {
 }
 
 func TestWindowsStateChecksDeepJunctionOwner(t *testing.T) {
+	t.Parallel()
 	root, target := t.TempDir(), t.TempDir()
 	content := filepath.Join(root, SnapshotsDir, "record", "content")
 	if err := os.MkdirAll(content, 0o700); err != nil {
@@ -1352,6 +1372,7 @@ func checkJunction(path string) error {
 }
 
 func TestOpenKeepsTrustedDeepJunction(t *testing.T) {
+	t.Parallel()
 	requireTrustedProcess(t)
 	root, target := t.TempDir(), t.TempDir()
 	if _, err := Open(root); err != nil {
@@ -1382,6 +1403,7 @@ func TestOpenKeepsTrustedDeepJunction(t *testing.T) {
 }
 
 func TestOpenEnrollmentLockAcquiresRegularFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	release, err := acquireEnrollmentLock(t.Context(), root, lockfile.Exclusive)
 	if err != nil {
@@ -1397,6 +1419,7 @@ func TestOpenEnrollmentLockAcquiresRegularFile(t *testing.T) {
 }
 
 func TestOpenEnrollmentLockRejectsReparsePoint(t *testing.T) {
+	t.Parallel()
 	root, target := t.TempDir(), t.TempDir()
 	path := filepath.Join(root, EnrollmentLockFile)
 	junction(t, path, target)
@@ -1413,6 +1436,7 @@ func TestOpenEnrollmentLockRejectsReparsePoint(t *testing.T) {
 }
 
 func TestOpenEnrollmentLockRejectsFileSymlink(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, EnrollmentLockFile)
 	target := filepath.Join(t.TempDir(), "fixture")
@@ -1434,6 +1458,7 @@ func TestOpenEnrollmentLockRejectsFileSymlink(t *testing.T) {
 }
 
 func TestOpenEnrollmentLockRejectsHardLink(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	target := filepath.Join(t.TempDir(), "fixture")
 	if err := os.WriteFile(target, []byte("fixture"), 0o600); err != nil {
@@ -1457,6 +1482,7 @@ func TestOpenEnrollmentLockRejectsHardLink(t *testing.T) {
 }
 
 func TestIsVolumeRootPath(t *testing.T) {
+	t.Parallel()
 	const guid = `\\?\Volume{00000000-0000-0000-0000-000000000000}`
 	for path, want := range map[string]bool{
 		`C:\`:                           true,
@@ -1487,6 +1513,7 @@ func TestIsVolumeRootPath(t *testing.T) {
 // The handle check catches the forms of a volume root that the path check does
 // not see. It only reads attributes, so it is safe on the real system volume.
 func TestIsVolumeRootHandle(t *testing.T) {
+	t.Parallel()
 	drive := os.Getenv("SystemDrive")
 	name, err := windows.UTF16PtrFromString(drive)
 	if err != nil {
@@ -1551,6 +1578,7 @@ func substDrive(t *testing.T, dir string) string {
 }
 
 func TestWindowsStateRejectsVolumeRoot(t *testing.T) {
+	t.Parallel()
 	target := t.TempDir()
 	sentinel := filepath.Join(target, IdentityFile)
 	if err := os.WriteFile(sentinel, []byte("fixture"), 0o600); err != nil {

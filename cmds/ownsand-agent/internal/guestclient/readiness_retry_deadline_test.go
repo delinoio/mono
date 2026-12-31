@@ -15,6 +15,7 @@ import (
 )
 
 func TestWaitReadyChecksDeadlineAfterRetryWait(t *testing.T) {
+	t.Parallel()
 	const interval = 100 * time.Millisecond
 	for _, tc := range []struct {
 		name      string

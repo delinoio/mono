@@ -10,6 +10,7 @@ import (
 )
 
 func TestVirtualizationEntitlementPlist(t *testing.T) {
+	t.Parallel()
 	const key = "<key>com.apple.security.virtualization</key>"
 	for _, tc := range []struct {
 		name, body string
@@ -36,6 +37,7 @@ func TestVirtualizationEntitlementPlist(t *testing.T) {
 }
 
 func TestInspectVirtualizationEntitlementFailed(t *testing.T) {
+	t.Parallel()
 	enabled, detail := inspectVirtualizationEntitlement(t.Context(), filepath.Join(t.TempDir(), "missing"))
 	if enabled || detail != "cannot inspect the signed entitlements of the agent executable" {
 		t.Fatalf("enabled = %t, detail = %q; want inspection failure", enabled, detail)

@@ -75,6 +75,7 @@ func requireErrCode(t *testing.T, err error, code ownsandv1.ErrorCode, what stri
 // snapshot unusable but in the state report, and that a repeated delete in
 // the same process removes the remaining directory and the entry.
 func TestDeleteSnapshotRemovalFailureKeepsEntryAndRetries(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	snapID := newReadySnapshot(t, e)
 	unblock := blockSnapshotRemoval(t, e, snapID)
@@ -117,6 +118,7 @@ func TestDeleteSnapshotRemovalFailureKeepsEntryAndRetries(t *testing.T) {
 // removal after the last reader ended keeps the snapshot unavailable and in
 // the next state report, and that a resent delete completes it.
 func TestSnapshotRemovalFailureAfterLastReaderStaysReported(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	snapID := newReadySnapshot(t, e)
 	unblock := blockSnapshotRemoval(t, e, snapID)
@@ -152,6 +154,7 @@ func TestSnapshotRemovalFailureAfterLastReaderStaysReported(t *testing.T) {
 // TestSuccessfulRemovalAfterLastReaderDropsEntry checks that the release path
 // drops the entry from the reports when the removal succeeds.
 func TestSuccessfulRemovalAfterLastReaderDropsEntry(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	snapID := newReadySnapshot(t, e)
 	_, release, _ := e.m.AcquireSnapshot(snapID)
@@ -174,6 +177,7 @@ func TestSuccessfulRemovalAfterLastReaderDropsEntry(t *testing.T) {
 // removal while it holds snap.removeMu, and that the stale cleanup never
 // reaches the file removal at all.
 func TestConcurrentSnapshotRemovalNeverDeletesReplacement(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	snapID := newReadySnapshot(t, e)
 	e.m.mu.Lock()
@@ -250,6 +254,7 @@ func TestConcurrentSnapshotRemovalNeverDeletesReplacement(t *testing.T) {
 // completes the removal of a marked copy, and fails while the removal fails
 // or a reader still uses the copy.
 func TestPrepareSnapshotImportFinishesRemoval(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	snapID := newReadySnapshot(t, e)
 	if err := e.m.PrepareSnapshotImport("00000000-0000-7000-8000-000000000000"); err != nil {

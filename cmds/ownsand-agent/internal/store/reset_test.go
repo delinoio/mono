@@ -58,7 +58,7 @@ func requireOnlyEnrollmentLock(t *testing.T, dir string) {
 
 // A failed identity deletion keeps agent.json with the confirmed record and
 // still deletes the other entries. The next call finishes the removal.
-func TestFinishRemovalKeepsConfirmedRecordWhenIdentityDeletionFails(t *testing.T) {
+func TestFinishRemovalKeepsConfirmedRecordWhenIdentityDeletionFails(t *testing.T) { //nolint:paralleltest // Not parallel: replaces store.removeAll.
 	st, dir := confirmedRemovalFixture(t)
 	identityPath := filepath.Join(dir, IdentityFile)
 	restore := SetRemoveAllForTest(func(path string) error {
@@ -95,6 +95,7 @@ func TestFinishRemovalKeepsConfirmedRecordWhenIdentityDeletionFails(t *testing.T
 // A restart after the identity was deleted and before the record was cleared
 // finishes locally.
 func TestFinishConfirmedRemovalWithoutIdentity(t *testing.T) {
+	t.Parallel()
 	st, dir := confirmedRemovalFixture(t)
 	if err := st.DeleteIdentity(); err != nil {
 		t.Fatal(err)
@@ -112,6 +113,7 @@ func TestFinishConfirmedRemovalWithoutIdentity(t *testing.T) {
 // Records without the confirmation, including the earlier agent versions'
 // notice_received and cleanup_done record, keep the confirmation retry.
 func TestFinishConfirmedRemovalIgnoresUnconfirmedRecords(t *testing.T) {
+	t.Parallel()
 	st, dir := confirmedRemovalFixture(t)
 	if _, err := st.UpdateAgent(func(a *AgentState) error {
 		a.Removal = RemovalRecord{NoticeReceived: true, CleanupDone: true}
@@ -133,6 +135,7 @@ func TestFinishConfirmedRemovalIgnoresUnconfirmedRecords(t *testing.T) {
 // The final cleanup waits for the enrollment lock, so it cannot delete an
 // identity that a concurrent enrollment writes while it holds the lock.
 func TestFinishConfirmedRemovalWaitsForEnrollmentLock(t *testing.T) {
+	t.Parallel()
 	st, dir := confirmedRemovalFixture(t)
 	unlock, err := st.LockEnrollment(context.Background())
 	if err != nil {
@@ -157,6 +160,7 @@ func TestFinishConfirmedRemovalWaitsForEnrollmentLock(t *testing.T) {
 // an enrollment that replaces the record while the cleanup waits keeps its
 // identity and agent record.
 func TestFinishConfirmedRemovalRechecksRecordAfterLockWait(t *testing.T) {
+	t.Parallel()
 	st, dir := confirmedRemovalFixture(t)
 	unlock, err := st.LockEnrollment(context.Background())
 	if err != nil {
@@ -217,7 +221,7 @@ func TestFinishConfirmedRemovalRechecksRecordAfterLockWait(t *testing.T) {
 
 // Standalone reset keeps its best-effort deletion of every entry, including
 // agent.json, when one entry fails, and reports the failure.
-func TestResetDeletesConfirmedRecordWhenAnotherEntryFails(t *testing.T) {
+func TestResetDeletesConfirmedRecordWhenAnotherEntryFails(t *testing.T) { //nolint:paralleltest // Not parallel: replaces store.removeAll.
 	st, dir := confirmedRemovalFixture(t)
 	log := filepath.Join(dir, "agent.log")
 	t.Cleanup(SetRemoveAllForTest(func(path string) error {
@@ -241,6 +245,7 @@ func TestResetDeletesConfirmedRecordWhenAnotherEntryFails(t *testing.T) {
 // (and, on Windows, status.lock), and the final deletion removes both again so
 // that only the enrollment lock file stays.
 func TestFinishRemovalDeletesStatusWrittenAfterWipe(t *testing.T) {
+	t.Parallel()
 	st, dir := confirmedRemovalFixture(t)
 	if err := st.SaveStatus("before the wipe"); err != nil {
 		t.Fatal(err)
@@ -309,7 +314,7 @@ func recordCaseVariant(t *testing.T, dir string) (variant string, emulated bool)
 // The record can be stored as Agent.json on a case-insensitive volume while
 // the canonical lookup still resolves to it. A failed deletion of another
 // entry must leave that record, and a retry deletes it last.
-func TestFinishRemovalKeepsCaseVariantRecordWhenAnotherEntryFails(t *testing.T) {
+func TestFinishRemovalKeepsCaseVariantRecordWhenAnotherEntryFails(t *testing.T) { //nolint:paralleltest // Not parallel: replaces readStateDir.
 	st, dir := confirmedRemovalFixture(t)
 	variant, emulated := recordCaseVariant(t, dir)
 	identityPath := filepath.Join(dir, IdentityFile)
@@ -373,6 +378,7 @@ func TestFinishRemovalKeepsCaseVariantRecordWhenAnotherEntryFails(t *testing.T) 
 // final deletion removes it like any other entry and keeps only agent.json
 // until the last step.
 func TestFinishRemovalDeletesDistinctCaseVariantOfRecord(t *testing.T) {
+	t.Parallel()
 	_, dir := confirmedRemovalFixture(t)
 	variant := filepath.Join(dir, "Agent.json")
 	if err := os.WriteFile(variant, []byte("{}"), 0o600); err != nil {

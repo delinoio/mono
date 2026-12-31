@@ -21,6 +21,7 @@ func randomKey(t *testing.T) []byte {
 }
 
 func TestSealOpenRoundTrip(t *testing.T) {
+	t.Parallel()
 	k, err := GenerateKey("k1")
 	if err != nil {
 		t.Fatal(err)
@@ -64,12 +65,14 @@ func TestSealOpenRoundTrip(t *testing.T) {
 }
 
 func TestAssociatedDataSeparatesParts(t *testing.T) {
+	t.Parallel()
 	if bytes.Equal(AssociatedData("a", "bc"), AssociatedData("ab", "c")) {
 		t.Fatal("associated data parts are ambiguous")
 	}
 }
 
 func TestKeyRotation(t *testing.T) {
+	t.Parallel()
 	old, _ := GenerateKey("2026-01")
 	next, _ := GenerateKey("2026-06")
 	ad := AssociatedData("agent_integration", "i-1", "environment_key")
@@ -117,6 +120,7 @@ func TestKeyRotation(t *testing.T) {
 }
 
 func TestSameKeyIDWithOtherMaterialFails(t *testing.T) {
+	t.Parallel()
 	a, _ := GenerateKey("k")
 	b, _ := GenerateKey("k")
 	ra, _ := NewKeyring(a)
@@ -128,6 +132,7 @@ func TestSameKeyIDWithOtherMaterialFails(t *testing.T) {
 }
 
 func TestParseKeys(t *testing.T) {
+	t.Parallel()
 	k1, k2 := randomKey(t), randomKey(t)
 	value := " new:" + base64.StdEncoding.EncodeToString(k1) + " , old:" + base64.RawURLEncoding.EncodeToString(k2) + ","
 	ring, err := ParseKeys(value)
@@ -284,6 +289,7 @@ func TestParseKeysErrorsOmitEntryFields(t *testing.T) {
 }
 
 func TestEnvelope(t *testing.T) {
+	t.Parallel()
 	k, _ := GenerateKey("k1")
 	ring, _ := NewKeyring(k)
 	s, _ := ring.Seal([]byte("v"), nil)
@@ -310,6 +316,7 @@ func TestEnvelope(t *testing.T) {
 }
 
 func TestDerive(t *testing.T) {
+	t.Parallel()
 	k1, _ := GenerateKey("k1")
 	k2, _ := GenerateKey("k2")
 	a, _ := NewKeyring(k1)

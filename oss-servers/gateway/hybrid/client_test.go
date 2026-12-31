@@ -44,7 +44,7 @@ func (deliveryLoggingPeer) Deliver(_ context.Context, req *connect.Request[v1.Hy
 	}), nil
 }
 
-func TestHybridDeliveryLogs(t *testing.T) {
+func TestHybridDeliveryLogs(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	var output bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
@@ -217,6 +217,7 @@ func fixture(t *testing.T, now *time.Time) (*Client, *peer) {
 }
 
 func TestExpiryAndRecovery(t *testing.T) {
+	t.Parallel()
 	now := epoch
 	c, p := fixture(t, &now)
 	var s State
@@ -271,6 +272,7 @@ func TestExpiryAndRecovery(t *testing.T) {
 }
 
 func TestFlushWaitsToSealUsageHour(t *testing.T) {
+	t.Parallel()
 	for _, skew := range []time.Duration{30 * time.Second, 5*time.Minute - time.Second} {
 		t.Run(skew.String(), func(t *testing.T) {
 			var now time.Time
@@ -323,6 +325,7 @@ func TestFlushWaitsToSealUsageHour(t *testing.T) {
 }
 
 func TestRestartBackoffAndReplay(t *testing.T) {
+	t.Parallel()
 	now := epoch
 	c, p := fixture(t, &now)
 	p.loseReceipt = true
@@ -390,6 +393,7 @@ func TestRestartBackoffAndReplay(t *testing.T) {
 }
 
 func TestFlushDropsDisabledWebhookDeliveries(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		lastReport time.Time
@@ -439,6 +443,7 @@ func TestFlushDropsDisabledWebhookDeliveries(t *testing.T) {
 }
 
 func TestFlushKeepsConfiguredWebhookDeliveryReplayable(t *testing.T) {
+	t.Parallel()
 	now := epoch
 	c, p := fixture(t, &now)
 	held := Delivery{ID: "held-webhook", Webhook: true, Status: &Report{}, Attempts: c.cfg.MaxAttempts, Held: true}
@@ -464,6 +469,7 @@ func TestFlushKeepsConfiguredWebhookDeliveryReplayable(t *testing.T) {
 }
 
 func TestLeaseAndOverflow(t *testing.T) {
+	t.Parallel()
 	var s State
 	if s.Record(epoch, Usage{Input: -1}) != ErrUsage || s.Record(epoch, Usage{MicroUSD: math.MaxInt64}) != nil || s.Record(epoch, Usage{MicroUSD: 1}) != ErrUsage {
 		t.Fatal("invalid usage")
@@ -492,6 +498,7 @@ func TestLeaseAndOverflow(t *testing.T) {
 }
 
 func TestRequireExplicitSettings(t *testing.T) {
+	t.Parallel()
 	cfg := Config{Endpoint: "https://cloud.example", InstallationID: "test", Token: "installation-token", SigningKey: []byte(signing), MaxAttempts: 1, Validity: time.Second}
 	for _, change := range []func(*Config){
 		func(c *Config) { c.MaxAttempts = 0 },
@@ -510,6 +517,7 @@ func TestRequireExplicitSettings(t *testing.T) {
 }
 
 func TestConcurrentFlushAndInstallationBinding(t *testing.T) {
+	t.Parallel()
 	now := epoch
 	c, p := fixture(t, &now)
 	s := State{InstallationID: "other", Version: 1, LastSync: epoch, Expires: epoch.Add(time.Hour)}

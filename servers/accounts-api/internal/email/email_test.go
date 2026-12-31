@@ -24,6 +24,7 @@ import (
 )
 
 func TestInvitationMessage(t *testing.T) {
+	t.Parallel()
 	link := email.InvitationLink("https://accounts.delino.io/", "bai_abc-_123")
 	if link != "https://accounts.delino.io/billing/invitations/accept#token=bai_abc-_123" {
 		t.Fatalf("link = %q", link)
@@ -57,6 +58,7 @@ func TestInvitationMessage(t *testing.T) {
 }
 
 func TestResendSend(t *testing.T) {
+	t.Parallel()
 	type requestCapture struct {
 		method         string
 		idempotencyKey string
@@ -140,6 +142,7 @@ func TestResendSend(t *testing.T) {
 }
 
 func TestResendUnusableAcknowledgement(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -193,6 +196,7 @@ func TestResendUnusableAcknowledgement(t *testing.T) {
 // only the first JSON value, so each unconfirmed case below would otherwise
 // look like success.
 func TestResendAcknowledgementValidation(t *testing.T) {
+	t.Parallel()
 	const providerText = "provider-only-text"
 	for _, tc := range []struct {
 		name string
@@ -327,6 +331,7 @@ func TestResendAcknowledgementValidation(t *testing.T) {
 }
 
 func TestResendIdempotencyConflict(t *testing.T) {
+	t.Parallel()
 	const code = "invalid_idempotent_request"
 	for _, tc := range []struct {
 		name     string
@@ -373,6 +378,7 @@ func TestResendIdempotencyConflict(t *testing.T) {
 }
 
 func TestResendFailure(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnprocessableEntity)
@@ -394,6 +400,7 @@ func TestResendFailure(t *testing.T) {
 }
 
 func TestResendDoesNotRetryInvitationOnReusedConnection(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := io.Copy(io.Discard, r.Body); err != nil {
@@ -505,6 +512,7 @@ func (b *recordingBody) Read(p []byte) (int, error) {
 const maxBodyReadAttempts = 6
 
 func TestResendErrorKind(t *testing.T) {
+	t.Parallel()
 	const recipient = "b@example.com"
 	respond := func(status int, body string, header map[string]string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -875,6 +883,7 @@ func TestResendErrorKind(t *testing.T) {
 // headers reports the same network error kind, but it must not count as
 // coverage of a body-read timeout.
 func TestBodyReadRecorderRejectsHeaderTimeout(t *testing.T) {
+	t.Parallel()
 	block := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {

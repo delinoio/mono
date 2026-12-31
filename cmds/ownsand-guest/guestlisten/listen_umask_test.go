@@ -19,6 +19,7 @@ import (
 // a unix listener that binds under a umask which removes owner access from the
 // socket file, and that no other permission bit is added.
 func TestListenUnixOwnerCanConnectUnderUmask(t *testing.T) {
+	t.Parallel()
 	const childEnv = "OWNSAND_TEST_UNIX_SOCKET_UMASK"
 	if !isLockPermissionsChild(childEnv) {
 		// Isolate the process-wide umask changes from other tests (see

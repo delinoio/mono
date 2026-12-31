@@ -90,6 +90,7 @@ func copyFileForTest(src, dst string) error {
 // must wait for the clone, so the first copy holds only the old generation
 // and a later copy holds only the new one.
 func TestCloneMacOSImageKeepsOneGenerationDuringPublication(t *testing.T) {
+	t.Parallel()
 	testCloneMacOSImageKeepsOneGeneration(t, copyFileForTest)
 }
 

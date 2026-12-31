@@ -27,6 +27,7 @@ func (c cancelAtCommit) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.
 func (cancelAtCommit) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestInTxCancellation(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

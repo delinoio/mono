@@ -41,6 +41,7 @@ func (d *dismountRecorder) run(ctx context.Context, script string, env ...string
 // The build dismounts once after the image is applied with the build context
 // and defers a second dismount with a background context.
 func TestMountedISOFailedExplicitDismountIsRetriedByDeferred(t *testing.T) {
+	t.Parallel()
 	rec := &dismountRecorder{results: []error{errors.New("detach failed")}}
 	m := &mountedISO{path: `C:\iso\win.iso`, ours: true, run: rec.run}
 	var buf bytes.Buffer
@@ -77,6 +78,7 @@ func TestMountedISOFailedExplicitDismountIsRetriedByDeferred(t *testing.T) {
 }
 
 func TestMountedISOSuccessfulExplicitDismountLeavesDeferredIdle(t *testing.T) {
+	t.Parallel()
 	rec := &dismountRecorder{}
 	m := &mountedISO{path: "x.iso", ours: true, run: rec.run}
 	var buf bytes.Buffer
@@ -92,6 +94,7 @@ func TestMountedISOSuccessfulExplicitDismountLeavesDeferredIdle(t *testing.T) {
 }
 
 func TestMountedISOCanceledDismountKeepsOurs(t *testing.T) {
+	t.Parallel()
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 	m := &mountedISO{path: "x.iso", ours: true}
@@ -118,6 +121,7 @@ func TestMountedISOCanceledDismountKeepsOurs(t *testing.T) {
 }
 
 func TestMountedISONotOursMakesNoCall(t *testing.T) {
+	t.Parallel()
 	m := &mountedISO{path: "x.iso", run: func(context.Context, string, ...string) ([]byte, error) {
 		t.Error("dismount of an ISO the build did not attach ran a command")
 		return nil, nil
@@ -231,6 +235,7 @@ func (f *fakeISOHost) count(step string) int {
 }
 
 func TestMountISOAttachesAndDismountsOnce(t *testing.T) {
+	t.Parallel()
 	f := &fakeISOHost{}
 	m, err := mountFixtureISO(t, `C:\iso\a.iso`, f.run, isoFixtureMountTimeout)
 	if err != nil {
@@ -251,6 +256,7 @@ func TestMountISOAttachesAndDismountsOnce(t *testing.T) {
 }
 
 func TestMountISOKeepsAnISOAttachedBeforeTheBuild(t *testing.T) {
+	t.Parallel()
 	f := &fakeISOHost{attached: true}
 	m, err := mountFixtureISO(t, `C:\iso\b.iso`, f.run, isoFixtureMountTimeout)
 	if err != nil {
@@ -266,6 +272,7 @@ func TestMountISOKeepsAnISOAttachedBeforeTheBuild(t *testing.T) {
 }
 
 func TestMountISOPreAttachedStaysAttachedAfterFailedDiscovery(t *testing.T) {
+	t.Parallel()
 	f := &fakeISOHost{attached: true, volumeErr: errors.New("Get-Volume failed")}
 	_, err := mountTestISO(context.Background(), `C:\iso\c.iso`, f.run)
 	if err == nil || !strings.Contains(err.Error(), "Get-Volume failed") {
@@ -277,6 +284,7 @@ func TestMountISOPreAttachedStaysAttachedAfterFailedDiscovery(t *testing.T) {
 }
 
 func TestMountISODiscoveryFailuresDismount(t *testing.T) {
+	t.Parallel()
 	volumeErr := errors.New("Get-Volume failed")
 	for _, tc := range []struct {
 		name string
@@ -302,6 +310,7 @@ func TestMountISODiscoveryFailuresDismount(t *testing.T) {
 }
 
 func TestMountISOCanceledDiscoveryDismountsOnAFreshContext(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// Only the context the discovery receives is canceled; the fake reports
@@ -326,6 +335,7 @@ func TestMountISOCanceledDiscoveryDismountsOnAFreshContext(t *testing.T) {
 }
 
 func TestMountISOCleanupFailureIsJoinedWithThePrimaryError(t *testing.T) {
+	t.Parallel()
 	primary := errors.New("Get-Volume failed")
 	cleanup := errors.New("detach failed")
 	f := &fakeISOHost{volumeErr: primary, dismountErr: cleanup}
@@ -336,6 +346,7 @@ func TestMountISOCleanupFailureIsJoinedWithThePrimaryError(t *testing.T) {
 }
 
 func TestMountISOCanceledDuringQuerySkipsTheMount(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	f := &fakeISOHost{}
@@ -358,6 +369,7 @@ func TestMountISOCanceledDuringQuerySkipsTheMount(t *testing.T) {
 }
 
 func TestMountISOMountRunsDetachedFromCancellation(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	f := &fakeISOHost{}
@@ -393,6 +405,7 @@ func TestMountISOMountRunsDetachedFromCancellation(t *testing.T) {
 }
 
 func TestMountISOAmbiguousMountFailureIsReconciled(t *testing.T) {
+	t.Parallel()
 	mountErr := errors.New("timed out")
 	t.Run("attached despite the error", func(t *testing.T) {
 		f := &fakeISOHost{mountErr: mountErr, mountAttachesOnError: true}
@@ -471,6 +484,7 @@ func mountSettlingISO(t *testing.T, path string, run isoRunner, watch time.Durat
 }
 
 func TestMountISOLateAttachAfterAnUnreportedMountFailureIsDetached(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		mountErr error
@@ -500,6 +514,7 @@ func TestMountISOLateAttachAfterAnUnreportedMountFailureIsDetached(t *testing.T)
 }
 
 func TestMountISOLateAttachCleanupFailureIsJoinedWithTheMountError(t *testing.T) {
+	t.Parallel()
 	cleanup := errors.New("detach failed")
 	f := &fakeISOHost{mountErr: context.DeadlineExceeded, lateAttachAt: 2, dismountErr: cleanup}
 	err := mountSettlingISO(t, `C:\iso\late-cleanup.iso`, f.run, time.Minute)
@@ -509,6 +524,7 @@ func TestMountISOLateAttachCleanupFailureIsJoinedWithTheMountError(t *testing.T)
 }
 
 func TestMountISOReportsAnISOThatStaysDetachedThroughTheWatch(t *testing.T) {
+	t.Parallel()
 	f := &fakeISOHost{mountErr: context.DeadlineExceeded}
 	path := `C:\iso\never-attached.iso`
 	err := mountSettlingISO(t, path, f.run, 20*time.Millisecond)
@@ -523,6 +539,7 @@ func TestMountISOReportsAnISOThatStaysDetachedThroughTheWatch(t *testing.T) {
 // Mount-DiskImage reported the error itself, so a later attach is not from
 // this build.
 func TestMountISOReportedMountFailureIsReadOnce(t *testing.T) {
+	t.Parallel()
 	f := &fakeISOHost{mountErr: mountExit(isoMountFailedExitCode), lateAttachAt: 2}
 	err := mountSettlingISO(t, `C:\iso\reported.iso`, f.run, time.Hour)
 	if !errors.Is(err, f.mountErr) || strings.Contains(err.Error(), "Dismount-DiskImage") {
@@ -534,6 +551,7 @@ func TestMountISOReportedMountFailureIsReadOnce(t *testing.T) {
 }
 
 func TestMountISOQueryFailureAttachesNothing(t *testing.T) {
+	t.Parallel()
 	f := &fakeISOHost{queryErr: errors.New("Get-DiskImage failed")}
 	_, err := mountFixtureISO(t, `C:\iso\l.iso`, f.run, isoFixtureMountTimeout)
 	if err == nil || f.count("mount") != 0 || f.count("dismount") != 0 {
@@ -548,7 +566,7 @@ func TestMountISOQueryFailureAttachesNothing(t *testing.T) {
 	m.release(context.Background(), slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
 }
 
-func TestMountISOSerializesBuildsOfOneISOPath(t *testing.T) {
+func TestMountISOSerializesBuildsOfOneISOPath(t *testing.T) { //nolint:paralleltest // Not parallel: checks that the package-wide ISO lock table is empty.
 	f := &fakeISOHost{}
 	first, err := mountFixtureISO(t, `C:\iso\m.iso`, f.run, isoFixtureMountTimeout)
 	if err != nil {
@@ -602,6 +620,7 @@ func TestMountISOSerializesBuildsOfOneISOPath(t *testing.T) {
 }
 
 func TestMountISOFailedDismountKeepsTheLockUntilItSucceeds(t *testing.T) {
+	t.Parallel()
 	f := &fakeISOHost{}
 	m, err := mountFixtureISO(t, `C:\iso\o.iso`, f.run, isoFixtureMountTimeout)
 	if err != nil {
@@ -655,6 +674,7 @@ func mountFixtureISO(t *testing.T, path string, run isoRunner, timeout time.Dura
 // that context, the same error that a wait at a held lock ends with, yet the
 // lock reports no contention, so requireContention fails for it.
 func TestMountFixtureISOContentionIsNotObservedOnAFreePath(t *testing.T) {
+	t.Parallel()
 	path := `C:\iso\fixture-lock-free.iso`
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
@@ -805,6 +825,7 @@ func lockTestISOObserved(ctx context.Context, path string, onContention func()) 
 }
 
 func TestMountedISOFinalFailedDismountReleasesTheLock(t *testing.T) {
+	t.Parallel()
 	host := &fakeISOHost{dismountErr: errors.New("detach failed")}
 	ctx := context.Background()
 	path := `C:\iso\final-failed-dismount.iso`
@@ -830,6 +851,7 @@ func TestMountedISOFinalFailedDismountReleasesTheLock(t *testing.T) {
 // A directory or another nonregular --iso path and an unreadable path produce
 // different messages, and the check runs without any mount.
 func TestCheckWindowsISOFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	file := filepath.Join(dir, "windows.iso")
 	if err := os.WriteFile(file, []byte("iso"), 0o600); err != nil {

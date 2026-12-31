@@ -146,6 +146,7 @@ func snapshotPublishedReady(e *env, snapID string) error {
 // teardown must start and first delete the VM only after the canceled capture
 // completed its cleanup, even when the test sees the capture result later.
 func TestMaxTTLCancelsUnpublishedCapture(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 30*time.Minute).GetSandboxId()
 	// A paused sandbox has no idle clock, so only the maximum TTL expires.
@@ -212,6 +213,7 @@ func startCancelableCapture(t *testing.T, e *env, sandboxID, snapID string) chan
 // before a tick. The selected end reason is IDLE_TTL_EXPIRED, yet the passed
 // maximum deadline still cancels the unpublished capture.
 func TestMaxTTLCancelsCaptureWhenIdleDeadlineIsEarlier(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 30*time.Minute).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -229,6 +231,7 @@ func TestMaxTTLCancelsCaptureWhenIdleDeadlineIsEarlier(t *testing.T) {
 // deadline, which sets the ending flag and leaves the capture running, and
 // ticks again after the maximum deadline. The second tick cancels the capture.
 func TestMaxTTLCancelsCaptureAfterIdleTeardownStarted(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 30*time.Minute).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -254,6 +257,7 @@ func TestMaxTTLCancelsCaptureAfterIdleTeardownStarted(t *testing.T) {
 // delete the VM only after the READY snapshot was published, even when the test
 // sees the capture result later.
 func TestIdleTTLLeavesCaptureRunning(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -303,6 +307,7 @@ func requireMaxTTLAbort(t *testing.T, e *env, res claimedCreateResult, snapID st
 // TestMaxTTLAbortsCaptureBeforeTick finishes a capture after the maximum
 // deadline passed but before the manager ticked. It must not publish.
 func TestMaxTTLAbortsCaptureBeforeTick(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 30*time.Minute).GetSandboxId()
 	// A paused sandbox has no idle clock, so only the maximum TTL expires.
@@ -320,6 +325,7 @@ func TestMaxTTLAbortsCaptureBeforeTick(t *testing.T) {
 // idle teardown began and the maximum deadline passed without a tick. The
 // capture is not published.
 func TestMaxTTLAbortsCaptureDuringIdleTeardown(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 30*time.Minute).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -337,6 +343,7 @@ func TestMaxTTLAbortsCaptureDuringIdleTeardown(t *testing.T) {
 // maximum deadline after the capture record is staged. The staged record is
 // removed.
 func TestMaxTTLAbortsCaptureCrossingMaxAfterStaging(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 30*time.Minute).GetSandboxId()
 	if _, err := e.m.Pause(t.Context(), &ownsandv1.PauseSandboxCommand{SandboxId: sandboxID}); err != nil {
@@ -351,6 +358,7 @@ func TestMaxTTLAbortsCaptureCrossingMaxAfterStaging(t *testing.T) {
 // TestMaxTTLAbortsCaptureAdmittedAtMax rejects a capture that starts at the
 // maximum deadline before any tick.
 func TestMaxTTLAbortsCaptureAdmittedAtMax(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 30*time.Minute).GetSandboxId()
 	if _, err := e.m.Pause(t.Context(), &ownsandv1.PauseSandboxCommand{SandboxId: sandboxID}); err != nil {
@@ -366,6 +374,7 @@ func TestMaxTTLAbortsCaptureAdmittedAtMax(t *testing.T) {
 // that finishes after the idle deadline and before the maximum deadline,
 // without a tick, publishes.
 func TestIdleExpiryBeforeMaxStillPublishesCapture(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()

@@ -39,6 +39,7 @@ func (e *env) checkSnapshotMemoryRestore(snapshotID string, guestOS ownsandv1.Gu
 }
 
 func TestSnapshotRestorePath(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name              string
 		memoryUnavailable string

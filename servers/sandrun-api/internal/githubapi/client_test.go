@@ -38,6 +38,7 @@ func newClient(t *testing.T) (*githubapi.Client, *githubfake.Fake, *bytes.Buffer
 
 // TestSignature checks the documented test vector and the rejections.
 func TestSignature(t *testing.T) {
+	t.Parallel()
 	secret, body := []byte("It's a Secret to Everybody"), []byte("Hello, World!")
 	want := "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17"
 	if got := githubapi.Sign(secret, body); got != want {
@@ -94,6 +95,7 @@ func TestAppJWT(t *testing.T) {
 }
 
 func TestInstallationTokenCache(t *testing.T) {
+	t.Parallel()
 	c, f, _ := newClient(t)
 	f.AddInstallation(1, "acme", "Organization")
 	ctx := context.Background()
@@ -115,6 +117,7 @@ func TestInstallationTokenCache(t *testing.T) {
 }
 
 func TestInstallationStateUsesAppJWT(t *testing.T) {
+	t.Parallel()
 	c, f, _ := newClient(t)
 	f.AddInstallation(1, "acme", "Organization")
 	for _, want := range []bool{false, true, false} {
@@ -130,6 +133,7 @@ func TestInstallationStateUsesAppJWT(t *testing.T) {
 }
 
 func TestInstallationStateRejectsUnverifiableResponse(t *testing.T) {
+	t.Parallel()
 	_, f, _ := newClient(t)
 	for _, tc := range []struct {
 		name string
@@ -206,6 +210,7 @@ func TestInstallationStateRequiresCompleteJSON(t *testing.T) {
 }
 
 func TestDelayedUnauthorizedPreservesReplacementInstallationToken(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
@@ -304,6 +309,7 @@ func TestDelayedUnauthorizedPreservesReplacementInstallationToken(t *testing.T) 
 }
 
 func TestRunners(t *testing.T) {
+	t.Parallel()
 	c, f, logs := newClient(t)
 	f.AddInstallation(1, "acme", "Organization")
 	ctx := context.Background()
@@ -504,6 +510,7 @@ func TestDeleteRunnerUnreadableForbiddenBody(t *testing.T) {
 }
 
 func TestOAuth(t *testing.T) {
+	t.Parallel()
 	c, f, logs := newClient(t)
 	f.AddInstallation(1, "acme", "Organization", "octo")
 	f.AddInstallation(2, "octo", "User", "octo")
@@ -535,6 +542,7 @@ func TestOAuth(t *testing.T) {
 }
 
 func TestCheckOrganizationAdmin(t *testing.T) {
+	t.Parallel()
 	c, f, logs := newClient(t)
 	inst := f.AddInstallation(1, "acme", "Organization", "octo", "reader")
 	f.Update(func() { inst.NonAdmins = []string{"reader"} })
@@ -566,6 +574,7 @@ func TestCheckOrganizationAdmin(t *testing.T) {
 // TestCheckOrganizationAdminAnswer checks the request of the administrator
 // check, and that a 200 without a runner listing is no positive answer.
 func TestCheckOrganizationAdminAnswer(t *testing.T) {
+	t.Parallel()
 	for body, wantErr := range map[string]bool{
 		`{"total_count":0,"runners":[]}`: false,
 		`{}`:                             true,
@@ -589,6 +598,7 @@ func TestCheckOrganizationAdminAnswer(t *testing.T) {
 }
 
 func TestListDeliveries(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c, f, _ := newClient(t)
 	f.TargetClient = f.Server.Client()
@@ -634,6 +644,7 @@ func TestListDeliveries(t *testing.T) {
 }
 
 func TestListDeliveriesBeyondPage100(t *testing.T) {
+	t.Parallel()
 	since := time.Date(2026, time.November, 24, 0, 0, 0, 0, time.UTC)
 	now := since
 	f := githubfake.New(func() time.Time { return now })
@@ -656,6 +667,7 @@ func TestListDeliveriesBeyondPage100(t *testing.T) {
 }
 
 func TestListDeliveriesPagination(t *testing.T) {
+	t.Parallel()
 	since := time.Date(2026, time.November, 24, 0, 0, 0, 0, time.UTC)
 	f := githubfake.New(nil)
 	t.Cleanup(f.Server.Close)
@@ -992,6 +1004,7 @@ func (b *blockingBody) Read(p []byte) (int, error) {
 func (*blockingBody) Close() error { return nil }
 
 func TestResponseBodyReadReturnsContextError(t *testing.T) {
+	t.Parallel()
 	_, f, _ := newClient(t)
 	// stalledWait bounds how long a test waits for the body Read to stall.
 	const stalledWait = 5 * time.Second

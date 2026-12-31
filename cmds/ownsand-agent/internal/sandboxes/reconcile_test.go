@@ -18,6 +18,7 @@ import (
 )
 
 func TestRestartReconcile(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	lost := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	expired := e.create(5*time.Minute, 2*time.Hour).GetSandboxId()
@@ -48,6 +49,7 @@ func TestRestartReconcile(t *testing.T) {
 // fails the startup reconciliation before any delete or record transition,
 // and that the error wraps the runtime error.
 func TestRestartFailsWhenRuntimeInventoryFails(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	live := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	loadRecord := func() Record {
@@ -117,6 +119,7 @@ func TestRestartFailsWhenRuntimeInventoryFails(t *testing.T) {
 // TestRestartDeletesSurvivorFromInventory checks that a successful inventory
 // that lists a VM unknown to the records still stops it.
 func TestRestartDeletesSurvivorFromInventory(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	survivor := "0197a000-0000-7000-8000-000000000001"
 	e.rt.files[survivor] = true
@@ -135,6 +138,7 @@ func TestRestartDeletesSurvivorFromInventory(t *testing.T) {
 // the runtime files of every live record whose VM is gone, before the record
 // ends, for a lost VM and for a passed TTL.
 func TestRestartRemovesRuntimeFilesOfLostSandboxes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	lost := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	expired := e.create(5*time.Minute, 2*time.Hour).GetSandboxId()
@@ -178,6 +182,7 @@ func TestRestartRemovesRuntimeFilesOfLostSandboxes(t *testing.T) {
 // cleanup order follows map iteration, so the test reads it from the Delete
 // calls.
 func TestRestartClassifiesWithTimeAfterCleanup(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	first := e.create(15*time.Minute, 2*time.Hour).GetSandboxId()
 	second := e.create(15*time.Minute, 2*time.Hour).GetSandboxId()
@@ -229,6 +234,7 @@ func TestRestartClassifiesWithTimeAfterCleanup(t *testing.T) {
 // at start leaves the record live and persisted, so the next start retries,
 // and that the terminal state is reported only after the files are gone.
 func TestRestartKeepsRecordLiveWhenFileRemovalFails(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.rt = newFakeRuntime(t)
@@ -255,6 +261,7 @@ func TestRestartKeepsRecordLiveWhenFileRemovalFails(t *testing.T) {
 // for a cleanup retry has no VM, so pause, resume and snapshot are rejected
 // instead of passing a nil VM to the runtime.
 func TestRestartPendingCleanupRejectsVMOperations(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	running := e.create(time.Hour, 2*time.Hour).GetSandboxId()
@@ -299,6 +306,7 @@ func TestRestartPendingCleanupRejectsVMOperations(t *testing.T) {
 }
 
 func TestWithRunningRejectsRestartPendingCleanup(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	entry := e.create(time.Hour, 2*time.Hour)
 	id, deadline := entry.GetSandboxId(), entry.GetIdleDeadline().AsTime()
@@ -342,6 +350,7 @@ func TestWithRunningRejectsRestartPendingCleanup(t *testing.T) {
 // because the VM may still be live, and stops counting once a retry confirmed
 // the stop.
 func TestBusyWhileVMStopIsPendingOrFailed(t *testing.T) {
+	t.Parallel()
 	const timeout = 5 * time.Second
 	e := newEnv(t)
 	ctx := context.Background()
@@ -414,6 +423,7 @@ func TestBusyWhileVMStopIsPendingOrFailed(t *testing.T) {
 // before a restart keeps the agent busy while the runtime cannot confirm the
 // stop, and that a later start whose cleanup works ends it.
 func TestBusyUntilRestartCleanupConfirmsStop(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	e.rt.mu.Lock()

@@ -51,6 +51,7 @@ func (h *harness) waitTurnEnded() {
 }
 
 func TestOversizeEventsAreBoundedBeforeTheyAreLogged(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.run()
 	idle := h.waitIdle()
@@ -102,6 +103,7 @@ func TestOversizeEventsAreBoundedBeforeTheyAreLogged(t *testing.T) {
 }
 
 func TestUnboundableEventBecomesAProtocolError(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.run()
 	idle := h.waitIdle()
@@ -129,6 +131,7 @@ func TestUnboundableEventBecomesAProtocolError(t *testing.T) {
 // operator needs to see how far over the limit the event was. The record holds
 // no event content.
 func TestDroppedEventWarningIncludesTheOriginalLineSize(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	var logs syncBuffer
 	h.cfg.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
@@ -170,6 +173,7 @@ func TestDroppedEventWarningIncludesTheOriginalLineSize(t *testing.T) {
 // holds in AUTO_APPROVE, which still allows the request but records no
 // response for an unpublished request.
 func TestUnpublishablePermissionRequestDoesNotWaitForAnAnswer(t *testing.T) {
+	t.Parallel()
 	for name, mode := range map[string]harnessOption{"ask": askMode, "auto-approve": nil} {
 		t.Run(name, func(t *testing.T) {
 			var options []harnessOption

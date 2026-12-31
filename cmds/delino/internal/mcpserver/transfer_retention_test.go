@@ -172,6 +172,7 @@ func TestTransferStatusMissingIDCallerContext(t *testing.T) {
 }
 
 func TestTransferStatusRetainsMostRecentCompletions(t *testing.T) {
+	t.Parallel()
 	client, err := sandrun.New(sandrun.Options{BaseURL: "http://127.0.0.1:1", APIKey: "test"})
 	if err != nil {
 		t.Fatal(err)
@@ -285,6 +286,7 @@ func TestTransferStatusRetainsMostRecentCompletions(t *testing.T) {
 }
 
 func TestTransferStatusInFlightSurvivesEviction(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		// The hook parks the status call right after its wait ends, before
 		// any post-wait work. The registry then evicts the transfer while the

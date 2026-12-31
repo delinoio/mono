@@ -36,7 +36,7 @@ const (
 // TestTransferToolsCallerEndAfterHandoff checks that sync and download, which
 // hand off the tool deadline, still report a caller that ended before the
 // handler completed, while the started transfer continues and stays pollable.
-func TestTransferToolsCallerEndAfterHandoff(t *testing.T) {
+func TestTransferToolsCallerEndAfterHandoff(t *testing.T) { //nolint:paralleltest // Not parallel: newTransferRepo changes the process environment.
 	for _, tool := range []string{"sync", "download"} {
 		for _, tc := range []struct {
 			name    string

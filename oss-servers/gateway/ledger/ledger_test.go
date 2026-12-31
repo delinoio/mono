@@ -48,6 +48,7 @@ func restart(t *testing.T, s State) State {
 }
 
 func TestConcurrentScopesAndOverage(t *testing.T) {
+	t.Parallel()
 	const dollar = 1_000_000
 	workspace := Scope{"workspace", Limits{Budget: 100 * dollar}}
 	var s State
@@ -84,6 +85,7 @@ func TestConcurrentScopesAndOverage(t *testing.T) {
 }
 
 func TestAncestorAndTokenLimits(t *testing.T) {
+	t.Parallel()
 	var s State
 	root := Scope{"root", Limits{Budget: 5, Requests: 4, Tokens: 20}}
 	for i, cost := range []int64{2, 1, 1} {
@@ -104,6 +106,7 @@ func TestAncestorAndTokenLimits(t *testing.T) {
 }
 
 func TestCalendarWindows(t *testing.T) {
+	t.Parallel()
 	daily := Window{Period: Daily, Amount: 10, Reset: "08:00", TimeZone: "Asia/Seoul", Action: Block, Thresholds: []int{80}}
 	weekly := Window{Period: Weekly, Amount: 50, Reset: "08:00", TimeZone: "Asia/Seoul", Action: Block}
 	monthly := Window{Period: Monthly, Amount: 150, Reset: "08:00", TimeZone: "Asia/Seoul", Action: Block}
@@ -134,6 +137,7 @@ func TestCalendarWindows(t *testing.T) {
 }
 
 func TestWarningAndDST(t *testing.T) {
+	t.Parallel()
 	w := Window{Period: Daily, Amount: 1, Reset: "00:00", TimeZone: "America/New_York", Action: Warn}
 	for _, tc := range []struct {
 		day   string
@@ -159,6 +163,7 @@ func TestWarningAndDST(t *testing.T) {
 }
 
 func TestUnknownAndUnverifiedAreSeparate(t *testing.T) {
+	t.Parallel()
 	var s State
 	r := request("unpriced", 0, Scope{"key", Limits{Concurrency: 1}})
 	r.Candidates[0].UnknownPrice = true
@@ -192,6 +197,7 @@ func TestUnknownAndUnverifiedAreSeparate(t *testing.T) {
 }
 
 func TestReroute(t *testing.T) {
+	t.Parallel()
 	shared := Scope{"workspace", Limits{Budget: 10, Concurrency: 1, RPM: 1}}
 	var s State
 	r := request("try", 9, shared, Scope{"provider1", Limits{Concurrency: 1}})
@@ -218,6 +224,7 @@ func TestReroute(t *testing.T) {
 }
 
 func TestRerouteKeepsTheRateOfDispatchedAttempts(t *testing.T) {
+	t.Parallel()
 	workspace := Scope{"workspace", Limits{RPM: 2}}
 	upstream := func(id, provider, credential string) Request {
 		r := request(id, 1, workspace, Scope{provider, Limits{RPM: 2}}, Scope{credential, Limits{RPM: 1}})
@@ -261,6 +268,7 @@ func TestRerouteKeepsTheRateOfDispatchedAttempts(t *testing.T) {
 
 // Another credential of the same provider shares the limit of the provider.
 func TestRerouteCountsEachAttemptOnASharedProvider(t *testing.T) {
+	t.Parallel()
 	candidate := func(rpm int64, credential string) Request {
 		r := request("try", 1, Scope{"provider", Limits{RPM: rpm}}, Scope{credential, Limits{}})
 		r.Candidates[0].Upstream = []string{"provider", credential}
@@ -303,6 +311,7 @@ func TestRerouteCountsEachAttemptOnASharedProvider(t *testing.T) {
 }
 
 func TestPreviewMatchesTheAdmission(t *testing.T) {
+	t.Parallel()
 	shared := Scope{"workspace", Limits{Budget: 10, Concurrency: 1, RPM: 1, Windows: []Window{{Period: Daily, Amount: 10, Reset: "00:00", TimeZone: "UTC", Action: Block}}}}
 	var s State
 	r := request("try", 9, shared, Scope{"provider1", Limits{Concurrency: 1}})
@@ -329,6 +338,7 @@ func TestPreviewMatchesTheAdmission(t *testing.T) {
 }
 
 func TestPreviewCountsTheQueue(t *testing.T) {
+	t.Parallel()
 	var s State
 	key := Scope{"key", Limits{Concurrency: 1}}
 	admit(t, &s, job("running", "", key), now, nil)
@@ -351,6 +361,7 @@ func TestPreviewCountsTheQueue(t *testing.T) {
 }
 
 func TestRateIndependentOfSlots(t *testing.T) {
+	t.Parallel()
 	for _, l := range []Limits{{RPM: 1}, {TPM: 8}} {
 		var s State
 		account := Scope{"key", l}
@@ -367,6 +378,7 @@ func TestRateIndependentOfSlots(t *testing.T) {
 }
 
 func TestInvalidAndOverflow(t *testing.T) {
+	t.Parallel()
 	var s State
 	for _, l := range []Limits{{Budget: -1}, {Windows: []Window{{Period: Daily, Action: Block}}}, {Windows: []Window{{Period: Weekly, TimeZone: "UTC", Reset: "00:00", Action: Warn, Thresholds: []int{101}}}}} {
 		admit(t, &s, request("invalid", 1, Scope{"key", l}), now, ErrInvalid)
@@ -378,6 +390,7 @@ func TestInvalidAndOverflow(t *testing.T) {
 }
 
 func TestZeroEstimatePreservesOriginalPolicy(t *testing.T) {
+	t.Parallel()
 	w := Window{Period: Daily, Amount: 10, Reset: "01:00", TimeZone: "UTC", Action: Block, Thresholds: []int{50}}
 	key := Scope{"key", Limits{Windows: []Window{w}}}
 	var s State
@@ -403,6 +416,7 @@ func TestZeroEstimatePreservesOriginalPolicy(t *testing.T) {
 }
 
 func TestRerouteRechecksWindowsAndRollback(t *testing.T) {
+	t.Parallel()
 	w := Window{Period: Daily, Amount: 4, Reset: "01:00", TimeZone: "UTC", Action: Block}
 	key := Scope{"key", Limits{Windows: []Window{w}}}
 	var s State

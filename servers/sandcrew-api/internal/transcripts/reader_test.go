@@ -16,6 +16,7 @@ import (
 )
 
 func TestReadAndFlushNewerTranscript(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := t.Context()
 	_, id := dbtest.Session(t, d)
@@ -67,6 +68,7 @@ func TestReadAndFlushNewerTranscript(t *testing.T) {
 }
 
 func TestReadRejectsMismatchedTailSequence(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := t.Context()
 	_, id := dbtest.Session(t, d)
@@ -80,6 +82,7 @@ func TestReadRejectsMismatchedTailSequence(t *testing.T) {
 }
 
 func TestReadReportsStoredRemainder(t *testing.T) {
+	t.Parallel()
 	const large = 2 << 20
 	for _, tc := range []struct {
 		name string

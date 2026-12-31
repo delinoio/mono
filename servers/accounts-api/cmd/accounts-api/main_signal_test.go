@@ -66,6 +66,7 @@ var errPublicAccept = errors.New("public accept failed permanently")
 // modes use the first control byte to fail Accept and the third to finish the
 // worker. The other modes use one byte to release the held request.
 func TestSignalHelperProcess(t *testing.T) {
+	t.Parallel()
 	mode := os.Getenv(signalHelperEnv)
 	switch mode {
 	case signalHelperHealthy, signalHelperMetricsFailure, signalHelperPublicFailure,
@@ -455,6 +456,7 @@ func getAsyncContext(ctx context.Context, url string) <-chan asyncResponse {
 }
 
 func TestSecondTerminationSignalTerminatesProcessDuringDrain(t *testing.T) {
+	t.Parallel()
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(sig.String(), func(t *testing.T) {
 			// The helper restores the inherited SIGINT disposition when it
@@ -484,6 +486,7 @@ func TestSecondTerminationSignalTerminatesProcessDuringDrain(t *testing.T) {
 }
 
 func TestSingleTerminationSignalDrainsInFlightRequestAndExitsZero(t *testing.T) {
+	t.Parallel()
 	h := startHelperProcess(t, signalHelperHealthy)
 	// The /hold handler returns only when the test releases it, so the request
 	// is guaranteed to be in flight while the signal and the shutdown happen.
@@ -529,6 +532,7 @@ func TestSingleTerminationSignalDrainsInFlightRequestAndExitsZero(t *testing.T) 
 }
 
 func TestSingleTerminationSignalWithoutTrafficExitsZero(t *testing.T) {
+	t.Parallel()
 	h := startHelperProcess(t, signalHelperHealthy)
 
 	status, err := requestSignalHelperPing(t.Context(), "http://"+h.addr, 5*time.Second)
@@ -564,6 +568,7 @@ func requestSignalHelperPing(ctx context.Context, baseURL string, timeout time.D
 }
 
 func TestFirstTerminationSignalPreservesMetricsFailureDrain(t *testing.T) {
+	t.Parallel()
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(sig.String(), func(t *testing.T) {
 			h := startHelperProcess(t, signalHelperMetricsFailure)
@@ -603,6 +608,7 @@ func TestFirstTerminationSignalPreservesMetricsFailureDrain(t *testing.T) {
 }
 
 func TestServePublicListenerFailureDrainsProcess(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		signal syscall.Signal
@@ -649,6 +655,7 @@ func TestServePublicListenerFailureDrainsProcess(t *testing.T) {
 }
 
 func TestServePublicListenerDuringSignalDrain(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		mode     string
 		wantExit int
@@ -786,6 +793,7 @@ func TestAwaitServeCallsStopBeforeLoggingShutdownStarted(t *testing.T) {
 }
 
 func TestAwaitServeDoesNotCallStopWhenServeFailsFirst(t *testing.T) {
+	t.Parallel()
 	serveErr := make(chan error, 1)
 	serveErr <- fmt.Errorf("accept failed")
 	stopCalled := false

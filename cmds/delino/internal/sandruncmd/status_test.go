@@ -30,6 +30,7 @@ func seedLink(t *testing.T, f *fixture, org string) {
 }
 
 func TestStatusHostLoad(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	seedLink(t, f, f.org)
 	f.srv.AddDevice(&sandrunv1.DeviceCapacity{Name: "busy", NewWorkPaused: true, HostLoad: &sandrunv1.DeviceHostLoad{
@@ -57,6 +58,7 @@ func TestStatusHostLoad(t *testing.T) {
 }
 
 func TestStatus(t *testing.T) {
+	t.Parallel()
 	const (
 		active  = sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE
 		invalid = sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_INVALID
@@ -159,6 +161,7 @@ func TestStatus(t *testing.T) {
 }
 
 func TestStatusRPCError(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		procedure string
 		code      connect.Code

@@ -15,6 +15,7 @@ import (
 )
 
 func TestParse(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		spec string
 		want Spec
@@ -51,6 +52,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestParseRejectsReservedUnixSuffix(t *testing.T) {
+	t.Parallel()
 	for _, spec := range []string{
 		"unix:///run/g.sock.lock",
 		"unix:///run/g.lock",
@@ -243,6 +245,7 @@ func TestListenUnixAbstractAddress(t *testing.T) {
 }
 
 func TestHvsockNotImplemented(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows guests implement Hyper-V sockets; see hvsock_windows_test.go")
 	}
@@ -367,6 +370,7 @@ func TestListenUnixBindErrorOmitsPath(t *testing.T) {
 }
 
 func TestBindErrorMapsAddressInUse(t *testing.T) {
+	t.Parallel()
 	err := bindError(&net.OpError{Op: "listen", Net: "unix", Addr: &net.UnixAddr{Name: "secret.sock", Net: "unix"}, Err: os.NewSyscallError("bind", syscall.EADDRINUSE)})
 	if !errors.Is(err, ErrAddressInUse) || strings.Contains(err.Error(), "secret") {
 		t.Fatalf("err = %v", err)
@@ -374,6 +378,7 @@ func TestBindErrorMapsAddressInUse(t *testing.T) {
 }
 
 func TestIsAddrInUse(t *testing.T) {
+	t.Parallel()
 	winsock := os.NewSyscallError("bind", windowsAddrInUse)
 	for _, tc := range []struct {
 		name string

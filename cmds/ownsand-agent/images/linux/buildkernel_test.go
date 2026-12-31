@@ -386,6 +386,7 @@ func realPath(t *testing.T, dir string) string {
 // the script mounts the directory that it created under the working
 // directory by its absolute path, even if CDPATH contains the same name.
 func TestBuildKernelBareCacheNameMountsDirectoryUnderWorkingDirectory(t *testing.T) {
+	t.Parallel()
 	b := newKernelBuild(t)
 	name := "kernel-cache"
 	searchDir := t.TempDir()
@@ -411,6 +412,7 @@ func TestBuildKernelBareCacheNameMountsDirectoryUnderWorkingDirectory(t *testing
 // A bare name whose directory does not exist yet is created under the
 // working directory.
 func TestBuildKernelBareCacheNameCreatesDirectory(t *testing.T) {
+	t.Parallel()
 	b := newKernelBuild(t)
 	name := "fresh-cache"
 	if out, err := b.run(&name); err != nil {
@@ -478,6 +480,7 @@ func TestBuildKernelCacheAcceptsHyphenPrefixedNames(t *testing.T) {
 
 // An absolute override with a space stays one quoted argument.
 func TestBuildKernelAbsoluteCacheWithSpaceIsOneArgument(t *testing.T) {
+	t.Parallel()
 	b := newKernelBuild(t)
 	cache := filepath.Join(t.TempDir(), "kernel cache dir")
 	if out, err := b.run(&cache); err != nil {
@@ -595,6 +598,7 @@ func TestBuildKernelFailsBeforeDockerWhenNoAliasCanNameTheStage(t *testing.T) {
 
 // Without an override the cache is under $HOME/.cache/ownsand-kernel.
 func TestBuildKernelDefaultCacheIsUnderHome(t *testing.T) {
+	t.Parallel()
 	b := newKernelBuild(t)
 	if out, err := b.run(nil); err != nil {
 		t.Fatalf("build-kernel.sh failed: %v\n%s", err, out)
@@ -605,6 +609,7 @@ func TestBuildKernelDefaultCacheIsUnderHome(t *testing.T) {
 // A cache path that cannot become a directory stops the script with a
 // non-zero status before docker runs.
 func TestBuildKernelCachePathThatIsAFileFailsBeforeDocker(t *testing.T) {
+	t.Parallel()
 	b := newKernelBuild(t)
 	file := filepath.Join(b.work, "not-a-directory")
 	if err := os.WriteFile(file, []byte("file"), 0o644); err != nil {
@@ -621,6 +626,7 @@ func TestBuildKernelCachePathThatIsAFileFailsBeforeDocker(t *testing.T) {
 }
 
 func TestBuildKernelPreservesTrailingNewlinesInOutputPaths(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		output   string
@@ -712,6 +718,7 @@ func TestBuildKernelRejectsTrailingSlashInOutputPath(t *testing.T) {
 }
 
 func TestBuildKernelRejectsDirectoryAtOutput(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"vmlinux", "vmlinux.config"} {
 		for _, when := range []string{"existing", "during build"} {
 			t.Run(name+"/"+when, func(t *testing.T) {
@@ -748,6 +755,7 @@ func TestBuildKernelRejectsDirectoryAtOutput(t *testing.T) {
 }
 
 func TestBuildKernelRejectsDirectoryAtStagedKernel(t *testing.T) {
+	t.Parallel()
 	t.Run("during build", func(t *testing.T) {
 		b := newKernelBuild(t)
 		out, err := b.run(nil, "STUB_KERNEL_LATE_DIRECTORY=yes")
@@ -809,6 +817,7 @@ func (b *kernelBuild) requireNoStage() {
 }
 
 func TestBuildKernelContainerFailurePreservesOutputs(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"STUB_KERNEL_CONFIG_COPY_FAIL=yes", "STUB_KERNEL_BUILD_STATUS=23"} {
 		for _, prior := range []string{"first build", "rebuild"} {
 			t.Run(failure+"/"+prior, func(t *testing.T) {
@@ -872,6 +881,7 @@ func (b *kernelBuild) stubMove() string {
 }
 
 func TestBuildKernelPublicationRollsBack(t *testing.T) {
+	t.Parallel()
 	for _, prior := range []string{"first build", "rebuild"} {
 		t.Run(prior, func(t *testing.T) {
 			b := newKernelBuild(t)
@@ -898,6 +908,7 @@ func TestBuildKernelPublicationRollsBack(t *testing.T) {
 }
 
 func TestBuildKernelPublicationPreservesLateDirectory(t *testing.T) {
+	t.Parallel()
 	b := newKernelBuild(t)
 	b.writeOutput("vmlinux", "old-kernel")
 	path := filepath.Join(realPath(t, b.work), "vmlinux.config")
@@ -923,6 +934,7 @@ func (b *kernelBuild) requireRegularLock() os.FileInfo {
 }
 
 func TestBuildKernelPublicationLockOutlivesPublisherDuringRename(t *testing.T) {
+	t.Parallel()
 	b := newKernelBuild(t)
 	b.writeOutput("vmlinux", "old-kernel")
 	b.writeOutput("vmlinux.config", "old-config")
@@ -961,6 +973,7 @@ func TestBuildKernelPublicationLockOutlivesPublisherDuringRename(t *testing.T) {
 }
 
 func TestBuildKernelPublicationRejectsLegacyLockDirectory(t *testing.T) {
+	t.Parallel()
 	b := newKernelBuild(t)
 	b.writeOutput("vmlinux", "old-kernel")
 	b.writeOutput("vmlinux.config", "old-config")
@@ -995,6 +1008,7 @@ func TestBuildKernelPublicationRejectsLegacyLockDirectory(t *testing.T) {
 }
 
 func TestBuildKernelPublicationRejectsSymbolicLinkAtLockPath(t *testing.T) {
+	t.Parallel()
 	b := newKernelBuild(t)
 	b.writeOutput("vmlinux", "old-kernel")
 	b.writeOutput("vmlinux.config", "old-config")
@@ -1012,6 +1026,7 @@ func TestBuildKernelPublicationRejectsSymbolicLinkAtLockPath(t *testing.T) {
 }
 
 func TestBuildKernelPublicationRejectsFIFOAtLockPath(t *testing.T) {
+	t.Parallel()
 	b := newKernelBuild(t)
 	b.writeOutput("vmlinux", "old-kernel")
 	b.writeOutput("vmlinux.config", "old-config")
@@ -1029,6 +1044,7 @@ func TestBuildKernelPublicationRejectsFIFOAtLockPath(t *testing.T) {
 }
 
 func TestBuildKernelPublicationReservesLockPath(t *testing.T) {
+	t.Parallel()
 	b := newKernelBuild(t)
 	if out, err := b.run(nil); err != nil {
 		t.Fatalf("initial build failed: %v\n%s", err, out)
@@ -1054,6 +1070,7 @@ func TestBuildKernelPublicationReservesLockPath(t *testing.T) {
 }
 
 func TestBuildKernelRetainsRecoveryFiles(t *testing.T) {
+	t.Parallel()
 	b := newKernelBuild(t)
 	b.writeOutput("vmlinux", "old-kernel")
 	b.writeOutput("vmlinux.config", "old-config")
@@ -1174,6 +1191,7 @@ func TestBuildKernelQuietSwitchSuppressesOnlyTheSuccessLine(t *testing.T) {
 }
 
 func TestBuildKernelChecksumTools(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		shasum   string

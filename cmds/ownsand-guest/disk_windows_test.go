@@ -26,6 +26,7 @@ const envGrowStandIn = "OWNSAND_GUEST_TEST_GROW_STAND_IN"
 // TestGrowStandIn is the grow command that TestGrowSystemDiskKillsTheCommandWhenCancelled
 // starts. Without envGrowStandIn it does nothing.
 func TestGrowStandIn(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv(envGrowStandIn)
 	if path == "" {
 		t.Skip("runs only as the stand-in of the grow command")

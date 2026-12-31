@@ -65,6 +65,7 @@ func (e *env) vm(id string) *fakeVM {
 }
 
 func TestTickRetriesLostVMAfterRevisionFailure(t *testing.T) {
+	t.Parallel()
 	const (
 		lost    = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE
 		idle    = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED
@@ -163,6 +164,7 @@ func TestTickRetriesLostVMAfterRevisionFailure(t *testing.T) {
 }
 
 func TestTickRetriesVMExitAfterCallerDeleteCannotRecordRevision(t *testing.T) {
+	t.Parallel()
 	const (
 		lost    = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE
 		idle    = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED
@@ -248,6 +250,7 @@ func TestTickRetriesVMExitAfterCallerDeleteCannotRecordRevision(t *testing.T) {
 }
 
 func TestTickRetriesCallerDeleteAfterVMExitsDuringCleanup(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		fails int
@@ -340,6 +343,7 @@ func TestTickRetriesCallerDeleteAfterVMExitsDuringCleanup(t *testing.T) {
 // while a failed caller delete leaves the record in DELETING completes the
 // delete with the recorded reason and does not report a lost VM.
 func TestVMExitAfterFailedCallerDeleteEndsDeletedByCaller(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.failCallerDelete(id, false)
@@ -363,6 +367,7 @@ func TestVMExitAfterFailedCallerDeleteEndsDeletedByCaller(t *testing.T) {
 // passed deadline does not replace the caller reason recorded by the failed
 // delete when the VM exits.
 func TestVMExitAfterFailedCallerDeleteKeepsReasonWhenDeadlinePassed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.failCallerDelete(id, false)
@@ -378,6 +383,7 @@ func TestVMExitAfterFailedCallerDeleteKeepsReasonWhenDeadlinePassed(t *testing.T
 // sandbox whose VM exits after the idle deadline passed ends with the TTL
 // reason and not LOST_ON_DEVICE.
 func TestVMExitAfterPassedIdleDeadlineEndsWithTTLReason(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.clk.Advance(61 * time.Minute)

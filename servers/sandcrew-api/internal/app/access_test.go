@@ -22,6 +22,7 @@ import (
 )
 
 func TestAuthentication(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	req := &pb.GetOrganizationSettingsRequest{OrganizationId: e.org}
 	for name, token := range map[string]string{
@@ -42,6 +43,7 @@ func TestAuthentication(t *testing.T) {
 // Every RPC of an organization makes the membership lookup first, and nothing
 // else after a lookup that did not confirm the caller.
 func TestDirectoryAdmission(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	org, id := e.org, dbtest.ID(t)
 	type rpcCall struct {
@@ -147,6 +149,7 @@ func TestDirectoryAdmission(t *testing.T) {
 }
 
 func TestOrganizations(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for range 2 {
 		id := dbtest.ID(t)
@@ -170,6 +173,7 @@ func TestOrganizations(t *testing.T) {
 }
 
 func TestSettings(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	get := func() *pb.OrganizationSettings {
 		return call(t, e.as(carol).orgs.GetOrganizationSettings, &pb.GetOrganizationSettingsRequest{OrganizationId: e.org}).Settings
@@ -215,6 +219,7 @@ func TestSettings(t *testing.T) {
 }
 
 func TestAllowList(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ids := []string{dbtest.ID(t), dbtest.ID(t), dbtest.ID(t), dbtest.ID(t)}
 	missing, other, limited, windows := ids[0], ids[1], ids[2], ids[3]
@@ -275,6 +280,7 @@ func TestAllowList(t *testing.T) {
 }
 
 func TestAllowListDistinctLimit(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	const limit = 1000
 	const path = "allowed_runner_profile_ids"
@@ -332,6 +338,7 @@ func TestAllowListDistinctLimit(t *testing.T) {
 }
 
 func TestCredentials(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	set := func(scope pb.CredentialScope, vendor pb.AgentVendor, kind pb.VendorCredentialKind, value string) *pb.SetVendorCredentialRequest {
 		return &pb.SetVendorCredentialRequest{OrganizationId: e.org, Scope: scope, Vendor: vendor, Kind: kind, Value: []byte(value)}
@@ -381,6 +388,7 @@ func TestCredentials(t *testing.T) {
 }
 
 func TestSecrets(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	c := e.as(carol).creds
 	set := func(name, value string) *pb.SetSessionSecretRequest {
@@ -429,6 +437,7 @@ func TestSecrets(t *testing.T) {
 }
 
 func TestKeyRotation(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, func(e *env) { e.options.Intervals.Startup = 20 * time.Millisecond })
 	call(t, e.as(carol).creds.SetSessionSecret, &pb.SetSessionSecretRequest{OrganizationId: e.org, Name: "A", Value: "v"})
 	old := scalar[[]byte](e, "SELECT ciphertext FROM session_secrets")
@@ -447,6 +456,7 @@ func TestKeyRotation(t *testing.T) {
 }
 
 func TestListSessions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	e.fake.Auto(false, true, true)
 	var ids []string
@@ -497,6 +507,7 @@ func TestListSessions(t *testing.T) {
 }
 
 func TestInputLimits(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	c := e.as(carol)
 	for range 10 {
@@ -510,6 +521,7 @@ func TestInputLimits(t *testing.T) {
 }
 
 func TestUnboundPrivateDataCannotBeAdopted(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.exec(`INSERT INTO session_secrets(session_secret_id,organization_id,owner_user_id,name,ciphertext,key_id)
  VALUES (gen_random_uuid(),$1,$2,'PRIVATE','x','k1')`, e.org, carol)

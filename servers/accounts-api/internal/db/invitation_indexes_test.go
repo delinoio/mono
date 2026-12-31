@@ -13,6 +13,7 @@ import (
 // The migrations index the invitation volume limits of CreateInvitation by
 // inviter and by address, each with the creation time.
 func TestInvitationRateIndexes(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	rows, err := d.Pool.Query(context.Background(), `SELECT indexname, indexdef FROM pg_indexes
 		WHERE tablename = 'billing_account_invitations'`)

@@ -36,7 +36,7 @@ func failIdentityDeletion(t *testing.T, st *store.Store) (restore func()) {
 // After the control plane confirmed the removal, a failed final deletion keeps
 // the identity and the confirmed record. The next start finishes the deletion
 // without contacting the control plane.
-func TestConfirmedRemovalRetriesFinalCleanupWithoutControlPlane(t *testing.T) {
+func TestConfirmedRemovalRetriesFinalCleanupWithoutControlPlane(t *testing.T) { //nolint:paralleltest // Not parallel: replaces store.removeAll.
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	restore := failIdentityDeletion(t, st)
@@ -87,6 +87,7 @@ func TestConfirmedRemovalRetriesFinalCleanupWithoutControlPlane(t *testing.T) {
 // A state directory left with a confirmed record: enrollment finishes the
 // removal under the enrollment lock before it writes the new identity.
 func TestEnrollFinishesConfirmedRemovalBeforeWritingIdentity(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, old := enrollDevice(t, cp)
 	if _, err := st.UpdateAgent(func(a *store.AgentState) error {
@@ -134,7 +135,7 @@ func TestEnrollFinishesConfirmedRemovalBeforeWritingIdentity(t *testing.T) {
 
 // Enrollment refuses to reuse the directory while the confirmed removal cannot
 // be finished, and it does not contact the control plane.
-func TestEnrollRefusesWhileConfirmedRemovalIsUnfinished(t *testing.T) {
+func TestEnrollRefusesWhileConfirmedRemovalIsUnfinished(t *testing.T) { //nolint:paralleltest // Not parallel: replaces store.removeAll.
 	cp := testcp.New(t)
 	st, old := enrollDevice(t, cp)
 	if _, err := st.UpdateAgent(func(a *store.AgentState) error {

@@ -215,6 +215,7 @@ func assertLine(t *testing.T, stdout, want string) {
 }
 
 func TestBillingStatus(t *testing.T) {
+	t.Parallel()
 	assertUsageCalls := func(t *testing.T, calls []string, want int) {
 		t.Helper()
 		count := 0
@@ -446,6 +447,7 @@ var suspendedActions = []string{
 }
 
 func TestBillingStatusSuspended(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	r.signInAs("owner")
 	r.f.billing = &ownsandv1.OrganizationBilling{
@@ -492,6 +494,7 @@ func TestBillingStatusSuspended(t *testing.T) {
 }
 
 func TestBillingStatusRelink(t *testing.T) {
+	t.Parallel()
 	for _, format := range []string{"text", "json"} {
 		t.Run(format, func(t *testing.T) {
 			r := newRunner(t)
@@ -555,6 +558,7 @@ func TestBillingStatusRelink(t *testing.T) {
 // A command that billing enforcement rejects prints the server message with
 // the billing link, exits with the contract status and is not retried.
 func TestBillingRejectedCommands(t *testing.T) {
+	t.Parallel()
 	reasons := []ownsandv1.BillingReason{
 		ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED,
 		ownsandv1.BillingReason_BILLING_REASON_BLOCKED,
@@ -610,6 +614,7 @@ func TestBillingRejectedCommands(t *testing.T) {
 }
 
 func TestBillingErrorTextAddsMissingLink(t *testing.T) {
+	t.Parallel()
 	err := connect.NewError(connect.CodeResourceExhausted, errors.New("blocked"))
 	d, _ := connect.NewErrorDetail(&ownsandv1.ErrorDetail{BillingReason: ownsandv1.BillingReason_BILLING_REASON_BLOCKED})
 	err.AddDetail(d)
@@ -623,6 +628,7 @@ func TestBillingErrorTextAddsMissingLink(t *testing.T) {
 }
 
 func TestBillingAmountFormat(t *testing.T) {
+	t.Parallel()
 	for micros, want := range map[int64]string{
 		-9_223_372_036_854_775_808: "-9223372036854775.808 credits",
 		-1:                         "-0.001 credits", 0: "0 credits", 1_000: "1 credit", 123_450: "123.45 credits",

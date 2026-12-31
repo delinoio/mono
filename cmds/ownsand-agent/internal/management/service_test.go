@@ -67,6 +67,7 @@ func sendRequest(t *testing.T, s *Service, line string) response {
 }
 
 func TestEnrollmentRetryWithLostResponseAndOrganizationConflict(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	cp.ConsumeEnrollToken()
 	cp.DropNextEnrollResponse()
@@ -119,6 +120,7 @@ func TestEnrollmentRetryWithLostResponseAndOrganizationConflict(t *testing.T) {
 }
 
 func TestIPCRejectsUntrustedFieldsAndMultipleValues(t *testing.T) {
+	t.Parallel()
 	var log bytes.Buffer
 	s := fixture(t, &log)
 	for _, line := range []string{
@@ -139,6 +141,7 @@ func TestIPCRejectsUntrustedFieldsAndMultipleValues(t *testing.T) {
 }
 
 func TestPreflightBeforeEnrollment(t *testing.T) {
+	t.Parallel()
 	s := fixture(t, io.Discard)
 	s.supported = false
 	if got := s.execute(t.Context(), request{Action: status}); got.Supported || got.Error != "" {
@@ -156,6 +159,7 @@ func TestPreflightBeforeEnrollment(t *testing.T) {
 }
 
 func TestImpactListsLiveRecordsAndRejectsUnreadableInventory(t *testing.T) {
+	t.Parallel()
 	s := fixture(t, io.Discard)
 	for name, state := range map[string]ownsandv1.SandboxState{
 		"b": ownsandv1.SandboxState_SANDBOX_STATE_PAUSED,
@@ -184,6 +188,7 @@ func TestImpactListsLiveRecordsAndRejectsUnreadableInventory(t *testing.T) {
 }
 
 func TestImpactRejectsDamagedSandboxRecord(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"dangling link", "permission denied", "invalid JSON"} {
 		t.Run(name, func(t *testing.T) {
 			s := fixture(t, io.Discard)

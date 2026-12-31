@@ -146,6 +146,7 @@ func withGrace(t *testing.T, grace time.Duration) {
 }
 
 func TestLifecycleEmptyGroupFinishesEarly(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		b := newFakeBackend(t)
 		p := newExecProcess(b)
@@ -166,7 +167,7 @@ func TestLifecycleEmptyGroupFinishesEarly(t *testing.T) {
 	})
 }
 
-func TestLifecycleLiveMemberFollowsTheGraceOnce(t *testing.T) {
+func TestLifecycleLiveMemberFollowsTheGraceOnce(t *testing.T) { //nolint:paralleltest // Not parallel: replaces killGrace.
 	synctest.Test(t, func(t *testing.T) {
 		withGrace(t, 5*time.Second)
 		b := newFakeBackend(t)
@@ -194,7 +195,7 @@ func TestLifecycleLiveMemberFollowsTheGraceOnce(t *testing.T) {
 	})
 }
 
-func TestLifecycleSurvivingMemberEscalatesAfterTheGrace(t *testing.T) {
+func TestLifecycleSurvivingMemberEscalatesAfterTheGrace(t *testing.T) { //nolint:paralleltest // Not parallel: replaces killGrace.
 	synctest.Test(t, func(t *testing.T) {
 		withGrace(t, 5*time.Second)
 		b := newFakeBackend(t)
@@ -218,7 +219,7 @@ func TestLifecycleSurvivingMemberEscalatesAfterTheGrace(t *testing.T) {
 	})
 }
 
-func TestLifecycleNaturalExitAndExplicitStopShareOneCleanup(t *testing.T) {
+func TestLifecycleNaturalExitAndExplicitStopShareOneCleanup(t *testing.T) { //nolint:paralleltest // Not parallel: replaces killGrace.
 	synctest.Test(t, func(t *testing.T) {
 		withGrace(t, 5*time.Second)
 		b := newFakeBackend(t)
@@ -249,6 +250,7 @@ func TestLifecycleNaturalExitAndExplicitStopShareOneCleanup(t *testing.T) {
 }
 
 func TestLifecycleExplicitStopEndsTheLeaderAndTheGroup(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		b := newFakeBackend(t)
 		b.members = 2
@@ -268,6 +270,7 @@ func TestLifecycleExplicitStopEndsTheLeaderAndTheGroup(t *testing.T) {
 }
 
 func TestLifecycleNoGroupOperationAfterTheRelease(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		b := newFakeBackend(t)
 		p := newExecProcess(b)
@@ -291,6 +294,7 @@ func TestLifecycleNoGroupOperationAfterTheRelease(t *testing.T) {
 }
 
 func TestLifecycleSignalErrorFallsBackToSIGKILL(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		// A platform without group signals (Windows) fails SIGTERM; the
 		// stop ends the leader with SIGKILL and does not wait for a grace.
@@ -314,6 +318,7 @@ func TestLifecycleSignalErrorFallsBackToSIGKILL(t *testing.T) {
 }
 
 func TestLifecycleLostObservationSendsNoGroupOperation(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		b := newFakeBackend(t)
 		b.members = 1
@@ -339,7 +344,7 @@ func TestLifecycleLostObservationSendsNoGroupOperation(t *testing.T) {
 	})
 }
 
-func TestLifecycleLostObservationRevokesAnActiveStop(t *testing.T) {
+func TestLifecycleLostObservationRevokesAnActiveStop(t *testing.T) { //nolint:paralleltest // Not parallel: replaces killGrace.
 	synctest.Test(t, func(t *testing.T) {
 		withGrace(t, 5*time.Second)
 		b := newFakeBackend(t)

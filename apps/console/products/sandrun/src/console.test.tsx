@@ -6120,6 +6120,67 @@ describe("runner profiles", () => {
     },
   );
 
+  test("shows finite idle and maximum lifetimes on dev session profiles for members", async () => {
+    const mock = createMockTransport();
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        const response = await mock.unary(method, ...args);
+        if (method.name === OrganizationService.method.getOrganization.name) {
+          const message = response.message as GetOrganizationResponse;
+          if (message.organization) {
+            message.organization = {
+              ...message.organization,
+              callerRole: Role.MEMBER,
+            };
+          }
+        }
+        if (
+          method.name === RunnerProfileService.method.listRunnerProfiles.name
+        ) {
+          const message = response.message as ListRunnerProfilesResponse;
+          message.profiles = message.profiles.map((profile) => {
+            if (profile.runnerProfileId === MOCK_IDS.linuxDevProfile) {
+              return {
+                ...profile,
+                idleTtl: durationFromMs(2_000),
+                maxTtl: durationFromMs(4_000),
+              };
+            }
+            if (profile.runnerProfileId === MOCK_IDS.devProfile) {
+              return {
+                ...profile,
+                idleTtl: durationFromMs(50_000),
+                maxTtl: durationFromMs(3_600_000),
+              };
+            }
+            return profile;
+          });
+        }
+        return response;
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, { transport });
+
+    const short = (
+      await screen.findByText("linux-check · Dev session · Linux")
+    ).closest("li")!;
+    expect(
+      within(short).queryByRole("button", { name: "Edit linux-check" }),
+    ).toBeNull();
+    expect(short.textContent).toContain("idle lifetime 2 s");
+    expect(short.textContent).toContain("maximum lifetime 4 s");
+
+    const long = screen
+      .getByText("windows-dev · Dev session · Windows")
+      .closest("li")!;
+    expect(
+      within(long).queryByRole("button", { name: "Edit windows-dev" }),
+    ).toBeNull();
+    expect(long.textContent).toContain("idle lifetime 50 s");
+    expect(long.textContent).toContain("maximum lifetime 1 h");
+  });
+
   test("formats profile resource counts with the selected language", async () => {
     const mock = createMockTransport();
     const transport: Transport = {

@@ -49,7 +49,7 @@ func blockedResolution(ctx context.Context, entered chan<- struct{}) (net.Listen
 // or the metrics bind is still resolving its hostname. Startup must return
 // success without waiting for the lookup, start no workers and leave no
 // listener open.
-func TestCanceledStartupDuringAddressResolution(t *testing.T) {
+func TestCanceledStartupDuringAddressResolution(t *testing.T) { //nolint:paralleltest // Not parallel: newResolveTestTelemetry changes the process environment.
 	for _, tc := range []struct {
 		name          string
 		blockedBind   int // 1-based index of the bind that blocks
@@ -125,7 +125,7 @@ func TestCanceledStartupDuringAddressResolution(t *testing.T) {
 // TestListenFailureOverlappingStopKeepsDiagnostics checks that a bind failure
 // that is not the cancellation itself is returned even when the stop signal
 // arrives with it, for the public and for the metrics listener.
-func TestListenFailureOverlappingStopKeepsDiagnostics(t *testing.T) {
+func TestListenFailureOverlappingStopKeepsDiagnostics(t *testing.T) { //nolint:paralleltest // Not parallel: newResolveTestTelemetry changes the process environment.
 	errBind := errors.New("bind failed")
 	for _, tc := range []struct {
 		name          string
@@ -172,6 +172,7 @@ func TestListenFailureOverlappingStopKeepsDiagnostics(t *testing.T) {
 // TestListenCanceled checks the rule that decides whether a bind failure is
 // the stop itself.
 func TestListenCanceled(t *testing.T) {
+	t.Parallel()
 	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
 	errOther := errors.New("address in use")
@@ -202,7 +203,7 @@ func TestListenCanceled(t *testing.T) {
 // Not parallel: the test replaces the process-wide net.DefaultResolver, which
 // net.ListenConfig.Listen reads. Go starts the parallel top-level tests only
 // after every serial one has finished, so none of them observes the stub.
-func TestListenTCPInterruptsHostnameResolution(t *testing.T) {
+func TestListenTCPInterruptsHostnameResolution(t *testing.T) { //nolint:paralleltest // Not parallel: see above.
 	previous := net.DefaultResolver
 	var lookups atomic.Int32
 	dialEntered := make(chan struct{}, 16)
@@ -262,6 +263,7 @@ func TestListenTCPInterruptsHostnameResolution(t *testing.T) {
 // TestListenTCPBindsLoopback checks that normal startup is unchanged: the
 // production listenFunc binds a literal address with a live context.
 func TestListenTCPBindsLoopback(t *testing.T) {
+	t.Parallel()
 	listener, err := listenTCP(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

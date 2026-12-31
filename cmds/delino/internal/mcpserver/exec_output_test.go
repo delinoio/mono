@@ -128,6 +128,7 @@ func TestExecOutputExactOffsets(t *testing.T) {
 }
 
 func TestExecStreamErrorRecovery(t *testing.T) {
+	t.Parallel()
 	const sessionID = "test-session"
 	keepalive := &sandrunv1.DevSessionExecEvent{Event: &sandrunv1.DevSessionExecEvent_Keepalive{Keepalive: &sandrunv1.DevSessionExecKeepalive{}}}
 	started := &sandrunv1.DevSessionExecEvent{Event: &sandrunv1.DevSessionExecEvent_Started{Started: &sandrunv1.DevSessionExecStarted{}}}
@@ -242,6 +243,7 @@ func TestExecStreamErrorRecovery(t *testing.T) {
 }
 
 func TestExecOutputAttachConfirmation(t *testing.T) {
+	t.Parallel()
 	const (
 		execID       = "test-exec"
 		stdoutOffset = 12
@@ -343,6 +345,7 @@ func TestExecOutputAttachConfirmation(t *testing.T) {
 }
 
 func TestExecOutputWindowAndOffsets(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	h := newHarness(t, Config{})
 	id := h.running()
@@ -445,6 +448,7 @@ func TestExecOutputWindowAndOffsets(t *testing.T) {
 }
 
 func TestExecOutputWindowAndOffsetsWithGaps(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		before   int
@@ -502,6 +506,7 @@ func TestExecOutputWindowAndOffsetsWithGaps(t *testing.T) {
 }
 
 func TestExecOutputWindowUTF8Boundaries(t *testing.T) {
+	t.Parallel()
 	prefix := strings.Repeat("a", headBytes-1)
 	for _, tc := range []struct {
 		name          string

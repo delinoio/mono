@@ -31,6 +31,7 @@ import (
 )
 
 func TestInstrumentedCountsLogsAndReportsUnauthenticated(t *testing.T) {
+	t.Parallel()
 	reader := sdkmetric.NewManualReader()
 	m, err := metrics.New(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 	if err != nil {
@@ -242,6 +243,7 @@ func TestInstrumentedListDevicesCountsPageResults(t *testing.T) {
 }
 
 func TestInstrumentedTemplateGuestOSCountsAlternateClientLookup(t *testing.T) {
+	t.Parallel()
 	const templateID = "target-template"
 	tests := []struct {
 		name          string
@@ -407,6 +409,7 @@ func TestInventoryScansRejectRepeatedPageTokens(t *testing.T) {
 }
 
 func TestInstrumentedTemplateGuestOSCountsRPCResults(t *testing.T) {
+	t.Parallel()
 	const (
 		orgID      = "ownsand-org"
 		templateID = "target-template"
@@ -567,6 +570,7 @@ func TestInstrumentedTemplateGuestOSCountsRPCResults(t *testing.T) {
 }
 
 func TestSDKDeleteSandboxDeadline(t *testing.T) {
+	t.Parallel()
 	client := newDeleteSandboxFixture(t, http.NotFoundHandler())
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
@@ -577,6 +581,7 @@ func TestSDKDeleteSandboxDeadline(t *testing.T) {
 }
 
 func TestSDKDeleteSandboxCancellation(t *testing.T) {
+	t.Parallel()
 	const wait = 5 * time.Second
 	testCtx := t.Context()
 	arrived := make(chan string)
@@ -696,6 +701,7 @@ func TestInstrumentedInvalidatesOnlyOnWireUnauthenticated(t *testing.T) {
 // TestSDKPauseAndResumeSandbox sends the pause and the resume of one sandbox to
 // the OwnSand API and returns the sandbox that it answers.
 func TestSDKPauseAndResumeSandbox(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	mux.Handle(ownsandv1connect.SandboxServicePauseSandboxProcedure, connect.NewUnaryHandler(ownsandv1connect.SandboxServicePauseSandboxProcedure,
 		func(_ context.Context, req *connect.Request[ownsandv1.PauseSandboxRequest]) (*connect.Response[ownsandv1.PauseSandboxResponse], error) {
@@ -718,6 +724,7 @@ func TestSDKPauseAndResumeSandbox(t *testing.T) {
 }
 
 func TestManagedCredentials(t *testing.T) {
+	t.Parallel()
 	const org = "01943da3-1122-7123-8abc-000000000001"
 	procedure := ownsandv1connect.DeviceServiceListDevicesProcedure
 	server := httptest.NewUnstartedServer(connect.NewUnaryHandler(procedure, func(_ context.Context, req *connect.Request[ownsandv1.ListDevicesRequest]) (*connect.Response[ownsandv1.ListDevicesResponse], error) {

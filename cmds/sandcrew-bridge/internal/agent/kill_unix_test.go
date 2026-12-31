@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-func TestKillEndsAToolThatIgnoresSIGTERM(t *testing.T) {
+func TestKillEndsAToolThatIgnoresSIGTERM(t *testing.T) { //nolint:paralleltest // Not parallel: replaces killGrace.
 	old := killGrace
 	killGrace = 300 * time.Millisecond
 	defer func() { killGrace = old }()

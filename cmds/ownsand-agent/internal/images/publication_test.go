@@ -30,6 +30,7 @@ func (c *publicationWaitContext) Done() <-chan struct{} {
 }
 
 func TestUnmarkedPublicationGateDoesNotBlockReaders(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	writeWindowsImage(t, dir, "installed")
 	// Hold the writer lock at the point before the writer announces intent.
@@ -46,6 +47,7 @@ func TestUnmarkedPublicationGateDoesNotBlockReaders(t *testing.T) {
 }
 
 func TestInstallPublishesWhileReadersKeepArriving(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	guest := ownsandv1.GuestOs_GUEST_OS_WINDOWS
 	writeWindowsImage(t, dir, "installed")
@@ -85,6 +87,7 @@ func TestInstallPublishesWhileReadersKeepArriving(t *testing.T) {
 }
 
 func TestInstallPublishesBeforeLaterReader(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	guest := ownsandv1.GuestOs_GUEST_OS_WINDOWS
 	writeWindowsImage(t, dir, "installed")
@@ -155,6 +158,7 @@ func TestInstallPublishesBeforeLaterReader(t *testing.T) {
 }
 
 func TestWithBaseImageCancelsWhilePublicationGateIsHeld(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	writeWindowsImage(t, dir, "installed")
 	gate, err := markPublicationPending(dir, tryLock)
@@ -192,6 +196,7 @@ func TestWithBaseImageCancelsWhilePublicationGateIsHeld(t *testing.T) {
 }
 
 func TestCanceledInstallReopensPublicationGate(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	guest := ownsandv1.GuestOs_GUEST_OS_WINDOWS
 	writeWindowsImage(t, dir, "installed")
@@ -245,6 +250,7 @@ func TestCanceledInstallReopensPublicationGate(t *testing.T) {
 }
 
 func TestProbeClearsPublicationGateAfterInterruptedInstall(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	guest := ownsandv1.GuestOs_GUEST_OS_WINDOWS
 	writeWindowsImage(t, dir, "installed")
@@ -276,6 +282,7 @@ func TestProbeClearsPublicationGateAfterInterruptedInstall(t *testing.T) {
 }
 
 func TestWithBaseImageReadersOverlap(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	guest := ownsandv1.GuestOs_GUEST_OS_WINDOWS
 	writeWindowsImage(t, dir, "installed")
@@ -294,6 +301,7 @@ func TestWithBaseImageReadersOverlap(t *testing.T) {
 }
 
 func TestPublicationLockBlocksNewReadersUntilRelease(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -329,6 +337,7 @@ func TestPublicationLockBlocksNewReadersUntilRelease(t *testing.T) {
 }
 
 func TestRecoverDefersWhilePublicationHasReaders(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	old := OldDir(dir)
 	if err := os.Mkdir(old, 0o700); err != nil {
@@ -485,6 +494,7 @@ func probeWhileInstallPaused(ctx context.Context, dir string, timeouts publicati
 }
 
 func TestProbeBaseImageDefersWhileInstallHoldsPublicationBetweenRenames(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	writeWindowsImage(t, dir, "generation-1")
 	writeWindowsImage(t, BuildDir(dir), "generation-2")
@@ -520,6 +530,7 @@ func TestProbeBaseImageDefersWhileInstallHoldsPublicationBetweenRenames(t *testi
 }
 
 func TestProbeWhileInstallPausedReportsEarlyInstallFailurePromptly(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	writeWindowsImage(t, dir, "generation-1")
 	writeWindowsImage(t, BuildDir(dir), "generation-2")
@@ -551,6 +562,7 @@ func TestProbeWhileInstallPausedReportsEarlyInstallFailurePromptly(t *testing.T)
 }
 
 func TestProbeBaseImageStagingKeepsInstalledImageReportable(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	writeWindowsImage(t, dir, "installed")
 	build, err := TryLock(dir)
@@ -565,6 +577,7 @@ func TestProbeBaseImageStagingKeepsInstalledImageReportable(t *testing.T) {
 }
 
 func TestProbeBaseImageRecoversInterruptedInstall(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	writeWindowsImage(t, OldDir(dir), "backup")
 	res := ProbeBaseImage(t.Context(), dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
@@ -577,6 +590,7 @@ func TestProbeBaseImageRecoversInterruptedInstall(t *testing.T) {
 }
 
 func TestProbeBaseImageDefersWhileBuildLockBlocksRecovery(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	writeWindowsImage(t, OldDir(dir), "backup")
 	build, err := TryLock(dir)
@@ -591,6 +605,7 @@ func TestProbeBaseImageDefersWhileBuildLockBlocksRecovery(t *testing.T) {
 }
 
 func TestProbeBaseImageReportsConfirmedFailures(t *testing.T) {
+	t.Parallel()
 	guest := ownsandv1.GuestOs_GUEST_OS_WINDOWS
 	t.Run("missing image", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), WindowsDir)
@@ -634,6 +649,7 @@ func TestProbeBaseImageReportsConfirmedFailures(t *testing.T) {
 }
 
 func TestProbeBaseImageCancellationNeverReportsMissingImage(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -643,7 +659,7 @@ func TestProbeBaseImageCancellationNeverReportsMissingImage(t *testing.T) {
 	}
 }
 
-func TestProbeBaseImageReportsRecoveryFailureCause(t *testing.T) {
+func TestProbeBaseImageReportsRecoveryFailureCause(t *testing.T) { //nolint:paralleltest // Not parallel: replaces rename.
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	writeWindowsImage(t, OldDir(dir), "backup")
 	boom := errors.New("rename denied")
@@ -655,7 +671,7 @@ func TestProbeBaseImageReportsRecoveryFailureCause(t *testing.T) {
 	}
 }
 
-func TestProbeBaseImageDefersWhenContextEndsDuringFailedRecovery(t *testing.T) {
+func TestProbeBaseImageDefersWhenContextEndsDuringFailedRecovery(t *testing.T) { //nolint:paralleltest // Not parallel: replaces rename.
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	writeWindowsImage(t, OldDir(dir), "backup")
 	ctx, cancel := context.WithCancel(t.Context())

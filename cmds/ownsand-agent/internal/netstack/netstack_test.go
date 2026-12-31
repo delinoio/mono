@@ -134,6 +134,7 @@ func requireTCPReset(t *testing.T, scenario string, conn net.Conn, err error) {
 // an allowed public address reaches the host dialer, and connections to
 // blocked destinations on the guest link are reset without a host dial.
 func TestNetworkForwardsAllowedAndBlocksPolicyDestinations(t *testing.T) {
+	t.Parallel()
 	echo, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -230,6 +231,7 @@ func (c *closeRecorder) Close() error {
 // Close ends a forwarded connection even if its peer stays open.
 // A flow offered after Close gets its connections closed.
 func TestNetworkCloseEndsEveryFlow(t *testing.T) {
+	t.Parallel()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	filter := netpolicy.NewFilter(logger)
 	filter.SetRoutesForTest(func() ([]netpolicy.Route, []netip.Prefix, error) {
@@ -558,6 +560,7 @@ func assertPendingTCPClosed(t *testing.T, n *Network, host *trackedTCPConn, peer
 }
 
 func TestNetworkCloseWaitsForTCPDialResult(t *testing.T) {
+	t.Parallel()
 	host, peer := tcpLoopbackPair(t)
 	out := &trackedTCPConn{Conn: host}
 	started := make(chan struct{})
@@ -615,6 +618,7 @@ func (r *gatedTCPRequest) CreateEndpoint(*waiter.Queue) (tcpip.Endpoint, tcpip.E
 func (r *gatedTCPRequest) Complete(reset bool) { r.reset = reset }
 
 func TestNetworkCloseReleasesTCPAwaitingHandshake(t *testing.T) {
+	t.Parallel()
 	host, peer := tcpLoopbackPair(t)
 	out := &trackedTCPConn{Conn: host}
 	var dials atomic.Int32
@@ -685,6 +689,7 @@ func udpPair(t *testing.T) (net.Conn, net.Conn) {
 // A UDP flow whose datagrams go one way stays open while that direction is
 // active, and ends after the idle time without traffic in either direction.
 func TestProxyUDPIdleCountsBothDirections(t *testing.T) {
+	t.Parallel()
 	guest, in := udpPair(t)
 	out, host := udpPair(t)
 	const idle = 300 * time.Millisecond
@@ -735,6 +740,7 @@ func (f *fakeElapsed) advance(d time.Duration) { f.now.Add(int64(d)) }
 // The idle time of a flow counts elapsed time since the latest datagram in
 // either direction and ends after the configured idle time without traffic.
 func TestIdleTimerExpiresAfterIdleWithoutTraffic(t *testing.T) {
+	t.Parallel()
 	const idle = 90 * time.Second
 	clock := &fakeElapsed{}
 	timer := newIdleTimer(idle, clock.elapsed)
@@ -751,6 +757,7 @@ func TestIdleTimerExpiresAfterIdleWithoutTraffic(t *testing.T) {
 // Every datagram moves the shared deadline; a datagram from either goroutine
 // uses the same timer.
 func TestIdleTimerTouchMovesDeadline(t *testing.T) {
+	t.Parallel()
 	const idle = 90 * time.Second
 	clock := &fakeElapsed{}
 	timer := newIdleTimer(idle, clock.elapsed)
@@ -774,6 +781,7 @@ func TestIdleTimerTouchMovesDeadline(t *testing.T) {
 // after a partial advance moves the deadline for both directions; and the flow
 // ends once the elapsed time passes the idle time without traffic.
 func TestProxyUDPIdleFollowsElapsedSource(t *testing.T) {
+	t.Parallel()
 	guest, in := udpPair(t)
 	out, host := udpPair(t)
 	const idle = 200 * time.Millisecond
@@ -822,6 +830,7 @@ func TestProxyUDPIdleFollowsElapsedSource(t *testing.T) {
 // An out-of-order touch from a slower goroutine does not move the recorded
 // datagram time backward.
 func TestIdleTimerTouchNeverMovesBackward(t *testing.T) {
+	t.Parallel()
 	clock := &fakeElapsed{}
 	timer := newIdleTimer(time.Minute, clock.elapsed)
 	clock.advance(10 * time.Second)
@@ -1011,6 +1020,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 // With the TCP limit at 2, the third guest connection is reset and makes no
 // host dial; after one of the first two ends, a new connection is admitted.
 func TestTCPFlowLimit(t *testing.T) {
+	t.Parallel()
 	srv, accepted := silentTCPServer(t)
 	rd := &routeDial{tcpAddr: srv.Addr().String()}
 	n, g := newLimitedNetwork(t, flowLimits{maxTCPConns: 2, tcpHalfCloseIdle: 200 * time.Millisecond}, nil, rd.dial)
@@ -1273,6 +1283,7 @@ func TestUDPForwarderPacketReferences(t *testing.T) {
 // and the first two flows keep relaying; after a flow ends by idle time, a new
 // source port is admitted.
 func TestUDPFlowLimit(t *testing.T) {
+	t.Parallel()
 	sink := udpEchoSink(t)
 	rd := &routeDial{udpAddr: sink.LocalAddr().String()}
 	logger, records := newCaptureLogger()
@@ -1339,6 +1350,7 @@ func TestUDPFlowLimit(t *testing.T) {
 // A full TCP table does not block UDP and a full UDP table does not block TCP;
 // a second network has its own limits.
 func TestFlowLimitsAreSeparatePerTransportAndPerNetwork(t *testing.T) {
+	t.Parallel()
 	srv, _ := silentTCPServer(t)
 	sink := udpEchoSink(t)
 	rd := &routeDial{tcpAddr: srv.Addr().String(), udpAddr: sink.LocalAddr().String()}
@@ -1438,6 +1450,7 @@ func capacityRecords(records []capturedRecord) []capturedRecord {
 
 // Blocked destinations take no slot and log no rejection.
 func TestBlockedDestinationsTakeNoSlot(t *testing.T) {
+	t.Parallel()
 	srv, _ := silentTCPServer(t)
 	rd := &routeDial{tcpAddr: srv.Addr().String()}
 	logger, records := newCaptureLogger()
@@ -1468,6 +1481,7 @@ func TestBlockedDestinationsTakeNoSlot(t *testing.T) {
 
 // A failed host dial releases its slot, and after Close no slot is in use.
 func TestFlowSlotReleasedOnEveryPath(t *testing.T) {
+	t.Parallel()
 	srv, accepted := silentTCPServer(t)
 	sink := udpEchoSink(t)
 	rd := &routeDial{tcpAddr: srv.Addr().String(), udpAddr: sink.LocalAddr().String()}
@@ -1529,6 +1543,7 @@ func TestFlowSlotReleasedOnEveryPath(t *testing.T) {
 
 // A slot returns once however often release is called.
 func TestFlowSlotReleaseIsIdempotent(t *testing.T) {
+	t.Parallel()
 	logger, _ := newCaptureLogger()
 	l := newFlowLimiter(logger, flowLimits{maxTCPConns: 1, maxUDPFlows: 1}, time.Now)
 	release, ok := l.acquire(TransportTCP)
@@ -1623,6 +1638,7 @@ func dialTCPLoopbackPair(
 // After one direction ended, proxy ends the flow once the other direction is
 // idle for the half-close time, and any data in that direction renews the time.
 func TestProxyHalfCloseIdleEndsFlow(t *testing.T) {
+	t.Parallel()
 	const idle = 300 * time.Millisecond
 	t.Run("silent remote side", func(t *testing.T) {
 		c1, s1 := tcpLoopbackPair(t)
@@ -1700,6 +1716,7 @@ func (c *fakeClock) advance(d time.Duration) {
 // with the count since the previous record and no other attributes than the
 // sandbox ID of the logger.
 func TestFlowRejectLogRateLimit(t *testing.T) {
+	t.Parallel()
 	logger, records := newCaptureLogger()
 	clock := &fakeClock{now: time.Unix(1000, 0)}
 	l := newFlowLimiter(logger.With("sandbox_id", "sb"), flowLimits{maxTCPConns: 1, maxUDPFlows: 2}, clock.Now)

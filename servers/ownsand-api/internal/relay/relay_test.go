@@ -89,6 +89,7 @@ func waitRun(t *testing.T, run *runResult, within time.Duration) error {
 }
 
 func TestRunClosesIdleConnectionWhileSendBlocks(t *testing.T) {
+	t.Parallel()
 	// The clock stands still until the send is blocked and the stream is open,
 	// so the idle interval starts only then.
 	c, clk := newIdleTestConn(t)
@@ -111,6 +112,7 @@ func TestRunClosesIdleConnectionWhileSendBlocks(t *testing.T) {
 }
 
 func TestRunClosesSilentConnectionWithHealthySend(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, testLimits)
 	done := runConn(c, blockingRecv(c), func(*ownsandv1.DataFrame) error { return nil })
 	if err := waitRun(t, done, time.Second); !errors.Is(err, ErrIdle) {
@@ -151,6 +153,7 @@ func TestCloseKeepsFirstStreamCount(t *testing.T) {
 }
 
 func TestRunKeepsConnectionThatReceivesFrames(t *testing.T) {
+	t.Parallel()
 	// The connection runs on a stepClock, which moves only when the test
 	// advances it. On the system clock, a reader goroutine that a busy
 	// machine did not schedule for IdleTimeout let the idle check close the
@@ -244,6 +247,7 @@ func TestRunKeepsConnectionThatReceivesFrames(t *testing.T) {
 }
 
 func TestRunReturnsOnCloseWhileSendBlocks(t *testing.T) {
+	t.Parallel()
 	for name, cause := range map[string]error{
 		"replacement":    ErrReplaced,
 		"channel closed": errors.New("the agent channel closed"),
@@ -267,6 +271,7 @@ func TestRunReturnsOnCloseWhileSendBlocks(t *testing.T) {
 }
 
 func TestRunDoesNotSendAfterClose(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, testLimits)
 	var mu sync.Mutex
 	closed := false
@@ -312,6 +317,7 @@ func openStream(t *testing.T, c *Conn) *Stream {
 const queueTestGuard = 30 * time.Second
 
 func TestStreamQueueBoundsFramesWithCredit(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), queueTestGuard)
 	defer cancel()
 	limits := testLimits
@@ -361,6 +367,7 @@ func TestStreamQueueBoundsFramesWithCredit(t *testing.T) {
 }
 
 func TestStreamQueueCountFollowsNext(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), queueTestGuard)
 	defer cancel()
 	limits := testLimits
@@ -392,6 +399,7 @@ func TestStreamQueueCountFollowsNext(t *testing.T) {
 }
 
 func TestStreamQueueBoundsFramesWithoutCredit(t *testing.T) {
+	t.Parallel()
 	limits := testLimits
 	limits.MaxQueuedControlFrames = 3
 	c := NewConn(context.Background(), "device", 1, limits)
@@ -421,6 +429,7 @@ func TestStreamQueueBoundsFramesWithoutCredit(t *testing.T) {
 }
 
 func TestStreamQueueBoundsBytesWithoutCredit(t *testing.T) {
+	t.Parallel()
 	limits := testLimits
 	limits.MaxQueuedControlFrames = 100
 	limits.MaxQueuedControlBytes = 1 << 10
@@ -448,6 +457,7 @@ func TestStreamQueueBoundsBytesWithoutCredit(t *testing.T) {
 }
 
 func TestCompliantExchangeStaysWithinDefaultLimits(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, DefaultLimits())
 	s := openStream(t, c)
 	// Nobody dequeues: a slow handler holds the whole exchange in the queue.
@@ -496,6 +506,7 @@ func TestCompliantExchangeStaysWithinDefaultLimits(t *testing.T) {
 }
 
 func TestDefaultLimitsApplyToZeroValues(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, Limits{StreamBuffer: datapath.MinWindowSize, MaxStreamsPerConn: 1, MaxStreamsPerGrant: 1})
 	if c.limits.MaxQueuedFrames != 4096 || c.limits.MaxQueuedFrames != DefaultLimits().MaxQueuedFrames ||
 		c.limits.MaxQueuedControlFrames != DefaultLimits().MaxQueuedControlFrames || c.limits.MaxQueuedControlBytes != DefaultLimits().MaxQueuedControlBytes {
@@ -504,6 +515,7 @@ func TestDefaultLimitsApplyToZeroValues(t *testing.T) {
 }
 
 func TestRunClosesConnectionOnControlFlood(t *testing.T) {
+	t.Parallel()
 	limits := testLimits
 	limits.IdleTimeout = time.Minute
 	limits.MaxQueuedControlFrames = 3
@@ -715,6 +727,7 @@ func perGrantCount(c *Conn, grant string) int {
 // second Open allocates stream_id 2 at once and both race for the first free
 // slot.
 func TestOpenEnqueuesInStreamIDOrderWhileQueueIsFull(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, testLimits)
 	filler := fillOutbound(c)
 	// The Opens share one cancelable context. The cleanup is registered before
@@ -757,6 +770,7 @@ func TestOpenEnqueuesInStreamIDOrderWhileQueueIsFull(t *testing.T) {
 // frame whose stream_id is not above the highest one it has seen. Every open
 // must be accepted (the agent grants initial credit for it).
 func TestConcurrentOpensReachTheAgentInIDOrder(t *testing.T) {
+	t.Parallel()
 	const opens = 64
 	limits := testLimits
 	limits.MaxStreamsPerConn = opens
@@ -848,6 +862,7 @@ func TestConcurrentOpensReachTheAgentInIDOrder(t *testing.T) {
 }
 
 func TestOpenRejectsEndedContextBeforeAllocation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		end  func() (context.Context, context.CancelFunc)
@@ -888,6 +903,7 @@ func (c openCommitContext) Err() error {
 }
 
 func TestOpenCancelAfterTakingOutboundSlot(t *testing.T) {
+	t.Parallel()
 	limits := testLimits
 	limits.MaxStreamsPerConn = 1
 	limits.MaxStreamsPerGrant = 1
@@ -937,7 +953,7 @@ func TestOpenCancelAfterTakingOutboundSlot(t *testing.T) {
 	}
 }
 
-func TestOpenCancelBeforeQueueInsertion(t *testing.T) {
+func TestOpenCancelBeforeQueueInsertion(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	limits := testLimits
 	limits.MaxStreamsPerConn = 1
 	limits.MaxStreamsPerGrant = 1
@@ -1006,6 +1022,7 @@ func TestOpenCancelBeforeQueueInsertion(t *testing.T) {
 // release their grant and connection slots, and a later Open gets a fresh,
 // larger stream_id.
 func TestOpenCancelWhileQueueIsFull(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, testLimits)
 	filler := fillOutbound(c)
 	firstCtx, cancelFirst := context.WithCancel(context.Background())
@@ -1057,6 +1074,7 @@ func TestOpenCancelWhileQueueIsFull(t *testing.T) {
 }
 
 func TestOpenReturnsWhenConnectionClosesWhileWaitingForGate(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, testLimits)
 	fillOutbound(c)
 	// The cleanup is registered before the first worker starts, so a failed
@@ -1119,7 +1137,7 @@ func waitRelayGoroutine(t *testing.T, within time.Duration, description string, 
 // TestCreditWaitDoesNotDelayAnotherStream shows that a sender that waits for
 // the agent's credit does not hold the open gate or the queue. Every wait is
 // bounded, so a stall fails the test and cancels the waiting send at once.
-func TestCreditWaitDoesNotDelayAnotherStream(t *testing.T) {
+func TestCreditWaitDoesNotDelayAnotherStream(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	const within = 2 * time.Second
 	c := NewConn(context.Background(), "device", 1, testLimits)
 	waiting := openStream(t, c)
@@ -1171,6 +1189,7 @@ func TestCreditWaitDoesNotDelayAnotherStream(t *testing.T) {
 // the wait for a request accepted notice: only a large frame of an open
 // stream does.
 func TestLastLargeReceiveCountsOnlyLargeStreamFrames(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, testLimits)
 	s := openStream(t, c)
 	if !c.LastLargeReceive().IsZero() {
@@ -1213,6 +1232,7 @@ func drainOut(c *Conn) []*ownsandv1.DataFrame {
 }
 
 func TestUnknownKindOnAStreamSendsOneErrorFrameAndClosesOnlyThatStream(t *testing.T) {
+	t.Parallel()
 	c := NewConn(context.Background(), "device", 1, testLimits)
 	a, b := openStream(t, c), openStream(t, c)
 	if got := len(drainOut(c)); got != 2 {
@@ -1266,6 +1286,7 @@ func TestUnknownKindOnAStreamSendsOneErrorFrameAndClosesOnlyThatStream(t *testin
 }
 
 func TestUnknownKindOnStreamZeroIsIgnored(t *testing.T) {
+	t.Parallel()
 	sc := runStepConn(t, stepLimits)
 	sc.awaitFrame(t) // Supported frame kinds.
 	s := openStream(t, sc.c)
@@ -1392,6 +1413,7 @@ func TestRejectedControlFramesOnStreamZeroChangeNothing(t *testing.T) {
 }
 
 func TestRegistryRejectsStaleChannelWithoutClosingCurrent(t *testing.T) {
+	t.Parallel()
 	r := NewRegistry()
 	current := NewConn(context.Background(), "device", 2, testLimits)
 	if err := r.Register(current, func() bool { return true }); err != nil {
@@ -1415,6 +1437,7 @@ func TestRegistryRejectsStaleChannelWithoutClosingCurrent(t *testing.T) {
 }
 
 func TestRegistryReplacesSameGenerationConnection(t *testing.T) {
+	t.Parallel()
 	r := NewRegistry()
 	first := NewConn(context.Background(), "device", 3, testLimits)
 	second := NewConn(context.Background(), "device", 3, testLimits)

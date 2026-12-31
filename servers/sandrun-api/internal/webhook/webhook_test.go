@@ -24,6 +24,7 @@ import (
 const documentedBodyLimit = 1048576
 
 func TestReadBody(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		size int
 		err  error
@@ -39,6 +40,7 @@ func TestReadBody(t *testing.T) {
 // TestReadBodyClosesWrappedConnection checks that an oversized body still
 // closes the connection behind a wrapper of the response writer.
 func TestReadBodyClosesWrappedConnection(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := webhook.ReadBody(wrappedWriter{w}, r); !errors.Is(err, webhook.ErrTooLarge) {
 			t.Errorf("ReadBody: %v", err)
@@ -61,6 +63,7 @@ type wrappedWriter struct{ http.ResponseWriter }
 func (w wrappedWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func TestRecordAndRetention(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -110,6 +113,7 @@ func TestRecordAndRetention(t *testing.T) {
 // it, the absence assertion of the retention test could pass on a failed
 // lookup.
 func TestSeenReportsLookupError(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := context.Background()
 	if _, err := webhook.Record(ctx, d.Pool, webhook.SenderGitHub, "present", time.Now().UTC()); err != nil {
@@ -138,6 +142,7 @@ func TestSeenReportsLookupError(t *testing.T) {
 // retention window. The cutoff must be Retention elapsed hours before the run
 // time, not seven calendar days in the session time zone.
 func TestRetentionUsesElapsedHoursInSessionTimeZone(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		now  time.Time

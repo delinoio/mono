@@ -72,7 +72,7 @@ func (s *pyroscopeServer) requestCount() int {
 	return len(s.paths)
 }
 
-func TestRepeatedShutdownDoesNotWaitForTheStoppedProfiler(t *testing.T) {
+func TestRepeatedShutdownDoesNotWaitForTheStoppedProfiler(t *testing.T) { //nolint:paralleltest // Not parallel: newProfiledTelemetry changes the process environment.
 	fixture := &pyroscopeServer{}
 	tel, out := newProfiledTelemetry(t, fixture)
 	if err := tel.Shutdown(t.Context()); err != nil {
@@ -109,7 +109,7 @@ func TestRepeatedShutdownDoesNotWaitForTheStoppedProfiler(t *testing.T) {
 	assertNoProfilerStopRemains(t)
 }
 
-func TestSimultaneousShutdownsStopTheProfilerOnce(t *testing.T) {
+func TestSimultaneousShutdownsStopTheProfilerOnce(t *testing.T) { //nolint:paralleltest // Not parallel: newProfiledTelemetry changes the process environment.
 	// The failure of overlapping stop calls depends on their order, so repeat
 	// the run.
 	for range 5 {
@@ -139,7 +139,7 @@ func TestSimultaneousShutdownsStopTheProfilerOnce(t *testing.T) {
 	}
 }
 
-func TestOverlappingShutdownsHonorTheirDeadlinesDuringAStalledUpload(t *testing.T) {
+func TestOverlappingShutdownsHonorTheirDeadlinesDuringAStalledUpload(t *testing.T) { //nolint:paralleltest // Not parallel: checks goroutine stacks across the process.
 	arrived := make(chan struct{})
 	held := make(chan struct{})
 	markArrived := sync.OnceFunc(func() { close(arrived) })

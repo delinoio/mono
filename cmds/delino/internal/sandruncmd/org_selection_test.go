@@ -26,6 +26,7 @@ func savedOrganization(t *testing.T, f *fixture) string {
 }
 
 func TestOrgUseWaitsForSettingsLock(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	other := f.srv.AddOrganization("other").GetOrganizationId()
 	f.ok("", "org", "use", f.org)

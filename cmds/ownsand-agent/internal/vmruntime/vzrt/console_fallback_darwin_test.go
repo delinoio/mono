@@ -64,6 +64,7 @@ func guestWrite(t *testing.T, w *os.File, p []byte) {
 }
 
 func TestVirtualizationFallbackConsoleDrainsWhileTheRestoreLogWriteIsPending(t *testing.T) {
+	t.Parallel()
 	const limit = 256 << 10
 	// The log file is a pipe that nobody reads yet, so its writes stall.
 	logReader, logWriter, err := os.Pipe()
@@ -147,6 +148,7 @@ func TestVirtualizationFallbackConsoleDrainsWhileTheRestoreLogWriteIsPending(t *
 // control: with a log that accepts writes, both attempts are logged under one
 // cap.
 func TestVirtualizationFallbackConsoleSharesTheCapAfterATimelyRestore(t *testing.T) {
+	t.Parallel()
 	const limit = 12
 	path := filepath.Join(t.TempDir(), consoleFile)
 	console, err := vmruntime.OpenCappedLog(path, limit, slog.Default(), "sandbox", vmruntime.ConsoleLogKindConsole)

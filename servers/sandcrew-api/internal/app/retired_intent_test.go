@@ -18,6 +18,7 @@ import (
 // creation whose reply was lost. The reconciliation keeps the intent as cleanup
 // work until the dev session is deleted, and never adopts it.
 func TestReconcileKeepsCleanupOfAttemptedCreation(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	e.fake.After("CreateDevSession", lost)
 	fails(t, connect.CodeUnavailable, e.as(carol).CreateSession, e.creation("a private prompt"))
@@ -76,6 +77,7 @@ func TestReconcileKeepsCleanupOfAttemptedCreation(t *testing.T) {
 
 // With an unchanged membership, the recovery still adopts the dev session.
 func TestRecoveryAdoptsAttemptedCreationOfCurrentMembership(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	e.fake.After("CreateDevSession", lost)
 	fails(t, connect.CodeUnavailable, e.as(carol).CreateSession, e.creation("hello"))

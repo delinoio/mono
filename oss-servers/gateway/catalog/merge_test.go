@@ -37,6 +37,7 @@ func reload(t *testing.T, s *State) {
 }
 
 func TestManualValuesSurviveSync(t *testing.T) {
+	t.Parallel()
 	var s State
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	upstream := Update{
@@ -94,6 +95,7 @@ func TestManualValuesSurviveSync(t *testing.T) {
 }
 
 func TestInvalidModelEdits(t *testing.T) {
+	t.Parallel()
 	var s State
 	for _, input := range []string{
 		`{"Provider":"p","ID":"m","Clear":["Unknown"]}`,
@@ -115,6 +117,7 @@ func TestInvalidModelEdits(t *testing.T) {
 }
 
 func TestFillKeepsRouteRates(t *testing.T) {
+	t.Parallel()
 	list := Rates{InputUSD: "4", OutputUSD: "20", CachedUSD: "0.4", CacheWriteUSD: "5", Tiers: []metering.PriceTier{{AboveInput: 10, InputUSD: "8", OutputUSD: "40", CachedUSD: "0.8", CacheWriteUSD: "10"}}}
 	for name, tc := range map[string]struct{ route, want metering.Price }{
 		"empty":        {metering.Price{}, metering.Price{InputUSD: "4", OutputUSD: "20", CachedUSD: "0.4", CacheWriteUSD: "5", Tiers: list.Tiers}},
@@ -137,6 +140,7 @@ func TestFillKeepsRouteRates(t *testing.T) {
 }
 
 func TestFetchCacheAndTierRates(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"data":[
 			{"id":"tiered","pricing":{"prompt":"0.000002","completion":"0.00001","input_cache_read":"0.0000002","input_cache_write":"0.0000025","overrides":[

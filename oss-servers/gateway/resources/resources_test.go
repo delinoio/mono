@@ -51,6 +51,7 @@ func create(t *testing.T, s *State, g Grant, k Kind, account, upstream string) s
 }
 
 func TestFileIsolation(t *testing.T) {
+	t.Parallel()
 	var s State
 	id := create(t, &s, alice, File, "shared", "file-A")
 	foreign := create(t, &s, bob, File, "shared", "file-B")
@@ -94,6 +95,7 @@ func TestFileIsolation(t *testing.T) {
 }
 
 func TestBatchLinks(t *testing.T) {
+	t.Parallel()
 	var s State
 	file := create(t, &s, alice, File, "a", "raw")
 	input := fmt.Sprintf(`{"input_file_id":%q,"metadata":{"file_id":"label"}}`, file)
@@ -130,6 +132,7 @@ func TestBatchLinks(t *testing.T) {
 }
 
 func TestBatchCompletionDeadline(t *testing.T) {
+	t.Parallel()
 	var s State
 	file := create(t, &s, alice, File, "a", "raw")
 	submit := prepare(t, &s, alice, "POST", "/v1/batches", fmt.Sprintf(`{"input_file_id":%q}`, file))
@@ -164,6 +167,7 @@ func TestBatchCompletionDeadline(t *testing.T) {
 }
 
 func TestResponsesReplayAndCrossAccount(t *testing.T) {
+	t.Parallel()
 	var s State
 	q := prepare(t, &s, alice, "POST", "/v1/responses", `{"stream":true}`)
 	frame := "event: response.created\r\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"raw-response\",\"output\":\"private\"}}\r\n\r\n"
@@ -208,6 +212,7 @@ func TestResponsesReplayAndCrossAccount(t *testing.T) {
 }
 
 func TestResponsesMultilineStreamData(t *testing.T) {
+	t.Parallel()
 	var s State
 	q := prepare(t, &s, alice, "POST", "/v1/responses", `{"stream":true}`)
 	// SSE joins the data fields of one event with LF, so one JSON payload can
@@ -243,6 +248,7 @@ func TestResponsesMultilineStreamData(t *testing.T) {
 }
 
 func TestBackgroundResponseStreamKeepsOneHandle(t *testing.T) {
+	t.Parallel()
 	const first = "data: {\"type\":\"response.created\",\"response\":{\"id\":\"first\"}}\n\n"
 	const second = "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"second\"}}\n\n"
 	for _, prefix := range []string{"", first} {
@@ -260,6 +266,7 @@ func TestBackgroundResponseStreamKeepsOneHandle(t *testing.T) {
 }
 
 func TestBackgroundResponseTerminalID(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, id string
 		handle   bool
@@ -288,6 +295,7 @@ func TestBackgroundResponseTerminalID(t *testing.T) {
 }
 
 func TestBackgroundResponseVerifiedTerminalObject(t *testing.T) {
+	t.Parallel()
 	const completed = `{"id":"resp_vendor","status":"completed","usage":{"output_tokens":7}}`
 	const cancelled = `{"id":"resp_vendor","status":"cancelled","usage":{"output_tokens":7}}`
 	for _, tc := range []struct {
@@ -360,6 +368,7 @@ func TestBackgroundResponseVerifiedTerminalObject(t *testing.T) {
 }
 
 func TestVideo(t *testing.T) {
+	t.Parallel()
 	var s State
 	id := create(t, &s, alice, Video, "a", "job")
 	if !regexp.MustCompile(`^gen-vid-[0-9]+-[a-zA-Z0-9]{20}$`).MatchString(id) {
@@ -399,6 +408,7 @@ func TestVideo(t *testing.T) {
 }
 
 func TestNoExpiryExtension(t *testing.T) {
+	t.Parallel()
 	var s State
 	file := create(t, &s, alice, File, "a", "raw")
 	g := alice
@@ -411,6 +421,7 @@ func TestNoExpiryExtension(t *testing.T) {
 }
 
 func TestMissingSubresourceKeepsParent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, method, suffix string
 		kind                 Kind
@@ -453,6 +464,7 @@ func TestMissingSubresourceKeepsParent(t *testing.T) {
 }
 
 func TestMissingDirectResourceRetiresMapping(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{http.MethodGet, http.MethodDelete} {
 		for _, status := range []int{http.StatusNotFound, http.StatusGone} {
 			t.Run(fmt.Sprintf("%s/%d", method, status), func(t *testing.T) {
@@ -470,6 +482,7 @@ func TestMissingDirectResourceRetiresMapping(t *testing.T) {
 }
 
 func TestAccountAndGrantChanges(t *testing.T) {
+	t.Parallel()
 	var s State
 	q := prepare(t, &s, alice, "POST", "/v1/files", "multipart body")
 	if _, err := s.Response(bob, &q, "account", []byte(`{"id":"raw"}`), now); err != ErrUnavailable {
@@ -492,6 +505,7 @@ func TestAccountAndGrantChanges(t *testing.T) {
 }
 
 func TestUnsupportedReferences(t *testing.T) {
+	t.Parallel()
 	var s State
 	for _, raw := range []string{
 		`{"input":[{"type":"item_reference","id":"item-x"}]}`,
@@ -506,6 +520,7 @@ func TestUnsupportedReferences(t *testing.T) {
 }
 
 func TestResponsesInputItemReferences(t *testing.T) {
+	t.Parallel()
 	var s State
 	for _, path := range []string{"/v1/responses", "/v1/responses/input_tokens"} {
 		t.Run(path, func(t *testing.T) {
@@ -541,6 +556,7 @@ func TestResponsesInputItemReferences(t *testing.T) {
 // A conversation or container ID grants provider state that the gateway has no
 // record of, so a request cannot name one.
 func TestUnmappedResponsesConversationAndContainer(t *testing.T) {
+	t.Parallel()
 	var s State
 	for _, path := range []string{"/v1/responses", "/v1/responses/input_tokens"} {
 		for _, raw := range []string{
@@ -575,6 +591,7 @@ func TestUnmappedResponsesConversationAndContainer(t *testing.T) {
 // A provider names the container that it created for an automatic container
 // request. That ID grants nothing, so the result must reach the client.
 func TestResponsesReleasesProviderContainer(t *testing.T) {
+	t.Parallel()
 	var s State
 	const auto = `{"tools":[{"type":"code_interpreter","container":{"type":"auto"}}]}`
 	call := `{"type":"code_interpreter_call","id":"ci_1","status":"completed","container_id":"cntr_up","code":"print(1)"}`
@@ -645,6 +662,7 @@ func TestResponsesReleasesProviderContainer(t *testing.T) {
 // A citation that names a file with a grant record follows the grant of that
 // record, as other file references do.
 func TestResponsesContainerCitationKeepsFileGrants(t *testing.T) {
+	t.Parallel()
 	var s State
 	owned := create(t, &s, alice, File, "provider", "owned")
 	create(t, &s, bob, File, "provider", "foreign")
@@ -667,6 +685,7 @@ func TestResponsesContainerCitationKeepsFileGrants(t *testing.T) {
 }
 
 func TestStaleBatchDoesNotRegrantDeletedOutput(t *testing.T) {
+	t.Parallel()
 	var s State
 	input := create(t, &s, alice, File, "a", "raw")
 	submit := prepare(t, &s, alice, "POST", "/v1/batches", fmt.Sprintf(`{"input_file_id":%q}`, input))
@@ -682,6 +701,7 @@ func TestStaleBatchDoesNotRegrantDeletedOutput(t *testing.T) {
 }
 
 func TestVideoContinuationAndCancellation(t *testing.T) {
+	t.Parallel()
 	var s State
 	id := create(t, &s, alice, Video, "a", "job")
 	body := fmt.Sprintf(`{"previous_job_id":%q}`, id)
@@ -704,6 +724,7 @@ func TestVideoContinuationAndCancellation(t *testing.T) {
 }
 
 func TestFilteredPageContinuation(t *testing.T) {
+	t.Parallel()
 	var s State
 	create(t, &s, bob, File, "shared", "private")
 	visible := create(t, &s, alice, File, "shared", "mine")
@@ -747,6 +768,7 @@ func TestFilteredPageContinuation(t *testing.T) {
 }
 
 func TestBatchSurvivesInputDeletion(t *testing.T) {
+	t.Parallel()
 	var s State
 	input := create(t, &s, alice, File, "a", "raw")
 	submit := prepare(t, &s, alice, "POST", "/v1/batches", fmt.Sprintf(`{"input_file_id":%q}`, input))
@@ -764,6 +786,7 @@ func TestBatchSurvivesInputDeletion(t *testing.T) {
 }
 
 func TestToolArgumentsStayInert(t *testing.T) {
+	t.Parallel()
 	var s State
 	for _, tc := range []struct{ path, body string }{
 		{"/v1/messages", `{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"lookup","input":{"file_id":"document-label","batch_id":7}}]}]}`},
@@ -793,6 +816,7 @@ func TestToolArgumentsStayInert(t *testing.T) {
 }
 
 func TestRevalidateBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	var s State
 	file := create(t, &s, alice, File, "a", "raw")
 	page := prepare(t, &s, alice, "GET", "/v1/files", "")
@@ -838,6 +862,7 @@ func TestRevalidateBeforeDispatch(t *testing.T) {
 }
 
 func TestUnmanagedResponseRechecksReferences(t *testing.T) {
+	t.Parallel()
 	var s State
 	id := create(t, &s, alice, File, "shared", "file-A")
 	chat := prepare(t, &s, alice, "POST", "/v1/chat/completions", `{"messages":[{"role":"user","content":[{"type":"file","file":{"file_id":"`+id+`"}}]}]}`)
@@ -874,6 +899,7 @@ func TestUnmanagedResponseRechecksReferences(t *testing.T) {
 // A response with many references must resolve each one to the same handle as a
 // direct lookup, before and after it indexes the records.
 func TestRepeatedReferencesShareOneHandle(t *testing.T) {
+	t.Parallel()
 	var s State
 	input := create(t, &s, alice, File, "a", "raw")
 	// Provider IDs identify a resource only within one account and kind.

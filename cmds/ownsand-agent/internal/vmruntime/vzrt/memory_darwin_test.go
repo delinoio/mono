@@ -15,6 +15,7 @@ import (
 )
 
 func TestVirtualizationRejectsMemoryOverflow(t *testing.T) {
+	t.Parallel()
 	const overflowMiB = (math.MaxUint64 >> 20) + 1
 
 	// The fixtures use a missing kernel and an invalid hardware model.

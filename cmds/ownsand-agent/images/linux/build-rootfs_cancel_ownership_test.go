@@ -58,6 +58,7 @@ fi
 // address the formatter only through the job table, where Bash skips a
 // process that ended.
 func TestCancellationSignalsTheFormatterOnlyThroughItsJob(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("requires Unix signals")
 	}

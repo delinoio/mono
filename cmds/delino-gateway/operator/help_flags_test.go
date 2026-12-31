@@ -97,6 +97,7 @@ func TestHelpAndVersionFlagsAfterCommand(t *testing.T) {
 }
 
 func TestHelpAndVersionFlagsKeepOtherInvocations(t *testing.T) {
+	t.Parallel()
 	versionOutput := "Version: " + version + "\n"
 	for _, tt := range []struct {
 		args   []string

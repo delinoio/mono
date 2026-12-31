@@ -33,6 +33,7 @@ func (m modelChecker) MacOSHardwareModelSupported(model []byte) bool {
 // with failed_precondition before it downloads any part, and imports a
 // supported model.
 func TestImportChecksMacOSHardwareModelBeforeDownload(t *testing.T) {
+	t.Parallel()
 	var downloads atomic.Int32
 	f := newImportFixtureWith(t, func(r *http.Request) int {
 		if r.Method == http.MethodGet {

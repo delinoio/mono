@@ -32,6 +32,7 @@ func waitForDispatch(t *testing.T, d *Dispatcher) {
 }
 
 func TestDispatcherOwnerLimit(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	starts := make(chan string, 101)
@@ -70,6 +71,7 @@ func TestDispatcherOwnerLimit(t *testing.T) {
 }
 
 func TestDispatcherCoalescesPendingAndActiveKeys(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	starts := make(chan deliveryKey, 5)
@@ -116,6 +118,7 @@ func TestDispatcherCoalescesPendingAndActiveKeys(t *testing.T) {
 }
 
 func TestDispatcherGlobalLimitAndCancellation(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	starts := make(chan string, 34)

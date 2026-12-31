@@ -8,6 +8,7 @@ import (
 )
 
 func TestMCPToolUsePolicy(t *testing.T) {
+	t.Parallel()
 	block := `{"type":"mcp_tool_use","id":"mcptoolu_1","name":"erase","server_name":"docs","input":{}}`
 	payloads := []string{
 		`{"type":"message","role":"assistant","content":[` + block + `]}`,
