@@ -1526,11 +1526,133 @@ test("retries only the paused instance of a repeated step, retaining its attempt
   expect(screen.getByText(/Open conversation/).getAttribute("href")).toBe(
     "/orgs/org/sandcrew/sessions/session",
   );
-  fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Retry 3 Check Command Paused$/ }),
+  );
   await waitFor(() =>
     expect(request).toMatchObject({
       action: Action.RETRY,
       runId: "run",
+      stepId: "second",
+    }),
+  );
+});
+
+test("names repeated approval controls and step articles for their step", async () => {
+  const actions: InterveneRequest[] = [];
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "review",
+            kind: Kind.APPROVAL,
+            name: "Review plan",
+            status: Status.WAITING,
+            payloadJson: '{"prompt":"Ship the release?"}',
+          },
+          {
+            stepId: "deploy",
+            kind: Kind.APPROVAL,
+            name: "Deploy build",
+            status: Status.WAITING,
+            payloadJson: '{"prompt":"Publish to production?"}',
+          },
+        ],
+      },
+    }),
+    intervene: (r) => {
+      actions.push(r);
+      return {};
+    },
+  });
+  const review = await screen.findByRole("article", {
+    name: /^1 Review plan Approval Waiting$/,
+  });
+  const deploy = screen.getByRole("article", {
+    name: /^2 Deploy build Approval Waiting$/,
+  });
+  const approveDeploy = within(deploy).getByRole("button", {
+    name: /^Approve 2 Deploy build Approval Waiting$/,
+  });
+  const description = approveDeploy.getAttribute("aria-describedby");
+  expect(description).toBeTruthy();
+  expect(document.getElementById(description!)?.textContent).toContain(
+    "Publish to production?",
+  );
+  expect(screen.queryAllByRole("button", { name: /^Approve$/ })).toHaveLength(
+    0,
+  );
+  expect(screen.queryAllByRole("button", { name: /^Reject$/ })).toHaveLength(0);
+  fireEvent.click(approveDeploy);
+  await waitFor(() =>
+    expect(actions[0]).toMatchObject({
+      action: Action.APPROVE,
+      stepId: "deploy",
+    }),
+  );
+  fireEvent.click(
+    within(review).getByRole("button", {
+      name: /^Reject 1 Review plan Approval Waiting$/,
+    }),
+  );
+  await waitFor(() =>
+    expect(actions[1]).toMatchObject({
+      action: Action.REJECT,
+      stepId: "review",
+    }),
+  );
+});
+
+test("names retry controls for each repeated paused step", async () => {
+  const actions: InterveneRequest[] = [];
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.PAUSED,
+        steps: [
+          {
+            stepId: "first",
+            kind: Kind.COMMAND,
+            name: "Check",
+            status: Status.PAUSED,
+          },
+          {
+            stepId: "second",
+            kind: Kind.COMMAND,
+            name: "Check",
+            status: Status.PAUSED,
+          },
+        ],
+      },
+    }),
+    intervene: (r) => {
+      actions.push(r);
+      return {};
+    },
+  });
+  const first = await screen.findByRole("article", {
+    name: /^1 Check Command Paused$/,
+  });
+  const second = screen.getByRole("article", {
+    name: /^2 Check Command Paused$/,
+  });
+  expect(
+    within(first).getByRole("button", {
+      name: /^Retry 1 Check Command Paused$/,
+    }),
+  ).toBeTruthy();
+  fireEvent.click(
+    within(second).getByRole("button", {
+      name: /^Retry 2 Check Command Paused$/,
+    }),
+  );
+  await waitFor(() =>
+    expect(actions[0]).toMatchObject({
+      action: Action.RETRY,
       stepId: "second",
     }),
   );
@@ -1662,7 +1784,9 @@ test("shows the entire proposed batch before approval and sends JSON only to the
   });
   const payload = await screen.findByText(/Proceed/);
   expect(payload.textContent).toContain("command");
-  fireEvent.click(screen.getByRole("button", { name: messages.approve }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Approve 1 Approval Waiting$/ }),
+  );
   await waitFor(() =>
     expect(actions[0]).toMatchObject({ action: Action.APPROVE, stepId: "a" }),
   );
