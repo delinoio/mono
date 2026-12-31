@@ -189,7 +189,10 @@ export function MemoryPanel({
     // The draft can hide a revision that another client saved.
     void current.refetch();
   }
-  const unrefreshed = save.isSuccess && current.isRefetchError;
+  // A saved confirmation belongs to the saved document, not to a later draft.
+  // A failed background read with a new draft reports the read failure and
+  // keeps the draft unsaved.
+  const unrefreshed = save.isSuccess && current.isRefetchError && !draft;
   return (
     <div className="stack">
       <small>

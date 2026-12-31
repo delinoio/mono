@@ -3588,6 +3588,50 @@ test.each(["processed update", ""])(
   },
 );
 
+test("reports a failed background memory read without claiming an unsaved draft was saved", async () => {
+  let head = { revision: 1, markdown: "Original notes" };
+  let offline = false;
+  let reads = 0;
+  const saves: string[] = [];
+  const client = mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: () => {
+      reads += 1;
+      if (offline) throw new ConnectError("offline", Code.Unavailable);
+      return { memories: [head] };
+    },
+    saveMemory: ({ revision, markdown }) => {
+      saves.push(markdown);
+      head = { revision: revision + 1, markdown };
+      return { memory: head };
+    },
+  });
+  await screen.findByDisplayValue("Original notes");
+  const initialReads = reads;
+  enter("Markdown", "Saved edit");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() => expect(reads).toBeGreaterThan(initialReads));
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect((screen.getByLabelText("Markdown") as HTMLTextAreaElement).value).toBe(
+    "Saved edit",
+  );
+  enter("Markdown", "Unsent draft");
+  offline = true;
+  await act(async () => {
+    fireEvent(window, new Event("visibilitychange"));
+  });
+  await screen.findByText(/offline/);
+  expect(screen.queryByText(messages.savedNotRefreshed)).toBeNull();
+  expect((screen.getByLabelText("Markdown") as HTMLTextAreaElement).value).toBe(
+    "Unsent draft",
+  );
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(false);
+  expect(screen.getByRole("button", { name: messages.discard })).toBeTruthy();
+  expect(saves).toEqual(["Saved edit"]);
+});
+
 test("reports an over-limit or failed memory search without an empty result", async () => {
   const queries: string[] = [];
   mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
