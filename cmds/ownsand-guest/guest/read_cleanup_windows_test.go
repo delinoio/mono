@@ -153,6 +153,7 @@ func TestWindowsReadSnapshotCleanupKeepsJunctionTarget(t *testing.T) {
 			if err := os.WriteFile(marker, []byte("outside tree"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			originalACL := windowsStateSecurity(t, marker).String()
 			link := filepath.Join(old, tc.link)
 			createJunction(t, link, target)
 
@@ -174,8 +175,14 @@ func TestWindowsReadSnapshotCleanupKeepsJunctionTarget(t *testing.T) {
 				t.Fatalf("start with held snapshot file and junction: %v", err)
 			}
 			t.Cleanup(func() { _ = srv.Close() })
+			if filepath.Base(srv.reads.dir) == filepath.Base(old) || !exists(t, link) {
+				t.Fatal("helper did not retain the held link in a separate snapshot directory")
+			}
 			if got, err := os.ReadFile(marker); err != nil || string(got) != "outside tree" {
 				t.Fatalf("junction target marker = %q, %v", got, err)
+			}
+			if got := windowsStateSecurity(t, marker).String(); got != originalACL {
+				t.Fatalf("junction target ACL changed from %q to %q", originalACL, got)
 			}
 			if err := held.Close(); err != nil {
 				t.Fatal(err)

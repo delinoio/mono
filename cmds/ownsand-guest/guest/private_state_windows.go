@@ -57,7 +57,10 @@ func lockStateDir(dir string) (*stateLock, error) {
 	lock.closeDir = state.close
 	for _, name := range []string{"reads", readIDDirName, "writes", "write-publications", execAdmissionDir, "write-reservations"} {
 		kind := stateTree
-		if name == "write-reservations" {
+		switch name {
+		case "reads":
+			kind = stateReadSnapshots
+		case "write-reservations":
 			kind = stateReservationWorkspace
 		}
 		if err := state.prepareEntry(state.root, name, kind); err != nil {
@@ -234,7 +237,22 @@ const (
 	stateFile stateEntryKind = iota
 	stateTree
 	stateReservationWorkspace
+	stateReadSnapshots
+	stateSnapshotRoot
+	stateSnapshotEntry
 )
+
+func (kind stateEntryKind) child(name string) stateEntryKind {
+	switch kind {
+	case stateReadSnapshots:
+		if strings.HasPrefix(name, snapshotDirPrefix) {
+			return stateSnapshotRoot
+		}
+	case stateSnapshotRoot, stateSnapshotEntry:
+		return stateSnapshotEntry
+	}
+	return stateTree
+}
 
 func (s *privateState) prepareEntry(parent windows.Handle, name string, kind stateEntryKind) error {
 	h, info, err := openStateChild(parent, name, inspectStateEntry, shareStateEntry)
@@ -255,7 +273,14 @@ func (s *privateState) prepareEntry(parent windows.Handle, name string, kind sta
 	}
 	if reject {
 		windows.CloseHandle(h)
-		return removeStateChild(parent, name, &info)
+		err := removeStateChild(parent, name, &info)
+		if kind == stateSnapshotEntry && isStateReparsePoint(info) && errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			// Leave a held link for clearReadRoot's obsolete snapshot cleanup.
+			// That cleanup never opens the target, and the new helper creates
+			// a fresh snapshot directory outside the retained tree.
+			return nil
+		}
+		return err
 	}
 	defer windows.CloseHandle(h)
 
@@ -301,13 +326,13 @@ func (s *privateState) repairStateChild(parent windows.Handle, name string, kind
 			return err
 		}
 	}
-	if isStateDirectory(info) && kind == stateTree {
+	if isStateDirectory(info) && kind != stateFile {
 		names, err := f.Readdirnames(-1)
 		if err != nil {
 			return pathFree(err)
 		}
 		for _, child := range names {
-			if err := s.prepareEntry(target, child, stateTree); err != nil {
+			if err := s.prepareEntry(target, child, kind.child(child)); err != nil {
 				return err
 			}
 		}
