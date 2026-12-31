@@ -9,6 +9,7 @@ import {
 import { SnapshotState } from "@delino/ownsand-protos/v1/common_pb";
 import {
   type ListSnapshotsResponse,
+  type Snapshot,
   SnapshotService,
 } from "@delino/ownsand-protos/v1/snapshot_pb";
 import {
@@ -59,6 +60,46 @@ export function snapshotListOptions(
     },
   );
   return { ...options, queryKey: listKey(options.queryKey, surface) };
+}
+
+/**
+ * Applies the snapshot that ExportSnapshot confirms to every loaded snapshot
+ * list surface before the background refresh. A failed readback then keeps the
+ * confirmed export state in the rows and starts the management poll while the
+ * export settles.
+ */
+export function applyConfirmedSnapshotExport(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+  snapshot: Snapshot,
+): void {
+  for (const surface of LIST_SURFACES) {
+    queryClient.setQueryData<SnapshotListData>(
+      snapshotListOptions(transport, organizationId, surface).queryKey,
+      (data) => {
+        if (data === undefined) return undefined;
+        let changed = false;
+        const pages = data.pages.map((page) => {
+          if (
+            !page.snapshots.some(
+              ({ snapshotId }) => snapshotId === snapshot.snapshotId,
+            )
+          ) {
+            return page;
+          }
+          changed = true;
+          return {
+            ...page,
+            snapshots: page.snapshots.map((row) =>
+              row.snapshotId === snapshot.snapshotId ? snapshot : row,
+            ),
+          };
+        });
+        return changed ? { ...data, pages } : data;
+      },
+    );
+  }
 }
 
 export function useSnapshots(
