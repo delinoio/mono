@@ -254,7 +254,7 @@ func usage(out io.Writer) error {
 	for _, c := range commands() {
 		fmt.Fprintf(w, "  %-12s %s\n", c.name, c.summary)
 	}
-	fmt.Fprint(w, "  mcp          serve SandRun and Gateway over stdio, or install a client entry\n")
+	fmt.Fprint(w, "  mcp          serve Gateway, OwnSand, SandCrew, SandFlow and SandRun over stdio, or install a client entry\n")
 	fmt.Fprint(w, "\nServices:\n")
 	for _, s := range services {
 		fmt.Fprintf(w, "  %-12s %s\n", s.name, s.summary)

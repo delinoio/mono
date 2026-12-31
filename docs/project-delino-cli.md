@@ -17,6 +17,7 @@ A service project owns the behavior of its command group. This project owns the 
 ## Domain Contract Documents
 
 - [cmds-delino-cli-foundation.md](cmds-delino-cli-foundation.md): command layout, sign-in, credential storage, distribution and commands for [SandCrew](project-sandcrew.md) and [SandFlow](project-sandflow.md).
+- [Shared Code Mode operations](cmds-delino-mcp-foundation.md) for OwnSand, SandCrew and SandFlow in `delino mcp`.
 - [cmds-ownsand-cli-foundation.md](cmds-ownsand-cli-foundation.md): `delino ownsand`, owned by [`ownsand`](project-ownsand.md).
 - [cmds-sandrun-cli-foundation.md](cmds-sandrun-cli-foundation.md): `delino sandrun` and its MCP operations, owned by [`sandrun`](project-sandrun.md).
 - [Gateway operations](cmds-delino-gateway-contract.md#mcp-server) in the [shared MCP server](cmds-delino-cli-foundation.md#shared-mcp-server).

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"slices"
 	"syscall"
 	"time"
 
@@ -18,6 +19,9 @@ import (
 	"github.com/delinoio/mono/cmds/delino-gateway/operator"
 	"github.com/delinoio/mono/cmds/delino/internal/codemode"
 	"github.com/delinoio/mono/cmds/delino/internal/mcpserver"
+	"github.com/delinoio/mono/cmds/delino/internal/sandapi"
+	"github.com/delinoio/mono/cmds/delino/internal/sandmcp"
+	"github.com/delinoio/mono/cmds/delino/internal/signin"
 	"github.com/delinoio/mono/cmds/delino/internal/term"
 	"github.com/delinoio/mono/cmds/delino/internal/version"
 	"github.com/delinoio/mono/go/sandrun"
@@ -105,10 +109,20 @@ func (a *app) mcp(ctx context.Context, name string, args []string) error {
 	// validated below.
 	fs.Lookup("output").DefValue = "text"
 	var passEnv multiFlag
-	fs.Var(&passEnv, "pass-env", "name of a local environment variable that every exec receives (repeatable)")
+	fs.Var(&passEnv, "pass-env", "name of a local environment variable that every SandRun exec receives (repeatable)")
 	var gateway operator.MCPOptions
 	gateway.Flags(fs)
-	service := fs.String("service", "all", "enabled operations: all, gateway or sandrun")
+	fs.Lookup("org").Usage = "organization ID for every selected Sand service (default: service environment or saved organization)"
+	fs.Lookup("api-url").Usage = "SandRun API origin (env SANDRUN_API_URL)"
+	service := fs.String("service", "all", "enabled operations: all, gateway, ownsand, sandrun, sandcrew or sandflow")
+	var suites []sandapi.Config
+	for _, svc := range []signin.Service{signin.OwnSand, signin.SandCrew, signin.SandFlow} {
+		suites = append(suites, sandapi.Config{Service: svc, LookupEnv: a.env.LookupEnv, HTTPClient: a.env.HTTPClient})
+	}
+	for i := range suites {
+		cfg := &suites[i]
+		fs.StringVar(&cfg.Origin, cfg.Service.Name+"-api-url", "", "API origin (env "+cfg.Variable("API_URL")+")")
+	}
 	words, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -116,8 +130,14 @@ func (a *app) mcp(ctx context.Context, name string, args []string) error {
 	if err := gateway.Validate(words, fs); err != nil {
 		return usageErr("%v", err)
 	}
-	if *service != "all" && *service != "gateway" && *service != "sandrun" {
-		return usageErr("--service must be all, gateway or sandrun")
+	if !slices.Contains([]string{"all", "gateway", "ownsand", "sandrun", "sandcrew", "sandflow"}, *service) {
+		return usageErr("--service must be all, gateway, ownsand, sandrun, sandcrew or sandflow")
+	}
+	enabled := func(name string) bool { return *service == "all" || *service == name }
+	for _, cfg := range suites {
+		if cfg.Origin != "" && !sandapi.ValidOrigin(cfg.Origin) {
+			return usageErr("invalid base URL for %s", cfg.Service.Name)
+		}
 	}
 	if a.g.orgSet && a.g.org == "" {
 		return usageErr("--org requires a nonempty organization ID")
@@ -143,6 +163,11 @@ func (a *app) mcp(ctx context.Context, name string, args []string) error {
 			}
 			extra = append(extra, "--api-url", a.g.apiURL)
 		}
+		for _, cfg := range suites {
+			if cfg.Origin != "" {
+				extra = append(extra, "--"+cfg.Service.Name+"-api-url", cfg.Origin)
+			}
+		}
 		for _, n := range passEnv {
 			extra = append(extra, "--pass-env", n)
 		}
@@ -152,7 +177,7 @@ func (a *app) mcp(ctx context.Context, name string, args []string) error {
 		return usageErr("delino mcp does not support --output json: standard output carries only MCP messages")
 	}
 	var org, wd, instructions string
-	if *service != "gateway" {
+	if enabled("sandrun") {
 		org, err = a.orgID()
 		if err != nil {
 			return err
@@ -168,7 +193,7 @@ func (a *app) mcp(ctx context.Context, name string, args []string) error {
 			instructions = mcpserver.Instructions
 		}
 	}
-	if *service != "sandrun" {
+	if enabled("gateway") {
 		instructions += "\n" + operator.MCPInstructions
 	}
 	level := slog.LevelInfo
@@ -178,9 +203,32 @@ func (a *app) mcp(ctx context.Context, name string, args []string) error {
 	logger := slog.New(term.NewLogHandler(a.env.Stderr, a.color, level))
 	// The SDK client logs through the same handler.
 	a.logger = logger
+	var selected []sandapi.Config
+	for _, cfg := range suites {
+		if !enabled(cfg.Service.Name) {
+			continue
+		}
+		cfg.Org = a.g.org
+		if err := cfg.Resolve(true); err != nil {
+			return usageErr("%v", err)
+		}
+		if cfg.Org == "" {
+			if *service != "all" {
+				return usageErr("%s needs an organization: pass --org or set %s", cfg.Service.Name, cfg.Variable("ORG"))
+			}
+			continue
+		}
+		cfg.Logger = logger
+		cfg.Login = a.signIn()
+		selected = append(selected, cfg)
+		instructions += "\nUse " + cfg.Service.Name + "_* for " + cfg.Service.Name + "."
+	}
 	server := codemode.New(version.Version, instructions, logger)
+	for _, cfg := range selected {
+		sandmcp.Register(server, cfg)
+	}
 	var closeGateway func() os.Signal
-	if *service != "sandrun" {
+	if enabled("gateway") {
 		closeGateway = gateway.Register(server, version.Version, logger)
 	}
 	serve := server.Run
