@@ -328,10 +328,11 @@ impl Client<'_> {
             Kind::SandboxRelease => SandboxState::Deleted,
             _ => return Err(INVALID.into()),
         };
-        if s.state() != target
-            && step.latest().state.is_none()
-            && s.state() != SandboxState::Deleting
-        {
+        // OwnSand shares an outstanding delete, but needs a new request after
+        // an agent error.
+        let dispatch = step.kind == Kind::SandboxRelease
+            || (step.latest().state.is_none() && s.state() != SandboxState::Deleting);
+        if s.state() != target && dispatch {
             s = match step.kind {
                 Kind::SandboxPause => {
                     self.api

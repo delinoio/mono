@@ -338,6 +338,34 @@ async fn queued_resource_lifecycle() {
 }
 
 #[tokio::test]
+async fn release_retries_pending_deletion_across_polls() {
+    use o::SandboxState::{Deleted, Deleting};
+    let delete = |state| {
+        unary(
+            "/DeleteSandbox",
+            o::DeleteSandboxResponse {
+                sandbox: sandbox(state),
+            },
+        )
+    };
+    let (_, requests) = drive(
+        Kind::SandboxRelease,
+        json!({"sandboxId":ID}),
+        vec![
+            get(Deleting),
+            delete(Deleting),
+            get(Deleting),
+            delete(Deleted),
+        ],
+    )
+    .await;
+    assert_eq!(requests[1], requests[3]);
+    let request = o::DeleteSandboxRequest::decode(&requests[3][..]).unwrap();
+    assert_eq!(request.organization_id, ORG);
+    assert_eq!(request.sandbox_id, ID);
+}
+
+#[tokio::test]
 async fn relay_reconnects_without_restarting_and_bounds_output() {
     use o::exec_event::Event;
     let event = |e| Some(o::ExecEvent { event: Some(e) });
