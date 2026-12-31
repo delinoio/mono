@@ -416,10 +416,12 @@ func TestDeleteRunnerSecondaryRateLimitBody(t *testing.T) {
 	}
 }
 
-// deadlineOnDelete is an http.RoundTripper that gives each DELETE request a
-// deadline of its own, which covers the response body read, and leaves every
-// other request without one. The deadline ends a derived context, so the
-// context of the caller stays active, like with http.Client.Timeout.
+// deadlineOnDelete is an http.RoundTripper that gives the response body read
+// of each DELETE request a deadline of its own, and leaves every other request
+// without one. The deadline ends a derived context, so the context of the
+// caller stays active, like with http.Client.Timeout. It starts only when the
+// response headers arrive, so a loaded runner that delays the request or the
+// handler cannot spend the deadline before the response body is read.
 type deadlineOnDelete struct {
 	base    http.RoundTripper
 	timeout time.Duration
@@ -429,13 +431,17 @@ func (d deadlineOnDelete) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Method != http.MethodDelete {
 		return d.base.RoundTrip(req)
 	}
-	ctx, cancel := context.WithTimeout(req.Context(), d.timeout)
+	ctx, cancel := context.WithCancel(req.Context())
 	resp, err := d.base.RoundTrip(req.WithContext(ctx))
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	resp.Body = cancelOnClose{ReadCloser: resp.Body, cancel: cancel}
+	timer := time.AfterFunc(d.timeout, cancel)
+	resp.Body = cancelOnClose{ReadCloser: resp.Body, cancel: func() {
+		timer.Stop()
+		cancel()
+	}}
 	return resp, nil
 }
 
@@ -486,9 +492,9 @@ func TestDeleteRunnerUnreadableForbiddenBody(t *testing.T) {
 			cfg := fake.Config()
 			cfg.APIOrigin = server.URL
 			// The HTTP deadline is shorter than the test context, which stays active.
-			// It covers only the DELETE request. A client-wide http.Client.Timeout
-			// also bound the installation token request, which a loaded CI runner
-			// can delay beyond a short deadline before the stalled body is reached.
+			// It covers only the response body read of the DELETE request, so a
+			// loaded CI runner cannot spend it on another request or on the wait
+			// for the response headers before the stalled body is reached.
 			httpClient := &http.Client{Transport: deadlineOnDelete{base: http.DefaultTransport, timeout: 300 * time.Millisecond}}
 			c := githubapi.New(cfg, httpClient, slog.New(slog.DiscardHandler), nil)
 			ctx := t.Context()
