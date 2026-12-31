@@ -45,6 +45,7 @@ import {
   formatDurationText,
   formFromProfile,
   HOUR_MS,
+  MAX_PROFILE_NAME_LENGTH,
   MAX_WARM_COUNT,
   MINUTE_MS,
   parseProfileDurationFieldDraft,
@@ -581,12 +582,12 @@ function ProfileDialog({
         label={t("profiles.dialog.name")}
         description={t("profiles.dialog.nameDescription", {
           label: "sandrun-<name>",
+          max: MAX_PROFILE_NAME_LENGTH,
         })}
         value={values.name}
         onValueChange={(v) => set("name", v)}
         error={errorText.name}
         autoFocus
-        maxLength={40}
         autoComplete="off"
         required
       />

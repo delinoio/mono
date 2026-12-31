@@ -464,7 +464,7 @@
   "profiles.dialog.editDescription": "変更は、変更後に起動するランナーに適用されます。",
   "profiles.dialog.createSubmit": "プロファイルを作成",
   "profiles.dialog.name": "名前",
-  "profiles.dialog.nameDescription": "小文字のケバブケースで入力します。GitHub ジョブ用のプロファイルには、runs-on ラベル {label} が割り当てられます。",
+  "profiles.dialog.nameDescription": "小文字のケバブケースで、1～{max}文字で入力します。GitHub ジョブ用のプロファイルには、runs-on ラベル {label} が割り当てられます。",
   "profiles.dialog.workloadKind": "ワークロードの種類",
   "profiles.dialog.guestOsPlaceholder": "ゲスト OS を選択",
   "profiles.dialog.guestOsWindowsNotice": "Windows ゲストは SandRun に必要なアウトバウンドネットワークを使用できないため、Windows はまだ利用できません。",

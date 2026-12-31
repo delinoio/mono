@@ -464,7 +464,7 @@
   "profiles.dialog.editDescription": "Los cambios se aplican a los ejecutores que se inicien después de guardarlos.",
   "profiles.dialog.createSubmit": "Crear perfil",
   "profiles.dialog.name": "Nombre",
-  "profiles.dialog.nameDescription": "Use minúsculas y separe las palabras con guiones (kebab-case). Los perfiles de trabajos de GitHub reciben la etiqueta runs-on {label}.",
+  "profiles.dialog.nameDescription": "Use minúsculas y separe las palabras con guiones (kebab-case), de 1 a {max} caracteres. Los perfiles de trabajos de GitHub reciben la etiqueta runs-on {label}.",
   "profiles.dialog.workloadKind": "Tipo de carga de trabajo",
   "profiles.dialog.guestOsPlaceholder": "Seleccione un sistema operativo invitado",
   "profiles.dialog.guestOsWindowsNotice": "Windows aún no está disponible porque los invitados de Windows no pueden usar la red saliente que requiere SandRun.",
