@@ -507,6 +507,11 @@ function isWorkspaceGoDependency(path) {
 export function isWorkspaceInput(path) {
   return (
     workspaceTaskInputs.has(path) ||
+    // The `servers/sandflow-api` build runs `cargo build --locked -p
+    // sandflow-worker` through `scripts/worker.mjs`, so the Rust workspace
+    // manifests, lockfile and toolchain file are inputs of the workspace jobs.
+    /(^|\/)Cargo\.(toml|lock)$/.test(path) ||
+    path === "rust-toolchain" ||
     // The Gateway workspace test inspects the CLI's transitive Linux imports.
     isGatewaySource(path) ||
     path.startsWith("internal/atomicfile/") ||
@@ -536,6 +541,8 @@ export function isWorkflowInput(path) {
   return (
     path.startsWith(".github/workflows/") ||
     path.startsWith(".github/actions/") ||
+    // The actionlint step configures its Go toolchain from go.mod.
+    path === "go.mod" ||
     // The actionlint configuration changes which diagnostics fail the lint.
     path === ".github/actionlint.yaml"
   );
@@ -646,7 +653,9 @@ const devLauncherModules = "servers/internal/devlauncher/";
 // plan.test.mjs fails when a Go test names a document that does not select the
 // Go checks. `dockerfile_test.go` in `servers/ownsand-api/internal/config`
 // reads the Dockerfile of the service. `install_darwin_test.go` in
-// `cmds/ownsand-agent/packaging` runs the macOS `postinstall` script.
+// `cmds/ownsand-agent/packaging` runs the macOS `postinstall` script. The
+// OwnSand virtualization Go test reads `cmds/ownsand-agent/entitlements.plist`
+// to sign the agent on macOS.
 const goTestInputs = new Set([
   "cmds/ownsand-agent/internal/imagebuild/ownsand-guest-license.txt",
   "cmds/ownsand-guest/LICENSE",
@@ -659,6 +668,7 @@ const goTestInputs = new Set([
   "cmds/ownsand-agent/images/linux/fetch-kernel.sh",
   "cmds/ownsand-agent/images/linux/release-check.sh",
   "cmds/ownsand-agent/images/linux/release-upload.sh",
+  "cmds/ownsand-agent/entitlements.plist",
   "cmds/ownsand-agent/package.json",
   "cmds/ownsand-agent/packaging/macos/postinstall",
   "docs/cmds-ownsand-cli-foundation.md",

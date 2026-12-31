@@ -633,6 +633,11 @@ test("files that package tasks read outside their package select workspace tasks
     "scripts/ci/workspace-packages.mjs",
     "scripts/ci/nested-license-files.sh",
     "scripts/ci/server-notices.sh",
+    // The `servers/sandflow-api` build runs `cargo build -p sandflow-worker`.
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain",
+    "crates/native-session/Cargo.toml",
     "scripts/dev/e2e-api/config.ts",
     "scripts/dev/e2e-api/session.ts",
     "scripts/dev/rspress-e2e/rspress-bin.ts",
@@ -1733,6 +1738,7 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     "cmds/ownsand-agent/images/linux/release-upload.sh",
     "cmds/ownsand-agent/images/linux/.gitattributes",
     "cmds/ownsand-agent/package.json",
+    "cmds/ownsand-agent/entitlements.plist",
     "servers/sandflow-api/internal/sje/runtime.ts",
     "servers/lino-api/internal/share/assets/sw.js",
     "cmds/ownsand-agent/packaging/macos/postinstall",
@@ -2470,6 +2476,9 @@ test("workspace package paths and root task inputs select workspace tasks", asyn
     ".nvmrc",
     "go.mod",
     "go.sum",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain",
     "package.json",
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
@@ -2598,6 +2607,7 @@ test("workflows and local actions select the workflow lint", async (t) => {
     ".github/workflows/new.yaml",
     ".github/actions/setup/action.yml",
     ".github/actionlint.yaml",
+    "go.mod",
   ]) {
     await t.test(path, (t) => {
       const f = fixture(t);
