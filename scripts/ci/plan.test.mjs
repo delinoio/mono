@@ -383,6 +383,7 @@ test("files that tooling tests read select those tests", async (t) => {
     ],
     [".github/workflows/lino-ios.yml", ["scripts/ci/lino-release.test.mjs"]],
     [".github/workflows/nightly-tests.yml", [workflows]],
+    [".github/workflows/dependency-audit.yml", [workflows]],
     [
       ".github/workflows/ci-e2e.yml",
       [workflows, "scripts/ci/e2e-summary-cache-outcome.test.mjs"],
@@ -499,6 +500,78 @@ test("files that tooling tests read select those tests", async (t) => {
       assert.deepEqual(result.fixtureTests, expected);
     });
   }
+});
+
+test("new skill script test files select themselves", async (t) => {
+  const imported = "scripts/ci/imported-skills.test.mjs";
+  const bugBash = ".agents/skills/bug-bash/scripts/bash-run.test.mjs";
+  const fixMany = [
+    ".agents/skills/fix-many-issues/scripts/dispatch.test.mjs",
+    ".agents/skills/fix-many-issues/scripts/merge-plan.test.mjs",
+  ];
+  for (const [path, expected] of [
+    [
+      ".agents/skills/bug-bash/scripts/new.test.mjs",
+      [bugBash, ".agents/skills/bug-bash/scripts/new.test.mjs", imported],
+    ],
+    [
+      ".agents/skills/fix-many-issues/scripts/new.test.mjs",
+      [
+        ...fixMany,
+        ".agents/skills/fix-many-issues/scripts/new.test.mjs",
+        imported,
+      ],
+    ],
+    // Only direct `*.test.mjs` files of these two script directories select
+    // themselves.
+    ...[
+      ".agents/skills/bug-bash/scripts/nested/new.test.mjs",
+      ".agents/skills/bug-bash/new.test.mjs",
+    ].map((path) => [path, [bugBash, imported]]),
+    ...[
+      ".agents/skills/fix-many-issues/scripts/nested/new.test.mjs",
+      ".agents/skills/fix-many-issues/new.test.mjs",
+    ].map((path) => [path, [...fixMany, imported]]),
+    [".agents/skills/other/scripts/new.test.mjs", [imported]],
+  ]) {
+    await t.test(path, (t) => {
+      const f = fixture(t);
+      f.write(path);
+      const result = plan(f.cwd, f.base, f.commit());
+      assert.equal(result.fixtures, true);
+      assert.deepEqual(result.fixtureTests, expected);
+    });
+  }
+  await t.test(
+    "deleted skill script test files do not select themselves",
+    (t) => {
+      const f = fixture(t);
+      const removed = ".agents/skills/bug-bash/scripts/old.test.mjs";
+      f.write(removed);
+      const base = f.commit();
+      f.git("rm", removed);
+      const result = plan(f.cwd, base, f.commit());
+      assert.equal(result.fixtures, true);
+      assert.deepEqual(result.fixtureTests, [bugBash, imported]);
+    },
+  );
+  await t.test(
+    "renamed skill script test files select only the new path",
+    (t) => {
+      const f = fixture(t);
+      const oldPath = ".agents/skills/fix-many-issues/scripts/old.test.mjs";
+      const newPath = ".agents/skills/fix-many-issues/scripts/new.test.mjs";
+      f.write(oldPath);
+      const base = f.commit();
+      f.git("mv", oldPath, newPath);
+      const result = plan(f.cwd, base, f.commit());
+      assert.equal(result.fixtures, true);
+      assert.deepEqual(
+        result.fixtureTests,
+        [...fixMany, newPath, imported].sort(),
+      );
+    },
+  );
 });
 
 // The repository modules that `entry` loads through static relative imports,
@@ -2458,6 +2531,7 @@ test("CI workflow changes select only their own suites and wiring tests", (t) =>
     ["ci-rust", "rust"],
     ["ci-e2e", "e2e"],
     ["ci-workspace", "workspace"],
+    ["dependency-audit"],
   ]) {
     const path = `.github/workflows/${name}.yml`;
     for (const contents of ["added", "modified"]) {
