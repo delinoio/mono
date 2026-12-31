@@ -3197,6 +3197,41 @@ test("does not start a run with input over 64 KiB of UTF-8", async () => {
   expect(starts).toBe(0);
 });
 
+function stubWorkflowListGeometry(): () => void {
+  const original = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function () {
+    if (this instanceof HTMLElement && this.classList.contains("choices")) {
+      return new DOMRect(0, 0, 304, 220);
+    }
+    if (
+      this instanceof HTMLElement &&
+      this.classList.contains("dui-sidebar-groups") &&
+      this.closest(".dui-sidebar-in-drawer")
+    ) {
+      return new DOMRect(0, 0, 304, 220);
+    }
+    if (
+      this instanceof HTMLElement &&
+      this.classList.contains("sandflow-workflow-btn")
+    ) {
+      const drawer = this.closest(".dui-sidebar-in-drawer");
+      const scroller = this.closest<HTMLElement>(
+        drawer ? ".dui-sidebar-groups" : ".choices",
+      );
+      const contentTop = drawer
+        ? this.getAttribute("aria-current") === "true"
+          ? 283
+          : 5
+        : 0;
+      return new DOMRect(0, contentTop - (scroller?.scrollTop ?? 0), 304, 60);
+    }
+    return original.call(this);
+  };
+  return () => {
+    Element.prototype.getBoundingClientRect = original;
+  };
+}
+
 test.each([
   ["wide", false],
   ["compact", true],
@@ -3207,6 +3242,7 @@ test.each([
   Element.prototype.scrollIntoView = function () {
     revealed.push(this);
   };
+  const restoreGeometry = stubWorkflowListGeometry();
   const stored = [savedWorkflow("old", "Old check")];
   try {
     mount(<Workflows organizationId="studio" />, {
@@ -3253,6 +3289,65 @@ test.each([
     }
   } finally {
     Element.prototype.scrollIntoView = original;
+    restoreGeometry();
+  }
+});
+
+test("reveals the saved workflow row in the compact drawer when a newer workflow is first", async () => {
+  stubMatchMedia((query) => query === "(max-width: 900px)");
+  const restoreGeometry = stubWorkflowListGeometry();
+  try {
+    let stored: Workflow[] = [];
+    mount(
+      <AppShellNavProvider>
+        <AppTopBar />
+        <Workflows organizationId="studio" />
+      </AppShellNavProvider>,
+      {
+        listWorkflows: () => ({ workflows: [...stored] }),
+        listRunnerProfiles: () => ({
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+        }),
+        listRuns: () => ({ runs: [] }),
+        saveWorkflow: ({ workflow }) => {
+          if (!workflow) throw new Error("missing workflow");
+          const saved = create(WorkflowSchema, {
+            ...workflow,
+            workflowId: "new",
+            revision: 1,
+          });
+          stored = [savedWorkflow("newer", "x".repeat(200)), saved];
+          return { workflow: saved };
+        },
+      },
+    );
+    await screen.findByText("Linux dev");
+    enter(messages.name, "Release check");
+    enter(messages.goal, "Check the branch");
+    enter(messages.profile, "linux");
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    await screen.findByRole("heading", { name: "Release check" });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open navigation menu" }),
+    );
+    const drawer = await screen.findByRole("dialog", {
+      name: messages.workflows,
+    });
+    await within(drawer).findByRole("button", { name: /^x{200}/ });
+    const row = await within(drawer).findByRole("button", {
+      name: /Release check/,
+    });
+    expect(row.getAttribute("aria-current")).toBe("true");
+    const scroller = row.closest<HTMLElement>(".dui-sidebar-groups");
+    expect(scroller).not.toBeNull();
+    const view = scroller!.getBoundingClientRect();
+    const item = row.getBoundingClientRect();
+    expect(scroller!.scrollTop).toBeGreaterThan(0);
+    expect(item.top).toBeGreaterThanOrEqual(view.top);
+    expect(item.bottom).toBeLessThanOrEqual(view.bottom);
+  } finally {
+    restoreGeometry();
   }
 });
 
