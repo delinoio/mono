@@ -562,17 +562,24 @@ export function SessionListPage() {
     let paused = 0;
     let ended = 0;
     for (const s of loadedSessions ?? []) {
-      if (s.state === SessionState.WAITING_FOR_INPUT) {
-        needsInput++;
-      } else if (
-        s.state === SessionState.PAUSED ||
-        s.state === SessionState.PAUSING
-      ) {
-        paused++;
-      } else if (s.state === SessionState.ENDED) {
-        ended++;
-      } else {
-        active++;
+      switch (s.state) {
+        case SessionState.WAITING_FOR_INPUT:
+          needsInput++;
+          break;
+        case SessionState.PAUSING:
+        case SessionState.PAUSED:
+          paused++;
+          break;
+        case SessionState.ENDED:
+          ended++;
+          break;
+        case SessionState.QUEUED:
+        case SessionState.STARTING:
+        case SessionState.RUNNING:
+        case SessionState.RESUME_QUEUED:
+        case SessionState.RESUMING:
+          active++;
+          break;
       }
     }
     return { active, needsInput, paused, ended };

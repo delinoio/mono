@@ -2495,6 +2495,46 @@ describe("session list", () => {
     });
   });
 
+  test.each([
+    ["a disconnected session", SessionState.DISCONNECTED, "Disconnected"],
+    ["an unknown session", 99 as SessionState, "Unknown"],
+  ])("does not count %s as active", async (_case, state, badge) => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const sessions = [
+      create(SessionSchema, {
+        sessionId: "non-active-session",
+        organizationId: ACME,
+        ownerUserId: MOCK_USER,
+        label: "Non-active session",
+        vendor: AgentVendor.CLAUDE_CODE,
+        state,
+      }),
+    ];
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...args) {
+        const response = await base.unary(method, ...args);
+        if (method.name !== "ListSessions") return response;
+        return {
+          ...response,
+          message: {
+            ...(response.message as ListSessionsResponse),
+            sessions,
+            nextPageToken: "",
+          },
+        } as never;
+      },
+    };
+
+    renderConsole(`/orgs/${ACME}/sessions`, { transport });
+    const list = await screen.findByRole("list", { name: "Sessions" });
+    expect(within(list).getByText(badge)).toBeTruthy();
+    expect(
+      screen.getByText("Active sessions").closest(".dui-stat-card")
+        ?.textContent,
+    ).toBe("Active sessions0");
+  });
+
   test("marks KPI summary cards as loaded sessions only while more pages exist", async () => {
     const transport = createMockTransport({ singleRowListPages: true });
     renderConsole(`/orgs/${ACME}/sessions`, { transport });
