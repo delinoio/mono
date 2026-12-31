@@ -580,10 +580,11 @@ export function SecretDialog({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const missing = secret !== undefined && secret.trim() === "";
   return (
     <DelinoSecretDialog
       title={title}
-      description={t("secret.description")}
+      description={missing ? t("secret.missing") : t("secret.description")}
       label={label}
       secret={secret}
       hint={hint}

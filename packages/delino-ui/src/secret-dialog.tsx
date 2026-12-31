@@ -60,6 +60,8 @@ export function SecretDialog({
   onOpenChangeComplete,
   valueClassName,
 }: SecretDialogProps) {
+  const value =
+    secret !== undefined && secret.trim() !== "" ? secret : undefined;
   // Identifies the shown secret so that a clipboard operation that settles
   // after the dialog closed or after another secret replaced it shows no
   // feedback over the current secret.
@@ -71,7 +73,7 @@ export function SecretDialog({
   }, [secret]);
 
   async function copy() {
-    if (secret === undefined) return;
+    if (value === undefined) return;
     const result = copyResult.current;
     try {
       if (
@@ -80,7 +82,7 @@ export function SecretDialog({
       ) {
         throw new Error("Clipboard API is unavailable");
       }
-      await navigator.clipboard.writeText(secret);
+      await navigator.clipboard.writeText(value);
       if (result !== copyResult.current) return;
       toast.success(copiedMessage);
     } catch {
@@ -100,27 +102,32 @@ export function SecretDialog({
       <DialogContent>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
-        <div className="dui-secret">
-          <span className="dui-secret-label">{label}</span>
-          <code
-            className={
-              valueClassName
-                ? `dui-secret-value ${valueClassName}`
-                : "dui-secret-value"
-            }
-            aria-label={label}
-            dir="ltr"
-          >
-            {secret}
-          </code>
-        </div>
-        {hint ? <p className="dui-secret-hint">{hint}</p> : null}
+        {value !== undefined ? (
+          <>
+            <div className="dui-secret">
+              <span className="dui-secret-label">{label}</span>
+              <code
+                className={
+                  valueClassName
+                    ? `dui-secret-value ${valueClassName}`
+                    : "dui-secret-value"
+                }
+                aria-label={label}
+                dir="ltr"
+              >
+                {value}
+              </code>
+            </div>
+            {hint ? <p className="dui-secret-hint">{hint}</p> : null}
+          </>
+        ) : null}
         <DialogActions>
           <DialogClose>{doneLabel}</DialogClose>
           <Button
             pendingAnnouncement={pendingAnnouncement}
             onClick={copy}
-            data-autofocus=""
+            disabled={value === undefined}
+            data-autofocus={value !== undefined ? "" : undefined}
           >
             {copyLabel}
           </Button>
