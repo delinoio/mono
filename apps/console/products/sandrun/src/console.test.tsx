@@ -12147,6 +12147,34 @@ describe("failed query refreshes", () => {
     expect(fixture.pageTokens).toEqual(["", nextPage, "", nextPage]);
   });
 
+  test("restarts the personal API keys list from the first page after an invalid page token", async () => {
+    const fixture = queryFixture("ListApiKeys", "50");
+    renderConsole(keyPath, fixture);
+    const list = await screen.findByRole("list", {
+      name: "Personal API keys",
+    });
+
+    fixture.fail(
+      new ConnectError("invalid page token", Code.InvalidArgument),
+      true,
+    );
+    await click(screen.getByRole("button", { name: "Show more" }));
+
+    await screen.findByRole("button", { name: "Start over" });
+    // The same token can never succeed, so no plain retry is offered.
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByRole("list", { name: "Personal API keys" })).toBe(list);
+
+    fixture.fail(undefined);
+    await click(screen.getByRole("button", { name: "Start over" }));
+
+    expect(fixture.pageTokens).toEqual(["", "50", ""]);
+    expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+    expect(await screen.findByText(seededKey)).toBeTruthy();
+    await click(await screen.findByRole("button", { name: "Show more" }));
+    expect(fixture.pageTokens).toEqual(["", "50", "", "50"]);
+  });
+
   test("keeps Start over after an invalid page token on focus, remount and reconnect", async () => {
     const mock = createMockTransport();
     const { events } = await createClient(AuditService, mock).listAuditEvents({
