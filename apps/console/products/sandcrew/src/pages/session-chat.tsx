@@ -421,6 +421,7 @@ function OwnerChat({ session }: { session: Session }) {
           </>
         }
         composerRef={ended ? endedPanelRef : composerRef}
+        ended={ended}
         acceptedOption={(permissionRequestId) =>
           answerRetry.acceptedOption(
             organizationId,
@@ -627,6 +628,7 @@ export function TranscriptView({
   acceptedOption,
   notice,
   policy,
+  ended,
 }: {
   transcript: Transcript;
   loaded: boolean;
@@ -643,6 +645,8 @@ export function TranscriptView({
   composerRef?: RefObject<HTMLElement | null>;
   answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
   acceptedOption?: (permissionRequestId: string) => string | undefined;
+  /** Whether the session ended, so an unanswered permission request is interrupted. */
+  ended?: boolean;
 }) {
   const { t } = useI18n();
   const end = useRef<HTMLDivElement>(null);
@@ -735,7 +739,7 @@ export function TranscriptView({
           <ChatItemView
             key={item.key}
             item={item}
-            actions={{ answer, acceptedOption }}
+            actions={{ answer, acceptedOption, ended }}
           />
         ))
       )}

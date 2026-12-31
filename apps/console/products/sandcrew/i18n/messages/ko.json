@@ -182,6 +182,7 @@
   "chat.permission.autoApproved": "자동 승인된 권한: {subject}",
   "chat.permission.asks": "에이전트가 다음 작업에 대한 권한을 요청합니다: {subject}",
   "chat.permission.waiting": "응답을 기다리는 중입니다.",
+  "chat.permission.interrupted": "세션이 종료되어 요청이 중단되었습니다.",
   "chat.userMessage": "내 메시지",
   "chat.agentMessage": "에이전트 메시지",
   "chat.thought": "생각",

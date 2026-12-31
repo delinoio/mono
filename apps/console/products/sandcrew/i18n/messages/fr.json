@@ -182,6 +182,7 @@
   "chat.permission.autoApproved": "Autorisation accordée automatiquement pour {subject}",
   "chat.permission.asks": "L’agent demande une autorisation pour {subject}",
   "chat.permission.waiting": "En attente d’une réponse.",
+  "chat.permission.interrupted": "La demande a été interrompue parce que la session s’est terminée.",
   "chat.userMessage": "Votre message",
   "chat.agentMessage": "Message de l’agent",
   "chat.thought": "Réflexion",

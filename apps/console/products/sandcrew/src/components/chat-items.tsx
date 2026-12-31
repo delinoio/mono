@@ -43,6 +43,11 @@ export interface PermissionActions {
    * for the agent to continue. The request then offers no further choice.
    */
   acceptedOption?: (permissionRequestId: string) => string | undefined;
+  /**
+   * Whether the session ended, so no answer can reach the agent. A request
+   * without an accepted answer is then interrupted, not pending.
+   */
+  ended?: boolean;
 }
 
 /** Raw agent JSON, shown as supplied to preserve numeric tokens. */
@@ -309,7 +314,7 @@ function PermissionView({
   actions: PermissionActions;
 }) {
   const { t } = useI18n();
-  const { answer, acceptedOption } = actions;
+  const { answer, acceptedOption, ended } = actions;
   const accepted = acceptedOption?.(item.permissionRequestId);
   const subject = item.toolTitle || t("chat.permission.aToolCall");
   const response = item.response;
@@ -352,7 +357,7 @@ function PermissionView({
   return (
     <article
       className={
-        response === undefined
+        response === undefined && !ended
           ? "chat-permission chat-permission-pending"
           : "chat-permission"
       }
@@ -364,9 +369,7 @@ function PermissionView({
           : t("chat.permission.asks", { subject })}
       </p>
       {response === undefined ? (
-        answer === undefined ? (
-          <p className="muted">{t("chat.permission.waiting")}</p>
-        ) : accepted !== undefined ? (
+        accepted !== undefined ? (
           <p>
             {t("chat.permission.answer", {
               option: (() => {
@@ -377,6 +380,10 @@ function PermissionView({
               })(),
             })}
           </p>
+        ) : ended ? (
+          <p className="muted">{t("chat.permission.interrupted")}</p>
+        ) : answer === undefined ? (
+          <p className="muted">{t("chat.permission.waiting")}</p>
         ) : (
           <Run.PermissionOptions
             className="chat-permission-options"

@@ -4600,6 +4600,75 @@ describe("chat view", () => {
     expect(await screen.findByText("The command finished.")).toBeTruthy();
   });
 
+  test("marks an unanswered permission request interrupted in an ended session", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name !== "GetSession") return response;
+        const { session } = response.message as GetSessionResponse;
+        return {
+          ...response,
+          message: {
+            ...response.message,
+            session: {
+              ...session!,
+              state: SessionState.ENDED,
+              endReason: SessionEndReason.DEVICE_LOST,
+              endedAt: session!.createdAt,
+            },
+          },
+        } as never;
+      },
+    };
+    renderConsole(chatPath, { transport });
+    const request = await screen.findByRole("article", {
+      name: "Permission request for go test ./...",
+    });
+    expect(
+      await screen.findByRole("region", { name: "Session ended" }),
+    ).toBeTruthy();
+    expect(within(request).queryByText("Waiting for an answer.")).toBeNull();
+    expect(
+      within(request).getByText(
+        "The request was interrupted because the session ended.",
+      ),
+    ).toBeTruthy();
+    expect(request.className).not.toContain("chat-permission-pending");
+    expect(within(request).queryByRole("button")).toBeNull();
+  });
+
+  test("shows the accepted answer of an ended session without the pending highlight", () => {
+    const item: PermissionItem = {
+      kind: ChatItemKind.Permission,
+      key: "synthetic-ended-permission",
+      permissionRequestId: "synthetic-request-id",
+      toolCallId: "synthetic-tool-call-id",
+      toolTitle: "synthetic command",
+      options: [
+        create(PermissionOptionSchema, {
+          optionId: "reject-original-id",
+          name: "Reject",
+          kind: PermissionOptionKind.REJECT_ONCE,
+        }),
+      ],
+      response: undefined,
+    };
+    render(
+      <ChatItemView
+        item={item}
+        actions={{ ended: true, acceptedOption: () => "reject-original-id" }}
+      />,
+    );
+    const article = screen.getByRole("article", {
+      name: "Permission request for synthetic command",
+    });
+    expect(within(article).getByText("Answer: Reject")).toBeTruthy();
+    expect(within(article).queryByText("Waiting for an answer.")).toBeNull();
+    expect(article.className).not.toContain("chat-permission-pending");
+  });
+
   test("offers only the permission options that the API accepts", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     // The control plane keeps the first 100 option IDs that are nonempty and
