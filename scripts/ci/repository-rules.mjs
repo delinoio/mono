@@ -127,11 +127,13 @@ const SpdxExtensions = new Set([
   ".css",
   ".h",
   ".m",
+  ".sql",
+  ".py",
 ]);
 
 // The license identifier at the start of a comment, after its comment marker.
 const SpdxHeaderPattern =
-  /^\s*(?:\/\/[/!]*|\/\*[*!]*|#+|\*)?\s*SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+)/;
+  /^\s*(?:\/\/[/!]*|\/\*[*!]*|--+|#+|\*)?\s*SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+)/;
 
 // Generated files that carry no header of their own.
 const GeneratedSourcePattern = /(\.pb\.go|\.connect\.go|_pb\.ts)$/;
@@ -154,6 +156,8 @@ const CommentExtensions = new Set([
   ".css",
   ".h",
   ".m",
+  ".sql",
+  ".py",
 ]);
 const NonEnglishScriptPattern =
   /[\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
