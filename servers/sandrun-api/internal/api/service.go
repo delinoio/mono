@@ -26,15 +26,13 @@ import (
 	"unicode/utf8"
 
 	"connectrpc.com/connect"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"go.opentelemetry.io/otel/metric"
-	"google.golang.org/protobuf/types/known/timestamppb"
-
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/internal/usage"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/secrets"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/metric"
 )
 
 // Durations and sizes of the contract.
@@ -305,20 +303,4 @@ func AfterKey(after string) string {
 		return "00000000-0000-0000-0000-000000000000"
 	}
 	return after
-}
-
-// Timestamp converts a time; the zero time gives nil.
-func Timestamp(t time.Time) *timestamppb.Timestamp {
-	if t.IsZero() {
-		return nil
-	}
-	return timestamppb.New(t)
-}
-
-// TimestampPtr converts a nullable time.
-func TimestampPtr(t *time.Time) *timestamppb.Timestamp {
-	if t == nil {
-		return nil
-	}
-	return timestamppb.New(*t)
 }

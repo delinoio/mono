@@ -14,6 +14,7 @@ import (
 
 	"github.com/delinoio/mono/internal/backoff"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
@@ -493,7 +494,7 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 			if err != nil {
 				return refuse(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "signing failed")
 			}
-			urls = append(urls, &ownsandv1.SignedPartUrl{PartNumber: n, Url: u, ExpireTime: ts(exp)})
+			urls = append(urls, &ownsandv1.SignedPartUrl{PartNumber: n, Url: u, ExpireTime: prototime.Timestamp(exp)})
 			if exp.After(latestExpiry) {
 				latestExpiry = exp
 			}

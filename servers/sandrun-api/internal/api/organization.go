@@ -13,6 +13,7 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
@@ -40,7 +41,7 @@ const initialSettingsRevision int64 = 1
 
 func organizationProto(id, name string, created time.Time, role sandrunv1.Role, maxDevSessions *int32, settingsRevision int64) *sandrunv1.Organization {
 	return &sandrunv1.Organization{
-		OrganizationId: id, Name: name, CreateTime: Timestamp(created), CallerRole: role,
+		OrganizationId: id, Name: name, CreateTime: prototime.Timestamp(created), CallerRole: role,
 		Settings:         &sandrunv1.OrganizationSettings{MaxDevSessionsPerUser: maxDevSessions},
 		SettingsRevision: settingsRevision,
 	}

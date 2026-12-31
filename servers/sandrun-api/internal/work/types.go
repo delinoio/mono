@@ -7,7 +7,7 @@ import (
 	"time"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/internal/prototime"
 )
 
 // WaitTimer is the timer of one driver wait. The driver creates one timer per
@@ -261,7 +261,7 @@ func scanRunner(row scanner, extra ...any) (*Runner, error) {
 func (r *Request) Proto() *sandrunv1.Request {
 	out := &sandrunv1.Request{
 		RequestId: r.ID, OrganizationId: r.OrganizationID, RunnerProfileId: r.ProfileID, Kind: r.Kind, State: r.State, EndReason: r.EndReason,
-		Priority: r.Priority, QueuedAt: api.Timestamp(r.QueueTime), StartedAt: api.TimestampPtr(r.StartTime), EndedAt: api.TimestampPtr(r.EndTime),
+		Priority: r.Priority, QueuedAt: prototime.Timestamp(r.QueueTime), StartedAt: prototime.TimestampPtr(r.StartTime), EndedAt: prototime.TimestampPtr(r.EndTime),
 		RunnerId: r.RunnerID, OwnerUserId: r.OwnerUserID, StartAttempts: r.StartAttempts,
 	}
 	if r.Source != SourceDevSession {
@@ -275,8 +275,8 @@ func (r *Request) Proto() *sandrunv1.Request {
 func (r *Runner) Proto() *sandrunv1.Runner {
 	out := &sandrunv1.Runner{
 		RunnerId: r.ID, OrganizationId: r.OrganizationID, RunnerProfileId: r.ProfileID, Kind: r.Kind, State: r.State, EndReason: r.EndReason,
-		OwnsandSandboxId: r.SandboxID, OwnsandDeviceId: r.DeviceID, RequestId: r.RequestID, CreatedAt: api.Timestamp(r.CreateTime),
-		EndedAt: api.TimestampPtr(r.EndTime), OwnsandEndReason: r.OwnSandEndReason, GuestOs: r.GuestOS,
+		OwnsandSandboxId: r.SandboxID, OwnsandDeviceId: r.DeviceID, RequestId: r.RequestID, CreatedAt: prototime.Timestamp(r.CreateTime),
+		EndedAt: prototime.TimestampPtr(r.EndTime), OwnsandEndReason: r.OwnSandEndReason, GuestOs: r.GuestOS,
 	}
 	if r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB {
 		out.GithubInstallationId, _ = strconv.ParseInt(r.PoolKey, 10, 64)

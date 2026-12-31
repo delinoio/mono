@@ -14,6 +14,7 @@ import (
 	"github.com/delinoio/mono/go/ownsand/validate"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
@@ -34,7 +35,7 @@ type FixtureOrganizations struct{ OrganizationHandler }
 var _ ownsandv1connect.OrganizationServiceHandler = OrganizationHandler{}
 
 func organizationProto(id, name string, created time.Time, role ownsandv1.Role) *ownsandv1.Organization {
-	return &ownsandv1.Organization{OrganizationId: id, Name: name, CreateTime: ts(created), CallerRole: role}
+	return &ownsandv1.Organization{OrganizationId: id, Name: name, CreateTime: prototime.Timestamp(created), CallerRole: role}
 }
 
 func (h FixtureOrganizations) CreateOrganization(ctx context.Context, req *connect.Request[ownsandv1.CreateOrganizationRequest]) (*connect.Response[ownsandv1.CreateOrganizationResponse], error) {

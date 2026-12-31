@@ -12,6 +12,7 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
@@ -175,7 +176,7 @@ func (h AuditHandler) ListAuditEvents(ctx context.Context, req *connect.Request[
 		}
 		e.Action = sandrunv1.AuditAction(action)
 		e.TargetKind = sandrunv1.AuditTargetKind(kind)
-		e.CreateTime = Timestamp(created)
+		e.CreateTime = prototime.Timestamp(created)
 		resp.Events = append(resp.Events, e)
 		last = e.AuditEventId
 	}

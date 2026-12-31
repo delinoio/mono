@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
 )
@@ -216,7 +217,7 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 		// as DELETED with CLEAN_UP so the client drops it.
 		for _, id := range batch.removed {
 			gone := proto.Clone(removable[id]).(*sandrunv1.Runner)
-			gone.State, gone.EndReason, gone.EndedAt = runDeleted, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, api.Timestamp(s.NowUTC())
+			gone.State, gone.EndReason, gone.EndedAt = runDeleted, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, prototime.Timestamp(s.NowUTC())
 			delete(removable, id)
 			if err := send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_Runner{Runner: gone}}); err != nil {
 				return err

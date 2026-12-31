@@ -23,6 +23,7 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
@@ -60,7 +61,7 @@ func (l Link) Dispatchable() bool {
 func (l Link) proto() *sandrunv1.OwnSandLink {
 	return &sandrunv1.OwnSandLink{
 		OwnsandLinkId: l.LinkID, OrganizationId: l.OrganizationID, OwnsandOrganizationId: l.OwnSandOrganizationID, State: l.State,
-		CredentialSet: true, CredentialSetAt: api.Timestamp(l.CredentialSetTime), CreateTime: api.Timestamp(l.CreateTime),
+		CredentialSet: true, CredentialSetAt: prototime.Timestamp(l.CredentialSetTime), CreateTime: prototime.Timestamp(l.CreateTime),
 	}
 }
 

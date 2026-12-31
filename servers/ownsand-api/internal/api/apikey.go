@@ -12,6 +12,7 @@ import (
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
@@ -49,8 +50,8 @@ func scanAPIKey(row pgx.Row) (*ownsandv1.ApiKey, error) {
 		return nil, err
 	}
 	k.CreatedBy = principalProto(kind, createdBy)
-	k.CreateTime = ts(created)
-	k.RevokeTime = tsPtr(revoked)
+	k.CreateTime = prototime.Timestamp(created)
+	k.RevokeTime = prototime.TimestampPtr(revoked)
 	k.State = ownsandv1.ApiKeyState_API_KEY_STATE_ACTIVE
 	if revoked != nil {
 		k.State = ownsandv1.ApiKeyState_API_KEY_STATE_REVOKED

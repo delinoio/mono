@@ -14,6 +14,7 @@ import (
 
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun"
 )
 
@@ -213,20 +214,13 @@ func (s *Session) derive(pending int) pb.SessionState {
 	return state
 }
 
-func stamp(t *time.Time) *timestamppb.Timestamp {
-	if t == nil {
-		return nil
-	}
-	return timestamppb.New(*t)
-}
-
 // Proto returns the public message for the viewer. Only the owner gets the
 // owner-only fields.
 func (s *Session) Proto(viewer string) *pb.Session {
 	p := &pb.Session{
 		SessionId: s.ID, OrganizationId: s.OrganizationID, OwnerUserId: s.OwnerUserID, Label: s.Label, Vendor: s.Vendor,
 		ExecutorKind: s.ExecutorKind, SandboxOwned: s.SandboxOwned, RunnerProfileId: s.RunnerProfileID, GuestOs: s.GuestOS, State: s.State, PermissionMode: s.PermissionMode,
-		CreatedAt: timestamppb.New(s.CreatedAt), StartedAt: stamp(s.StartedAt), PausedAt: stamp(s.PausedAt), EndedAt: stamp(s.EndedAt),
+		CreatedAt: timestamppb.New(s.CreatedAt), StartedAt: prototime.TimestampPtr(s.StartedAt), PausedAt: prototime.TimestampPtr(s.PausedAt), EndedAt: prototime.TimestampPtr(s.EndedAt),
 	}
 	if s.EndReason != nil {
 		p.EndReason = *s.EndReason
@@ -235,7 +229,7 @@ func (s *Session) Proto(viewer string) *pb.Session {
 		p.PreviousSessionId = *s.PreviousSessionID
 	}
 	if !s.Ended() && s.DevState == sandrunv1.RequestState_REQUEST_STATE_PAUSED {
-		p.ScheduledDeletionTime = stamp(s.ScheduledDeletion)
+		p.ScheduledDeletionTime = prototime.TimestampPtr(s.ScheduledDeletion)
 		p.ResumeWaitExpired = s.Runtime.ResumeWaitExpired
 	}
 	if viewer == s.OwnerUserID {

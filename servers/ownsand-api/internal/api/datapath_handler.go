@@ -17,6 +17,7 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/grants"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
@@ -143,7 +144,7 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 	}
 	if err := h.sendDataPathMessage(ctx, conn, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Signaling{Signaling: &ownsandv1.SignalingMessage{
 		Message: &ownsandv1.SignalingMessage_Offer{Offer: &ownsandv1.SignalingOffer{
-			SessionId: sess.id, SandboxId: sb.ID, Principal: pr.Proto(), ExpireTime: ts(sess.expireAt), ExpiresIn: durationpb.New(remaining), Sdp: m.GetSdpOffer(),
+			SessionId: sess.id, SandboxId: sb.ID, Principal: pr.Proto(), ExpireTime: prototime.Timestamp(sess.expireAt), ExpiresIn: durationpb.New(remaining), Sdp: m.GetSdpOffer(),
 		}},
 	}}}); err != nil {
 		return fail(dataPathEnqueueError(err))
@@ -218,7 +219,7 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 	h.metrics.recordSignaling(ctx, dataPathRPCOpenSession, ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER)
 	h.S.Logger.InfoContext(ctx, "data_path_session_opened", slog.String("session_id", sess.id), slog.String("sandbox_id", sb.ID),
 		slog.String("transport", ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER.String()))
-	return connect.NewResponse(&ownsandv1.OpenSessionResponse{SessionId: sess.id, SdpAnswer: result.answer.GetSdp(), ExpireTime: ts(sess.expireAt),
+	return connect.NewResponse(&ownsandv1.OpenSessionResponse{SessionId: sess.id, SdpAnswer: result.answer.GetSdp(), ExpireTime: prototime.Timestamp(sess.expireAt),
 		ExpiresIn: durationpb.New(sess.expireAt.Sub(h.S.now()))}), nil
 }
 
@@ -353,7 +354,7 @@ func (h DataPathHandler) AuthorizeRelay(ctx context.Context, req *connect.Reques
 		replaces := h.Grants.ReplacesOf(g)
 		msg := &ownsandv1.RelayGrant{
 			GrantId: g.ID, SandboxId: g.SandboxID, OperationKind: g.Kind, OperationId: g.OperationID, RequestDigest: g.Digest,
-			Principal: pr.Proto(), ExpireTime: ts(g.ExpireAt), StreamDeadline: ts(g.StreamDeadline),
+			Principal: pr.Proto(), ExpireTime: prototime.Timestamp(g.ExpireAt), StreamDeadline: prototime.Timestamp(g.StreamDeadline),
 			ExpiresIn: durationpb.New(g.ExpireAt.Sub(now)), StreamDeadlineIn: durationpb.New(g.StreamDeadlineIn),
 		}
 		if replaces != "" {
@@ -391,7 +392,7 @@ func (h DataPathHandler) AuthorizeRelay(ctx context.Context, req *connect.Reques
 	h.S.Logger.InfoContext(ctx, "relay_grant_issued", slog.String("grant_id", g.ID), slog.String("sandbox_id", g.SandboxID),
 		slog.String("operation_kind", g.Kind.String()), slog.Bool("retry", existing), slog.Bool("replacement", m.ReplacesGrantId != nil),
 		slog.String("transport", ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY.String()))
-	return connect.NewResponse(&ownsandv1.AuthorizeRelayResponse{GrantId: g.ID, ExpireTime: ts(g.ExpireAt), ExpiresIn: durationpb.New(g.ExpireAt.Sub(now)), RelayOrigin: h.S.RelayOrigin}), nil
+	return connect.NewResponse(&ownsandv1.AuthorizeRelayResponse{GrantId: g.ID, ExpireTime: prototime.Timestamp(g.ExpireAt), ExpiresIn: durationpb.New(g.ExpireAt.Sub(now)), RelayOrigin: h.S.RelayOrigin}), nil
 }
 
 func (h DataPathHandler) waitForRelayGrant(ctx context.Context, g *grants.Grant, deadline time.Time) error {

@@ -31,6 +31,7 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
@@ -183,7 +184,7 @@ func (i *Installation) proto() *sandrunv1.GitHubInstallation {
 	return &sandrunv1.GitHubInstallation{
 		InstallationId: i.ID, OrganizationId: i.OrganizationID, GithubInstallationId: i.GitHubID, GithubAccountLogin: i.Login,
 		GithubAccountId: i.AccountID, State: i.State, GithubRunnerGroupId: i.RunnerGroupID, RunnerGroupName: i.RunnerGroupName,
-		CreateTime: api.Timestamp(i.CreateTime),
+		CreateTime: prototime.Timestamp(i.CreateTime),
 	}
 }
 

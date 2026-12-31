@@ -18,6 +18,7 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
@@ -73,7 +74,7 @@ func (h *Handler) CreateGitHubInstallUrl(ctx context.Context, req *connect.Reque
 		hashState(state), c.OrganizationID, c.UserID, expire); err != nil {
 		return nil, s.Internal(ctx, "store install state", err)
 	}
-	return connect.NewResponse(&sandrunv1.CreateGitHubInstallUrlResponse{Url: l.gh.InstallURL(state), ExpireTime: api.Timestamp(expire)}), nil
+	return connect.NewResponse(&sandrunv1.CreateGitHubInstallUrlResponse{Url: l.gh.InstallURL(state), ExpireTime: prototime.Timestamp(expire)}), nil
 }
 
 // LinkGitHubInstallation consumes the state, exchanges the code for a

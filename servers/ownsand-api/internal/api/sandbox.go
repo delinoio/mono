@@ -19,6 +19,7 @@ import (
 	"github.com/delinoio/mono/go/ownsand/validate"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
@@ -448,7 +449,7 @@ func (h *Service) dispatchCreate(ctx context.Context, created *sandboxRow, place
 	if created.QueueDeadline != nil {
 		// Agents derive the initial idle deadline from the reservation time.
 		// Keep the original maximum deadline, including the time spent queued.
-		cmd.CreateTime = ts(created.IdleDeadline.Add(-created.IdleTTL))
+		cmd.CreateTime = prototime.Timestamp(created.IdleDeadline.Add(-created.IdleTTL))
 	}
 	if src == nil {
 		cmd.Source = &ownsandv1.CreateSandboxCommand_BaseImage{BaseImage: created.SourceBaseImage}

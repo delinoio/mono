@@ -17,6 +17,7 @@ import (
 	"github.com/delinoio/mono/go/ownsand/validate"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
@@ -128,9 +129,9 @@ func scanDevice(row pgx.Row) (*ownsandv1.Device, error) {
 	d.EffectiveVcpuLimitCount = validate.EffectiveVCPULimit(&limits)
 	alloc.VcpuTotalCount = &vcpuTotal
 	d.Allocation = &alloc
-	d.CreateTime = ts(created)
-	d.LastSeenTime = tsPtr(lastSeen)
-	d.PendingIdleSince = tsPtr(pendingIdle)
+	d.CreateTime = prototime.Timestamp(created)
+	d.LastSeenTime = prototime.TimestampPtr(lastSeen)
+	d.PendingIdleSince = prototime.TimestampPtr(pendingIdle)
 	return &d, nil
 }
 
@@ -152,7 +153,7 @@ func (s *Service) addLiveReading(d *ownsandv1.Device) {
 		d.NewWorkPaused = reading.paused
 		if load := reading.load; load != nil {
 			d.HostLoad = &ownsandv1.DeviceHostLoad{
-				CpuBusyPerMille: load.CpuBusyPerMille, AvailableMemoryMib: load.AvailableMemoryMib, SampleTime: ts(reading.at),
+				CpuBusyPerMille: load.CpuBusyPerMille, AvailableMemoryMib: load.AvailableMemoryMib, SampleTime: prototime.Timestamp(reading.at),
 			}
 		}
 	}
@@ -687,7 +688,7 @@ func (s *Service) loadPolicy(ctx context.Context, q db.Querier, orgID string) (*
 	}
 	return &ownsandv1.AgentVersionPolicy{
 		OrganizationId: orgID, Mode: ownsandv1.AgentVersionPolicyMode(mode), PinnedVersion: pinned,
-		UpdateTime: ts(updated), UpdatedBy: principalProto(kind, updatedBy), Revision: &revision,
+		UpdateTime: prototime.Timestamp(updated), UpdatedBy: principalProto(kind, updatedBy), Revision: &revision,
 	}, nil
 }
 

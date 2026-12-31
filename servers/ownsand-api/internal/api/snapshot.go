@@ -15,6 +15,7 @@ import (
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
@@ -66,7 +67,7 @@ func scanSnapshot(row pgx.Row, extraDest ...any) (*snapshotRow, error) {
 	sn.Resources = &res
 	sn.NetworkMode = ownsandv1.NetworkMode(network)
 	sn.CreatedBy = principalProto(kind, createdBy)
-	sn.CreateTime = ts(created)
+	sn.CreateTime = prototime.Timestamp(created)
 	if len(sn.MacosHardwareModel) == 0 {
 		sn.MacosHardwareModel = nil
 	}
@@ -415,7 +416,7 @@ func scanTemplate(row pgx.Row) (*ownsandv1.Template, error) {
 		return nil, err
 	}
 	t.CreatedBy = principalProto(kind, createdBy)
-	t.CreateTime = ts(created)
+	t.CreateTime = prototime.Timestamp(created)
 	return &t, nil
 }
 

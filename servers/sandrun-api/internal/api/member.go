@@ -14,6 +14,7 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
@@ -37,8 +38,8 @@ func scanInvitation(row pgx.Row, now func() time.Time) (*sandrunv1.Invitation, e
 		return nil, err
 	}
 	inv.Role = sandrunv1.Role(role)
-	inv.CreateTime = Timestamp(created)
-	inv.ExpireTime = Timestamp(expires)
+	inv.CreateTime = prototime.Timestamp(created)
+	inv.ExpireTime = prototime.Timestamp(expires)
 	switch {
 	case accepted != nil:
 		inv.State = sandrunv1.InvitationState_INVITATION_STATE_ACCEPTED
@@ -325,7 +326,7 @@ func (h MemberHandler) AcceptInvitation(ctx context.Context, req *connect.Reques
 		acceptedID = invID
 		resp = &sandrunv1.AcceptInvitationResponse{
 			Organization: organizationProto(orgID, orgName, orgCreated, sandrunv1.Role(role), maxDev, settingsRevision),
-			Member:       &sandrunv1.Member{OrganizationId: orgID, UserId: p.UserID, Role: sandrunv1.Role(role), JoinTime: Timestamp(joinTime)},
+			Member:       &sandrunv1.Member{OrganizationId: orgID, UserId: p.UserID, Role: sandrunv1.Role(role), JoinTime: prototime.Timestamp(joinTime)},
 		}
 		return nil
 	})
@@ -383,7 +384,7 @@ func (h MemberHandler) ListMembers(ctx context.Context, req *connect.Request[san
 			return nil, h.Internal(ctx, "list members", err)
 		}
 		m.Role = sandrunv1.Role(role)
-		m.JoinTime = Timestamp(joined)
+		m.JoinTime = prototime.Timestamp(joined)
 		resp.Members = append(resp.Members, m)
 		userIDs = append(userIDs, m.UserId)
 	}
@@ -583,7 +584,7 @@ func (h MemberHandler) UpdateMemberRole(ctx context.Context, req *connect.Reques
 				return err
 			}
 		}
-		resp = &sandrunv1.UpdateMemberRoleResponse{Member: &sandrunv1.Member{OrganizationId: c.OrganizationID, UserId: target, Role: role, JoinTime: Timestamp(joined)}}
+		resp = &sandrunv1.UpdateMemberRoleResponse{Member: &sandrunv1.Member{OrganizationId: c.OrganizationID, UserId: target, Role: role, JoinTime: prototime.Timestamp(joined)}}
 		return nil
 	})
 	if err != nil {

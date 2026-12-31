@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	pb "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 )
@@ -146,7 +147,7 @@ func (h DeviceHandler) GetEnrollmentSession(ctx context.Context, req *connect.Re
 		return nil, errNotFound("enrollment session")
 	}
 	host := session.host
-	result := &pb.GetEnrollmentSessionResponse{Name: host.GetName(), HostOs: host.GetHostOs(), Arch: host.GetArch(), ExpireTime: ts(session.expires), Approved: session.approvedOrg != ""}
+	result := &pb.GetEnrollmentSessionResponse{Name: host.GetName(), HostOs: host.GetHostOs(), Arch: host.GetArch(), ExpireTime: prototime.Timestamp(session.expires), Approved: session.approvedOrg != ""}
 	if result.Approved {
 		token, err := h.scanEnrollmentToken(h.DB.Pool.QueryRow(ctx, "SELECT "+enrollmentTokenColumns+" FROM enrollment_tokens WHERE organization_id=$1 AND enrollment_token_id=$2", org, session.tokenID))
 		if err != nil {

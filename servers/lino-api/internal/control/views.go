@@ -3,20 +3,11 @@
 package control
 
 import (
-	"time"
-
 	v1 "github.com/delinoio/mono/protos/delino/lino/v1"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/lino-api/internal/assistant"
 	"github.com/delinoio/mono/servers/lino-api/internal/memory"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
-
-func stamp(t time.Time) *timestamppb.Timestamp {
-	if t.IsZero() {
-		return nil
-	}
-	return timestamppb.New(t)
-}
 
 func settingsView(s assistant.Settings) *v1.Settings {
 	return &v1.Settings{Proactive: s.Proactive, Topics: s.Topics, MaxConcurrent: int32(s.MaxConcurrent),
@@ -39,7 +30,7 @@ func executionView(e assistant.Execution) *v1.Execution {
 }
 
 func messageView(m assistant.Message) *v1.Message {
-	out := &v1.Message{MessageId: m.ID, Text: m.Text, MemoryIds: m.MemoryIDs, CreatedAt: stamp(m.CreatedAt)}
+	out := &v1.Message{MessageId: m.ID, Text: m.Text, MemoryIds: m.MemoryIDs, CreatedAt: prototime.Timestamp(m.CreatedAt)}
 	switch m.Role {
 	case "user":
 		out.Role = v1.Role_ROLE_USER
@@ -52,8 +43,8 @@ func messageView(m assistant.Message) *v1.Message {
 func taskView(t assistant.Task) *v1.Task {
 	out := &v1.Task{TaskId: t.ID, Condition: t.Condition, LastResult: t.LastResult,
 		BlockedReason: t.BlockedReason, SessionId: t.SessionID, MemoryIds: t.MemoryIDs,
-		LastCheck: stamp(t.LastCheck), LastSuccess: stamp(t.LastSuccess), NextCheck: stamp(t.NextCheck),
-		Deadline: stamp(t.Deadline), CreatedAt: stamp(t.CreatedAt), CheckCount: int32(t.CheckCount)}
+		LastCheck: prototime.Timestamp(t.LastCheck), LastSuccess: prototime.Timestamp(t.LastSuccess), NextCheck: prototime.Timestamp(t.NextCheck),
+		Deadline: prototime.Timestamp(t.Deadline), CreatedAt: prototime.Timestamp(t.CreatedAt), CheckCount: int32(t.CheckCount)}
 	switch t.Status {
 	case "active":
 		out.Status = v1.TaskStatus_TASK_STATUS_ACTIVE
@@ -65,7 +56,7 @@ func taskView(t assistant.Task) *v1.Task {
 		out.Status = v1.TaskStatus_TASK_STATUS_COMPLETED
 	}
 	for _, r := range t.History {
-		out.History = append(out.History, &v1.TaskRecord{At: stamp(r.At), Event: r.Event, Detail: r.Detail, SessionId: r.SessionID})
+		out.History = append(out.History, &v1.TaskRecord{At: prototime.Timestamp(r.At), Event: r.Event, Detail: r.Detail, SessionId: r.SessionID})
 	}
 	return out
 }
@@ -73,5 +64,5 @@ func taskView(t assistant.Task) *v1.Task {
 func memoryView(m memory.Evidence) *v1.Memory {
 	return &v1.Memory{MemoryId: m.ID, Title: m.Title, Original: m.Original, UserNote: m.UserNote, Inference: m.Inference,
 		SourceUrl: m.SourceURL, Name: m.Name, MimeType: m.MIME, Match: m.Match, Size: m.Size, Generated: m.Generated,
-		CreatedAt: stamp(m.CreatedAt), UpdatedAt: stamp(m.UpdatedAt), RelatedIds: m.RelatedIDs, ExtractedText: m.ExtractedText}
+		CreatedAt: prototime.Timestamp(m.CreatedAt), UpdatedAt: prototime.Timestamp(m.UpdatedAt), RelatedIds: m.RelatedIDs, ExtractedText: m.ExtractedText}
 }

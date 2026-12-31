@@ -22,6 +22,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
@@ -78,7 +79,7 @@ func (p *Profile) Proto() *sandrunv1.RunnerProfile {
 		Resources:   &sandrunv1.Resources{VcpuCount: p.Resources.VCPUCount, MemoryMib: p.Resources.MemoryMiB, DiskGib: p.Resources.DiskGiB},
 		NetworkMode: p.NetworkMode, IdleTtl: durationpb.New(p.IdleTTL), MaxTtl: p.maxTTLProto(), Priority: p.Priority,
 		MaxQueueWait: durationpb.New(p.MaxQueueWait), WarmCount: p.WarmCount, GithubLabel: p.GitHubLabel(),
-		CreateTime: api.Timestamp(p.CreateTime), UpdateTime: api.Timestamp(p.UpdateTime),
+		CreateTime: prototime.Timestamp(p.CreateTime), UpdateTime: prototime.Timestamp(p.UpdateTime),
 	}
 	if p.TemplateID != "" {
 		out.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: p.TemplateID}

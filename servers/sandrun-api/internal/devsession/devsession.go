@@ -29,6 +29,7 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
@@ -118,15 +119,15 @@ func (s *session) proto() *sandrunv1.DevSession {
 	r := s.req
 	out := &sandrunv1.DevSession{
 		DevSessionId: r.ID, OrganizationId: r.OrganizationID, RunnerProfileId: r.ProfileID, OwnerUserId: r.OwnerUserID, Label: r.Label,
-		GuestOs: s.guestOS, WorkspacePath: s.workspace, State: r.State, EndReason: r.EndReason, QueuedAt: api.Timestamp(r.QueueTime),
-		StartedAt: api.TimestampPtr(r.StartTime), EndedAt: api.TimestampPtr(r.EndTime), RunnerId: r.RunnerID, RunnerProfileName: s.profileName,
+		GuestOs: s.guestOS, WorkspacePath: s.workspace, State: r.State, EndReason: r.EndReason, QueuedAt: prototime.Timestamp(r.QueueTime),
+		StartedAt: prototime.TimestampPtr(r.StartTime), EndedAt: prototime.TimestampPtr(r.EndTime), RunnerId: r.RunnerID, RunnerProfileName: s.profileName,
 	}
 	if s.runner != nil {
 		out.OwnsandDeviceId = s.runner.DeviceID
 	}
-	out.PausedAt = api.TimestampPtr(r.PauseTime)
+	out.PausedAt = prototime.TimestampPtr(r.PauseTime)
 	if r.State == sandrunv1.RequestState_REQUEST_STATE_RESUME_QUEUED || r.State == sandrunv1.RequestState_REQUEST_STATE_RESUMING {
-		out.ResumeQueuedAt = api.TimestampPtr(r.ResumeQueueTime)
+		out.ResumeQueuedAt = prototime.TimestampPtr(r.ResumeQueueTime)
 	}
 	if s.runner != nil && s.runner.DeviceID != "" && !work.RequestTerminal(r.State) && !work.RunnerTerminal(s.runner.State) {
 		out.DeviceState = s.runner.ReportedDeviceState()

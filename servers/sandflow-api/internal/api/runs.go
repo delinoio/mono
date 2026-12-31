@@ -12,13 +12,12 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/jackc/pgx/v5"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
-
 	"github.com/delinoio/mono/go/uuidv7"
 	v1 "github.com/delinoio/mono/protos/delino/sandflow/v1"
+	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/sandflow-api/internal/engine"
+	"github.com/jackc/pgx/v5"
+	"google.golang.org/protobuf/proto"
 )
 
 // Pins both the workflow program and the identity of its execution resources.
@@ -65,19 +64,12 @@ var actions = map[v1.Action]engine.Action{
 	v1.Action_ACTION_CANCEL:  engine.ActionCancel,
 }
 
-func timestamp(t *time.Time) *timestamppb.Timestamp {
-	if t == nil {
-		return nil
-	}
-	return timestamppb.New(*t)
-}
-
 func (e execution) summary() *v1.Run {
 	r := e.Run
 	return &v1.Run{
 		RunId: r.ID, WorkflowId: r.WorkflowID, OrganizationId: e.OrganizationID,
 		Status: statuses[r.Status], Error: r.Error,
-		CreatedAt: timestamp(&r.CreatedAt), UpdatedAt: timestamp(&r.UpdatedAt), WakeAt: timestamp(r.WakeAt),
+		CreatedAt: prototime.TimestampPtr(&r.CreatedAt), UpdatedAt: prototime.TimestampPtr(&r.UpdatedAt), WakeAt: prototime.TimestampPtr(r.WakeAt),
 	}
 }
 
@@ -87,13 +79,13 @@ func (e execution) history() *v1.Run {
 	for _, s := range e.Run.Steps {
 		step := &v1.Step{
 			StepId: s.ID, Name: s.Name, ParentId: s.ParentID, GroupId: s.GroupID,
-			Kind: kinds[s.Kind], Status: statuses[s.Status], WakeAt: timestamp(s.WakeAt),
+			Kind: kinds[s.Kind], Status: statuses[s.Status], WakeAt: prototime.TimestampPtr(s.WakeAt),
 			PayloadJson: string(s.Payload), ResultJson: string(s.Result), Error: s.Error,
 		}
 		for _, a := range s.Attempts {
 			step.Attempts = append(step.Attempts, &v1.Attempt{
 				AttemptId: a.ID, DeviceId: a.DeviceID, SessionId: a.SessionID, Manual: a.Manual,
-				StartedAt: timestamp(&a.StartedAt), EndedAt: timestamp(a.EndedAt),
+				StartedAt: prototime.TimestampPtr(&a.StartedAt), EndedAt: prototime.TimestampPtr(a.EndedAt),
 				OutputJson: string(a.Output), Error: a.Error,
 			})
 		}
