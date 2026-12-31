@@ -5039,7 +5039,8 @@ describe("chat view", () => {
     const request = await screen.findByRole("article", {
       name: "Permission request for go test ./...",
     });
-    expect(screen.getByText(/Read-only/)).toBeTruthy();
+    expect(screen.getByText("Claude Code · Read-only")).toBeTruthy();
+    expect(screen.getByText("Mode: Default · Read-only")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Mode and model" })).toBeNull();
     expect(
       within(request).queryByRole("button", { name: "Allow once" }),
