@@ -162,7 +162,15 @@ export function Workflows({
   const [newWorkflowOpened, setNewWorkflowOpened] = useState(0);
   function open(workflow?: Workflow) {
     setUnrevealed(undefined);
-    select(workflow);
+    // A failed list refresh leaves the library row at its older revision. Keep
+    // the newest revision that a save confirmed for the open workflow.
+    select((current) =>
+      workflow &&
+      current?.workflowId === workflow.workflowId &&
+      current.revision > workflow.revision
+        ? current
+        : workflow,
+    );
     setCreating(!workflow);
     setView(workflow ? View.Runs : View.Edit);
     if (!workflow) setNewWorkflowOpened((count) => count + 1);
