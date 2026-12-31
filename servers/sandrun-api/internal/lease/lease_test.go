@@ -827,21 +827,6 @@ func TestWaitRechecksOwnershipAfterWake(t *testing.T) {
 	})
 }
 
-// acquireDeadlineTolerance is the scheduling slack allowed between the
-// confirmed expiry and the deadline of the acquisition context.
-const acquireDeadlineTolerance = 50 * time.Millisecond
-
-// checkAcquireDeadline returns an error when deadline is not within tolerance
-// of expireAt on either side. A deadline before the expiry would end the
-// acquisition work early; one after it would let that work delay the loss
-// transition.
-func checkAcquireDeadline(deadline, expireAt time.Time, tolerance time.Duration) error {
-	if delta := deadline.Sub(expireAt); delta < -tolerance || delta > tolerance {
-		return fmt.Errorf("the acquisition context has deadline %v, %v from the expiry %v, want within %v", deadline, delta, expireAt, tolerance)
-	}
-	return nil
-}
-
 // TestLeaseAcquireCallbackBoundedByExpiry checks that the work that runs on
 // acquisition cannot delay the expiry transition: its context ends at the
 // confirmed expiry, so a callback that waits on I/O (a database read) returns
@@ -886,13 +871,13 @@ func TestLeaseAcquireCallbackBoundedByExpiry(t *testing.T) {
 	default:
 		t.Fatal(startupFailure)
 	}
-	// The context is a timeout of the remaining time, so its deadline can
-	// differ from the expiry by the time that the call took.
+	// The context deadline is the confirmed expiry itself, so work that the
+	// callback does cannot run past it, even after a scheduling delay.
 	if !hasDeadline {
 		t.Fatalf("the acquisition context has no deadline, want the expiry %v", expireAt)
 	}
-	if err := checkAcquireDeadline(deadline, expireAt, acquireDeadlineTolerance); err != nil {
-		t.Fatal(err)
+	if !deadline.Equal(expireAt) {
+		t.Fatalf("the acquisition context has deadline %v, want the confirmed expiry %v", deadline, expireAt)
 	}
 
 	// The watcher's expiry check waits for the callback, which ends at the

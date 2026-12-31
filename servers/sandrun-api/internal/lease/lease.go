@@ -421,7 +421,17 @@ func (l *Lease) applyRenewalOnce(ctx context.Context, epoch uint64, ok bool, rea
 		// that its I/O cannot keep work of this ownership period running
 		// past it. It also ends with the worker context, so a Run that is
 		// shutting down cancels the components that OnAcquire starts.
-		acquireCtx, cancel := context.WithTimeout(ctx, expireAt.Sub(now))
+		//
+		// Use the confirmed expiry itself as the deadline when it uses the
+		// real-time clock. A timeout measured from the earlier now reading
+		// would end after the expiry when the goroutine is descheduled before
+		// it creates the context. DeadlineNow can differ from the real-time
+		// clock, so translate the remaining time when a clock is injected.
+		deadline := expireAt
+		if l.DeadlineNow != nil {
+			deadline = time.Now().Add(expireAt.Sub(now))
+		}
+		acquireCtx, cancel := context.WithDeadline(ctx, deadline)
 		defer cancel()
 		l.mu.Unlock()
 		l.logAcquired(acquireCtx)
