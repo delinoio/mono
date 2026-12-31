@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: Apache-2.0
+import { describe, expect, rs, test } from "@rstest/core";
+import { act, screen, within } from "@testing-library/react";
+import {
+  calls,
+  click,
+  openTab,
+  renderAccount,
+  setupBillingTest,
+  type,
+} from "./testing/billing-harness.ts";
+import {
+  ACCOUNT_ID,
+  ADMIN,
+  createFakeApi,
+  VIEWER,
+} from "./testing/fake-api.ts";
+import { settle } from "./testing/render.tsx";
+
+setupBillingTest();
+
+describe("settings", () => {
+  test("shows a queued automatic top-up as monthly cap usage", async () => {
+    const api = createFakeApi();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    account.autoTopUp = {
+      ...account.autoTopUp,
+      monthToDateUsdMicros: 25_000_000n,
+    };
+    await renderAccount(ADMIN, { api });
+    await openTab("Settings");
+
+    expect(
+      (await screen.findByText("Monthly cap usage")).nextSibling?.textContent,
+    ).toBe("25,000 credits");
+    expect(
+      screen.getByText(/Automatic top-ups in progress count toward the cap\./),
+    ).toBeTruthy();
+    expect(screen.queryByText("Charged this month")).toBeNull();
+  });
+
+  test("tells the accepted amount syntax on every amount field", async () => {
+    await renderAccount(ADMIN);
+    await openTab("Settings");
+    await screen.findByRole("textbox", { name: "Threshold (credits)" });
+    const syntax = (example: string) =>
+      new RegExp(`Enter credits in multiples of 10, for example ${example}\\.`);
+    // The fields show the guidance while automatic top-up is off ...
+    for (const [name, example] of [
+      ["Threshold (credits)", "25,000"],
+      ["Top-up amount (credits)", "25,000"],
+      ["Monthly cap (credits)", "10,000,000"],
+      ["Alert threshold (credits)", "25,000"],
+    ] as const) {
+      expect(
+        screen.getByRole("textbox", { name, description: syntax(example) }),
+      ).toBeTruthy();
+    }
+    // ... and keep it next to the limits once it is on.
+    await click(screen.getByRole("switch", { name: "Automatic top-up" }));
+    expect(
+      screen.getByRole("textbox", {
+        name: "Top-up amount (credits)",
+        description: new RegExp(
+          `25,000 credits to 10,000,000 credits\\. 1,000 credits cost 1 USD before tax\\. ${syntax("25,000").source}`,
+        ),
+      }),
+    ).toBeTruthy();
+  });
+
+  test("clears each automatic top-up error when its value becomes valid", async () => {
+    const { api } = await renderAccount(ADMIN);
+    await openTab("Settings");
+    await click(
+      await screen.findByRole("switch", { name: "Automatic top-up" }),
+    );
+    const threshold = screen.getByRole("textbox", {
+      name: "Threshold (credits)",
+    });
+    const amount = screen.getByRole("textbox", {
+      name: "Top-up amount (credits)",
+    });
+    const cap = screen.getByRole("textbox", { name: "Monthly cap (credits)" });
+    const form = threshold.closest("form")!;
+    const invalid = () =>
+      [threshold, amount, cap].map(
+        (field) => field.getAttribute("aria-invalid") === "true",
+      );
+    await click(within(form).getByRole("button", { name: "Save" }));
+    expect(invalid()).toEqual([true, true, true]);
+
+    await type(threshold, "10000");
+    expect(invalid()).toEqual([false, true, true]);
+    await type(amount, "25000");
+    expect(invalid()).toEqual([false, false, true]);
+    // A rejected field that is still wrong explains its current value.
+    await type(cap, "10000");
+    expect(
+      within(form).getByRole("textbox", {
+        name: "Monthly cap (credits)",
+        description: /Enter at least the top-up amount \(25,000\)\./,
+      }),
+    ).toBe(cap);
+    await type(cap, "50000");
+    expect(invalid()).toEqual([false, false, false]);
+    expect(within(form).queryByText("Enter an amount.")).toBeNull();
+    expect(calls(api, "UpdateAutoTopUpSettings")).toHaveLength(0);
+  });
+
+  test("checks the automatic top-up minimums and the required cap before saving", async () => {
+    const { api } = await renderAccount(ADMIN);
+    await openTab("Settings");
+    await click(
+      await screen.findByRole("switch", { name: "Automatic top-up" }),
+    );
+    const threshold = screen.getByRole("textbox", {
+      name: "Threshold (credits)",
+    });
+    const amount = screen.getByRole("textbox", {
+      name: "Top-up amount (credits)",
+    });
+    const cap = screen.getByRole("textbox", { name: "Monthly cap (credits)" });
+    const form = threshold.closest("form")!;
+    const save = within(form).getByRole("button", { name: "Save" });
+    await type(threshold, "9990");
+    await type(amount, "24990");
+    await click(save);
+    expect(
+      within(form).getByRole("textbox", {
+        name: "Threshold (credits)",
+        description: /Enter at least 10,000\./,
+      }),
+    ).toBe(threshold);
+    expect(
+      within(form).getByRole("textbox", {
+        name: "Top-up amount (credits)",
+        description: /Enter at least 25,000\./,
+      }),
+    ).toBe(amount);
+    expect(
+      within(form).getByRole("textbox", {
+        name: "Monthly cap (credits)",
+        description: /Enter an amount\./,
+      }),
+    ).toBe(cap);
+    await type(threshold, "10000");
+    await type(amount, "50000");
+    await type(cap, "40000");
+    await click(save);
+    expect(
+      within(form).getByRole("textbox", {
+        name: "Monthly cap (credits)",
+        description: /Enter at least the top-up amount \(50,000\)\./,
+      }),
+    ).toBe(cap);
+    expect(calls(api, "UpdateAutoTopUpSettings")).toHaveLength(0);
+    await type(cap, "200000");
+    await click(save);
+    await settle(60);
+    expect(calls(api, "UpdateAutoTopUpSettings")).toEqual([
+      expect.objectContaining({
+        settings: expect.objectContaining({
+          enabled: true,
+          thresholdUsdMicros: 10_000_000n,
+          amountUsdMicros: 50_000_000n,
+          monthlyCapUsdMicros: 200_000_000n,
+        }),
+      }),
+    ]);
+  });
+
+  test("a refetch that changes only the read-only counters keeps the unsaved automatic top-up draft", async () => {
+    const { api } = await renderAccount(ADMIN);
+    await openTab("Settings");
+    const amount = await screen.findByRole("textbox", {
+      name: "Top-up amount (credits)",
+    });
+    await type(amount, "75000");
+    expect(screen.getByText("Monthly cap usage").nextSibling?.textContent).toBe(
+      "0 credits",
+    );
+    const fake = api.accounts.get(ACCOUNT_ID)!;
+    fake.autoTopUp = {
+      ...fake.autoTopUp,
+      monthToDateUsdMicros: 30_000_000n,
+      consecutiveFailures: 1,
+    };
+    const before = calls(api, "GetAutoTopUpSettings").length;
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await settle(60);
+    expect(calls(api, "GetAutoTopUpSettings").length).toBeGreaterThan(before);
+    expect(screen.getByText("Monthly cap usage").nextSibling?.textContent).toBe(
+      "30,000 credits",
+    );
+    expect(
+      screen.getByText("Failed top-ups in a row").nextSibling?.textContent,
+    ).toBe("1");
+    expect(
+      (
+        screen.getByRole("textbox", {
+          name: "Top-up amount (credits)",
+        }) as HTMLInputElement
+      ).value,
+    ).toBe("75000");
+  });
+
+  test("a refetch that changes a saved editable value resets the automatic top-up form", async () => {
+    const { api } = await renderAccount(ADMIN);
+    await openTab("Settings");
+    const amount = await screen.findByRole("textbox", {
+      name: "Top-up amount (credits)",
+    });
+    await type(amount, "75000");
+    const fake = api.accounts.get(ACCOUNT_ID)!;
+    fake.autoTopUp = { ...fake.autoTopUp, amountUsdMicros: 40_000_000n };
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await settle(60);
+    expect(
+      (
+        screen.getByRole("textbox", {
+          name: "Top-up amount (credits)",
+        }) as HTMLInputElement
+      ).value,
+    ).toBe("40000");
+  });
+
+  test("rejects an enabled automatic top-up amount above $10,000 without a request", async () => {
+    const { api } = await renderAccount(ADMIN);
+    await openTab("Settings");
+    await click(
+      await screen.findByRole("switch", { name: "Automatic top-up" }),
+    );
+    const threshold = screen.getByRole("textbox", {
+      name: "Threshold (credits)",
+    });
+    const amount = screen.getByRole("textbox", {
+      name: "Top-up amount (credits)",
+    });
+    const cap = screen.getByRole("textbox", { name: "Monthly cap (credits)" });
+    const form = threshold.closest("form")!;
+    const save = within(form).getByRole("button", { name: "Save" });
+    await type(threshold, "10000");
+    await type(amount, "15000000");
+    await type(cap, "20000000");
+    await click(save);
+    expect(screen.getByText("Enter at most 10,000,000.")).toBeTruthy();
+    expect(calls(api, "UpdateAutoTopUpSettings")).toHaveLength(0);
+    await type(amount, "10000000");
+    await click(save);
+    await settle(60);
+    expect(calls(api, "UpdateAutoTopUpSettings")).toEqual([
+      expect.objectContaining({
+        settings: expect.objectContaining({
+          enabled: true,
+          amountUsdMicros: 10_000_000_000n,
+          monthlyCapUsdMicros: 20_000_000_000n,
+        }),
+      }),
+    ]);
+  });
+
+  test("reveals and focuses an invalid automatic top-up amount after saving", async () => {
+    const { api } = await renderAccount(ADMIN);
+    await openTab("Settings");
+    await click(
+      await screen.findByRole("switch", { name: "Automatic top-up" }),
+    );
+    const threshold = screen.getByRole("textbox", {
+      name: "Threshold (credits)",
+    });
+    const amount = screen.getByRole("textbox", {
+      name: "Top-up amount (credits)",
+    }) as HTMLInputElement;
+    const cap = screen.getByRole("textbox", { name: "Monthly cap (credits)" });
+    const scrollIntoView = rs.fn();
+    amount.scrollIntoView = scrollIntoView;
+    await type(threshold, "10000");
+    await type(amount, "10000010");
+    await type(cap, "20000000");
+
+    await click(
+      within(threshold.closest("form")!).getByRole("button", { name: "Save" }),
+    );
+
+    expect(amount.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(amount);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+    expect(calls(api, "UpdateAutoTopUpSettings")).toHaveLength(0);
+  });
+
+  test("rejects an automatic top-up threshold and monthly cap above the int64 bound without a request", async () => {
+    const { api } = await renderAccount(ADMIN);
+    await openTab("Settings");
+    await click(
+      await screen.findByRole("switch", { name: "Automatic top-up" }),
+    );
+    const threshold = screen.getByRole("textbox", {
+      name: "Threshold (credits)",
+    });
+    const amount = screen.getByRole("textbox", {
+      name: "Top-up amount (credits)",
+    });
+    const cap = screen.getByRole("textbox", { name: "Monthly cap (credits)" });
+    const save = within(threshold.closest("form")!).getByRole("button", {
+      name: "Save",
+    });
+    await type(threshold, "99999999999999000");
+    await type(amount, "25000");
+    await type(cap, "99999999999999000");
+    await click(save);
+    expect(
+      screen.getAllByText("Enter at most 9,223,372,036,854,770."),
+    ).toHaveLength(2);
+    expect(calls(api, "UpdateAutoTopUpSettings")).toHaveLength(0);
+    await type(threshold, "9223372036854770");
+    await type(cap, "9223372036854770");
+    await click(save);
+    await settle(60);
+    expect(calls(api, "UpdateAutoTopUpSettings")).toEqual([
+      expect.objectContaining({
+        settings: expect.objectContaining({
+          thresholdUsdMicros: 9_223_372_036_854_770_000n,
+          monthlyCapUsdMicros: 9_223_372_036_854_770_000n,
+        }),
+      }),
+    ]);
+  });
+
+  test("rejects an alert threshold above the int64 bound without a request", async () => {
+    const api = createFakeApi();
+    await renderAccount(undefined, { api });
+    await openTab("Settings");
+    const input = await screen.findByRole("textbox", {
+      name: "Alert threshold (credits)",
+    });
+    const save = within(input.closest("form")!).getByRole("button", {
+      name: "Save",
+    });
+    await type(input, "9223372036854780");
+    await click(save);
+    expect(
+      screen.getByText("Enter at most 9,223,372,036,854,770."),
+    ).toBeTruthy();
+    expect(calls(api, "UpdateAlertSettings")).toHaveLength(0);
+  });
+
+  test("saves the low-balance alert threshold from $0 with the $10 default", async () => {
+    const api = createFakeApi();
+    await renderAccount(undefined, { api });
+    await openTab("Settings");
+    const input = await screen.findByRole("textbox", {
+      name: "Alert threshold (credits)",
+    });
+    expect((input as HTMLInputElement).value).toBe("10000");
+    const save = within(input.closest("form")!).getByRole("button", {
+      name: "Save",
+    });
+    await type(input, "-1");
+    await click(save);
+    expect(
+      screen.getByText("Enter a credit amount, for example 25,000."),
+    ).toBeTruthy();
+    await type(input, "0");
+    await click(save);
+    await settle(60);
+    expect(calls(api, "UpdateAlertSettings")).toEqual([
+      expect.objectContaining({
+        settings: expect.objectContaining({
+          lowBalanceThresholdUsdMicros: 0n,
+        }),
+      }),
+    ]);
+  });
+
+  test("a viewer sees the settings read-only", async () => {
+    await renderAccount(VIEWER);
+    await openTab("Settings");
+    const threshold = await screen.findByRole("textbox", {
+      name: "Threshold (credits)",
+    });
+    expect((threshold as HTMLInputElement).disabled).toBe(true);
+    expect(
+      (
+        screen.getByRole("textbox", {
+          name: "Alert threshold (credits)",
+        }) as HTMLInputElement
+      ).disabled,
+    ).toBe(true);
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(
+      screen.getAllByText("Only owners and admins can change these settings.")
+        .length,
+    ).toBe(3);
+  });
+});
