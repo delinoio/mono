@@ -85,8 +85,9 @@ export function MemoryPanel({
   const [confirmDelete, setConfirmDelete] = useState<number>();
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
-  const tooLong = new TextEncoder().encode(search).length > queryByteLimit;
-  const searchActive = !!search && !tooLong;
+  // The field reports the query that it shows, not the last submitted search.
+  const tooLong = new TextEncoder().encode(query).length > queryByteLimit;
+  const searchActive = !!search;
   const current = useInfiniteQuery(
     methods.listMemory,
     { workflowId, pageToken: "" },
@@ -97,7 +98,7 @@ export function MemoryPanel({
     { workflowId, query: search, pageToken: "" },
     { ...pagination, enabled: searchActive },
   );
-  const revisions = search ? matches : current;
+  const revisions = searchActive ? matches : current;
   function refreshRevisions() {
     void current.refetch();
     // An active search shows its own result, so read that result again too.
@@ -276,6 +277,8 @@ export function MemoryPanel({
         className="row"
         onSubmit={(e) => {
           e.preventDefault();
+          // An over-limit query is reported without sending it.
+          if (tooLong) return;
           const next = query.trim();
           if (next !== search) {
             setSearch(next);
