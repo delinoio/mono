@@ -1510,6 +1510,57 @@ test("toggling a route back to paid restores its draft token rates", async () =>
   expect(route).not.toHaveProperty("Free");
 });
 
+test("editing a free alias route keeps zero-valued hidden rates and tiers", async () => {
+  const {
+    InputUSD: _input,
+    OutputUSD: _output,
+    CachedUSD: _cached,
+    CacheWriteUSD: _cacheWrite,
+    Tiers: _tiers,
+    ReasoningUSD: _reasoning,
+    ImageUSD: _image,
+    AudioSecondUSD: _audio,
+    VideoSecondUSD: _video,
+    ...base
+  } = storedAlias.Routes[0];
+  const zeroRates = {
+    CachedUSD: "0",
+    Tiers: [{ AboveInput: 1000, InputUSD: "0", OutputUSD: "0" }],
+  };
+  const { dialog, submit } = await openAliasDialog(
+    "Edit",
+    {
+      ...storedAlias,
+      Rules: [],
+      Routes: [
+        { ...base, ...zeroRates, Free: true },
+        {
+          ...base,
+          ...zeroRates,
+          Model: "small",
+          Priority: 1,
+          KeyPriority: 2,
+          Free: false,
+        },
+      ],
+    },
+    Response.json(
+      { code: "invalid_argument", requestId: "req-zero-tier", details: [] },
+      { status: 400 },
+    ),
+  );
+  const [primary] = dialog.getAllByLabelText("Upstream model");
+  fireEvent.change(primary, { target: { value: "larger" } });
+  const routes = (await submit())?.Routes as Values[];
+  expect(routes[0]).toMatchObject({
+    Model: "larger",
+    Free: true,
+    ...zeroRates,
+  });
+  expect(routes[1]).toMatchObject({ Model: "small", ...zeroRates });
+  expect(routes[1]).not.toHaveProperty("Free");
+});
+
 test("an edit that leaves a routing rule without its model is not submitted", async () => {
   const { dialog, calls } = await openAliasDialog("Edit");
   const fallback = dialog.getAllByLabelText("Upstream model")[1];
