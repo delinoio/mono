@@ -4523,6 +4523,17 @@ describe("chat view", () => {
     expect(within(tool).getByText("Pending")).toBeTruthy();
   });
 
+  test("heads the transcript so that message headings skip no level", async () => {
+    renderConsole(chatPath);
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    expect(
+      within(transcript).getByRole("heading", { level: 2 }).textContent,
+    ).toBe("Transcript");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
   test("shows raw agent JSON as text inside a collapsed section", async () => {
     renderConsole(chatPath);
     const transcript = await screen.findByRole("region", {
