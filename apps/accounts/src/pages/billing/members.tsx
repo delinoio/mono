@@ -57,11 +57,12 @@ function displayName(member: BillingAccountMember): string {
 
 /**
  * The name as the roster renders it: HTML collapses each run of whitespace to
- * one space and ignores whitespace at both edges, so names that differ only
- * there look identical and need the user ID to tell the members apart.
+ * one space and ignores whitespace at both edges, and canonically equivalent
+ * Unicode spellings look the same, so names that differ only there need the
+ * user ID to tell the members apart.
  */
 function renderedName(member: BillingAccountMember): string {
-  return displayName(member).trim().replace(/\s+/g, " ");
+  return displayName(member).normalize("NFC").replace(/\s+/g, " ").trim();
 }
 
 function roleUpdateUserId(variables: unknown): string | undefined {
