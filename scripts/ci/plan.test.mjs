@@ -401,7 +401,8 @@ test("files that tooling tests read select those tests", async (t) => {
       "apps/delidev/src-tauri/tauri.conf.json",
       [
         delidevRelease,
-        "scripts/ci/deploy-plan.test.mjs",
+        "scripts/ci/deploy-plan-cli.test.mjs",
+        "scripts/ci/deploy-plan-packages.test.mjs",
         "scripts/ci/native-version.test.mjs",
       ],
     ],
