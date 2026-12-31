@@ -57,6 +57,7 @@ import {
   rejectedContinuationError,
   rejectedContinuationOf,
   repeatedContinuationError,
+  uniqueRows,
 } from "../pagination.ts";
 import { can, Permission } from "../roles.ts";
 import { Link, RouteId, routePath } from "../router.tsx";
@@ -203,7 +204,12 @@ export function SandboxesPage() {
       pending.delete(listKey);
     }
   }
-  const sandboxes = list.data?.pages.flatMap((p) => p.sandboxes) ?? [];
+  // A continuation response can repeat rows from an earlier page, for example
+  // when it repeats the page and its token. Count and list each row once.
+  const sandboxes = uniqueRows(
+    list.data?.pages.map((p) => p.sandboxes) ?? [],
+    (s) => s.sandboxId,
+  );
   const normalizedSearch = search.trim().toLowerCase();
   const displaySearch = displayWhitespace(search).toLowerCase();
   const visibleSandboxes =

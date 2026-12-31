@@ -11,6 +11,7 @@ import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { SandboxState } from "@delino/ownsand-protos/v1/common_pb";
 import {
   type ListSandboxesResponse,
+  type Sandbox,
   SandboxService,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { QueryClient } from "@tanstack/react-query";
@@ -641,6 +642,93 @@ describe("sandboxes page when a successful page repeats a used token", () => {
     5 * WAIT.timeout + TEST_SETUP_MS,
   );
 
+  test(
+    "counts each sandbox once when a continuation repeats its page",
+    async () => {
+      // The mock has 3 live sandboxes and one ended sandbox; 48 extras make a
+      // first page of 50 sandboxes with 2 vCPUs each, ending in continuation A.
+      const mock = createMockTransport({ extraSandboxes: 48 });
+      const state = {
+        tokens: [] as string[],
+        firstPage: [] as Sandbox[],
+        repeated: false,
+      };
+      const transport: Transport = {
+        ...mock,
+        async unary(m, signal, timeout, header, input, contextValues) {
+          if (m.name !== "ListSandboxes") {
+            return mock.unary(m, signal, timeout, header, input, contextValues);
+          }
+          const request = input as typeof input & { pageToken: string };
+          state.tokens.push(request.pageToken);
+          if (request.pageToken !== "" && request.pageToken !== "A") {
+            throw new ConnectError("unknown page token", Code.InvalidArgument);
+          }
+          // Both tokens read the same mock first page; the response override
+          // makes A repeat the first page and its continuation.
+          const response = await mock.unary(
+            m,
+            signal,
+            timeout,
+            header,
+            { ...request, pageToken: "" },
+            contextValues,
+          );
+          const message = response.message as ListSandboxesResponse;
+          if (request.pageToken === "") {
+            if (state.repeated) {
+              // Try again restarts from the first page, which now ends the list.
+              message.sandboxes = state.firstPage;
+              message.nextPageToken = "";
+            } else {
+              for (const sandbox of message.sandboxes) {
+                sandbox.state = SandboxState.RUNNING;
+              }
+              state.firstPage = message.sandboxes;
+              message.nextPageToken = "A";
+            }
+          } else {
+            // The response for A repeats the first page and the same token.
+            state.repeated = true;
+            message.sandboxes = state.firstPage;
+            message.nextPageToken = "A";
+          }
+          return response;
+        },
+      };
+      renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, { transport });
+      await screen.findByRole("button", { name: "Show more" }, WAIT);
+      expect(rows()).toHaveLength(50);
+      expect(screen.getByText("100 vCPU")).toBeTruthy();
+
+      await clickShowMore();
+      await waitFor(() => expect(notices()).toHaveLength(1), WAIT);
+      expect(state.tokens).toEqual(["", "A"]);
+      expect(
+        screen
+          .getByText("Counts include only the sandboxes loaded so far.")
+          .getAttribute("role"),
+      ).toBe("status");
+      expect(rows()).toHaveLength(50);
+      expect(new Set([...rows()].map((row) => row.textContent)).size).toBe(50);
+      expect(screen.getByText("100 vCPU")).toBeTruthy();
+      expect(screen.queryByText("200 vCPU")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      });
+      await waitFor(() => expect(notices()).toHaveLength(0), WAIT);
+      expect(state.tokens).toEqual(["", "A", ""]);
+      expect(rows()).toHaveLength(50);
+      expect(screen.getByText("100 vCPU")).toBeTruthy();
+      expect(
+        screen.queryByText("Counts include only the sandboxes loaded so far."),
+      ).toBeNull();
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    },
+    4 * WAIT.timeout + TEST_SETUP_MS,
+  );
   test(
     "retries a transient failure with the same token and ends on an empty final token",
     async () => {
