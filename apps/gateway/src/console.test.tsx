@@ -1454,6 +1454,40 @@ test("moving a route keeps focus on the moved route", async () => {
   expect(document.activeElement).toBe(dialog.getAllByLabelText("Route to")[1]);
 });
 
+test("moving the third alias route up twice moves it to the first position", async () => {
+  const { dialog } = await openAliasDialog("Edit", {
+    ...storedAlias,
+    Rules: [],
+    Routes: ["first", "second", "third"].map((Model) => ({
+      Pool: "plans",
+      Model,
+      Context: 0,
+      Priority: 0,
+    })),
+  });
+  const thirdMoveUp = dialog.getAllByRole("button", { name: "Move up" })[1];
+  thirdMoveUp.focus();
+  expect(document.activeElement).toBe(thirdMoveUp);
+
+  fireEvent.click(thirdMoveUp);
+  expect(
+    dialog
+      .getAllByLabelText("Upstream model")
+      .map((input) => (input as HTMLInputElement).value),
+  ).toEqual(["first", "third", "second"]);
+  expect(document.activeElement).toBe(
+    dialog.getAllByRole("button", { name: "Move up" })[0],
+  );
+
+  fireEvent.click(document.activeElement as HTMLElement);
+  expect(
+    dialog
+      .getAllByLabelText("Upstream model")
+      .map((input) => (input as HTMLInputElement).value),
+  ).toEqual(["third", "first", "second"]);
+  expect(document.activeElement).toBe(dialog.getAllByLabelText("Route to")[0]);
+});
+
 test("alias provider feedback follows its submitted route after reordering", async () => {
   let resolveSave!: (response: Response) => void;
   const delayedSave = new Promise<Response>((resolve) => {
