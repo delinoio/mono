@@ -20,6 +20,7 @@ import { createMockTransport as sandrun } from "../../products/sandrun/e2e/profi
 import { browserTransport as sandcrew } from "../../products/sandcrew/src/mock/browser.ts";
 import { MOCK_IDS as sandcrewIds } from "../../products/sandcrew/src/mock/mock-api.ts";
 import { WorkflowService } from "../../../../protos/delino/sandflow/v1/sandflow_pb.ts";
+import { CHAIN_KEY, fixtureFor, runFixture } from "../sandflow/run-fixture.ts";
 
 // The product seeds predate the shared directory. Give the fixtures the same
 // IDs before seeding until they use one shared set of organizations.
@@ -131,13 +132,22 @@ function createBackend(baseUrl: string) {
       return sandrun({ runnerProfileCount: 201 });
     case sandcrewResource:
       return sandcrew();
-    case sandflowResource:
+    case sandflowResource: {
+      const chain = runFixture(sessionStorage.getItem(CHAIN_KEY));
+      const fixture = chain ? fixtureFor(chain) : null;
       return createRouterTransport((router) =>
         router.service(WorkflowService, {
-          listWorkflows: () => ({ workflows: [] }),
+          listWorkflows: () => ({
+            workflows: fixture ? [fixture.workflow] : [],
+          }),
           listRunnerProfiles: () => ({ profiles: [] }),
+          listRuns: () => ({ runs: fixture ? [fixture.run] : [] }),
+          getRun: ({ runId }) => ({
+            run: fixture?.run.runId === runId ? fixture.run : undefined,
+          }),
         }),
       );
+    }
     default:
       throw new Error("Missing Console fixture for " + baseUrl);
   }
