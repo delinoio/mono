@@ -53,11 +53,11 @@ function ExternalLink({
 }
 
 /** The statement that the gateway records with each new key of an own account. */
-export function OwnAccountCheck() {
+export function OwnAccountCheck({ disabled }: { disabled?: boolean }) {
   return (
     <label className="field-check">
       <span>{t("accounts.thisIsMyOwnAccount")}</span>
-      <input name="OwnAccount" type="checkbox" required />
+      <input name="OwnAccount" type="checkbox" required disabled={disabled} />
     </label>
   );
 }
@@ -102,6 +102,7 @@ export function ConnectAccountForm({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     setLocalError("");
     const form = event.currentTarget;
     const value = (name: string) => {
@@ -154,8 +155,12 @@ export function ConnectAccountForm({
             <select
               name="Service"
               required
+              disabled={pending}
               value={service}
-              onChange={(event) => setService(event.target.value)}
+              onChange={(event) => {
+                if (pending) return;
+                setService(event.target.value);
+              }}
             >
               <option value="">
                 {services
@@ -179,6 +184,7 @@ export function ConnectAccountForm({
                 required
                 spellCheck={false}
                 placeholder="go-1"
+                readOnly={pending}
               />
             </label>
             <label>
@@ -190,6 +196,7 @@ export function ConnectAccountForm({
                 placeholder="coding-pool"
                 list={poolList}
                 defaultValue={initial?.Pool}
+                readOnly={pending}
               />
             </label>
           </div>
@@ -206,6 +213,7 @@ export function ConnectAccountForm({
           <button
             type="button"
             className="small mt-sm"
+            disabled={pending}
             onClick={() => setAttempt((n) => n + 1)}
           >
             {t("accounts.retry")}
@@ -220,13 +228,20 @@ export function ConnectAccountForm({
             required
             spellCheck={false}
             placeholder="coding-pool"
+            readOnly={pending}
           />
         </label>
       )}
       <div className="field-group">
         <label>
           <span>{t("common.key")}</span>
-          <input name="Secret" type="password" required autoComplete="off" />
+          <input
+            name="Secret"
+            type="password"
+            required
+            autoComplete="off"
+            readOnly={pending}
+          />
         </label>
         {preset && (
           <ExternalLink href={preset.KeyURL}>
@@ -241,7 +256,7 @@ export function ConnectAccountForm({
             {tiers.length > 0 && (
               <label>
                 <span>{t("accounts.planOptional")}</span>
-                <select name="Plan">
+                <select name="Plan" disabled={pending}>
                   <option value="">{t("accounts.notSpecified")}</option>
                   {tiers.map(({ Name, FeeUSD }) => (
                     <option key={Name} value={Name}>
@@ -261,18 +276,19 @@ export function ConnectAccountForm({
                   pattern="[0-9]{1,9}(\.[0-9]{1,6})?"
                   title={t("accounts.aDecimalAmountSuchAs")}
                   placeholder="13.99"
+                  readOnly={pending}
                 />
               </label>
               <label>
                 <span>{t("accounts.nextRenewalOptional")}</span>
-                <input name="Renewal" type="date" />
+                <input name="Renewal" type="date" readOnly={pending} />
               </label>
             </div>
           </div>
         </details>
       )}
       <div className="field-group">
-        <OwnAccountCheck key={service} />
+        <OwnAccountCheck key={service} disabled={pending} />
         {preset && (
           <ExternalLink href={preset.References?.Policy}>
             {t("accounts.readTheTermsOf", { name: preset.Name })}
@@ -346,13 +362,14 @@ export function PoolForm({
   }, [choices]);
 
   function change(index: number, patch: Partial<(typeof choices)[number]>) {
+    if (pending) return;
     setChoices((current) =>
       current.map((item, i) => (i === index ? { ...item, ...patch } : item)),
     );
   }
 
   function moveMember(index: number, target: number | undefined) {
-    if (target === undefined) return;
+    if (pending || target === undefined) return;
     pendingFocus.current = choices[index].Key;
     setChoices((current) => {
       const next = [...current];
@@ -363,7 +380,7 @@ export function PoolForm({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (selectedCount > maxPoolMembers) return;
+    if (pending || selectedCount > maxPoolMembers) return;
     const Members: PoolMember[] = choices
       .filter((choice) => choice.selected)
       .map(({ Key, Tier }) => ({ Key, Tier: Number(Tier) }));
@@ -378,8 +395,12 @@ export function PoolForm({
       <label>
         <span>{t("accounts.orderOfTheAccounts")}</span>
         <select
+          disabled={pending}
           value={strategy}
-          onChange={(event) => setStrategy(event.target.value as PoolStrategy)}
+          onChange={(event) => {
+            if (pending) return;
+            setStrategy(event.target.value as PoolStrategy);
+          }}
         >
           {Object.values(PoolStrategy).map((value) => (
             <option key={value} value={value}>
@@ -422,7 +443,9 @@ export function PoolForm({
                   }}
                   type="checkbox"
                   checked={selected}
-                  disabled={!selected && selectedCount >= maxPoolMembers}
+                  disabled={
+                    pending || (!selected && selectedCount >= maxPoolMembers)
+                  }
                   onChange={(event) =>
                     change(index, { selected: event.target.checked })
                   }
@@ -437,7 +460,7 @@ export function PoolForm({
                   step={1}
                   required
                   aria-label={t("accounts.tierOf", { key: Key })}
-                  disabled={!selected}
+                  disabled={pending || !selected}
                   value={Tier}
                   onChange={(event) =>
                     change(index, { Tier: event.target.value })

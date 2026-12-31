@@ -422,7 +422,7 @@ export function PolicyForm({
    * it cannot show keeps the current mode open.
    */
   function switchMode(next: boolean) {
-    if (!ready || next === advanced) return;
+    if (locked || !ready || next === advanced) return;
     setLocalError("");
     setModeError("");
     if (ready) {
@@ -443,7 +443,7 @@ export function PolicyForm({
   }
 
   function changeTarget(key: string) {
-    if (key === target) return;
+    if (locked || key === target) return;
     setLoadedTarget(undefined);
     setTarget(key);
     onTargetChange();
@@ -451,6 +451,7 @@ export function PolicyForm({
 
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (locked) return;
     setLocalError("");
     setModeError("");
     const key = keyId.trim();
@@ -502,8 +503,13 @@ export function PolicyForm({
             placeholder={t("policyForm.leaveBlankForWorkspaceDefault")}
             value={keyId}
             readOnly={locked}
-            onChange={(e) => setKeyId(e.target.value)}
-            onBlur={() => changeTarget(keyId.trim())}
+            onChange={(e) => {
+              if (locked) return;
+              setKeyId(e.target.value);
+            }}
+            onBlur={() => {
+              if (!locked) changeTarget(keyId.trim());
+            }}
           />
         </label>
         <div
