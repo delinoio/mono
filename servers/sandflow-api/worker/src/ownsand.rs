@@ -91,6 +91,7 @@ pub fn spec_request(org: String, key: String, s: payload::Spec) -> CreateSandbox
             Priority::High => SandboxPriority::High,
         } as i32,
         max_queue_wait: Some(duration(s.max_queue_wait_ms.unwrap_or(900_000))),
+        lifetime_membership_id: String::new(),
     }
 }
 
