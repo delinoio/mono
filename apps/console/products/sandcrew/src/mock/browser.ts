@@ -62,5 +62,7 @@ export function browserTransport() {
     removedSessionSecret: () =>
       mockSetting("sandcrew.mock-removed-session-secret"),
     runnerProfileName: () => mockSetting("sandcrew.mock-runner-profile-name"),
+    manyToolCalls: () =>
+      mockSetting("sandcrew.mock-many-tool-calls") === "true",
   });
 }

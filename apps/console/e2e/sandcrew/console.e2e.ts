@@ -19,6 +19,7 @@ const PAUSED_SESSION = "0194c200-0000-7000-8000-000000000002";
 const ENDED_SESSION = "0194c200-0000-7000-8000-000000000003";
 const OTHER_SESSION = "0194c200-0000-7000-8000-000000000005";
 const OTHER_LONG_LABEL_SESSION = "0194c200-0000-7000-8000-000000000007";
+const RUNNING_SESSION = "0194c200-0000-7000-8000-00000000000d";
 const LONG_LABEL = "W".repeat(100);
 const DELETED_SESSION = "0194c200-0000-7000-8000-0000000000ff";
 // Matches the mock API's seeded 240-character single-line unknown update.
@@ -1701,6 +1702,102 @@ describe("chat view", () => {
     ).toBe(reading);
     expect(await browser.evaluate(() => window.scrollY)).toBe(0);
   });
+
+  for (const width of [1150, 375]) {
+    test(`keeps focused tool details above the sticky composer at ${width} px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 710 });
+      await openConsole({ app, screen }, "/");
+      await browser.evaluate(() => {
+        window.sessionStorage.setItem("sandcrew.mock-many-tool-calls", "true");
+        return null;
+      });
+      await openConsole(
+        { app, screen },
+        `/orgs/acme/sandcrew/sessions/${RUNNING_SESSION}`,
+      );
+      await expect(
+        screen.getByRole("article", "Tool call: Tool 18"),
+      ).toBeVisible();
+      await expect(
+        screen.getByRole("article", "Tool call: Tool 1"),
+      ).toBeVisible();
+
+      const focusFirst = () =>
+        browser.evaluate(async () => {
+          const transcript = document.querySelector(
+            'section[aria-label="Transcript"]',
+          );
+          const buttons = Array.from(
+            transcript?.querySelectorAll<HTMLButtonElement>(
+              ".chat-tool .disclosure button",
+            ) ?? [],
+          );
+          if (buttons.length !== 18) {
+            throw new Error(
+              `Expected 18 tool details buttons, found ${buttons.length}`,
+            );
+          }
+          window.scrollTo(0, 0);
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+          buttons[0].focus();
+          return buttons.map((button) => button.textContent);
+        });
+      expect(
+        (await focusFirst()).every((label) => label === "Input and output"),
+      ).toBe(true);
+
+      const measureFocused = () =>
+        browser.evaluate(async () => {
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+          const transcript = document.querySelector(
+            'section[aria-label="Transcript"]',
+          );
+          const composer = document.querySelector(".composer");
+          const focused = document.activeElement;
+          if (!transcript || !composer || !(focused instanceof HTMLElement)) {
+            throw new Error("The chat or its focused control is missing");
+          }
+          const buttons = Array.from(
+            transcript.querySelectorAll<HTMLButtonElement>(
+              ".chat-tool .disclosure button",
+            ),
+          );
+          const bounds = focused.getBoundingClientRect();
+          const composerTop = composer.getBoundingClientRect().top;
+          const hit = document.elementFromPoint(
+            bounds.left + bounds.width / 2,
+            bounds.top + bounds.height / 2,
+          );
+          return {
+            index: buttons.indexOf(focused as HTMLButtonElement),
+            top: bounds.top,
+            bottom: bounds.bottom,
+            composerTop,
+            hit: hit !== null && focused.contains(hit),
+          };
+        });
+
+      const first = await measureFocused();
+      expect(first.index).toBe(0);
+      expect(first.bottom).toBeLessThanOrEqual(first.composerTop);
+      expect(first.hit).toBe(true);
+      for (let index = 1; index < 18; index++) {
+        await browser.keyboard.press("Tab");
+        const focused = await measureFocused();
+        expect(focused.index).toBe(index);
+        expect(focused.bottom).toBeLessThanOrEqual(focused.composerTop);
+        expect(focused.hit).toBe(true);
+      }
+    });
+  }
 
   test("wraps long resource link labels inside the tool details at 320 px", async ({
     app,

@@ -292,6 +292,8 @@ export interface MockTransportOptions {
    * minutes.
    */
   watchRotationMs?: number;
+  /** Seeds the caller's running session with 18 tool calls for focus tests. */
+  manyToolCalls?: () => boolean;
 }
 
 interface OrgState {
@@ -1565,6 +1567,18 @@ export function createMockTransport(
         case: "agentMessageChunk",
         value: text("I am profiling the index build first."),
       },
+      ...(options.manyToolCalls?.()
+        ? Array.from({ length: 18 }, (_, index) => ({
+            case: "toolCall" as const,
+            value: {
+              toolCallId: `tool-focus-${index + 1}`,
+              title: `Tool ${index + 1}`,
+              kind: ToolKind.EXECUTE,
+              status: ToolCallStatus.COMPLETED,
+              rawOutput: `{"result":"ok ${index + 1}"}`,
+            },
+          }))
+        : []),
     ],
   );
 

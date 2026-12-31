@@ -30,12 +30,14 @@
   box-sizing: border-box;
 }
 
-/* Keep an element that the browser scrolls into view (for example a Markdown
-   footnote or its return link) below the sticky top bar. `AppTopBar` sets
-   `--topbar-height` from the measured bar, because the bar wraps and its
-   height varies with the width and the language. */
+/* Keep an element that the browser scrolls into view (for example a focused
+   transcript control or a Markdown footnote) below the sticky top bar and
+   above the sticky composer. `AppTopBar` sets `--topbar-height` from the
+   measured bar and `Composer` sets `--composer-height`, because both heights
+   vary with the width, the language and the draft. */
 html {
   scroll-padding-top: calc(var(--topbar-height, 0px) + 8px);
+  scroll-padding-bottom: calc(var(--composer-height, 0px) + 8px);
 }
 
 body {

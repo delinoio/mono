@@ -749,6 +749,30 @@ export function TranscriptView({
   );
 }
 
+/** Publishes the sticky composer height as `--composer-height` on `<html>`. */
+function useComposerHeight(ref: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const composer = ref.current;
+    if (!composer) return;
+    const root = document.documentElement;
+    const publish = () =>
+      root.style.setProperty(
+        "--composer-height",
+        `${composer.getBoundingClientRect().height}px`,
+      );
+    publish();
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(publish);
+    observer?.observe(composer, { box: "border-box" });
+    return () => {
+      observer?.disconnect();
+      root.style.removeProperty("--composer-height");
+    };
+  }, [ref]);
+}
+
 function Composer({
   ref,
   session,
@@ -777,6 +801,7 @@ function Composer({
 }) {
   const { organizationId } = useOrg();
   const { t } = useI18n();
+  useComposerHeight(ref);
   const [text, setText] = useState("");
   const [error, setError] = useState<MessageKey>();
   // The composer belongs to one mounted chat. Resolve against the whole
