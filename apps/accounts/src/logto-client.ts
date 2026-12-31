@@ -51,6 +51,20 @@ export class AccountsLogtoClient extends LogtoClient {
       if (id !== readAccountsLogtoSession(appId)) storage.removeItem(closedKey);
     };
 
+    // The SDK starts a sign-in redirect with `location.assign`, which keeps
+    // the unauthenticated entry (for example the Accounts `/billing` page of
+    // a Console handoff) below the callback entry. After the callback replaces
+    // itself with the destination, Back would show the same destination again.
+    // Replace the current entry so one Back returns to the page before sign-in.
+    const navigate = client.adapter.navigate;
+    client.adapter.navigate = (url, parameters) => {
+      if (parameters.for === "sign-in") {
+        window.location.replace(url);
+        return;
+      }
+      return navigate(url, parameters);
+    };
+
     // Logto 3.2.2 can persist a refresh result after another tab replaces
     // the session. Pin all credential reads and writes to this client's
     // namespace until the SDK provides isolation between browser sessions.
