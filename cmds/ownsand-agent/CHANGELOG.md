@@ -1,5 +1,19 @@
 # ownsand-agent
 
+## 0.5.4
+
+### Patch Changes
+
+- 0bfdb59: Make the help text of `ownsand-agent enroll` easier to read.
+- 82851df: Protect the host-wide drive-letter lock used by Windows image builds.
+- 298d656: Store Windows ISO and drive-letter image build locks under Program Files. If the agent cannot verify the lock directory permissions, it stops the build and reports the directory path.
+
+  Older agents use a separate lock directory under ProgramData. Let any older image builds finish before you start a build with the updated agent on the same host.
+
+- 34201f2: Protect the Windows setup lock so only administrators and SYSTEM can acquire it during installation, repair, or removal.
+- 4820d6d: Keep Windows guest upload publication in the directory that holds the verified staging file.
+- 2bfbf6f: Protect the Windows guest helper's state directory and repair existing state ACLs before opening logs or recovering records. Rebuild Windows base images with the updated guest helper.
+
 ## 0.5.3
 
 ### Patch Changes

@@ -1,5 +1,18 @@
 # @apps/accounts
 
+## 0.3.3
+
+### Patch Changes
+
+- dd4d815: Adopt shared `delino-ui` components (`PageHeader`, `EmptyState`, `ListSkeleton`, `DetailItem`, `DataTableRegion`, `DataTable`, `LanguageSelect`, `CopyButton`, `DialogContent wide`, `delino-ui/icons`) and remove duplicated `[data-theme]` token overrides.
+- fd7526d: Correct the Korean particles that follow the product name Paddle.
+- fd7526d: Use natural Korean wording for the top-up amount range.
+- Updated dependencies [4579124]
+- Updated dependencies [eaee1cd]
+- Updated dependencies [01a3031]
+- Updated dependencies [621c3b3]
+  - delino-ui@0.0.11
+
 ## 0.3.2
 
 ### Patch Changes

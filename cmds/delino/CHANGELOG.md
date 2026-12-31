@@ -1,5 +1,16 @@
 # delino-cli
 
+## 0.4.0
+
+### Minor Changes
+
+- ab9b0b4: Replace the separate SandRun and Gateway MCP servers with `delino mcp`. Register one client entry and use `search` and `execute` to discover and combine operations in JavaScript. Remove old manual entries when upgrading.
+
+### Patch Changes
+
+- 7422914: Remove the mention of credential file flags from `delino sandrun help`. The SandRun commands have no such flags.
+- 0bfdb59: Tell OwnSand users to link a billing account in Delino Accounts, not in the organization settings.
+
 ## 0.3.0
 
 ### Minor Changes

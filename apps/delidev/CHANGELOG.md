@@ -1,5 +1,17 @@
 # @apps/delidev
 
+## 0.6.3
+
+### Patch Changes
+
+- 6388e35: Adopt shared `delino-ui` components (`Card`/`CardHeader`, `DetailList`/`DetailItem`, `LanguageSelect`, `delino-ui/icons`) and remove duplicated `[data-theme]` token overrides in `@apps/delidev`.
+- 656e24e: The message for a local agent login or logout that is already in progress names the agent and no longer says that another window is logging in.
+- Updated dependencies [4579124]
+- Updated dependencies [eaee1cd]
+- Updated dependencies [01a3031]
+- Updated dependencies [621c3b3]
+  - delino-ui@0.0.11
+
 ## 0.6.2
 
 ### Patch Changes

@@ -1,5 +1,15 @@
 # @apps/lino
 
+## 0.2.3
+
+### Patch Changes
+
+- Updated dependencies [4579124]
+- Updated dependencies [eaee1cd]
+- Updated dependencies [01a3031]
+- Updated dependencies [621c3b3]
+  - delino-ui@0.0.11
+
 ## 0.2.2
 
 ### Patch Changes

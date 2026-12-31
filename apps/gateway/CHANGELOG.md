@@ -1,5 +1,17 @@
 # @apps/gateway
 
+## 0.6.3
+
+### Patch Changes
+
+- 59dc25b: Replace the duplicated Gateway brand mark SVG with `DelinoLogoMark` from `delino-ui/brand-logos`.
+- 621c3b3: Expand the desktop `AppShell` and Gateway console layout containers to full viewport width while keeping narrow focused views bounded.
+- Updated dependencies [4579124]
+- Updated dependencies [eaee1cd]
+- Updated dependencies [01a3031]
+- Updated dependencies [621c3b3]
+  - delino-ui@0.0.11
+
 ## 0.6.2
 
 ### Patch Changes

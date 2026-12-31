@@ -1,5 +1,25 @@
 # @apps/delino-docs
 
+## 0.5.15
+
+### Patch Changes
+
+- fd7526d: Correct the sign-out recovery steps and clarify two billing sentences in the accounts and billing guides.
+- 656e24e: Remove the outdated SandRun connection check from the Lino computer setup guide and move the rate limit advice back next to the steps it applies to.
+- 1074bfe: Update the Delino Gateway guides: the Usage label for records without a value, how to change the listed order of a pool, when `setup --issue-key` refuses a stored key, and the stored data checks before an upgrade.
+- fd7526d: Correct the Korean particles that follow the product name Paddle.
+- 0bfdb59: Update the OwnSand guides for device enrollment in Delino Console, billing links in Delino Accounts, ownership transfer and released agent behavior.
+- 7d14153: State Go 1.26.1 as the minimum Go version in the OwnSand guides that build from source.
+- 7422914: Clarify which OpenAI Codex credential an organization can share, and use the console's Delete session label in the SandCrew guides.
+- 7422914: State in the SandFlow guides that a request ID must be a lowercase UUID v7, that only goal workflows receive memory, and that a TypeScript module must start with its default export.
+- 7422914: Document how to retry dev session creation without creating a second session in the SandRun CLI, MCP server and Go SDK guides.
+- ab9b0b4: Replace the separate SandRun and Gateway MCP servers with `delino mcp`. Register one client entry and use `search` and `execute` to discover and combine operations in JavaScript. Remove old manual entries when upgrading.
+- Updated dependencies [4579124]
+- Updated dependencies [eaee1cd]
+- Updated dependencies [01a3031]
+- Updated dependencies [621c3b3]
+  - delino-ui@0.0.11
+
 ## 0.5.14
 
 ### Patch Changes

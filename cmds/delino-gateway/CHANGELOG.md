@@ -1,5 +1,16 @@
 # delino-gateway
 
+## 0.11.0
+
+### Minor Changes
+
+- ab9b0b4: Replace the separate SandRun and Gateway MCP servers with `delino mcp`. Register one client entry and use `search` and `execute` to discover and combine operations in JavaScript. Remove old manual entries when upgrading.
+
+### Patch Changes
+
+- 59dc25b: Replace the duplicated Gateway brand mark SVG with `DelinoLogoMark` from `delino-ui/brand-logos`.
+- 621c3b3: Expand the desktop `AppShell` and Gateway console layout containers to full viewport width while keeping narrow focused views bounded.
+
 ## 0.10.2
 
 ### Patch Changes

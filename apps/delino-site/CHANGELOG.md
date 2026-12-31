@@ -1,5 +1,16 @@
 # @apps/delino-site
 
+## 0.2.14
+
+### Patch Changes
+
+- 656e24e: Update the privacy page to say that Delino Docs has guides for Lino and the developer tools, remove the outdated SandRun linking step from the Lino page, and correct a Korean particle on the privacy page.
+- Updated dependencies [4579124]
+- Updated dependencies [eaee1cd]
+- Updated dependencies [01a3031]
+- Updated dependencies [621c3b3]
+  - delino-ui@0.0.11
+
 ## 0.2.13
 
 ### Patch Changes

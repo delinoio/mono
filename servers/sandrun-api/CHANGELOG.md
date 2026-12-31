@@ -1,5 +1,12 @@
 # @servers/sandrun-api
 
+## 0.7.1
+
+### Patch Changes
+
+- 0e0dd20: Preserve a runner's direct or delegated visibility after request retention. Authorized callers can still read direct runners and administrators can delete them and their sandboxes.
+- 6d6d278: Deduplicate validated state filters before binding them to list queries.
+
 ## 0.7.0
 
 ### Minor Changes
