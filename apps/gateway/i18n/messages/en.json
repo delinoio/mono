@@ -794,6 +794,8 @@
   "requests.virtualApiKey": "Virtual API key",
   "requests.pasteAVirtualKeyToken": "Paste a virtual key token",
   "requests.modelAliasesCommaSeparated": "Model aliases, comma-separated",
+  "requests.modelAliasLimit": "Enter 1 to 16 distinct model aliases.",
+  "requests.duplicateModelAliases": "Each model alias must be different. Remove the repeated aliases: {aliases}.",
   "requests.enterAPromptToCompare": "Enter a prompt to compare across models…",
   "requests.iAuthorizeTheseCallsAnd": "I authorize these calls and charges",
   "requests.runningModels": "Running models…",

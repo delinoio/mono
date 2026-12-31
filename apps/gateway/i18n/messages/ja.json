@@ -793,6 +793,8 @@
   "requests.virtualApiKey": "仮想 API キー",
   "requests.pasteAVirtualKeyToken": "仮想キーのトークンを貼り付け",
   "requests.modelAliasesCommaSeparated": "モデルエイリアス (カンマ区切り)",
+  "requests.modelAliasLimit": "異なるモデルエイリアスを 1 から 16 個まで指定してください。",
+  "requests.duplicateModelAliases": "モデルエイリアスはそれぞれ異なる必要があります。重複したエイリアスを削除してください: {aliases}。",
   "requests.enterAPromptToCompare": "モデル間で比較するプロンプトを入力…",
   "requests.iAuthorizeTheseCallsAnd": "これらの呼び出しと料金を承認します",
   "requests.runningModels": "モデルを実行中…",

@@ -793,6 +793,8 @@
   "requests.virtualApiKey": "가상 API 키",
   "requests.pasteAVirtualKeyToken": "가상 키 토큰 붙여넣기",
   "requests.modelAliasesCommaSeparated": "모델 별칭, 쉼표로 구분",
+  "requests.modelAliasLimit": "서로 다른 모델 별칭을 1개에서 16개까지 입력해 주세요.",
+  "requests.duplicateModelAliases": "모든 모델 별칭은 서로 달라야 합니다. 반복된 별칭을 제거해 주세요: {aliases}.",
   "requests.enterAPromptToCompare": "모델 간에 비교할 프롬프트 입력…",
   "requests.iAuthorizeTheseCallsAnd": "이 호출과 요금을 승인합니다",
   "requests.runningModels": "모델 실행 중…",

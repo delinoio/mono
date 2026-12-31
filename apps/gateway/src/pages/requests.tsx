@@ -29,12 +29,24 @@ import { useSelectedDetail } from "./use-selected-detail";
    Requests Page (Completely Redesigned + Playground + Shadow)
    ========================================================================== */
 
+/** The Gateway limit on model aliases in one Playground comparison. */
+const PLAYGROUND_MAX_ALIASES = 16;
+
 /** The model aliases of a comma-separated Playground list, in listed order. */
 function playgroundAliases(value: string): string[] {
   return value
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+/** The aliases that a Playground list repeats, in their listed order. */
+function repeatedAliases(aliases: string[]): string[] {
+  return [
+    ...new Set(
+      aliases.filter((alias, index) => aliases.indexOf(alias) !== index),
+    ),
+  ];
 }
 
 /** A comparable form of the set of aliases in a Playground list. */
@@ -70,6 +82,10 @@ export function RequestsPage({
   const inspectorId = useId();
 
   // Playground state
+  const pgTokenRef = useRef<HTMLInputElement>(null);
+  const pgAliasesRef = useRef<HTMLInputElement>(null);
+  const pgTextRef = useRef<HTMLTextAreaElement>(null);
+  const pgConfirmRef = useRef<HTMLInputElement>(null);
   const [pgToken, setPgToken] = useState("");
   const [pgModels, setPgModels] = useState("");
   const [pgText, setPgText] = useState("");
@@ -192,15 +208,49 @@ export function RequestsPage({
     setPgText(value);
   }
 
+  // Local validation can push the focused submit button out of view, so keep
+  // focus on the invalid field and remove any earlier comparison result.
+  function rejectPlayground(message: string, field: HTMLElement | null) {
+    setPgError(message);
+    setPgResult(null);
+    field?.focus();
+  }
+
   async function runPlayground(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const list = playgroundAliases(pgModels);
-    if (!pgToken || list.length === 0 || !pgText.trim()) {
-      setPgError(t("requests.provideAVirtualApiKey"));
+    if (!pgToken) {
+      rejectPlayground(t("requests.provideAVirtualApiKey"), pgTokenRef.current);
+      return;
+    }
+    if (list.length === 0) {
+      rejectPlayground(
+        t("requests.provideAVirtualApiKey"),
+        pgAliasesRef.current,
+      );
+      return;
+    }
+    if (!pgText.trim()) {
+      rejectPlayground(t("requests.provideAVirtualApiKey"), pgTextRef.current);
+      return;
+    }
+    if (list.length > PLAYGROUND_MAX_ALIASES) {
+      rejectPlayground(t("requests.modelAliasLimit"), pgAliasesRef.current);
+      return;
+    }
+    const repeated = repeatedAliases(list);
+    if (repeated.length > 0) {
+      rejectPlayground(
+        t("requests.duplicateModelAliases", { aliases: repeated.join(", ") }),
+        pgAliasesRef.current,
+      );
       return;
     }
     if (!pgConfirm) {
-      setPgError(t("requests.authorizeTheseCallsAndCharges"));
+      rejectPlayground(
+        t("requests.authorizeTheseCallsAndCharges"),
+        pgConfirmRef.current,
+      );
       return;
     }
     setPgBusy(true);
@@ -640,6 +690,7 @@ export function RequestsPage({
                   <label>
                     <span>{t("requests.virtualApiKey")}</span>
                     <input
+                      ref={pgTokenRef}
                       type="password"
                       required
                       autoComplete="off"
@@ -651,6 +702,7 @@ export function RequestsPage({
                   <label>
                     <span>{t("requests.modelAliasesCommaSeparated")}</span>
                     <input
+                      ref={pgAliasesRef}
                       required
                       spellCheck={false}
                       placeholder="coding-primary, fast-triage"
@@ -662,6 +714,7 @@ export function RequestsPage({
                 <label>
                   <span>{t("common.input")}</span>
                   <textarea
+                    ref={pgTextRef}
                     required
                     placeholder={t("requests.enterAPromptToCompare")}
                     value={pgText}
@@ -671,6 +724,7 @@ export function RequestsPage({
                 <label className="field-check">
                   <span>{t("requests.iAuthorizeTheseCallsAnd")}</span>
                   <input
+                    ref={pgConfirmRef}
                     type="checkbox"
                     checked={pgConfirm}
                     onChange={(e) => setPgConfirm(e.target.checked)}
