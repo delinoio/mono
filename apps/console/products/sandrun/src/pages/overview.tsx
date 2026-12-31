@@ -97,6 +97,100 @@ interface DeviceRunnerCount {
   count: number;
 }
 
+function runnerCountList(
+  counts: ReadonlyMap<RunnerState, number>,
+): DeviceRunnerCount[] {
+  const states = [
+    ...RUNNER_ORDER,
+    ...[...counts.keys()]
+      .filter((state) => !RUNNER_ORDER.includes(state))
+      .sort((a, b) => a - b),
+  ];
+  return states.flatMap((state) => {
+    const count = counts.get(state) ?? 0;
+    return count > 0 ? [{ state, count }] : [];
+  });
+}
+
+function liveDeviceRunnerCounts(
+  runners: Iterable<{ ownsandDeviceId: string; state: RunnerState }>,
+): Map<string, DeviceRunnerCount[]> {
+  const countsByDevice = new Map<string, Map<RunnerState, number>>();
+  for (const runner of runners) {
+    if (runner.ownsandDeviceId === "") continue;
+    const counts = countsByDevice.get(runner.ownsandDeviceId) ?? new Map();
+    counts.set(runner.state, (counts.get(runner.state) ?? 0) + 1);
+    countsByDevice.set(runner.ownsandDeviceId, counts);
+  }
+  return new Map(
+    [...countsByDevice].map(([deviceId, counts]) => [
+      deviceId,
+      runnerCountList(counts),
+    ]),
+  );
+}
+
+function delegatedCountsByDevice(
+  devices: readonly DeviceCapacity[],
+  liveCounts: ReadonlyMap<string, readonly DeviceRunnerCount[]>,
+): Map<string, Map<RunnerState, number>> {
+  const delegated = new Map<string, Map<RunnerState, number>>();
+  for (const device of devices) {
+    const live = new Map(
+      (liveCounts.get(device.ownsandDeviceId) ?? []).map((runner) => [
+        runner.state,
+        runner.count,
+      ]),
+    );
+    const counts = new Map<RunnerState, number>();
+    for (const { state, count } of device.runners) {
+      const remaining = count - (live.get(state) ?? 0);
+      if (remaining > 0) counts.set(state, remaining);
+    }
+    if (counts.size > 0) delegated.set(device.ownsandDeviceId, counts);
+  }
+  return delegated;
+}
+
+function combinedDeviceRunnerCounts(
+  delegated: ReadonlyMap<string, ReadonlyMap<RunnerState, number>>,
+  liveCounts: ReadonlyMap<string, readonly DeviceRunnerCount[]>,
+): Map<string, DeviceRunnerCount[]> {
+  const combined = new Map<string, DeviceRunnerCount[]>();
+  for (const deviceId of new Set([...delegated.keys(), ...liveCounts.keys()])) {
+    const counts = new Map(delegated.get(deviceId) ?? []);
+    for (const { state, count } of liveCounts.get(deviceId) ?? []) {
+      counts.set(state, (counts.get(state) ?? 0) + count);
+    }
+    combined.set(deviceId, runnerCountList(counts));
+  }
+  return combined;
+}
+
+/**
+ * `GetCapacity` counts every non-terminal runner on a device, including
+ * delegated runners that `WatchQueue` omits. Keep the difference between the
+ * capacity snapshot and the initial live direct counts as delegated runners,
+ * then add the current live direct counts.
+ */
+function useDeviceRunnerCounts(
+  devices: readonly DeviceCapacity[] | undefined,
+  liveCounts: ReadonlyMap<string, readonly DeviceRunnerCount[]> | undefined,
+): ReadonlyMap<string, DeviceRunnerCount[]> | undefined {
+  // Freeze the delegated baseline for each capacity snapshot and when live
+  // direct counts first arrive. Later live updates keep the baseline so
+  // delegated runners stay counted exactly once.
+  const delegated = useMemo(
+    () =>
+      devices === undefined || liveCounts === undefined
+        ? undefined
+        : delegatedCountsByDevice(devices, liveCounts),
+    [devices, liveCounts !== undefined],
+  );
+  if (delegated === undefined || liveCounts === undefined) return undefined;
+  return combinedDeviceRunnerCounts(delegated, liveCounts);
+}
+
 /**
  * Route `overview`: the live queue from `WatchQueue` (reconnects with the
  * SDK helper), runners by state and the device pool from `GetCapacity`.
@@ -194,34 +288,10 @@ export function OverviewPage() {
   const warmRunners = [...view.runners.values()].filter((r) =>
     WARM_RUNNER_STATES.has(r.state),
   ).length;
-  // Device runner counts follow the live runner summary once its snapshot is
-  // available. The GetCapacity read starts separately and can be older than a
-  // runner change that WatchQueue already reported.
-  const deviceRunnerCounts = view.hasSnapshot
-    ? (() => {
-        const countsByDevice = new Map<string, Map<RunnerState, number>>();
-        for (const runner of view.runners.values()) {
-          if (runner.ownsandDeviceId === "") continue;
-          const counts =
-            countsByDevice.get(runner.ownsandDeviceId) ?? new Map();
-          counts.set(runner.state, (counts.get(runner.state) ?? 0) + 1);
-          countsByDevice.set(runner.ownsandDeviceId, counts);
-        }
-        return new Map<string, DeviceRunnerCount[]>(
-          [...countsByDevice].map(([deviceId, counts]) => [
-            deviceId,
-            [
-              ...RUNNER_ORDER,
-              ...[...counts.keys()]
-                .filter((state) => !RUNNER_ORDER.includes(state))
-                .sort((a, b) => a - b),
-            ].flatMap((state) => {
-              const count = counts.get(state) ?? 0;
-              return count > 0 ? [{ state, count }] : [];
-            }),
-          ]),
-        );
-      })()
+  // Device runner counts combine the delegated runners from GetCapacity with
+  // the live direct runners from WatchQueue once its snapshot is available.
+  const liveRunnerCounts = view.hasSnapshot
+    ? liveDeviceRunnerCounts(view.runners.values())
     : undefined;
 
   return (
@@ -453,7 +523,7 @@ export function OverviewPage() {
           <DeviceCapacityTable
             organizationId={organizationId}
             formatNumber={formatNumber}
-            runnerCounts={deviceRunnerCounts}
+            liveRunnerCounts={liveRunnerCounts}
           />
         ) : (
           <QueryBoundary
@@ -466,7 +536,7 @@ export function OverviewPage() {
                 <DeviceCapacityTable
                   organizationId={organizationId}
                   formatNumber={formatNumber}
-                  runnerCounts={deviceRunnerCounts}
+                  liveRunnerCounts={liveRunnerCounts}
                 />
               ) : (
                 <Empty title={t("overview.devices.linkRequired.title")}>
@@ -489,15 +559,21 @@ export function OverviewPage() {
 function DeviceCapacityTable({
   organizationId,
   formatNumber,
-  runnerCounts,
+  liveRunnerCounts,
 }: {
   organizationId: string;
   formatNumber: Intl.NumberFormat["format"];
-  runnerCounts: ReadonlyMap<string, readonly DeviceRunnerCount[]> | undefined;
+  liveRunnerCounts:
+    ReadonlyMap<string, readonly DeviceRunnerCount[]> | undefined;
 }) {
   const { t } = useI18n();
   const mobileCards = useMobileTableLayout();
   const capacity = useQuery(WorkService.method.getCapacity, { organizationId });
+  const capacityData = usableQueryData(capacity);
+  const runnerCounts = useDeviceRunnerCounts(
+    capacityData?.devices,
+    liveRunnerCounts,
+  );
   // After a rejected key, the Overview swaps this table for the key replacement
   // guidance instead of offering a retry that cannot succeed. Other failures
   // keep their retry.

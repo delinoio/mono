@@ -168,3 +168,92 @@ test("updates device runner counts from the live runner summary", async () => {
   ended.resolve();
   await waitFor(() => expect(runnerCell().textContent).toBe("0"));
 });
+
+test("keeps delegated device runner counts and tracks live direct runners", async () => {
+  const directBusy = deferred();
+  const directEnded = deferred();
+  const directWarm = {
+    runnerId: "0193b000-0000-7000-8000-0000000000d1",
+    runnerProfileId: MOCK_IDS.linuxProfile,
+    kind: WorkloadKind.GITHUB_JOB,
+    ownsandDeviceId: MOCK_IDS.linuxDevice,
+  };
+  const queue = createRouterTransport((routes) => {
+    routes.service(WorkService, {
+      getCapacity: () => ({
+        devices: [
+          {
+            ownsandDeviceId: MOCK_IDS.linuxDevice,
+            name: "build-box",
+            state: DeviceState.ONLINE,
+            hostOs: "linux",
+            arch: "amd64",
+            limits: {
+              vcpuCount: 16,
+              memoryMib: 65536n,
+              diskGib: 1000n,
+              vcpuOvercommitPercent: 100,
+            },
+            effectiveVcpuLimit: 16n,
+            allocation: { vcpuCount: 0n, memoryMib: 0n, diskGib: 0n },
+            // GetCapacity counts delegated and direct runners. WatchQueue
+            // omits the delegated runner below.
+            runners: [
+              { state: RunnerState.BUSY, count: 1 },
+              { state: RunnerState.WARM, count: 1 },
+            ],
+          },
+        ],
+      }),
+      async *watchQueue(
+        _request,
+        { signal },
+      ): AsyncGenerator<MessageInitShape<typeof WatchQueueResponseSchema>> {
+        yield {
+          event: {
+            case: "runner",
+            value: { ...directWarm, state: RunnerState.WARM },
+          },
+        };
+        yield { event: { case: "snapshotComplete", value: {} } };
+        for (const [step, state] of [
+          [directBusy, RunnerState.BUSY],
+          [directEnded, RunnerState.DELETED],
+        ] as const) {
+          await Promise.race([step.promise, untilAbort(signal)]);
+          if (signal.aborted) return;
+          yield { event: { case: "runner", value: { ...directWarm, state } } };
+        }
+        await untilAbort(signal);
+      },
+    });
+  });
+  const mock = createMockTransport();
+  const transport: Transport = {
+    ...mock,
+    unary: (method, ...rest) =>
+      (method.name === "GetCapacity" ? queue : mock).unary(method, ...rest),
+    stream: (method, ...rest) =>
+      (method.name === "WatchQueue" ? queue : mock).stream(method, ...rest),
+  };
+  renderConsole(`/orgs/${MOCK_IDS.acme}`, transport);
+
+  const table = await screen.findByRole("table", { name: "Devices" });
+  const deviceRow = within(table).getByText("build-box").closest("tr");
+  expect(deviceRow).not.toBeNull();
+  const runnerCell = () => within(deviceRow!).getAllByRole("cell").at(-1)!;
+  await waitFor(() =>
+    expect(
+      screen.getByRole("status", { name: "Queue updates" }).textContent,
+    ).toBe("Live"),
+  );
+  // One delegated BUSY runner stays counted, and the direct WARM runner is
+  // not counted twice.
+  expect(runnerCell().textContent).toBe("2 (Warm 1, Busy 1)");
+
+  directBusy.resolve();
+  await waitFor(() => expect(runnerCell().textContent).toBe("2 (Busy 2)"));
+
+  directEnded.resolve();
+  await waitFor(() => expect(runnerCell().textContent).toBe("1 (Busy 1)"));
+});
