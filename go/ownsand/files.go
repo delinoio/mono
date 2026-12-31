@@ -890,7 +890,7 @@ func (op *writeOp) p2pAttempt(ctx context.Context, sess *p2pSession, req *ownsan
 	actx, cancel := op.s.c.timing.writeAttemptContext(ctx)
 	defer cancel()
 	attemptErr := func(err error) error {
-		if callerErr := ctx.Err(); callerErr != nil {
+		if callerErr := contextEnded(ctx); callerErr != nil {
 			return callerErr
 		}
 		if context.Cause(actx) == errAttemptDeadline {
@@ -905,7 +905,7 @@ func (op *writeOp) p2pAttempt(ctx context.Context, sess *p2pSession, req *ownsan
 	}
 	defer st.close()
 	for {
-		f, err := st.recvUntilHandleClose(actx, op.s.dp.done)
+		f, err := st.recvWriteResult(actx, op.s.dp.done)
 		if err != nil {
 			return nil, attemptErr(err)
 		}
@@ -915,7 +915,7 @@ func (op *writeOp) p2pAttempt(ctx context.Context, sess *p2pSession, req *ownsan
 			// late: report the attempt deadline so send resends the identical
 			// request, which the agent answers from its recorded write. The
 			// caller's context stays authoritative.
-			if ctx.Err() == nil && (errors.Is(context.Cause(actx), errAttemptDeadline) || !time.Now().Before(attemptDeadline)) {
+			if contextEnded(ctx) == nil && (errors.Is(context.Cause(actx), errAttemptDeadline) || !time.Now().Before(attemptDeadline)) {
 				return nil, errAttemptDeadline
 			}
 			return f.GetFileWriteResult(), nil
@@ -951,7 +951,7 @@ func (op *writeOp) relayAttempt(ctx context.Context, req *ownsandv1.WriteFileReq
 	defer cancel()
 	res, err := c.relayFor(op.grant).WriteFile(actx, relayRequest(op.grant, proto.Clone(req).(*ownsandv1.WriteFileRequest)))
 	if err != nil {
-		if errors.Is(context.Cause(actx), errAttemptDeadline) && ctx.Err() == nil {
+		if errors.Is(context.Cause(actx), errAttemptDeadline) && contextEnded(ctx) == nil {
 			return nil, false, errAttemptDeadline
 		}
 		return nil, false, err
@@ -964,7 +964,7 @@ func (op *writeOp) relayAttempt(ctx context.Context, req *ownsandv1.WriteFileReq
 	// later is late even when the timer callback has not set the cause yet.
 	// The caller's context stays authoritative: send returns its error, and
 	// an earlier caller deadline is never reported as the attempt deadline.
-	if ctx.Err() == nil && (errors.Is(context.Cause(actx), errAttemptDeadline) || !time.Now().Before(attemptDeadline)) {
+	if contextEnded(ctx) == nil && (errors.Is(context.Cause(actx), errAttemptDeadline) || !time.Now().Before(attemptDeadline)) {
 		return nil, false, errAttemptDeadline
 	}
 	return res.Msg, false, nil

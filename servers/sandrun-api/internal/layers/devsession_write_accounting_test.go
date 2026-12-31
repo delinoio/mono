@@ -64,6 +64,25 @@ type ackFixtureWrite struct {
 	provider *ackFixtureProvider
 }
 
+// elapsedDeadlineContext models a caller deadline that has passed while its
+// context still reports no error, as when a deadline timer callback has not
+// fired yet.
+type elapsedDeadlineContext struct {
+	context.Context
+	elapsed atomic.Bool
+}
+
+func (c *elapsedDeadlineContext) Deadline() (time.Time, bool) {
+	if c.elapsed.Load() {
+		return time.Now().Add(-time.Second), true
+	}
+	return c.Context.Deadline()
+}
+
+type lateAckTrigger struct {
+	expire func(error)
+}
+
 func (w *ackFixtureWrite) WriteChunk(ctx context.Context, offset int64, data []byte) (*ownsandv1.WriteFileResponse, error) {
 	if w.provider.beforeForward != nil {
 		if err := w.provider.beforeForward(ctx); err != nil {
@@ -137,19 +156,23 @@ func TestDevSessionFileWriteAccountingOnLateAck(t *testing.T) {
 		final               bool
 		lateAck             bool
 		rejectBeforeForward bool
+		elapsedDeadline     bool
 		contextErr          error
 		wantCode            connect.Code
+		wantMessage         string
 		wantBytes           int64
 		wantForwarded       int32
 	}{
 		{name: "successful chunk", wantBytes: 3, wantForwarded: 1},
 		{name: "late acknowledged chunk", lateAck: true, contextErr: context.DeadlineExceeded, wantCode: connect.CodeDeadlineExceeded, wantBytes: 3, wantForwarded: 1},
+		{name: "elapsed deadline late acknowledged chunk", lateAck: true, elapsedDeadline: true, contextErr: context.DeadlineExceeded, wantCode: connect.CodeDeadlineExceeded, wantMessage: "request deadline exceeded", wantBytes: 3, wantForwarded: 1},
 		{name: "late acknowledged finish", final: true, lateAck: true, contextErr: context.Canceled, wantCode: connect.CodeCanceled, wantBytes: 3, wantForwarded: 1},
+		{name: "elapsed deadline late acknowledged finish", final: true, lateAck: true, elapsedDeadline: true, contextErr: context.DeadlineExceeded, wantCode: connect.CodeDeadlineExceeded, wantMessage: "request deadline exceeded", wantBytes: 3, wantForwarded: 1},
 		{name: "rejected before forwarding", rejectBeforeForward: true, contextErr: context.Canceled, wantCode: connect.CodeCanceled, wantBytes: 0, wantForwarded: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var late atomic.Pointer[expiringContext]
+			var late atomic.Pointer[lateAckTrigger]
 			provider := &ackFixtureProvider{Fake: ownsandfake.New()}
 			hook := func(context.Context) error {
 				if c := late.Load(); c != nil {
@@ -180,10 +203,16 @@ func TestDevSessionFileWriteAccountingOnLateAck(t *testing.T) {
 					// End the server context after forwarding but keep the
 					// client able to receive the handler's context error.
 					req.Header.Del("Connect-Timeout-Ms")
-					c := &expiringContext{done: make(chan struct{})}
-					c.Context = req.Context()
-					late.Store(c)
-					req = req.WithContext(c)
+					if tc.elapsedDeadline {
+						c := &elapsedDeadlineContext{Context: req.Context()}
+						late.Store(&lateAckTrigger{expire: func(error) { c.elapsed.Store(true) }})
+						req = req.WithContext(c)
+					} else {
+						c := &expiringContext{done: make(chan struct{})}
+						c.Context = req.Context()
+						late.Store(&lateAckTrigger{expire: c.expire})
+						req = req.WithContext(c)
+					}
 				}
 				handler.ServeHTTP(rw, req)
 			}), 1<<16)
@@ -206,8 +235,12 @@ func TestDevSessionFileWriteAccountingOnLateAck(t *testing.T) {
 				}
 			} else {
 				var rpcErr *connect.Error
-				if ctx.Err() != nil || !errors.As(err, &rpcErr) || rpcErr.Code() != tc.wantCode || rpcErr.Message() != tc.contextErr.Error() {
-					t.Fatalf("write returned %v with client context %v, want server response %s %v", err, ctx.Err(), tc.wantCode, tc.contextErr)
+				wantMessage := tc.contextErr.Error()
+				if tc.wantMessage != "" {
+					wantMessage = tc.wantMessage
+				}
+				if ctx.Err() != nil || !errors.As(err, &rpcErr) || rpcErr.Code() != tc.wantCode || rpcErr.Message() != wantMessage {
+					t.Fatalf("write returned %v with client context %v, want server response %s %q", err, ctx.Err(), tc.wantCode, wantMessage)
 				}
 			}
 			if got := provider.forwarded.Load(); got != tc.wantForwarded {

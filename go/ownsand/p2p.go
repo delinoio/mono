@@ -595,6 +595,45 @@ func (st *p2pStream) recvUntilHandleClose(ctx context.Context, handleDone <-chan
 	return f, err
 }
 
+// recvWriteResult is recvUntilHandleClose for a peer file write attempt.
+// Unlike that receive, it returns an already received FILE_WRITE_RESULT frame
+// when the caller's context ended, so FileWrite can return the validated
+// acknowledgement with the context error. A closed handle still discards
+// frames. Delivery stops when no frame is waiting and the context has ended.
+func (st *p2pStream) recvWriteResult(ctx context.Context, handleDone <-chan struct{}) (*ownsandv1.DataFrame, error) {
+	if err := peerReceiveError(ctx, handleDone); err != nil {
+		if !handleDoneClosed(handleDone) {
+			select {
+			case f := <-st.ch:
+				if f.GetKind() == ownsandv1.DataFrameKind_DATA_FRAME_KIND_FILE_WRITE_RESULT {
+					return f, nil
+				}
+			default:
+			}
+		}
+		return nil, err
+	}
+	f, err := st.recvNext(ctx, handleDone)
+	// A frame or transport error can win the select when delivery must stop.
+	// Check again before handing the selected result to the caller.
+	if recvErr := peerReceiveError(ctx, handleDone); recvErr != nil {
+		if err == nil && f.GetKind() == ownsandv1.DataFrameKind_DATA_FRAME_KIND_FILE_WRITE_RESULT && !handleDoneClosed(handleDone) {
+			return f, nil
+		}
+		return nil, recvErr
+	}
+	return f, err
+}
+
+func handleDoneClosed(handleDone <-chan struct{}) bool {
+	select {
+	case <-handleDone:
+		return true
+	default:
+		return false
+	}
+}
+
 // peerReceiveError returns the error that must stop delivery of a peer frame
 // or reply to the caller, or nil when delivery may go on. The caller's context
 // ends delivery first, including a deadline that has passed while the timer

@@ -216,20 +216,24 @@ func TestWriteChunkRelayLateAckAfterCancel(t *testing.T) {
 	t.Parallel()
 	const writeID = "0192f4b6-7c3a-7def-8abc-0123456789ad"
 	for _, tc := range []struct {
-		name          string
-		cancelBefore  bool
-		cancelOnCall  int // 1-based relay write call whose acknowledgement arrives after cancellation; 0 for none
-		finish        bool
-		wantAcked     int
-		wantErr       error
-		wantWrites    int
-		wantResOffset int64 // expected offset of the response returned with wantErr; -1 when there is no response
-		wantFinished  bool
+		name            string
+		cancelBefore    bool
+		cancelOnCall    int // 1-based relay write call whose acknowledgement arrives after cancellation; 0 for none
+		finish          bool
+		invalidID       bool
+		wrongFinishSize bool
+		wantAcked       int
+		wantErr         error
+		wantWrites      int
+		wantResOffset   int64 // expected offset of the response returned with wantErr; -1 when there is no response
+		wantFinished    bool
 	}{
 		{name: "canceled_before_send", cancelBefore: true, wantErr: context.Canceled, wantWrites: 0, wantResOffset: -1},
 		{name: "cancel_first_chunk", cancelOnCall: 1, wantErr: context.Canceled, wantWrites: 1, wantResOffset: 0},
 		{name: "cancel_after_acknowledged_chunk", cancelOnCall: 2, wantAcked: 1, wantErr: context.Canceled, wantWrites: 2, wantResOffset: 2},
 		{name: "cancel_finish", cancelOnCall: 1, finish: true, wantErr: context.Canceled, wantWrites: 1, wantResOffset: 0, wantFinished: true},
+		{name: "cancel_invalid_id", cancelOnCall: 1, invalidID: true, wantErr: context.Canceled, wantWrites: 1, wantResOffset: -1},
+		{name: "cancel_wrong_finish_size", cancelOnCall: 1, finish: true, wrongFinishSize: true, wantErr: context.Canceled, wantWrites: 1, wantResOffset: -1},
 		{name: "live", wantAcked: 2, wantWrites: 2, wantResOffset: -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -258,13 +262,21 @@ func TestWriteChunkRelayLateAckAfterCancel(t *testing.T) {
 					if writes > tc.wantWrites {
 						return nil, fmt.Errorf("unexpected relay write retry")
 					}
+					ackID := writeID
+					if tc.invalidID {
+						ackID = "0192f4b6-7c3a-7def-8abc-0123456789ae"
+					}
 					ackMsg := &ownsandv1.WriteFileResponse{
-						WriteId: writeID,
+						WriteId: ackID,
 						Offset:  int64(writes-1) * 2,
 						Length:  2,
 					}
 					if tc.finish {
-						ackMsg.Finished, ackMsg.SizeBytes = true, 2
+						sizeBytes := int64(2)
+						if tc.wrongFinishSize {
+							sizeBytes = 3
+						}
+						ackMsg.Finished, ackMsg.SizeBytes = true, sizeBytes
 					}
 					ack, err := proto.Marshal(ackMsg)
 					if err != nil {
