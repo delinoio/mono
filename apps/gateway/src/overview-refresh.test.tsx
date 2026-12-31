@@ -145,6 +145,21 @@ test("a failed health refresh marks the last result as old", async () => {
   expect(screen.getByText("1 model healthy").className).toBe("badge");
 });
 
+test("Overview counts every route in an alias", async () => {
+  openOverview(new Set(), {
+    "alias.list": [
+      {
+        Name: "chat",
+        Routes: [
+          { Provider: "a", Model: "large" },
+          { Provider: "b", Model: "small" },
+        ],
+      },
+    ],
+  });
+  expect(await screen.findByText("2 model routes")).toBeTruthy();
+});
+
 test("a failed check never shows the result of another workspace", async () => {
   const failing = new Set<string>();
   openOverview(failing);
@@ -162,7 +177,7 @@ test("a failed check never shows the result of another workspace", async () => {
 
 const configured: Values = {
   "credential.list": [{ ID: "c" }],
-  "alias.list": [{ Name: "m" }],
+  "alias.list": [{ Name: "m", Routes: [{ Model: "m" }] }],
   "key.list": [{ ID: "k", Versions: [{ ID: "v1" }] }],
 };
 
