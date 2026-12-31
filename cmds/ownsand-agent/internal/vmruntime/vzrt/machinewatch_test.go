@@ -190,6 +190,9 @@ func runRelease(t *testing.T, w *machineWatcher[watchTestState]) {
 	})
 }
 
+// TestMachineWatchReleaseEndsIdleWatcher shows that releasing a watcher without
+// a confirmed terminal state ends its goroutine and neither signals exit nor
+// publishes a state.
 func TestMachineWatchReleaseEndsIdleWatcher(t *testing.T) {
 	w := watchMachine(make(chan watchTestState), watchTestTerminal)
 	t.Cleanup(w.cancel)
@@ -341,17 +344,4 @@ func TestStopWatchedForCleanupUnconfirmedKeepsTheWatcher(t *testing.T) {
 		}
 	}
 	assertWatcherActive(t, w, "after an unconfirmed cleanup")
-}
-
-// TestMachineWatchReleaseAloneLeavesExitOpen shows that releasing a watcher
-// without a confirmed terminal state neither signals exit nor publishes one.
-func TestMachineWatchReleaseAloneLeavesExitOpen(t *testing.T) {
-	w := watchMachine(make(chan watchTestState), watchTestTerminal)
-	t.Cleanup(w.cancel)
-	runRelease(t, w)
-	select {
-	case <-w.exited:
-		t.Fatal("release signaled exit")
-	default:
-	}
 }
