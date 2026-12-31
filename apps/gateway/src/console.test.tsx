@@ -1220,6 +1220,33 @@ test("editing an alias keeps a stored feature that contains a comma", async () =
   expect(routes.map((route) => route.Features)).toEqual([features, features]);
 });
 
+test("editing an alias keeps an untouched explicit empty features list", async () => {
+  const { dialog, submit } = await openAliasDialog("Edit", {
+    ...storedAlias,
+    Rules: [],
+    Routes: [{ ...storedAlias.Routes[0], Features: [] }],
+  });
+  fireEvent.change(dialog.getByLabelText("Context limit in tokens"), {
+    target: { value: "8193" },
+  });
+  const routes = (await submit())?.Routes as Values[];
+  expect(routes[0].Features).toEqual([]);
+});
+
+test("editing an alias keeps untouched features that contain a comma", async () => {
+  const features = ["tools,vision", "streaming"];
+  const { dialog, submit } = await openAliasDialog("Edit", {
+    ...storedAlias,
+    Rules: [],
+    Routes: [{ ...storedAlias.Routes[0], Features: features }],
+  });
+  fireEvent.change(dialog.getByLabelText("Context limit in tokens"), {
+    target: { value: "8193" },
+  });
+  const routes = (await submit())?.Routes as Values[];
+  expect(routes[0].Features).toEqual(features);
+});
+
 test("editing the features text of a route replaces its stored features", async () => {
   const { dialog, submit } = await openAliasDialog("Edit", {
     ...storedAlias,

@@ -32,10 +32,11 @@ interface RouteDraft {
   Model: string;
   Context: string;
   Features: string;
-  // The stored features and the text that the form first showed for them. A
-  // feature can contain a comma, which the comma-separated text cannot tell
-  // from a separator, so an untouched text submits the stored list unchanged.
-  storedFeatures: { text: string; list: string[] };
+  // The stored features, whether the route had a Features list, and the text
+  // that the form first showed for them. A feature can contain a comma, which
+  // the comma-separated text cannot tell from a separator, so an untouched
+  // text submits the stored list unchanged, including an explicit empty list.
+  storedFeatures: { text: string; list: string[]; explicit: boolean };
   InputUSD: string;
   OutputUSD: string;
   Free: boolean;
@@ -56,7 +57,7 @@ function emptyRoute(id: number): RouteDraft {
     Model: "",
     Context: defaultContext[RouteTarget.Provider],
     Features: "",
-    storedFeatures: { text: "", list: [] },
+    storedFeatures: { text: "", list: [], explicit: false },
     InputUSD: "",
     OutputUSD: "",
     Free: false,
@@ -92,7 +93,11 @@ function routeDraft(route: Values, id: number): RouteDraft {
     Model: String(Model ?? ""),
     Context: Context != null ? String(Context) : "8192",
     Features: featuresText,
-    storedFeatures: { text: featuresText, list: features },
+    storedFeatures: {
+      text: featuresText,
+      list: features,
+      explicit: Array.isArray(Features),
+    },
     InputUSD: String(InputUSD ?? ""),
     OutputUSD: String(OutputUSD ?? ""),
     Free: Boolean(Free),
@@ -341,10 +346,7 @@ export function AliasRouteBuilder({
         if (r.Key.trim()) entry.Key = r.Key.trim();
         if (keyPriority !== null) entry.KeyPriority = keyPriority;
       }
-      if (
-        r.Features === r.storedFeatures.text &&
-        r.storedFeatures.list.length
-      ) {
+      if (r.Features === r.storedFeatures.text && r.storedFeatures.explicit) {
         entry.Features = r.storedFeatures.list;
       } else if (r.Features.trim()) {
         const parts = r.Features.split(",").map((s) => s.trim());
