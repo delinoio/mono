@@ -137,7 +137,7 @@ export type ChatItem =
 /** The chat items and the agent state that the transcript describes. */
 export interface Transcript {
   items: ChatItem[];
-  /** Inbox IDs already resolved by this session's transcript. */
+  /** Inbox IDs whose local receipt can be dismissed. */
   settledInputIds: ReadonlySet<string>;
   /** The latest activity that the bridge reported. */
   activity: AgentActivity;
@@ -204,10 +204,12 @@ export function buildTranscript(
   const toolCalls = new Map<string, ToolCallItem>();
   const permissions = new Map<string, PermissionItem>();
   const admittedInputIds = new Set<string>();
+  const priorProcessInputIds = new Set<string>();
   const queuedPromptIds = new Set<string>();
   const settledInputIds = new Set<string>();
   const settleInput = (id: string) => {
     admittedInputIds.delete(id);
+    priorProcessInputIds.delete(id);
     queuedPromptIds.delete(id);
     settledInputIds.add(id);
   };
@@ -259,6 +261,8 @@ export function buildTranscript(
     toolCalls.set(update.toolCallId, next);
   };
   let previous: bigint | undefined;
+  let identifiedTurn = false;
+  let endedUnidentifiedTurn = false;
   for (const event of sorted) {
     if (event.sequence === previous) continue;
     previous = event.sequence;
@@ -271,6 +275,7 @@ export function buildTranscript(
       case "agentThoughtChunk": {
         if (e.case === "userMessageChunk" && e.value.promptInputId) {
           settleInput(e.value.promptInputId);
+          identifiedTurn = true;
         }
         const kind =
           e.case === "userMessageChunk"
@@ -380,6 +385,8 @@ export function buildTranscript(
         break;
       }
       case "turnEnded":
+        endedUnidentifiedTurn ||= !identifiedTurn;
+        identifiedTurn = false;
         items.push({
           kind: ChatItemKind.TurnEnded,
           key,
@@ -429,6 +436,14 @@ export function buildTranscript(
           // metadata. IDLE proves this process drained the inputs it admitted.
           if (e.value.state === AgentActivity.IDLE) {
             for (const id of admittedInputIds) settleInput(id);
+            // Recovery does not repeat input acceptance. If the bridge or
+            // collector omitted turn identities, dismiss the old process's
+            // receipts once an unidentified turn has ended and the queue is
+            // idle. Startup idle and an identified turn give no such signal.
+            if (endedUnidentifiedTurn) {
+              for (const id of priorProcessInputIds) settleInput(id);
+            }
+            endedUnidentifiedTurn = false;
           }
         }
         break;
@@ -469,10 +484,14 @@ export function buildTranscript(
         });
         break;
       case "hello":
-        // Do not let startup IDLE settle inputs from the previous process.
-        // The new process can report those prompts again when it recovers them.
+        // Keep old admissions separate from the new process's queue. Its
+        // startup idle must not dismiss them, and its Stop only drops the
+        // prompts it reports queuing.
+        for (const id of admittedInputIds) priorProcessInputIds.add(id);
         admittedInputIds.clear();
         queuedPromptIds.clear();
+        identifiedTurn = false;
+        endedUnidentifiedTurn = false;
         // A hello starts a new bridge process. The collector drops the
         // requests that the previous process left open, so the API rejects an
         // answer to them: close each one as cancelled instead of leaving its

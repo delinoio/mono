@@ -728,6 +728,111 @@ describe("follow-up acknowledgement", () => {
     },
   );
 
+  test.each([
+    { source: "an older bridge", minor: 3, stop: false },
+    { source: "an older collector", minor: 4, stop: true },
+  ])(
+    "dismisses the receipt after an uncorrelated recovered turn using $source",
+    async ({ minor, stop }) => {
+      const { transport, publish, inputIds } = scriptedChat(
+        AgentActivity.WORKING,
+      );
+      const field = await renderChat(transport);
+      await submit(field, followUp);
+      await screen.findByText("Message accepted");
+      await act(async () => {
+        publish({
+          case: "inputAccepted",
+          value: { inputId: inputIds.get(followUp)! },
+        });
+        publish({
+          case: "hello",
+          value: { protocolVersion: { major: 1, minor } },
+        });
+        publish(userMessage("Synthetic startup replay"));
+        publish({ case: "agentReady", value: {} });
+        publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+      });
+      await screen.findByText("Synthetic startup replay");
+      expect(screen.getByText("Message accepted")).toBeTruthy();
+
+      await act(async () => {
+        // Recovery does not repeat the old input acceptance. This copy of
+        // the turn start also has no inbox ID.
+        publish(userMessage(followUp));
+        publish({
+          case: "sessionState",
+          value: { state: AgentActivity.WORKING },
+        });
+      });
+      await screen.findByText(followUp, { exact: false });
+      expect(screen.getByText("Message accepted")).toBeTruthy();
+
+      const later = "Synthetic input still in the API inbox";
+      if (stop) {
+        await click(screen.getByRole("button", { name: "Stop" }));
+        await submit(field, later);
+        await waitFor(() => expect(field.value).toBe(""));
+      }
+      await act(async () => {
+        publish({
+          case: "turnEnded",
+          value: {
+            stopReason: stop ? StopReason.CANCELLED : StopReason.END_TURN,
+          },
+        });
+        publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+      });
+      if (stop) {
+        // The API already confirmed a later send. Recovery did not consume
+        // it, and the bridge has not admitted it yet.
+        expect(screen.getByText("Message accepted")).toBeTruthy();
+        await act(async () =>
+          publish(userMessage(later, inputIds.get(later)!)),
+        );
+      }
+      await waitFor(() =>
+        expect(screen.queryByText("Message accepted")).toBeNull(),
+      );
+    },
+  );
+
+  test("keeps a recovered receipt when a different identified turn drains", async () => {
+    const { transport, publish, inputIds } = scriptedChat(
+      AgentActivity.WORKING,
+    );
+    const field = await renderChat(transport);
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    await act(async () => {
+      publish({
+        case: "inputAccepted",
+        value: { inputId: inputIds.get(followUp)! },
+      });
+      publish({ case: "hello", value: {} });
+      publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+      publish(userMessage(followUp, "synthetic-other-tab-input"));
+      publish({
+        case: "sessionState",
+        value: { state: AgentActivity.WORKING },
+      });
+      publish(userMessage("Synthetic adapter echo"));
+      publish({
+        case: "turnEnded",
+        value: { stopReason: StopReason.END_TURN },
+      });
+      publish({ case: "sessionState", value: { state: AgentActivity.IDLE } });
+    });
+    await screen.findByText(/Synthetic adapter echo/);
+    expect(screen.getByText("Message accepted")).toBeTruthy();
+    await act(async () =>
+      publish(userMessage("Recovered synthetic turn", inputIds.get(followUp)!)),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Message accepted")).toBeNull(),
+    );
+  });
+
   test("briefly confirms a send when an older API supplies no inbox ID", async () => {
     const { transport, publish } = scriptedChat(
       AgentActivity.WORKING,
