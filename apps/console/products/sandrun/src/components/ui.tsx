@@ -156,12 +156,15 @@ export function ErrorNotice({
   error,
   onRetry,
   retryLabel,
+  retryAriaLabel,
 }: {
   title?: string;
   error: unknown;
   onRetry?: () => void;
   /** Replaces the "Try again" label when the action is not a plain retry. */
   retryLabel?: string;
+  /** Names the retried operation when several retries share a page. */
+  retryAriaLabel?: string;
 }) {
   const { t } = useI18n();
   if (error instanceof ConnectError && error.code === Code.Unauthenticated) {
@@ -180,6 +183,7 @@ export function ErrorNotice({
         <Button
           type="button"
           variant={ButtonVariant.Secondary}
+          aria-label={retryAriaLabel}
           pendingAnnouncement={t("common.loading")}
           onClick={onRetry}
         >
@@ -226,8 +230,10 @@ export function usableQueryData<T>(query: QueryData<T> | undefined) {
 
 export function RefreshFailedNotice({
   query,
+  retryAriaLabel,
 }: {
   query: BoundaryQuery<unknown>;
+  retryAriaLabel?: string;
 }) {
   const { t } = useI18n();
   return (
@@ -240,6 +246,7 @@ export function RefreshFailedNotice({
       <Button
         type="button"
         variant={ButtonVariant.Secondary}
+        aria-label={retryAriaLabel}
         disabled={query.isFetching}
         onClick={() => void query.refetch()}
       >
@@ -254,11 +261,13 @@ export function QueryBoundary<T>({
   query,
   loading,
   errorTitle,
+  retryAriaLabel,
   children,
 }: {
   query: BoundaryQuery<T>;
   loading: string;
   errorTitle?: string;
+  retryAriaLabel?: string;
   children: (data: T) => ReactNode;
 }) {
   const { t } = useI18n();
@@ -267,6 +276,7 @@ export function QueryBoundary<T>({
       <ErrorNotice
         title={errorTitle}
         error={query.error}
+        retryAriaLabel={retryAriaLabel}
         onRetry={() => void query.refetch()}
       />
     );
@@ -284,7 +294,7 @@ export function QueryBoundary<T>({
   return (
     <>
       {query.error != null && !query.isFetchNextPageError ? (
-        <RefreshFailedNotice query={query} />
+        <RefreshFailedNotice query={query} retryAriaLabel={retryAriaLabel} />
       ) : null}
       {query.isFetchNextPageError &&
       !query.isFetching &&
