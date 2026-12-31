@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import {
   createConnectQueryKey,
@@ -18,7 +19,7 @@ import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useId, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import {
   cancelPendingFirstRead,
   invalidateServices,
@@ -77,6 +78,32 @@ function roleUpdateUserId(variables: unknown): string | undefined {
 }
 
 const roleMutationKey = ["accounts", "updateMemberRole"];
+
+/**
+ * Limits the wait for an invitation expiry so a forward clock jump still
+ * refreshes the list promptly.
+ */
+const INVITATION_EXPIRY_RECHECK_MS = 60_000;
+/** Delay before the first recovery read of an already overdue invitation. */
+const INVITATION_OVERDUE_RECHECK_MS = 1_000;
+/** Maximum automatic recovery reads for overdue rows after opening Members. */
+const INVITATION_OVERDUE_MAX_RECHECKS = 5;
+
+function invitationListFilters(
+  transport: Transport,
+  accountId: string | undefined,
+): { queryKey: QueryKey; exact: boolean } {
+  return {
+    queryKey: createConnectQueryKey({
+      schema: BillingAccountService.method.listInvitations,
+      transport,
+      input: { billingAccountId: accountId, pageSize: LIST_PAGE_SIZE },
+      cardinality: "infinite",
+      pageParamKey: "pageToken",
+    }),
+    exact: true,
+  };
+}
 
 interface PendingRoleRefresh {
   billingAccountId: string;
@@ -634,19 +661,93 @@ function Invitations() {
     (page) => ({ items: page.invitations, nextPageToken: page.nextPageToken }),
     (i) => i.invitationId,
   );
-  const invitationList = (accountId: string | undefined) => ({
-    queryKey: createConnectQueryKey({
-      schema: BillingAccountService.method.listInvitations,
-      transport,
-      input: { billingAccountId: accountId, pageSize: LIST_PAGE_SIZE },
-      cardinality: "infinite",
-      pageParamKey: "pageToken",
-    }),
-    exact: true,
-  });
+  // Record when this visit opened so rows already past their expiry remain
+  // handled by the FailedPrecondition refresh instead of being requested
+  // again on every visit.
+  const [openedAt] = useState(() => Date.now());
+  const expiryKey = list.items
+    .flatMap((invitation) =>
+      invitation.expireTime === undefined
+        ? []
+        : [timestampMs(invitation.expireTime)],
+    )
+    .sort((a, b) => a - b)
+    .join(",");
+  // Members can stay open while pending invitations expire. Refresh at the
+  // next future expiry, and keep later expiries armed while overdue rows wait
+  // for a bounded number of recovery refreshes.
+  useEffect(() => {
+    if (expiryKey === "") return;
+    const expiries = expiryKey.split(",").map(Number);
+    let cancelled = false;
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    let overdueTimer: ReturnType<typeof setTimeout> | undefined;
+    let overdueRechecks = 0;
+
+    const refetchInvitations = () =>
+      queryClient.refetchQueries(
+        invitationListFilters(transport, billingAccountId),
+        { cancelRefetch: true },
+      );
+
+    function scheduleOverdue() {
+      if (cancelled || overdueTimer !== undefined) return;
+      if (overdueRechecks >= INVITATION_OVERDUE_MAX_RECHECKS) return;
+      const now = Date.now();
+      if (!expiries.some((expiry) => expiry <= now && expiry > openedAt)) {
+        return;
+      }
+      const delay = INVITATION_OVERDUE_RECHECK_MS * 2 ** overdueRechecks;
+      overdueTimer = setTimeout(() => {
+        overdueTimer = undefined;
+        if (cancelled) return;
+        overdueRechecks += 1;
+        void refetchInvitations().then(() => {
+          if (cancelled) return;
+          scheduleOverdue();
+        });
+      }, delay);
+    }
+
+    function armNextExpiry() {
+      if (cancelled) return;
+      const next = expiries.find((expiry) => expiry > Date.now());
+      if (next !== undefined) armExpiry(next);
+    }
+
+    function armExpiry(target: number) {
+      if (cancelled) return;
+      const delay = target - Date.now();
+      if (delay > 0) {
+        expiryTimer = setTimeout(
+          () => armExpiry(target),
+          Math.min(delay, INVITATION_EXPIRY_RECHECK_MS),
+        );
+        return;
+      }
+      // A continuation cannot refresh the stale first page.
+      void refetchInvitations().then(() => {
+        if (cancelled) return;
+        // A response can return the same expired row when the browser clock is
+        // ahead of the server or the row expired in flight. Recover it with
+        // bounded rechecks without dropping later expiry timers.
+        overdueRechecks = 0;
+        scheduleOverdue();
+        armNextExpiry();
+      });
+    }
+
+    armNextExpiry();
+    scheduleOverdue();
+    return () => {
+      cancelled = true;
+      clearTimeout(expiryTimer);
+      clearTimeout(overdueTimer);
+    };
+  }, [expiryKey, openedAt, billingAccountId, queryClient, transport]);
   const create = useMutation(BillingAccountService.method.createInvitation, {
     onSettled: (_data, error, { billingAccountId: invitedAccountId }) => {
-      const filters = invitationList(invitedAccountId);
+      const filters = invitationListFilters(transport, invitedAccountId);
       // A failed request can leave a saved invitation, for example when the
       // server cannot confirm the email send, and only the list offers to
       // revoke it. A failure changes nothing else.
@@ -667,7 +768,7 @@ function Invitations() {
       ) {
         applyConfirmedRevocation(
           queryClient,
-          invitationList(accountId).queryKey,
+          invitationListFilters(transport, accountId).queryKey,
           invitation.invitationId,
         );
       }
@@ -750,7 +851,7 @@ function Invitations() {
                         ) {
                           // A continuation cannot refresh the stale first page.
                           void queryClient.refetchQueries(
-                            invitationList(billingAccountId),
+                            invitationListFilters(transport, billingAccountId),
                             { cancelRefetch: true },
                           );
                         }
