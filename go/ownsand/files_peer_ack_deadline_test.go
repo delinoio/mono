@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/delinoio/mono/go/ownsand/datapath"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -181,6 +182,66 @@ func TestWriteFilePeerExpiredAckYieldsToCaller(t *testing.T) {
 	case err := <-done:
 		if !errors.Is(err, context.Canceled) || errors.Is(err, errAttemptDeadline) {
 			t.Fatalf("p2pAttempt: got %v, want the caller's cancellation", err)
+		}
+	case <-time.After(agentGateTimeout):
+		t.Fatal("p2pAttempt did not return")
+	}
+}
+
+// TestWriteFilePeerAckQueuedAtCallerCancelYieldsToCaller checks that a result
+// frame that the receive path removes from the queue after the caller's
+// context ended does not turn the attempt into a success: p2pAttempt reports
+// the caller's error with the acknowledgement. The stream hook queues the
+// acknowledgement during the post-cancellation queue check, so the race that
+// a real peer only rarely wins happens in every run.
+func TestWriteFilePeerAckQueuedAtCallerCancelYieldsToCaller(t *testing.T) {
+	t.Parallel()
+	cp := newFakeCP(t)
+	cp.agentGate = make(chan struct{})
+	t.Cleanup(func() { close(cp.agentGate) })
+	cp.agentHits = make(chan string, 8)
+	c := cp.client(t, TransportPeerToPeer)
+	c.timing.writeAttemptDeadline = agentGateTimeout
+	c.timing.recoveryWindow = time.Minute
+	s := cp.handle(t, c)
+	sess, err := s.dp.route(t.Context())
+	if err != nil || sess == nil {
+		t.Fatalf("open peer session: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	op := &writeOp{s: s, id: mustID(t)}
+	req := peerAckRequest(t, s)
+	type result struct {
+		res *ownsandv1.WriteFileResponse
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		res, err := op.p2pAttempt(ctx, sess, req)
+		done <- result{res, err}
+	}()
+	waitPeerAckHit(t, cp)
+	// The agent gate still holds the real reply. The stream hook queues a
+	// result only after the receive path has observed the caller cancellation.
+	sess.mu.Lock()
+	st := sess.streams[1]
+	if st == nil {
+		sess.mu.Unlock()
+		t.Fatal("the write stream is not registered")
+	}
+	st.afterQueueOpenCheck = func() {
+		st.ch <- datapath.MustNewFrame(st.id, "", &ownsandv1.WriteFileResponse{
+			WriteId: req.GetWriteId(),
+			Length:  int64(len(req.GetData())),
+		})
+	}
+	sess.mu.Unlock()
+	cancel()
+	select {
+	case r := <-done:
+		if !errors.Is(r.err, context.Canceled) || errors.Is(r.err, errAttemptDeadline) {
+			t.Fatalf("p2pAttempt: got %v, %v, want the caller's cancellation", r.res, r.err)
 		}
 	case <-time.After(agentGateTimeout):
 		t.Fatal("p2pAttempt did not return")
