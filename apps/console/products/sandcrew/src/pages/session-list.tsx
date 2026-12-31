@@ -141,18 +141,6 @@ function hasFailedContinuation(query: { state: Query["state"] }): boolean {
   );
 }
 
-/**
- * Lets TanStack Query refetch a list on window focus or on reconnection,
- * except while a failed continuation waits for its retry. The watched row
- * changes keep the rows current meanwhile, and a resumed watch reloads them
- * through `reconcileSessionLists`, which keeps the failure.
- */
-function refetchWithoutFailedContinuation(query: {
-  state: Query["state"];
-}): boolean {
-  return !hasFailedContinuation(query);
-}
-
 /** Whether the last loaded page names a page that the list does not hold. */
 function hasNextPage(data: unknown): boolean {
   const pages = (data as SessionPages | undefined)?.pages;
@@ -202,9 +190,6 @@ function createSessionListOptions(
     },
     queryOptions: {
       ...options,
-      // A refetch of the loaded pages would clear a failed Show more.
-      refetchOnWindowFocus: refetchWithoutFailedContinuation,
-      refetchOnReconnect: refetchWithoutFailedContinuation,
       async queryFn(context: Parameters<typeof options.queryFn>[0]) {
         if (snapshot?.signal !== context.signal) {
           const { signal, client, queryKey } = context;
@@ -309,7 +294,7 @@ async function reconcileSessionLists(
     queryClient.invalidateQueries({ queryKey, predicate: rest }),
   ];
   for (const query of failed) {
-    pending.push(reloadKeepingFailedContinuation(queryClient, queryKey, query));
+    pending.push(reloadKeepingFailedContinuation(query));
   }
   for (const query of continuing) {
     pending.push(
@@ -342,16 +327,13 @@ async function reconcileSessionLists(
  * Remove this when TanStack Query keeps a forward-page error through a
  * refetch of the loaded pages.
  */
-async function reloadKeepingFailedContinuation(
-  queryClient: QueryClient,
-  queryKey: QueryKey,
-  query: Query,
-): Promise<void> {
+async function reloadKeepingFailedContinuation(query: Query): Promise<void> {
   const failure = captureFailure(query);
-  await queryClient.invalidateQueries({
-    queryKey,
-    predicate: (other) => other === query,
-  });
+  query.invalidate();
+  // The list is static while its failed continuation waits for its retry, so
+  // QueryClient invalidation skips it. Fetch the loaded pages directly.
+  if (!query.isActive()) return;
+  await query.fetch().catch(() => undefined);
   if (
     query.state.status === "success" &&
     query.state.fetchStatus === "idle" &&
@@ -524,6 +506,7 @@ export function SessionListPage() {
   const { lang, t } = useI18n();
   const [filter, setFilter] = useState(readSessionFilter);
   const transport = useTransport();
+  const queryClient = useQueryClient();
   const formatNumber = useMemo(
     () => new Intl.NumberFormat(lang).format,
     [lang],
@@ -545,7 +528,25 @@ export function SessionListPage() {
     }),
     [organizationId, transport, userId],
   );
-  const list = useInfiniteQuery(lists[filter].queryOptions);
+  const configuredStaleTime =
+    queryClient.getDefaultOptions().queries?.staleTime ?? 0;
+  // The default callback accepts any Query at runtime; Query's generic
+  // parameters do not relate its type to this list's infinite-query instance.
+  const defaultStaleTime =
+    typeof configuredStaleTime === "function"
+      ? (configuredStaleTime as unknown as (
+          query: unknown,
+        ) => number | "static")
+      : () => configuredStaleTime;
+  const list = useInfiniteQuery({
+    ...lists[filter].queryOptions,
+    // A list whose last Show more failed is never stale, so no automatic
+    // refetch replaces the loaded pages without the missing page, including
+    // when its filter becomes selected again. Reconcile reloads it explicitly
+    // and restores the failure.
+    staleTime: (query) =>
+      hasFailedContinuation(query) ? "static" : defaultStaleTime(query),
+  });
   const watch = useWatchSessions(organizationId, userId, filter, lists);
   useEffect(() => {
     if (leaveOnNotFound(list.error)) return;
