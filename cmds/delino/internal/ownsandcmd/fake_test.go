@@ -169,6 +169,7 @@ func newFakeServer(t testing.TB) *fakeServer {
 	mux.Handle(ownsandv1connect.NewOrganizationServiceHandler(&fakeOrg{f: f}))
 	mux.Handle(ownsandv1connect.NewApiKeyServiceHandler(&fakeKeys{f: f}))
 	mux.Handle(ownsandv1connect.NewDeviceServiceHandler(&fakeDevices{f: f}))
+	mux.Handle(ownsandv1connect.NewWarmPoolServiceHandler(&fakePool{f: f}))
 	mux.Handle(ownsandv1connect.NewSandboxServiceHandler(&fakeSandbox{f: f}))
 	mux.Handle(ownsandv1connect.NewDataPathServiceHandler(&fakeDataPath{f: f}))
 	mux.Handle(ownsandv1connect.NewRelayServiceHandler(&fakeRelay{f: f}))

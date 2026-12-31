@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { clone, create } from "@bufbuild/protobuf";
+import { clone, create, type MessageInitShape } from "@bufbuild/protobuf";
 import {
   type Client,
   Code,
@@ -52,6 +52,14 @@ import {
   SnapshotService,
   type Template,
 } from "@delino/ownsand-protos/v1/snapshot_pb";
+import {
+  type CreateWarmPoolRequestSchema,
+  type UpdateWarmPoolRequestSchema,
+  type ListWarmPoolsRequestSchema,
+  type ListWarmPoolsResponse,
+  type WarmPool,
+  WarmPoolService,
+} from "@delino/ownsand-protos/v1/warm_pool_pb";
 import { assertTransportAvailable } from "./datapath.ts";
 import type { Logger } from "./logger.ts";
 import { abortable } from "./operations/common.ts";
@@ -166,6 +174,7 @@ export class OwnSandClient {
   readonly devices: Client<typeof DeviceService>;
   readonly apiKeys: Client<typeof ApiKeyService>;
   readonly sandboxes: Client<typeof SandboxService>;
+  readonly warmPools: Client<typeof WarmPoolService>;
   readonly snapshots: Client<typeof SnapshotService>;
   readonly dataPath: Client<typeof DataPathService>;
   readonly relay: Client<typeof RelayService>;
@@ -229,6 +238,7 @@ export class OwnSandClient {
     this.devices = createClient(DeviceService, transport);
     this.apiKeys = createClient(ApiKeyService, transport);
     this.sandboxes = createClient(SandboxService, transport);
+    this.warmPools = createClient(WarmPoolService, transport);
     this.snapshots = createClient(SnapshotService, transport);
     this.dataPath = createClient(DataPathService, transport);
     this.relay = createClient(RelayService, transport);
@@ -433,6 +443,56 @@ export class OwnSandClient {
       lastFailure = error;
       await this.#clock.sleep(delay, callerSignal);
     }
+  }
+
+  async createWarmPool(
+    input: MessageInitShape<typeof CreateWarmPoolRequestSchema>,
+  ): Promise<WarmPool> {
+    const res = await this.warmPools.createWarmPool({
+      ...input,
+      organizationId: this.#org(input.organizationId),
+    });
+    return required(res.warmPool, "warmPool");
+  }
+
+  async getWarmPool(
+    warmPoolId: string,
+    organizationId?: string,
+  ): Promise<WarmPool> {
+    const res = await this.warmPools.getWarmPool({
+      warmPoolId,
+      organizationId: this.#org(organizationId),
+    });
+    return required(res.warmPool, "warmPool");
+  }
+
+  async listWarmPools(
+    input: MessageInitShape<typeof ListWarmPoolsRequestSchema> = {},
+  ): Promise<ListWarmPoolsResponse> {
+    return this.warmPools.listWarmPools({
+      ...input,
+      organizationId: this.#org(input.organizationId),
+    });
+  }
+
+  async updateWarmPool(
+    input: MessageInitShape<typeof UpdateWarmPoolRequestSchema>,
+  ): Promise<WarmPool> {
+    const res = await this.warmPools.updateWarmPool({
+      ...input,
+      organizationId: this.#org(input.organizationId),
+    });
+    return required(res.warmPool, "warmPool");
+  }
+
+  async deleteWarmPool(
+    warmPoolId: string,
+    organizationId?: string,
+  ): Promise<void> {
+    await this.warmPools.deleteWarmPool({
+      warmPoolId,
+      organizationId: this.#org(organizationId),
+    });
   }
 
   async getSnapshot(

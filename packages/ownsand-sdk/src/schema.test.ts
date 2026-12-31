@@ -26,7 +26,10 @@ import { file_delino_ownsand_v1_relay } from "@delino/ownsand-protos/v1/relay_pb
 import { file_delino_ownsand_v1_sandbox } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { file_delino_ownsand_v1_snapshot } from "@delino/ownsand-protos/v1/snapshot_pb";
 
+import { file_delino_ownsand_v1_warm_pool } from "@delino/ownsand-protos/v1/warm_pool_pb";
+
 const files: DescFile[] = [
+  file_delino_ownsand_v1_warm_pool,
   file_delino_ownsand_v1_agent,
   file_delino_ownsand_v1_api_key,
   file_delino_ownsand_v1_audit,

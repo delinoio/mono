@@ -54,15 +54,14 @@ func sandboxRows(ss []*ownsandv1.Sandbox) [][]string {
 	return rows
 }
 
-func (a *app) sandboxCreate(ctx context.Context, name string, args []string) error {
-	fs := a.newFlags(name)
+// parseSandboxSpec shares source, resource, placement and lifetime flags
+// between cold requests and warm pool configuration.
+func (a *app) parseSandboxSpec(fs *flag.FlagSet, args []string, p *ownsand.CreateSandboxParams) error {
 	image := fs.String("image", "", "base image: linux, macos or windows")
 	snapshot := fs.String("snapshot", "", "source snapshot ID")
 	template := fs.String("template", "", "source template ID")
 	idle := fs.String("idle-ttl", "", "idle TTL, for example 30m (required)")
 	maxTTL := fs.String("max-ttl", "", "maximum TTL, at most 7d; without it the sandbox has no maximum lifetime")
-	priority := nonEmptyStringVar(fs, "priority", "queue priority: low, normal (default) or high")
-	queueWait := nonEmptyStringVar(fs, "max-queue-wait", "wait for capacity for up to 24h (default: immediate placement only)")
 	vcpu := int32Var(fs, "vcpu", 0, "vCPU count (required)")
 	memory := fs.Int64("memory", 0, "memory in MiB (required)")
 	disk := fs.Int64("disk", 0, "disk in GiB (required)")
@@ -70,14 +69,13 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 	hostOS := nonEmptyStringVar(fs, "os", "use only a device with this host OS: linux, macos or windows")
 	arch := nonEmptyStringVar(fs, "arch", "use only a device with this architecture: amd64 or arm64")
 	network := nonEmptyStringVar(fs, "network", "network mode: outbound (default) or none; Windows sources (--image windows, or a Windows-backed --snapshot or --template) require an explicit --network none")
-	wait := fs.Bool("wait", true, "wait until the sandbox is running, paused, failed or deleted")
 	labels := &multiFlag{name: "label"}
 	fs.Var(labels, "label", "label key=value (repeatable; never put secrets in labels)")
 	if _, err := a.positional(fs, args); err != nil {
 		return err
 	}
 	sources := 0
-	p := ownsand.CreateSandboxParams{Labels: labels.m, SnapshotID: *snapshot, TemplateID: *template, DeviceID: *device}
+	*p = ownsand.CreateSandboxParams{Labels: labels.m, SnapshotID: *snapshot, TemplateID: *template, DeviceID: *device}
 	for _, s := range []string{*image, *snapshot, *template} {
 		if s != "" {
 			sources++
@@ -107,25 +105,6 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 		return usageErr("--vcpu, --memory (MiB) and --disk (GiB) are required and must be greater than zero")
 	}
 	var err error
-	switch *priority {
-	case "":
-	case "low":
-		p.Priority = ownsandv1.SandboxPriority_SANDBOX_PRIORITY_LOW
-	case "normal":
-		p.Priority = ownsandv1.SandboxPriority_SANDBOX_PRIORITY_NORMAL
-	case "high":
-		p.Priority = ownsandv1.SandboxPriority_SANDBOX_PRIORITY_HIGH
-	default:
-		return usageErr("--priority must be low, normal or high")
-	}
-	if *queueWait != "" {
-		if p.MaxQueueWait, err = parseDuration("max-queue-wait", *queueWait); err != nil {
-			return err
-		}
-		if p.MaxQueueWait <= 0 || p.MaxQueueWait > 24*time.Hour {
-			return usageErr("--max-queue-wait must be greater than zero and at most 24h")
-		}
-	}
 	if p.IdleTTL, err = parseDuration("idle-ttl", *idle); err != nil {
 		return err
 	}
@@ -156,6 +135,38 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 	if *network != "" {
 		if p.Network, err = parseNetwork(*network); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func (a *app) sandboxCreate(ctx context.Context, name string, args []string) error {
+	fs := a.newFlags(name)
+	priority := nonEmptyStringVar(fs, "priority", "queue priority: low, normal (default) or high")
+	queueWait := nonEmptyStringVar(fs, "max-queue-wait", "wait for capacity for up to 24h (default: immediate placement only)")
+	wait := fs.Bool("wait", true, "wait until the sandbox is running, paused, failed or deleted")
+	var p ownsand.CreateSandboxParams
+	if err := a.parseSandboxSpec(fs, args, &p); err != nil {
+		return err
+	}
+	var err error
+	switch *priority {
+	case "":
+	case "low":
+		p.Priority = ownsandv1.SandboxPriority_SANDBOX_PRIORITY_LOW
+	case "normal":
+		p.Priority = ownsandv1.SandboxPriority_SANDBOX_PRIORITY_NORMAL
+	case "high":
+		p.Priority = ownsandv1.SandboxPriority_SANDBOX_PRIORITY_HIGH
+	default:
+		return usageErr("--priority must be low, normal or high")
+	}
+	if *queueWait != "" {
+		if p.MaxQueueWait, err = parseDuration("max-queue-wait", *queueWait); err != nil {
+			return err
+		}
+		if p.MaxQueueWait <= 0 || p.MaxQueueWait > 24*time.Hour {
+			return usageErr("--max-queue-wait must be greater than zero and at most 24h")
 		}
 	}
 	org, err := a.orgSetup()

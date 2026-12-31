@@ -62,6 +62,9 @@ func (a *app) printFields(w io.Writer, m proto.Message) error {
 		// Proto JSON omits false, but an online device can be accepting work.
 		v["new_work_paused"] = d.NewWorkPaused
 	}
+	if p, ok := m.(*ownsandv1.WarmPool); ok {
+		v["ready_count"], v["creating_count"], v["target_count"] = p.ReadyCount, p.CreatingCount, p.TargetCount
+	}
 	for _, l := range protoview.Fields(v) {
 		line := fmt.Sprintf("%s: %s\n", a.paint(term.Cyan, term.SafeText(l[0])), term.SafeText(l[1]))
 		if err := writeAll(w, []byte(line)); err != nil {

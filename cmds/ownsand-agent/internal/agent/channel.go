@@ -525,6 +525,7 @@ func (a *Agent) sampleCapabilities(ctx context.Context) (*ownsandv1.CapabilityRe
 		AgentVersion:         version.Version,
 		ResumeFenceSupported: true,
 		PauseFenceSupported:  true,
+		WarmClaimSupported:   true,
 		NewWorkPaused:        a.NewWorkPaused(),
 		Capabilities: &ownsandv1.DeviceCapabilities{
 			LogicalCpuCount:             sysinfo.LogicalCPUs(),

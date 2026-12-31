@@ -91,6 +91,8 @@ message Sandbox {
   SandboxPriority priority = 23;
   // Set for a sandbox admitted to the placement queue.
   google.protobuf.Timestamp queue_deadline = 24;
+  // Origin of a claimed sandbox. Empty for cold creates.
+  string warm_pool_id = 25;
 }
 
 message CreateSandboxRequest {

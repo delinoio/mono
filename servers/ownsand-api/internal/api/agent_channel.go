@@ -38,11 +38,12 @@ const (
 	cmdDeleteSnapshot
 	cmdWithdrawUpdate
 	cmdFenceResume
+	cmdClaimWarmSandbox
 )
 
 func (k commandKind) String() string {
 	return [...]string{"", "create_sandbox", "delete_sandbox", "pause_sandbox", "resume_sandbox", "create_snapshot",
-		"export_snapshot", "import_snapshot", "clean_up", "update_agent", "delete_snapshot", "withdraw_agent_update", "fence_resume"}[k]
+		"export_snapshot", "import_snapshot", "clean_up", "update_agent", "delete_snapshot", "withdraw_agent_update", "fence_resume", "claim_warm_sandbox"}[k]
 }
 
 // commandInfo is what the server remembers about a sent command, so that it
@@ -782,6 +783,7 @@ func (s *Service) handleCapabilityReport(ctx context.Context, conn *hub.Conn, r 
 		conn.SetValue(placementKey{}, placementReading{s.now(), r.GetHostLoad(), r.GetNewWorkPaused()})
 	}
 	conn.SetValue(resumeFenceSupportKey{}, r.GetResumeFenceSupported())
+	conn.SetValue(warmClaimKey{}, r.GetWarmClaimSupported())
 	conn.SetValue(pauseFenceSupportKey{}, r.GetPauseFenceSupported())
 	conn.RequestUpdateEvaluation(hub.UpdateEvaluationRequired)
 	return nil

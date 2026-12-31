@@ -407,7 +407,7 @@ func (a *FakeAgent) OpenChannelWithoutStateReport() {
 	go a.readChannel(next)
 	a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: &ownsandv1.CapabilityReport{
 		HostOs: a.HostOS, Arch: a.Arch, AgentVersion: a.AgentVersion, Capabilities: a.Capabilities,
-		ResumeFenceSupported: a.ResumeFenceSupported, PauseFenceSupported: a.PauseFenceSupported,
+		ResumeFenceSupported: a.ResumeFenceSupported, PauseFenceSupported: a.PauseFenceSupported, WarmClaimSupported: true,
 	}}})
 }
 
@@ -752,7 +752,7 @@ func (a *FakeAgent) SendCapabilityReport() {
 	a.mu.Unlock()
 	a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: &ownsandv1.CapabilityReport{
 		HostOs: a.HostOS, Arch: a.Arch, AgentVersion: a.AgentVersion, Capabilities: caps,
-		ResumeFenceSupported: a.ResumeFenceSupported, PauseFenceSupported: a.PauseFenceSupported,
+		ResumeFenceSupported: a.ResumeFenceSupported, PauseFenceSupported: a.PauseFenceSupported, WarmClaimSupported: true,
 	}}})
 }
 
@@ -907,6 +907,18 @@ func (a *FakeAgent) defaultAnswerOn(ch agentStream, cmd *ownsandv1.AgentCommand)
 		a.sandboxGuestOS[c.CreateSandbox.GetSandboxId()] = c.CreateSandbox.GetGuestOs()
 		a.mu.Unlock()
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_CreateSandbox{CreateSandbox: &ownsandv1.CreateSandboxResult{Sandbox: e}}}
+	case *ownsandv1.AgentCommand_ClaimWarmSandbox:
+		m := c.ClaimWarmSandbox
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		old := a.sandboxes[m.SandboxId]
+		if old.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING || !proto.Equal(old.Revision, m.ExpectedRevision) {
+			return &ownsandv1.AgentCommandResult{Error: &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_ABORTED}}
+		}
+		e := a.setSandboxLocked(m.SandboxId, old.State, 0, old.RestorePath)
+		e.IdleDeadline = timestamppb.New(m.CreateTime.AsTime().Add(m.IdleTtl.AsDuration()))
+		a.sandboxes[m.SandboxId] = proto.CloneOf(e)
+		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_Sandbox{Sandbox: &ownsandv1.SandboxCommandResult{Sandbox: e}}}
 	case *ownsandv1.AgentCommand_PauseSandbox:
 		e := a.keepSandbox(c.PauseSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0)
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_Sandbox{Sandbox: &ownsandv1.SandboxCommandResult{Sandbox: e}}}

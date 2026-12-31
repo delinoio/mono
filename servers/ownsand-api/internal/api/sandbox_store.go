@@ -20,6 +20,8 @@ import (
 
 // sandboxRow is a stored sandbox with the state of its device.
 type sandboxRow struct {
+	WarmPoolID          string
+	WarmUnclaimed       bool
 	Managed             bool
 	Priority            ownsandv1.SandboxPriority
 	QueueDeadline       *time.Time
@@ -59,13 +61,13 @@ type sandboxRow struct {
 // default track_activity_query_size, pg_stat_activity shows only the first
 // 1023 bytes of a statement, and operators and lock tests identify a blocked
 // statement by the condition that follows this text.
-const sandboxSelect = `SELECT s.sandbox_id::text, s.organization_id::text, s.device_id::text, agent_state, COALESCE(end_reason,0),
-	revision_epoch, revision_counter, delete_pending, COALESCE(delete_end_reason,0), COALESCE(delete_actor_kind,0), COALESCE(delete_actor_id,''),delete_client_id,
-	COALESCE(source_base_image,0), COALESCE(source_snapshot_id::text,''), COALESCE(source_template_id::text,''), COALESCE(resolved_snapshot_id::text,''),
-	vcpu_count, memory_mib, disk_gib, guest_os, s.host_os, s.arch, network_mode, labels,
-	COALESCE(idle_ttl_ns,idle_ttl_ms*1000000), COALESCE(max_ttl_ns,max_ttl_ms*1000000), idle_deadline, idle_deadline_ns_remainder,
-	no_max_ttl, max_deadline, max_deadline_ns_remainder, restore_path, COALESCE(machine_lineage::text,''),
-	created_by_kind, created_by_id, s.create_time, create_time_ns_remainder, end_time, COALESCE(d.state,3), managed, priority, queue_deadline, queue_deadline_ns_remainder FROM sandboxes s LEFT JOIN devices d USING (device_id)`
+const sandboxSelect = `SELECT s.sandbox_id::text, s.organization_id::text, s.device_id::text,agent_state,COALESCE(end_reason,0),
+	revision_epoch,revision_counter,delete_pending,COALESCE(delete_end_reason,0),COALESCE(delete_actor_kind,0),COALESCE(delete_actor_id,''),delete_client_id,
+	COALESCE(source_base_image,0),COALESCE(source_snapshot_id::text,''),COALESCE(source_template_id::text,''),COALESCE(resolved_snapshot_id::text,''),
+	vcpu_count,memory_mib,disk_gib,guest_os,s.host_os,s.arch,network_mode,labels,
+	COALESCE(idle_ttl_ns,idle_ttl_ms*1000000),COALESCE(max_ttl_ns,max_ttl_ms*1000000),idle_deadline,idle_deadline_ns_remainder,
+	no_max_ttl,max_deadline,max_deadline_ns_remainder,restore_path,COALESCE(machine_lineage::text,''),
+	created_by_kind,created_by_id,s.create_time,create_time_ns_remainder,end_time,COALESCE(d.state,3),managed,priority,queue_deadline,queue_deadline_ns_remainder,warm_pool_id::text,warm_unclaimed FROM sandboxes s LEFT JOIN devices d USING (device_id)`
 
 // noMaxTTLPlaceholder is the maximum TTL that the NOT NULL columns max_ttl_ms
 // and max_deadline of a sandbox without a maximum lifetime describe: 100 years
@@ -79,7 +81,7 @@ const sandboxPointLookup = sandboxSelect + " WHERE s.organization_id = $1 AND s.
 
 func scanSandbox(row pgx.Row) (*sandboxRow, error) {
 	var r sandboxRow
-	var deviceID *string
+	var deviceID, poolID *string
 	var queueRemainder int16
 	var agentState, endReason, delReason, delKind, base, guest, host, arch, network, restore, createdKind, devState int16
 	var counter int64
@@ -91,8 +93,11 @@ func scanSandbox(row pgx.Row) (*sandboxRow, error) {
 	if err := row.Scan(&r.ID, &r.OrgID, &deviceID, &agentState, &endReason, &r.Epoch, &counter, &r.DeletePending, &delReason, &delKind, &r.DeleteActor.ID, &r.DeleteActor.DelegatedClient,
 		&base, &r.SourceSnapshotID, &r.SourceTemplateID, &r.ResolvedSnapshotID, &r.VCPUCount, &r.MemoryMiB, &r.DiskGiB, &guest, &host, &arch, &network, &labels,
 		&idleNs, &maxNs, &r.IdleDeadline, &idleRemainder, &noMaxTTL, &maxDeadline, &maxRemainder, &restore, &r.MachineLineage,
-		&createdKind, &r.CreatedBy.ID, &r.CreateTime, &createdRemainder, &r.EndTime, &devState, &r.Managed, &r.Priority, &r.QueueDeadline, &queueRemainder); err != nil {
+		&createdKind, &r.CreatedBy.ID, &r.CreateTime, &createdRemainder, &r.EndTime, &devState, &r.Managed, &r.Priority, &r.QueueDeadline, &queueRemainder, &poolID, &r.WarmUnclaimed); err != nil {
 		return nil, err
+	}
+	if poolID != nil {
+		r.WarmPoolID = *poolID
 	}
 	if deviceID != nil {
 		r.DeviceID = *deviceID
@@ -147,7 +152,7 @@ func loadSandbox(ctx context.Context, q db.Querier, orgID, sandboxID string, loc
 	// Internal reconciliation and billing see both pools. Every caller
 	// lookup, including a replay or a data path check, stays in its pool.
 	if err == nil {
-		if p, ok := auth.PrincipalFrom(ctx); ok && (p.IsUser() || p.IsAPIKey()) && r.Managed != (p.ManagedClient != "") {
+		if p, ok := auth.PrincipalFrom(ctx); ok && (p.IsUser() || p.IsAPIKey()) && (r.WarmUnclaimed || r.Managed != (p.ManagedClient != "")) {
 			return nil, errNotFound("sandbox")
 		}
 	}
@@ -179,7 +184,7 @@ func (r *sandboxRow) shownState() (ownsandv1.SandboxState, ownsandv1.SandboxStat
 func (r *sandboxRow) proto() *ownsandv1.Sandbox {
 	state, last := r.shownState()
 	sb := &ownsandv1.Sandbox{
-		SandboxId:      r.ID,
+		SandboxId: r.ID, WarmPoolId: r.WarmPoolID,
 		OrganizationId: r.OrgID,
 		DeviceId:       r.DeviceID,
 		State:          state,

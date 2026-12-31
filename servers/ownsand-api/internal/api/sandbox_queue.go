@@ -22,6 +22,16 @@ import (
 // QueueWorker runs one pass at a time. A busy or incompatible device must
 // not prevent later requests for other devices from making progress.
 func (s *Service) QueueWorker(ctx context.Context) {
+	s.placementWorker(ctx, "sandbox_queue_poll_failed", s.pollQueue)
+}
+
+// WarmPoolWorker runs separately so that a slow warm reservation cannot
+// delay the next priority queue pass.
+func (s *Service) WarmPoolWorker(ctx context.Context) {
+	s.placementWorker(ctx, "warm_pool_poll_failed", s.pollWarmPools)
+}
+
+func (s *Service) placementWorker(ctx context.Context, event string, poll func(context.Context, *lease.Period) error) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -35,8 +45,8 @@ func (s *Service) QueueWorker(ctx context.Context) {
 				continue
 			}
 			pass, cancel := period.ContextUntilLoss(ctx)
-			if err := s.pollQueue(pass, period); err != nil && pass.Err() == nil {
-				s.Logger.ErrorContext(pass, "sandbox_queue_poll_failed", slog.Any("error", err))
+			if err := poll(pass, period); err != nil && pass.Err() == nil {
+				s.Logger.ErrorContext(pass, event, slog.Any("error", err))
 			}
 			cancel()
 		}
@@ -162,7 +172,22 @@ func (s *Service) tryQueuedSandbox(ctx context.Context, period *lease.Period, e 
 				NetworkMode: sb.NetworkMode, BaseImage: sb.SourceBaseImage, AllowTestRuntime: s.AllowTestRuntimePlacement,
 				DeviceID: e.device, HostOS: e.host, Arch: e.arch,
 			}
-			placement, err = s.placeSandbox(ctx, tx, e.org, sb.MachineLineage, req, src, allocations)
+			placement, err = s.placeSandbox(ctx, tx, e.org, sb.MachineLineage, req, src, false, allocations)
+			if len(placement.evict) > 0 {
+				if err := s.checkBilling(ctx, tx, e.org, restrictWhenBlocked); err != nil {
+					if connect.CodeOf(err) == connect.CodeResourceExhausted {
+						return nil
+					}
+					return err
+				}
+				if err := s.drainWarm(ctx, tx, e.org, placement.evict, true); err != nil {
+					return err
+				}
+				if !s.now().Before(*sb.QueueDeadline) || (sb.MaxDeadline != nil && !s.now().Before(*sb.MaxDeadline)) {
+					return errWarmWorkStale
+				}
+				return fenceWarmWork(ctx, tx, period)
+			}
 			var refusal *scheduler.Error
 			if errors.As(err, &refusal) || connect.CodeOf(err) == connect.CodeFailedPrecondition || connect.CodeOf(err) == connect.CodeNotFound {
 				return nil
@@ -210,6 +235,9 @@ func (s *Service) tryQueuedSandbox(ctx context.Context, period *lease.Period, e 
 		reserved, err = loadSandbox(ctx, tx, e.org, e.id, false)
 		return err
 	})
+	if err == nil && len(placement.evict) > 0 {
+		s.notify()
+	}
 	if reserved == nil {
 		return err
 	}

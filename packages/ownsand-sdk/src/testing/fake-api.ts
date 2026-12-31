@@ -23,6 +23,7 @@ import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
+import { WarmPoolService } from "@delino/ownsand-protos/v1/warm_pool_pb";
 import type { VirtualClock } from "./virtual-clock.ts";
 
 /** Waits in virtual time inside a stream script. */
@@ -95,6 +96,7 @@ const SERVICES = [
   ApiKeyService,
   SandboxService,
   SnapshotService,
+  WarmPoolService,
   DataPathService,
   RelayService,
   BillingService,

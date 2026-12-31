@@ -116,6 +116,31 @@ func (p *CreateSandboxParams) request(org, key string) *ownsandv1.CreateSandboxR
 	return req
 }
 
+// WarmPoolRequest builds a pool with the same source, placement, resources,
+// network and lifetime as a sandbox. Pool scheduling always yields to callers.
+func (p CreateSandboxParams) WarmPoolRequest(name string, target int32) (*ownsandv1.CreateWarmPoolRequest, error) {
+	r := p.request(p.OrganizationID, "")
+	if err := validate.SandboxSource(r.Source); err != nil {
+		return nil, err
+	}
+	if err := validate.Resources(r.Resources); err != nil {
+		return nil, err
+	}
+	if err := validate.Placement(r.Placement); err != nil {
+		return nil, err
+	}
+	if err := validate.TTL(r.IdleTtl, r.MaxTtl); err != nil {
+		return nil, err
+	}
+	if err := validate.Labels(r.Labels); err != nil {
+		return nil, err
+	}
+	if _, err := validate.NetworkMode(r.Network); err != nil {
+		return nil, err
+	}
+	return &ownsandv1.CreateWarmPoolRequest{OrganizationId: r.OrganizationId, Name: name, TargetCount: target, Source: r.Source, Resources: r.Resources, Network: r.Network, Placement: r.Placement, IdleTtl: r.IdleTtl, MaxTtl: r.MaxTtl, Labels: r.Labels}, nil
+}
+
 // CreateSandbox validates the parameters, generates one idempotency key and
 // sends CreateSandbox. It retries a lost response (a transport
 // interruption, unavailable or deadline_exceeded) with the same key for up

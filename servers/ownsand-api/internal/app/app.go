@@ -302,6 +302,7 @@ func build(opts Options, setup func(*api.Service)) (*App, error) {
 	agentPath, agentHandler := ownsandv1connect.NewAgentServiceHandler(api.AgentHandler{Service: svc}, handlerOpts...)
 	_, agentHandler = unary(agentPath, agentHandler, ownsandv1connect.AgentServiceChannelProcedure)
 	add(agentPath, api.WithStreamControl(agentHandler))
+	add(unary(ownsandv1connect.NewWarmPoolServiceHandler(api.WarmPoolHandler{Service: svc}, handlerOpts...)))
 	add(unary(ownsandv1connect.NewSandboxServiceHandler(api.SandboxHandler{Service: svc}, handlerOpts...)))
 	add(unary(ownsandv1connect.NewSnapshotServiceHandler(api.SnapshotHandler{Service: svc}, handlerOpts...)))
 	add(unary(ownsandv1connect.NewDataPathServiceHandler(api.DataPathHandler{DataPlane: plane}, handlerOpts...)))
@@ -359,6 +360,7 @@ func (a *App) Run(ctx context.Context) {
 		a.Billing.Run(ctx)
 	}()
 	wg.Go(func() { a.Service.QueueWorker(ctx) })
+	wg.Go(func() { a.Service.WarmPoolWorker(ctx) })
 	if a.Service.Directory != nil {
 		wg.Go(func() { a.Service.DirectoryWorker(ctx) })
 		wg.Go(func() { a.Plane.WatchDirectory(ctx) })

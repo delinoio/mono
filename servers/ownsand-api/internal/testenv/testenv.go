@@ -370,6 +370,7 @@ type Clients struct {
 	APIKey       ownsandv1connect.ApiKeyServiceClient
 	Device       ownsandv1connect.DeviceServiceClient
 	Agent        ownsandv1connect.AgentServiceClient
+	Pool         ownsandv1connect.WarmPoolServiceClient
 	Sandbox      ownsandv1connect.SandboxServiceClient
 	Snapshot     ownsandv1connect.SnapshotServiceClient
 	DataPath     ownsandv1connect.DataPathServiceClient
@@ -395,6 +396,7 @@ func (e *Env) ClientsWithHTTP(httpClient *http.Client, token string, extra http.
 		APIKey:       ownsandv1connect.NewApiKeyServiceClient(httpClient, url, opts...),
 		Device:       ownsandv1connect.NewDeviceServiceClient(httpClient, url, opts...),
 		Agent:        ownsandv1connect.NewAgentServiceClient(httpClient, url, opts...),
+		Pool:         ownsandv1connect.NewWarmPoolServiceClient(httpClient, url, opts...),
 		Sandbox:      ownsandv1connect.NewSandboxServiceClient(httpClient, url, opts...),
 		Snapshot:     ownsandv1connect.NewSnapshotServiceClient(httpClient, url, opts...),
 		DataPath:     ownsandv1connect.NewDataPathServiceClient(httpClient, url, opts...),

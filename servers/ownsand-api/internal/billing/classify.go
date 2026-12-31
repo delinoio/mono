@@ -86,6 +86,13 @@ var rpcClasses = map[string]RPCClass{
 	c.ApiKeyServiceListApiKeysProcedure:  RPCClassB,
 	c.ApiKeyServiceRevokeApiKeyProcedure: RPCClassA,
 
+	// WarmPoolService.
+	c.WarmPoolServiceCreateWarmPoolProcedure: RPCClassA,
+	c.WarmPoolServiceGetWarmPoolProcedure:    RPCClassB,
+	c.WarmPoolServiceListWarmPoolsProcedure:  RPCClassB,
+	c.WarmPoolServiceUpdateWarmPoolProcedure: RPCClassA,
+	c.WarmPoolServiceDeleteWarmPoolProcedure: RPCClassA,
+
 	// SandboxService.
 	c.SandboxServiceCreateSandboxProcedure:             RPCClassA,
 	c.SandboxServiceGetSandboxProcedure:                RPCClassB,

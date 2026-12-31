@@ -1311,6 +1311,7 @@ type CapabilityReport struct {
 	PauseFenceSupported bool      `protobuf:"varint,6,opt,name=pause_fence_supported,json=pauseFenceSupported,proto3" json:"pause_fence_supported,omitempty"`
 	HostLoad            *HostLoad `protobuf:"bytes,7,opt,name=host_load,json=hostLoad,proto3" json:"host_load,omitempty"`
 	NewWorkPaused       bool      `protobuf:"varint,8,opt,name=new_work_paused,json=newWorkPaused,proto3" json:"new_work_paused,omitempty"`
+	WarmClaimSupported  bool      `protobuf:"varint,9,opt,name=warm_claim_supported,json=warmClaimSupported,proto3" json:"warm_claim_supported,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -1397,6 +1398,13 @@ func (x *CapabilityReport) GetHostLoad() *HostLoad {
 func (x *CapabilityReport) GetNewWorkPaused() bool {
 	if x != nil {
 		return x.NewWorkPaused
+	}
+	return false
+}
+
+func (x *CapabilityReport) GetWarmClaimSupported() bool {
+	if x != nil {
+		return x.WarmClaimSupported
 	}
 	return false
 }
@@ -2068,6 +2076,7 @@ type AgentCommand struct {
 	//	*AgentCommand_DeleteSnapshot
 	//	*AgentCommand_WithdrawAgentUpdate
 	//	*AgentCommand_FenceResume
+	//	*AgentCommand_ClaimWarmSandbox
 	Command       isAgentCommand_Command `protobuf_oneof:"command"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2225,6 +2234,15 @@ func (x *AgentCommand) GetFenceResume() *FenceResumeCommand {
 	return nil
 }
 
+func (x *AgentCommand) GetClaimWarmSandbox() *ClaimWarmSandboxCommand {
+	if x != nil {
+		if x, ok := x.Command.(*AgentCommand_ClaimWarmSandbox); ok {
+			return x.ClaimWarmSandbox
+		}
+	}
+	return nil
+}
+
 type isAgentCommand_Command interface {
 	isAgentCommand_Command()
 }
@@ -2277,6 +2295,10 @@ type AgentCommand_FenceResume struct {
 	FenceResume *FenceResumeCommand `protobuf:"bytes,13,opt,name=fence_resume,json=fenceResume,proto3,oneof"`
 }
 
+type AgentCommand_ClaimWarmSandbox struct {
+	ClaimWarmSandbox *ClaimWarmSandboxCommand `protobuf:"bytes,14,opt,name=claim_warm_sandbox,json=claimWarmSandbox,proto3,oneof"`
+}
+
 func (*AgentCommand_CreateSandbox) isAgentCommand_Command() {}
 
 func (*AgentCommand_DeleteSandbox) isAgentCommand_Command() {}
@@ -2300,6 +2322,8 @@ func (*AgentCommand_DeleteSnapshot) isAgentCommand_Command() {}
 func (*AgentCommand_WithdrawAgentUpdate) isAgentCommand_Command() {}
 
 func (*AgentCommand_FenceResume) isAgentCommand_Command() {}
+
+func (*AgentCommand_ClaimWarmSandbox) isAgentCommand_Command() {}
 
 type CreateSandboxCommand struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
@@ -2470,6 +2494,83 @@ func (*CreateSandboxCommand_BaseImage) isCreateSandboxCommand_Source() {}
 
 func (*CreateSandboxCommand_SnapshotId) isCreateSandboxCommand_Source() {}
 
+// Reset the lifetime of this exact running revision before exposing it.
+type ClaimWarmSandboxCommand struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	SandboxId        string                 `protobuf:"bytes,1,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
+	ExpectedRevision *SandboxRevision       `protobuf:"bytes,2,opt,name=expected_revision,json=expectedRevision,proto3" json:"expected_revision,omitempty"`
+	CreateTime       *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	IdleTtl          *durationpb.Duration   `protobuf:"bytes,4,opt,name=idle_ttl,json=idleTtl,proto3" json:"idle_ttl,omitempty"`
+	MaxTtl           *durationpb.Duration   `protobuf:"bytes,5,opt,name=max_ttl,json=maxTtl,proto3" json:"max_ttl,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *ClaimWarmSandboxCommand) Reset() {
+	*x = ClaimWarmSandboxCommand{}
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClaimWarmSandboxCommand) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClaimWarmSandboxCommand) ProtoMessage() {}
+
+func (x *ClaimWarmSandboxCommand) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClaimWarmSandboxCommand.ProtoReflect.Descriptor instead.
+func (*ClaimWarmSandboxCommand) Descriptor() ([]byte, []int) {
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *ClaimWarmSandboxCommand) GetSandboxId() string {
+	if x != nil {
+		return x.SandboxId
+	}
+	return ""
+}
+
+func (x *ClaimWarmSandboxCommand) GetExpectedRevision() *SandboxRevision {
+	if x != nil {
+		return x.ExpectedRevision
+	}
+	return nil
+}
+
+func (x *ClaimWarmSandboxCommand) GetCreateTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreateTime
+	}
+	return nil
+}
+
+func (x *ClaimWarmSandboxCommand) GetIdleTtl() *durationpb.Duration {
+	if x != nil {
+		return x.IdleTtl
+	}
+	return nil
+}
+
+func (x *ClaimWarmSandboxCommand) GetMaxTtl() *durationpb.Duration {
+	if x != nil {
+		return x.MaxTtl
+	}
+	return nil
+}
+
 type DeleteSandboxCommand struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SandboxId     string                 `protobuf:"bytes,1,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
@@ -2480,7 +2581,7 @@ type DeleteSandboxCommand struct {
 
 func (x *DeleteSandboxCommand) Reset() {
 	*x = DeleteSandboxCommand{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[28]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2492,7 +2593,7 @@ func (x *DeleteSandboxCommand) String() string {
 func (*DeleteSandboxCommand) ProtoMessage() {}
 
 func (x *DeleteSandboxCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[28]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2505,7 +2606,7 @@ func (x *DeleteSandboxCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSandboxCommand.ProtoReflect.Descriptor instead.
 func (*DeleteSandboxCommand) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{28}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *DeleteSandboxCommand) GetSandboxId() string {
@@ -2531,7 +2632,7 @@ type PauseSandboxCommand struct {
 
 func (x *PauseSandboxCommand) Reset() {
 	*x = PauseSandboxCommand{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[29]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2543,7 +2644,7 @@ func (x *PauseSandboxCommand) String() string {
 func (*PauseSandboxCommand) ProtoMessage() {}
 
 func (x *PauseSandboxCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[29]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2556,7 +2657,7 @@ func (x *PauseSandboxCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseSandboxCommand.ProtoReflect.Descriptor instead.
 func (*PauseSandboxCommand) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{29}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *PauseSandboxCommand) GetSandboxId() string {
@@ -2575,7 +2676,7 @@ type ResumeSandboxCommand struct {
 
 func (x *ResumeSandboxCommand) Reset() {
 	*x = ResumeSandboxCommand{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[30]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2587,7 +2688,7 @@ func (x *ResumeSandboxCommand) String() string {
 func (*ResumeSandboxCommand) ProtoMessage() {}
 
 func (x *ResumeSandboxCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[30]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2600,7 +2701,7 @@ func (x *ResumeSandboxCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeSandboxCommand.ProtoReflect.Descriptor instead.
 func (*ResumeSandboxCommand) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{30}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ResumeSandboxCommand) GetSandboxId() string {
@@ -2622,7 +2723,7 @@ type FenceResumeCommand struct {
 
 func (x *FenceResumeCommand) Reset() {
 	*x = FenceResumeCommand{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[31]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2634,7 +2735,7 @@ func (x *FenceResumeCommand) String() string {
 func (*FenceResumeCommand) ProtoMessage() {}
 
 func (x *FenceResumeCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[31]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2647,7 +2748,7 @@ func (x *FenceResumeCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FenceResumeCommand.ProtoReflect.Descriptor instead.
 func (*FenceResumeCommand) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{31}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *FenceResumeCommand) GetSandboxId() string {
@@ -2674,7 +2775,7 @@ type CreateSnapshotCommand struct {
 
 func (x *CreateSnapshotCommand) Reset() {
 	*x = CreateSnapshotCommand{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[32]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2686,7 +2787,7 @@ func (x *CreateSnapshotCommand) String() string {
 func (*CreateSnapshotCommand) ProtoMessage() {}
 
 func (x *CreateSnapshotCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[32]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2699,7 +2800,7 @@ func (x *CreateSnapshotCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSnapshotCommand.ProtoReflect.Descriptor instead.
 func (*CreateSnapshotCommand) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{32}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *CreateSnapshotCommand) GetSnapshotId() string {
@@ -2730,7 +2831,7 @@ type SnapshotPart struct {
 
 func (x *SnapshotPart) Reset() {
 	*x = SnapshotPart{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[33]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2742,7 +2843,7 @@ func (x *SnapshotPart) String() string {
 func (*SnapshotPart) ProtoMessage() {}
 
 func (x *SnapshotPart) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[33]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2755,7 +2856,7 @@ func (x *SnapshotPart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotPart.ProtoReflect.Descriptor instead.
 func (*SnapshotPart) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{33}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *SnapshotPart) GetPartNumber() int32 {
@@ -2790,7 +2891,7 @@ type ExportSnapshotCommand struct {
 
 func (x *ExportSnapshotCommand) Reset() {
 	*x = ExportSnapshotCommand{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[34]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2802,7 +2903,7 @@ func (x *ExportSnapshotCommand) String() string {
 func (*ExportSnapshotCommand) ProtoMessage() {}
 
 func (x *ExportSnapshotCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[34]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2815,7 +2916,7 @@ func (x *ExportSnapshotCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportSnapshotCommand.ProtoReflect.Descriptor instead.
 func (*ExportSnapshotCommand) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{34}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ExportSnapshotCommand) GetSnapshotId() string {
@@ -2844,7 +2945,7 @@ type ImportSnapshotCommand struct {
 
 func (x *ImportSnapshotCommand) Reset() {
 	*x = ImportSnapshotCommand{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[35]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2856,7 +2957,7 @@ func (x *ImportSnapshotCommand) String() string {
 func (*ImportSnapshotCommand) ProtoMessage() {}
 
 func (x *ImportSnapshotCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[35]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2869,7 +2970,7 @@ func (x *ImportSnapshotCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportSnapshotCommand.ProtoReflect.Descriptor instead.
 func (*ImportSnapshotCommand) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{35}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ImportSnapshotCommand) GetSnapshot() *SnapshotStateEntry {
@@ -2907,7 +3008,7 @@ type DeleteSnapshotCommand struct {
 
 func (x *DeleteSnapshotCommand) Reset() {
 	*x = DeleteSnapshotCommand{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[36]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2919,7 +3020,7 @@ func (x *DeleteSnapshotCommand) String() string {
 func (*DeleteSnapshotCommand) ProtoMessage() {}
 
 func (x *DeleteSnapshotCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[36]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2932,7 +3033,7 @@ func (x *DeleteSnapshotCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSnapshotCommand.ProtoReflect.Descriptor instead.
 func (*DeleteSnapshotCommand) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{36}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *DeleteSnapshotCommand) GetSnapshotId() string {
@@ -2952,7 +3053,7 @@ type CleanUpCommand struct {
 
 func (x *CleanUpCommand) Reset() {
 	*x = CleanUpCommand{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[37]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2964,7 +3065,7 @@ func (x *CleanUpCommand) String() string {
 func (*CleanUpCommand) ProtoMessage() {}
 
 func (x *CleanUpCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[37]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2977,7 +3078,7 @@ func (x *CleanUpCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CleanUpCommand.ProtoReflect.Descriptor instead.
 func (*CleanUpCommand) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{37}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{38}
 }
 
 type UpdateAgentCommand struct {
@@ -2991,7 +3092,7 @@ type UpdateAgentCommand struct {
 
 func (x *UpdateAgentCommand) Reset() {
 	*x = UpdateAgentCommand{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[38]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3003,7 +3104,7 @@ func (x *UpdateAgentCommand) String() string {
 func (*UpdateAgentCommand) ProtoMessage() {}
 
 func (x *UpdateAgentCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[38]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3016,7 +3117,7 @@ func (x *UpdateAgentCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAgentCommand.ProtoReflect.Descriptor instead.
 func (*UpdateAgentCommand) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{38}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *UpdateAgentCommand) GetTargetVersion() string {
@@ -3052,7 +3153,7 @@ type WithdrawAgentUpdateCommand struct {
 
 func (x *WithdrawAgentUpdateCommand) Reset() {
 	*x = WithdrawAgentUpdateCommand{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[39]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3064,7 +3165,7 @@ func (x *WithdrawAgentUpdateCommand) String() string {
 func (*WithdrawAgentUpdateCommand) ProtoMessage() {}
 
 func (x *WithdrawAgentUpdateCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[39]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3077,7 +3178,7 @@ func (x *WithdrawAgentUpdateCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WithdrawAgentUpdateCommand.ProtoReflect.Descriptor instead.
 func (*WithdrawAgentUpdateCommand) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{39}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{40}
 }
 
 type CreateSandboxResult struct {
@@ -3089,7 +3190,7 @@ type CreateSandboxResult struct {
 
 func (x *CreateSandboxResult) Reset() {
 	*x = CreateSandboxResult{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[40]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3101,7 +3202,7 @@ func (x *CreateSandboxResult) String() string {
 func (*CreateSandboxResult) ProtoMessage() {}
 
 func (x *CreateSandboxResult) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[40]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3114,7 +3215,7 @@ func (x *CreateSandboxResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSandboxResult.ProtoReflect.Descriptor instead.
 func (*CreateSandboxResult) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{40}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *CreateSandboxResult) GetSandbox() *SandboxStateEntry {
@@ -3133,7 +3234,7 @@ type SandboxCommandResult struct {
 
 func (x *SandboxCommandResult) Reset() {
 	*x = SandboxCommandResult{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[41]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3145,7 +3246,7 @@ func (x *SandboxCommandResult) String() string {
 func (*SandboxCommandResult) ProtoMessage() {}
 
 func (x *SandboxCommandResult) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[41]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3158,7 +3259,7 @@ func (x *SandboxCommandResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SandboxCommandResult.ProtoReflect.Descriptor instead.
 func (*SandboxCommandResult) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{41}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *SandboxCommandResult) GetSandbox() *SandboxStateEntry {
@@ -3177,7 +3278,7 @@ type CreateSnapshotResult struct {
 
 func (x *CreateSnapshotResult) Reset() {
 	*x = CreateSnapshotResult{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[42]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3189,7 +3290,7 @@ func (x *CreateSnapshotResult) String() string {
 func (*CreateSnapshotResult) ProtoMessage() {}
 
 func (x *CreateSnapshotResult) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[42]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3202,7 +3303,7 @@ func (x *CreateSnapshotResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSnapshotResult.ProtoReflect.Descriptor instead.
 func (*CreateSnapshotResult) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{42}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *CreateSnapshotResult) GetSnapshot() *SnapshotStateEntry {
@@ -3222,7 +3323,7 @@ type ExportSnapshotResult struct {
 
 func (x *ExportSnapshotResult) Reset() {
 	*x = ExportSnapshotResult{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[43]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3234,7 +3335,7 @@ func (x *ExportSnapshotResult) String() string {
 func (*ExportSnapshotResult) ProtoMessage() {}
 
 func (x *ExportSnapshotResult) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[43]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3247,7 +3348,7 @@ func (x *ExportSnapshotResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportSnapshotResult.ProtoReflect.Descriptor instead.
 func (*ExportSnapshotResult) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{43}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ExportSnapshotResult) GetParts() []*SnapshotPart {
@@ -3273,7 +3374,7 @@ type ImportSnapshotResult struct {
 
 func (x *ImportSnapshotResult) Reset() {
 	*x = ImportSnapshotResult{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[44]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3285,7 +3386,7 @@ func (x *ImportSnapshotResult) String() string {
 func (*ImportSnapshotResult) ProtoMessage() {}
 
 func (x *ImportSnapshotResult) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[44]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3298,7 +3399,7 @@ func (x *ImportSnapshotResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportSnapshotResult.ProtoReflect.Descriptor instead.
 func (*ImportSnapshotResult) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{44}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ImportSnapshotResult) GetSnapshot() *SnapshotStateEntry {
@@ -3319,7 +3420,7 @@ type FenceResumeResult struct {
 
 func (x *FenceResumeResult) Reset() {
 	*x = FenceResumeResult{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[45]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3331,7 +3432,7 @@ func (x *FenceResumeResult) String() string {
 func (*FenceResumeResult) ProtoMessage() {}
 
 func (x *FenceResumeResult) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[45]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3344,7 +3445,7 @@ func (x *FenceResumeResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FenceResumeResult.ProtoReflect.Descriptor instead.
 func (*FenceResumeResult) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{45}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *FenceResumeResult) GetResumeCommandId() string {
@@ -3381,7 +3482,7 @@ type AgentCommandResult struct {
 
 func (x *AgentCommandResult) Reset() {
 	*x = AgentCommandResult{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[46]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3393,7 +3494,7 @@ func (x *AgentCommandResult) String() string {
 func (*AgentCommandResult) ProtoMessage() {}
 
 func (x *AgentCommandResult) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[46]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3406,7 +3507,7 @@ func (x *AgentCommandResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentCommandResult.ProtoReflect.Descriptor instead.
 func (*AgentCommandResult) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{46}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *AgentCommandResult) GetCommandId() string {
@@ -3539,7 +3640,7 @@ type AgentConfiguration struct {
 
 func (x *AgentConfiguration) Reset() {
 	*x = AgentConfiguration{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[47]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3551,7 +3652,7 @@ func (x *AgentConfiguration) String() string {
 func (*AgentConfiguration) ProtoMessage() {}
 
 func (x *AgentConfiguration) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[47]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3564,7 +3665,7 @@ func (x *AgentConfiguration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentConfiguration.ProtoReflect.Descriptor instead.
 func (*AgentConfiguration) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{47}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *AgentConfiguration) GetStunUrls() []string {
@@ -3604,7 +3705,7 @@ type SignalingOffer struct {
 
 func (x *SignalingOffer) Reset() {
 	*x = SignalingOffer{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[48]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3616,7 +3717,7 @@ func (x *SignalingOffer) String() string {
 func (*SignalingOffer) ProtoMessage() {}
 
 func (x *SignalingOffer) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[48]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3629,7 +3730,7 @@ func (x *SignalingOffer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalingOffer.ProtoReflect.Descriptor instead.
 func (*SignalingOffer) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{48}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *SignalingOffer) GetSessionId() string {
@@ -3686,7 +3787,7 @@ type SignalingAnswer struct {
 
 func (x *SignalingAnswer) Reset() {
 	*x = SignalingAnswer{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[49]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3698,7 +3799,7 @@ func (x *SignalingAnswer) String() string {
 func (*SignalingAnswer) ProtoMessage() {}
 
 func (x *SignalingAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[49]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3711,7 +3812,7 @@ func (x *SignalingAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalingAnswer.ProtoReflect.Descriptor instead.
 func (*SignalingAnswer) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{49}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *SignalingAnswer) GetSessionId() string {
@@ -3748,7 +3849,7 @@ type SignalingMessage struct {
 
 func (x *SignalingMessage) Reset() {
 	*x = SignalingMessage{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[50]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3760,7 +3861,7 @@ func (x *SignalingMessage) String() string {
 func (*SignalingMessage) ProtoMessage() {}
 
 func (x *SignalingMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[50]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3773,7 +3874,7 @@ func (x *SignalingMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalingMessage.ProtoReflect.Descriptor instead.
 func (*SignalingMessage) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{50}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *SignalingMessage) GetMessage() isSignalingMessage_Message {
@@ -3831,7 +3932,7 @@ type SessionRevocation struct {
 
 func (x *SessionRevocation) Reset() {
 	*x = SessionRevocation{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[51]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3843,7 +3944,7 @@ func (x *SessionRevocation) String() string {
 func (*SessionRevocation) ProtoMessage() {}
 
 func (x *SessionRevocation) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[51]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3856,7 +3957,7 @@ func (x *SessionRevocation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionRevocation.ProtoReflect.Descriptor instead.
 func (*SessionRevocation) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{51}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *SessionRevocation) GetRevocationId() string {
@@ -3916,7 +4017,7 @@ type RevocationAck struct {
 
 func (x *RevocationAck) Reset() {
 	*x = RevocationAck{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[52]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3928,7 +4029,7 @@ func (x *RevocationAck) String() string {
 func (*RevocationAck) ProtoMessage() {}
 
 func (x *RevocationAck) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[52]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3941,7 +4042,7 @@ func (x *RevocationAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevocationAck.ProtoReflect.Descriptor instead.
 func (*RevocationAck) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{52}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *RevocationAck) GetRevocationId() string {
@@ -3963,7 +4064,7 @@ type SignedUrlRequest struct {
 
 func (x *SignedUrlRequest) Reset() {
 	*x = SignedUrlRequest{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[53]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3975,7 +4076,7 @@ func (x *SignedUrlRequest) String() string {
 func (*SignedUrlRequest) ProtoMessage() {}
 
 func (x *SignedUrlRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[53]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3988,7 +4089,7 @@ func (x *SignedUrlRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedUrlRequest.ProtoReflect.Descriptor instead.
 func (*SignedUrlRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{53}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *SignedUrlRequest) GetRequestId() string {
@@ -4031,7 +4132,7 @@ type SignedPartUrl struct {
 
 func (x *SignedPartUrl) Reset() {
 	*x = SignedPartUrl{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[54]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4043,7 +4144,7 @@ func (x *SignedPartUrl) String() string {
 func (*SignedPartUrl) ProtoMessage() {}
 
 func (x *SignedPartUrl) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[54]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4056,7 +4157,7 @@ func (x *SignedPartUrl) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedPartUrl.ProtoReflect.Descriptor instead.
 func (*SignedPartUrl) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{54}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *SignedPartUrl) GetPartNumber() int32 {
@@ -4095,7 +4196,7 @@ type SignedUrlGrant struct {
 
 func (x *SignedUrlGrant) Reset() {
 	*x = SignedUrlGrant{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[55]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4107,7 +4208,7 @@ func (x *SignedUrlGrant) String() string {
 func (*SignedUrlGrant) ProtoMessage() {}
 
 func (x *SignedUrlGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[55]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4120,7 +4221,7 @@ func (x *SignedUrlGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedUrlGrant.ProtoReflect.Descriptor instead.
 func (*SignedUrlGrant) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{55}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *SignedUrlGrant) GetRequestId() string {
@@ -4180,7 +4281,7 @@ type RelayGrant struct {
 
 func (x *RelayGrant) Reset() {
 	*x = RelayGrant{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[56]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4192,7 +4293,7 @@ func (x *RelayGrant) String() string {
 func (*RelayGrant) ProtoMessage() {}
 
 func (x *RelayGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[56]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4205,7 +4306,7 @@ func (x *RelayGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelayGrant.ProtoReflect.Descriptor instead.
 func (*RelayGrant) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{56}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *RelayGrant) GetGrantId() string {
@@ -4297,7 +4398,7 @@ type RelayGrantAck struct {
 
 func (x *RelayGrantAck) Reset() {
 	*x = RelayGrantAck{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[57]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4309,7 +4410,7 @@ func (x *RelayGrantAck) String() string {
 func (*RelayGrantAck) ProtoMessage() {}
 
 func (x *RelayGrantAck) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[57]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4322,7 +4423,7 @@ func (x *RelayGrantAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelayGrantAck.ProtoReflect.Descriptor instead.
 func (*RelayGrantAck) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{57}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *RelayGrantAck) GetGrantId() string {
@@ -4355,7 +4456,7 @@ type RelayGrantRelease struct {
 
 func (x *RelayGrantRelease) Reset() {
 	*x = RelayGrantRelease{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[58]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4367,7 +4468,7 @@ func (x *RelayGrantRelease) String() string {
 func (*RelayGrantRelease) ProtoMessage() {}
 
 func (x *RelayGrantRelease) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[58]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4380,7 +4481,7 @@ func (x *RelayGrantRelease) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelayGrantRelease.ProtoReflect.Descriptor instead.
 func (*RelayGrantRelease) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{58}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *RelayGrantRelease) GetGrantId() string {
@@ -4404,7 +4505,7 @@ type StartEnrollmentRequest struct {
 
 func (x *StartEnrollmentRequest) Reset() {
 	*x = StartEnrollmentRequest{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[59]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4416,7 +4517,7 @@ func (x *StartEnrollmentRequest) String() string {
 func (*StartEnrollmentRequest) ProtoMessage() {}
 
 func (x *StartEnrollmentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[59]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4429,7 +4530,7 @@ func (x *StartEnrollmentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartEnrollmentRequest.ProtoReflect.Descriptor instead.
 func (*StartEnrollmentRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{59}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *StartEnrollmentRequest) GetPublicKey() []byte {
@@ -4486,7 +4587,7 @@ type StartEnrollmentResponse struct {
 
 func (x *StartEnrollmentResponse) Reset() {
 	*x = StartEnrollmentResponse{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[60]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4498,7 +4599,7 @@ func (x *StartEnrollmentResponse) String() string {
 func (*StartEnrollmentResponse) ProtoMessage() {}
 
 func (x *StartEnrollmentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[60]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4511,7 +4612,7 @@ func (x *StartEnrollmentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartEnrollmentResponse.ProtoReflect.Descriptor instead.
 func (*StartEnrollmentResponse) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{60}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *StartEnrollmentResponse) GetLinkCode() string {
@@ -4545,7 +4646,7 @@ type PollEnrollmentRequest struct {
 
 func (x *PollEnrollmentRequest) Reset() {
 	*x = PollEnrollmentRequest{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[61]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4557,7 +4658,7 @@ func (x *PollEnrollmentRequest) String() string {
 func (*PollEnrollmentRequest) ProtoMessage() {}
 
 func (x *PollEnrollmentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[61]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4570,7 +4671,7 @@ func (x *PollEnrollmentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PollEnrollmentRequest.ProtoReflect.Descriptor instead.
 func (*PollEnrollmentRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{61}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *PollEnrollmentRequest) GetLinkCode() string {
@@ -4597,7 +4698,7 @@ type PollEnrollmentResponse struct {
 
 func (x *PollEnrollmentResponse) Reset() {
 	*x = PollEnrollmentResponse{}
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[62]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4609,7 +4710,7 @@ func (x *PollEnrollmentResponse) String() string {
 func (*PollEnrollmentResponse) ProtoMessage() {}
 
 func (x *PollEnrollmentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[62]
+	mi := &file_delino_ownsand_v1_agent_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4622,7 +4723,7 @@ func (x *PollEnrollmentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PollEnrollmentResponse.ProtoReflect.Descriptor instead.
 func (*PollEnrollmentResponse) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{62}
+	return file_delino_ownsand_v1_agent_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *PollEnrollmentResponse) GetOrganizationId() string {
@@ -4718,7 +4819,7 @@ const file_delino_ownsand_v1_agent_proto_rawDesc = "" +
 	"\thost_load\x18\x04 \x01(\v2\x1b.delino.ownsand.v1.HostLoadR\bhostLoad\x12&\n" +
 	"\x0fnew_work_paused\x18\x05 \x01(\bR\rnewWorkPaused\"*\n" +
 	"\fHeartbeatAck\x12\x1a\n" +
-	"\bsequence\x18\x01 \x01(\x04R\bsequence\"\xaf\x03\n" +
+	"\bsequence\x18\x01 \x01(\x04R\bsequence\"\xe1\x03\n" +
 	"\x10CapabilityReport\x122\n" +
 	"\ahost_os\x18\x01 \x01(\x0e2\x19.delino.ownsand.v1.HostOsR\x06hostOs\x12+\n" +
 	"\x04arch\x18\x02 \x01(\x0e2\x17.delino.ownsand.v1.ArchR\x04arch\x12#\n" +
@@ -4727,7 +4828,8 @@ const file_delino_ownsand_v1_agent_proto_rawDesc = "" +
 	"\x16resume_fence_supported\x18\x05 \x01(\bR\x14resumeFenceSupported\x122\n" +
 	"\x15pause_fence_supported\x18\x06 \x01(\bR\x13pauseFenceSupported\x128\n" +
 	"\thost_load\x18\a \x01(\v2\x1b.delino.ownsand.v1.HostLoadR\bhostLoad\x12&\n" +
-	"\x0fnew_work_paused\x18\b \x01(\bR\rnewWorkPaused\"\xa6\x03\n" +
+	"\x0fnew_work_paused\x18\b \x01(\bR\rnewWorkPaused\x120\n" +
+	"\x14warm_claim_supported\x18\t \x01(\bR\x12warmClaimSupported\"\xa6\x03\n" +
 	"\x11SandboxStateEntry\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x125\n" +
@@ -4779,7 +4881,7 @@ const file_delino_ownsand_v1_agent_proto_rawDesc = "" +
 	"\bStateAck\x12F\n" +
 	"\fstate_report\x18\x01 \x01(\v2!.delino.ownsand.v1.StateReportAckH\x00R\vstateReport\x12L\n" +
 	"\x0esandbox_update\x18\x02 \x01(\v2#.delino.ownsand.v1.SandboxUpdateAckH\x00R\rsandboxUpdateB\x05\n" +
-	"\x03ack\"\x8e\b\n" +
+	"\x03ack\"\xea\b\n" +
 	"\fAgentCommand\x12\x1d\n" +
 	"\n" +
 	"command_id\x18\x01 \x01(\tR\tcommandId\x12P\n" +
@@ -4795,7 +4897,8 @@ const file_delino_ownsand_v1_agent_proto_rawDesc = "" +
 	" \x01(\v2%.delino.ownsand.v1.UpdateAgentCommandH\x00R\vupdateAgent\x12S\n" +
 	"\x0fdelete_snapshot\x18\v \x01(\v2(.delino.ownsand.v1.DeleteSnapshotCommandH\x00R\x0edeleteSnapshot\x12c\n" +
 	"\x15withdraw_agent_update\x18\f \x01(\v2-.delino.ownsand.v1.WithdrawAgentUpdateCommandH\x00R\x13withdrawAgentUpdate\x12J\n" +
-	"\ffence_resume\x18\r \x01(\v2%.delino.ownsand.v1.FenceResumeCommandH\x00R\vfenceResumeB\t\n" +
+	"\ffence_resume\x18\r \x01(\v2%.delino.ownsand.v1.FenceResumeCommandH\x00R\vfenceResume\x12Z\n" +
+	"\x12claim_warm_sandbox\x18\x0e \x01(\v2*.delino.ownsand.v1.ClaimWarmSandboxCommandH\x00R\x10claimWarmSandboxB\t\n" +
 	"\acommand\"\xac\x05\n" +
 	"\x14CreateSandboxCommand\x12\x1d\n" +
 	"\n" +
@@ -4815,7 +4918,15 @@ const file_delino_ownsand_v1_agent_proto_rawDesc = "" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\vmaxDeadline\x127\n" +
 	"\x06limits\x18\v \x01(\v2\x1f.delino.ownsand.v1.DeviceLimitsR\x06limits\x124\n" +
 	"\x16memory_restore_allowed\x18\f \x01(\bR\x14memoryRestoreAllowedB\b\n" +
-	"\x06source\"y\n" +
+	"\x06source\"\xb0\x02\n" +
+	"\x17ClaimWarmSandboxCommand\x12\x1d\n" +
+	"\n" +
+	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12O\n" +
+	"\x11expected_revision\x18\x02 \x01(\v2\".delino.ownsand.v1.SandboxRevisionR\x10expectedRevision\x12;\n" +
+	"\vcreate_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"createTime\x124\n" +
+	"\bidle_ttl\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\aidleTtl\x122\n" +
+	"\amax_ttl\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\x06maxTtl\"y\n" +
 	"\x14DeleteSandboxCommand\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12B\n" +
@@ -5003,7 +5114,7 @@ func file_delino_ownsand_v1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_delino_ownsand_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_delino_ownsand_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 63)
+var file_delino_ownsand_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 64)
 var file_delino_ownsand_v1_agent_proto_goTypes = []any{
 	(SignedUrlOperation)(0),            // 0: delino.ownsand.v1.SignedUrlOperation
 	(*EnrollRequest)(nil),              // 1: delino.ownsand.v1.EnrollRequest
@@ -5034,69 +5145,70 @@ var file_delino_ownsand_v1_agent_proto_goTypes = []any{
 	(*StateAck)(nil),                   // 26: delino.ownsand.v1.StateAck
 	(*AgentCommand)(nil),               // 27: delino.ownsand.v1.AgentCommand
 	(*CreateSandboxCommand)(nil),       // 28: delino.ownsand.v1.CreateSandboxCommand
-	(*DeleteSandboxCommand)(nil),       // 29: delino.ownsand.v1.DeleteSandboxCommand
-	(*PauseSandboxCommand)(nil),        // 30: delino.ownsand.v1.PauseSandboxCommand
-	(*ResumeSandboxCommand)(nil),       // 31: delino.ownsand.v1.ResumeSandboxCommand
-	(*FenceResumeCommand)(nil),         // 32: delino.ownsand.v1.FenceResumeCommand
-	(*CreateSnapshotCommand)(nil),      // 33: delino.ownsand.v1.CreateSnapshotCommand
-	(*SnapshotPart)(nil),               // 34: delino.ownsand.v1.SnapshotPart
-	(*ExportSnapshotCommand)(nil),      // 35: delino.ownsand.v1.ExportSnapshotCommand
-	(*ImportSnapshotCommand)(nil),      // 36: delino.ownsand.v1.ImportSnapshotCommand
-	(*DeleteSnapshotCommand)(nil),      // 37: delino.ownsand.v1.DeleteSnapshotCommand
-	(*CleanUpCommand)(nil),             // 38: delino.ownsand.v1.CleanUpCommand
-	(*UpdateAgentCommand)(nil),         // 39: delino.ownsand.v1.UpdateAgentCommand
-	(*WithdrawAgentUpdateCommand)(nil), // 40: delino.ownsand.v1.WithdrawAgentUpdateCommand
-	(*CreateSandboxResult)(nil),        // 41: delino.ownsand.v1.CreateSandboxResult
-	(*SandboxCommandResult)(nil),       // 42: delino.ownsand.v1.SandboxCommandResult
-	(*CreateSnapshotResult)(nil),       // 43: delino.ownsand.v1.CreateSnapshotResult
-	(*ExportSnapshotResult)(nil),       // 44: delino.ownsand.v1.ExportSnapshotResult
-	(*ImportSnapshotResult)(nil),       // 45: delino.ownsand.v1.ImportSnapshotResult
-	(*FenceResumeResult)(nil),          // 46: delino.ownsand.v1.FenceResumeResult
-	(*AgentCommandResult)(nil),         // 47: delino.ownsand.v1.AgentCommandResult
-	(*AgentConfiguration)(nil),         // 48: delino.ownsand.v1.AgentConfiguration
-	(*SignalingOffer)(nil),             // 49: delino.ownsand.v1.SignalingOffer
-	(*SignalingAnswer)(nil),            // 50: delino.ownsand.v1.SignalingAnswer
-	(*SignalingMessage)(nil),           // 51: delino.ownsand.v1.SignalingMessage
-	(*SessionRevocation)(nil),          // 52: delino.ownsand.v1.SessionRevocation
-	(*RevocationAck)(nil),              // 53: delino.ownsand.v1.RevocationAck
-	(*SignedUrlRequest)(nil),           // 54: delino.ownsand.v1.SignedUrlRequest
-	(*SignedPartUrl)(nil),              // 55: delino.ownsand.v1.SignedPartUrl
-	(*SignedUrlGrant)(nil),             // 56: delino.ownsand.v1.SignedUrlGrant
-	(*RelayGrant)(nil),                 // 57: delino.ownsand.v1.RelayGrant
-	(*RelayGrantAck)(nil),              // 58: delino.ownsand.v1.RelayGrantAck
-	(*RelayGrantRelease)(nil),          // 59: delino.ownsand.v1.RelayGrantRelease
-	(*StartEnrollmentRequest)(nil),     // 60: delino.ownsand.v1.StartEnrollmentRequest
-	(*StartEnrollmentResponse)(nil),    // 61: delino.ownsand.v1.StartEnrollmentResponse
-	(*PollEnrollmentRequest)(nil),      // 62: delino.ownsand.v1.PollEnrollmentRequest
-	(*PollEnrollmentResponse)(nil),     // 63: delino.ownsand.v1.PollEnrollmentResponse
-	(HostOs)(0),                        // 64: delino.ownsand.v1.HostOs
-	(Arch)(0),                          // 65: delino.ownsand.v1.Arch
-	(*timestamppb.Timestamp)(nil),      // 66: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),        // 67: google.protobuf.Duration
-	(AgentUpdateState)(0),              // 68: delino.ownsand.v1.AgentUpdateState
-	(*DeviceCapabilities)(nil),         // 69: delino.ownsand.v1.DeviceCapabilities
-	(SandboxState)(0),                  // 70: delino.ownsand.v1.SandboxState
-	(SandboxEndReason)(0),              // 71: delino.ownsand.v1.SandboxEndReason
-	(*SandboxRevision)(nil),            // 72: delino.ownsand.v1.SandboxRevision
-	(SandboxRestorePath)(0),            // 73: delino.ownsand.v1.SandboxRestorePath
-	(SnapshotState)(0),                 // 74: delino.ownsand.v1.SnapshotState
-	(GuestOs)(0),                       // 75: delino.ownsand.v1.GuestOs
-	(*Resources)(nil),                  // 76: delino.ownsand.v1.Resources
-	(NetworkMode)(0),                   // 77: delino.ownsand.v1.NetworkMode
-	(BaseImage)(0),                     // 78: delino.ownsand.v1.BaseImage
-	(*DeviceLimits)(nil),               // 79: delino.ownsand.v1.DeviceLimits
-	(*ErrorDetail)(nil),                // 80: delino.ownsand.v1.ErrorDetail
-	(*Principal)(nil),                  // 81: delino.ownsand.v1.Principal
-	(RelayOperationKind)(0),            // 82: delino.ownsand.v1.RelayOperationKind
-	(RelayGrantResult)(0),              // 83: delino.ownsand.v1.RelayGrantResult
+	(*ClaimWarmSandboxCommand)(nil),    // 29: delino.ownsand.v1.ClaimWarmSandboxCommand
+	(*DeleteSandboxCommand)(nil),       // 30: delino.ownsand.v1.DeleteSandboxCommand
+	(*PauseSandboxCommand)(nil),        // 31: delino.ownsand.v1.PauseSandboxCommand
+	(*ResumeSandboxCommand)(nil),       // 32: delino.ownsand.v1.ResumeSandboxCommand
+	(*FenceResumeCommand)(nil),         // 33: delino.ownsand.v1.FenceResumeCommand
+	(*CreateSnapshotCommand)(nil),      // 34: delino.ownsand.v1.CreateSnapshotCommand
+	(*SnapshotPart)(nil),               // 35: delino.ownsand.v1.SnapshotPart
+	(*ExportSnapshotCommand)(nil),      // 36: delino.ownsand.v1.ExportSnapshotCommand
+	(*ImportSnapshotCommand)(nil),      // 37: delino.ownsand.v1.ImportSnapshotCommand
+	(*DeleteSnapshotCommand)(nil),      // 38: delino.ownsand.v1.DeleteSnapshotCommand
+	(*CleanUpCommand)(nil),             // 39: delino.ownsand.v1.CleanUpCommand
+	(*UpdateAgentCommand)(nil),         // 40: delino.ownsand.v1.UpdateAgentCommand
+	(*WithdrawAgentUpdateCommand)(nil), // 41: delino.ownsand.v1.WithdrawAgentUpdateCommand
+	(*CreateSandboxResult)(nil),        // 42: delino.ownsand.v1.CreateSandboxResult
+	(*SandboxCommandResult)(nil),       // 43: delino.ownsand.v1.SandboxCommandResult
+	(*CreateSnapshotResult)(nil),       // 44: delino.ownsand.v1.CreateSnapshotResult
+	(*ExportSnapshotResult)(nil),       // 45: delino.ownsand.v1.ExportSnapshotResult
+	(*ImportSnapshotResult)(nil),       // 46: delino.ownsand.v1.ImportSnapshotResult
+	(*FenceResumeResult)(nil),          // 47: delino.ownsand.v1.FenceResumeResult
+	(*AgentCommandResult)(nil),         // 48: delino.ownsand.v1.AgentCommandResult
+	(*AgentConfiguration)(nil),         // 49: delino.ownsand.v1.AgentConfiguration
+	(*SignalingOffer)(nil),             // 50: delino.ownsand.v1.SignalingOffer
+	(*SignalingAnswer)(nil),            // 51: delino.ownsand.v1.SignalingAnswer
+	(*SignalingMessage)(nil),           // 52: delino.ownsand.v1.SignalingMessage
+	(*SessionRevocation)(nil),          // 53: delino.ownsand.v1.SessionRevocation
+	(*RevocationAck)(nil),              // 54: delino.ownsand.v1.RevocationAck
+	(*SignedUrlRequest)(nil),           // 55: delino.ownsand.v1.SignedUrlRequest
+	(*SignedPartUrl)(nil),              // 56: delino.ownsand.v1.SignedPartUrl
+	(*SignedUrlGrant)(nil),             // 57: delino.ownsand.v1.SignedUrlGrant
+	(*RelayGrant)(nil),                 // 58: delino.ownsand.v1.RelayGrant
+	(*RelayGrantAck)(nil),              // 59: delino.ownsand.v1.RelayGrantAck
+	(*RelayGrantRelease)(nil),          // 60: delino.ownsand.v1.RelayGrantRelease
+	(*StartEnrollmentRequest)(nil),     // 61: delino.ownsand.v1.StartEnrollmentRequest
+	(*StartEnrollmentResponse)(nil),    // 62: delino.ownsand.v1.StartEnrollmentResponse
+	(*PollEnrollmentRequest)(nil),      // 63: delino.ownsand.v1.PollEnrollmentRequest
+	(*PollEnrollmentResponse)(nil),     // 64: delino.ownsand.v1.PollEnrollmentResponse
+	(HostOs)(0),                        // 65: delino.ownsand.v1.HostOs
+	(Arch)(0),                          // 66: delino.ownsand.v1.Arch
+	(*timestamppb.Timestamp)(nil),      // 67: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),        // 68: google.protobuf.Duration
+	(AgentUpdateState)(0),              // 69: delino.ownsand.v1.AgentUpdateState
+	(*DeviceCapabilities)(nil),         // 70: delino.ownsand.v1.DeviceCapabilities
+	(SandboxState)(0),                  // 71: delino.ownsand.v1.SandboxState
+	(SandboxEndReason)(0),              // 72: delino.ownsand.v1.SandboxEndReason
+	(*SandboxRevision)(nil),            // 73: delino.ownsand.v1.SandboxRevision
+	(SandboxRestorePath)(0),            // 74: delino.ownsand.v1.SandboxRestorePath
+	(SnapshotState)(0),                 // 75: delino.ownsand.v1.SnapshotState
+	(GuestOs)(0),                       // 76: delino.ownsand.v1.GuestOs
+	(*Resources)(nil),                  // 77: delino.ownsand.v1.Resources
+	(NetworkMode)(0),                   // 78: delino.ownsand.v1.NetworkMode
+	(BaseImage)(0),                     // 79: delino.ownsand.v1.BaseImage
+	(*DeviceLimits)(nil),               // 80: delino.ownsand.v1.DeviceLimits
+	(*ErrorDetail)(nil),                // 81: delino.ownsand.v1.ErrorDetail
+	(*Principal)(nil),                  // 82: delino.ownsand.v1.Principal
+	(RelayOperationKind)(0),            // 83: delino.ownsand.v1.RelayOperationKind
+	(RelayGrantResult)(0),              // 84: delino.ownsand.v1.RelayGrantResult
 }
 var file_delino_ownsand_v1_agent_proto_depIdxs = []int32{
-	64,  // 0: delino.ownsand.v1.EnrollRequest.host_os:type_name -> delino.ownsand.v1.HostOs
-	65,  // 1: delino.ownsand.v1.EnrollRequest.arch:type_name -> delino.ownsand.v1.Arch
-	66,  // 2: delino.ownsand.v1.CreateChallengeResponse.expire_time:type_name -> google.protobuf.Timestamp
-	66,  // 3: delino.ownsand.v1.DeviceSession.expire_time:type_name -> google.protobuf.Timestamp
-	67,  // 4: delino.ownsand.v1.DeviceSession.expires_in:type_name -> google.protobuf.Duration
-	66,  // 5: delino.ownsand.v1.RemovalNotice.remove_time:type_name -> google.protobuf.Timestamp
+	65,  // 0: delino.ownsand.v1.EnrollRequest.host_os:type_name -> delino.ownsand.v1.HostOs
+	66,  // 1: delino.ownsand.v1.EnrollRequest.arch:type_name -> delino.ownsand.v1.Arch
+	67,  // 2: delino.ownsand.v1.CreateChallengeResponse.expire_time:type_name -> google.protobuf.Timestamp
+	67,  // 3: delino.ownsand.v1.DeviceSession.expire_time:type_name -> google.protobuf.Timestamp
+	68,  // 4: delino.ownsand.v1.DeviceSession.expires_in:type_name -> google.protobuf.Duration
+	67,  // 5: delino.ownsand.v1.RemovalNotice.remove_time:type_name -> google.protobuf.Timestamp
 	6,   // 6: delino.ownsand.v1.AuthenticateResponse.session:type_name -> delino.ownsand.v1.DeviceSession
 	7,   // 7: delino.ownsand.v1.AuthenticateResponse.removal_notice:type_name -> delino.ownsand.v1.RemovalNotice
 	13,  // 8: delino.ownsand.v1.ChannelRequest.envelope:type_name -> delino.ownsand.v1.AgentEnvelope
@@ -5107,119 +5219,124 @@ var file_delino_ownsand_v1_agent_proto_depIdxs = []int32{
 	23,  // 13: delino.ownsand.v1.AgentEnvelope.sandbox_update:type_name -> delino.ownsand.v1.SandboxUpdate
 	26,  // 14: delino.ownsand.v1.AgentEnvelope.state_ack:type_name -> delino.ownsand.v1.StateAck
 	27,  // 15: delino.ownsand.v1.AgentEnvelope.command:type_name -> delino.ownsand.v1.AgentCommand
-	47,  // 16: delino.ownsand.v1.AgentEnvelope.command_result:type_name -> delino.ownsand.v1.AgentCommandResult
-	48,  // 17: delino.ownsand.v1.AgentEnvelope.configuration:type_name -> delino.ownsand.v1.AgentConfiguration
-	51,  // 18: delino.ownsand.v1.AgentEnvelope.signaling:type_name -> delino.ownsand.v1.SignalingMessage
-	52,  // 19: delino.ownsand.v1.AgentEnvelope.session_revocation:type_name -> delino.ownsand.v1.SessionRevocation
-	53,  // 20: delino.ownsand.v1.AgentEnvelope.revocation_ack:type_name -> delino.ownsand.v1.RevocationAck
-	54,  // 21: delino.ownsand.v1.AgentEnvelope.signed_url_request:type_name -> delino.ownsand.v1.SignedUrlRequest
-	56,  // 22: delino.ownsand.v1.AgentEnvelope.signed_url_grant:type_name -> delino.ownsand.v1.SignedUrlGrant
-	57,  // 23: delino.ownsand.v1.AgentEnvelope.relay_grant:type_name -> delino.ownsand.v1.RelayGrant
-	58,  // 24: delino.ownsand.v1.AgentEnvelope.relay_grant_ack:type_name -> delino.ownsand.v1.RelayGrantAck
-	59,  // 25: delino.ownsand.v1.AgentEnvelope.relay_grant_release:type_name -> delino.ownsand.v1.RelayGrantRelease
+	48,  // 16: delino.ownsand.v1.AgentEnvelope.command_result:type_name -> delino.ownsand.v1.AgentCommandResult
+	49,  // 17: delino.ownsand.v1.AgentEnvelope.configuration:type_name -> delino.ownsand.v1.AgentConfiguration
+	52,  // 18: delino.ownsand.v1.AgentEnvelope.signaling:type_name -> delino.ownsand.v1.SignalingMessage
+	53,  // 19: delino.ownsand.v1.AgentEnvelope.session_revocation:type_name -> delino.ownsand.v1.SessionRevocation
+	54,  // 20: delino.ownsand.v1.AgentEnvelope.revocation_ack:type_name -> delino.ownsand.v1.RevocationAck
+	55,  // 21: delino.ownsand.v1.AgentEnvelope.signed_url_request:type_name -> delino.ownsand.v1.SignedUrlRequest
+	57,  // 22: delino.ownsand.v1.AgentEnvelope.signed_url_grant:type_name -> delino.ownsand.v1.SignedUrlGrant
+	58,  // 23: delino.ownsand.v1.AgentEnvelope.relay_grant:type_name -> delino.ownsand.v1.RelayGrant
+	59,  // 24: delino.ownsand.v1.AgentEnvelope.relay_grant_ack:type_name -> delino.ownsand.v1.RelayGrantAck
+	60,  // 25: delino.ownsand.v1.AgentEnvelope.relay_grant_release:type_name -> delino.ownsand.v1.RelayGrantRelease
 	21,  // 26: delino.ownsand.v1.AgentEnvelope.state_report_page:type_name -> delino.ownsand.v1.StateReportPage
-	68,  // 27: delino.ownsand.v1.Heartbeat.update_state:type_name -> delino.ownsand.v1.AgentUpdateState
+	69,  // 27: delino.ownsand.v1.Heartbeat.update_state:type_name -> delino.ownsand.v1.AgentUpdateState
 	14,  // 28: delino.ownsand.v1.Heartbeat.host_load:type_name -> delino.ownsand.v1.HostLoad
-	64,  // 29: delino.ownsand.v1.CapabilityReport.host_os:type_name -> delino.ownsand.v1.HostOs
-	65,  // 30: delino.ownsand.v1.CapabilityReport.arch:type_name -> delino.ownsand.v1.Arch
-	69,  // 31: delino.ownsand.v1.CapabilityReport.capabilities:type_name -> delino.ownsand.v1.DeviceCapabilities
+	65,  // 29: delino.ownsand.v1.CapabilityReport.host_os:type_name -> delino.ownsand.v1.HostOs
+	66,  // 30: delino.ownsand.v1.CapabilityReport.arch:type_name -> delino.ownsand.v1.Arch
+	70,  // 31: delino.ownsand.v1.CapabilityReport.capabilities:type_name -> delino.ownsand.v1.DeviceCapabilities
 	14,  // 32: delino.ownsand.v1.CapabilityReport.host_load:type_name -> delino.ownsand.v1.HostLoad
-	70,  // 33: delino.ownsand.v1.SandboxStateEntry.state:type_name -> delino.ownsand.v1.SandboxState
-	71,  // 34: delino.ownsand.v1.SandboxStateEntry.end_reason:type_name -> delino.ownsand.v1.SandboxEndReason
-	66,  // 35: delino.ownsand.v1.SandboxStateEntry.idle_deadline:type_name -> google.protobuf.Timestamp
-	72,  // 36: delino.ownsand.v1.SandboxStateEntry.revision:type_name -> delino.ownsand.v1.SandboxRevision
-	73,  // 37: delino.ownsand.v1.SandboxStateEntry.restore_path:type_name -> delino.ownsand.v1.SandboxRestorePath
-	74,  // 38: delino.ownsand.v1.SnapshotStateEntry.state:type_name -> delino.ownsand.v1.SnapshotState
-	75,  // 39: delino.ownsand.v1.SnapshotStateEntry.guest_os:type_name -> delino.ownsand.v1.GuestOs
-	76,  // 40: delino.ownsand.v1.SnapshotStateEntry.resources:type_name -> delino.ownsand.v1.Resources
-	77,  // 41: delino.ownsand.v1.SnapshotStateEntry.network_mode:type_name -> delino.ownsand.v1.NetworkMode
+	71,  // 33: delino.ownsand.v1.SandboxStateEntry.state:type_name -> delino.ownsand.v1.SandboxState
+	72,  // 34: delino.ownsand.v1.SandboxStateEntry.end_reason:type_name -> delino.ownsand.v1.SandboxEndReason
+	67,  // 35: delino.ownsand.v1.SandboxStateEntry.idle_deadline:type_name -> google.protobuf.Timestamp
+	73,  // 36: delino.ownsand.v1.SandboxStateEntry.revision:type_name -> delino.ownsand.v1.SandboxRevision
+	74,  // 37: delino.ownsand.v1.SandboxStateEntry.restore_path:type_name -> delino.ownsand.v1.SandboxRestorePath
+	75,  // 38: delino.ownsand.v1.SnapshotStateEntry.state:type_name -> delino.ownsand.v1.SnapshotState
+	76,  // 39: delino.ownsand.v1.SnapshotStateEntry.guest_os:type_name -> delino.ownsand.v1.GuestOs
+	77,  // 40: delino.ownsand.v1.SnapshotStateEntry.resources:type_name -> delino.ownsand.v1.Resources
+	78,  // 41: delino.ownsand.v1.SnapshotStateEntry.network_mode:type_name -> delino.ownsand.v1.NetworkMode
 	18,  // 42: delino.ownsand.v1.StateReport.sandboxes:type_name -> delino.ownsand.v1.SandboxStateEntry
 	19,  // 43: delino.ownsand.v1.StateReport.snapshots:type_name -> delino.ownsand.v1.SnapshotStateEntry
-	78,  // 44: delino.ownsand.v1.StateReport.built_base_images:type_name -> delino.ownsand.v1.BaseImage
+	79,  // 44: delino.ownsand.v1.StateReport.built_base_images:type_name -> delino.ownsand.v1.BaseImage
 	20,  // 45: delino.ownsand.v1.StateReportPage.report:type_name -> delino.ownsand.v1.StateReport
 	18,  // 46: delino.ownsand.v1.SandboxUpdate.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
 	25,  // 47: delino.ownsand.v1.StateReportAck.sandboxes:type_name -> delino.ownsand.v1.SandboxUpdateAck
-	72,  // 48: delino.ownsand.v1.SandboxUpdateAck.revision:type_name -> delino.ownsand.v1.SandboxRevision
+	73,  // 48: delino.ownsand.v1.SandboxUpdateAck.revision:type_name -> delino.ownsand.v1.SandboxRevision
 	24,  // 49: delino.ownsand.v1.StateAck.state_report:type_name -> delino.ownsand.v1.StateReportAck
 	25,  // 50: delino.ownsand.v1.StateAck.sandbox_update:type_name -> delino.ownsand.v1.SandboxUpdateAck
 	28,  // 51: delino.ownsand.v1.AgentCommand.create_sandbox:type_name -> delino.ownsand.v1.CreateSandboxCommand
-	29,  // 52: delino.ownsand.v1.AgentCommand.delete_sandbox:type_name -> delino.ownsand.v1.DeleteSandboxCommand
-	30,  // 53: delino.ownsand.v1.AgentCommand.pause_sandbox:type_name -> delino.ownsand.v1.PauseSandboxCommand
-	31,  // 54: delino.ownsand.v1.AgentCommand.resume_sandbox:type_name -> delino.ownsand.v1.ResumeSandboxCommand
-	33,  // 55: delino.ownsand.v1.AgentCommand.create_snapshot:type_name -> delino.ownsand.v1.CreateSnapshotCommand
-	35,  // 56: delino.ownsand.v1.AgentCommand.export_snapshot:type_name -> delino.ownsand.v1.ExportSnapshotCommand
-	36,  // 57: delino.ownsand.v1.AgentCommand.import_snapshot:type_name -> delino.ownsand.v1.ImportSnapshotCommand
-	38,  // 58: delino.ownsand.v1.AgentCommand.clean_up:type_name -> delino.ownsand.v1.CleanUpCommand
-	39,  // 59: delino.ownsand.v1.AgentCommand.update_agent:type_name -> delino.ownsand.v1.UpdateAgentCommand
-	37,  // 60: delino.ownsand.v1.AgentCommand.delete_snapshot:type_name -> delino.ownsand.v1.DeleteSnapshotCommand
-	40,  // 61: delino.ownsand.v1.AgentCommand.withdraw_agent_update:type_name -> delino.ownsand.v1.WithdrawAgentUpdateCommand
-	32,  // 62: delino.ownsand.v1.AgentCommand.fence_resume:type_name -> delino.ownsand.v1.FenceResumeCommand
-	78,  // 63: delino.ownsand.v1.CreateSandboxCommand.base_image:type_name -> delino.ownsand.v1.BaseImage
-	76,  // 64: delino.ownsand.v1.CreateSandboxCommand.resources:type_name -> delino.ownsand.v1.Resources
-	77,  // 65: delino.ownsand.v1.CreateSandboxCommand.network_mode:type_name -> delino.ownsand.v1.NetworkMode
-	75,  // 66: delino.ownsand.v1.CreateSandboxCommand.guest_os:type_name -> delino.ownsand.v1.GuestOs
-	67,  // 67: delino.ownsand.v1.CreateSandboxCommand.idle_ttl:type_name -> google.protobuf.Duration
-	67,  // 68: delino.ownsand.v1.CreateSandboxCommand.max_ttl:type_name -> google.protobuf.Duration
-	66,  // 69: delino.ownsand.v1.CreateSandboxCommand.create_time:type_name -> google.protobuf.Timestamp
-	66,  // 70: delino.ownsand.v1.CreateSandboxCommand.max_deadline:type_name -> google.protobuf.Timestamp
-	79,  // 71: delino.ownsand.v1.CreateSandboxCommand.limits:type_name -> delino.ownsand.v1.DeviceLimits
-	71,  // 72: delino.ownsand.v1.DeleteSandboxCommand.end_reason:type_name -> delino.ownsand.v1.SandboxEndReason
-	19,  // 73: delino.ownsand.v1.ImportSnapshotCommand.snapshot:type_name -> delino.ownsand.v1.SnapshotStateEntry
-	34,  // 74: delino.ownsand.v1.ImportSnapshotCommand.parts:type_name -> delino.ownsand.v1.SnapshotPart
-	18,  // 75: delino.ownsand.v1.CreateSandboxResult.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
-	18,  // 76: delino.ownsand.v1.SandboxCommandResult.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
-	19,  // 77: delino.ownsand.v1.CreateSnapshotResult.snapshot:type_name -> delino.ownsand.v1.SnapshotStateEntry
-	34,  // 78: delino.ownsand.v1.ExportSnapshotResult.parts:type_name -> delino.ownsand.v1.SnapshotPart
-	19,  // 79: delino.ownsand.v1.ImportSnapshotResult.snapshot:type_name -> delino.ownsand.v1.SnapshotStateEntry
-	18,  // 80: delino.ownsand.v1.FenceResumeResult.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
-	80,  // 81: delino.ownsand.v1.AgentCommandResult.error:type_name -> delino.ownsand.v1.ErrorDetail
-	41,  // 82: delino.ownsand.v1.AgentCommandResult.create_sandbox:type_name -> delino.ownsand.v1.CreateSandboxResult
-	42,  // 83: delino.ownsand.v1.AgentCommandResult.sandbox:type_name -> delino.ownsand.v1.SandboxCommandResult
-	43,  // 84: delino.ownsand.v1.AgentCommandResult.create_snapshot:type_name -> delino.ownsand.v1.CreateSnapshotResult
-	44,  // 85: delino.ownsand.v1.AgentCommandResult.export_snapshot:type_name -> delino.ownsand.v1.ExportSnapshotResult
-	45,  // 86: delino.ownsand.v1.AgentCommandResult.import_snapshot:type_name -> delino.ownsand.v1.ImportSnapshotResult
-	46,  // 87: delino.ownsand.v1.AgentCommandResult.fence_resume:type_name -> delino.ownsand.v1.FenceResumeResult
-	79,  // 88: delino.ownsand.v1.AgentConfiguration.limits:type_name -> delino.ownsand.v1.DeviceLimits
-	22,  // 89: delino.ownsand.v1.AgentConfiguration.state_report_paging:type_name -> delino.ownsand.v1.StateReportPaging
-	81,  // 90: delino.ownsand.v1.SignalingOffer.principal:type_name -> delino.ownsand.v1.Principal
-	66,  // 91: delino.ownsand.v1.SignalingOffer.expire_time:type_name -> google.protobuf.Timestamp
-	67,  // 92: delino.ownsand.v1.SignalingOffer.expires_in:type_name -> google.protobuf.Duration
-	80,  // 93: delino.ownsand.v1.SignalingAnswer.error:type_name -> delino.ownsand.v1.ErrorDetail
-	49,  // 94: delino.ownsand.v1.SignalingMessage.offer:type_name -> delino.ownsand.v1.SignalingOffer
-	50,  // 95: delino.ownsand.v1.SignalingMessage.answer:type_name -> delino.ownsand.v1.SignalingAnswer
-	0,   // 96: delino.ownsand.v1.SignedUrlRequest.operation:type_name -> delino.ownsand.v1.SignedUrlOperation
-	66,  // 97: delino.ownsand.v1.SignedPartUrl.expire_time:type_name -> google.protobuf.Timestamp
-	0,   // 98: delino.ownsand.v1.SignedUrlGrant.operation:type_name -> delino.ownsand.v1.SignedUrlOperation
-	55,  // 99: delino.ownsand.v1.SignedUrlGrant.part_urls:type_name -> delino.ownsand.v1.SignedPartUrl
-	80,  // 100: delino.ownsand.v1.SignedUrlGrant.error:type_name -> delino.ownsand.v1.ErrorDetail
-	82,  // 101: delino.ownsand.v1.RelayGrant.operation_kind:type_name -> delino.ownsand.v1.RelayOperationKind
-	81,  // 102: delino.ownsand.v1.RelayGrant.principal:type_name -> delino.ownsand.v1.Principal
-	66,  // 103: delino.ownsand.v1.RelayGrant.expire_time:type_name -> google.protobuf.Timestamp
-	66,  // 104: delino.ownsand.v1.RelayGrant.stream_deadline:type_name -> google.protobuf.Timestamp
-	67,  // 105: delino.ownsand.v1.RelayGrant.expires_in:type_name -> google.protobuf.Duration
-	67,  // 106: delino.ownsand.v1.RelayGrant.stream_deadline_in:type_name -> google.protobuf.Duration
-	83,  // 107: delino.ownsand.v1.RelayGrantAck.result:type_name -> delino.ownsand.v1.RelayGrantResult
-	64,  // 108: delino.ownsand.v1.StartEnrollmentRequest.host_os:type_name -> delino.ownsand.v1.HostOs
-	65,  // 109: delino.ownsand.v1.StartEnrollmentRequest.arch:type_name -> delino.ownsand.v1.Arch
-	60,  // 110: delino.ownsand.v1.AgentService.StartEnrollment:input_type -> delino.ownsand.v1.StartEnrollmentRequest
-	62,  // 111: delino.ownsand.v1.AgentService.PollEnrollment:input_type -> delino.ownsand.v1.PollEnrollmentRequest
-	1,   // 112: delino.ownsand.v1.AgentService.Enroll:input_type -> delino.ownsand.v1.EnrollRequest
-	3,   // 113: delino.ownsand.v1.AgentService.CreateChallenge:input_type -> delino.ownsand.v1.CreateChallengeRequest
-	5,   // 114: delino.ownsand.v1.AgentService.Authenticate:input_type -> delino.ownsand.v1.AuthenticateRequest
-	9,   // 115: delino.ownsand.v1.AgentService.ConfirmRemoval:input_type -> delino.ownsand.v1.ConfirmRemovalRequest
-	11,  // 116: delino.ownsand.v1.AgentService.Channel:input_type -> delino.ownsand.v1.ChannelRequest
-	61,  // 117: delino.ownsand.v1.AgentService.StartEnrollment:output_type -> delino.ownsand.v1.StartEnrollmentResponse
-	63,  // 118: delino.ownsand.v1.AgentService.PollEnrollment:output_type -> delino.ownsand.v1.PollEnrollmentResponse
-	2,   // 119: delino.ownsand.v1.AgentService.Enroll:output_type -> delino.ownsand.v1.EnrollResponse
-	4,   // 120: delino.ownsand.v1.AgentService.CreateChallenge:output_type -> delino.ownsand.v1.CreateChallengeResponse
-	8,   // 121: delino.ownsand.v1.AgentService.Authenticate:output_type -> delino.ownsand.v1.AuthenticateResponse
-	10,  // 122: delino.ownsand.v1.AgentService.ConfirmRemoval:output_type -> delino.ownsand.v1.ConfirmRemovalResponse
-	12,  // 123: delino.ownsand.v1.AgentService.Channel:output_type -> delino.ownsand.v1.ChannelResponse
-	117, // [117:124] is the sub-list for method output_type
-	110, // [110:117] is the sub-list for method input_type
-	110, // [110:110] is the sub-list for extension type_name
-	110, // [110:110] is the sub-list for extension extendee
-	0,   // [0:110] is the sub-list for field type_name
+	30,  // 52: delino.ownsand.v1.AgentCommand.delete_sandbox:type_name -> delino.ownsand.v1.DeleteSandboxCommand
+	31,  // 53: delino.ownsand.v1.AgentCommand.pause_sandbox:type_name -> delino.ownsand.v1.PauseSandboxCommand
+	32,  // 54: delino.ownsand.v1.AgentCommand.resume_sandbox:type_name -> delino.ownsand.v1.ResumeSandboxCommand
+	34,  // 55: delino.ownsand.v1.AgentCommand.create_snapshot:type_name -> delino.ownsand.v1.CreateSnapshotCommand
+	36,  // 56: delino.ownsand.v1.AgentCommand.export_snapshot:type_name -> delino.ownsand.v1.ExportSnapshotCommand
+	37,  // 57: delino.ownsand.v1.AgentCommand.import_snapshot:type_name -> delino.ownsand.v1.ImportSnapshotCommand
+	39,  // 58: delino.ownsand.v1.AgentCommand.clean_up:type_name -> delino.ownsand.v1.CleanUpCommand
+	40,  // 59: delino.ownsand.v1.AgentCommand.update_agent:type_name -> delino.ownsand.v1.UpdateAgentCommand
+	38,  // 60: delino.ownsand.v1.AgentCommand.delete_snapshot:type_name -> delino.ownsand.v1.DeleteSnapshotCommand
+	41,  // 61: delino.ownsand.v1.AgentCommand.withdraw_agent_update:type_name -> delino.ownsand.v1.WithdrawAgentUpdateCommand
+	33,  // 62: delino.ownsand.v1.AgentCommand.fence_resume:type_name -> delino.ownsand.v1.FenceResumeCommand
+	29,  // 63: delino.ownsand.v1.AgentCommand.claim_warm_sandbox:type_name -> delino.ownsand.v1.ClaimWarmSandboxCommand
+	79,  // 64: delino.ownsand.v1.CreateSandboxCommand.base_image:type_name -> delino.ownsand.v1.BaseImage
+	77,  // 65: delino.ownsand.v1.CreateSandboxCommand.resources:type_name -> delino.ownsand.v1.Resources
+	78,  // 66: delino.ownsand.v1.CreateSandboxCommand.network_mode:type_name -> delino.ownsand.v1.NetworkMode
+	76,  // 67: delino.ownsand.v1.CreateSandboxCommand.guest_os:type_name -> delino.ownsand.v1.GuestOs
+	68,  // 68: delino.ownsand.v1.CreateSandboxCommand.idle_ttl:type_name -> google.protobuf.Duration
+	68,  // 69: delino.ownsand.v1.CreateSandboxCommand.max_ttl:type_name -> google.protobuf.Duration
+	67,  // 70: delino.ownsand.v1.CreateSandboxCommand.create_time:type_name -> google.protobuf.Timestamp
+	67,  // 71: delino.ownsand.v1.CreateSandboxCommand.max_deadline:type_name -> google.protobuf.Timestamp
+	80,  // 72: delino.ownsand.v1.CreateSandboxCommand.limits:type_name -> delino.ownsand.v1.DeviceLimits
+	73,  // 73: delino.ownsand.v1.ClaimWarmSandboxCommand.expected_revision:type_name -> delino.ownsand.v1.SandboxRevision
+	67,  // 74: delino.ownsand.v1.ClaimWarmSandboxCommand.create_time:type_name -> google.protobuf.Timestamp
+	68,  // 75: delino.ownsand.v1.ClaimWarmSandboxCommand.idle_ttl:type_name -> google.protobuf.Duration
+	68,  // 76: delino.ownsand.v1.ClaimWarmSandboxCommand.max_ttl:type_name -> google.protobuf.Duration
+	72,  // 77: delino.ownsand.v1.DeleteSandboxCommand.end_reason:type_name -> delino.ownsand.v1.SandboxEndReason
+	19,  // 78: delino.ownsand.v1.ImportSnapshotCommand.snapshot:type_name -> delino.ownsand.v1.SnapshotStateEntry
+	35,  // 79: delino.ownsand.v1.ImportSnapshotCommand.parts:type_name -> delino.ownsand.v1.SnapshotPart
+	18,  // 80: delino.ownsand.v1.CreateSandboxResult.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
+	18,  // 81: delino.ownsand.v1.SandboxCommandResult.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
+	19,  // 82: delino.ownsand.v1.CreateSnapshotResult.snapshot:type_name -> delino.ownsand.v1.SnapshotStateEntry
+	35,  // 83: delino.ownsand.v1.ExportSnapshotResult.parts:type_name -> delino.ownsand.v1.SnapshotPart
+	19,  // 84: delino.ownsand.v1.ImportSnapshotResult.snapshot:type_name -> delino.ownsand.v1.SnapshotStateEntry
+	18,  // 85: delino.ownsand.v1.FenceResumeResult.sandbox:type_name -> delino.ownsand.v1.SandboxStateEntry
+	81,  // 86: delino.ownsand.v1.AgentCommandResult.error:type_name -> delino.ownsand.v1.ErrorDetail
+	42,  // 87: delino.ownsand.v1.AgentCommandResult.create_sandbox:type_name -> delino.ownsand.v1.CreateSandboxResult
+	43,  // 88: delino.ownsand.v1.AgentCommandResult.sandbox:type_name -> delino.ownsand.v1.SandboxCommandResult
+	44,  // 89: delino.ownsand.v1.AgentCommandResult.create_snapshot:type_name -> delino.ownsand.v1.CreateSnapshotResult
+	45,  // 90: delino.ownsand.v1.AgentCommandResult.export_snapshot:type_name -> delino.ownsand.v1.ExportSnapshotResult
+	46,  // 91: delino.ownsand.v1.AgentCommandResult.import_snapshot:type_name -> delino.ownsand.v1.ImportSnapshotResult
+	47,  // 92: delino.ownsand.v1.AgentCommandResult.fence_resume:type_name -> delino.ownsand.v1.FenceResumeResult
+	80,  // 93: delino.ownsand.v1.AgentConfiguration.limits:type_name -> delino.ownsand.v1.DeviceLimits
+	22,  // 94: delino.ownsand.v1.AgentConfiguration.state_report_paging:type_name -> delino.ownsand.v1.StateReportPaging
+	82,  // 95: delino.ownsand.v1.SignalingOffer.principal:type_name -> delino.ownsand.v1.Principal
+	67,  // 96: delino.ownsand.v1.SignalingOffer.expire_time:type_name -> google.protobuf.Timestamp
+	68,  // 97: delino.ownsand.v1.SignalingOffer.expires_in:type_name -> google.protobuf.Duration
+	81,  // 98: delino.ownsand.v1.SignalingAnswer.error:type_name -> delino.ownsand.v1.ErrorDetail
+	50,  // 99: delino.ownsand.v1.SignalingMessage.offer:type_name -> delino.ownsand.v1.SignalingOffer
+	51,  // 100: delino.ownsand.v1.SignalingMessage.answer:type_name -> delino.ownsand.v1.SignalingAnswer
+	0,   // 101: delino.ownsand.v1.SignedUrlRequest.operation:type_name -> delino.ownsand.v1.SignedUrlOperation
+	67,  // 102: delino.ownsand.v1.SignedPartUrl.expire_time:type_name -> google.protobuf.Timestamp
+	0,   // 103: delino.ownsand.v1.SignedUrlGrant.operation:type_name -> delino.ownsand.v1.SignedUrlOperation
+	56,  // 104: delino.ownsand.v1.SignedUrlGrant.part_urls:type_name -> delino.ownsand.v1.SignedPartUrl
+	81,  // 105: delino.ownsand.v1.SignedUrlGrant.error:type_name -> delino.ownsand.v1.ErrorDetail
+	83,  // 106: delino.ownsand.v1.RelayGrant.operation_kind:type_name -> delino.ownsand.v1.RelayOperationKind
+	82,  // 107: delino.ownsand.v1.RelayGrant.principal:type_name -> delino.ownsand.v1.Principal
+	67,  // 108: delino.ownsand.v1.RelayGrant.expire_time:type_name -> google.protobuf.Timestamp
+	67,  // 109: delino.ownsand.v1.RelayGrant.stream_deadline:type_name -> google.protobuf.Timestamp
+	68,  // 110: delino.ownsand.v1.RelayGrant.expires_in:type_name -> google.protobuf.Duration
+	68,  // 111: delino.ownsand.v1.RelayGrant.stream_deadline_in:type_name -> google.protobuf.Duration
+	84,  // 112: delino.ownsand.v1.RelayGrantAck.result:type_name -> delino.ownsand.v1.RelayGrantResult
+	65,  // 113: delino.ownsand.v1.StartEnrollmentRequest.host_os:type_name -> delino.ownsand.v1.HostOs
+	66,  // 114: delino.ownsand.v1.StartEnrollmentRequest.arch:type_name -> delino.ownsand.v1.Arch
+	61,  // 115: delino.ownsand.v1.AgentService.StartEnrollment:input_type -> delino.ownsand.v1.StartEnrollmentRequest
+	63,  // 116: delino.ownsand.v1.AgentService.PollEnrollment:input_type -> delino.ownsand.v1.PollEnrollmentRequest
+	1,   // 117: delino.ownsand.v1.AgentService.Enroll:input_type -> delino.ownsand.v1.EnrollRequest
+	3,   // 118: delino.ownsand.v1.AgentService.CreateChallenge:input_type -> delino.ownsand.v1.CreateChallengeRequest
+	5,   // 119: delino.ownsand.v1.AgentService.Authenticate:input_type -> delino.ownsand.v1.AuthenticateRequest
+	9,   // 120: delino.ownsand.v1.AgentService.ConfirmRemoval:input_type -> delino.ownsand.v1.ConfirmRemovalRequest
+	11,  // 121: delino.ownsand.v1.AgentService.Channel:input_type -> delino.ownsand.v1.ChannelRequest
+	62,  // 122: delino.ownsand.v1.AgentService.StartEnrollment:output_type -> delino.ownsand.v1.StartEnrollmentResponse
+	64,  // 123: delino.ownsand.v1.AgentService.PollEnrollment:output_type -> delino.ownsand.v1.PollEnrollmentResponse
+	2,   // 124: delino.ownsand.v1.AgentService.Enroll:output_type -> delino.ownsand.v1.EnrollResponse
+	4,   // 125: delino.ownsand.v1.AgentService.CreateChallenge:output_type -> delino.ownsand.v1.CreateChallengeResponse
+	8,   // 126: delino.ownsand.v1.AgentService.Authenticate:output_type -> delino.ownsand.v1.AuthenticateResponse
+	10,  // 127: delino.ownsand.v1.AgentService.ConfirmRemoval:output_type -> delino.ownsand.v1.ConfirmRemovalResponse
+	12,  // 128: delino.ownsand.v1.AgentService.Channel:output_type -> delino.ownsand.v1.ChannelResponse
+	122, // [122:129] is the sub-list for method output_type
+	115, // [115:122] is the sub-list for method input_type
+	115, // [115:115] is the sub-list for extension type_name
+	115, // [115:115] is the sub-list for extension extendee
+	0,   // [0:115] is the sub-list for field type_name
 }
 
 func init() { file_delino_ownsand_v1_agent_proto_init() }
@@ -5270,12 +5387,13 @@ func file_delino_ownsand_v1_agent_proto_init() {
 		(*AgentCommand_DeleteSnapshot)(nil),
 		(*AgentCommand_WithdrawAgentUpdate)(nil),
 		(*AgentCommand_FenceResume)(nil),
+		(*AgentCommand_ClaimWarmSandbox)(nil),
 	}
 	file_delino_ownsand_v1_agent_proto_msgTypes[27].OneofWrappers = []any{
 		(*CreateSandboxCommand_BaseImage)(nil),
 		(*CreateSandboxCommand_SnapshotId)(nil),
 	}
-	file_delino_ownsand_v1_agent_proto_msgTypes[46].OneofWrappers = []any{
+	file_delino_ownsand_v1_agent_proto_msgTypes[47].OneofWrappers = []any{
 		(*AgentCommandResult_CreateSandbox)(nil),
 		(*AgentCommandResult_Sandbox)(nil),
 		(*AgentCommandResult_CreateSnapshot)(nil),
@@ -5283,22 +5401,22 @@ func file_delino_ownsand_v1_agent_proto_init() {
 		(*AgentCommandResult_ImportSnapshot)(nil),
 		(*AgentCommandResult_FenceResume)(nil),
 	}
-	file_delino_ownsand_v1_agent_proto_msgTypes[50].OneofWrappers = []any{
+	file_delino_ownsand_v1_agent_proto_msgTypes[51].OneofWrappers = []any{
 		(*SignalingMessage_Offer)(nil),
 		(*SignalingMessage_Answer)(nil),
 	}
-	file_delino_ownsand_v1_agent_proto_msgTypes[51].OneofWrappers = []any{
+	file_delino_ownsand_v1_agent_proto_msgTypes[52].OneofWrappers = []any{
 		(*SessionRevocation_SessionId)(nil),
 		(*SessionRevocation_RelayGrantId)(nil),
 	}
-	file_delino_ownsand_v1_agent_proto_msgTypes[56].OneofWrappers = []any{}
+	file_delino_ownsand_v1_agent_proto_msgTypes[57].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_ownsand_v1_agent_proto_rawDesc), len(file_delino_ownsand_v1_agent_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   63,
+			NumMessages:   64,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

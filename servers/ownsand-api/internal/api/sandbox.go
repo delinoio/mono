@@ -53,17 +53,7 @@ func guestOfBaseImage(b ownsandv1.BaseImage) ownsandv1.GuestOs {
 func hashCreateSandbox(m *ownsandv1.CreateSandboxRequest) ([]byte, error) {
 	m.OrganizationId = canonicalID(m.GetOrganizationId())
 	m.IdempotencyKey = canonicalID(m.GetIdempotencyKey())
-	if src := m.GetSource(); src != nil {
-		switch s := src.GetSource().(type) {
-		case *ownsandv1.SandboxSource_SnapshotId:
-			s.SnapshotId = canonicalID(s.SnapshotId)
-		case *ownsandv1.SandboxSource_TemplateId:
-			s.TemplateId = canonicalID(s.TemplateId)
-		}
-	}
-	if p := m.GetPlacement(); p != nil && p.DeviceId != nil {
-		p.DeviceId = proto.String(canonicalID(p.GetDeviceId()))
-	}
+	canonicalizeSource(m.Source, m.Placement)
 	// Keep the original digest for requests made before priorities existed.
 	if m.Priority == ownsandv1.SandboxPriority_SANDBOX_PRIORITY_NORMAL {
 		m.Priority = ownsandv1.SandboxPriority_SANDBOX_PRIORITY_UNSPECIFIED
@@ -74,6 +64,20 @@ func hashCreateSandbox(m *ownsandv1.CreateSandboxRequest) ([]byte, error) {
 	}
 	sum := sha256.Sum256(b)
 	return sum[:], nil
+}
+
+func canonicalizeSource(src *ownsandv1.SandboxSource, p *ownsandv1.Placement) {
+	if src != nil {
+		switch s := src.GetSource().(type) {
+		case *ownsandv1.SandboxSource_SnapshotId:
+			s.SnapshotId = canonicalID(s.SnapshotId)
+		case *ownsandv1.SandboxSource_TemplateId:
+			s.TemplateId = canonicalID(s.TemplateId)
+		}
+	}
+	if p != nil && p.DeviceId != nil {
+		p.DeviceId = proto.String(canonicalID(p.GetDeviceId()))
+	}
 }
 
 // lookupIdempotent returns the sandbox of a known idempotency key, or nil.
@@ -129,7 +133,7 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		return nil, h.internal(ctx, "hash create request", err)
 	}
 	orgID = m.GetOrganizationId()
-	network, _ := validate.NetworkMode(m.GetNetwork())
+
 	// Check the idempotency key before placement or the live-channel check.
 	if existing, err := h.lookupIdempotent(ctx, h.DB.Pool, orgID, m.GetIdempotencyKey(), digest, h.now()); err != nil || existing != nil {
 		if err != nil {
@@ -140,7 +144,7 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 	sandboxID := newID()
 	keyCutoff := h.now()
 	var src *resolvedSource
-	var sreq scheduler.Request
+	var capacityErr error
 	var created, replayed *sandboxRow
 	var placement sandboxPlacement
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -167,95 +171,46 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		if src, err = h.resolveSource(ctx, tx, orgID, m.GetSource()); err != nil {
 			return err
 		}
-		sreq = scheduler.Request{
-			VCPUCount: m.GetResources().GetVcpuCount(), MemoryMiB: m.GetResources().GetMemoryMib(), DiskGiB: m.GetResources().GetDiskGib(),
-			NetworkMode: network, BaseImage: m.GetSource().GetBaseImage(),
-			AllowTestRuntime: h.AllowTestRuntimePlacement,
-			DeviceID:         m.GetPlacement().GetDeviceId(), HostOS: m.GetPlacement().GetHostOs(), Arch: m.GetPlacement().GetArch(),
-		}
-		lineage := ""
-		if src != nil {
-			sn := src.snapshot.pb
-			if m.GetResources().GetDiskGib() < sn.GetResources().GetDiskGib() {
-				return errInvalidf("invalid resources.disk_gib: must be at least the snapshot's disk size")
-			}
-			sreq.GuestOS = sn.GetGuestOs()
-			if sn.GetGuestOs() == ownsandv1.GuestOs_GUEST_OS_MACOS {
-				lineage = src.snapshot.lineage
-			}
-		} else {
-			sreq.GuestOS = guestOfBaseImage(sreq.BaseImage)
-		}
-		placement, err = h.placeSandbox(ctx, tx, orgID, lineage, sreq, src, nil)
-		state := ownsandv1.SandboxState_SANDBOX_STATE_CREATING
-		var deviceID any = placement.DeviceID
-		var filters *ownsandv1.Placement
-		if err != nil {
-			var refusal *scheduler.Error
-			if m.MaxQueueWait == nil || !errors.As(err, &refusal) || refusal.Code != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
-				return schedulerCode(err)
-			}
-			state = ownsandv1.SandboxState_SANDBOX_STATE_QUEUED
-			deviceID, filters = nil, m.Placement
-		}
-		labels, err := json.Marshal(nonNil(m.GetLabels()))
+		sreq, lineage, err := h.sandboxRequest(m, src)
 		if err != nil {
 			return err
 		}
-		var base, srcSnapshot, srcTemplate, resolved, machine any
-		if src == nil {
-			base = int16(sreq.BaseImage)
-			if sreq.GuestOS == ownsandv1.GuestOs_GUEST_OS_MACOS {
-				machine = sandboxID
+		var claimed *sandboxRow
+		if p.ManagedClient == "" {
+			claimed, err = h.claimWarm(ctx, tx, m, p, sreq, src)
+			if err != nil {
+				return err
 			}
+		}
+		var createdAt time.Time
+		if claimed != nil {
+			sandboxID, createdAt = claimed.ID, claimed.CreateTime
 		} else {
-			resolved = src.snapshot.pb.GetSnapshotId()
-			if src.templateID != "" {
-				srcTemplate = src.templateID
-			} else {
-				srcSnapshot = src.snapshot.pb.GetSnapshotId()
+			placement, err = h.placeSandbox(ctx, tx, orgID, lineage, sreq, src, false, nil)
+			state := ownsandv1.SandboxState_SANDBOX_STATE_CREATING
+			if err != nil {
+				var refusal *scheduler.Error
+				if !errors.As(err, &refusal) || refusal.Code != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+					return schedulerCode(err)
+				}
+				if len(placement.evict) > 0 {
+					if err := h.drainWarm(ctx, tx, orgID, placement.evict, true); err != nil {
+						return err
+					}
+					if m.MaxQueueWait == nil {
+						capacityErr = schedulerCode(err)
+						return nil
+					}
+				}
+				if m.MaxQueueWait == nil {
+					return schedulerCode(err)
+				}
+				state = ownsandv1.SandboxState_SANDBOX_STATE_QUEUED
 			}
-			if lineage != "" {
-				machine = lineage
+			createdAt = h.now()
+			if err := insertSandbox(ctx, tx, m, p, sandboxID, "", createdAt, sreq, src, lineage, placement, state); err != nil {
+				return err
 			}
-		}
-		idle := m.GetIdleTtl().AsDuration()
-		noMaxTTL := m.GetMaxTtl() == nil
-		maxTTL := noMaxTTLPlaceholder
-		var maxTTLNs *int64
-		if !noMaxTTL {
-			maxTTL = m.GetMaxTtl().AsDuration()
-			ns := maxTTL.Nanoseconds()
-			maxTTLNs = &ns
-		}
-		createdAt := h.now()
-		createdTime, createdRemainder := db.SplitTimestamp(createdAt)
-		idleTime, idleRemainder := db.SplitTimestamp(createdAt.Add(idle))
-		idleDeadline := &idleTime
-		var queueDeadline *time.Time
-		var queueRemainder int16
-		if state == ownsandv1.SandboxState_SANDBOX_STATE_QUEUED {
-			idleDeadline, idleRemainder = nil, 0
-			deadline, remainder := db.SplitTimestamp(createdAt.Add(m.MaxQueueWait.AsDuration()))
-			queueDeadline, queueRemainder = &deadline, remainder
-		}
-		priority := m.GetPriority()
-		if priority == ownsandv1.SandboxPriority_SANDBOX_PRIORITY_UNSPECIFIED {
-			priority = ownsandv1.SandboxPriority_SANDBOX_PRIORITY_NORMAL
-		}
-		maxDeadline, maxRemainder := db.SplitTimestamp(createdAt.Add(maxTTL))
-		if _, err := tx.Exec(ctx, `INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, source_base_image, source_snapshot_id,
-			source_template_id, resolved_snapshot_id, vcpu_count, memory_mib, disk_gib, guest_os, host_os, arch, network_mode, labels,
-			idle_ttl_ms, max_ttl_ms, idle_ttl_ns, max_ttl_ns, idle_deadline, idle_deadline_ns_remainder, max_deadline, max_deadline_ns_remainder,
-			machine_lineage, created_by_kind, created_by_id, create_time, create_time_ns_remainder, no_max_ttl, managed,
-			priority, queue_deadline, queue_deadline_ns_remainder, requested_device_id, requested_host_os, requested_arch)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, NULLIF($35, '')::uuid, $36, $37)`,
-			sandboxID, orgID, deviceID, int16(state), base, srcSnapshot, srcTemplate, resolved,
-			sreq.VCPUCount, sreq.MemoryMiB, sreq.DiskGiB, int16(sreq.GuestOS), int16(placement.hostOS), int16(placement.arch), int16(network), string(labels),
-			idle.Milliseconds(), maxTTL.Milliseconds(), idle.Nanoseconds(), maxTTLNs, idleDeadline, idleRemainder, maxDeadline, maxRemainder,
-			machine, int16(p.Kind), p.ID, createdTime, createdRemainder, noMaxTTL, p.ManagedClient != "",
-			int16(priority), queueDeadline, queueRemainder, filters.GetDeviceId(), int16(filters.GetHostOs()), int16(filters.GetArch())); err != nil {
-			return err
 		}
 		expireTime, expireRemainder := db.SplitTimestamp(createdAt.Add(idempotencyLifetime))
 		replaceCutoff, replaceCutoffRemainder := db.SplitTimestamp(keyCutoff)
@@ -292,13 +247,23 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 	}
 	if err != nil {
 		rpcErr := h.internal(ctx, "create sandbox", err)
-		if created != nil && created.DeviceID != "" && !db.CommitRejected(err) {
+		if created != nil && created.AgentState == ownsandv1.SandboxState_SANDBOX_STATE_CREATING && created.DeviceID != "" && !db.CommitRejected(err) {
 			h.recoverUnsentReservation(ctx, placement.conn, orgID, m.GetIdempotencyKey(), sandboxID, placement.DeviceID, err)
 		}
 		return nil, rpcErr
 	}
+	if len(placement.evict) > 0 {
+		h.notify()
+	}
+	if capacityErr != nil {
+		return nil, capacityErr
+	}
 	if replayed != nil {
 		return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: replayed.proto()}), nil
+	}
+	if created.WarmPoolID != "" {
+		h.Logger.InfoContext(ctx, "warm_sandbox_claimed", slog.String("warm_pool_id", created.WarmPoolID), slog.String("sandbox_id", created.ID))
+		return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: created.proto()}), nil
 	}
 	if created.AgentState == ownsandv1.SandboxState_SANDBOX_STATE_QUEUED {
 		h.Logger.InfoContext(ctx, "sandbox_queued", slog.String("sandbox_id", sandboxID), slog.String("priority", created.Priority.String()), slog.Time("queue_deadline", *created.QueueDeadline))
@@ -307,7 +272,105 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 	return h.dispatchCreate(ctx, created, placement, src)
 }
 
+func (h *Service) sandboxRequest(m *ownsandv1.CreateSandboxRequest, src *resolvedSource) (scheduler.Request, string, error) {
+	network, _ := validate.NetworkMode(m.Network)
+	sreq := scheduler.Request{
+		VCPUCount: m.GetResources().GetVcpuCount(), MemoryMiB: m.GetResources().GetMemoryMib(), DiskGiB: m.GetResources().GetDiskGib(),
+		NetworkMode: network, BaseImage: m.GetSource().GetBaseImage(),
+		AllowTestRuntime: h.AllowTestRuntimePlacement,
+		DeviceID:         m.GetPlacement().GetDeviceId(), HostOS: m.GetPlacement().GetHostOs(), Arch: m.GetPlacement().GetArch(),
+	}
+	lineage := ""
+	if src != nil {
+		sn := src.snapshot.pb
+		if m.GetResources().GetDiskGib() < sn.GetResources().GetDiskGib() {
+			return sreq, "", errInvalidf("invalid resources.disk_gib: must be at least the snapshot's disk size")
+		}
+		sreq.GuestOS = sn.GetGuestOs()
+		if sn.GetGuestOs() == ownsandv1.GuestOs_GUEST_OS_MACOS {
+			lineage = src.snapshot.lineage
+		}
+	} else {
+		sreq.GuestOS = guestOfBaseImage(sreq.BaseImage)
+	}
+
+	return sreq, lineage, nil
+}
+
+// insertSandbox reserves capacity for both ordinary creates and idle inventory.
+// Only caller requests acquire idempotency keys.
+func insertSandbox(ctx context.Context, tx pgx.Tx, m *ownsandv1.CreateSandboxRequest, p auth.Principal, sandboxID, poolID string, createdAt time.Time, sreq scheduler.Request, src *resolvedSource, lineage string, placement sandboxPlacement, state ownsandv1.SandboxState) error {
+	orgID := m.OrganizationId
+	var deviceID any = placement.DeviceID
+	var filters *ownsandv1.Placement
+	if state == ownsandv1.SandboxState_SANDBOX_STATE_QUEUED {
+		deviceID, filters = nil, m.Placement
+	}
+	labels, err := json.Marshal(nonNil(m.GetLabels()))
+	if err != nil {
+		return err
+	}
+	var base, srcSnapshot, srcTemplate, resolved, machine any
+	if src == nil {
+		base = int16(sreq.BaseImage)
+		if sreq.GuestOS == ownsandv1.GuestOs_GUEST_OS_MACOS {
+			machine = sandboxID
+		}
+	} else {
+		resolved = src.snapshot.pb.GetSnapshotId()
+		if src.templateID != "" {
+			srcTemplate = src.templateID
+		} else {
+			srcSnapshot = src.snapshot.pb.GetSnapshotId()
+		}
+		if lineage != "" {
+			machine = lineage
+		}
+	}
+	idle := m.GetIdleTtl().AsDuration()
+	noMaxTTL := m.GetMaxTtl() == nil
+	maxTTL := noMaxTTLPlaceholder
+	var maxTTLNs *int64
+	if !noMaxTTL {
+		maxTTL = m.GetMaxTtl().AsDuration()
+		ns := maxTTL.Nanoseconds()
+		maxTTLNs = &ns
+	}
+
+	createdTime, createdRemainder := db.SplitTimestamp(createdAt)
+	idleTime, idleRemainder := db.SplitTimestamp(createdAt.Add(idle))
+	idleDeadline := &idleTime
+	var queueDeadline *time.Time
+	var queueRemainder int16
+	if state == ownsandv1.SandboxState_SANDBOX_STATE_QUEUED {
+		idleDeadline, idleRemainder = nil, 0
+		deadline, remainder := db.SplitTimestamp(createdAt.Add(m.MaxQueueWait.AsDuration()))
+		queueDeadline, queueRemainder = &deadline, remainder
+	}
+	priority := m.GetPriority()
+	if priority == ownsandv1.SandboxPriority_SANDBOX_PRIORITY_UNSPECIFIED {
+		priority = ownsandv1.SandboxPriority_SANDBOX_PRIORITY_NORMAL
+	}
+	maxDeadline, maxRemainder := db.SplitTimestamp(createdAt.Add(maxTTL))
+	if _, err := tx.Exec(ctx, `INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, source_base_image, source_snapshot_id,
+			source_template_id, resolved_snapshot_id, vcpu_count, memory_mib, disk_gib, guest_os, host_os, arch, network_mode, labels,
+			idle_ttl_ms, max_ttl_ms, idle_ttl_ns, max_ttl_ns, idle_deadline, idle_deadline_ns_remainder, max_deadline, max_deadline_ns_remainder,
+			machine_lineage, created_by_kind, created_by_id, create_time, create_time_ns_remainder, no_max_ttl, managed,
+			priority, queue_deadline, queue_deadline_ns_remainder, requested_device_id, requested_host_os, requested_arch, warm_pool_id, warm_unclaimed)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, NULLIF($35, '')::uuid, $36, $37, NULLIF($38, '')::uuid, $39)`,
+		sandboxID, orgID, deviceID, int16(state), base, srcSnapshot, srcTemplate, resolved,
+		sreq.VCPUCount, sreq.MemoryMiB, sreq.DiskGiB, int16(sreq.GuestOS), int16(placement.hostOS), int16(placement.arch), int16(sreq.NetworkMode), string(labels),
+		idle.Milliseconds(), maxTTL.Milliseconds(), idle.Nanoseconds(), maxTTLNs, idleDeadline, idleRemainder, maxDeadline, maxRemainder,
+		machine, int16(p.Kind), p.ID, createdTime, createdRemainder, noMaxTTL, p.ManagedClient != "",
+		int16(priority), queueDeadline, queueRemainder, filters.GetDeviceId(), int16(filters.GetHostOs()), int16(filters.GetArch()), poolID, poolID != ""); err != nil {
+		return err
+	}
+
+	return nil
+}
+
 type sandboxPlacement struct {
+	evict []warmVictim
 	scheduler.Decision
 	conn   *hub.Conn
 	hostOS ownsandv1.HostOs
@@ -315,7 +378,7 @@ type sandboxPlacement struct {
 	limits *ownsandv1.DeviceLimits
 }
 
-func (h *Service) placeSandbox(ctx context.Context, tx pgx.Tx, orgID, lineage string, req scheduler.Request, src *resolvedSource, allocations queueAllocations) (sandboxPlacement, error) {
+func (h *Service) placeSandbox(ctx context.Context, tx pgx.Tx, orgID, lineage string, req scheduler.Request, src *resolvedSource, warm bool, allocations queueAllocations) (sandboxPlacement, error) {
 	devices, err := h.placementDevices(ctx, tx, orgID, lineage)
 	if err != nil {
 		return sandboxPlacement{}, err
@@ -328,11 +391,26 @@ func (h *Service) placeSandbox(ctx context.Context, tx pgx.Tx, orgID, lineage st
 		}
 		req.Snapshot = placementSnapshot(src)
 	}
+	if warm {
+		for i := range devices {
+			if !h.supportsWarmClaim(devices[i].ID) {
+				devices[i].LiveChannel = false
+			}
+		}
+	}
 	if allocations != nil {
 		devices = allocations.candidates(devices)
 	}
 	decision, err := scheduler.Place(req, devices, h.now())
 	if err != nil {
+		var refusal *scheduler.Error
+		if !warm && errors.As(err, &refusal) && refusal.Code == ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+			victims, problem := h.warmVictims(ctx, tx, orgID, lineage, req, devices)
+			if problem != nil {
+				return sandboxPlacement{}, problem
+			}
+			return sandboxPlacement{evict: victims}, err
+		}
 		return sandboxPlacement{}, err
 	}
 	for _, d := range devices {
@@ -689,7 +767,7 @@ func (h SandboxHandler) ListSandboxes(ctx context.Context, req *connect.Request[
 		return nil, err
 	}
 	p, _ := auth.PrincipalFrom(ctx)
-	where := []string{"s.organization_id = $1", "s.sandbox_id > $2", "s.managed = $3"}
+	where := []string{"s.organization_id = $1", "s.sandbox_id > $2", "s.managed = $3", "NOT s.warm_unclaimed"}
 	args := []any{orgID, afterKey(after), p.ManagedClient != ""}
 	if m.DeviceId != nil {
 		deviceID, err := normalizeID("device_id", m.GetDeviceId())

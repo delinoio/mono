@@ -27,7 +27,7 @@ func delegatedProcedure(procedure string) bool {
 	}
 	service, _, _ := strings.Cut(strings.TrimPrefix(procedure, "/"), "/")
 	switch service {
-	case rpc.SandboxServiceName, rpc.SnapshotServiceName, rpc.DataPathServiceName, rpc.RelayServiceName:
+	case rpc.WarmPoolServiceName, rpc.SandboxServiceName, rpc.SnapshotServiceName, rpc.DataPathServiceName, rpc.RelayServiceName:
 		return true
 	}
 	return false
