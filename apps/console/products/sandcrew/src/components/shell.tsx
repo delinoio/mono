@@ -33,7 +33,11 @@ import {
 } from "react";
 import { invalidateServices, useAllPages } from "../api.ts";
 import { useAuth } from "../auth.tsx";
-import { ACCOUNTS_URL, SANDRUN_CONSOLE_URL, suiteAppUrls } from "../config.ts";
+import {
+  ACCOUNTS_URL,
+  SANDRUN_CONSOLE_URL,
+  suiteAppUrls,
+} from "../../../../src/shared/suite-urls.ts";
 import { labels } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import {

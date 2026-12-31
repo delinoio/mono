@@ -16,41 +16,9 @@ export const API_RESOURCE = "https://sandcrew.api.delino.io";
  */
 export const REQUIRED_API_SCOPE = "sandcrew:use";
 
-/** Account settings live in Delino Accounts. */
-export const ACCOUNTS_URL = "https://accounts.delino.io";
-
-/**
- * The SandRun product entry point for runner profiles.
- */
-export const SANDRUN_CONSOLE_URL = "https://console.delino.io/products/sandrun";
-
 /** The runner profiles page of an organization in the SandRun console. */
 export function sandrunProfilesUrl(organizationId: string): string {
   return `${CONSOLE_URL}/orgs/${encodeURIComponent(organizationId)}/sandrun/profiles`;
-}
-
-/** URLs for the Delino Suite app switcher, matching the current environment. */
-export function suiteAppUrls(): {
-  accounts: string;
-  ownsand: string;
-  sandrun: string;
-  sandcrew: string;
-} {
-  const host = typeof window !== "undefined" ? window.location.hostname : "";
-  if (host.endsWith(".delino.localhost")) {
-    return {
-      accounts: "https://accounts.delino.localhost/",
-      ownsand: "https://console.delino.localhost/products/ownsand",
-      sandrun: "https://console.delino.localhost/products/sandrun",
-      sandcrew: "https://console.delino.localhost/products/sandcrew",
-    };
-  }
-  return {
-    accounts: ACCOUNTS_URL,
-    ownsand: "https://console.delino.io/products/ownsand",
-    sandrun: SANDRUN_CONSOLE_URL,
-    sandcrew: "https://console.delino.io/products/sandcrew",
-  };
 }
 
 /** How the console signs people in. */

@@ -47,7 +47,11 @@ import {
   useRef,
 } from "react";
 import { useAuth } from "../auth.tsx";
-import { ACCOUNTS_URL, OWNSAND_CONSOLE_URL, suiteAppUrls } from "../config.ts";
+import {
+  ACCOUNTS_URL,
+  OWNSAND_CONSOLE_URL,
+  suiteAppUrls,
+} from "../../../../src/shared/suite-urls.ts";
 import { enumLabel, labels } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { useOrganizations } from "../organizations.ts";
