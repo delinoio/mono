@@ -11,6 +11,7 @@ import (
 )
 
 func TestComputeSystemDocMemory(t *testing.T) {
+	t.Parallel()
 	for _, guest := range []struct {
 		name    string
 		windows bool
@@ -37,6 +38,7 @@ func TestComputeSystemDocMemory(t *testing.T) {
 }
 
 func TestComputeSystemDoc(t *testing.T) {
+	t.Parallel()
 	link, err := netpolicy.LinkFor(1)
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +95,7 @@ func TestComputeSystemDoc(t *testing.T) {
 }
 
 func TestWindowsComputeSystemDoc(t *testing.T) {
+	t.Parallel()
 	doc := newComputeSystemDoc(vmSpec{Windows: true, AllowReset: true, Disk: `C:\vms\w\disk.vhdx`,
 		ConsolePipe: `\\.\pipe\ownsand-w-com1`, VCPUs: 2, MemoryMiB: 4096})
 	b, err := json.Marshal(doc)

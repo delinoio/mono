@@ -169,6 +169,7 @@ var (
 )
 
 func TestLevelsAndAnnotations(t *testing.T) {
+	t.Parallel()
 	for level, want := range map[Level][]string{Read: readTools, Configure: slices.Concat(readTools, configureTools), Manage: slices.Concat(readTools, configureTools, manageTools)} {
 		f := start(t, level, nil, "", nil)
 		var got []string
@@ -215,6 +216,7 @@ type gate struct {
 }
 
 func TestApprovalByDialog(t *testing.T) {
+	t.Parallel()
 	yes := &mcp.ElicitResult{Action: "accept", Content: object{"approve": true}}
 	// Both life cycles of the protocol ask the same question.
 	for _, protocol := range []string{"2025-11-25", "2026-07-28"} {
@@ -256,6 +258,7 @@ func TestApprovalByDialog(t *testing.T) {
 }
 
 func TestApprovalByConfirmation(t *testing.T) {
+	t.Parallel()
 	f := start(t, Manage, nil, "", nil)
 	f.g.set("credential.revoke", true)
 	preview := func(args object) gate {
@@ -299,6 +302,7 @@ func TestApprovalByConfirmation(t *testing.T) {
 
 // A person must see everything that they approve.
 func TestApprovalIsNeverShortened(t *testing.T) {
+	t.Parallel()
 	yes := &mcp.ElicitResult{Action: "accept", Content: object{"approve": true}}
 	for _, answer := range []*mcp.ElicitResult{yes, nil} {
 		f := start(t, Configure, answer, "", nil)
@@ -322,6 +326,7 @@ func describe(f *fixture, info object) {
 }
 
 func TestRunAction(t *testing.T) {
+	t.Parallel()
 	yes := &mcp.ElicitResult{Action: "accept", Content: object{"approve": true}}
 	for _, tc := range []struct {
 		info    object
@@ -380,6 +385,7 @@ func TestRunAction(t *testing.T) {
 }
 
 func TestRunActionInputFieldNames(t *testing.T) {
+	t.Parallel()
 	const action = "test.read"
 	for _, tc := range []struct {
 		name  string
@@ -431,6 +437,7 @@ func TestRunActionInputFieldNames(t *testing.T) {
 }
 
 func TestApplyConfig(t *testing.T) {
+	t.Parallel()
 	f := start(t, Configure, nil, "", nil)
 	f.g.answers["config.preview"] = func(in object) (any, error) {
 		if strings.Contains(in["YAML"].(string), "Providers") {
@@ -514,6 +521,7 @@ func TestApplyConfig(t *testing.T) {
 // An action that replaces settings shows them, and a change of them ends the
 // approval.
 func TestRunActionShowsReplacedSettings(t *testing.T) {
+	t.Parallel()
 	f := start(t, Manage, nil, "", nil)
 	for _, tc := range []struct {
 		action, source string
@@ -556,6 +564,7 @@ func TestRunActionShowsReplacedSettings(t *testing.T) {
 
 // A proposal can differ only for large requests.
 func TestPriceTiers(t *testing.T) {
+	t.Parallel()
 	f := start(t, Configure, nil, "", nil)
 	tier := func(rate string) object {
 		return object{"InputUSD": "1", "OutputUSD": "2", "CachedUSD": "0.5", "Tiers": []object{{"AboveInput": 200000, "InputUSD": rate}}}
@@ -578,6 +587,7 @@ func TestPriceTiers(t *testing.T) {
 
 // A tool that replaces an entry must not remove a setting that it cannot show.
 func TestReplacementsKeepOtherSettings(t *testing.T) {
+	t.Parallel()
 	f := start(t, Configure, nil, "", nil)
 	f.g.set("alias.set", object{})
 	f.g.set("pool.set", object{})
@@ -651,6 +661,7 @@ func submit(t *testing.T, address, key string) string {
 }
 
 func TestConnectSessions(t *testing.T) {
+	t.Parallel()
 	opened := ""
 	f := start(t, Manage, nil, "", func(c *Config) {
 		c.OpenBrowser = func(address string) error { opened = address; return nil }
@@ -750,6 +761,7 @@ func (g savingGateway) Call(ctx context.Context, action string, input, result an
 }
 
 func TestCancelAfterSubmission(t *testing.T) {
+	t.Parallel()
 	gate := savingGateway{saving: make(chan struct{}, 1), release: make(chan struct{})}
 	f := start(t, Manage, nil, "", func(c *Config) {
 		gate.Caller = c.Caller
@@ -801,6 +813,7 @@ func TestCancelAfterSubmission(t *testing.T) {
 
 // A caller that sees the end of a session must find its page closed.
 func TestPageClosesBeforeCancelledState(t *testing.T) {
+	t.Parallel()
 	f := start(t, Manage, nil, "", nil)
 	var c connection
 	f.decode("connect_account", object{"service": "svc", "name": "new", "pool": "plans"}, &c)
@@ -825,6 +838,7 @@ func TestPageClosesBeforeCancelledState(t *testing.T) {
 // submission and before the state changes, for example during the exchange of an
 // OpenRouter code.
 func TestCancelBeforeStateChange(t *testing.T) {
+	t.Parallel()
 	f := start(t, Manage, nil, "", nil)
 	saved := time.Date(2030, 1, 10, 0, 0, 0, 0, time.UTC)
 	f.g.set("account.connect", object{"Account": object{"Provider": "p", "Status": object{"LastAttempt": saved}}})
@@ -861,6 +875,7 @@ func TestCancelBeforeStateChange(t *testing.T) {
 }
 
 func TestDiagnose(t *testing.T) {
+	t.Parallel()
 	f := start(t, Read, nil, "", nil)
 	recent, old := f.now.Add(-time.Hour), f.now.Add(-48*time.Hour)
 	f.g.set("account.usage", object{"Accounts": []object{
@@ -911,6 +926,7 @@ func TestDiagnose(t *testing.T) {
 }
 
 func TestDiagnoseLedgerDenials(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		denial   string
@@ -957,6 +973,7 @@ func TestDiagnoseLedgerDenials(t *testing.T) {
 }
 
 func TestResultsAreBounded(t *testing.T) {
+	t.Parallel()
 	f := start(t, Read, nil, "", nil)
 	var models []object
 	for range 500 {
@@ -998,6 +1015,7 @@ func TestResultsAreBounded(t *testing.T) {
 
 // The skill and the instructions must name only tools and codes that exist.
 func TestSkillNamesExist(t *testing.T) {
+	t.Parallel()
 	known := slices.Concat(readTools, configureTools, manageTools)
 	for code := range reasons {
 		known = append(known, code)

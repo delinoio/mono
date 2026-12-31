@@ -19,6 +19,7 @@ const packageName = "delino.sandcrew.v1"
 
 // Every enum of the package has a zero value named <ENUM>_UNSPECIFIED.
 func TestEnumsHaveUnspecifiedZeroValue(t *testing.T) {
+	t.Parallel()
 	count := 0
 	protoregistry.GlobalTypes.RangeEnums(func(enum protoreflect.EnumType) bool {
 		descriptor := enum.Descriptor()
@@ -80,6 +81,7 @@ func bridgeEventCases() []eventCase {
 
 // Every BridgeEvent case round-trips through protobuf JSON as one line.
 func TestBridgeEventCasesRoundTripThroughJSON(t *testing.T) {
+	t.Parallel()
 	for _, tc := range bridgeEventCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			event := &sandcrewv1.BridgeEvent{Sequence: 7, LogEndOffset: 99, Time: timestamppb.Now()}
@@ -105,6 +107,7 @@ func TestBridgeEventCasesRoundTripThroughJSON(t *testing.T) {
 
 // Every BridgeInput case round-trips through protobuf JSON.
 func TestBridgeInputCasesRoundTripThroughJSON(t *testing.T) {
+	t.Parallel()
 	oneof := (&sandcrewv1.BridgeInput{}).ProtoReflect().Descriptor().Oneofs().ByName("input")
 	fields := oneof.Fields()
 	for i := 0; i < fields.Len(); i++ {
@@ -198,6 +201,7 @@ func services(t *testing.T) []protoreflect.ServiceDescriptor {
 // Every public RPC is unary or server-streaming, so browser clients can call
 // it. A server-streaming RPC returns a <Rpc>Response message.
 func TestRPCsAreUnaryOrServerStreaming(t *testing.T) {
+	t.Parallel()
 	for _, service := range services(t) {
 		for i := 0; i < service.Methods().Len(); i++ {
 			method := service.Methods().Get(i)
@@ -214,6 +218,7 @@ func TestRPCsAreUnaryOrServerStreaming(t *testing.T) {
 // Every RPC except ListOrganizations and the NotificationService RPCs takes
 // an organization_id.
 func TestRPCsTakeOrganizationID(t *testing.T) {
+	t.Parallel()
 	for _, service := range services(t) {
 		for i := 0; i < service.Methods().Len(); i++ {
 			method := service.Methods().Get(i)
@@ -239,6 +244,7 @@ var valueFields = map[protoreflect.FullName]bool{
 // No response message, or message reachable from one, has a field named like
 // a credential or secret value.
 func TestResponsesCarryNoValues(t *testing.T) {
+	t.Parallel()
 	for name := range valueFields {
 		if _, err := protoregistry.GlobalFiles.FindDescriptorByName(name); err != nil {
 			t.Errorf("value field %s is not registered: %v", name, err)
@@ -272,6 +278,7 @@ func TestResponsesCarryNoValues(t *testing.T) {
 // TranscriptEvent has every BridgeEvent case except credential_update, with
 // the same field numbers and messages.
 func TestTranscriptEventHasNoCredentialUpdate(t *testing.T) {
+	t.Parallel()
 	transcript := (&sandcrewv1.TranscriptEvent{}).ProtoReflect().Descriptor()
 	if transcript.Fields().ByName("credential_update") != nil {
 		t.Fatal("TranscriptEvent has a credential_update case")
@@ -312,6 +319,7 @@ func TestTranscriptEventHasNoCredentialUpdate(t *testing.T) {
 // is BridgeEvent field 3 and TranscriptEvent field 2, so a binary round trip
 // does not carry the timestamp over.
 func TestBridgeEventCasePayloadsDecodeAsTranscriptEvents(t *testing.T) {
+	t.Parallel()
 	for _, tc := range bridgeEventCases() {
 		field := tc.field
 		if field.Name() == "credential_update" {
@@ -371,6 +379,7 @@ func TestAgentExitedResults(t *testing.T) {
 }
 
 func TestRemovedNetworkRequirementStaysReserved(t *testing.T) {
+	t.Parallel()
 	d := sandcrewv1.ProfileIneligibility(0).Descriptor()
 	if !d.ReservedRanges().Has(2) || !d.ReservedNames().Has("PROFILE_INELIGIBILITY_NETWORK_NOT_OUTBOUND") {
 		t.Error("ProfileIneligibility must reserve NETWORK_NOT_OUTBOUND and value 2")

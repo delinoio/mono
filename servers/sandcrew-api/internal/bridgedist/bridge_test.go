@@ -11,6 +11,7 @@ import (
 )
 
 func TestVerify(t *testing.T) {
+	t.Parallel()
 	files := fstest.MapFS{}
 	sums := map[string]string{}
 	for _, target := range targets {
@@ -42,6 +43,7 @@ func TestVerify(t *testing.T) {
 }
 
 func TestEmbedded(t *testing.T) {
+	t.Parallel()
 	d, err := Open()
 	if err != nil || (d == nil) != (embedded == nil) {
 		t.Fatal("distribution", err)

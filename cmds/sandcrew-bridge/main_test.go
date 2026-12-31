@@ -25,6 +25,7 @@ import (
 )
 
 func TestUsageErrors(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{nil, {"serve"}, {"run"}, {"run", "--state-dir"}, {"run", "--state-dir", filepath.Join(t.TempDir(), "missing")}} {
 		var stdout, stderr bytes.Buffer
 		if code := run(context.Background(), args, &stdout, &stderr); code != bridge.ExitUsage {
@@ -37,6 +38,7 @@ func TestUsageErrors(t *testing.T) {
 }
 
 func TestVersion(t *testing.T) {
+	t.Parallel()
 	var stdout, stderr bytes.Buffer
 	if code := run(context.Background(), []string{"version"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "protocol 1.3") {
 		t.Fatalf("version: %d %q", code, stdout.String())
@@ -49,6 +51,7 @@ func TestVersion(t *testing.T) {
 // version takes no arguments: an unknown option or an operand is a usage
 // error that prints usage on stderr and nothing on stdout.
 func TestVersionRejectsExtraArguments(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"version", "--x"}, {"version", "extra"}} {
 		var stdout, stderr bytes.Buffer
 		if code := run(context.Background(), args, &stdout, &stderr); code != bridge.ExitUsage {
@@ -87,6 +90,7 @@ func TestRunWithoutGitExclusionWritesNothing(t *testing.T) {
 // after hello and a bridge_error on stdout, and writes bridge.log and the Git
 // exclusion.
 func TestRunWithoutStartConfig(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var stdout, stderr bytes.Buffer
 	if code := run(context.Background(), []string{"run", "--state-dir", dir}, &stdout, &stderr); code != bridge.ExitStartFailed {

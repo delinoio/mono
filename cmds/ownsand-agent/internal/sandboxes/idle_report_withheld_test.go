@@ -38,6 +38,7 @@ func onCollectedIdleReport(t *testing.T, e *env, id string, during func()) (requ
 // an idle report that Tick collected before a pause or resume cannot publish
 // the record of that command when the maximum TTL passes while it is saved.
 func TestCollectedIdleReportKeepsMaxTTLAbortedPauseResumeUnpublished(t *testing.T) {
+	t.Parallel()
 	const maxReason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED
 	for _, pause := range []bool{true, false} {
 		name := "resume"
@@ -122,6 +123,7 @@ func TestCollectedIdleReportKeepsMaxTTLAbortedPauseResumeUnpublished(t *testing.
 // same setup and no pause or resume, the collected report is published with a
 // new revision and is retried after a failed revision save.
 func TestCollectedIdleReportRetriesWithoutWithheldRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e := newEnv(t)
 	id := e.create(15*time.Minute, 30*time.Minute).GetSandboxId()

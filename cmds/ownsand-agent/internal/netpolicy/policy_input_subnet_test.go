@@ -14,6 +14,7 @@ import (
 // with and without assignments: after the per-tap accepts and before the
 // final tap drop, which stays last. The DNS accepts stay first.
 func TestRulesetInputDropsGuestSubnetFromOtherInterfaces(t *testing.T) {
+	t.Parallel()
 	want := `iifname != "lo" iifname != "osb-*" ip daddr ` + GuestSubnet.String() + ` drop`
 	const finalDrop = `iifname "osb-*" drop`
 	v4, v6 := Blocked(nil, nil)

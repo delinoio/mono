@@ -39,6 +39,7 @@ func (r *tailQueryRows) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, q pgx.Tr
 }
 
 func TestFlushReadsOneChunk(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := dbtest.New(t)
 	_, id := dbtest.Session(t, d)
@@ -118,6 +119,7 @@ func (s *memoryStore) DeleteObject(_ context.Context, key string) error {
 }
 
 func TestUploadRecovery(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"success", "crash then retry", "crash then delete", "delete during put", "overlapping attempts"} {
 		t.Run(scenario, func(t *testing.T) {
 			d := dbtest.New(t)
@@ -252,6 +254,7 @@ func TestUploadRecovery(t *testing.T) {
 // The outcomes of one upload decide whether a deletion ends the tracking of its
 // key: a lost reply does not, a confirmed or never sent upload does.
 func TestUploadCertainty(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"late commit", "confirmed", "never sent", "commit failed"} {
 		t.Run(scenario, func(t *testing.T) {
 			d := dbtest.New(t)
@@ -356,6 +359,7 @@ func TestUploadCertainty(t *testing.T) {
 }
 
 func TestR2(t *testing.T) {
+	t.Parallel()
 	r := &R2Store{Bucket: "bucket", AccessKeyID: "test", SecretAccessKey: "secret"}
 	req, _ := http.NewRequest("PUT", "https://example.com/bucket/a%20b%2B", nil)
 	r.sign(req, []byte("body"), time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC))
@@ -393,6 +397,7 @@ func TestR2(t *testing.T) {
 }
 
 func TestCodec(t *testing.T) {
+	t.Parallel()
 	if ObjectKey("o", "s", 1, 23, "u") != "transcripts/o/s/00000000000000000001-00000000000000000023-u.jsonl" {
 		t.Fatal("wrong key")
 	}

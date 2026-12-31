@@ -19,6 +19,7 @@ import (
 )
 
 func TestRemovalWaitsForImageBuild(t *testing.T) {
+	t.Parallel()
 	for _, interrupt := range []bool{false, true} {
 		name := "wait"
 		if interrupt {

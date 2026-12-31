@@ -20,6 +20,7 @@ import (
 )
 
 func TestNormalizesEveryUpdateKind(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.run()
 	idle := h.waitIdle()
@@ -152,6 +153,7 @@ func TestPlanUpdatesRejectMalformedEntries(t *testing.T) {
 }
 
 func TestRestartContinuesTheLog(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.run()
 	idle := h.waitIdle()
@@ -221,6 +223,7 @@ func (f *failingFile) Sync() error  { return f.file.Sync() }
 func (f *failingFile) Close() error { return f.file.Close() }
 
 func TestBadUTF8InRawJSONKeepsTheSession(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.run()
 	idle := h.waitIdle()
@@ -255,6 +258,7 @@ func TestBadUTF8InRawJSONKeepsTheSession(t *testing.T) {
 }
 
 func TestEventLogFailureStopsTheBridge(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	var file *failingFile
 	h.cfg.OpenEventLog = func(path string) (eventlog.File, error) {

@@ -359,6 +359,7 @@ func TestCreateDevSessionGuestOSEligibility(t *testing.T) {
 }
 
 func TestCreateDevSessionLabelLength(t *testing.T) {
+	t.Parallel()
 	s := New()
 	t.Cleanup(s.Close)
 	org := s.AddOrganization("label test").GetOrganizationId()
@@ -397,6 +398,7 @@ func TestCreateDevSessionLabelLength(t *testing.T) {
 }
 
 func TestCreateDevSessionLabelControls(t *testing.T) {
+	t.Parallel()
 	s := New()
 	t.Cleanup(s.Close)
 	org := s.AddOrganization("label test").GetOrganizationId()
@@ -452,6 +454,7 @@ func TestCreateDevSessionLabelControls(t *testing.T) {
 }
 
 func TestWriteDevSessionFileRejectsInvalidOffsets(t *testing.T) {
+	t.Parallel()
 	const writeID, fileName = "018f0000-0000-7000-8000-000000000031", "out.txt"
 	workspace := t.TempDir()
 	s := New()
@@ -539,6 +542,7 @@ func TestWriteDevSessionFileRejectsInvalidOffsets(t *testing.T) {
 }
 
 func TestDevSessionRunnerID(t *testing.T) {
+	t.Parallel()
 	const running = sandrunv1.RequestState_REQUEST_STATE_RUNNING
 	for _, tt := range []struct {
 		name  string
@@ -725,6 +729,7 @@ func TestListDevSessionsUnderfilledFinalPage(t *testing.T) {
 }
 
 func TestListDevSessionsFilters(t *testing.T) {
+	t.Parallel()
 	const (
 		running    = sandrunv1.RequestState_REQUEST_STATE_RUNNING
 		ended      = sandrunv1.RequestState_REQUEST_STATE_ENDED
@@ -822,6 +827,7 @@ func TestListDevSessionsFilters(t *testing.T) {
 const streamTestExecID = "018f0000-0000-7000-8000-00000000000a"
 
 func TestCloseDuringExecStart(t *testing.T) {
+	t.Parallel()
 	workspace := t.TempDir()
 	synctest.Test(t, func(t *testing.T) {
 		ds := &sandrunv1.DevSession{
@@ -895,6 +901,7 @@ func TestCloseDuringExecStart(t *testing.T) {
 }
 
 func TestCloseReapsRunningExec(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake guest runs POSIX sh commands")
 	}
@@ -1172,6 +1179,7 @@ func TestDeleteOrganizationWaitsDuringDevSessionDeletion(t *testing.T) {
 }
 
 func TestDeleteDevSessionReapsRunningExecs(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the test inspects POSIX process state")
 	}
@@ -1251,6 +1259,7 @@ func TestDeleteDevSessionReapsRunningExecs(t *testing.T) {
 }
 
 func TestDeleteDevSessionRejectsExecPausedBeforeAdmission(t *testing.T) {
+	t.Parallel()
 	s := New()
 	t.Cleanup(s.Close)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -1303,6 +1312,7 @@ func TestDeleteDevSessionRejectsExecPausedBeforeAdmission(t *testing.T) {
 }
 
 func TestDeleteQueuedDevSessionIsIdempotent(t *testing.T) {
+	t.Parallel()
 	s := New()
 	t.Cleanup(s.Close)
 	s.NewSessionState = sandrunv1.RequestState_REQUEST_STATE_QUEUED
@@ -1329,6 +1339,7 @@ func TestDeleteQueuedDevSessionIsIdempotent(t *testing.T) {
 }
 
 func TestExecRejectedAfterClose(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake guest runs POSIX sh commands")
 	}
@@ -1473,6 +1484,7 @@ func TestRelativeGuestPathsUseNativeResolution(t *testing.T) {
 }
 
 func TestCloseAfterExecStartFailure(t *testing.T) {
+	t.Parallel()
 	workspace := t.TempDir()
 	s := New()
 	t.Cleanup(s.srv.Close)
@@ -1802,6 +1814,7 @@ func TestNoCurrentDirectoryLookup(t *testing.T) {
 }
 
 func TestExecRequestPathProcess(t *testing.T) {
+	t.Parallel()
 	if !strings.HasPrefix(filepath.Base(os.Args[0]), "sandruntest-path-tool") {
 		return
 	}
@@ -1814,6 +1827,7 @@ func TestExecRequestPathProcess(t *testing.T) {
 }
 
 func TestExecDevSessionValidation(t *testing.T) {
+	t.Parallel()
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -1892,6 +1906,7 @@ func TestExecDevSessionValidation(t *testing.T) {
 }
 
 func TestDevSessionExecInvalidIDs(t *testing.T) {
+	t.Parallel()
 	s := New()
 	t.Cleanup(s.Close)
 	var hookCalls atomic.Int32
@@ -1928,6 +1943,7 @@ func TestDevSessionExecInvalidIDs(t *testing.T) {
 }
 
 func TestExecDevSessionTimeoutStartsAfterProcessStart(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the test runs the POSIX sleep command")
 	}
@@ -1961,6 +1977,7 @@ func TestExecDevSessionTimeoutStartsAfterProcessStart(t *testing.T) {
 }
 
 func TestExecStreamEventLimit(t *testing.T) {
+	t.Parallel()
 	const outputSize = 2*chunkLimit + 1
 	for _, limit := range []int{0, 1, 2} {
 		t.Run(fmt.Sprint(limit), func(t *testing.T) {
@@ -2009,6 +2026,7 @@ func TestExecStreamEventLimit(t *testing.T) {
 }
 
 func TestAttachDevSessionExecOffsets(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake guest runs POSIX sh commands")
 	}
@@ -2098,6 +2116,7 @@ func requireExecStreamError[T any](t *testing.T, stream *connect.ServerStreamFor
 }
 
 func TestExecStreamEventLimitCountsTruncation(t *testing.T) {
+	t.Parallel()
 	const limit = 2
 	exec, attach := newExecStreams(t, limit, 4)
 	requireStarted(t, exec("printf 0123456789"), limit)

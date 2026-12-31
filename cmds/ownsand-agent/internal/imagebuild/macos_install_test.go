@@ -41,6 +41,7 @@ func (i *fakeMacOSInstallation) close(stopVM bool) error {
 }
 
 func TestMacOSInstallCanceledBeforeStart(t *testing.T) {
+	t.Parallel()
 	t.Run("before setup", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
@@ -67,6 +68,7 @@ func TestMacOSInstallCanceledBeforeStart(t *testing.T) {
 }
 
 func TestMacOSInstallReturnsSetupError(t *testing.T) {
+	t.Parallel()
 	setupErr := errors.New("setup failed")
 	err := runMacOSInstall(t.Context(), func(context.Context) (macOSInstallation, error) {
 		return nil, setupErr
@@ -77,6 +79,7 @@ func TestMacOSInstallReturnsSetupError(t *testing.T) {
 }
 
 func TestMacOSInstallCancellationWaitsForCompletion(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		acceptsCancel bool
@@ -124,6 +127,7 @@ func TestMacOSInstallCancellationWaitsForCompletion(t *testing.T) {
 }
 
 func TestMacOSInstallReturnsNativeResult(t *testing.T) {
+	t.Parallel()
 	nativeErr := errors.New("restore failed")
 	for _, tc := range []struct {
 		name string
@@ -150,6 +154,7 @@ func TestMacOSInstallReturnsNativeResult(t *testing.T) {
 }
 
 func TestMacOSInstallCancellationDuringCleanup(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		closeErr error
@@ -184,6 +189,7 @@ func TestMacOSInstallCancellationDuringCleanup(t *testing.T) {
 }
 
 func TestMacOSInstallReportsUnconfirmedStop(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		cancel bool

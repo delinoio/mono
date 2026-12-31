@@ -58,6 +58,7 @@ func serviceCLI(t *testing.T, mux *http.ServeMux, service string) func(string, .
 }
 
 func TestSandCrewSessionModes(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	calls := make(chan *crew.CreateSessionRequest, 3)
 	handle(mux, ca.SessionServiceCreateSessionProcedure, func(m *crew.CreateSessionRequest) *crew.CreateSessionResponse {
@@ -94,6 +95,7 @@ func TestSandCrewSessionModes(t *testing.T) {
 }
 
 func TestSandCrewPrivateInput(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	const private = "private-value"
 	handle(mux, ca.CredentialServiceSetVendorCredentialProcedure, func(m *crew.SetVendorCredentialRequest) *crew.SetVendorCredentialResponse {
@@ -135,6 +137,7 @@ func TestSandCrewPrivateInput(t *testing.T) {
 }
 
 func TestSandFlowRun(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	const source = "export default async function run(){return 1}"
 	run := &flow.Run{RunId: "run", Status: flow.Status_STATUS_RUNNING}
@@ -192,6 +195,7 @@ func TestSandFlowRun(t *testing.T) {
 }
 
 func TestSandServiceKeys(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	handle(mux, ca.ApiKeyServiceCreateApiKeyProcedure, func(m *crew.CreateApiKeyRequest) *crew.CreateApiKeyResponse {
 		if m.Name != "name" || m.ExpiresAt == nil {
@@ -252,6 +256,7 @@ func TestSandServiceKeys(t *testing.T) {
 }
 
 func TestSandCommandValidation(t *testing.T) {
+	t.Parallel()
 	env := plainEnv(t)
 	env["SANDCREW_ORG"] = "org"
 	env["SANDFLOW_ORG"] = "org"
@@ -273,6 +278,7 @@ func TestSandCommandValidation(t *testing.T) {
 }
 
 func TestSandFlowLoginAndSavedOrganization(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	const path = fa.WorkflowServiceListWorkflowsProcedure
 	mux.Handle(path, connect.NewUnaryHandler(path, func(_ context.Context, r *connect.Request[flow.ListWorkflowsRequest]) (*connect.Response[flow.ListWorkflowsResponse], error) {
@@ -302,6 +308,7 @@ func TestSandFlowLoginAndSavedOrganization(t *testing.T) {
 }
 
 func TestOldLoginGuidanceForSecretInput(t *testing.T) {
+	t.Parallel()
 	env := plainEnv(t)
 	env["SANDCREW_ORG"] = "org"
 	signintest.Store(t, env[signin.EnvConfigDir], "https://login.example", "session", "refresh", []string{signin.OwnSand.Resource, signin.SandRun.Resource}, nil)

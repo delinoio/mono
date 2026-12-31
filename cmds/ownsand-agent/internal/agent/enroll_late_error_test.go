@@ -48,6 +48,7 @@ func requireRPCError(t *testing.T, err, rpcErr error) {
 // after the caller cancelled ends with the caller's cancellation, keeps the
 // pending key, and that a retry enrolls with it.
 func TestEnrollLateErrorAfterCancellation(t *testing.T) {
+	t.Parallel()
 	cp, st, client := newEnrollFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -67,6 +68,7 @@ func TestEnrollLateErrorAfterCancellation(t *testing.T) {
 // deadline that is shorter than the enrollment deadline. The deadline passes
 // only after the call reached the fake, which then answers.
 func TestEnrollLateErrorAfterCallerDeadline(t *testing.T) {
+	t.Parallel()
 	cp, st, client := newEnrollFixture(t)
 	client.AuthTimeout = time.Hour
 	ctx := newControlledDeadlineContext(t, time.Now().Add(30*time.Minute))
@@ -113,6 +115,7 @@ func sleepToDeadline(t *testing.T) func(context.Context) {
 // TestEnrollLateErrorAtCallerDeadline checks that an RPC error that returns
 // at exactly the caller's deadline ends with that deadline.
 func TestEnrollLateErrorAtCallerDeadline(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		st, client := enrollAtDeadlineFixture(t, time.Hour)
 		rpcErr := unavailableError()
@@ -134,6 +137,7 @@ func TestEnrollLateErrorAtCallerDeadline(t *testing.T) {
 // returns after the enrollment deadline, with an active caller, is still the
 // enrollment timeout.
 func TestEnrollLateErrorAfterEnrollmentDeadline(t *testing.T) {
+	t.Parallel()
 	cp, st, client := newEnrollFixture(t)
 	client.AuthTimeout = 100 * time.Millisecond
 	client.Agent = lateErrorAgent{client.Agent, func(ctx context.Context) { <-ctx.Done() }, unavailableError()}
@@ -149,6 +153,7 @@ func TestEnrollLateErrorAfterEnrollmentDeadline(t *testing.T) {
 // TestEnrollErrorWithActiveContext is the control: an RPC error while the
 // caller is active gets no context error.
 func TestEnrollErrorWithActiveContext(t *testing.T) {
+	t.Parallel()
 	cp, st, client := newEnrollFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 	defer cancel()

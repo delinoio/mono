@@ -167,6 +167,7 @@ func requireGateOperation[T any](t *testing.T, g *blockingGate, stage string, fn
 }
 
 func TestCreateGateRecheckAfterConcurrentDelete(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	gate := newBlockingGate(t, 1)
 	e.m.SetCreateGate(gate)
@@ -200,6 +201,7 @@ func TestCreateGateRecheckAfterConcurrentDelete(t *testing.T) {
 }
 
 func TestStateReportDropsRejectedCreateReceipt(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	// The commands are valid, but the device has no capacity to admit them.
 	e.m.SetLimits(&ownsandv1.DeviceLimits{})
@@ -229,6 +231,7 @@ func TestStateReportDropsRejectedCreateReceipt(t *testing.T) {
 }
 
 func TestCreateGateRecheckAfterRemoval(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	gate := newBlockingGate(t, 1)
 	e.m.SetCreateGate(gate)
@@ -262,6 +265,7 @@ func TestCreateGateRecheckAfterRemoval(t *testing.T) {
 }
 
 func TestCreateGateRecheckDuplicateCreateStartsOnce(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	gate := newBlockingGate(t, 2)
 	e.m.SetCreateGate(gate)
@@ -284,6 +288,7 @@ func TestCreateGateRecheckDuplicateCreateStartsOnce(t *testing.T) {
 }
 
 func TestCreateGateControlEntryWait(t *testing.T) {
+	t.Parallel()
 	t.Run("early result", func(t *testing.T) {
 		e := newEnv(t)
 		gate := newBlockingGate(t, 1)

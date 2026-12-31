@@ -10,6 +10,7 @@ import (
 
 // The requests repeat the envelopes of Claude Code 2.1.358 and Codex 0.180.0.
 func TestCodingAgentRequests(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ path, body, query string }{
 		{"/v1/messages?beta=true", `{"model":"coding","max_tokens":32000,"stream":true,"thinking":{"type":"adaptive","display":"omitted"},"output_config":{"effort":"high"},"context_management":{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]},"safeguards":{},"metadata":{"user_id":"{}"},"system":[],"messages":[],"tools":[{"name":"Bash","description":"","input_schema":{},"defer_loading":true}]}`, "beta=true"},
 		{"/v1/messages/count_tokens?beta=true", `{"model":"coding","context_management":{"edits":[]},"messages":[]}`, "beta=true"},
@@ -44,6 +45,7 @@ func TestCodingAgentRequests(t *testing.T) {
 }
 
 func TestRepeatedCredential(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ bearer, key, query, want string }{
 		{"client", "client", "", "client"},
 		{"client", " client ", "", "client"},

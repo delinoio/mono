@@ -27,6 +27,7 @@ const (
 )
 
 func TestImageBuildLockDirectoryUsesProgramFiles(t *testing.T) {
+	t.Parallel()
 	programFiles, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -41,6 +42,7 @@ func TestImageBuildLockDirectoryUsesProgramFiles(t *testing.T) {
 }
 
 func TestOpenISOLockDirectoryRejectsInsecurePermissions(t *testing.T) {
+	t.Parallel()
 	// A regular temporary directory inherits permissions from its parent.
 	dir := t.TempDir()
 	handle, err := openISOLockDirectory(dir)
@@ -54,6 +56,7 @@ func TestOpenISOLockDirectoryRejectsInsecurePermissions(t *testing.T) {
 }
 
 func TestMountISOWindowsProcessHelper(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv(isoProcessPath)
 	if path == "" {
 		t.Skip("helper process for the Windows ISO lock tests")
@@ -284,6 +287,7 @@ func (p *isoProcess) finish(t *testing.T) {
 }
 
 func TestMountISOWindowsSerializesProcesses(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "Windows Media.iso")
 	lock := fixtureISOLocker(dir, nil)
@@ -329,6 +333,7 @@ func TestMountISOWindowsSerializesProcesses(t *testing.T) {
 }
 
 func TestMountISOWindowsReleasesLockOnProcessExit(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "Windows Media.iso")
 	holder := startISOProcess(t, dir, path, time.Minute)
@@ -345,6 +350,7 @@ func TestMountISOWindowsReleasesLockOnProcessExit(t *testing.T) {
 }
 
 func TestMountISOWindowsLeavesPreAttachedMediaAttached(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "Windows Media.iso")
 	ctx := testContext(t)
@@ -366,6 +372,7 @@ func TestMountISOWindowsLeavesPreAttachedMediaAttached(t *testing.T) {
 // Run this on an elevated test host with a detached local x64 installation ISO.
 // Only the mount and media read run. This test does not boot a VM.
 func TestMountISOWindowsRealMedia(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv("OWNSAND_IMAGEBUILD_TEST_ISO")
 	if path == "" {
 		t.Skip("set OWNSAND_IMAGEBUILD_TEST_ISO to a detached x64 installation ISO")

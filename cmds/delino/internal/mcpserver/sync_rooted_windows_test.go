@@ -17,6 +17,7 @@ import (
 // subtest reports call failures on itself, so one failed call does not skip the
 // others.
 func TestSyncAnchorsRootedPathToDriveRoot(t *testing.T) {
+	t.Parallel()
 	workDir := t.TempDir()
 	h := newHarness(t, Config{WorkDir: workDir})
 	id := h.running()

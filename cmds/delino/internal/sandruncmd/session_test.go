@@ -48,6 +48,7 @@ func decodeRunningSessionID(stdout string) (string, error) {
 }
 
 func TestSessionListRejectsOutOfRangeAPIPort(t *testing.T) {
+	t.Parallel()
 	const invalidOrigin = "https://127.0.0.1:65536"
 	const wantDiagnostic = "error: sandrun: invalid base URL: want a port between 0 and 65535\n"
 	f := newFixture(t)
@@ -93,7 +94,7 @@ func TestSessionWaitBoundUsageErrors(t *testing.T) {
 	}
 }
 
-func TestSessionCommands(t *testing.T) {
+func TestSessionCommands(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes the process environment.
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake guest runs POSIX sh commands")
 	}
@@ -219,6 +220,7 @@ func TestSessionCommands(t *testing.T) {
 // TestSessionWaitTimeoutReportsQueuedState runs the wait on virtual time so the
 // timeout expiring between two polls does not depend on loopback scheduling.
 func TestSessionWaitTimeoutReportsQueuedState(t *testing.T) {
+	t.Parallel()
 	const getSession = sandrunv1connect.DevSessionServiceGetDevSessionProcedure
 	f := newFixture(t)
 	f.env[EnvOrganization] = f.org
@@ -267,6 +269,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestSessionCreateWaitFailures(t *testing.T) {
+	t.Parallel()
 	const getSession = sandrunv1connect.DevSessionServiceGetDevSessionProcedure
 	const queued = sandrunv1.RequestState_REQUEST_STATE_QUEUED
 	const starting = sandrunv1.RequestState_REQUEST_STATE_STARTING
@@ -440,6 +443,7 @@ func withToken[T any](token string, msg *T) *connect.Request[T] {
 }
 
 func TestSessionCreateRetry(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.srv.AddDevSessionProfile(f.org, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir())
 	f.env[EnvAPIKey] = f.srv.APIKey

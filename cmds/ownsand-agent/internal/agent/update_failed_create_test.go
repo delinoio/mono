@@ -34,6 +34,7 @@ func (h cleanupUpdateLog) Handle(ctx context.Context, record slog.Record) error 
 }
 
 func TestUpdateWaitsForRetainedFailedCreate(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		revoked []string

@@ -59,6 +59,7 @@ func fileChunk(offset int64, data string) *sandrunv1.ReadDevSessionFileResponse 
 }
 
 func TestReadFileRetries(t *testing.T) {
+	t.Parallel()
 	end := &sandrunv1.ReadDevSessionFileResponse{Event: &sandrunv1.ReadDevSessionFileResponse_End{End: &sandrunv1.DevSessionFileEnd{}}}
 	eof := func(events ...*sandrunv1.ReadDevSessionFileResponse) fileScript {
 		return fileScript{events: events, end: io.EOF}

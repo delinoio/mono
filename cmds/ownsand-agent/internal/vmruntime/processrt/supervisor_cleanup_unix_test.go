@@ -529,7 +529,7 @@ func TestSuperviseGuestBoundsCleanupAfterHelperExit(t *testing.T) {
 // session. A worker in a process group of its own survives the kill of the
 // helper's group, so only that listing reaches it. The test is not parallel,
 // because it replaces the default logger to read the supervisor's error log.
-func TestSuperviseGuestKillsSessionWhenBudgetEnds(t *testing.T) {
+func TestSuperviseGuestKillsSessionWhenBudgetEnds(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	const budget = 400 * time.Millisecond
 	withBudget := func(observe func(context.Context, int) (bool, error)) guestCleanup {
 		clean := defaultGuestCleanup()

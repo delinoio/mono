@@ -5,6 +5,7 @@ package sandruntest
 import "testing"
 
 func TestExecChildStatusRequiresOriginalProcess(t *testing.T) {
+	t.Parallel()
 	const zombieState = 5
 	tests := []struct {
 		name                string

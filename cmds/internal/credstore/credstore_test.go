@@ -14,6 +14,7 @@ import (
 )
 
 func TestSaveLoadDelete(t *testing.T) {
+	t.Parallel()
 	s := Store{Dir: filepath.Join(t.TempDir(), "nested", "ownsand")}
 	if _, err := loadNow(t, s); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("want ErrNotFound, got %v", err)
@@ -54,6 +55,7 @@ func TestSaveLoadDelete(t *testing.T) {
 }
 
 func TestMissingFileIsNotFound(t *testing.T) {
+	t.Parallel()
 	s := Store{Dir: t.TempDir()}
 	if _, err := loadNow(t, s); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("error %v", err)
@@ -66,6 +68,7 @@ func loadNow(t *testing.T, s Store) ([]byte, error) {
 }
 
 func TestDeleteWithoutDirectoryCreatesNothing(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "absent")
 	if err := (Store{Dir: dir}).Delete(); err != nil {
 		t.Fatal(err)
@@ -75,7 +78,7 @@ func TestDeleteWithoutDirectoryCreatesNothing(t *testing.T) {
 	}
 }
 
-func TestLockExcludesOtherHolders(t *testing.T) {
+func TestLockExcludesOtherHolders(t *testing.T) { //nolint:paralleltest // Not parallel: replaces tryLockFileFn.
 	s := Store{Dir: t.TempDir()}
 	if err := s.Save([]byte("content")); err != nil {
 		t.Fatal(err)
@@ -140,6 +143,7 @@ func TestLockExcludesOtherHolders(t *testing.T) {
 // WithLock creates the restricted directory, runs fn under the store lock
 // and returns the error of fn. The lock is free again afterwards.
 func TestWithLock(t *testing.T) {
+	t.Parallel()
 	s := Store{Dir: filepath.Join(t.TempDir(), "nested", "ownsand")}
 	ran := false
 	if err := s.WithLock(func() error { ran = true; return nil }); err != nil || !ran {

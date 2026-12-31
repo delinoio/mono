@@ -332,6 +332,7 @@ func hostLANAddress() string {
 }
 
 func TestVirtualizationIntegration(t *testing.T) {
+	t.Parallel()
 	kernel, rootfs := os.Getenv(envKernel), os.Getenv(envRootfs)
 	if kernel == "" || rootfs == "" {
 		t.Skipf("set %s and %s and sign the test binary to boot real VMs", envKernel, envRootfs)

@@ -135,6 +135,7 @@ func requireResumeReachesRuntime(t *testing.T, e *env, id string) {
 // capture through the shared vmruntime.SnapshotWithPause helper, like the
 // macOS and Hyper-V runtimes.
 func TestSnapshotResumeFailureRecordsSourcePaused(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.rt.snapshotViaHelper = true
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
@@ -170,6 +171,7 @@ func TestSnapshotResumeFailureRecordsSourcePaused(t *testing.T) {
 // recorded, and that the manager log names the capture error as the cause of
 // the failure and not the later resume error.
 func TestSnapshotCaptureAndResumeFailureRecordsSourcePaused(t *testing.T) {
+	t.Parallel()
 	logs := &lockedBuffer{}
 	e := newEnvWithLogger(t, slog.New(slog.NewTextHandler(logs, nil)))
 	e.rt.snapshotViaHelper = true
@@ -299,6 +301,7 @@ func awaitSandboxStateWithin(m *Manager, id string, want ownsandv1.SandboxState,
 }
 
 func TestSnapshotTerminalSourceReleasesCommandLock(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.closeBound = terminalSourceBound
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
@@ -344,6 +347,7 @@ func TestSnapshotTerminalSourceReleasesCommandLock(t *testing.T) {
 // command lock, so the manager still sees a RUNNING record when the snapshot
 // returns; the end reason must stay the one of the original record.
 func TestSnapshotExitedSourceWithStalePausedOutcomeIsNotRecordedPaused(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		advance   time.Duration
@@ -396,6 +400,7 @@ func TestSnapshotExitedSourceWithStalePausedOutcomeIsNotRecordedPaused(t *testin
 // TestSnapshotRuntimeReportedPausedSourceIsRecorded checks the outcome that a
 // runtime returns directly with its error, like the Firecracker runtime.
 func TestSnapshotRuntimeReportedPausedSourceIsRecorded(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -471,6 +476,7 @@ func TestSnapshotRequiresConfirmedSourceState(t *testing.T) {
 }
 
 func TestSnapshotCanceledWithPausedSourceIsRecorded(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -514,6 +520,7 @@ func TestSnapshotCanceledWithPausedSourceIsRecorded(t *testing.T) {
 // TestSnapshotErrorsThatKeepTheSourceState checks the cases in which the
 // source record does not change.
 func TestSnapshotErrorsThatKeepTheSourceState(t *testing.T) {
+	t.Parallel()
 	t.Run("ordinary error with unspecified outcome", func(t *testing.T) {
 		e := newEnv(t)
 		id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
@@ -594,6 +601,7 @@ func TestSnapshotErrorsThatKeepTheSourceState(t *testing.T) {
 }
 
 func TestSnapshotPausedSourceRecovery(t *testing.T) {
+	t.Parallel()
 	for _, fault := range []string{"revision", "record"} {
 		for _, recovery := range []string{"tick", "resume", "exit", "max TTL"} {
 			t.Run(fault+"/"+recovery, func(t *testing.T) {

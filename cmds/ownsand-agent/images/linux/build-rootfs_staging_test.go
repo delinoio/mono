@@ -145,6 +145,7 @@ func (b *rootfsBuild) requireToolFailure(failTool string) {
 }
 
 func TestAllocationOrFormatFailureKeepsAnExistingImage(t *testing.T) {
+	t.Parallel()
 	requireMkfs(t)
 	for _, tool := range rollbackTools {
 		t.Run(tool, func(t *testing.T) {
@@ -186,6 +187,7 @@ func TestAllocationOrFormatFailureKeepsAnExistingImage(t *testing.T) {
 }
 
 func TestAllocationOrFormatFailureCreatesNoImage(t *testing.T) {
+	t.Parallel()
 	for _, tool := range rollbackTools {
 		t.Run(tool, func(t *testing.T) {
 			b := newRootfsBuild(t)
@@ -200,6 +202,7 @@ func TestAllocationOrFormatFailureCreatesNoImage(t *testing.T) {
 }
 
 func TestSuccessfulBuildReplacesAnEarlierImage(t *testing.T) {
+	t.Parallel()
 	requireMkfs(t)
 	b := newRootfsBuild(t)
 	if err := os.WriteFile(b.out, []byte("an earlier image"), 0o644); err != nil {
@@ -235,6 +238,7 @@ func TestSuccessfulBuildReplacesAnEarlierImage(t *testing.T) {
 }
 
 func TestSuccessfulBuildReplacesAnImageWithALongName(t *testing.T) {
+	t.Parallel()
 	const formatted = "a formatted image"
 	const mkfs = `#!/usr/bin/env bash
 set -eu
@@ -268,6 +272,7 @@ printf '%s' '` + formatted + `' > "${!#}"
 }
 
 func TestDirectoryAtTheOutputPathFailsTheBuild(t *testing.T) {
+	t.Parallel()
 	b := newRootfsBuild(t)
 	if err := os.Mkdir(b.out, 0o755); err != nil {
 		t.Fatal(err)
@@ -294,6 +299,7 @@ func TestDirectoryAtTheOutputPathFailsTheBuild(t *testing.T) {
 }
 
 func TestDirectoryCreatedDuringFormattingFailsTheBuild(t *testing.T) {
+	t.Parallel()
 	b := newRootfsBuild(t)
 	const mkfs = `#!/usr/bin/env bash
 set -eu
@@ -354,6 +360,7 @@ func (o *lockedOutput) String() string {
 }
 
 func TestTerminationDuringFormattingReapsTheFormatterBeforeCleanup(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("requires Unix signals")
 	}
@@ -495,6 +502,7 @@ printf '%s' "$$" > "$STUB_PID"
 // after the script reaped it. The cancellation reaches the shell only, as a
 // supervisor that knows just the script PID sends it.
 func TestTerminationAroundTheFormatterLaunchSignalsOnlyTheFormatter(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("requires Unix signals")
 	}

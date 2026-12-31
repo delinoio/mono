@@ -63,6 +63,7 @@ func runFake(t *testing.T, r *Runtime, v *vm) {
 // its original error. The fixture did not start the fake, so waiting on the
 // nil exit channel could only time out with a misleading message.
 func TestStartFakeReportsPrelaunchFailureImmediately(t *testing.T) {
+	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "no-such-firecracker")
 	for name, tc := range map[string]struct {
 		makeDir  bool
@@ -98,6 +99,7 @@ func TestStartFakeReportsPrelaunchFailureImmediately(t *testing.T) {
 }
 
 func TestStartProcessCapsFirecrackerLog(t *testing.T) {
+	t.Parallel()
 	// Each stream writes 2 MB. Create the marker only after every write succeeds.
 	// The launch counter file makes the two launches print distinct first
 	// lines, so the test can tell retained first-boot bytes from rewritten ones.
@@ -193,6 +195,7 @@ echo UNREACHABLE-TAIL
 }
 
 func TestStartProcessTrimsOversizedExistingLog(t *testing.T) {
+	t.Parallel()
 	bin := writeFakeFirecracker(t, "echo late; exit 0")
 	r := bareRuntime(Options{Binary: bin})
 	dir := t.TempDir()
@@ -228,6 +231,7 @@ func TestStartProcessTrimsOversizedExistingLog(t *testing.T) {
 }
 
 func TestStartProcessKeepsShortOutput(t *testing.T) {
+	t.Parallel()
 	bin := writeFakeFirecracker(t, "echo out; echo err >&2; exit 0")
 	r := bareRuntime(Options{Binary: bin})
 	dir := t.TempDir()

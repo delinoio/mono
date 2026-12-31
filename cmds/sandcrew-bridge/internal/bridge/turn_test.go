@@ -99,6 +99,7 @@ func TestFailedPromptReplyIsReportedOnce(t *testing.T) {
 }
 
 func TestPromptDuringTurnIsQueued(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.run()
 	idle := h.waitIdle()
@@ -147,6 +148,7 @@ func TestPromptDuringTurnIsQueued(t *testing.T) {
 }
 
 func TestCancelTurn(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, askMode)
 	h.run()
 	idle := h.waitIdle()
@@ -198,6 +200,7 @@ func TestCancelTurn(t *testing.T) {
 // agent receives a repeated session/cancel for the active prompt and that the
 // repeat does not leak into the next prompt.
 func TestDuplicateCancelTurnEndsOnlyTheActivePrompt(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, askMode)
 	h.run()
 	idle := h.waitIdle()
@@ -263,6 +266,7 @@ func (s slowPrompt) Prompt(ctx context.Context, text string, sent func(bool), co
 }
 
 func TestCancelInTheSameScanFollowsThePrompt(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	start := h.cfg.StartAgent
 	h.cfg.StartAgent = func(ctx context.Context, launch Launch) (agent.Agent, error) {

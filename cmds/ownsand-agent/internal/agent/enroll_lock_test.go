@@ -121,6 +121,7 @@ func newEnrollFixture(t *testing.T) (*testcp.Server, *store.Store, *cpclient.Cli
 }
 
 func TestEnrollWithExpiredLockContextDoesNotPrepareIdentity(t *testing.T) {
+	t.Parallel()
 	cp, st, client := newEnrollFixture(t)
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
@@ -142,6 +143,7 @@ func TestEnrollWithExpiredLockContextDoesNotPrepareIdentity(t *testing.T) {
 // ErrAlreadyEnrolled and leaves the identity of the first unchanged. The
 // control plane sees one Enroll call, with the key of the first.
 func TestEnrollWaitingAttemptKeepsCompletedIdentity(t *testing.T) {
+	t.Parallel()
 	cp, st, client := newEnrollFixture(t)
 	hold := cp.HoldNextEnroll()
 	first := enrollAsync(t, t.Context(), st, client)
@@ -183,6 +185,7 @@ func TestEnrollWaitingAttemptKeepsCompletedIdentity(t *testing.T) {
 // that waits while the first fails after it wrote the pending key uses that
 // same key, so both attempts of one enrollment send one public key.
 func TestEnrollWaitingAttemptReusesPendingKey(t *testing.T) {
+	t.Parallel()
 	cp, st, client := newEnrollFixture(t)
 	cp.ConsumeEnrollToken()
 	cp.DropNextEnrollResponse()
@@ -219,6 +222,7 @@ func TestEnrollWaitingAttemptReusesPendingKey(t *testing.T) {
 // same token after a committed enrollment with a lost response sends the
 // preserved key and records the committed device.
 func TestEnrollRetryAfterLostResponseRecoversDevice(t *testing.T) {
+	t.Parallel()
 	cp, st, client := newEnrollFixture(t)
 	cp.ConsumeEnrollToken()
 	cp.DropNextEnrollResponse()
@@ -276,6 +280,7 @@ func checkRecoveredDevice(committed, returned, stored string) error {
 // context ends while it waits for the lock fails with ErrEnrollmentBusy and
 // writes nothing, so it cannot touch the pending key of the running one.
 func TestEnrollGivesUpWhileAnotherEnrollmentRuns(t *testing.T) {
+	t.Parallel()
 	cp, st, client := newEnrollFixture(t)
 	hold := cp.HoldNextEnroll()
 	first := enrollAsync(t, context.Background(), st, client)
@@ -317,6 +322,7 @@ func TestEnrollGivesUpWhileAnotherEnrollmentRuns(t *testing.T) {
 // holds the lock of one state directory does not delay an enrollment in
 // another, and that the identity file stays private.
 func TestEnrollStateDirectoriesAreIndependent(t *testing.T) {
+	t.Parallel()
 	cp, st, client := newEnrollFixture(t)
 	hold := cp.HoldNextEnroll()
 	first := enrollAsync(t, context.Background(), st, client)
@@ -348,6 +354,7 @@ func TestEnrollStateDirectoriesAreIndependent(t *testing.T) {
 }
 
 func TestResetWaitsForEnrollment(t *testing.T) {
+	t.Parallel()
 	cp, st, client := newEnrollFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()

@@ -18,7 +18,7 @@ import (
 
 // TestRequestSpans checks the spans of the production handler. Neither request
 // reaches the database.
-func TestRequestSpans(t *testing.T) {
+func TestRequestSpans(t *testing.T) { //nolint:paralleltest // Not parallel: requesttracetest.Check changes the process environment.
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	status := requesttracetest.Check(t, "accounts-api", accountsv1connect.AccountServiceGetProfileProcedure,
 		func(provider trace.TracerProvider) http.Handler {

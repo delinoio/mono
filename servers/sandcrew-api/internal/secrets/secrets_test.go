@@ -27,6 +27,7 @@ func rings(t *testing.T) (*Keyring, *Keyring) {
 	return old, both
 }
 func TestKeyring(t *testing.T) {
+	t.Parallel()
 	old, both := rings(t)
 	b := Binding{"org", "owner", SessionSecret, "entity"}
 	s := old.Seal([]byte("value"), b)
@@ -53,6 +54,7 @@ func TestKeyring(t *testing.T) {
 	}
 }
 func TestParseKeysNamesInvalidEntry(t *testing.T) {
+	t.Parallel()
 	// Placeholders that no error text contains by chance.
 	const idA, idB = "zqid-alpha", "zqid-bravo"
 	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
@@ -90,6 +92,7 @@ func TestParseKeysNamesInvalidEntry(t *testing.T) {
 	}
 }
 func TestParseKeysAcceptsSurroundingSpace(t *testing.T) {
+	t.Parallel()
 	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
 	r, err := ParseKeys(" \ta:" + key + "\t , ,\t b : " + key + " ,")
 	if err != nil {
@@ -100,6 +103,7 @@ func TestParseKeysAcceptsSurroundingSpace(t *testing.T) {
 	}
 }
 func TestRotation(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := t.Context()
 	old, both := rings(t)
@@ -135,7 +139,7 @@ func TestRotation(t *testing.T) {
 		t.Fatal(n, err)
 	}
 }
-func TestRotationSkipsUnopenableValue(t *testing.T) {
+func TestRotationSkipsUnopenableValue(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	old, both := rings(t)
 	retired, err := ParseKeys("retired-missing:" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{253}, 32)))
 	if err != nil {

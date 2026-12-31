@@ -27,6 +27,7 @@ import (
 // Run refreshes the policy periodically only while a sandbox is attached
 // and returns when its context ends.
 func TestRunRefreshesWhileAttached(t *testing.T) {
+	t.Parallel()
 	m, _ := newFakeManager(t)
 	applied, _ := useRealRefresh(m)
 	var n atomic.Int32
@@ -318,6 +319,7 @@ func startGatedWorker(t *testing.T, open func(), worker string, run func() error
 // A normal attach configures the tap and serves DNS on the gateway of the
 // lowest free link.
 func TestAttachForUserSetsTapOwner(t *testing.T) {
+	t.Parallel()
 	manager, host := newFakeManager(t)
 	_, tap, err := manager.AttachForUser(t.Context(), "jailed", 2000000000)
 	if err != nil {
@@ -332,6 +334,7 @@ func TestAttachForUserSetsTapOwner(t *testing.T) {
 }
 
 func TestAttachConfiguresTapAndDNS(t *testing.T) {
+	t.Parallel()
 	m, h := newFakeManager(t)
 	link := mustAttach(t, m, "sandbox-a")
 	if link.Index != 1 {
@@ -360,6 +363,7 @@ func TestAttachConfiguresTapAndDNS(t *testing.T) {
 
 // Detach of an unknown sandbox changes nothing.
 func TestDetachUnknownSandboxIsNoop(t *testing.T) {
+	t.Parallel()
 	m, h := newFakeManager(t)
 	mustAttach(t, m, "sandbox-a")
 	h.mu.Lock()
@@ -382,6 +386,7 @@ func TestDetachUnknownSandboxIsNoop(t *testing.T) {
 // The link stays reserved while DNS closes, and Detach does not hold the
 // manager mutex during the teardown.
 func TestDetachReservesLinkUntilDNSClosed(t *testing.T) {
+	t.Parallel()
 	m, h := newFakeManager(t)
 	mustAttach(t, m, "sandbox-a")
 	closing, release := make(chan struct{}, 1), make(chan struct{})
@@ -411,6 +416,7 @@ func TestDetachReservesLinkUntilDNSClosed(t *testing.T) {
 
 // The link stays reserved until the tap device is deleted.
 func TestDetachReservesLinkUntilTapDeleted(t *testing.T) {
+	t.Parallel()
 	m, h := newFakeManager(t)
 	mustAttach(t, m, "sandbox-a")
 	started, release := make(chan struct{}, 1), make(chan struct{})
@@ -439,6 +445,7 @@ func TestDetachReservesLinkUntilTapDeleted(t *testing.T) {
 // A failed deletion of a tap that still exists keeps the link reserved and
 // logs the warning; a failed deletion of an absent tap releases the link.
 func TestDetachFailedTapDeletion(t *testing.T) {
+	t.Parallel()
 	m, h := newFakeManager(t)
 	mustAttach(t, m, "sandbox-a")
 	h.mu.Lock()
@@ -468,6 +475,7 @@ func TestDetachFailedTapDeletion(t *testing.T) {
 // A failed setup that cannot remove the tap keeps its link reserved; one that
 // leaves no tap releases it.
 func TestAttachFailureReservation(t *testing.T) {
+	t.Parallel()
 	m, h := newFakeManager(t)
 	h.startDNSErr = errors.New("address already in use")
 	if _, _, err := m.Attach(t.Context(), "sandbox-a"); err == nil {
@@ -498,6 +506,7 @@ func TestAttachFailureReservation(t *testing.T) {
 }
 
 func TestAttachCancellationRollsBack(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		duringRules bool
@@ -641,6 +650,7 @@ func TestTapDeviceExistsLoopbackPresent(t *testing.T) {
 // that the former name used) get distinct taps, links and gateways, and the
 // second attach does not delete the tap of the first.
 func TestAttachDistinctTapsForSameIDSuffix(t *testing.T) {
+	t.Parallel()
 	m, h := newFakeManager(t)
 	idA := "0192f4b6-7c3a-7def-8abc-0123456789ab"
 	idB := "0192f4b6-7c3b-7000-8abc-1123456789ab"
@@ -678,6 +688,7 @@ func TestAttachDistinctTapsForSameIDSuffix(t *testing.T) {
 // While the teardown of a sandbox is pending, a new attach for an ID with
 // the same suffix gets another tap name and leaves the pending tap alone.
 func TestAttachDuringPendingDetachKeepsDistinctTap(t *testing.T) {
+	t.Parallel()
 	m, h := newFakeManager(t)
 	idA := "0192f4b6-7c3a-7def-8abc-0123456789ab"
 	idB := "0192f4b6-7c3b-7000-8abc-1123456789ab"
@@ -744,6 +755,7 @@ func useRealRefresh(m *Manager) (applied func() []string, setApplyErr func(error
 }
 
 func TestRefreshReappliesMissingTable(t *testing.T) {
+	t.Parallel()
 	m, h := newFakeManager(t)
 	applied, _ := useRealRefresh(m)
 	mustAttach(t, m, "sandbox-a")
@@ -766,6 +778,7 @@ func TestRefreshReappliesMissingTable(t *testing.T) {
 }
 
 func TestRefreshSkipsPresentTable(t *testing.T) {
+	t.Parallel()
 	m, h := newFakeManager(t)
 	applied, _ := useRealRefresh(m)
 	probes := 0
@@ -791,6 +804,7 @@ func TestRefreshSkipsPresentTable(t *testing.T) {
 }
 
 func TestRefreshDNSWhileAttached(t *testing.T) {
+	t.Parallel()
 	m, h := newFakeManager(t)
 	applied, setApplyErr := useRealRefresh(m)
 	first, second := startGatedUpstream(t), startGatedUpstream(t)
@@ -901,6 +915,7 @@ func TestRefreshDNSWhileAttached(t *testing.T) {
 }
 
 func TestRefreshReappliesWhenTableProbeFails(t *testing.T) {
+	t.Parallel()
 	m, h := newFakeManager(t)
 	applied, _ := useRealRefresh(m)
 	mustAttach(t, m, "sandbox-a")
@@ -921,6 +936,7 @@ func TestRefreshReappliesWhenTableProbeFails(t *testing.T) {
 }
 
 func TestRefreshRetriesFailedReapply(t *testing.T) {
+	t.Parallel()
 	m, _ := newFakeManager(t)
 	applied, setApplyErr := useRealRefresh(m)
 	mustAttach(t, m, "sandbox-a")
@@ -1024,6 +1040,7 @@ func sourceGuardLines(rules string) []string {
 // Attach and Detach change only the DNS rules of their own tap, and a
 // detached tap leaves no exception behind.
 func TestAttachDetachChangeOnlyOwnDNSRules(t *testing.T) {
+	t.Parallel()
 	m, _ := newFakeManager(t)
 	applied, _ := useRealRefresh(m)
 	a := mustAttach(t, m, "sandbox-a")
@@ -1077,6 +1094,7 @@ func TestAttachDetachChangeOnlyOwnDNSRules(t *testing.T) {
 // A failed attach leaves no DNS exception: not when the policy refresh
 // fails, and not when the DNS forwarder fails after the refresh applied it.
 func TestFailedAttachLeavesNoDNSException(t *testing.T) {
+	t.Parallel()
 	m, h := newFakeManager(t)
 	applied, setApplyErr := useRealRefresh(m)
 	staged := func() int {
@@ -1123,6 +1141,7 @@ func TestFailedAttachLeavesNoDNSException(t *testing.T) {
 // removes the DNS rules of its tap before it returns, and keeps the rules of
 // the other taps.
 func TestFailedAttachRemovesDNSRulesAppliedByIndependentRefresh(t *testing.T) {
+	t.Parallel()
 	m, _ := newFakeManager(t)
 	applied, _ := useRealRefresh(m)
 	seeded, _, err := m.Attach(t.Context(), "sandbox-a")
@@ -1228,6 +1247,7 @@ func emptyHostRouteReaders(dump string) hostRouteReaders {
 // The collection reads the routes of every IPv4 table, and the block set
 // holds the prefix of a secondary table with its IPv4-mapped and NAT64 forms.
 func TestCollectHostRoutesCollectsSecondaryTables(t *testing.T) {
+	t.Parallel()
 	routes, onLink, err := collectHostRoutes(t.Context(), emptyHostRouteReaders(ipRouteShowFixture))
 	if err != nil {
 		t.Fatal(err)
@@ -1245,6 +1265,7 @@ func TestCollectHostRoutesCollectsSecondaryTables(t *testing.T) {
 // A missing IPv6 route table is tolerated; every other read error of an
 // ancillary source is returned unchanged.
 func TestCollectHostRoutesAncillaryReaders(t *testing.T) {
+	t.Parallel()
 	sentinel := errors.New("reader failed")
 	tests := []struct {
 		name    string
@@ -1301,6 +1322,7 @@ func TestCollectHostRoutesAncillaryReaders(t *testing.T) {
 
 // The IPv4 route dump error is returned and no routes are reported.
 func TestCollectHostRoutesDumpError(t *testing.T) {
+	t.Parallel()
 	sentinel := errors.New("ip failed")
 	readers := emptyHostRouteReaders("")
 	readers.ipv4Dump = func(context.Context) ([]byte, error) { return nil, sentinel }
@@ -1310,7 +1332,7 @@ func TestCollectHostRoutesDumpError(t *testing.T) {
 }
 
 // A failing route dump is an error of HostRoutes, not an empty route list.
-func TestHostRoutesDumpFailure(t *testing.T) {
+func TestHostRoutesDumpFailure(t *testing.T) { //nolint:paralleltest // Not parallel: replaces ipRouteDump.
 	useIPRouteDump(t, func(context.Context) ([]byte, error) { return nil, errors.New("ip failed") })
 	if routes, _, err := HostRoutes(); err == nil || routes != nil {
 		t.Fatalf("HostRoutes = %v, %v: want an error", routes, err)
@@ -1374,7 +1396,7 @@ func TestRefreshKeepsRulesWhenIPv6RouteRecordIsUnparsable(t *testing.T) {
 }
 
 // Refresh returns the route error and keeps the last applied rules.
-func TestRefreshKeepsRulesWhenRouteDumpFails(t *testing.T) {
+func TestRefreshKeepsRulesWhenRouteDumpFails(t *testing.T) { //nolint:paralleltest // Not parallel: replaces ipRouteDump.
 	m, h := newFakeManager(t)
 	applied, _ := useRealRefresh(m)
 	if err := m.Refresh(); err != nil {
@@ -1561,6 +1583,7 @@ func discardLogger() *slog.Logger { return slog.New(slog.NewJSONHandler(io.Disca
 // sandbox is attached (the device removal), and forgets the applied
 // ruleset, so that the next Attach applies the table again.
 func TestManagerCleanupHost(t *testing.T) {
+	t.Parallel()
 	m, h := newFakeManager(t)
 	applied, _ := useRealRefresh(m)
 	mustAttach(t, m, "sandbox-a")
@@ -1607,6 +1630,7 @@ func TestManagerCleanupHost(t *testing.T) {
 }
 
 func TestManagerDelayedPollAfterCleanupHost(t *testing.T) {
+	t.Parallel()
 	m, h := newFakeManager(t)
 	var reads int
 	var tablePresent bool
@@ -1663,6 +1687,7 @@ func TestManagerDelayedPollAfterCleanupHost(t *testing.T) {
 // runs CleanupHost applies nothing, so the table that the clean-up deleted
 // stays deleted.
 func TestManagerRefreshInFlightDuringCleanupHost(t *testing.T) {
+	t.Parallel()
 	m, _ := newFakeManager(t)
 	applied, _ := useRealRefresh(m)
 	mustAttach(t, m, "sandbox-a")
@@ -1712,6 +1737,7 @@ func TestManagerRefreshInFlightDuringCleanupHost(t *testing.T) {
 // read the routes before the first finished, so the older route snapshot
 // cannot be applied after the newer one.
 func TestManagerRefreshSerializesRouteSnapshots(t *testing.T) {
+	t.Parallel()
 	m, _ := newFakeManager(t)
 	applied, _ := useRealRefresh(m)
 	first := []netip.Prefix{netip.MustParsePrefix("10.1.0.0/16")}
@@ -1782,6 +1808,7 @@ func TestManagerRefreshSerializesRouteSnapshots(t *testing.T) {
 
 // Every tap and the table are deleted, and the clean-up reports no error.
 func TestCleanupHostDeletesEverything(t *testing.T) {
+	t.Parallel()
 	f := &fakeCleanupHost{taps: []string{"osb-00000000001", "osb-00000000002"}}
 	if err := cleanupHost(discardLogger(), f.ops()); err != nil {
 		t.Fatalf("cleanupHost: %v", err)
@@ -1795,6 +1822,7 @@ func TestCleanupHostDeletesEverything(t *testing.T) {
 // A failed tap deletion does not stop the other taps or the table; the error
 // names each failed resource.
 func TestCleanupHostReportsFailuresAndAttemptsEverything(t *testing.T) {
+	t.Parallel()
 	f := &fakeCleanupHost{
 		taps: []string{"osb-00000000001", "osb-00000000002"},
 		failures: map[string]error{
@@ -1822,6 +1850,7 @@ func TestCleanupHostReportsFailuresAndAttemptsEverything(t *testing.T) {
 // A resource that is already absent counts as cleaned: a tap that vanished
 // during the deletion, and a table that nft reports as missing.
 func TestCleanupHostAbsentResourcesAreClean(t *testing.T) {
+	t.Parallel()
 	for _, tableErr := range []error{
 		&commandError{command: "nft delete table inet ownsand", exited: true, stderr: "Error: Could not process rule: No such file or directory"},
 		&commandError{command: "nft delete table inet ownsand", err: &exec.Error{Name: "nft", Err: exec.ErrNotFound}},
@@ -1843,6 +1872,7 @@ func TestCleanupHostAbsentResourcesAreClean(t *testing.T) {
 
 // A failed interface listing is reported, and the table is still deleted.
 func TestCleanupHostListFailure(t *testing.T) {
+	t.Parallel()
 	f := &fakeCleanupHost{listErr: errors.New("netlink failed")}
 	err := cleanupHost(discardLogger(), f.ops())
 	if err == nil || !strings.Contains(err.Error(), "list tap devices") {
@@ -1858,6 +1888,7 @@ func TestCleanupHostListFailure(t *testing.T) {
 // timed-out tap with the deadline error. A deadline never counts as "already
 // absent", even when the tap is gone afterwards.
 func TestCleanupHostBoundsEachCommand(t *testing.T) {
+	t.Parallel()
 	var cmds []string
 	ops := hostCleanupOps{
 		listTaps: func() ([]string, error) { return []string{"osb-00000000001", "osb-00000000002"}, nil },
@@ -1892,6 +1923,7 @@ func TestCleanupHostBoundsEachCommand(t *testing.T) {
 // A table deletion that hangs fails with the deadline error and does not
 // count as an absent table.
 func TestCleanupHostTableTimeout(t *testing.T) {
+	t.Parallel()
 	ops := hostCleanupOps{
 		listTaps: func() ([]string, error) { return nil, nil },
 		run: func(ctx context.Context, _ string, _ ...string) error {
@@ -1911,6 +1943,7 @@ func TestCleanupHostTableTimeout(t *testing.T) {
 // A retry after a partial failure succeeds once the remaining resource is
 // removable.
 func TestCleanupHostRetryAfterPartialFailure(t *testing.T) {
+	t.Parallel()
 	f := &fakeCleanupHost{
 		taps:     []string{"osb-00000000001"},
 		failures: map[string]error{"ip link del osb-00000000001": errors.New("operation not permitted")},

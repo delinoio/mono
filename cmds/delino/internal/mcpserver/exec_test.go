@@ -26,6 +26,7 @@ import (
 )
 
 func TestExecTimeoutRange(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	h := newHarness(t, Config{})
 	args := map[string]any{"session_id": h.running(), "command": []string{"sh", "-c", "exit 0"}}
@@ -72,6 +73,7 @@ func TestExecTimeoutRange(t *testing.T) {
 }
 
 func TestExecWithinAndBeyondWait(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	h := newHarness(t, Config{})
 	id := h.running()
@@ -123,6 +125,7 @@ func TestExecWithinAndBeyondWait(t *testing.T) {
 }
 
 func TestExecPassEnvGuestPrecedence(t *testing.T) {
+	t.Parallel()
 	const sessionID = "test-session"
 	const configured = "synthetic-operator-value"
 	for _, tc := range []struct {
@@ -319,6 +322,7 @@ func TestPassEnvValuesNeverInResults(t *testing.T) {
 // token source that blocks, like a slow Logto refresh, holds the exec
 // request until the stream is canceled.
 func TestExecStartUnconfirmed(t *testing.T) {
+	t.Parallel()
 	var block atomic.Bool
 	var srv *sandruntest.Server
 	h := newHarness(t, Config{maxWait: time.Second, Client: func(context.Context) (*sandrun.Client, error) {

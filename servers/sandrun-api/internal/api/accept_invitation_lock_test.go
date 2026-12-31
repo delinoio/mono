@@ -14,6 +14,7 @@ import (
 )
 
 func TestAcceptInvitationChecksExpiryAfterLockWait(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		offset time.Duration
@@ -116,6 +117,7 @@ func TestAcceptInvitationChecksExpiryAfterLockWait(t *testing.T) {
 }
 
 func TestAcceptInvitationRejectsOrganizationDeletedDuringLockWait(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()

@@ -21,6 +21,7 @@ func (v validatedToken) Validate(context.Context, string) (logtojwt.Token, error
 }
 
 func TestActingUserHeader(t *testing.T) {
+	t.Parallel()
 	service := validatedToken{logtojwt.Token{Subject: "service", ClientID: "service"}}
 	user := validatedToken{logtojwt.Token{Subject: "user", ClientID: "app"}}
 	for _, tc := range []struct {

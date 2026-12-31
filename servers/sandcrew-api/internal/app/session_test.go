@@ -23,6 +23,7 @@ import (
 func mask(paths ...string) *fieldmaskpb.FieldMask { return &fieldmaskpb.FieldMask{Paths: paths} }
 
 func TestSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t).setup()
 	e.fake.OnBridge(chat(t.Context()))
 	secret := call(t, e.as(carol).creds.SetSessionSecret, &pb.SetSessionSecretRequest{OrganizationId: e.org, Name: "TOKEN", Value: "canary-secret"}).Secret
@@ -114,6 +115,7 @@ func TestSession(t *testing.T) {
 // The options of a vendor come from the newest session that advertised any,
 // however many newer sessions advertised nothing.
 func TestAgentOptions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	start := time.Now().Add(-time.Hour).Truncate(time.Microsecond)
 	organization := func() string {

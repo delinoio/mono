@@ -97,6 +97,7 @@ func requireReady(t *testing.T, v vmruntime.VM) {
 }
 
 func TestMemoryStatePauseKeepsProcesses(t *testing.T) {
+	t.Parallel()
 	f := newMemoryStateFixture(t)
 	rt := f.runtime(MemoryStateHooks{})
 	if !vmruntime.OffersMemoryStatePause(rt.Capabilities(context.Background()).Checks) {
@@ -146,6 +147,7 @@ func TestMemoryStatePauseKeepsProcesses(t *testing.T) {
 }
 
 func TestMemoryStateSurvivesTheAgentProcess(t *testing.T) {
+	t.Parallel()
 	f := newMemoryStateFixture(t)
 	first := f.runtime(MemoryStateHooks{})
 	v := f.create(first)
@@ -184,6 +186,7 @@ func TestMemoryStateSurvivesTheAgentProcess(t *testing.T) {
 }
 
 func TestMemoryStateFailures(t *testing.T) {
+	t.Parallel()
 	injected := errors.New("injected")
 	f := newMemoryStateFixture(t)
 	hooks := MemoryStateHooks{Save: func(string) error { return injected }}
@@ -281,6 +284,7 @@ func (c *logCapture) hasSocketDirKeptWarning(t *testing.T, sandboxID, socketDir 
 // A damaged socket-dir record can name any osb- directory, so a restore removes
 // only a directory that the sandbox owns, as Delete does.
 func TestMemoryStateRestoreKeepsSocketDirectoryTheSandboxDoesNotOwn(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		setup func(t *testing.T, socketDir string)
@@ -315,6 +319,7 @@ func TestMemoryStateRestoreKeepsSocketDirectoryTheSandboxDoesNotOwn(t *testing.T
 }
 
 func TestMemoryStateRestoreRemovesOwnedSocketDirectory(t *testing.T) {
+	t.Parallel()
 	f := newMemoryStateFixture(t)
 	second := f.pauseAndEndAgent()
 	socketDir := newOsbDir(t)
@@ -333,6 +338,7 @@ func TestMemoryStateRestoreRemovesOwnedSocketDirectory(t *testing.T) {
 }
 
 func TestMemoryStateRestoreIgnoresSocketRecordThatNamesNoSocketDirectory(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		// record returns the record to write, or "" for none, and the file
@@ -385,6 +391,7 @@ func TestMemoryStateRestoreIgnoresSocketRecordThatNamesNoSocketDirectory(t *test
 }
 
 func TestMemoryStateRestoreFailsOnUnreadableSocketRecord(t *testing.T) {
+	t.Parallel()
 	f := newMemoryStateFixture(t)
 	second := f.pauseAndEndAgent()
 	record := filepath.Join(f.spec.Dir, socketDirFile)
@@ -406,6 +413,7 @@ func TestMemoryStateRestoreFailsOnUnreadableSocketRecord(t *testing.T) {
 // A frozen helper that died cannot be restored, also not by a new helper on
 // the same files.
 func TestMemoryStateOfDeadHelper(t *testing.T) {
+	t.Parallel()
 	f := newMemoryStateFixture(t)
 	rt := f.runtime(MemoryStateHooks{})
 	v := f.create(rt)

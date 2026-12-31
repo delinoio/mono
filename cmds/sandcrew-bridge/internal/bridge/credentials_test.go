@@ -31,6 +31,7 @@ func codexAuthJSON(h *harness, start *sandcrewv1.BridgeStartConfig) {
 }
 
 func TestCodexAuthJSONChangesProduceCredentialUpdates(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, codexAuthJSON)
 	var diagnostics syncBuffer
 	h.cfg.Logger = slog.New(slog.NewJSONHandler(&diagnostics, nil))
@@ -111,6 +112,7 @@ func TestCodexAuthJSONChangesProduceCredentialUpdates(t *testing.T) {
 }
 
 func TestCodexAuthJSONRefreshDuringStartIsReported(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, codexAuthJSON)
 	// The interval check does not run in this test.
 	h.cfg.CredentialInterval = time.Hour
@@ -341,6 +343,7 @@ func writeAuth(t *testing.T, path, content string) {
 }
 
 func TestCodexAPIKeyAuthenticates(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, func(h *harness, start *sandcrewv1.BridgeStartConfig) {
 		start.Vendor = sandcrewv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX
 		start.CredentialKind = sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_API_KEY

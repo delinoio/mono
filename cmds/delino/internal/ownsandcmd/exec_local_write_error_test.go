@@ -12,6 +12,7 @@ import (
 )
 
 func TestExecJSONStdoutWriteErrorExitsWithError(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	stdout := &firstWriteFails{err: errDiskFull}
 	var stderr bytes.Buffer
@@ -25,6 +26,7 @@ func TestExecJSONStdoutWriteErrorExitsWithError(t *testing.T) {
 // guest output to the local standard output exits with 1 and the write error
 // on standard error, not as a data path failure.
 func TestExecTextStdoutWriteErrorExitsWithError(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	stdout := &failingWriter{failAfter: 0, err: errDiskFull}
 	var stderr bytes.Buffer
@@ -41,6 +43,7 @@ func TestExecTextStdoutWriteErrorExitsWithError(t *testing.T) {
 }
 
 func TestExecTextStderrWriteErrorReportsDiagnostic(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	var stdout bytes.Buffer
 	stderr := &firstWriteFails{err: errDiskFull}
@@ -54,6 +57,7 @@ func TestExecTextStderrWriteErrorReportsDiagnostic(t *testing.T) {
 }
 
 func TestExecTextStderrWriteErrorExitsWithoutDiagnostic(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	var stdout bytes.Buffer
 	stderr := &failingWriter{failAfter: 0, err: errDiskFull}
@@ -144,6 +148,7 @@ func (w *shortCountWriter) Write(p []byte) (int, error) {
 // data_path_error event. It covers the raw text stdout and stderr writes and
 // the JSON event lines.
 func TestExecShortWriteExitsWithLocalError(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		args     []string
@@ -199,6 +204,7 @@ func TestExecShortWriteExitsWithLocalError(t *testing.T) {
 // fails the upload acknowledgement of file write when the writer takes fewer
 // bytes than given without an error.
 func TestFileWriteJSONShortWriteExitsWithError(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	r.stdin = "uploaded bytes"
 	short := &shortCountWriter{}

@@ -72,7 +72,7 @@ func requireEntries(t *testing.T, want ...string) {
 	}
 }
 
-func TestListenUnixStaleSwapKeepsLiveListener(t *testing.T) {
+func TestListenUnixStaleSwapKeepsLiveListener(t *testing.T) { //nolint:paralleltest // Not parallel: setupStaleSwap changes the working directory.
 	var live net.Listener
 	setupStaleSwap(t, func(t *testing.T) {
 		moveStaleAside(t)
@@ -93,7 +93,7 @@ func TestListenUnixStaleSwapKeepsLiveListener(t *testing.T) {
 	requireAnswers(t, swapPath)
 }
 
-func TestListenUnixStaleSwapKeepsRegularFile(t *testing.T) {
+func TestListenUnixStaleSwapKeepsRegularFile(t *testing.T) { //nolint:paralleltest // Not parallel: setupStaleSwap changes the working directory.
 	setupStaleSwap(t, func(t *testing.T) {
 		moveStaleAside(t)
 		if err := os.WriteFile(swapPath, []byte("data"), 0o600); err != nil {
@@ -106,7 +106,7 @@ func TestListenUnixStaleSwapKeepsRegularFile(t *testing.T) {
 	}
 }
 
-func TestListenUnixStaleSwapKeepsSymlinkAndTarget(t *testing.T) {
+func TestListenUnixStaleSwapKeepsSymlinkAndTarget(t *testing.T) { //nolint:paralleltest // Not parallel: setupStaleSwap changes the working directory.
 	setupStaleSwap(t, func(t *testing.T) {
 		moveStaleAside(t)
 		if err := os.Symlink("probed.sock", swapPath); err != nil {
@@ -120,7 +120,7 @@ func TestListenUnixStaleSwapKeepsSymlinkAndTarget(t *testing.T) {
 	requireSocketEntry(t, "probed.sock")
 }
 
-func TestListenUnixStaleSwapKeepsDirectory(t *testing.T) {
+func TestListenUnixStaleSwapKeepsDirectory(t *testing.T) { //nolint:paralleltest // Not parallel: setupStaleSwap changes the working directory.
 	setupStaleSwap(t, func(t *testing.T) {
 		moveStaleAside(t)
 		if err := os.Mkdir(swapPath, 0o700); err != nil {
@@ -135,7 +135,7 @@ func TestListenUnixStaleSwapKeepsDirectory(t *testing.T) {
 
 // A new socket can receive the inode number of a removed one. The test models
 // that with the same file and another modification time.
-func TestListenUnixStaleSwapKeepsSocketWithReusedIdentity(t *testing.T) {
+func TestListenUnixStaleSwapKeepsSocketWithReusedIdentity(t *testing.T) { //nolint:paralleltest // Not parallel: setupStaleSwap changes the working directory.
 	setupStaleSwap(t, func(t *testing.T) {
 		later := time.Now().Add(time.Hour)
 		if err := os.Chtimes(swapPath, later, later); err != nil {
@@ -147,7 +147,7 @@ func TestListenUnixStaleSwapKeepsSocketWithReusedIdentity(t *testing.T) {
 }
 
 // The entry that vanished before the removal leaves the path free.
-func TestListenUnixStaleSwapRemovedEntry(t *testing.T) {
+func TestListenUnixStaleSwapRemovedEntry(t *testing.T) { //nolint:paralleltest // Not parallel: setupStaleSwap changes the working directory.
 	setupStaleSwap(t, func(t *testing.T) {
 		if err := os.Remove(swapPath); err != nil {
 			t.Error(err)
@@ -166,6 +166,7 @@ func TestListenUnixStaleSwapRemovedEntry(t *testing.T) {
 // Ordinary recovery leaves nothing beside the socket and its sidecar, also
 // under a umask that removes owner access from a new directory.
 func TestListenUnixStaleRemovalLeavesNoDirectory(t *testing.T) {
+	t.Parallel()
 	const childEnv = "OWNSAND_TEST_UNIX_STALE_UMASK"
 	if !isLockPermissionsChild(childEnv) {
 		// Isolate the process-wide umask change from other tests (see

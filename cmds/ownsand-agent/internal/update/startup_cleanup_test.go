@@ -21,6 +21,7 @@ import (
 )
 
 func TestNewRemovesAbandonedUpdateFiles(t *testing.T) {
+	t.Parallel()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +94,7 @@ func TestNewRemovesAbandonedUpdateFiles(t *testing.T) {
 }
 
 func TestNewSurvivesUpdateDirListingError(t *testing.T) {
+	t.Parallel()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -182,6 +184,7 @@ func runStartupRetryTick(t *testing.T, u *Updater) {
 }
 
 func TestStartupListingFailureIsRetried(t *testing.T) {
+	t.Parallel()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -205,6 +208,7 @@ func TestStartupListingFailureIsRetried(t *testing.T) {
 }
 
 func TestStartupRemovalFailureIsRetried(t *testing.T) {
+	t.Parallel()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -226,6 +230,7 @@ func TestStartupRemovalFailureIsRetried(t *testing.T) {
 }
 
 func TestStartupRetryKeepsActiveArtifactWithReusedName(t *testing.T) {
+	t.Parallel()
 	for _, installing := range []bool{false, true} {
 		name := "queued"
 		if installing {
@@ -263,6 +268,7 @@ func TestStartupRetryKeepsActiveArtifactWithReusedName(t *testing.T) {
 }
 
 func TestDownloadAfterRestartLeavesOneArtifact(t *testing.T) {
+	t.Parallel()
 	busy := &atomic.Bool{}
 	busy.Store(true)
 	before, installer, _ := newUpdater(t, newRelease(t, nil), "1.0.0", busy)
@@ -287,6 +293,7 @@ func TestDownloadAfterRestartLeavesOneArtifact(t *testing.T) {
 }
 
 func TestNewKeepsUpdateStateAfterConfirmedInstall(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	for _, tc := range []struct {
 		running string

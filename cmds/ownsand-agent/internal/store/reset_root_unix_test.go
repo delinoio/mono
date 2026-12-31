@@ -18,7 +18,7 @@ import (
 // it takes a lock or lists entries to delete. The fakes record and fail both
 // operations, so that this test never creates or deletes anything in the root,
 // also when it runs as root and the check is missing.
-func TestResetRejectsFilesystemRoot(t *testing.T) {
+func TestResetRejectsFilesystemRoot(t *testing.T) { //nolint:paralleltest // Not parallel: replaces lockStateDirForReset.
 	link := t.TempDir() + "/link"
 	if err := os.Symlink("/", link); err != nil {
 		t.Fatal(err)

@@ -8,6 +8,7 @@ import (
 )
 
 func TestAnthropicBuiltinToolPolicy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		identity, version string
 		otherSpelling     string
@@ -60,6 +61,7 @@ func TestAnthropicBuiltinToolPolicy(t *testing.T) {
 }
 
 func TestAnthropicBuiltinAliasesPreserveOtherToolIdentities(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		payload, name, kind, otherName, otherKind string
 	}{
@@ -84,6 +86,7 @@ func TestAnthropicBuiltinAliasesPreserveOtherToolIdentities(t *testing.T) {
 }
 
 func TestAnthropicBuiltinContentRulesReadReceivedFields(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		label, payload string
 		identity, raw  string

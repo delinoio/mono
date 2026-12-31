@@ -18,6 +18,7 @@ func headers(pairs ...string) http.Header {
 }
 
 func TestCounterWithoutUsableResetRecovers(t *testing.T) {
+	t.Parallel()
 	day := start.Add(24 * time.Hour)
 	for _, group := range []string{"", "shared"} {
 		for _, form := range []struct{ requests, requestsReset, tokens, tokensReset string }{
@@ -69,6 +70,7 @@ func TestCounterWithoutUsableResetRecovers(t *testing.T) {
 }
 
 func TestCounterResetForms(t *testing.T) {
+	t.Parallel()
 	_, a := fixture()
 	c := a.Candidates[0]
 	for value, want := range map[string]time.Duration{"10": 10 * time.Second, "1.5": 1500 * time.Millisecond, "300": 5 * time.Minute, "1m30s": 90 * time.Second, "20s": 20 * time.Second} {
@@ -95,6 +97,7 @@ func TestCounterResetForms(t *testing.T) {
 }
 
 func TestSteadyProviderWithUnusableReset(t *testing.T) {
+	t.Parallel()
 	req, a := fixture()
 	a.Candidates = a.Candidates[:1]
 	c := a.Candidates[0]
@@ -114,6 +117,7 @@ func TestSteadyProviderWithUnusableReset(t *testing.T) {
 }
 
 func TestStoredCountersRequireResets(t *testing.T) {
+	t.Parallel()
 	_, a := fixture()
 	c := a.Candidates[0]
 	for _, q := range []Quota{{Requests: new(int64(0))}, {Tokens: new(int64(0))}} {
@@ -133,6 +137,7 @@ func TestStoredCountersRequireResets(t *testing.T) {
 // limit headers, so that counter neither orders the routes of a batch create
 // nor delays its recovery.
 func TestSeparateTokenQuotaIgnoresHeaderTokenCounter(t *testing.T) {
+	t.Parallel()
 	req, a := fixture()
 	req.TokenQuota = SeparateTokenQuota
 	first, second := a.Candidates[0], a.Candidates[1]

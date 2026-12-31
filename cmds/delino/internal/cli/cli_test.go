@@ -38,6 +38,7 @@ func plainEnv(t *testing.T) map[string]string {
 }
 
 func TestHelpAndVersion(t *testing.T) {
+	t.Parallel()
 	env := plainEnv(t)
 	for _, args := range [][]string{{"help"}, {"-h"}, {"--help"}} {
 		r := run(t.Context(), env, args...)
@@ -69,6 +70,7 @@ func TestHelpAndVersion(t *testing.T) {
 }
 
 func TestUsageErrors(t *testing.T) {
+	t.Parallel()
 	env := plainEnv(t)
 	for _, tc := range []struct {
 		args []string
@@ -91,6 +93,7 @@ func TestUsageErrors(t *testing.T) {
 }
 
 func TestSignInCommands(t *testing.T) {
+	t.Parallel()
 	l := signintest.NewLogto(t)
 	env := l.Env(t.TempDir())
 	env[term.EnvNoColor] = "1"
@@ -133,6 +136,7 @@ func TestSignInCommands(t *testing.T) {
 }
 
 func TestLoginWithoutConfiguration(t *testing.T) {
+	t.Parallel()
 	r := run(t.Context(), plainEnv(t), "login")
 	if r.code != ExitError || !strings.Contains(r.stderr, signin.EnvLogtoEndpoint) || !strings.Contains(r.stderr, signin.EnvLogtoAppID) {
 		t.Fatalf("%+v", r)
@@ -142,6 +146,7 @@ func TestLoginWithoutConfiguration(t *testing.T) {
 // The file is gone when an interrupt ends the revocation, so the command must
 // report both.
 func TestInterruptedLogout(t *testing.T) {
+	t.Parallel()
 	l := signintest.NewLogto(t)
 	env := l.Env(t.TempDir())
 	env[term.EnvNoColor] = "1"
@@ -160,6 +165,7 @@ func TestInterruptedLogout(t *testing.T) {
 
 // Without an interrupt, an unconfirmed revocation stays a warning.
 func TestLogoutWithoutConfirmedRevocation(t *testing.T) {
+	t.Parallel()
 	l := signintest.NewLogto(t)
 	env := l.Env(t.TempDir())
 	env[term.EnvNoColor] = "1"
@@ -172,7 +178,7 @@ func TestLogoutWithoutConfirmedRevocation(t *testing.T) {
 
 // A keychain that cannot be read keeps the sign-in, so the command must neither
 // report a revocation nor claim that the user signed out.
-func TestLogoutWithoutAReadableKeychain(t *testing.T) {
+func TestLogoutWithoutAReadableKeychain(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	keyring.MockInit()
 	l := signintest.NewLogto(t)
 	env := l.Env(t.TempDir())
@@ -193,6 +199,7 @@ func TestLogoutWithoutAReadableKeychain(t *testing.T) {
 }
 
 func TestInterruptedLogin(t *testing.T) {
+	t.Parallel()
 	l := signintest.NewLogto(t)
 	l.SetPending(1 << 30)
 	env := l.Env(t.TempDir())
@@ -213,6 +220,7 @@ type failingWriter struct{ err error }
 func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
 
 func TestFailedOutputIsAnError(t *testing.T) {
+	t.Parallel()
 	broken := errors.New("disk full")
 	for _, args := range [][]string{{"help"}, {"version"}, {"login", "--help"}} {
 		var stderr bytes.Buffer

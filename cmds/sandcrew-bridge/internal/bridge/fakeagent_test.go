@@ -710,11 +710,13 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string, cancelled <-chan str
 		}
 		f.reply(id, map[string]any{"stopReason": reason})
 	case "oversize permission":
-		// A permission request whose tool call has so many small content
-		// blocks that no string cap makes its event line fit.
-		blocks := make([]map[string]any, 200_000)
+		// Each block fits the smallest string cap (1 KiB), but their text
+		// alone exceeds the 4 MiB line limit. Use 512-byte blocks to keep
+		// repeated protobuf clones fast enough under the race detector.
+		blockText := strings.Repeat("x", 512)
+		blocks := make([]map[string]any, 20_000)
 		for i := range blocks {
-			blocks[i] = map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "x"}}
+			blocks[i] = map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": blockText}}
 		}
 		result := f.request("session/request_permission", map[string]any{
 			"sessionId": "fake-session",

@@ -56,6 +56,7 @@ func writeAcceptanceRequest(t *testing.T, s *Stream, send func(*ownsandv1.DataFr
 }
 
 func TestAcceptanceDeadlineStartsAtSendCompletion(t *testing.T) {
+	t.Parallel()
 	clock := newStepClock()
 	s := openStream(t, NewConnWithClock(context.Background(), "device", 1, testLimits, clock))
 	written := writeAcceptanceRequest(t, s, func(*ownsandv1.DataFrame) error {
@@ -184,6 +185,7 @@ func requireQueuedNotice(t fatalfer, s *Stream, want *ownsandv1.DataFrame) {
 }
 
 func TestAcceptanceDeadlineUsesReceiptOrder(t *testing.T) {
+	t.Parallel()
 	window := testAcceptanceWindow
 	for _, tc := range []struct {
 		name      string

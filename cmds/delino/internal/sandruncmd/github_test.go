@@ -22,6 +22,7 @@ import (
 const wantGitHubInstallBrowserSignIn = "Before you open the URL, sign in to Delino Console at https://console.delino.io in the same browser. Use the Delino account and organization that generated the URL."
 
 func TestGitHubInstallURLHelp(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	r := f.ok("", "github", "install-url", "--org", f.org, "--help")
 	if !strings.Contains(r.stdout, wantGitHubInstallBrowserSignIn) || r.stderr != "" {
@@ -42,6 +43,7 @@ func (f gitHubInstallURLFixture) CreateGitHubInstallUrl(context.Context, *connec
 }
 
 func TestGitHubInstallURLOutput(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	const url = "https://github.com/apps/sandrun/installations/new?state=test-state"
 	const expiry = "2030-01-02T03:04:05Z"
@@ -80,6 +82,7 @@ type installURLFailingWriter struct{ err error }
 func (w installURLFailingWriter) Write([]byte) (int, error) { return 0, w.err }
 
 func TestGitHubInstallURLWriteError(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	writeErr := errors.New("stdout write failed")
 	for _, format := range []string{"text", "json"} {
@@ -117,6 +120,7 @@ func (w *installURLFailAfterWriter) Write(p []byte) (int, error) {
 }
 
 func TestGitHubInstallURLGuidanceWriteError(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	const url = "https://github.com/apps/sandrun/installations/new?state=test-state"
 	_, handler := sandrunv1connect.NewGitHubServiceHandler(gitHubInstallURLFixture{

@@ -100,6 +100,7 @@ func codes(steps []Step) []StepCode {
 }
 
 func TestLookup(t *testing.T) {
+	t.Parallel()
 	g, _ := newFake(t)
 	s, err := Lookup(t.Context(), g, "opencode-go")
 	if err != nil || !s.Subscription || !s.Reports || s.KeyURL != "https://a.example/keys" || s.PolicyURL != "" {
@@ -118,6 +119,7 @@ func TestLookup(t *testing.T) {
 
 // A login can manage keys without the permission to view the workspace.
 func TestLookupWithoutViewPermission(t *testing.T) {
+	t.Parallel()
 	g, k := newFake(t)
 	for _, action := range []string{"catalog.search", "account.usage", "provider.list", "model.list", "alias.list"} {
 		g.answers[action] = refuse("permission_denied")
@@ -142,6 +144,7 @@ func TestLookupWithoutViewPermission(t *testing.T) {
 }
 
 func TestModelStep(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		providers func(object) (any, error)
 		sync      string
@@ -175,6 +178,7 @@ func account(g *fakeGateway, name string) Account {
 }
 
 func TestConnectSendsTheKeyOnce(t *testing.T) {
+	t.Parallel()
 	g, k := newFake(t)
 	service, _ := Lookup(t.Context(), g, "opencode-go")
 	r := k.Connect(t.Context(), service, "plans", account(g, "go-1"))
@@ -223,6 +227,7 @@ func TestConnectSendsTheKeyOnce(t *testing.T) {
 }
 
 func TestCheckOutcomes(t *testing.T) {
+	t.Parallel()
 	row := func(name, provider, status string, listed any) object {
 		return object{"Key": name, "Providers": []string{provider}, "Pools": []string{}, "Status": status, "Details": object{"ModelListAt": listed}}
 	}
@@ -268,6 +273,7 @@ func TestCheckOutcomes(t *testing.T) {
 }
 
 func TestConnectFailures(t *testing.T) {
+	t.Parallel()
 	g, k := newFake(t)
 	service, _ := Lookup(t.Context(), g, "plain")
 	g.answers["account.connect"] = refuse("invalid_argument")
@@ -312,6 +318,7 @@ func TestConnectFailures(t *testing.T) {
 }
 
 func TestReconnect(t *testing.T) {
+	t.Parallel()
 	g, k := newFake(t)
 	k.Commands = Commands{Cloud: true, URL: "https://gateway.example.test", Workspace: "plans"}
 	g.answers["account.usage"] = always(object{"Accounts": []object{
@@ -351,6 +358,7 @@ func TestReconnect(t *testing.T) {
 }
 
 func TestProbeOfARejectedKey(t *testing.T) {
+	t.Parallel()
 	g, k := newFake(t)
 	k.Commands = Commands{URL: "http://127.0.0.1:8080", Workspace: "test"}
 	status, answer := "active", 401
@@ -392,6 +400,7 @@ func TestProbeOfARejectedKey(t *testing.T) {
 // Without a test request, the usage report is the evidence of a rejection. A
 // sent test request names itself.
 func TestTestAccountEvidenceOfARejection(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		priced bool
@@ -420,6 +429,7 @@ func TestTestAccountEvidenceOfARejection(t *testing.T) {
 }
 
 func TestCheapestModel(t *testing.T) {
+	t.Parallel()
 	text := []string{"streaming", "tools"}
 	past := time.Now().Add(-time.Hour)
 	embed := object{"ID": "embed", "InputUSD": "0", "OutputUSD": "0"}
@@ -446,6 +456,7 @@ func TestCheapestModel(t *testing.T) {
 }
 
 func TestProbeReportsALeftAlias(t *testing.T) {
+	t.Parallel()
 	missing := func(object) (any, error) {
 		return nil, &Problem{Code: "invalid_argument", Field: "/Name", Message: "This alias does not exist in the workspace."}
 	}
@@ -477,6 +488,7 @@ func TestProbeReportsALeftAlias(t *testing.T) {
 }
 
 func TestProbeWithAnUnknownKey(t *testing.T) {
+	t.Parallel()
 	lost := func(object) (any, error) { return nil, errors.New("the answer was lost") }
 	listed := func(revoked bool) func(string) (any, error) {
 		return func(name string) (any, error) {
@@ -538,6 +550,7 @@ func TestProbeWithAnUnknownKey(t *testing.T) {
 }
 
 func TestProbeCleansUp(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		issue func(object) (any, error)

@@ -11,6 +11,7 @@ import (
 )
 
 func TestDiagnoseBudgetAlerts(t *testing.T) {
+	t.Parallel()
 	f := start(t, Configure, nil, "", nil)
 	f.g.set("credential.list", []object{})
 	f.g.set("status.get", []object{})

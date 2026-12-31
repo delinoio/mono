@@ -291,10 +291,12 @@ func logFailedVMConsoles(t *testing.T, vmsDir string) {
 }
 
 func TestHyperVIntegration(t *testing.T) {
+	t.Parallel()
 	testHyperVIntegration(t, envLifecycleRootfs, false)
 }
 
 func TestHyperVLinuxBaseDiskSizing(t *testing.T) {
+	t.Parallel()
 	testHyperVIntegration(t, envDiskSizingRootfs, true)
 }
 

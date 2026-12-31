@@ -15,6 +15,7 @@ import (
 // Windows guest integration test against the real runtime. The rejection comes
 // before any Hyper-V call, so it needs no elevation and no image.
 func TestRuntimeRejectsOutboundWindowsCreate(t *testing.T) {
+	t.Parallel()
 	if runtime.GOARCH != "amd64" {
 		t.Skip("Windows guests need an x64 host")
 	}

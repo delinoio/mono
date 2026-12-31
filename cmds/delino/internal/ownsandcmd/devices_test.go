@@ -12,6 +12,7 @@ import (
 )
 
 func TestDeviceLiveLoadOutput(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	for _, tc := range []struct{ args, want []string }{
 		{[]string{"device", "get", r.f.dev}, []string{"host_load.cpu_busy_per_mille: 324", "host_load.available_memory_mib: 8123", "new_work_paused: true"}},
@@ -27,6 +28,7 @@ func TestDeviceLiveLoadOutput(t *testing.T) {
 }
 
 func TestDeviceEffectiveVCPULimitOutput(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 
 	t.Run("get text", func(t *testing.T) {
@@ -84,6 +86,7 @@ func TestDeviceEffectiveVCPULimitOutput(t *testing.T) {
 }
 
 func TestDeviceRowsEffectiveVCPULimit(t *testing.T) {
+	t.Parallel()
 	limits := func(vcpu, percent int32) *ownsandv1.DeviceLimits {
 		return &ownsandv1.DeviceLimits{VcpuCount: vcpu, MemoryMib: 1024, DiskGib: 10, VcpuOvercommitPercent: percent}
 	}
@@ -121,6 +124,7 @@ func TestDeviceRowsEffectiveVCPULimit(t *testing.T) {
 }
 
 func TestDeviceRowsAllocatedVCPU(t *testing.T) {
+	t.Parallel()
 	total := func(n int64) *int64 { return &n }
 	for _, tc := range []struct {
 		name  string

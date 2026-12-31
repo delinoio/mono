@@ -58,7 +58,7 @@ var confirmedRemoval = store.RemovalRecord{NoticeReceived: true, CleanupDone: tr
 
 // Startup finishes a confirmed removal locally, with the identity still
 // present, and exits as not enrolled.
-func TestRunFinishesConfirmedRemovalWithIdentity(t *testing.T) {
+func TestRunFinishesConfirmedRemovalWithIdentity(t *testing.T) { //nolint:paralleltest // Not parallel: confirmedRemovalDir changes the process environment.
 	dir := confirmedRemovalDir(t, confirmedRemoval, true)
 	var out, errb bytes.Buffer
 	if code := run([]string{"run"}, nil, &out, &errb); code != exitNotEnrolled {
@@ -69,7 +69,7 @@ func TestRunFinishesConfirmedRemovalWithIdentity(t *testing.T) {
 
 // The identity was deleted and the record was not: startup still finishes the
 // cleanup before the unenrolled exit.
-func TestRunFinishesConfirmedRemovalWithoutIdentity(t *testing.T) {
+func TestRunFinishesConfirmedRemovalWithoutIdentity(t *testing.T) { //nolint:paralleltest // Not parallel: confirmedRemovalDir changes the process environment.
 	dir := confirmedRemovalDir(t, confirmedRemoval, false)
 	var out, errb bytes.Buffer
 	if code := run([]string{"run"}, nil, &out, &errb); code != exitNotEnrolled {
@@ -84,7 +84,7 @@ func TestRunFinishesConfirmedRemovalWithoutIdentity(t *testing.T) {
 
 // A record without the confirmation keeps the earlier flow: the identity and
 // the record stay until the agent confirms the removal with the control plane.
-func TestRunKeepsUnconfirmedRemovalRecord(t *testing.T) {
+func TestRunKeepsUnconfirmedRemovalRecord(t *testing.T) { //nolint:paralleltest // Not parallel: confirmedRemovalDir changes the process environment.
 	dir := confirmedRemovalDir(t, store.RemovalRecord{NoticeReceived: true, CleanupDone: true}, false)
 	var out, errb bytes.Buffer
 	if code := run([]string{"run"}, nil, &out, &errb); code != exitNotEnrolled {

@@ -19,6 +19,7 @@ import (
 )
 
 func TestDailyContinuesAfterFailure(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	var ran []string
 	d := &jobs.Daily{Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Jobs: []jobs.Job{
@@ -38,6 +39,7 @@ func TestDailyContinuesAfterFailure(t *testing.T) {
 }
 
 func TestDailyRunOnceSkipsJobsOnCanceledContext(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	calls := 0
@@ -52,6 +54,7 @@ func TestDailyRunOnceSkipsJobsOnCanceledContext(t *testing.T) {
 }
 
 func TestDailyRunOnceStopsAfterJobCancelsContext(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var ran []string
@@ -70,6 +73,7 @@ func TestDailyRunOnceStopsAfterJobCancelsContext(t *testing.T) {
 }
 
 func TestDailyRunOnceLogsIndependentFailureDuringCancellation(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var logs bytes.Buffer
@@ -95,6 +99,7 @@ func TestDailyRunOnceLogsIndependentFailureDuringCancellation(t *testing.T) {
 }
 
 func TestDailyRunOnceStaysSilentOnCancellationError(t *testing.T) {
+	t.Parallel()
 	for name, wrap := range map[string]func(error) error{
 		"wrapped": func(err error) error { return fmt.Errorf("delete rows: %w", err) },
 		"joined": func(err error) error {
@@ -123,6 +128,7 @@ func TestDailyRunOnceStaysSilentOnCancellationError(t *testing.T) {
 }
 
 func TestDailyRunOnceLogsFailureJoinedWithCancellationError(t *testing.T) {
+	t.Parallel()
 	for name, join := range map[string]func(ctxErr, failure error) error{
 		"joined": func(ctxErr, failure error) error { return errors.Join(ctxErr, failure) },
 		"wrapped join": func(ctxErr, failure error) error {
@@ -158,6 +164,7 @@ func TestDailyRunOnceLogsFailureJoinedWithCancellationError(t *testing.T) {
 }
 
 func TestDailyRunReturnsContextError(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	calls := 0
@@ -173,6 +180,7 @@ func TestDailyRunReturnsContextError(t *testing.T) {
 }
 
 func TestAuditRetention(t *testing.T) {
+	t.Parallel()
 	d := dbtest.New(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -217,6 +225,7 @@ func TestAuditRetention(t *testing.T) {
 // cutoff must be 2160 elapsed hours before the run time in both zones, not 90
 // calendar days in the session time zone, which is 2159 or 2161 hours here.
 func TestAuditRetentionUsesElapsedHoursInSessionTimeZone(t *testing.T) {
+	t.Parallel()
 	for _, zone := range []string{"UTC", "America/Denver"} {
 		for _, tc := range []struct {
 			name string

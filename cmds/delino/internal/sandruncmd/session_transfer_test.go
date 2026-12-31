@@ -50,6 +50,7 @@ func TestSessionDownloadRejectsEmptyDestination(t *testing.T) {
 }
 
 func TestSessionDownloadEscapesGuestEntryNames(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake guest runs POSIX sh commands")
 	}
@@ -94,6 +95,7 @@ func TestSessionDownloadEscapesGuestEntryNames(t *testing.T) {
 }
 
 func TestSessionDownloadEscapesDestinationInSummary(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake guest runs POSIX sh commands and Windows file names cannot hold a newline")
 	}

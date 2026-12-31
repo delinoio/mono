@@ -11,6 +11,7 @@ import (
 )
 
 func TestUpdateInvalidationCommandCodes(t *testing.T) {
+	t.Parallel()
 	for _, err := range []error{update.ErrSuperseded, update.ErrRemovalAborted} {
 		detail := errorDetail(updateCommandError(err))
 		if detail.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_ABORTED || detail.GetMessage() != err.Error() {
@@ -20,6 +21,7 @@ func TestUpdateInvalidationCommandCodes(t *testing.T) {
 }
 
 func TestWrappedUpdateCommandErrorsKeepSafeDetails(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		err  error
 		code ownsandv1.ErrorCode

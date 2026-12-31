@@ -13,6 +13,7 @@ import (
 const runtimeSTUNAddr = "0.0.0.0:3478"
 
 func TestRuntimeImageSTUNAddr(t *testing.T) {
+	t.Parallel()
 	dockerfile, err := os.ReadFile("../../Dockerfile")
 	if err != nil {
 		t.Fatal(err)

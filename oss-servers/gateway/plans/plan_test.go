@@ -20,6 +20,7 @@ func at(t *testing.T, value string) time.Time {
 }
 
 func TestValidate(t *testing.T) {
+	t.Parallel()
 	valid := Plan{Name: "Go", FeeUSD: "13.99", CycleMonths: 12, CycleStart: time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC), Windows: []Window{
 		{Kind: FiveHour, Anchor: FirstUse, LimitUSD: "2"}, {Kind: Weekly, Anchor: Calendar, TimeZone: "Asia/Seoul"}, {Kind: Monthly, Anchor: Cycle},
 	}}
@@ -50,6 +51,7 @@ func TestValidate(t *testing.T) {
 }
 
 func TestBillingCycles(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		start, now string
 		months     int
@@ -82,6 +84,7 @@ func TestBillingCycles(t *testing.T) {
 }
 
 func TestCalendarWindows(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		w             Window
 		now, from, to string
@@ -105,6 +108,7 @@ func TestCalendarWindows(t *testing.T) {
 }
 
 func TestBegan(t *testing.T) {
+	t.Parallel()
 	seoul, err := time.LoadLocation("Asia/Seoul")
 	if err != nil {
 		t.Fatal(err)
@@ -130,6 +134,7 @@ func TestBegan(t *testing.T) {
 }
 
 func TestFirstUseWindows(t *testing.T) {
+	t.Parallel()
 	p := Plan{Windows: []Window{{Kind: FiveHour, Anchor: FirstUse}, {Kind: Weekly, Anchor: Rolling}}}
 	w, now := p.Windows[0], at(t, "2026-12-25T10:00:00Z")
 	if _, _, known := p.Bounds(w, nil, now); known {

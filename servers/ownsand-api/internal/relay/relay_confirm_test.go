@@ -112,6 +112,7 @@ func (f *confirmedSendFixture) requireResult(t *testing.T, want error) {
 }
 
 func TestSendConfirmedReturnsAfterTheSend(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := startConfirmedSend(t, t.Context(), nil)
 		f.requirePending(t)
@@ -131,6 +132,7 @@ func TestSendConfirmedReturnsAfterTheSend(t *testing.T) {
 }
 
 func TestSendConfirmedEndsWithTheContext(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -142,6 +144,7 @@ func TestSendConfirmedEndsWithTheContext(t *testing.T) {
 }
 
 func TestSendConfirmedFailsWhenTheConnectionCloses(t *testing.T) {
+	t.Parallel()
 	t.Run("close while blocked", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			f := startConfirmedSend(t, t.Context(), nil)
@@ -227,6 +230,7 @@ func TestSendConfirmedReturnsWhileAccountingIsBlocked(t *testing.T) {
 }
 
 func TestSendConfirmedUsesTransportCompletionForTheDeadline(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name   string
 		offset time.Duration
@@ -290,6 +294,7 @@ func TestSendConfirmedUsesTransportCompletionForTheDeadline(t *testing.T) {
 // ErrStreamClosed, without the context deadline and without closing the
 // connection.
 func TestSendConfirmedEndsWhenTheStreamCloses(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 		defer cancel()
@@ -309,6 +314,7 @@ func TestSendConfirmedEndsWhenTheStreamCloses(t *testing.T) {
 // The caller's context takes precedence over a stream close that is ready at
 // the same time.
 func TestSendConfirmedContextTakesPrecedenceOverStreamClose(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -569,6 +575,7 @@ func (f *queuedConfirmFixture) wasSent() bool {
 // queued is never handed to the transport, is not accounted, and leaves the
 // connection healthy for the frames behind it.
 func TestSendConfirmedSkipsAFrameThatExpiredInTheQueue(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name   string
 		expire func(cancel context.CancelFunc)
@@ -607,6 +614,7 @@ func TestSendConfirmedSkipsAFrameThatExpiredInTheQueue(t *testing.T) {
 
 // A frame that the writer reaches before expiry is sent and accounted as before.
 func TestSendConfirmedSendsAQueuedFrameThatIsStillTimely(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()

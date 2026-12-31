@@ -127,6 +127,7 @@ func awaitClosed(t *testing.T, what string, ch <-chan struct{}) {
 // A policy change closes only the tracked flow whose destination is now
 // blocked, releases its slot and logs the destination without anything else.
 func TestPolicyRefreshClosesOnlyDeniedFlow(t *testing.T) {
+	t.Parallel()
 	policy := newStubPolicy()
 	logger, records := newCaptureLogger()
 	n := newStubPolicyNetwork(t, policy, logger, nil)
@@ -181,6 +182,7 @@ func TestPolicyRefreshClosesOnlyDeniedFlow(t *testing.T) {
 
 // A policy change that blocks nothing in use leaves every flow open.
 func TestPolicyRefreshKeepsAllowedFlows(t *testing.T) {
+	t.Parallel()
 	policy := newStubPolicy()
 	n := newStubPolicyNetwork(t, policy, nil, nil)
 	_, conn, _ := startInertFlow(t, n, netip.MustParseAddr("203.0.113.20"))
@@ -196,6 +198,7 @@ func TestPolicyRefreshKeepsAllowedFlows(t *testing.T) {
 // A flow that starts after the policy blocked its destination is refused and
 // closed, even when its allow check came before the change.
 func TestPolicyRefreshRefusesFlowThatPredatesChange(t *testing.T) {
+	t.Parallel()
 	policy := newStubPolicy()
 	n := newStubPolicyNetwork(t, policy, nil, nil)
 	dst := netip.MustParseAddr("203.0.113.10")
@@ -238,6 +241,7 @@ func TestPolicyRefreshRefusesFlowThatPredatesChange(t *testing.T) {
 // A policy change cancels a host dial that is still running and returns its
 // slot, so the guest gets a reset.
 func TestPolicyRefreshCancelsPendingDial(t *testing.T) {
+	t.Parallel()
 	policy := newStubPolicy()
 	dialing := make(chan struct{})
 	n := newStubPolicyNetwork(t, policy, nil, func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -276,6 +280,7 @@ func TestPolicyRefreshCancelsPendingDial(t *testing.T) {
 // handshake. The slot stays held until the forwarder drops the connection,
 // and a second release does nothing.
 func TestPolicyRefreshClosesConnectionAwaitingHandshake(t *testing.T) {
+	t.Parallel()
 	policy := newStubPolicy()
 	client, server := net.Pipe()
 	defer client.Close()
@@ -306,6 +311,7 @@ func TestPolicyRefreshClosesConnectionAwaitingHandshake(t *testing.T) {
 // connection and returns both slots. Flows to a destination that stays
 // allowed keep relaying, and a new flow to the blocked destination is refused.
 func TestPolicyRefreshClosesBlockedRelayFlowsEndToEnd(t *testing.T) {
+	t.Parallel()
 	srv, accepted := silentTCPServer(t)
 	sink := udpEchoSink(t)
 	rd := &routeDial{tcpAddr: srv.Addr().String(), udpAddr: sink.LocalAddr().String()}

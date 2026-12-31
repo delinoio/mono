@@ -10,6 +10,7 @@ import (
 )
 
 func TestOnlyOneSystemAgent(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "instance.lock")
 	f, err := claimLock(path)
 	if err != nil {

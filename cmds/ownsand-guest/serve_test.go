@@ -20,6 +20,7 @@ import (
 func serveLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 func TestServeExitsWithFailureOnTerminalTunnelError(t *testing.T) {
+	t.Parallel()
 	fatal := make(chan error, 1)
 	started := make(chan struct{})
 	// release is an independent barrier: the fake service stays blocked on it,
@@ -71,6 +72,7 @@ func TestServeExitsWithFailureOnTerminalTunnelError(t *testing.T) {
 }
 
 func TestServeWithoutTunnelFollowsTheService(t *testing.T) {
+	t.Parallel()
 	// A nil tunnel channel never fires.
 	if code := serve(context.Background(), serveLogger(), nil, func(context.Context) error { return nil }); code != 0 {
 		t.Errorf("clean stop: exit code %d, want 0", code)
@@ -93,6 +95,7 @@ func (l failingAcceptListener) Addr() net.Addr            { return l.addr }
 // TestServeLogsAcceptFailureWithoutSocketPath checks the diagnostic and the
 // exit status of a helper whose listener fails to accept.
 func TestServeLogsAcceptFailureWithoutSocketPath(t *testing.T) {
+	t.Parallel()
 	const socketPath = "/fixture/guest-secret.sock"
 	addr := &net.UnixAddr{Name: socketPath, Net: "unix"}
 	var logs bytes.Buffer

@@ -77,6 +77,7 @@ func (f *fixture) file(t *testing.T) string {
 // One sign-in must request every service, and each service must get its own
 // access token from it.
 func TestOneLoginCoversEveryService(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.logto.SetPending(2)
 	s := f.login(t)
@@ -108,6 +109,7 @@ func TestOneLoginCoversEveryService(t *testing.T) {
 // The tenant revokes the sign-in when a spent refresh token returns, so
 // concurrent commands of different services must never send the same one.
 func TestConcurrentCommandsNeverReuseARefreshToken(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.login(t)
 	f.logto.Hold(func(string) { time.Sleep(5 * time.Millisecond) })
@@ -138,6 +140,7 @@ func TestConcurrentCommandsNeverReuseARefreshToken(t *testing.T) {
 // A caller that leaves during the token request returns at once, and Drain
 // waits until the rotated token is stored.
 func TestCanceledCallerKeepsTheRotatedToken(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.login(t)
 	started, release := make(chan struct{}), make(chan struct{})
@@ -168,6 +171,7 @@ func TestCanceledCallerKeepsTheRotatedToken(t *testing.T) {
 }
 
 func TestCanceledCallerSendsNoRequest(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.login(t)
 	src, err := f.client().Source(t.Context(), signin.OwnSand)
@@ -190,6 +194,7 @@ func TestCanceledCallerSendsNoRequest(t *testing.T) {
 }
 
 func TestSourceFollowsTheStoredSession(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.login(t)
 	removed, err := f.client().Source(t.Context(), signin.OwnSand)
@@ -227,6 +232,7 @@ func TestSourceFollowsTheStoredSession(t *testing.T) {
 
 // A source must also stop using an access token that is still valid.
 func TestSourceWithAFreshTokenFollowsTheStoredSession(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	source := func() *signin.Source {
 		t.Helper()
@@ -262,6 +268,7 @@ func TestSourceWithAFreshTokenFollowsTheStoredSession(t *testing.T) {
 }
 
 func TestSourceRejectsAnotherConfiguration(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	signintest.Store(t, f.dir, f.logto.URL, "session", "refresh", []string{signin.OwnSand.Resource}, nil)
 	if _, err := f.client().Source(t.Context(), signin.SandRun); err == nil || !strings.Contains(err.Error(), "does not cover sandrun") {
@@ -283,6 +290,7 @@ func TestSourceRejectsAnotherConfiguration(t *testing.T) {
 }
 
 func TestInvalidFileHidesItsContent(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	for _, content := range []string{"secret-token", "null", "{}", `{"version":9,"session_id":"secret-token"}`} {
 		if err := (credstore.Store{Dir: f.dir}).Save([]byte(content)); err != nil {
@@ -305,6 +313,7 @@ func TestInvalidFileHidesItsContent(t *testing.T) {
 }
 
 func TestRefreshErrorKeepsTheSignIn(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.login(t)
 	before := f.file(t)
@@ -321,7 +330,7 @@ func TestRefreshErrorKeepsTheSignIn(t *testing.T) {
 	}
 }
 
-func TestLoginStoresTheRefreshTokenInTheKeychain(t *testing.T) {
+func TestLoginStoresTheRefreshTokenInTheKeychain(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	keyring.MockInit()
 	f := newFixture(t)
 	delete(f.env, signin.EnvLoginStore)
@@ -343,7 +352,7 @@ func TestLoginStoresTheRefreshTokenInTheKeychain(t *testing.T) {
 
 // Logout deletes the credential file first, so no later logout can revoke a
 // token whose keychain entry stays.
-func TestLogoutRevokesWhenTheKeychainKeepsTheEntry(t *testing.T) {
+func TestLogoutRevokesWhenTheKeychainKeepsTheEntry(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	for _, reachable := range []bool{true, false} {
 		keyring.MockInit()
 		f := newFixture(t)
@@ -387,7 +396,7 @@ func keychainFixture(t *testing.T) *fixture {
 
 // A locked or busy keychain can answer later. The file is the only reference to
 // the entry, so the logout must keep it and must not claim a revocation.
-func TestLogoutKeepsTheSignInWhenTheKeychainCannotBeRead(t *testing.T) {
+func TestLogoutKeepsTheSignInWhenTheKeychainCannotBeRead(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	for _, reachable := range []bool{true, false} {
 		t.Run(fmt.Sprintf("reachable=%v", reachable), func(t *testing.T) {
 			f := keychainFixture(t)
@@ -416,7 +425,7 @@ func TestLogoutKeepsTheSignInWhenTheKeychainCannotBeRead(t *testing.T) {
 
 // No later read can find the token, so the logout removes the file and reports
 // that it revoked nothing.
-func TestLogoutWithoutATokenSendsNoRevocation(t *testing.T) {
+func TestLogoutWithoutATokenSendsNoRevocation(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	for _, tc := range []struct {
 		name    string
 		prepare func(t *testing.T) *fixture
@@ -468,6 +477,7 @@ func TestLogoutWithoutATokenSendsNoRevocation(t *testing.T) {
 
 // A read error of the file says nothing about the token, so the file stays.
 func TestLogoutKeepsAFileThatItCannotRead(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	path := filepath.Join(f.dir, credstore.FileName)
 	if err := os.Mkdir(path, 0o700); err != nil {
@@ -484,7 +494,7 @@ func TestLogoutKeepsAFileThatItCannotRead(t *testing.T) {
 
 // The keychain deletion can wait for a person. An interrupt there ends the
 // logout before the request, so it must not report an unconfirmed revocation.
-func TestLogoutInterruptedInTheKeychainDeletionSendsNoRevocation(t *testing.T) {
+func TestLogoutInterruptedInTheKeychainDeletionSendsNoRevocation(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	for _, entryLeft := range []bool{false, true} {
 		t.Run(fmt.Sprintf("entryLeft=%v", entryLeft), func(t *testing.T) {
 			f := keychainFixture(t)
@@ -537,7 +547,7 @@ func (c canceledAt) Err() error {
 
 // An interrupt that ends the read of the previous sign-in must not look like
 // a computer without one: its keychain entry would stay forever.
-func TestCanceledLoginKeepsThePreviousSignIn(t *testing.T) {
+func TestCanceledLoginKeepsThePreviousSignIn(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	keyring.MockInit()
 	f := newFixture(t)
 	delete(f.env, signin.EnvLoginStore)
@@ -558,7 +568,7 @@ func TestCanceledLoginKeepsThePreviousSignIn(t *testing.T) {
 
 // The keychain can wait for a person who then interrupts the login. Its new
 // entry must go away, also when the keychain stores it after the login ended.
-func TestLoginCanceledInTheKeychainKeepsThePreviousSignIn(t *testing.T) {
+func TestLoginCanceledInTheKeychainKeepsThePreviousSignIn(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	for _, late := range []bool{false, true} {
 		t.Run(fmt.Sprintf("late=%v", late), func(t *testing.T) {
 			keyring.MockInit()
@@ -619,7 +629,7 @@ func TestLoginCanceledInTheKeychainKeepsThePreviousSignIn(t *testing.T) {
 
 // A refresh spent the previous token, so an interrupt during the keychain call
 // must not stop the write of the new one.
-func TestRefreshCanceledInTheKeychainStoresTheRotatedToken(t *testing.T) {
+func TestRefreshCanceledInTheKeychainStoresTheRotatedToken(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	keyring.MockInit()
 	f := newFixture(t)
 	delete(f.env, signin.EnvLoginStore)
@@ -644,7 +654,7 @@ func TestRefreshCanceledInTheKeychainStoresTheRotatedToken(t *testing.T) {
 	}
 }
 
-func TestCanceledLogoutKeepsTheSignInUntilTheDeletion(t *testing.T) {
+func TestCanceledLogoutKeepsTheSignInUntilTheDeletion(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	keyring.MockInit()
 	f := newFixture(t)
 	delete(f.env, signin.EnvLoginStore)
@@ -659,7 +669,7 @@ func TestCanceledLogoutKeepsTheSignInUntilTheDeletion(t *testing.T) {
 	}
 }
 
-func TestLoginFallsBackToTheFile(t *testing.T) {
+func TestLoginFallsBackToTheFile(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the process-wide keyring.
 	keyring.MockInitWithError(errors.New("no keychain"))
 	t.Cleanup(keyring.MockInit)
 	f := newFixture(t)
@@ -675,6 +685,7 @@ func TestLoginFallsBackToTheFile(t *testing.T) {
 }
 
 func TestLogsHoldNoSecret(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.login(t)
 	var log bytes.Buffer
@@ -695,6 +706,7 @@ func TestLogsHoldNoSecret(t *testing.T) {
 }
 
 func TestTwoServiceLoginStillWorks(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	signintest.Store(t, f.dir, f.logto.URL, "session", "refresh", []string{signin.OwnSand.Resource, signin.SandRun.Resource}, map[string]string{signin.OwnSand.Resource: "own", signin.SandRun.Resource: "run"})
 	for _, svc := range []signin.Service{signin.SandCrew, signin.SandFlow} {

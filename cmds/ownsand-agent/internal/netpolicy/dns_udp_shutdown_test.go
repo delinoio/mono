@@ -213,18 +213,21 @@ func runBlockedUDPDial(t *testing.T, closeDelay time.Duration) blockedDialEnd {
 }
 
 func TestDNSForwarderCloseEndsSilentUDPUpstream(t *testing.T) {
+	t.Parallel()
 	if err := requireReadEndedByClose(runSilentUDPShutdown(t, 0)); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestDNSForwarderCloseEndsBlockedUDPDial(t *testing.T) {
+	t.Parallel()
 	if err := requireDialEndedByClose(runBlockedUDPDial(t, 0)); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestDNSForwarderCloseDuringUDPDialClosesSocket(t *testing.T) {
+	t.Parallel()
 	type exitPoint int
 	const (
 		beforeClose exitPoint = iota

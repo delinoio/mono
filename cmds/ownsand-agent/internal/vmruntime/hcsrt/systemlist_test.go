@@ -10,6 +10,7 @@ import (
 )
 
 func TestDecodeSystemList(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		doc  string

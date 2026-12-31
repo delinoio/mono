@@ -65,6 +65,7 @@ func windowsCommand(sandboxID, snapshotID string, vcpus int32, memMiB, diskGiB i
 }
 
 func TestHyperVWindowsIntegration(t *testing.T) {
+	t.Parallel()
 	imageDir := os.Getenv(envWindowsImage)
 	if imageDir == "" {
 		t.Skipf("set %s and run the test binary elevated to boot real Windows VMs", envWindowsImage)

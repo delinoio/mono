@@ -15,6 +15,7 @@ func chatToolFrame(choice int, calls string) string {
 }
 
 func TestStreamChatToolCallIdentity(t *testing.T) {
+	t.Parallel()
 	forecast := `{"id":"a","function":{"name":"forecast","arguments":"{}"}}`
 	summary := `{"id":"b","function":{"name":"summary","arguments":"{}"}}`
 	separate := chatToolFrame(0, forecast) + chatToolFrame(0, summary)
@@ -89,6 +90,7 @@ func TestStreamChatToolCallIdentity(t *testing.T) {
 }
 
 func TestStreamChatToolNameDenials(t *testing.T) {
+	t.Parallel()
 	for _, format := range []struct {
 		name  string
 		frame func(string) string
@@ -139,6 +141,7 @@ func TestStreamChatToolNameDenials(t *testing.T) {
 }
 
 func TestStreamChatIndexedToolCallIDs(t *testing.T) {
+	t.Parallel()
 	first := chatToolFrame(0, `{"index":0,"id":"a","function":{"name":"fore"}}`)
 	second := chatToolFrame(0, `{"index":0,"id":"b","function":{"name":"cast"}}`)
 	raw := []byte(first + second)

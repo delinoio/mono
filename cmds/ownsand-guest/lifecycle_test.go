@@ -43,6 +43,7 @@ func lifecycleRun(t *testing.T, hooks runHooks, growDisk bool, extra ...string) 
 }
 
 func TestRunReportsReadyOnceTheListenerIsOwned(t *testing.T) {
+	t.Parallel()
 	// The socket path is published through a value and a close-once signal, so
 	// every ready callback can read it. A repeated callback then returns at
 	// once instead of blocking run, and the count check below fails on the
@@ -90,6 +91,7 @@ func TestRunReportsReadyOnceTheListenerIsOwned(t *testing.T) {
 }
 
 func TestRunDoesNotReportReadyWhenTheListenerFails(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	var code int
 	done := make(chan struct{})
@@ -112,6 +114,7 @@ func TestRunDoesNotReportReadyWhenTheListenerFails(t *testing.T) {
 }
 
 func TestRunDoesNotReportReadyWhenTheStateDirectoryFails(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	state := filepath.Join(t.TempDir(), "occupied")
 	writeFile(t, state, "a file, not a directory")
@@ -124,6 +127,7 @@ func TestRunDoesNotReportReadyWhenTheStateDirectoryFails(t *testing.T) {
 }
 
 func TestRunStopsAndWaitsForDiskGrowth(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	var released atomic.Bool
 	var sawCancel atomic.Bool
@@ -160,6 +164,7 @@ func TestRunStopsAndWaitsForDiskGrowth(t *testing.T) {
 }
 
 func TestRunLetsDiskGrowthFinishWhileServing(t *testing.T) {
+	t.Parallel()
 	finished := make(chan error, 1)
 	hooks := runHooks{growDisk: func(ctx context.Context, _ *slog.Logger) {
 		time.Sleep(300 * time.Millisecond)
@@ -178,6 +183,7 @@ func TestRunLetsDiskGrowthFinishWhileServing(t *testing.T) {
 }
 
 func TestRunWithoutGrowDiskStartsNoGrowth(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	sock, cancel, code := lifecycleRun(t, runHooks{growDisk: func(context.Context, *slog.Logger) { calls.Add(1) }}, false)
 	waitServing(t, sock, code, nil)
@@ -196,6 +202,7 @@ func TestRunWithoutGrowDiskStartsNoGrowth(t *testing.T) {
 }
 
 func TestStartDiskGrowthStopGivesUpOnAStuckGrowth(t *testing.T) {
+	t.Parallel()
 	const (
 		stopTimeout = 100 * time.Millisecond
 		// stopDeadline bounds the wait for stop independently of the

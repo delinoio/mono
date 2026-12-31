@@ -35,6 +35,7 @@ const (
 // also covers an OUTBOUND sandbox, whose request to http://example.com must
 // succeed before and after the restore.
 func TestVirtualizationMemoryStatePause(t *testing.T) {
+	t.Parallel()
 	kernel, rootfs := os.Getenv(envKernel), os.Getenv(envRootfs)
 	if kernel == "" || rootfs == "" {
 		t.Skipf("set %s and %s to run the memory-state pause test", envKernel, envRootfs)

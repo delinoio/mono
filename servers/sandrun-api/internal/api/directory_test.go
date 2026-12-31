@@ -46,6 +46,7 @@ func (directory *runDirectory) Membership(context.Context, string, string) (prod
 func (directory *runDirectory) Activate(context.Context, string, string) error { return nil }
 
 func TestSharedRunDirectory(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	org := api.NewID()
 	directory := &runDirectory{grant: productaccess.Grant{OrganizationID: org, MembershipID: api.NewID(), Name: "Studio", Created: time.Now(), Role: accounts.ProductRole_PRODUCT_ROLE_ADMIN}}

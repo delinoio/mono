@@ -12,6 +12,7 @@ import (
 )
 
 func TestThrottleRecoveryTime(t *testing.T) {
+	t.Parallel()
 	_, a := fixture()
 	c := a.Candidates[0]
 	for _, tc := range []struct {
@@ -49,6 +50,7 @@ func TestThrottleRecoveryTime(t *testing.T) {
 }
 
 func TestConsecutiveRefusalsBackOff(t *testing.T) {
+	t.Parallel()
 	_, a := fixture()
 	c := a.Candidates[0]
 	for _, tc := range []struct {
@@ -90,6 +92,7 @@ func TestConsecutiveRefusalsBackOff(t *testing.T) {
 }
 
 func TestExhaustedRecovery(t *testing.T) {
+	t.Parallel()
 	req, a := fixture()
 	c := a.Candidates[0]
 	a.Candidates = a.Candidates[:1]
@@ -163,6 +166,7 @@ func TestExhaustedRecovery(t *testing.T) {
 }
 
 func TestStoredCooldownRequiresReason(t *testing.T) {
+	t.Parallel()
 	_, a := fixture()
 	c := a.Candidates[0]
 	s := State{KeyBlockedUntil: map[string]time.Time{c.keyID(): start.Add(time.Minute)}}
@@ -184,6 +188,7 @@ func TestStoredCooldownRequiresReason(t *testing.T) {
 }
 
 func TestPlanRetryAt(t *testing.T) {
+	t.Parallel()
 	req, a := fixture()
 	near, far := a.Candidates[0], a.Candidates[1]
 	var s State
@@ -209,6 +214,7 @@ func TestPlanRetryAt(t *testing.T) {
 }
 
 func TestRefusalKeepsReportBlock(t *testing.T) {
+	t.Parallel()
 	req, a := fixture()
 	c := a.Candidates[0]
 	a.Candidates = a.Candidates[:1]

@@ -8,6 +8,7 @@ import (
 )
 
 func TestCanonical(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		in   string
 		want string
@@ -145,6 +146,7 @@ func TestCanonicalUnbracketedIPv6FromParse(t *testing.T) {
 // whether it is written directly or percent-encoded, and that its Punycode
 // spelling and ASCII hosts are not.
 func TestHasNonASCIIHost(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		in   string
 		want bool

@@ -40,6 +40,7 @@ func TestReadOnlyStopsAfterConfigModeUpdate(t *testing.T) {
 }
 
 func TestReadOnlyFirstTurn(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"plan", "read-only"} {
 		t.Run(target, func(t *testing.T) {
 			h := newHarness(t, readOnlyMode, func(h *harness, start *pb.BridgeStartConfig) {
@@ -103,6 +104,7 @@ func TestReadOnlyFirstTurn(t *testing.T) {
 // An input without a known case is UNSUPPORTED in every permission mode; the
 // READ_ONLY rejection covers only the known input kinds.
 func TestInputWithoutKnownCaseIsUnsupportedInEveryMode(t *testing.T) {
+	t.Parallel()
 	for _, permissionMode := range []pb.PermissionMode{
 		pb.PermissionMode_PERMISSION_MODE_READ_ONLY,
 		pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE,
@@ -148,6 +150,7 @@ func TestInputWithoutKnownCaseIsUnsupportedInEveryMode(t *testing.T) {
 }
 
 func TestReadOnlyFailsBeforePrompt(t *testing.T) {
+	t.Parallel()
 	for name, change := range map[string]harnessOption{
 		"not offered": func(h *harness, _ *pb.BridgeStartConfig) { h.agent.withoutModes = true },
 		"rejected":    func(h *harness, _ *pb.BridgeStartConfig) { h.agent.rejectModes = []string{"plan"} },

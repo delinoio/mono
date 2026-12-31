@@ -406,7 +406,7 @@ func TestMCPStops(t *testing.T) {
 	}
 }
 
-func TestParseMCP(t *testing.T) {
+func TestParseMCP(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	for _, tc := range []struct {
 		args []string
 		want string
@@ -435,7 +435,7 @@ func install(t *testing.T, args ...string) (string, error) {
 	return string(out), err
 }
 
-func TestInstallMCPReplacesManagedGatewayEntry(t *testing.T) {
+func TestInstallMCPReplacesManagedGatewayEntry(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	home := setupHome(t)
 	path := filepath.Join(home, ".codex/config.toml")
 	const before = "[mcp_servers.other]\ncommand = \"other\"\n"
@@ -467,7 +467,7 @@ args = ["mcp", "--allow", "read"]`)}
 	}
 }
 
-func TestInstallMCP(t *testing.T) {
+func TestInstallMCP(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	home := setupHome(t)
 	for client, file := range map[setupClient]string{clientClaudeCode: ".claude.json", clientCodex: ".codex/config.toml", clientOpenCode: ".config/opencode/opencode.jsonc"} {
 		path := filepath.Join(home, file)
@@ -587,7 +587,7 @@ func TestSkill(t *testing.T) {
 	}
 }
 
-func TestSkillRestoresRecordAfterFailedWrite(t *testing.T) {
+func TestSkillRestoresRecordAfterFailedWrite(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	home := setupHome(t)
 	if os.Getuid() == 0 {
 		t.Skip("permission bits do not stop root")
@@ -673,7 +673,7 @@ func TestSkillRestoresRecordAfterFailedWrite(t *testing.T) {
 
 // A command that reads the record while another one changes it must not restore
 // that stale record over the other installation.
-func TestSkillWaitsForAnotherCommand(t *testing.T) {
+func TestSkillWaitsForAnotherCommand(t *testing.T) { //nolint:paralleltest // Not parallel: setupHome changes the process environment.
 	home := setupHome(t)
 	path := filepath.Join(home, ".claude/skills/delino-gateway/SKILL.md")
 	files, err := newSetupFiles(clientClaudeCode + "-skill")

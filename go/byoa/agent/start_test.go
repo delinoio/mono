@@ -34,7 +34,7 @@ func stuckInitialize(arguments []string) {
 	time.Sleep(30 * time.Second)
 }
 
-func TestFailedAgentStartStopsProcess(t *testing.T) {
+func TestFailedAgentStartStopsProcess(t *testing.T) { //nolint:paralleltest // Not parallel: byoatest.Use changes the process environment.
 	path := byoatest.Use(t, "stuck initialize")
 	for _, test := range []struct {
 		name string

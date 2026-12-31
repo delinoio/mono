@@ -180,6 +180,7 @@ func (e *env) requireEnded(id string, state ownsandv1.SandboxState, reason ownsa
 }
 
 func TestPauseToDiskAndResume(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	entry, err := e.pauseCmd(id)
@@ -234,6 +235,7 @@ func TestPauseToDiskAndResume(t *testing.T) {
 // A runtime that implements the interface but does not report the passing check
 // keeps the pause in memory.
 func TestPauseWithoutCapabilityStaysInMemory(t *testing.T) {
+	t.Parallel()
 	for name, check := range map[string]*ownsandv1.HypervisorCheck{"no check": nil, "failed check": memoryPauseCheck(false)} {
 		t.Run(name, func(t *testing.T) {
 			e, rt := newSavingEnv(t)
@@ -265,6 +267,7 @@ func TestPauseWithoutCapabilityStaysInMemory(t *testing.T) {
 
 // A VM that the runtime cannot save falls back to the pause in memory.
 func TestUnsupportedSaveFallsBackToMemory(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	rt.onSave = func(context.Context) error { return vmruntime.ErrUnsupported }
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
@@ -278,6 +281,7 @@ func TestUnsupportedSaveFallsBackToMemory(t *testing.T) {
 }
 
 func TestPauseNeedsFreeDiskForTheMemory(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	cmd := e.createCmd(1, time.Hour, 2*time.Hour)
 	if _, err := e.m.Create(context.Background(), cmd); err != nil {
@@ -296,6 +300,7 @@ func TestPauseNeedsFreeDiskForTheMemory(t *testing.T) {
 }
 
 func TestConcurrentMemoryStatePausesReserveDisk(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		space     int64
@@ -377,6 +382,7 @@ func TestConcurrentMemoryStatePausesReserveDisk(t *testing.T) {
 }
 
 func TestUncertainMemoryStatePauseReservesDiskOnRetry(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	first := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	second := e.create(time.Hour, 2*time.Hour).GetSandboxId()
@@ -413,6 +419,7 @@ func TestUncertainMemoryStatePauseReservesDiskOnRetry(t *testing.T) {
 }
 
 func TestMemoryStateRestoreRecoveryReservesDisk(t *testing.T) {
+	t.Parallel()
 	for _, retry := range []bool{false, true} {
 		name := "undo restore"
 		if retry {
@@ -487,6 +494,7 @@ func TestMemoryStateRestoreRecoveryReservesDisk(t *testing.T) {
 }
 
 func TestRestoreRecoveryKeepsDiskBetweenRetries(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	first := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	second := e.create(time.Hour, 2*time.Hour).GetSandboxId()
@@ -555,6 +563,7 @@ func TestRestoreRecoveryKeepsDiskBetweenRetries(t *testing.T) {
 }
 
 func TestRestoreRecoveryDiskReleasedByCleanup(t *testing.T) {
+	t.Parallel()
 	for _, removeAll := range []bool{false, true} {
 		name := "delete"
 		if removeAll {
@@ -597,6 +606,7 @@ func TestRestoreRecoveryDiskReleasedByCleanup(t *testing.T) {
 }
 
 func TestLiveRestoreRecoveryAllowsPauseAndResumeWhenDiskFull(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		move func(*env, string) (*ownsandv1.SandboxStateEntry, error)
@@ -636,6 +646,7 @@ func TestLiveRestoreRecoveryAllowsPauseAndResumeWhenDiskFull(t *testing.T) {
 }
 
 func TestLiveRestoreRecoveryKeepsDiskUntilRecordSaved(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	first := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	second := e.create(time.Hour, 2*time.Hour).GetSandboxId()
@@ -739,6 +750,7 @@ func waitMemoryPause[T any](t *testing.T, ch <-chan T) T {
 }
 
 func TestFailedSaveKeepsTheSandboxRunning(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	rt.onSave = func(context.Context) error { return errors.New("disk full") }
@@ -752,6 +764,7 @@ func TestFailedSaveKeepsTheSandboxRunning(t *testing.T) {
 }
 
 func TestRestoreFailureEndsTheSandbox(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.mustPause(id)
@@ -776,6 +789,7 @@ func TestRestoreFailureEndsTheSandbox(t *testing.T) {
 // The end of a failed restore keeps its reason when the VM delete fails, also
 // across an agent restart.
 func TestRestoreFailureRetriesItsEnd(t *testing.T) {
+	t.Parallel()
 	for _, restart := range []bool{false, true} {
 		e, rt := newSavingEnv(t)
 		id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
@@ -799,6 +813,7 @@ func TestRestoreFailureRetriesItsEnd(t *testing.T) {
 // A paused sandbox with a saved state survives an agent restart with its record
 // and revision, and resumes afterwards.
 func TestRestartKeepsSavedPause(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	id := e.create(time.Hour, 5*time.Hour).GetSandboxId()
 	running := e.create(4*time.Hour, 5*time.Hour).GetSandboxId()
@@ -828,6 +843,7 @@ func TestRestartKeepsSavedPause(t *testing.T) {
 }
 
 func TestRestartEndsPausedSandboxWithoutCompleteState(t *testing.T) {
+	t.Parallel()
 	for name, damage := range map[string]func(e *env, id string) error{
 		"missing":    func(e *env, id string) error { return os.RemoveAll(e.memoryStateDir(id)) },
 		"incomplete": func(e *env, id string) error { return vmruntime.InvalidateSavedState(e.memoryStateDir(id)) },
@@ -850,6 +866,7 @@ func TestRestartEndsPausedSandboxWithoutCompleteState(t *testing.T) {
 
 // A maximum deadline that passed while the agent was down ends the sandbox.
 func TestRestartEndsExpiredSavedPause(t *testing.T) {
+	t.Parallel()
 	e, _ := newSavingEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.mustPause(id)
@@ -859,6 +876,7 @@ func TestRestartEndsExpiredSavedPause(t *testing.T) {
 }
 
 func TestSavedPauseExpiresAndDeletes(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	expired, deleted := e.create(time.Hour, 2*time.Hour).GetSandboxId(), e.create(time.Hour, 24*time.Hour).GetSandboxId()
 	e.mustPause(expired)
@@ -881,6 +899,7 @@ func TestSavedPauseExpiresAndDeletes(t *testing.T) {
 // The idle TTL is suspended from the start of a save, and the maximum TTL
 // cancels it.
 func TestDeadlinesDuringASave(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	idle := e.create(time.Hour, 24*time.Hour).GetSandboxId()
 	rt.onSave = func(context.Context) error {
@@ -908,6 +927,7 @@ func TestDeadlinesDuringASave(t *testing.T) {
 // A maximum TTL that passes during a restore ends the sandbox with its own
 // reason, and an agent stop keeps a state that the restore did not use.
 func TestInterruptedRestore(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.mustPause(id)
@@ -936,6 +956,7 @@ func TestInterruptedRestore(t *testing.T) {
 
 // A pause without a definite result is repeated until it has one.
 func TestUncertainSaveIsRepeated(t *testing.T) {
+	t.Parallel()
 	uncertainOnce := func(rt *savingRuntime, vm func() *fakeVM) {
 		rt.onSave = func(context.Context) error {
 			rt.onSave = nil
@@ -987,6 +1008,7 @@ func TestUncertainSaveIsRepeated(t *testing.T) {
 // A state that is on disk keeps its sandbox after the VM ended, until the pause is
 // finished or the state is lost.
 func TestUnfinishedSaveKeepsTheSandboxAfterTheVMExit(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T) (e *env, id string, saveErr *atomic.Pointer[error]) {
 		e, rt := newSavingEnv(t)
 		id = e.create(time.Hour, 2*time.Hour).GetSandboxId()
@@ -1085,6 +1107,7 @@ func TestUnfinishedSaveKeepsTheSandboxAfterTheVMExit(t *testing.T) {
 // The device limits count a paused sandbox with a saved state by its disk and
 // its memory state only, and a resume needs free vCPUs and memory again.
 func TestSavedPauseReleasesItsAllocation(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	create := func(vcpus int32, memory int64) (string, error) {
 		cmd := e.createCmd(1, time.Hour, 2*time.Hour)
@@ -1130,6 +1153,7 @@ func TestSavedPauseReleasesItsAllocation(t *testing.T) {
 }
 
 func TestMemoryStateGiBRoundsUp(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		kind config.RuntimeKind
 		mib  int64
@@ -1145,6 +1169,7 @@ func TestMemoryStateGiBRoundsUp(t *testing.T) {
 }
 
 func TestSavedPauseDoesNotBlockUpdates(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	if !e.m.Busy() {
@@ -1201,6 +1226,7 @@ func (g *resumeGate) BeginStateTransfer() (func(), error) {
 }
 
 func TestSnapshotOfSavedPause(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.mustPause(id)
@@ -1226,6 +1252,7 @@ func TestSnapshotOfSavedPause(t *testing.T) {
 // A capture of a saved state holds the update reservation until its snapshot is
 // published or cleaned up, because the paused sandbox does not block an update.
 func TestSnapshotOfSavedPauseExcludesUpdates(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	gate := &resumeGate{}
@@ -1276,6 +1303,7 @@ func TestSnapshotOfSavedPauseExcludesUpdates(t *testing.T) {
 // When the revision of a finished move cannot be saved, the manager moves the
 // sandbox back, so that the record stays right.
 func TestFailedRevisionUndoesTheMove(t *testing.T) {
+	t.Parallel()
 	e, rt := newSavingEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	repair := breakFile(t, e.st.Path(store.AgentFile))
@@ -1303,6 +1331,7 @@ func TestFailedRevisionUndoesTheMove(t *testing.T) {
 
 // A memory state without a live record does not stay on the disk.
 func TestRestartRemovesStaleMemoryState(t *testing.T) {
+	t.Parallel()
 	e, _ := newSavingEnv(t)
 	id, err := uuidv7.NewString()
 	if err != nil {
@@ -1319,6 +1348,7 @@ func TestRestartRemovesStaleMemoryState(t *testing.T) {
 }
 
 func TestSavedMacOSGuestsRetainSlotsAndReleaseCompute(t *testing.T) {
+	t.Parallel()
 	e, _ := newSavingEnv(t)
 	create := func(os ownsandv1.GuestOs) (string, error) {
 		cmd := e.createCmd(1, time.Hour, time.Hour)

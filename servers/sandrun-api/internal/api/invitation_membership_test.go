@@ -16,6 +16,7 @@ import (
 )
 
 func TestInvitationsRevokedWhenCreatorLosesMemberManagement(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"removed", "left", "demoted"} {
 		t.Run(change, func(t *testing.T) {
 			env := testenv.New(t)
@@ -104,6 +105,7 @@ func TestInvitationsRevokedWhenCreatorLosesMemberManagement(t *testing.T) {
 }
 
 func TestCreateInvitationDuringMembershipChange(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		createWins bool
@@ -200,6 +202,7 @@ func TestCreateInvitationDuringMembershipChange(t *testing.T) {
 // NULL revoke_time and get no audit event. The still-pending control must be
 // revoked at the post-lock time with exactly one audit event.
 func TestMembershipInvitationExpiryAfterLockWait(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"removal", "demotion"} {
 		t.Run(change, func(t *testing.T) {
 			env := testenv.New(t, testenv.WithPoolCapacityAtLeast(t, lockHolderPoolCapacity))
@@ -335,6 +338,7 @@ func assertInvitationRevocationEvents(t *testing.T, env *testenv.Env, org testen
 // the revocation must be denied and must leave the invitation pending with no
 // revocation audit event.
 func TestRevokeInvitationRechecksCallerMembership(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		change   string
@@ -372,6 +376,7 @@ func TestRevokeInvitationRechecksCallerMembership(t *testing.T) {
 // revocation locks the caller's membership first, so a role change waits for it
 // and applies after the revocation committed.
 func TestRevokeInvitationHoldsCallerMembershipShared(t *testing.T) {
+	t.Parallel()
 	env := testenv.New(t, testenv.WithPoolCapacityAtLeast(t, lockHolderPoolCapacity))
 	org := env.NewOrg("owner")
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)

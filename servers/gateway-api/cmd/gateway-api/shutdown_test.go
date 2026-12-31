@@ -45,6 +45,7 @@ func (testUsage) Run(ctx context.Context, _ *pgxpool.Pool) error                
 // The signal reaches the process as the end of the context of run. Requests in
 // flight, both inference and others, must still finish normally.
 func TestShutdownFinishesRequestsInFlight(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := fixture.NewEmptyURL(t)
 	key := make([]byte, 32)

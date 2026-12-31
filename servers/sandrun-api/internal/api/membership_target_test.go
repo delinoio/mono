@@ -26,6 +26,7 @@ import (
 const membershipTargetStepTimeout = 15 * time.Second
 
 func TestMembershipTargetUserID(t *testing.T) {
+	t.Parallel()
 	runMembershipTargetUserIDCases(t, testenv.New(t))
 }
 

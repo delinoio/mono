@@ -350,6 +350,7 @@ func startFakeVM(t *testing.T, r *Runtime, id string, rec *recorder) *vm {
 // guest holds the flush result, so Firecracker must not see the pause before
 // the flush completes.
 func TestPauseFlushesGuestBeforeFreezing(t *testing.T) {
+	t.Parallel()
 	r := newFlushCheckedRuntime(t)
 	gate := newSyncGate()
 	defer gate.open()
@@ -394,6 +395,7 @@ func TestPauseFlushesGuestBeforeFreezing(t *testing.T) {
 // the pause is acknowledged and must be complete before the resume is
 // acknowledged, so a copy that moves after the resume fails this test.
 func TestSnapshotOfRunningVMFlushesOnce(t *testing.T) {
+	t.Parallel()
 	r := newFlushCheckedRuntime(t)
 	gate := newSyncGate()
 	defer gate.open()
@@ -552,6 +554,7 @@ func TestDirectTransitionReconcilesLostReply(t *testing.T) {
 }
 
 func TestSnapshotCanceledBeforePauseSendsNoPatch(t *testing.T) {
+	t.Parallel()
 	r, _ := newCapturingRuntime(t)
 	v := startFakeVM(t, r, "s1", &recorder{})
 	v.api.hc.Transport = pauseRoundTripper(func(req *http.Request) (*http.Response, error) {
@@ -569,6 +572,7 @@ func TestSnapshotCanceledBeforePauseSendsNoPatch(t *testing.T) {
 // any pause request or capture. A runtime that detaches the flush from the
 // caller context would wait for the held result and fail this test.
 func TestSnapshotCanceledWhileGuestFlushWaits(t *testing.T) {
+	t.Parallel()
 	// The flush fails when the cancellation ends it, so the runtime logs a
 	// sync warning here and the flush-checked runtime does not apply.
 	r, logs := newCapturingRuntime(t)
@@ -617,6 +621,7 @@ func TestSnapshotCanceledWhileGuestFlushWaits(t *testing.T) {
 }
 
 func TestSnapshotCanceledWhileAwaitingPauseReply(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		rejectResume bool
@@ -1055,6 +1060,7 @@ func TestPauseAndExplicitResumeReconcileLostReplies(t *testing.T) {
 // A resume that Firecracker rejects after a completed capture fails the
 // snapshot, so no READY record is saved for a VM that stays paused.
 func TestSnapshotReportsResumeFailure(t *testing.T) {
+	t.Parallel()
 	r := newFlushCheckedRuntime(t)
 	rec := &recorder{rejectResume: true}
 	v := startFakeVM(t, r, "s3", rec)
@@ -1077,6 +1083,7 @@ func TestSnapshotReportsResumeFailure(t *testing.T) {
 // A capture error stays the result when the resume that follows fails too,
 // and the runtime still attempts the resume.
 func TestSnapshotCaptureErrorWinsOverResumeFailure(t *testing.T) {
+	t.Parallel()
 	r := newFlushCheckedRuntime(t)
 	rec := &recorder{rejectResume: true}
 	v := startFakeVM(t, r, "s4", rec)
@@ -1124,6 +1131,7 @@ func TestSnapshotCaptureErrorAfterConfirmedResume(t *testing.T) {
 // Firecracker accepts a resume: the runtime still tracks it as paused, so the
 // explicit resume that follows reaches the Firecracker API and continues it.
 func TestExplicitResumeAfterSnapshotResumeFailure(t *testing.T) {
+	t.Parallel()
 	r := newFlushCheckedRuntime(t)
 	rec := &recorder{rejectResume: true}
 	v := startFakeVM(t, r, "s5", rec)

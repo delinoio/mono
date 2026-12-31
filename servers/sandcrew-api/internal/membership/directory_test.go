@@ -56,6 +56,7 @@ func (directory *testDirectory) DeleteAll(context.Context, string, string) (int,
 }
 
 func TestDirectoryMembership(t *testing.T) {
+	t.Parallel()
 	database := dbtest.New(t)
 	ctx := t.Context()
 	org, member := dbtest.ID(t), dbtest.ID(t)

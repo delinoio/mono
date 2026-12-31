@@ -60,6 +60,7 @@ func (c *lockContention) waitContended(t *testing.T, returned <-chan struct{}) {
 // The refresh lock excludes another refresh and leaves the store lock free, so
 // other processes can read the credentials during a token request.
 func TestLockRefreshLeavesTheStoreReadable(t *testing.T) {
+	t.Parallel()
 	s := Store{Dir: t.TempDir()}
 	if err := s.Save([]byte("content")); err != nil {
 		t.Fatal(err)

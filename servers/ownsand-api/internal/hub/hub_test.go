@@ -36,6 +36,7 @@ func saturatedSend(t *testing.T, conn *Conn, env *ownsandv1.AgentEnvelope) error
 // no writer drains fails after the queue-full wait and closes the channel
 // with ErrQueueFull.
 func TestSendClosesSaturatedChannel(t *testing.T) {
+	t.Parallel()
 	h := New()
 	h.QueueFullWait = 50 * time.Millisecond
 	conn := h.Register(context.Background(), "device", "org")
@@ -68,6 +69,7 @@ func TestSendClosesSaturatedChannel(t *testing.T) {
 // TestSendWaitsForADrainingWriter checks that a burst over the queue size
 // succeeds in order while the writer drains, and does not close the channel.
 func TestSendWaitsForADrainingWriter(t *testing.T) {
+	t.Parallel()
 	h := New()
 	h.QueueFullWait = 5 * time.Second
 	conn := h.Register(context.Background(), "device", "org")
@@ -118,6 +120,7 @@ func TestSendWaitsForADrainingWriter(t *testing.T) {
 // TestSendStopsOnCallerContext checks that the caller's context still ends
 // the wait without closing the channel.
 func TestSendStopsOnCallerContext(t *testing.T) {
+	t.Parallel()
 	h := New()
 	conn := h.Register(context.Background(), "device", "org")
 	for i := 0; i < outboundQueue; i++ {
@@ -141,6 +144,7 @@ func TestSendStopsOnCallerContext(t *testing.T) {
 // already ended returns the context error and queues nothing, also when the
 // outbound queue has room, and leaves the channel open.
 func TestSendRejectsEndedContextWithRoom(t *testing.T) {
+	t.Parallel()
 	h := New()
 	conn := h.Register(context.Background(), "device", "org")
 	canceled, cancel := context.WithCancel(context.Background())
@@ -305,6 +309,7 @@ func TestSendChecksContextAfterReservation(t *testing.T) {
 // TestSendClosedChannelWinsOverEndedContext checks that the channel-closed
 // result is unchanged when the caller's context also ended.
 func TestSendClosedChannelWinsOverEndedContext(t *testing.T) {
+	t.Parallel()
 	h := New()
 	conn := h.Register(context.Background(), "device", "org")
 	conn.Close(errors.New("test close"))
@@ -320,6 +325,7 @@ func TestSendClosedChannelWinsOverEndedContext(t *testing.T) {
 // queues no envelope, returns the reserved slot and leaves the channel
 // usable, and that a nil guard and a passing guard queue once.
 func TestSendWithGuardedAdmissionGuardRejectsUnderHubLock(t *testing.T) {
+	t.Parallel()
 	h := New()
 	conn := h.Register(context.Background(), "device", "org")
 	for i := 0; i < outboundQueue-1; i++ {
@@ -377,6 +383,7 @@ func TestSendWithGuardedAdmissionGuardRejectsUnderHubLock(t *testing.T) {
 // TestSaturatedCloseKeepsReplacement checks that the saturation close of an
 // old channel leaves its replacement current.
 func TestSaturatedCloseKeepsReplacement(t *testing.T) {
+	t.Parallel()
 	h := New()
 	h.QueueFullWait = 20 * time.Millisecond
 	old := h.Register(context.Background(), "device", "org")
@@ -429,6 +436,7 @@ func (o *ownershipLock) admit(fn func()) bool {
 // database I/O, does not hold the ownership lock while it waits, and that
 // it registers the channel under the lock after the fence is free.
 func TestRegisterAdmittedWaitsForFenceOutsideOwnershipLock(t *testing.T) {
+	t.Parallel()
 	h := New()
 	own := &ownershipLock{entered: make(chan struct{})}
 
@@ -520,6 +528,7 @@ func TestRegisterAdmittedWaitsForFenceOutsideOwnershipLock(t *testing.T) {
 // TestRegisterAdmittedRefusedLeavesHubUnchanged checks that a refused
 // admission registers nothing and releases the device fence.
 func TestRegisterAdmittedRefusedLeavesHubUnchanged(t *testing.T) {
+	t.Parallel()
 	h := New()
 	old := h.Register(context.Background(), "dev", "org")
 	if c, err := h.RegisterAdmitted(context.Background(), "dev", "org", func(func()) bool { return false }); c != nil || err != nil {
@@ -599,6 +608,7 @@ func TestRegisterAdmittedCanceledBehindFenceKeepsCurrentChannel(t *testing.T) {
 // queue-full wait takes a slot that the writer freed at the deadline and
 // keeps the channel open.
 func TestReserveAfterTimeoutTakesFreedSlot(t *testing.T) {
+	t.Parallel()
 	h := New()
 	conn := h.Register(context.Background(), "device", "org")
 	for i := 0; i < outboundQueue-1; i++ {
@@ -622,6 +632,7 @@ func TestReserveAfterTimeoutTakesFreedSlot(t *testing.T) {
 // TestReserveAfterTimeoutClosesFullQueue checks that the decision closes the
 // channel with ErrQueueFull when no slot is free.
 func TestReserveAfterTimeoutClosesFullQueue(t *testing.T) {
+	t.Parallel()
 	h := New()
 	conn := h.Register(context.Background(), "device", "org")
 	for i := 0; i < outboundQueue; i++ {
@@ -640,6 +651,7 @@ func TestReserveAfterTimeoutClosesFullQueue(t *testing.T) {
 // TestReserveAfterTimeoutLeavesNoSlotOnEndedSend checks that a closed channel
 // or an ended caller context wins over a free slot and takes no slot.
 func TestReserveAfterTimeoutLeavesNoSlotOnEndedSend(t *testing.T) {
+	t.Parallel()
 	h := New()
 	conn := h.Register(context.Background(), "device", "org")
 	canceled, cancel := context.WithCancel(context.Background())
@@ -664,6 +676,7 @@ func TestReserveAfterTimeoutLeavesNoSlotOnEndedSend(t *testing.T) {
 // ErrChannelClosed even when the gate case wins the select, and that the gate
 // stays available afterwards.
 func TestLockRejectsClosedChannelAndReleasesGate(t *testing.T) {
+	t.Parallel()
 	h := New()
 	conn := h.Register(context.Background(), "device", "org")
 	conn.Close(errors.New("closed"))
@@ -695,6 +708,7 @@ func TestLockRejectsClosedChannelAndReleasesGate(t *testing.T) {
 // TestLockWaiterResumesOnClosureAfterRelease stages the closure and the
 // release before a waiting caller resumes and expects ErrChannelClosed.
 func TestLockWaiterResumesOnClosureAfterRelease(t *testing.T) {
+	t.Parallel()
 	h := New()
 	conn := h.Register(context.Background(), "device", "org")
 	unlock, err := conn.LockConfig(t.Context())
@@ -731,6 +745,7 @@ func TestLockWaiterResumesOnClosureAfterRelease(t *testing.T) {
 // TestLockLiveChannelStillSerializes checks that a live channel still hands
 // the lock to one holder at a time.
 func TestLockLiveChannelStillSerializes(t *testing.T) {
+	t.Parallel()
 	h := New()
 	conn := h.Register(context.Background(), "device", "org")
 	unlock, err := conn.LockUpdates(t.Context())
@@ -883,6 +898,7 @@ func TestSendIfDeliversWhenTheGuardAllows(t *testing.T) {
 // connected reports the registration that waits behind the fence, a
 // registered channel, and neither for an idle device.
 func TestHoldDevicesBlocksRegistrationAndReportsIt(t *testing.T) {
+	t.Parallel()
 	h := New()
 	existing := h.Register(context.Background(), "has-channel", "org")
 	if existing == nil {
@@ -943,6 +959,7 @@ func TestHoldDevicesBlocksRegistrationAndReportsIt(t *testing.T) {
 // the same devices in opposite orders. They take the fences in sorted order,
 // so none waits for another in a cycle.
 func TestHoldDevicesOverlappingSetsDoNotDeadlock(t *testing.T) {
+	t.Parallel()
 	h := New()
 	var wg sync.WaitGroup
 	for i := range 8 {

@@ -60,7 +60,7 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	return logs
 }
 
-func TestCaptureLogsRestoresLogPackage(t *testing.T) {
+func TestCaptureLogsRestoresLogPackage(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	writer, flags := log.Writer(), log.Flags()
 	t.Run("capture", func(t *testing.T) { captureLogs(t) })
 	if log.Writer() != writer || log.Flags() != flags {
@@ -84,7 +84,7 @@ func assertLog(t *testing.T, logs *bytes.Buffer, want map[string]string) {
 	}
 }
 
-func TestAuthenticationRejectionLogging(t *testing.T) {
+func TestAuthenticationRejectionLogging(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	const getHome = linov1connect.LinoServiceGetHomeProcedure
 	const getMemory = linov1connect.LinoServiceGetMemoryProcedure
 	const shareClient = "share-client"
@@ -168,7 +168,7 @@ func TestAuthenticationRejectionLogging(t *testing.T) {
 	}
 }
 
-func TestRPCFailureLogging(t *testing.T) {
+func TestRPCFailureLogging(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	const procedure = linov1connect.LinoServiceGetHomeProcedure
 	const publicMessage = "could not access your assistant"
 	_, decodeErr := decodeState([]byte(`{"Messages":[{"CreatedAt":"fixture-private-timestamp"}]}`))
@@ -228,7 +228,7 @@ func (c interruptedDatabaseConn) Read(b []byte) (int, error) {
 	return c.Conn.Read(b)
 }
 
-func TestRPCDatabaseReadFailureLogging(t *testing.T) {
+func TestRPCDatabaseReadFailureLogging(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	fixture := database(t)
 	cfg := fixture.Config()
 	cfg.MaxConns = 1

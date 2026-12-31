@@ -62,6 +62,7 @@ func waitForFullTestFIFO(ctx context.Context, fifo string, readerFD int) error {
 }
 
 func TestFileReadFIFOWithFullPipeEndsOnCancel(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	want := largeFIFOReadSource(r)
 	fifo := makeFIFO(t)
@@ -109,6 +110,7 @@ func TestFileReadFIFOWithFullPipeEndsOnCancel(t *testing.T) {
 }
 
 func TestFileReadFIFOLargeDownloadWithDrainingReader(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	want := largeFIFOReadSource(r)
 	fifo := makeFIFO(t)
@@ -146,6 +148,7 @@ func TestFileReadFIFOLargeDownloadWithDrainingReader(t *testing.T) {
 }
 
 func TestFileReadFIFOLargeDownloadUsesBoundedChunks(t *testing.T) {
+	t.Parallel()
 	r := newRunner(t)
 	want := largeFIFOReadSource(r)
 	fifo := makeFIFO(t)

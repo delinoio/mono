@@ -17,6 +17,7 @@ import (
 )
 
 func TestUnixLockPermissions(t *testing.T) {
+	t.Parallel()
 	const childEnv = "OWNSAND_TEST_UNIX_LOCK_PERMISSIONS"
 	if !isLockPermissionsChild(childEnv) {
 		// Isolate the process-wide umask changes from other tests. The

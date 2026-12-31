@@ -57,6 +57,7 @@ func restart(t *testing.T, s State) State {
 }
 
 func TestLogicalClaimRace(t *testing.T) {
+	t.Parallel()
 	var s State
 	var transaction sync.Mutex
 	var calls sync.WaitGroup
@@ -118,6 +119,7 @@ func TestLogicalClaimRace(t *testing.T) {
 }
 
 func TestUncertainUntilReconciled(t *testing.T) {
+	t.Parallel()
 	var s State
 	r := request()
 	claimAs(t, &s, r, start, New)
@@ -154,6 +156,7 @@ func TestUncertainUntilReconciled(t *testing.T) {
 }
 
 func TestMetadataOnly(t *testing.T) {
+	t.Parallel()
 	var s State
 	r := request()
 	r.AllowStore = false
@@ -177,6 +180,7 @@ func TestMetadataOnly(t *testing.T) {
 }
 
 func TestJobWithoutBody(t *testing.T) {
+	t.Parallel()
 	var s State
 	r := request()
 	r.AllowStore = false
@@ -194,6 +198,7 @@ func TestJobWithoutBody(t *testing.T) {
 }
 
 func TestCurrentRightsAndIdentity(t *testing.T) {
+	t.Parallel()
 	var s State
 	r := request()
 	claimAs(t, &s, r, start, New)
@@ -236,6 +241,7 @@ func TestCurrentRightsAndIdentity(t *testing.T) {
 }
 
 func TestReplayTracksExactAnswer(t *testing.T) {
+	t.Parallel()
 	var s State
 	first := request()
 	second := first
@@ -262,6 +268,7 @@ func TestReplayTracksExactAnswer(t *testing.T) {
 }
 
 func TestNoImplicitRetentionOrSlidingExpiration(t *testing.T) {
+	t.Parallel()
 	var s State
 	r := request()
 	r.Idempotency = ""
@@ -289,6 +296,7 @@ func TestNoImplicitRetentionOrSlidingExpiration(t *testing.T) {
 }
 
 func TestRecoverPendingWithoutRequest(t *testing.T) {
+	t.Parallel()
 	r := request()
 	var s State
 	claimAs(t, &s, r, start, New)
@@ -306,6 +314,7 @@ func TestRecoverPendingWithoutRequest(t *testing.T) {
 }
 
 func TestRejectInvalidIdentity(t *testing.T) {
+	t.Parallel()
 	var s State
 	for _, change := range []func(*Request){
 		func(q *Request) { q.Workspace = "" },

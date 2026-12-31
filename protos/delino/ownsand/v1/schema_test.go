@@ -20,6 +20,7 @@ const packageName = "delino.ownsand.v1"
 // field of DataFrame, and every payload field has a kind. Components map
 // kinds to payloads by this naming rule.
 func TestDataFrameKindsMatchPayloadFields(t *testing.T) {
+	t.Parallel()
 	frame := (&ownsandv1.DataFrame{}).ProtoReflect().Descriptor()
 	payload := frame.Oneofs().ByName("payload")
 	if payload == nil {
@@ -48,6 +49,7 @@ func TestDataFrameKindsMatchPayloadFields(t *testing.T) {
 
 // Every enum of the package has a zero value named <ENUM>_UNSPECIFIED.
 func TestEnumsHaveUnspecifiedZeroValue(t *testing.T) {
+	t.Parallel()
 	count := 0
 	protoregistry.GlobalTypes.RangeEnums(func(enum protoreflect.EnumType) bool {
 		descriptor := enum.Descriptor()
@@ -69,6 +71,7 @@ func TestEnumsHaveUnspecifiedZeroValue(t *testing.T) {
 // ErrorCode values equal the Connect error codes, so components can convert
 // without a table.
 func TestErrorCodeNumbersMatchConnect(t *testing.T) {
+	t.Parallel()
 	codes := []connect.Code{
 		connect.CodeCanceled,
 		connect.CodeUnknown,
@@ -115,6 +118,7 @@ func TestErrorCodeNumbersMatchConnect(t *testing.T) {
 
 // The contract lists the audit actions of the control plane audit table.
 func TestAuditActionsMatchContract(t *testing.T) {
+	t.Parallel()
 	want := []string{
 		"ORGANIZATION_CREATED", "ORGANIZATION_DELETED", "OWNERSHIP_TRANSFERRED",
 		"INVITATION_CREATED", "INVITATION_REVOKED", "MEMBER_JOINED",
@@ -137,6 +141,7 @@ func TestAuditActionsMatchContract(t *testing.T) {
 // The billing reasons are the three reasons of the protos contract. Clients
 // treat every value as terminal, so a new value needs a contract change.
 func TestBillingReasonsMatchContract(t *testing.T) {
+	t.Parallel()
 	want := []string{"ACCOUNT_REQUIRED", "BLOCKED", "SUSPENDED"}
 	values := ownsandv1.BillingReason(0).Descriptor().Values()
 	if values.Len() != len(want)+1 {
@@ -153,6 +158,7 @@ func TestBillingReasonsMatchContract(t *testing.T) {
 // OwnSand with the same name, and the reverse, so that the control plane
 // maps meters by name when it reports usage.
 func TestBillingMetersMatchAccountsMeters(t *testing.T) {
+	t.Parallel()
 	accounts := map[string]bool{}
 	accountsValues := accountsv1.Meter(0).Descriptor().Values()
 	for i := 0; i < accountsValues.Len(); i++ {
@@ -181,6 +187,7 @@ func TestBillingMetersMatchAccountsMeters(t *testing.T) {
 // Money fields follow the billing contract: a signed 64-bit micro-USD value
 // whose name ends with `_usd_micros`.
 func TestMoneyFieldsAreInt64UsdMicros(t *testing.T) {
+	t.Parallel()
 	protoregistry.GlobalTypes.RangeMessages(func(message protoreflect.MessageType) bool {
 		descriptor := message.Descriptor()
 		if descriptor.ParentFile().Package() != packageName {
@@ -205,6 +212,7 @@ func TestMoneyFieldsAreInt64UsdMicros(t *testing.T) {
 }
 
 func TestRemovedDeviceAndAgentFieldsStayReserved(t *testing.T) {
+	t.Parallel()
 	for _, field := range []struct {
 		message protoreflect.ProtoMessage
 		number  protoreflect.FieldNumber

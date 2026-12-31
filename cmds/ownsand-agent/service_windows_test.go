@@ -49,7 +49,7 @@ func checkServiceEnvironment(definition, name, want string) error {
 // `service print` must fail before it prints any command when the state
 // directory holds a percent-delimited literal that Command Prompt expands, and
 // it must keep printing the commands for an ordinary path with spaces.
-func TestServicePrintRejectsPercentStateDirectory(t *testing.T) {
+func TestServicePrintRejectsPercentStateDirectory(t *testing.T) { //nolint:paralleltest // Not parallel: clearAgentEnv changes the process environment.
 	clearAgentEnv(t)
 	root := t.TempDir()
 	var stdout, stderr bytes.Buffer
@@ -77,6 +77,7 @@ func TestServicePrintRejectsPercentStateDirectory(t *testing.T) {
 }
 
 func TestServiceLauncherDirectorySecurity(t *testing.T) {
+	t.Parallel()
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		t.Skip("creating the launcher directory needs an elevated administrator")
 	}
@@ -132,6 +133,7 @@ func executeHandler(t *testing.T, code int, updated, stop bool) (h *handler, spe
 }
 
 func TestHandlerReportsTheRestartStatus(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		code          int
@@ -338,6 +340,7 @@ func TestStartupDiagnosticForInvalidRunArguments(t *testing.T) {
 }
 
 func TestConfigErrorStateDir(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		explicit string
@@ -403,7 +406,7 @@ func (g *serviceLogGate) enterSetup(wait time.Duration) {
 // handler reached the service control manager and reported Running first: a
 // blocking state directory must not end in a start timeout. A setup that
 // starts before dispatch fails the case without blocking the test.
-func TestServiceLogSetupRunsAfterDispatch(t *testing.T) {
+func TestServiceLogSetupRunsAfterDispatch(t *testing.T) { //nolint:paralleltest // Not parallel: replaces prepareServiceLog.
 	for _, tc := range []struct {
 		name       string
 		cfgErr     error
@@ -591,7 +594,7 @@ func shortenStartPendingInterval(t *testing.T) {
 	t.Cleanup(func() { startPendingInterval = prev })
 }
 
-func TestHandlerReportsRunningOnlyAfterReadiness(t *testing.T) {
+func TestHandlerReportsRunningOnlyAfterReadiness(t *testing.T) { //nolint:paralleltest // Not parallel: replaces startPendingInterval.
 	shortenStartPendingInterval(t)
 	release := make(chan struct{})
 	finish := make(chan struct{})
@@ -637,6 +640,7 @@ func TestHandlerReportsRunningOnlyAfterReadiness(t *testing.T) {
 }
 
 func TestHandlerReportsPreparationFailureWithoutRunning(t *testing.T) {
+	t.Parallel()
 	h := &handler{run: func(context.Context, config.Config) (int, bool) {
 		return exitError, false
 	}}

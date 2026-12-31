@@ -12,6 +12,7 @@ import (
 )
 
 func TestGrowDiskImage(t *testing.T) {
+	t.Parallel()
 	const initialSize = 1 << 20
 	original := bytes.Repeat([]byte{0x12, 0x34, 0x56, 0x78}, initialSize/4)
 	path := filepath.Join(t.TempDir(), "disk.img")
@@ -50,6 +51,7 @@ func TestGrowDiskImage(t *testing.T) {
 }
 
 func TestGrowDiskImageMissing(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "missing.img")
 	if err := GrowDiskImage(path, 1<<20); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("GrowDiskImage error = %v, want fs.ErrNotExist", err)

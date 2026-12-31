@@ -18,6 +18,7 @@ import (
 const snapshotCreateLockWaitTimeout = 5 * time.Second
 
 func TestDeleteSnapshotCompletionSkipsReplacement(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -57,6 +58,7 @@ func TestDeleteSnapshotCompletionSkipsReplacement(t *testing.T) {
 }
 
 func TestDeletePublishedSnapshotCancelsWaitingDuplicate(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		reader bool

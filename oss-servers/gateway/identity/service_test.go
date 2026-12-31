@@ -11,6 +11,7 @@ import (
 )
 
 func TestServiceExpiry(t *testing.T) {
+	t.Parallel()
 	s, owner := setup(t)
 	team := s.Workspaces[owner.Workspace].Team
 	in := input{Scope: team, Name: "agent", Role: Admin, Permissions: []Permission{View, Use, Manage}}
@@ -54,6 +55,7 @@ func TestServiceExpiry(t *testing.T) {
 }
 
 func TestServiceLimitedToWorkspace(t *testing.T) {
+	t.Parallel()
 	s, owner := setup(t)
 	team := s.Workspaces[owner.Workspace].Team
 	next := run(t, s, owner.Actor, "workspace.create", input{Team: team, Name: "Next"}, nil).(Workspace)
@@ -76,6 +78,7 @@ func TestServiceLimitedToWorkspace(t *testing.T) {
 // person's own account ID is not a valid scope even though it passes the
 // grant check for that person.
 func TestServiceRejectsPersonalScope(t *testing.T) {
+	t.Parallel()
 	s, owner := setup(t)
 	team := s.Workspaces[owner.Workspace].Team
 	org := s.Teams[team].Organization
@@ -99,6 +102,7 @@ func TestServiceRejectsPersonalScope(t *testing.T) {
 
 // A service never manages an identity, whatever its role and permissions are.
 func TestServiceCannotManageIdentities(t *testing.T) {
+	t.Parallel()
 	s, owner := setup(t)
 	team := s.Workspaces[owner.Workspace].Team
 	org := s.Teams[team].Organization
@@ -130,6 +134,7 @@ func TestServiceCannotManageIdentities(t *testing.T) {
 }
 
 func TestDirectoryServiceWithoutExpiry(t *testing.T) {
+	t.Parallel()
 	var s State
 	actor, err := s.DirectoryActor(DirectoryMember{Subject: "alice", Membership: "alice-member", Organization: "org", Role: Admin})
 	if err != nil {

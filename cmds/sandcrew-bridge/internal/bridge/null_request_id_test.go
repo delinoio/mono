@@ -13,6 +13,7 @@ import (
 // A permission request with an explicit null request ID is a request, not a
 // notification: it is surfaced and answered like one with a string ID.
 func TestPermissionRequestWithNullIDIsAnswered(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"auto-approve", "ask"} {
 		t.Run(mode, func(t *testing.T) {
 			var options []harnessOption

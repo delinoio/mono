@@ -8,6 +8,7 @@ import (
 )
 
 func TestCacheAndTierCost(t *testing.T) {
+	t.Parallel()
 	flat := Price{InputUSD: "0.000004", OutputUSD: "0.00002"}
 	cached := flat
 	cached.CachedUSD, cached.CacheWriteUSD = "0.0000002", "0.000005"
@@ -49,6 +50,7 @@ func TestCacheAndTierCost(t *testing.T) {
 }
 
 func TestPriceTierValidation(t *testing.T) {
+	t.Parallel()
 	for name, p := range map[string]Price{
 		"zero threshold": {Tiers: []PriceTier{{InputUSD: "1"}}},
 		"negative":       {Tiers: []PriceTier{{AboveInput: -1, InputUSD: "1"}}},
@@ -71,6 +73,7 @@ func TestPriceTierValidation(t *testing.T) {
 }
 
 func TestNativeCacheWrites(t *testing.T) {
+	t.Parallel()
 	for body, want := range map[string]Usage{
 		`{"usage":{"input_tokens":12000,"output_tokens":5,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000,"cache_write_tokens_details":{"ttl_30m_tokens":7000}}}}`:           {Input: 12000, Output: 5, Cached: 4000, CacheWrite: 7000},
 		`{"usage":{"prompt_tokens":20,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":3,"cache_write_tokens":4},"cost":0.1}}`:                                                        {Input: 20, Output: 5, Cached: 3, CacheWrite: 4, ChargeUSD: "0.1"},
@@ -89,6 +92,7 @@ func TestNativeCacheWrites(t *testing.T) {
 }
 
 func TestEstimateCacheWriteAndTier(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{"prompt":"abcdefgh"}`)
 	p := Price{InputUSD: "0.000004", OutputUSD: "0.00002", CacheWriteUSD: "0.000005", BytesPerToken: 1}
 	q := Estimate(body, 10, p)
@@ -112,6 +116,7 @@ func TestEstimateCacheWriteAndTier(t *testing.T) {
 
 // A request that asks for a cache write reserves the price of its lifetime.
 func TestEstimateRequestedCacheLifetime(t *testing.T) {
+	t.Parallel()
 	price := Price{InputUSD: "0.000004", OutputUSD: "0.00002", BytesPerToken: 1}
 	for name, tc := range map[string]struct {
 		body        string
@@ -137,6 +142,7 @@ func TestEstimateRequestedCacheLifetime(t *testing.T) {
 
 // Records written before these fields existed keep their meaning and form.
 func TestPriceStoredForm(t *testing.T) {
+	t.Parallel()
 	raw, err := json.Marshal(Record{Price: Price{InputUSD: "1"}, Usage: Usage{Input: 1}})
 	if err != nil {
 		t.Fatal(err)

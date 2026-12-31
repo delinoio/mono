@@ -19,6 +19,7 @@ import (
 )
 
 func TestCreateFirstRecordFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	cmd := e.createCmd(1, time.Hour, time.Hour)
 	id := cmd.GetSandboxId()
@@ -53,6 +54,7 @@ func TestCreateFirstRecordFailureRollsBack(t *testing.T) {
 }
 
 func TestCreateRunningRecordFailureStillWatchesVM(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.m.runningBackoff = time.Millisecond
 	cmd := e.createCmd(1, time.Hour, time.Hour)
@@ -80,6 +82,7 @@ func TestCreateRunningRecordFailureStillWatchesVM(t *testing.T) {
 // write after the VM started does not fail the create: the next attempt
 // publishes RUNNING, with the one VM that already runs.
 func TestCreateRecoversFromOneRevisionFailure(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.m.runningBackoff = time.Millisecond
 	cmd := e.createCmd(1, time.Hour, time.Hour)
@@ -114,6 +117,7 @@ func TestCreateRecoversFromOneRevisionFailure(t *testing.T) {
 }
 
 func TestCreateRejectsVMExitBeforeRunningRecordRetry(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.m.runningBackoff = time.Millisecond
 	cmd := e.createCmd(1, time.Hour, time.Hour)
@@ -269,6 +273,7 @@ func TestCreatePublishesRunningWhenVMLivesDuringRunningSave(t *testing.T) {
 const cancellationWakeUpBound = 30 * time.Second
 
 func TestCreateStopsRetryingRunningRecordAfterCancellation(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.m.runningBackoff = time.Hour
 	ctx, cancel := context.WithCancel(context.Background())
@@ -328,6 +333,7 @@ func TestCreateStopsRetryingRunningRecordAfterCancellation(t *testing.T) {
 }
 
 func TestRemovalOwnsTeardownAfterRunningRecordSaveFails(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		attempts int
@@ -445,6 +451,7 @@ func TestRemovalOwnsTeardownAfterRunningRecordSaveFails(t *testing.T) {
 }
 
 func TestCreateRecoversFromOneRecordSaveFailure(t *testing.T) {
+	t.Parallel()
 	t.Run("unacknowledged", func(t *testing.T) {
 		testCreateRunningRecordSaveFailures(t, 1, false)
 	})
@@ -454,6 +461,7 @@ func TestCreateRecoversFromOneRecordSaveFailure(t *testing.T) {
 }
 
 func TestCreateStopsVMWhenRunningRecordCannotBePublishedAfterSaveFailures(t *testing.T) {
+	t.Parallel()
 	testCreateRunningRecordSaveFailures(t, DefaultRunningAttempts, false)
 }
 
@@ -558,6 +566,7 @@ func testCreateRunningRecordSaveFailures(t *testing.T, failures int, acked bool)
 // whose RUNNING record fails every attempt does not report success with a VM
 // that nobody tracks: it ends the sandbox as CREATE_FAILED and stops the VM.
 func TestCreateStopsVMWhenRunningRecordCannotBePublished(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.m.runningBackoff = time.Millisecond
 	cmd := e.createCmd(1, time.Hour, time.Hour)

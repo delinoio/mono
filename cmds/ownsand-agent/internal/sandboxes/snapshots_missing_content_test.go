@@ -71,6 +71,7 @@ func reportsSnapshot(m *Manager, id string) bool {
 
 // Intact copies load and stay usable after a restart.
 func TestRestartLoadsSnapshotsWithContent(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	victim, other, _ := publishTwoSnapshots(t, e)
 
@@ -85,6 +86,7 @@ func TestRestartLoadsSnapshotsWithContent(t *testing.T) {
 // control plane sends the delete again, survives further restarts, and a
 // repeated delete finishes its removal, also after a failed first retry.
 func TestReadyRecordWithMissingContentStaysUnavailableAfterRestart(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	victim, other, victimDir := publishTwoSnapshots(t, e)
 	victimContent, _, _ := e.m.SnapshotContent(victim)
@@ -143,6 +145,7 @@ func TestReadyRecordWithMissingContentStaysUnavailableAfterRestart(t *testing.T)
 // An import of an ID whose copy lost its content finishes the removal first,
 // so the import never writes into a directory that holds a stale record.
 func TestImportReplacesReadyRecordWithMissingContent(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	victim, _, victimDir := publishTwoSnapshots(t, e)
 	victimContent, _, _ := e.m.SnapshotContent(victim)
@@ -165,7 +168,7 @@ func TestImportReplacesReadyRecordWithMissingContent(t *testing.T) {
 // A content directory that cannot be checked for a reason other than absence
 // is reported, keeps the copy unavailable, and deletes nothing: the copy may
 // be intact and the error transient.
-func TestSnapshotContentAccessErrorIsReportedAndDeletesNothing(t *testing.T) {
+func TestSnapshotContentAccessErrorIsReportedAndDeletesNothing(t *testing.T) { //nolint:paralleltest // Not parallel: replaces statSnapshotContent.
 	logs := &bytes.Buffer{}
 	e := newEnvWithLogger(t, slog.New(slog.NewTextHandler(logs, nil)))
 	victim, other, victimDir := publishTwoSnapshots(t, e)

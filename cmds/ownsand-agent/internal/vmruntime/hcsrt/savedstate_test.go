@@ -27,6 +27,7 @@ func writeTestFile(t *testing.T, path, content string) {
 }
 
 func TestReadSavedStateAcceptsOnlyACompleteState(t *testing.T) {
+	t.Parallel()
 	record := func(change func(*savedState)) func(*testing.T, string) {
 		return func(t *testing.T, dir string) {
 			s := testSavedState()
@@ -103,6 +104,7 @@ func TestReadSavedStateAcceptsOnlyACompleteState(t *testing.T) {
 }
 
 func TestSavedStateRestoresOnlyIntoTheSameVM(t *testing.T) {
+	t.Parallel()
 	spec := func(change func(*vmruntime.Spec)) vmruntime.Spec {
 		s := vmruntime.Spec{SandboxID: "sb", GuestOS: ownsandv1.GuestOs_GUEST_OS_LINUX,
 			NetworkMode: ownsandv1.NetworkMode_NETWORK_MODE_NONE,
@@ -136,6 +138,7 @@ func TestSavedStateRestoresOnlyIntoTheSameVM(t *testing.T) {
 // TestRestoreDocument checks the RestoreState of the HCS schema, and that a
 // restore otherwise describes the VM that was saved.
 func TestRestoreDocument(t *testing.T) {
+	t.Parallel()
 	marshal := func(vs vmSpec) map[string]any {
 		b, err := json.Marshal(newComputeSystemDoc(vs))
 		if err != nil {
@@ -182,6 +185,7 @@ func TestRestoreDocument(t *testing.T) {
 
 // A failed write of the record can be repeated. A state without its file is lost.
 func TestCommitSavedStateFailures(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if _, err := commitSavedState(dir, testSavedState()); err == nil || errors.Is(err, vmruntime.ErrStateUncertain) {
 		t.Fatalf("commit without the state file = %v, want a lost state", err)

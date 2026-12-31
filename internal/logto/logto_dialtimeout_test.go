@@ -102,6 +102,7 @@ func tokenServer(t *testing.T, responses ...string) *httptest.Server {
 }
 
 func TestPollTokenDialTimeoutDoublesTheIntervalEachTime(t *testing.T) {
+	t.Parallel()
 	srv := tokenServer(t, "")
 	rec := &dialRecorder{failures: 2, err: dialTimeout()}
 	cfg := Config{Endpoint: srv.URL, AppID: "app", HTTPClient: rec.client()}
@@ -115,6 +116,7 @@ func TestPollTokenDialTimeoutDoublesTheIntervalEachTime(t *testing.T) {
 }
 
 func TestPollTokenProxyDialTimeoutDoublesTheIntervalAndKeepsIt(t *testing.T) {
+	t.Parallel()
 	srv := tokenServer(t, `{"error":"authorization_pending"}`, "")
 	rec := &dialRecorder{failures: 1, err: proxyConnect(dialTimeout())}
 	cfg := Config{Endpoint: srv.URL, AppID: "app", HTTPClient: rec.client()}
@@ -129,6 +131,7 @@ func TestPollTokenProxyDialTimeoutDoublesTheIntervalAndKeepsIt(t *testing.T) {
 }
 
 func TestPollTokenDialTimeoutExpiryDuringBackoffSendsNoRequest(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		type attempt struct {
 			method string
@@ -196,6 +199,7 @@ func TestPollTokenDialTimeoutExpiryDuringBackoffSendsNoRequest(t *testing.T) {
 }
 
 func TestPollTokenDialTimeoutCallerCancelDuringBackoffReturnsCallerError(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -242,6 +246,7 @@ func TestPollTokenDialTimeoutCallerCancelDuringBackoffReturnsCallerError(t *test
 }
 
 func TestPollTokenOtherTransportFailuresEndThePolling(t *testing.T) {
+	t.Parallel()
 	refused := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
 	readTimeout := &net.OpError{Op: "read", Net: "tcp", Err: timeoutError{}}
 	for name, failure := range map[string]error{
@@ -267,6 +272,7 @@ func TestPollTokenOtherTransportFailuresEndThePolling(t *testing.T) {
 }
 
 func TestPollTokenResponseTimeoutEndsThePolling(t *testing.T) {
+	t.Parallel()
 	// The fake clock of the bubble makes the client timeout start and end at
 	// known instants, however long the machine takes to dispatch the request.
 	synctest.Test(t, func(t *testing.T) {
@@ -350,6 +356,7 @@ func TestPollTokenResponseTimeoutEndsThePolling(t *testing.T) {
 }
 
 func TestIsDialTimeout(t *testing.T) {
+	t.Parallel()
 	wrapped := fmt.Errorf("logto: /oidc/token: %w", &net.OpError{Op: "dial", Err: timeoutError{}})
 	if !isDialTimeout(wrapped) {
 		t.Fatal("a wrapped dial timeout was not detected")

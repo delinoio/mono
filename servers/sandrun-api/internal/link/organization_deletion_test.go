@@ -28,6 +28,7 @@ type factoryFunc func(orgID, key string) (ownsandclient.Client, error)
 func (f factoryFunc) New(orgID, key string) (ownsandclient.Client, error) { return f(orgID, key) }
 
 func TestOrganizationDeletionEvictsOwnSandClient(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	seed := testenv.New(t)
@@ -226,6 +227,7 @@ func TestOrganizationDeletionEvictsOwnSandClient(t *testing.T) {
 // PostgreSQL commits the final deletion transaction, but the client loses the
 // COMMIT reply. The confirmed deletion must still evict the cached client.
 func TestOrganizationDeletionEvictsOwnSandClientAfterLostCommitReply(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	fake := ownsandfake.New()

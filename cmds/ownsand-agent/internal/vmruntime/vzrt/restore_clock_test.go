@@ -27,6 +27,7 @@ import (
 const restoreClockBudget = 10 * time.Second
 
 func TestRestoreClock(t *testing.T) {
+	t.Parallel()
 	clockFailure := errors.New("clock RPC failed")
 	for _, tc := range []struct {
 		name     string
@@ -126,6 +127,7 @@ func (g gatedClockRPC) SetClock(ctx context.Context, _ *connect.Request[ownsandv
 }
 
 func TestRestoreClockLiveRPC(t *testing.T) {
+	t.Parallel()
 	// Use the production guest client against a local Connect HTTP/2 server.
 	gate := gatedClockRPC{entered: make(chan struct{})}
 	_, handler := ownsandv1connect.NewGuestServiceHandler(gate)

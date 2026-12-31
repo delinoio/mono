@@ -30,6 +30,7 @@ import (
 )
 
 func TestClosedOutputPipeForHelpAndVersion(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -62,6 +63,7 @@ func TestClosedOutputPipeForHelpAndVersion(t *testing.T) {
 }
 
 func TestClosedOutputPipeForGitHubInstallURL(t *testing.T) {
+	t.Parallel()
 	srv := sandruntest.New()
 	t.Cleanup(srv.Close)
 	org := srv.AddOrganization("fixture-org").GetOrganizationId()
@@ -81,6 +83,7 @@ func TestClosedOutputPipeForGitHubInstallURL(t *testing.T) {
 }
 
 func TestClosedOutputPipeForSession(t *testing.T) {
+	t.Parallel()
 	srv := sandruntest.New()
 	t.Cleanup(srv.Close)
 	org := srv.AddOrganization("fixture-org").GetOrganizationId()
@@ -235,6 +238,7 @@ func (b *lockedBuffer) String() string {
 }
 
 func TestClosedOutputPipeForMCP(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(srv.Close)
 	cmd := sandRunCommand(t, srv.URL, "mcp", "--org", "fixture-org")

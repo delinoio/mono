@@ -20,6 +20,7 @@ func watchQueueSnapshotComplete() *sandrunv1.WatchQueueResponse {
 // read whose result is picked while the stream context is already done: the
 // completion marker must not be submitted.
 func TestSendWatchQueueEventStopsAfterCancellation(t *testing.T) {
+	t.Parallel()
 	writeErr := errors.New("write failed")
 	tests := []struct {
 		name       string
@@ -108,6 +109,7 @@ func (c *rotationAfterFirstErrContext) Err() error {
 // deadline error, because finish keeps that as a failure instead of the OK
 // rotation stop.
 func TestSendWatchQueueEventClassifiesRotationFiringBetweenReads(t *testing.T) {
+	t.Parallel()
 	expired, cancel := context.WithDeadlineCause(context.Background(), time.Now().Add(-time.Second), errWatchQueueRotation)
 	t.Cleanup(cancel)
 	ctx := &rotationAfterFirstErrContext{Context: expired}

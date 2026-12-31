@@ -27,6 +27,7 @@ func waitForCondition(what string, cond func() bool) error {
 }
 
 func TestWaitForCondition(t *testing.T) {
+	t.Parallel()
 	const timeout = 30 * time.Second
 	tests := []struct {
 		name          string

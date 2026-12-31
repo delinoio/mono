@@ -5,6 +5,7 @@ package metering
 import "testing"
 
 func TestBackgroundResponseUsageCoverage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, fields string
 		price        Price
@@ -35,6 +36,7 @@ func TestBackgroundResponseUsageCoverage(t *testing.T) {
 }
 
 func TestBackgroundResponseVerifiedUsageObject(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{"usage":{"input_tokens":7,"output_tokens":11,"cost":"0.000029"},"message":{"role":"assistant"},"response":{"status":"completed"}}`)
 	usage, ok := ParseResponseReport(body)
 	if !ok || usage.Input != 7 || usage.Output != 11 || usage.ChargeUSD != "0.000029" {
@@ -43,6 +45,7 @@ func TestBackgroundResponseVerifiedUsageObject(t *testing.T) {
 }
 
 func TestBackgroundResponseUsageAliases(t *testing.T) {
+	t.Parallel()
 	const tokens = `"input_tokens":7,"output_tokens":11,`
 	price := Price{InputUSD: "1", OutputUSD: "2", CacheWriteUSD: "4", ImageUSD: "1"}
 	for _, tc := range []struct {
@@ -77,6 +80,7 @@ func TestBackgroundResponseUsageAliases(t *testing.T) {
 }
 
 func TestBackgroundResponseOutputAliases(t *testing.T) {
+	t.Parallel()
 	const detail = `"output_tokens_details":{"reasoning_tokens":4}`
 	price := Price{InputUSD: "1", OutputUSD: "2", ReasoningUSD: "3"}
 	for _, tc := range []struct {
@@ -122,6 +126,7 @@ func TestBackgroundResponseOutputAliases(t *testing.T) {
 }
 
 func TestBackgroundResponseChargeWithIncompleteCounts(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		cost string
 		ok   bool
@@ -135,6 +140,7 @@ func TestBackgroundResponseChargeWithIncompleteCounts(t *testing.T) {
 }
 
 func TestBackgroundResponseCacheNormalization(t *testing.T) {
+	t.Parallel()
 	const split = `"input_tokens":1,"output_tokens":11,"cache_creation_input_tokens":6`
 	const included = `"input_tokens":7,"prompt_tokens":7,"output_tokens":11,"cache_creation_input_tokens":6,"input_tokens_details":{"cache_write_tokens":6}`
 	for _, tc := range []struct {
@@ -171,6 +177,7 @@ func TestBackgroundResponseCacheNormalization(t *testing.T) {
 }
 
 func TestBackgroundResponseCacheLifetimeCoverage(t *testing.T) {
+	t.Parallel()
 	const tokens = `"input_tokens":1,"output_tokens":11,`
 	const writes = tokens + `"cache_creation_input_tokens":6,"cache_read_input_tokens":0`
 	standard := Price{InputUSD: "1", OutputUSD: "2", CacheWriteUSD: "1"}
@@ -205,6 +212,7 @@ func TestBackgroundResponseCacheLifetimeCoverage(t *testing.T) {
 }
 
 func TestBackgroundResponseSeparateCacheCoverage(t *testing.T) {
+	t.Parallel()
 	const reads = `"input_tokens":0,"output_tokens":14,"cache_read_input_tokens":7`
 	freeWrites := Price{InputUSD: "0", OutputUSD: "2", CacheWriteUSD: "0"}
 	sameTier := freeWrites
@@ -236,6 +244,7 @@ func TestBackgroundResponseSeparateCacheCoverage(t *testing.T) {
 }
 
 func TestBackgroundResponseMissingOutputCoverage(t *testing.T) {
+	t.Parallel()
 	free := Price{InputUSD: "0", OutputUSD: "0", CacheWriteUSD: "0"}
 	tiered := free
 	tiered.Tiers = []PriceTier{{AboveInput: 8, OutputUSD: "3"}}

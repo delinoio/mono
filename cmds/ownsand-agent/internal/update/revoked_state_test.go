@@ -20,6 +20,7 @@ import (
 // manifest that revokes the running version reports REVOKED_PENDING_IDLE with
 // the target, and a running version that is not revoked keeps DOWNLOADING.
 func TestStateWhileDownloadFollowsRunningRevocation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, running string
 		want          ownsandv1.AgentUpdateState
@@ -55,6 +56,7 @@ func TestStateWhileDownloadFollowsRunningRevocation(t *testing.T) {
 }
 
 func TestRetryKeepsVerifiedRevocation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, path, failure string
 		status              int
@@ -103,6 +105,7 @@ func TestRetryKeepsVerifiedRevocation(t *testing.T) {
 }
 
 func TestVerifiedRetryClearsRevocationAfterSupersedingOlderManifest(t *testing.T) {
+	t.Parallel()
 	old := newRelease(t, nil)
 	current := newRelease(t, func(m *Manifest, _ *[]byte) {
 		m.Sequence = 2
@@ -196,6 +199,7 @@ func requireRevokedCreate(t *testing.T, u *Updater) {
 // to REVOKED_PENDING_IDLE, even if its unsigned content lists the running
 // version as revoked.
 func TestInvalidSignatureCannotSetRevocation(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	otherPub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -221,6 +225,7 @@ func TestInvalidSignatureCannotSetRevocation(t *testing.T) {
 // REVOKED_PENDING_IDLE with the failed target, returns the install error and
 // removes the artifact, and that the unrevoked twin still reports FAILED.
 func TestFailedInstallReportsRevokedStateWithTarget(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, running string
 		want          ownsandv1.AgentUpdateState
@@ -258,6 +263,7 @@ func TestFailedInstallReportsRevokedStateWithTarget(t *testing.T) {
 }
 
 func TestStartupRestoresRevocationWithPendingInstall(t *testing.T) {
+	t.Parallel()
 	r := newRelease(t, nil)
 	u, _, _ := newUpdater(t, r, "0.9.0", &atomic.Bool{})
 	if err := update(u, "1.1.0", true); err != nil {

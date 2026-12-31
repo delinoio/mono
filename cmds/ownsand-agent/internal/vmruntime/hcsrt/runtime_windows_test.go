@@ -66,7 +66,7 @@ func newDeleteTestRuntime(t *testing.T, sandboxID string) (*Runtime, string) {
 	return r, dir
 }
 
-func TestStopOrphanOpenOutcome(t *testing.T) {
+func TestStopOrphanOpenOutcome(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	transient := &hcsError{op: "HcsOpenComputeSystem", hr: 0x80070005}
 	for _, tc := range []struct {
 		name    string
@@ -88,7 +88,7 @@ func TestStopOrphanOpenOutcome(t *testing.T) {
 	}
 }
 
-func TestDeleteKeepsVMDirWhenOrphanStopOutcomeUnknown(t *testing.T) {
+func TestDeleteKeepsVMDirWhenOrphanStopOutcomeUnknown(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	r, dir := newDeleteTestRuntime(t, "sb")
 	transient := &hcsError{op: "HcsOpenComputeSystem", hr: 0x80070005}
 	failOpenSystem(t, transient)
@@ -101,7 +101,7 @@ func TestDeleteKeepsVMDirWhenOrphanStopOutcomeUnknown(t *testing.T) {
 	}
 }
 
-func TestDeleteRemovesVMDirWhenSystemAbsent(t *testing.T) {
+func TestDeleteRemovesVMDirWhenSystemAbsent(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	for _, result := range terminalHCSResults {
 		t.Run(result.name, func(t *testing.T) {
 			r, dir := newDeleteTestRuntime(t, "sb")
@@ -187,6 +187,7 @@ var terminalHCSResults = [...]struct {
 }
 
 func TestStopSystemNeedsConfirmedExit(t *testing.T) {
+	t.Parallel()
 	termErr := errors.New("terminate failed")
 	statusErr := errors.New("status unavailable")
 	disconnectDuringTerminate := func(s *system) error {
@@ -253,7 +254,7 @@ func TestStopSystemNeedsConfirmedExit(t *testing.T) {
 	}
 }
 
-func TestStopOrphanUnconfirmedExit(t *testing.T) {
+func TestStopOrphanUnconfirmedExit(t *testing.T) { //nolint:paralleltest // Not parallel: replaces stopSystemTimeout.
 	shortStopTimeout(t)
 	openFakeSystem(t, func() (*system, error) { return fakeSystem(neverExits), nil })
 	r := &Runtime{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -262,7 +263,7 @@ func TestStopOrphanUnconfirmedExit(t *testing.T) {
 	}
 }
 
-func TestDeleteKeepsVMDirWhenOrphanExitUnconfirmed(t *testing.T) {
+func TestDeleteKeepsVMDirWhenOrphanExitUnconfirmed(t *testing.T) { //nolint:paralleltest // Not parallel: replaces stopSystemTimeout.
 	shortStopTimeout(t)
 	r, dir := newDeleteTestRuntime(t, "sb")
 	terminate := neverExits
@@ -283,7 +284,7 @@ func TestDeleteKeepsVMDirWhenOrphanExitUnconfirmed(t *testing.T) {
 	}
 }
 
-func TestDeleteKeepsTrackedVMWhenExitUnconfirmed(t *testing.T) {
+func TestDeleteKeepsTrackedVMWhenExitUnconfirmed(t *testing.T) { //nolint:paralleltest // Not parallel: replaces stopSystemTimeout.
 	t.Run("no exit event", func(t *testing.T) { testDeleteKeepsTrackedVM(t, neverExits) })
 	t.Run("terminate error without exit event", func(t *testing.T) {
 		testDeleteKeepsTrackedVM(t, func(*system) error {
@@ -348,6 +349,7 @@ func testDeleteKeepsTrackedVM(t *testing.T, terminate func(*system) error) {
 }
 
 func TestVMWatcherForwardsConfirmedExit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []string{"active handle", "closing handle", "disconnect and running status"} {
 		t.Run(tc, func(t *testing.T) {
 			sys := fakeSystem(neverExits)
@@ -385,7 +387,7 @@ func TestVMWatcherForwardsConfirmedExit(t *testing.T) {
 	}
 }
 
-func TestFailedCreateReleasesWatcherAndKeepsUnconfirmedVM(t *testing.T) {
+func TestFailedCreateReleasesWatcherAndKeepsUnconfirmedVM(t *testing.T) { //nolint:paralleltest // Not parallel: replaces stopSystemTimeout.
 	shortStopTimeout(t)
 	const id = "failed-create"
 	r, dir := newDeleteTestRuntime(t, id)
@@ -443,6 +445,7 @@ func TestFailedCreateReleasesWatcherAndKeepsUnconfirmedVM(t *testing.T) {
 }
 
 func TestDeleteRemovesTrackedVMWhenExitConfirmed(t *testing.T) {
+	t.Parallel()
 	r, dir := newDeleteTestRuntime(t, "sb")
 	v := &vm{id: "sb", dir: dir, exited: make(chan struct{}), stopping: make(chan struct{}),
 		sys: fakeSystem(exitsOnTerminate)}
@@ -458,7 +461,7 @@ func TestDeleteRemovesTrackedVMWhenExitConfirmed(t *testing.T) {
 	}
 }
 
-func TestDeleteWhenTerminateReportsTerminalStatus(t *testing.T) {
+func TestDeleteWhenTerminateReportsTerminalStatus(t *testing.T) { //nolint:paralleltest // Not parallel: replaces stopSystemTimeout.
 	shortStopTimeout(t)
 	for _, result := range terminalHCSResults {
 		t.Run(result.name, func(t *testing.T) {
@@ -512,7 +515,7 @@ func testDeleteWithTerminalStatus(t *testing.T, hr uint32, tracked bool) {
 	}
 }
 
-func TestDeleteReturnsRemovalErrorAfterTerminalStatus(t *testing.T) {
+func TestDeleteReturnsRemovalErrorAfterTerminalStatus(t *testing.T) { //nolint:paralleltest // Not parallel: replaces stopSystemTimeout.
 	shortStopTimeout(t)
 	const id = "sb"
 	r, dir := newDeleteTestRuntime(t, id)
@@ -553,6 +556,7 @@ func TestDeleteReturnsRemovalErrorAfterTerminalStatus(t *testing.T) {
 // a live context, refuses a context that already ended, and removes the
 // partial destination of a copy that a context cancellation interrupted.
 func TestCopyFileEndsWithItsContext(t *testing.T) {
+	t.Parallel()
 	t.Run("live", func(t *testing.T) {
 		dir := t.TempDir()
 		src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
@@ -729,6 +733,7 @@ func (p *copyProgressFixture) observe(total, transferred int64) uintptr {
 }
 
 func TestCreateRejectsUndersizedLinuxBaseDisk(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	kernel, rootfs := filepath.Join(dir, "vmlinux"), filepath.Join(dir, "rootfs.ext4")
 	for _, path := range []string{kernel, rootfs} {
@@ -769,7 +774,7 @@ func TestCreateRejectsUndersizedLinuxBaseDisk(t *testing.T) {
 // hook can tell that it runs under a context derived from it.
 type createContextKey struct{}
 
-func TestDiskPreparationCancellation(t *testing.T) {
+func TestDiskPreparationCancellation(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	const (
 		linux    = ownsandv1.GuestOs_GUEST_OS_LINUX
 		windows  = ownsandv1.GuestOs_GUEST_OS_WINDOWS
@@ -903,7 +908,7 @@ func recordOpenSystem(t *testing.T, marker string, err error) *[]bool {
 	return &markerPresent
 }
 
-func TestResetVMDirStopsLeftoverSystemBeforeRemovingDir(t *testing.T) {
+func TestResetVMDirStopsLeftoverSystemBeforeRemovingDir(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	for _, tc := range []struct {
 		name    string
 		openErr error
@@ -950,7 +955,7 @@ func TestResetVMDirStopsLeftoverSystemBeforeRemovingDir(t *testing.T) {
 // other tests of this package replace too.
 //
 //nolint:paralleltest // Not parallel: shares package-level hooks with serial tests.
-func TestResetVMDirWaitsForConfirmedExitBeforeRemovingDir(t *testing.T) {
+func TestResetVMDirWaitsForConfirmedExitBeforeRemovingDir(t *testing.T) { //nolint:paralleltest // Not parallel: see above.
 	r := &Runtime{
 		opts:   Options{VMsDir: t.TempDir()},
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -1073,7 +1078,7 @@ func newRunningTestRuntime() *Runtime {
 	}
 }
 
-func TestRunningEnumerationFailureReturnsError(t *testing.T) {
+func TestRunningEnumerationFailureReturnsError(t *testing.T) { //nolint:paralleltest // Not parallel: replaces hcsLoadFunc.
 	cause := &hcsError{op: "HcsEnumerateComputeSystems", hr: 0x80070005}
 	for _, tc := range []struct {
 		name    string
@@ -1100,7 +1105,7 @@ func TestRunningEnumerationFailureReturnsError(t *testing.T) {
 	}
 }
 
-func TestRunningListsSurvivorsOfThisOwner(t *testing.T) {
+func TestRunningListsSurvivorsOfThisOwner(t *testing.T) { //nolint:paralleltest // Not parallel: replaces hcsLoadFunc.
 	stubInventory(t, nil, []systemProperties{
 		{ID: systemIDPrefix + "survivor", Owner: Owner},
 		{ID: systemIDPrefix + "tracked", Owner: Owner},  // already tracked: listed once
@@ -1120,7 +1125,7 @@ func TestRunningListsSurvivorsOfThisOwner(t *testing.T) {
 	}
 }
 
-func TestRunningEmptyEnumeration(t *testing.T) {
+func TestRunningEmptyEnumeration(t *testing.T) { //nolint:paralleltest // Not parallel: replaces hcsLoadFunc.
 	stubInventory(t, nil, []systemProperties{}, nil)
 	r := &Runtime{logger: slog.New(slog.NewTextHandler(io.Discard, nil)), vms: map[string]*vm{}}
 	ids, err := r.Running(t.Context())
@@ -1133,7 +1138,7 @@ func TestRunningEmptyEnumeration(t *testing.T) {
 	}
 }
 
-func TestMissingInventory(t *testing.T) {
+func TestMissingInventory(t *testing.T) { //nolint:paralleltest // Not parallel: replaces hcsLoadFunc.
 	for _, tc := range []struct {
 		name string
 		doc  string
@@ -1168,7 +1173,7 @@ func TestMissingInventory(t *testing.T) {
 // TestRunningLoadFailureKeepsTrackedVMs checks that a host without the HCS
 // DLL is not an inventory error: no VM can run there, so the tracked VMs are
 // the complete list.
-func TestRunningLoadFailureKeepsTrackedVMs(t *testing.T) {
+func TestRunningLoadFailureKeepsTrackedVMs(t *testing.T) { //nolint:paralleltest // Not parallel: replaces hcsLoadFunc.
 	stubInventory(t, errors.New("computecore.dll is missing"), nil, errors.New("must not be called"))
 	ids, err := newRunningTestRuntime().Running(t.Context())
 	if err != nil {

@@ -47,7 +47,7 @@ func (f *workerQueryInterruption) TraceQueryStart(ctx context.Context, _ *pgx.Co
 
 func (*workerQueryInterruption) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-func TestWorkerFailureLogs(t *testing.T) {
+func TestWorkerFailureLogs(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
 	const owner = "synthetic-private-owner"
 	const prompt = "synthetic-private-prompt"
 	for _, test := range []struct {
@@ -302,6 +302,7 @@ FOR EACH ROW EXECUTE FUNCTION synthetic_worker_failure('`+fault+`')`); err != ni
 }
 
 func TestClassifyWorkerError(t *testing.T) {
+	t.Parallel()
 	private := errors.New("synthetic-private-error")
 	for _, test := range []struct {
 		name  string

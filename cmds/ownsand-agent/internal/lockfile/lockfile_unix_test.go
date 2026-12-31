@@ -70,7 +70,7 @@ var defaultLockHelperBounds = lockHelperBounds{
 // umask given by the environment, takes the exclusive lock of a fresh
 // file, reports "locked" on standard output and holds the lock until
 // standard input reaches end of file.
-func TestLockUmaskHelper(t *testing.T) {
+func TestLockUmaskHelper(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process umask.
 	dir := os.Getenv(lockUmaskHelperDir)
 	if dir == "" {
 		t.Skip("subprocess helper")
@@ -240,6 +240,7 @@ func mustMode(t *testing.T, path string, want os.FileMode) {
 }
 
 func TestLockFileCreatedUnderOwnerMaskingUmask(t *testing.T) {
+	t.Parallel()
 	for _, mask := range []int{0o200, 0o400, 0o600} {
 		t.Run(fmt.Sprintf("%04o", mask), func(t *testing.T) {
 			dir := t.TempDir()
@@ -300,6 +301,7 @@ func inodeOf(t *testing.T, path string) (dev, ino uint64) {
 }
 
 func TestLegacyLockFileRepairedInPlace(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []os.FileMode{0o000, 0o200, 0o400} {
 		t.Run(fmt.Sprintf("%04o", mode), func(t *testing.T) {
 			path := legacyLock(t, mode)
@@ -328,6 +330,7 @@ func TestLegacyLockFileRepairedInPlace(t *testing.T) {
 // that still runs would leave it. The repair must keep the inode, so the old
 // flock still contends and shared readers still share.
 func TestLegacyLockRepairKeepsExistingHolder(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []os.FileMode{0o000, 0o200, 0o400} {
 		for _, shared := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%04o/shared=%t", mode, shared), func(t *testing.T) {
@@ -368,6 +371,7 @@ func TestLegacyLockRepairKeepsExistingHolder(t *testing.T) {
 }
 
 func TestLockFileRejectsIneligibleTargets(t *testing.T) {
+	t.Parallel()
 	asRoot := os.Geteuid() == 0
 	t.Run("other permission bits", func(t *testing.T) {
 		for _, mode := range []os.FileMode{0o640, 0o604, 0o666, 0o700} {

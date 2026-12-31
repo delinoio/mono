@@ -77,6 +77,7 @@ func TestCloseCancelsInFlightDial(t *testing.T) {
 // ignores its context and returns a socket after closeAll ran. The tracker
 // must close that socket and refuse it.
 func TestDialReturningAfterCloseClosesItsSocket(t *testing.T) {
+	t.Parallel()
 	server, client := net.Pipe()
 	defer server.Close()
 	entered := make(chan struct{})
@@ -250,6 +251,7 @@ func TestCloseCancelsDialAfterLookup(t *testing.T) {
 // function, and a lookup that ignores its context and returns after closeAll
 // does not lead to a dial.
 func TestLookupAfterCloseIsRejected(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	entered := make(chan struct{})
 	release := make(chan struct{})

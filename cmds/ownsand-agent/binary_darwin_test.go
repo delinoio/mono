@@ -20,6 +20,7 @@ import (
 )
 
 func TestBinaryWithProcessRuntimeDarwin(t *testing.T) {
+	t.Parallel()
 	bin := buildProcessRuntimeBinaries(t)
 	for _, stage := range []string{"startup", "running", "paused", "delete"} {
 		t.Run(stage, func(t *testing.T) {

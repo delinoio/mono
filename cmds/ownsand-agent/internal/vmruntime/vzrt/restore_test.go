@@ -12,6 +12,7 @@ import (
 )
 
 func TestFailedRestoreAfterTerminalNotification(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		cancelBefore bool
@@ -181,6 +182,7 @@ func TestLiveRestoreAllowsColdBootAfterConfirmedStop(t *testing.T) {
 }
 
 func TestCheckRestoreMachineID(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		id      []byte

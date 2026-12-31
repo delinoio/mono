@@ -19,6 +19,7 @@ import (
 )
 
 func TestRunWithWaitReturnsBeforeSDKCleanup(t *testing.T) {
+	t.Parallel()
 	const (
 		execID = "test-exec"
 		wait   = 20 * time.Millisecond

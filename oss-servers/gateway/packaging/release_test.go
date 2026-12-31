@@ -18,6 +18,7 @@ import (
 // The release builds from an archive of `sources`, so a repository package
 // outside that list breaks only the release build.
 func TestSourcesCoverCommandImports(t *testing.T) {
+	t.Parallel()
 	const module = "github.com/delinoio/mono/"
 	for _, arch := range platforms {
 		t.Run(arch, func(t *testing.T) {
@@ -37,6 +38,7 @@ func TestSourcesCoverCommandImports(t *testing.T) {
 }
 
 func TestSourcesCoverConsoleDependencies(t *testing.T) {
+	t.Parallel()
 	var manifest struct {
 		Dependencies map[string]string
 	}
@@ -55,6 +57,7 @@ func TestSourcesCoverConsoleDependencies(t *testing.T) {
 }
 
 func TestArchive(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	members := map[string]int64{"delino-gateway": 0755, "LICENSE": 0644, "NOTICE": 0644, "THIRD_PARTY_NOTICES": 0644}
 	for name := range members {
@@ -113,6 +116,7 @@ func TestArchive(t *testing.T) {
 }
 
 func TestInspectRejectsCorruptArchive(t *testing.T) {
+	t.Parallel()
 	// Exercise the revision check without requiring the Go test runner to live
 	// in a Git checkout (source distributions can run the same tests).
 	dir := t.TempDir()

@@ -45,7 +45,7 @@ func setup(t *testing.T, rules ...Rule) *State {
 	return &s
 }
 
-func TestAnomaly(t *testing.T) {
+func TestAnomaly(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	for _, dim := range []Dimension{"workspace", "provider", "key", "model"} {
 		for _, metric := range []Metric{"requests", "tokens", "cost", "error_rate"} {
 			t.Run(string(dim+"/"+Dimension(metric)), func(t *testing.T) {
@@ -85,7 +85,7 @@ func TestAnomaly(t *testing.T) {
 	}
 }
 
-func TestHealthIncidentRedaction(t *testing.T) {
+func TestHealthIncidentRedaction(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	s := setup(t, Rule{Name: "down", Kind: Incident, Threshold: 2})
 	v := Sample{Workspace: "tenant", Key: "private-key", Provider: "https://private.test", Model: "private-model", Failed: true, Mock: true, Tokens: 9000}
 	s.Observe(v, now)
@@ -137,7 +137,7 @@ func TestHealthIncidentRedaction(t *testing.T) {
 	}
 }
 
-func TestRejectInvalidConfigAndCrossWorkspace(t *testing.T) {
+func TestRejectInvalidConfigAndCrossWorkspace(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	s := setup(t)
 	for _, input := range []string{
 		`{"Publish":[{"Provider":"p","Model":"m","Label":"name","Fields":["key"]}]}`,
@@ -224,6 +224,7 @@ func TestRuleDimensionAndMetricMustBeDeclared(t *testing.T) {
 }
 
 func TestInvalidMetricErrorListsOnlyRuleKindValues(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		kind    Kind
 		allowed []string
@@ -275,7 +276,7 @@ type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestSignedDelivery(t *testing.T) {
+func TestSignedDelivery(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	s := setup(t, Rule{Name: "limits", Kind: Budget, Threshold: 80}, Rule{Name: "retirement", Kind: Retirement, Threshold: 7})
 	for i := range 2 {
 		s.Notify("tenant", Budget, "weekly", 81, now.Add(time.Duration(i)*time.Second))
@@ -353,7 +354,7 @@ func TestSignedDelivery(t *testing.T) {
 	}
 }
 
-func TestStopLease(t *testing.T) {
+func TestStopLease(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	s := setup(t)
 	for i := range 2 {
 		if err := s.Stop("tenant", "ops", "run", 1, now.Add(time.Duration(i)*time.Second)); err != nil {
@@ -428,7 +429,7 @@ func TestOTLPDisabledAndInvalid(t *testing.T) {
 	}
 }
 
-func TestWindowLatchRetention(t *testing.T) {
+func TestWindowLatchRetention(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	s := setup(t, Rule{Name: "limits", Kind: Budget, Threshold: 80})
 	w := s.Workspaces["tenant"]
 	end := now.Add(time.Hour)
@@ -585,7 +586,7 @@ func openIncident(t *testing.T) (*State, Sample) {
 	return s, v
 }
 
-func TestOpenIncidentAnnouncedOnce(t *testing.T) {
+func TestOpenIncidentAnnouncedOnce(t *testing.T) { //nolint:paralleltest // Not parallel: openIncident changes the process environment.
 	s, v := openIncident(t)
 	acknowledged := now.Add(3 * time.Minute)
 	first := deliverAll(s, acknowledged)
@@ -647,7 +648,7 @@ func TestOpenIncidentAnnouncedOnce(t *testing.T) {
 	}
 }
 
-func TestPurgeDoesNotReconstructAnnouncements(t *testing.T) {
+func TestPurgeDoesNotReconstructAnnouncements(t *testing.T) { //nolint:paralleltest // Not parallel: openIncident changes the process environment.
 	s, _ := openIncident(t)
 	acknowledged := now.Add(time.Minute)
 	if len(deliverAll(s, acknowledged)) != 1 {
@@ -661,7 +662,7 @@ func TestPurgeDoesNotReconstructAnnouncements(t *testing.T) {
 	}
 }
 
-func TestPendingDeliveryKeepsID(t *testing.T) {
+func TestPendingDeliveryKeepsID(t *testing.T) { //nolint:paralleltest // Not parallel: openIncident changes the process environment.
 	s, v := openIncident(t)
 	ids := incidentIDs(s, "upstream/m")
 	at := now.Add(31 * 24 * time.Hour)
@@ -703,7 +704,7 @@ func failAll(s *State, at time.Time) {
 	}
 }
 
-func TestHeldDeliveryRetention(t *testing.T) {
+func TestHeldDeliveryRetention(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	s := setup(t, Rule{Name: "limits", Kind: Budget, Threshold: 80})
 	s.Notify("tenant", Budget, "acknowledged", 90, now)
 	deliverAll(s, now)
@@ -747,7 +748,7 @@ func TestHeldDeliveryRetention(t *testing.T) {
 	}
 }
 
-func TestHeldDeliveryWithoutHoldTime(t *testing.T) {
+func TestHeldDeliveryWithoutHoldTime(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	s := setup(t, Rule{Name: "limits", Kind: Budget, Threshold: 80})
 	s.Notify("tenant", Budget, "old", 90, now)
 	w := s.Workspaces["tenant"]
@@ -762,7 +763,7 @@ func TestHeldDeliveryWithoutHoldTime(t *testing.T) {
 	}
 }
 
-func TestDiscardedIncidentNotAnnouncedAgain(t *testing.T) {
+func TestDiscardedIncidentNotAnnouncedAgain(t *testing.T) { //nolint:paralleltest // Not parallel: openIncident changes the process environment.
 	s, v := openIncident(t)
 	failAll(s, now.Add(time.Minute))
 	failAll(s, now.Add(2*time.Minute))
@@ -776,7 +777,7 @@ func TestDiscardedIncidentNotAnnouncedAgain(t *testing.T) {
 	}
 }
 
-func TestPublicLabelsAcrossWorkspaces(t *testing.T) {
+func TestPublicLabelsAcrossWorkspaces(t *testing.T) { //nolint:paralleltest // Not parallel: setup changes the process environment.
 	s := setup(t)
 	configure := func(workspace string, labels ...string) error {
 		var cfg Config

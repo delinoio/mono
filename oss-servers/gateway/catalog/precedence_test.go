@@ -48,6 +48,7 @@ func combinedCost(t *testing.T, name string, higher, lower Rates, u metering.Usa
 }
 
 func TestHigherCacheRatesApplyInTiers(t *testing.T) {
+	t.Parallel()
 	const micro = "0.000001"
 	read := metering.Usage{Input: 20, Cached: 20}
 	write := metering.Usage{Input: 20, CacheWrite: 20}
@@ -71,6 +72,7 @@ func TestHigherCacheRatesApplyInTiers(t *testing.T) {
 }
 
 func TestReplacedTierStillEndsTheTierBelow(t *testing.T) {
+	t.Parallel()
 	const micro, two, three = "0.000001", "0.000002", "0.000003"
 	large := metering.Usage{Input: 30, Output: 100}
 	for name, tc := range map[string]struct {
@@ -116,6 +118,7 @@ func TestReplacedTierStillEndsTheTierBelow(t *testing.T) {
 // the higher source's rate, or at the lower source's rate for that request
 // size. The input rate of the higher source also replaces the cache rates.
 func TestRateCombinations(t *testing.T) {
+	t.Parallel()
 	// One token of a kind costs a different amount in each source and tier.
 	ordinary := Rates{InputUSD: "0.0001", OutputUSD: "0.0002", CachedUSD: "0.0003", CacheWriteUSD: "0.0004"}
 	tier := metering.PriceTier{AboveInput: 10, InputUSD: "0.0011", OutputUSD: "0.0012", CachedUSD: "0.0013", CacheWriteUSD: "0.0014"}
@@ -181,6 +184,7 @@ func TestRateCombinations(t *testing.T) {
 // input rate with an output or cache-read rate, and give one of them a tier with
 // the same rates. The expected price follows only from the documented rules.
 func TestFourSourcePrecedence(t *testing.T) {
+	t.Parallel()
 	const sources = 4 // route, manual, provider, models.dev
 	type side struct{ input, output, cached bool }
 	rate := func(source, kind int, tier bool) string {

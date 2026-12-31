@@ -65,6 +65,7 @@ func (r *closeObservedRuntime) Close() error {
 // TestMacOSEnvCapabilityFailureCleanup runs the failure path in a helper
 // process because testing.T.Fatal ends the fixture's setup goroutine.
 func TestMacOSEnvCapabilityFailureCleanup(t *testing.T) {
+	t.Parallel()
 	if observer := os.Getenv(envMacOSFixtureCloseObserver); observer != "" {
 		newMacOSEnvWithRuntime(t, filepath.Join(t.TempDir(), "missing-image"), func(opts vzrt.Options) (vmruntime.Runtime, error) {
 			r, err := vzrt.New(opts)
@@ -205,6 +206,7 @@ func cloneMacOSImageFile(src, dst string) error {
 }
 
 func TestCloneMacOSImageWithAPFS(t *testing.T) {
+	t.Parallel()
 	var fs unix.Statfs_t
 	if err := unix.Statfs(os.TempDir(), &fs); err != nil {
 		t.Fatal(err)
@@ -216,6 +218,7 @@ func TestCloneMacOSImageWithAPFS(t *testing.T) {
 }
 
 func TestVirtualizationMacOSIntegration(t *testing.T) {
+	t.Parallel()
 	image := os.Getenv(envMacOSImage)
 	if image == "" {
 		t.Skipf("set %s to a built macOS image directory and sign the test binary", envMacOSImage)
@@ -407,6 +410,7 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 // reaches the internet through the agent's network stack and cannot reach
 // the host LAN, the link-local range or a private network.
 func TestVirtualizationMacOSOutbound(t *testing.T) {
+	t.Parallel()
 	image := os.Getenv(envMacOSImage)
 	if image == "" || !outboundEnabled() {
 		t.Skipf("set %s and %s=1 and sign the test binary", envMacOSImage, envOutbound)

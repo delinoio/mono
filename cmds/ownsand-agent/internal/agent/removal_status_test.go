@@ -68,6 +68,7 @@ func requireNoStatusFile(t *testing.T, st *store.Store) {
 // A confirmed removal still leaves only the empty enrollment lock file, and
 // no later write re-creates the status file.
 func TestRemovalRenewsStatusWhileConfirmationRetries(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"cleanup-command", "authenticate-notice"} {
 		t.Run(name, func(t *testing.T) {
 			cp := testcp.New(t)
@@ -112,6 +113,7 @@ func TestRemovalRenewsStatusWhileConfirmationRetries(t *testing.T) {
 // the removal itself writes status.json and renews it while the confirmation
 // retries, whether or not the earlier process finished the local clean-up.
 func TestInterruptedRemovalRenewsStatusWhileConfirmationRetries(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		cleanupDone bool
@@ -162,6 +164,7 @@ func TestInterruptedRemovalRenewsStatusWhileConfirmationRetries(t *testing.T) {
 // writes status.json, so a device that stays enrolled across the service
 // manager's restarts reports a fresh status.
 func TestInterruptedRemovalRenewsStatusAcrossFailedCleanups(t *testing.T) {
+	t.Parallel()
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 

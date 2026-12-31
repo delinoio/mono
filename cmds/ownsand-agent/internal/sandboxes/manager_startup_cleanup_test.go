@@ -32,6 +32,7 @@ func restartWithFailedStartupDelete(e *env, id string, failures int) uint64 {
 // restart and before any TTL deadline, with a newer revision and the reason
 // of the lost VM.
 func TestTickRetriesFailedStartupCleanupBeforeDeadline(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	before := restartWithFailedStartupDelete(e, id, 1)
@@ -65,6 +66,7 @@ func TestTickRetriesFailedStartupCleanupBeforeDeadline(t *testing.T) {
 // cleanup fails again keeps the record live and fenced, and that a later
 // Tick completes it.
 func TestTickKeepsFailedStartupCleanupRecoverable(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	restartWithFailedStartupDelete(e, id, 2)
@@ -89,6 +91,7 @@ func TestTickKeepsFailedStartupCleanupRecoverable(t *testing.T) {
 // terminal save after a successful retry Delete is retried on a later Tick
 // without a second runtime Delete.
 func TestTickRetriesOnlyTerminalSaveAfterStartupCleanup(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	restartWithFailedStartupDelete(e, id, 1)
@@ -122,6 +125,7 @@ func TestTickRetriesOnlyTerminalSaveAfterStartupCleanup(t *testing.T) {
 // TestTickStartupCleanupRetryKeepsDeadlinePrecedence checks that a passed
 // TTL still decides the end reason of a retried startup cleanup.
 func TestTickStartupCleanupRetryKeepsDeadlinePrecedence(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(5*time.Minute, 2*time.Hour).GetSandboxId()
 	restartWithFailedStartupDelete(e, id, 1)
@@ -137,6 +141,7 @@ func TestTickStartupCleanupRetryKeepsDeadlinePrecedence(t *testing.T) {
 // record whose startup Delete failed ends at the next Tick with its
 // recorded reason.
 func TestTickRetriesFailedStartupCleanupOfRecordedEnd(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.failCallerDelete(id, false)

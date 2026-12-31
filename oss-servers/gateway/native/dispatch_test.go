@@ -22,6 +22,7 @@ import (
 )
 
 func TestNativeForward(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ path, body, header, value string }{
 		{"/v1/chat/completions", `{"model":"code"}`, "Authorization", "Bearer upstream"},
 		{"/v1/messages", `{"model":"code"}`, "X-Api-Key", "upstream"},
@@ -53,6 +54,7 @@ func TestNativeForward(t *testing.T) {
 }
 
 func TestUpstreamErrors(t *testing.T) {
+	t.Parallel()
 	r, q := parsed(t, "/v1/messages", `{"model":"code"}`)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "12")
@@ -78,6 +80,7 @@ func TestUpstreamErrors(t *testing.T) {
 }
 
 func TestStreamTimeout(t *testing.T) {
+	t.Parallel()
 	for _, initial := range []string{"", "data: {\"delta\":\"hi\"}\n\n"} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -103,6 +106,7 @@ func TestStreamTimeout(t *testing.T) {
 }
 
 func TestStreamFiltering(t *testing.T) {
+	t.Parallel()
 	r, q := parsed(t, "/v1/chat/completions", `{"model":"code","stream":true}`)
 	step := Step{Chunks: []string{"data: {\"choices\":[]}\n\n", "data: {\"usage\":{}}\n\n", "data: [DONE]\n\n"}}
 	frames := 0
@@ -121,6 +125,7 @@ func TestStreamFiltering(t *testing.T) {
 // The Windows clock can report no elapsed time for a response that arrives at
 // once. The fake clock of synctest does the same on every platform.
 func TestStreamWithoutElapsedTime(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		r, q := parsed(t, "/v1/chat/completions", `{"model":"code","stream":true}`)
 		w := httptest.NewRecorder()
@@ -132,6 +137,7 @@ func TestStreamWithoutElapsedTime(t *testing.T) {
 }
 
 func TestWebSocketFrames(t *testing.T) {
+	t.Parallel()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("model") != "actual" || r.Header.Get("Authorization") != "Bearer upstream" {
 			t.Error("wrong model or key")
@@ -189,6 +195,7 @@ func TestWebSocketFrames(t *testing.T) {
 }
 
 func TestAnthropicUsage(t *testing.T) {
+	t.Parallel()
 	r, q := parsed(t, "/v1/messages", `{"model":"code","stream":true}`)
 	step := Step{Chunks: []string{
 		"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":17,\"output_tokens\":1}}}\n\n",
@@ -203,6 +210,7 @@ func TestAnthropicUsage(t *testing.T) {
 }
 
 func TestSSEErrorAfterCommit(t *testing.T) {
+	t.Parallel()
 	r, q := parsed(t, "/v1/chat/completions", `{"model":"code","stream":true}`)
 	w := httptest.NewRecorder()
 	step := Step{Chunks: []string{": started\n\n", "data: {\"error\":{\"message\":\"private\"}}\n\n"}}
@@ -213,6 +221,7 @@ func TestSSEErrorAfterCommit(t *testing.T) {
 }
 
 func TestStreamRequiresTerminalEvent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ path, body, terminal string }{
 		{"/v1/chat/completions", `{"model":"code","stream":true}`, "[DONE]"},
 		{"/v1/messages", `{"model":"code","stream":true}`, `{"type":"message_stop"}`},
@@ -235,6 +244,7 @@ func TestStreamRequiresTerminalEvent(t *testing.T) {
 // A retrieval with stream=true replays Responses events, so it needs the same
 // terminal signal as the creation that it resumes.
 func TestRetrieveStreamRequiresTerminalEvent(t *testing.T) {
+	t.Parallel()
 	r := httptest.NewRequest("GET", "/v1/responses/resp-1?stream=true", nil)
 	q, err := Parse(r, nil)
 	if err != nil {
@@ -265,6 +275,7 @@ func TestRetrieveStreamRequiresTerminalEvent(t *testing.T) {
 }
 
 func TestMediaStreamRequiresTerminalEvent(t *testing.T) {
+	t.Parallel()
 	const transcription = "--x\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ncode\r\n--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\r\naudio\r\n--x\r\nContent-Disposition: form-data; name=\"stream\"\r\n\r\ntrue\r\n--x--\r\n"
 	for _, tc := range []struct {
 		path, contentType, body, partial string
@@ -298,6 +309,7 @@ func TestMediaStreamRequiresTerminalEvent(t *testing.T) {
 }
 
 func TestRealtimeUpstreamNormalClose(t *testing.T) {
+	t.Parallel()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -339,6 +351,7 @@ func TestRealtimeUpstreamNormalClose(t *testing.T) {
 }
 
 func TestRealtimeRejectedClientUpgrade(t *testing.T) {
+	t.Parallel()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -382,6 +395,7 @@ func TestRealtimeRejectedClientUpgrade(t *testing.T) {
 // A deadline of an established session does not establish that the provider
 // stopped generating or charging, so the outcome must stay unresolved.
 func TestRealtimeTimeoutAfterFramesIsUncertain(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name               string
 		first, idle, total time.Duration
@@ -454,6 +468,7 @@ func TestRealtimeTimeoutAfterFramesIsUncertain(t *testing.T) {
 // The idle timeout measures the whole session. Either direction can stay
 // silent while the other one sends frames.
 func TestRealtimeIdleTimeoutWithOneActiveDirection(t *testing.T) {
+	t.Parallel()
 	const idle = 400 * time.Millisecond
 	const frames = 12
 	for _, active := range []string{"provider", "client"} {
@@ -541,6 +556,7 @@ func TestRealtimeIdleTimeoutWithOneActiveDirection(t *testing.T) {
 }
 
 func TestUnaryFilterFinalization(t *testing.T) {
+	t.Parallel()
 	r, q := parsed(t, "/v1/chat/completions", `{"model":"code"}`)
 	target := Target{Mock: &Step{Body: "private"}, Filter: func([]byte) ([]byte, error) { return nil, nil }}
 	for _, mode := range []string{"missing", "deny", "allow"} {
@@ -569,6 +585,7 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestConnectionFailureBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	r, q := parsed(t, "/v1/chat/completions", `{"model":"code"}`)
 	live := httptest.NewRequest("GET", "/v1/realtime?model=code", nil)
 	live.Header.Set("Upgrade", "websocket")
@@ -688,6 +705,7 @@ func TestConnectionFailureBeforeDispatch(t *testing.T) {
 // message_delta can report 1-hour writes as 5-minute writes. The lifetimes of
 // message_start set the price, and the later totals the quantity.
 func TestAnthropicCacheLifetimes(t *testing.T) {
+	t.Parallel()
 	const start = `"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":3000}`
 	const empty = `"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}`
 	for name, tc := range map[string]struct {

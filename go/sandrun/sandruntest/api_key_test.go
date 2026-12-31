@@ -104,6 +104,7 @@ func TestCreateApiKeySecretFormat(t *testing.T) {
 }
 
 func TestCreateApiKeyExpiry(t *testing.T) {
+	t.Parallel()
 	s := New()
 	t.Cleanup(s.Close)
 	org := s.AddOrganization("test").GetOrganizationId()
@@ -167,6 +168,7 @@ func TestCreateApiKeyExpiry(t *testing.T) {
 }
 
 func TestCreateApiKeyExpiryAtIssuance(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const org = "org-1"
 		s := &Server{orgs: []*sandrunv1.Organization{{OrganizationId: org}}, apiKeyIDs: map[string]string{}}
@@ -203,6 +205,7 @@ func TestCreateApiKeyExpiryAtIssuance(t *testing.T) {
 }
 
 func TestExpiredApiKeyAuthentication(t *testing.T) {
+	t.Parallel()
 	s := New()
 	t.Cleanup(s.Close)
 	org := s.AddOrganization("test").GetOrganizationId()
@@ -234,6 +237,7 @@ func TestExpiredApiKeyAuthentication(t *testing.T) {
 }
 
 func TestListApiKeysExpiryBoundary(t *testing.T) {
+	t.Parallel()
 	const (
 		active  = sandrunv1.ApiKeyState_API_KEY_STATE_ACTIVE
 		expired = sandrunv1.ApiKeyState_API_KEY_STATE_EXPIRED
@@ -279,6 +283,7 @@ func TestListApiKeysExpiryBoundary(t *testing.T) {
 }
 
 func TestRevokeApiKeyPreservesTimestamp(t *testing.T) {
+	t.Parallel()
 	const revoked = sandrunv1.ApiKeyState_API_KEY_STATE_REVOKED
 	req := connect.NewRequest(&sandrunv1.RevokeApiKeyRequest{OrganizationId: "org-1", ApiKeyId: "018f0000-0000-7000-8000-0000000000a1"})
 	t.Run("first revoke", func(t *testing.T) {

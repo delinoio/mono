@@ -50,6 +50,7 @@ func (l *logRecords) records(t *testing.T) []map[string]any {
 }
 
 func TestCappedLogKeepsPrefixAndConsumesRest(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "firecracker.log")
 	rec := &logRecords{}
 	w, err := OpenCappedLog(path, 64, newTestLogger(rec), "sbx", ConsoleLogKindFirecracker)
@@ -109,6 +110,7 @@ func mustJSON(t *testing.T, v any) []byte {
 }
 
 func TestCappedLogBelowCapIsCaptured(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "firecracker.log")
 	rec := &logRecords{}
 	w, err := OpenCappedLog(path, 64, newTestLogger(rec), "sbx", ConsoleLogKindFirecracker)
@@ -130,6 +132,7 @@ func TestCappedLogBelowCapIsCaptured(t *testing.T) {
 // An oversized log (written by a version without a cap) is trimmed on open,
 // and a later launch in the same directory counts what is already there.
 func TestCappedLogTrimsAndCountsExistingBytes(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "firecracker.log")
 	// The bytes below the cap depend on their position and differ from every
 	// byte above it, so a trim that keeps other bytes at the right length
@@ -184,6 +187,7 @@ func TestCappedLogTrimsAndCountsExistingBytes(t *testing.T) {
 // stay as they are. A new log gets owner-only permissions under a permissive
 // umask. Windows has no owner-only mode bits, so the mode is not checked there.
 func TestOpenCappedLogSetsOwnerOnlyMode(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no owner-only mode bits")
 	}
@@ -251,6 +255,7 @@ func TestOpenCappedLogSetsOwnerOnlyMode(t *testing.T) {
 // Stdout and stderr of one process write through the same value
 // concurrently; run with -race.
 func TestCappedLogConcurrentWriters(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "firecracker.log")
 	w, err := OpenCappedLog(path, 1000, newTestLogger(io.Discard), "sbx", ConsoleLogKindFirecracker)
 	if err != nil {
@@ -278,6 +283,7 @@ func TestCappedLogConcurrentWriters(t *testing.T) {
 // A failing file write is logged once with the sandbox ID and the error; the
 // writer keeps consuming, so the child never blocks.
 func TestCappedLogWriteFailureIsLoggedOnce(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "firecracker.log")
 	rec := &logRecords{}
 	w, err := OpenCappedLog(path, 64, newTestLogger(rec), "sbx", ConsoleLogKindFirecracker)
@@ -312,6 +318,7 @@ func TestCappedLogWriteFailureIsLoggedOnce(t *testing.T) {
 // The event text comes from the kind: the Firecracker wording is stable, and
 // the Hyper-V console uses its own noun.
 func TestCappedLogEventTextFollowsKind(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		kind ConsoleLogKind
 		noun string
@@ -350,6 +357,7 @@ func TestCappedLogEventTextFollowsKind(t *testing.T) {
 }
 
 func TestOpenCappedLogRejectsUnspecifiedKind(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "x.log")
 	if _, err := OpenCappedLog(path, 64, newTestLogger(io.Discard), "sbx", ConsoleLogKindUnspecified); err == nil {
 		t.Fatal("unspecified kind accepted")
@@ -362,6 +370,7 @@ func TestOpenCappedLogRejectsUnspecifiedKind(t *testing.T) {
 // A write after Close (a producer that outlives the copy) is consumed
 // without an error or a log event, even when it exceeds the free space.
 func TestCappedLogWriteAfterCloseIsConsumed(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "x.log")
 	rec := &logRecords{}
 	w, err := OpenCappedLog(path, 64, newTestLogger(rec), "sbx", ConsoleLogKindConsole)
@@ -392,6 +401,7 @@ func TestCappedLogWriteAfterCloseIsConsumed(t *testing.T) {
 }
 
 func TestCappedLogOpenWriteBeyondLimitReportsCap(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "x.log")
 	rec := &logRecords{}
 	w, err := OpenCappedLog(path, 64, newTestLogger(rec), "sbx", ConsoleLogKindConsole)
@@ -433,6 +443,7 @@ func capRecords(records []map[string]any) []map[string]any {
 // A first launch that fills the file exactly to the cap drops nothing and logs
 // no event; the first overflow on the second launch logs the event once.
 func TestCappedLogFirstOverflowOnSecondOpeningWarnsOnce(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "console.log")
 	rec := &logRecords{}
 	logger := newTestLogger(rec)
@@ -472,6 +483,7 @@ func TestCappedLogFirstOverflowOnSecondOpeningWarnsOnce(t *testing.T) {
 // A file that is recreated below the cap is a new file: its cap event is not
 // hidden by the entry of the file that was at the path before.
 func TestCappedLogRecreatedFileWarnsAgain(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "console.log")
 	rec := &logRecords{}
 	logger := newTestLogger(rec)
@@ -522,6 +534,7 @@ func overflowCappedLog(t *testing.T, path string, rec *logRecords) {
 // ForgetCappedLog releases the entry of one removed log, keeps the entry of
 // another capped log, and does nothing for a path without an entry.
 func TestForgetCappedLogReleasesOnlyThePathEntry(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	retired := filepath.Join(dir, "retired", "console.log")
 	kept := filepath.Join(dir, "kept", "console.log")
@@ -568,6 +581,7 @@ func TestForgetCappedLogReleasesOnlyThePathEntry(t *testing.T) {
 // A log recreated at a forgotten path logs its own cap event, also when the
 // new file already sits at the cap when it is opened.
 func TestForgetCappedLogRecreatedLogWarnsAgain(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "console.log")
 	rec := &logRecords{}
 	overflowCappedLog(t, path, rec)
@@ -589,6 +603,7 @@ func TestForgetCappedLogRecreatedLogWarnsAgain(t *testing.T) {
 // A closed writer does not add its entry again, so a forget after the close
 // is final even when a stalled write ends later.
 func TestForgetCappedLogAfterCloseIsFinal(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "console.log")
 	rec := &logRecords{}
 	log, err := OpenCappedLog(path, 64, newTestLogger(rec), "sbx", ConsoleLogKindConsole)
@@ -640,6 +655,7 @@ func stalledPipeLog(t *testing.T, limit int64) (log *CappedLog, collect func() f
 // second write waits; it must see the flip when it gets its turn, write
 // nothing and leave the cap to the next writer.
 func TestCappedLogWriteUnlessEvaluatesTheGateInTheWriteOrder(t *testing.T) {
+	t.Parallel()
 	const limit = 1 << 20
 	log, collect := stalledPipeLog(t, limit)
 	stalled := make([]byte, 200_000)
@@ -702,6 +718,7 @@ func TestCappedLogWriteUnlessEvaluatesTheGateInTheWriteOrder(t *testing.T) {
 // TestCappedLogWriteUnlessWritesWhenTheGateStaysOpen is the control: a gate that
 // never cancels leaves the log identical to Write, and a nil gate is allowed.
 func TestCappedLogWriteUnlessWritesWhenTheGateStaysOpen(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "console.log")
 	log, err := OpenCappedLog(path, 8, newTestLogger(io.Discard), "sbx", ConsoleLogKindConsole)
 	if err != nil {
@@ -754,6 +771,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 // failed gives its bytes back, and a file that was removed and recreated
 // without ForgetCappedLog starts from its own size.
 func TestCappedLogBudgetTracksTheFile(t *testing.T) {
+	t.Parallel()
 	logger := newTestLogger(io.Discard)
 	path := filepath.Join(t.TempDir(), "firecracker.log")
 	w1, err := OpenCappedLog(path, 64, logger, "sbx", ConsoleLogKindFirecracker)
@@ -795,6 +813,7 @@ func TestCappedLogBudgetTracksTheFile(t *testing.T) {
 // Exactly the cap fills the file; the output after it is consumed without an
 // error, and a later opening of the full file keeps it unchanged.
 func TestCappedLogBoundaryAtExactlyTheCap(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "firecracker.log")
 	logger := newTestLogger(io.Discard)
 	w, err := OpenCappedLog(path, ConsoleLogLimit, logger, "sbx", ConsoleLogKindFirecracker)

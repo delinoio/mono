@@ -15,6 +15,7 @@ func chatContentFrame(index int, delta string) string {
 }
 
 func TestStreamChatContentAssembly(t *testing.T) {
+	t.Parallel()
 	mask := Policy{Rules: []Rule{
 		{ID: "secret", Pattern: "restricted", Action: Mask},
 		{ID: "marker", Pattern: `^\[REDACTED\]$`, Action: Block},
@@ -95,6 +96,7 @@ func TestStreamChatContentAssembly(t *testing.T) {
 }
 
 func TestStreamChatContentPassThrough(t *testing.T) {
+	t.Parallel()
 	first := chatContentFrame(0, `{"content":[{"type":"thinking","thinking":[{"type":"text","text":"restric"}]}]}`)
 	last := `{"content":[{"type":"text","text":"ted"},{"type":"image_url","image_url":"https://example.test/image.png"}]}`
 	anchor := Policy{Rules: []Rule{{ID: "anchor", Pattern: "^restric$", Action: Block}}}
@@ -117,6 +119,7 @@ func TestStreamChatContentPassThrough(t *testing.T) {
 }
 
 func TestStreamChatUnknownContentChunk(t *testing.T) {
+	t.Parallel()
 	for _, chunk := range []string{
 		`{"type":"future","text":"sample"}`,
 		`{"type":"thinking","thinking":[{"type":"future","text":"sample"}]}`,

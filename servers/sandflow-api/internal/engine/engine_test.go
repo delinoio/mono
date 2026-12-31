@@ -58,6 +58,7 @@ func step(t *testing.T, r *Run, kind Kind, status Status) *Step {
 }
 
 func TestRetryPreservesCompletedSiblingsAndAttemptIdentity(t *testing.T) {
+	t.Parallel()
 	r := fresh(t, ModeTypeScript)
 	r.Steps[0].finish(r.UpdatedAt, json.RawMessage(`{"steps":[]}`))
 	step(t, r, KindCommand, StatusRunning).finish(r.UpdatedAt, json.RawMessage("1"))
@@ -75,6 +76,7 @@ func TestRetryPreservesCompletedSiblingsAndAttemptIdentity(t *testing.T) {
 }
 
 func TestWaitsAndStaleSignals(t *testing.T) {
+	t.Parallel()
 	r := fresh(t, ModeTypeScript)
 	r.Steps[0].finish(r.UpdatedAt, json.RawMessage(`{"steps":[]}`))
 	step(t, r, KindSleep, StatusRunning).finish(r.UpdatedAt, json.RawMessage("null"))
@@ -98,6 +100,7 @@ func TestWaitsAndStaleSignals(t *testing.T) {
 }
 
 func TestManualResolutionPreservesFailureWithoutRedispatch(t *testing.T) {
+	t.Parallel()
 	const verified = `{"exitCode":0,"stdout":"verified","stderr":""}`
 	r := fresh(t, ModeTypeScript)
 	r.Steps[0].finish(r.UpdatedAt, json.RawMessage(`{"steps":[]}`))
@@ -123,6 +126,7 @@ func TestManualResolutionPreservesFailureWithoutRedispatch(t *testing.T) {
 }
 
 func TestResolveCannotFabricateSessionsOrControllerDecisions(t *testing.T) {
+	t.Parallel()
 	valid := json.RawMessage(`{"sessionId":"","text":"verified"}`)
 	if !validResolution(KindAgent, valid) || validResolution(KindAgent, json.RawMessage(`{"sessionId":"someone","text":"verified"}`)) {
 		t.Fatal("invalid manual agent results")
@@ -135,6 +139,7 @@ func TestResolveCannotFabricateSessionsOrControllerDecisions(t *testing.T) {
 }
 
 func TestManagerFailureRetryStartsFreshWithEvidence(t *testing.T) {
+	t.Parallel()
 	r := fresh(t, ModeGoal)
 	r.Steps[0].finish(r.UpdatedAt, json.RawMessage(`{"steps":[]}`))
 	r.ManagerSessionID = "stale"

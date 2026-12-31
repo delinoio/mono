@@ -15,6 +15,7 @@ import (
 )
 
 func TestSyncSnapshotContentRestoresRestrictedModes(t *testing.T) {
+	t.Parallel()
 	content := filepath.Join(t.TempDir(), "content")
 	nested := filepath.Join(content, "nested")
 	if err := os.MkdirAll(nested, 0o700); err != nil {
@@ -49,6 +50,7 @@ func TestSyncSnapshotContentRestoresRestrictedModes(t *testing.T) {
 }
 
 func TestSyncSnapshotContentStopsBetweenFiles(t *testing.T) {
+	t.Parallel()
 	content := t.TempDir()
 	for _, name := range []string{"a", "b"} {
 		if err := os.WriteFile(filepath.Join(content, name), nil, 0o600); err != nil {
@@ -70,6 +72,7 @@ func TestSyncSnapshotContentStopsBetweenFiles(t *testing.T) {
 
 // The real flush works on a directory and fails on a missing one.
 func TestSyncDirectory(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := syncDirectory(dir); err != nil {
 		t.Fatalf("syncDirectory(existing) = %v", err)
@@ -165,7 +168,7 @@ func ancestorPaths(dir string) []string {
 	return append(paths, "/")
 }
 
-func TestSaveIdentityDurableSyncsAncestors(t *testing.T) {
+func TestSaveIdentityDurableSyncsAncestors(t *testing.T) { //nolint:paralleltest // Not parallel: replaces syncDir.
 	for _, name := range []string{"first opener", "second opener"} {
 		t.Run(name, func(t *testing.T) {
 			root, err := filepath.EvalSymlinks(t.TempDir())
@@ -211,7 +214,7 @@ func TestSaveIdentityDurableSyncsAncestors(t *testing.T) {
 	}
 }
 
-func TestSaveIdentityDurableKeepsPendingKeyAfterAncestorSyncFailure(t *testing.T) {
+func TestSaveIdentityDurableKeepsPendingKeyAfterAncestorSyncFailure(t *testing.T) { //nolint:paralleltest // Not parallel: replaces syncDir.
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -272,7 +275,7 @@ func assertPendingIdentity(t *testing.T, st *Store, want *Identity) {
 }
 
 // A failed write is an error before any flush.
-func TestSaveIdentityDurableDoesNotSyncAfterWriteFailure(t *testing.T) {
+func TestSaveIdentityDurableDoesNotSyncAfterWriteFailure(t *testing.T) { //nolint:paralleltest // Not parallel: replaces syncDir.
 	calls := recordSyncDir(t, nil)
 	s, err := Open(t.TempDir())
 	if err != nil {
@@ -290,7 +293,7 @@ func TestSaveIdentityDurableDoesNotSyncAfterWriteFailure(t *testing.T) {
 	}
 }
 
-func TestFailedCreateCleanupResyncsAfterMarkerRemoval(t *testing.T) {
+func TestFailedCreateCleanupResyncsAfterMarkerRemoval(t *testing.T) { //nolint:paralleltest // Not parallel: replaces syncDir.
 	st, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

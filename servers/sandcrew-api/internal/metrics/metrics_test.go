@@ -15,6 +15,7 @@ import (
 )
 
 func TestExposition(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	tel, err := telemetry.New(ctx, telemetry.Options{ServiceName: "sandcrew-api", Stdout: io.Discard, LookupEnv: func(string) (string, bool) { return "", false }})
 	if err != nil {

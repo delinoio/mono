@@ -11,6 +11,7 @@ import (
 )
 
 func TestInstallerMatchesHealthyCopiesOnly(t *testing.T) {
+	t.Parallel()
 	p := Payloads{Dir: t.TempDir(), Write: store.WriteFileAtomic}
 	data := []byte("agent")
 	if err := p.Initialize(data); err != nil {

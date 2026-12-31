@@ -17,6 +17,7 @@ import (
 // Sign the test binary with cmds/ownsand-agent/entitlements.plist before
 // running this test with an OwnSand Linux kernel and root file system.
 func TestRemovalRetriesRetainedFailedCreateVirtualization(t *testing.T) {
+	t.Parallel()
 	kernel, rootfs := os.Getenv("OWNSAND_VZ_TEST_KERNEL"), os.Getenv("OWNSAND_VZ_TEST_ROOTFS")
 	if kernel == "" || rootfs == "" {
 		t.Skip("needs OWNSAND_VZ_TEST_KERNEL and OWNSAND_VZ_TEST_ROOTFS")

@@ -19,6 +19,7 @@ import (
 )
 
 func TestRestartRecoversFailedCreateWithoutCleanupMarker(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id, creating, restore := failCreateSave(t, e, func(id string) func() {
 		return blockCleanupMarkerSave(t, e.st, id)
@@ -36,6 +37,7 @@ func TestRestartRecoversFailedCreateWithoutCleanupMarker(t *testing.T) {
 }
 
 func TestFailedCreateMarkerClearFailureFencesReplacement(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	id := retainedFailedCreate(t, e, true)
 	marker := e.st.Path(store.SandboxesDir, id+".cleanup")
@@ -76,6 +78,7 @@ func TestFailedCreateMarkerClearFailureFencesReplacement(t *testing.T) {
 }
 
 func TestRestartRetriesUnownedSurvivorOnTick(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	cmd := e.createCmd(1, time.Hour, time.Hour)
 	id := cmd.GetSandboxId()
@@ -91,6 +94,7 @@ func TestRestartRetriesUnownedSurvivorOnTick(t *testing.T) {
 }
 
 func TestRestartRemovalWaitsForAcknowledgedSurvivor(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		cmd := e.createCmd(1, time.Hour, time.Hour)
@@ -257,6 +261,7 @@ func TestRestartPreservesPendingFailedCreateReason(t *testing.T) {
 }
 
 func TestRestartReusesSuccessfulDeleteForFailedCreateMarker(t *testing.T) {
+	t.Parallel()
 	for _, live := range []bool{false, true} {
 		name := "terminal"
 		if live {
@@ -296,6 +301,7 @@ func TestRestartReusesSuccessfulDeleteForFailedCreateMarker(t *testing.T) {
 // not call the runtime a second time. A failed startup Delete is not
 // remembered, so removal retries it.
 func TestRestartReusesSuccessfulDeleteWithoutMarkerForRemoval(t *testing.T) {
+	t.Parallel()
 	t.Run("confirmed startup delete is reused", func(t *testing.T) {
 		e := newEnv(t)
 		id := e.create(time.Hour, time.Hour).GetSandboxId()

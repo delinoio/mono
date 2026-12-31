@@ -36,6 +36,7 @@ const (
 // which takes the store lock, announces it and holds it until the parent
 // writes a line to its standard input (or closes the pipe).
 func TestHelperHoldLock(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv(envHelperDir)
 	if dir == "" {
 		t.Skip("helper process only")
@@ -148,6 +149,7 @@ func contenderAcquires(t *testing.T, dir string) bool {
 // releases it, so the parent may be delayed arbitrarily after the helper
 // announces the lock.
 func TestLockExcludesOtherProcesses(t *testing.T) {
+	t.Parallel()
 	s := Store{Dir: t.TempDir()}
 	if err := s.Save([]byte("content")); err != nil {
 		t.Fatal(err)
@@ -171,6 +173,7 @@ func TestLockExcludesOtherProcesses(t *testing.T) {
 }
 
 func TestHelperDeleteCredentials(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv(envHelperDeleteDir)
 	if dir == "" {
 		t.Skip("helper process only")
@@ -190,6 +193,7 @@ func TestHelperDeleteCredentials(t *testing.T) {
 // TestLockTimeoutAcrossProcesses exercises the full production wait with
 // native subprocesses. Enable it explicitly to keep the regular suite fast.
 func TestLockTimeoutAcrossProcesses(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(envRunLockTimeout) != "1" {
 		t.Skip("set " + envRunLockTimeout + "=1 to run the full lock timeout")
 	}

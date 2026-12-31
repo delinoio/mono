@@ -142,6 +142,7 @@ func (l *stagedListener) Close() error {
 // The cleanup of the stalled server closes every accepted connection, also one
 // that the accept loop records only after the cleanup started.
 func TestStalledPostgresCleanupClosesAcceptedConnections(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		holdUntilClose bool
@@ -220,6 +221,7 @@ func TestStalledPostgresCleanupClosesAcceptedConnections(t *testing.T) {
 // fixture however long the parent took to send the signal, and a delay in the
 // parent only shortens the allowed window.
 func TestMainExitsPromptlyWhenSignalledDuringStalledPreconnect(t *testing.T) {
+	t.Parallel()
 	const childEnv = "ACCOUNTS_API_TEST_STALLED_PRECONNECT"
 	if os.Getenv(childEnv) == "1" {
 		main()

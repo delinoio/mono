@@ -17,6 +17,7 @@ import (
 // from a disk file handle (it cancels the pending I/O itself), so this test
 // does not close the file before it checks the writer.
 func TestLogFileWriterStopCancelsStalledWrite(t *testing.T) {
+	t.Parallel()
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +56,7 @@ func TestLogFileWriterStopCancelsStalledWrite(t *testing.T) {
 // file handle is released. The stall is a synchronous write to an anonymous
 // pipe that nothing reads, once its buffer is full.
 func TestCappedLogCloseCancelsStalledWrite(t *testing.T) {
+	t.Parallel()
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)

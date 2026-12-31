@@ -106,6 +106,7 @@ func appendedLogRecords(t *testing.T, data, seeded string) []map[string]any {
 }
 
 func TestRotateLogThreshold(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, logFile)
 	if err := rotateLog(path, smallLogLimit); err != nil {
@@ -140,6 +141,7 @@ func TestRotateLogThreshold(t *testing.T) {
 }
 
 func TestOpenLogFileWarnsOnceWhenRotationFails(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, logFile)
 	writeFile(t, path, "old log line\n") // over the limit
@@ -179,6 +181,7 @@ func TestOpenLogFileWarnsOnceWhenRotationFails(t *testing.T) {
 // TestOpenLogFileStartsTheFirstRecordOnItsOwnLine covers an active log whose
 // last record has no newline: the first new record must not join it.
 func TestOpenLogFileStartsTheFirstRecordOnItsOwnLine(t *testing.T) {
+	t.Parallel()
 	const tail = `{"level":"INFO","msg":"cut o`
 	for _, tc := range []struct {
 		name   string
@@ -215,6 +218,7 @@ func TestOpenLogFileStartsTheFirstRecordOnItsOwnLine(t *testing.T) {
 }
 
 func TestOpenLogFileKeepsTheFailedRotationWarningOnItsOwnLine(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, logFile)
 	const seeded = `old line` + "\n" + `{"level":"INFO","msg":"cut o` // over the limit, no newline
@@ -260,6 +264,7 @@ func (w *shortWriter) Write(p []byte) (int, error) {
 }
 
 func TestTailTerminatingWriterSeparatesTheRecordAfterAShortWrite(t *testing.T) {
+	t.Parallel()
 	const first, second = "{\"a\":1}\n", "{\"b\":2}\n"
 	for _, tc := range []struct {
 		name    string
@@ -303,6 +308,7 @@ func TestTailTerminatingWriterSeparatesTheRecordAfterAShortWrite(t *testing.T) {
 // whose rotation fails and that writes no record: the unterminated log stays
 // byte for byte, and the next successful rotation archives exactly it.
 func TestOpenLogFileRotatesTheUnchangedTailAfterAQuietStart(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, logFile)
 	const seeded = "old line\n" + `{"level":"INFO","msg":"cut o` // over the limit, no newline
@@ -337,6 +343,7 @@ func TestOpenLogFileRotatesTheUnchangedTailAfterAQuietStart(t *testing.T) {
 }
 
 func TestOpenLogFileReportsAnUnopenableLog(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, logFile)
 	if err := os.Mkdir(path, 0o700); err != nil {
@@ -347,6 +354,7 @@ func TestOpenLogFileReportsAnUnopenableLog(t *testing.T) {
 }
 
 func TestOpenLogFileReportsAnUncreatableStateDirectory(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state")
 	writeFile(t, path, "occupied")
 	_, err := openLogFile(path, logRotateBytes)
@@ -460,6 +468,7 @@ func TestRunReportsFailedLogRotationInTheActiveLog(t *testing.T) {
 // on every return after the opener succeeded. A log file handle that stays
 // open blocks the removal of the file on Windows.
 func TestRunClosesTheLogWhenItReturns(t *testing.T) {
+	t.Parallel()
 	var closed int
 	// An invalid clock mode ends run after the logger exists and before the
 	// helper listens.

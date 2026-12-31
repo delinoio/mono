@@ -100,6 +100,7 @@ func (i *storeBreakingInstaller) restore() {
 // must not report success while the record remains, and after it succeeds a
 // restart at the unchanged running version must report no failed update.
 func TestFailedPendingClearIsReconciledBeforeSettle(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		settle func(u *Updater) error

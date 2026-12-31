@@ -30,6 +30,7 @@ type failedRow struct{ err error }
 func (r failedRow) Scan(...any) error { return r.err }
 
 func TestInsertPreservesOtherErrors(t *testing.T) {
+	t.Parallel()
 	svc := &api.Service{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	for _, tt := range []struct {
 		name string

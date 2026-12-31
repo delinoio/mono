@@ -52,6 +52,7 @@ func (f tokenFactory) jwks(t *testing.T) []byte {
 }
 
 func TestLogtoValidator(t *testing.T) {
+	t.Parallel()
 	key, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	f := tokenFactory{key: key, kid: "k1", issuer: "https://tenant.logto.app/oidc"}
 	var fetches atomic.Int32

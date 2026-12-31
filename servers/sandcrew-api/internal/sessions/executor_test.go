@@ -15,6 +15,7 @@ import (
 )
 
 func TestCreationOptions(t *testing.T) {
+	t.Parallel()
 	id := dbtest.ID(t)
 	const a, b = pb.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, pb.AgentVendor_AGENT_VENDOR_OPENAI_CODEX
 	spec := &pb.SandboxSpec{GuestOs: pb.GuestOs_GUEST_OS_LINUX}
@@ -43,6 +44,7 @@ func TestCreationOptions(t *testing.T) {
 }
 
 func TestSandboxValidation(t *testing.T) {
+	t.Parallel()
 	id := dbtest.ID(t)
 	for _, change := range []func(*pb.SandboxSpec){
 		func(s *pb.SandboxSpec) { s.Source = nil },

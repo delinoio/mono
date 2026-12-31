@@ -67,6 +67,7 @@ func pausedFlag(v *vm) bool {
 }
 
 func TestPauseResumeEndedContextStartsNoNativeCall(t *testing.T) {
+	t.Parallel()
 	t.Run("pause", func(t *testing.T) {
 		var flushes atomic.Int32
 		r, v, calls := newPauseTestRuntime(t, false, func(context.Context, *vm) error { flushes.Add(1); return nil })
@@ -99,6 +100,7 @@ func TestPauseResumeEndedContextStartsNoNativeCall(t *testing.T) {
 }
 
 func TestPauseFlushCanceledByCommandContextLeavesVMRunning(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	// The flush ends with an error because the command was canceled while it
 	// ran, as a real guest sync does.
@@ -122,6 +124,7 @@ func TestPauseFlushCanceledByCommandContextLeavesVMRunning(t *testing.T) {
 }
 
 func TestPauseFlushErrorWithLiveContextStillPauses(t *testing.T) {
+	t.Parallel()
 	r, v, calls := newPauseTestRuntime(t, false, func(context.Context, *vm) error { return errors.New("flush failed") })
 	if err := r.Pause(t.Context(), v); err != nil {
 		t.Fatalf("Pause = %v", err)
@@ -135,6 +138,7 @@ func TestPauseFlushErrorWithLiveContextStillPauses(t *testing.T) {
 }
 
 func TestResumeWithLiveContextResumes(t *testing.T) {
+	t.Parallel()
 	r, v, calls := newPauseTestRuntime(t, true, nil)
 	if err := r.Resume(t.Context(), v); err != nil {
 		t.Fatalf("Resume = %v", err)
@@ -151,6 +155,7 @@ func noFlush(context.Context, *vm) error { return nil }
 // resume that succeeds while the state observer stays transitional until the
 // command context ends.
 func TestPauseResumeUnconfirmedTransitionIsUncertain(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		transition vz.VirtualMachineState
@@ -194,6 +199,7 @@ func TestPauseResumeUnconfirmedTransitionIsUncertain(t *testing.T) {
 // TestPauseResumeConfirmedOrTerminalStateIsNotUncertain keeps the outcomes
 // that the runtime observed on their own paths after the context ended.
 func TestPauseResumeConfirmedOrTerminalStateIsNotUncertain(t *testing.T) {
+	t.Parallel()
 	t.Run("confirmed state wins over an ended context", func(t *testing.T) {
 		r, v, _ := newPauseTestRuntime(t, false, noFlush)
 		ctx, cancel := context.WithCancel(t.Context())

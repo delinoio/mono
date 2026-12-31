@@ -43,6 +43,7 @@ func requireCleanupEntryKept(t *testing.T, e *env, snapID string) {
 // that a delete canceled returns ABORTED when its lookup meets the cleanup
 // entry of an unpublished create, before and after it takes the sandbox lock.
 func TestCanceledCreateAbortsAtCleanupOfUnpublishedCreate(t *testing.T) {
+	t.Parallel()
 	for _, lookup := range []string{"before the lock", "after the lock"} {
 		t.Run(lookup, func(t *testing.T) {
 			e := newEnv(t)
@@ -83,6 +84,7 @@ func TestCanceledCreateAbortsAtCleanupOfUnpublishedCreate(t *testing.T) {
 // create that no delete canceled keeps the conflict error while the cleanup
 // of an unpublished create is pending.
 func TestUncanceledCreateStillConflictsWithUnpublishedCleanup(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -95,6 +97,7 @@ func TestUncanceledCreateStillConflictsWithUnpublishedCleanup(t *testing.T) {
 // a canceled create still gets FAILED_PRECONDITION from a published copy that
 // a reader holds while its delete is deferred.
 func TestCanceledCreateKeepsConflictForPublishedCopyAwaitingDeletion(t *testing.T) {
+	t.Parallel()
 	for _, lookup := range []string{"before the lock", "after the lock"} {
 		t.Run(lookup, func(t *testing.T) {
 			e := newEnv(t)
@@ -129,6 +132,7 @@ func TestCanceledCreateKeepsConflictForPublishedCopyAwaitingDeletion(t *testing.
 // and a failed local cleanup of the first create's capture. Both creates
 // return ABORTED and the cleanup entry stays for a later delete.
 func TestDuplicateCanceledCreateAbortsAfterFailedCleanup(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()

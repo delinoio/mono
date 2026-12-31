@@ -13,7 +13,7 @@ import (
 // host, or that carries a query or fragment, before the tool writes a
 // manifest: the asset name is appended to the prefix, so a query would hide
 // the name and a hostless URL cannot be downloaded.
-func TestNewReleaseRejectsMalformedURLPrefixes(t *testing.T) {
+func TestNewReleaseRejectsMalformedURLPrefixes(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	bad := []string{
 		"",
 		"https://",
@@ -55,7 +55,7 @@ func TestNewReleaseRejectsMalformedURLPrefixes(t *testing.T) {
 	}
 }
 
-func TestNewReleaseKeepsValidURLPrefixes(t *testing.T) {
+func TestNewReleaseKeepsValidURLPrefixes(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	cases := map[string]string{
 		"https://example.test/releases":                                             "https://example.test/releases/",
 		"https://example.test/releases/":                                            "https://example.test/releases/",
@@ -92,6 +92,7 @@ func TestNewReleaseKeepsValidURLPrefixes(t *testing.T) {
 // that is hostless or malformed, and still accepts a complete URL with a
 // query.
 func TestDecodeManifestChecksArtifactURLs(t *testing.T) {
+	t.Parallel()
 	manifestWith := func(url string) []byte {
 		return []byte(`{"schema":1,"sequence":1,"releases":[{"version":"1.2.3","default":true,"artifacts":[{"platform":"linux-amd64","url":"` + url + `","sha256":"` + strings.Repeat("a", 64) + `"}]}],"revoked_versions":[]}`)
 	}
@@ -130,7 +131,7 @@ func TestDecodeManifestChecksArtifactURLs(t *testing.T) {
 	}
 }
 
-func TestSignRefusesHostlessArtifactURL(t *testing.T) {
+func TestSignRefusesHostlessArtifactURL(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	f := newFixture(t)
 	manifestPath := filepath.Join(f.dir, "m.json")
 	body := `{"schema":1,"sequence":1,"releases":[{"version":"1.2.3","default":true,"artifacts":[{"platform":"linux-amd64","url":"https:///a","sha256":"` + strings.Repeat("a", 64) + `"}]}],"revoked_versions":[]}`
@@ -161,7 +162,7 @@ func TestSignRefusesHostlessArtifactURL(t *testing.T) {
 // The manifest is published, so add-release, sign and verify refuse an artifact
 // URL with user information. No diagnostic repeats the URL, also when another
 // check refuses it, and add-release leaves an existing output as it was.
-func TestReleaseManifestRefusesUserInformation(t *testing.T) {
+func TestReleaseManifestRefusesUserInformation(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
 	const secret = "inert-placeholder"
 	manifestWith := func(url string) []byte {
 		return []byte(`{"schema":1,"sequence":1,"releases":[{"version":"1.2.2","default":true,"artifacts":[{"platform":"linux-amd64","url":"` + url + `","sha256":"` + strings.Repeat("a", 64) + `"}]}],"revoked_versions":[]}`)

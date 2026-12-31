@@ -9,6 +9,7 @@ import (
 )
 
 func TestProviderRecoveryAndKeyIsolation(t *testing.T) {
+	t.Parallel()
 	req, a := fixture()
 	var s State
 	c := a.Candidates[0]
@@ -66,6 +67,7 @@ func TestProviderRecoveryAndKeyIsolation(t *testing.T) {
 // An attempt admitted before a concurrent attempt established a cooldown
 // can succeed afterward; that success must not lift the active cooldown.
 func TestInFlightSuccessPreservesActiveCooldown(t *testing.T) {
+	t.Parallel()
 	req, a := fixture()
 	var s State
 	c := a.Candidates[0]
@@ -93,6 +95,7 @@ func TestInFlightSuccessPreservesActiveCooldown(t *testing.T) {
 }
 
 func TestSharedQuotaAndHeadroom(t *testing.T) {
+	t.Parallel()
 	req, a := fixture()
 	var s State
 	a.Candidates[1] = a.Candidates[0]
@@ -148,6 +151,7 @@ func TestSharedQuotaAndHeadroom(t *testing.T) {
 }
 
 func TestQuotaHeadersCannotRefundConcurrentDispatch(t *testing.T) {
+	t.Parallel()
 	_, a := fixture()
 	c := a.Candidates[0]
 	var s State
@@ -196,6 +200,7 @@ func unhealthy(t *testing.T, cfg HealthConfig) (*State, Candidate, Alias, Reques
 // A route that failed three times in a row recovers without a probe: nothing
 // reaches it during the cooldown, and one request tries it afterward.
 func TestUnhealthyRouteRecoversWithoutProbe(t *testing.T) {
+	t.Parallel()
 	cfg := HealthConfig{}
 	s, c, a, req := unhealthy(t, cfg)
 	p, err := s.Plan(req, a, nil, start.Add(30*time.Second))
@@ -230,6 +235,7 @@ func TestUnhealthyRouteRecoversWithoutProbe(t *testing.T) {
 
 // A failed trial doubles the wait up to one hour.
 func TestFailedTrialDoublesTheWait(t *testing.T) {
+	t.Parallel()
 	cfg := HealthConfig{KeyCooldown: time.Minute}
 	s, c, a, req := unhealthy(t, cfg)
 	now := start
@@ -263,6 +269,7 @@ func TestFailedTrialDoublesTheWait(t *testing.T) {
 
 // A trial that ends without evidence releases the claim.
 func TestEndedTrialAllowsANewTrial(t *testing.T) {
+	t.Parallel()
 	cfg := HealthConfig{}
 	s, c, a, req := unhealthy(t, cfg)
 	now := start.Add(defaultCooldown)
@@ -289,6 +296,7 @@ func TestEndedTrialAllowsANewTrial(t *testing.T) {
 
 // With several successes required, the later trials do not wait for a new cooldown.
 func TestRecoveriesNeedNoNewCooldown(t *testing.T) {
+	t.Parallel()
 	cfg := HealthConfig{Recoveries: 3}
 	s, c, a, req := unhealthy(t, cfg)
 	now := start.Add(defaultCooldown)
@@ -306,6 +314,7 @@ func TestRecoveriesNeedNoNewCooldown(t *testing.T) {
 }
 
 func TestStoredUnhealthyModelRequiresTrialTime(t *testing.T) {
+	t.Parallel()
 	s, c, _, _ := unhealthy(t, HealthConfig{})
 	if !s.ValidState() {
 		t.Fatal("rejected current health")
@@ -320,6 +329,7 @@ func TestStoredUnhealthyModelRequiresTrialTime(t *testing.T) {
 
 // A healthy fallback serves while the preferred model waits.
 func TestFallbackServesDuringTheWait(t *testing.T) {
+	t.Parallel()
 	cfg := HealthConfig{}
 	s, c, a, req := unhealthy(t, cfg)
 	a.Candidates = append(a.Candidates, Candidate{Provider: "other", Key: "k", Account: "org2", Model: "large", Context: 100, Region: "eu", Features: []string{"tools", "image"}, RetentionDays: new(7)})

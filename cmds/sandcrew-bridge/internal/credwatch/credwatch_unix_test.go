@@ -17,6 +17,7 @@ import (
 // a named pipe with no writer. os.Open of such a pipe blocks without a
 // context, so read must reject it from the file mode before it opens it.
 func TestReadRejectsANamedPipeWithoutBlocking(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "auth.json")
 	if err := syscall.Mkfifo(path, 0o600); err != nil {
 		t.Fatalf("create named pipe: %v", err)
@@ -45,6 +46,7 @@ func TestReadRejectsANamedPipeWithoutBlocking(t *testing.T) {
 }
 
 func TestReadAcceptsASymlinkToARegularFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target.json")
 	if err := os.WriteFile(target, []byte("one"), 0o600); err != nil {
@@ -108,6 +110,7 @@ func regularAuthFile(t *testing.T) string {
 }
 
 func TestCheckDoesNotBlockOnAPipeSwappedInBeforeTheOpen(t *testing.T) {
+	t.Parallel()
 	path := regularAuthFile(t)
 	w, err := New(path, time.Millisecond)
 	if err != nil {
@@ -139,6 +142,7 @@ func TestCheckDoesNotBlockOnAPipeSwappedInBeforeTheOpen(t *testing.T) {
 }
 
 func TestRunStopsAfterAPipeSwappedInBeforeTheOpen(t *testing.T) {
+	t.Parallel()
 	path := regularAuthFile(t)
 	w, err := New(path, time.Millisecond)
 	if err != nil {
@@ -158,6 +162,7 @@ func TestRunStopsAfterAPipeSwappedInBeforeTheOpen(t *testing.T) {
 }
 
 func TestNewDoesNotBlockOnAPipeSwappedInBeforeTheOpen(t *testing.T) {
+	t.Parallel()
 	path := regularAuthFile(t)
 	within(t, path, "New", func() {
 		if _, err := newWatcher(path, time.Millisecond, swapForPipe(t, openFile)); err == nil {

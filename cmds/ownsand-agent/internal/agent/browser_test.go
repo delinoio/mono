@@ -60,6 +60,7 @@ func (s *browserServer) Enroll(_ context.Context, r *connect.Request[pb.EnrollRe
 }
 
 func TestBrowserApproval(t *testing.T) {
+	t.Parallel()
 	for _, approve := range []bool{false, true} {
 		synctest.Test(t, func(t *testing.T) {
 			st, err := store.Open(t.TempDir())

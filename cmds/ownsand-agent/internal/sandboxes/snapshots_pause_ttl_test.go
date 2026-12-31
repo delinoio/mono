@@ -40,6 +40,7 @@ func loadStoredSandbox(t *testing.T, e *env, id string) Record {
 // maximum TTL over a pending snapshot pause when the deadline passes while
 // the pause record is saved. The within-TTL case is the control.
 func TestSnapshotPauseRechecksMaxTTLAfterSave(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		duringSave   time.Duration

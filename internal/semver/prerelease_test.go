@@ -5,6 +5,7 @@ package semver
 import "testing"
 
 func TestParseRejectsInvalidPreReleaseIdentifiers(t *testing.T) {
+	t.Parallel()
 	for _, s := range []string{
 		"1.2.3-rc.", "1.2.3-.rc", "1.2.3-rc..1", "1.2.3-.", "v1.2.3-rc.",
 		"1.2.3-rc_1", "1.2.3-rc+1", "1.2.3-rc 1", "1.2.3-ré", "1.2.3-rc.٣",
@@ -20,6 +21,7 @@ func TestParseRejectsInvalidPreReleaseIdentifiers(t *testing.T) {
 }
 
 func TestParseAcceptsValidPreReleaseIdentifiers(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ in, pre string }{
 		{"1.2.3-0", "0"},
 		{"1.2.3-rc.0", "rc.0"},

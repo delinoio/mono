@@ -18,6 +18,7 @@ import (
 )
 
 func TestSourceFieldsAndHistory(t *testing.T) {
+	t.Parallel()
 	var state State
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	updates := []Update{{ID: "m", InputUSD: "0.00000013", Features: []string{"images"}}}
@@ -64,6 +65,7 @@ func TestSourceFieldsAndHistory(t *testing.T) {
 }
 
 func TestFailureRetainsLastSuccessfulSnapshot(t *testing.T) {
+	t.Parallel()
 	var s State
 	now := time.Now()
 	valid := []Update{{ID: "old", InputUSD: "1"}}
@@ -103,6 +105,7 @@ func TestFailureRetainsLastSuccessfulSnapshot(t *testing.T) {
 }
 
 func TestComparisonAndRetirement(t *testing.T) {
+	t.Parallel()
 	var s State
 	now := time.Now()
 	retirement := now.Add(72 * time.Hour)
@@ -124,6 +127,7 @@ func TestComparisonAndRetirement(t *testing.T) {
 }
 
 func TestFetch(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/models":
@@ -162,6 +166,7 @@ func TestFetch(t *testing.T) {
 }
 
 func TestParseModelsPartialImageFeatures(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		row     string
@@ -185,6 +190,7 @@ func TestParseModelsPartialImageFeatures(t *testing.T) {
 }
 
 func TestFetchHosts(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int64
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -243,6 +249,7 @@ func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 var live = flag.Bool("catalog.live", false, "fetch public OpenRouter models")
 
 func TestPublicModels(t *testing.T) {
+	t.Parallel()
 	if !*live {
 		t.Skip("public model discovery is opt-in")
 	}

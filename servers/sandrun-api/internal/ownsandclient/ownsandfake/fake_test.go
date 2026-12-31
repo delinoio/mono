@@ -16,6 +16,7 @@ import (
 )
 
 func TestDataPathAdmission(t *testing.T) {
+	t.Parallel()
 	const orgID = "org-1"
 	const apiKey = "test-key"
 	ctx := t.Context()

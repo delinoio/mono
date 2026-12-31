@@ -66,6 +66,7 @@ func (g *silentFirstStreamGuest) Serve(_ context.Context, stream *connect.BidiSt
 // same exec ID, and not an attach: the guest may never have received the
 // request, and an attach to an unknown exec would end the exec with NOT_FOUND.
 func TestExecSendsTheStartRequestAgainUntilTheGuestShowsTheExec(t *testing.T) {
+	t.Parallel()
 	const silentStreams = 2
 	guest := &silentFirstStreamGuest{silentStreams: silentStreams}
 	e := newEnvWith(t, envOptions{wrap: func(m *sandboxes.Manager) ops.Sandboxes {
@@ -103,6 +104,7 @@ func TestExecSendsTheStartRequestAgainUntilTheGuestShowsTheExec(t *testing.T) {
 // The exec ends with a failure and the helper sees no start request after the
 // window.
 func TestExecStopsSendingTheStartRequestAfterTheGuestDeduplicationWindow(t *testing.T) {
+	t.Parallel()
 	guest := &silentFirstStreamGuest{silentStreams: 1 << 30}
 	e := newEnvWith(t, envOptions{frozenClock: true, wrap: func(m *sandboxes.Manager) ops.Sandboxes {
 		return &faultySandboxes{Manager: m, wrap: func(guestclient.Dialer) guestclient.Dialer {

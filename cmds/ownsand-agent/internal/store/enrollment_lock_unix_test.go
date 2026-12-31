@@ -32,6 +32,7 @@ func TestEnrollmentLockRestrictiveUmask(t *testing.T) {
 		}
 		return
 	}
+	t.Parallel()
 	dir := t.TempDir()
 	for _, layout := range []string{"empty", "legacy"} {
 		if err := os.MkdirAll(filepath.Join(dir, layout, "state"), 0o700); err != nil {
@@ -127,6 +128,7 @@ func requireStatePathMode(t *testing.T, path string, want os.FileMode) {
 }
 
 func TestStateLayoutRejectsWrongDirectoryTypes(t *testing.T) {
+	t.Parallel()
 	for _, relative := range []string{"state", filepath.Join("state", SandboxesDir)} {
 		t.Run(relative, func(t *testing.T) {
 			// The error names the physical path, so resolve the temporary directory
@@ -167,6 +169,7 @@ func TestStateLayoutRejectsWrongDirectoryTypes(t *testing.T) {
 }
 
 func TestOpenForReadDefersStatePathErrors(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "file"), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -211,6 +214,7 @@ func requireStateLayoutError(t *testing.T, dir, path string) {
 }
 
 func TestEnrollmentLockRepairsLegacyMode(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []os.FileMode{0o000, 0o200, 0o400} {
 		t.Run(fmt.Sprintf("%04o", mode), func(t *testing.T) {
 			s, err := Open(t.TempDir())
@@ -243,6 +247,7 @@ func TestEnrollmentLockRepairsLegacyMode(t *testing.T) {
 }
 
 func TestEnrollmentLockRejectsUnexpectedEntries(t *testing.T) {
+	t.Parallel()
 	for name, create := range map[string]func(path, target string) error{
 		"symlink":    os.Symlink,
 		"hardlink":   os.Link,

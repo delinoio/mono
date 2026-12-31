@@ -22,7 +22,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 )
 
-func TestServiceDefinitionsRenderEveryAgentVariable(t *testing.T) {
+func TestServiceDefinitionsRenderEveryAgentVariable(t *testing.T) { //nolint:paralleltest // Not parallel: setAllAgentEnv changes the process environment.
 	setAllAgentEnv(t)
 	env := serviceEnv("")
 	unit, err := service.SystemdUnit("/usr/bin/ownsand-agent", env)
@@ -189,6 +189,7 @@ func checkLaunchdEnvironment(definition, name, want string) error {
 // A definition that cannot be rendered ends `service install` before any
 // write: an existing definition keeps its content.
 func TestInstallServiceDefinitionKeepsTheExistingFileWhenRenderFails(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "definition")
 	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
 		t.Fatal(err)

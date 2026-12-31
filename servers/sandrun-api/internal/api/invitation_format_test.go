@@ -43,6 +43,7 @@ func (q *invitationQueries) take() []string {
 }
 
 func TestAcceptInvitationRejectsDamagedTextBeforeLookup(t *testing.T) {
+	t.Parallel()
 	queries := &invitationQueries{}
 	env := testenv.New(t, testenv.WithQueryTracer(t, queries))
 	org := env.NewOrg("owner")

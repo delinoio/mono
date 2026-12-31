@@ -39,6 +39,7 @@ func run(t *testing.T, s *State, actor, action string, in input, want error) any
 }
 
 func TestBootstrapAndRecovery(t *testing.T) {
+	t.Parallel()
 	s, session := setup(t)
 	if _, err := s.Bootstrap("another@example.test", password, now); !errors.Is(err, ErrConflict) {
 		t.Fatal("second bootstrap accepted")
@@ -91,6 +92,7 @@ func TestBootstrapAndRecovery(t *testing.T) {
 }
 
 func TestTeamTransferAndAccessBoundaries(t *testing.T) {
+	t.Parallel()
 	s, owner := setup(t)
 	old := s.Workspaces[owner.Workspace].Team
 	org := s.Teams[old].Organization
@@ -130,6 +132,7 @@ func TestTeamTransferAndAccessBoundaries(t *testing.T) {
 }
 
 func TestServiceBoundToOwnerAndPermissions(t *testing.T) {
+	t.Parallel()
 	s, owner := setup(t)
 	scope := s.Workspaces[owner.Workspace].Team
 	ticket := run(t, s, owner.Actor, "invite", input{Email: "admin@example.test", Role: Admin, Scope: scope}, nil).(Ticket)
@@ -163,6 +166,7 @@ func TestServiceBoundToOwnerAndPermissions(t *testing.T) {
 // A direct team binding lowers the effective role of an organization owner, but
 // only a team owner can change the team memberships of that person.
 func TestInheritedOwnerProtectionWithTeamBinding(t *testing.T) {
+	t.Parallel()
 	s, owner := setup(t)
 	team := s.Workspaces[owner.Workspace].Team
 	org := s.Teams[team].Organization
@@ -198,6 +202,7 @@ func TestInheritedOwnerProtectionWithTeamBinding(t *testing.T) {
 }
 
 func TestInvalidAndExpired(t *testing.T) {
+	t.Parallel()
 	s, owner := setup(t)
 	if _, err := s.Execute(owner.Actor, "invite", json.RawMessage("{"), now); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
@@ -213,6 +218,7 @@ func TestInvalidAndExpired(t *testing.T) {
 }
 
 func TestPersonalGrantsAndWorkspaceRoleSeparation(t *testing.T) {
+	t.Parallel()
 	s, owner := setup(t)
 	team := s.Workspaces[owner.Workspace].Team
 	ticket := run(t, s, owner.Actor, "invite", input{Email: "viewer@example.test", Role: Viewer, Scope: team}, nil).(Ticket)
@@ -230,6 +236,7 @@ func TestPersonalGrantsAndWorkspaceRoleSeparation(t *testing.T) {
 }
 
 func TestDirectoryWithoutWorkspace(t *testing.T) {
+	t.Parallel()
 	s, owner := setup(t)
 	team := s.Workspaces[owner.Workspace].Team
 	org := s.Teams[team].Organization
@@ -249,6 +256,7 @@ func TestDirectoryWithoutWorkspace(t *testing.T) {
 // A caller derives without the lock on the State, so the credential that it
 // compared with can be gone when it applies the result.
 func TestPreparedPasswordNeedsTheSameCredential(t *testing.T) {
+	t.Parallel()
 	s, session := setup(t)
 	raw, err := json.Marshal(input{Email: email, Password: password})
 	if err != nil {

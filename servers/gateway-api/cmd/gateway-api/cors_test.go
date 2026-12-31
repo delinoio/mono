@@ -11,6 +11,7 @@ import (
 )
 
 func TestCORS(t *testing.T) {
+	t.Parallel()
 	const console = "https://console.delino.io"
 	const execute = gatewayv1connect.ManagementServiceExecuteProcedure
 	handler := cors([]string{console}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -59,6 +60,7 @@ func TestCORS(t *testing.T) {
 }
 
 func TestHostedCORSPreflightSandbox(t *testing.T) {
+	t.Parallel()
 	const console = "https://console.example"
 	handler := (&server{corsOrigins: []string{console}}).handler()
 	for _, tc := range []struct {
@@ -87,6 +89,7 @@ func TestHostedCORSPreflightSandbox(t *testing.T) {
 }
 
 func TestCORSOrigins(t *testing.T) {
+	t.Parallel()
 	env := testEnvironment()
 	get := func(key string) string { return env[key] }
 	c, err := load(get, false)

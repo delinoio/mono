@@ -304,6 +304,7 @@ func (sc *stepConn) expectOpen(t *testing.T, why string) {
 // idle close neither earlier nor later: only monotonic time counts, and the
 // close happens at IdleTimeout of monotonic time.
 func TestIdleCloseIgnoresWallClockSteps(t *testing.T) {
+	t.Parallel()
 	for name, delta := range stepWallDeltas {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -318,6 +319,7 @@ func TestIdleCloseIgnoresWallClockSteps(t *testing.T) {
 // TestIdleCloseWithoutMonotonicProgressIgnoresWallClockSteps checks that a
 // wall step alone, however large, never closes the connection.
 func TestIdleCloseWithoutMonotonicProgressIgnoresWallClockSteps(t *testing.T) {
+	t.Parallel()
 	for name, delta := range stepWallDeltas {
 		t.Run(name, func(t *testing.T) {
 			// The idle timer fires IdleTimeout after the connection opened, so
@@ -337,6 +339,7 @@ func TestIdleCloseWithoutMonotonicProgressIgnoresWallClockSteps(t *testing.T) {
 // restarts the idle count, also across a wall-clock step, and that the count
 // then ends exactly IdleTimeout after that frame.
 func TestReceiveResetsIdleTimerOnMonotonicTime(t *testing.T) {
+	t.Parallel()
 	for name, delta := range stepWallDeltas {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -360,6 +363,7 @@ func TestReceiveResetsIdleTimerOnMonotonicTime(t *testing.T) {
 // TestKeepaliveIgnoresWallClockSteps checks that a wall-clock step neither
 // sends a keepalive early nor delays it.
 func TestKeepaliveIgnoresWallClockSteps(t *testing.T) {
+	t.Parallel()
 	limits := stepLimits
 	limits.IdleTimeout = time.Hour
 	for name, delta := range stepWallDeltas {
@@ -393,6 +397,7 @@ func TestKeepaliveIgnoresWallClockSteps(t *testing.T) {
 // TestSendResetsKeepaliveTimerOnMonotonicTime checks that a send restarts the
 // keepalive count.
 func TestSendResetsKeepaliveTimerOnMonotonicTime(t *testing.T) {
+	t.Parallel()
 	limits := stepLimits
 	limits.IdleTimeout = time.Hour
 	synctest.Test(t, func(t *testing.T) {
@@ -420,6 +425,7 @@ func TestSendResetsKeepaliveTimerOnMonotonicTime(t *testing.T) {
 // own. No ordinary frame is sent between the keepalives, because an ordinary
 // send would store lastSend itself and hide a missing refresh.
 func TestTimerKeepaliveRestartsOutboundIdleInterval(t *testing.T) {
+	t.Parallel()
 	limits := stepLimits
 	limits.IdleTimeout = time.Hour
 	synctest.Test(t, func(t *testing.T) {
@@ -456,6 +462,7 @@ func TestTimerKeepaliveRestartsOutboundIdleInterval(t *testing.T) {
 // TestObserversReturnWallTimestamps checks that LastReceive and
 // LastLargeReceive keep reporting wall time, including a wall-clock step.
 func TestObserversReturnWallTimestamps(t *testing.T) {
+	t.Parallel()
 	limits := stepLimits
 	limits.IdleTimeout = time.Hour
 	sc := runStepConn(t, limits)
@@ -492,6 +499,7 @@ func TestObserversReturnWallTimestamps(t *testing.T) {
 
 // TestSystemClockMeasuresElapsedMonotonicTime checks the production clock.
 func TestSystemClockMeasuresElapsedMonotonicTime(t *testing.T) {
+	t.Parallel()
 	clk := newSystemClock()
 	first := clk.Elapsed()
 	time.Sleep(5 * time.Millisecond)
@@ -510,6 +518,7 @@ func TestSystemClockMeasuresElapsedMonotonicTime(t *testing.T) {
 // TestAcceptanceExtensionsAreMonotonic checks that every in-window receipt
 // extends the deadline, even when the handler has not checked it yet.
 func TestAcceptanceExtensionsAreMonotonic(t *testing.T) {
+	t.Parallel()
 	clock := newStepClock()
 	c := NewConnWithClock(t.Context(), "device", 1, testLimits, clock)
 	t.Cleanup(func() { c.Close(errors.New("test finished")) })

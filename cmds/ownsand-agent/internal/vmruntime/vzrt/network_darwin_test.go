@@ -13,6 +13,7 @@ import (
 )
 
 func TestNetworkDeviceClosesOriginalFile(t *testing.T) {
+	t.Parallel()
 	t.Run("attached", func(t *testing.T) {
 		vmFile, host, err := datagramPair()
 		if err != nil {
