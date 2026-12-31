@@ -182,6 +182,7 @@
   "chat.permission.autoApproved": "{subject}の許可リクエストが自動承認されました",
   "chat.permission.asks": "エージェントが{subject}の許可を求めています",
   "chat.permission.waiting": "回答を待っています。",
+  "chat.permission.interrupted": "セッションが終了したため、リクエストは中断されました。",
   "chat.userMessage": "あなたのメッセージ",
   "chat.agentMessage": "エージェントのメッセージ",
   "chat.thought": "思考",
