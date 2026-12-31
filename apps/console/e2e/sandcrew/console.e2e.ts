@@ -1998,6 +1998,72 @@ describe("chat view", () => {
     expect(layout.pageOverflow).toBe(0);
   });
 
+  test("wraps a long unknown mode identifier in a mode change divider at 320 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const longModeId = "m".repeat(240);
+    await browser.emulateMedia({ reducedMotion: "reduce" });
+    await browser.setViewport({ width: 320, height: 960 });
+    await browser.addInitScript((modeId) => {
+      window.sessionStorage.setItem("sandcrew.mock-long-mode-id", modeId);
+    }, longModeId);
+    await openConsole(
+      { app, screen },
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+    );
+    const divider = screen.getByText(
+      `Mode: ${longModeId} · Ask before tools run`,
+      { exact: true },
+    );
+    await expect(divider).toBeVisible();
+
+    const layout = await browser.evaluate((identifier) => {
+      const element = Array.from(
+        document.querySelectorAll<HTMLElement>(".chat-divider"),
+      ).find((item) => item.textContent?.includes(identifier));
+      const transcript = element?.closest<HTMLElement>("section.chat");
+      if (!element || !transcript) {
+        throw new Error("The mode change divider is not rendered");
+      }
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const lines = Array.from(range.getClientRects());
+      const bounds = element.getBoundingClientRect();
+      const transcriptBounds = transcript.getBoundingClientRect();
+      return {
+        dividerText: element.textContent,
+        lineCount: new Set(lines.map((line) => line.top)).size,
+        textFitsDivider: lines.every(
+          (line) =>
+            line.left >= bounds.left - 0.5 && line.right <= bounds.right + 0.5,
+        ),
+        dividerFitsTranscript:
+          bounds.left >= transcriptBounds.left - 0.5 &&
+          bounds.right <= transcriptBounds.right + 0.5,
+        transcriptOverflow: transcript.scrollWidth - transcript.clientWidth,
+        viewportWidth: window.innerWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
+      };
+    }, longModeId);
+
+    expect(layout.dividerText).toBe(
+      `Mode: ${longModeId} · Ask before tools run`,
+    );
+    expect(layout.lineCount).toBeGreaterThan(1);
+    expect(layout.textFitsDivider).toBe(true);
+    expect(layout.dividerFitsTranscript).toBe(true);
+    expect(layout.transcriptOverflow).toBeLessThanOrEqual(0);
+    expect(layout.viewportWidth).toBe(320);
+    expect(layout.pageOverflow).toBe(0);
+
+    await divider.scrollIntoView();
+    await app.screenshot("chat-mode-divider-320px");
+  });
+
   test("wraps a long bridge error diagnostic inside its notice at 320 px", async ({
     app,
     browser,

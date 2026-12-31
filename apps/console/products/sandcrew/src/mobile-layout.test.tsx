@@ -157,6 +157,12 @@ describe("mobile CSS cascade and responsive layout", () => {
     );
   });
 
+  test("wraps unbroken text in chat dividers", () => {
+    expect(css).toMatch(
+      /\.chat-divider \{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere;/,
+    );
+  });
+
   test("shows the read-only policy row in the compact header without clipping", () => {
     expect(css).toMatch(
       /\.chat-page > \.page-header\.chat-context-bar\.chat-context-bar-readonly \{\s*flex-wrap:\s*wrap;\s*\}/,
