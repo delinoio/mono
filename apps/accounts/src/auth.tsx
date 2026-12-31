@@ -1,20 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   canReadLogtoSession,
+  createAuthContext,
   responseStatus,
   signOutToOrigin,
   TokenRefreshError,
 } from "delino-auth";
 import { LogtoProvider, PersistKey, useLogto } from "@logto/react";
-import {
-  createContext,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { API_RESOURCE, type LogtoSettings } from "./config.ts";
 import { useI18n } from "./i18n.ts";
 import {
@@ -108,25 +101,7 @@ export function isTransientTokenError(error: unknown): boolean {
   );
 }
 
-const AuthContext = createContext<Auth | undefined>(undefined);
-
-export function useAuth(): Auth {
-  const auth = useContext(AuthContext);
-  if (auth === undefined) {
-    throw new Error("useAuth needs an auth provider");
-  }
-  return auth;
-}
-
-export function AuthContextProvider({
-  value,
-  children,
-}: {
-  value: Auth;
-  children: ReactNode;
-}) {
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
+export const { useAuth, AuthContextProvider } = createAuthContext<Auth>();
 
 /** Path of the sign-in callback route. */
 export const CALLBACK_PATH = "/callback";
