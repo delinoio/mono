@@ -10,11 +10,20 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc/eventlog"
+
+	"github.com/delinoio/mono/cmds/ownsand-guest/guest"
 )
 
 const startupDiagnosticEventID = 1
 
 func (h *serviceHandler) openServiceLog(stateDir string) (logOutput, error) {
+	stateDir, release, err := guest.PrepareServiceStateDir(stateDir)
+	if err != nil {
+		err = &logSetupError{operation: "could not secure the service state directory", cause: err}
+		_ = h.reportStartupError(serviceLogFailure(err))
+		return logOutput{}, err
+	}
+	defer release()
 	out, err := openLogFile(stateDir, logRotateBytes)
 	if err != nil {
 		_ = h.reportStartupError(serviceLogFailure(err))

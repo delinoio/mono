@@ -76,7 +76,11 @@ func checkWriteWorkspaceAccess(f *os.File) error {
 	if err != nil {
 		return err
 	}
-	sd, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT,
+	return checkWriteWorkspaceHandleAccess(windows.Handle(f.Fd()), user.User.Sid)
+}
+
+func checkWriteWorkspaceHandleAccess(handle windows.Handle, user *windows.SID) error {
+	sd, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return err
@@ -90,7 +94,7 @@ func checkWriteWorkspaceAccess(f *os.File) error {
 	if err != nil {
 		return err
 	}
-	if !owner.Equals(user.User.Sid) || control&windows.SE_DACL_PROTECTED == 0 {
+	if !owner.Equals(user) || control&windows.SE_DACL_PROTECTED == 0 {
 		return errWriteWorkspaceRejected
 	}
 	acl, _, err := sd.DACL()
@@ -110,7 +114,7 @@ func checkWriteWorkspaceAccess(f *os.File) error {
 	)
 	sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 	if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags != inherit ||
-		ace.Mask != fileAllAccess || !sid.Equals(user.User.Sid) {
+		ace.Mask != fileAllAccess || !sid.Equals(user) {
 		return errWriteWorkspaceRejected
 	}
 	return nil

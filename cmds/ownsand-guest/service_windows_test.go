@@ -18,6 +18,8 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
+
+	"github.com/delinoio/mono/cmds/ownsand-guest/guest"
 )
 
 func TestServiceLogSetupFailurePreservesExitCode(t *testing.T) {
@@ -32,7 +34,7 @@ func TestServiceLogSetupFailurePreservesExitCode(t *testing.T) {
 			prepare: func(t *testing.T, state string) {
 				writeFile(t, state, "occupied")
 			},
-			operation: "could not create the service state directory",
+			operation: "could not secure the service state directory",
 			code:      windows.ERROR_PATH_NOT_FOUND,
 		},
 		{
@@ -73,6 +75,36 @@ func TestServiceLogFailureOmitsUnknownCause(t *testing.T) {
 	err := &logSetupError{operation: openGuestLog, cause: errors.New("private state path")}
 	if got := serviceLogFailure(err); got != "could not open guest.log" {
 		t.Fatalf("unexpected diagnostic %q", got)
+	}
+}
+
+func TestOpenServiceLogPreparesWindowsState(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	sentinel := filepath.Join(t.TempDir(), "sentinel")
+	writeFile(t, sentinel, "keep")
+	if err := os.Link(sentinel, filepath.Join(dir, logFile)); err != nil {
+		t.Fatal(err)
+	}
+	h := &serviceHandler{reportStartupError: func(message string) error {
+		t.Errorf("unexpected startup event %q", message)
+		return nil
+	}}
+	out, err := h.openServiceLog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	if _, err := io.WriteString(out.W, "service started\n"); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := guest.New(guest.Config{StateDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	if got := readFile(t, sentinel); got != "keep" {
+		t.Fatalf("sentinel = %q", got)
 	}
 }
 
