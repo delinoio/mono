@@ -6,7 +6,7 @@ SandRun runs GitHub Actions jobs and dev sessions on one shared pool of devices 
 
 [SandCrew](project-sandcrew.md) starts a dev session for each coding agent. A team can share its devices between CI jobs and interactive development. The queue assigns capacity as it becomes available, including on Macs where each device runs at most two macOS guests.
 
-SandRun also lets a coding agent develop across platforms. An agent that works on one machine (for example, Claude Code or OpenAI Codex on a Linux machine) uses the `delino sandrun mcp` MCP server to create a dev session with another guest OS (for example, Windows or macOS), copy its local working tree into the session, run builds and tests there, and download the results. Dev sessions use the same queue and the same devices as the other work.
+SandRun also lets a coding agent develop across platforms. An agent that works on one machine (for example, Claude Code or OpenAI Codex on a Linux machine) uses the `delino mcp` MCP server to create a dev session with another guest OS (for example, Windows or macOS), copy its local working tree into the session, run builds and tests there, and download the results. Dev sessions use the same queue and the same devices as the other work.
 
 SandRun owns GitHub integration, scheduling and priority rules. OwnSand supplies general-purpose sandboxes. SandCrew owns agent sessions and vendor credentials.
 
@@ -27,7 +27,7 @@ Every path below exists. A new path starts as `planned` and changes to an actual
 
 - `servers/sandrun-api/`: Go control plane on Fly.io in Ashburn, served at `https://sandrun.api.delino.io`. It owns the queue, the dispatcher and the GitHub App integration.
 - `apps/console/products/sandrun/`: private React module for [Console](project-console.md) (workspace package `@apps/console`) served at `https://console.delino.io/orgs/{slug}/sandrun`.
-- `cmds/delino/internal/sandruncmd/`, `cmds/delino/internal/mcpserver/` and `cmds/delino/internal/syncpath/`: the `delino sandrun` commands of the [`delino` command](project-delino-cli.md) and the `delino sandrun mcp` MCP server for coding agents.
+- `cmds/delino/internal/sandruncmd/`, `cmds/delino/internal/mcpserver/` and `cmds/delino/internal/syncpath/`: the `delino sandrun` commands of the [`delino` command](project-delino-cli.md) and the `delino mcp` MCP server for coding agents.
 - `protos/delino/sandrun/`: the workspace package `@delino/sandrun-protos` with the Connect RPC schemas in `v1/`, the committed Go bindings and the committed TypeScript bindings.
 - `packages/sandrun-sdk/`: TypeScript SDK (workspace package `sandrun-sdk`).
 - `go/sandrun/`: Go SDK, with the test fake `go/sandrun/sandruntest`. It is under `go/` because external users import it (see the [workflow contract](repository-workflow-contract.md#public-go-packages)).
@@ -39,7 +39,7 @@ The project has one hosted server deployable (the control plane on Fly.io in Ash
 - [servers-sandrun-api-foundation.md](servers-sandrun-api-foundation.md): control plane, queue, dispatcher, GitHub App integration and dev sessions.
 - [protos-sandrun-api-contract.md](protos-sandrun-api-contract.md): Connect RPC services, messages and enums.
 - [apps-sandrun-console-foundation.md](apps-sandrun-console-foundation.md): web console.
-- [cmds-sandrun-cli-foundation.md](cmds-sandrun-cli-foundation.md): `delino sandrun` commands and the `delino sandrun mcp` MCP server.
+- [cmds-sandrun-cli-foundation.md](cmds-sandrun-cli-foundation.md): `delino sandrun` commands and the `delino mcp` MCP server.
 - [packages-sandrun-sdk-foundation.md](packages-sandrun-sdk-foundation.md): TypeScript and Go SDKs.
 
 ## Cross-Domain Invariants
@@ -85,7 +85,7 @@ The project has one hosted server deployable (the control plane on Fly.io in Ash
 - List RPCs follow the [protos contract's enum filter rules](protos-sandrun-api-contract.md#general-rules).
 - Public RPCs are unary or server-streaming, like the [OwnSand transport rule](project-ownsand.md#protocol-and-api), so that browser clients can call them.
 - Dev session commands and file transfers go through `sandrun-api`: the caller calls SandRun RPCs, and `sandrun-api` calls the OwnSand data path with its scoped machine token. Callers of SandRun never get an OwnSand credential and never connect to OwnSand.
-- The `delino sandrun mcp` MCP server is a local stdio process of the [CLI](cmds-sandrun-cli-foundation.md#mcp-server). It is a client of the public RPCs and adds no server endpoint. SandRun has no remote (HTTP) MCP endpoint in this version.
+- The `delino mcp` MCP server is a local stdio process of the [CLI](cmds-sandrun-cli-foundation.md#mcp-server). It is a client of the public RPCs and adds no server endpoint. SandRun has no remote (HTTP) MCP endpoint in this version.
 - Inbound webhooks from GitHub use a plain HTTP `POST` endpoint because GitHub does not call Connect RPC. The webhook endpoint verifies the sender's signature before it reads the payload. The [control plane contract](servers-sandrun-api-foundation.md#webhooks) owns them.
 
 ### Identity and access
@@ -94,7 +94,7 @@ The project has one hosted server deployable (the control plane on Fly.io in Ash
 
 - People authenticate with Logto access tokens according to the [authentication contract](repository-auth-contract.md). The Logto user ID (`sub`) is the user ID in every SandRun table.
 - SandRun projects Accounts membership for locking and cleanup. Its [authorization matrix](servers-sandrun-api-foundation.md#authorization) maps current grants to product permissions.
-- The CLI, the `delino sandrun mcp` MCP server and the SDKs use Logto access tokens or personal API keys.
+- The CLI, the `delino mcp` MCP server and the SDKs use Logto access tokens or personal API keys.
 - **Personal API keys.** A personal API key belongs to one user in one SandRun organization, for coding agents and other programs that cannot sign in with a browser. It authenticates as that user, but only on the RPCs of `DevSessionService`; every other RPC rejects it. It has an optional expiry, and SandRun revokes it when the user leaves or is removed from the organization. The [control plane contract](servers-sandrun-api-foundation.md#personal-api-keys) owns its format, storage and rules.
 - **Creation retries.** Callers can repeat `CreateDevSession` with the same UUID v7 `client_request_id`, runner profile and label to recover the original session. The key belongs to one owner and organization.
 - **Delegated calls.** A Delino service can call the `DevSessionService` RPCs, `OrganizationService.ListOrganizations` and `OrganizationService.GetOrganization` for a user with a Logto machine-to-machine access token with the scope `sandrun:act-for-user` and the user's Logto user ID in the header `Delino-Acting-User`. SandRun authorizes the acting user as if the user called, records the user as the dev session owner, applies the per-user limits and records the user and the calling service in audit events. The token is a Logto access token, so this is no authentication contract exception; the [authentication contract](repository-auth-contract.md#service-to-service-calls) records the scope and its consuming services. The consumers are [SandCrew](project-sandcrew.md) and SandFlow. The [control plane contract](servers-sandrun-api-foundation.md#delegated-authentication) owns the rules.
@@ -147,7 +147,7 @@ Record each decision in the owning domain contract before the implementation tha
 
 - The exact install commands per guest OS of each runner program. The runner implementation records them with the guest OSes on which it verified them ([control plane contract](servers-sandrun-api-foundation.md#runner-installation)).
 - The npm package name and publication workflow of the TypeScript SDK, together with the same open decision of OwnSand.
-- Every new third-party dependency. Each dependency needs owner approval and a [dependency security](repository-dependency-security-contract.md) review in the change that adds it. Recorded owner approval: the official MCP Go SDK `github.com/modelcontextprotocol/go-sdk` for the `delino sandrun mcp` server. Recorded decision: the root `go.mod` pins v1.8.0, the latest stable release when it was added. The change that adds it records the dependency security review (the Go vulnerability database and the GitHub advisories of the module). The module is licensed under MIT and Apache-2.0, and its new indirect modules are licensed under MIT, MIT-0 or BSD-3-Clause.
+- Every new third-party dependency. Each dependency needs owner approval and a [dependency security](repository-dependency-security-contract.md) review in the change that adds it. Recorded owner approval: the official MCP Go SDK `github.com/modelcontextprotocol/go-sdk` for the `delino mcp` server. Recorded decision: the root `go.mod` pins v1.8.0, the latest stable release when it was added. The change that adds it records the dependency security review (the Go vulnerability database and the GitHub advisories of the module). The module is licensed under MIT and Apache-2.0, and its new indirect modules are licensed under MIT, MIT-0 or BSD-3-Clause.
 
 ## Change Policy
 

@@ -86,8 +86,12 @@ func (f *fixture) run(stdin string, args ...string) result {
 
 func (f *fixture) runContext(ctx context.Context, stdin string, args ...string) result {
 	f.t.Helper()
+	return f.runWith(ctx, Run, stdin, args...)
+}
+func (f *fixture) runWith(ctx context.Context, run func(context.Context, Env) int, stdin string, args ...string) result {
+	f.t.Helper()
 	var out, errb bytes.Buffer
-	code := Run(ctx, Env{
+	code := run(ctx, Env{
 		Args: args, Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb,
 		LookupEnv:  func(k string) (string, bool) { v, ok := f.env[k]; return v, ok },
 		Getwd:      func() (string, error) { return f.wd, nil },

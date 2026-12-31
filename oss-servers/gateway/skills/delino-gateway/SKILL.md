@@ -6,7 +6,7 @@ license: Apache-2.0
 
 # Operate a Delino Gateway
 
-A gateway joins several AI accounts of one person behind model aliases. Clients send requests to an alias with a virtual key. You operate the gateway with the `delino-gateway` command or with its MCP server.
+A gateway joins several AI accounts of one person behind model aliases. Clients send requests to an alias with a virtual key. You operate the gateway with the `delino-gateway` command or with the shared `delino mcp` server. Use `search` with `() => tools.map(t => t.name)` to discover the available operations. Invoke the operations below through `execute`, for example `async () => call("gateway_overview")`. Submit a change that needs approval on its own.
 
 ## What always needs the person
 
@@ -26,10 +26,10 @@ A gateway joins several AI accounts of one person behind model aliases. Clients 
 
 1. Check the command with `delino-gateway version`. If it is missing, follow <https://docs.delino.io/guide/gateway/installation> for a self-hosted gateway or <https://docs.delino.io/guide/gateway/cloud> for Gateway Cloud. `delino-gateway init` writes a Docker Compose installation.
 2. Check the login with `delino-gateway whoami`, or `delino-gateway cloud whoami` for Cloud. Without a login, ask the person to run `delino-gateway login EMAIL --save` or `delino-gateway cloud login --save` in their own terminal. With their own Cloud sign-in, the commands and the MCP server also need `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID`, the UUID of their organization, in the environment.
-3. Register the MCP server, and ask the person to restart the client:
+3. Install the Delino CLI from <https://docs.delino.io/guide/getting-started/downloads>, register the MCP server, and ask the person to restart the client:
 
    ```sh
-   delino-gateway mcp install claude-code --allow read
+   delino mcp install claude-code --service gateway --allow read
    ```
 
    Use `codex` or `opencode` for the other clients, and add `--cloud` for Cloud. `--allow configure` adds pools, aliases, prices and configuration. `--allow manage` adds accounts, keys and deletion. Select the lowest level that the work needs, and let the person decide whether to use a higher one.

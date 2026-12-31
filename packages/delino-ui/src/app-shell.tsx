@@ -13,6 +13,8 @@ import {
 } from "react";
 import { Banner, BannerVariant } from "./banner.tsx";
 import {
+  DelinoBrand,
+  type DelinoBrandProps,
   DelinoLogoMark,
   DelinoProduct,
   type DelinoLogoMarkProps,
@@ -31,9 +33,11 @@ import {
 import { Skeleton } from "./skeleton.tsx";
 
 export {
+  DelinoBrand,
   DelinoLogoMark,
   DelinoProduct,
   resolveDelinoProduct,
+  type DelinoBrandProps,
   type DelinoLogoMarkProps,
 };
 
@@ -317,30 +321,6 @@ export function AppTopBar({
       ) : null}
       {right ? <div className="dui-topbar-right">{right}</div> : null}
     </header>
-  );
-}
-
-export interface DelinoBrandProps {
-  /** Product name displayed after "Delino /", for example "Accounts". */
-  product?: string;
-  className?: string;
-}
-
-/** Brand lockup: service or Delino mark, "Delino" wordmark, and optional product label. */
-export function DelinoBrand({ product, className }: DelinoBrandProps) {
-  return (
-    <span className={joinClassName("dui-brand", className)}>
-      <DelinoLogoMark product={product} />
-      <span className="dui-brand-wordmark">Delino</span>
-      {product ? (
-        <>
-          <span className="dui-brand-divider" aria-hidden="true">
-            /
-          </span>
-          <span className="dui-brand-product">{product}</span>
-        </>
-      ) : null}
-    </span>
   );
 }
 
@@ -633,6 +613,42 @@ export function HostLanguageBanner({
       >
         {message}
       </Banner>
+    </div>
+  );
+}
+
+export interface AppMainSkeletonProps {
+  /** Accessible status label announced while the main workspace loads. */
+  label: string;
+  /** Number of summary cards in the placeholder grid. Defaults to `3`. */
+  cards?: number;
+  className?: string;
+}
+
+/**
+ * Main-column loading placeholder for use inside an existing `AppShell` while
+ * organization or workspace context loads.
+ */
+export function AppMainSkeleton({
+  label,
+  cards = 3,
+  className,
+}: AppMainSkeletonProps) {
+  return (
+    <div
+      className={joinClassName("dui-shell-skeleton-main", className)}
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+    >
+      <Skeleton height="28px" width="220px" style={{ maxWidth: "100%" }} />
+      <Skeleton height="16px" width="320px" style={{ maxWidth: "100%" }} />
+      <div className="dui-shell-skeleton-grid">
+        {Array.from({ length: cards }, (_, index) => (
+          <Skeleton key={index} height="96px" />
+        ))}
+      </div>
+      <Skeleton height="180px" />
     </div>
   );
 }

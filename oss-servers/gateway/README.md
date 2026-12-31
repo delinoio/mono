@@ -149,7 +149,7 @@ The command edits only your user-level configuration and keeps the other setting
 
 ## Let an AI agent operate the gateway
 
-`delino-gateway mcp install claude-code` registers an MCP server that shows an AI agent your accounts, usage and problems. Add `--allow manage` to let it connect accounts and issue client keys with your approval. The agent never sees a provider key. See [the command reference](../../cmds/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway).
+`delino mcp install claude-code` registers an MCP server that shows an AI agent your accounts, usage and problems. Add `--allow manage` to let it connect accounts and issue client keys with your approval. The agent never sees a provider key. See [the command reference](../../cmds/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway).
 
 ## Contributing
 

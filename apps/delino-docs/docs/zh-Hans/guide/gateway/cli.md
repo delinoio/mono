@@ -1,6 +1,6 @@
 # 命令参考
 
-`delino-gateway` 将服务器和管理工具集成在一个可执行文件中。`init` 以及 `service.create` 的 `ExpiresAt` 字段在 0.3.0 版本中加入。以下功能需要 0.4.0 或更高版本：`setup`、`whoami`、`logout`，选项 `--save` 和 `--token`，用于价格审核的操作，以及 `CachedUSD`、`CacheWriteUSD`、`Tiers` 和 `Clear` 字段。`actions` 以及用于账号和账号池的操作需要 0.5.0 或更高版本。`account`、`mcp` 和 `skill` 需要 0.6.0 或更高版本。`DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` 需要 0.7.0 或更高版本。
+`delino-gateway` 将服务器和管理工具集成在一个可执行文件中。`init` 以及 `service.create` 的 `ExpiresAt` 字段在 0.3.0 版本中加入。以下功能需要 0.4.0 或更高版本：`setup`、`whoami`、`logout`，选项 `--save` 和 `--token`，用于价格审核的操作，以及 `CachedUSD`、`CacheWriteUSD`、`Tiers` 和 `Clear` 字段。`actions` 以及用于账号和账号池的操作需要 0.5.0 或更高版本。`account`、`skill` 需要 0.6.0 或更高版本。`DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` 需要 0.7.0 或更高版本。
 
 ## 命令
 
@@ -21,8 +21,8 @@
 | `delino-gateway account reconnect <name>`                              | 更换账号的密钥。                                                                                            |
 | `delino-gateway account remove <name>`                                 | 从网关中删除账号。                                                                                          |
 | `delino-gateway account help`                                          | 输出 `account` 命令的所有选项。                                                                             |
-| `delino-gateway mcp [--allow <level>]`                                 | 运行供 AI 智能体使用的 [MCP 服务器](/zh-Hans/guide/gateway/ai-agents)。                                     |
-| `delino-gateway mcp install <client>`                                  | 在 Claude Code、Codex 或 OpenCode 中注册 MCP 服务器。                                                       |
+| `delino mcp [--allow <level>]`                                         | 运行供 AI 智能体使用的 [MCP 服务器](/zh-Hans/guide/gateway/ai-agents)。                                     |
+| `delino mcp install <client>`                                          | 在 Claude Code、Codex 或 OpenCode 中注册 MCP 服务器。                                                       |
 | `delino-gateway skill`                                                 | 输出[智能体技能](/zh-Hans/guide/gateway/ai-agents#skill)。                                                  |
 | `delino-gateway skill install <client>`                                | 为一个客户端安装智能体技能。                                                                                |
 | `delino-gateway cloud login`                                           | 登录 [Gateway Cloud](/zh-Hans/guide/gateway/cloud) 并输出访问令牌。                                         |
@@ -40,7 +40,7 @@
 
 在命令后加上 `-h`、`--help` 或 `--version` 只会输出帮助信息或版本号，不会执行该命令。
 
-`<client>` 为 `claude-code`、`codex` 或 `opencode`。对于 Gateway Cloud，请在 `setup`、`account`、`mcp` 和 `mcp install` 中添加 `--cloud`。
+`<client>` 为 `claude-code`、`codex` 或 `opencode`。对于 Gateway Cloud，请在 `setup`、`account`、`delino mcp` 和 `delino mcp install` 中添加 `--cloud`。
 
 ## 选项
 
@@ -49,9 +49,9 @@
 | `--input <file>`   | `{}`                                                                       | 包含一个 JSON 对象的文件，大小上限为 64 MiB。使用 `-` 从标准输入读取。仅适用于 `rpc`、`cloud rpc` 和 `cloud publish`。网关还会限制承载它的[请求](#api)的大小。 |
 | `--save`           | 关闭                                                                       | 保存登录信息。仅适用于 `login` 和 `cloud login`。                                                                                                              |
 | `--token`          | 关闭                                                                       | 从标准输入读取服务账号的令牌。仅适用于 `login` 和 `cloud login`，且须与 `--save` 一起使用。                                                                    |
-| `--cloud`          | 关闭                                                                       | 使用 Gateway Cloud 及其登录信息。仅适用于 `setup`、`account`、`mcp` 和 `mcp install`。                                                                         |
-| `--dry-run`        | 关闭                                                                       | 显示更改，但不写入任何内容。仅适用于 `init`、`setup`、`mcp install` 和 `skill install`。                                                                       |
-| `--undo`           | 关闭                                                                       | 恢复以前的状态。仅适用于 `setup`、`mcp install` 和 `skill install`。                                                                                           |
+| `--cloud`          | 关闭                                                                       | 使用 Gateway Cloud 及其登录信息。仅适用于 `setup`、`account`、`delino mcp` 和 `delino mcp install`。                                                           |
+| `--dry-run`        | 关闭                                                                       | 显示更改，但不写入任何内容。仅适用于 `init`、`setup`、`delino mcp install` 和 `skill install`。                                                                |
+| `--undo`           | 关闭                                                                       | 恢复以前的状态。仅适用于 `setup`、`delino mcp install` 和 `skill install`。                                                                                    |
 | `--json`           | 关闭                                                                       | 以 JSON 格式输出结果和错误信息。                                                                                                                               |
 | `--url <url>`      | `DELINO_GATEWAY_URL`、已保存登录信息中的服务器，或 `http://127.0.0.1:8080` | 网关地址。对于 `cloud` 命令以及使用 `--cloud` 时，默认值为 `https://gateway.api.delino.io`。                                                                   |
 | `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`，或已保存登录信息中的工作区                     | 执行操作的工作区。`cloud` 命令不使用该变量。                                                                                                                   |
@@ -60,20 +60,20 @@
 
 ## 环境变量
 
-| 变量                                   | 含义                                                                                                                        |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `DELINO_GATEWAY_URL`                   | `login`、`rpc` 及其他管理命令使用的自有安装实例地址。                                                                       |
-| `DELINO_GATEWAY_TOKEN`                 | `rpc`、`actions`、`account`、`mcp` 等命令使用的个人会话或服务账号令牌。如果未设置，则使用[已保存的登录信息](#saved-login)。 |
-| `DELINO_GATEWAY_WORKSPACE`             | 上述命令使用的工作区 ID。                                                                                                   |
-| `DELINO_GATEWAY_PASSWORD`              | `bootstrap` 和 `login` 使用的密码。如果未设置，请通过管道传入密码。                                                         |
-| `DELINO_GATEWAY_KEY`                   | 用于 `setup` 的虚拟密钥。                                                                                                   |
-| `DELINO_GATEWAY_PROVIDER_KEY`          | 用于 `account connect` 和 `account reconnect` 的提供商密钥。                                                                |
-| `DELINO_GATEWAY_CLOUD_TOKEN`           | `cloud` 命令和 `--cloud` 使用的访问令牌或服务令牌。                                                                         |
-| `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` | 您在 Gateway Cloud 中的组织 ID。CLI 在向 Gateway Cloud 发送请求时会附带该 ID。                                              |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT`        | `cloud login` 使用的登录端点。                                                                                              |
-| `DELINO_GATEWAY_LOGTO_APP_ID`          | `cloud login` 使用的应用 ID。                                                                                               |
-| `DELINO_GATEWAY_LOGIN_STORE`           | `keychain`（默认值）或 `file`。[登录信息的保存位置](#saved-login)。                                                         |
-| `NO_COLOR`                             | 设置为任意值即可关闭错误信息的彩色显示。                                                                                    |
+| 变量                                   | 含义                                                                                                                               |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_URL`                   | `login`、`rpc` 及其他管理命令使用的自有安装实例地址。                                                                              |
+| `DELINO_GATEWAY_TOKEN`                 | `rpc`、`actions`、`account`、`delino mcp` 等命令使用的个人会话或服务账号令牌。如果未设置，则使用[已保存的登录信息](#saved-login)。 |
+| `DELINO_GATEWAY_WORKSPACE`             | 上述命令使用的工作区 ID。                                                                                                          |
+| `DELINO_GATEWAY_PASSWORD`              | `bootstrap` 和 `login` 使用的密码。如果未设置，请通过管道传入密码。                                                                |
+| `DELINO_GATEWAY_KEY`                   | 用于 `setup` 的虚拟密钥。                                                                                                          |
+| `DELINO_GATEWAY_PROVIDER_KEY`          | 用于 `account connect` 和 `account reconnect` 的提供商密钥。                                                                       |
+| `DELINO_GATEWAY_CLOUD_TOKEN`           | `cloud` 命令和 `--cloud` 使用的访问令牌或服务令牌。                                                                                |
+| `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` | 您在 Gateway Cloud 中的组织 ID。CLI 在向 Gateway Cloud 发送请求时会附带该 ID。                                                     |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT`        | `cloud login` 使用的登录端点。                                                                                                     |
+| `DELINO_GATEWAY_LOGTO_APP_ID`          | `cloud login` 使用的应用 ID。                                                                                                      |
+| `DELINO_GATEWAY_LOGIN_STORE`           | `keychain`（默认值）或 `file`。[登录信息的保存位置](#saved-login)。                                                                |
+| `NO_COLOR`                             | 设置为任意值即可关闭错误信息的彩色显示。                                                                                           |
 
 命令不会在终端中提示您输入密码。只有使用 `--save` 时才会保存登录信息。
 

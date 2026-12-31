@@ -91,7 +91,7 @@ export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
 
 - `delino-gateway account connect <service> --name <name> --pool <pool> --cloud` 用于连接[您自己的订阅](/zh-Hans/guide/gateway/account-pools)。
 - `delino-gateway setup <client> --model <alias> --issue-key --cloud` 用于配置 [Claude Code、Codex 或 OpenCode](/zh-Hans/guide/gateway/applications#coding-agents)。
-- `delino-gateway mcp install <client> --cloud` 让 [AI 智能体](/zh-Hans/guide/gateway/ai-agents)运维您的工作区。
+- `delino mcp install <client> --cloud` 让 [AI 智能体](/zh-Hans/guide/gateway/ai-agents)运维您的工作区。
 
 CLI 执行 `cloud` 命令时不使用 `DELINO_GATEWAY_WORKSPACE`、`DELINO_GATEWAY_TOKEN` 或 `DELINO_GATEWAY_URL`。请使用 `--workspace` 指定工作区，或使用已保存的登录信息中的工作区。
 
@@ -126,7 +126,7 @@ jq -n --arg scope "$workspace" --arg expires "$expires" \
 - 如果程序在计算机上有自己的用户账号，也可以使用 `delino-gateway cloud login --token --save` [保存令牌](/zh-Hans/guide/gateway/cli#saved-login)。
 - `Scope` 是团队或工作区的 ID。`ExpiresAt` 为可选项，到期时间最晚为 365 天后。
 - `Permissions` 可以包含 `view`、`use`、`manage` 和 `manage_keys`。连接账号或更改账号池的程序需要 `manage_keys`。要检查新账号并显示其状态，还需要 `view`。要签发虚拟密钥，则需要 `manage` 和 `use`。
-- 令牌适用于 `cloud rpc`，也适用于带有 `--cloud` 选项的 `account`、`setup` 和 `mcp` 命令。它不能用于执行推理、更改 Hybrid 的安装实例，也不能用于创建团队、工作区或其他服务令牌。
+- 令牌适用于 `cloud rpc`，也适用于带有 `--cloud` 选项的 `account`、`setup` 和 `delino mcp` 命令。它不能用于执行推理、更改 Hybrid 的安装实例，也不能用于创建团队、工作区或其他服务令牌。
 - `identity.list` 会在 `Services` 中显示活跃的服务账号。要吊销某个账号，请使用 `service.revoke` 并指定该账号的 `ID`。该账号为自己签发的虚拟密钥也会同时失效。
 
 ## 使用 Hybrid 管理您的安装实例 {#hybrid}

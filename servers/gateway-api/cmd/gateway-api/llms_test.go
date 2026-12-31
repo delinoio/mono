@@ -21,7 +21,7 @@ func TestLLMsTextNeedsNoSignIn(t *testing.T) {
 	defer res.Body.Close()
 	want := httptest.NewRecorder()
 	gateway.LLMsText(want, r)
-	if res.StatusCode != http.StatusOK || !strings.Contains(w.Body.String(), "delino-gateway mcp") || !bytes.Equal(w.Body.Bytes(), want.Body.Bytes()) || res.Header.Get("Content-Type") != "text/plain; charset=utf-8" {
+	if res.StatusCode != http.StatusOK || !strings.Contains(w.Body.String(), "delino mcp") || !bytes.Equal(w.Body.Bytes(), want.Body.Bytes()) || res.Header.Get("Content-Type") != "text/plain; charset=utf-8" {
 		t.Fatalf("unexpected llms.txt response %d, headers %v, body %q", res.StatusCode, res.Header, w.Body)
 	}
 	if res.Header.Get("Content-Security-Policy") != "sandbox" || res.Header.Get("X-Content-Type-Options") != "nosniff" {

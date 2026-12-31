@@ -7,6 +7,7 @@ import {
 } from "@delino/sandcrew-protos/v1/organization_pb";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  AppMainSkeleton,
   AppShell,
   AppSidebar,
   AppSidebarContextHeader,
@@ -18,8 +19,8 @@ import {
 } from "delino-ui/app-shell";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { ChatIcon, SecurityIcon, SettingsIcon } from "delino-ui/icons";
 import { Select, SelectOption } from "delino-ui/select";
-import { Skeleton } from "delino-ui/skeleton";
 import {
   createContext,
   type ReactNode,
@@ -162,45 +163,30 @@ const SECTIONS: {
 ];
 
 function NavIcon({ id }: { id: OrgRouteId }) {
-  const props = {
-    viewBox: "0 0 20 20",
-    width: 18,
-    height: 18,
-    fill: "none",
-    stroke: "currentColor",
-    strokeWidth: 1.65,
-    strokeLinecap: "round" as const,
-    strokeLinejoin: "round" as const,
-    "aria-hidden": true as const,
-  };
   switch (id) {
     case RouteId.SessionList:
-      return (
-        <svg {...props}>
-          <path d="M3.5 5A2 2 0 0 1 5.5 3h9a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2H8l-3.5 3v-3h-1a2 2 0 0 1-2-2V5Z" />
-        </svg>
-      );
+      return <ChatIcon />;
     case RouteId.SessionNew:
       return (
-        <svg {...props}>
+        <svg
+          viewBox="0 0 20 20"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.65"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
           <circle cx="10" cy="10" r="7" />
           <path d="M10 6.8v6.4M6.8 10h6.4" />
         </svg>
       );
     case RouteId.SettingsOrg:
-      return (
-        <svg {...props}>
-          <path d="M10 2.8 16 5.2v4.6c0 3.6-2.4 6.1-6 7.4-3.6-1.3-6-3.8-6-7.4V5.2L10 2.8z" />
-          <path d="m7.5 10.2 1.8 1.8 3.3-3.5" />
-        </svg>
-      );
+      return <SecurityIcon />;
     default:
-      return (
-        <svg {...props}>
-          <circle cx="10" cy="10" r="2.5" />
-          <path d="M10 3.2v1.6M10 15.2v1.6M3.2 10h1.6M15.2 10h1.6M5.2 5.2l1.1 1.1M13.7 13.7l1.1 1.1M14.8 5.2l-1.1 1.1M6.3 13.7l-1.1 1.1" />
-        </svg>
-      );
+      return <SettingsIcon />;
   }
 }
 
@@ -587,23 +573,7 @@ export function OrgShell({
       <ErrorNotice error={orgs.error} onRetry={() => void orgs.refetch()} />
     );
   } else if (value === undefined) {
-    body = (
-      <div
-        className="dui-shell-skeleton-main"
-        role="status"
-        aria-busy="true"
-        aria-label={t("shell.loadingOrganization")}
-      >
-        <Skeleton height="28px" width="220px" style={{ maxWidth: "100%" }} />
-        <Skeleton height="16px" width="320px" style={{ maxWidth: "100%" }} />
-        <div className="dui-shell-skeleton-grid">
-          <Skeleton height="96px" />
-          <Skeleton height="96px" />
-          <Skeleton height="96px" />
-        </div>
-        <Skeleton height="180px" />
-      </div>
-    );
+    body = <AppMainSkeleton label={t("shell.loadingOrganization")} />;
   } else {
     const allowed =
       route.id !== RouteId.SettingsOrg || canManageOrganization(value.role);

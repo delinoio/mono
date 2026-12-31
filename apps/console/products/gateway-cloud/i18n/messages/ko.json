@@ -48,6 +48,7 @@
   "cloud.installationId": "설치 환경 ID",
   "cloud.activePolicy": "활성 정책",
   "cloud.noneReported": "보고된 항목 없음",
+  "cloud.unsupportedDate": "지원하지 않는 날짜",
   "cloud.leaseExpires": "리스 만료",
   "cloud.lastSync": "마지막 동기화",
   "cloud.heldEvents": "보류된 이벤트",

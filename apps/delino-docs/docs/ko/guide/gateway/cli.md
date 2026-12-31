@@ -1,6 +1,6 @@
 # 명령어 참조
 
-`delino-gateway`는 하나의 실행 파일로 서버와 관리 도구 역할을 모두 합니다. `init`과 `service.create`의 `ExpiresAt` 필드는 0.3.0 버전에서 추가되었습니다. `setup`, `whoami`, `logout` 명령어, `--save`와 `--token` 옵션, 가격 검토 작업, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Clear` 필드를 사용하려면 0.4.0 이상 버전이 필요합니다. `actions` 명령어와 계정·풀 작업을 사용하려면 0.5.0 이상 버전이 필요합니다. `account`, `mcp`, `skill` 명령어를 사용하려면 0.6.0 이상 버전이 필요합니다. `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID`를 사용하려면 0.7.0 이상 버전이 필요합니다.
+`delino-gateway`는 하나의 실행 파일로 서버와 관리 도구 역할을 모두 합니다. `init`과 `service.create`의 `ExpiresAt` 필드는 0.3.0 버전에서 추가되었습니다. `setup`, `whoami`, `logout` 명령어, `--save`와 `--token` 옵션, 가격 검토 작업, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Clear` 필드를 사용하려면 0.4.0 이상 버전이 필요합니다. `actions` 명령어와 계정·풀 작업을 사용하려면 0.5.0 이상 버전이 필요합니다. `account`, `skill` 명령어를 사용하려면 0.6.0 이상 버전이 필요합니다. `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID`를 사용하려면 0.7.0 이상 버전이 필요합니다.
 
 ## 명령어
 
@@ -21,8 +21,8 @@
 | `delino-gateway account reconnect <name>`                              | 계정의 키를 교체합니다.                                                                                          |
 | `delino-gateway account remove <name>`                                 | 게이트웨이에서 계정을 삭제합니다.                                                                                |
 | `delino-gateway account help`                                          | `account` 명령어의 모든 옵션을 출력합니다.                                                                       |
-| `delino-gateway mcp [--allow <level>]`                                 | AI 에이전트용 [MCP 서버](/ko/guide/gateway/ai-agents)를 실행합니다.                                              |
-| `delino-gateway mcp install <client>`                                  | Claude Code, Codex 또는 OpenCode에 MCP 서버를 등록합니다.                                                        |
+| `delino mcp [--allow <level>]`                                         | AI 에이전트용 [MCP 서버](/ko/guide/gateway/ai-agents)를 실행합니다.                                              |
+| `delino mcp install <client>`                                          | Claude Code, Codex 또는 OpenCode에 MCP 서버를 등록합니다.                                                        |
 | `delino-gateway skill`                                                 | [에이전트 스킬](/ko/guide/gateway/ai-agents#skill)을 출력합니다.                                                 |
 | `delino-gateway skill install <client>`                                | 클라이언트 하나에 에이전트 스킬을 설치합니다.                                                                    |
 | `delino-gateway cloud login`                                           | [Gateway Cloud](/ko/guide/gateway/cloud)에 로그인하고 액세스 토큰을 출력합니다.                                  |
@@ -40,7 +40,7 @@
 
 명령어 뒤에 `-h`, `--help` 또는 `--version`을 붙이면 도움말이나 버전만 출력하고 명령어는 실행하지 않습니다.
 
-`<client>`는 `claude-code`, `codex` 또는 `opencode`입니다. Gateway Cloud에서는 `setup`, `account`, `mcp`, `mcp install`에 `--cloud`를 추가하세요.
+`<client>`는 `claude-code`, `codex` 또는 `opencode`입니다. Gateway Cloud에서는 `setup`, `account`, `delino mcp`, `delino mcp install`에 `--cloud`를 추가하세요.
 
 ## 옵션
 
@@ -49,9 +49,9 @@
 | `--input <file>`   | `{}`                                                                         | 최대 64 MiB 크기의 JSON 객체 하나가 담긴 파일입니다. `-`를 지정하면 표준 입력에서 읽습니다. `rpc`, `cloud rpc`, `cloud publish`에서만 사용할 수 있습니다. 게이트웨이는 이 파일을 전달하는 [요청](#api)의 크기도 제한합니다. |
 | `--save`           | 꺼짐                                                                         | 로그인 정보를 저장합니다. `login`과 `cloud login`에서만 사용할 수 있습니다.                                                                                                                                                 |
 | `--token`          | 꺼짐                                                                         | 표준 입력에서 서비스 계정 토큰을 읽습니다. `login`과 `cloud login`에서 `--save`와 함께만 사용할 수 있습니다.                                                                                                                |
-| `--cloud`          | 꺼짐                                                                         | Gateway Cloud와 해당 로그인 정보를 사용합니다. `setup`, `account`, `mcp`, `mcp install`에서만 사용할 수 있습니다.                                                                                                           |
-| `--dry-run`        | 꺼짐                                                                         | 변경 내용을 표시만 하고 아무것도 쓰지 않습니다. `init`, `setup`, `mcp install`, `skill install`에서만 사용할 수 있습니다.                                                                                                   |
-| `--undo`           | 꺼짐                                                                         | 이전 상태를 복원합니다. `setup`, `mcp install`, `skill install`에서만 사용할 수 있습니다.                                                                                                                                   |
+| `--cloud`          | 꺼짐                                                                         | Gateway Cloud와 해당 로그인 정보를 사용합니다. `setup`, `account`, `delino mcp`, `delino mcp install`에서만 사용할 수 있습니다.                                                                                             |
+| `--dry-run`        | 꺼짐                                                                         | 변경 내용을 표시만 하고 아무것도 쓰지 않습니다. `init`, `setup`, `delino mcp install`, `skill install`에서만 사용할 수 있습니다.                                                                                            |
+| `--undo`           | 꺼짐                                                                         | 이전 상태를 복원합니다. `setup`, `delino mcp install`, `skill install`에서만 사용할 수 있습니다.                                                                                                                            |
 | `--json`           | 꺼짐                                                                         | 결과와 오류를 JSON으로 출력합니다.                                                                                                                                                                                          |
 | `--url <url>`      | `DELINO_GATEWAY_URL`, 저장된 로그인 정보의 서버 또는 `http://127.0.0.1:8080` | 게이트웨이 주소입니다. `cloud` 명령어와 `--cloud`를 사용할 때의 기본값은 `https://gateway.api.delino.io`입니다.                                                                                                             |
 | `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE` 또는 저장된 로그인 정보의 워크스페이스            | 작업을 실행할 워크스페이스입니다. `cloud` 명령어는 이 변수를 사용하지 않습니다.                                                                                                                                             |
@@ -60,20 +60,20 @@
 
 ## 환경 변수
 
-| 변수                                   | 설명                                                                                                                                                              |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DELINO_GATEWAY_URL`                   | `login`, `rpc`와 그 밖의 관리 명령어에 사용할 자체 설치 환경의 주소입니다.                                                                                        |
-| `DELINO_GATEWAY_TOKEN`                 | `rpc`, `actions`, `account`, `mcp` 같은 명령어에 사용할 개인 세션 또는 서비스 계정의 토큰입니다. 설정하지 않으면 [저장된 로그인 정보](#saved-login)를 사용합니다. |
-| `DELINO_GATEWAY_WORKSPACE`             | 이 명령어들에 사용할 워크스페이스 ID입니다.                                                                                                                       |
-| `DELINO_GATEWAY_PASSWORD`              | `bootstrap`과 `login`에 사용할 비밀번호입니다. 설정하지 않으면 파이프로 비밀번호를 전달하세요.                                                                    |
-| `DELINO_GATEWAY_KEY`                   | `setup`에 사용할 가상 키입니다.                                                                                                                                   |
-| `DELINO_GATEWAY_PROVIDER_KEY`          | `account connect`와 `account reconnect`에 사용할 제공업체 키입니다.                                                                                               |
-| `DELINO_GATEWAY_CLOUD_TOKEN`           | `cloud` 명령어와 `--cloud`에 사용할 액세스 토큰 또는 서비스 토큰입니다.                                                                                           |
-| `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` | Gateway Cloud에서 사용하는 조직의 ID입니다. CLI는 Gateway Cloud에 보내는 요청에 이 ID를 포함합니다.                                                               |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT`        | `cloud login`에 사용할 로그인 엔드포인트입니다.                                                                                                                   |
-| `DELINO_GATEWAY_LOGTO_APP_ID`          | `cloud login`에 사용할 애플리케이션 ID입니다.                                                                                                                     |
-| `DELINO_GATEWAY_LOGIN_STORE`           | `keychain`(기본값) 또는 `file`입니다. [로그인 정보](#saved-login)를 저장할 위치입니다.                                                                            |
-| `NO_COLOR`                             | 아무 값이나 지정하면 오류 메시지의 색상이 꺼집니다.                                                                                                               |
+| 변수                                   | 설명                                                                                                                                                                     |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DELINO_GATEWAY_URL`                   | `login`, `rpc`와 그 밖의 관리 명령어에 사용할 자체 설치 환경의 주소입니다.                                                                                               |
+| `DELINO_GATEWAY_TOKEN`                 | `rpc`, `actions`, `account`, `delino mcp` 같은 명령어에 사용할 개인 세션 또는 서비스 계정의 토큰입니다. 설정하지 않으면 [저장된 로그인 정보](#saved-login)를 사용합니다. |
+| `DELINO_GATEWAY_WORKSPACE`             | 이 명령어들에 사용할 워크스페이스 ID입니다.                                                                                                                              |
+| `DELINO_GATEWAY_PASSWORD`              | `bootstrap`과 `login`에 사용할 비밀번호입니다. 설정하지 않으면 파이프로 비밀번호를 전달하세요.                                                                           |
+| `DELINO_GATEWAY_KEY`                   | `setup`에 사용할 가상 키입니다.                                                                                                                                          |
+| `DELINO_GATEWAY_PROVIDER_KEY`          | `account connect`와 `account reconnect`에 사용할 제공업체 키입니다.                                                                                                      |
+| `DELINO_GATEWAY_CLOUD_TOKEN`           | `cloud` 명령어와 `--cloud`에 사용할 액세스 토큰 또는 서비스 토큰입니다.                                                                                                  |
+| `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` | Gateway Cloud에서 사용하는 조직의 ID입니다. CLI는 Gateway Cloud에 보내는 요청에 이 ID를 포함합니다.                                                                      |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT`        | `cloud login`에 사용할 로그인 엔드포인트입니다.                                                                                                                          |
+| `DELINO_GATEWAY_LOGTO_APP_ID`          | `cloud login`에 사용할 애플리케이션 ID입니다.                                                                                                                            |
+| `DELINO_GATEWAY_LOGIN_STORE`           | `keychain`(기본값) 또는 `file`입니다. [로그인 정보](#saved-login)를 저장할 위치입니다.                                                                                   |
+| `NO_COLOR`                             | 아무 값이나 지정하면 오류 메시지의 색상이 꺼집니다.                                                                                                                      |
 
 명령어는 터미널에서 비밀번호 입력을 요청하지 않습니다. `--save`를 지정한 경우에만 로그인 정보를 저장합니다.
 

@@ -90,3 +90,36 @@ export function Skeleton({
     />
   );
 }
+
+export interface ListSkeletonProps {
+  /** Accessible status label announced while the list loads. */
+  label: string;
+  /** Number of placeholder rows. Defaults to `3`. */
+  rows?: number;
+  /** CSS height of each placeholder row. Defaults to `56px`. */
+  rowHeight?: string;
+  className?: string;
+}
+
+/** Vertical stack of `Skeleton` rows for loading list views. */
+export function ListSkeleton({
+  label,
+  rows = 3,
+  rowHeight = "56px",
+  className,
+}: ListSkeletonProps) {
+  return (
+    <div
+      className={
+        className ? `dui-list-skeleton ${className}` : "dui-list-skeleton"
+      }
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+    >
+      {Array.from({ length: rows }, (_, index) => (
+        <Skeleton key={index} height={rowHeight} />
+      ))}
+    </div>
+  );
+}

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
 import { Button, type ButtonProps, ButtonVariant } from "delino-ui/button";
+import { DetailItem } from "delino-ui/detail-list";
+import { EmptyState } from "delino-ui/empty-state";
+import { PageHeader as DelinoPageHeader } from "delino-ui/page-header";
 import {
   AlertDialog,
   AlertDialogActions,
@@ -17,7 +20,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "delino-ui/dialog";
-import { Skeleton } from "delino-ui/skeleton";
+import { ListSkeleton } from "delino-ui/skeleton";
 import {
   type FormEvent,
   type ReactNode,
@@ -45,13 +48,12 @@ export function PageHeader({
   action?: ReactNode;
 }) {
   return (
-    <header className="page-header">
-      <div>
-        <h1 tabIndex={-1}>{title}</h1>
-        {description ? <p className="muted">{description}</p> : null}
-      </div>
-      {action ? <div className="page-header-action">{action}</div> : null}
-    </header>
+    <DelinoPageHeader
+      className="page-header"
+      title={title}
+      description={description}
+      action={action}
+    />
   );
 }
 
@@ -59,15 +61,7 @@ export function PageHeader({
 export function Loading({ label }: { label?: string }) {
   const { t } = useI18n();
   return (
-    <div
-      className="loading"
-      role="status"
-      aria-label={label ?? t("common.loading")}
-    >
-      <Skeleton height="56px" />
-      <Skeleton height="56px" />
-      <Skeleton height="56px" />
-    </div>
+    <ListSkeleton className="loading" label={label ?? t("common.loading")} />
   );
 }
 
@@ -324,12 +318,7 @@ export function Empty({
   title: string;
   children?: ReactNode;
 }) {
-  return (
-    <div className="empty">
-      <p className="empty-title">{title}</p>
-      {children ? <p className="muted">{children}</p> : null}
-    </div>
-  );
+  return <EmptyState className="empty" title={title} description={children} />;
 }
 
 /**
@@ -511,7 +500,7 @@ export function FormDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className={wide ? "dialog-wide" : undefined}>
+      <DialogContent wide={wide} className={wide ? "dialog-wide" : undefined}>
         <DialogTitle>{title}</DialogTitle>
         {description ? (
           <DialogDescription>{description}</DialogDescription>
@@ -542,9 +531,8 @@ export function Detail({
   children: ReactNode;
 }) {
   return (
-    <div className="detail">
-      <dt>{term}</dt>
-      <dd>{children}</dd>
-    </div>
+    <DetailItem className="detail" term={term}>
+      {children}
+    </DetailItem>
   );
 }

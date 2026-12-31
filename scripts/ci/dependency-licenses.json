@@ -76,6 +76,18 @@
     },
     {
       "ecosystem": "go",
+      "package": "github.com/go-quickjs/go-intl",
+      "licenses": ["LicenseRef-783cc337dd2c8bec"],
+      "reason": "Unicode-3.0 covers both the module and its CLDR, Unicode and ICU data and adapted code. The license file includes a separate attribution for Unicode, Inc."
+    },
+    {
+      "ecosystem": "go",
+      "package": "github.com/go-quickjs/go-quickjs",
+      "licenses": ["LicenseRef-ebda39bd6afb0269"],
+      "reason": "The linked internal/fdlibm license file combines the Sun permission notice, V8 BSD-3-Clause terms and Arm MIT terms. The CLI distributes this file with its third-party notices."
+    },
+    {
+      "ecosystem": "go",
       "package": "github.com/klauspost/compress",
       "licenses": ["LicenseRef-0d9e582ee4bff57b"],
       "reason": "Reviewed text: BSD-3-Clause, with Apache-2.0, MIT and BSD-3-Clause for the listed directories."

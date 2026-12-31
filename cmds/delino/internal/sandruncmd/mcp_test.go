@@ -5,6 +5,7 @@ package sandruncmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -108,7 +109,7 @@ func TestMCPShutdownStoresTheRefreshedSignIn(t *testing.T) {
 	l.Hold(func(string) { close(started); <-release })
 	ctx, cs, exit := startMCPCommandExit(t, f)
 	go func() {
-		_, _ = cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_sessions", Arguments: map[string]any{}})
+		_, _ = cs.CallTool(ctx, operationParams("list_sessions", map[string]any{}))
 	}()
 	select {
 	case <-started:
@@ -146,7 +147,7 @@ func TestMCPCommandPicksUpLoginAfterStart(t *testing.T) {
 	var calls sync.WaitGroup
 	for range 4 {
 		calls.Go(func() {
-			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_sessions", Arguments: map[string]any{}})
+			res, err := cs.CallTool(ctx, operationParams("list_sessions", map[string]any{}))
 			if err != nil {
 				t.Errorf("call list_sessions after login: %v", err)
 			} else if res.IsError {
@@ -190,7 +191,7 @@ func TestMCPCommandAPIKeyTakesPrecedenceOverLogtoSession(t *testing.T) {
 // the fake endpoint saw for this call, before the caller changes the fixture.
 func checkMCPListSessions(t *testing.T, ctx context.Context, cs *mcp.ClientSession, f *fixture, want sandruntest.CredentialKind) {
 	t.Helper()
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_sessions", Arguments: map[string]any{}})
+	res, err := cs.CallTool(ctx, operationParams("list_sessions", map[string]any{}))
 	if err != nil {
 		t.Fatalf("call list_sessions: %v", err)
 	}
@@ -220,7 +221,7 @@ func startMCPCommand(t *testing.T, f *fixture) (context.Context, *mcp.ClientSess
 	return ctx, cs
 }
 
-// mcpExit reports how a delino sandrun mcp command that a test started ended.
+// mcpExit reports how a delino mcp command that a test started ended.
 type mcpExit struct {
 	// done closes when the command returned.
 	done chan struct{}
@@ -228,7 +229,7 @@ type mcpExit struct {
 	code int
 }
 
-// startMCPCommandExit starts delino sandrun mcp like startMCPCommand and also returns
+// startMCPCommandExit starts delino mcp like startMCPCommand and also returns
 // the exit report, for tests that end the client session and observe the exit.
 func startMCPCommandExit(t *testing.T, f *fixture) (context.Context, *mcp.ClientSession, *mcpExit) {
 	t.Helper()
@@ -245,20 +246,20 @@ func startMCPCommandExit(t *testing.T, f *fixture) (context.Context, *mcp.Client
 		select {
 		case <-exit.done:
 			if exit.code != 0 {
-				t.Fatalf("delino sandrun mcp exited %d: %s", exit.code, errb.String())
+				t.Fatalf("delino mcp exited %d: %s", exit.code, errb.String())
 			}
 		case <-time.After(5 * time.Second):
-			t.Fatal("delino sandrun mcp did not stop")
+			t.Fatal("delino mcp did not stop")
 		}
 		if out.Len() != 0 {
-			t.Fatalf("delino sandrun mcp wrote to standard output: %q", out.String())
+			t.Fatalf("delino mcp wrote to standard output: %q", out.String())
 		}
-		if !strings.Contains(errb.String(), "delino sandrun mcp serves") {
+		if !strings.Contains(errb.String(), "delino mcp serves") {
 			t.Fatalf("logs = %q", errb.String())
 		}
 	})
 	go func() {
-		exit.code = Run(ctx, Env{
+		exit.code = RunMCP(ctx, Env{
 			Args: []string{"mcp", "--org", f.org, "--pass-env", "NPM_TOKEN"}, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb,
 			LookupEnv:  func(k string) (string, bool) { v, ok := f.env[k]; return v, ok },
 			HTTPClient: f.httpClient,
@@ -285,7 +286,7 @@ func checkMCPCommandUnauthenticated(t *testing.T, ctx context.Context, cs *mcp.C
 
 func mcpCommandToolError(t *testing.T, ctx context.Context, cs *mcp.ClientSession, name string, args map[string]any) string {
 	t.Helper()
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+	res, err := cs.CallTool(ctx, operationParams(name, args))
 	if err != nil {
 		t.Fatalf("call %s: %v", name, err)
 	}
@@ -299,7 +300,7 @@ func mcpCommandToolError(t *testing.T, ctx context.Context, cs *mcp.ClientSessio
 	return text.Text
 }
 
-// TestMCPOutputFlag checks that delino sandrun mcp does not offer JSON output in its
+// TestMCPOutputFlag checks that delino mcp does not offer JSON output in its
 // help, rejects an effective JSON format before it serves, and keeps accepting
 // the text spellings.
 func TestMCPOutputFlag(t *testing.T) {
@@ -308,11 +309,11 @@ func TestMCPOutputFlag(t *testing.T) {
 
 	for _, flagName := range []string{"-h", "--help"} {
 		t.Run("help "+flagName, func(t *testing.T) {
-			r := f.run("", "mcp", flagName)
+			r := f.runMCP("", "mcp", flagName)
 			if r.code != ExitOK || r.stderr != "" {
 				t.Fatalf("exit = %d, stderr = %q, want exit %d and empty stderr", r.code, r.stderr, ExitOK)
 			}
-			if !strings.HasPrefix(r.stdout, "Usage: delino sandrun mcp [flags]\n") {
+			if !strings.HasPrefix(r.stdout, "Usage: delino mcp [flags]\n") {
 				t.Errorf("stdout = %q, want the mcp usage", r.stdout)
 			}
 			if strings.Contains(r.stdout, "text or json") {
@@ -331,7 +332,7 @@ func TestMCPOutputFlag(t *testing.T) {
 		{"mcp", "--help"},
 	} {
 		t.Run("help default "+strings.Join(args, " "), func(t *testing.T) {
-			r := f.run("", args...)
+			r := f.runMCP("", args...)
 			if r.code != ExitOK || r.stderr != "" {
 				t.Fatalf("exit = %d, stderr = %q, want exit %d and empty stderr", r.code, r.stderr, ExitOK)
 			}
@@ -344,7 +345,7 @@ func TestMCPOutputFlag(t *testing.T) {
 		})
 	}
 
-	const jsonError = "error: delino sandrun mcp does not support --output json: standard output carries only MCP messages\nRun 'delino sandrun help' for usage.\n"
+	const jsonError = "error: delino mcp does not support --output json: standard output carries only MCP messages\nRun 'delino mcp --help' for usage.\n"
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -355,7 +356,7 @@ func TestMCPOutputFlag(t *testing.T) {
 		{name: "json after text on the root", args: []string{"--output", "text", "mcp", "--org", f.org, "--output", "json"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := f.run("", tc.args...)
+			r := f.runMCP("", tc.args...)
 			if r.code != ExitUsage || r.stdout != "" || r.stderr != jsonError {
 				t.Errorf("exit = %d, stdout = %q, stderr = %q, want exit %d, empty stdout, and stderr %q", r.code, r.stdout, r.stderr, ExitUsage, jsonError)
 			}
@@ -376,8 +377,8 @@ func TestMCPOutputFlag(t *testing.T) {
 		{name: "command text overrides root json", args: []string{"--output", "json", "mcp", "--org", f.org, "--output", "text"}},
 	} {
 		t.Run("accepts "+tc.name, func(t *testing.T) {
-			r := f.run("", tc.args...)
-			if r.code != ExitOK || r.stdout != "" || !strings.Contains(r.stderr, "delino sandrun mcp serves") {
+			r := f.runMCP("", tc.args...)
+			if r.code != ExitOK || r.stdout != "" || !strings.Contains(r.stderr, "delino mcp serves") {
 				t.Errorf("exit = %d, stdout = %q, stderr = %q, want exit %d, empty stdout, and the serving log", r.code, r.stdout, r.stderr, ExitOK)
 			}
 		})
@@ -410,7 +411,7 @@ func (c *closableInput) Close() error {
 	return nil
 }
 
-// TestMCPShutdownClosesDeclaredInput checks that cancelling delino sandrun mcp
+// TestMCPShutdownClosesDeclaredInput checks that cancelling delino mcp
 // releases a blocked read of an injected input when the embedder declared the
 // input closable in Env.StdinCloser, and that the CLI does not close an input
 // that the embedder did not declare, even when its type has a Close method.
@@ -439,7 +440,7 @@ func TestMCPShutdownClosesDeclaredInput(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			done := make(chan int, 1)
-			go func() { done <- Run(ctx, env) }()
+			go func() { done <- RunMCP(ctx, env) }()
 
 			select {
 			case <-in.entered:
@@ -450,10 +451,10 @@ func TestMCPShutdownClosesDeclaredInput(t *testing.T) {
 			select {
 			case code := <-done:
 				if code != ExitOK {
-					t.Fatalf("delino sandrun mcp exited %d, want %d", code, ExitOK)
+					t.Fatalf("delino mcp exited %d, want %d", code, ExitOK)
 				}
 			case <-time.After(5 * time.Second):
-				t.Fatal("delino sandrun mcp did not stop")
+				t.Fatal("delino mcp did not stop")
 			}
 
 			if tc.declared {
@@ -486,7 +487,7 @@ func TestMCPExitsZeroAfterAbandoningUnreadResponse(t *testing.T) {
 	var stderr bytes.Buffer
 	done := make(chan int, 1)
 	go func() {
-		done <- Run(t.Context(), Env{
+		done <- RunMCP(t.Context(), Env{
 			Args: []string{"mcp", "--org", f.org}, Stdin: stdin, Stdout: stdout, Stderr: &stderr,
 			LookupEnv:  func(k string) (string, bool) { v, ok := f.env[k]; return v, ok },
 			HTTPClient: f.httpClient,
@@ -507,9 +508,76 @@ func TestMCPExitsZeroAfterAbandoningUnreadResponse(t *testing.T) {
 	select {
 	case code := <-done:
 		if code != ExitOK {
-			t.Fatalf("delino sandrun mcp exited %d, want %d: %s", code, ExitOK, stderr.String())
+			t.Fatalf("delino mcp exited %d, want %d: %s", code, ExitOK, stderr.String())
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("delino sandrun mcp did not stop")
+		t.Fatal("delino mcp did not stop")
+	}
+}
+
+func operationParams(name string, args any) *mcp.CallToolParams {
+	raw, _ := json.Marshal(args)
+	return &mcp.CallToolParams{Name: "execute", Arguments: map[string]string{"code": fmt.Sprintf("async () => call(%q, %s)", name, raw)}}
+}
+
+func (f *fixture) runMCP(stdin string, args ...string) result {
+	return f.runWith(context.Background(), RunMCP, stdin, args...)
+}
+
+func TestMCPInstallRejectsCredentialsInOrigin(t *testing.T) {
+	f := newFixture(t)
+	for _, origin := range []string{"https://secret@example.org", "https://example.org?token=secret"} {
+		r := f.runMCP("", "mcp", "install", "codex", "--dry-run", "--api-url", origin)
+		if r.code != ExitUsage || !strings.Contains(r.stderr, "invalid base URL") || strings.Contains(r.stdout+r.stderr, "secret") {
+			t.Error("expected an invalid origin diagnostic without the supplied credential")
+		}
+	}
+}
+
+func TestUnifiedMCP(t *testing.T) {
+	f := newFixture(t)
+	if r := f.run("", "mcp", "--org", f.org); r.code != ExitUsage {
+		t.Fatal("legacy SandRun server still available")
+	}
+	if r := f.runMCP("", "mcp", "--pass-env", "BAD-NAME"); r.code != ExitUsage || !strings.Contains(r.stderr, "environment variable name") {
+		t.Fatal(r)
+	}
+	ctx, cs := startMCPCommand(t, f)
+	list, err := cs.ListTools(ctx, nil)
+	if err != nil || len(list.Tools) != 2 || list.Tools[0].Name != "search" || list.Tools[1].Name != "execute" || !list.Tools[0].Annotations.ReadOnlyHint || list.Tools[1].Annotations.ReadOnlyHint {
+		t.Fatal(list, err)
+	}
+	for _, name := range []string{"list_sessions", "gateway_overview"} {
+		if _, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name}); err == nil {
+			t.Fatalf("direct call to %s was accepted", name)
+		}
+	}
+	run := func(tool, code string, fail bool) string {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: map[string]string{"code": code}})
+		if err != nil || res.IsError != fail {
+			t.Fatalf("%s: %v, %+v", code, err, res)
+		}
+		return mcpResultText(res)
+	}
+	names := run("search", `async () => tools.map(t => t.name)`, false)
+	if !strings.Contains(names, `"list_sessions"`) || !strings.Contains(names, `"gateway_overview"`) || strings.Contains(names, `"remove_account"`) {
+		t.Fatal(names)
+	}
+	if schema := run("search", `() => tools.find(t => t.name === 'get_session').inputSchema`, false); !strings.Contains(schema, "session_id") {
+		t.Fatal(schema)
+	}
+	if msg := run("execute", `() => call("gateway_overview", {invalid: true})`, true); strings.HasPrefix(msg, "invalid_argument:") {
+		t.Fatalf("SandRun changed the Gateway diagnostic: %s", msg)
+	}
+	run("search", `() => call("list_sessions")`, true)
+	run("execute", `() => call("remove_account",{name:"disabled"})`, true)
+	got := run("execute", `async () => {
+		const first = await call("list_sessions");
+		const second = await call("list_profiles");
+		return {total: first.sessions.length + second.profiles.length}
+	}`, false)
+	if got != `{"total":0}` {
+		t.Fatal(got)
 	}
 }

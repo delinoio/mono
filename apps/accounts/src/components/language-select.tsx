@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Select, SelectOption } from "delino-ui/select";
+import { LanguageSelect as DelinoLanguageSelect } from "delino-ui/language-select";
 import { useRef, useState } from "react";
 import { useI18n } from "../i18n.ts";
 
@@ -22,37 +22,25 @@ export function LanguageSelect() {
     locales.find((locale) => locale.lang === failedLanguage)?.label ??
     failedLanguage;
   return (
-    <div className="topbar-language">
-      <Select
-        // The trigger shows the selected language, so the field label is
-        // only the accessible name.
-        label={<span className="visually-hidden">{t("common.language")}</span>}
-        value={pendingLanguage ?? lang}
-        onValueChange={(next) => {
-          if (next === null) return;
-          const selection = ++latestSelection.current;
-          setFailedLanguage(null);
-          setLanguage(next).catch((error: unknown) => {
-            console.error("language_selection_failed", { lang: next, error });
-            if (selection === latestSelection.current) setFailedLanguage(next);
-          });
-        }}
-      >
-        {locales.map((locale) => (
-          <SelectOption
-            key={locale.lang}
-            value={locale.lang}
-            lang={locale.lang}
-          >
-            {locale.label}
-          </SelectOption>
-        ))}
-      </Select>
-      {failedLabel === null ? null : (
-        <p role="alert" className="topbar-language-error">
-          {t("common.languageLoadFailed", { language: failedLabel })}
-        </p>
-      )}
-    </div>
+    <DelinoLanguageSelect
+      className="topbar-language"
+      label={t("common.language")}
+      locales={locales}
+      value={pendingLanguage ?? lang}
+      error={
+        failedLabel === null
+          ? undefined
+          : t("common.languageLoadFailed", { language: failedLabel })
+      }
+      errorClassName="topbar-language-error"
+      onValueChange={(next) => {
+        const selection = ++latestSelection.current;
+        setFailedLanguage(null);
+        setLanguage(next).catch((error: unknown) => {
+          console.error("language_selection_failed", { lang: next, error });
+          if (selection === latestSelection.current) setFailedLanguage(next);
+        });
+      }}
+    />
   );
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package sandruncmd implements the 'delino sandrun' commands and starts the
-// 'delino sandrun mcp' MCP server, on the SandRun Go SDK. The owning contract is
+// 'delino mcp' MCP server, on the SandRun Go SDK. The owning contract is
 // docs/cmds-sandrun-cli-foundation.md.
 package sandruncmd
 
@@ -76,10 +76,10 @@ type Env struct {
 	Stdout io.Writer
 	Stderr io.Writer
 	// StdinCloser is optional. An embedder sets it when closing it releases
-	// a blocked read of Stdin that is not an *os.File. delino sandrun mcp closes it
+	// a blocked read of Stdin that is not an *os.File. delino mcp closes it
 	// when the server stops, possibly more than once, so Close must be safe
 	// to repeat. A nil value means the CLI never closes Stdin: its owner
-	// does. An *os.File Stdin is always closed by delino sandrun mcp, as before.
+	// does. An *os.File Stdin is always closed by delino mcp, as before.
 	StdinCloser io.Closer
 	// LookupEnv reads environment variables; nil means os.LookupEnv.
 	LookupEnv func(string) (string, bool)
@@ -120,12 +120,13 @@ type globals struct {
 }
 
 type app struct {
-	env    Env
-	g      globals
-	fmt    Format
-	color  bool
-	logger *slog.Logger
-	client *sandrun.Client
+	sharedMCP bool
+	env       Env
+	g         globals
+	fmt       Format
+	color     bool
+	logger    *slog.Logger
+	client    *sandrun.Client
 	// ctx is the context of the invocation that a.run received. Client
 	// setup is synchronous and has no context parameter, so it reads the
 	// invocation context here to keep the first credential read cancelable.
@@ -155,6 +156,16 @@ func (a *app) colorEnabled() bool {
 
 // Run runs one CLI invocation and returns the exit status.
 func Run(ctx context.Context, env Env) int {
+	return runCommand(ctx, env, false)
+}
+
+// RunMCP runs the top-level delino mcp command with the SandRun credential
+// and transport lifecycle. The service command group cannot select it.
+func RunMCP(ctx context.Context, env Env) int {
+	return runCommand(ctx, env, true)
+}
+
+func runCommand(ctx context.Context, env Env, sharedMCP bool) int {
 	if env.LookupEnv == nil {
 		env.LookupEnv = os.LookupEnv
 	}
@@ -170,7 +181,7 @@ func Run(ctx context.Context, env Env) int {
 	if env.Getwd == nil {
 		env.Getwd = os.Getwd
 	}
-	a := &app{env: env}
+	a := &app{env: env, sharedMCP: sharedMCP}
 	a.color = a.colorEnabled()
 	a.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	err := a.run(ctx, env.Args)
@@ -189,7 +200,9 @@ func Run(ctx context.Context, env Env) int {
 			}
 			a.errorf("%s", ee.msg)
 		}
-		if ee.usage {
+		if ee.usage && sharedMCP {
+			fmt.Fprintln(a.env.Stderr, "Run 'delino mcp --help' for usage.")
+		} else if ee.usage {
 			fmt.Fprintln(a.env.Stderr, "Run 'delino sandrun help' for usage.")
 		}
 		return ee.code
@@ -469,6 +482,9 @@ func (a *app) run(ctx context.Context, args []string) error {
 	if group == "login" || group == "logout" {
 		return usageErr("the sign-in is shared by every service; run 'delino %s'", group)
 	}
+	if a.sharedMCP && group == "mcp" {
+		return dispatch((*app).mcp, group, rest[1:])
+	}
 	if cmd, ok := singleCommands[group]; ok {
 		return dispatch(cmd, group, rest[1:])
 	}
@@ -506,7 +522,6 @@ func init() {
 	singleCommands = map[string]commandFunc{
 		helpFlagSetName: (*app).help,
 		"status":        (*app).status,
-		"mcp":           (*app).mcp,
 		"version":       (*app).version,
 	}
 	commandTable = map[string]map[string]commandFunc{
@@ -552,7 +567,6 @@ func (a *app) usage(out io.Writer) error {
 
 Commands:
   status                     show the queue, the runners and the device pool
-  mcp                        serve the MCP server on standard input and output
   version                    print the version
 `)
 	groups := make([]string, 0, len(commandTable))
@@ -572,7 +586,7 @@ Global flags:
   --verbose            write structured debug logs to standard error
 
 Authentication: SANDRUN_API_KEY selects a personal API key, which works only
-for 'delino sandrun session' and 'delino sandrun mcp'; otherwise the CLI uses
+for 'delino sandrun session' and 'delino mcp'; otherwise the CLI uses
 the sign-in from 'delino login'. Credentials are never read from command-line
 arguments.
 `)

@@ -42,6 +42,7 @@ const POLICY_LIMIT = 2 << 20;
 
 /** The longest installation name that the API accepts, in UTF-8 bytes. */
 const NAME_LIMIT = 128;
+const MAX_DATE_SECONDS = 8_640_000_000_000n;
 
 enum DialogKind {
   Register = "register",
@@ -65,9 +66,17 @@ type DialogState =
   | { kind: DialogKind.Credentials; credentials: InstallationCredentials };
 
 function fromUnix(seconds: bigint): string | undefined {
-  return seconds === 0n
+  return seconds === 0n ||
+    seconds < -MAX_DATE_SECONDS ||
+    seconds > MAX_DATE_SECONDS
     ? undefined
     : new Date(Number(seconds) * 1000).toISOString();
+}
+
+function formatInstallationDate(seconds: bigint, t: Translate): string {
+  if (seconds === 0n) return t("cloud.noneReported");
+  const date = fromUnix(seconds);
+  return date ? formatDateTime(date) : t("cloud.unsupportedDate");
 }
 
 /** The state that the last report supports. A report can be out of date. */
@@ -785,9 +794,12 @@ function Details({ installation }: { installation: Installation }) {
     ],
     [
       t("cloud.leaseExpires"),
-      formatDateTime(fromUnix(status?.expiresUnix ?? 0n)),
+      formatInstallationDate(status?.expiresUnix ?? 0n, t),
     ],
-    [t("cloud.lastSync"), formatDateTime(fromUnix(status?.lastSyncUnix ?? 0n))],
+    [
+      t("cloud.lastSync"),
+      formatInstallationDate(status?.lastSyncUnix ?? 0n, t),
+    ],
     [
       t("cloud.heldEvents"),
       status ? formatNumber(Number(status.held)) : t("cloud.noneReported"),

@@ -21,6 +21,8 @@ export enum BadgeVariant {
 
 export type BadgeProps = React.ComponentProps<"span"> & {
   variant?: BadgeVariant;
+  /** Renders a decorative leading status dot before the label text. */
+  dot?: boolean;
 };
 
 /**
@@ -30,7 +32,9 @@ export type BadgeProps = React.ComponentProps<"span"> & {
  */
 export function Badge({
   variant = BadgeVariant.Neutral,
+  dot = false,
   className,
+  children,
   ...props
 }: BadgeProps) {
   return (
@@ -38,6 +42,9 @@ export function Badge({
       data-variant={variant}
       className={className ? `dui-badge ${className}` : "dui-badge"}
       {...props}
-    />
+    >
+      {dot ? <span className="dui-badge-dot" aria-hidden="true" /> : null}
+      {children}
+    </span>
   );
 }

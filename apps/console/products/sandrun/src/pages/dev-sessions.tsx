@@ -253,7 +253,7 @@ export function DevSessionsPage() {
                 </span>
                 <CopyValue
                   label={t("devSessions.quickStart.mcpLabel")}
-                  value={`${sandrunCommand} mcp`}
+                  value={`delino mcp --org ${organizationId}`}
                 />
               </div>
               <p className="muted quickstart-hint">

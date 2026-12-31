@@ -213,7 +213,7 @@ func (s *Server) exec(ctx context.Context, _ *mcp.CallToolRequest, in execArgs) 
 		if err := sctx.Err(); err != nil {
 			return nil, err
 		}
-		s.cfg.Logger.InfoContext(sctx, "delino sandrun mcp exec", "dev_session_id", in.SessionID, "exec_id", execID)
+		s.cfg.Logger.InfoContext(sctx, "delino mcp exec", "dev_session_id", in.SessionID, "exec_id", execID)
 		return c.Exec(sctx, sandrun.ExecParams{
 			OrganizationID: s.cfg.OrganizationID, DevSessionID: in.SessionID, ExecID: execID,
 			Command: in.Command, Env: env, WorkingDirectory: in.Cwd,
@@ -225,7 +225,7 @@ func (s *Server) exec(ctx context.Context, _ *mcp.CallToolRequest, in execArgs) 
 			return nil, execResult{}, toolError(connect.NewError(connect.CodeDeadlineExceeded,
 				errors.New("the dev session guest OS lookup did not finish before the exec wait expired")))
 		}
-		s.cfg.Logger.WarnContext(ctx, "delino sandrun mcp exec start unconfirmed", "dev_session_id", in.SessionID, "exec_id", execID)
+		s.cfg.Logger.WarnContext(ctx, "delino mcp exec start unconfirmed", "dev_session_id", in.SessionID, "exec_id", execID)
 		return nil, execResult{}, toolError(connect.NewError(connect.CodeDeadlineExceeded, fmt.Errorf(
 			"exec %s did not confirm its start before the wait expired, so it may or may not have started; exec_output with this exec_id returns not_found if it did not start", execID)))
 	}

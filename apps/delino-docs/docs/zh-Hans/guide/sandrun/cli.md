@@ -32,7 +32,7 @@ CLI 不会自动更新。要更新 CLI，请安装较新版本的文件。要卸
 
 CLI 需要在环境变量 `SANDRUN_API_KEY` 中设置[个人 API 密钥](/zh-Hans/guide/sandrun/organization)。由于计算机上的其他用户可以查看命令行，因此 CLI 不提供用于指定密钥的标志。
 
-个人 API 密钥仅适用于 `delino sandrun session` 和 `delino sandrun mcp`。所有其他读取或更改数据的命令都需要通过 `delino login` 登录。登录需要应用程序 ID，而 Delino 在此版本中未公开该 ID，因此 `delino login` 会停止运行并显示以下错误：
+个人 API 密钥仅适用于 `delino sandrun session` 和 `delino mcp`。所有其他读取或更改数据的命令都需要通过 `delino login` 登录。登录需要应用程序 ID，而 Delino 在此版本中未公开该 ID，因此 `delino login` 会停止运行并显示以下错误：
 
 ```text
 error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)
@@ -113,7 +113,7 @@ CLI 按以下顺序使用第一个可用的值：
 
 | 命令                                       | 功能                                                                                             |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `delino sandrun mcp [--pass-env <name>]`   | 启动 [MCP 服务器](/zh-Hans/guide/sandrun/mcp)。                                                  |
+| `delino mcp [--pass-env <name>]`           | 启动 [MCP 服务器](/zh-Hans/guide/sandrun/mcp)。                                                  |
 | `delino sandrun org use <organization-id>` | 保存默认组织。使用 API 密钥时，CLI 会直接保存 ID，不进行验证。                                   |
 | `delino sandrun version`                   | 输出版本号。                                                                                     |
 | `delino sandrun help`                      | 列出所有命令。要查看某个命令的标志，请使用 `--help`，例如 `delino sandrun session exec --help`。 |

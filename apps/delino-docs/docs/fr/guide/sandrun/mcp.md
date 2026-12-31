@@ -2,7 +2,19 @@
 
 La CLI Delino intègre un serveur MCP (Model Context Protocol). Grâce à lui, un agent de programmation sur votre ordinateur peut créer une [session de développement](/fr/guide/sandrun/dev-sessions), copier vos fichiers, puis compiler et tester votre projet sur un autre système. Par exemple, un agent sous Linux peut exécuter les tests macOS.
 
-`delino sandrun mcp` s’exécute en tant que processus local de l’agent et utilise l’entrée et la sortie standard. Il n’ouvre aucun port réseau.
+`delino mcp` s’exécute en tant que processus local de l’agent et utilise l’entrée et la sortie standard. Il n’ouvre aucun port réseau.
+
+Remplacez les anciennes entrées de serveur par une seule entrée `delino`. Limitez l’accès avec `--service sandrun` ou `--service gateway`. Par défaut, la passerelle est en lecture seule et SandRun est activé quand vous sélectionnez une organisation.
+
+Le client affiche deux outils. Passez une fonction JavaScript dans `code` à `search` pour rechercher des opérations ou à `execute` pour les appeler. Chaque script s’exécute dans un nouveau bac à sable. Envoyez séparément les modifications qui nécessitent une approbation.
+
+```json
+{"name":"search","arguments":{"code":"async () => tools.map(t => t.name)"}}
+```
+
+```json
+{"name":"execute","arguments":{"code":"async () => (await call('list_profiles')).profiles.map(p => p.name)"}}
+```
 
 ## Avant de commencer
 
@@ -26,9 +38,9 @@ Créez le fichier `.mcp.json` à la racine du projet. Claude Code remplace `${SA
 ```json
 {
   "mcpServers": {
-    "sandrun": {
+    "delino": {
       "command": "delino",
-      "args": ["sandrun", "mcp", "--org", "<organization-id>"],
+      "args": ["mcp", "--org", "<organization-id>"],
       "env": { "SANDRUN_API_KEY": "${SANDRUN_API_KEY}" }
     }
   }
@@ -42,9 +54,9 @@ Lancez Claude Code et approuvez le serveur. La commande `/mcp` affiche son état
 Ajoutez cette table à `~/.codex/config.toml` ou à `.codex/config.toml` dans le projet. Avec `env_vars`, Codex transmet la variable au serveur.
 
 ```toml
-[mcp_servers.sandrun]
+[mcp_servers.delino]
 command = "delino"
-args = ["sandrun", "mcp", "--org", "<organization-id>"]
+args = ["mcp", "--org", "<organization-id>"]
 env_vars = ["SANDRUN_API_KEY"]
 ```
 
@@ -57,10 +69,10 @@ Créez `.cursor/mcp.json` dans le projet ou `~/.cursor/mcp.json` pour tous les p
 ```json
 {
   "mcpServers": {
-    "sandrun": {
+    "delino": {
       "type": "stdio",
       "command": "delino",
-      "args": ["sandrun", "mcp", "--org", "<organization-id>"],
+      "args": ["mcp", "--org", "<organization-id>"],
       "env": { "SANDRUN_API_KEY": "${env:SANDRUN_API_KEY}" }
     }
   }
@@ -71,7 +83,7 @@ Lancez Cursor depuis un terminal où la variable est définie ou définissez-la 
 
 ## Configurer un autre agent
 
-Tout client MCP capable de lancer des serveurs locaux peut utiliser SandRun. La commande est `delino sandrun mcp`. Si vous avez enregistré l’organisation avec `delino sandrun org use`, vous pouvez omettre `--org`.
+Tout client MCP capable de lancer des serveurs locaux peut utiliser SandRun. La commande est `delino mcp`. Si vous avez enregistré l’organisation avec `delino sandrun org use`, vous pouvez omettre `--org`.
 
 Sous Windows, utilisez le chemin complet de `delino.exe` si l’agent ne trouve pas la commande.
 

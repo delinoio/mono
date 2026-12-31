@@ -91,7 +91,7 @@ Estos comandos también funcionan con Gateway Cloud:
 
 - `delino-gateway account connect <service> --name <name> --pool <pool> --cloud` conecta [sus propias suscripciones](/es/guide/gateway/account-pools).
 - `delino-gateway setup <client> --model <alias> --issue-key --cloud` configura [Claude Code, Codex u OpenCode](/es/guide/gateway/applications#coding-agents).
-- `delino-gateway mcp install <client> --cloud` permite que un [agente de IA](/es/guide/gateway/ai-agents) opere su espacio de trabajo.
+- `delino mcp install <client> --cloud` permite que un [agente de IA](/es/guide/gateway/ai-agents) opere su espacio de trabajo.
 
 La CLI no usa `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` ni `DELINO_GATEWAY_URL` para los comandos `cloud`. Especifique el espacio de trabajo con `--workspace` o use el espacio de trabajo del inicio de sesión guardado.
 
@@ -126,7 +126,7 @@ El archivo `service.json` contiene el token. Traslade el valor de `Token` al ges
 - Si el programa tiene su propia cuenta de usuario en un equipo, también puede [guardar el token](/es/guide/gateway/cli#saved-login) con `delino-gateway cloud login --token --save`.
 - `Scope` es el ID de un equipo o espacio de trabajo. `ExpiresAt` es opcional y permite establecer una fecha de caducidad de hasta 365 días a partir de ahora.
 - `Permissions` puede contener `view`, `use`, `manage` y `manage_keys`. Un programa que conecta cuentas o cambia grupos necesita `manage_keys`. Para comprobar una cuenta nueva y mostrar su estado, también necesita `view`. Para emitir una clave virtual, necesita `manage` y `use`.
-- El token funciona con `cloud rpc` y con los comandos `account`, `setup` y `mcp` con la opción `--cloud`. No permite ejecutar inferencias, modificar instalaciones de Hybrid ni crear equipos, espacios de trabajo u otros tokens de servicio.
+- El token funciona con `cloud rpc` y con los comandos `account`, `setup` y `delino mcp` con la opción `--cloud`. No permite ejecutar inferencias, modificar instalaciones de Hybrid ni crear equipos, espacios de trabajo u otros tokens de servicio.
 - `identity.list` muestra las cuentas de servicio activas en `Services`. Para revocar una, use `service.revoke` con su `ID`. Las claves virtuales que la cuenta haya emitido para sí misma dejan de funcionar al mismo tiempo.
 
 ## Administrar su instalación con Hybrid {#hybrid}

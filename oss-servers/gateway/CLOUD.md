@@ -87,7 +87,7 @@ unset issued
 
 Install the OpenAI Python SDK before running this example. For a paid route, follow the [provider setup](README.md#connect-an-authorized-provider) with `cloud rpc` and `--workspace`. Use an approved HTTPS origin and set `RequiresKey` to true. Send your provider credential in the `Secret` field of `credential.set` through stdin. Local secret references are unavailable. Check model prices and limits before issuing keys. Use `cloud rpc usage.get` and `cloud rpc request.list` with the workspace ID to review costs and request IDs.
 
-An AI agent can operate your workspace with the [MCP server](../../cmds/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway). Run `delino-gateway mcp install claude-code --cloud` after `cloud login --save`. With your own sign-in, the client must pass `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` on to the server. To connect your own subscriptions, run [`delino-gateway account connect SERVICE --name NAME --pool POOL --cloud`](../../cmds/delino-gateway/README.md#connect-your-own-ai-accounts).
+An AI agent can operate your workspace with the [MCP server](../../cmds/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway). Run `delino mcp install claude-code --cloud` after `cloud login --save`. With your own sign-in, the client must pass `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` on to the server. To connect your own subscriptions, run [`delino-gateway account connect SERVICE --name NAME --pool POOL --cloud`](../../cmds/delino-gateway/README.md#connect-your-own-ai-accounts).
 
 Run `cloud rpc action.describe` to list the actions with their input schemas. `Available` shows whether the hosted service supports an action. Send `{"Action":"alias.set"}` as input to see one action.
 

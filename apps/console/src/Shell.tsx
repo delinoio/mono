@@ -7,6 +7,7 @@ import {
 } from "@delino/accounts-protos/v1/organization_pb";
 import {
   AppSidebar,
+  AppSidebarContextHeader,
   AppSidebarGroup,
   AppTopBar,
   DelinoLogoMark,
@@ -21,6 +22,22 @@ import {
   DrawerTitle,
 } from "delino-ui/drawer";
 import {
+  BillingIcon,
+  ChevronDownIcon as DelinoChevronDownIcon,
+  ExternalLinkIcon,
+  LockIcon as DelinoLockIcon,
+  MailIcon as DelinoMailIcon,
+  MembersIcon,
+  MoreHorizontalIcon as DelinoMoreHorizontalIcon,
+  OrgPersonalIcon,
+  OrgTeamIcon,
+  OverviewIcon,
+  PlusIcon as DelinoPlusIcon,
+  SecurityIcon,
+  ShieldAlertIcon as DelinoShieldAlertIcon,
+} from "delino-ui/icons";
+import { LanguageSelect as DelinoLanguageSelect } from "delino-ui/language-select";
+import {
   Menu,
   MenuContent,
   MenuGroup,
@@ -29,7 +46,6 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "delino-ui/menu";
-import { Select, SelectOption } from "delino-ui/select";
 import { useEffect, useRef, useState } from "react";
 import {
   access,
@@ -80,96 +96,18 @@ export function userInitials(userId: string): string {
 }
 
 export function ChevronDownIcon() {
-  return (
-    <svg
-      className="console-chevron"
-      viewBox="0 0 16 16"
-      width="14"
-      height="14"
-      fill="none"
-      aria-hidden="true"
-    >
-      <path
-        d="M4 6l4 4 4-4"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
+  return <DelinoChevronDownIcon className="console-chevron" />;
 }
 
 export function ExternalArrowIcon() {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      width="13"
-      height="13"
-      fill="none"
-      aria-hidden="true"
-    >
-      <path
-        d="M5 11 11 5M6.5 5H11v4.5"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
+  return <ExternalLinkIcon size={13} />;
 }
 
 export function OrgKindIcon({ kind }: { kind: OrganizationKind }) {
-  if (kind === OrganizationKind.PERSONAL) {
-    return (
-      <svg
-        viewBox="0 0 16 16"
-        width="15"
-        height="15"
-        fill="none"
-        aria-hidden="true"
-      >
-        <circle
-          cx="8"
-          cy="5.5"
-          r="2.5"
-          stroke="currentColor"
-          strokeWidth="1.5"
-        />
-        <path
-          d="M3.5 13.5c0-2.2 2-3.7 4.5-3.7s4.5 1.5 4.5 3.7"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
-  }
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      width="15"
-      height="15"
-      fill="none"
-      aria-hidden="true"
-    >
-      <rect
-        x="2.5"
-        y="3"
-        width="11"
-        height="10.5"
-        rx="2"
-        stroke="currentColor"
-        strokeWidth="1.5"
-      />
-      <path
-        d="M5.5 6.5h1M9.5 6.5h1M5.5 9.5h1M9.5 9.5h1M7 13.5v-2h2v2"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-      />
-    </svg>
+  return kind === OrganizationKind.PERSONAL ? (
+    <OrgPersonalIcon size={15} />
+  ) : (
+    <OrgTeamIcon size={15} />
   );
 }
 
@@ -180,234 +118,30 @@ export function NavIcon({
 }) {
   switch (kind) {
     case "overview":
-      return (
-        <svg
-          viewBox="0 0 18 18"
-          width="17"
-          height="17"
-          fill="none"
-          aria-hidden="true"
-        >
-          <rect
-            x="2.5"
-            y="2.5"
-            width="5.2"
-            height="5.2"
-            rx="1.3"
-            stroke="currentColor"
-            strokeWidth="1.5"
-          />
-          <rect
-            x="10.3"
-            y="2.5"
-            width="5.2"
-            height="5.2"
-            rx="1.3"
-            stroke="currentColor"
-            strokeWidth="1.5"
-          />
-          <rect
-            x="2.5"
-            y="10.3"
-            width="5.2"
-            height="5.2"
-            rx="1.3"
-            stroke="currentColor"
-            strokeWidth="1.5"
-          />
-          <rect
-            x="10.3"
-            y="10.3"
-            width="5.2"
-            height="5.2"
-            rx="1.3"
-            stroke="currentColor"
-            strokeWidth="1.5"
-          />
-        </svg>
-      );
+      return <OverviewIcon size={17} />;
     case "members":
-      return (
-        <svg
-          viewBox="0 0 18 18"
-          width="17"
-          height="17"
-          fill="none"
-          aria-hidden="true"
-        >
-          <circle
-            cx="7"
-            cy="6.2"
-            r="2.4"
-            stroke="currentColor"
-            strokeWidth="1.5"
-          />
-          <path
-            d="M2.5 14.5c0-2.2 2-3.6 4.5-3.6s4.5 1.4 4.5 3.6"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-          <path
-            d="M12.2 4.5a2.1 2.1 0 0 1 0 3.8M13.5 11.2c1.4.4 2.4 1.5 2.4 3.3"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-        </svg>
-      );
+      return <MembersIcon size={17} />;
     case "permissions":
-      return (
-        <svg
-          viewBox="0 0 18 18"
-          width="17"
-          height="17"
-          fill="none"
-          aria-hidden="true"
-        >
-          <path
-            d="M9 2.3 14.5 4.6v4.3c0 3.4-2.3 5.8-5.5 6.9-3.2-1.1-5.5-3.5-5.5-6.9V4.6L9 2.3Z"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinejoin="round"
-          />
-          <path
-            d="m6.7 9.1 1.6 1.6 3.1-3.3"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      );
+      return <SecurityIcon size={17} />;
     case "billing":
-      return (
-        <svg
-          viewBox="0 0 18 18"
-          width="17"
-          height="17"
-          fill="none"
-          aria-hidden="true"
-        >
-          <rect
-            x="2.3"
-            y="4"
-            width="13.4"
-            height="10"
-            rx="2"
-            stroke="currentColor"
-            strokeWidth="1.5"
-          />
-          <path
-            d="M2.5 7.5h13M5.5 11h3"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-        </svg>
-      );
+      return <BillingIcon size={17} />;
   }
 }
 
 export function LockIcon() {
-  return (
-    <svg
-      viewBox="0 0 14 14"
-      width="12"
-      height="12"
-      fill="none"
-      aria-hidden="true"
-    >
-      <rect
-        x="2.8"
-        y="6.2"
-        width="8.4"
-        height="5.8"
-        rx="1.5"
-        stroke="currentColor"
-        strokeWidth="1.4"
-      />
-      <path
-        d="M4.8 6.2V4.7a2.2 2.2 0 1 1 4.4 0v1.5"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
+  return <DelinoLockIcon size={12} />;
 }
 
 export function MailIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="24"
-      height="24"
-      fill="none"
-      aria-hidden="true"
-    >
-      <rect
-        x="3"
-        y="5"
-        width="18"
-        height="14"
-        rx="3"
-        stroke="currentColor"
-        strokeWidth="1.8"
-      />
-      <path
-        d="m4.5 7.5 7.5 5.2 7.5-5.2"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
+  return <DelinoMailIcon size={24} />;
 }
 
 export function ShieldAlertIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="22"
-      height="22"
-      fill="none"
-      aria-hidden="true"
-    >
-      <path
-        d="M12 3 19.5 6.2v5.6c0 4.5-3.1 7.8-7.5 9.2-4.4-1.4-7.5-4.7-7.5-9.2V6.2L12 3Z"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M12 8.5v4.2M12 15.8h.01"
-        stroke="currentColor"
-        strokeWidth="1.9"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
+  return <DelinoShieldAlertIcon size={22} />;
 }
 
 export function PlusIcon() {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      width="14"
-      height="14"
-      fill="none"
-      aria-hidden="true"
-    >
-      <path
-        d="M8 3.2v9.6M3.2 8h9.6"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
+  return <DelinoPlusIcon size={14} />;
 }
 
 export function useMediaQuery(query: string): boolean {
@@ -439,19 +173,7 @@ export function useMediaQuery(query: string): boolean {
 }
 
 export function MoreHorizontalIcon() {
-  return (
-    <svg
-      viewBox="0 0 18 18"
-      width="18"
-      height="18"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <circle cx="4" cy="9" r="1.4" />
-      <circle cx="9" cy="9" r="1.4" />
-      <circle cx="14" cy="9" r="1.4" />
-    </svg>
-  );
+  return <DelinoMoreHorizontalIcon />;
 }
 
 export function LanguageSelect({
@@ -468,42 +190,24 @@ export function LanguageSelect({
     locales.find((locale) => locale.lang === failedLanguage)?.label ??
     failedLanguage;
   return (
-    <div
+    <DelinoLanguageSelect
       className={
         showLabel
           ? "topbar-language topbar-language-labeled"
           : "topbar-language"
       }
-    >
-      <Select
-        label={
-          showLabel ? (
-            t("language")
-          ) : (
-            <span className="visually-hidden">{t("language")}</span>
-          )
-        }
-        value={pendingLanguage ?? lang}
-        onValueChange={(next) => {
-          if (next !== null) onLanguageChange(next);
-        }}
-      >
-        {locales.map((locale) => (
-          <SelectOption
-            key={locale.lang}
-            value={locale.lang}
-            lang={locale.lang}
-          >
-            {locale.label}
-          </SelectOption>
-        ))}
-      </Select>
-      {failedLabel ? (
-        <p role="alert" className="topbar-language-error">
-          {t("languageLoadFailed", { language: failedLabel })}
-        </p>
-      ) : null}
-    </div>
+      label={t("language")}
+      showLabel={showLabel}
+      locales={locales}
+      value={pendingLanguage ?? lang}
+      error={
+        failedLabel
+          ? t("languageLoadFailed", { language: failedLabel })
+          : undefined
+      }
+      errorClassName="topbar-language-error"
+      onValueChange={onLanguageChange}
+    />
   );
 }
 
@@ -984,21 +688,22 @@ export function ConsoleSidebar({
       aria-label={t("consoleNavigation")}
       closeLabel={t("closeMenu")}
       header={
-        <div className="console-sidebar-org">
-          <div className="console-sidebar-org-text">
-            <span className="console-sidebar-org-name">{org.name}</span>
-            <span className="console-sidebar-org-slug">{base}</span>
-          </div>
-          <Badge
-            variant={
-              membership.role === OrganizationRole.OWNER
-                ? BadgeVariant.AccentSubtle
-                : BadgeVariant.Neutral
-            }
-          >
-            {t(orgRoleKey(membership.role))}
-          </Badge>
-        </div>
+        <AppSidebarContextHeader
+          className="console-sidebar-org"
+          title={org.name}
+          subtitle={base}
+          trailing={
+            <Badge
+              variant={
+                membership.role === OrganizationRole.OWNER
+                  ? BadgeVariant.AccentSubtle
+                  : BadgeVariant.Neutral
+              }
+            >
+              {t(orgRoleKey(membership.role))}
+            </Badge>
+          }
+        />
       }
       footer={
         <button

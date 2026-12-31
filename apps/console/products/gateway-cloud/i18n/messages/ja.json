@@ -48,6 +48,7 @@
   "cloud.installationId": "インストール環境ID",
   "cloud.activePolicy": "有効なポリシー",
   "cloud.noneReported": "報告なし",
+  "cloud.unsupportedDate": "未対応の日付",
   "cloud.leaseExpires": "リースの期限",
   "cloud.lastSync": "最終同期",
   "cloud.heldEvents": "保留中のイベント",

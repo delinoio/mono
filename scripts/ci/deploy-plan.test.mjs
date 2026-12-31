@@ -1876,7 +1876,7 @@ test("repository deployables use the documented targets", () => {
         ],
         [],
         "",
-        ["LICENSE-APACHE", "NOTICE"],
+        ["LICENSE-APACHE", "NOTICE", "cmds/delino/LICENSE-QUICKJS"],
         "",
       ],
       [

@@ -12,6 +12,12 @@ import {
 } from "delino-ui/app-shell";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { Card, CardHeader } from "delino-ui/card";
+import {
+  DetailItem,
+  DetailList,
+  DetailListVariant,
+} from "delino-ui/detail-list";
 import {
   Dialog,
   DialogActions,
@@ -26,6 +32,18 @@ import {
   DrawerDescription,
   DrawerTitle,
 } from "delino-ui/drawer";
+import {
+  BillingIcon,
+  ChevronRightIcon,
+  DevicesIcon,
+  InboxIcon,
+  MembersIcon,
+  MoreHorizontalIcon,
+  SandboxesIcon,
+  SettingsIcon,
+  TerminalIcon,
+  WorkflowsIcon,
+} from "delino-ui/icons";
 import { Select, SelectOption } from "delino-ui/select";
 import { Skeleton } from "delino-ui/skeleton";
 import { TextField } from "delino-ui/text-field";
@@ -92,107 +110,28 @@ const MOBILE_MORE_ITEMS: readonly { id: NavSection; title: MessageKey }[] = [
 
 /** Monochrome 18px line icons matching the Delino Suite sidebar. */
 export function NavIcon({ id }: { id: NavSection }) {
-  const common = {
-    className: "nav-icon",
-    viewBox: "0 0 20 20",
-    width: 18,
-    height: 18,
-    fill: "none",
-    stroke: "currentColor",
-    strokeWidth: 1.7,
-    strokeLinecap: "round" as const,
-    strokeLinejoin: "round" as const,
-    "aria-hidden": true as const,
-  };
   switch (id) {
     case NavSection.Inbox:
-      return (
-        <svg {...common}>
-          <path d="M3.5 11.5 5 4.5h10l1.5 7v4a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5v-4Z" />
-          <path d="M3.5 11.5h4l1 2h3l1-2h4" />
-        </svg>
-      );
+      return <InboxIcon className="nav-icon" />;
     case NavSection.Sessions:
-      return (
-        <svg {...common}>
-          <rect x="3" y="4" width="14" height="12" rx="2.5" />
-          <path d="m6.5 8.5 2.5 2-2.5 2M10.5 12.5h3" />
-        </svg>
-      );
+      return <TerminalIcon className="nav-icon" />;
     case NavSection.Workflows:
-      return (
-        <svg {...common}>
-          <circle cx="5" cy="5.5" r="2" />
-          <circle cx="15" cy="5.5" r="2" />
-          <circle cx="10" cy="14.5" r="2" />
-          <path d="M7 5.5h6M6.2 7.2 8.8 12.8M13.8 7.2l-2.6 5.6" />
-        </svg>
-      );
+      return <WorkflowsIcon className="nav-icon" />;
     case NavSection.Compute:
-      return (
-        <svg {...common}>
-          <rect x="3.5" y="4" width="13" height="5" rx="1.5" />
-          <rect x="3.5" y="11" width="13" height="5" rx="1.5" />
-          <circle cx="6.5" cy="6.5" r="0.8" fill="currentColor" stroke="none" />
-          <circle
-            cx="6.5"
-            cy="13.5"
-            r="0.8"
-            fill="currentColor"
-            stroke="none"
-          />
-        </svg>
-      );
+      return <DevicesIcon className="nav-icon" />;
     case NavSection.Environments:
-      return (
-        <svg {...common}>
-          <path d="M10 2.5 16.5 6v8L10 17.5 3.5 14V6L10 2.5Z" />
-          <path d="M10 10v7.5M10 10 16.5 6M10 10 3.5 6" />
-        </svg>
-      );
+      return <SandboxesIcon className="nav-icon" />;
     case NavSection.Admin:
-      return (
-        <svg {...common}>
-          <circle cx="8" cy="7" r="2.5" />
-          <path d="M3.5 16a4.5 4.5 0 0 1 9 0" />
-          <circle cx="14.5" cy="8" r="1.8" />
-          <path d="M13.5 16a3.5 3.5 0 0 1 3.5-3.3" />
-        </svg>
-      );
+      return <MembersIcon className="nav-icon" />;
     case NavSection.Billing:
-      return (
-        <svg {...common}>
-          <rect x="2.8" y="4.8" width="14.4" height="10.4" rx="2" />
-          <path d="M2.8 8.5h14.4M6 12h3" />
-        </svg>
-      );
+      return <BillingIcon className="nav-icon" />;
     case NavSection.Settings:
-      return (
-        <svg {...common}>
-          <circle cx="10" cy="10" r="2.5" />
-          <path d="M10 3.2v1.6M10 15.2v1.6M3.2 10h1.6M15.2 10h1.6M5.2 5.2l1.1 1.1M13.7 13.7l1.1 1.1M14.8 5.2l-1.1 1.1M6.3 13.7l-1.1 1.1" />
-        </svg>
-      );
+      return <SettingsIcon className="nav-icon" />;
   }
 }
 
 export function ChevronIcon() {
-  return (
-    <svg
-      className="list-chevron"
-      viewBox="0 0 20 20"
-      width="18"
-      height="18"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="m7.5 4.5 5.5 5.5-5.5 5.5" />
-    </svg>
-  );
+  return <ChevronRightIcon className="list-chevron" />;
 }
 
 /** Unified DeliDev 2.0 cockpit shell: zero external browser links, global org switcher, ⌘K search, and mobile 5-tab bar. */
@@ -502,18 +441,7 @@ export function ShellFrame({
           aria-expanded={moreOpen}
           onClick={() => setMoreOpen(true)}
         >
-          <svg
-            className="nav-icon"
-            viewBox="0 0 20 20"
-            width="18"
-            height="18"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <circle cx="5" cy="10" r="1.5" />
-            <circle cx="10" cy="10" r="1.5" />
-            <circle cx="15" cy="10" r="1.5" />
-          </svg>
+          <MoreHorizontalIcon className="nav-icon" />
           <span>{t("nav.more")}</span>
         </button>
       </nav>
@@ -651,18 +579,15 @@ export function SectionCard({
   children: ReactNode;
 }) {
   return (
-    <section className="section">
-      <div className="section-header">
-        <div className="section-title-group">
-          <h2 className="section-title">{title}</h2>
-          {count !== undefined ? (
-            <Badge variant={BadgeVariant.Neutral}>{count}</Badge>
-          ) : null}
-        </div>
-        {action}
-      </div>
+    <Card className="section">
+      <CardHeader
+        className="section-header"
+        title={title}
+        count={count}
+        action={action}
+      />
       {children}
-    </section>
+    </Card>
   );
 }
 
@@ -691,15 +616,14 @@ export function Facts({
   items: readonly (readonly [name: string, value: ReactNode])[];
 }) {
   return (
-    <dl className="details">
+    <DetailList variant={DetailListVariant.Flat} className="details">
       {items
         .filter(([, value]) => value !== null && value !== undefined)
         .map(([name, value]) => (
-          <div key={name} className="detail">
-            <dt>{name}</dt>
-            <dd>{value}</dd>
-          </div>
+          <DetailItem key={name} className="detail" term={name}>
+            {value}
+          </DetailItem>
         ))}
-    </dl>
+    </DetailList>
   );
 }

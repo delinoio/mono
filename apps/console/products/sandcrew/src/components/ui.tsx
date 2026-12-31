@@ -2,6 +2,8 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
+import { DetailItem } from "delino-ui/detail-list";
+import { EmptyState } from "delino-ui/empty-state";
 import { PageHeader as DelinoPageHeader } from "delino-ui/page-header";
 import {
   AlertDialog,
@@ -17,9 +19,11 @@ import {
   DialogClose,
   DialogContent,
   DialogDescription,
+  type DialogOpening,
   DialogTitle,
+  useDialogOpening,
 } from "delino-ui/dialog";
-import { Skeleton } from "delino-ui/skeleton";
+import { ListSkeleton } from "delino-ui/skeleton";
 import { toast } from "delino-ui/toast";
 import {
   createContext,
@@ -27,7 +31,6 @@ import {
   type ReactNode,
   useContext,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -112,15 +115,7 @@ export function useActionSignInNotice() {
 export function Loading({ label }: { label?: string }) {
   const { t } = useI18n();
   return (
-    <div
-      className="loading"
-      role="status"
-      aria-label={label ?? t("common.loading")}
-    >
-      <Skeleton height="56px" />
-      <Skeleton height="56px" />
-      <Skeleton height="56px" />
-    </div>
+    <ListSkeleton className="loading" label={label ?? t("common.loading")} />
   );
 }
 
@@ -388,12 +383,7 @@ export function Empty({
   title: string;
   children?: ReactNode;
 }) {
-  return (
-    <div className="empty">
-      <p className="empty-title">{title}</p>
-      {children ? <p className="muted">{children}</p> : null}
-    </div>
-  );
+  return <EmptyState className="empty" title={title} description={children} />;
 }
 
 /** A state label; failures use the danger color, active states the accent. */
@@ -407,53 +397,7 @@ export function StateBadge({
   return <Badge variant={tone}>{text}</Badge>;
 }
 
-export type DialogOpening = {
-  /** False after a dismissal, a controlled close or an unmount. */
-  isCurrent(): boolean;
-  /**
-   * True after the user or the parent closed the dialog. An unmount of the
-   * dialog's owner is not a dismissal: a confirmed request still runs, and
-   * its follow-up may continue when the route visit still matches.
-   */
-  wasDismissed(): boolean;
-};
-
-function useDialogOpening(open: boolean) {
-  const opening = useRef(0);
-  const dismissals = useRef(0);
-  const unmounting = useRef(false);
-  const end = () => {
-    opening.current += 1;
-    dismissals.current += 1;
-  };
-  // Declared before the open effect: React runs cleanups in declaration
-  // order, so the flag is set when the open cleanup runs during an unmount.
-  useLayoutEffect(() => {
-    unmounting.current = false;
-    return () => {
-      unmounting.current = true;
-    };
-  }, []);
-  useLayoutEffect(() => {
-    // Invalidate the opening during a controlled close or unmount.
-    return () => {
-      opening.current += 1;
-      if (!unmounting.current) dismissals.current += 1;
-    };
-  }, [open]);
-
-  return {
-    begin(): DialogOpening {
-      const startedIn = opening.current;
-      const dismissedIn = dismissals.current;
-      return {
-        isCurrent: () => opening.current === startedIn,
-        wasDismissed: () => dismissals.current !== dismissedIn,
-      };
-    },
-    end,
-  };
-}
+export type { DialogOpening };
 
 /**
  * An explicit confirmation step for a destructive action. The cancel
@@ -599,6 +543,7 @@ export function FormDialog({
       }}
     >
       <DialogContent
+        wide={wide}
         className={wide ? "dialog-wide" : undefined}
         ref={panelRef}
         // With no marked field, the default initial focus lands on the first
@@ -640,9 +585,8 @@ export function Detail({
   children: ReactNode;
 }) {
   return (
-    <div className="detail">
-      <dt>{term}</dt>
-      <dd>{children}</dd>
-    </div>
+    <DetailItem className="detail" term={term}>
+      {children}
+    </DetailItem>
   );
 }

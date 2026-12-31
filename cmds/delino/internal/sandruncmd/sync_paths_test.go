@@ -82,7 +82,7 @@ func TestSyncSourcePaths(t *testing.T) {
 					if len(source) > 0 {
 						args["local_path"] = source[0]
 					}
-					result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "sync", Arguments: args})
+					result, err := client.CallTool(ctx, operationParams("sync", args))
 					if err != nil {
 						t.Fatal(err)
 					}

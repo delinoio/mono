@@ -45,6 +45,7 @@ On entry, [delino-auth](packages-delino-auth-foundation.md) starts Logto sign-in
 - While publication is pending, disable the policy editor and confirmation controls. If publication fails, including when the policy service is unavailable, keep the draft and re-enable the controls so the user can edit it or explicitly retry. A failed organization access check hides the editor.
 - Rotation, revocation and publishing need an explicit confirmation.
 - Details use the most recent known report from the list and detail responses for status and report facts, including while a detail read is loading or has failed. Revocation takes precedence over the reported state. Held events show the reported count, including zero; without a status report, show that no count was reported. Details also show the published policy and hourly usage from the detail response. Each usage row shows the settlement hour in UTC with the calendar year, regardless of the browser's time zone. **Load older usage** continues from the oldest returned hour.
+- Details keep lease expiry and last-sync facts visible when a reported Unix time is outside the browser's supported date range. Show **Unsupported date** for that fact, and keep valid dates and missing dates distinct.
 
 ## Localization
 
