@@ -17,6 +17,7 @@ import {
   ConfigOptionSchema,
   type ConfigOption,
   type ConfigOptionSelection,
+  ConfigOptionValueSchema,
   type SessionMode,
   SessionModeSchema,
   AgentActivity,
@@ -253,6 +254,11 @@ export interface MockTransportOptions {
   failAgentOptions?: () => boolean;
   /** Removes a mode from the advertised options during browser tests. */
   removedAgentMode?: () => string | null;
+  /**
+   * Overrides the advertised model option name with one `Small` value, so
+   * browser tests can check long agent option labels in the new-session form.
+   */
+  agentModelOptionName?: () => string | null;
   /**
    * Seeds a mode change whose identifier has no friendly name, so browser
    * tests can check that a long unbroken identifier wraps in the divider.
@@ -3503,13 +3509,25 @@ export function createMockTransport(
           )[0];
         const agent = latest?.session.agent;
         const removedModeId = options.removedAgentMode?.();
+        const modelOptionName = options.agentModelOptionName?.();
         return {
           availableModes: (agent?.availableModes ?? []).filter(
             (mode) => mode.modeId !== removedModeId,
           ),
-          configOptions: (agent?.configOptions ?? []).map((option) =>
-            clone(ConfigOptionSchema, option),
-          ),
+          configOptions: (agent?.configOptions ?? []).map((option) => {
+            const cloned = clone(ConfigOptionSchema, option);
+            if (cloned.configOptionId === "model" && modelOptionName) {
+              cloned.name = modelOptionName;
+              cloned.currentValueId = "small";
+              cloned.values = [
+                create(ConfigOptionValueSchema, {
+                  valueId: "small",
+                  name: "Small",
+                }),
+              ];
+            }
+            return cloned;
+          }),
         };
       },
       async listSessionEvents(req) {

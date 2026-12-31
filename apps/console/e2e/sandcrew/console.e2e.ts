@@ -256,6 +256,63 @@ async function expectSectionLinkFitsCard(
   expect(layout.textFitsLink).toBe(true);
 }
 
+async function expectAgentModelLabelFits(
+  browser: WebFixtures["browser"],
+  label: string,
+  width: number,
+) {
+  const layout = await browser.evaluate((text) => {
+    const field = Array.from(
+      document.querySelectorAll(".form-card .field-row .dui-text-field"),
+    ).find((element) =>
+      Array.from(element.querySelectorAll(".dui-text-field-label")).some(
+        (labelElement) => labelElement.textContent === text,
+      ),
+    );
+    const labelElement = field?.querySelector(".dui-text-field-label");
+    const card = field?.closest(".form-card");
+    if (!field || !labelElement || !card) {
+      throw new Error(
+        "Could not find the agent model label inside the new-session form",
+      );
+    }
+    const range = document.createRange();
+    range.selectNodeContents(labelElement);
+    const lines = Array.from(range.getClientRects());
+    const labelBounds = labelElement.getBoundingClientRect();
+    const fieldBounds = field.getBoundingClientRect();
+    const cardBounds = card.getBoundingClientRect();
+    return {
+      viewport: window.innerWidth,
+      lineCount: new Set(lines.map((line) => Math.round(line.top))).size,
+      pageOverflow:
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+      cardFitsViewport:
+        cardBounds.left >= -0.5 &&
+        cardBounds.right <= document.documentElement.clientWidth + 0.5,
+      labelFitsCard:
+        labelBounds.left >= cardBounds.left - 0.5 &&
+        labelBounds.right <= cardBounds.right - 0.5,
+      labelFitsField:
+        labelBounds.left >= fieldBounds.left - 0.5 &&
+        labelBounds.right <= fieldBounds.right + 0.5,
+      textFitsLabel: lines.every(
+        (line) =>
+          line.left >= labelBounds.left - 0.5 &&
+          line.right <= labelBounds.right + 0.5,
+      ),
+    };
+  }, label);
+  expect(layout.viewport).toBe(width);
+  expect(layout.pageOverflow).toBe(0);
+  expect(layout.cardFitsViewport).toBe(true);
+  expect(layout.labelFitsCard).toBe(true);
+  expect(layout.labelFitsField).toBe(true);
+  expect(layout.textFitsLabel).toBe(true);
+  return layout;
+}
+
 async function expectCheckboxLabelWraps(
   browser: WebFixtures["browser"],
   label: string,
@@ -1121,6 +1178,45 @@ describe("new-session form", () => {
       ).toBeVisible();
     });
   }
+
+  test("wraps a long agent model field label in the new-session form at 320 and 390 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const model = "PrimaryLanguageModelForExtendedDevelopmentSessions";
+    await app.open("/");
+    await browser.evaluate((name) => {
+      window.sessionStorage.setItem(
+        "sandcrew.mock-agent-model-option-name",
+        name,
+      );
+      return null;
+    }, model);
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions/new");
+    const modelSelect = screen.getByRole("combobox", model);
+    await expect(modelSelect).toBeVisible();
+    for (const width of [320, 390]) {
+      await browser.setViewport({ width, height: 720 });
+      await waitForCompactTopBar(browser);
+      const layout = await expectAgentModelLabelFits(browser, model, width);
+      expect(layout.lineCount).toBeGreaterThan(1);
+    }
+    await browser.setViewport({ width: 1280, height: 720 });
+    await expectAgentModelLabelFits(browser, model, 1280);
+
+    await browser.evaluate(() => {
+      window.sessionStorage.removeItem("sandcrew.mock-agent-model-option-name");
+      return null;
+    });
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions/new");
+    await expect(screen.getByRole("combobox", "Model")).toBeVisible();
+    for (const width of [320, 390, 1280]) {
+      await browser.setViewport({ width, height: 720 });
+      if (width < 760) await waitForCompactTopBar(browser);
+      await expectAgentModelLabelFits(browser, "Model", width);
+    }
+  });
 
   test("wraps a 128-character secret name in the new-session checklist at 320 px", async ({
     app,

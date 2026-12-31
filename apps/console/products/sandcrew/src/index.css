@@ -503,6 +503,18 @@ h2 {
   gap: 16px;
 }
 
+/* Agent-advertised option names can be long unbroken identifiers. Keep the
+   field within its grid cell and let its label wrap inside the card at
+   narrow widths. */
+.field-row > .dui-text-field {
+  min-width: 0;
+}
+
+.field-row .dui-text-field-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .notice {
   display: flex;
   flex-wrap: wrap;
