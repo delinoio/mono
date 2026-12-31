@@ -6,11 +6,23 @@ import (
 	"crypto/rand"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+func statWriteParent(dir string) (os.FileInfo, error) {
+	// Keep the directory as an intermediate component during Win32 path
+	// normalization so the lookup names the parent of files written there.
+	// The child name is used only to normalize the path.
+	path, err := verbatimWritePath(siblingPath(dir, "file"))
+	if err != nil {
+		return nil, err
+	}
+	return os.Stat(filepath.Dir(path))
+}
 
 func mkdirWriteReservation(path string) error {
 	// Windows ignores Unix permission bits. Create the directory with a
