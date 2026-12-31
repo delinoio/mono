@@ -71,6 +71,8 @@ func TestFailedPromptReplyIsReportedOnce(t *testing.T) {
 		message string
 	}{
 		{"reply without outcome", "acp: response to request "},
+		{"reply without jsonrpc", "acp: message without jsonrpc 2.0"},
+		{"reply with wrong jsonrpc", "acp: message without jsonrpc 2.0"},
 		{"error reply", "session/prompt failed: JSON-RPC error -32603"},
 	} {
 		t.Run(tc.prompt, func(t *testing.T) {
@@ -148,6 +150,76 @@ func TestPromptDuringTurnIsQueued(t *testing.T) {
 		if e.GetSessionState().GetState() == sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE {
 			t.Fatal("IDLE between a turn and a queued prompt")
 		}
+	}
+	h.waitAccepted(0, first)
+	h.checkLog()
+}
+
+func TestMalformedPromptReplyStartsQueuedPrompt(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.run()
+	idle := h.waitIdle()
+	first := h.write(prompt("held reply without jsonrpc"))
+	working := h.waitState(idle+1, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(h.agent.promptOrderSnapshot()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the agent received no session/prompt")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	second := h.write(prompt("second"))
+	accepted := h.waitAccepted(working, second)
+	h.waitFor(accepted, "prompt_queued", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetPromptQueued().GetInputId() == second
+	})
+	time.Sleep(30 * time.Millisecond)
+	if got, want := h.agent.promptOrderSnapshot(), []string{"received held reply without jsonrpc"}; !slices.Equal(got, want) {
+		t.Fatalf("prompt order while the first turn is held = %v, want %v", got, want)
+	}
+	close(h.agent.release)
+	firstEnd := h.waitKind(accepted, "turn_ended")
+	secondChunk := h.waitFor(firstEnd+1, "second prompt", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetUserMessageChunk().GetContent().GetText() == "second"
+	})
+	if got := h.events()[secondChunk].GetUserMessageChunk().GetPromptInputId(); got != second {
+		t.Fatalf("started input ID %q, want %q", got, second)
+	}
+	h.waitFor(secondChunk, "second answer", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetAgentMessageChunk().GetContent().GetText() == "echo: second"
+	})
+	secondEnd := h.waitKind(secondChunk, "turn_ended")
+	h.waitState(secondEnd, sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
+	events := h.events()
+	if reason := events[firstEnd].GetTurnEnded().GetStopReason(); reason != sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED {
+		t.Fatalf("first stop reason = %s, want unspecified", reason)
+	}
+	errorsSeen := 0
+	for i, e := range events[:secondEnd+1] {
+		if e.GetBridgeError() == nil {
+			continue
+		}
+		errorsSeen++
+		if i >= firstEnd {
+			t.Fatalf("protocol error after the first turn ended: %v", e)
+		}
+		diagnostic := e.GetBridgeError()
+		if diagnostic.GetKind() != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR ||
+			diagnostic.GetMessage() != "acp: message without jsonrpc 2.0" {
+			t.Fatalf("unexpected bridge error: %v", diagnostic)
+		}
+	}
+	if errorsSeen != 1 {
+		t.Fatalf("protocol error count = %d, want 1", errorsSeen)
+	}
+	for _, e := range events[firstEnd:secondChunk] {
+		if e.GetSessionState().GetState() == sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE {
+			t.Fatal("IDLE between a turn and a queued prompt")
+		}
+	}
+	if got, want := h.agent.promptOrderSnapshot(), []string{"received held reply without jsonrpc", "received second"}; !slices.Equal(got, want) {
+		t.Fatalf("prompt order = %v, want %v", got, want)
 	}
 	h.waitAccepted(0, first)
 	h.checkLog()
