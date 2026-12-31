@@ -236,7 +236,13 @@ function Start({
 }) {
   const { t } = useI18n();
   const refresh = useRefresh();
-  const start = useMutation(methods.startRun, { onSuccess: refresh });
+  // The confirmed run is selected from the response. A hidden view's refresh
+  // must not hold the start pending.
+  const start = useMutation(methods.startRun, {
+    onSuccess: () => {
+      void refresh();
+    },
+  });
   // Keep the event name that the owner chose, not only the choice. The
   // workflow can change while this form stays mounted, and a choice must not
   // move to another trigger. A changed or removed event resets to Manual.

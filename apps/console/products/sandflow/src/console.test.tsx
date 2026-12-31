@@ -1678,6 +1678,67 @@ test("reuses a delivery ID when retrying a lost start response", async () => {
   expect(ids).toEqual([ids[0], ids[0]]);
 });
 
+test.each([
+  ["held", false],
+  ["completed", true],
+] as const)(
+  "uses a confirmed start while the hidden memory refresh is %s",
+  async (_, completeMemory) => {
+    let started = false;
+    let memoryReads = 0;
+    let releaseMemory = () => {};
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),
+      listRuns: () =>
+        started
+          ? {
+              runs: [
+                { runId: "new-run", status: Status.SUCCEEDED },
+                { runId: "old-run", status: Status.SUCCEEDED },
+              ],
+            }
+          : { runs: [{ runId: "old-run", status: Status.SUCCEEDED }] },
+      getRun: ({ runId }) => ({
+        run: {
+          runId,
+          status: Status.SUCCEEDED,
+          outputJson: JSON.stringify("result of " + runId),
+        },
+      }),
+      listMemory: async () => {
+        memoryReads += 1;
+        if (memoryReads === 2 && !completeMemory) {
+          await new Promise<void>((resolve) => {
+            releaseMemory = resolve;
+          });
+        }
+        return { memories: [{ revision: 1, markdown: "Notes" }] };
+      },
+      startRun: () => {
+        started = true;
+        return { run: { runId: "new-run", status: Status.SUCCEEDED } };
+      },
+    });
+    await screen.findByText("result of old-run", { selector: "pre" });
+    tab(messages.memory);
+    await screen.findByDisplayValue("Notes");
+    tab(messages.runs);
+    const start = screen.getByRole("button", {
+      name: messages.start,
+    }) as HTMLButtonElement;
+    try {
+      await act(async () => {
+        fireEvent.click(start);
+      });
+      await screen.findByText("result of new-run", { selector: "pre" });
+      await waitFor(() => expect(memoryReads).toBe(2));
+      expect(start.disabled).toBe(false);
+    } finally {
+      releaseMemory();
+    }
+  },
+);
+
 test("keeps a session ID as text when the run lacks its organization", async () => {
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({ workflows: [savedWorkflow("one", "Check")] }),
