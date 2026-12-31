@@ -200,6 +200,15 @@ describe("mobile stylesheet rules", () => {
     );
   });
 
+  test("wraps status badges inside narrow data cards", () => {
+    expect(css).toMatch(
+      /\.data-card-status \{[^}]*flex-shrink:\s*1;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/,
+    );
+    expect(css).toMatch(
+      /\.data-card-status \.dui-badge \{[^}]*max-width:\s*100%;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/,
+    );
+  });
+
   test("adds top spacing to ListPagination, mobile filter rules and coarse pointer targets", () => {
     expect(css).toContain(".list-pagination {\n  margin-top: 16px;\n}");
     expect(css).toContain(".topbar .notice {");
