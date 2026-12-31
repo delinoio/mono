@@ -326,6 +326,7 @@
   "userSettings.credentialsHelp": "In Ihren Sitzungen ersetzen Ihre Zugangsdaten die der Organisation für denselben Anbieter. Code in der Sandbox einer Sitzung kann die Zugangsdaten dieser Sitzung lesen.",
   "secrets.description": "Umgebungsvariablen, die Sie Ihren Sitzungen bereitstellen können, etwa ein GitHub-Token. Sie wählen sie im Formular für neue Sitzungen aus.",
   "secrets.add": "Secret hinzufügen",
+  "secrets.limitReached": "Du hast das Limit von {count} Sitzungs-Secrets erreicht. Lösche ein Secret, bevor du ein weiteres hinzufügst.",
   "secrets.empty": "Keine Sitzungs-Secrets",
   "secrets.valueSet": "Wert festgelegt: {time}",
   "secrets.replaceLabel": "Wert von {name} ersetzen",

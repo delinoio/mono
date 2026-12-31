@@ -329,6 +329,7 @@
   "userSettings.credentialsHelp": "In your sessions, your credential replaces the organization credential for the same vendor. Code in a session's sandbox can read that session's credential.",
   "secrets.description": "Environment variables that you can pass to your sessions, such as a GitHub token. Select them in the new session form.",
   "secrets.add": "Add secret",
+  "secrets.limitReached": "You have reached the limit of {count} session secrets. Delete a secret before you add another one.",
   "secrets.empty": "No session secrets",
   "secrets.valueSet": "Value set {time}",
   "secrets.replaceLabel": "Replace the value of {name}",
