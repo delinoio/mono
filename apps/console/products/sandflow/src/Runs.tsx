@@ -91,8 +91,29 @@ function terminal(status?: Status) {
   return status === Status.SUCCEEDED || status === Status.CANCELLED;
 }
 
+// Shortest ID suffix of at least 8 characters that no other run shares, so
+// that runs created in the same second stay distinct.
+function runLabels(runIds: string[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  for (const runId of runIds) {
+    let length = Math.min(8, runId.length);
+    while (
+      length < runId.length &&
+      runIds.some(
+        (other) =>
+          other !== runId && other.slice(-length) === runId.slice(-length),
+      )
+    ) {
+      length += 1;
+    }
+    labels.set(runId, runId.slice(-length));
+  }
+  return labels;
+}
+
 function formatRunOption(
-  item: { runId: string; status: Status; createdAt?: Timestamp },
+  item: { status: Status; createdAt?: Timestamp },
+  label: string,
   lang: string,
   t: (key: MessageKey) => string,
 ): string {
@@ -105,7 +126,7 @@ function formatRunOption(
       }),
     );
   }
-  parts.push(item.runId.slice(-8));
+  parts.push(label);
   return parts.join(" · ");
 }
 
@@ -132,6 +153,10 @@ export function Runs({
   useEffect(() => {
     if (runId && !selected) select(runId);
   }, [runId, selected]);
+  const labels = runLabels([
+    ...new Set([...items.map((item) => item.runId), ...(runId ? [runId] : [])]),
+  ]);
+  const label = (id: string) => labels.get(id) ?? id.slice(-8);
   const showPicker = compact && (items.length > 0 || Boolean(runId));
   return (
     <div className="stack">
@@ -146,11 +171,17 @@ export function Runs({
                 onChange={(e) => select(e.target.value)}
               >
                 {runId && !items.some((item) => item.runId === runId) && (
-                  <option value={runId}>{runId.slice(-8)}</option>
+                  <option value={runId} title={runId}>
+                    {label(runId)}
+                  </option>
                 )}
                 {items.map((item) => (
-                  <option key={item.runId} value={item.runId}>
-                    {formatRunOption(item, lang, t)}
+                  <option
+                    key={item.runId}
+                    value={item.runId}
+                    title={item.runId}
+                  >
+                    {formatRunOption(item, label(item.runId), lang, t)}
                   </option>
                 ))}
               </select>
@@ -167,6 +198,7 @@ export function Runs({
               <button
                 key={item.runId}
                 type="button"
+                title={item.runId}
                 aria-current={runId === item.runId}
                 onClick={() => select(item.runId)}
               >
@@ -174,7 +206,7 @@ export function Runs({
                 <small>
                   <DateTime value={item.createdAt} />
                 </small>
-                <code>{item.runId.slice(-8)}</code>
+                <code>{label(item.runId)}</code>
               </button>
             ))}
             <More list={list} />
@@ -422,7 +454,9 @@ export function Timeline({
       >
         <AlertDialogContent>
           <AlertDialogTitle>{t("cancel")}</AlertDialogTitle>
-          <AlertDialogDescription>{t("cancelConfirm")}</AlertDialogDescription>
+          <AlertDialogDescription>
+            {t("cancelConfirm")} <code>{run.runId}</code>
+          </AlertDialogDescription>
           <AlertDialogActions>
             <AlertDialogClose variant={ButtonVariant.Secondary}>
               {t("close")}

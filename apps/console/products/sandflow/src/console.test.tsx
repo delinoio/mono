@@ -2335,6 +2335,97 @@ test("uses AppSidebar and replaces the run sidebar with a Run selector on compac
   await screen.findByText("result of run-older-1234");
 });
 
+test.each([
+  ["wide", false],
+  ["compact", true],
+])(
+  "keeps run choices with the same creation time and ID suffix distinct on a %s viewport",
+  async (_, compact) => {
+    if (compact) stubMatchMedia((query) => query === "(max-width: 900px)");
+    const createdAt = timestampFromMs(1_700_000_000_000);
+    const runIds = [
+      "11111111-1111-7111-8111-abcdef12",
+      "22222222-2222-7222-8222-abcdef12",
+    ];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({
+        workflows: [{ workflowId: "one", name: "Check" }],
+      }),
+      listRuns: () => ({
+        runs: runIds.map((runId) => ({
+          runId,
+          status: Status.WAITING,
+          createdAt,
+        })),
+      }),
+      getRun: ({ runId }) => ({
+        run: {
+          runId,
+          status: Status.WAITING,
+          createdAt,
+          outputJson: JSON.stringify("history of " + runId),
+        },
+      }),
+    });
+    await screen.findByText(runIds[0]);
+
+    const labels: (string | null)[] = [];
+    if (compact) {
+      const picker = screen.getByLabelText(messages.runs) as HTMLSelectElement;
+      for (const option of picker.options) {
+        labels.push(option.textContent);
+        expect(option.title).toBe(option.value);
+      }
+    } else {
+      const choices = Array.from(
+        document.querySelectorAll<HTMLButtonElement>(
+          ".history aside.choices button",
+        ),
+      );
+      expect(choices).toHaveLength(2);
+      for (const choice of choices) {
+        labels.push(choice.textContent);
+      }
+      runIds.forEach((runId, index) =>
+        expect(choices[index].title).toBe(runId),
+      );
+    }
+    expect(new Set(labels).size).toBe(2);
+
+    async function selectAndCancel(runId: string | undefined) {
+      if (!runId) throw new Error("missing run");
+      if (compact) {
+        fireEvent.change(screen.getByLabelText(messages.runs), {
+          target: { value: runId },
+        });
+      } else {
+        const choice = document.querySelector(
+          `.history aside.choices button[title="${runId}"]`,
+        );
+        if (!choice) throw new Error("missing choice for " + runId);
+        fireEvent.click(choice);
+      }
+      await screen.findByText("history of " + runId);
+      fireEvent.click(
+        await screen.findByRole("button", { name: messages.cancel }),
+      );
+      const dialog = screen.getByRole("alertdialog", {
+        name: messages.cancel,
+      });
+      expect(dialog.textContent).toContain(messages.cancelConfirm);
+      expect(dialog.textContent).toContain(runId);
+      await act(async () => {
+        fireEvent.click(
+          within(dialog).getByRole("button", { name: messages.close }),
+        );
+      });
+    }
+
+    await selectAndCancel(runIds[1]);
+    await selectAndCancel(runIds[0]);
+  },
+);
+
 test("keeps a draft typed into the empty library when a refresh finds a workflow", async () => {
   let stored: Workflow[] = [];
   mount(<Workflows organizationId="studio" />, {
