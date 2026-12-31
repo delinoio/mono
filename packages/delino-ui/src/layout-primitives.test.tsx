@@ -155,6 +155,21 @@ describe("AppShell and suite primitives", () => {
     ).toBe("border-box");
   });
 
+  test("uses full-width desktop layout containers while preserving narrow content caps", () => {
+    expect(effectiveDeclaration(block(".dui-app-body"), "max-width")).toBe(
+      "none",
+    );
+    expect(effectiveDeclaration(block(".dui-app-main"), "max-width")).toBe(
+      "none",
+    );
+    expect(effectiveDeclaration(block(".dui-host-banner"), "max-width")).toBe(
+      "none",
+    );
+    expect(
+      effectiveDeclaration(block(".dui-app-main-narrow"), "max-width"),
+    ).toBe("780px");
+  });
+
   test("renders service-specific vector marks with unique SVG defs across all products", () => {
     const products = Object.values(DelinoProduct);
     const { container } = render(
