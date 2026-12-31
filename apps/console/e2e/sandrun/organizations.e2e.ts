@@ -139,8 +139,12 @@ describe("capacity after changing the OwnSand link", () => {
           pool.getByRole("status", "Loading the device pool"),
         ).toHaveCount(0);
       } else {
-        const retry = pool.getByRole("button", "Try again");
+        const retry = pool.getByRole(
+          "button",
+          "Try again to load the device pool",
+        );
         await expect(retry).toBeVisible();
+        await expect(retry).toHaveText("Try again");
         await expect(pool.getByText("build-box", { exact: true })).toHaveCount(
           0,
         );
@@ -208,7 +212,9 @@ describe("capacity after changing the OwnSand link", () => {
     ).toBe(MOCK_IDS.ownsandAcmeLink);
     await screen.getByRole("link", "Overview", { exact: true }).tap();
     await expect(pool.getByRole("link", "Go to integrations")).toBeVisible();
-    await expect(pool.getByRole("button", "Try again")).toHaveCount(0);
+    await expect(
+      pool.getByRole("button", "Try again to load the device pool"),
+    ).toHaveCount(0);
     await app.screenshot("capacity-rejected-key-guidance");
     const reads = await browser.evaluate(
       () => window.sandrunOwnSandCapacityFixture!.capacityReads.acme,
