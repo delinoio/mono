@@ -659,6 +659,34 @@ test("policy fields stay frozen during the submit-time read", async () => {
   });
 });
 
+test.each([
+  { kind: "incomplete", value: "", badInput: true },
+  { kind: "underflowing fractional", value: "1e-400", badInput: false },
+  { kind: "fractional", value: "0.2", badInput: false },
+])(
+  "a guided $kind limit keeps Guided open with a whole-number error",
+  async ({ value, badInput }) => {
+    const form = await openForm({ workspace: record() });
+    const budget = form.field("Budget (micro-USD)");
+    // Chromium returns an empty value plus badInput for an incomplete number
+    // such as 1e, while 1e-400 keeps its value without badInput.
+    const validity = rs
+      .spyOn(budget, "validity", "get")
+      .mockReturnValue({ ...budget.validity, badInput });
+    fireEvent.change(budget, { target: { value } });
+    validity.mockRestore();
+    form.mode("Advanced JSON");
+    expect(form.alert()).toBe("Enter a whole number for Budget.");
+    expect(
+      form.dialog
+        .getByRole("button", { name: "Guided" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(form.field("Budget (micro-USD)").value).toBe(value);
+    expect(form.dialog.queryByLabelText("Limits (JSON)")).toBeNull();
+  },
+);
+
 test("a guided value that is not a whole number is named", async () => {
   const form = await openForm({ workspace: record() });
   form.type("Concurrency", "-1");

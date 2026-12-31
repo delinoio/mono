@@ -34,12 +34,15 @@ const policyListLabels = {
   Providers: "policies.allowedProviders",
 } as const;
 
+/** The text of a guided input, or `null` for an incomplete native number. */
+type GuidedInput = string | null;
+
 /** The edits of one object of the policy, which both editor modes show. */
 interface ObjectEdit {
   /** The JSON that replaces the stored object. Without it, that object stays. */
   json?: string;
   /** The guided inputs that changed after `json` and apply on top of it. */
-  inputs: Partial<Record<GuidedField, string>>;
+  inputs: Partial<Record<GuidedField, GuidedInput>>;
   /** The JSON as typed in the advanced mode, until the guided mode opens. */
   typed?: string;
 }
@@ -105,8 +108,41 @@ function inputText(object: Values, field: GuidedField): string {
   return object[field] ? String(object[field]) : "";
 }
 
+/**
+ * Reads a nonnegative whole number without rounding. `Number` turns a tiny
+ * fraction such as `1e-400` into zero, which would remove the limit.
+ */
+function wholeNumber(text: string): number | undefined {
+  const match = /^\+?(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!match) return undefined;
+  const [, integerPart, fraction = "", exponent = "0"] = match;
+  let value = BigInt(`${integerPart}${fraction}`);
+  const exponentValue = Number(exponent);
+  if (!Number.isSafeInteger(exponentValue)) return undefined;
+  const scale = exponentValue - fraction.length;
+  if (scale < 0) {
+    const zeros = -scale;
+    if (zeros > integerPart.length + fraction.length) {
+      if (value !== 0n) return undefined;
+    } else {
+      const divisor = 10n ** BigInt(zeros);
+      if (value % divisor !== 0n) return undefined;
+      value /= divisor;
+    }
+  } else if (scale > 0) {
+    if (value === 0n) return 0;
+    // The largest safe integer has 16 digits.
+    if (scale > 16) return undefined;
+    value *= 10n ** BigInt(scale);
+  }
+  if (value > BigInt(Number.MAX_SAFE_INTEGER)) return undefined;
+  return Number(value);
+}
+
 /** Checks a guided input and returns its value. `undefined` removes it. */
-function inputValue(field: GuidedField, text: string) {
+function inputValue(field: GuidedField, text: GuidedInput) {
+  if (text === null)
+    throw Error(t("policyForm.enterAWholeNumberFor", { field }));
   const raw = text.trim();
   if (raw === "") return undefined;
   if (isList(field)) {
@@ -117,8 +153,8 @@ function inputValue(field: GuidedField, text: string) {
       );
     return parts;
   }
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value < 0)
+  const value = wholeNumber(raw);
+  if (value === undefined)
     throw Error(t("policyForm.enterAWholeNumberFor", { field }));
   return value;
 }
@@ -131,7 +167,7 @@ function editedObject(
 ): unknown {
   const base =
     edit.json === undefined ? stored : parsePolicyObject(field, edit.json);
-  const inputs = Object.entries(edit.inputs) as [GuidedField, string][];
+  const inputs = Object.entries(edit.inputs) as [GuidedField, GuidedInput][];
   if (!inputs.length) return base;
   // JSON omits an undefined value, which removes the limit or restriction.
   return {
@@ -331,16 +367,23 @@ export function PolicyForm({
   function input(field: GuidedField) {
     const object = objectOf(field);
     const under = inputText(underInputs(object), field);
+    const edited = ready?.draft[object].inputs[field];
     return {
-      value: ready?.draft[object].inputs[field] ?? under,
+      value: edited === undefined ? under : (edited ?? ""),
       readOnly: locked,
-      onChange: (e: { target: { value: string } }) => {
-        const { value } = e.target;
+      onChange: (e: {
+        target: { value: string; validity: { badInput: boolean } };
+      }) => {
+        const { value, validity } = e.target;
         edit((draft) => {
           const { [field]: _, ...others } = draft[object].inputs;
           // An input that shows its earlier value again is not a change.
-          const inputs =
-            value === under ? others : { ...others, [field]: value };
+          // An incomplete number has an empty value, but it removes nothing.
+          const inputs = validity.badInput
+            ? { ...others, [field]: null }
+            : value === under
+              ? others
+              : { ...others, [field]: value };
           return { ...draft, [object]: { ...draft[object], inputs } };
         });
       },
