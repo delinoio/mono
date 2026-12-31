@@ -257,3 +257,17 @@ test("only the previous version loses its immediate revoke action when grace end
   expect(current.getByRole("button", { name: "Revoke version" })).toBeTruthy();
   expectPrimaryActions(true);
 });
+
+test("a named ephemeral row shows its key ID with the parent name", () => {
+  renderKeys([
+    key("parent-id", { Name: "Parent" }),
+    key("child-id", { Name: "Child", ParentID: "parent-id" }),
+  ]);
+
+  const child = within(
+    screen
+      .getByRole("button", { name: "Inspect Child (child-id)" })
+      .closest("tr")!,
+  );
+  expect(child.getByText("child-id · parent: Parent")).toBeTruthy();
+});
