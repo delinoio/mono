@@ -3,9 +3,48 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestInstallerLock(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "launcher")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := acquireSetupLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	if other, err := acquireSetupLock(dir); !errors.Is(err, errSetupRunning) {
+		if other != nil {
+			_ = other.Close()
+		}
+		t.Fatalf("second acquire: got %v, want %v", err, errSetupRunning)
+	}
+	if err := os.Remove(lock.Name()); err == nil {
+		t.Fatal("deleted the lock file while setup held it")
+	}
+	if err := releaseSetupLock(lock); err != nil {
+		t.Fatal(err)
+	}
+	next, err := acquireSetupLock(dir)
+	if err != nil {
+		t.Fatalf("acquire after release: %v", err)
+	}
+	t.Cleanup(func() { _ = next.Close() })
+	if err := removeLauncherDirectory(next); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("launcher directory after release and removal: %v", err)
+	}
+}
 
 func TestLauncherCommand(t *testing.T) {
 	t.Parallel()

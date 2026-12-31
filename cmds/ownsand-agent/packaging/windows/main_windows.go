@@ -24,6 +24,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/lockfile"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/service"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/version"
@@ -37,9 +38,11 @@ const (
 )
 
 var (
-	agent    []byte
-	notices  map[string][]byte
-	canceled = errors.New("setup canceled")
+	agent           []byte
+	notices         map[string][]byte
+	canceled        = errors.New("setup canceled")
+	errNotInstalled = errors.New("The OwnSand service is not installed")
+	errSetupRunning = errors.New("another installation may be running")
 )
 
 func message(text string, flags uint32) (int32, error) {
@@ -95,14 +98,6 @@ func run() error {
 	if process != 0 {
 		return errors.New("Use the OwnSand installer that matches your processor architecture")
 	}
-	name, _ := windows.UTF16PtrFromString(`Global\Delino.OwnSand.Setup`)
-	lock, err := windows.CreateMutex(nil, false, name)
-	if lock != 0 {
-		defer windows.CloseHandle(lock)
-	}
-	if err != nil {
-		return fmt.Errorf("another installation may be running: %w", err)
-	}
 	programFiles, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
 	if err != nil {
 		return err
@@ -121,18 +116,83 @@ func run() error {
 	}
 	defer mgr.Disconnect()
 	s := &setup{manager: mgr, dir: filepath.Join(programFiles, "OwnSand Agent"), state: filepath.Join(data, service.Name), env: []string{"SystemRoot=" + root, "ProgramData=" + data}}
+	remove := action == "--uninstall"
+	if remove {
+		if err := s.checkRemovalTarget(); err != nil {
+			return err
+		}
+	}
+	created, err := service.CreateLauncherDirectory(s.dir)
+	if err != nil {
+		return err
+	}
+	lock, err := acquireSetupLock(s.dir)
+	if err != nil {
+		return err
+	}
+	err = s.runLocked(remove)
+	if remove && (err == nil || (created && errors.Is(err, errNotInstalled))) {
+		return errors.Join(err, removeLauncherDirectory(lock))
+	}
+	return errors.Join(err, releaseSetupLock(lock))
+}
+
+func acquireSetupLock(dir string) (*os.File, error) {
+	lock, err := os.OpenFile(filepath.Join(dir, service.InstallerLockName), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	locked, err := lockfile.TryLock(lock, lockfile.Exclusive)
+	if err != nil {
+		return nil, errors.Join(err, lock.Close())
+	}
+	if !locked {
+		return nil, errors.Join(errSetupRunning, lock.Close())
+	}
+	return lock, nil
+}
+
+func releaseSetupLock(lock *os.File) error {
+	return errors.Join(lockfile.Unlock(lock), lock.Close())
+}
+
+func removeLauncherDirectory(lock *os.File) error {
+	if err := releaseSetupLock(lock); err != nil {
+		return err
+	}
+	// The lock handle does not share delete access. If another setup opens
+	// the file after release, leave its lock and directory in place.
+	if err := os.Remove(lock.Name()); err != nil {
+		return err
+	}
+	return os.Remove(filepath.Dir(lock.Name()))
+}
+
+func (s *setup) checkRemovalTarget() error {
+	if _, err := os.Lstat(s.dir); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	// With no launcher directory, check whether a service needs removal before
+	// creating one. Inspect the service configuration only after taking the lock.
+	serv, err := s.manager.OpenService(service.Name)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return errNotInstalled
+	}
+	if err != nil {
+		return err
+	}
+	return serv.Close()
+}
+
+func (s *setup) runLocked(remove bool) error {
 	if err := s.inspect(); err != nil {
 		return err
 	}
 	if s.existing != nil {
 		defer s.existing.Close()
 	}
-	remove := action == "--uninstall"
 	if remove && s.existing == nil {
-		return errors.New("The OwnSand service is not installed")
-	}
-	if err := service.CreateLauncherDirectory(s.dir); err != nil {
-		return err
+		return errNotInstalled
 	}
 	// Extract only the signed setup's embedded agent to a private location.
 	// A prior installation may have a missing executable.
@@ -149,10 +209,7 @@ func run() error {
 		if err := s.remove(); err != nil {
 			return err
 		}
-		if err := os.RemoveAll(scratch); err != nil {
-			return err
-		}
-		return os.Remove(s.dir)
+		return os.RemoveAll(scratch)
 	}
 	return s.install()
 }
@@ -434,6 +491,9 @@ func (s *setup) remove() (err error) {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
+		if name == service.InstallerLockName {
+			continue
+		}
 		// The private launcher directory holds only service payloads and setup files.
 		if entry.Type().IsRegular() && (name == "package-state-dir" || service.IsServiceFile(name) || notices[name] != nil) {
 			if err := os.Remove(filepath.Join(s.dir, name)); err != nil {
