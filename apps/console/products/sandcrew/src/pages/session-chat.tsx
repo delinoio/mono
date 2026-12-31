@@ -699,12 +699,14 @@ export function TranscriptView({
 interface LocalPrompt {
   id: string;
   text: string;
+  cancellationSequence: bigint;
+  accepted: boolean;
 }
 
 interface PromptReceipts {
   throughSequence: bigint;
   prompts: readonly LocalPrompt[];
-  latestAcceptedId?: string;
+  receiptCancellationSequence: bigint;
 }
 
 function reconcilePromptReceipts(
@@ -712,15 +714,27 @@ function reconcilePromptReceipts(
   { promptStarts, lastSequence }: Transcript,
 ): PromptReceipts {
   const prompts = [...receipts.prompts];
-  // Match each observed start to one local submission in send order.
+  // A cancelled turn can leave older prompts undelivered. Prefer identical
+  // text submitted after the most recent observed cancellation, then keep
+  // send order within that group. The transcript carries no message ID.
   const first =
     promptStarts.findLastIndex(
       (start) => start.sequence <= receipts.throughSequence,
     ) + 1;
   for (let i = first; i < promptStarts.length && prompts.length > 0; i += 1) {
     const start = promptStarts[i]!;
-    const match = prompts.findIndex((prompt) => prompt.text === start.text);
-    if (match !== -1) prompts.splice(match, 1);
+    let match = -1;
+    let latestCancellation = -1n;
+    for (const [index, prompt] of prompts.entries()) {
+      if (
+        prompt.text === start.text &&
+        prompt.cancellationSequence > latestCancellation
+      ) {
+        match = index;
+        latestCancellation = prompt.cancellationSequence;
+      }
+    }
+    if (match >= 0) prompts.splice(match, 1);
   }
   return { ...receipts, throughSequence: lastSequence, prompts };
 }
@@ -760,6 +774,7 @@ function Composer({
   const [receipts, setReceipts] = useState<PromptReceipts>({
     throughSequence: transcript.lastSequence,
     prompts: [],
+    receiptCancellationSequence: 0n,
   });
   const latestStart = transcript.promptStarts.at(-1);
   if (
@@ -770,7 +785,9 @@ function Composer({
     setReceipts(reconcilePromptReceipts(receipts, transcript));
   }
   const showReceipt = receipts.prompts.some(
-    (prompt) => prompt.id === receipts.latestAcceptedId,
+    (prompt) =>
+      prompt.accepted &&
+      prompt.cancellationSequence >= receipts.receiptCancellationSequence,
   );
   const historyLoadedAtRender = useRef(historyLoaded);
   const focusMovedWhileLoading = useRef(false);
@@ -800,7 +817,14 @@ function Composer({
   // snapshot of the first attempt: the API answers a retry with the stored
   // first result, which a session update in between has superseded.
   const unconfirmed = useRef(
-    new Map<string, { clientMessageId: string; since: SessionSnapshot }>(),
+    new Map<
+      string,
+      {
+        clientMessageId: string;
+        since: SessionSnapshot;
+        cancellationSequence: bigint;
+      }
+    >(),
   );
   // Counts the user's edits of the field. A send that succeeds compares it to
   // the count at submission, because a new draft can repeat the sent text.
@@ -828,16 +852,25 @@ function Composer({
     const attempt = retry ?? {
       clientMessageId: uuidV7(),
       since: snapshotSession(),
+      cancellationSequence: transcript.lastCancelledTurnSequence,
     };
     unconfirmed.current.set(message, attempt);
-    const { clientMessageId, since } = attempt;
+    const { clientMessageId, since, cancellationSequence } = attempt;
     if (retry === undefined) {
       // Track the first attempt through any retry. Activity updates can lag
       // behind a send, and the transcript can report a start before its reply.
       setReceipts((current) => ({
         ...current,
         throughSequence: transcript.lastSequence,
-        prompts: [...current.prompts, { id: clientMessageId, text: message }],
+        prompts: [
+          ...current.prompts,
+          {
+            id: clientMessageId,
+            text: message,
+            cancellationSequence,
+            accepted: false,
+          },
+        ],
       }));
     }
     const submittedRevision = draftRevision.current;
@@ -855,7 +888,17 @@ function Composer({
       unconfirmed.current.delete(message);
       setReceipts((current) => ({
         ...current,
-        latestAcceptedId: clientMessageId,
+        // Keep older receipts after Stop. A successful send after the
+        // observed cancellation supersedes them without guessing what it dropped.
+        receiptCancellationSequence:
+          cancellationSequence > current.receiptCancellationSequence
+            ? cancellationSequence
+            : current.receiptCancellationSequence,
+        prompts: current.prompts.map((prompt) =>
+          prompt.id === clientMessageId
+            ? { ...prompt, accepted: true }
+            : prompt,
+        ),
       }));
       // The textarea stays editable while the message sends; clear only the
       // submitted draft, and keep one the user entered after submitting it.

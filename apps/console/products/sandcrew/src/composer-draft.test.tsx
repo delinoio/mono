@@ -441,6 +441,57 @@ describe("follow-up acknowledgement", () => {
     expect(ids).toEqual([ids[0], ids[0]]);
   });
 
+  test("preserves a pending receipt when retrying an earlier message that already started", async () => {
+    const ids: string[] = [];
+    const { transport, publish } = scriptedChat(
+      AgentActivity.IDLE,
+      (request) => {
+        if (request.text !== firstPrompt) return;
+        ids.push(request.clientMessageId);
+        if (ids.length === 1)
+          throw new ConnectError("synthetic reply lost", Code.Unavailable);
+      },
+    );
+    const field = await renderChat(transport);
+    const transcript = screen.getByRole("region", { name: "Transcript" });
+    await submit(field, firstPrompt);
+    await screen.findByText(/SandCrew is not available/);
+    await act(async () => publish(userMessage(firstPrompt)));
+    await within(transcript).findByText(firstPrompt);
+
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    await submit(field, firstPrompt);
+    await waitFor(() => expect(field.value).toBe(""));
+    expect(ids).toEqual([ids[0], ids[0]]);
+    expect(screen.getByText("Message accepted")).toBeTruthy();
+
+    await act(async () => {
+      publish({
+        case: "turnEnded",
+        value: { stopReason: StopReason.END_TURN },
+      });
+      publish(userMessage(followUp));
+    });
+    await within(transcript).findByText(followUp);
+    expect(screen.queryByText("Message accepted")).toBeNull();
+  });
+
+  test("clears the receipt when an identical prompt sent after an observed Stop starts", async () => {
+    const { field, transcript } = await startBlockedTurn(createMockTransport());
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+    await click(screen.getByRole("button", { name: "Stop" }));
+    await within(transcript).findByText("Turn stopped");
+    expect(screen.getByText("Message accepted")).toBeTruthy();
+    expect(within(transcript).queryByText(followUp)).toBeNull();
+
+    await submit(field, followUp);
+    await within(transcript).findByText(followUp);
+    await waitFor(() => expect(field.value).toBe(""));
+    expect(screen.queryByText("Message accepted")).toBeNull();
+  });
+
   test("keeps an acknowledgement when Stop is stored and the bridge rejects it", async () => {
     const { transport, publish } = scriptedChat(AgentActivity.WORKING);
     const field = await renderChat(transport);

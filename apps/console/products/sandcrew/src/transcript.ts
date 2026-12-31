@@ -139,6 +139,8 @@ export interface Transcript {
   items: ChatItem[];
   /** The first user text chunk after each turn boundary. */
   promptStarts: { sequence: bigint; text: string }[];
+  /** The latest cancelled turn end, or zero before any cancellation. */
+  lastCancelledTurnSequence: bigint;
   /** The latest activity that the bridge reported. */
   activity: AgentActivity;
   currentModeId: string;
@@ -206,6 +208,7 @@ export function buildTranscript(
   const result: Transcript = {
     items,
     promptStarts: [],
+    lastCancelledTurnSequence: 0n,
     activity: AgentActivity.UNSPECIFIED,
     currentModeId: "",
     availableModes: [],
@@ -381,6 +384,9 @@ export function buildTranscript(
       }
       case "turnEnded":
         awaitingPrompt = true;
+        if (e.value.stopReason === StopReason.CANCELLED) {
+          result.lastCancelledTurnSequence = event.sequence;
+        }
         items.push({
           kind: ChatItemKind.TurnEnded,
           key,
