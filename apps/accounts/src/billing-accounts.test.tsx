@@ -442,6 +442,59 @@ describe("billing accounts", () => {
     expect(nameField().value).toBe("Beta");
   });
 
+  test("a rename discards a pending account list response from before the save", async () => {
+    const api = createFakeApi();
+    api.accounts.get(ACCOUNT_ID)!.name = "Original";
+    addBillingAccounts(api, 1);
+    const other = [...api.accounts.values()].at(-1)!;
+    other.name = "Other";
+    renderApp(`${ACCOUNT_PATH}/settings`, { api });
+    await accountNameBreadcrumb("Original");
+    await settle();
+
+    const trigger = () =>
+      screen.getByRole("button", { name: /, Switch billing account$/ });
+    const heldList = deferNextReply<{
+      billingAccounts: { name: string }[];
+    }>(api, "ListBillingAccounts");
+    await click(trigger());
+    expect(
+      (await heldList.captured).billingAccounts.map((b) => b.name),
+    ).toEqual(["Original", "Other"]);
+    await click(trigger());
+
+    try {
+      await type(nameField(), "New name");
+      await click(saveNameButton());
+      expect(await accountNameBreadcrumb("New name")).toBeTruthy();
+
+      heldList.release();
+      await settle(60);
+
+      await click(trigger());
+      expect(
+        await screen.findByText("New name", {
+          selector: '[role="menuitem"]',
+        }),
+      ).toBeTruthy();
+      expect(
+        screen.queryByText("Original", { selector: '[role="menuitem"]' }),
+      ).toBeNull();
+
+      await click(trigger());
+      const nav = screen.getByRole("navigation", {
+        name: "Billing account sections",
+      });
+      await click(within(nav).getByRole("link", { name: "Billing accounts" }));
+      expect(
+        await screen.findByRole("link", { name: /New name/ }),
+      ).toBeTruthy();
+      expect(screen.queryByRole("link", { name: /Original/ })).toBeNull();
+    } finally {
+      heldList.release();
+    }
+  });
+
   test("waits for the post-save read even if a pre-save read returns first", async () => {
     const { api } = await renderAccount(ADMIN);
     await openTab("Settings");

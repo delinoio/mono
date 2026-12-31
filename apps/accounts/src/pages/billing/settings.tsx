@@ -199,7 +199,10 @@ function NameSettings() {
           });
           // Each edit creates a new draft, even if the user types the same text.
           setDraft((latest) => (latest === draft ? undefined : latest));
-          await invalidateServices(queryClient, BillingAccountService);
+          // Replace a pending first billing account list read so a response
+          // from before the save cannot show the old name in the switcher or
+          // the billing account list.
+          await refreshBillingAccounts(queryClient, BillingAccountService);
           toast.success(currentI18n.current.t("settings.name.saved"));
         } finally {
           setSaving(false);
