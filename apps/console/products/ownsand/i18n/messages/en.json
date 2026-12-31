@@ -378,6 +378,7 @@
   "device.limits.overcommitValue": "{percent} ({ratio}×)",
   "device.limits.effective": "Effective vCPU limit",
   "device.limits.effectiveValue": "Effective vCPU limit: {value}",
+  "device.limits.effectiveUnavailable": "Effective vCPU limit: unavailable",
   "device.limits.save": "Save limits",
   "device.remove.title": "Remove device",
   "device.remove.description": "Revokes the device's credentials and ends its sandboxes. An offline agent deletes its local data if it reconnects within 1 year of the removal. After that, an operator must run ownsand-agent reset --yes on the machine to delete the data.",

@@ -365,6 +365,7 @@
   "device.limits.overcommitValue": "{percent}（{ratio} 倍）",
   "device.limits.effective": "vCPU の実効上限",
   "device.limits.effectiveValue": "vCPU の実効上限: {value}",
+  "device.limits.effectiveUnavailable": "vCPU の実効上限: 利用できません",
   "device.limits.save": "上限を保存",
   "device.remove.title": "デバイスを削除",
   "device.remove.description": "デバイスの認証情報を無効にし、そのデバイス上のサンドボックスを終了します。オフラインのエージェントは、削除から1年以内に再接続するとローカルデータを削除します。それ以降は、オペレーターがそのマシンで ownsand-agent reset --yes を実行してデータを削除する必要があります。",

@@ -365,6 +365,7 @@
   "device.limits.overcommitValue": "{percent} ({ratio}×)",
   "device.limits.effective": "Limite effective de vCPU",
   "device.limits.effectiveValue": "Limite effective de vCPU : {value}",
+  "device.limits.effectiveUnavailable": "Limite effective de vCPU : indisponible",
   "device.limits.save": "Enregistrer les limites",
   "device.remove.title": "Retirer l’appareil",
   "device.remove.description": "Révoque les identifiants de l’appareil et arrête ses bacs à sable. Un agent hors ligne supprime ses données locales s’il se reconnecte dans l’année qui suit la suppression. Passé ce délai, un opérateur doit exécuter ownsand-agent reset --yes sur la machine pour supprimer les données.",
