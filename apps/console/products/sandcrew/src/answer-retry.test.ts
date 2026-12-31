@@ -49,12 +49,40 @@ describe("AnswerRetryStore", () => {
     expect(notified).toBe(2);
   });
 
+  test("keeps only one outstanding answer per request until it settles", () => {
+    const store = new AnswerRetryStore();
+    let notified = 0;
+    store.subscribe(() => {
+      notified += 1;
+    });
+    expect(store.pendingOption("org", "s1", "perm-1")).toBeUndefined();
+    expect(store.beginAnswer("org", "s1", "perm-1", "allow")).toBe(true);
+    expect(store.pendingOption("org", "s1", "perm-1")).toBe("allow");
+    expect(store.pendingOption("org", "s2", "perm-1")).toBeUndefined();
+    expect(store.beginAnswer("org", "s1", "perm-1", "reject")).toBe(false);
+    expect(store.pendingOption("org", "s1", "perm-1")).toBe("allow");
+    expect(store.beginAnswer("org", "s1", "perm-2", "allow")).toBe(true);
+    expect(store.pendingOption("org", "s1", "perm-2")).toBe("allow");
+    expect(notified).toBe(2);
+    store.endAnswer("org", "s1", "perm-1");
+    expect(store.pendingOption("org", "s1", "perm-1")).toBeUndefined();
+    expect(store.pendingOption("org", "s1", "perm-2")).toBe("allow");
+    expect(store.beginAnswer("org", "s1", "perm-1", "reject")).toBe(true);
+    expect(store.pendingOption("org", "s1", "perm-1")).toBe("reject");
+    expect(notified).toBe(4);
+    store.endAnswer("org", "s1", "missing");
+    expect(notified).toBe(4);
+  });
+
   test("forgets everything on clear", () => {
     const store = new AnswerRetryStore();
     const id = store.idFor("org", "s1", "perm", "allow");
+    store.beginAnswer("org", "s1", "pending", "allow");
     store.confirm("org", "s1", "other", "allow");
     store.clear();
     expect(store.idFor("org", "s1", "perm", "allow")).not.toBe(id);
     expect(store.acceptedOption("org", "s1", "other")).toBeUndefined();
+    expect(store.pendingOption("org", "s1", "pending")).toBeUndefined();
+    expect(store.beginAnswer("org", "s1", "pending", "allow")).toBe(true);
   });
 });

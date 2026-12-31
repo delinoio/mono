@@ -429,10 +429,27 @@ function OwnerChat({ session }: { session: Session }) {
             permissionRequestId,
           )
         }
+        pendingOption={(permissionRequestId) =>
+          answerRetry.pendingOption(
+            organizationId,
+            sessionId,
+            permissionRequestId,
+          )
+        }
         answer={
           !canConfigure
             ? undefined
             : (permissionRequestId, optionId) => {
+                if (
+                  !answerRetry.beginAnswer(
+                    organizationId,
+                    sessionId,
+                    permissionRequestId,
+                    optionId,
+                  )
+                ) {
+                  return Promise.resolve();
+                }
                 const clientMessageId = answerRetry.idFor(
                   organizationId,
                   sessionId,
@@ -440,20 +457,28 @@ function OwnerChat({ session }: { session: Session }) {
                   optionId,
                 );
                 return runDirectAction(async () => {
-                  const reply = await answer.mutateAsync({
-                    organizationId,
-                    sessionId,
-                    permissionRequestId,
-                    optionId,
-                    clientMessageId,
-                  });
-                  answerRetry.confirm(
-                    organizationId,
-                    sessionId,
-                    permissionRequestId,
-                    optionId,
-                  );
-                  return reply;
+                  try {
+                    const reply = await answer.mutateAsync({
+                      organizationId,
+                      sessionId,
+                      permissionRequestId,
+                      optionId,
+                      clientMessageId,
+                    });
+                    answerRetry.confirm(
+                      organizationId,
+                      sessionId,
+                      permissionRequestId,
+                      optionId,
+                    );
+                    return reply;
+                  } finally {
+                    answerRetry.endAnswer(
+                      organizationId,
+                      sessionId,
+                      permissionRequestId,
+                    );
+                  }
                 });
               }
         }
@@ -626,6 +651,7 @@ export function TranscriptView({
   composerRef,
   answer,
   acceptedOption,
+  pendingOption,
   notice,
   policy,
   ended,
@@ -645,6 +671,7 @@ export function TranscriptView({
   composerRef?: RefObject<HTMLElement | null>;
   answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
   acceptedOption?: (permissionRequestId: string) => string | undefined;
+  pendingOption?: (permissionRequestId: string) => string | undefined;
   /** Whether the session ended, so an unanswered permission request is interrupted. */
   ended?: boolean;
 }) {
@@ -739,7 +766,7 @@ export function TranscriptView({
           <ChatItemView
             key={item.key}
             item={item}
-            actions={{ answer, acceptedOption, ended }}
+            actions={{ answer, acceptedOption, pendingOption, ended }}
           />
         ))
       )}

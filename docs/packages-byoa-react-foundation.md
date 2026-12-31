@@ -62,7 +62,7 @@ An application can use any of the layers and combine them.
 
 Applications with a remote session can use these unstyled parts without `ByoaProvider` or `useRun`. The application owns the connection and handles errors.
 
-- `Run.PermissionOptions` displays the options of one request. It calls `onAnswer` with the selected option ID and blocks further choices until the returned promise settles. The application can supply a button with `renderButton`.
+- `Run.PermissionOptions` displays the options of one request. It calls `onAnswer` with the selected option ID and blocks further choices until the returned promise settles. An application can pass `pendingOptionId` to keep all options disabled while an answer that it started elsewhere is outstanding. The application can supply a button with `renderButton`.
 - `Run.CancelButton` shows its children as a button while the supplied `status` is active. It calls `onCancel` when pressed.
 - `Run.Diff` displays unified diff lines as text. It accepts `lineClassName` for the spans and marks each one with `data-line`. An empty diff has no lines.
 

@@ -846,6 +846,36 @@ describe("application-managed runs", () => {
     expect(submit.mock.calls).toEqual([["once"], ["deny"]]);
   });
 
+  test("keeps options disabled by an externally pending answer", () => {
+    const submit = rs.fn(() => Promise.resolve());
+    const options = [
+      { id: "once", label: "Once", kind: PermissionOptionKind.ALLOW_ONCE },
+      { id: "deny", label: "Deny", kind: PermissionOptionKind.REJECT_ONCE },
+    ];
+    const view = render(
+      <Run.PermissionOptions
+        options={options}
+        onAnswer={submit}
+        pendingOptionId="once"
+      />,
+    );
+    const once = screen.getByRole("button", { name: "Once" });
+    const deny = screen.getByRole("button", { name: "Deny" });
+    expect(once.hasAttribute("disabled")).toBe(true);
+    expect(once.getAttribute("aria-busy")).toBe("true");
+    expect(deny.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(once);
+    fireEvent.click(deny);
+    expect(submit).not.toHaveBeenCalled();
+
+    view.rerender(
+      <Run.PermissionOptions options={options} onAnswer={submit} />,
+    );
+    expect(once.hasAttribute("disabled")).toBe(false);
+    expect(once.getAttribute("aria-busy")).toBeNull();
+    expect(deny.hasAttribute("disabled")).toBe(false);
+  });
+
   test("stops a waiting run and hides the control after completion", () => {
     const cancel = rs.fn();
     const control = (status: RunStatus) => (

@@ -218,24 +218,33 @@ export interface PermissionOptionsProps extends Omit<
 > {
   options: readonly Choice[];
   onAnswer: (optionId: string) => void | Promise<unknown>;
+  /**
+   * The option of an answer that is still outstanding for this request, for
+   * example after this component mounted again. While set, all buttons stay
+   * disabled.
+   */
+  pendingOptionId?: string;
   renderButton?: (option: Choice) => ReactElement<Record<string, unknown>>;
 }
 
 /**
  * The options of one request. When `onAnswer` returns a promise, all buttons
- * stay disabled until it settles.
+ * stay disabled until it settles. A `pendingOptionId` keeps them disabled
+ * while an answer started elsewhere is outstanding.
  */
 export function PermissionOptions({
   options,
   onAnswer,
+  pendingOptionId,
   renderButton,
   ...props
 }: PermissionOptionsProps) {
   const [pending, setPending] = useState<string>();
   const busy = useRef(false);
+  const activePending = pendingOptionId ?? pending;
   async function answer(id: string) {
     // Guard the interval between the click and the next render, too.
-    if (busy.current) return;
+    if (busy.current || pendingOptionId !== undefined) return;
     busy.current = true;
     setPending(id);
     try {
@@ -251,8 +260,8 @@ export function PermissionOptions({
       children: options.map((option) => (
         <Fragment key={option.id}>
           {permissionButton(option, () => answer(option.id), {
-            disabled: pending !== undefined,
-            "aria-busy": pending === option.id || undefined,
+            disabled: activePending !== undefined,
+            "aria-busy": activePending === option.id || undefined,
             render: renderButton?.(option),
           })}
         </Fragment>
