@@ -441,7 +441,7 @@ test("Estimate cost copies the Playground alias and prompt, not its token", asyn
 
 test("Playground rejects repeated and oversized model alias lists before dispatch", async () => {
   const submitted: { action: string; input: Values }[] = [];
-  openRequests("#!/requests/playground", [], submitted);
+  openRequests("#!/requests/playground", [], submitted, [playgroundReport()]);
   await screen.findByRole("tab", { name: "Playground", selected: true });
   fireEvent.change(screen.getByLabelText("Virtual API key"), {
     target: { value: "secret-token" },
@@ -451,28 +451,52 @@ test("Playground rejects repeated and oversized model alias lists before dispatc
   });
   const { aliases, consent } = playgroundForm();
 
+  fireEvent.change(aliases, { target: { value: "First, Second" } });
+  fireEvent.click(consent);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Compare models" }));
+  });
+  await screen.findByText("Synthetic First");
+  expect(
+    screen.getByRole("heading", { name: "Comparison results" }),
+  ).toBeTruthy();
+  expect(submitted).toHaveLength(1);
+
   fireEvent.change(aliases, {
     target: { value: "First, Second, First" },
   });
   fireEvent.click(consent);
+  const submit = screen.getByRole("button", { name: "Compare models" });
+  submit.focus();
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Compare models" }));
+    fireEvent.click(submit);
   });
   expect(screen.getByRole("alert").textContent).toBe(
     "Each model alias must be different. Remove the repeated aliases: First.",
   );
-  expect(submitted).toHaveLength(0);
+  expect(document.activeElement).toBe(aliases);
+  expect(
+    screen.queryByRole("heading", { name: "Comparison results" }),
+  ).toBeNull();
+  expect(screen.queryByText("Synthetic First")).toBeNull();
+  expect(submitted).toHaveLength(1);
 
   const seventeen = Array.from({ length: 17 }, (_, index) => `m${index + 1}`);
   fireEvent.change(aliases, { target: { value: seventeen.join(", ") } });
   fireEvent.click(consent);
+  const retry = screen.getByRole("button", { name: "Compare models" });
+  retry.focus();
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Compare models" }));
+    fireEvent.click(retry);
   });
   expect(screen.getByRole("alert").textContent).toBe(
     "Enter 1 to 16 distinct model aliases.",
   );
-  expect(submitted).toHaveLength(0);
+  expect(document.activeElement).toBe(aliases);
+  expect(
+    screen.queryByRole("heading", { name: "Comparison results" }),
+  ).toBeNull();
+  expect(submitted).toHaveLength(1);
 
   fireEvent.change(aliases, {
     target: { value: seventeen.slice(0, 16).join(", ") },
