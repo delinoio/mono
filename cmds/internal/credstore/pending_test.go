@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -28,6 +29,19 @@ func TestUpdateHonorsPassedDeadlineBeforeWrite(t *testing.T) {
 	got, err := s.Load(context.Background(), time.Time{})
 	if err != nil || string(got) != "old" {
 		t.Fatalf("stored content = %q, error %v, want old", got, err)
+	}
+}
+
+func TestPendingPublicationsRejectsPendingNamedDirectory(t *testing.T) {
+	t.Parallel()
+	s := Store{Dir: t.TempDir()}
+	name := pendingPrefix + "00000000000000000002-directory" + pendingSuffix
+	if err := os.Mkdir(filepath.Join(s.Dir, name), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.PendingPublicationsUntil(t.Context(), time.Now().Add(time.Second))
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") || !strings.Contains(err.Error(), name) {
+		t.Fatalf("pending scan error = %v, want a non-regular file error for %q", err, name)
 	}
 }
 

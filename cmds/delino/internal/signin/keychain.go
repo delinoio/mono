@@ -131,11 +131,44 @@ func setKeychain(ctx context.Context, entry, secret string) error {
 }
 
 func deleteKeychain(entry string) error {
-	_, err := withKeychain(context.Background(), entry, func() (string, error) { return "", keyringDelete(keychainService, entry) }, func() {})
-	if errors.Is(err, keyring.ErrNotFound) {
-		return nil
+	return deleteKeychainUntil(context.Background(), time.Time{}, entry)
+}
+
+// keyringDeleteOp is one in-flight delete of a keychain entry. Replays and
+// logout share it, so an entry whose delete is stalled keeps one outstanding
+// call instead of a growing queue of waiters.
+type keyringDeleteOp struct {
+	done chan struct{}
+	err  error
+}
+
+var keyringDeletes = struct {
+	sync.Mutex
+	ops map[string]*keyringDeleteOp
+}{ops: map[string]*keyringDeleteOp{}}
+
+func startKeyringDelete(entry string, deleteFn func(string, string) error) *keyringDeleteOp {
+	keyringDeletes.Lock()
+	if op := keyringDeletes.ops[entry]; op != nil {
+		keyringDeletes.Unlock()
+		return op
 	}
-	return err
+	op := &keyringDeleteOp{done: make(chan struct{})}
+	keyringDeletes.ops[entry] = op
+	keyringDeletes.Unlock()
+	go func() {
+		unlock := lockKeyringEntry(entry)
+		defer unlock()
+		err := deleteFn(keychainService, entry)
+		keyringDeletes.Lock()
+		if keyringDeletes.ops[entry] == op {
+			delete(keyringDeletes.ops, entry)
+		}
+		keyringDeletes.Unlock()
+		op.err = err
+		close(op.done)
+	}()
+	return op
 }
 
 // deleteKeychainUntil removes entry and stops waiting at the end of ctx, the
@@ -153,12 +186,7 @@ func deleteKeychainUntilWith(ctx context.Context, deadline time.Time, entry stri
 	if err := keychainDeadlineError(ctx, deadline); err != nil {
 		return err
 	}
-	done := make(chan error, 1)
-	go func() {
-		unlock := lockKeyringEntry(entry)
-		defer unlock()
-		done <- deleteFn(keychainService, entry)
-	}()
+	op := startKeyringDelete(entry, deleteFn)
 	limit := time.NewTimer(wait)
 	defer limit.Stop()
 	if d, ok := ctx.Deadline(); ok && (deadline.IsZero() || d.Before(deadline)) {
@@ -175,11 +203,11 @@ func deleteKeychainUntilWith(ctx context.Context, deadline time.Time, entry stri
 		byDeadline = timer.C
 	}
 	select {
-	case err := <-done:
-		if errors.Is(err, keyring.ErrNotFound) {
+	case <-op.done:
+		if errors.Is(op.err, keyring.ErrNotFound) {
 			return nil
 		}
-		return err
+		return op.err
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-byDeadline:

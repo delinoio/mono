@@ -37,6 +37,18 @@ func BeforeClientSpend(t *testing.T, c *Client, f func()) {
 // process-wide keychain hooks or inspecting pending files.
 func WaitForBackgroundCleanup() { backgroundCleanupWG.Wait() }
 
+// PendingKeyringCalls reports how many goroutines hold or wait for the
+// per-entry keyring lock for entry. Tests use it to detect duplicate delete
+// operations queued behind a stalled keychain call.
+func PendingKeyringCalls(entry string) int {
+	keyringLocks.Lock()
+	defer keyringLocks.Unlock()
+	if l := keyringLocks.entries[entry]; l != nil {
+		return l.refs
+	}
+	return 0
+}
+
 // OnKeychainGet runs f in every read of the keychain until the end of the
 // test.
 func OnKeychainGet(t *testing.T, f func()) {

@@ -596,6 +596,87 @@ func TestLogoutEndsAStalledCredentialStage(t *testing.T) { //nolint:paralleltest
 
 // Logout keeps a pending publication until its keychain deletions succeed, so
 // the entry names remain available for a later retry.
+// Logout without a credential file or pending publication still removes an
+// orphaned credential stage left by an interrupted first save.
+func TestLogoutRemovesOrphanedCredentialStage(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the atomicfile sync hook.
+	st := pendingTestStore(t)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	finished := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseSync := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseSync)
+	restore := atomicfile.SetSyncFileForTest(func(f *os.File) error {
+		close(started)
+		<-release
+		err := f.Sync()
+		close(finished)
+		return err
+	})
+	t.Cleanup(restore)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	updateDone := make(chan error, 1)
+	go func() {
+		updateDone <- st.Update(ctx, time.Now().Add(2*time.Second), func([]byte, bool) ([]byte, bool, error) {
+			return []byte(`{"version":1}`), true, nil
+		})
+	}()
+	select {
+	case <-started:
+	case err := <-updateDone:
+		t.Fatalf("first save ended before its credential sync started: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("first save credential sync did not start")
+	}
+	select {
+	case err := <-updateDone:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("first save error = %v, want context deadline exceeded", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("first save did not end at its deadline")
+	}
+	entries, err := os.ReadDir(st.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged := false
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "."+credstore.FileName+".tmp-") {
+			staged = true
+			break
+		}
+	}
+	if !staged {
+		t.Fatal("interrupted first save left no credential stage")
+	}
+
+	c := pendingTestClient(st)
+	revoked, err := c.Logout(t.Context())
+	if err != nil || !revoked {
+		releaseSync()
+		t.Fatalf("logout: revoked %v, error %v, want success", revoked, err)
+	}
+	entries, err = os.ReadDir(st.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "."+credstore.FileName+".tmp-") {
+			releaseSync()
+			t.Fatalf("logout left orphaned credential stage %q", entry.Name())
+		}
+	}
+	releaseSync()
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("released first save sync did not finish")
+	}
+}
+
 // Logout pending recovery must end at the caller deadline when the final
 // replacement stalls, release both locks, and keep the pending publication.
 func TestLogoutEndsAStalledCredentialReplacement(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the atomicfile replacement hook.

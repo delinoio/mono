@@ -76,14 +76,17 @@ func (s Store) Load(ctx context.Context, retryDeadline time.Time) ([]byte, error
 }
 
 // Save replaces the credential file with content atomically. It holds the
-// store lock, so it does not interleave with a Delete of another process.
+// store lock, so it does not interleave with a Delete of another process. The
+// write ends at WaitLimit if a stalled replacement keeps the destination turn.
 func (s Store) Save(content []byte) error {
 	unlock, err := s.lockDir()
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if err := writeFile(s.Path(), content); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), WaitLimit)
+	defer cancel()
+	if err := writeFileContext(ctx, time.Time{}, s.Path(), content); err != nil {
 		return fmt.Errorf("credstore: write: %w", err)
 	}
 	return nil

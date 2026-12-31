@@ -90,7 +90,7 @@ func (s Store) PendingPublicationsUntil(ctx context.Context, retryDeadline time.
 	var out []PendingPublication
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || !strings.HasPrefix(name, pendingPrefix) || !strings.HasSuffix(name, pendingSuffix) {
+		if !strings.HasPrefix(name, pendingPrefix) || !strings.HasSuffix(name, pendingSuffix) {
 			continue
 		}
 		if !entry.Type().IsRegular() {
@@ -211,13 +211,45 @@ func (s Store) cleanupAbandonedStages(ctx context.Context, retryDeadline time.Ti
 		}
 		path := filepath.Join(s.Dir, name)
 		_, err := pendingIOUntil(ctx, deadline, func() (struct{}, error) {
-			return struct{}{}, removeFile(path)
+			removed, err := removeAbandonedStage(path)
+			if err != nil {
+				return struct{}{}, err
+			}
+			if removed {
+				// The stage cannot name this write anymore, so a blocked
+				// replacement cannot publish stale content.
+				atomicfile.ReleaseReplacementStage(path)
+			}
+			return struct{}{}, nil
 		})
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, fmt.Errorf("credstore: remove abandoned credential stage: %w", err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// RecoverStages removes abandoned credential staging files from the store
+// directory. It creates nothing when the directory does not exist and stops
+// waiting at ctx, retryDeadline or WaitLimit, whichever comes first.
+func (s Store) RecoverStages(ctx context.Context, retryDeadline time.Time) error {
+	if _, err := os.Stat(s.Dir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("credstore: inspect store directory: %w", err)
+	}
+	if err := operationDeadlineError(ctx, retryDeadline); err != nil {
+		return err
+	}
+	unlock, err := s.lockUntil(ctx, retryDeadline)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := operationDeadlineError(ctx, retryDeadline); err != nil {
+		return err
+	}
+	return s.cleanupAbandonedStages(ctx, retryDeadline)
 }
 
 // Update runs fn while it holds the cross-process store lock. Before it reads

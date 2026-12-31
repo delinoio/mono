@@ -72,10 +72,64 @@ type replaceSlot struct {
 	key   string
 }
 
+// replaceClaim is the replacement turn acquired by one writer. The turn can
+// be released by the writer or by recovery after the staged file is gone.
+type replaceClaim struct {
+	slot  *replaceSlot
+	stage string
+	once  sync.Once
+}
+
+func (c *replaceClaim) release() {
+	c.once.Do(func() {
+		replaceSlotsMu.Lock()
+		if c.stage != "" {
+			claims := replaceStages[c.stage]
+			for i, claim := range claims {
+				if claim == c {
+					claims = append(claims[:i], claims[i+1:]...)
+					break
+				}
+			}
+			if len(claims) == 0 {
+				delete(replaceStages, c.stage)
+			} else {
+				replaceStages[c.stage] = claims
+			}
+		}
+		c.slot.refs--
+		if c.slot.refs == 0 {
+			delete(replaceSlots, c.slot.key)
+		}
+		replaceSlotsMu.Unlock()
+		c.slot.token <- struct{}{}
+	})
+}
+
 var (
 	replaceSlotsMu sync.Mutex
 	replaceSlots   = map[string]*replaceSlot{}
+	replaceStages  = map[string][]*replaceClaim{}
 )
+
+// ReleaseReplacementStage releases the replacement turn of a writer whose
+// finished staged file is stage. The caller must call it only after it
+// removed the file or confirmed that it is absent, so the writer cannot rename
+// stale content over a newer generation. It reports whether a turn was held
+// for stage.
+func ReleaseReplacementStage(stage string) bool {
+	if stage == "" {
+		return false
+	}
+	replaceSlotsMu.Lock()
+	claims := append([]*replaceClaim(nil), replaceStages[stage]...)
+	delete(replaceStages, stage)
+	replaceSlotsMu.Unlock()
+	for _, claim := range claims {
+		claim.release()
+	}
+	return len(claims) > 0
+}
 
 func replaceDestinationKey(path string) string {
 	key := filepath.Clean(path)
@@ -87,7 +141,7 @@ func replaceDestinationKey(path string) string {
 
 // acquireReplaceSlot claims the replacement turn of path. The caller must call
 // the returned function once to release the turn.
-func acquireReplaceSlot(ctx context.Context, deadline time.Time, path string) (func(), error) {
+func acquireReplaceSlot(ctx context.Context, deadline time.Time, path, stage string) (func(), error) {
 	key := replaceDestinationKey(path)
 	replaceSlotsMu.Lock()
 	slot := replaceSlots[key]
@@ -113,13 +167,13 @@ func acquireReplaceSlot(ctx context.Context, deadline time.Time, path string) (f
 	var releaseOnce sync.Once
 	release := func() {
 		releaseOnce.Do(func() {
-			slot.token <- struct{}{}
 			replaceSlotsMu.Lock()
 			slot.refs--
 			if slot.refs == 0 {
 				delete(replaceSlots, slot.key)
 			}
 			replaceSlotsMu.Unlock()
+			slot.token <- struct{}{}
 		})
 	}
 	var expired <-chan time.Time
@@ -140,7 +194,13 @@ func acquireReplaceSlot(ctx context.Context, deadline time.Time, path string) (f
 			release()
 			return nil, err
 		}
-		return release, nil
+		claim := &replaceClaim{slot: slot, stage: stage}
+		if stage != "" {
+			replaceSlotsMu.Lock()
+			replaceStages[stage] = append(replaceStages[stage], claim)
+			replaceSlotsMu.Unlock()
+		}
+		return claim.release, nil
 	case <-ctx.Done():
 		abandonRef()
 		return nil, ctx.Err()
@@ -389,7 +449,11 @@ func WriteFile(path string, data []byte, opts Options) error {
 	if staged.owner != nil {
 		defer staged.owner.release()
 	}
-	releaseReplace, err := acquireReplaceSlot(context.Background(), time.Time{}, path)
+	var stageName string
+	if staged.owner == nil {
+		stageName = staged.name
+	}
+	releaseReplace, err := acquireReplaceSlot(context.Background(), time.Time{}, path, stageName)
 	if err != nil {
 		return reportCleanupFailure(err, staged.name)
 	}
@@ -502,12 +566,18 @@ func (p *publishState) setGate(release func()) {
 // the replacement turn only when it removed the file: a hook blocked before
 // its rename then fails instead of overwriting a newer generation. Fixed
 // staging paths stay claimed by their owner and serialize their own cleanup.
+// If removal fails, recovery can release the turn by stage through
+// ReleaseReplacementStage after it removes the file.
 func (p *publishState) abandon(staged stagedFile) {
 	if p.owner {
 		return
 	}
 	go func() {
-		if err := os.Remove(staged.name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		err := os.Remove(staged.name)
+		if afterAbandonAttempt != nil {
+			afterAbandonAttempt(staged.name)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return
 		}
 		p.mu.Lock()
@@ -553,7 +623,11 @@ func WriteFileContext(ctx context.Context, deadline time.Time, path string, data
 			result <- cleanupStagedFileError(staged, err)
 			return
 		}
-		releaseGate, err := acquireReplaceSlot(ctx, deadline, path)
+		stageName := ""
+		if staged.owner == nil {
+			stageName = staged.name
+		}
+		releaseGate, err := acquireReplaceSlot(ctx, deadline, path, stageName)
 		if err != nil {
 			result <- cleanupStagedFileError(staged, err)
 			return
@@ -707,13 +781,35 @@ var afterAcquireTempPath func(tempPath string)
 // competing writer after the failed call released its claim.
 var afterReleaseTempPath func(tempPath string)
 
+// afterAbandonAttempt, when set, is called after WriteFileContext attempts to
+// remove an abandoned staged file. It is a variable so that a test can
+// deterministically wait for a failed removal before recovery runs.
+var afterAbandonAttempt func(stage string)
+
+// SetAfterAbandonAttemptForTest replaces the callback after an abandoned stage
+// removal attempt and returns a function that restores the previous callback.
+// Tests use it to wait for cleanup; do not run it in parallel with another
+// abandoned WriteFileContext call.
+func SetAfterAbandonAttemptForTest(f func(stage string)) (restore func()) {
+	previous := afterAbandonAttempt
+	afterAbandonAttempt = f
+	restored := false
+	restore = func() {
+		if !restored {
+			restored = true
+			afterAbandonAttempt = previous
+		}
+	}
+	return restore
+}
+
 // createTemp creates the temporary file. A fixed staging file is opened
 // without O_TRUNC: the owner claims the open file by identity first (see
 // claimFile) and only then truncates it through its own descriptor, so a
 // contender that is rejected never alters the stage of the active call.
 func createTemp(path, dir, tempPath string, owner *tempOwner) (*os.File, error) {
 	if tempPath == "" {
-		return os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+		return createRandomStage(dir, "."+filepath.Base(path)+".tmp-*")
 	}
 	if afterAcquireTempPath != nil {
 		afterAcquireTempPath(tempPath)
@@ -726,7 +822,7 @@ func createTemp(path, dir, tempPath string, owner *tempOwner) (*os.File, error) 
 	} else if aliased {
 		return nil, errInvalidTempPath
 	}
-	f, err := os.OpenFile(tempPath, os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := openFixedStage(tempPath)
 	if err != nil {
 		return nil, err
 	}

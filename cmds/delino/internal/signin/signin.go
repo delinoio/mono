@@ -887,11 +887,15 @@ func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 		return false, err
 	}
 	if _, err := os.Stat(st.Path()); errors.Is(err, os.ErrNotExist) {
-		pending, err := pendingPublications(ctx, st, publicationDeadline(ctx))
+		deadline := publicationDeadline(ctx)
+		pending, err := pendingPublications(ctx, st, deadline)
 		if err != nil {
 			return false, &IncompleteLogoutError{Left: "the logout is not complete: cannot clean up a pending credential publication; run 'delino logout' again", Cause: err}
 		}
 		if len(pending) == 0 {
+			if err := st.RecoverStages(ctx, deadline); err != nil {
+				return false, &IncompleteLogoutError{Left: "the logout is not complete: cannot clean up a credential staging file; run 'delino logout' again", Cause: err}
+			}
 			return true, nil
 		}
 		unlock, err := c.lockRefresh(ctx, st)
