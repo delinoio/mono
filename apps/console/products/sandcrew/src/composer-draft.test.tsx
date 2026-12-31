@@ -615,6 +615,44 @@ describe("follow-up acknowledgement", () => {
     );
   });
 
+  test.each([
+    { source: "a newer bridge with an older API input", minor: 4, id: "" },
+    {
+      source: "a newer bridge through an older collector",
+      minor: 4,
+      id: undefined,
+    },
+    { source: "a bridge after rollback", minor: 3, id: undefined },
+  ])("settles an uncorrelated start from $source", async ({ minor, id }) => {
+    const { transport, publish } = scriptedChat(AgentActivity.WORKING);
+    publish({
+      case: "hello",
+      value: { protocolVersion: { major: 1, minor: 4 } },
+    });
+    const field = await renderChat(transport);
+    const transcript = screen.getByRole("region", { name: "Transcript" });
+    await submit(field, followUp);
+    await screen.findByText("Message accepted");
+
+    await act(async () => {
+      if (minor === 3) {
+        publish({
+          case: "hello",
+          value: { protocolVersion: { major: 1, minor } },
+        });
+        publish({ case: "agentReady", value: {} });
+      } else {
+        publish({
+          case: "turnEnded",
+          value: { stopReason: StopReason.END_TURN },
+        });
+      }
+      publish(userMessage(followUp, id));
+    });
+    await within(transcript).findByText(followUp);
+    expect(screen.queryByText("Message accepted")).toBeNull();
+  });
+
   test("keeps an acknowledgement when Stop is stored and the bridge rejects it", async () => {
     const { transport, publish } = scriptedChat(AgentActivity.WORKING);
     const field = await renderChat(transport);

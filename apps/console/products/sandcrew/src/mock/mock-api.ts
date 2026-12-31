@@ -406,7 +406,7 @@ export const promptInputBytes = (
       BridgeInputSchema,
       create(BridgeInputSchema, {
         inputId: uuidV7(),
-        createTime: timestampFromMs(createTimeMs),
+        createTime: timestampFromMs(Math.floor(createTimeMs / 1000) * 1000),
         input: {
           case: "prompt",
           value: { text, attachmentPath, clientMessageId },
@@ -1696,14 +1696,9 @@ export function createMockTransport(
    * session, pending input or replay entry. A replay of an accepted
    * `client_message_id` returns the first result and never reaches it.
    */
-  const requirePromptFits = (
-    text: string,
-    attachmentPath?: string,
-    clientMessageId?: string,
-  ) => {
+  const requirePromptFits = (text: string, attachmentPath?: string) => {
     if (
-      promptInputBytes(text, now(), attachmentPath, clientMessageId) >
-      MAX_BRIDGE_INPUT_BYTES
+      promptInputBytes(text, now(), attachmentPath) > MAX_BRIDGE_INPUT_BYTES
     ) {
       throw new ConnectError(
         "the prompt is larger than the 1 MiB input limit",
@@ -3063,17 +3058,17 @@ export function createMockTransport(
         const response = acceptInput(req, (record) => {
           requireText(req.text, "text");
           requireNotEnded(record);
-          requirePromptFits(req.text, undefined, req.clientMessageId);
+          requirePromptFits(req.text);
+          const clientMessageId =
+            promptInputBytes(req.text, now(), undefined, req.clientMessageId) <=
+            MAX_BRIDGE_INPUT_BYTES
+              ? req.clientMessageId.toLowerCase()
+              : "";
           // The turn starts at delivery, so a turn that runs later does not
           // replace the active turn of one that is still waiting.
           submitInput(
             record,
-            () =>
-              deliverPrompt(
-                record,
-                req.text,
-                req.clientMessageId.toLowerCase(),
-              ),
+            () => deliverPrompt(record, req.text, clientMessageId),
             true,
           );
         });

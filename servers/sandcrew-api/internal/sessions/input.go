@@ -57,12 +57,12 @@ func newInput(in *pb.BridgeInput) (encoded []byte, err error) {
 	return compact(in)
 }
 
-// encodePrompt builds the exact inbox file of a prompt and checks its size.
-func encodePrompt(text, clientMessageID string, restart bool) (id string, encoded []byte, err error) {
+// encodePrompt checks the persisted prompt before adding optional delivery metadata.
+func encodePrompt(text string, restart bool) (id string, encoded []byte, err error) {
 	if text == "" {
 		return "", nil, invalid("The message is empty.")
 	}
-	prompt := &pb.PromptInput{Text: text, ClientMessageId: clientMessageID}
+	prompt := &pb.PromptInput{Text: text}
 	if restart {
 		prompt.Text = restartIntro + text
 		prompt.AttachmentPath = proto.String(PreviousSessionPath)
@@ -77,8 +77,8 @@ func encodePrompt(text, clientMessageID string, restart bool) (id string, encode
 	return in.InputId, encoded, nil
 }
 
-func insertInput(ctx context.Context, tx pgx.Tx, session, id string, encoded []byte) error {
-	_, err := tx.Exec(ctx, "INSERT INTO pending_inputs(input_id,session_id,encoded_input,created_at) VALUES($1,$2,$3,clock_timestamp())", id, session, encoded)
+func insertInput(ctx context.Context, tx pgx.Tx, session, id string, encoded []byte, promptClientMessageID *string) error {
+	_, err := tx.Exec(ctx, "INSERT INTO pending_inputs(input_id,session_id,encoded_input,created_at,prompt_client_message_id) VALUES($1,$2,$3,clock_timestamp(),$4)", id, session, encoded, promptClientMessageID)
 	return err
 }
 
@@ -103,7 +103,7 @@ func (s *Service) Submit(ctx context.Context, in Input) (result *pb.Session, cre
 	var encoded []byte
 	if !outstanding {
 		if prompt := in.Message.GetPrompt(); prompt != nil {
-			in.Message.InputId, encoded, err = encodePrompt(prompt.Text, in.ClientMessageID, false)
+			in.Message.InputId, encoded, err = encodePrompt(prompt.Text, false)
 		} else {
 			encoded, err = newInput(in.Message)
 		}
@@ -179,6 +179,10 @@ func (t *Tx) accept(ctx context.Context, in Input, encoded []byte) error {
 		return precondition("A read-only session accepts only messages and turn cancellation.")
 	}
 	keep := in.Message.GetPrompt() != nil
+	var promptClientMessageID *string
+	if keep {
+		promptClientMessageID = &in.ClientMessageID
+	}
 	if answer := in.Message.GetPermissionAnswer(); answer != nil {
 		keep = true
 		p, ok := t.Runtime.Permissions[answer.PermissionRequestId]
@@ -209,7 +213,7 @@ func (t *Tx) accept(ctx context.Context, in Input, encoded []byte) error {
 			return precondition("The session is paused. Resume it first.")
 		}
 	}
-	if err := insertInput(ctx, t, t.ID, in.Message.InputId, encoded); err != nil {
+	if err := insertInput(ctx, t, t.ID, in.Message.InputId, encoded, promptClientMessageID); err != nil {
 		return err
 	}
 	t.Pending++
@@ -258,7 +262,8 @@ func (s *Service) Deliver(ctx context.Context, id string) error {
 			return nil
 		}
 		var encoded []byte
-		err = s.DB.Pool.QueryRow(ctx, "SELECT encoded_input FROM pending_inputs WHERE input_id=$1", input).Scan(&encoded)
+		var promptClientMessageID *string
+		err = s.DB.Pool.QueryRow(ctx, "SELECT encoded_input,prompt_client_message_id::text FROM pending_inputs WHERE input_id=$1", input).Scan(&encoded, &promptClientMessageID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -269,6 +274,20 @@ func (s *Service) Deliver(ctx context.Context, id string) error {
 		var message pb.BridgeInput
 		if err := protojson.Unmarshal(encoded, &message); err != nil {
 			return err
+		}
+		// Older API workers decode the stored bytes strictly. Enrich only
+		// the file sent to a bridge that can report prompt client IDs.
+		if prompt := message.GetPrompt(); prompt != nil && promptClientMessageID != nil &&
+			cur.ProtocolMinor != nil && *cur.ProtocolMinor >= pb.BridgePromptCorrelationMinor {
+			prompt.ClientMessageId = *promptClientMessageID
+			enriched, err := compact(&message)
+			if err != nil {
+				return err
+			}
+			// The unchanged prompt still fits when the optional ID does not.
+			if len(enriched) <= MaxInputBytes {
+				encoded = enriched
+			}
 		}
 		if message.RequiresControlSignature() {
 			key, err := s.bridgeControlKey(ctx, cur)

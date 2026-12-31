@@ -141,11 +141,11 @@ export type PromptResolution =
 /** The chat items and the agent state that the transcript describes. */
 export interface Transcript {
   items: ChatItem[];
-  /** Correlated starts and drops, plus text starts from legacy bridges. */
+  /** Correlated starts and drops, plus starts without a client ID. */
   promptResolutions: PromptResolution[];
   /** Whether the current bridge identifies its prompt starts. */
   promptIdsSupported: boolean;
-  /** The latest cancelled turn end on a legacy bridge. */
+  /** The latest cancelled turn end, for matching uncorrelated starts. */
   lastCancelledTurnSequence: bigint;
   /** The latest activity that the bridge reported. */
   activity: AgentActivity;
@@ -274,22 +274,24 @@ export function buildTranscript(
       case "agentThoughtChunk": {
         if (e.case === "userMessageChunk") {
           const id = e.value.promptClientMessageId;
-          if (id !== undefined) {
+          if (id !== undefined || awaitingPrompt) {
             awaitingPrompt = false;
-            if (id !== "") {
+            if (id !== undefined && id !== "") {
               result.promptResolutions.push({
                 sequence: event.sequence,
                 clientMessageIds: [id],
               });
-            }
-          } else if (awaitingPrompt && !result.promptIdsSupported) {
-            awaitingPrompt = false;
-            const block = e.value.content?.block;
-            if (block?.case === "text") {
-              result.promptResolutions.push({
-                sequence: event.sequence,
-                text: block.value,
-              });
+            } else {
+              // An empty ID marks a bridge start for an older inbox input.
+              // Older bridges and collectors can also omit the marker, so
+              // only an unmarked chunk at a turn boundary can match by text.
+              const block = e.value.content?.block;
+              if (block?.case === "text") {
+                result.promptResolutions.push({
+                  sequence: event.sequence,
+                  text: block.value,
+                });
+              }
             }
           }
         }
@@ -402,10 +404,7 @@ export function buildTranscript(
       }
       case "turnEnded":
         awaitingPrompt = true;
-        if (
-          !result.promptIdsSupported &&
-          e.value.stopReason === StopReason.CANCELLED
-        ) {
+        if (e.value.stopReason === StopReason.CANCELLED) {
           result.lastCancelledTurnSequence = event.sequence;
         }
         items.push({

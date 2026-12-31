@@ -699,7 +699,8 @@ export function TranscriptView({
 interface LocalPrompt {
   id: string;
   text: string;
-  legacyCancellationSequence: bigint | undefined;
+  cancellationSequence: bigint;
+  legacyReceipt: boolean;
   accepted: boolean;
 }
 
@@ -729,18 +730,17 @@ function reconcilePromptReceipts(
       prompts = prompts.filter((prompt) => !resolved.has(prompt.id));
       continue;
     }
-    // Legacy bridges lack prompt IDs. Within that history, prefer identical
-    // text submitted after the most recently observed cancellation.
+    // An old input, bridge or collector can leave a start without an ID.
+    // Among identical submissions, prefer the newest cancellation group.
     let match = -1;
     let latestCancellation = -1n;
     for (const [index, prompt] of prompts.entries()) {
       if (
         prompt.text === resolution.text &&
-        prompt.legacyCancellationSequence !== undefined &&
-        prompt.legacyCancellationSequence > latestCancellation
+        prompt.cancellationSequence > latestCancellation
       ) {
         match = index;
-        latestCancellation = prompt.legacyCancellationSequence;
+        latestCancellation = prompt.cancellationSequence;
       }
     }
     if (match >= 0) prompts.splice(match, 1);
@@ -796,9 +796,8 @@ function Composer({
   const showReceipt = receipts.prompts.some(
     (prompt) =>
       prompt.accepted &&
-      (prompt.legacyCancellationSequence === undefined ||
-        prompt.legacyCancellationSequence >=
-          receipts.receiptCancellationSequence),
+      (!prompt.legacyReceipt ||
+        prompt.cancellationSequence >= receipts.receiptCancellationSequence),
   );
   const historyLoadedAtRender = useRef(historyLoaded);
   const focusMovedWhileLoading = useRef(false);
@@ -833,7 +832,8 @@ function Composer({
       {
         clientMessageId: string;
         since: SessionSnapshot;
-        legacyCancellationSequence: bigint | undefined;
+        cancellationSequence: bigint;
+        legacyReceipt: boolean;
       }
     >(),
   );
@@ -863,12 +863,12 @@ function Composer({
     const attempt = retry ?? {
       clientMessageId: uuidV7(),
       since: snapshotSession(),
-      legacyCancellationSequence: transcript.promptIdsSupported
-        ? undefined
-        : transcript.lastCancelledTurnSequence,
+      cancellationSequence: transcript.lastCancelledTurnSequence,
+      legacyReceipt: !transcript.promptIdsSupported,
     };
     unconfirmed.current.set(message, attempt);
-    const { clientMessageId, since, legacyCancellationSequence } = attempt;
+    const { clientMessageId, since, cancellationSequence, legacyReceipt } =
+      attempt;
     if (retry === undefined) {
       // Track the first attempt through any retry. Activity updates can lag
       // behind a send, and the transcript can report a start before its reply.
@@ -880,7 +880,8 @@ function Composer({
           {
             id: clientMessageId,
             text: message,
-            legacyCancellationSequence,
+            cancellationSequence,
+            legacyReceipt,
             accepted: false,
           },
         ],
@@ -904,9 +905,9 @@ function Composer({
         // A legacy bridge cannot name dropped prompts. A new accepted
         // message after its cancelled turn supersedes the older receipts.
         receiptCancellationSequence:
-          legacyCancellationSequence !== undefined &&
-          legacyCancellationSequence > current.receiptCancellationSequence
-            ? legacyCancellationSequence
+          legacyReceipt &&
+          cancellationSequence > current.receiptCancellationSequence
+            ? cancellationSequence
             : current.receiptCancellationSequence,
         prompts: current.prompts.map((prompt) =>
           prompt.id === clientMessageId
