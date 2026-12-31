@@ -825,6 +825,14 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 			}
 			return res, nil
 		}
+		if res != nil {
+			// A peer attempt returns the validated acknowledgement together
+			// with the caller's context error when the receive path preserved
+			// a result frame after the caller's context ended. Keep the
+			// response so FileWrite can validate it and report the
+			// acknowledged chunk for accounting, as the relay path does.
+			return res, err
+		}
 		if err == errHandleClosed {
 			// As in readOp.run: callerDeadlineEnded below would replace the
 			// error with a near caller deadline. A context that ended keeps
@@ -911,11 +919,19 @@ func (op *writeOp) p2pAttempt(ctx context.Context, sess *p2pSession, req *ownsan
 		}
 		switch f.GetKind() {
 		case ownsandv1.DataFrameKind_DATA_FRAME_KIND_FILE_WRITE_RESULT:
+			// The caller's context stays authoritative: the receive path
+			// preserves a queued result frame after the caller's context
+			// ended, so report the caller's error with the validated
+			// acknowledgement instead of accepting it. send keeps the
+			// response for accounting while the write reports the caller's
+			// error.
+			if callerErr := contextEnded(ctx); callerErr != nil {
+				return f.GetFileWriteResult(), callerErr
+			}
 			// An acknowledgement handled at or after the attempt deadline is
 			// late: report the attempt deadline so send resends the identical
-			// request, which the agent answers from its recorded write. The
-			// caller's context stays authoritative.
-			if contextEnded(ctx) == nil && (errors.Is(context.Cause(actx), errAttemptDeadline) || !time.Now().Before(attemptDeadline)) {
+			// request, which the agent answers from its recorded write.
+			if errors.Is(context.Cause(actx), errAttemptDeadline) || !time.Now().Before(attemptDeadline) {
 				return nil, errAttemptDeadline
 			}
 			return f.GetFileWriteResult(), nil
