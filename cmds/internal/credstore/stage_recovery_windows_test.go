@@ -96,22 +96,20 @@ func TestUpdateRecoversCanceledCredentialStage(t *testing.T) { //nolint:parallel
 		releaseFn()
 		t.Fatalf("stored credential = %q, error %v, want new", got, err)
 	}
-	entries, err = os.ReadDir(s.Dir)
-	if err != nil {
-		releaseFn()
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), credentialStagePrefix) {
-			releaseFn()
-			t.Fatalf("abandoned credential stage %q remained after recovery", entry.Name())
-		}
-	}
 	releaseFn()
 	select {
 	case <-finished:
 	case <-time.After(2 * time.Second):
 		t.Fatal("released credential sync did not finish")
+	}
+	entries, err = os.ReadDir(s.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), credentialStagePrefix) {
+			t.Fatalf("abandoned credential stage %q remained after recovery", entry.Name())
+		}
 	}
 }
 
@@ -156,6 +154,46 @@ func TestUpdateDefersOpenCredentialStageUntilItCloses(t *testing.T) {
 		return []byte("newer"), true, nil
 	}); err != nil {
 		t.Fatalf("later Update after stage handle closed: %v", err)
+	}
+	if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("closed legacy stage still present: %v", err)
+	}
+}
+
+// A stage still held open without FILE_SHARE_DELETE is deferred for ordinary
+// writes, but RecoverStages must report it so logout does not claim complete
+// cleanup.
+func TestRecoverStagesReportsDeferredOpenStage(t *testing.T) {
+	t.Parallel()
+	s := Store{Dir: t.TempDir()}
+	if err := s.Save([]byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(s.Dir, credentialStagePrefix+"legacy")
+	open, err := os.OpenFile(legacy, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := false
+	t.Cleanup(func() {
+		if !closed {
+			_ = open.Close()
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := s.RecoverStages(ctx, time.Now().Add(2*time.Second)); !errors.Is(err, errStageDeferred) {
+		t.Fatalf("RecoverStages error = %v, want errStageDeferred", err)
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		t.Fatalf("deferred stage disappeared before its handle closed: %v", err)
+	}
+	if err := open.Close(); err != nil {
+		t.Fatal(err)
+	}
+	closed = true
+	if err := s.RecoverStages(t.Context(), time.Now().Add(5*time.Second)); err != nil {
+		t.Fatalf("RecoverStages after stage handle closed: %v", err)
 	}
 	if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("closed legacy stage still present: %v", err)

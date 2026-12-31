@@ -39,6 +39,9 @@ type PendingPublication struct {
 var (
 	readPendingDirFn  = os.ReadDir
 	readPendingFileFn = os.ReadFile
+	// removeAbandonedStageFn removes one abandoned credential stage. Tests
+	// replace it to simulate a deferred open-handle stage without Windows.
+	removeAbandonedStageFn = removeAbandonedStage
 )
 
 // SetPendingFileReadHookForTest replaces the pending-publication file reader
@@ -187,8 +190,9 @@ func (s Store) RemovePending(name string) error {
 // interrupted or canceled writer. The caller holds the cross-process store
 // lock, so another process cannot be staging credentials now: an active writer
 // holds that lock until its stage is renamed or removed. Non-regular entries
-// are not touched.
-func (s Store) cleanupAbandonedStages(ctx context.Context, retryDeadline time.Time) error {
+// are not touched. It returns the stages that another handle still keeps open
+// without delete sharing; ordinary writes continue and a later pass retries.
+func (s Store) cleanupAbandonedStages(ctx context.Context, retryDeadline time.Time) (deferred []string, err error) {
 	deadline := retryDeadline
 	if limit := time.Now().Add(WaitLimit); limit.Before(deadline) || deadline.IsZero() {
 		deadline = limit
@@ -196,37 +200,57 @@ func (s Store) cleanupAbandonedStages(ctx context.Context, retryDeadline time.Ti
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
-	entries, err := pendingIOUntil(ctx, deadline, func() ([]os.DirEntry, error) { return os.ReadDir(s.Dir) })
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("credstore: list credential stages: %w", err)
-	}
 	var errs []error
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasPrefix(name, credentialStagePrefix) || !entry.Type().IsRegular() {
-			continue
-		}
-		path := filepath.Join(s.Dir, name)
-		_, err := pendingIOUntil(ctx, deadline, func() (struct{}, error) {
-			removed, err := removeAbandonedStage(path)
-			if err != nil {
-				return struct{}{}, err
+	entries, err := pendingIOUntil(ctx, deadline, func() ([]os.DirEntry, error) { return os.ReadDir(s.Dir) })
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		errs = append(errs, fmt.Errorf("credstore: list credential stages: %w", err))
+	default:
+		for _, entry := range entries {
+			name := entry.Name()
+			if !strings.HasPrefix(name, credentialStagePrefix) || !entry.Type().IsRegular() {
+				continue
 			}
-			if removed {
-				// The stage cannot name this write anymore, so a blocked
-				// replacement cannot publish stale content.
-				atomicfile.ReleaseReplacementStage(path)
+			path := filepath.Join(s.Dir, name)
+			removed := false
+			_, err := pendingIOUntil(ctx, deadline, func() (struct{}, error) {
+				var rmErr error
+				removed, rmErr = removeAbandonedStageFn(path)
+				if rmErr != nil {
+					return struct{}{}, rmErr
+				}
+				if removed {
+					// The stage cannot name this write anymore, so a blocked
+					// replacement cannot publish stale content.
+					atomicfile.ReleaseReplacementStage(path)
+				}
+				return struct{}{}, nil
+			})
+			switch {
+			case err != nil && !errors.Is(err, os.ErrNotExist):
+				errs = append(errs, fmt.Errorf("credstore: remove abandoned credential stage: %w", err))
+			case err == nil && !removed:
+				deferred = append(deferred, path)
 			}
-			return struct{}{}, nil
-		})
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			errs = append(errs, fmt.Errorf("credstore: remove abandoned credential stage: %w", err))
 		}
 	}
-	return errors.Join(errs...)
+	// Reconcile registered replacement claims against the filesystem as well,
+	// so a stage removed by another cleaner between scans still releases its
+	// destination turn, while a deferred stage that still exists keeps it.
+	reconcileErr := atomicfile.ReconcileReplacementStages(s.Path(), func(stage string) (bool, error) {
+		return pendingIOUntil(ctx, deadline, func() (bool, error) {
+			_, err := os.Lstat(stage)
+			if errors.Is(err, os.ErrNotExist) {
+				return true, nil
+			}
+			return false, err
+		})
+	})
+	if reconcileErr != nil {
+		errs = append(errs, fmt.Errorf("credstore: reconcile credential replacement stages: %w", reconcileErr))
+	}
+	return deferred, errors.Join(errs...)
 }
 
 // RecoverStages removes abandoned credential staging files from the store
@@ -249,7 +273,18 @@ func (s Store) RecoverStages(ctx context.Context, retryDeadline time.Time) error
 	if err := operationDeadlineError(ctx, retryDeadline); err != nil {
 		return err
 	}
-	return s.cleanupAbandonedStages(ctx, retryDeadline)
+	deferred, err := s.cleanupAbandonedStages(ctx, retryDeadline)
+	if err != nil {
+		return err
+	}
+	if len(deferred) > 0 {
+		names := make([]string, 0, len(deferred))
+		for _, path := range deferred {
+			names = append(names, filepath.Base(path))
+		}
+		return fmt.Errorf("%w: %s", errStageDeferred, strings.Join(names, ", "))
+	}
+	return nil
 }
 
 // Update runs fn while it holds the cross-process store lock. Before it reads
@@ -283,7 +318,7 @@ func (s Store) Update(ctx context.Context, retryDeadline time.Time, fn func(curr
 	if err := operationDeadlineError(ctx, retryDeadline); err != nil {
 		return err
 	}
-	if err := s.cleanupAbandonedStages(ctx, retryDeadline); err != nil {
+	if _, err := s.cleanupAbandonedStages(ctx, retryDeadline); err != nil {
 		return err
 	}
 	current, err := s.readLocked(ctx, retryDeadline)

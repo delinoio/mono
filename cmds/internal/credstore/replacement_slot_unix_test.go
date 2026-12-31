@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,109 +51,120 @@ func TestRecoveryReleasesReplacementTurnAfterTransientUnlinkFailure(t *testing.T
 		},
 	}
 	for _, tc := range scenarios {
-		t.Run(tc.name, func(t *testing.T) {
-			s := Store{Dir: t.TempDir()}
-			if err := s.Save([]byte("old")); err != nil {
-				t.Fatal(err)
+		for _, removedElsewhere := range []bool{false, true} {
+			name := tc.name
+			if removedElsewhere {
+				name += "/removed elsewhere"
 			}
-			t.Cleanup(func() { _ = os.Chmod(s.Dir, 0o700) })
+			t.Run(name, func(t *testing.T) {
+				s := Store{Dir: t.TempDir()}
+				if err := s.Save([]byte("old")); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(s.Dir, 0o700) })
 
-			started := make(chan struct{})
-			release := make(chan struct{})
-			var releaseOnce sync.Once
-			releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
-			t.Cleanup(releaseFn)
-			staleDone := make(chan error, 1)
-			var calls atomic.Int32
-			restoreReplace := atomicfile.SetReplaceContextForTest(func(_ context.Context, src, dst string, _ time.Duration) error {
-				if calls.Add(1) == 1 {
-					if err := os.Chmod(s.Dir, 0o500); err != nil {
+				started := make(chan struct{})
+				release := make(chan struct{})
+				var releaseOnce sync.Once
+				releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
+				t.Cleanup(releaseFn)
+				staleDone := make(chan error, 1)
+				var calls atomic.Int32
+				restoreReplace := atomicfile.SetReplaceContextForTest(func(_ context.Context, src, dst string, _ time.Duration) error {
+					if calls.Add(1) == 1 {
+						if err := os.Chmod(s.Dir, 0o500); err != nil {
+							return err
+						}
+						close(started)
+						<-release
+						err := os.Rename(src, dst)
+						staleDone <- err
 						return err
 					}
-					close(started)
-					<-release
-					err := os.Rename(src, dst)
-					staleDone <- err
-					return err
-				}
-				return os.Rename(src, dst)
-			})
-			t.Cleanup(restoreReplace)
-			abandoned := make(chan struct{})
-			var abandonedOnce sync.Once
-			restoreAbandon := atomicfile.SetAfterAbandonAttemptForTest(func(string) {
-				abandonedOnce.Do(func() { close(abandoned) })
-			})
-			t.Cleanup(restoreAbandon)
-
-			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-			defer cancel()
-			firstDone := make(chan error, 1)
-			go func() {
-				firstDone <- s.Update(ctx, time.Now().Add(2*time.Second), func([]byte, bool) ([]byte, bool, error) {
-					return []byte("stale"), true, nil
+					return os.Rename(src, dst)
 				})
-			}()
-			select {
-			case <-started:
-			case err := <-firstDone:
-				t.Fatalf("first Update ended before the replacement started: %v", err)
-			case <-time.After(2 * time.Second):
-				t.Fatal("stalled replacement did not start")
-			}
-			select {
-			case err := <-firstDone:
-				if !errors.Is(err, context.DeadlineExceeded) {
-					t.Fatalf("first Update error = %v, want context deadline exceeded", err)
-				}
-			case <-time.After(2 * time.Second):
-				t.Fatal("first Update did not end at its deadline")
-			}
-			select {
-			case <-abandoned:
-			case <-time.After(2 * time.Second):
-				t.Fatal("abandoned stage cleanup did not attempt removal")
-			}
-			if err := os.Chmod(s.Dir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			entries, err := os.ReadDir(s.Dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			staged := false
-			for _, entry := range entries {
-				if strings.HasPrefix(entry.Name(), credentialStagePrefix) {
-					staged = true
-					break
-				}
-			}
-			if !staged {
-				t.Fatal("failed abandon removed the stage, want it present for recovery")
-			}
+				t.Cleanup(restoreReplace)
+				abandoned := make(chan struct{})
+				var abandonedOnce sync.Once
+				restoreAbandon := atomicfile.SetAfterAbandonAttemptForTest(func(string) {
+					abandonedOnce.Do(func() { close(abandoned) })
+				})
+				t.Cleanup(restoreAbandon)
 
-			if err := tc.second(t, s); err != nil {
-				releaseFn()
-				t.Fatalf("%s after transient unlink failure: %v", tc.name, err)
-			}
-			got, err := os.ReadFile(s.Path())
-			if err != nil || string(got) != "new" {
-				releaseFn()
-				t.Fatalf("stored credential = %q, error %v, want new", got, err)
-			}
-			releaseFn()
-			select {
-			case err := <-staleDone:
-				if err == nil {
-					t.Fatal("stalled replacement renamed the removed stage")
+				ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+				defer cancel()
+				firstDone := make(chan error, 1)
+				go func() {
+					firstDone <- s.Update(ctx, time.Now().Add(2*time.Second), func([]byte, bool) ([]byte, bool, error) {
+						return []byte("stale"), true, nil
+					})
+				}()
+				select {
+				case <-started:
+				case err := <-firstDone:
+					t.Fatalf("first Update ended before the replacement started: %v", err)
+				case <-time.After(2 * time.Second):
+					t.Fatal("stalled replacement did not start")
 				}
-			case <-time.After(2 * time.Second):
-				t.Fatal("stalled replacement did not finish after release")
-			}
-			got, err = os.ReadFile(s.Path())
-			if err != nil || string(got) != "new" {
-				t.Fatalf("stored credential after stale release = %q, error %v, want new", got, err)
-			}
-		})
+				select {
+				case err := <-firstDone:
+					if !errors.Is(err, context.DeadlineExceeded) {
+						t.Fatalf("first Update error = %v, want context deadline exceeded", err)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("first Update did not end at its deadline")
+				}
+				select {
+				case <-abandoned:
+				case <-time.After(2 * time.Second):
+					t.Fatal("abandoned stage cleanup did not attempt removal")
+				}
+				if err := os.Chmod(s.Dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				entries, err := os.ReadDir(s.Dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				stagePath := ""
+				for _, entry := range entries {
+					if strings.HasPrefix(entry.Name(), credentialStagePrefix) {
+						stagePath = filepath.Join(s.Dir, entry.Name())
+						break
+					}
+				}
+				if stagePath == "" {
+					t.Fatal("failed abandon removed the stage, want it present for recovery")
+				}
+				if removedElsewhere {
+					if err := os.Remove(stagePath); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				if err := tc.second(t, s); err != nil {
+					releaseFn()
+					t.Fatalf("%s after transient unlink failure: %v", tc.name, err)
+				}
+				got, err := os.ReadFile(s.Path())
+				if err != nil || string(got) != "new" {
+					releaseFn()
+					t.Fatalf("stored credential = %q, error %v, want new", got, err)
+				}
+				releaseFn()
+				select {
+				case err := <-staleDone:
+					if err == nil {
+						t.Fatal("stalled replacement renamed the removed stage")
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("stalled replacement did not finish after release")
+				}
+				got, err = os.ReadFile(s.Path())
+				if err != nil || string(got) != "new" {
+					t.Fatalf("stored credential after stale release = %q, error %v, want new", got, err)
+				}
+			})
+		}
 	}
 }

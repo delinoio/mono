@@ -30,6 +30,15 @@ var ErrNotFound = errors.New("credstore: no stored credentials")
 // store wait limit.
 var errReadTimeout = errors.New("timed out reading the credential file")
 
+// errStageDeferred reports that an abandoned credential staging file could not
+// be removed yet because another handle still holds it open without delete
+// sharing. Ordinary writes continue; logout reports incomplete cleanup.
+var errStageDeferred = errors.New("credstore: abandoned credential staging file remains")
+
+// ErrNotWritten reports that a credential save ended before it started a
+// replacement, so the previous stored file was unchanged.
+var ErrNotWritten = errors.New("credstore: credential file not written")
+
 // Store is a credential file in one directory.
 type Store struct {
 	Dir string
@@ -79,13 +88,26 @@ func (s Store) Load(ctx context.Context, retryDeadline time.Time) ([]byte, error
 // store lock, so it does not interleave with a Delete of another process. The
 // write ends at WaitLimit if a stalled replacement keeps the destination turn.
 func (s Store) Save(content []byte) error {
-	unlock, err := s.lockDir()
-	if err != nil {
-		return err
-	}
-	defer unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), WaitLimit)
 	defer cancel()
+	return s.SaveContext(ctx, content)
+}
+
+// SaveContext replaces the credential file with content atomically like Save,
+// and stops waiting for the write at the end of ctx or WaitLimit, whichever
+// comes first. It holds the store lock while it writes.
+func (s Store) SaveContext(ctx context.Context, content []byte) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotWritten, err)
+	}
+	unlock, err := s.lockDir()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNotWritten, err)
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotWritten, err)
+	}
 	if err := writeFileContext(ctx, time.Time{}, s.Path(), content); err != nil {
 		return fmt.Errorf("credstore: write: %w", err)
 	}
@@ -116,7 +138,7 @@ func (s Store) lockDir() (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.cleanupAbandonedStages(context.Background(), time.Now().Add(WaitLimit)); err != nil {
+	if _, err := s.cleanupAbandonedStages(context.Background(), time.Now().Add(WaitLimit)); err != nil {
 		unlock()
 		return nil, err
 	}

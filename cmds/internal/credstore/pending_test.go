@@ -45,6 +45,56 @@ func TestPendingPublicationsRejectsPendingNamedDirectory(t *testing.T) {
 	}
 }
 
+// A deferred staging file that another handle keeps open must not block
+// ordinary writes, but RecoverStages must report it so logout cannot report
+// complete cleanup.
+func TestDeferredStageCleanupReportsIncompleteLogoutAndDoesNotBlockUpdate(t *testing.T) { //nolint:paralleltest // Replaces the abandoned-stage removal seam.
+	s := Store{Dir: t.TempDir()}
+	if err := s.Save([]byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(s.Dir, credentialStagePrefix+"deferred")
+	if err := os.WriteFile(stage, []byte("staged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	previous := removeAbandonedStageFn
+	removeAbandonedStageFn = func(path string) (bool, error) {
+		if path == stage {
+			return false, nil
+		}
+		return previous(path)
+	}
+	restored := false
+	restore := func() {
+		if !restored {
+			restored = true
+			removeAbandonedStageFn = previous
+		}
+	}
+	t.Cleanup(restore)
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := s.Update(ctx, time.Now().Add(2*time.Second), func([]byte, bool) ([]byte, bool, error) {
+		return []byte("new"), true, nil
+	}); err != nil {
+		t.Fatalf("ordinary Update with deferred stage: %v", err)
+	}
+	if _, err := os.Stat(stage); err != nil {
+		t.Fatalf("deferred stage disappeared before its handle closed: %v", err)
+	}
+	if err := s.RecoverStages(ctx, time.Now().Add(2*time.Second)); !errors.Is(err, errStageDeferred) {
+		t.Fatalf("RecoverStages error = %v, want errStageDeferred", err)
+	}
+	restore()
+	if err := s.RecoverStages(t.Context(), time.Now().Add(5*time.Second)); err != nil {
+		t.Fatalf("RecoverStages after deferred handle closed: %v", err)
+	}
+	if _, err := os.Stat(stage); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("deferred stage still present after recovery: %v", err)
+	}
+}
+
 func TestPendingPublicationsUntilStopsAtDeadline(t *testing.T) { //nolint:paralleltest // Replaces the pending file read seam.
 	s := Store{Dir: t.TempDir()}
 	name := filepath.Join(s.Dir, pendingPrefix+"00000000000000000001-blocked"+pendingSuffix)
