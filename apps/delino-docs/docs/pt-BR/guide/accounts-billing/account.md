@@ -29,7 +29,7 @@ Se você esqueceu sua senha, entre com seu endereço de e-mail e um código. Nã
 
 ## Sair
 
-Selecione **Sair** na parte superior da página. No Delino Console, em um celular ou em uma janela estreita, abra primeiro o menu **Conta e idioma**. Se a página informar que o encerramento da sessão compartilhada não foi iniciado, selecione **Tentar sair novamente**. Até que a saída seja concluída, sua sessão da Delino poderá permanecer ativa no navegador.
+Selecione **Sair** na parte superior da página. No Delino Console, em um celular ou em uma janela estreita, abra primeiro o menu **Conta e idioma**. Se a saída falhar, selecione **Tentar sair novamente** no Delino Accounts ou selecione **Sair** novamente no Delino Console. Até que a saída seja concluída, sua sessão da Delino poderá permanecer ativa no navegador.
 
 ## Alterar o idioma
 

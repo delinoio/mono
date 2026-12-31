@@ -29,7 +29,7 @@ If you forgot your password, sign in with your email address and a code. You can
 
 ## Sign out
 
-Select **Sign out** at the top of the page. In Delino Console on a phone or a narrow window, open the **Account and language** menu first. If the page says that the shared sign-out did not start, select **Retry sign-out**. Until it succeeds, your Delino session can still be active in the browser.
+Select **Sign out** at the top of the page. In Delino Console on a phone or a narrow window, open the **Account and language** menu first. If sign-out fails, select **Retry sign-out** in Delino Accounts, or select **Sign out** again in Delino Console. Until sign-out succeeds, your Delino session can still be active in the browser.
 
 ## Change the language
 
