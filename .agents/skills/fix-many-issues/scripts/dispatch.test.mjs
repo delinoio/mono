@@ -64,7 +64,7 @@ async function setup(t) {
   };
 }
 
-test("rank the entire AI Todo queue and ignore repeats and other states", async (t) => {
+test("rank the Todo queue for https://linear.app/delinoio/team/AI and ignore duplicates and other states", async (t) => {
   const { plan } = await setup(t);
   const { launch } = await plan(
     [machine("a", 10)],

@@ -17,32 +17,52 @@ import (
 )
 
 // stalledRecordFS replaces one file operation of the timeout records with a
-// call that blocks until release, and reports when it was entered.
+// call that blocks until release, and reports when it was entered and when it
+// returned.
 type stalledRecordFS struct {
 	entered chan struct{}
-	release func()
-	once    sync.Once
+	// returned is closed once a released call finished its file operation.
+	returned chan struct{}
+	release  func()
+	once     sync.Once
 }
 
 func stallRecordFS(t *testing.T, ops *recordFS, which string) *stalledRecordFS {
 	t.Helper()
 	gate := make(chan struct{})
-	s := &stalledRecordFS{entered: make(chan struct{}), release: sync.OnceFunc(func() { close(gate) })}
+	s := &stalledRecordFS{
+		entered:  make(chan struct{}),
+		returned: make(chan struct{}),
+		release:  sync.OnceFunc(func() { close(gate) }),
+	}
 	t.Cleanup(s.release)
 	block := func() {
 		s.once.Do(func() { close(s.entered) })
 		<-gate
 	}
+	finished := sync.OnceFunc(func() { close(s.returned) })
 	switch which {
 	case "write":
 		next := ops.write
-		ops.write = func(path string, data []byte) error { block(); return next(path, data) }
+		ops.write = func(path string, data []byte) error {
+			defer finished()
+			block()
+			return next(path, data)
+		}
 	case "rename":
 		next := ops.rename
-		ops.rename = func(oldPath, newPath string) error { block(); return next(oldPath, newPath) }
+		ops.rename = func(oldPath, newPath string) error {
+			defer finished()
+			block()
+			return next(oldPath, newPath)
+		}
 	case "remove":
 		next := ops.remove
-		ops.remove = func(path string) error { block(); return next(path) }
+		ops.remove = func(path string) error {
+			defer finished()
+			block()
+			return next(path)
+		}
 	default:
 		t.Fatalf("unknown file operation %q", which)
 	}
@@ -55,6 +75,15 @@ func (s *stalledRecordFS) waitEntered(t *testing.T, what string) {
 	case <-s.entered:
 	case <-time.After(execFixtureBound):
 		t.Fatalf("%s did not reach the stalled file operation", what)
+	}
+}
+
+func (s *stalledRecordFS) waitReturned(t *testing.T, what string) {
+	t.Helper()
+	select {
+	case <-s.returned:
+	case <-time.After(execFixtureBound):
+		t.Fatalf("the released %s did not return", what)
 	}
 }
 
@@ -117,6 +146,10 @@ func TestExecTimeoutIsIndependentOfRecordFilesystem(t *testing.T) {
 				stall.waitEntered(t, tc.stall)
 			}
 			stall.release()
+			// The record directory is empty until a released write creates its
+			// file, so an empty directory shows the retirement only after the
+			// stalled operation returned.
+			stall.waitReturned(t, tc.stall)
 			eventually(t, "the record removal", func() bool { return len(execRecordNames(t, h.srv.cfg.StateDir)) == 0 })
 			// A write that was in flight must not leave its file behind.
 			time.Sleep(100 * time.Millisecond)

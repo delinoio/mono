@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"maps"
 	"net"
@@ -37,13 +38,34 @@ func (v loggingValidator) Validate(context.Context, string) (logtojwt.Token, err
 	return v.token, v.err
 }
 
+// redirectLogs sends the default logger to w until the test ends. SetDefault
+// also redirects the log package, and restoring the previous logger does not
+// undo that redirect. Without restoring the log writer, later tests keep
+// writing to w, and they block forever if w needs a reader.
+func redirectLogs(t *testing.T, w io.Writer) {
+	t.Helper()
+	logger, writer, flags := slog.Default(), log.Writer(), log.Flags()
+	t.Cleanup(func() {
+		slog.SetDefault(logger)
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+	})
+	slog.SetDefault(slog.New(slog.NewJSONHandler(w, nil)))
+}
+
 func captureLogs(t *testing.T) *bytes.Buffer {
 	t.Helper()
-	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	return &logs
+	logs := new(bytes.Buffer)
+	redirectLogs(t, logs)
+	return logs
+}
+
+func TestCaptureLogsRestoresLogPackage(t *testing.T) {
+	writer, flags := log.Writer(), log.Flags()
+	t.Run("capture", func(t *testing.T) { captureLogs(t) })
+	if log.Writer() != writer || log.Flags() != flags {
+		t.Fatal("the log package still writes to the captured logger")
+	}
 }
 
 func assertLog(t *testing.T, logs *bytes.Buffer, want map[string]string) {

@@ -4,7 +4,7 @@ Only the coordinator uses the Linear connector. Follow the [issue tracker contra
 
 ## Identify the destination
 
-Resolve the active team with key `AI` in the `delinoio` workspace using `listteams`. Retrieve the team's `issueStates` with `retrieveentities` and select its `Triage` state. Verify both IDs before writing. If unavailable, keep the findings locally and report the blocker. Never fall back to Backlog, another team or a default state.
+Use `listteams` to resolve the active team at <https://linear.app/delinoio/team/AI>. Match the workspace and team key in the URL. Retrieve the team's `issueStates` with `retrieveentities` and select its `Triage` state. Verify both IDs before writing. If unavailable, keep the findings locally and report the blocker. Never fall back to Backlog, another team or a default state.
 
 ## File each new draft
 
@@ -35,4 +35,4 @@ node "$helper" reconcile "$run" "$run/snapshot.jsonl"
 
 The helper compares the snapshot with all accepted findings, including during discovery. It checks the frozen drafts after `finish`, rejects duplicate or lost mappings, and writes `linear.csv` plus `unmatched.jsonl`. If the `accept` response was lost, the unmatched file recovers the draft. An unmatched marker alone does not prove a previous create failed. During recovery, check attempts and [file only confirmed omissions](#file-each-new-draft).
 
-After `finish` and any recovery writes, read all pages again and reconcile a fresh snapshot. Completion requires one distinct verified AI Triage key per frozen marker and zero unmatched drafts. Report discrepancies and partial progress accurately. Include the verified index in the handoff.
+After `finish` and any recovery writes, read all pages again and reconcile a fresh snapshot. Each frozen marker must map to a distinct verified issue key in `Triage` for <https://linear.app/delinoio/team/AI>. No draft may remain unmatched. Report discrepancies and partial progress accurately. Include the verified index in the handoff.

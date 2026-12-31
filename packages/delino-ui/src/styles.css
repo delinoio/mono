@@ -850,6 +850,58 @@
     position: absolute;
   }
 
+  /* Platform command tabs */
+  .dui-platform-command-tabs {
+    min-width: 0;
+  }
+
+  .dui-platform-command-tabs > .dui-tabs-list {
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+
+  .dui-platform-command-tabs > .dui-tabs-list > .dui-tabs-tab {
+    margin-bottom: 0;
+  }
+
+  .dui-platform-commands {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    overflow-wrap: anywhere;
+  }
+
+  .dui-platform-command {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--dui-color-border-subtle);
+    border-radius: var(--dui-radius-control);
+    background: var(--dui-color-canvas);
+  }
+
+  .dui-platform-command > .dui-button {
+    --dui-color-neutral: var(--dui-color-border-subtle);
+    --dui-color-neutral-hover: var(--dui-color-surface);
+    margin-inline-start: auto;
+  }
+
+  .dui-platform-command code {
+    flex: 1 1 200px;
+    min-width: 0;
+    align-self: center;
+    font:
+      0.875rem/1.5 ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+    white-space: pre-wrap;
+    user-select: all;
+  }
+
   /* Tooltip */
   .dui-tooltip {
     box-sizing: border-box;
