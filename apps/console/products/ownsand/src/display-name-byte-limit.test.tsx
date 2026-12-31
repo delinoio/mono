@@ -27,6 +27,8 @@ const KOREAN_33 = "가".repeat(33);
 /** 34 Korean syllables: 102 UTF-8 bytes, above the limit. */
 const KOREAN_34 = "가".repeat(34);
 const TOO_LONG = "Enter a name of at most 100 bytes.";
+/** U+0085 NEXT LINE: Unicode White_Space that JavaScript `trim()` keeps. */
+const NEXT_LINE = "\u0085";
 
 /** A mock transport that records the request message of each call. */
 function recordingTransport() {
@@ -186,7 +188,7 @@ describe("template name byte limit", () => {
     expect(within(dialog).queryByText(TOO_LONG)).toBeNull();
   });
 
-  test.each(["", "   "])(
+  test.each(["", "   ", NEXT_LINE, NEXT_LINE.repeat(5), ` ${NEXT_LINE} `])(
     "rejects the blank name %j with a field error and no request",
     async (value) => {
       const { transport, requests } = recordingTransport();
@@ -200,14 +202,17 @@ describe("template name byte limit", () => {
     },
   );
 
-  test("rejects a blank name submitted with Enter", async () => {
-    const { transport, requests } = recordingTransport();
-    const dialog = await openDialog(transport);
-    await type(dialog, "Template name", "  ");
-    await pressEnter(dialog, "Template name");
-    expectFieldError(dialog, "Template name", "Enter a template name.");
-    expect(requests.CreateTemplate).toBeUndefined();
-  });
+  test.each(["  ", NEXT_LINE, NEXT_LINE.repeat(5)])(
+    "rejects a blank name %j submitted with Enter",
+    async (value) => {
+      const { transport, requests } = recordingTransport();
+      const dialog = await openDialog(transport);
+      await type(dialog, "Template name", value);
+      await pressEnter(dialog, "Template name");
+      expectFieldError(dialog, "Template name", "Enter a template name.");
+      expect(requests.CreateTemplate).toBeUndefined();
+    },
+  );
 
   test("sends a padded name trimmed on Enter", async () => {
     const { transport, requests } = recordingTransport();
@@ -232,7 +237,7 @@ describe("organization name validation", () => {
     return screen.findByRole("dialog", { name: "Create an organization" });
   }
 
-  test.each(["", "   "])(
+  test.each(["", "   ", NEXT_LINE, ` ${NEXT_LINE} `])(
     "rejects the blank name %j with a field error and no request",
     async (value) => {
       const { transport, requests } = recordingTransport();
