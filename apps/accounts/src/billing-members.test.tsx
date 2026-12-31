@@ -422,6 +422,136 @@ describe("members", () => {
     expect(await screen.findByText("No pending invitations")).toBeTruthy();
   });
 
+  test("restores keyboard focus after a role change, member removal and invitation revocation", async () => {
+    const api = memberFixture();
+    await renderAccount(OWNER, { api });
+    await openTab("Members");
+    await screen.findByRole("list", { name: "Members" });
+    await screen.findByRole("list", { name: "Pending invitations" });
+    const press = async (target: Element, key: string) => {
+      await act(async () => {
+        fireEvent.keyDown(target, { key });
+      });
+      await settle(30);
+    };
+
+    // Change the first member's role with the keyboard.
+    const selector = roleSelector("Adam Admin") as HTMLButtonElement;
+    await act(async () => selector.focus());
+    const roleUpdate = deferNextCall(api, "UpdateMemberRole");
+    await press(selector, "ArrowDown");
+    expect(screen.getByRole("option", { name: "Admin" })).toBeTruthy();
+    await press(document.activeElement!, "ArrowDown");
+    await press(document.activeElement!, "Enter");
+    await waitFor(() => expect(roleSelectorDisabled("Adam Admin")).toBe(true));
+    // happy-dom keeps focus on a disabled button, while a browser moves it
+    // to the page body. Move the focus to the body to match the browser.
+    await act(async () => {
+      const other = document.createElement("button");
+      document.body.append(other);
+      other.focus();
+      other.remove();
+    });
+    expect(document.activeElement).toBe(document.body);
+    roleUpdate.release();
+    await waitFor(() => expect(roleSelectorDisabled("Adam Admin")).toBe(false));
+    await settle(60);
+    expect(calls(api, "UpdateMemberRole")).toEqual([
+      expect.objectContaining({
+        userId: ADMIN,
+        role: BillingAccountRole.VIEWER,
+      }),
+    ]);
+    expect(roleSelector("Adam Admin").textContent).toContain("Viewer");
+    expect(document.activeElement).toBe(roleSelector("Adam Admin"));
+
+    // Opening and cancelling the remove confirmation restores the Remove button.
+    const remove = screen.getByRole("button", { name: "Remove Adam Admin" });
+    await act(async () => remove.focus());
+    await click(remove);
+    let dialog = await screen.findByRole("alertdialog");
+    await act(async () => {
+      fireEvent.keyDown(dialog, { key: "Escape" });
+    });
+    await settle(60);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(document.activeElement).toBe(remove);
+
+    // Confirming the removal keeps the focus in the roster.
+    await click(remove);
+    dialog = await screen.findByRole("alertdialog");
+    const confirm = within(dialog).getByRole("button", {
+      name: "Remove member",
+    });
+    await act(async () => confirm.focus());
+    await click(confirm);
+    await settle(120);
+    expect(calls(api, "RemoveMember")).toEqual([
+      expect.objectContaining({ userId: ADMIN }),
+    ]);
+    const members = screen.getByRole("list", { name: "Members" });
+    expect(within(members).queryByText(/Adam Admin/)).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("combobox", { name: "Role of Vera Viewer" }),
+    );
+    expect(members.contains(document.activeElement)).toBe(true);
+
+    // Revoking the first invitation keeps the focus on the next Revoke button.
+    const invitations = screen.getByRole("list", {
+      name: "Pending invitations",
+    });
+    const firstRevoke = within(invitations).getAllByRole("button", {
+      name: /^Revoke /,
+    })[0]!;
+    expect(firstRevoke.getAttribute("aria-label")).toBe(
+      "Revoke invitee-0001@example.com",
+    );
+    await act(async () => firstRevoke.focus());
+    await click(firstRevoke);
+    await settle(120);
+    expect(calls(api, "RevokeInvitation")).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Revoke / })).toHaveLength(1);
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Revoke pending@example.com" }),
+    );
+  });
+
+  test("moves focus to the roster and the Invite button when no row control remains", async () => {
+    const { api } = await renderAccount();
+    await openTab("Members");
+    await screen.findByRole("list", { name: "Members" });
+    const removeMemberByName = async (name: string) => {
+      const remove = screen.getByRole("button", { name: `Remove ${name}` });
+      await act(async () => remove.focus());
+      await click(remove);
+      const dialog = await screen.findByRole("alertdialog");
+      const confirm = within(dialog).getByRole("button", {
+        name: "Remove member",
+      });
+      await act(async () => confirm.focus());
+      await click(confirm);
+      await settle(120);
+    };
+
+    await removeMemberByName("Adam Admin");
+    await removeMemberByName("Vera Viewer");
+    expect(calls(api, "RemoveMember")).toHaveLength(2);
+    expect(document.activeElement).toBe(
+      screen.getByRole("list", { name: "Members" }),
+    );
+
+    const revoke = screen.getByRole("button", {
+      name: "Revoke pending@example.com",
+    });
+    await act(async () => revoke.focus());
+    await click(revoke);
+    await settle(120);
+    expect(await screen.findByText("No pending invitations")).toBeTruthy();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Invite by email" }),
+    );
+  });
+
   test("applies the transferred owner and previous owner role before a failed account refresh", async () => {
     const api = memberFixture();
     await renderAccount(OWNER, { api });
