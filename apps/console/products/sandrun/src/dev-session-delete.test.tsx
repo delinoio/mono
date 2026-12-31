@@ -202,7 +202,7 @@ describe("direct dev session deletion", () => {
     });
     await click(opener);
     const dialog = await screen.findByRole("alertdialog", {
-      name: "Delete this dev session?",
+      name: `Delete dev session msvc build (${MOCK_IDS.queuedDev})?`,
     });
     await click(
       within(dialog).getByRole("button", { name: "Delete dev session" }),

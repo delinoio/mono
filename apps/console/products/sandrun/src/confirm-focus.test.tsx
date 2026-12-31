@@ -98,7 +98,7 @@ async function openDeleteDialog() {
     fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
   });
   const dialog = await screen.findByRole("alertdialog", {
-    name: "Delete this runner?",
+    name: `Delete runner ${MOCK_IDS.busyRunner}?`,
   });
   const confirm = within(dialog).getByRole<HTMLButtonElement>("button", {
     name: "Delete runner",
