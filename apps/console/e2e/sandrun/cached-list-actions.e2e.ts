@@ -94,9 +94,9 @@ const actions = [
     label: "GitHub runner group change",
     rowRole: "listitem",
     row: "acme-robotics · Active",
-    opener: "Change runner group",
+    opener: "Change runner group for acme-robotics",
     role: "dialog",
-    title: "Change the runner group",
+    title: "Change the runner group for acme-robotics",
     confirm: "Save",
     mutation: "UpdateGitHubInstallation",
   },
@@ -208,7 +208,7 @@ describe("cached list actions", () => {
       if (originalName !== undefined) await name.fill(draft);
       const runnerGroup = dialog.getByRole("combobox", "Runner group");
       const customGroup = "sandrun-private · selected";
-      if (action.opener === "Change runner group") {
+      if (action.opener === "Change runner group for acme-robotics") {
         await runnerGroup.tap();
         await screen.getByRole("option", customGroup).tap();
       }
@@ -225,7 +225,7 @@ describe("cached list actions", () => {
       await expect(screen.getByText(/The last refresh failed/)).toBeVisible();
       await expect(confirm).toBeEnabled();
       if (originalName !== undefined) await expect(name).toHaveValue(draft);
-      if (action.opener === "Change runner group") {
+      if (action.opener === "Change runner group for acme-robotics") {
         await expect(runnerGroup).toHaveText(customGroup);
       }
       await app.screenshot(`cached-${action.mutation}-before-${codeName}`);
@@ -270,7 +270,7 @@ describe("cached list actions", () => {
         await expect(name).toHaveValue(originalName);
         await name.fill(draft);
       }
-      if (action.opener === "Change runner group") {
+      if (action.opener === "Change runner group for acme-robotics") {
         await expect(runnerGroup).toHaveText("Default (default) · all");
         await runnerGroup.tap();
         await screen.getByRole("option", customGroup).tap();

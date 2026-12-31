@@ -58,7 +58,7 @@ describe("integrations", () => {
             .getByLabel(opening.credential, { exact: true })
             .fill("synthetic-unsent-key");
         }
-        if (opening.opener === "Change runner group") {
+        if (opening.opener === "Change runner group for acme-robotics") {
           await expect(
             dialog.getByRole("combobox", "Runner group"),
           ).toBeVisible();
