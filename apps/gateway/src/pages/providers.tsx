@@ -71,6 +71,8 @@ export function ProvidersPage({
     presetResult && "presets" in presetResult ? presetResult.presets : null;
 
   async function searchPresets(query = presetQuery) {
+    // A new search must not expose the earlier query's matches or setup actions.
+    setPresetResult(null);
     setPresetBusy(true);
     try {
       const res = await execute(
