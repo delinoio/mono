@@ -24,7 +24,7 @@ outline: false
 | 자체 호스팅 Delino Gateway 데이터베이스, 키 및 로그 | 사용자가 직접 운영하는 Delino Gateway 설치 환경 내부에만 유지됩니다.                                                                                                                                                                                                          |
 | Gateway Cloud                                       | 호스팅 서비스는 워크스페이스 설정, 암호화된 제공업체 자격 증명, 사용 기록을 저장합니다.                                                                                                                                                                                       |
 | BYOA 에이전트 프롬프트 및 세션                      | 사용자의 컴퓨터와 에이전트가 사용하는 모델 제공업체에만 남습니다. Delino는 아무런 데이터도 받지 않습니다.                                                                                                                                                                     |
-| 결제 계정, 크레딧 및 청구서                         | [Delino Accounts](https://accounts.delino.io)에서 관리합니다. Paddle가 결제를 처리하고 결제 정보를 보관합니다.                                                                                                                                                                |
+| 결제 계정, 크레딧 및 청구서                         | [Delino Accounts](https://accounts.delino.io)에서 관리합니다. Paddle이 결제를 처리하고 결제 정보를 보관합니다.                                                                                                                                                                |
 
 ## 제품별 접근 권한
 
@@ -39,7 +39,7 @@ outline: false
 
 ## 보안 및 투명성
 
-- [Delino Docs](https://docs.delino.io)에서 Delino Gateway, OwnSand, SandRun, BYOA by Delino의 공개 가이드를 확인할 수 있습니다.
+- [Delino Docs](https://docs.delino.io)에서 Lino와 Delino 개발자 도구의 공개 가이드를 확인할 수 있습니다.
 - 소스 코드와 릴리스 체크섬(`SHA256SUMS`)은 [GitHub](https://github.com/delinoio/mono)에 공개됩니다.
 
 [Delino 소개](/ko/about)에서 자세히 알아보거나 [Lino](/ko/lino) 또는 [개발자 도구](/ko/developers)를 살펴보세요.
