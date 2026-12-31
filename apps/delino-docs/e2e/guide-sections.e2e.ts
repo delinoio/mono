@@ -211,14 +211,16 @@ describe("guide sections", () => {
     {
       prefix: "",
       personal:
-        "You can use an auth.json sign-in file in Your vendor credentials.",
-      organization: "For OpenAI Codex, an organization can share an API key.",
+        "An auth.json sign-in file works only as your own credential, under Your vendor credentials.",
+      organization:
+        "For OpenAI Codex, the organization can share only an API key.",
     },
     {
       prefix: "/ko",
       personal:
-        "내 공급업체 자격 증명에서는 auth.json 로그인 파일을 사용할 수 있습니다.",
-      organization: "OpenAI Codex의 경우 조직에서 API 키를 공유할 수 있습니다.",
+        "auth.json 로그인 파일은 내 공급업체 자격 증명에 개인 자격 증명으로만 사용할 수 있습니다.",
+      organization:
+        "OpenAI Codex의 경우 조직에서는 API 키만 공유할 수 있습니다.",
     },
   ]) {
     test(`distinguishes personal Codex sign-in files from shared API keys on ${prefix || "/"}`, async ({

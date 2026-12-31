@@ -11,7 +11,7 @@ Mit den Zugangsdaten eines Anbieters kann der Agent ein Modell verwenden. Sitzun
 
 Ihre Zugangsdaten haben Vorrang vor den Zugangsdaten der Organisation für denselben Anbieter. Wenn Sie Ihre Zugangsdaten löschen, verwenden neue Sitzungen die gemeinsam genutzten Zugangsdaten, sofern diese verwendbar sind. Inhaber und SandCrew-Administratoren können unter **Organisationseinstellungen** für jeden Anbieter einen Satz Zugangsdaten festlegen. Geben Sie Zugangsdaten nur frei, wenn Sie allen Mitgliedern vertrauen, die sie verwenden können.
 
-Für OpenAI Codex kann eine Organisation einen API-Schlüssel freigeben. Unter **Ihre Anbieter-Zugangsdaten** können Sie eine `auth.json`-Datei zur Anmeldung verwenden.
+Für OpenAI Codex kann die Organisation nur einen API-Schlüssel freigeben. Eine `auth.json`-Datei zur Anmeldung funktioniert nur als eigene Zugangsdaten unter **Ihre Anbieter-Zugangsdaten**.
 
 SandCrew zeigt gespeicherte Werte nicht erneut an. Wählen Sie **Ersetzen**, um einen Wert zu ändern. Wenn Sie die Zugangsdaten für einen Anbieter ändern, werden die Zugangsdaten, die eine laufende Sitzung erhalten hat, nicht widerrufen. Sollten diese Zugangsdaten offengelegt werden, widerrufen Sie sie beim Anbieter und ersetzen Sie sie, bevor Sie eine neue Sitzung starten.
 

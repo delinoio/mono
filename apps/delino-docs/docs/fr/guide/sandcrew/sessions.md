@@ -22,4 +22,4 @@ Une session n’a pas de durée de vie maximale fixe, mais les sessions en pause
 
 Une session terminée conserve sa transcription. Sélectionnez **Démarrer une nouvelle session à partir de la transcription** et décrivez la suite du travail à effectuer. Le nouvel espace de travail contient le fichier `.sandcrew/previous-session.md`, qui regroupe les messages, les plans, les titres des outils, les modifications et l’historique des autorisations, mais pas les fichiers d’origine ni les sorties brutes des outils. Récupérez à nouveau le travail enregistré depuis le dépôt.
 
-**Supprimer** efface définitivement la session et sa transcription. N’utilisez pas cette commande pour mettre votre travail en pause.
+**Supprimer la session** efface définitivement la session et sa transcription. N’utilisez pas cette commande pour mettre votre travail en pause.

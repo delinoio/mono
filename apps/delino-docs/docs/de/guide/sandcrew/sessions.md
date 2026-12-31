@@ -22,4 +22,4 @@ Für Sitzungen gibt es keine feste Höchstdauer, aber pausierte Sitzungen könne
 
 Das Transkript einer beendeten Sitzung bleibt erhalten. Wählen Sie **Neue Sitzung aus dem Chatverlauf starten** und beschreiben Sie, was als Nächstes zu tun ist. Der neue Arbeitsbereich enthält die Datei `.sandcrew/previous-session.md` mit Nachrichten, Plänen, Tool-Titeln, Änderungen und Berechtigungsprotokollen, nicht jedoch die ursprünglichen Dateien oder die Rohausgaben der Tools. Checken Sie Ihre gesicherte Arbeit erneut aus.
 
-**Löschen** entfernt die Sitzung und ihr Transkript dauerhaft. Verwenden Sie diese Funktion nicht, um Ihre Arbeit zu unterbrechen.
+**Sitzung löschen** entfernt die Sitzung und ihr Transkript dauerhaft. Verwenden Sie diese Funktion nicht, um Ihre Arbeit zu unterbrechen.
