@@ -1116,6 +1116,44 @@ function configOptionLabel(
   }
 }
 
+/**
+ * The limits that `SetSessionMode` and `SetSessionConfigOption` apply to the
+ * IDs they accept: a nonempty ID of at most 200 characters without control
+ * characters, as `sessions.ValidText` and the empty checks of
+ * servers/sandcrew-api/internal/api/session.go require. The picker offers
+ * only choices that the API accepts, because it rejects every other ID with
+ * `invalid_argument`.
+ */
+const MAX_CHOICE_ID_CHARACTERS = 200;
+
+function validChoiceId(id: string): boolean {
+  return (
+    id !== "" &&
+    !/\p{Cc}/u.test(id) &&
+    (id.length <= MAX_CHOICE_ID_CHARACTERS ||
+      Array.from(id).length <= MAX_CHOICE_ID_CHARACTERS)
+  );
+}
+
+/**
+ * The configuration options and choices that SetSessionConfigOption accepts.
+ * An option whose ID the API rejects is not offered. An option without an
+ * accepted choice stays so the dialog shows it as unavailable.
+ */
+function acceptedConfigOptions(
+  options: readonly ConfigOption[],
+): ConfigOption[] {
+  const accepted: ConfigOption[] = [];
+  for (const option of options) {
+    if (!validChoiceId(option.configOptionId)) continue;
+    const values = option.values.filter((value) =>
+      validChoiceId(value.valueId),
+    );
+    accepted.push({ ...option, values });
+  }
+  return accepted;
+}
+
 function SessionOptionsDialog({
   open,
   onOpenChange,
@@ -1164,9 +1202,11 @@ function SessionOptionsDialog({
   // transcript is an explicit clear, so the metadata supplies the values only
   // before the first update.
   const modeSnapshot = historyLoaded && transcript.modeSnapshotSeen;
-  const modes = modeSnapshot
-    ? transcript.availableModes
-    : (session.agent?.availableModes ?? []);
+  const modes = (
+    modeSnapshot
+      ? transcript.availableModes
+      : (session.agent?.availableModes ?? [])
+  ).filter((mode) => validChoiceId(mode.modeId));
   const modeLabels = agentChoiceLabels(
     modes.map((m) => ({
       id: m.modeId,
@@ -1177,10 +1217,11 @@ function SessionOptionsDialog({
   const currentModeId = modeSnapshot
     ? transcript.currentModeId || NO_VALUE
     : (session.agent?.currentModeId ?? NO_VALUE);
-  const configOptions =
+  const configOptions = acceptedConfigOptions(
     historyLoaded && transcript.configOptionsSeen
       ? transcript.configOptions
-      : (session.agent?.configOptions ?? []);
+      : (session.agent?.configOptions ?? []),
+  );
   const permissionMode =
     (historyLoaded ? transcript.permissionMode : undefined) ??
     session.permissionMode;
