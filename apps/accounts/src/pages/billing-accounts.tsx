@@ -9,7 +9,7 @@ import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button } from "delino-ui/button";
 import { TextField } from "delino-ui/text-field";
 import { useState } from "react";
-import { sharedNameAccountIds } from "../account-names.ts";
+import { billingAccountLabel, sharedNameAccountIds } from "../account-names.ts";
 import { refreshBillingAccounts } from "../api.ts";
 import { Page } from "../components/shell.tsx";
 import {
@@ -90,7 +90,7 @@ export function BillingAccountsPage() {
     normalizedQuery === ""
       ? accounts.items
       : accounts.items.filter((account) =>
-          searchKey(account.name).includes(normalizedQuery),
+          searchKey(billingAccountLabel(account)).includes(normalizedQuery),
         );
 
   return (
@@ -147,7 +147,9 @@ export function BillingAccountsPage() {
                     className="list-link"
                   >
                     <div className="list-main">
-                      <span className="list-title">{account.name}</span>
+                      <span className="list-title">
+                        {billingAccountLabel(account)}
+                      </span>
                       {account.createTime !== undefined ? (
                         <span className="muted">
                           {t("billingAccounts.created", {

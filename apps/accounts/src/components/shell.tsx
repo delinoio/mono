@@ -47,7 +47,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { sharedNameAccountIds } from "../account-names.ts";
+import { billingAccountLabel, sharedNameAccountIds } from "../account-names.ts";
 import { useAuth } from "../auth.tsx";
 import { suiteAppUrls } from "../config.ts";
 import { errorMessage } from "../format.ts";
@@ -202,13 +202,14 @@ function BillingAccountSwitcher({
   );
   const items = accounts.items;
   const sharedNameIds = sharedNameAccountIds(items);
-  const label =
+  const name =
     currentName ??
     items.find((item) => sameBillingAccountId(item.billingAccountId, currentId))
       ?.name;
-  if (!label) {
+  if (name === undefined) {
     return null;
   }
+  const label = billingAccountLabel({ name, billingAccountId: currentId });
   const listError = accounts.error ?? accounts.refreshError;
   return (
     <div className="account-switcher">
@@ -328,7 +329,7 @@ function BillingAccountSwitcher({
                       data-current={current ? "" : undefined}
                       aria-current={current ? "true" : undefined}
                     >
-                      {account.name}
+                      {billingAccountLabel(account)}
                       {current ? (
                         <span
                           className="account-switcher-current-dot"

@@ -4,6 +4,7 @@ import { createQueryOptions, useTransport } from "@connectrpc/connect-query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import { useEffect } from "react";
+import { billingAccountLabel } from "../account-names.ts";
 import {
   BillingAccountProvider,
   Page,
@@ -158,6 +159,7 @@ function BillingAccountBody({
   const { billingAccountId, name, role } = useBillingAccount();
   const { navigate } = useRouter();
   const { t } = useI18n();
+  const label = billingAccountLabel({ billingAccountId, name });
 
   // Persist the fallback in the URL so restoring invoice access later does
   // not unexpectedly reopen Invoices after the user landed on Overview. This
@@ -178,7 +180,7 @@ function BillingAccountBody({
 
   const headerTitle =
     section === BillingSection.Overview
-      ? name
+      ? label
       : section === BillingSection.Usage
         ? t("billingAccount.tab.usage")
         : section === BillingSection.Organizations
@@ -213,7 +215,7 @@ function BillingAccountBody({
               section: BillingSection.Overview,
             })}
           >
-            {name}
+            {label}
           </Link>
           <span className="muted" aria-hidden="true">
             {" · "}
