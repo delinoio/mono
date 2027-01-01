@@ -489,7 +489,7 @@ test("balance providers across hosts and refills while honoring shared start lim
   assert.equal((await plan(hosts, [complex("g")])).launch[0].profile, "terra");
 });
 
-test("standard work shares the OMP limit across hosts", async (t) => {
+test("standard work shares the OpenCode limit across hosts", async (t) => {
   const { plan } = await setup(t);
   const hosts = [machine("a", 1), machine("b", 1)];
   const { launch, deferred } = await plan(
@@ -497,7 +497,7 @@ test("standard work shares the OMP limit across hosts", async (t) => {
     [{ kind: "ci", cause: "build", ...cost }, issue("a")],
     2,
     2,
-    { omp: 1, codex: 0 },
+    { opencode: 1, codex: 0 },
   );
   assert.deepEqual(launch.map((job) => job.profile), ["deepseek"]);
   assert.deepEqual(deferred, ["issue:a"]);
@@ -1352,11 +1352,11 @@ test("refill respects remaining intake, provider starts and usable resources", a
     [issue("native", 1, { tags: ["other"] })],
     8,
     8,
-    { omp: 2 },
+    { opencode: 2 },
   );
   assert.equal(deferred.remaining, 1);
   assert.deepEqual(deferred.refill, { newIssues: 2, limit: 4 });
-  const capped = await plan(hosts, [issue("two")], 8, 8, { omp: 1 });
+  const capped = await plan(hosts, [issue("two")], 8, 8, { opencode: 1 });
   assert.equal(capped.refill, null);
   assert.equal((await plan([machine("c", 4, { cpu: 0 })], [])).refill, null);
   await send("limits", { maxActiveIssues: 2 });
