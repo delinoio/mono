@@ -1,4 +1,5 @@
 ---
+"delino-cli": patch
 "delino-gateway": patch
 ---
 
