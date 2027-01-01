@@ -140,6 +140,7 @@
   "inviteVerifyPrimaryEmail": "Verify your primary email address, then try accepting the invitation again.",
   "signInTitle": "Sign in to Delino Console",
   "signInSubtitle": "Access your organizations, OwnSand, SandRun, SandCrew, SandFlow, and Gateway Cloud in one place.",
+  "gitHubSetupSignInNotice": "Sign in, then start the GitHub installation again from your organization's integrations.",
   "sessionEnded": "Your session ended. Please sign in again to continue.",
   "manageAccountFooter": "Manage your personal profile and billing at",
   "accessDeniedTitle": "Access denied",

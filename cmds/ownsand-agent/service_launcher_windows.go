@@ -45,8 +45,8 @@ func runServiceLauncher(cfg config.Config, args []string, stderr io.Writer) int 
 }
 
 // runServiceLauncherWith reports Running only after the launcher recovered and
-// inspected the payload and is about to create its process. A failure before
-// that ends the service with the service-specific exit status and its
+// inspected the payload and created its job-bound payload process. A failure
+// before that ends the service with the service-specific exit status and its
 // diagnostic, without Running.
 func runServiceLauncherWith(cfg config.Config, args []string, dispatch func(string, svc.Handler) error, reportStartupError func(string) error) int {
 	return runUnderServiceManagerWithReadiness(cfg, nil, dispatch, reportStartupError, func(ctx context.Context, cfg config.Config, logFile *os.File) (int, bool) {
@@ -69,7 +69,6 @@ func runServiceLauncherWith(cfg config.Config, args []string, dispatch func(stri
 			logger.Error("inspect the service payload", "error", err)
 			return exitError, false
 		}
-		signalServiceReady(ctx)
 		code, err := runPayloadProcess(ctx, payload.Path, append([]string{"run"}, args...), logFile)
 		if err != nil {
 			logger.Error("run the service payload", "error", err)

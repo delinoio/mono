@@ -1,5 +1,47 @@
 # @apps/accounts
 
+## 0.3.5
+
+### Patch Changes
+
+- 37e81d5: Restore the billing account search query and filtered list when browser Back returns to `/billing`.
+- 43c627a: Keep a dismissed confirmation pending when it is reopened for the same action and target, so pressing its action again cannot send a second request.
+- bb66854: Keep a confirmed member role change, ownership transfer or invitation revocation visible in the loaded Members page when the background refresh fails, with its retry notice.
+- 332ebea: Focus the billing account heading after switching to a billing account that is not loaded.
+- f4f1a39: Keep the keyboard focus where it is when an unavailable Invoices address falls back to Overview.
+- 89aa1d4: Keep keyboard focus on the loaded invoice actions after Show older invoices loads another page, so the next Tab reaches the newly loaded invoices in order.
+- c304386: Report an explicit selection of the current language from the shared language menu, so the next selection clears a failed catalog notice in Accounts, Console and DeliDev.
+- e97e257: Keep the latest invoice selection in the billing tab when pop-ups are blocked.
+- 6713af8: Show the user ID for roster members whose names are canonically equivalent, so their rows, role fields, actions and confirmations are distinguishable.
+- 5a519ba: Show the product billing success notice in the language active when the request finishes, also when the language changes while the request is pending.
+- eb4be5e: Restore keyboard focus after a member role change, a confirmed member removal or an invitation revocation removes or disables the focused control.
+- 8fe29af: Return to the page before Accounts in one Back after the sign-in redirect, including the first Console billing handoff.
+- 387282a: Skip duplicate history entries when reselecting the current sidebar page and move focus to the page heading like other in-app navigation.
+- a492dd4: Clear the invitation email error when the user changes the address.
+- a580e1a: Show the active section in the Delino Accounts browser tab title.
+- 393a384: Discard a pending billing account list response after a rename so the switcher and list show the saved name.
+- ae82684: Keep the loaded billing accounts in an open account switcher and show the localized error with a retry when its refresh fails.
+- c1d6c68: Keep a member's role selector disabled while its update and refresh are pending, including after navigating away from Members and back.
+- f6a4553: Match billing account search prefixes for Greek names regardless of letter case or the context-sensitive final sigma form.
+- 7ace35c: Distinguish same-amount top-up review buttons by a short reference from each attempt's idempotency key.
+- fbaf16f: Keep keyboard focus in the top-up dialog when a submission or Review selection replaces the focused control.
+- afe478d: Confirm in the billing overview that resuming a past-due subscription only removes its scheduled cancellation and leaves the subscription inactive while a payment is overdue.
+- e371e63: Explain in the open top-up dialog that top-ups need an active subscription when a subscription refresh removes active standing, while keeping new charges blocked.
+- c6f6a6e: Show an unconfirmed billing account creation as a dialog alert without marking the account name field invalid.
+- ae59edb: Refresh the pending invitation list when an open invitation expires while Members stays open, with bounded recovery reads for an expired row that a reply still returns, so expired invitations leave the page without repeated requests.
+- 58a6e19: Fix Korean politeness and wording in Accounts, Lino, and Gateway UI copy.
+- 0dcb2f3: Share the browser auth context helper between Accounts, OwnSand, SandRun, SandCrew and Gateway Cloud without changing behavior.
+- Updated dependencies [f3484e4]
+- Updated dependencies [c304386]
+- Updated dependencies [b252e72]
+- Updated dependencies [fce5045]
+- Updated dependencies [424bbed]
+- Updated dependencies [2ce3358]
+- Updated dependencies [0dcb2f3]
+- Updated dependencies [b442c5e]
+  - delino-ui@0.0.13
+  - delino-auth@0.0.6
+
 ## 0.3.4
 
 ### Patch Changes

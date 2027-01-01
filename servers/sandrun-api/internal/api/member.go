@@ -594,7 +594,9 @@ func (h MemberHandler) UpdateMemberRole(ctx context.Context, req *connect.Reques
 	return connect.NewResponse(resp), nil
 }
 
-const removeMemberAttempts = 3
+// membershipEndAttempts bounds the transaction attempts of membership end
+// callers that run the end hooks.
+const membershipEndAttempts = 3
 
 // ownerMustTransferMessage is the failed_precondition message for an owner who
 // leaves, whether RemoveMember sees the owner role before or after it locks
@@ -689,7 +691,7 @@ func (h MemberHandler) RemoveMember(ctx context.Context, req *connect.Request[sa
 		bodyDone = true
 		return nil
 	}
-	for range removeMemberAttempts {
+	for range membershipEndAttempts {
 		err := h.DB.InTx(ctx, remove)
 		if errors.Is(err, ErrRetryMembershipEnd) {
 			continue

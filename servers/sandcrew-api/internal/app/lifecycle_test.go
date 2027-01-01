@@ -535,6 +535,11 @@ func TestEndings(t *testing.T) {
 			if n := len(e.fake.Calls("DeleteDevSession")); n != tc.deletes {
 				t.Fatalf("DeleteDevSession calls = %d, want %d", n, tc.deletes)
 			}
+			for _, c := range e.fake.Calls("DeleteDevSession") {
+				if c.Origin != "" {
+					t.Fatalf("DeleteDevSession origin = %q, want none", c.Origin)
+				}
+			}
 			if n := e.metric("session_ends", strings.TrimPrefix(tc.want.String(), "SESSION_END_REASON_")); n != 1 {
 				t.Fatalf("session_ends for %s = %d, want 1", tc.want, n)
 			}

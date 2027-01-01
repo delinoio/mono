@@ -163,6 +163,10 @@ func (d *dataPath) route(ctx context.Context) (*p2pSession, error) {
 		// starts no relay recovery.
 		return nil, cerr
 	}
+	if isCleartextProxyError(err) {
+		// Relay authorization uses the same default transport and API origin.
+		return nil, err
+	}
 	// Only OpenSession reports the state of the sandbox, so the marker of
 	// an OpenSession failure decides the failed_precondition case below. The
 	// router returns and logs the original error.
@@ -575,8 +579,9 @@ func (g *relayGrant) authorize(ctx context.Context, rec *recovery) error {
 		timer := time.AfterFunc(left, func() { cancel(errAuthorizeDeadline) })
 		res, err := c.dataPath.AuthorizeRelay(actx, connect.NewRequest(proto.Clone(req).(*ownsandv1.AuthorizeRelayRequest)))
 		timer.Stop()
-		// Keep the credential error if the token source returns after the timer fires.
-		if err != nil && ctx.Err() == nil && errors.Is(context.Cause(actx), errAuthorizeDeadline) && !isLocalCredentialError(err) {
+		// Keep a local credential or proxy policy failure after the timer fires.
+		if err != nil && ctx.Err() == nil && errors.Is(context.Cause(actx), errAuthorizeDeadline) &&
+			!isLocalCredentialError(err) && !isCleartextProxyError(err) {
 			err = errAuthorizeDeadline
 		}
 		cancel(context.Canceled)

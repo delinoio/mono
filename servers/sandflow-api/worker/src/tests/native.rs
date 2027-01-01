@@ -134,7 +134,10 @@ fn fixture(replies: Vec<Reply>, crew: bool) -> (Service, thread::JoinHandle<Vec<
                 reply.body.len()
             )
             .unwrap();
-            socket.write_all(&reply.body).unwrap();
+            let sent = socket.write_all(&reply.body);
+            // The client closes the connection without reading a response that
+            // is above its limit.
+            assert!(sent.is_ok() || reply.body.len() > 8 << 20);
         }
         requests
     });
@@ -511,6 +514,10 @@ fn crew_session() -> Option<c::Session> {
     })
 }
 fn events(after: u64, text: &str) -> Reply {
+    events_with_tools(after, text, 0)
+}
+// One page with a completed turn that holds `tools` tool events of 3 MiB each.
+fn events_with_tools(after: u64, text: &str, tools: usize) -> Reply {
     use c::transcript_event::Event;
     let chunk = |s: &str| c::ContentChunk {
         content: Some(c::ContentBlock {
@@ -518,21 +525,25 @@ fn events(after: u64, text: &str) -> Reply {
         }),
         ..Default::default()
     };
-    let events = [
-        Event::UserMessageChunk(chunk("hello")),
-        Event::AgentMessageChunk(chunk(text)),
-        Event::TurnEnded(c::TurnEnded {
-            stop_reason: c::StopReason::EndTurn as i32,
-        }),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(i, event)| c::TranscriptEvent {
-        sequence: after + i as u64 + 1,
-        event: Some(event),
+    let tool = Event::ToolCall(c::ToolCall {
+        raw_output: "x".repeat(3 << 20),
         ..Default::default()
-    })
-    .collect();
+    });
+    let events = std::iter::once(Event::UserMessageChunk(chunk("hello")))
+        .chain(std::iter::repeat_n(tool, tools))
+        .chain([
+            Event::AgentMessageChunk(chunk(text)),
+            Event::TurnEnded(c::TurnEnded {
+                stop_reason: c::StopReason::EndTurn as i32,
+            }),
+        ])
+        .enumerate()
+        .map(|(i, event)| c::TranscriptEvent {
+            sequence: after + i as u64 + 1,
+            event: Some(event),
+            ..Default::default()
+        })
+        .collect();
     unary(
         "/ListSessionEvents",
         c::ListSessionEventsResponse {
@@ -618,6 +629,54 @@ async fn direct_attached_and_followup_turns() {
             .after_sequence,
         3
     );
+}
+
+// The fixture is joined on a test thread. A second runtime thread must close a
+// rejected connection, or the fixture blocks while it writes the large body.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_transcript_pages_may_exceed_the_response_limit() {
+    let spec = || json!({"crew":true,"vendor":"openai_codex","prompt":"hello"});
+    let session = || {
+        vec![
+            unary(
+                "/CreateSession",
+                c::CreateSessionResponse {
+                    session: crew_session(),
+                },
+            ),
+            unary(
+                "/GetSession",
+                c::GetSessionResponse {
+                    session: crew_session(),
+                },
+            ),
+        ]
+    };
+
+    let mut replies = session();
+    replies.push(events_with_tools(0, "answer", 3));
+    assert!(replies[2].body.len() > 9 << 20);
+    let (value, _) = drive(Kind::Agent, spec(), replies).await;
+    assert_eq!(value["text"], "answer");
+
+    // A page above the limit is final, so the fixture serves it only once.
+    let mut replies = session();
+    replies.push(events_with_tools(0, "answer", 6));
+    assert!(replies[2].body.len() > 16 << 20);
+    let (step, requests) = drive_step(Kind::Agent, spec(), replies, Status::Paused).await;
+    assert_eq!(step.latest().error, "Invalid execution service response.");
+    assert_eq!(requests.len(), 3);
+
+    let mut large = crew_session().unwrap();
+    large.label = "x".repeat(9 << 20);
+    let reply = unary(
+        "/CreateSession",
+        c::CreateSessionResponse {
+            session: Some(large),
+        },
+    );
+    let (step, _) = drive_step(Kind::Agent, spec(), vec![reply], Status::Paused).await;
+    assert_eq!(step.latest().error, "Invalid execution service response.");
 }
 
 #[tokio::test]

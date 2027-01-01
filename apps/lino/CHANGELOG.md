@@ -1,5 +1,24 @@
 # @apps/lino
 
+## 0.2.5
+
+### Patch Changes
+
+- 58a6e19: Fix Korean politeness and wording in Accounts, Lino, and Gateway UI copy.
+- 62887a7: Use sha2 0.11 in `native-session` to align direct SHA-2 dependencies across the Rust workspace.
+- Updated dependencies [f3484e4]
+- Updated dependencies [c304386]
+- Updated dependencies [b252e72]
+- Updated dependencies [fce5045]
+- Updated dependencies [0127e51]
+- Updated dependencies [424bbed]
+- Updated dependencies [0ac4e51]
+- Updated dependencies [2ce3358]
+- Updated dependencies [b442c5e]
+  - delino-ui@0.0.13
+  - @delino/sandrun-protos@0.4.1
+  - @delino/sandcrew-protos@0.1.1
+
 ## 0.2.4
 
 ### Patch Changes

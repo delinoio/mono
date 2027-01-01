@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"connectrpc.com/connect"
@@ -54,12 +55,26 @@ func (handler *OrganizationHandler) RevokeProductAccess(ctx context.Context, req
 	})
 }
 
+func machineClientID(ctx context.Context) string {
+	caller, ok := auth.CallerFrom(ctx)
+	if !ok || caller.Kind != auth.TokenKindMachineToMachine {
+		return ""
+	}
+	return caller.Token.ClientID
+}
+
+func (handler *OrganizationHandler) logProductAccessDenied(ctx context.Context, clientID string, product v1.Product) {
+	handler.logger.WarnContext(ctx, "product_access_denied",
+		slog.String("client_id", clientID), slog.String("product", product.String()))
+}
+
 func (handler *OrganizationHandler) requireProduct(ctx context.Context, product v1.Product) error {
 	if err := checkProduct(product); err != nil {
 		return err
 	}
-	caller, ok := auth.CallerFrom(ctx)
-	if !ok || caller.Kind != auth.TokenKindMachineToMachine || caller.Token.ClientID == "" || handler.productClients[caller.Token.ClientID] != product {
+	clientID := machineClientID(ctx)
+	if clientID == "" || handler.productClients[clientID] != product {
+		handler.logProductAccessDenied(ctx, clientID, product)
 		return permissionDenied("product not assigned to this client")
 	}
 	return nil
@@ -168,6 +183,7 @@ func (handler *OrganizationHandler) CheckProductAccess(ctx context.Context, req 
 	// of a live organization, never a user's membership or product grant.
 	if req.Msg.UserId == "" && req.Msg.DelegatingClientId != "" {
 		if req.Msg.Product != v1.Product_PRODUCT_OWNSAND || handler.productClients[req.Msg.DelegatingClientId] != v1.Product_PRODUCT_SANDRUN {
+			handler.logProductAccessDenied(ctx, machineClientID(ctx), req.Msg.Product)
 			return nil, permissionDenied("unsupported service delegation")
 		}
 		var created time.Time
@@ -189,6 +205,7 @@ func (handler *OrganizationHandler) CheckProductAccess(ctx context.Context, req 
 	if client := req.Msg.DelegatingClientId; client != "" {
 		source := handler.productClients[client]
 		if !delegationAllowed(source, product) {
+			handler.logProductAccessDenied(ctx, machineClientID(ctx), product)
 			return nil, permissionDenied("unsupported delegation")
 		}
 		product = source
@@ -220,6 +237,7 @@ func (handler *OrganizationHandler) RecordProductActivation(ctx context.Context,
 		return nil, err
 	}
 	var activated time.Time
+	var inserted bool
 	err = handler.db.InTx(ctx, func(tx pgx.Tx) error {
 		if err := lockOrganization(ctx, tx, id); err != nil {
 			return err
@@ -232,14 +250,23 @@ func (handler *OrganizationHandler) RecordProductActivation(ctx context.Context,
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO organization_products (organization_id,product,activated_by,activate_time) VALUES ($1,$2,$3,$4)
-   ON CONFLICT (organization_id,product) DO NOTHING`, id, product, member, handler.timestamp()); err != nil {
+		tag, err := tx.Exec(ctx, `INSERT INTO organization_products (organization_id,product,activated_by,activate_time) VALUES ($1,$2,$3,$4)
+   ON CONFLICT (organization_id,product) DO NOTHING`, id, product, member, handler.timestamp())
+		if err != nil {
 			return err
 		}
+		inserted = tag.RowsAffected() > 0
 		return tx.QueryRow(ctx, `SELECT activate_time FROM organization_products WHERE organization_id=$1 AND product=$2`, id, product).Scan(&activated)
 	})
 	if err != nil {
 		return nil, handler.internal(ctx, "record_product_activation", err)
+	}
+	if inserted {
+		handler.logger.InfoContext(ctx, "product_activation_recorded",
+			slog.String("client_id", machineClientID(ctx)),
+			slog.String("product", product.String()),
+			slog.String("organization_id", id),
+			slog.String("membership_id", member))
 	}
 	return connect.NewResponse(&v1.RecordProductActivationResponse{Activation: &v1.ProductActivation{Product: product, ActivateTime: timestamppb.New(activated)}}), nil
 }

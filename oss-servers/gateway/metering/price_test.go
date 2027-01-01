@@ -48,6 +48,7 @@ func TestNativeUsage(t *testing.T) {
 		`data: {"response":{"usage":{"input_tokens":4,"output_tokens":5,"input_tokens_details":{"cached_tokens":3}}}}`:                                                         {Input: 4, Output: 5, Cached: 3},
 		`{"usage":{"input_tokens":1,"cache_read_input_tokens":2,"cache_creation_input_tokens":3,"output_tokens":4}}`:                                                           {Input: 6, Output: 4, Cached: 2, CacheWrite: 3, CacheWrite5m: 3},
 		`{"usageMetadata":{"promptTokenCount":11,"cachedContentTokenCount":2,"candidatesTokenCount":13,"thoughtsTokenCount":5}}`:                                               {Input: 11, Output: 18, Cached: 2, Reasoning: 5},
+		`{"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"toolUsePromptTokenCount":100,"totalTokenCount":130}}`:                                              {Input: 110, Output: 20},
 		`{"meta":{"billed_units":{"input_tokens":1,"output_tokens":2}}}`:                                                                                                       {Input: 1, Output: 2},
 		`{"usage":{"images":2,"audio_ms":90,"video_ms":10,"cost":"0"}}`:                                                                                                        {Images: 2, AudioMS: 90, VideoMS: 10, ChargeUSD: "0"},
 	}
@@ -56,7 +57,10 @@ func TestNativeUsage(t *testing.T) {
 			t.Errorf("%s got %+v %t", body, u, ok)
 		}
 	}
-	for _, bad := range []string{`{}`, `{"usage":{"input_tokens":null}}`, `{"usage":{"cost":"no"}}`, `{"usage":{"prompt_tokens":-1}}`, `{"usage":{"input_tokens":1,"input_tokens_details":{"cached_tokens":2}}}`, `data: {"type":"message_start","message":{"usage":{"input_tokens":25,"output_tokens":1}}}`, `{"type":"message_delta","usage":{"output_tokens":1}}`, `{"usage":{"input_tokens":1,"cache_creation_input_tokens":3,"cache_creation":{"ephemeral_1h_input_tokens":-1}}}`, `{"usage":{"input_tokens":9223372036854775807,"cache_read_input_tokens":2}}`} {
+	for _, bad := range []string{`{}`, `{"usage":{"input_tokens":null}}`, `{"usage":{"cost":"no"}}`, `{"usage":{"prompt_tokens":-1}}`, `{"usage":{"input_tokens":1,"input_tokens_details":{"cached_tokens":2}}}`, `data: {"type":"message_start","message":{"usage":{"input_tokens":25,"output_tokens":1}}}`, `{"type":"message_delta","usage":{"output_tokens":1}}`, `{"usage":{"input_tokens":1,"cache_creation_input_tokens":3,"cache_creation":{"ephemeral_1h_input_tokens":-1}}}`, `{"usage":{"input_tokens":9223372036854775807,"cache_read_input_tokens":2}}`,
+		`{"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"toolUsePromptTokenCount":100,"totalTokenCount":125}}`,
+		`{"usageMetadata":{"promptTokenCount":10,"totalTokenCount":30}}`,
+		`{"usageMetadata":{"promptTokenCount":10,"totalTokenCount":null}}`} {
 		if _, ok := Parse([]byte(bad)); ok {
 			t.Errorf("accepted invalid or partial usage %s", bad)
 		}

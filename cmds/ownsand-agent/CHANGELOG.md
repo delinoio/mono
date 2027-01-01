@@ -1,5 +1,12 @@
 # ownsand-agent
 
+## 0.5.6
+
+### Patch Changes
+
+- 1eb6365: Resend the last published sandbox record on ticks that retry an expired sandbox end.
+- c344298: Recheck the command context before the Virtualization.framework native resume call so a cancelled Resume starts no VM transition.
+
 ## 0.5.5
 
 ### Patch Changes

@@ -31,7 +31,7 @@ import (
 const Token = "fake-machine-token"
 
 // Call is one received RPC.
-type Call struct{ RPC, User, Org, Dev string }
+type Call struct{ RPC, User, Org, Dev, Origin string }
 
 // Fake is the server state. Its exported methods are safe for concurrent use.
 type Fake struct {
@@ -173,7 +173,7 @@ func (f *Fake) Guests() []*Guest {
 
 func (f *Fake) begin(ctx context.Context, name string, header http.Header, org, dev string) (Call, error) {
 	users := header.Values("Delino-Acting-User")
-	c := Call{RPC: name, Org: org, Dev: dev}
+	c := Call{RPC: name, Org: org, Dev: dev, Origin: header.Get("Delino-Origin-Client")}
 	if header.Get("Authorization") != "Bearer "+Token || len(users) != 1 || users[0] == "" {
 		return c, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid delegated call"))
 	}
@@ -247,7 +247,7 @@ func (f *Fake) CreateDevSession(ctx context.Context, r *connect.Request[v1.Creat
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("runner profile not found"))
 	}
 	p := f.profiles[c.Org][i]
-	g := &Guest{f: f, clientRequestID: r.Msg.ClientRequestId, files: map[string][]byte{}, execs: map[string]*Exec{}, dev: &v1.DevSession{
+	g := &Guest{f: f, clientRequestID: r.Msg.ClientRequestId, origin: c.Origin, files: map[string][]byte{}, execs: map[string]*Exec{}, dev: &v1.DevSession{
 		DevSessionId: newID(), OrganizationId: c.Org, RunnerProfileId: p.RunnerProfileId, OwnerUserId: c.User, Label: r.Msg.Label,
 		GuestOs: p.GuestOs, WorkspacePath: p.WorkspacePath, State: v1.RequestState_REQUEST_STATE_QUEUED, QueuedAt: timestamppb.Now()}}
 	if f.autoRun {
@@ -272,7 +272,7 @@ func (f *Fake) change(ctx context.Context, name string, h http.Header, org, dev 
 	}
 	f.mu.Lock()
 	g := f.devs[dev]
-	if g == nil || g.dev.OrganizationId != org {
+	if g == nil || g.dev.OrganizationId != org || g.origin != c.Origin {
 		f.mu.Unlock()
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("dev session not found"))
 	}
@@ -306,7 +306,7 @@ func (f *Fake) ListDevSessions(ctx context.Context, r *connect.Request[v1.ListDe
 	var all []*v1.DevSession
 	for _, id := range slices.Backward(f.order) {
 		d := f.devs[id].dev
-		if d.OrganizationId != c.Org || r.Msg.GetOwnedByCaller() && d.OwnerUserId != c.User ||
+		if d.OrganizationId != c.Org || f.devs[id].origin != c.Origin || r.Msg.GetOwnedByCaller() && d.OwnerUserId != c.User ||
 			r.Msg.RunnerProfileId != "" && d.RunnerProfileId != r.Msg.RunnerProfileId || !r.Msg.IncludeEnded && terminal(d.State) {
 			continue
 		}

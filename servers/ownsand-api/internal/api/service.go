@@ -55,16 +55,15 @@ type DisplayNameSource interface {
 // Limits holds the rate limiters of the unauthenticated and secret-taking
 // RPCs (see the Security section of the contract).
 type Limits struct {
-	// PerDevice limits Enroll, CreateChallenge, Authenticate and
-	// ConfirmRemoval per device ID (Enroll per token prefix).
+	// PerDevice limits Enroll by token prefix and failed Authenticate and
+	// ConfirmRemoval proofs by device ID.
 	PerDevice *ratelimit.Limiter
 	// PerPrefix limits AcceptInvitation per invitation prefix and failed API
 	// key validations per key prefix.
 	PerPrefix *ratelimit.Limiter
-	// PerClient limits the same RPCs per client address when a trusted
-	// client address is known. It holds one bucket per address, keyed by the
-	// bare address, that the device RPCs, AcceptInvitation and failed API key
-	// validations share.
+	// PerClient holds one bucket per trusted client address. The device RPCs
+	// (including CreateChallenge), AcceptInvitation and failed API key
+	// validations share it.
 	PerClient *ratelimit.Limiter
 }
 

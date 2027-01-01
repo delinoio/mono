@@ -1,5 +1,14 @@
 # @servers/sandcrew-api
 
+## 0.2.3
+
+### Patch Changes
+
+- 275283e: Fail the pending ACP call when a reply has a missing or unsupported `jsonrpc` version, so a malformed `session/prompt` reply ends the turn with one protocol error and queued prompts can start.
+- 86f88c0: Render resource links on their own line in restart transcripts so adjacent text and resource blocks stay separate.
+- 1311530: Omit unsupported content blocks and empty message chunks from the restart transcript so they do not create empty turns.
+- 0ac4e51: Confirm accepted SandCrew follow-ups until the bridge starts or drops each message.
+
 ## 0.2.2
 
 ### Patch Changes

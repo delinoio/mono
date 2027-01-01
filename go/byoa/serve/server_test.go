@@ -762,6 +762,40 @@ func TestRunAnswerAndSessions(t *testing.T) {
 	}
 }
 
+func TestCodexPersistentRulesFollowHostPolicy(t *testing.T) {
+	t.Parallel()
+	directory := t.TempDir()
+	policy, err := NewPolicy([]string{directory}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name   string
+		policy Policy
+		want   bool
+	}{
+		{"disabled", policy, false},
+		{"enabled", policy.WithCodexPersistentRules(), true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := connect(t, test.policy).hello()
+			// Unknown protocol fields cannot override host policy.
+			line := strings.Replace(startRun("r", directory, "ASK", "x", ""), `"prompt":`, `"allowCodexPersistentRules":true,"prompt":`, 1)
+			c.send(line)
+			if got := c.receive().GetRunEvent(); got.GetStarted() == nil {
+				t.Fatalf("event = %v, want run start", got)
+			}
+			if got := c.receive().GetRun().GetOutcome(); got != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+				t.Fatalf("outcome = %v, want completed", got)
+			}
+			if got := c.driver.request.AllowCodexPersistentRules; got != test.want {
+				t.Errorf("driver opt-in = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
 func TestEndOfInputStopsEverything(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()

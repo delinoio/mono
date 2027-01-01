@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"log/slog"
 	"strings"
 	"testing"
@@ -19,7 +20,7 @@ func TestReceiveSignalingAnswerMatchesChannelGeneration(t *testing.T) {
 	p := &DataPlane{S: &Service{Hub: channels, Now: time.Now, Logger: slog.New(slog.DiscardHandler)},
 		signals: hub.NewWaiters[signalingKey, signalingResult](), revocations: map[string]revocation{}}
 	original := channels.Register(t.Context(), "device", "org")
-	answer := &ownsandv1.SignalingAnswer{SessionId: "session", Sdp: "v=0"}
+	answer := &ownsandv1.SignalingAnswer{SessionId: newID(), Sdp: "v=0"}
 	oldKey := signalingKey{sessionID: answer.GetSessionId(), generation: original.Generation}
 	oldWait := p.signals.Register(oldKey)
 	replacement := channels.Register(t.Context(), original.DeviceID, original.OrganizationID)
@@ -86,9 +87,54 @@ func TestReceiveSignalingAnswerComparesSessionIDByValue(t *testing.T) {
 	if n := p.PendingRevocations(); n != 1 {
 		t.Fatalf("revocations of the ended session = %d, want 1", n)
 	}
+	if n := current.PendingOutbound(); n != 1 {
+		t.Fatalf("queued messages = %d, want 1", n)
+	}
+	message, ok := current.ReceiveOutbound()
+	if got := message.GetSessionRevocation().GetSessionId(); !ok || got != ended {
+		t.Fatalf("queued session revocation = %q, want %q", got, ended)
+	}
 	for _, r := range p.revocations {
 		if got := r.envelope.GetSessionRevocation().GetSessionId(); got != ended {
 			t.Fatalf("revoked session ID = %q, want the offered lowercase %q", got, ended)
 		}
+	}
+}
+
+func TestReceiveSignalingAnswerIgnoresInvalidLateSessionID(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name string
+		id   string
+	}{
+		{name: "oversized text", id: strings.Repeat("x", 1<<20)},
+		{name: "UUID v4", id: "01945ec1-0e00-4123-8123-0123456789ab"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			channels := hub.New()
+			current := channels.Register(t.Context(), "device", "org")
+			var logs bytes.Buffer
+			p := &DataPlane{
+				S:           &Service{Hub: channels, Now: time.Now, Logger: slog.New(slog.NewJSONHandler(&logs, nil))},
+				signals:     hub.NewWaiters[signalingKey, signalingResult](),
+				revocations: map[string]revocation{},
+			}
+
+			p.ReceiveSignalingAnswer(current, &ownsandv1.SignalingAnswer{SessionId: test.id, Sdp: "v=0"})
+
+			if n := p.PendingRevocations(); n != 0 {
+				t.Errorf("pending revocations = %d, want 0", n)
+			}
+			if n := current.PendingOutbound(); n != 0 {
+				t.Errorf("queued messages = %d, want 0", n)
+			}
+			if bytes.Contains(logs.Bytes(), []byte(test.id)) {
+				t.Error("the invalid session ID appeared in the logs")
+			}
+			if err := current.Context().Err(); err != nil {
+				t.Errorf("channel closed: %v", err)
+			}
+		})
 	}
 }

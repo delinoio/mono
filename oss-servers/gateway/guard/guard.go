@@ -7,6 +7,7 @@ package guard
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,6 +78,7 @@ type pattern struct {
 }
 
 type inspector struct {
+	ctx          context.Context
 	policies     []Policy
 	rules        []pattern
 	inspectTools bool
@@ -86,7 +88,7 @@ type inspector struct {
 }
 
 func compile(policies []Policy) (*inspector, error) {
-	g := &inspector{policies: policies}
+	g := &inspector{ctx: context.Background(), policies: policies}
 	for _, p := range policies {
 		if len(p.Rules) > 128 {
 			return nil, schema.New(ErrInvalid, "/Rules", "A policy can have at most 128 rules.", "")
@@ -158,6 +160,9 @@ func (g *inspector) redact(release string, protected bool, views iter.Seq[view])
 	var hide []bool
 	for v := range views {
 		for i, rule := range g.rules {
+			if err := g.ctx.Err(); err != nil {
+				return "", nil, err
+			}
 			if protected || rule.Action == Block {
 				if i < blocker && rule.re.MatchString(v.text) {
 					blocker = i
@@ -182,11 +187,17 @@ func (g *inspector) redact(release string, protected bool, views iter.Seq[view])
 				}
 				from, to := v.cover(match[0], match[1])
 				for pos := from; pos < to; pos++ {
+					if pos%4096 == 0 && g.ctx.Err() != nil {
+						return "", nil, g.ctx.Err()
+					}
 					hide[pos] = true
 				}
 				matched[i] = true
 			}
 		}
+	}
+	if err := g.ctx.Err(); err != nil {
+		return "", nil, err
 	}
 	if blocker < len(g.rules) {
 		g.record(Event{Rule: g.rules[blocker].ID, Outcome: "blocked"})
@@ -206,6 +217,9 @@ func (g *inspector) redact(release string, protected bool, views iter.Seq[view])
 	}
 	var out strings.Builder
 	for pos, hidden := range hide {
+		if pos%4096 == 0 && g.ctx.Err() != nil {
+			return "", nil, g.ctx.Err()
+		}
 		if !hidden {
 			out.WriteByte(release[pos])
 		} else if pos == 0 || !hide[pos-1] {
@@ -228,14 +242,20 @@ func (g *inspector) filterJSON(text string) (string, error) {
 	if !json.Valid([]byte(text)) {
 		return g.filter(text, false)
 	}
-	literal := literalJSON(text)
-	value, masked, err := g.redact(literal, false, documentViews(literal))
+	literal, err := g.literalJSON(text)
+	if err != nil {
+		return "", err
+	}
+	value, masked, err := g.redact(literal, false, g.documentViews(literal))
 	if err != nil {
 		return "", err
 	}
 	outcome := "masked"
 	if value != literal {
-		if _, err := decode([]byte(value)); err != nil {
+		if _, err := decodeContext(g.ctx, []byte(value)); err != nil {
+			if g.ctx.Err() != nil {
+				return "", g.ctx.Err()
+			}
 			outcome = "blocked"
 		}
 	}
@@ -255,15 +275,21 @@ func (g *inspector) filterJSON(text string) (string, error) {
 // JSON permits it. Quotes, backslashes and control characters keep their short
 // escapes and unpaired surrogates keep their \u escapes, so the document
 // decodes to the same value.
-func literalJSON(text string) string {
+func (g *inspector) literalJSON(text string) (string, error) {
 	if !strings.Contains(text, `\u`) && !strings.Contains(text, `\/`) {
-		return text
+		return text, nil
 	}
 	var out strings.Builder
 	out.Grow(len(text))
 	// A valid document has a backslash only at the start of a complete escape
 	// inside a string.
-	for i := 0; i < len(text); {
+	for i, nextCheck := 0, 0; i < len(text); {
+		if i >= nextCheck {
+			if err := g.ctx.Err(); err != nil {
+				return "", err
+			}
+			nextCheck = i + 4096
+		}
 		if text[i] != '\\' {
 			out.WriteByte(text[i])
 			i++
@@ -307,7 +333,7 @@ func literalJSON(text string) string {
 			i += 2
 		}
 	}
-	return out.String()
+	return out.String(), nil
 }
 
 // escapedRune reads the \uXXXX escape at the start of a valid JSON string part.
@@ -325,12 +351,21 @@ const (
 )
 
 func Request(body []byte, policies ...Policy) ([]byte, []Event, error) {
-	return payload(body, requestPayload, policies)
+	return RequestContext(context.Background(), body, policies...)
+}
+
+// RequestContext filters a request and stops at an inspection checkpoint when
+// ctx ends.
+func RequestContext(ctx context.Context, body []byte, policies ...Policy) ([]byte, []Event, error) {
+	return payload(ctx, body, requestPayload, policies)
 }
 
 // payload filters one JSON document. Provider output can carry audio that no
 // rule reads.
-func payload(body []byte, kind payloadKind, policies []Policy) ([]byte, []Event, error) {
+func payload(ctx context.Context, body []byte, kind payloadKind, policies []Policy) ([]byte, []Event, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	g, err := compile(policies)
 	if err != nil {
 		return nil, nil, err
@@ -338,8 +373,9 @@ func payload(body []byte, kind payloadKind, policies []Policy) ([]byte, []Event,
 	if len(body) == 0 || (!g.inspectTools && len(g.rules) == 0) {
 		return body, nil, nil
 	}
+	g.ctx = ctx
 	g.isRequest = kind == requestPayload
-	obj, err := decode(body)
+	obj, err := decodeContext(ctx, body)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -366,6 +402,9 @@ func payload(body []byte, kind payloadKind, policies []Policy) ([]byte, []Event,
 	if len(g.events) > 0 {
 		body, err = json.Marshal(obj)
 	}
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
 	return body, g.events, err
 }
 
@@ -384,34 +423,64 @@ func Response(body []byte, policies ...Policy) ([]byte, []Event, error) {
 		}
 		return s.Finish()
 	}
-	return payload(body, responsePayload, policies)
+	return payload(context.Background(), body, responsePayload, policies)
 }
 
 // ResponseInputItems filters a JSON page from the Responses input-items
 // operation, whose top-level data array contains tool call items.
 func ResponseInputItems(body []byte, policies ...Policy) ([]byte, []Event, error) {
-	return payload(body, inputItemsPayload, policies)
+	return payload(context.Background(), body, inputItemsPayload, policies)
 }
 
 // Reject duplicate keys before filtering. Consumers that interpret the first
 // value of a duplicate field must not observe an unchecked tool or text.
 func decode(body []byte) (any, error) {
+	return decodeContext(context.Background(), body)
+}
+
+type inspectionReader struct {
+	ctx context.Context
+	src *bytes.Reader
+}
+
+func (r inspectionReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.src.Read(p[:min(len(p), 32<<10)])
+}
+
+func decodeContext(ctx context.Context, body []byte) (any, error) {
 	if !utf8.Valid(body) {
 		return nil, ErrPayload
 	}
-	d := json.NewDecoder(bytes.NewReader(body))
+	reader := bytes.NewReader(body)
+	var src io.Reader = reader
+	if ctx.Done() != nil {
+		src = inspectionReader{ctx, reader}
+	}
+	d := json.NewDecoder(src)
 	d.UseNumber()
-	obj, err := readValue(d, 0)
+	obj, err := readValue(ctx, d, 0)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		return nil, ErrPayload
 	}
 	if _, err = d.Token(); err != io.EOF {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, ErrPayload
 	}
 	return obj, nil
 }
 
-func readValue(d *json.Decoder, depth int) (any, error) {
+func readValue(ctx context.Context, d *json.Decoder, depth int) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if depth > 128 {
 		return nil, ErrPayload
 	}
@@ -431,7 +500,7 @@ func readValue(d *json.Decoder, depth int) (any, error) {
 			if _, exists := obj[key]; exists {
 				return nil, ErrPayload
 			}
-			obj[key], err = readValue(d, depth+1)
+			obj[key], err = readValue(ctx, d, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -441,7 +510,7 @@ func readValue(d *json.Decoder, depth int) (any, error) {
 	case json.Delim('['):
 		list := make([]any, 0)
 		for d.More() {
-			v, err := readValue(d, depth+1)
+			v, err := readValue(ctx, d, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -462,6 +531,9 @@ func (g *inspector) walk(v any) error {
 // literals inside application JSON. Arrays keep the field names of their
 // containing value so protocol lookups work in both objects and array items.
 func (g *inspector) walkValue(v any, parent, envelope string, inspectTools, application, requestRoot bool) error {
+	if err := g.ctx.Err(); err != nil {
+		return err
+	}
 	switch obj := v.(type) {
 	case map[string]any:
 		if inspectTools {

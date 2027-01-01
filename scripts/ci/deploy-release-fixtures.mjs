@@ -327,6 +327,52 @@ exec git "$@"
   return { result, pushes, remote };
 }
 
+// Runs the release with a `git` stub that runs every atomic push and then
+// reports failure, as when the response is lost after the push landed. With
+// `movedBefore`, another clone moves `main` before the first push, so that
+// push is rejected and the replayed push lands and still reports failure.
+export function runReleaseWithLostPushResult(
+  t,
+  { movedBefore = false, ...extraEnv } = {},
+) {
+  const { dir, remote, work } = releaseFixture(t);
+  const sha = addChangeset(work, "one", { a: "patch" });
+  const movedTip = movedBefore
+    ? git(moveMain(dir, remote, "moved.txt", "moved\n"), "rev-parse", "HEAD")
+    : null;
+  const bin = join(dir, "bin");
+  const pushLog = join(dir, "atomic-pushes");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "git"),
+    `#!/usr/bin/env bash
+set -euo pipefail
+export PATH="$RELEASE_TEST_PATH"
+if [[ "\${1:-}" == push && "\${2:-}" == --atomic ]]; then
+  printf '%s\\n' "$3" >> "$RELEASE_TEST_PUSH_LOG"
+  status=0
+  git "$@" || status=$?
+  if [[ "$status" -eq 0 ]]; then
+    exit 1
+  fi
+  exit "$status"
+fi
+exec git "$@"
+`,
+    { mode: 0o755 },
+  );
+  const result = runRelease(work, sha, [{ name: "a", version: "0.0.1" }], {
+    PATH: `${bin}${delimiter}${baseEnv.PATH}`,
+    RELEASE_TEST_PATH: baseEnv.PATH,
+    RELEASE_TEST_PUSH_LOG: pushLog,
+    ...extraEnv,
+  });
+  const pushes = existsSync(pushLog)
+    ? readFileSync(pushLog, "utf8").trimEnd().split("\n").length
+    : 0;
+  return { dir, remote, work, sha, movedTip, result, pushes };
+}
+
 export const recoveryRunId = "555";
 
 // The state of a rerun after the atomic push landed although the job failed:

@@ -227,6 +227,8 @@ func TestStreamRequiresTerminalEvent(t *testing.T) {
 		{"/v1/messages", `{"model":"code","stream":true}`, `{"type":"message_stop"}`},
 		{"/v1/responses", `{"model":"code","stream":true}`, `{"type":"response.completed"}`},
 		{"/v1beta/models/code:streamGenerateContent?alt=sse", `{"contents":[]}`, `{"candidates":[{"finishReason":"STOP"}]}`},
+		{"/v1beta/models/code:streamGenerateContent?alt=sse", `{"contents":[]}`, `{"candidates":[{"finishReason":1}]}`},
+		{"/v1beta/models/code:streamGenerateContent?alt=sse", `{"contents":[]}`, `{"promptFeedback":{"blockReason":1}}`},
 	} {
 		r, q := parsed(t, tc.path, tc.body)
 		step := Step{Chunks: []string{"data: {\"delta\":\"hi\"}\n\n"}}
@@ -243,6 +245,22 @@ func TestStreamRequiresTerminalEvent(t *testing.T) {
 
 // A retrieval with stream=true replays Responses events, so it needs the same
 // terminal signal as the creation that it resumes.
+// An unspecified Gemini enum name is not a terminal signal, like numeric zero.
+func TestGeminiStreamRejectsUnspecifiedEnumName(t *testing.T) {
+	t.Parallel()
+	for _, terminal := range []string{
+		`{"candidates":[{"finishReason":"FINISH_REASON_UNSPECIFIED"}]}`,
+		`{"promptFeedback":{"blockReason":"BLOCK_REASON_UNSPECIFIED"}}`,
+	} {
+		r, q := parsed(t, "/v1beta/models/code:streamGenerateContent?alt=sse", `{"contents":[]}`)
+		step := Step{Chunks: []string{"data: {\"delta\":\"hi\"}\n\n", "data: " + terminal + "\n\n"}}
+		res := Dispatch(t.Context(), httptest.NewRecorder(), r, q, Target{Mock: &step})
+		if !res.Uncertain || !res.Committed || res.Retryable || res.Status != 502 {
+			t.Fatal(terminal, res)
+		}
+	}
+}
+
 func TestRetrieveStreamRequiresTerminalEvent(t *testing.T) {
 	t.Parallel()
 	r := httptest.NewRequest("GET", "/v1/responses/resp-1?stream=true", nil)

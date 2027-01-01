@@ -23,7 +23,10 @@ func TestWorkerEvents(t *testing.T) { //nolint:paralleltest // Not parallel: rep
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&out, nil)))
 	if workerEvent([]byte(`{"fields":{"message":"upstream error"}}`)) ||
 		workerEvent([]byte(`{"fields":{"message":"sandflow_run_advanced","run_id":"run","prompt":"private"}}`)) ||
+		workerEvent([]byte(`{"level":"WARN","fields":{"message":"sandflow_access_deferred","workflow_id":"workflow","scheduler":true,"error":"private"}}`)) ||
+		workerEvent([]byte(`{"fields":{"message":"sandflow_schedule_skipped","workflow_id":"workflow"}}`)) ||
 		workerEvent([]byte(`{"level":"WARN","fields":{"message":"sandflow_attempt_pending","attempt_id":"attempt","operation":"ListSessionEvents","code":"resource_exhausted","error":"private"}}`)) ||
+		workerEvent([]byte(`{"level":"WARN","fields":{"message":"sandflow_workflow_undecodable","workflow_id":"workflow","definition":"private"}}`)) ||
 		!workerEvent([]byte(`{"fields":{"message":"sandflow_worker_started"}}`)) {
 		t.Fatal("incorrect worker readiness")
 	}
@@ -32,6 +35,15 @@ func TestWorkerEvents(t *testing.T) { //nolint:paralleltest // Not parallel: rep
 	}
 	if !strings.Contains(out.String(), `"attempt_id":"attempt","operation":"ListSessionEvents","code":"resource_exhausted"`) {
 		t.Fatal("missing structured retry fields")
+	}
+	if !strings.Contains(out.String(), `"msg":"sandflow_access_deferred","workflow_id":"workflow","scheduler":true`) {
+		t.Fatal("missing structured access deferral fields")
+	}
+	if !strings.Contains(out.String(), `"msg":"sandflow_workflow_undecodable","workflow_id":"workflow"`) {
+		t.Fatal("missing undecodable workflow field")
+	}
+	if !strings.Contains(out.String(), `"msg":"sandflow_schedule_skipped","workflow_id":"workflow"`) {
+		t.Fatal("missing schedule skip event")
 	}
 }
 

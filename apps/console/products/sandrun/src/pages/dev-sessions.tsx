@@ -30,7 +30,7 @@ import {
   hasRepeatedContinuation,
   nextPageTokenUnlessRepeated,
   uniqueRows,
-} from "../complete-list-pagination.ts";
+} from "../../../../src/shared/pagination.ts";
 import { SetupEmpty } from "../components/setup.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {

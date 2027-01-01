@@ -12,6 +12,7 @@ import {
 import { Code, ConnectError } from "@connectrpc/connect";
 import { toast } from "delino-ui/toast";
 import korean from "../i18n/messages/ko.json";
+import { SessionDeviceKind } from "./logto-account.tsx";
 import { ACCOUNT_ID, ADMIN, createFakeApi, OWNER } from "./testing/fake-api.ts";
 import {
   createFakeLogtoAccountClient,
@@ -651,6 +652,75 @@ describe("account management pages", () => {
     });
   });
 
+  test("Sessions: revocation copy says existing access can continue until the token expires", async () => {
+    const logtoAccount = createFakeLogtoAccountClient({
+      sessions: {
+        sessions: [
+          {
+            id: "sess-current",
+            device: "Chrome on macOS",
+            kind: SessionDeviceKind.Browser,
+            location: "Seoul, KR",
+            ip: "203.0.113.42",
+            current: true,
+          },
+          {
+            id: "sess-iphone",
+            device: "Safari on iPhone",
+            kind: SessionDeviceKind.Mobile,
+            location: "Seoul, KR",
+            ip: "198.51.100.18",
+            lastActiveAt: "2026-12-26T12:00:00Z",
+            current: false,
+          },
+        ],
+      },
+    });
+    renderApp("/account/sessions", { logtoAccount });
+
+    expect(await screen.findByText("Current session")).toBeTruthy();
+    expect(screen.getByText("Safari on iPhone")).toBeTruthy();
+    expect(screen.getByText("Delino CLI")).toBeTruthy();
+
+    const expectRemainingAccessCopy = (text: string) => {
+      expect(text).not.toMatch(/immediately/i);
+      expect(text).toMatch(
+        /Existing access can continue until .*access tokens? expires?\./i,
+      );
+    };
+    expectRemainingAccessCopy(
+      screen.getByText(/Signing out a session/).textContent ?? "",
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sign out other devices" }),
+    );
+    let dialog = await screen.findByRole("alertdialog");
+    expectRemainingAccessCopy(dialog.textContent ?? "");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+
+    fireEvent.click(
+      within(screen.getByRole("list", { name: "Active sessions" })).getByRole(
+        "button",
+        { name: "Sign out" },
+      ),
+    );
+    dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("Safari on iPhone");
+    expectRemainingAccessCopy(dialog.textContent ?? "");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Revoke access" }));
+    dialog = await screen.findByRole("alertdialog");
+    expectRemainingAccessCopy(dialog.textContent ?? "");
+  });
+
   test("Sessions: refreshes the devices and keeps the dialog error after a partial sign-out", async () => {
     const logtoAccount = createFakeLogtoAccountClient();
     const getSessions = rs.fn(logtoAccount.getSessions);
@@ -768,23 +838,32 @@ describe("account management pages", () => {
     expect(logtoAccount.openedUrls[0]).toContain("/account/security?");
   });
 
-  test("Preferences: saves appearance, language, time zone and notifications while keeping security alerts locked", async () => {
+  test("Preferences: shows only the email switches the product sends and saves them", async () => {
     const api = createFakeApi();
     await renderAppWithI18n("/account/preferences", { api });
 
-    expect(await screen.findByText("Always on")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
-    expect(document.documentElement.dataset.theme).toBe("dark");
-
+    const billingNotices = await screen.findByRole("switch", {
+      name: "Billing and account notices",
+    });
     const productUpdatesSwitch = screen.getByRole("switch", {
       name: "Product updates",
     });
+    expect(billingNotices.getAttribute("aria-checked")).toBe("true");
+    expect(productUpdatesSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByText("Security alerts")).toBeNull();
+    expect(screen.queryByText("Always on")).toBeNull();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    fireEvent.click(billingNotices);
     fireEvent.click(productUpdatesSwitch);
 
     fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
     await waitFor(() => {
       expect(api.accountPreferences.appearance).toBe(AccountAppearance.DARK);
+      expect(api.accountPreferences.billingAndAccountNoticesEnabled).toBe(
+        false,
+      );
       expect(api.accountPreferences.productUpdatesEnabled).toBe(true);
     });
 

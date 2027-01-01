@@ -53,6 +53,23 @@ func TestSourcesCoverSharedFileLock(t *testing.T) {
 	}
 }
 
+// TestSourcesCoverCredentialStoreOwnerAccess checks that the release archive
+// includes the directory helper that the credential store compiles into the
+// gateway.
+func TestSourcesCoverCredentialStoreOwnerAccess(t *testing.T) {
+	t.Parallel()
+	if !slices.Contains(sources, "internal/fsutil") {
+		t.Fatal("the release archive has no internal/fsutil source for credential store directory creation")
+	}
+	out, err := command("", "amd64", "go", "list", "-mod=readonly", "-tags=timetzdata", "-deps", "github.com/delinoio/mono/cmds/delino-gateway")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(strings.Fields(string(out)), "github.com/delinoio/mono/internal/fsutil") {
+		t.Fatal("the gateway command no longer imports internal/fsutil; update TestSourcesCoverCredentialStoreOwnerAccess")
+	}
+}
+
 func TestSourcesCoverConsoleDependencies(t *testing.T) {
 	t.Parallel()
 	var manifest struct {

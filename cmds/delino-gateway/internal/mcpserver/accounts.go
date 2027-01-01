@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -359,21 +360,22 @@ func (s *Server) registerAccountsManage() {
 			if in.Name == "" {
 				return nil, gated[removedAccount]{}, errors.New("name is empty. Call list_accounts to see the names")
 			}
-			reports, err := s.connector.Accounts(ctx, in.Name)
+			account, err := s.connector.Removal(ctx, in.Name)
 			if err != nil {
 				return nil, gated[removedAccount]{}, err
 			}
-			account := reports[0]
-			p := preview{Summary: "Remove the account " + account.Name + " from the gateway?", Details: []string{"Its key is deleted from the gateway.", "Pools: " + cmp.Or(strings.Join(account.Pools, ", "), "none")}}
-			if len(account.Aliases) > 0 {
-				p.Details = append(p.Details, "Aliases that lose this account: "+strings.Join(account.Aliases, ", "))
+			if account.SettingsUnknown {
+				s.cfg.Logger.Warn("preview read failed", "tool", "remove_account", "action", "config.get", "code", account.ReadError)
 			}
+			p := preview{Summary: "Remove the account " + account.Name + " from the gateway?", Details: []string{"Its key is deleted from the gateway.", "Pools: " + cmp.Or(quoted(account.Pools), "none")}}
+			p.Details = append(p.Details, aliasEffects(account)...)
 			if !account.Mine {
 				p.Details = append(p.Details, "This account belongs to another person.")
 			}
 			confirmation := in.Confirmation
 			in.Confirmation = ""
-			res, out, ok, err := approve[removedAccount](ctx, s, req, in, []any{account.Providers, account.Pools, account.Aliases, account.Mine}, confirmation, p)
+			state := []any{account.Providers, account.Pools, account.Mine, account.SettingsUnknown, account.Deleted, account.Kept, account.DefaultAlias, account.ShadowAlias}
+			res, out, ok, err := approve[removedAccount](ctx, s, req, in, state, confirmation, p)
 			if err != nil || !ok {
 				return res, out, err
 			}
@@ -383,6 +385,37 @@ func (s *Server) registerAccountsManage() {
 			out.Status, out.Result = statusDone, &removedAccount{in.Name, "The key is still valid at the provider. Ask the person to delete it there."}
 			return nil, out, nil
 		})
+}
+
+// quoted lists names so that one name never reads as two. A name can contain a
+// comma.
+func quoted(names []string) string {
+	out := make([]string, len(names))
+	for i, name := range names {
+		out[i] = strconv.Quote(name)
+	}
+	return strings.Join(out, ", ")
+}
+
+// aliasEffects tells the person which aliases stop working with the removal.
+func aliasEffects(r connect.Removal) []string {
+	if r.SettingsUnknown {
+		return []string{"The settings cannot be read, so this preview does not show which aliases the removal deletes or keeps, or whether it clears the default or shadow alias."}
+	}
+	var out []string
+	if len(r.Deleted) > 0 {
+		out = append(out, "Aliases that are deleted, so requests for them fail: "+quoted(r.Deleted))
+	}
+	if r.DefaultAlias != "" {
+		out = append(out, "The default alias "+strconv.Quote(r.DefaultAlias)+" is cleared, so requests that name no model fail.")
+	}
+	if r.ShadowAlias != "" {
+		out = append(out, "The shadow alias "+strconv.Quote(r.ShadowAlias)+" is cleared, so shadow sampling stops.")
+	}
+	if len(r.Kept) > 0 {
+		out = append(out, "Aliases that are kept but lose this account, and serve only while another route or pool account can: "+quoted(r.Kept))
+	}
+	return out
 }
 
 func (s *Server) await(ctx context.Context, id string, wait time.Duration) (connection, error) {

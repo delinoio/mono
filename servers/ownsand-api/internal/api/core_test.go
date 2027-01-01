@@ -679,7 +679,7 @@ func TestAPIKeyOrganizationIDCase(t *testing.T) {
 	}
 }
 
-func TestChallengeRateLimitSharesBucketAcrossCase(t *testing.T) {
+func TestChallengeIgnoresDeviceLimitAcrossCase(t *testing.T) {
 	t.Parallel()
 	limits := api.Limits{
 		PerDevice: ratelimit.New(0.001, 2, nil),
@@ -700,14 +700,10 @@ func TestChallengeRateLimitSharesBucketAcrossCase(t *testing.T) {
 		_, err := agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: d}))
 		return err
 	}
-	if err := call(id); err != nil {
-		t.Fatal(err)
-	}
-	if err := call(strings.ToUpper(id)); err != nil {
-		t.Fatal(err)
-	}
-	if err := call(id); testenv.Code(err) != connect.CodeResourceExhausted {
-		t.Fatalf("third spelling-mixed challenge: %v", err)
+	for _, spelling := range []string{id, strings.ToUpper(id), id, strings.ToUpper(id)} {
+		if err := call(spelling); err != nil {
+			t.Fatalf("challenge for %s: %v", spelling, err)
+		}
 	}
 }
 
@@ -1465,22 +1461,29 @@ func TestAuditAndLogRedaction(t *testing.T) {
 
 func TestChallengeRateLimit(t *testing.T) {
 	t.Parallel()
-	limits := api.Limits{
-		PerDevice: ratelimit.New(0.001, 2, nil),
-		PerPrefix: ratelimit.New(1000, 1000, nil),
-		PerClient: ratelimit.New(1000, 1000, nil),
+	env := testenv.New(t, addressBurstLimits(clientaddr.ModeVerifiedProxy))
+	ctx := t.Context()
+	org := env.NewOrg("alice")
+	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
+	agent := fromAddress(env, "", "192.0.2.1").Agent
+	challenge, err := agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: dev.ID}))
+	if err != nil {
+		t.Fatal(err)
 	}
-	env := testenv.New(t, func(o *app.Options) { o.Limits = &limits })
-	ctx := context.Background()
-	id, _ := uuidv7.NewString()
-	agent := env.Clients("").Agent
-	for i := 0; i < 2; i++ {
-		if _, err := agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: id})); err != nil {
-			t.Fatal(err)
-		}
+	otherID, _ := uuidv7.NewString()
+	if _, err := agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: otherID})); rateLimitRetry(t, err) <= 0 {
+		t.Fatalf("challenge for another device from the same address: %v", err)
 	}
-	if _, err := agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: id})); testenv.Code(err) != connect.CodeResourceExhausted {
-		t.Fatalf("third challenge: %v", err)
+	nonce := challenge.Msg.GetNonce()
+	if _, err := agent.Authenticate(ctx, connect.NewRequest(&ownsandv1.AuthenticateRequest{
+		DeviceId: dev.ID, Nonce: nonce, Signature: dev.Sign(auth.PurposeAuthenticate, nonce), StateEpoch: dev.Epoch,
+	})); rateLimitRetry(t, err) <= 0 {
+		t.Fatalf("authenticate from the same address: %v", err)
+	}
+	if _, err := agent.ConfirmRemoval(ctx, connect.NewRequest(&ownsandv1.ConfirmRemovalRequest{
+		DeviceId: dev.ID, Nonce: nonce, Signature: dev.Sign(auth.PurposeConfirmRemoval, nonce),
+	})); rateLimitRetry(t, err) <= 0 {
+		t.Fatalf("confirm removal from the same address: %v", err)
 	}
 }
 
@@ -1643,24 +1646,36 @@ func TestClientRateLimitUnresolvedAddressAndOtherLimits(t *testing.T) {
 			t.Fatalf("request %d without address: %v", i, err)
 		}
 	}
-	// The per-device limit (burst 3) rejects the fourth challenge for one
+	// The per-device limit (burst 3) rejects the fourth failed proof for one
 	// device although each client address (burst 2) still has tokens left.
 	same, _ := uuidv7.NewString()
-	for i := 0; i < 3; i++ {
-		if err := challenge(fromAddress(env, "", fmt.Sprintf("192.0.2.%d", i+1)), same); err != nil {
-			t.Fatalf("device call %d: %v", i, err)
+	ch, err := noAddr.Agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: same}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	authenticate := func(addr string, nonce []byte) error {
+		_, err := fromAddress(env, "", addr).Agent.Authenticate(ctx, connect.NewRequest(&ownsandv1.AuthenticateRequest{
+			DeviceId: same, StateEpoch: same, Nonce: nonce,
+		}))
+		return err
+	}
+	if err := authenticate("192.0.2.1", nil); testenv.Code(err) != connect.CodeUnauthenticated {
+		t.Fatalf("invalid nonce: %v", err)
+	}
+	for _, addr := range []string{"192.0.2.2", "192.0.2.3"} {
+		if err := authenticate(addr, ch.Msg.GetNonce()); testenv.Code(err) != connect.CodeNotFound {
+			t.Fatalf("unknown device: %v", err)
 		}
 	}
-	if rateLimitRetry(t, challenge(fromAddress(env, "", "192.0.2.4"), same)) <= 0 {
-		t.Fatal("the per-device limit does not reject the fourth call of one device")
+	if err := authenticate("192.0.2.4", ch.Msg.GetNonce()); rateLimitRetry(t, err) <= 0 {
+		t.Fatalf("fourth call for the same device: %v", err)
 	}
 }
 
 func errorsAs(err error, target **connect.Error) bool { return errors.As(err, target) }
 
-// addressBurstLimits returns limits with a one-token client bucket and
-// generous per-device and per-prefix limits, so only the per-client bucket can
-// reject, and a per-device challenge budget of two.
+// addressBurstLimits returns limits with a one-token client bucket, a two-token
+// device bucket and a generous prefix bucket.
 func addressBurstLimits(mode clientaddr.Mode) func(*app.Options) {
 	return func(o *app.Options) {
 		o.ClientAddressMode = mode
@@ -1725,21 +1740,17 @@ func TestClientAddressModes(t *testing.T) {
 	}
 }
 
-// TestChallengeLimitWithoutClientAddress checks that the per-device budget
-// still applies when requests have no client address.
+// TestChallengeLimitWithoutClientAddress checks that challenges have no rate
+// limit when requests have no trusted client address.
 func TestChallengeLimitWithoutClientAddress(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t, addressBurstLimits(clientaddr.ModeNone))
 	ctx := context.Background()
 	id, _ := uuidv7.NewString()
 	agent := env.Clients("").Agent
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 4; i++ {
 		if _, err := agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: id})); err != nil {
 			t.Fatalf("challenge %d: %v", i, err)
 		}
-	}
-	_, err := agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: id}))
-	if rateLimitRetry(t, err) <= 0 {
-		t.Fatalf("third challenge: want resource_exhausted with a retry delay, got %v", err)
 	}
 }

@@ -153,6 +153,7 @@ An access token stays valid until it expires.
 ### Credential file rules
 
 - Only the user can read the file. The CLI writes it atomically through a temporary file in the same directory that it restricts before it writes the tokens: mode `0600` in a `0700` directory on Linux and macOS, and on Windows a protected DACL that grants access only to the current user's SID (`golang.org/x/sys/windows`), which removes inherited entries.
+- On Linux and macOS, creating missing directories along the store path gives each new directory owner read, write and search access, so a restrictive umask does not block creation of a nested store directory. Existing parent directories keep their mode.
 - On Windows, the rename that replaces the file fails while another program (for example an antivirus scanner) holds the file open for a short time, so the CLI retries the rename for up to 2 seconds while it fails with access denied or a sharing violation. Credential reads also retry a Windows sharing violation every 10 milliseconds for up to 2 seconds, then return the last error. Reads return a missing-file or other error without retrying.
 - For the same reason, `logout` retries the deletion of the file on Windows every 10 milliseconds for up to 2 seconds while it fails with access denied or a sharing violation. It treats a file that is already absent as success and returns any other error at once. When the file stays blocked, `logout` fails with the error of the last attempt and keeps the credentials, so a later `logout` can succeed. Linux and macOS delete the file with a single attempt.
 - Every change of the file runs under a cross-process lock, an advisory OS file lock on `credentials.lock` (`flock` on Linux and macOS, `LockFileEx` on Windows). The lock file stays in place. It is never held during a network request, and a wait for it ends with an error after 30 seconds. The refresh lock on `refresh.lock` is a separate lock of the same kind, and a program takes it before the store lock.
@@ -182,6 +183,7 @@ An access token stays valid until it expires.
 - Shared MCP uses the Go MCP SDK, `github.com/go-quickjs/go-quickjs` (MIT) and its internationalization dependency `github.com/go-quickjs/go-intl` (Unicode-3.0). The interpreter works without cgo, executable memory or a system JavaScript runtime, including under the macOS hardened runtime.
 
 - `internal/logto`, `cmds/internal/credstore` and `github.com/zalando/go-keyring` (MIT) for the OS keychain.
+- `internal/fsutil` for creating missing credential store directories with owner access.
 - Logto: [device flow](https://docs.logto.io/quick-starts/device-flow).
 
 ## Change Triggers

@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"testing"
@@ -213,6 +214,51 @@ func TestStatusReadersRefreshExpiredCredit(t *testing.T) {
 	}
 }
 
+// initialReportResult returns the only result of the initial ReportUsage
+// call. It rejects any other count before the expiry fixture indexes the
+// response, so a regressed response fails with its actual count.
+func initialReportResult(resp *accountsv1.ReportUsageResponse) (*accountsv1.UsageReportResult, error) {
+	results := resp.GetResults()
+	if len(results) != 1 {
+		return nil, fmt.Errorf("initial report returned %d results, want 1", len(results))
+	}
+	return results[0], nil
+}
+
+func TestInitialReportResult(t *testing.T) {
+	t.Parallel()
+	result := &accountsv1.UsageReportResult{LedgerEntryId: "ledger"}
+	for _, tc := range []struct {
+		name    string
+		results []*accountsv1.UsageReportResult
+		wantErr string
+	}{
+		{name: "zero results", wantErr: "initial report returned 0 results, want 1"},
+		{name: "one result", results: []*accountsv1.UsageReportResult{result}},
+		{name: "two results", results: []*accountsv1.UsageReportResult{result, {LedgerEntryId: "extra"}}, wantErr: "initial report returned 2 results, want 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := initialReportResult(&accountsv1.ReportUsageResponse{Results: tc.results})
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("err = %v, want nil", err)
+				}
+				if got != result {
+					t.Fatalf("result = %v, want %v", got, result)
+				}
+				return
+			}
+			if err == nil || err.Error() != tc.wantErr {
+				t.Fatalf("err = %v, want %q", err, tc.wantErr)
+			}
+			if got != nil {
+				t.Fatalf("result = %v, want nil", got)
+			}
+		})
+	}
+}
+
 func testStatusReaderAtExpiry(t *testing.T, reader string, hasTopUp bool) {
 	t.Helper()
 	env := testenv.New(t)
@@ -223,7 +269,10 @@ func testStatusReaderAtExpiry(t *testing.T, reader string, hasTopUp bool) {
 	before := link(t, env, f.AccountID, org, f.Owner.ID, "Expiring credit").GetStatus()
 	env.Clock.Advance(15 * time.Minute)
 	usage := report(org, meterEgress, window(env.Clock.Now()).Add(-billing.WindowLength), 1, usd)
-	first := reportUsage(t, env.Service(), usage).GetResults()[0]
+	first, err := initialReportResult(reportUsage(t, env.Service(), usage))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if first.GetLedgerEntryId() == "" || first.GetBillingAccountId() != f.AccountID || before.GetStatus() != allowed {
 		t.Fatalf("before expiry: status = %v, usage = %v", before, first)
 	}

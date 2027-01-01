@@ -34,7 +34,7 @@ func (v view) cover(from, to int) (int, int) {
 // and other literal in it. A string is matched with its characters unescaped. A
 // decision about one key or value therefore does not depend on the text around
 // it, and a pattern that spans several of them still applies.
-func documentViews(doc string) iter.Seq[view] {
+func (g *inspector) documentViews(doc string) iter.Seq[view] {
 	return func(yield func(view) bool) {
 		if !yield(view{text: doc}) {
 			return
@@ -46,44 +46,57 @@ func documentViews(doc string) iter.Seq[view] {
 			at = make([]span, 0, compact.Len())
 			compact.Reset()
 		}
-		keep := func(from, to int) {
+		keep := func(from, to int) bool {
 			if !spaced {
-				return
+				return true
 			}
 			compact.WriteString(doc[from:to])
 			for i := from; i < to; i++ {
+				if i%4096 == 0 && g.ctx.Err() != nil {
+					return false
+				}
 				at = append(at, span{int32(i), int32(i + 1)})
 			}
+			return true
 		}
 		for i := 0; i < len(doc); {
+			if g.ctx.Err() != nil {
+				return
+			}
 			switch doc[i] {
 			case ' ', '\t', '\r', '\n':
 				i++
 			case '{', '}', '[', ']', ':', ',':
-				keep(i, i+1)
+				if !keep(i, i+1) {
+					return
+				}
 				i++
 			case '"':
 				end := i + 1
 				for doc[end] != '"' {
+					if end%4096 <= 1 && g.ctx.Err() != nil {
+						return
+					}
 					if doc[end] == '\\' {
 						end++
 					}
 					end++
 				}
-				if !yield(stringView(doc, i+1, end)) {
+				if !yield(g.stringView(doc, i+1, end)) || !keep(i, end+1) {
 					return
 				}
-				keep(i, end+1)
 				i = end + 1
 			default:
 				end := i + 1
 				for end < len(doc) && !strings.ContainsRune(" \t\r\n{}[]:,", rune(doc[end])) {
+					if end%4096 == 0 && g.ctx.Err() != nil {
+						return
+					}
 					end++
 				}
-				if !yield(view{text: doc[i:end], offset: i}) {
+				if !yield(view{text: doc[i:end], offset: i}) || !keep(i, end) {
 					return
 				}
-				keep(i, end)
 				i = end
 			}
 		}
@@ -94,14 +107,20 @@ func documentViews(doc string) iter.Seq[view] {
 }
 
 // stringView is the value of the JSON string part doc[start:end].
-func stringView(doc string, start, end int) view {
+func (g *inspector) stringView(doc string, start, end int) view {
 	raw := doc[start:end]
 	if !strings.Contains(raw, `\`) {
 		return view{text: raw, offset: start}
 	}
 	value := make([]byte, 0, len(raw))
 	at := make([]span, 0, len(raw))
-	for i := start; i < end; {
+	for i, nextCheck := start, start; i < end; {
+		if i >= nextCheck {
+			if g.ctx.Err() != nil {
+				return view{}
+			}
+			nextCheck = i + 4096
+		}
 		if doc[i] != '\\' {
 			value = append(value, doc[i])
 			at = append(at, span{int32(i), int32(i + 1)})
@@ -174,5 +193,5 @@ func (g *inspector) filterArguments(value any) (any, error) {
 	if filtered == doc {
 		return value, nil
 	}
-	return decode([]byte(filtered))
+	return decodeContext(g.ctx, []byte(filtered))
 }

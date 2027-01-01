@@ -46,12 +46,15 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 `tauri_plugin_byoa::init` 接受一个返回 `Policy` 的函数。插件会为每个新连接调用此函数，因此该函数可以使用应用的当前状态。
 
-| 方法                      | 作用                                                                                                           | 未调用时                                                   |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `allow_directory(path)`   | 允许在此目录及其子目录中启动运行。路径必须是绝对路径，且目录必须存在。可以多次调用此方法。                     | 无法启动任何运行。用户仍可查看智能体并登录。               |
-| `allow_auto_approve()`    | 允许智能体在运行过程中无需询问即可执行操作。                                                                   | 此类运行会失败，并返回 `AUTO_APPROVE_NOT_ALLOWED`。        |
-| `command_path(path)`      | 使用指定的 `byoa` 可执行文件。路径必须是绝对路径。不会再搜索其他位置。                                         | 插件会[搜索 `byoa`](#search)。                             |
-| `agent_path(agent, path)` | 为某个智能体指定可执行文件。`agent` 可以是 `Agent::Codex`、`ClaudeCode`、`Grok`、`Antigravity` 或 `OpenCode`。 | `byoa` 会[搜索智能体](/zh-Hans/guide/byoa/agents#search)。 |
+| 方法                             | 作用                                                                                                           | 未调用时                                                   |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `allow_directory(path)`          | 允许在此目录及其子目录中启动运行。路径必须是绝对路径，且目录必须存在。可以多次调用此方法。                     | 无法启动任何运行。用户仍可查看智能体并登录。               |
+| `allow_auto_approve()`           | 允许智能体在运行过程中无需询问即可执行操作。                                                                   | 此类运行会失败，并返回 `AUTO_APPROVE_NOT_ALLOWED`。        |
+| `allow_codex_persistent_rules()` | 提供永久批准 Codex 命令前缀的选项。                                                                            | BYOA 隐藏永久 Codex 规则的选项。                           |
+| `command_path(path)`             | 使用指定的 `byoa` 可执行文件。路径必须是绝对路径。不会再搜索其他位置。                                         | 插件会[搜索 `byoa`](#search)。                             |
+| `agent_path(agent, path)`        | 为某个智能体指定可执行文件。`agent` 可以是 `Agent::Codex`、`ClaudeCode`、`Grok`、`Antigravity` 或 `OpenCode`。 | `byoa` 会[搜索智能体](/zh-Hans/guide/byoa/agents#search)。 |
+
+要使用 `allow_codex_persistent_rules()`，请安装支持 `--allow-codex-persistent-rules` 标志的 `byoa` 版本。
 
 **警告：** 允许使用的目录并不是沙箱。它仅限制可以在哪些位置启动运行。智能体可以访问用户有权访问的所有文件。
 

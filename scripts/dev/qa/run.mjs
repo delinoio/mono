@@ -2,6 +2,7 @@
 import { execFileSync, fork, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -150,6 +151,10 @@ async function ready() {
     }
   }
 }
+export function setApiBinaryModes(dir, services) {
+  for (const name of services)
+    chmodSync(resolve(dir, "bin", `${name}-api`), 0o755);
+}
 function provision() {
   const config = load();
   const password = randomBytes(20).toString("hex") + "Az!";
@@ -183,6 +188,7 @@ function provision() {
       stdio: "inherit",
     },
   );
+  setApiBinaryModes(dir, config.services);
   compose(["up", "-d", ...config.services]);
   for (const app of ["console", "accounts"]) {
     execFileSync(

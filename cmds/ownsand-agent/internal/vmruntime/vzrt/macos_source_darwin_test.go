@@ -79,7 +79,7 @@ func testWithMacOSNativeCopies(t *testing.T, test func(*testing.T, func(context.
 // the destination's sparse length after copying to preserve the size checks.
 func copyMacOSNativeFixture(ctx context.Context, src, dst string, clone func(string, string, int) error) error {
 	if filepath.Base(src) != images.MacOSDisk {
-		return copyFileWithClone(ctx, src, dst, clone)
+		return copyFileWithClone(ctx, src, dst, clone, unix.CLONE_NOFOLLOW)
 	}
 	disk, err := os.Stat(src)
 	if err != nil {
@@ -94,7 +94,7 @@ func copyMacOSNativeFixture(ctx context.Context, src, dst string, clone func(str
 	if err := copyMacOSMarker(ctx, src, marker); err != nil {
 		return err
 	}
-	if err := copyFileWithClone(ctx, marker, dst, clone); err != nil {
+	if err := copyFileWithClone(ctx, marker, dst, clone, unix.CLONE_NOFOLLOW); err != nil {
 		return err
 	}
 	return os.Truncate(dst, disk.Size())

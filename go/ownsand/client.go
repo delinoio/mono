@@ -277,19 +277,36 @@ func (c *Client) organization(override string) (string, error) {
 	return "", ErrNoOrganization
 }
 
+// ProxyFromEnvironment reads the environment once per process. Tests replace
+// this selector to exercise the default transport with different policies.
+var proxyFromEnvironment = http.ProxyFromEnvironment
+
+// rejectProxyForCleartext fails proxy selection before the transport dials.
+// The default h2c transport requires a direct connection to the origin.
+func rejectProxyForCleartext(req *http.Request) (*url.URL, error) {
+	proxy, err := proxyFromEnvironment(req)
+	if err != nil {
+		return nil, err
+	}
+	if proxy != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errCleartextProxy)
+	}
+	return nil, nil
+}
+
 // newHTTPClient returns the HTTP client of the SDK. An http:// origin uses
 // HTTP/2 with prior knowledge (h2c), because the control plane serves h2c
-// and the relay needs HTTP/2; an https:// origin negotiates HTTP/2 with
-// ALPN. The client never follows redirects, so the credential never leaves
-// the configured origin, and the transport records received bytes for the
-// relay stall detection.
+// and the relay needs HTTP/2. The default transport rejects a selected proxy
+// for h2c. An https:// origin negotiates HTTP/2 with ALPN. The client never
+// follows redirects, and the transport records received bytes for relay
+// stall detection.
 func newHTTPClient(base *http.Client, origin *url.URL) *http.Client {
 	var rt http.RoundTripper
 	if base != nil && base.Transport != nil {
 		rt = base.Transport
 	} else {
 		t := &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
+			Proxy:                 proxyFromEnvironment,
 			DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 			TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
 			TLSHandshakeTimeout:   10 * time.Second,
@@ -299,6 +316,7 @@ func newHTTPClient(base *http.Client, origin *url.URL) *http.Client {
 			Protocols:             new(http.Protocols),
 		}
 		if origin.Scheme == "http" {
+			t.Proxy = rejectProxyForCleartext
 			t.Protocols.SetUnencryptedHTTP2(true)
 		} else {
 			t.Protocols.SetHTTP1(true)

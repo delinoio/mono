@@ -83,7 +83,8 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	// A response withheld by a guardrail may already have incurred a charge.
 	// A read or cancellation can report the first usage of a stored resource.
 	responseID, usageMode := responseUsageKey(resource, id), resource.UsageMode()
-	uncertain := !resource.ReportsResponseUsage() && (result.Uncertain || failed && (result.Committed && !result.ClientRejected || result.Code == "policy_denied"))
+	premature := !t.Mock && !resource.ReportsResponseUsage() && geminiArrayPremature(retention.Path, result)
+	uncertain := !resource.ReportsResponseUsage() && (result.Uncertain || premature || failed && (result.Committed && !result.ClientRejected || result.Code == "policy_denied"))
 	if uncertain {
 		t.Status = "uncertain"
 		t.Unsettled = true
@@ -151,8 +152,10 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 			// to verify.
 			// The relay does not extract usage from Realtime frames. A
 			// batch response without an ID also leaves its charge unknown.
+			// A Gemini stream is complete without usage in either wire form,
+			// as server-sent events or as one JSON array.
 			realtime := retention.Path == "/v1/realtime" && result.Status == http.StatusSwitchingProtocols
-			if !uncertain && !price.Free && (realtime || eventStream(result.Header) || resource.CreatesBatch()) {
+			if !uncertain && !price.Free && (realtime || eventStream(result.Header) || resource.CreatesBatch() || geminiStream(retention.Path)) {
 				u.Incomplete = true
 				slog.Warn("usage missing from completed response", "request_id", id, "provider", c.Provider, "model", c.Model)
 			}
@@ -263,6 +266,20 @@ func attributionOf(tags map[string]string, price metering.Price) attribution {
 // events, whatever the request asked for.
 func eventStream(header http.Header) bool {
 	return strings.HasPrefix(strings.ToLower(header.Get("Content-Type")), "text/event-stream")
+}
+
+// geminiStream reports whether the request asked for a Gemini streaming
+// response, which the provider can answer as server-sent events or as one
+// JSON array.
+func geminiStream(path string) bool {
+	return strings.HasSuffix(path, ":streamGenerateContent")
+}
+
+// geminiArrayPremature reports whether a successful Gemini stream response
+// arrived as a JSON array without its terminal signal.
+func geminiArrayPremature(path string, result native.Result) bool {
+	return result.Status >= 200 && result.Status < 300 && geminiStream(path) &&
+		!eventStream(result.Header) && !metering.GeminiStreamArrayComplete(result.Body)
 }
 
 func finishRetention(s *state, t *trace, r privacy.Request, result native.Result, resource resources.Request, failed, uncertain bool, now time.Time) error {

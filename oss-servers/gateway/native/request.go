@@ -56,7 +56,8 @@ func Token(r *http.Request) string {
 	}
 	keys = append(keys, r.Header.Values("X-Api-Key")...)
 	keys = append(keys, r.Header.Values("X-Goog-Api-Key")...)
-	keys = append(keys, r.URL.Query()["key"]...)
+	values, _ := queryValues(r.URL.Path, r.URL.RawQuery)
+	keys = append(keys, values["key"]...)
 	if r.URL.Path == "/v1/realtime" {
 		for _, protocol := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
 			if v, ok := strings.CutPrefix(strings.TrimSpace(protocol), "openai-insecure-api-key."); ok {
@@ -153,16 +154,80 @@ func (q *Request) classify() bool {
 	return false
 }
 
+// queryValues parses a native request query with the standard rules, except
+// that a Gemini alt or $alt value can contain the raw semicolon of
+// json;enum-encoding=int, which Google REST clients send and url.ParseQuery
+// refuses. Other paths and parameters keep the standard parse rules.
+func queryValues(path, raw string) (url.Values, error) {
+	if !gemini.MatchString(path) || !strings.Contains(raw, ";") {
+		return url.ParseQuery(raw)
+	}
+	values := url.Values{}
+	var firstErr error
+	for _, pair := range strings.Split(raw, "&") {
+		if pair == "" {
+			continue
+		}
+		key, value, _ := strings.Cut(pair, "=")
+		decodedKey, err := url.QueryUnescape(key)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if strings.Contains(value, ";") && (decodedKey == "alt" || decodedKey == "$alt") {
+			decodedValue, err := url.QueryUnescape(value)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			values.Add(decodedKey, decodedValue)
+			continue
+		}
+		parsed, err := url.ParseQuery(pair)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		for name, items := range parsed {
+			values[name] = append(values[name], items...)
+		}
+	}
+	return values, firstErr
+}
+
+// geminiAlt reports whether an alt or $alt value selects a Gemini response
+// form that the gateway can meter and filter. Google REST clients also send
+// json;enum-encoding=int.
+func geminiAlt(value string) bool {
+	switch value {
+	case "json", "json;enum-encoding=int", "sse":
+		return true
+	}
+	return false
+}
+
 func Parse(r *http.Request, body []byte) (Request, error) {
 	q := Request{Method: r.Method, Path: r.URL.Path, Body: body, ContentType: r.Header.Get("Content-Type")}
-	values, err := url.ParseQuery(r.URL.RawQuery)
+	values, err := queryValues(r.URL.Path, r.URL.RawQuery)
 	if err != nil || !q.classify() || r.Header.Get("Content-Encoding") != "" {
 		return Request{}, ErrInvalid
 	}
 	values.Del("key")
 	for name, v := range values {
 		switch name {
-		case "model", "alt", "prettyPrint", "after", "before", "limit", "order", "purpose", "starting_after", "stream", "include[]", "include", "variant", "index", "$alt", "output":
+		case "alt", "$alt":
+			// Gemini can return only JSON or SSE. Its proto and media forms
+			// cannot be metered or filtered.
+			if gemini.MatchString(q.Path) && !geminiAlt(v[0]) {
+				return Request{}, ErrInvalid
+			}
+		case "model", "prettyPrint", "after", "before", "limit", "order", "purpose", "starting_after", "stream", "include[]", "include", "variant", "index", "output":
 		case "beta":
 			// Anthropic SDKs mark beta calls of the Messages API with this
 			// parameter. Claude Code sends it on every call.

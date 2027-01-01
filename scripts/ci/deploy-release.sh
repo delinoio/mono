@@ -230,6 +230,15 @@ for (( attempt = 1; ; attempt++ )); do
   fi
   git fetch --quiet origin main
   tip="$(git rev-parse origin/main)"
+  # The atomic push can land while its response is lost. HEAD is the commit
+  # that this attempt pushed to main, so its arrival proves that the tags
+  # landed with it. Fail without a retry or replay and send the operator to
+  # the failed job of this run; release-recovery.sh on the rerun stays the
+  # proof of the landed release.
+  if git merge-base --is-ancestor HEAD "$tip"; then
+    echo "::error::The push reported a failure, but the version commit and tags are on the remote: HEAD $(git rev-parse HEAD) is on main ($tip). Rerun the failed job of this run; do not start a new deployment."
+    exit 1
+  fi
   if [[ "$tip" == "$expected_tip" ]]; then
     echo "::error::The push was rejected although main did not move. Check the main ruleset and existing tags."
     exit 1

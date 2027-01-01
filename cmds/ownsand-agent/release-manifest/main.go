@@ -369,7 +369,7 @@ func runAddRelease(args []string, logger *slog.Logger) error {
 	m := emptyManifest()
 	var currentBytes []byte
 	if *current != "" {
-		currentBytes, err = os.ReadFile(*current)
+		currentBytes, err = readManifestFile(*current)
 		if err != nil {
 			return err
 		}
@@ -437,15 +437,15 @@ func runSign(args []string, getenv func(string) string, logger *slog.Logger) err
 	if err != nil {
 		return err
 	}
-	manifestBytes, err := os.ReadFile(*manifestPath)
+	manifestBytes, err := readManifestFile(*manifestPath)
 	if err != nil {
-		return err
-	}
-	if _, err := decodeManifest(manifestBytes); err != nil {
 		return err
 	}
 	if len(manifestBytes) > maxManifestBytes {
 		return errManifestTooLong
+	}
+	if _, err := decodeManifest(manifestBytes); err != nil {
+		return err
 	}
 	sigText, err := sign(manifestBytes, priv, keys)
 	if err != nil {
@@ -456,6 +456,24 @@ func runSign(args []string, getenv func(string) string, logger *slog.Logger) err
 	}
 	logger.Info("release manifest signed", "manifest", *manifestPath, "signature", *out)
 	return nil
+}
+
+// readManifestInput reads a local manifest without reading more than one
+// byte past maxManifestBytes. A result longer than maxManifestBytes marks an
+// oversized input; the caller reports errManifestTooLong at the point that
+// preserves its error precedence.
+func readManifestInput(r io.Reader) ([]byte, error) {
+	return io.ReadAll(io.LimitReader(r, maxManifestBytes+1))
+}
+
+// readManifestFile opens path and reads it with readManifestInput.
+func readManifestFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return readManifestInput(f)
 }
 
 // readSignatureFile reads a signature file and refuses one that the agent
@@ -488,7 +506,7 @@ func runVerify(args []string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	manifestBytes, err := os.ReadFile(*manifestPath)
+	manifestBytes, err := readManifestFile(*manifestPath)
 	if err != nil {
 		return err
 	}

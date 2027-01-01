@@ -150,5 +150,6 @@
   "confirmationClosed": "La lista de miembros o su rol cambió, por lo que se cerró la confirmación. Revise la página e inténtelo de nuevo.",
   "enroll.title": "Elija una organización para este dispositivo",
   "enroll.hint": "Seleccione dónde registrar su dispositivo OwnSand. Puede revisar el dispositivo antes de aprobar el registro.",
-  "changeQueuedOffline": "Está sin conexión. Este cambio está en cola y se enviará cuando vuelva a conectarse. Cancele para descartarlo."
+  "changeQueuedOffline": "Está sin conexión. Este cambio está en cola y se enviará cuando vuelva a conectarse. Cancele para descartarlo.",
+  "gitHubSetupSignInNotice": "Inicie sesión y vuelva a iniciar la instalación de GitHub desde las integraciones de su organización."
 }

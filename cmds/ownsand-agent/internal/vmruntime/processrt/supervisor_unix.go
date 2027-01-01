@@ -51,7 +51,7 @@ func init() {
 	cleanup := defaultGuestCleanup()
 	cleanup.reservation, cleanup.reservationWriter = inheritedSessionReservation()
 	initializeSupervisorCleanup(&cleanup)
-	if err := superviseGuest(os.Args[2:], control, replies, cleanup); err != nil {
+	if _, err := superviseGuest(os.Args[2:], control, replies, cleanup); err != nil {
 		if errors.Is(err, errGuestSessionIncomplete) {
 			os.Exit(2)
 		}
@@ -406,7 +406,7 @@ func retryGuestSessionCleanup(ctx context.Context, budget time.Duration, attempt
 	return err
 }
 
-func superviseGuest(args []string, control, replies *os.File, cleanup guestCleanup) (result error) {
+func superviseGuest(args []string, control, replies *os.File, cleanup guestCleanup) (state *os.ProcessState, result error) {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	// The helper leads a session of its own, and so also a process group of
@@ -417,7 +417,7 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 	configureGuestHelper(cmd)
 	keeper, err := launchGuestWithReservation(cmd, cleanup.reservation)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if keeper > 0 {
 		reservationWriter := cleanup.reservationWriter
@@ -459,6 +459,7 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 			sessionErr = cleanup.killSession(sessionCtx, cmd.Process.Pid)
 		}
 		_ = cmd.Wait()
+		state = cmd.ProcessState
 		cleanup.reapFinishedOrphans()
 		if err := errors.Join(workerErr, sessionErr); err != nil {
 			slog.Error("guest supervisor could not clean up exec workers", "helper_pid", cmd.Process.Pid, "helper_exited", exited, "error", err)
@@ -473,7 +474,7 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 
 	watch, err := watchGuest(control, cmd.Process.Pid)
 	if err != nil {
-		return fmt.Errorf("watch guest helper %d: %w", cmd.Process.Pid, err)
+		return nil, fmt.Errorf("watch guest helper %d: %w", cmd.Process.Pid, err)
 	}
 	defer watch.close()
 	encoder := json.NewEncoder(replies)
@@ -492,7 +493,7 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 		reply.Start = start
 	}
 	if err := encoder.Encode(reply); err != nil {
-		return nil // The agent closed its reply reader.
+		return nil, nil // The agent closed its reply reader.
 	}
 	reported = reply.Start != ""
 
@@ -501,24 +502,24 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 	for {
 		event, err := watch.next()
 		if err != nil {
-			return fmt.Errorf("wait for guest helper %d: %w", cmd.Process.Pid, err)
+			return nil, fmt.Errorf("wait for guest helper %d: %w", cmd.Process.Pid, err)
 		}
 		switch event {
 		case guestHelperExited:
 			exited = true
-			return nil
+			return nil, nil
 		case guestControlClosed:
-			return nil
+			return nil, nil
 		}
 		var request [1]byte
 		if _, err := control.Read(request[:]); err != nil {
-			return nil
+			return nil, nil
 		}
 		sig := syscall.Signal(request[0] &^ leaderOnly)
 		switch sig {
 		case syscall.SIGSTOP, syscall.SIGCONT, syscall.SIGKILL:
 		default:
-			return fmt.Errorf("unsupported guest helper signal %d", sig)
+			return nil, fmt.Errorf("unsupported guest helper signal %d", sig)
 		}
 		var reply supervisorReply
 		send := procgroup.Signal
@@ -531,7 +532,7 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 			}
 		}
 		if err := encoder.Encode(reply); err != nil {
-			return nil
+			return nil, nil
 		}
 	}
 }

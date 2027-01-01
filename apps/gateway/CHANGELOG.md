@@ -1,5 +1,38 @@
 # @apps/gateway
 
+## 0.6.5
+
+### Patch Changes
+
+- 2d5ecd9: Keep reconnect guidance neutral until the gateway reports its reason.
+- 008bad7: Preserve stored zero-valued tiers when editing an alias route that is already free.
+- d949a89: Clear the earlier Playground comparison when a new comparison starts, so the earlier cards do not remain while the new comparison runs or beside its failure.
+- d303a7c: Keep the empty Request log guidance to the available actions when the viewer cannot open Playground.
+- 5280919: Refresh the Request log after a successful Playground comparison so the completed request appears without a manual refresh.
+- 2d810b2: Keep Usage totals and group sums exact and independent of record order when large valid ledger amounts are combined.
+- 22784f0: Keep a stored model feature name that contains a comma unchanged when the person edits another field of the model in the Gateway console.
+- 58a6e19: Fix Korean politeness and wording in Accounts, Lino, and Gateway UI copy.
+- 4498eb1: Cancel an in-progress virtual key policy read when returning to the workspace scope on Policies, so its loading state and error stay out of the workspace policy.
+- 4a388ee: Remove the failure feedback and request ID of a failed model comparison when the operator dismisses its selection in the Gateway console.
+- 48f37f3: Keep the JSON editor open with a localized error when a limit value cannot appear in its Guided number field.
+- f0fe9e7: Keep Guided open with a whole-number error for incomplete or fractional policy limits, so only an intentionally empty input removes a limit.
+- 03dec26: Keep a model edit and its unsaved input open when an older model comparison settles in the Gateway console.
+- 793636f: Mark virtual key rotation as a destructive action in the dialog.
+- 3c1a71c: Explain the local-only restriction in the Gateway alias editor and prevent account pool routes on local-only aliases.
+- 6c373f6: Expose the request error as an alert when a provider model status read fails on Models.
+- c54bc53: Count every route in an alias in the Overview setup readiness, so an alias with a primary and fallback route counts as two model routes.
+- 16c1909: Clear the charge authorization in the Gateway Playground when the operator changes the prompt or virtual API key token, so that each changed set of calls needs its own consent.
+- f3518bc: Keep a virtual key with every version revoked in the Revoked badge, count and filter after its expiry.
+- 6369ce8: Expose the selected Request log row and its Inspect button to assistive technology, and announce the updated request trace in a named region.
+- Updated dependencies [f3484e4]
+- Updated dependencies [c304386]
+- Updated dependencies [b252e72]
+- Updated dependencies [fce5045]
+- Updated dependencies [424bbed]
+- Updated dependencies [2ce3358]
+- Updated dependencies [b442c5e]
+  - delino-ui@0.0.13
+
 ## 0.6.4
 
 ### Patch Changes

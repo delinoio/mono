@@ -1,5 +1,19 @@
 # @apps/delino-site
 
+## 0.2.16
+
+### Patch Changes
+
+- 2158418: Update outdated SandRun, SandCrew, SandFlow, and Delino CLI marketing copy, align model provider wording, and polish Korean translations on `delino.io`.
+- Updated dependencies [f3484e4]
+- Updated dependencies [c304386]
+- Updated dependencies [b252e72]
+- Updated dependencies [fce5045]
+- Updated dependencies [424bbed]
+- Updated dependencies [2ce3358]
+- Updated dependencies [b442c5e]
+  - delino-ui@0.0.13
+
 ## 0.2.15
 
 ### Patch Changes

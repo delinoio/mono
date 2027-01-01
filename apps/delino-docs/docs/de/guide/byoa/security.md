@@ -13,15 +13,15 @@ Wenn Sie einen Agenten mit Inhalten ausführen müssen, denen Sie nicht vertraue
 
 ## Die Sicherheitsgrenze in einer Anwendung
 
-| Komponente      | Kann                                                                                                                                                           | Kann nicht                                                                                        |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Rust-Code       | Die ausführbare Datei von `byoa`, die ausführbaren Dateien der Agenten, die zulässigen Verzeichnisse und die automatische Genehmigung festlegen.               | Gilt als vertrauenswürdig. BYOA schränkt ihn nicht ein.                                           |
-| Webinhalte      | Agenten auflisten, Benutzer an- und abmelden, Ausführungen in zulässigen Verzeichnissen starten, Berechtigungsanfragen beantworten und Ausführungen abbrechen. | Eine ausführbare Datei, deren Argumente oder deren Umgebung auswählen oder die Richtlinie ändern. |
-| Anderes Fenster | Eine eigene Verbindung verwenden, wenn es die Berechtigung `byoa:default` hat.                                                                                 | Die Verbindung des ersten Fensters verwenden.                                                     |
+| Komponente      | Kann                                                                                                                                                                                                  | Kann nicht                                                                                        |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Rust-Code       | Die ausführbare Datei von `byoa`, die ausführbaren Dateien der Agenten und die zulässigen Verzeichnisse festlegen. Die automatische Genehmigung oder Optionen für dauerhafte Codex-Regeln aktivieren. | Gilt als vertrauenswürdig. BYOA schränkt ihn nicht ein.                                           |
+| Webinhalte      | Agenten auflisten, Benutzer an- und abmelden, Ausführungen in zulässigen Verzeichnissen starten, Berechtigungsanfragen beantworten und Ausführungen abbrechen.                                        | Eine ausführbare Datei, deren Argumente oder deren Umgebung auswählen oder die Richtlinie ändern. |
+| Anderes Fenster | Eine eigene Verbindung verwenden, wenn es die Berechtigung `byoa:default` hat.                                                                                                                        | Die Verbindung des ersten Fensters verwenden.                                                     |
 
 `byoa` prüft die Richtlinie bei jeder Ausführung erneut. Die Verbindung verwendet ausschließlich stdin und stdout. BYOA öffnet keinen Netzwerkport.
 
-Die Webinhalte beantworten die Berechtigungsanfragen. Code, den ein Angreifer in Ihre Webinhalte einschleust, kann daher jede Aktion genehmigen. Schützen Sie Ihre Webinhalte genauso wie Ihren Rust-Code:
+Die Webinhalte beantworten die Berechtigungsanfragen. In die Webinhalte eingeschleuster Code kann jede von BYOA angebotene Option auswählen. BYOA bietet Optionen für dauerhafte Codex-Regeln nur an, wenn die Rust-Hostanwendung `allow_codex_persistent_rules()` aufruft. Ein eingeschleustes Skript kann dann ein Befehlspräfix dauerhaft genehmigen. Die gespeicherte Regel gilt für alle Codex-Sitzungen und -Projekte, auch für Befehle mit zusätzlichen Argumenten. Die Regel bleibt nach der Ausführung und nach dem Schließen der Anwendung gültig. Schützen Sie Ihre Webinhalte genauso wie Ihren Rust-Code.
 
 - Laden Sie in einem Fenster mit `byoa:default` keine externen Inhalte.
 - Legen Sie eine Content Security Policy fest.
@@ -77,6 +77,7 @@ Die npm-Pakete enthalten Herkunftsnachweise, die Sie mit `npm audit signatures` 
 - `command_path` verweist auf die ausführbare Datei `byoa`, die Sie ausliefern.
 - Die Richtlinie erlaubt nur Verzeichnisse, die der Benutzer ausgewählt hat.
 - Die automatische Genehmigung ist deaktiviert oder muss vom Benutzer aktiviert werden, wobei er einen Warnhinweis erhält.
+- Wenn die Rust-Richtlinie Optionen für dauerhafte Codex-Regeln aktiviert, zeigen Sie vor der Genehmigung den vollständigen Geltungsbereich jeder Regel an.
 - `byoa:default` ist nur in der Capability von Fenstern mit Ihren eigenen Inhalten enthalten.
 - Die Anwendung erklärt, dass der Agent den Tarif des Benutzers nutzt.
 - Das Bundle enthält die [Lizenzdateien](/de/guide/byoa/distribution#configure-the-bundle).

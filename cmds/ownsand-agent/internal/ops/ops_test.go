@@ -753,11 +753,7 @@ func TestFenceForRemovalStopsExecRecordWrites(t *testing.T) {
 		once.Do(func() { close(entered) })
 		<-release
 	})
-	// Open the gate on every exit after the hook is installed. Sweep holds the
-	// dispatcher lock across the blocked save, so an early t.Fatal would
-	// otherwise make the dispatcher Close in newEnv's cleanup wait forever.
-	// Cleanups run last in, first out, so this runs before that Close. The
-	// normal release below calls it too; the Once makes the second call a no-op.
+	// Unblock the save even on early failure, so the fence can finish.
 	var releaseOnce sync.Once
 	releaseGate := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(releaseGate)
@@ -1198,6 +1194,7 @@ func TestAttachPausedBeforeGuestStart(t *testing.T) {
 		return gate
 	}})
 	t.Cleanup(gate.Release)
+	other := e.createSandbox()
 	marker := filepath.Join(t.TempDir(), "starts")
 	req := e.execReq("/bin/sh", "-c", `printf x >> "$1" || exit 1; printf 0123456789`, "exec", marker)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -1216,6 +1213,13 @@ func TestAttachPausedBeforeGuestStart(t *testing.T) {
 	}
 	if _, err := e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: e.sandbox}); err != nil {
 		t.Fatal(err)
+	}
+	// A write for another sandbox records both admissions while the first
+	// request handler is still held before it starts its forwarding worker.
+	flush := e.execReq("/bin/sh", "-c", "true")
+	flush.SandboxId = other
+	if out := e.d.Handle(ctx, ops.Request{Frame: datapath.MustNewFrame(3, other, flush), SandboxID: other}, &sink{}); !out.Finished {
+		t.Fatalf("recording execs before the paused attach: %+v", out)
 	}
 	attach := &ownsandv1.AttachExecRequest{OrganizationId: orgID, SandboxId: e.sandbox, ExecId: req.GetExecId()}
 	for _, transport := range []string{"direct", "relay"} {

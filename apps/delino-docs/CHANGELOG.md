@@ -1,5 +1,23 @@
 # @apps/delino-docs
 
+## 0.5.17
+
+### Patch Changes
+
+- 61841e8: Update getting-started, accounts and billing, Lino and DeliDev documentation and polish Korean copy.
+- 83dfa8d: Update outdated Gateway guide pages across all locales, polish Korean Gateway guide translations, and align Gateway operator READMEs with current CLI behavior.
+- 65066ca: Describe queued OwnSand sandboxes, and update the Delino CLI and MCP guides for the SandCrew and SandFlow commands and server options.
+- 5c3a6cc: Update OwnSand CLI, sandboxes, warm pools, Windows Arm64, Go SDK and troubleshooting guides and polish Korean copy.
+- 7876ef8: Update SandFlow, SandRun, SandCrew and BYOA documentation and polish Korean copy.
+- Updated dependencies [f3484e4]
+- Updated dependencies [c304386]
+- Updated dependencies [b252e72]
+- Updated dependencies [fce5045]
+- Updated dependencies [424bbed]
+- Updated dependencies [2ce3358]
+- Updated dependencies [b442c5e]
+  - delino-ui@0.0.13
+
 ## 0.5.16
 
 ### Patch Changes

@@ -20,6 +20,7 @@ import {
   changedPaths,
   checkGoFormat,
   hostGoPackages,
+  main,
   selectSteps,
   snapshotCommit,
   snapshotGoFiles,
@@ -47,9 +48,67 @@ test("Gateway binding changes select protobuf validation", () => {
     {
       paths: ["protos/delino/gateway/v1/management_pb.ts"],
       goPackages: ["./..."],
+      platform: "linux",
     },
   );
   assert.ok(steps.some(({ step }) => step === Step.Protos));
+});
+
+test("native Windows skips the protobuf shell step", () => {
+  const options = {
+    base: "b",
+    paths: ["protos/delino/ownsand/v1/x.proto"],
+    goPackages: ["./..."],
+  };
+  const windows = selectSteps(
+    { ...none, go: true },
+    { ...options, platform: "win32" },
+  );
+  assert.ok(!windows.some(({ step }) => step === Step.Protos));
+  assert.ok(windows.some(({ step }) => step === Step.GoVet));
+  for (const platform of ["linux", "darwin"]) {
+    const steps = selectSteps({ ...none, go: true }, { ...options, platform });
+    assert.ok(
+      steps.some(({ step }) => step === Step.Protos),
+      platform,
+    );
+  }
+});
+
+test("native Windows reports the skipped protobuf check", (t) => {
+  const { root, run } = fixtureRepository(t);
+  writeFileSync(join(root, "README.md"), "a\n");
+  run(["add", "-A"]);
+  run(["commit", "-qm", "init"]);
+  const base = run(["rev-parse", "HEAD"]).trim();
+  mkdirSync(join(root, "protos/delino/ownsand/v1"), { recursive: true });
+  writeFileSync(
+    join(root, "protos/delino/ownsand/v1/x.proto"),
+    'syntax = "proto3";\n',
+  );
+  const outputFor = (platform) => {
+    let output = "";
+    const code = main(["--base", base, "--dry-run"], {
+      stdout: { write: (text) => (output += text) },
+      platform,
+      cwd: root,
+    });
+    assert.equal(code, 0);
+    return output;
+  };
+  const windows = outputFor("win32");
+  assert.match(
+    windows,
+    /check_changed_note native Windows skips scripts\/protos\.sh check/,
+  );
+  assert.doesNotMatch(windows, /step=protos\b/);
+  assert.match(windows, /check_changed_step step=go-vet /);
+  const linux = outputFor("linux");
+  assert.doesNotMatch(linux, /check_changed_note .*protos/);
+  assert.match(
+    linux,
+    /check_changed_step step=protos command="scripts\/protos\.sh check"/,
+  );
 });
 
 test("repository rules always run, other steps follow the planner", () => {
@@ -76,6 +135,7 @@ test("repository rules always run, other steps follow the planner", () => {
     head: "h",
     paths: [".changeset/x.md", "protos/delino/x/v1/x.proto"],
     goPackages: ["./cmds/x"],
+    platform: "linux",
   });
   assert.deepEqual(
     steps.map((s) => s.step),

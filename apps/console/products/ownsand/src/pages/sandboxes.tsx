@@ -51,14 +51,16 @@ import {
 } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import {
-  getNextPageParam,
-  hasRepeatedContinuation,
   refetchUnlessRetryableOrRepeated,
   rejectedContinuationError,
   rejectedContinuationOf,
   repeatedContinuationError,
-  uniqueRows,
 } from "../pagination.ts";
+import {
+  hasRepeatedContinuation,
+  nextPageTokenUnlessRepeated,
+  uniqueRows,
+} from "../../../../src/shared/pagination.ts";
 import { can, Permission } from "../roles.ts";
 import { Link, RouteId, routePath } from "../router.tsx";
 import { ALL, useSandboxFilters } from "../sandbox-filters.tsx";
@@ -143,7 +145,7 @@ export function SandboxesPage() {
       pageParamKey: "pageToken",
       // A token that the chain already used ends paging, so **Show more**
       // never sends it again (see `repeatedContinuation` below).
-      getNextPageParam,
+      getNextPageParam: nextPageTokenUnlessRepeated,
     },
   );
   const list = useInfiniteQuery({
@@ -207,7 +209,8 @@ export function SandboxesPage() {
   // A continuation response can repeat rows from an earlier page, for example
   // when it repeats the page and its token. Count and list each row once.
   const sandboxes = uniqueRows(
-    list.data?.pages.map((p) => p.sandboxes) ?? [],
+    list.data?.pages,
+    (page) => page.sandboxes,
     (s) => s.sandboxId,
   );
   const idLabels = sandboxIdLabels(sandboxes);

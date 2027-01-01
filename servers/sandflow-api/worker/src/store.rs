@@ -64,7 +64,22 @@ pub async fn trigger(
     let Some((id, raw, due, owner, member)) = row else {
         return Ok(false);
     };
-    let w = flow::Workflow::decode(raw.as_slice())?;
+    let w = match flow::Workflow::decode(raw.as_slice()) {
+        Ok(w) => w,
+        Err(_) => {
+            sqlx::query(
+                "UPDATE workflows SET next_trigger=now()+interval '1 minute' WHERE workflow_id=$1 \
+                 AND next_trigger=$2 AND definition=$3",
+            )
+            .bind(id)
+            .bind(due)
+            .bind(&raw)
+            .execute(pool)
+            .await?;
+            tracing::warn!(workflow_id=%id,"sandflow_workflow_undecodable");
+            return Ok(true);
+        }
+    };
     if let Err(error) = clients
         .authorize(&owner, &w.organization_id, member, turn_deadline)
         .await
@@ -72,16 +87,21 @@ pub async fn trigger(
         if Instant::now() >= turn_deadline {
             return Err(error.into());
         }
-        sqlx::query(
+        let deferred = sqlx::query(
             "UPDATE workflows SET next_trigger=now()+interval '1 minute' WHERE workflow_id=$1 AND \
-             next_trigger=$2 AND definition=$3",
+             next_trigger=$2 AND definition=$3 AND owner_id=$4 AND membership_id=$5",
         )
         .bind(id)
         .bind(due)
         .bind(&raw)
+        .bind(&owner)
+        .bind(member)
         .execute(pool)
         .await?;
-        return Err(error.into());
+        if deferred.rows_affected() == 1 {
+            tracing::warn!(workflow_id=%id, scheduler=true, "sandflow_access_deferred");
+        }
+        return Ok(true);
     }
     let mut tx = pool.begin().await?;
     let now: Option<Time> = sqlx::query_scalar(
@@ -96,6 +116,25 @@ pub async fn trigger(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(now) = now else { return Ok(false) };
+    let next = (w.interval_seconds > 0).then(|| now + Duration::seconds(w.interval_seconds.into()));
+    // Check after acquiring the lock shared with StartRun, so the query sees
+    // any run that a caller inserted before releasing the lock.
+    let skipped = sqlx::query(
+        "UPDATE workflows SET next_trigger=$2,last_skipped_at=$3,skipped_count=skipped_count+1
+         WHERE workflow_id=$1 AND EXISTS (
+             SELECT 1 FROM runs WHERE workflow_id=$1 AND finished_at IS NULL
+         )",
+    )
+    .bind(id)
+    .bind(next)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    if skipped.rows_affected() == 1 {
+        tx.commit().await?;
+        tracing::info!(workflow_id=%id, "sandflow_schedule_skipped");
+        return Ok(true);
+    }
     let (rev, markdown) = memory(&mut tx, id).await?;
     let mode = match w.mode() {
         flow::Mode::Goal => Mode::Goal,
@@ -123,7 +162,6 @@ pub async fn trigger(
         .bind(now)
         .execute(&mut *tx)
         .await?;
-    let next = (w.interval_seconds > 0).then(|| now + Duration::seconds(w.interval_seconds.into()));
     sqlx::query("UPDATE workflows SET next_trigger=$2 WHERE workflow_id=$1")
         .bind(id)
         .bind(next)
@@ -176,12 +214,31 @@ pub async fn claim(pool: &PgPool) -> Result<Option<Claim>> {
 }
 
 impl Claim {
+    pub async fn defer(self, pool: &PgPool) -> Result<()> {
+        let deferred = sqlx::query(
+            "UPDATE runs SET due_at=now()+interval '1 minute',lease_id=NULL,lease_until=NULL \
+             WHERE run_id=$1 AND lease_id=$2 AND lease_until>clock_timestamp()",
+        )
+        .bind(self.id)
+        .bind(self.lease)
+        .execute(pool)
+        .await?;
+        if deferred.rows_affected() == 1 {
+            tracing::warn!(run_id=%self.id, scheduler=false, "sandflow_access_deferred");
+        }
+        Ok(())
+    }
+
     pub async fn commit(self, pool: &PgPool, completed: i64) -> Result<()> {
         let e = self.execution;
         let r = &e.run;
         let due = match r.status {
             Status::Running => Some(Utc::now()),
             Status::Waiting => r.wake_at,
+            _ => None,
+        };
+        let finished_at = match r.status {
+            Status::Succeeded | Status::Cancelled => Some(r.updated_at),
             _ => None,
         };
         let raw = serde_json::to_vec(&e)?;
@@ -234,13 +291,15 @@ impl Claim {
             }
         }
         sqlx::query(
-            "UPDATE runs SET state=$2,summary=$3,due_at=$4,lease_id=NULL,lease_until=NULL WHERE \
+            "UPDATE runs SET \
+             state=$2,summary=$3,due_at=$4,finished_at=$5,lease_id=NULL,lease_until=NULL WHERE \
              run_id=$1",
         )
         .bind(self.id)
         .bind(raw)
         .bind(summary(&e))
         .bind(due)
+        .bind(finished_at)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
