@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 export const SNAPSHOT_EXPORT_REFRESH_FIXTURE =
   "ownsand-e2e-snapshot-export-refresh";
+export const SNAPSHOT_DELETE_STATES_FIXTURE =
+  "ownsand-e2e-snapshot-delete-states";
+export const SNAPSHOT_EXPORTING_ID = "0193a000-0000-7000-8000-0000000000d2";
+export const SNAPSHOT_EXPORTED_ID = "0193a000-0000-7000-8000-0000000000d3";
 export const SNAPSHOT_COLLISION_FIXTURE = "ownsand-e2e-snapshot-id-collision";
 export const FIRST_COLLIDING_SNAPSHOT_ID =
   "0193a001-0000-7000-8000-000000001234";

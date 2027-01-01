@@ -492,6 +492,8 @@
   "snapshots.showMore": "Mehr anzeigen: Snapshots",
   "snapshots.deleteDialog.title": "Snapshot {id} löschen?",
   "snapshots.deleteDialog.description": "Löschen Sie zuerst die zugehörigen Vorlagen. Aus diesem Snapshot erstellte Sandboxes laufen weiter.",
+  "snapshots.deleteDialog.descriptionExporting": "Löschen Sie zuerst die zugehörigen Vorlagen. Beim Löschen dieses Snapshots wird ein laufender Export abgebrochen. Aus diesem Snapshot erstellte Sandboxes laufen weiter.",
+  "snapshots.deleteDialog.descriptionExported": "Löschen Sie zuerst die zugehörigen Vorlagen. Beim Löschen dieses Snapshots wird auch die exportierte Kopie aus dem Remote-Speicher entfernt. Aus diesem Snapshot erstellte Sandboxes laufen weiter.",
   "snapshots.deleteDialog.confirm": "Snapshot löschen",
   "templates.title": "Vorlagen",
   "templates.empty.title": "Keine Vorlagen",

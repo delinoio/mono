@@ -9,6 +9,7 @@ import {
   SECOND_COLLIDING_SNAPSHOT_ID,
   SECOND_COLLIDING_TEMPLATE_ID,
   SNAPSHOT_COLLISION_FIXTURE,
+  SNAPSHOT_DELETE_STATES_FIXTURE,
   SNAPSHOT_EXPORT_REFRESH_FIXTURE,
   TEMPLATE_COLLISION_FIXTURE,
   TEMPLATE_ROW_LAYOUT_FIXTURE,
@@ -368,6 +369,54 @@ function waitForVisibleConfirmation(browser: Browser) {
     )
     .toBe("1");
 }
+
+describe("snapshot deletion export warning", () => {
+  for (const width of [320, 1280]) {
+    test(`describes export effects for each snapshot at ${width} px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 844 });
+      await app.open("/");
+      await browser.evaluate((key) => {
+        sessionStorage.setItem(key, "true");
+        return true;
+      }, SNAPSHOT_DELETE_STATES_FIXTURE);
+      await app.open("/orgs/acme/ownsand/snapshots");
+      const rows = screen.getByRole("list", "Snapshots").getByRole("listitem");
+      await expect(rows).toHaveCount(3);
+      await expect(screen.getByRole("radio", "Templates (1)")).toBeVisible();
+      for (const { badge, description } of [
+        {
+          badge: "Only on its device",
+          description:
+            "Delete its templates first. Sandboxes made from it keep running.",
+        },
+        {
+          badge: "Exporting",
+          description:
+            "Delete its templates first. Deleting this snapshot cancels its in-progress export. Sandboxes made from it keep running.",
+        },
+        {
+          badge: "Exported",
+          description:
+            "Delete its templates first. Deleting this snapshot also removes its exported copy from remote storage. Sandboxes made from it keep running.",
+        },
+      ]) {
+        const row = rows.filter({ hasText: badge });
+        await expect(row).toHaveCount(1);
+        await row.getByRole("button", /^Delete snapshot /).tap();
+        const dialog = screen.getByRole("alertdialog");
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByText(description)).toBeVisible();
+        await dialog.getByRole("button", "Cancel").tap();
+        await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
+      }
+      await expect(rows).toHaveCount(3);
+    });
+  }
+});
 
 describe("template row layout", () => {
   for (const { language, templatesTab, templatesList } of [
