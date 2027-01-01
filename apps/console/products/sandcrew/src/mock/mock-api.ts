@@ -141,7 +141,7 @@ export const MOCK_IDS = {
   endedSession: "0194c200-0000-7000-8000-000000000003",
   /** Ended because the agent could not be installed. */
   installFailedSession: "0194c200-0000-7000-8000-000000000004",
-  /** Ended because the paused-session retention period expired; added by a fixture. */
+  /** Another member's session ended because the paused-session retention period expired; added by a fixture. */
   retentionExpiredSession: "0194c200-0000-7000-8000-00000000000e",
   /** Another member's running session. */
   otherSession: "0194c200-0000-7000-8000-000000000005",
@@ -225,7 +225,7 @@ export interface MockTransportOptions {
   chatActionFixture?: () => string | null;
   /** Controls list and watch timing in browser tests. */
   sessionRefreshFixture?: () => string | null;
-  /** Adds an ended session whose end reason is the expired paused-session retention. */
+  /** Adds another member's ended session whose end reason is the expired paused-session retention. */
   pausedRetentionExpiredSession?: () => boolean;
   /** Supplies the current VAPID key for notification tests. */
   vapidPublicKey?: () => string | null;
@@ -3057,7 +3057,7 @@ export function createMockTransport(
             {
               sessionId: MOCK_IDS.retentionExpiredSession,
               organizationId: MOCK_IDS.acme,
-              ownerUserId: MOCK_USER,
+              ownerUserId: MOCK_OTHER_USER,
               label: "Prune the preview environments",
               vendor: AgentVendor.CLAUDE_CODE,
               runnerProfileId: MOCK_IDS.linuxProfile,

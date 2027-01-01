@@ -3,6 +3,7 @@ import { describe, test, type WebFixtures } from "@e2e-dev/web";
 import { waitForCompactTopBar } from "../compact-top-bar.ts";
 import { useModuleFixture } from "../mock/module.ts";
 import { expect, type TestFixtures } from "e2e";
+import de from "../../products/sandcrew/i18n/messages/de.json";
 import en from "../../products/sandcrew/i18n/messages/en.json";
 import ko from "../../products/sandcrew/i18n/messages/ko.json";
 import { waitForDialogExit } from "../../products/sandcrew/e2e/dialog-exit.ts";
@@ -757,6 +758,7 @@ describe("session list", () => {
       return null;
     });
     await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
+    await screen.getByRole("radio", "All sessions").tap();
 
     const reason = "Ended: The retention period for the paused session expired";
     const list = screen.getByRole("list", "Sessions");
@@ -802,6 +804,174 @@ describe("session list", () => {
     expect(layout.badgeFitsList).toBe(true);
     expect(layout.badgeOverflow).toBeLessThanOrEqual(0);
   });
+
+  for (const { language, catalog } of [
+    { language: "English", catalog: en },
+    { language: "Deutsch", catalog: de },
+  ]) {
+    test(`wraps a long end reason inside the session row and metadata header in ${language}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await browser.evaluate(() => {
+        window.sessionStorage.setItem(
+          "sandcrew.mock-paused-retention-expired-session",
+          "true",
+        );
+        return null;
+      });
+      await openConsole({ app, screen }, "/orgs/acme/sandcrew/sessions");
+      if (language === "Deutsch") {
+        await screen.getByRole("combobox", en["common.language"]).tap();
+        await screen.getByRole("option", language).tap();
+      }
+      const reason = catalog["session.endedWithReason"].replace(
+        "{reason}",
+        catalog["enum.endReason.pausedRetentionExpired"],
+      );
+      const running = catalog["enum.sessionState.running"];
+      const endedLabel = "Prune the preview environments";
+      await screen.getByRole("radio", catalog["sessions.all"]).tap();
+
+      for (const width of [320, 390, 1280]) {
+        await browser.setViewport({ width, height: 960 });
+        const list = screen.getByRole("list", catalog["nav.sessions"]);
+        await expect(list).toContainText(reason);
+        const listLayout = await browser.evaluate(
+          async ({ endedLabel, runningText }) => {
+            await document.fonts.ready;
+            await new Promise(requestAnimationFrame);
+            await new Promise(requestAnimationFrame);
+            const measure = (row: Element) => {
+              const listElement = row.closest(".list")!;
+              const badge = row.querySelector(".dui-badge");
+              if (!badge) throw new Error("Session badge not found");
+              const range = document.createRange();
+              range.selectNodeContents(badge);
+              const lines = Array.from(range.getClientRects());
+              const badgeBounds = badge.getBoundingClientRect();
+              const rowBounds = row.getBoundingClientRect();
+              const listBounds = listElement.getBoundingClientRect();
+              return {
+                text: badge.textContent,
+                lineCount: lines.length,
+                linesFitRow: lines.every(
+                  (line) =>
+                    line.left >= rowBounds.left - 0.5 &&
+                    line.right <= rowBounds.right + 0.5,
+                ),
+                badgeFitsRow:
+                  badgeBounds.left >= rowBounds.left - 0.5 &&
+                  badgeBounds.right <= rowBounds.right + 0.5,
+                badgeFitsList:
+                  badgeBounds.left >= listBounds.left - 0.5 &&
+                  badgeBounds.right <= listBounds.right + 0.5,
+                badgeOverflow: badge.scrollWidth - badge.clientWidth,
+              };
+            };
+            const rows = Array.from(document.querySelectorAll(".list-row"));
+            const endedLink = Array.from(
+              document.querySelectorAll(".list-row .list-title"),
+            ).find((element) => element.textContent === endedLabel);
+            if (!endedLink) throw new Error("Ended session row not found");
+            return {
+              viewportWidth: window.innerWidth,
+              pageOverflow:
+                document.documentElement.scrollWidth -
+                document.documentElement.clientWidth,
+              ended: measure(endedLink.closest(".list-row")!),
+              running: rows
+                .filter(
+                  (row) =>
+                    row.querySelector(".dui-badge")?.textContent ===
+                    runningText,
+                )
+                .map(measure),
+            };
+          },
+          { endedLabel, runningText: running },
+        );
+        expect(listLayout.viewportWidth).toBe(width);
+        expect(listLayout.pageOverflow).toBe(0);
+        expect(listLayout.ended.text).toBe(reason);
+        expect(listLayout.ended.linesFitRow).toBe(true);
+        expect(listLayout.ended.badgeFitsRow).toBe(true);
+        expect(listLayout.ended.badgeFitsList).toBe(true);
+        expect(listLayout.ended.badgeOverflow).toBeLessThanOrEqual(0);
+        if (width <= 390) {
+          expect(listLayout.ended.lineCount).toBeGreaterThan(1);
+        }
+        expect(listLayout.running.length).toBeGreaterThan(1);
+        for (const badge of listLayout.running) {
+          expect(badge.text).toBe(running);
+          expect(badge.lineCount).toBe(1);
+          expect(badge.badgeFitsRow).toBe(true);
+          expect(badge.badgeFitsList).toBe(true);
+          expect(badge.badgeOverflow).toBeLessThanOrEqual(0);
+        }
+
+        await screen.getByRole("link", sessionLinkName(endedLabel)).tap();
+        await expect(
+          screen.getByText(catalog["chat.metadataDescription"]),
+        ).toBeVisible();
+        const metadata = await browser.evaluate(async (expectedReason) => {
+          await document.fonts.ready;
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+          const header = document.querySelector(".dui-page-header");
+          const badge = Array.from(
+            document.querySelectorAll(".dui-page-header .dui-badge"),
+          ).find((element) => element.textContent === expectedReason);
+          if (!header || !badge) {
+            throw new Error("Session metadata header badge not found");
+          }
+          const actions = badge.parentElement;
+          if (!actions) throw new Error("Session metadata actions not found");
+          const range = document.createRange();
+          range.selectNodeContents(badge);
+          const lines = Array.from(range.getClientRects());
+          const badgeBounds = badge.getBoundingClientRect();
+          const headerBounds = header.getBoundingClientRect();
+          return {
+            viewportWidth: window.innerWidth,
+            pageOverflow:
+              document.documentElement.scrollWidth -
+              document.documentElement.clientWidth,
+            text: badge.textContent,
+            lineCount: lines.length,
+            linesFitHeader: lines.every(
+              (rect) =>
+                rect.left >= headerBounds.left - 0.5 &&
+                rect.right <= headerBounds.right + 0.5,
+            ),
+            badgeFitsHeader:
+              badgeBounds.left >= headerBounds.left - 0.5 &&
+              badgeBounds.right <= headerBounds.right + 0.5 &&
+              badgeBounds.right <= document.documentElement.clientWidth + 0.5,
+            badgeOverflow: badge.scrollWidth - badge.clientWidth,
+            actionsOverflow: actions.scrollWidth - actions.clientWidth,
+          };
+        }, reason);
+        expect(metadata.viewportWidth).toBe(width);
+        expect(metadata.pageOverflow).toBe(0);
+        expect(metadata.text).toBe(reason);
+        expect(metadata.linesFitHeader).toBe(true);
+        expect(metadata.badgeFitsHeader).toBe(true);
+        expect(metadata.badgeOverflow).toBeLessThanOrEqual(0);
+        expect(metadata.actionsOverflow).toBeLessThanOrEqual(0);
+        if (width <= 390) {
+          expect(metadata.lineCount).toBeGreaterThan(1);
+        }
+
+        await screen.getByRole("link", catalog["chat.backToSessions"]).tap();
+        await expect(
+          screen.getByRole("list", catalog["nav.sessions"]),
+        ).toBeVisible();
+      }
+    });
+  }
 
   for (const scenario of ["first load", "cold filter"] as const) {
     for (const order of ["snapshot-first", "watch-first"] as const) {
