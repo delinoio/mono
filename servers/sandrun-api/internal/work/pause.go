@@ -83,9 +83,10 @@ func (e *Engine) PauseRequestTx(ctx context.Context, tx pgx.Tx, id string) (*Req
 
 // resumeAssignments are the assignments that start a resume. The right sides
 // read the row before the update, so creation_priority gets the priority of the
-// creation at the first resume and keeps it at the later ones.
+// creation at the first resume and keeps it at the later ones. queue_order_time
+// stores the resume time as the open-list order of the request.
 const resumeAssignments = `creation_priority = COALESCE(creation_priority, priority),
-	priority = COALESCE($4::smallint, creation_priority, priority), resume_queue_time = $5, resume_queue_deadline = $6`
+	priority = COALESCE($4::smallint, creation_priority, priority), resume_queue_time = $5, resume_queue_deadline = $6, queue_order_time = $5`
 
 // ResumeRequestTx puts a PAUSED dev session into the queue in the caller's
 // transaction, with the current priority and maximum queue wait of its runner
@@ -126,7 +127,9 @@ func (e *Engine) ResumeRequestTx(ctx context.Context, tx pgx.Tx, id string) (*Re
 	return r, err == nil, err
 }
 
-// clearResume are the assignments that end a resume.
+// clearResume are the assignments that end a resume. queue_order_time stays, so
+// the position of the request in an open list does not move backward between
+// page reads.
 const clearResume = "resume_queue_time = NULL, resume_queue_deadline = NULL"
 
 // casRequest changes the dev session of a runner from one state to another. It

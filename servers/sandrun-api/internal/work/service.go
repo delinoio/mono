@@ -62,6 +62,12 @@ const (
 	mixedTokenPrefix  = "m1:"
 )
 
+// effectiveQueueTimeSQL is the time that orders an open request in
+// ListRequests and its page tokens. It matches Request.effectiveQueueTime and
+// the dispatcher queue order: the stored queue order time, or for rows and
+// writes of older instances the resume queue time, then the queue time.
+const effectiveQueueTimeSQL = `COALESCE(queue_order_time, resume_queue_time, queue_time)`
+
 // requestListOrder is the order of a ListRequests result, which selects the
 // format of its page token.
 type requestListOrder uint8
@@ -86,7 +92,8 @@ const (
 )
 
 // requestPageBoundary is the sort key of the last request of a page. The open
-// section uses priority and queueTime, the ended section uses endTime.
+// section uses priority and effective queue time, the ended section uses
+// endTime.
 type requestPageBoundary struct {
 	section   requestSection
 	priority  int16
@@ -120,7 +127,7 @@ func offsetToken(n int) string {
 }
 
 func queueKey(r *Request) string {
-	return strconv.Itoa(int(r.Priority)) + "," + r.QueueTime.UTC().Format(time.RFC3339Nano) + "," + r.ID
+	return strconv.Itoa(int(r.Priority)) + "," + r.effectiveQueueTime().UTC().Format(time.RFC3339Nano) + "," + r.ID
 }
 
 func queueToken(r *Request) string {
@@ -276,7 +283,7 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 	args := []any{c.OrganizationID, profileID, int16(kind), states, limit}
 	const historyOrder = `
 		ORDER BY (state IN (4, 5, 6, 7)),
-			CASE WHEN state NOT IN (4, 5, 6, 7) THEN priority END, CASE WHEN state NOT IN (4, 5, 6, 7) THEN queue_time END,
+			CASE WHEN state NOT IN (4, 5, 6, 7) THEN priority END, CASE WHEN state NOT IN (4, 5, 6, 7) THEN ` + effectiveQueueTimeSQL + ` END,
 			CASE WHEN state IN (4, 5, 6, 7) THEN end_time END DESC, request_id
 		LIMIT $5`
 	switch order {
@@ -285,10 +292,10 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 		args = append(args, offset)
 	case requestListOpen:
 		if boundary != nil {
-			query += " AND (priority, queue_time, request_id) > ($6::smallint, $7::timestamptz, $8::uuid)"
+			query += " AND (priority, " + effectiveQueueTimeSQL + ", request_id) > ($6::smallint, $7::timestamptz, $8::uuid)"
 			args = append(args, boundary.priority, boundary.queueTime, boundary.requestID)
 		}
-		query += " ORDER BY priority, queue_time, request_id LIMIT $5"
+		query += " ORDER BY priority, " + effectiveQueueTimeSQL + ", request_id LIMIT $5"
 	default:
 		// A request that ends between pages moves from the open part to the
 		// ended part. A sort-key boundary keeps the rows after it in place,
@@ -296,7 +303,7 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 		switch {
 		case boundary == nil:
 		case boundary.section == requestSectionOpen:
-			query += " AND (state IN (4, 5, 6, 7) OR (priority, queue_time, request_id) > ($6::smallint, $7::timestamptz, $8::uuid))"
+			query += " AND (state IN (4, 5, 6, 7) OR (priority, " + effectiveQueueTimeSQL + ", request_id) > ($6::smallint, $7::timestamptz, $8::uuid))"
 			args = append(args, boundary.priority, boundary.queueTime, boundary.requestID)
 		default:
 			query += " AND state IN (4, 5, 6, 7) AND (end_time < $6::timestamptz OR (end_time = $6::timestamptz AND request_id > $7::uuid))"
