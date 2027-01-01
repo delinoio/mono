@@ -4,6 +4,8 @@ Eine Entwicklungssitzung ist eine Sandbox für einen einzelnen Benutzer. Sie kop
 
 Sie nutzen Entwicklungssitzungen mit der [CLI](/de/guide/sandrun/cli), dem [MCP-Server](/de/guide/sandrun/mcp) für Coding-Agenten oder dem [Go SDK](/de/guide/sandrun/go-sdk). In der Konsole können Sie Sitzungen auflisten, pausieren, fortsetzen und löschen, aber keine Befehle, Ausgaben oder Dateien einsehen.
 
+SandRun-Entwicklungssitzungen werden aus Kompatibilitätsgründen weiterhin unterstützt. Verwenden Sie für neue Entwicklungsworkflows direkt [OwnSand-Sandboxes](/de/guide/ownsand/sandboxes), [SandCrew-Sitzungen](/de/guide/sandcrew) oder [SandFlow-Workflows](/de/guide/sandflow).
+
 ## Bevor Sie beginnen
 
 - Ein Administrator muss ein Runner-Profil mit dem Workload-Typ **Entwicklungssitzung** erstellen. Das zugehörige Image muss die Tools für Ihr Projekt enthalten. Siehe [Runner-Profile](/de/guide/sandrun/profiles) und [Runner-Images](/de/guide/sandrun/images).

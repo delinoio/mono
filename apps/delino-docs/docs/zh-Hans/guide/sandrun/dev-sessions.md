@@ -4,6 +4,8 @@
 
 您可以通过 [CLI](/zh-Hans/guide/sandrun/cli)、供编程智能体使用的 [MCP 服务器](/zh-Hans/guide/sandrun/mcp) 或 [Go SDK](/zh-Hans/guide/sandrun/go-sdk) 使用开发会话。在控制台中，您可以查看会话列表，以及暂停、恢复和删除会话，但无法查看命令、输出或文件。
 
+SandRun 开发会话将继续提供兼容性支持。对于新的开发工作流，请直接使用 [OwnSand 沙箱](/zh-Hans/guide/ownsand/sandboxes)、[SandCrew 会话](/zh-Hans/guide/sandcrew)或 [SandFlow 工作流](/zh-Hans/guide/sandflow)。
+
 ## 开始之前
 
 - 管理员必须创建一个工作负载类型为**开发会话**的运行器配置。其镜像必须包含项目所需的工具。请参阅[运行器配置](/zh-Hans/guide/sandrun/profiles)和[运行器镜像](/zh-Hans/guide/sandrun/images)。

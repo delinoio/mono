@@ -4,6 +4,8 @@ Delino CLI 内置了一个模型上下文协议（MCP）服务器。借助它，
 
 `delino mcp` 作为智能体的本地进程运行，使用标准输入和输出。它不会打开任何网络端口。
 
+SandRun 开发会话将继续提供兼容性支持。对于新的开发工作流，请直接使用 [OwnSand 沙箱](/zh-Hans/guide/ownsand/sandboxes)、[SandCrew 会话](/zh-Hans/guide/sandcrew)或 [SandFlow 工作流](/zh-Hans/guide/sandflow)。
+
 请用一个 `delino` 条目替换原有的服务器条目。使用 `--service gateway`、`--service ownsand`、`--service sandcrew`、`--service sandflow` 或 `--service sandrun` 限制访问范围。默认情况下，网关为只读模式，选择组织后会启用各个 Sand 服务。
 
 客户端会显示两个工具。将 JavaScript 函数作为 `code` 传递给 `search` 来查找操作，或传递给 `execute` 来调用操作。每个脚本都在新的沙箱中运行。请单独提交需要批准的更改。
@@ -92,8 +94,11 @@ env_vars = ["SANDRUN_API_KEY"]
 | 选项                | 作用                                                                                                                                                    |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--org <id>`        | 所选 Sand 服务的组织 ID。不指定时，每个服务使用各自的组织变量（`OWNSAND_ORG`、`SANDCREW_ORG`、`SANDFLOW_ORG` 或 `SANDRUN_ORG`），然后使用已保存的组织。 |
+| `--service <name>`  | 将服务器限制为指定的服务（`gateway`、`ownsand`、`sandcrew`、`sandflow` 或 `sandrun`）。可以重复使用此选项。                                             |
 | `--pass-env <name>` | 将服务器的一个环境变量传递给 SandRun 会话中的每条命令。可以多次使用此选项。                                                                             |
 | `--verbose`         | 向标准错误输出写入更多日志。                                                                                                                            |
+
+要在受支持的客户端中自动注册服务器，请运行 `delino mcp install claude-code`、`delino mcp install codex` 或 `delino mcp install opencode`。
 
 对于构建所需的密钥等机密信息，请使用 `--pass-env`，例如 `--pass-env NPM_TOKEN`。该变量也必须存在于服务器的环境中，因此请将其添加到配置中的 `env` 或 `env_vars`。智能体无法选择其他变量，工具结果中也不包含变量值。但如果命令打印了变量值，智能体就会看到它。
 

@@ -4,6 +4,8 @@
 
 開発セッションは、[CLI](/ja/guide/sandrun/cli)、コーディングエージェント向けの [MCP サーバー](/ja/guide/sandrun/mcp)、または [Go SDK](/ja/guide/sandrun/go-sdk) から利用できます。コンソールでは、セッションの一覧表示、一時停止、再開、削除ができます。コマンド、出力、ファイルは表示されません。
 
+SandRun の開発セッションは互換性のために引き続きサポートされます。新しい開発ワークフローでは、[OwnSand サンドボックス](/ja/guide/ownsand/sandboxes)を直接使用するか、[SandCrew セッション](/ja/guide/sandcrew)または [SandFlow ワークフロー](/ja/guide/sandflow)をご利用ください。
+
 ## 始める前に
 
 - 管理者がワークロードの種類を **開発セッション** に設定したランナープロファイルを作成する必要があります。そのイメージには、プロジェクトで使用するツールが含まれている必要があります。[ランナープロファイル](/ja/guide/sandrun/profiles)と[ランナーイメージ](/ja/guide/sandrun/images)を参照してください。

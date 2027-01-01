@@ -4,7 +4,7 @@
 
 ## 安装和更新
 
-从 [Delino CLI 发布页面](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)下载适用于您所用系统的文件。该文件还包含 [OwnSand 命令](/zh-Hans/guide/ownsand/cli)。
+从 [Delino CLI 发布页面](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)下载适用于您所用系统的文件。该文件还包含 [OwnSand](/zh-Hans/guide/ownsand/cli)、[SandCrew](/zh-Hans/guide/sandcrew) 和 [SandFlow](/zh-Hans/guide/sandflow) 命令。
 
 | 系统    | 文件                                                   |
 | ------- | ------------------------------------------------------ |
@@ -111,12 +111,13 @@ CLI 按以下顺序使用第一个可用的值：
 
 ## 其他命令
 
-| 命令                                       | 功能                                                                                             |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `delino mcp [--pass-env <name>]`           | 启动 [MCP 服务器](/zh-Hans/guide/sandrun/mcp)。                                                  |
-| `delino sandrun org use <organization-id>` | 保存默认组织。使用 API 密钥时，CLI 会直接保存 ID，不进行验证。                                   |
-| `delino sandrun version`                   | 输出版本号。                                                                                     |
-| `delino sandrun help`                      | 列出所有命令。要查看某个命令的标志，请使用 `--help`，例如 `delino sandrun session exec --help`。 |
+| 命令                                                | 功能                                                                                             |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `delino mcp [--service <name>] [--pass-env <name>]` | 启动 [MCP 服务器](/zh-Hans/guide/sandrun/mcp)。                                                  |
+| `delino mcp install claude-code\|codex\|opencode`   | 在所选客户端中注册 Delino MCP 服务器。                                                           |
+| `delino sandrun org use <organization-id>`          | 保存默认组织。使用 API 密钥时，CLI 会直接保存 ID，不进行验证。                                   |
+| `delino sandrun version`                            | 输出版本号。                                                                                     |
+| `delino sandrun help`                               | 列出所有命令。要查看某个命令的标志，请使用 `--help`，例如 `delino sandrun session exec --help`。 |
 
 ## 环境变量
 

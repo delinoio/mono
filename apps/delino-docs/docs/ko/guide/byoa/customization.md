@@ -150,7 +150,7 @@ export function AgentCards() {
 | `Login.Hint`, `Login.DeviceCode`                                | 사용자가 지금 해야 할 작업과 코드를 표시합니다.                                                                                   |
 | `Login.OpenPage`, `Login.CopyCode`, `Login.Cancel`              | 진행 중인 로그인을 제어하는 컨트롤입니다.                                                                                         |
 | `Login.LoginError`                                              | 마지막 로그인 또는 로그아웃에서 발생한 오류를 표시합니다.                                                                         |
-| `Login.Logout`, `Login.LogoutHint`                              | 로그아웃 기능을 제공합니다. 사용자가 버튼을 선택할 수 있게 되기 전에 안내를 먼저 표시하세요.                                      |
+| `Login.Logout`, `Login.LogoutHint`                              | 로그아웃 기능을 제공합니다. 사용자가 버튼을 선택하기 전에 안내를 먼저 표시하세요.                                                 |
 | `Login.CopyButton`                                              | `text` 속성의 값을 복사합니다.                                                                                                    |
 | `Setup.InstallGuide`                                            | 터미널에서 다음에 실행할 설치, 업데이트 또는 로그인 명령어를 포함합니다.                                                          |
 | `Setup.Hint`, `Setup.Command`, `Setup.CopyCommand`              | 안내를 구성하는 요소입니다.                                                                                                       |

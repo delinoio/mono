@@ -11,6 +11,8 @@ SandRun está pensado para equipos que ya tienen varias máquinas y quieren usar
 | Trabajos de GitHub Actions | Un trabajo de un flujo de trabajo usa la etiqueta de un perfil de ejecutor.                    |
 | Sesiones de desarrollo     | Un miembro o un agente de programación crea un sandbox para compilar y probar en otro sistema. |
 
+Las sesiones de desarrollo de SandRun siguen siendo compatibles. Para nuevos flujos de trabajo de desarrollo, utilice directamente [sandboxes de OwnSand](/es/guide/ownsand/sandboxes), [sesiones de SandCrew](/es/guide/sandcrew) o [flujos de trabajo de SandFlow](/es/guide/sandflow).
+
 ## Conceptos
 
 - Una **organización** reúne los miembros, la configuración y la cola. SandRun utiliza los dispositivos de OwnSand de la misma organización, por lo que no necesita compartir con él una clave de API de OwnSand.

@@ -11,6 +11,8 @@ SandRun 适合已经拥有几台机器、希望将所有机器用于各类工作
 | GitHub Actions 作业 | 工作流作业使用运行器配置的标签。                             |
 | 开发会话            | 成员或编程智能体创建沙箱，以便在另一个系统上进行构建和测试。 |
 
+SandRun 开发会话将继续提供兼容性支持。对于新的开发工作流，请直接使用 [OwnSand 沙箱](/zh-Hans/guide/ownsand/sandboxes)、[SandCrew 会话](/zh-Hans/guide/sandcrew)或 [SandFlow 工作流](/zh-Hans/guide/sandflow)。
+
 ## 基本概念
 
 - **组织**包含成员、设置和队列。SandRun 使用同一组织中的 OwnSand 设备，因此您无需向 SandRun 提供 OwnSand API 密钥。

@@ -4,7 +4,7 @@ El comando `delino sandrun` permite usar sesiones de desarrollo desde una termin
 
 ## Instalación y actualización
 
-Descargue el archivo para su sistema desde la página de [versiones de la CLI de Delino](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true). También incluye los [comandos de OwnSand](/es/guide/ownsand/cli).
+Descargue el archivo para su sistema desde la página de [versiones de la CLI de Delino](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true). También incluye los comandos de [OwnSand](/es/guide/ownsand/cli), [SandCrew](/es/guide/sandcrew) y [SandFlow](/es/guide/sandflow).
 
 | Sistema | Archivos                                               |
 | ------- | ------------------------------------------------------ |
@@ -111,12 +111,13 @@ En [Sesiones de desarrollo](/es/guide/sandrun/dev-sessions) se explica cómo usa
 
 ## Otros comandos
 
-| Comando                                    | Función                                                                                                                           |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| `delino mcp [--pass-env <name>]`           | Inicia el [servidor MCP](/es/guide/sandrun/mcp).                                                                                  |
-| `delino sandrun org use <organization-id>` | Guarda la organización predeterminada. Si usa una clave de API, la CLI guarda el ID sin comprobarlo.                              |
-| `delino sandrun version`                   | Muestra la versión.                                                                                                               |
-| `delino sandrun help`                      | Enumera todos los comandos. Para ver las opciones de un comando, use `--help`, por ejemplo, `delino sandrun session exec --help`. |
+| Comando                                             | Función                                                                                                                           |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `delino mcp [--service <name>] [--pass-env <name>]` | Inicia el [servidor MCP](/es/guide/sandrun/mcp).                                                                                  |
+| `delino mcp install claude-code\|codex\|opencode`   | Registra el servidor MCP de Delino en el cliente seleccionado.                                                                    |
+| `delino sandrun org use <organization-id>`          | Guarda la organización predeterminada. Si usa una clave de API, la CLI guarda el ID sin comprobarlo.                              |
+| `delino sandrun version`                            | Muestra la versión.                                                                                                               |
+| `delino sandrun help`                               | Enumera todos los comandos. Para ver las opciones de un comando, use `--help`, por ejemplo, `delino sandrun session exec --help`. |
 
 ## Variables de entorno
 

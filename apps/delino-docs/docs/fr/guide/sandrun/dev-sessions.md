@@ -4,6 +4,8 @@ Une session de développement est un bac à sable réservé à un seul utilisate
 
 Les sessions de développement s’utilisent avec la [CLI](/fr/guide/sandrun/cli), le [serveur MCP](/fr/guide/sandrun/mcp) pour les agents de programmation ou le [SDK Go](/fr/guide/sandrun/go-sdk). Dans la console, vous pouvez consulter la liste des sessions, les mettre en pause, les reprendre et les supprimer, mais pas voir leurs commandes, leur sortie ni leurs fichiers.
 
+Les sessions de développement SandRun restent prises en charge à des fins de compatibilité. Pour les nouveaux flux de travail de développement, utilisez directement les [bacs à sable OwnSand](/fr/guide/ownsand/sandboxes), les [sessions SandCrew](/fr/guide/sandcrew) ou les [flux de travail SandFlow](/fr/guide/sandflow).
+
 ## Avant de commencer
 
 - Un administrateur doit créer un profil d’exécuteur avec le type de charge de travail **Session de développement**. Son image doit contenir les outils de votre projet. Consultez les pages [Profils d’exécuteur](/fr/guide/sandrun/profiles) et [Images d’exécuteur](/fr/guide/sandrun/images).

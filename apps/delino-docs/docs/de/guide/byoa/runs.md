@@ -7,7 +7,7 @@ Eine Ausführung umfasst eine Gesprächsrunde eines Agenten: einen Prompt, die E
 Für eine Ausführung benötigen Sie einen Agenten, einen Prompt und ein Arbeitsverzeichnis. Verwenden Sie in React [`useRun`](/de/guide/byoa/react-hooks#use-run) und im Terminal [`byoa run`](/de/guide/byoa/command-line#run-a-prompt).
 
 - Der Agent muss installiert und ausreichend aktuell sein und Sie müssen bei ihm angemeldet sein.
-- In einer Anwendung muss das Arbeitsverzeichnis als absoluter Pfad innerhalb eines Verzeichnisses angegeben werden, das die [Richtlinie](/de/guide/byoa/tauri#set-the-policy) zulässt. `byoa` löst symbolische Links auf, bevor es die Pfade vergleicht. Ein Link in einem zulässigen Verzeichnis macht sein Ziel nicht automatisch zulässig. Unter Windows lösen Versionen von `byoa` nach 0.2.6 auch Junctions auf.
+- In einer Anwendung muss das Arbeitsverzeichnis als absoluter Pfad innerhalb eines Verzeichnisses angegeben werden, das die [Richtlinie](/de/guide/byoa/tauri#set-the-policy) zulässt. `byoa` löst symbolische Links auf, bevor es die Pfade vergleicht. Ein Link in einem zulässigen Verzeichnis macht sein Ziel nicht automatisch zulässig. Unter Windows löst `byoa` ab Version 0.3.0 auch Junctions auf.
 - Der Prompt darf nicht leer sein.
 - Die Angabe des Modells ist optional. Ohne diese Angabe verwendet der Agent sein Standardmodell. Die Modellnamen gibt der Agent vor. Bei einem unbekannten Namen schlägt die Ausführung mit `INVALID_REQUEST` fehl.
 

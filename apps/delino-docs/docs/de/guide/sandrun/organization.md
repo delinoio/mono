@@ -19,8 +19,6 @@ Alle Produkte einer Organisation nutzen dieselbe Mitgliederliste. OwnSand verwal
 
 Der Inhaber hat Administratorzugriff auf alle Produkte. Unter **Einstellungen** → **Berechtigungen** gewährt er allen anderen Mitgliedern, auch Administratoren der Organisation, Zugriff auf jedes einzelne Produkt.
 
-Niemand kann gespeicherte Zugangsdaten einsehen. Die Konsole zeigt nur an, wann sie festgelegt wurden.
-
 ## Ein Mitglied einladen
 
 Unter **Einstellungen** → **Mitglieder** gibt der Inhaber oder ein Administrator des Teams die E-Mail-Adresse des Mitglieds ein und teilt den Einladungslink. Der Empfänger muss sich mit dieser bestätigten primären E-Mail-Adresse anmelden und die Einladung innerhalb von 7 Tagen annehmen.
@@ -61,7 +59,7 @@ Unter **Audit-Ereignisse** sehen Sie die Änderungen in der Organisation, die ne
 
 SandRun protokolliert folgende Aktionen:
 
-- Änderungen an Einstellungen, GitHub-Installationen und Zugangsdaten
+- Änderungen an Einstellungen und GitHub-Installationen
 - Änderungen an Runner-Profilen
 - von Benutzern abgebrochene Anfragen und gelöschte Runner
 - Erstellung und Widerruf persönlicher API-Schlüssel

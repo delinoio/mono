@@ -4,6 +4,8 @@ A dev session is a sandbox for one user. You copy your working files into it, ru
 
 You use dev sessions with the [CLI](/guide/sandrun/cli), the [MCP server](/guide/sandrun/mcp) for coding agents or the [Go SDK](/guide/sandrun/go-sdk). In the console, you can list, pause, resume and delete sessions, but you cannot see their commands, output or files.
 
+SandRun dev sessions remain supported for compatibility. For new development workflows, use [OwnSand sandboxes](/guide/ownsand/sandboxes) directly, [SandCrew sessions](/guide/sandcrew) or [SandFlow workflows](/guide/sandflow).
+
 ## Before you start
 
 - An admin must create a runner profile with the workload kind **Dev session**. Its image must contain the tools of your project. See [Runner profiles](/guide/sandrun/profiles) and [Runner images](/guide/sandrun/images).

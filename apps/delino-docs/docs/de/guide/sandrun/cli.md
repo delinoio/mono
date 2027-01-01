@@ -4,7 +4,7 @@ Mit dem Befehl `delino sandrun` können Sie Entwicklungssitzungen über ein Term
 
 ## Installation und Aktualisierung
 
-Laden Sie die Datei für Ihr System von der Seite [Delino CLI-Releases](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true) herunter. Sie enthält auch die [OwnSand-Befehle](/de/guide/ownsand/cli).
+Laden Sie die Datei für Ihr System von der Seite [Delino CLI-Releases](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true) herunter. Sie enthält auch die Befehle für [OwnSand](/de/guide/ownsand/cli), [SandCrew](/de/guide/sandcrew) und [SandFlow](/de/guide/sandflow).
 
 | System  | Dateien                                                |
 | ------- | ------------------------------------------------------ |
@@ -111,12 +111,13 @@ Unter [Entwicklungssitzungen](/de/guide/sandrun/dev-sessions) erfahren Sie, wie 
 
 ## Weitere Befehle
 
-| Befehl                                     | Funktion                                                                                                                                      |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `delino mcp [--pass-env <name>]`           | Startet den [MCP-Server](/de/guide/sandrun/mcp).                                                                                              |
-| `delino sandrun org use <organization-id>` | Speichert die Standardorganisation. Bei Verwendung eines API-Schlüssels speichert die CLI die ID ohne Prüfung.                                |
-| `delino sandrun version`                   | Gibt die Version aus.                                                                                                                         |
-| `delino sandrun help`                      | Listet alle Befehle auf. Verwenden Sie `--help`, um die Optionen eines Befehls anzuzeigen, zum Beispiel `delino sandrun session exec --help`. |
+| Befehl                                              | Funktion                                                                                                                                      |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `delino mcp [--service <name>] [--pass-env <name>]` | Startet den [MCP-Server](/de/guide/sandrun/mcp).                                                                                              |
+| `delino mcp install claude-code\|codex\|opencode`   | Registriert den Delino-MCP-Server im ausgewählten Client.                                                                                     |
+| `delino sandrun org use <organization-id>`          | Speichert die Standardorganisation. Bei Verwendung eines API-Schlüssels speichert die CLI die ID ohne Prüfung.                                |
+| `delino sandrun version`                            | Gibt die Version aus.                                                                                                                         |
+| `delino sandrun help`                               | Listet alle Befehle auf. Verwenden Sie `--help`, um die Optionen eines Befehls anzuzeigen, zum Beispiel `delino sandrun session exec --help`. |
 
 ## Umgebungsvariablen
 

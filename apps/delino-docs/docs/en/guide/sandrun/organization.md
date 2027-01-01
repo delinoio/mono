@@ -19,8 +19,6 @@ An organization has one member list for all products. OwnSand manages the device
 
 The owner has admin access to every product. For everyone else, including organization admins, the owner grants access to each product under **Settings** → **Permissions**.
 
-Nobody can read a saved credential. The console only shows when it was set.
-
 ## Invite a member
 
 In **Settings** → **Members**, a team owner or admin enters the person's email address and shares the invitation link. The recipient must sign in with that verified primary email address and accept within 7 days.
@@ -61,7 +59,7 @@ By default, a member can create any number of dev sessions. To set a limit, open
 
 SandRun records these actions:
 
-- changes to settings, GitHub installations and credentials
+- changes to settings and GitHub installations
 - changes to runner profiles
 - requests that a user canceled and runners that a user deleted
 - creating and revoking personal API keys

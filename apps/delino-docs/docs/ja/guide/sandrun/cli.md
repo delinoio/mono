@@ -4,7 +4,7 @@
 
 ## インストールと更新
 
-[Delino CLI のリリース](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)から、お使いのシステムに対応するファイルをダウンロードしてください。このファイルには [OwnSand コマンド](/ja/guide/ownsand/cli)も含まれています。
+[Delino CLI のリリース](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)から、お使いのシステムに対応するファイルをダウンロードしてください。このファイルには [OwnSand](/ja/guide/ownsand/cli)、[SandCrew](/ja/guide/sandcrew)、[SandFlow](/ja/guide/sandflow) のコマンドも含まれています。
 
 | システム | ファイル                                               |
 | -------- | ------------------------------------------------------ |
@@ -111,12 +111,13 @@ API キーを使用する場合は、そのキーを作成した組織を指定�
 
 ## その他のコマンド
 
-| コマンド                                   | 機能                                                                                                                                          |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `delino mcp [--pass-env <name>]`           | [MCP サーバー](/ja/guide/sandrun/mcp)を起動します。                                                                                           |
-| `delino sandrun org use <organization-id>` | デフォルトの組織を保存します。API キーを使用する場合、CLI は ID を検証せずに保存します。                                                      |
-| `delino sandrun version`                   | バージョンを表示します。                                                                                                                      |
-| `delino sandrun help`                      | すべてのコマンドを一覧表示します。個別のコマンドのフラグを確認するには、`delino sandrun session exec --help` のように `--help` を使用します。 |
+| コマンド                                            | 機能                                                                                                                                          |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `delino mcp [--service <name>] [--pass-env <name>]` | [MCP サーバー](/ja/guide/sandrun/mcp)を起動します。                                                                                           |
+| `delino mcp install claude-code\|codex\|opencode`   | 選択したクライアントに Delino MCP サーバーを登録します。                                                                                      |
+| `delino sandrun org use <organization-id>`          | デフォルトの組織を保存します。API キーを使用する場合、CLI は ID を検証せずに保存します。                                                      |
+| `delino sandrun version`                            | バージョンを表示します。                                                                                                                      |
+| `delino sandrun help`                               | すべてのコマンドを一覧表示します。個別のコマンドのフラグを確認するには、`delino sandrun session exec --help` のように `--help` を使用します。 |
 
 ## 環境変数
 

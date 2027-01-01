@@ -7,7 +7,7 @@ Uma execução corresponde a um turno de um agente: um prompt, os eventos do age
 Uma execução precisa de um agente, um prompt e um diretório de trabalho. No React, use [`useRun`](/pt-BR/guide/byoa/react-hooks#use-run). No terminal, use [`byoa run`](/pt-BR/guide/byoa/command-line#run-a-prompt).
 
 - O agente deve estar instalado, ter uma versão suficientemente recente e estar autenticado.
-- Em um aplicativo, o diretório de trabalho deve ser um caminho absoluto dentro de um diretório permitido pela [política](/pt-BR/guide/byoa/tauri#set-the-policy). O `byoa` resolve os links simbólicos antes de comparar os caminhos. A permissão de um diretório não se estende ao destino de um link que está nele. No Windows, as versões do `byoa` posteriores à 0.2.6 também resolvem junções.
+- Em um aplicativo, o diretório de trabalho deve ser um caminho absoluto dentro de um diretório permitido pela [política](/pt-BR/guide/byoa/tauri#set-the-policy). O `byoa` resolve os links simbólicos antes de comparar os caminhos. A permissão de um diretório não se estende ao destino de um link que está nele. No Windows, o `byoa` 0.3.0 e versões posteriores também resolvem junções.
 - O prompt não pode estar vazio.
 - O modelo é opcional. Se você não especificar um modelo, o agente usará o modelo padrão. Os nomes dos modelos são fornecidos pelo agente. Um nome desconhecido gera o erro `INVALID_REQUEST`.
 

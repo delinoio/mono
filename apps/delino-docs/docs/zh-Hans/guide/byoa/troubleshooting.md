@@ -30,7 +30,7 @@
 
 - **允许访问的目录不存在。** 此时 `byoa serve` 会立即退出，并显示 `permitted directory: the directory does not exist`。请创建该目录，或仅允许访问已存在的目录。
 - **允许访问的目录路径不是绝对路径。** 消息为 `permitted directory: the path is not absolute`。
-- **Windows 拒绝访问允许目录的路径。** `byoa` 0.2.6 之后的版本会检查 Windows 报告的最终路径。对于网络共享，Windows 账户可能需要对 UNC 路径的各级父文件夹拥有列出和读取权限。消息为 `permitted directory: Windows denied access while resolving the final directory path`。如果无法获得该权限，请直接共享该目录，并使用这个共享。
+- **Windows 拒绝访问允许目录的路径。** `byoa` 0.3.0 及更高版本会检查 Windows 报告的最终路径。对于网络共享，Windows 账户可能需要对 UNC 路径的各级父文件夹拥有列出和读取权限。消息为 `permitted directory: Windows denied access while resolving the final directory path`。如果无法获得该权限，请直接共享该目录，并使用这个共享。
 - **缺少权限。** 将 `byoa:default` 添加到窗口的能力配置中。检查能力配置中的窗口标签。
 - **未注册插件。** 将 `tauri_plugin_byoa::init` 添加到构建器中。
 - **可执行文件适用于其他平台。** 检查[目标平台对应的文件](/zh-Hans/guide/byoa/distribution#files)。
@@ -85,7 +85,7 @@
 | `LOGIN_REQUIRED`           | 智能体未登录或登录已过期。                                                                                                           | 重新登录。                                                                                       |
 | `LOGIN_FAILED`             | 供应商拒绝了登录请求，或用户未在规定时间内完成登录。                                                                                 | 重试。如果再次失败，请直接使用智能体登录以查看其消息。                                           |
 | `USAGE_LIMIT_REACHED`      | 套餐或 API 账号的可用额度已用完。                                                                                                    | 如果设置了 `retryTime`，请等到该时间再试，或使用其他智能体。                                     |
-| `DIRECTORY_NOT_ALLOWED`    | 策略不允许访问工作目录。符号链接可能指向其他目录。在 `byoa` 0.2.6 之后的版本中，位于允许目录之外的不存在的目录或文件也会返回此代码。 | 使用 `allow_directory` 允许访问该目录，然后建立新连接。                                          |
+| `DIRECTORY_NOT_ALLOWED`    | 策略不允许访问工作目录。符号链接可能指向其他目录。在 `byoa` 0.3.0 及更高版本中，位于允许目录之外的不存在的目录或文件也会返回此代码。 | 使用 `allow_directory` 允许访问该目录，然后建立新连接。                                          |
 | `AUTO_APPROVE_NOT_ALLOWED` | 策略不允许自动批准。                                                                                                                 | 启动运行时不启用自动批准，或调用 `allow_auto_approve()`。                                        |
 | `AGENT_FAILED`             | 智能体进程运行失败、已退出或发送了 `byoa` 无法读取的数据。                                                                           | 请参阅[智能体运行失败](#agent-failed)。                                                          |
 

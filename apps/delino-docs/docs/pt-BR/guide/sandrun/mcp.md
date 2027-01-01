@@ -4,6 +4,8 @@ A CLI do Delino inclui um servidor do Model Context Protocol (MCP). Com ele, um 
 
 `delino mcp` é executado como um processo local do agente e usa a entrada e a saída padrão. Ele não abre nenhuma porta de rede.
 
+As sessões de desenvolvimento do SandRun continuam com suporte para compatibilidade. Para novos fluxos de trabalho de desenvolvimento, use diretamente [sandboxes do OwnSand](/pt-BR/guide/ownsand/sandboxes), [sessões do SandCrew](/pt-BR/guide/sandcrew) ou [fluxos de trabalho do SandFlow](/pt-BR/guide/sandflow).
+
 Substitua as entradas antigas dos servidores por uma única entrada `delino`. Use `--service gateway`, `--service ownsand`, `--service sandcrew`, `--service sandflow` ou `--service sandrun` para restringir o acesso. Por padrão, o gateway é somente leitura e cada serviço Sand é ativado quando você seleciona uma organização.
 
 O cliente mostra duas ferramentas. Passe uma função JavaScript como `code` para `search` para encontrar operações ou para `execute` para chamá-las. Cada script é executado em um novo ambiente isolado. Envie separadamente as alterações que exigem aprovação.
@@ -92,8 +94,11 @@ No Windows, use o caminho completo para `delino.exe` se o agente não encontrar 
 | Opção               | Efeito                                                                                                                                                                                                             |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `--org <id>`        | ID da organização para os serviços Sand selecionados. Sem ele, cada serviço usa sua própria variável de organização (`OWNSAND_ORG`, `SANDCREW_ORG`, `SANDFLOW_ORG` ou `SANDRUN_ORG`) e depois a organização salva. |
+| `--service <name>`  | Restringe o servidor a serviços específicos (`gateway`, `ownsand`, `sandcrew`, `sandflow` ou `sandrun`). Você pode repetir a opção.                                                                                |
 | `--pass-env <name>` | Passa uma variável de ambiente do servidor para cada comando em uma sessão do SandRun. Você pode usar a opção mais de uma vez.                                                                                     |
 | `--verbose`         | Grava mais logs na saída de erro padrão.                                                                                                                                                                           |
+
+Para registrar o servidor automaticamente em um cliente compatível, execute `delino mcp install claude-code`, `delino mcp install codex` ou `delino mcp install opencode`.
 
 Use `--pass-env` para passar segredos necessários à compilação, por exemplo, `--pass-env NPM_TOKEN`. A variável também precisa estar no ambiente do servidor, portanto, adicione-a a `env` ou `env_vars` na configuração. O agente não pode selecionar outras variáveis, e os resultados das ferramentas não contêm o valor. No entanto, se um comando exibir o valor, o agente o verá.
 
