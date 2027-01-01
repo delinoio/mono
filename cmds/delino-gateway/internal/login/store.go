@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -100,8 +101,8 @@ type record struct {
 	// change or delete a newer secret.
 	Generation string  `json:",omitempty"`
 	Secret     *Secret `json:",omitempty"`
-	// AbandonedGenerations names writes that fell back to the file and may
-	// still leave entries in the keychain.
+	// AbandonedGenerations names failed writes and replaced entries that
+	// may still be in the keychain.
 	AbandonedGenerations []string `json:",omitempty"`
 }
 
@@ -310,25 +311,22 @@ func deleteKeychain(account string, wait time.Duration) error {
 	return err
 }
 
-func (r *record) cleanAbandonedKeychainEntries() (failed bool) {
+func (r record) cleanAbandonedKeychainEntries(pending []string, budget time.Duration) (remaining []string, failed bool) {
 	// Share the wait limit across all entries so a locked keychain cannot
 	// make the caller wait another full interval for each saved generation.
-	deadline := time.Now().Add(keychainWait)
-	pending := r.AbandonedGenerations
-	r.AbandonedGenerations = nil
+	deadline := time.Now().Add(budget)
 	for i, generation := range pending {
 		wait := time.Until(deadline)
 		if wait <= 0 {
-			r.AbandonedGenerations = append(r.AbandonedGenerations, pending[i:]...)
-			return true
+			return append(remaining, pending[i:]...), true
 		}
 		if err := deleteKeychain(r.accountFor(generation), wait); err != nil {
 			// The write can still arrive after a deletion reports an absent entry.
-			r.AbandonedGenerations = append(r.AbandonedGenerations, generation)
+			remaining = append(remaining, generation)
 			failed = failed || !errors.Is(err, keyring.ErrNotFound)
 		}
 	}
-	return failed
+	return remaining, failed
 }
 
 func (r record) secretStorage() Storage {
@@ -364,36 +362,69 @@ func (r record) checkSecret(secret Secret, bindingMatches bool) savedSecret {
 	}
 }
 
+type loginWrite uint8
+
+const (
+	explicitSave loginWrite = iota
+	tokenRefresh
+
+	// A refresh holds the index lock after the exchange. Give cleanup of
+	// entries from that refresh a short wait and leave older entries for an
+	// explicit save or logout.
+	refreshCleanupWait = time.Second
+)
+
 // put stores one login and its secret. The caller holds the lock. It prefers
 // the given storage and falls back to the file when the keychain refuses.
-func (s *Store) put(x index, l Login, secret Secret, storage Storage) (Storage, error) {
+func (s *Store) put(x index, l Login, secret Secret, storage Storage, reason loginWrite) (Storage, error) {
 	key := l.key()
 	previous, exists := x.Logins[key]
-	r := record{Login: l, Storage: storage, AbandonedGenerations: previous.AbandonedGenerations}
+	r := record{Login: l, Storage: storage}
+	var generation string
+	var abandoned []string
 	if storage == Keychain {
-		r.Generation = rand.Text()
+		generation = rand.Text()
+		r.Generation = generation
 		payload := keychainPayload{Secret: secret, LogtoEndpoint: l.LogtoEndpoint, LogtoAppID: l.LogtoAppID}
-		if setKeychain(r.account(), payload) != nil {
+		if err := setKeychain(r.account(), payload); err != nil {
 			// The keychain can store the entry even when Set returns an error.
-			r.AbandonedGenerations = append([]string{r.Generation}, r.AbandonedGenerations...)
+			if errors.Is(err, keyring.ErrSetDataTooBig) {
+				// go-keyring reports this error before it attempts a write.
+				generation = ""
+			} else {
+				abandoned = append(abandoned, generation)
+			}
 			r.Storage, r.Generation = File, ""
 		}
 	}
-	r.cleanAbandonedKeychainEntries()
+	if exists && previous.secretStorage() == Keychain {
+		abandoned = append(abandoned, previous.Generation)
+	}
+	newlyAbandoned := len(abandoned)
+	r.AbandonedGenerations = append(abandoned, previous.AbandonedGenerations...)
 	if r.Storage == File {
 		r.Secret = &secret
 	}
+	// Persist the new login and pending entries before deleting anything from
+	// the previous login. Cleanup can block even after a refresh token rotates.
 	x.Logins[key] = r
 	if err := s.write(x); err != nil {
-		if r.Storage == Keychain {
-			_ = deleteKeychain(r.account(), keychainWait)
+		if generation != "" {
+			_ = deleteKeychain(r.accountFor(generation), keychainWait)
 		}
 		return "", err
 	}
-	if exists && previous.secretStorage() == Keychain {
-		// The old keychain entry is unreachable now. It must not outlive the
-		// login, but a locked keychain cannot stop the new one.
-		_ = deleteKeychain(previous.account(), keychainWait)
+	count, budget := newlyAbandoned, min(refreshCleanupWait, keychainWait)
+	if reason == explicitSave {
+		count, budget = len(r.AbandonedGenerations), keychainWait
+	}
+	remaining, _ := r.cleanAbandonedKeychainEntries(r.AbandonedGenerations[:count], budget)
+	if len(remaining) < count {
+		r.AbandonedGenerations = append(remaining, r.AbandonedGenerations[count:]...)
+		x.Logins[key] = r
+		if err := s.write(x); err != nil {
+			slog.Warn("could not update the saved keychain cleanup state", "path", s.Path())
+		}
 	}
 	return r.Storage, nil
 }
@@ -421,7 +452,7 @@ func (s *Store) Save(ctx context.Context, l Login, secret Secret) (Storage, erro
 	if l.Kind == Installation {
 		x.Default = l.URL
 	}
-	return s.put(x, l, secret, s.storage)
+	return s.put(x, l, secret, s.storage, explicitSave)
 }
 
 // Removal reports what Remove did with one saved login.
@@ -432,7 +463,7 @@ type Removal struct {
 	Revoked bool
 	// RefreshBlocked means the saved refresh token's destination could not be verified.
 	RefreshBlocked bool
-	// KeychainCleanupFailed means an entry from a failed keychain write could not be deleted.
+	// KeychainCleanupFailed means the keychain could not clean up an abandoned entry.
 	KeychainCleanupFailed bool
 }
 
@@ -469,7 +500,7 @@ func (s *Store) Remove(ctx context.Context, kind Kind, url string, revoke func(c
 			return removed, errors.New("cannot delete the login from the OS keychain. Unlock it and try again")
 		}
 	}
-	removed.KeychainCleanupFailed = r.cleanAbandonedKeychainEntries()
+	_, removed.KeychainCleanupFailed = r.cleanAbandonedKeychainEntries(r.AbandonedGenerations, keychainWait)
 	delete(x.Logins, r.key())
 	if x.Default == r.URL && kind == Installation {
 		x.Default = ""

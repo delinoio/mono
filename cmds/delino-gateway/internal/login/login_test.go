@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -228,6 +229,65 @@ func TestRefusedKeychainWrite(t *testing.T) { //nolint:paralleltest // Not paral
 	}
 }
 
+func TestFallbackIsSavedBeforeCleanup(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the keychain calls.
+	s := setup(t, Keychain)
+	l := Login{Kind: Installation, URL: server}
+	keychainSet = func(_, _, _ string) error { return errors.New("write failed") }
+	keychainDelete = func(_, account string) error {
+		x, err := s.read()
+		r := x.Logins[l.key()]
+		if err != nil || r.secretStorage() != File || len(r.AbandonedGenerations) != 1 || r.accountFor(r.AbandonedGenerations[0]) != account {
+			t.Errorf("fallback was not saved with the abandoned entry before cleanup: %v", err)
+		}
+		return keyring.ErrNotFound
+	}
+	t.Cleanup(func() { keychainSet, keychainDelete = keyring.Set, keyring.Delete })
+	if got := save(t, s, l, Secret{Token: "saved"}); got != File {
+		t.Fatalf("fallback stored login in %s", got)
+	}
+}
+
+func TestOversizedKeychainWriteNeedsNoCleanup(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the keychain calls.
+	s := setup(t, Keychain)
+	l := Login{Kind: Installation, URL: server}
+	keychainSet = func(_, _, _ string) error { return keyring.ErrSetDataTooBig }
+	keychainDelete = func(_, _ string) error {
+		t.Error("the keychain refused the entry before writing it")
+		return keyring.ErrNotFound
+	}
+	t.Cleanup(func() { keychainSet, keychainDelete = keyring.Set, keyring.Delete })
+	if got := save(t, s, l, Secret{Token: "saved"}); got != File {
+		t.Fatalf("fallback stored login in %s", got)
+	}
+	x, err := s.read()
+	if err != nil || len(x.Logins[l.key()].AbandonedGenerations) != 0 {
+		t.Fatalf("the fallback recorded a write the keychain never attempted: %v", err)
+	}
+}
+
+func TestLogoutRetriesDeleteOfReplacedKeychainEntry(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the keychain calls.
+	s := setup(t, Keychain)
+	l := Login{Kind: Installation, URL: server}
+	save(t, s, l, Secret{Token: "dgsa_old"})
+	old := keychainAccount(t, s, l)
+	keychainSet = func(_, _, _ string) error { return errors.New("write failed") }
+	keychainDelete = func(_, _ string) error { return errors.New("delete failed") }
+	t.Cleanup(func() { keychainSet, keychainDelete = keyring.Set, keyring.Delete })
+	if got := save(t, s, l, Secret{Token: "dgsa_new"}); got != File {
+		t.Fatalf("fallback stored login in %s", got)
+	}
+	keychainSet, keychainDelete = keyring.Set, keyring.Delete
+	removed, err := s.Remove(t.Context(), Installation, "", func(context.Context, Login, Secret) error {
+		return errors.New("the CLI cannot revoke a service token")
+	})
+	if err != nil || removed.KeychainCleanupFailed {
+		t.Fatalf("logout failed to clean up: %+v, %v", removed, err)
+	}
+	if _, err := keyring.Get(program, old); !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatalf("the previous keychain entry survived logout: %v", err)
+	}
+}
+
 func TestLateKeychainWriteIsDeleted(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the keychain calls and timeout.
 	s := setup(t, Keychain)
 	oldWait := keychainWait
@@ -319,6 +379,28 @@ func TestAbandonedKeychainWritesAreRetried(t *testing.T) { //nolint:paralleltest
 		if _, err := keyring.Get(program, account); !errors.Is(err, keyring.ErrNotFound) {
 			t.Fatalf("the keychain kept an entry for the removed login: %v", err)
 		}
+	}
+}
+
+func TestAbandonedKeychainCleanupSharesWait(t *testing.T) { //nolint:paralleltest // Not parallel: replaces keychainDelete.
+	r := record{Login: Login{Kind: Installation, URL: server}}
+	pending := []string{"blocked", "next"}
+	block := make(chan struct{})
+	keychainDelete = func(_, account string) error {
+		if account != r.accountFor(pending[0]) {
+			t.Error("another deletion started after the cleanup budget expired")
+			return nil
+		}
+		<-block
+		return nil
+	}
+	t.Cleanup(func() {
+		close(block)
+		keychainDelete = keyring.Delete
+	})
+	remaining, failed := r.cleanAbandonedKeychainEntries(pending, 30*time.Millisecond)
+	if !failed || !slices.Equal(remaining, pending) {
+		t.Fatal("cleanup did not retain all unconfirmed entries when it timed out")
 	}
 }
 
@@ -521,6 +603,28 @@ func TestCloudRefresh(t *testing.T) { //nolint:paralleltest // Not parallel: set
 	f.Close()
 	if _, err := Resolve(t.Context(), Request{Kind: Cloud}); err == nil || !strings.Contains(err.Error(), "try again") {
 		t.Fatalf("unreachable issuer: %v", err)
+	}
+}
+
+func TestFileRefreshDefersAbandonedKeychainCleanup(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the keychain calls.
+	s := setup(t, Keychain)
+	l, secret := newIssuer(t).login()
+	keychainSet = func(_, _, _ string) error { return errors.New("write failed") }
+	t.Cleanup(func() { keychainSet, keychainDelete = keyring.Set, keyring.Delete })
+	if got := save(t, s, l, secret); got != File {
+		t.Fatalf("fallback stored login in %s", got)
+	}
+	keychainDelete = func(_, _ string) error {
+		t.Error("a file-backed refresh tried to delete a keychain entry")
+		return errors.New("keychain unavailable")
+	}
+	if c := resolve(t, Request{Kind: Cloud}); c.Token != "access-1" {
+		t.Fatal("the refresh did not return the new access token")
+	}
+	x, err := s.read()
+	r := x.Logins[l.key()]
+	if err != nil || r.Secret == nil || r.Secret.RefreshToken != "refresh-1" || len(r.AbandonedGenerations) != 1 {
+		t.Fatalf("refresh did not persist the rotated login and the pending entry: %v", err)
 	}
 }
 
