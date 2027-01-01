@@ -10,6 +10,8 @@ import {
   SECOND_COLLIDING_TEMPLATE_ID,
   SNAPSHOT_COLLISION_FIXTURE,
   TEMPLATE_COLLISION_FIXTURE,
+  TEMPLATE_ROW_LAYOUT_FIXTURE,
+  TEMPLATE_ROW_LAYOUT_NAMES,
 } from "../../products/ownsand/e2e/snapshot-row-fixture.ts";
 
 const ACME = "0193a000-0000-7000-8000-000000000001";
@@ -71,8 +73,8 @@ const snapshotPage = test.extend<{
   },
 });
 
-function measureTemplateRow(browser: Browser, templateId: string) {
-  return browser.evaluate((id) => {
+function measureTemplateRow(browser: Browser, lookup: string) {
+  return browser.evaluate((text) => {
     const notFound = {
       found: false,
       documentFits: false,
@@ -80,21 +82,29 @@ function measureTemplateRow(browser: Browser, templateId: string) {
       codeFitsList: false,
       detailsFitRow: false,
       actionFitsRow: false,
+      detailsBesideAction: false,
     };
-    const list = document.querySelector('ul[aria-label="Templates"]');
+    const list = Array.from(document.querySelectorAll("ul.list")).find(
+      (candidate) => candidate.querySelector("li.template-row"),
+    );
     if (!list) return notFound;
     const rows = Array.from(list.children);
-    const row = rows.find((candidate) =>
-      Array.from(candidate.querySelectorAll("code")).some(
-        (code) => code.textContent === id,
-      ),
+    const row = rows.find(
+      (candidate) =>
+        candidate.querySelector(".list-title")?.textContent === text ||
+        Array.from(candidate.querySelectorAll("code")).some(
+          (code) => code.textContent === text,
+        ),
     );
     if (!row) return notFound;
     const details = row.querySelector<HTMLElement>(".list-main")!;
     const action = row.querySelector<HTMLElement>("button")!;
-    const code = Array.from(row.querySelectorAll("code")).find(
-      (candidate) => candidate.textContent === id,
-    )!;
+    const matchedCode = Array.from(row.querySelectorAll("code")).find(
+      (candidate) => candidate.textContent === text,
+    );
+    const codes = matchedCode
+      ? [matchedCode]
+      : Array.from(row.querySelectorAll("code"));
     const detailBox = details.getBoundingClientRect();
     const actionBox = action.getBoundingClientRect();
     const rowBox = row.getBoundingClientRect();
@@ -107,14 +117,16 @@ function measureTemplateRow(browser: Browser, templateId: string) {
       inner.bottom <= outer.bottom + 0.5;
     const textRange = document.createRange();
     textRange.selectNodeContents(details);
-    const codeRange = document.createRange();
-    codeRange.selectNodeContents(code);
     const textRects = Array.from(textRange.getClientRects()).filter(
       (box) => box.width > 0,
     );
-    const codeRects = Array.from(codeRange.getClientRects()).filter(
-      (box) => box.width > 0,
-    );
+    const codeRects = codes.flatMap((code) => {
+      const codeRange = document.createRange();
+      codeRange.selectNodeContents(code);
+      return Array.from(codeRange.getClientRects()).filter(
+        (box) => box.width > 0,
+      );
+    });
     return {
       found: true,
       documentFits: doc.scrollWidth === doc.clientWidth,
@@ -124,8 +136,12 @@ function measureTemplateRow(browser: Browser, templateId: string) {
         isInside(detailBox, rowBox) &&
         textRects.every((box) => isInside(box, detailBox)),
       actionFitsRow: isInside(actionBox, rowBox),
+      detailsBesideAction:
+        detailBox.right <= actionBox.left &&
+        detailBox.top < actionBox.bottom &&
+        actionBox.top < detailBox.bottom,
     };
-  }, templateId);
+  }, lookup);
 }
 
 function measureSnapshotRow(browser: Browser, id = "0193a000…00b1") {
@@ -196,7 +212,7 @@ describe("snapshot row layout", () => {
         );
         await expect(row.getByRole("button")).toHaveCount(ACTION_NAMES.length);
 
-        for (const width of [320, 360, 390]) {
+        for (const width of [320, 360, 390, 760]) {
           await browser.setViewport({ width, height: 844 });
           await waitForCompactTopBar(browser);
           const metrics = await measureSnapshotRow(browser);
@@ -291,6 +307,67 @@ function waitForVisibleConfirmation(browser: Browser) {
     )
     .toBe("1");
 }
+
+describe("template row layout", () => {
+  for (const { language, templatesTab, templatesList } of [
+    {
+      language: "en",
+      templatesTab: /^Templates \(/,
+      templatesList: "Templates",
+    },
+    {
+      language: "de",
+      templatesTab: /^Vorlagen \(/,
+      templatesList: "Vorlagen",
+    },
+  ] as const) {
+    snapshotPage(
+      `keeps template details and Delete beside each other at all widths in ${language}`,
+      async ({ app, browser, screen }) => {
+        await browser.setViewport({ width: 320, height: 844 });
+        await app.open("/");
+        await browser.evaluate(
+          ({ fixture, lang }) => {
+            sessionStorage.setItem(fixture, "true");
+            localStorage.setItem(
+              "delino.language.selection",
+              JSON.stringify({ lang, generation: 1 }),
+            );
+            return true;
+          },
+          { fixture: TEMPLATE_ROW_LAYOUT_FIXTURE, lang: language },
+        );
+        await app.open("/orgs/acme/ownsand/snapshots");
+        await screen.getByRole("radio", templatesTab).tap();
+        const rows = screen
+          .getByRole("list", templatesList)
+          .getByRole("listitem");
+        await expect(rows).toHaveCount(2);
+        for (const width of [320, 360, 760, 761]) {
+          await browser.setViewport({ width, height: 844 });
+          if (width <= 760) await waitForCompactTopBar(browser);
+          for (const name of TEMPLATE_ROW_LAYOUT_NAMES) {
+            const row = rows.filter({ hasText: name });
+            await expect(row).toBeVisible();
+            const metrics = await measureTemplateRow(browser, name);
+            expect(
+              metrics,
+              `Template row ${name} at ${width} px in ${language}`,
+            ).toEqual({
+              found: true,
+              documentFits: true,
+              codeFitsDetails: true,
+              codeFitsList: true,
+              detailsFitRow: true,
+              actionFitsRow: true,
+              detailsBesideAction: true,
+            });
+          }
+        }
+      },
+    );
+  }
+});
 
 describe("template IDs with the same abbreviation", () => {
   snapshotPage(

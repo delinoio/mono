@@ -13,3 +13,9 @@ export const COLLIDING_TEMPLATE_NAMES = [
   "Example Name",
   "Example  Name",
 ] as const;
+export const TEMPLATE_ROW_LAYOUT_FIXTURE = "ownsand-e2e-template-row-layout";
+export const TEMPLATE_ROW_LAYOUT_NAMES = ["Base", "W".repeat(100)] as const;
+export const TEMPLATE_ROW_LAYOUT_IDS = [
+  "01999aaa-bbbb-7ccc-8ddd-000000230000",
+  "01999aaa-bbbb-7ccc-8ddd-000000240000",
+] as const;

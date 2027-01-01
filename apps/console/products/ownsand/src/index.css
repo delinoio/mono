@@ -1046,7 +1046,6 @@ h2[tabindex="-1"]:focus {
   }
 
   .list-row {
-    flex-wrap: wrap;
     gap: 12px;
     padding: 12px 16px;
   }

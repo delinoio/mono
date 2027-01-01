@@ -98,6 +98,9 @@ import {
   SECOND_COLLIDING_TEMPLATE_ID,
   SNAPSHOT_COLLISION_FIXTURE,
   TEMPLATE_COLLISION_FIXTURE,
+  TEMPLATE_ROW_LAYOUT_FIXTURE,
+  TEMPLATE_ROW_LAYOUT_IDS,
+  TEMPLATE_ROW_LAYOUT_NAMES,
 } from "./snapshot-row-fixture.ts";
 
 const lists = {
@@ -627,6 +630,8 @@ export function createMockTransport(): Transport {
     sessionStorage.getItem(SNAPSHOT_COLLISION_FIXTURE) === "true";
   const templateCollision =
     sessionStorage.getItem(TEMPLATE_COLLISION_FIXTURE) === "true";
+  const templateRowLayout =
+    sessionStorage.getItem(TEMPLATE_ROW_LAYOUT_FIXTURE) === "true";
   // Seed enough rows to split the selected list across two pages.
   const mock = browserSandboxTransitionMock(
     createBaseMock({
@@ -689,7 +694,18 @@ export function createMockTransport(): Transport {
               name: COLLIDING_TEMPLATE_NAMES[1],
             },
           ]
-        : undefined,
+        : templateRowLayout
+          ? [
+              {
+                templateId: TEMPLATE_ROW_LAYOUT_IDS[0],
+                name: TEMPLATE_ROW_LAYOUT_NAMES[0],
+              },
+              {
+                templateId: TEMPLATE_ROW_LAYOUT_IDS[1],
+                name: TEMPLATE_ROW_LAYOUT_NAMES[1],
+              },
+            ]
+          : undefined,
       linkableBillingAccounts: pageBilling
         ? Array.from({ length: 201 }, (_, i) => {
             const index = 201 - i;
