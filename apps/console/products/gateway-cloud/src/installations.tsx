@@ -145,6 +145,22 @@ export function InstallationsPage({
     waiting: DialogEntry[];
   }>({ waiting: [] });
   const nextDialogKey = useRef(0);
+  // A revocation stays pending after its dialog closes, so that reopening
+  // the installation cannot send a second revocation before the first settles.
+  const revokingRef = useRef(new Set<string>());
+  const [revoking, setRevoking] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  function beginRevocation(installationId: string): boolean {
+    if (revokingRef.current.has(installationId)) return false;
+    revokingRef.current.add(installationId);
+    setRevoking(new Set(revokingRef.current));
+    return true;
+  }
+  function endRevocation(installationId: string) {
+    if (!revokingRef.current.delete(installationId)) return;
+    setRevoking(new Set(revokingRef.current));
+  }
   function refresh() {
     refreshDirectory();
     void refetch({ cancelRefetch: false });
@@ -300,6 +316,9 @@ export function InstallationsPage({
           key={currentDialog.key}
           state={dialogState}
           apiOrigin={apiOrigin}
+          revoking={revoking}
+          beginRevocation={beginRevocation}
+          endRevocation={endRevocation}
           onShowCredentials={(credentials) =>
             showCredentials(currentDialog.key, credentials)
           }
@@ -395,12 +414,18 @@ function dialogTitle(state: DialogState, t: Translate): string {
 function InstallationDialog({
   state,
   apiOrigin,
+  revoking,
+  beginRevocation,
+  endRevocation,
   onShowCredentials,
   onClose,
   onChanged,
 }: {
   state: DialogState;
   apiOrigin: string;
+  revoking: ReadonlySet<string>;
+  beginRevocation: (installationId: string) => boolean;
+  endRevocation: (installationId: string) => void;
   onShowCredentials: (credentials: InstallationCredentials) => void;
   onClose: () => void;
   onChanged: () => void;
@@ -485,24 +510,32 @@ function InstallationDialog({
             <Confirm>{t("cloud.rotateConfirm")}</Confirm>
           </DialogForm>
         );
-      case DialogKind.Revoke:
+      case DialogKind.Revoke: {
+        const installationId = state.installation.installationId;
         return (
           <DialogForm
             submit={t("cloud.revokeInstallation")}
             danger
             help={t("cloud.revokeHelp")}
+            pending={revoking.has(installationId)}
             onCancel={close}
             onSubmit={async () => {
-              await client.revokeInstallation({
-                installationId: state.installation.installationId,
-              });
-              onChanged();
-              close();
+              if (!beginRevocation(installationId)) return;
+              try {
+                await client.revokeInstallation({ installationId });
+                onChanged();
+                close();
+              } finally {
+                endRevocation(installationId);
+              }
             }}
           >
-            <Confirm>{t("cloud.revokeConfirm")}</Confirm>
+            {(pending) => (
+              <Confirm disabled={pending}>{t("cloud.revokeConfirm")}</Confirm>
+            )}
           </DialogForm>
         );
+      }
       case DialogKind.Publish:
         return (
           <PublishPolicy
@@ -583,6 +616,7 @@ function DialogForm({
   danger = false,
   help,
   disabled = false,
+  pending: targetPending = false,
   onSubmit,
   onCancel,
   children,
@@ -591,25 +625,28 @@ function DialogForm({
   danger?: boolean;
   help: string;
   disabled?: boolean;
+  /** True while a request for this form's target is still pending. */
+  pending?: boolean;
   onSubmit: (form: FormData) => Promise<void>;
   onCancel: () => void;
   children: ReactNode | ((pending: boolean) => ReactNode);
 }) {
   const { t } = useI18n();
-  const [pending, setPending] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const pending = submitting || targetPending;
   // Keep the error, not its text, so that the text follows the language menu.
   const [problem, setProblem] = useState<unknown>();
   async function handle(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
-    setPending(true);
+    setSubmitting(true);
     setProblem(undefined);
     try {
       await onSubmit(new FormData(event.currentTarget));
     } catch (error) {
       setProblem(error);
     } finally {
-      setPending(false);
+      setSubmitting(false);
     }
   }
   return (

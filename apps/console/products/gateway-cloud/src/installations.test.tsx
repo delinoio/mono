@@ -678,6 +678,60 @@ test("rotation and revocation act on the selected installation", async () => {
   ).toBeTruthy();
 });
 
+test("a pending revocation stays pending across a dialog close and reopen", async () => {
+  const revocations: (() => void)[] = [];
+  let lists = 0;
+  open({
+    listInstallations: () => {
+      lists += 1;
+      if (lists > 1) throw new ConnectError("list failed", Code.Internal);
+      return { installations: [installation()] };
+    },
+    revokeInstallation: () =>
+      new Promise((resolve) => {
+        revocations.push(() => resolve({}));
+      }),
+  });
+  await screen.findByText("Serving");
+
+  click("Revoke edge-seoul");
+  // Submitting without confirmation sends nothing.
+  click("Revoke installation");
+  expect(revocations).toHaveLength(0);
+  fireEvent.click(screen.getByLabelText(/Permanently revoke/));
+  click("Revoke installation");
+  await waitFor(() => expect(revocations).toHaveLength(1));
+
+  // happy-dom does not close a modal dialog on Escape. Calling close fires
+  // the same close event that the browser sends after Escape.
+  await act(async () => {
+    screen.getByRole<HTMLDialogElement>("dialog").close();
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  click("Revoke edge-seoul");
+  const confirmation =
+    screen.getByLabelText<HTMLInputElement>(/Permanently revoke/);
+  const submit = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Revoke installation",
+  });
+  expect(confirmation.disabled).toBe(true);
+  expect(submit.disabled).toBe(true);
+  fireEvent.click(confirmation);
+  click("Revoke installation");
+  expect(revocations).toHaveLength(1);
+
+  await act(async () => {
+    for (const resolve of revocations) resolve();
+  });
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Could not verify",
+  );
+  await waitFor(() => expect(submit.disabled).toBe(false));
+  expect(revocations).toHaveLength(1);
+  expect(screen.getByText("Serving")).toBeTruthy();
+});
+
 test("details identify each UTC usage hour across daylight saving and calendar years", async () => {
   open({
     getInstallation: () => ({
