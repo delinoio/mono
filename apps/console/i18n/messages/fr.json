@@ -68,7 +68,7 @@
   "slugDescription": "Utilisé dans les URL : console.delino.io{path}. Utilisez de 3 à 63 caractères : lettres minuscules, chiffres ou traits d’union.",
   "namePlaceholder": "Studio",
   "slugPlaceholder": "studio",
-  "slugReserved": "Les URL qui commencent par « personal- » sont réservées. Choisissez une autre URL.",
+  "slugReserved": "Cette URL est réservée. Choisissez une autre URL.",
   "nameBlank": "Le nom de l’organisation ne peut pas être vide.",
   "slugTaken": "L’URL « {slug} » est déjà utilisée. Choisissez une autre URL.",
   "createdOn": "Créée le {date}",

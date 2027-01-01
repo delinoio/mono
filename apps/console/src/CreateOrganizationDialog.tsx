@@ -28,6 +28,25 @@ function slugify(value: string): string {
   );
 }
 
+// Keep in sync with validTeamSlug in servers/accounts-api/internal/api/organization.go.
+const reservedTeamSlugs: Readonly<Record<string, true>> = {
+  callback: true,
+  invite: true,
+  settings: true,
+  products: true,
+  api: true,
+  assets: true,
+  new: true,
+};
+
+function isReservedSlug(slug: string): boolean {
+  const value = slug.trim();
+  // The Accounts API keeps this prefix for personal organizations and these
+  // names for application routes. A team name such as "Personal Team" or
+  // "Settings" fills the URL with one of them.
+  return value.startsWith("personal-") || reservedTeamSlugs[value] === true;
+}
+
 export interface CreateOrganizationDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -54,9 +73,7 @@ export function CreateOrganizationDialog({
   const [submittedSlug, setSubmittedSlug] = useState("");
   const slugTaken =
     error !== null && ConnectError.from(error).code === Code.AlreadyExists;
-  // The Accounts API keeps this prefix for personal organizations. A team name
-  // such as "Personal Team" fills the URL with it.
-  const slugReserved = slug.trim().startsWith("personal-");
+  const slugReserved = isReservedSlug(slug);
 
   useEffect(() => {
     if (!error) return;
