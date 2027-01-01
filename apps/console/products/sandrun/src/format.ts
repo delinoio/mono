@@ -254,11 +254,14 @@ const GUEST_OS_NAMES = {
   [GuestOs.WINDOWS]: "Windows",
 } as const satisfies Record<Exclude<GuestOs, GuestOs.UNSPECIFIED>, string>;
 
+/** The name of a guest OS, or undefined for UNSPECIFIED or an unknown value. */
+export function guestOsLabel(guestOs: GuestOs): string | undefined {
+  return guestOs === GuestOs.UNSPECIFIED ? undefined : GUEST_OS_NAMES[guestOs];
+}
+
 /** The name of a guest OS, or "Unknown" in the selected language. */
 export function guestOsName(guestOs: GuestOs, t: Translate): string {
-  return guestOs === GuestOs.UNSPECIFIED
-    ? t(UNKNOWN)
-    : (GUEST_OS_NAMES[guestOs] ?? t(UNKNOWN));
+  return guestOsLabel(guestOs) ?? t(UNKNOWN);
 }
 
 /** Request states counted as running in the console summaries. */

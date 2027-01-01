@@ -430,6 +430,7 @@
   "profiles.form.guestOsWindowsUnsupported": "Windows 러너 프로필은 아직 지원되지 않습니다. Linux 또는 macOS를 선택하세요.",
   "profiles.form.templateRequired": "이 게스트 OS용 OwnSand 템플릿의 ID를 입력하세요.",
   "profiles.form.templateInvalid": "템플릿 ID에 유효한 UUID v7을 입력하세요.",
+  "profiles.form.templateGuestOsMismatch": "상속된 {guestOs} 템플릿이 선택한 게스트 OS와 일치하지 않습니다. 기본 이미지를 선택하거나 선택한 게스트 OS용 템플릿 ID를 입력하세요.",
   "profiles.form.sourceRequired": "소스를 선택하세요.",
   "profiles.form.vcpuRequired": "vCPU를 1개 이상 입력하세요.",
   "profiles.form.vcpuRange": "vCPU 개수를 1~{max} 사이의 정수로 입력하세요.",

@@ -317,6 +317,12 @@ describe("Dev Sessions after profile rename", () => {
     await edit.getByLabel("Workspace path").tap();
     await browser.keyboard.press("ControlOrMeta+A");
     await browser.keyboard.type("/work");
+    await edit.getByRole("combobox", "Source").tap();
+    await screen
+      .getByRole("option", "OwnSand base image of the guest OS", {
+        exact: true,
+      })
+      .tap();
     await edit.getByRole("button", "Save changes").tap();
     await waitForDialogExit(browser);
     await expect(

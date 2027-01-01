@@ -92,6 +92,14 @@ h1[tabindex="-1"]:focus {
   outline: none;
 }
 
+/* The transcript and its rows are programmatic focus targets when a streamed
+   update removes the focused control inside them; they are not interactive,
+   so they draw no ring. */
+.chat[tabindex="-1"]:focus,
+.chat [data-chat-row][tabindex="-1"]:focus {
+  outline: none;
+}
+
 h2 {
   margin: 0 0 8px;
   font-size: 1.125rem;

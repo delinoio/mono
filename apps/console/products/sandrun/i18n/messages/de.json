@@ -430,6 +430,7 @@
   "profiles.form.guestOsWindowsUnsupported": "Windows-Runner-Profile werden noch nicht unterstützt. Wählen Sie Linux oder macOS.",
   "profiles.form.templateRequired": "Geben Sie die ID einer OwnSand-Vorlage für dieses Gastbetriebssystem ein.",
   "profiles.form.templateInvalid": "Geben Sie eine gültige UUID v7 für die Vorlagen-ID ein.",
+  "profiles.form.templateGuestOsMismatch": "Die übernommene Vorlage {guestOs} passt nicht zum ausgewählten Gastbetriebssystem. Wählen Sie ein Basis-Image oder geben Sie die ID einer Vorlage für das ausgewählte Gastbetriebssystem ein.",
   "profiles.form.sourceRequired": "Wählen Sie eine Quelle aus.",
   "profiles.form.vcpuRequired": "Geben Sie mindestens 1 vCPU an.",
   "profiles.form.vcpuRange": "Geben Sie eine ganze Zahl von 1 bis {max} für die Anzahl der vCPUs ein.",

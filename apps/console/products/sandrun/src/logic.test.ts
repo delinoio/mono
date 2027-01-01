@@ -84,9 +84,12 @@ import { type Localizer, type MessageKey, sourceLocalizer } from "./i18n.ts";
 import { parseRoute, RouteId, routePath } from "./router.tsx";
 
 /** The profile form errors in the source language. */
-function profileErrors(values: ProfileFormValues) {
+function profileErrors(
+  values: ProfileFormValues,
+  saved?: Pick<ProfileFormValues, "guestOs" | "sourceKind" | "templateId">,
+) {
   return localizeProfileErrors(
-    profileErrorDescriptors(values),
+    profileErrorDescriptors(values, false, saved),
     sourceLocalizer,
   );
 }
@@ -1702,6 +1705,62 @@ describe("runner profile form", () => {
         templateId: "not-a-uuid",
       }),
     ).toEqual({ templateId: expect.any(String) });
+  });
+
+  test("requires a matching source when a saved template profile changes guest OS", () => {
+    const saved = {
+      ...emptyProfileForm(),
+      name: "windows-dev",
+      workloadKind: WorkloadKind.DEV_SESSION,
+      workspacePath: "C:\\work",
+      guestOs: GuestOs.WINDOWS,
+      sourceKind: SourceKind.Template,
+      templateId: windowsTemplateId,
+    };
+    const migrated = {
+      ...saved,
+      guestOs: GuestOs.LINUX,
+      workspacePath: "/linux",
+    };
+    const mismatch = {
+      templateId: expect.stringContaining("inherited Windows template"),
+    };
+    expect(profileErrors(migrated, saved)).toEqual(mismatch);
+    // Case and surrounding whitespace do not change the template identity.
+    expect(
+      profileErrors(
+        { ...migrated, templateId: ` ${windowsTemplateId.toUpperCase()} ` },
+        saved,
+      ),
+    ).toEqual(mismatch);
+    // A template ID for the selected guest OS or a base image is accepted.
+    expect(
+      profileErrors(
+        {
+          ...migrated,
+          templateId: "0193a000-0000-7000-8000-0000000000cb",
+        },
+        saved,
+      ),
+    ).toEqual({});
+    expect(
+      profileErrors({ ...migrated, sourceKind: SourceKind.BaseImage }, saved),
+    ).toEqual({});
+    // Returning to the saved guest OS or leaving the saved template ID keeps
+    // only the regular field errors.
+    expect(profileErrors(saved, saved)).toEqual({
+      guestOs: expect.stringContaining("Windows runner profiles"),
+    });
+    const savedLinux = {
+      ...saved,
+      guestOs: GuestOs.LINUX,
+      workspacePath: "/work",
+    };
+    expect(
+      profileErrors({ ...savedLinux, guestOs: GuestOs.MACOS }, savedLinux),
+    ).toEqual({
+      templateId: expect.stringContaining("inherited Linux template"),
+    });
   });
 
   test("checks the profile name", () => {

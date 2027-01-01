@@ -430,6 +430,7 @@
   "profiles.form.guestOsWindowsUnsupported": "Aún no se admiten perfiles de ejecutor de Windows. Seleccione Linux o macOS.",
   "profiles.form.templateRequired": "Introduzca el ID de una plantilla de OwnSand para este sistema operativo invitado.",
   "profiles.form.templateInvalid": "Introduzca un UUID v7 válido para el ID de la plantilla.",
+  "profiles.form.templateGuestOsMismatch": "La plantilla {guestOs} heredada no coincide con el sistema operativo invitado seleccionado. Seleccione una imagen base o introduzca el ID de una plantilla para el sistema operativo invitado seleccionado.",
   "profiles.form.sourceRequired": "Seleccione un origen.",
   "profiles.form.vcpuRequired": "Introduzca al menos 1 vCPU.",
   "profiles.form.vcpuRange": "Introduzca un número entero de vCPU entre 1 y {max}.",

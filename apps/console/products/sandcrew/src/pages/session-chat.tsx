@@ -51,6 +51,7 @@ import { useAnswerRetryStore } from "../answer-retry.tsx";
 import { agentChoiceLabels } from "../agent-choice-labels.ts";
 import { invalidateServices, uuidV7 } from "../api.ts";
 import { ChatItemView } from "../components/chat-items.tsx";
+import { useRemovedControlFocus } from "../components/focus.ts";
 import {
   scheduledDeletionText,
   SessionStateBadge,
@@ -86,7 +87,9 @@ import {
 import { StreamStatus } from "../streams.ts";
 import {
   buildTranscript,
+  ChatItemKind,
   isTurnRunning,
+  type PermissionItem,
   type Transcript,
 } from "../transcript.ts";
 import {
@@ -210,6 +213,10 @@ function OwnerChat({ session }: { session: Session }) {
     ? PermissionMode.READ_ONLY
     : (transcriptPermissionMode ?? session.permissionMode);
   const canConfigure = !ended && !readOnly;
+  const pageRef = useRef<HTMLDivElement>(null);
+  // Keep the keyboard position when a streamed update removes the focused
+  // chat control, such as a permission option, Stop or a tool details trigger.
+  useRemovedControlFocus(pageRef);
   const composerRef = useRef<HTMLFormElement>(null);
   // The unsent text of the composer. The composer unmounts when the session
   // ends, and the restart field of the ended panel starts from this text, so
@@ -348,7 +355,7 @@ function OwnerChat({ session }: { session: Session }) {
   ) : undefined;
 
   return (
-    <div className="chat-page">
+    <div ref={pageRef} className="chat-page">
       {compact ? (
         <header
           className={
@@ -732,6 +739,37 @@ export function TranscriptView({
   const end = useRef<HTMLDivElement>(null);
   const chat = useRef<HTMLElement>(null);
   const count = transcript.items.length;
+  const [permissionAnnouncement, setPermissionAnnouncement] = useState<{
+    id: number;
+    text: string;
+  }>();
+  const announcedPermissions = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!loaded) {
+      announcedPermissions.current = null;
+      return;
+    }
+    const pending = transcript.items.filter(
+      (item): item is PermissionItem =>
+        item.kind === ChatItemKind.Permission && item.response === undefined,
+    );
+    if (announcedPermissions.current === null) {
+      // Requests in the stored history are already part of the transcript.
+      // Only a request that streams in after the history announces itself.
+      announcedPermissions.current = new Set(pending.map((item) => item.key));
+      return;
+    }
+    const announced = announcedPermissions.current;
+    const fresh = pending.filter((item) => !announced.has(item.key));
+    for (const item of pending) announced.add(item.key);
+    const latest = fresh.at(-1);
+    if (latest === undefined) return;
+    const subject = latest.toolTitle || t("chat.permission.aToolCall");
+    setPermissionAnnouncement((current) => ({
+      id: (current?.id ?? 0) + 1,
+      text: t("chat.permission.asks", { subject }),
+    }));
+  }, [loaded, t, transcript]);
   // True while the end of the transcript is in view. Content that is added
   // or that grows (streamed message chunks merge into one item) scrolls the
   // view only then, so a user who scrolled away keeps their position.
@@ -792,9 +830,25 @@ export function TranscriptView({
     // wrapper layout-neutral while the transcript is not loaded.
     <section
       ref={chat}
+      data-chat-transcript=""
+      tabIndex={-1}
       className={loaded ? "chat" : "chat-contents"}
       aria-label={loaded ? t("chat.transcript.label") : undefined}
     >
+      {/* Persistent polite status so a streamed permission request reaches
+          assistive technology without moving focus from the composer. */}
+      <div
+        className="dui-sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {permissionAnnouncement === undefined ? null : (
+          <span key={permissionAnnouncement.id}>
+            {permissionAnnouncement.text}
+          </span>
+        )}
+      </div>
       {loadError !== undefined && !loaded ? (
         <ErrorNotice
           title={t("chat.transcript.loadFailed")}

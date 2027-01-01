@@ -24,6 +24,7 @@ import {
   RunnerProfileSchema,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { isUuidV7 } from "sandrun-sdk";
+import { guestOsLabel } from "./format.ts";
 import type { Localizer, Translate } from "./i18n.ts";
 
 export const MINUTE_MS = 60_000;
@@ -527,6 +528,7 @@ export function recheckedTtlErrors(
 export function profileErrors(
   values: ProfileFormValues,
   warmCountDraftHasFraction = false,
+  saved?: Pick<ProfileFormValues, "guestOs" | "sourceKind" | "templateId">,
 ): ProfileErrors {
   const WHOLE_MILLISECONDS: ProfileError = ["profiles.form.wholeMilliseconds"];
   const errors: ProfileErrors = {};
@@ -562,6 +564,11 @@ export function profileErrors(
     } else if (!isUuidV7(templateId.toLowerCase())) {
       errors.templateId = ["profiles.form.templateInvalid"];
     }
+  }
+  const inheritedTemplate =
+    saved === undefined ? undefined : inheritedTemplateError(saved, values);
+  if (inheritedTemplate !== undefined && errors.templateId === undefined) {
+    errors.templateId = inheritedTemplate;
   }
   if (values.vcpuCount === null || values.vcpuCount <= 0) {
     errors.vcpuCount = ["profiles.form.vcpuRequired"];
@@ -705,6 +712,35 @@ function canonicalTemplateId(value: string): string {
   const trimmed = value.trim();
   const lowered = trimmed.toLowerCase();
   return isUuidV7(lowered) ? lowered : trimmed;
+}
+
+/**
+ * The error of a template that a saved profile inherited from another guest
+ * OS. A template belongs to one guest OS, so changing the guest OS while
+ * keeping the saved template ID produces an incompatible source.
+ */
+export function inheritedTemplateError(
+  saved: Pick<ProfileFormValues, "guestOs" | "sourceKind" | "templateId">,
+  values: Pick<ProfileFormValues, "guestOs" | "sourceKind" | "templateId">,
+): ProfileError | undefined {
+  if (
+    saved.sourceKind !== SourceKind.Template ||
+    values.sourceKind !== SourceKind.Template ||
+    values.guestOs === saved.guestOs ||
+    (values.guestOs !== GuestOs.LINUX && values.guestOs !== GuestOs.MACOS)
+  ) {
+    return undefined;
+  }
+  const savedTemplateId = canonicalTemplateId(saved.templateId);
+  if (
+    !isUuidV7(savedTemplateId) ||
+    canonicalTemplateId(values.templateId) !== savedTemplateId
+  ) {
+    return undefined;
+  }
+  const guestOs = guestOsLabel(saved.guestOs);
+  if (guestOs === undefined) return undefined;
+  return ["profiles.form.templateGuestOsMismatch", { guestOs }];
 }
 
 /** Builds the runner profile of a valid form. */

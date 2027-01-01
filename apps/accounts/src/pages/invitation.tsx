@@ -65,10 +65,8 @@ export function InvitationPage({ configured }: { configured: boolean }) {
   }, [auth.signInFailed]);
 
   useEffect(() => {
-    // An invitation link opened while the page is shown.
-    const onHash = () => {
-      const next = openInvitationFromAddress(window.location, window.history);
-      if (next === undefined) return;
+    const selectToken = (next: string) => {
+      pendingInvitation.clear();
       if (signingIn.current) {
         pendingInvitation.save(next);
       }
@@ -79,8 +77,36 @@ export function InvitationPage({ configured }: { configured: boolean }) {
       setAcceptError(undefined);
       setNeedsRecovery(false);
     };
+    // An invitation link opened while the page is shown. The Navigation API
+    // cancels a pushed fragment navigation before it adds a history entry, so
+    // reopening an invitation keeps the single invitation entry in browser
+    // history. The hashchange listener handles browsers without the Navigation
+    // API and fragment updates that do not push a history entry.
+    const onNavigate = (event: NavigateEvent) => {
+      if (
+        !event.cancelable ||
+        !event.hashChange ||
+        event.navigationType !== "push"
+      ) {
+        return;
+      }
+      const next = tokenFromFragment(new URL(event.destination.url).hash);
+      if (next === undefined) return;
+      event.preventDefault();
+      selectToken(next);
+    };
+    const onHash = () => {
+      const next = openInvitationFromAddress(window.location, window.history);
+      if (next === undefined) return;
+      selectToken(next);
+    };
+    const navigation: Navigation | undefined = window.navigation;
     window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    navigation?.addEventListener("navigate", onNavigate);
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      navigation?.removeEventListener("navigate", onNavigate);
+    };
   }, []);
 
   async function acceptInvitation(invitationToken: string) {
