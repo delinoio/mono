@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   asArray,
+  asRecord,
   BadgeTone,
   formatCompactTokens,
   formatPerMillionUSD,
@@ -44,6 +45,7 @@ export function AliasesPage({
   open,
 }: PageContext) {
   const aliasNamePrefix = useId();
+  const previewHeadingId = useId();
   const [filter, setFilter] = useState("");
 
   // Inline simulator & estimator state
@@ -67,6 +69,15 @@ export function AliasesPage({
   // of them starts a new generation, so a reply of an earlier one is dropped.
   const simGeneration = useRef(0);
   const shownSample = useRef(sampleInput);
+  const previewRef = useRef<HTMLElement>(null);
+
+  // Disabling the submitted action drops keyboard focus to the document body
+  // in a browser. Move focus to the decision preview so the pending state and
+  // the completed outcome reach assistive technology from the simulator panel.
+  useLayoutEffect(() => {
+    if (!simPending) return;
+    previewRef.current?.focus({ preventScroll: true });
+  }, [simPending]);
 
   useEffect(() => {
     if (shownSample.current === sampleInput) return;
@@ -138,6 +149,16 @@ export function AliasesPage({
       setSimPending(null);
     }
   }
+
+  const simStatus = simPending
+    ? t(simPending === "estimate" ? "aliases.estimating" : "aliases.running")
+    : simResult
+      ? simResult.method === "estimate"
+        ? t("aliases.costEstimateReady")
+        : String(asRecord(simResult.data).Denial ?? "") === "no_eligible_route"
+          ? t("aliases.noEligibleRoute")
+          : t("aliases.routingDecisionReady")
+      : "";
 
   function openEditAlias(row: Values) {
     open({
@@ -451,15 +472,24 @@ export function AliasesPage({
               </div>
             </article>
 
-            <article className="surface-card">
+            <article
+              ref={previewRef}
+              className="surface-card"
+              aria-labelledby={previewHeadingId}
+              aria-busy={simPending !== null}
+              tabIndex={-1}
+            >
               <div className="card-header">
-                <h2>{t("aliases.decisionPreview")}</h2>
+                <h2 id={previewHeadingId}>{t("aliases.decisionPreview")}</h2>
                 {simResult?.id && (
                   <Badge mono>
                     {t("aliases.requestId", { id: simResult.id })}
                   </Badge>
                 )}
               </div>
+              <p className="visually-hidden" role="status">
+                {simStatus}
+              </p>
               {simPending ? (
                 <EmptyState
                   title={t(
