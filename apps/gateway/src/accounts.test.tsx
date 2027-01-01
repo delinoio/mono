@@ -1122,6 +1122,37 @@ const stored = {
   Accounts: [],
 };
 
+function trackScroll() {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "scrollIntoView",
+  );
+  const scrolled: {
+    target: HTMLElement;
+    options?: ScrollIntoViewOptions;
+  }[] = [];
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    value: function (this: HTMLElement, options?: ScrollIntoViewOptions) {
+      scrolled.push({ target: this, options });
+    },
+  });
+  return {
+    scrolled,
+    restore() {
+      if (descriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "scrollIntoView",
+          descriptor,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+      }
+    },
+  };
+}
+
 test("a late pool does not open after a workspace change", async () => {
   openAccounts({
     "identity.list": {
@@ -1356,6 +1387,57 @@ test("a pool that disappeared is not recreated", async () => {
   );
   await screen.findByText("This pool no longer exists. Refresh the page.");
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a failed pool read during Edit pool reveals the alert from the final pool", async () => {
+  const pools = Array.from({ length: 24 }, (_, index) => ({
+    ...pool,
+    Name: `pool-${index + 1}`,
+  }));
+  const { calls, results } = openAccounts({
+    "account.usage": {
+      Accounts: pools.map(({ Name }) =>
+        account(`account-${Name}`, { Pools: [Name] }),
+      ),
+      Pools: pools,
+    },
+    "pool.list": pools.map(({ Name }) => ({
+      ...pool,
+      Name,
+      Members: [{ Key: `account-${Name}` }],
+      Accounts: [],
+    })),
+  });
+  const last = await screen.findByRole("button", {
+    name: `Edit pool ${pools[23].Name}`,
+  });
+  await waitFor(() => expect(sent(calls, "pool.list")).toHaveLength(1));
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  const tracking = trackScroll();
+  try {
+    results["pool.list"] = Response.json(
+      { code: "unavailable" },
+      { status: 503 },
+    );
+    // A browser activates the focused button with Enter by firing click.
+    last.focus();
+    expect(document.activeElement).toBe(last);
+    fireEvent.click(last);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "Could not verify the result. Check your connection and the current state before retrying.",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(alert);
+    expect(tracking.scrolled).toContainEqual({
+      target: alert,
+      options: { block: "nearest" },
+    });
+  } finally {
+    tracking.restore();
+  }
 });
 
 test("Refresh clears a missing-pool notice when the pool returns", async () => {

@@ -36,6 +36,23 @@ describe("Forced colors", () => {
     expectForcedColorsLast(css);
   });
 
+  test("draws an inside CanvasText outline around Buttons", () => {
+    const forced = forcedColorsStyles();
+    const rule = findRuleBlock(forced, ".dui-button") ?? "";
+    expect(effectiveValue(rule, "outline", OUTLINE_PARTS)).toBe(
+      "1px solid CanvasText",
+    );
+    expect(effectiveValue(rule, "outline-offset")).toBe("-1px");
+    // The default rule keeps no border; the focus-visible rule outranks the
+    // forced-colors outline and draws the 2px focus ring instead.
+    expect(effectiveValue(block(".dui-button"), "border", BORDER_PARTS)).toBe(
+      "0",
+    );
+    expect(block(".dui-button:focus-visible")).toContain(
+      "outline: 2px solid var(--dui-color-focus-ring);",
+    );
+  });
+
   test("draws the selected tab with Highlight and hides the idle ones", () => {
     const forced = forcedColorsStyles();
     expect(findRuleBlock(forced, ".dui-tabs-tab")).toContain(

@@ -357,6 +357,7 @@ export function PolicyForm({
   session,
   initial,
   pending,
+  blocked,
   statusFeedback,
   onTargetChange,
   onCancel,
@@ -365,6 +366,7 @@ export function PolicyForm({
   session: Session;
   initial?: Record<string, string>;
   pending: boolean;
+  blocked?: boolean;
   statusFeedback: React.ReactNode;
   onTargetChange: () => void;
   onCancel: () => void;
@@ -446,7 +448,7 @@ export function PolicyForm({
   // A replacement reads the stored policy again before it submits the request.
   // Freeze the shown target and fields until that request settles so that the
   // displayed values match the submitted fields.
-  const locked = pending || reading;
+  const locked = pending || reading || blocked;
   /** The object below the guided inputs: the stored one or the edited JSON. */
   function underInputs(object: PolicyObject): Values {
     if (!ready) return {};

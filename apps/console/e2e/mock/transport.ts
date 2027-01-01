@@ -25,6 +25,8 @@ import {
   EVENT_SPACING_KEY,
   eventSpacingFixture,
   fixtureFor,
+  MEMORY_KEY,
+  memoryFixture,
   RUN_PICKER_KEY,
   runFixture,
   runPickerFixture,
@@ -168,6 +170,24 @@ function createBackend(baseUrl: string) {
           listWorkflows: () => ({
             workflows,
           }),
+          listMemory: async () => {
+            if (sessionStorage.getItem(MEMORY_KEY) === "hold") {
+              await new Promise<void>((resolve) => {
+                window.addEventListener(
+                  `${MEMORY_KEY}-release`,
+                  () => resolve(),
+                  { once: true },
+                );
+                sessionStorage.setItem(`${MEMORY_KEY}-held`, "true");
+              });
+            }
+            return {
+              memories:
+                sessionStorage.getItem(MEMORY_KEY) === "loaded"
+                  ? memoryFixture()
+                  : [],
+            };
+          },
           listRunnerProfiles: () => ({ profiles: [] }),
           listRuns: () => ({ runs }),
           getRun: ({ runId }) => ({
