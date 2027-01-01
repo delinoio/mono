@@ -692,4 +692,61 @@ describe("createLogtoAccountClient", () => {
       });
     },
   );
+
+  test("getConnections labels linked accounts with available identity details", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/my-account")) {
+        return new Response(
+          JSON.stringify({
+            identities: {
+              github: { details: { name: "sampleName" } },
+              google: { details: { username: "sampleGoogle" } },
+              custom: { details: { username: "sampleCustom" } },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/my-account/mfa-verifications")) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const client = createLogtoAccountClient(
+      "https://auth.delino.test",
+      async () => "account-token",
+    );
+    const result = await client.getConnections();
+
+    expect(result).toEqual({
+      apiAvailable: true,
+      providers: [
+        {
+          target: "github",
+          name: "GitHub",
+          connected: true,
+          identityLabel: "sampleName",
+        },
+        {
+          target: "google",
+          name: "Google",
+          connected: true,
+          identityLabel: "sampleGoogle",
+        },
+        { target: "apple", name: "Apple", connected: false },
+        {
+          target: "custom",
+          name: "Custom",
+          connected: true,
+          identityLabel: "sampleCustom",
+        },
+      ],
+      otherSignInMethodCount: 0,
+    });
+  });
 });

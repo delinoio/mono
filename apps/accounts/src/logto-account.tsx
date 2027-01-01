@@ -762,11 +762,15 @@ export function createLogtoAccountClient(
             ? `@${linked.details.rawData.login}`
             : linked.details?.username;
           const parts = [handle, linked.details?.email].filter(Boolean);
+          const identityLabel =
+            parts.length > 0
+              ? parts.join(" · ")
+              : linked.details?.name || linked.userId || undefined;
           return {
             target: preset.target,
             name: preset.name,
             connected: true,
-            identityLabel: parts.length > 0 ? parts.join(" · ") : linked.userId,
+            identityLabel,
           };
         },
       );
@@ -777,7 +781,11 @@ export function createLogtoAccountClient(
           name: target.charAt(0).toUpperCase() + target.slice(1),
           connected: true,
           identityLabel:
-            linked.details?.email || linked.details?.name || linked.userId,
+            linked.details?.email ||
+            linked.details?.name ||
+            linked.details?.username ||
+            linked.userId ||
+            undefined,
         });
       }
       return { apiAvailable: true, providers, otherSignInMethodCount };
