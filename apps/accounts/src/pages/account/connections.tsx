@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { toast } from "delino-ui/toast";
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   ConfirmDialog,
   ErrorNotice,
@@ -50,6 +50,7 @@ function ProviderIcon({ target }: { target: string }) {
 }
 
 export function ConnectionsSection() {
+  const rowPrefix = useId();
   const client = useLogtoAccountClient();
   const queryClient = useQueryClient();
   const i18n = useI18n();
@@ -123,7 +124,9 @@ export function ConnectionsSection() {
               role="list"
               aria-label={t("account.connections.providersList")}
             >
-              {providers.map((provider) => {
+              {providers.map((provider, index) => {
+                const titleId = `${rowPrefix}-provider-${index}-name`;
+                const actionId = `${rowPrefix}-provider-${index}-action`;
                 const blockedLastMethod =
                   provider.connected && !canDisconnectAny;
                 return (
@@ -132,7 +135,9 @@ export function ConnectionsSection() {
                       <ProviderIcon target={provider.target} />
                       <div className="list-main">
                         <div className="list-title-row">
-                          <span className="list-title">{provider.name}</span>
+                          <span className="list-title" id={titleId}>
+                            {provider.name}
+                          </span>
                           <Badge
                             variant={
                               provider.connected
@@ -170,6 +175,8 @@ export function ConnectionsSection() {
                     <div className="list-actions">
                       {provider.connected ? (
                         <Button
+                          id={actionId}
+                          aria-labelledby={`${actionId} ${titleId}`}
                           variant={ButtonVariant.Secondary}
                           size={ButtonSize.Small}
                           disabled={blockedLastMethod}
@@ -179,6 +186,8 @@ export function ConnectionsSection() {
                         </Button>
                       ) : (
                         <Button
+                          id={actionId}
+                          aria-labelledby={`${actionId} ${titleId}`}
                           size={ButtonSize.Small}
                           onClick={openSecurityCenter}
                         >
