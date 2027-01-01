@@ -240,6 +240,7 @@
   "newSession.noSecrets": "등록된 세션 시크릿이 없습니다.",
   "newSession.addSecret": "내 설정에서 시크릿 추가",
   "newSession.start": "세션 시작",
+  "newSession.starting": "세션 시작 중…",
   "newSession.noProfile.title": "사용 가능한 러너 프로필이 없습니다",
   "newSession.noProfile.manager": "조직 설정에서 SandCrew 세션에 사용할 러너 프로필을 허용하세요.",
   "newSession.noProfile.goToSettings": "조직 설정으로 이동",

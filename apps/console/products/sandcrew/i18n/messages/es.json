@@ -240,6 +240,7 @@
   "newSession.noSecrets": "No tiene secretos de sesión.",
   "newSession.addSecret": "Añadir uno en su configuración",
   "newSession.start": "Iniciar la sesión",
+  "newSession.starting": "Iniciando la sesión…",
   "newSession.noProfile.title": "No hay ningún perfil de ejecutor disponible",
   "newSession.noProfile.manager": "Autorice un perfil de ejecutor para las sesiones de SandCrew en la configuración de la organización.",
   "newSession.noProfile.goToSettings": "Ir a la configuración de la organización",

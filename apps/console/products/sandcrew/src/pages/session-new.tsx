@@ -132,6 +132,7 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     create.error !== undefined && create.variables?.vendor === vendor
       ? create.error
       : undefined;
+  const pending = create.isPending;
 
   const selectable = (profiles.data ?? []).filter(
     (p) => p.allowed && p.selectable,
@@ -610,17 +611,28 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
               {incompleteReplyVendor === vendor ? (
                 <IncompleteSessionReplyNotice />
               ) : null}
+              <div
+                className="dui-sr-only"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+              >
+                {pending ? t("newSession.starting") : null}
+              </div>
               <div className="form-actions">
                 <Button
                   type="submit"
                   disabled={
-                    create.isPending ||
+                    pending ||
                     restoring ||
                     !hasCredential ||
                     selectedProfile === undefined
                   }
+                  focusableWhenDisabled={pending}
+                  aria-busy={pending ? "true" : undefined}
+                  data-pending={pending ? "" : undefined}
                 >
-                  {t("newSession.start")}
+                  {pending ? t("newSession.starting") : t("newSession.start")}
                 </Button>
               </div>
             </form>

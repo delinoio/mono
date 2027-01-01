@@ -49,6 +49,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { createQueryClient, invalidateServices } from "./api.ts";
 import { QUERY_STALE_TIME_MS } from "../../../src/shared/query-client.ts";
@@ -1315,6 +1316,71 @@ describe("new-session form", () => {
     expect(await screen.findByText("Enter the first message.")).toBeTruthy();
   });
 
+  test("announces a pending start and keeps focus on Start session after a rejected request", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const held = holdResponse();
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "CreateSession") {
+          await held.promise;
+          throw new ConnectError(
+            "first_message is empty",
+            Code.InvalidArgument,
+          );
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Fix the build",
+    );
+    const start = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Start session",
+    });
+    const form = start.closest("form")!;
+    await act(async () => {
+      start.focus();
+      fireEvent.keyDown(start, { key: "Enter" });
+      fireEvent.click(start);
+    });
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.method === "CreateSession"),
+      ).toHaveLength(1),
+    );
+
+    await settle(750);
+    expect(start.disabled).toBe(false);
+    expect(start.getAttribute("aria-disabled")).toBe("true");
+    expect(start.getAttribute("aria-busy")).toBe("true");
+    expect(start.hasAttribute("data-pending")).toBe(true);
+    expect(screen.getByRole("button", { name: "Starting session…" })).toBe(
+      start,
+    );
+    expect(within(form).getByRole("status").textContent).toBe(
+      "Starting session…",
+    );
+    expect(document.activeElement).toBe(start);
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions/new`);
+
+    await act(async () => held.resolve());
+    const alert = await within(form).findByRole("alert");
+    expect(alert.textContent).toContain("(invalid_argument)");
+    await waitFor(() => {
+      expect(start.disabled).toBe(false);
+      expect(start.getAttribute("aria-disabled")).toBeNull();
+      expect(start.getAttribute("aria-busy")).toBeNull();
+      expect(start.hasAttribute("data-pending")).toBe(false);
+      expect(screen.getByRole("button", { name: "Start session" })).toBe(start);
+      expect(within(form).getByRole("status").textContent).toBe("");
+      expect(document.activeElement).toBe(start);
+    });
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions/new`);
+  });
+
   test("rejects a pasted tab in the label before creating a session", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
@@ -1645,7 +1711,11 @@ describe("new-session draft", () => {
     });
     expect(profile.textContent).toContain("Linux 4 vCPU");
     await click(startButton());
-    expect(startButton().disabled).toBe(true);
+    const pendingStart = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Starting session…",
+    });
+    expect(pendingStart.disabled).toBe(false);
+    expect(pendingStart.getAttribute("aria-disabled")).toBe("true");
 
     await choose(profile, "Linux 4 vCPU");
     await click(

@@ -243,6 +243,7 @@
   "newSession.noSecrets": "You have no session secrets.",
   "newSession.addSecret": "Add one in your settings",
   "newSession.start": "Start session",
+  "newSession.starting": "Starting session…",
   "newSession.noProfile.title": "No runner profile is available",
   "newSession.noProfile.manager": "Allow a runner profile for SandCrew sessions in the organization settings.",
   "newSession.noProfile.goToSettings": "Go to the organization settings",
