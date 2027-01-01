@@ -14,6 +14,7 @@
  */
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { useAuth } from "./auth.tsx";
+import { englishText, type Text } from "./text.ts";
 
 export enum PasskeyKind {
   Synced = "synced",
@@ -63,6 +64,37 @@ export enum SessionDeviceKind {
   DeviceAuth = "device-auth",
 }
 
+export enum SessionBrowser {
+  Edge = "edge",
+  Opera = "opera",
+  SamsungInternet = "samsung-internet",
+  Firefox = "firefox",
+  Chrome = "chrome",
+  Safari = "safari",
+  MobileBrowser = "mobile-browser",
+  WebBrowser = "web-browser",
+}
+
+export enum SessionOperatingSystem {
+  IPhone = "iphone",
+  IPad = "ipad",
+  Android = "android",
+  MacOS = "macos",
+  Windows = "windows",
+  Linux = "linux",
+}
+
+/**
+ * A session device: a display name from the sign-in or the browser and
+ * operating system detected from its user agent.
+ */
+export type SessionDevice =
+  | { readonly name: string }
+  | {
+      readonly browser: SessionBrowser;
+      readonly os?: SessionOperatingSystem;
+    };
+
 enum SessionGrantRevokeTarget {
   All = "all",
   FirstParty = "firstParty",
@@ -70,7 +102,7 @@ enum SessionGrantRevokeTarget {
 
 export interface LogtoSession {
   id: string;
-  device: string;
+  device: SessionDevice;
   kind: SessionDeviceKind;
   location?: string;
   ip?: string;
@@ -275,56 +307,106 @@ function classifyPasskeyKind(agent?: string, name?: string): PasskeyKind {
 // Mobile user agents carry several browser tokens: almost every browser also
 // says "Safari", and Chromium forks also say "Chrome". Check the most specific
 // token first.
-function mobileBrowserName(ua: string): string {
-  if (/\b(?:edg|edga|edgios)\//.test(ua)) return "Edge";
-  if (/\b(?:opr|opt)\//.test(ua)) return "Opera";
-  if (ua.includes("samsungbrowser/")) return "Samsung Internet";
-  if (ua.includes("firefox/") || ua.includes("fxios/")) return "Firefox";
-  if (ua.includes("chrome") || ua.includes("crios/")) return "Chrome";
-  if (ua.includes("safari")) return "Safari";
-  return "Mobile browser";
+function mobileBrowser(ua: string): SessionBrowser {
+  if (/\b(?:edg|edga|edgios)\//.test(ua)) return SessionBrowser.Edge;
+  if (/\b(?:opr|opt)\//.test(ua)) return SessionBrowser.Opera;
+  if (ua.includes("samsungbrowser/")) return SessionBrowser.SamsungInternet;
+  if (ua.includes("firefox/") || ua.includes("fxios/"))
+    return SessionBrowser.Firefox;
+  if (ua.includes("chrome") || ua.includes("crios/"))
+    return SessionBrowser.Chrome;
+  if (ua.includes("safari")) return SessionBrowser.Safari;
+  return SessionBrowser.MobileBrowser;
 }
 
-function classifySessionDevice(
-  userAgent?: string,
-  deviceName?: string,
-): { device: string; kind: SessionDeviceKind } {
+function classifySessionDevice(userAgent?: string): {
+  device: SessionDevice;
+  kind: SessionDeviceKind;
+} {
   const ua = (userAgent ?? "").toLowerCase();
   if (ua.includes("delidev") || ua.includes("delino-cli")) {
     return {
-      device: deviceName || "Delino CLI",
+      device: { name: "Delino CLI" },
       kind: SessionDeviceKind.DeviceAuth,
     };
   }
   if (ua.includes("iphone") || ua.includes("ipad") || ua.includes("android")) {
-    const browser = mobileBrowserName(ua);
+    const browser = mobileBrowser(ua);
     const os = ua.includes("iphone")
-      ? "iPhone"
+      ? SessionOperatingSystem.IPhone
       : ua.includes("ipad")
-        ? "iPad"
-        : "Android";
-    return { device: `${browser} on ${os}`, kind: SessionDeviceKind.Mobile };
+        ? SessionOperatingSystem.IPad
+        : SessionOperatingSystem.Android;
+    return { device: { browser, os }, kind: SessionDeviceKind.Mobile };
   }
   const browser = ua.includes("edg/")
-    ? "Edge"
+    ? SessionBrowser.Edge
     : ua.includes("firefox")
-      ? "Firefox"
+      ? SessionBrowser.Firefox
       : ua.includes("chrome")
-        ? "Chrome"
+        ? SessionBrowser.Chrome
         : ua.includes("safari")
-          ? "Safari"
-          : "Web browser";
+          ? SessionBrowser.Safari
+          : SessionBrowser.WebBrowser;
   const os = ua.includes("mac os")
-    ? "macOS"
+    ? SessionOperatingSystem.MacOS
     : ua.includes("windows")
-      ? "Windows"
+      ? SessionOperatingSystem.Windows
       : ua.includes("linux")
-        ? "Linux"
-        : "";
+        ? SessionOperatingSystem.Linux
+        : undefined;
   return {
-    device: deviceName || (os ? `${browser} on ${os}` : browser),
+    device: os === undefined ? { browser } : { browser, os },
     kind: SessionDeviceKind.Browser,
   };
+}
+
+const SESSION_OS_NAMES: Record<SessionOperatingSystem, string> = {
+  [SessionOperatingSystem.IPhone]: "iPhone",
+  [SessionOperatingSystem.IPad]: "iPad",
+  [SessionOperatingSystem.Android]: "Android",
+  [SessionOperatingSystem.MacOS]: "macOS",
+  [SessionOperatingSystem.Windows]: "Windows",
+  [SessionOperatingSystem.Linux]: "Linux",
+};
+
+function sessionBrowserLabel(browser: SessionBrowser, text: Text): string {
+  switch (browser) {
+    case SessionBrowser.Edge:
+      return "Edge";
+    case SessionBrowser.Opera:
+      return "Opera";
+    case SessionBrowser.SamsungInternet:
+      return "Samsung Internet";
+    case SessionBrowser.Firefox:
+      return "Firefox";
+    case SessionBrowser.Chrome:
+      return "Chrome";
+    case SessionBrowser.Safari:
+      return "Safari";
+    case SessionBrowser.MobileBrowser:
+      return text.t("account.sessions.mobileBrowser");
+    case SessionBrowser.WebBrowser:
+      return text.t("account.sessions.webBrowser");
+  }
+}
+
+/**
+ * The label of a session device in the selected language. Browser and
+ * operating system names stay as product names; the connecting word and the
+ * generic browser names use the catalog of the language.
+ */
+export function sessionDeviceLabel(
+  device: SessionDevice,
+  text: Text = englishText,
+): string {
+  if ("name" in device) return device.name;
+  const browser = sessionBrowserLabel(device.browser, text);
+  if (device.os === undefined) return browser;
+  return text.t("account.sessions.deviceOn", {
+    browser,
+    os: SESSION_OS_NAMES[device.os],
+  });
 }
 
 function formatEpochTimestamp(value: number | undefined): string | undefined {

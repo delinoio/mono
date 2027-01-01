@@ -12,7 +12,11 @@ import {
 import { Code, ConnectError } from "@connectrpc/connect";
 import { toast } from "delino-ui/toast";
 import korean from "../i18n/messages/ko.json";
-import { SessionDeviceKind } from "./logto-account.tsx";
+import {
+  SessionBrowser,
+  SessionDeviceKind,
+  SessionOperatingSystem,
+} from "./logto-account.tsx";
 import { ACCOUNT_ID, ADMIN, createFakeApi, OWNER } from "./testing/fake-api.ts";
 import {
   createFakeLogtoAccountClient,
@@ -823,7 +827,10 @@ describe("account management pages", () => {
         sessions: [
           {
             id: "sess-current",
-            device: "Chrome on macOS",
+            device: {
+              browser: SessionBrowser.Chrome,
+              os: SessionOperatingSystem.MacOS,
+            },
             kind: SessionDeviceKind.Browser,
             location: "Seoul, KR",
             ip: "203.0.113.42",
@@ -831,7 +838,10 @@ describe("account management pages", () => {
           },
           {
             id: "sess-iphone",
-            device: "Safari on iPhone",
+            device: {
+              browser: SessionBrowser.Safari,
+              os: SessionOperatingSystem.IPhone,
+            },
             kind: SessionDeviceKind.Mobile,
             location: "Seoul, KR",
             ip: "198.51.100.18",
