@@ -15,6 +15,7 @@ import { limitsConfigured, policyConfigured } from "../policy-layers";
 import {
   canOperate,
   execute,
+  friendly,
   getHost,
   type Directory,
   type Values,
@@ -52,9 +53,15 @@ interface Readiness {
   summary: ReadinessSummary;
   // A check without an entry has no settled request in this refresh.
   outcomes: Partial<Record<keyof ReadinessSummary, ReadOutcome>>;
+  // The failure detail of each setup check whose last request failed.
+  failures: Partial<Record<keyof ReadinessSummary, string>>;
 }
 
-const noReadiness: Readiness = { summary: {}, outcomes: {} };
+const noReadiness: Readiness = {
+  summary: {},
+  outcomes: {},
+  failures: {},
+};
 
 // The `status.get` health values that the summary counts by name.
 enum ServiceHealth {
@@ -130,6 +137,8 @@ export function OverviewPage({
   const credentialTime = useCredentialClock(summary.credentials);
   const outcomes =
     current.directory === directory ? current.outcomes : noReadiness.outcomes;
+  const failures =
+    current.directory === directory ? current.failures : noReadiness.failures;
   const isPending = (check: keyof ReadinessSummary) =>
     readable && !outcomes[check];
   const isFailed = (check: keyof ReadinessSummary) =>
@@ -151,11 +160,18 @@ export function OverviewPage({
       check: Check,
       outcome: ReadOutcome,
       value?: ReadinessSummary[Check],
+      failure?: string,
     ) {
       if (signal.aborted) return;
       setReadiness((previous) => {
         const current =
           previous.workspace === workspace ? previous : noReadiness;
+        const failures = {
+          ...(current.directory === directory && current.failures),
+        };
+        if (outcome === ReadOutcome.Failed && failure)
+          failures[check] = failure;
+        else delete failures[check];
         return {
           workspace,
           directory,
@@ -169,6 +185,7 @@ export function OverviewPage({
             ...(current.directory === directory && current.outcomes),
             [check]: outcome,
           },
+          failures,
         };
       });
     }
@@ -195,7 +212,14 @@ export function OverviewPage({
                 ? asArray(data)
                 : undefined,
           ),
-        () => settle(check, ReadOutcome.Failed),
+        (error) =>
+          settle(
+            check,
+            ReadOutcome.Failed,
+            undefined,
+            // The Workspace health card shows its own failure text.
+            check === "statuses" ? undefined : friendly(error),
+          ),
       );
     }
     return () => controller.abort();
@@ -338,6 +362,11 @@ export function OverviewPage({
   const setupFailed =
     dataFailed ||
     stepStatuses.some(({ step }) => step.check && isFailed(step.check));
+  const setupFailures = stepStatuses.flatMap(({ step }) => {
+    if (!step.check || !isFailed(step.check)) return [];
+    const failure = failures[step.check];
+    return failure ? [{ page: step.page, failure }] : [];
+  });
   const setupPending = stepStatuses.some((item) => item.info.pending);
   const healthPending = isPending("statuses");
   const healthFailed = isFailed("statuses");
@@ -436,6 +465,12 @@ export function OverviewPage({
           {setupFailed && (
             <p className="notice" role="alert">
               {t("overview.setupChecksFailed")}
+              {setupFailures.map(({ page, failure }) => (
+                <span key={page}>
+                  {" "}
+                  {pageLabel(page)}: {failure}
+                </span>
+              ))}
             </p>
           )}
           <ol className="setup-grid">
