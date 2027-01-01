@@ -101,6 +101,22 @@ function isRevocableKey(key: ApiKey, now: number): boolean {
   return state === ApiKeyState.ACTIVE || state === ApiKeyState.EXPIRED;
 }
 
+/**
+ * True when any key reports a state other than active, expired or revoked,
+ * such as a value from a newer server. Such a key prevents the Active filter
+ * from claiming that every key is expired or revoked.
+ */
+function hasUnknownKeyState(keys: readonly ApiKey[], now: number): boolean {
+  return keys.some((key) => {
+    const state = effectiveKeyState(key, now);
+    return (
+      state !== ApiKeyState.ACTIVE &&
+      state !== ApiKeyState.EXPIRED &&
+      state !== ApiKeyState.REVOKED
+    );
+  });
+}
+
 function apiKeyListOptions(
   organizationId: string | undefined,
   transport: Transport,
@@ -240,6 +256,7 @@ export function ApiKeysPage() {
     filter === ApiKeyFilter.Active
       ? keys.filter((k) => effectiveKeyState(k, now) === ApiKeyState.ACTIVE)
       : keys;
+  const unknownKeyState = hasUnknownKeyState(keys, now);
   const labelCounts = new Map<string, number>();
   for (const key of keys) {
     const label = keyNameAndPrefix(key);
@@ -293,6 +310,10 @@ export function ApiKeysPage() {
                 list.hasNextPage ? (
                   <Empty title={t("apiKeys.empty.activeLoadedTitle")}>
                     {t("apiKeys.empty.activeLoadedDescription")}
+                  </Empty>
+                ) : unknownKeyState ? (
+                  <Empty title={t("apiKeys.empty.activeUnknownTitle")}>
+                    {t("apiKeys.empty.activeUnknownDescription")}
                   </Empty>
                 ) : (
                   <Empty title={t("apiKeys.empty.activeTitle")}>

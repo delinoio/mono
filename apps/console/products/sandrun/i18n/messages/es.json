@@ -619,6 +619,8 @@
   "apiKeys.filter.active": "Activas",
   "apiKeys.empty.activeTitle": "No hay claves de API personales activas",
   "apiKeys.empty.activeDescription": "Todas sus claves han caducado o se han revocado. Puede crear una nueva arriba.",
+  "apiKeys.empty.activeUnknownTitle": "No hay claves de API personales activas conocidas",
+  "apiKeys.empty.activeUnknownDescription": "Al menos una clave tiene un estado desconocido, por lo que no se puede clasificar la lista completa. Puede crear una nueva arriba.",
   "topBar.delinoApps": "Aplicaciones de Delino",
   "topBar.apps.ownsand": "Sandboxes y dispositivos",
   "topBar.apps.sandrun": "Ejecutores y trabajos de CI",

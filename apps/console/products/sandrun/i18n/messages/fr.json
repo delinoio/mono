@@ -619,6 +619,8 @@
   "apiKeys.filter.active": "Actives",
   "apiKeys.empty.activeTitle": "Aucune clé API personnelle active",
   "apiKeys.empty.activeDescription": "Toutes vos clés sont expirées ou révoquées. Vous pouvez en créer une nouvelle ci-dessus.",
+  "apiKeys.empty.activeUnknownTitle": "Aucune clé API personnelle active connue",
+  "apiKeys.empty.activeUnknownDescription": "Au moins une clé a un état inconnu, ce qui empêche de classer la liste complète. Vous pouvez en créer une nouvelle ci-dessus.",
   "topBar.delinoApps": "Applications Delino",
   "topBar.apps.ownsand": "Bacs à sable et appareils",
   "topBar.apps.sandrun": "Exécuteurs et tâches CI",
