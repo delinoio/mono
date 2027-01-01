@@ -9,6 +9,8 @@
   "common.copied": "コピーしました",
   "common.copyFailed": "コピーできませんでした。テキストを選択してコピーしてください。",
   "common.copyValue": "{label}をコピー",
+  "common.copiedValue": "{label}をコピーしました",
+  "common.copyFailedValue": "{label}をコピーできませんでした。テキストを選択してコピーしてください。",
   "common.tryAgain": "再試行",
   "common.showMore": "もっと表示",
   "common.startOver": "最初からやり直す",
