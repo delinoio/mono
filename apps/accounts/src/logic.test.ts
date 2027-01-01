@@ -32,6 +32,7 @@ import {
   formatIsoDate,
   formatMonth,
   formatQuantity,
+  formatTime,
   meterLabel,
 } from "./format.ts";
 import {
@@ -611,14 +612,13 @@ describe("format", () => {
     ).toBe("Dec 1, 2026");
   });
 
-  test("rounds a timestamp across midnight", () => {
+  test("keeps a timestamp just before midnight on the same day", () => {
     const beforeMidnight = timestampFromDate(new Date("2026-11-30T23:59:59Z"));
-    expect(formatDate({ ...beforeMidnight, nanos: 999_499_999 })).toBe(
-      "Nov 30, 2026",
-    );
-    expect(formatDate({ ...beforeMidnight, nanos: 999_500_000 })).toBe(
-      "Dec 1, 2026",
-    );
+    for (const nanos of [999_000_000, 999_499_999, 999_500_000, 999_999_999]) {
+      const timestamp = { ...beforeMidnight, nanos };
+      expect(formatDate(timestamp)).toBe("Nov 30, 2026");
+      expect(formatTime(timestamp)).toBe("Nov 30, 2026, 11:59 PM");
+    }
   });
 
   test("moves across UTC years", () => {
