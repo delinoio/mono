@@ -7,10 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -50,8 +50,7 @@ var actor = struct {
 
 func TestWorkerRejectsRejoinedMembership(t *testing.T) {
 	t.Parallel()
-	worker := os.Getenv("SANDFLOW_TEST_WORKER")
-	if worker == "" {
+	if os.Getenv("SANDFLOW_TEST_WORKER") == "" {
 		t.Skip("set SANDFLOW_TEST_WORKER to the built worker")
 	}
 	ctx := t.Context()
@@ -89,12 +88,8 @@ func TestWorkerRejectsRejoinedMembership(t *testing.T) {
 	}))
 	server := httptest.NewServer(mux)
 	defer server.Close()
-	cmd := exec.CommandContext(ctx, worker)
-	cmd.Env = []string{"DATABASE_URL=" + store.Pool.Config().ConnConfig.ConnString(), "LOGTO_M2M_CLIENT_ID=client", "LOGTO_M2M_CLIENT_SECRET=fixture", "LOGTO_TOKEN_ENDPOINT=" + server.URL + "/token", "ACCOUNTS_API_URL=" + server.URL, "SANDRUN_API_URL=" + server.URL, "SANDCREW_API_URL=" + server.URL}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	stop := startWorkerProcess(t, ctx, store, server.URL, io.Discard)
+	defer stop()
 	deadline := time.After(10 * time.Second)
 	for range 2 {
 		select {
@@ -427,8 +422,7 @@ func (f *fixture) AttachDevSessionExec(_ context.Context, r *connect.Request[run
 func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Run {
 	t.Helper()
 	d := database(t)
-	worker := os.Getenv("SANDFLOW_TEST_WORKER")
-	if worker == "" {
+	if os.Getenv("SANDFLOW_TEST_WORKER") == "" {
 		t.Skip("set SANDFLOW_TEST_WORKER to the built worker")
 	}
 	checkStepCharge := f.member != ""
@@ -491,19 +485,7 @@ func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Ru
 	} else if _, err = d.Pool.Exec(ctx, "UPDATE workflows SET next_trigger=now()-interval '5 hours'"); err != nil {
 		t.Fatal(err)
 	}
-	startWorker := func() func() {
-		cmd := exec.CommandContext(ctx, worker)
-		cmd.Env = []string{"DATABASE_URL=" + d.Pool.Config().ConnConfig.ConnString(), "LOGTO_M2M_CLIENT_ID=client", "LOGTO_M2M_CLIENT_SECRET=fixture", "LOGTO_TOKEN_ENDPOINT=" + origin + "/token", "SANDRUN_API_URL=" + origin, "SANDCREW_API_URL=" + origin}
-		cmd.Env = append(cmd.Env, "ACCOUNTS_API_URL="+origin)
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		stop := sync.OnceFunc(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-		t.Cleanup(stop)
-		return stop
-	}
-	stop := startWorker()
+	stop := startWorkerProcess(t, ctx, d, origin, nil)
 	restarted := false
 	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); {
 		time.Sleep(50 * time.Millisecond)
@@ -568,7 +550,7 @@ func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Ru
 				}
 			} else if !restarted && (f.faults == nil || f.faults.restartAfter == "" || f.faults.restartReady()) {
 				stop()
-				startWorker()
+				stop = startWorkerProcess(t, ctx, d, origin, nil)
 				restarted = true
 			}
 		}
