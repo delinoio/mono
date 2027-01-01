@@ -44,7 +44,7 @@ Las recargas requieren una suscripción activa y se cobran en el método de pago
 
 La página confirma que Paddle ha aceptado la recarga. El crédito aparece en **Saldo** cuando Paddle confirma el pago.
 
-Si se desconoce el resultado del pago, vuelva a abrir **Recargar saldo** y seleccione **Reintentar recarga**. El reintento comprueba la misma recarga y no vuelve a cobrarle. La página ofrece esta opción durante 24 horas y solo mientras usted permanezca en ella. Después, consulte **Facturas** antes de seleccionar **Hacer otra recarga**, porque otra recarga supone un nuevo cargo. A veces un reintento indica que la recarga ya no se puede reintentar. Ese reintento no ha iniciado ningún cargo, pero consulte **Facturas** antes de hacer otra recarga.
+Si se desconoce el resultado del pago, vuelva a abrir **Recargar saldo** y seleccione **Reintentar recarga**. El reintento comprueba la misma recarga y no vuelve a cobrarle. Puede reintentarla durante 24 horas mientras permanezca en la página. Si termina el plazo de 24 horas o un reintento indica que la recarga ya no se puede reintentar, no se ha iniciado ningún cargo nuevo; consulte **Facturas** antes de seleccionar **Hacer otra recarga**, porque otra recarga genera un nuevo cargo.
 
 ## Configurar la recarga automática {#automatic-top-up}
 
@@ -93,20 +93,20 @@ Si el navegador bloquea la ventana nueva, el PDF se abre en la pestaña actual.
 
 El crédito no es reembolsable. Esto incluye el crédito que queda cuando usted cancela la suscripción o elimina la cuenta de facturación.
 
-Si, a pesar de ello, se reembolsa un pago o se produce un contracargo, el crédito de esa compra se descuenta del saldo y aparece como **Reembolso** en el historial del saldo. El saldo puede quedar en negativo, en cuyo caso las organizaciones vinculadas quedan bloqueadas. Si un contracargo se resuelve a favor de Delino, el crédito se restituye como **Reversión de contracargo**. Mientras haya un contracargo abierto, usted no puede hacer recargas.
+Si se reembolsa un pago o se produce un contracargo, el crédito de esa compra se descuenta del saldo y aparece como **Reembolso** en el historial del saldo. El saldo puede quedar en negativo, en cuyo caso las organizaciones vinculadas quedan bloqueadas. Si un contracargo se resuelve a favor de Delino, el crédito se restituye como **Reversión de contracargo**. Mientras haya un contracargo abierto, usted no puede hacer recargas.
 
 ## Correos electrónicos de facturación {#emails}
 
 Los propietarios y administradores reciben estos correos electrónicos. Están en inglés.
 
-| Asunto                                                      | Motivo                                                                                                 |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `A Delino payment failed`                                   | Ha fallado una renovación de la suscripción, una recarga o una recarga automática.                     |
-| `Delino turned off automatic top-up`                        | Han fallado dos recargas automáticas consecutivas.                                                     |
-| `Your Delino credit balance fell below its alert threshold` | El saldo ha caído por debajo del umbral de alerta de saldo bajo con la recarga automática desactivada. |
-| `Your Delino credit expires soon`                           | El crédito caduca en los próximos 7 días.                                                              |
-| `A linked organization was blocked for non-payment`         | Una organización está bloqueada. El correo electrónico indica cuándo se producirá la suspensión.       |
-| `A linked organization was suspended for non-payment`       | Una organización ha estado bloqueada durante 3 días.                                                   |
+| Asunto                                                      | Motivo                                                                                                                         |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `A Delino payment failed`                                   | Ha fallado una renovación de la suscripción, una recarga o una recarga automática.                                             |
+| `Delino turned off automatic top-up`                        | Han fallado dos recargas automáticas consecutivas.                                                                             |
+| `Your Delino credit balance fell below its alert threshold` | El saldo ha caído por debajo del umbral de alerta de saldo bajo con la recarga automática desactivada.                         |
+| `Your Delino credit expires soon`                           | El crédito caduca en los próximos 7 días.                                                                                      |
+| `A linked organization was blocked for non-payment`         | Una organización está bloqueada. El correo electrónico indica cuándo se producirá la suspensión.                               |
+| `A linked organization was suspended for non-payment`       | Una organización ha estado bloqueada durante 3 días o se volvió a desvincular su cuenta de facturación en un plazo de 30 días. |
 
 Para cambiar el importe de la alerta de saldo bajo, abra **Configuración** e introduzca el **Umbral de alerta (créditos)**. Introduzca un múltiplo de 10 créditos. El valor predeterminado es de 10.000 créditos y el mínimo es de 0 créditos. Mientras la recarga automática esté desactivada, usted recibe un correo electrónico cada vez que el saldo cae por debajo del umbral.
 

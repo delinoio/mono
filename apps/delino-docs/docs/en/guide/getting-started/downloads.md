@@ -14,7 +14,7 @@ Each tool has its own releases. The name of a release is the name of the tool, a
 | OwnSand device agent | [ownsand-agent](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | Functional Source License (`FSL-1.1-ALv2`) |
 | Delino Gateway       | [delino-gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | Apache License 2.0                         |
 
-The Delino CLI is the command `delino`. It contains the commands of OwnSand (`delino ownsand`), SandCrew (`delino sandcrew`), SandFlow (`delino sandflow`) and SandRun (`delino sandrun`). It replaces the separate tools `ownsand` and `sandrun`, which get no new versions.
+The Delino CLI is the command `delino`. It contains the commands of OwnSand (`delino ownsand`), SandCrew (`delino sandcrew`), SandFlow (`delino sandflow`), SandRun (`delino sandrun`) and the Delino MCP server (`delino mcp`). It replaces the separate tools `ownsand` and `sandrun`, which get no new versions.
 
 Use `amd64` for Intel and AMD processors. Use `arm64` for Apple silicon and other 64-bit ARM processors.
 
@@ -143,7 +143,8 @@ The device agent runs as a Windows service. See the [OwnSand guide](/guide/ownsa
 The Delino CLI uses an API key for each service:
 
 - **OwnSand:** In the [OwnSand console](https://console.delino.io/products/ownsand), open **API keys**. Create a [personal or organization key](/guide/ownsand/organizations#api-keys) and set it as `OWNSAND_API_KEY`.
-- **SandRun:** Create a personal key in **API keys** in the [SandRun console](https://console.delino.io/products/sandrun), and set it as `SANDRUN_API_KEY`. This key works only for dev sessions and the MCP server.
+- **SandRun:** Create a personal key in **API keys** in the [SandRun console](https://console.delino.io/products/sandrun), and set it as `SANDRUN_API_KEY`. This key works only for SandRun dev sessions and SandRun MCP operations.
+- **SandCrew and SandFlow:** Set `SANDCREW_API_KEY` for `delino sandcrew` and `SANDFLOW_API_KEY` for `delino sandflow` using API keys from each service in Delino Console.
 
 In Bash, this command reads the key without showing it:
 

@@ -13,4 +13,4 @@ Wenn Sie sich abmelden, endet die Sitzung in der App, nicht aber die Sitzung im 
 
 ## Einstellungen anpassen
 
-Beim ersten Start fragt DeliDev, ob es Nutzungsanalysen und Fehlerberichte senden darf. Sie können fortfahren, ohne einem davon zuzustimmen. Unter **Einstellungen** wählen Sie Sprache und Darstellung, ändern diese Datenschutzoptionen und prüfen die App-Version. **Einstellungen** funktioniert auch ohne Anmeldung.
+Wenn Sie DeliDev zum ersten Mal öffnen, fragt es, ob es Produktanalysen und Fehlerberichte senden darf. Sie können fortfahren, ohne einem davon zuzustimmen. Unter **Einstellungen** wählen Sie Sprache und Darstellung, ändern diese Datenschutzoptionen und prüfen die App-Version. **Einstellungen** funktioniert auch ohne Anmeldung.

@@ -25,7 +25,7 @@ These items are free of charge:
 ### Shared organization services
 
 - SandRun charges 5 credits when a CI job starts on a SandRun runner, even if the job fails. Queued jobs and idle runners cost no job credits. OwnSand usage still counts separately.
-- SandFlow charges 1 credit for each successful command or agent step. Waiting, approvals, failed attempts and replay are free.
+- SandFlow charges 1 credit for each successful command, agent, follow-up message, sandbox provision, sandbox exec (including nonzero exit codes) or snapshot step. Waiting, approvals, file reads and writes, pause, resume and release operations, failed attempts and replay are free.
 - Gateway Cloud charges 0.1 credit per successful model request, or 1,000 credits for 10,000 requests. A fallback counts only once. Mock requests and batch status checks are free. You pay model providers separately. Delino does not charge for a gateway you host.
 - SandFlow charges 30 credits per GiB per 730 hours for run histories stored in R2. After SandFlow verifies the archive of a successful or cancelled run, it measures the stored size every 5 minutes. Histories still in the database and SandCrew chat transcripts have no storage charge.
 

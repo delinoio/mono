@@ -13,4 +13,4 @@ Signing out ends the app session, not the browser session. The desktop app keeps
 
 ## Set preferences
 
-At the first start, DeliDev asks whether it may send usage analytics and error reports. You can continue without either. Open **Settings** to choose a language and an appearance, change these privacy choices and check the app version. **Settings** also works when you are signed out.
+The first time you open DeliDev, it asks whether it may send product analytics and error reports. You can continue without either. Open **Settings** to choose a language and an appearance, change these privacy choices and check the app version. **Settings** also works when you are signed out.

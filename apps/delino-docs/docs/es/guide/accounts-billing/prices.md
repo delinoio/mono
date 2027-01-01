@@ -23,7 +23,7 @@ Los siguientes conceptos no tienen coste:
 ### Servicios compartidos de la organización
 
 - SandRun cobra 5 créditos cuando se inicia un trabajo de CI en un ejecutor de SandRun, incluso si el trabajo falla. Los trabajos en cola y los ejecutores inactivos no consumen créditos por trabajos. El uso de OwnSand se sigue contabilizando por separado.
-- SandFlow cobra 1 crédito por cada comando o paso de agente que se completa correctamente. La espera, las aprobaciones, los intentos fallidos y la reproducción son gratuitos.
+- SandFlow cobra 1 crédito por cada paso completado correctamente de comando, agente, mensaje de seguimiento, aprovisionamiento de sandbox, ejecución en sandbox (incluidos los códigos de salida distintos de cero) o instantánea. La espera, las aprobaciones, las lecturas y escrituras de archivos, las operaciones de pausa, reanudación y liberación, los intentos fallidos y la reproducción son gratuitos.
 - Gateway Cloud cobra 0,1 créditos por cada solicitud a un modelo que se completa correctamente, es decir, 1000 créditos por 10 000 solicitudes. Si se recurre a una alternativa, la solicitud solo se contabiliza una vez. Las solicitudes simuladas y las consultas del estado de los lotes son gratuitas. Usted paga a los proveedores de modelos por separado. Delino no cobra por una puerta de enlace que usted aloje.
 - SandFlow cobra 30 créditos por GiB por cada 730 horas de almacenamiento de historiales de ejecución en R2. El almacenamiento se contabiliza cada 5 minutos a partir del momento en que SandFlow verifica el archivo de una ejecución completada correctamente o cancelada. No se cobra por almacenar los historiales que aún se encuentran en la base de datos ni las transcripciones de los chats de SandCrew.
 

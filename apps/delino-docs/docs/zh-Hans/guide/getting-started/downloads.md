@@ -14,7 +14,7 @@
 | OwnSand 设备代理程序 | [ownsand-agent](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | 功能源代码许可证（`FSL-1.1-ALv2`） |
 | Delino Gateway       | [delino-gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | Apache 许可证 2.0                  |
 
-Delino CLI 对应的命令是 `delino`。它包含 OwnSand 的命令（`delino ownsand`）、SandCrew 的命令（`delino sandcrew`）、SandFlow 的命令（`delino sandflow`）和 SandRun 的命令（`delino sandrun`）。它取代了原先独立的 `ownsand` 和 `sandrun` 工具，这两个工具不再发布新版本。
+Delino CLI 对应的命令是 `delino`。它包含 OwnSand 的命令（`delino ownsand`）、SandCrew 的命令（`delino sandcrew`）、SandFlow 的命令（`delino sandflow`）、SandRun 的命令（`delino sandrun`）以及 Delino MCP 服务器（`delino mcp`）。它取代了原先独立的 `ownsand` 和 `sandrun` 工具，这两个工具不再发布新版本。
 
 对于 Intel 和 AMD 处理器，请选择 `amd64`。对于 Apple 芯片和其他 64 位 ARM 处理器，请选择 `arm64`。
 
@@ -143,7 +143,8 @@ Windows 版文件没有代码签名，因此在您打开通过浏览器下载的
 Delino CLI 为每项服务分别使用一个 API 密钥：
 
 - **OwnSand：**在 [OwnSand 控制台](https://console.delino.io/products/ownsand)中，打开 **API 密钥**。创建[个人或组织密钥](/zh-Hans/guide/ownsand/organizations#api-keys)，并将其设为 `OWNSAND_API_KEY` 环境变量的值。
-- **SandRun：**在 [SandRun 控制台](https://console.delino.io/products/sandrun)的 **API 密钥**页面中创建个人密钥，并将其设为 `SANDRUN_API_KEY` 环境变量的值。此密钥仅适用于开发会话和 MCP 服务器。
+- **SandRun：**在 [SandRun 控制台](https://console.delino.io/products/sandrun)的 **API 密钥**页面中创建个人密钥，并将其设为 `SANDRUN_API_KEY` 环境变量的值。此密钥仅适用于 SandRun 开发会话和 SandRun MCP 操作。
+- **SandCrew 和 SandFlow：**使用 Delino Console 中各服务的 API 密钥，为 `delino sandcrew` 设置 `SANDCREW_API_KEY`，为 `delino sandflow` 设置 `SANDFLOW_API_KEY`。
 
 在 Bash 中，以下命令可在不显示密钥的情况下读取密钥：
 

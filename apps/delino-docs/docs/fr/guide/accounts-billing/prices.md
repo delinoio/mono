@@ -23,7 +23,7 @@ Les éléments suivants ne sont pas facturés :
 ### Services partagés de l’organisation
 
 - SandRun facture 5 crédits au démarrage d’une tâche CI sur un exécuteur SandRun, même si la tâche échoue. Les tâches en file d’attente et les exécuteurs inactifs ne consomment aucun crédit au titre des tâches. La consommation d’OwnSand reste comptabilisée séparément.
-- SandFlow facture 1 crédit pour chaque commande ou étape d’agent réussie. Les temps d’attente, les approbations, les tentatives infructueuses et les réexécutions sont gratuits.
+- SandFlow facture 1 crédit pour chaque étape réussie de commande, d’agent, de message de suivi, de provisionnement de bac à sable, d’exécution dans un bac à sable (y compris avec un code de sortie différent de zéro) ou d’instantané. Les temps d’attente, les approbations, les lectures et écritures de fichiers, les opérations de mise en pause, de reprise et de libération, les tentatives infructueuses et les réexécutions sont gratuits.
 - Gateway Cloud facture 0,1 crédit par requête réussie auprès d’un modèle, soit 1 000 crédits pour 10 000 requêtes. Le recours à une solution de repli ne compte qu’une fois. Les requêtes simulées et les vérifications de l’état des lots sont gratuites. Vous payez les fournisseurs de modèles séparément. Delino ne facture pas les passerelles que vous hébergez vous-même.
 - SandFlow facture 30 crédits par Gio pour 730 heures de stockage des historiques d’exécution dans R2. Le stockage est comptabilisé toutes les 5 minutes à partir du moment où SandFlow vérifie l’archive d’une exécution réussie ou annulée. Le stockage des historiques encore dans la base de données et des transcriptions des conversations SandCrew est gratuit.
 

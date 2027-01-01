@@ -60,7 +60,7 @@ Die vollständige Anleitung finden Sie unter [Konten und Abrechnung](/de/guide/a
 Die meisten Aufgaben können Sie in Delino Console erledigen. Laden Sie die folgenden Tools bei Bedarf herunter.
 
 - **OwnSand-Geräteagent:** Auf jedem Computer, auf dem Sandboxen ausgeführt werden.
-- **[Delino CLI](/de/guide/getting-started/cli):** Für Skripte, Dateiübertragungen, Entwicklungssitzungen und den SandRun-MCP-Server.
+- **[Delino CLI](/de/guide/getting-started/cli):** Für Skripte, Dateiübertragungen, Entwicklungssitzungen, SandCrew-Sitzungen, SandFlow-Workflows und den Delino-MCP-Server.
 - **Delino Gateway:** Auf dem Server, auf dem das Gateway ausgeführt wird.
 
 Unter [Downloads](/de/guide/getting-started/downloads) finden Sie eine Liste der Dateien und erfahren, wie Sie sie überprüfen, installieren, aktualisieren und entfernen.

@@ -11,18 +11,18 @@ Vous utilisez un seul compte Delino pour tous les services hébergés de Delino 
 
 Un compte de facturation dispose de ses propres membres et rôles, distincts de ceux des organisations. Les membres de votre équipe ne peuvent voir le compte de facturation qu’une fois que vous les y avez invités.
 
-Un compte de facturation peut couvrir plusieurs organisations. Chaque organisation associe les quatre services à un seul compte.
+Un compte de facturation peut couvrir plusieurs organisations. Chaque organisation associe OwnSand, SandRun, SandFlow et Gateway Cloud à un seul compte.
 
 ## Ce qui est payant
 
-| Produit                            | Frais facturés par Delino                                                                                                                                     |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OwnSand                            | Trafic relayé, stockage des instantanés exportés et appels API. Consultez la page [Tarifs et utilisation](/fr/guide/accounts-billing/prices).                 |
-| SandRun                            | 5 crédits par tâche CI qui démarre sur un exécuteur SandRun. Les frais OwnSand sont facturés séparément.                                                      |
-| SandCrew et SandFlow               | 1 crédit par commande SandFlow ou étape d’agent exécutée avec succès. Des frais OwnSand et des frais du fournisseur de modèles peuvent également s’appliquer. |
-| Gateway Cloud                      | 0,1 crédit par [requête adressée à un modèle](/fr/guide/gateway/cloud) qui aboutit. Vous payez directement les fournisseurs.                                  |
-| Historique des exécutions SandFlow | 30 crédits par Gio et par mois pour les exécutions réussies et annulées archivées dans R2.                                                                    |
-| Delino Gateway, auto-hébergé       | Aucuns frais. Aucun compte de facturation n’est nécessaire.                                                                                                   |
+| Produit                            | Frais facturés par Delino                                                                                                                                                                                                                                  |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OwnSand                            | Trafic relayé, stockage des instantanés exportés et appels API. Consultez la page [Tarifs et utilisation](/fr/guide/accounts-billing/prices).                                                                                                              |
+| SandRun                            | 5 crédits par tâche CI qui démarre sur un exécuteur SandRun. Les frais OwnSand sont facturés séparément.                                                                                                                                                   |
+| SandCrew et SandFlow               | 1 crédit par étape SandFlow exécutée avec succès (commande, agent, message de suivi, provisionnement de bac à sable, exécution dans un bac à sable ou instantané). Des frais OwnSand et des frais du fournisseur de modèles peuvent également s’appliquer. |
+| Gateway Cloud                      | 0,1 crédit par [requête adressée à un modèle](/fr/guide/gateway/cloud) qui aboutit. Vous payez directement les fournisseurs.                                                                                                                               |
+| Historique des exécutions SandFlow | 30 crédits par Gio et par mois pour les exécutions réussies et annulées archivées dans R2.                                                                                                                                                                 |
+| Delino Gateway, auto-hébergé       | Aucuns frais. Aucun compte de facturation n’est nécessaire.                                                                                                                                                                                                |
 
 [DeliDev](/fr/guide/delidev) utilise les services de l’organisation sélectionnée. La [configuration d’un ordinateur pour Lino](/fr/guide/lino/computer) utilise également OwnSand. Vérifiez l’organisation sélectionnée avant de commencer à travailler. Vous n’avez pas besoin d’un compte de facturation distinct pour chaque application.
 

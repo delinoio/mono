@@ -11,18 +11,18 @@
 
 结算账户有自己的成员和角色，与组织的成员和角色相互独立。团队成员只有在您邀请他们加入结算账户后才能看到该账户。
 
-一个结算账户可以为多个组织支付费用。每个组织将四项服务一起关联到同一个账户。
+一个结算账户可以为多个组织支付费用。每个组织将 OwnSand、SandRun、SandFlow 和 Gateway Cloud 关联到同一个账户。
 
 ## 收费项目
 
-| 产品                    | Delino 收取的费用                                                                                     |
-| ----------------------- | ----------------------------------------------------------------------------------------------------- |
-| OwnSand                 | 中继流量、导出快照的存储和 API 调用费用。请参阅[价格与用量](/zh-Hans/guide/accounts-billing/prices)。 |
-| SandRun                 | 每个在 SandRun 运行器上启动的 CI 作业收取 5 点。OwnSand 另行收费。                                    |
-| SandCrew 和 SandFlow    | 每条成功执行的 SandFlow 命令或每个成功执行的智能体步骤收取 1 点。OwnSand 和模型提供商也可能收取费用。 |
-| Gateway Cloud           | 每次成功的[模型请求](/zh-Hans/guide/gateway/cloud)收取 0.1 点。您直接向提供商支付费用。               |
-| SandFlow 运行历史记录   | 成功和已取消的运行记录归档到 R2 后，每 GiB 每月收取 30 点。                                           |
-| 自托管的 Delino Gateway | 不收费。无需结算账户。                                                                                |
+| 产品                    | Delino 收取的费用                                                                                                           |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| OwnSand                 | 中继流量、导出快照的存储和 API 调用费用。请参阅[价格与用量](/zh-Hans/guide/accounts-billing/prices)。                       |
+| SandRun                 | 每个在 SandRun 运行器上启动的 CI 作业收取 5 点。OwnSand 另行收费。                                                          |
+| SandCrew 和 SandFlow    | 每个成功执行的 SandFlow 命令、智能体、后续消息、沙箱配置、沙箱执行或快照步骤收取 1 点。OwnSand 和模型提供商也可能收取费用。 |
+| Gateway Cloud           | 每次成功的[模型请求](/zh-Hans/guide/gateway/cloud)收取 0.1 点。您直接向提供商支付费用。                                     |
+| SandFlow 运行历史记录   | 成功和已取消的运行记录归档到 R2 后，每 GiB 每月收取 30 点。                                                                 |
+| 自托管的 Delino Gateway | 不收费。无需结算账户。                                                                                                      |
 
 [DeliDev](/zh-Hans/guide/delidev) 使用所选组织的服务。[Lino 计算机设置](/zh-Hans/guide/lino/computer)也会使用 OwnSand。开始工作前，请确认所选组织。您无需为每个应用单独设置结算账户。
 

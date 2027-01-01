@@ -14,7 +14,7 @@
 | OwnSand デバイスエージェント | [ownsand-agent](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | Functional Source License (`FSL-1.1-ALv2`) |
 | Delino Gateway               | [delino-gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | Apache License 2.0                         |
 
-Delino CLI のコマンド名は `delino` です。OwnSand のコマンド（`delino ownsand`）、SandCrew のコマンド（`delino sandcrew`）、SandFlow のコマンド（`delino sandflow`）、SandRun のコマンド（`delino sandrun`）が含まれています。従来の個別ツール `ownsand` と `sandrun` は Delino CLI に置き換えられ、今後は新しいバージョンがリリースされません。
+Delino CLI のコマンド名は `delino` です。OwnSand のコマンド（`delino ownsand`）、SandCrew のコマンド（`delino sandcrew`）、SandFlow のコマンド（`delino sandflow`）、SandRun のコマンド（`delino sandrun`）、および Delino MCP サーバー（`delino mcp`）が含まれています。従来の個別ツール `ownsand` と `sandrun` は Delino CLI に置き換えられ、今後は新しいバージョンがリリースされません。
 
 Intel および AMD のプロセッサーには `amd64` を使用してください。Apple シリコンおよびその他の 64 ビット ARM プロセッサーには `arm64` を使用してください。
 
@@ -143,7 +143,8 @@ Windows 用のファイルにはコード署名がないため、ブラウザー
 Delino CLI はサービスごとに API キーを使用します。
 
 - **OwnSand：** [OwnSand コンソール](https://console.delino.io/products/ownsand)で **API キー**を開きます。[個人用または組織用のキー](/ja/guide/ownsand/organizations#api-keys)を作成し、`OWNSAND_API_KEY` に設定してください。
-- **SandRun：** [SandRun コンソール](https://console.delino.io/products/sandrun)の **API キー**で個人用のキーを作成し、`SANDRUN_API_KEY` に設定してください。このキーは開発セッションと MCP サーバーでのみ使用できます。
+- **SandRun：** [SandRun コンソール](https://console.delino.io/products/sandrun)の **API キー**で個人用のキーを作成し、`SANDRUN_API_KEY` に設定してください。このキーは SandRun の開発セッションと SandRun MCP 操作でのみ使用できます。
+- **SandCrew および SandFlow：** Delino Console の各サービスで作成した API キーを使用して、`delino sandcrew` 用に `SANDCREW_API_KEY`、`delino sandflow` 用に `SANDFLOW_API_KEY` を設定してください。
 
 Bash では、次のコマンドでキーを画面に表示せずに入力できます。
 

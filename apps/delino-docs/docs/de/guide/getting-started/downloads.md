@@ -14,7 +14,7 @@ Jedes Tool hat eigene Releases. Der Name eines Releases setzt sich aus dem Namen
 | OwnSand-Geräteagent | [ownsand-agent](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | Functional Source License (`FSL-1.1-ALv2`) |
 | Delino Gateway      | [delino-gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | Apache License 2.0                         |
 
-Die Delino CLI rufen Sie mit dem Befehl `delino` auf. Sie enthält die Befehle für OwnSand (`delino ownsand`), SandCrew (`delino sandcrew`), SandFlow (`delino sandflow`) und SandRun (`delino sandrun`). Sie ersetzt die separaten Tools `ownsand` und `sandrun`, für die keine neuen Versionen mehr erscheinen.
+Die Delino CLI rufen Sie mit dem Befehl `delino` auf. Sie enthält die Befehle für OwnSand (`delino ownsand`), SandCrew (`delino sandcrew`), SandFlow (`delino sandflow`), SandRun (`delino sandrun`) und den Delino-MCP-Server (`delino mcp`). Sie ersetzt die separaten Tools `ownsand` und `sandrun`, für die keine neuen Versionen mehr erscheinen.
 
 Verwenden Sie `amd64` für Intel- und AMD-Prozessoren. Verwenden Sie `arm64` für Apple-Chips und andere 64-Bit-ARM-Prozessoren.
 
@@ -143,7 +143,8 @@ Der Geräteagent wird als Windows-Dienst ausgeführt. Eine Installationsanleitun
 Die Delino CLI verwendet für jeden Dienst einen eigenen API-Schlüssel:
 
 - **OwnSand:** Öffnen Sie in der [OwnSand-Konsole](https://console.delino.io/products/ownsand) den Bereich **API-Schlüssel**. Erstellen Sie einen [persönlichen oder organisationsgebundenen Schlüssel](/de/guide/ownsand/organizations#api-keys) und legen Sie ihn als Wert für `OWNSAND_API_KEY` fest.
-- **SandRun:** Erstellen Sie in der [SandRun-Konsole](https://console.delino.io/products/sandrun) unter **API-Schlüssel** einen persönlichen Schlüssel und legen Sie ihn als Wert für `SANDRUN_API_KEY` fest. Dieser Schlüssel funktioniert nur für Entwicklungssitzungen und den MCP-Server.
+- **SandRun:** Erstellen Sie in der [SandRun-Konsole](https://console.delino.io/products/sandrun) unter **API-Schlüssel** einen persönlichen Schlüssel und legen Sie ihn als Wert für `SANDRUN_API_KEY` fest. Dieser Schlüssel funktioniert nur für SandRun-Entwicklungssitzungen und SandRun-MCP-Vorgänge.
+- **SandCrew und SandFlow:** Legen Sie `SANDCREW_API_KEY` für `delino sandcrew` und `SANDFLOW_API_KEY` für `delino sandflow` mit den API-Schlüsseln des jeweiligen Dienstes in Delino Console fest.
 
 In Bash liest dieser Befehl den Schlüssel ein, ohne ihn anzuzeigen:
 

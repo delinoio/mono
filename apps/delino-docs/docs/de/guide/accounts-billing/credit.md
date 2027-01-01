@@ -44,7 +44,7 @@ Für Aufladungen benötigen Sie ein aktives Abonnement. Bei einer Aufladung wird
 
 Die Seite bestätigt, dass Paddle die Aufladung angenommen hat. Der Betrag erscheint unter **Guthaben**, sobald Paddle die Zahlung bestätigt.
 
-Wenn der Ausgang der Zahlung unbekannt ist, öffnen Sie erneut **Aufladen** und wählen Sie **Aufladung erneut versuchen**. Beim erneuten Versuch wird dieselbe Aufladung überprüft, ohne dass Sie erneut belastet werden. Diese Option steht 24 Stunden lang zur Verfügung, und nur solange Sie auf der Seite bleiben. Prüfen Sie danach die **Rechnungen**, bevor Sie **Weitere Aufladung vornehmen** wählen, da eine weitere Aufladung eine neue Zahlung auslöst. Manchmal meldet ein erneuter Versuch, dass die Aufladung nicht mehr erneut versucht werden kann. Dieser Versuch hat keine Zahlung ausgelöst. Prüfen Sie aber die **Rechnungen**, bevor Sie eine weitere Aufladung vornehmen.
+Wenn der Ausgang der Zahlung unbekannt ist, öffnen Sie erneut **Aufladen** und wählen Sie **Aufladung erneut versuchen**. Beim erneuten Versuch wird dieselbe Aufladung überprüft, ohne dass Sie erneut belastet werden. Sie können den Versuch 24 Stunden lang wiederholen, solange Sie auf der Seite bleiben. Wenn die 24-Stunden-Frist abläuft oder ein Versuch meldet, dass die Aufladung nicht mehr erneut versucht werden kann, wurde keine neue Zahlung ausgelöst; prüfen Sie **Rechnungen**, bevor Sie **Weitere Aufladung vornehmen** wählen, da eine weitere Aufladung eine neue Belastung erzeugt.
 
 ## Automatische Aufladung einrichten {#automatic-top-up}
 
@@ -93,20 +93,20 @@ Wenn der Browser das neue Fenster blockiert, öffnet sich die PDF-Datei im aktue
 
 Guthaben ist nicht erstattungsfähig. Das gilt auch für Guthaben, das bei der Kündigung des Abonnements oder beim Löschen des Abrechnungskontos übrig bleibt.
 
-Wenn eine Zahlung dennoch erstattet oder zurückgebucht wird, wird das Guthaben aus diesem Kauf vom Kontostand abgezogen und im Kontoverlauf als **Rückerstattung** ausgewiesen. Der Kontostand kann dadurch negativ werden. In diesem Fall werden die verknüpften Organisationen gesperrt. Wenn eine Rückbuchung zugunsten von Delino entschieden wird, wird das Guthaben als **Aufhebung der Rückbuchung** wieder gutgeschrieben. Solange eine Rückbuchung offen ist, können Sie kein Guthaben aufladen.
+Wenn eine Zahlung erstattet oder zurückgebucht wird, wird das Guthaben aus diesem Kauf vom Kontostand abgezogen und im Kontoverlauf als **Rückerstattung** ausgewiesen. Der Kontostand kann dadurch negativ werden. In diesem Fall werden die verknüpften Organisationen gesperrt. Wenn eine Rückbuchung zugunsten von Delino entschieden wird, wird das Guthaben als **Aufhebung der Rückbuchung** wieder gutgeschrieben. Solange eine Rückbuchung offen ist, können Sie kein Guthaben aufladen.
 
 ## E-Mails zur Abrechnung {#emails}
 
 Inhaber und Administratoren erhalten die folgenden E-Mails. Sie sind auf Englisch verfasst.
 
-| Betreff                                                     | Anlass                                                                                           |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `A Delino payment failed`                                   | Eine Abonnementverlängerung, eine Aufladung oder eine automatische Aufladung ist fehlgeschlagen. |
-| `Delino turned off automatic top-up`                        | Zwei automatische Aufladungen in Folge sind fehlgeschlagen.                                      |
-| `Your Delino credit balance fell below its alert threshold` | Der Kontostand ist bei deaktivierter automatischer Aufladung unter die Warnschwelle gefallen.    |
-| `Your Delino credit expires soon`                           | Guthaben verfällt in den nächsten 7 Tagen.                                                       |
-| `A linked organization was blocked for non-payment`         | Eine Organisation ist gesperrt. Die E-Mail nennt den Zeitpunkt der Aussetzung.                   |
-| `A linked organization was suspended for non-payment`       | Eine Organisation war 3 Tage lang gesperrt.                                                      |
+| Betreff                                                     | Anlass                                                                                                                     |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `A Delino payment failed`                                   | Eine Abonnementverlängerung, eine Aufladung oder eine automatische Aufladung ist fehlgeschlagen.                           |
+| `Delino turned off automatic top-up`                        | Zwei automatische Aufladungen in Folge sind fehlgeschlagen.                                                                |
+| `Your Delino credit balance fell below its alert threshold` | Der Kontostand ist bei deaktivierter automatischer Aufladung unter die Warnschwelle gefallen.                              |
+| `Your Delino credit expires soon`                           | Guthaben verfällt in den nächsten 7 Tagen.                                                                                 |
+| `A linked organization was blocked for non-payment`         | Eine Organisation ist gesperrt. Die E-Mail nennt den Zeitpunkt der Aussetzung.                                             |
+| `A linked organization was suspended for non-payment`       | Eine Organisation war 3 Tage lang gesperrt, oder ihre Abrechnungsverknüpfung wurde innerhalb von 30 Tagen erneut entfernt. |
 
 Um den Betrag für die Warnung bei niedrigem Kontostand zu ändern, öffnen Sie die **Einstellungen** und geben Sie unter **Warnschwelle (Credits)** den gewünschten Betrag ein. Er muss ein Vielfaches von 10 Credits sein. Der Standardwert beträgt 10.000 Credits, der Mindestwert 0 Credits. Solange die automatische Aufladung deaktiviert ist, erhalten Sie jedes Mal eine E-Mail, wenn der Kontostand unter die Schwelle fällt.
 

@@ -55,11 +55,11 @@
 
 請求状況により操作が許可されない場合、OwnSand は次のいずれかのメッセージを表示して操作を拒否します。コマンドラインツールと SDK には 2 列目のテキストが表示され、その末尾に Delino Accounts の URL が付きます。請求に関する問題を解決するまで、同じリクエストを再送信しないでください。
 
-| コンソールのメッセージの冒頭                                           | CLI と SDK のメッセージの冒頭 | 原因                                                               | 解決方法                                                                                                                                             |
-| ---------------------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `No billing account is linked to this organization.`                   | `billing account required`    | 請求先アカウントがリンクされていません。                           | 組織のオーナーが[請求先アカウントをリンクします](/ja/guide/accounts-billing#set-up-billing)。                                                        |
-| `The linked billing account has no active subscription or no balance.` | `billing blocked`             | サブスクリプションが有効ではないか、残高が 0 クレジット 以下です。 | [請求先アカウントを復旧してください](/ja/guide/accounts-billing/non-payment#recover)。                                                               |
-| `This organization is suspended`                                       | `billing suspended`           | 組織が 3 日間ブロックされていました。                              | [請求先アカウントを復旧してください](/ja/guide/accounts-billing/non-payment#recover)。その後、OwnSand が一時停止していたサンドボックスを再開します。 |
+| コンソールのメッセージの冒頭                                           | CLI と SDK のメッセージの冒頭 | 原因                                                                                         | 解決方法                                                                                                                                             |
+| ---------------------------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `No billing account is linked to this organization.`                   | `billing account required`    | 請求先アカウントがリンクされていません。                                                     | 組織のオーナーが[請求先アカウントをリンクします](/ja/guide/accounts-billing#set-up-billing)。                                                        |
+| `The linked billing account has no active subscription or no balance.` | `billing blocked`             | サブスクリプションが有効ではないか、残高が 0 クレジット 以下です。                           | [請求先アカウントを復旧してください](/ja/guide/accounts-billing/non-payment#recover)。                                                               |
+| `This organization is suspended`                                       | `billing suspended`           | 組織が 3 日間ブロックされていたか、30 日以内に請求先アカウントのリンクが再度解除されました。 | [請求先アカウントを復旧してください](/ja/guide/accounts-billing/non-payment#recover)。その後、OwnSand が一時停止していたサンドボックスを再開します。 |
 
 Delino Accounts で組織をリンクするときは、次のメッセージを確認してください。
 

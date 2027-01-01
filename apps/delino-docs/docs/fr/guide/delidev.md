@@ -13,4 +13,4 @@ La déconnexion met fin à la session de l’application, mais pas à celle du n
 
 ## Définir vos préférences
 
-Au premier démarrage, DeliDev vous demande s’il peut envoyer des données d’analyse d’utilisation et des rapports d’erreur. Vous pouvez continuer sans accepter ni l’un ni l’autre. Ouvrez **Réglages** pour choisir la langue et l’apparence, modifier ces choix de confidentialité et consulter la version de l’application. **Réglages** fonctionne aussi sans connexion.
+La première fois que vous ouvrez DeliDev, il vous demande s’il peut envoyer des données d’analyse produit et des rapports d’erreur. Vous pouvez continuer sans accepter ni l’un ni l’autre. Ouvrez **Réglages** pour choisir la langue et l’apparence, modifier ces choix de confidentialité et consulter la version de l’application. **Réglages** fonctionne aussi sans connexion.

@@ -1,6 +1,6 @@
 # Computer einrichten
 
-Verwenden Sie unter macOS oder Windows **Mein Computer**, um Aufgaben mit oder ohne Chat auszuführen. Wählen Sie den reinen Chatmodus nur, wenn Sie kein Linux-Gastsystem ausführen können oder dieser Computer bereits zu einer anderen Organisation gehört. Bei dieser Auswahl bleiben ein vorhandener OwnSand-Dienst und seine Aufträge unverändert. Die Linux-App hat kein **Mein Computer**. Sie bietet Chat, Erinnerungen, Aufgaben und Briefings, kann aber keinen Computer einrichten.
+Verwenden Sie unter macOS oder Windows **Mein Computer**, um Aufgaben mit oder ohne Chat auszuführen. Wählen Sie **Nur chatten**, wenn Sie kein Linux-Gastsystem ausführen können oder dieser Computer bereits zu einer anderen Organisation gehört. Bei dieser Auswahl bleiben ein vorhandener OwnSand-Dienst und seine Aufträge unverändert. Die Linux-App hat kein **Mein Computer**. Sie bietet Chat, Erinnerungen, Aufgaben und Briefings, kann aber keinen Computer einrichten.
 
 ## Organisation vorbereiten
 

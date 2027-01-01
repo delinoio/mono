@@ -60,7 +60,7 @@ OwnSand 組織には、利用開始時から請求先アカウントが必要で
 ほとんどの作業は Delino Console で行えます。必要に応じて、以下のツールをダウンロードしてください。
 
 - **OwnSand デバイスエージェント：** サンドボックスを実行する各コンピューターにインストールします。
-- **[Delino CLI](/ja/guide/getting-started/cli)：** スクリプト、ファイル転送、開発セッション、SandRun MCP サーバーに使用します。
+- **[Delino CLI](/ja/guide/getting-started/cli)：** スクリプト、ファイル転送、開発セッション、SandCrew セッション、SandFlow ワークフロー、Delino MCP サーバーに使用します。
 - **Delino Gateway：** ゲートウェイを実行するサーバーにインストールします。
 
 [ダウンロード](/ja/guide/getting-started/downloads)では、ファイルの一覧と、ファイルの検証、インストール、更新、削除の方法をご案内します。

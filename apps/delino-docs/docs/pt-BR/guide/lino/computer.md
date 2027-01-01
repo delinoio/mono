@@ -1,6 +1,6 @@
 # Configurar um computador
 
-Use **Meu computador** no macOS ou no Windows para executar tarefas, com ou sem chat. Escolha a opção de usar apenas o chat se você não puder executar uma máquina virtual Linux ou se este computador já pertencer a outra organização. Essa opção não interfere no serviço do OwnSand já instalado nem nos trabalhos que ele executa. O aplicativo para Linux não tem **Meu computador**. Ele oferece chat, memórias, tarefas e resumos, mas não configura um computador.
+Use **Meu computador** no macOS ou no Windows para executar tarefas, com ou sem chat. Escolha **Apenas conversar** se você não puder executar uma máquina virtual Linux ou se este computador já pertencer a outra organização. Essa opção não interfere no serviço do OwnSand já instalado nem nos trabalhos que ele executa. O aplicativo para Linux não tem **Meu computador**. Ele oferece chat, memórias, tarefas e resumos, mas não configura um computador.
 
 ## Preparar a organização
 

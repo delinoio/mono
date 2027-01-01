@@ -44,7 +44,7 @@ Top-ups need an active subscription. They are charged to the payment method of t
 
 The page confirms that Paddle accepted the top-up. The credit appears in **Balance** when Paddle confirms the payment.
 
-If the result of the payment is unknown, open **Top up** again and select **Retry top-up**. The retry checks the same top-up and does not charge you again. You can retry for 24 hours, and only while you stay on the page. After that, check **Invoices** before you select **Make another top-up**, because another top-up is a new charge. Sometimes a retry says that the top-up can no longer be retried. That retry started no charge, but check **Invoices** before you make another top-up.
+If the result of the payment is unknown, open **Top up** again and select **Retry top-up**. The retry checks the same top-up and does not charge you again. You can retry for 24 hours while you stay on the page. If the 24-hour period ends or a retry reports that the top-up can no longer be retried, no new charge was started; check **Invoices** before you select **Make another top-up**, because another top-up creates a new charge.
 
 ## Set up automatic top-up {#automatic-top-up}
 
@@ -93,20 +93,20 @@ If the browser blocks the new window, the PDF opens in the current tab.
 
 Credit is not refundable. This includes any credit that remains when you cancel the subscription or delete the billing account.
 
-If a payment is refunded or charged back anyway, the credit from that purchase is removed from the balance and appears as **Refund** in the ledger. The balance can become negative, and then the linked organizations are blocked. If a chargeback is decided in Delino's favor, the credit returns as **Chargeback reversal**. While a chargeback is open, you cannot add credit with a top-up.
+If a payment is refunded or charged back, the credit from that purchase is removed from the balance and appears as **Refund** in the ledger. The balance can become negative, and then the linked organizations are blocked. If a chargeback is decided in Delino's favor, the credit returns as **Chargeback reversal**. While a chargeback is open, you cannot add credit with a top-up.
 
 ## Billing emails {#emails}
 
 Owners and admins get these emails. They are in English.
 
-| Subject                                                     | Cause                                                                       |
-| ----------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `A Delino payment failed`                                   | A subscription renewal, a top-up or an automatic top-up failed.             |
-| `Delino turned off automatic top-up`                        | Two automatic top-ups in a row failed.                                      |
-| `Your Delino credit balance fell below its alert threshold` | The balance fell below the low-balance alert while automatic top-up is off. |
-| `Your Delino credit expires soon`                           | Credit expires in the next 7 days.                                          |
-| `A linked organization was blocked for non-payment`         | An organization is blocked. The email gives the suspension time.            |
-| `A linked organization was suspended for non-payment`       | An organization was blocked for 3 days.                                     |
+| Subject                                                     | Cause                                                                                         |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `A Delino payment failed`                                   | A subscription renewal, a top-up or an automatic top-up failed.                               |
+| `Delino turned off automatic top-up`                        | Two automatic top-ups in a row failed.                                                        |
+| `Your Delino credit balance fell below its alert threshold` | The balance fell below the low-balance alert while automatic top-up is off.                   |
+| `Your Delino credit expires soon`                           | Credit expires in the next 7 days.                                                            |
+| `A linked organization was blocked for non-payment`         | An organization is blocked. The email gives the suspension time.                              |
+| `A linked organization was suspended for non-payment`       | An organization was blocked for 3 days, or its billing link was removed again within 30 days. |
 
 To change the amount of the low-balance alert, open **Settings** and enter **Alert threshold (credits)**. Enter a multiple of 10 credits. The default is 10,000 credits, and the minimum is 0 credits. While automatic top-up is off, you get one email each time the balance falls below the threshold.
 

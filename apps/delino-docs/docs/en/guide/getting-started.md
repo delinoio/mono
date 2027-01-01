@@ -60,7 +60,7 @@ See [Accounts and billing](/guide/accounts-billing#set-up-billing) for the full 
 You can do most tasks in Delino Console. Download these tools when you need them.
 
 - **OwnSand device agent:** On each computer that runs sandboxes.
-- **[Delino CLI](/guide/getting-started/cli):** For scripts, file transfers, dev sessions and the SandRun MCP server.
+- **[Delino CLI](/guide/getting-started/cli):** For scripts, file transfers, dev sessions, SandCrew sessions, SandFlow workflows and the Delino MCP server.
 - **Delino Gateway:** On the server that runs the gateway.
 
 [Downloads](/guide/getting-started/downloads) lists the files and explains how to check, install, update and remove them.

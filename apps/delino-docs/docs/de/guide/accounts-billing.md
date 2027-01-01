@@ -11,18 +11,18 @@ Sie verwenden ein einziges Delino-Konto für alle gehosteten Delino-Dienste und 
 
 Ein Abrechnungskonto hat eigene Mitglieder und Rollen, die von denen der Organisationen unabhängig sind. Ein Teammitglied kann das Abrechnungskonto erst sehen, nachdem Sie es dazu eingeladen haben.
 
-Ein Abrechnungskonto kann die Kosten für mehrere Organisationen übernehmen. Jede Organisation verknüpft alle vier Dienste mit einem Konto.
+Ein Abrechnungskonto kann die Kosten für mehrere Organisationen übernehmen. Jede Organisation verknüpft OwnSand, SandRun, SandFlow und Gateway Cloud mit einem Konto.
 
 ## Wofür Kosten anfallen
 
-| Produkt                         | Gebühren von Delino                                                                                                                     |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| OwnSand                         | Relay-Datenverkehr, Speicherung exportierter Snapshots und API-Aufrufe. Siehe [Preise und Nutzung](/de/guide/accounts-billing/prices).  |
-| SandRun                         | 5 Credits pro CI-Job, der auf einem SandRun-Runner startet. OwnSand wird separat abgerechnet.                                           |
-| SandCrew und SandFlow           | 1 Credit pro erfolgreichem SandFlow-Befehl oder Agentenschritt. Zusätzlich können Gebühren für OwnSand und den Modellanbieter anfallen. |
-| Gateway Cloud                   | 0,1 Credits pro erfolgreicher [Modellanfrage](/de/guide/gateway/cloud). Sie bezahlen die Anbieter direkt.                               |
-| SandFlow-Ausführungsverlauf     | 30 Credits pro GiB und Monat für erfolgreiche und abgebrochene Ausführungen, die in R2 archiviert sind.                                 |
-| Delino Gateway, selbst gehostet | Keine. Ein Abrechnungskonto ist nicht erforderlich.                                                                                     |
+| Produkt                         | Gebühren von Delino                                                                                                                                                                                              |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OwnSand                         | Relay-Datenverkehr, Speicherung exportierter Snapshots und API-Aufrufe. Siehe [Preise und Nutzung](/de/guide/accounts-billing/prices).                                                                           |
+| SandRun                         | 5 Credits pro CI-Job, der auf einem SandRun-Runner startet. OwnSand wird separat abgerechnet.                                                                                                                    |
+| SandCrew und SandFlow           | 1 Credit pro erfolgreichem SandFlow-Schritt für Befehl, Agent, Folgenachricht, Sandbox-Bereitstellung, Sandbox-Ausführung oder Snapshot. Zusätzlich können Gebühren für OwnSand und den Modellanbieter anfallen. |
+| Gateway Cloud                   | 0,1 Credits pro erfolgreicher [Modellanfrage](/de/guide/gateway/cloud). Sie bezahlen die Anbieter direkt.                                                                                                        |
+| SandFlow-Ausführungsverlauf     | 30 Credits pro GiB und Monat für erfolgreiche und abgebrochene Ausführungen, die in R2 archiviert sind.                                                                                                          |
+| Delino Gateway, selbst gehostet | Keine. Ein Abrechnungskonto ist nicht erforderlich.                                                                                                                                                              |
 
 [DeliDev](/de/guide/delidev) nutzt die Dienste der ausgewählten Organisation. Auch die [Einrichtung eines Computers für Lino](/de/guide/lino/computer) nutzt OwnSand. Prüfen Sie vor Arbeitsbeginn, welche Organisation ausgewählt ist. Sie benötigen nicht für jede App ein eigenes Abrechnungskonto.
 

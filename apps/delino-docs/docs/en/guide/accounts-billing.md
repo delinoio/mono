@@ -11,18 +11,18 @@ You use one Delino account for all hosted Delino services, and you manage billin
 
 A billing account has its own members and roles, separate from those of organizations. A team member can see it only after you invite them to it.
 
-One billing account can pay for multiple organizations. Each organization links all four services to one account.
+One billing account can pay for multiple organizations. Each organization links OwnSand, SandRun, SandFlow and Gateway Cloud to one account.
 
 ## What costs money
 
-| Product                     | Charge from Delino                                                                                                  |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| OwnSand                     | Relay traffic, storage of exported snapshots and API calls. See [Prices and usage](/guide/accounts-billing/prices). |
-| SandRun                     | 5 credits per CI job that starts on a SandRun runner. OwnSand charges separately.                                   |
-| SandCrew and SandFlow       | 1 credit per successful SandFlow command or agent step. OwnSand and model provider charges can also apply.          |
-| Gateway Cloud               | 0.1 credit per successful [model request](/guide/gateway/cloud). You pay providers directly.                        |
-| SandFlow run history        | 30 credits per GiB per month for successful and cancelled runs archived in R2.                                      |
-| Delino Gateway, self-hosted | None. It does not need a billing account.                                                                           |
+| Product                     | Charge from Delino                                                                                                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| OwnSand                     | Relay traffic, storage of exported snapshots and API calls. See [Prices and usage](/guide/accounts-billing/prices).                                                      |
+| SandRun                     | 5 credits per CI job that starts on a SandRun runner. OwnSand charges separately.                                                                                        |
+| SandCrew and SandFlow       | 1 credit per successful SandFlow command, agent, follow-up message, sandbox provision, sandbox exec or snapshot step. OwnSand and model provider charges can also apply. |
+| Gateway Cloud               | 0.1 credit per successful [model request](/guide/gateway/cloud). You pay providers directly.                                                                             |
+| SandFlow run history        | 30 credits per GiB per month for successful and cancelled runs archived in R2.                                                                                           |
+| Delino Gateway, self-hosted | None. It does not need a billing account.                                                                                                                                |
 
 [DeliDev](/guide/delidev) uses the services of the selected organization. [Lino computer setup](/guide/lino/computer) also uses OwnSand. Check the organization before starting work. You do not need a separate billing account for each app.
 

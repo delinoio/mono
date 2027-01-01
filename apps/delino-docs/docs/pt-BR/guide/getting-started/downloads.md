@@ -14,7 +14,7 @@ Cada ferramenta tem seus próprios lançamentos. O nome de um lançamento é com
 | Agente de dispositivo do OwnSand | [ownsand-agent](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | Functional Source License (`FSL-1.1-ALv2`) |
 | Delino Gateway                   | [delino-gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | Licença Apache 2.0                         |
 
-O Delino CLI corresponde ao comando `delino`. Ele inclui os comandos do OwnSand (`delino ownsand`), do SandCrew (`delino sandcrew`), do SandFlow (`delino sandflow`) e do SandRun (`delino sandrun`). Ele substitui as ferramentas independentes `ownsand` e `sandrun`, que não recebem mais novas versões.
+O Delino CLI corresponde ao comando `delino`. Ele inclui os comandos do OwnSand (`delino ownsand`), do SandCrew (`delino sandcrew`), do SandFlow (`delino sandflow`), do SandRun (`delino sandrun`) e o servidor MCP do Delino (`delino mcp`). Ele substitui as ferramentas independentes `ownsand` e `sandrun`, que não recebem mais novas versões.
 
 Use `amd64` para processadores Intel e AMD. Use `arm64` para Apple silicon e outros processadores ARM de 64 bits.
 
@@ -143,7 +143,8 @@ O agente de dispositivo é executado como um serviço do Windows. Consulte o [gu
 O Delino CLI usa uma chave de API para cada serviço:
 
 - **OwnSand:** No [console do OwnSand](https://console.delino.io/products/ownsand), abra **Chaves de API**. Crie uma [chave pessoal ou da organização](/pt-BR/guide/ownsand/organizations#api-keys) e defina-a como valor da variável `OWNSAND_API_KEY`.
-- **SandRun:** Crie uma chave pessoal em **Chaves de API** no [console do SandRun](https://console.delino.io/products/sandrun) e defina-a como valor da variável `SANDRUN_API_KEY`. Essa chave funciona apenas para sessões de desenvolvimento e para o servidor MCP.
+- **SandRun:** Crie uma chave pessoal em **Chaves de API** no [console do SandRun](https://console.delino.io/products/sandrun) e defina-a como valor da variável `SANDRUN_API_KEY`. Essa chave funciona apenas para sessões de desenvolvimento do SandRun e operações MCP do SandRun.
+- **SandCrew e SandFlow:** Defina `SANDCREW_API_KEY` para `delino sandcrew` e `SANDFLOW_API_KEY` para `delino sandflow` usando as chaves de API de cada serviço no Delino Console.
 
 No Bash, este comando lê a chave sem exibi-la:
 
