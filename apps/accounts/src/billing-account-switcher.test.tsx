@@ -222,6 +222,124 @@ describe("billing account switcher", () => {
     ).toBeTruthy();
   });
 
+  for (const cacheAgeMs of [0, 32_000]) {
+    test(`keeps a cached failed continuation on first open and resumes it on reopen (${cacheAgeMs === 0 ? "fresh" : "aged"} list)`, async () => {
+      rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+      const api = createFakeApi();
+      addBillingAccounts(api, 200);
+      api.failContinuation.set(
+        "ListBillingAccounts",
+        new ConnectError("page 2 unavailable", Code.Unavailable),
+      );
+      const reads = () =>
+        api.calls
+          .filter((call) => call.method === "ListBillingAccounts")
+          .map((call) =>
+            call.request.pageToken === "" ? "first" : "continuation",
+          );
+
+      renderApp("/billing", { api });
+      await screen.findByText(
+        /Some items did not load/,
+        {},
+        { timeout: HEAVY_LIST_WAIT_MS },
+      );
+      expect(reads()).toEqual(["first", "continuation"]);
+      const link = document.querySelector<HTMLAnchorElement>(
+        'ul[aria-label="Billing accounts"] a.list-link',
+      );
+      if (link === null) throw new Error("Missing billing account link");
+      await click(link);
+      await waitFor(() =>
+        expect(window.location.pathname).toMatch(/^\/billing\//),
+      );
+      await settle();
+
+      rs.setSystemTime(Date.now() + cacheAgeMs);
+      const trigger = await screen.findByRole("button", {
+        name: /, Switch billing account$/,
+      });
+      await click(trigger);
+      expect(
+        await screen.findByText("Try again", {
+          selector: '[role="menuitem"]',
+        }),
+      ).toBeTruthy();
+      expect(
+        screen.getByText("Account 0001", { selector: '[role="menuitem"]' }),
+      ).toBeTruthy();
+      expect(
+        screen.queryByText("Account 0200", { selector: '[role="menuitem"]' }),
+      ).toBeNull();
+      await settle();
+      expect(reads()).toEqual(["first", "continuation"]);
+
+      await click(trigger);
+      api.failContinuation.delete("ListBillingAccounts");
+      await click(trigger);
+      expect(
+        await screen.findByText(
+          "Account 0200",
+          { selector: '[role="menuitem"]' },
+          { timeout: HEAVY_LIST_WAIT_MS },
+        ),
+      ).toBeTruthy();
+      expect(reads()).toEqual(["first", "continuation", "continuation"]);
+    });
+  }
+
+  test("retries a cached failed continuation page from the switcher action", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 200);
+    api.failContinuation.set(
+      "ListBillingAccounts",
+      new ConnectError("page 2 unavailable", Code.Unavailable),
+    );
+    const reads = () =>
+      api.calls
+        .filter((call) => call.method === "ListBillingAccounts")
+        .map((call) =>
+          call.request.pageToken === "" ? "first" : "continuation",
+        );
+
+    renderApp("/billing", { api });
+    await screen.findByText(
+      /Some items did not load/,
+      {},
+      { timeout: HEAVY_LIST_WAIT_MS },
+    );
+    const link = document.querySelector<HTMLAnchorElement>(
+      'ul[aria-label="Billing accounts"] a.list-link',
+    );
+    if (link === null) throw new Error("Missing billing account link");
+    await click(link);
+    await waitFor(() =>
+      expect(window.location.pathname).toMatch(/^\/billing\//),
+    );
+    await settle();
+
+    const trigger = await screen.findByRole("button", {
+      name: /, Switch billing account$/,
+    });
+    await click(trigger);
+    const retry = await screen.findByText("Try again", {
+      selector: '[role="menuitem"]',
+    });
+    await settle();
+    expect(reads()).toEqual(["first", "continuation"]);
+
+    api.failContinuation.delete("ListBillingAccounts");
+    await click(retry);
+    expect(
+      await screen.findByText(
+        "Account 0200",
+        { selector: '[role="menuitem"]' },
+        { timeout: HEAVY_LIST_WAIT_MS },
+      ),
+    ).toBeTruthy();
+    expect(reads()).toEqual(["first", "continuation", "continuation"]);
+  });
+
   test("keeps the loaded accounts and retries when an open switcher refresh fails", async () => {
     const api = createFakeApi();
     addBillingAccounts(api, 1);
