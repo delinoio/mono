@@ -94,6 +94,28 @@ function playgroundComparison(model: string) {
   });
 }
 
+function coincidingPlaygroundReport() {
+  return Response.json({
+    requestId: "request-playground",
+    resultJson: JSON.stringify([
+      {
+        Alias: "First",
+        Model: "Shared",
+        Provider: "Vendor",
+        Output: "Synthetic First",
+        Status: 200,
+      },
+      {
+        Alias: "Second",
+        Model: "Shared",
+        Provider: "Vendor",
+        Output: "Synthetic Second",
+        Status: 200,
+      },
+    ]),
+  });
+}
+
 async function openShadowComparison(replies: (Response | Promise<Response>)[]) {
   const inputs = openRequests("#!/requests/shadow", replies);
   await screen.findByRole("tab", {
@@ -237,6 +259,53 @@ test("a new Playground comparison clears the earlier comparison while pending an
       input: {
         Token: "secret-token",
         Models: ["Third"],
+        Text: "dummy-input-marker",
+        Confirm: true,
+      },
+    },
+  ]);
+});
+
+test("Playground cards identify coinciding models by their requested alias", async () => {
+  const submitted: { action: string; input: Values }[] = [];
+  openRequests("#!/requests/playground", [], submitted, [
+    coincidingPlaygroundReport(),
+  ]);
+  await screen.findByRole("tab", { name: "Playground", selected: true });
+  fireEvent.change(screen.getByLabelText("Virtual API key"), {
+    target: { value: "secret-token" },
+  });
+  fireEvent.change(screen.getByLabelText("Model aliases, comma-separated"), {
+    target: { value: "First, Second" },
+  });
+  fireEvent.change(screen.getByLabelText("Input"), {
+    target: { value: "dummy-input-marker" },
+  });
+  fireEvent.click(screen.getByLabelText("I authorize these calls and charges"));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Compare models" }));
+  });
+
+  const firstCard = within(
+    (await screen.findByRole("heading", { name: "First → Shared" })).closest(
+      "article",
+    )!,
+  );
+  const secondCard = within(
+    screen
+      .getByRole("heading", { name: "Second → Shared" })
+      .closest("article")!,
+  );
+  expect(firstCard.getByText("Vendor")).toBeTruthy();
+  expect(firstCard.getByText("Synthetic First")).toBeTruthy();
+  expect(secondCard.getByText("Vendor")).toBeTruthy();
+  expect(secondCard.getByText("Synthetic Second")).toBeTruthy();
+  expect(submitted).toEqual([
+    {
+      action: "playground",
+      input: {
+        Token: "secret-token",
+        Models: ["First", "Second"],
         Text: "dummy-input-marker",
         Confirm: true,
       },
