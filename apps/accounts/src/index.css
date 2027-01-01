@@ -440,6 +440,20 @@ h2 {
   background: var(--dui-color-accent-graphic);
 }
 
+/* Forced colors replace both bar backgrounds with system colors, so the bar
+   disappears into the list surface. Outline the track and draw the remaining
+   fill with Highlight, matching the shared delino-ui Progress bar. */
+@media (forced-colors: active) {
+  .grant-bar-track {
+    box-sizing: border-box;
+    border: 1px solid CanvasText;
+  }
+
+  .grant-bar-fill {
+    background: Highlight;
+  }
+}
+
 /* Lists */
 .list {
   list-style: none;
