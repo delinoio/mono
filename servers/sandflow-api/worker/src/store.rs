@@ -72,16 +72,21 @@ pub async fn trigger(
         if Instant::now() >= turn_deadline {
             return Err(error.into());
         }
-        sqlx::query(
+        let deferred = sqlx::query(
             "UPDATE workflows SET next_trigger=now()+interval '1 minute' WHERE workflow_id=$1 AND \
-             next_trigger=$2 AND definition=$3",
+             next_trigger=$2 AND definition=$3 AND owner_id=$4 AND membership_id=$5",
         )
         .bind(id)
         .bind(due)
         .bind(&raw)
+        .bind(&owner)
+        .bind(member)
         .execute(pool)
         .await?;
-        return Err(error.into());
+        if deferred.rows_affected() == 1 {
+            tracing::warn!(workflow_id=%id, scheduler=true, "sandflow_access_deferred");
+        }
+        return Ok(true);
     }
     let mut tx = pool.begin().await?;
     let now: Option<Time> = sqlx::query_scalar(
@@ -176,6 +181,21 @@ pub async fn claim(pool: &PgPool) -> Result<Option<Claim>> {
 }
 
 impl Claim {
+    pub async fn defer(self, pool: &PgPool) -> Result<()> {
+        let deferred = sqlx::query(
+            "UPDATE runs SET due_at=now()+interval '1 minute',lease_id=NULL,lease_until=NULL \
+             WHERE run_id=$1 AND lease_id=$2 AND lease_until>clock_timestamp()",
+        )
+        .bind(self.id)
+        .bind(self.lease)
+        .execute(pool)
+        .await?;
+        if deferred.rows_affected() == 1 {
+            tracing::warn!(run_id=%self.id, scheduler=false, "sandflow_access_deferred");
+        }
+        Ok(())
+    }
+
     pub async fn commit(self, pool: &PgPool, completed: i64) -> Result<()> {
         let e = self.execution;
         let r = &e.run;

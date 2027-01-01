@@ -55,14 +55,19 @@ async fn advance(pool: &PgPool, clients: &rpc::Clients, turn_deadline: Instant) 
     let Some(mut claim) = store::claim(pool).await? else {
         return Ok(false);
     };
-    clients
+    if clients
         .authorize(
             &claim.owner,
             &claim.execution.organization_id,
             claim.membership,
             turn_deadline,
         )
-        .await?;
+        .await
+        .is_err()
+    {
+        claim.defer(pool).await?;
+        return Ok(true);
+    }
     let due = claim.execution.run.prepare(Utc::now())?;
     let owner = &claim.owner;
     let e = &claim.execution;
