@@ -147,8 +147,13 @@ func exportingSnapshot(t *testing.T, env *testenv.Env, org *testenv.Org) (snapsh
 // requestUploadURLs sends a signed URL request for parts 1 and 2 and returns
 // its request ID.
 func requestUploadURLs(agent *testenv.FakeAgent, snapshotID, requestID string) {
+	requestUploadURLsForAttempt(agent, snapshotID, requestID, "")
+}
+
+func requestUploadURLsForAttempt(agent *testenv.FakeAgent, snapshotID, requestID, commandID string) {
 	agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_SignedUrlRequest{SignedUrlRequest: &ownsandv1.SignedUrlRequest{
-		RequestId: requestID, SnapshotId: snapshotID, Operation: ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_UPLOAD, PartNumbers: []int32{1, 2},
+		RequestId: requestID, SnapshotId: snapshotID, Operation: ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_UPLOAD,
+		PartNumbers: []int32{1, 2}, ExportAttemptId: commandID,
 	}}})
 }
 

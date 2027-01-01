@@ -14,6 +14,12 @@ import { TextField } from "delino-ui/text-field";
 import { useEffect, useRef, useState } from "react";
 import { organizationPath } from "./catalog.ts";
 import { useI18n } from "./i18n.ts";
+import {
+  MAX_ORGANIZATION_NAME_CODE_POINTS,
+  OrganizationNameError,
+  organizationNameError,
+  trimOrganizationName,
+} from "./shared/organization-name.ts";
 
 function slugify(value: string): string {
   return (
@@ -67,7 +73,9 @@ export function CreateOrganizationDialog({
   const formRef = useRef<HTMLFormElement>(null);
   const errorBannerRef = useRef<HTMLElement>(null);
   const [name, setName] = useState("");
-  const [nameBlank, setNameBlank] = useState(false);
+  const [nameError, setNameError] = useState<OrganizationNameError | null>(
+    null,
+  );
   const [slug, setSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
   const [submittedSlug, setSubmittedSlug] = useState("");
@@ -104,7 +112,7 @@ export function CreateOrganizationDialog({
   function handleOpenChange(next: boolean) {
     if (!next) {
       setName("");
-      setNameBlank(false);
+      setNameError(null);
       setSlug("");
       setSlugTouched(false);
       setTakenSlug(null);
@@ -138,16 +146,19 @@ export function CreateOrganizationDialog({
               (field as HTMLInputElement).focus();
               return;
             }
-            const trimmedName = name.trim();
-            if (!trimmedName) {
-              setNameBlank(true);
+            const invalidName = organizationNameError(name);
+            if (invalidName) {
+              setNameError(invalidName);
               const field = event.currentTarget.elements.namedItem("name");
               (field as HTMLInputElement).focus();
               return;
             }
-            setNameBlank(false);
+            setNameError(null);
             setSubmittedSlug(slug.trim());
-            onSubmit({ name: trimmedName, slug: slug.trim() });
+            onSubmit({
+              name: trimOrganizationName(name),
+              slug: slug.trim(),
+            });
           }}
         >
           <TextField
@@ -156,13 +167,23 @@ export function CreateOrganizationDialog({
             required
             autoFocus
             placeholder={t("namePlaceholder")}
-            error={nameBlank ? t("nameBlank") : undefined}
+            error={
+              nameError === OrganizationNameError.Blank
+                ? t("nameBlank")
+                : nameError === OrganizationNameError.TooLong
+                  ? t("nameTooLong", {
+                      max: MAX_ORGANIZATION_NAME_CODE_POINTS,
+                    })
+                  : undefined
+            }
             value={name}
             disabled={pending}
             onChange={(event) => {
               const nextName = event.currentTarget.value;
               setName(nextName);
-              if (nextName.trim()) setNameBlank(false);
+              if (nameError !== null) {
+                setNameError(organizationNameError(nextName) ?? null);
+              }
               if (!slugTouched) {
                 const nextSlug = slugify(nextName);
                 if (nextSlug !== slug) setTakenSlug(null);

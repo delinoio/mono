@@ -327,6 +327,8 @@ After the runtime confirms a pause or resume, the agent checks that the sandbox 
 
 ### Pause, resume and snapshots
 
+The agent advertises attempt ID support and sends the export command ID with upload requests so retries can use the same channel.
+
 - Pause stops the VM's vCPUs and keeps its memory. Resume continues it. Paused VMs also end when the agent process ends, on every host OS. The [memory-state pause](#memory-state-pause) replaces this rule on a runtime that offers it.
 - A snapshot captures the guest disk. Where the hypervisor supports it, the snapshot also captures the memory state; record per hypervisor which content a snapshot holds before its implementation. A sandbox created from a snapshot is a new sandbox with a new ID.
 - Guest clock after a snapshot (recorded): a snapshot of a `RUNNING` sandbox pauses the VM for the capture and resumes it. After the runtime returns, the agent sets the guest clock from the host clock, sampled after the resume, with a deadline of 10 seconds. It also does this when the capture failed or was canceled and the VM runs again. A failed clock update only logs a warning and does not change the result of the snapshot. A snapshot of a `PAUSED` sandbox, a failed resume (the source is paused or its state is uncertain) and a source VM that exited get no clock update.

@@ -20,6 +20,6 @@
     "dev": "node ../../scripts/dev/with-infisical.mjs --path=/servers/sandflow-api -- node scripts/dev.mjs",
     "lint": "go vet ./...",
     "test": "go test -count=1 ./... && pnpm run test:launcher",
-    "test:launcher": "node --test scripts/dev.test.mjs"
+    "test:launcher": "node --test \"scripts/*.test.mjs\""
   }
 }

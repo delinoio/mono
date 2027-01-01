@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 import { buildAndServe } from "../../../oss-servers/gateway/dev/dev.mjs";
 import { isWorkspaceCli } from "../../../scripts/ci/workspace-node.mjs";
+import { applyAbsoluteTemporaryDirs } from "../../internal/devlauncher/env.mjs";
 
 import { buildWorker } from "./worker.mjs";
 
@@ -17,6 +18,10 @@ export async function start(env, serve, build = buildWorker) {
       "http://console.delino.localhost",
     ].join(",");
   }
+  // The build and the server run with the repository root as their working
+  // directory, so resolve a relative temporary directory against the invoking
+  // directory.
+  applyAbsoluteTemporaryDirs(env, process.platform);
   // Go 1.26 ignores linked-worktree .git files when stamping builds. Keep this
   // dev flag until the repository toolchain recognizes those files.
   return serve(

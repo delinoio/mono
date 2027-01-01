@@ -20,6 +20,16 @@ import {
 } from "../ui";
 import type { PageContext } from "./types";
 
+/**
+ * The text of an alias strategy badge: the stored strategy, the default
+ * priority failover for an alias without one, or the local-only state that
+ * replaces the badge.
+ */
+function strategyLabel(row: Values): string {
+  if (row.LocalOnly) return t("aliases.localOnly");
+  return row.Strategy ? String(row.Strategy) : t("aliases.priorityFailover");
+}
+
 /* ==========================================================================
    Aliases Page (Redesigned)
    ========================================================================== */
@@ -71,7 +81,7 @@ export function AliasesPage({
         (r) => `${r.Provider || r.Pool || ""} ${r.Model ?? ""} ${r.Key ?? ""}`,
       )
       .join(" ");
-    return `${row.Name ?? ""} ${row.Strategy ?? ""} ${routeText}`
+    return `${row.Name ?? ""} ${strategyLabel(row)} ${routeText}`
       .toLowerCase()
       .includes(query);
   });
@@ -176,9 +186,7 @@ export function AliasesPage({
                 {matches.map((row) => {
                   const name = String(row.Name ?? "");
                   const routes = asArray<Values>(row.Routes);
-                  const strategy = row.Strategy
-                    ? String(row.Strategy)
-                    : t("aliases.priorityFailover");
+                  const strategy = strategyLabel(row);
                   const localOnly = Boolean(row.LocalOnly);
 
                   return (
@@ -187,9 +195,7 @@ export function AliasesPage({
                         <div className="row">
                           <h2 className="entity-name mono">{name}</h2>
                           {localOnly ? (
-                            <Badge tone={BadgeTone.Success}>
-                              {t("aliases.localOnly")}
-                            </Badge>
+                            <Badge tone={BadgeTone.Success}>{strategy}</Badge>
                           ) : (
                             <Badge tone={BadgeTone.Accent}>{strategy}</Badge>
                           )}

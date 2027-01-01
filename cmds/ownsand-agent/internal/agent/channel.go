@@ -520,13 +520,14 @@ func (a *Agent) sampleCapabilities(ctx context.Context) (*ownsandv1.CapabilityRe
 	caps.MacOSHardwareModels = a.macOSHardwareModels(caps.MacOSHardwareModels)
 	setupComplete, free := a.sampleFreeDisk()
 	return &ownsandv1.CapabilityReport{
-		HostOs:               sysinfo.HostOS(),
-		Arch:                 sysinfo.Arch(),
-		AgentVersion:         version.Version,
-		ResumeFenceSupported: true,
-		PauseFenceSupported:  true,
-		WarmClaimSupported:   true,
-		NewWorkPaused:        a.NewWorkPaused(),
+		HostOs:                   sysinfo.HostOS(),
+		Arch:                     sysinfo.Arch(),
+		AgentVersion:             version.Version,
+		ResumeFenceSupported:     true,
+		PauseFenceSupported:      true,
+		WarmClaimSupported:       true,
+		ExportAttemptIdSupported: true,
+		NewWorkPaused:            a.NewWorkPaused(),
 		Capabilities: &ownsandv1.DeviceCapabilities{
 			LogicalCpuCount:             sysinfo.LogicalCPUs(),
 			MemoryMib:                   sysinfo.MemoryMiB(),

@@ -7,6 +7,7 @@ import (
 	"context"
 	"debug/macho"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -135,11 +136,24 @@ func (c *closeOnceFile) Close() error {
 // until it holds the lock.
 func startLockHolder(t *testing.T, dir string) *lockHolder {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestLockHolderHelper$", "-test.v")
-	cmd.Env = append(os.Environ(), lockHelperEnv+"="+dir)
-	pipes, err := newLockHolderPipes(os.Pipe)
+	h, err := newLockHolder(dir, os.Pipe)
 	if err != nil {
 		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.kill(t) })
+	return h
+}
+
+// newLockHolder starts a process that holds the build lock of dir and waits
+// until it holds the lock. When readiness fails, it ends the child, closes
+// both pipes and returns an error that carries the child output and the scan
+// or exit result.
+func newLockHolder(dir string, alloc pipeAllocator) (*lockHolder, error) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestLockHolderHelper$", "-test.v")
+	cmd.Env = append(os.Environ(), lockHelperEnv+"="+dir)
+	pipes, err := newLockHolderPipes(alloc)
+	if err != nil {
+		return nil, err
 	}
 	cmd.Stdin = pipes.stdinRead
 	cmd.Stdout = pipes.stdoutWrite
@@ -147,52 +161,114 @@ func startLockHolder(t *testing.T, dir string) *lockHolder {
 	pipes.closeChildEnds()
 	if startErr != nil {
 		pipes.closeParentEnds()
-		t.Fatal(startErr)
+		return nil, startErr
 	}
 	stdin := &closeOnceFile{file: pipes.stdinWrite}
 	stdout := pipes.stdoutRead
 	h := &lockHolder{process: cmd.Process, stdin: stdin, done: make(chan struct{})}
-	t.Cleanup(func() { h.kill(t) })
 	ready := make(chan error, 1)
 	go func() {
-		defer func() {
+		finish := func() {
+			_ = stdout.Close()
 			h.waitErr = cmd.Wait()
 			_ = stdin.Close()
-			_ = stdout.Close()
 			close(h.done)
-		}()
+		}
+		var output strings.Builder
 		sc := bufio.NewScanner(stdout)
 		for sc.Scan() {
-			if strings.TrimSpace(sc.Text()) == lockHelperReady {
+			line := sc.Text()
+			if strings.TrimSpace(line) == lockHelperReady {
 				ready <- nil
-				io.Copy(io.Discard, stdout)
+				// Keep draining until the helper ends so it never blocks on a
+				// full pipe while it waits for stdin to close or the parent to
+				// kill it.
+				_, _ = io.Copy(io.Discard, stdout)
+				finish()
 				return
 			}
+			output.WriteString(line)
+			output.WriteByte('\n')
 		}
-		ready <- errors.New("the lock holder ended before it held the lock")
+		if scanErr := sc.Err(); scanErr != nil {
+			// The child may still run; the parent ends it and waits for finish
+			// to close both pipes before it returns the error.
+			ready <- lockHolderScanError(scanErr, output.String())
+			finish()
+			return
+		}
+		// The helper writes lockHelperReady only after it holds the lock and
+		// staged the sentinel. Closing stdin ends a helper that closed stdout
+		// without exiting, and Wait reports the exit result of a helper that
+		// failed before readiness.
+		_ = stdin.Close()
+		finish()
+		ready <- lockHolderExitError(output.String(), h.waitErr)
 	}()
 	select {
 	case err := <-ready:
 		if err != nil {
-			t.Fatal(err)
+			_ = h.stop()
+			return nil, err
 		}
+		return h, nil
 	case <-time.After(lockHolderTimeout):
-		t.Fatal("the lock holder did not take the lock in time")
+		_ = h.stop()
+		return nil, errors.New("the lock holder did not take the lock in time")
 	}
-	return h
+}
+
+// lockHolderExitError reports the exit result and the output of a lock holder
+// that ended before it reported readiness.
+func lockHolderExitError(output string, waitErr error) error {
+	var b strings.Builder
+	b.WriteString("the lock holder ended before it held the lock")
+	if waitErr != nil {
+		fmt.Fprintf(&b, ": %v", waitErr)
+	} else {
+		b.WriteString(": exit status 0")
+	}
+	if output = strings.TrimRight(output, "\n"); output != "" {
+		fmt.Fprintf(&b, "\noutput:\n%s", output)
+	}
+	return errors.New(b.String())
+}
+
+// lockHolderScanError reports a scanner failure while the parent waited for
+// readiness and the output that the scanner read before the failure.
+func lockHolderScanError(scanErr error, output string) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "read the output of the lock holder: %v", scanErr)
+	if output = strings.TrimRight(output, "\n"); output != "" {
+		fmt.Fprintf(&b, "\noutput:\n%s", output)
+	}
+	return errors.New(b.String())
 }
 
 func (h *lockHolder) kill(t *testing.T) {
 	t.Helper()
+	if err := h.stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// stop kills the holder if it still runs and waits for the reader goroutine to
+// reap the child and close both pipes.
+func (h *lockHolder) stop() error {
 	select {
 	case <-h.done:
-		return
+		return nil
 	default:
 	}
 	if err := h.process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		t.Fatalf("stop the lock holder: %v", err)
+		return fmt.Errorf("stop the lock holder: %w", err)
 	}
-	_ = h.wait(t)
+	select {
+	case <-h.done:
+		return nil
+	case <-time.After(lockHolderTimeout):
+		return errors.New("the lock holder did not exit in time")
+	}
 }
 
 func (h *lockHolder) wait(t *testing.T) error {
@@ -408,6 +484,59 @@ func TestWithBuildLockReleasesAfterAFailedBuild(t *testing.T) {
 	}
 	if err := withBuildLock(dir, lockTestLogger(), func() error { return nil }); err != nil {
 		t.Fatalf("a build after a failed build: %v", err)
+	}
+}
+
+// TestNewLockHolderReportsAPreReadinessFailure checks that a helper that fails
+// after it takes the lock and before it reports readiness leaves the parent
+// with the helper diagnostic and closes every pipe end.
+func TestNewLockHolderReportsAPreReadinessFailure(t *testing.T) {
+	t.Parallel()
+	dir := imageDir(t, t.TempDir(), ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+	// A regular file at the staging directory makes the helper fail in
+	// MkdirAll after it acquires the lock and before it writes readiness.
+	buildDir := images.BuildDir(dir)
+	if err := os.WriteFile(buildDir, []byte("blocker"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var ends []*os.File
+	alloc := func() (read, write *os.File, err error) {
+		read, write, err = os.Pipe()
+		if err == nil {
+			ends = append(ends, read, write)
+		}
+		return read, write, err
+	}
+	h, err := newLockHolder(dir, alloc)
+	if err == nil {
+		h.kill(t)
+		t.Fatal("the lock holder reported readiness while its staging directory was blocked")
+	}
+	for _, want := range []string{
+		"the lock holder ended before it held the lock",
+		"exit status 1",
+		"helper build:",
+		buildDir,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q does not contain %q", err.Error(), want)
+		}
+	}
+	if len(ends) != 4 {
+		t.Fatalf("allocated %d pipe ends, want 4", len(ends))
+	}
+	for i, end := range ends {
+		if _, statErr := end.Stat(); statErr == nil {
+			t.Errorf("pipe end %d is still open", i)
+		}
+	}
+	// The failed helper released the build lock when it exited.
+	lock, err := acquireBuildLock(dir, lockTestLogger())
+	if err != nil {
+		t.Fatalf("the build lock of the failed helper is still held: %v", err)
+	}
+	if err := lock.release(); err != nil {
+		t.Fatal(err)
 	}
 }
 

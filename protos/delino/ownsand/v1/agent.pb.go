@@ -1312,8 +1312,10 @@ type CapabilityReport struct {
 	HostLoad            *HostLoad `protobuf:"bytes,7,opt,name=host_load,json=hostLoad,proto3" json:"host_load,omitempty"`
 	NewWorkPaused       bool      `protobuf:"varint,8,opt,name=new_work_paused,json=newWorkPaused,proto3" json:"new_work_paused,omitempty"`
 	WarmClaimSupported  bool      `protobuf:"varint,9,opt,name=warm_claim_supported,json=warmClaimSupported,proto3" json:"warm_claim_supported,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// This channel includes the export command ID in upload URL requests.
+	ExportAttemptIdSupported bool `protobuf:"varint,10,opt,name=export_attempt_id_supported,json=exportAttemptIdSupported,proto3" json:"export_attempt_id_supported,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *CapabilityReport) Reset() {
@@ -1405,6 +1407,13 @@ func (x *CapabilityReport) GetNewWorkPaused() bool {
 func (x *CapabilityReport) GetWarmClaimSupported() bool {
 	if x != nil {
 		return x.WarmClaimSupported
+	}
+	return false
+}
+
+func (x *CapabilityReport) GetExportAttemptIdSupported() bool {
+	if x != nil {
+		return x.ExportAttemptIdSupported
 	}
 	return false
 }
@@ -4053,13 +4062,15 @@ func (x *RevocationAck) GetRevocationId() string {
 }
 
 type SignedUrlRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	SnapshotId    string                 `protobuf:"bytes,2,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"`
-	Operation     SignedUrlOperation     `protobuf:"varint,3,opt,name=operation,proto3,enum=delino.ownsand.v1.SignedUrlOperation" json:"operation,omitempty"`
-	PartNumbers   []int32                `protobuf:"varint,4,rep,packed,name=part_numbers,json=partNumbers,proto3" json:"part_numbers,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	RequestId   string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	SnapshotId  string                 `protobuf:"bytes,2,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"`
+	Operation   SignedUrlOperation     `protobuf:"varint,3,opt,name=operation,proto3,enum=delino.ownsand.v1.SignedUrlOperation" json:"operation,omitempty"`
+	PartNumbers []int32                `protobuf:"varint,4,rep,packed,name=part_numbers,json=partNumbers,proto3" json:"part_numbers,omitempty"`
+	// The command ID of the export that needs these upload URLs.
+	ExportAttemptId string `protobuf:"bytes,5,opt,name=export_attempt_id,json=exportAttemptId,proto3" json:"export_attempt_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SignedUrlRequest) Reset() {
@@ -4118,6 +4129,13 @@ func (x *SignedUrlRequest) GetPartNumbers() []int32 {
 		return x.PartNumbers
 	}
 	return nil
+}
+
+func (x *SignedUrlRequest) GetExportAttemptId() string {
+	if x != nil {
+		return x.ExportAttemptId
+	}
+	return ""
 }
 
 type SignedPartUrl struct {
@@ -4819,7 +4837,7 @@ const file_delino_ownsand_v1_agent_proto_rawDesc = "" +
 	"\thost_load\x18\x04 \x01(\v2\x1b.delino.ownsand.v1.HostLoadR\bhostLoad\x12&\n" +
 	"\x0fnew_work_paused\x18\x05 \x01(\bR\rnewWorkPaused\"*\n" +
 	"\fHeartbeatAck\x12\x1a\n" +
-	"\bsequence\x18\x01 \x01(\x04R\bsequence\"\xe1\x03\n" +
+	"\bsequence\x18\x01 \x01(\x04R\bsequence\"\xa0\x04\n" +
 	"\x10CapabilityReport\x122\n" +
 	"\ahost_os\x18\x01 \x01(\x0e2\x19.delino.ownsand.v1.HostOsR\x06hostOs\x12+\n" +
 	"\x04arch\x18\x02 \x01(\x0e2\x17.delino.ownsand.v1.ArchR\x04arch\x12#\n" +
@@ -4829,7 +4847,9 @@ const file_delino_ownsand_v1_agent_proto_rawDesc = "" +
 	"\x15pause_fence_supported\x18\x06 \x01(\bR\x13pauseFenceSupported\x128\n" +
 	"\thost_load\x18\a \x01(\v2\x1b.delino.ownsand.v1.HostLoadR\bhostLoad\x12&\n" +
 	"\x0fnew_work_paused\x18\b \x01(\bR\rnewWorkPaused\x120\n" +
-	"\x14warm_claim_supported\x18\t \x01(\bR\x12warmClaimSupported\"\xa6\x03\n" +
+	"\x14warm_claim_supported\x18\t \x01(\bR\x12warmClaimSupported\x12=\n" +
+	"\x1bexport_attempt_id_supported\x18\n" +
+	" \x01(\bR\x18exportAttemptIdSupported\"\xa6\x03\n" +
 	"\x11SandboxStateEntry\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x125\n" +
@@ -5025,14 +5045,15 @@ const file_delino_ownsand_v1_agent_proto_rawDesc = "" +
 	"\x0erelay_grant_id\x18\x03 \x01(\tH\x00R\frelayGrantIdB\b\n" +
 	"\x06target\"4\n" +
 	"\rRevocationAck\x12#\n" +
-	"\rrevocation_id\x18\x01 \x01(\tR\frevocationId\"\xba\x01\n" +
+	"\rrevocation_id\x18\x01 \x01(\tR\frevocationId\"\xe6\x01\n" +
 	"\x10SignedUrlRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1f\n" +
 	"\vsnapshot_id\x18\x02 \x01(\tR\n" +
 	"snapshotId\x12C\n" +
 	"\toperation\x18\x03 \x01(\x0e2%.delino.ownsand.v1.SignedUrlOperationR\toperation\x12!\n" +
-	"\fpart_numbers\x18\x04 \x03(\x05R\vpartNumbers\"\x7f\n" +
+	"\fpart_numbers\x18\x04 \x03(\x05R\vpartNumbers\x12*\n" +
+	"\x11export_attempt_id\x18\x05 \x01(\tR\x0fexportAttemptId\"\x7f\n" +
 	"\rSignedPartUrl\x12\x1f\n" +
 	"\vpart_number\x18\x01 \x01(\x05R\n" +
 	"partNumber\x12\x10\n" +

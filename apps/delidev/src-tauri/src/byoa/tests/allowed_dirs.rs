@@ -60,6 +60,91 @@ fn allowed_dirs_validates_persists_and_removes() {
     assert_eq!(reloaded.list().unwrap(), remaining);
 }
 
+#[cfg(unix)]
+#[test]
+fn picked_directory_preserves_trailing_whitespace_with_a_sibling() {
+    let prefix = Prefix::new("picked-whitespace-sibling");
+    let data_dir = prefix.0.join("data");
+    let project = prefix.0.join("proj ");
+    fs::create_dir(prefix.0.join("proj")).unwrap();
+    fs::create_dir(&project).unwrap();
+    let canonical = fs::canonicalize(&project).unwrap();
+    let expected = vec![canonical.to_str().unwrap().to_owned()];
+
+    let store = AllowedDirs::new(data_dir.clone());
+    assert_eq!(
+        add_picked_directory(&store, Some(project)).unwrap(),
+        expected
+    );
+    assert_eq!(read_stored(&data_dir).unwrap(), expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn picked_directory_with_trailing_whitespace_can_be_added_and_removed() {
+    let prefix = Prefix::new("picked-whitespace-alone");
+    let data_dir = prefix.0.join("data");
+    let project = prefix.0.join("alone ");
+    fs::create_dir(&project).unwrap();
+    let canonical = fs::canonicalize(&project).unwrap();
+
+    let store = AllowedDirs::new(data_dir.clone());
+    let approved = add_picked_directory(&store, Some(project)).unwrap();
+    assert_eq!(approved, vec![canonical.to_str().unwrap().to_owned()]);
+    assert!(store.remove(&approved[0]).unwrap().is_empty());
+    assert!(AllowedDirs::new(data_dir).list().unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn removes_only_the_stored_directory_with_trailing_whitespace() {
+    let prefix = Prefix::new("remove-whitespace");
+    let data_dir = prefix.0.join("data");
+    let project = prefix.0.join("proj");
+    let spaced_project = prefix.0.join("proj ");
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(&spaced_project).unwrap();
+    let project = fs::canonicalize(project).unwrap();
+    let spaced_project = fs::canonicalize(spaced_project).unwrap();
+    let project = project.to_str().unwrap();
+    let spaced_project = spaced_project.to_str().unwrap();
+    write_stored(&data_dir, &[project.to_owned(), spaced_project.to_owned()]).unwrap();
+
+    let store = AllowedDirs::new(data_dir.clone());
+    let expected = vec![project.to_owned()];
+    assert_eq!(store.remove(spaced_project).unwrap(), expected);
+    assert_eq!(read_stored(&data_dir).unwrap(), expected);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rejects_a_non_utf8_canonical_directory_without_changing_the_store() {
+    use std::{
+        ffi::OsStr,
+        os::unix::{ffi::OsStrExt, fs::symlink},
+    };
+
+    let prefix = Prefix::new("picked-non-utf8");
+    let data_dir = prefix.0.join("data");
+    let approved = prefix.0.join("approved");
+    let non_utf8 = prefix.0.join(OsStr::from_bytes(b"project-\xff"));
+    let link = prefix.0.join("project-link");
+    fs::create_dir(&approved).unwrap();
+    fs::create_dir(&non_utf8).unwrap();
+    symlink(&non_utf8, &link).unwrap();
+
+    let store = AllowedDirs::new(data_dir.clone());
+    store.add(approved.to_str().unwrap()).unwrap();
+    let saved_file = data_dir.join(DIRS_FILE);
+    let original = fs::read(&saved_file).unwrap();
+
+    assert_eq!(
+        add_picked_directory(&store, Some(link)).unwrap_err(),
+        CommandError::invalid(Field::Resource)
+    );
+    assert_eq!(fs::read(&saved_file).unwrap(), original);
+}
+
 #[test]
 fn allowed_dirs_limit_preserves_the_saved_list() {
     let prefix = Prefix::new("dirs-limit");

@@ -227,12 +227,12 @@ function UsageSummary() {
                               <span className="org-cell-name">
                                 {resolvedName}
                               </span>
-                              <code className="muted">
+                              <code className="muted org-id">
                                 {row.organizationId}
                               </code>
                             </div>
                           ) : (
-                            <code>{row.organizationId}</code>
+                            <code className="org-id">{row.organizationId}</code>
                           )}
                         </td>
                         <td>{t(labels.meter(row.meter))}</td>
@@ -335,7 +335,7 @@ function Ledger() {
                       <span className="list-title">
                         {t(labels.ledgerKind(entry.kind))}
                       </span>
-                      <span className="muted">
+                      <span className="muted ledger-details">
                         {formatTime(entry.createTime, lang)}
                         {details !== "" ? ` · ${details}` : ""}
                       </span>

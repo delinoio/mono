@@ -49,8 +49,9 @@ func (k commandKind) String() string {
 // commandInfo is what the server remembers about a sent command, so that it
 // can apply the result without a waiting RPC.
 type commandInfo struct {
-	kind     commandKind
-	deviceID string
+	kind      commandKind
+	deviceID  string
+	channelID string
 	// generation is the generation of the channel that carried the command;
 	// when that channel closes, the record starts to expire.
 	generation uint64
@@ -127,6 +128,7 @@ func (s *Service) sendAgentCommand(ctx context.Context, conn *hub.Conn, info com
 		cmd.CommandId = newID()
 	}
 	info.deviceID = conn.DeviceID
+	info.channelID = conn.ID
 	info.generation = conn.Generation
 	if existingID := s.commands.add(cmd.CommandId, info, conn, s.commandRetentionNow()); existingID != "" {
 		return existingID, nil
@@ -785,6 +787,7 @@ func (s *Service) handleCapabilityReport(ctx context.Context, conn *hub.Conn, r 
 	conn.SetValue(resumeFenceSupportKey{}, r.GetResumeFenceSupported())
 	conn.SetValue(warmClaimKey{}, r.GetWarmClaimSupported())
 	conn.SetValue(pauseFenceSupportKey{}, r.GetPauseFenceSupported())
+	conn.SetValue(exportAttemptSupportKey{}, r.GetExportAttemptIdSupported())
 	conn.RequestUpdateEvaluation(hub.UpdateEvaluationRequired)
 	return nil
 }

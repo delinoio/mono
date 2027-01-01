@@ -509,6 +509,11 @@ h2 {
   min-width: 0;
 }
 
+.ledger-details {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .list-actions {
   display: flex;
   flex-wrap: wrap;
@@ -557,6 +562,11 @@ h2 {
   flex-direction: column;
   align-items: flex-end;
   gap: 2px;
+}
+
+/* Let a long service organization ID wrap inside the clipped ledger row. */
+.ledger-row .list-main > .muted {
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 480px) {
@@ -639,6 +649,11 @@ h2 {
 
 .org-cell-name {
   font-weight: 600;
+}
+
+.org-id {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Settings layout */
