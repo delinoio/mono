@@ -5,11 +5,17 @@ package api
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/grants"
 )
+
+const directoryStreamCheckConcurrency = 16
 
 type streamAccess struct {
 	caller      auth.Principal
@@ -43,11 +49,32 @@ func (p *DataPlane) checkStreams(ctx context.Context) {
 	// closes the affected data path, but never deletes a resource.
 	pass, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	for key := range active {
-		err := p.S.reauthorizeDataPath(auth.WithPrincipal(pass, key.caller), p.S.DB.Pool, key.org, key.member)
-		if err != nil && ctx.Err() == nil {
+	deadline, _ := pass.Deadline()
+	keys := slices.Collect(maps.Keys(active))
+	allowed := make([]bool, len(keys))
+	var checks errgroup.Group
+	checks.SetLimit(directoryStreamCheckConcurrency)
+	for i, key := range keys {
+		if pass.Err() != nil {
+			break
+		}
+		checks.Go(func() error {
+			// A slot can become free after the pass expired.
+			if pass.Err() == nil {
+				err := p.S.reauthorizeDataPath(auth.WithPrincipal(pass, key.caller), p.S.DB.Pool, key.org, key.member)
+				allowed[i] = err == nil && time.Now().Before(deadline)
+			}
+			return nil
+		})
+	}
+	_ = checks.Wait()
+	if ctx.Err() != nil {
+		return
+	}
+	for i, key := range keys {
+		active[key] = allowed[i]
+		if !allowed[i] {
 			p.S.Logger.WarnContext(ctx, "ownsand_stream_access_lost", slog.String("organization_id", key.org), slog.String("principal_id", key.caller.ID))
-			active[key] = false
 		}
 	}
 	denied := func(key streamAccess) bool { allowed, checked := active[key]; return checked && !allowed }
@@ -61,5 +88,5 @@ func (p *DataPlane) checkStreams(ctx context.Context) {
 		}
 	}
 	p.mu.Unlock()
-	p.revokeAccess(ctx, revoked, sessions)
+	p.revokeAccess(ctx, revoked, sessions, revocationTryQueue)
 }

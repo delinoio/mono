@@ -39,7 +39,7 @@ func TestDeferredRevocationInitialEnqueueInFlight(t *testing.T) {
 		go func() {
 			first, cancel := context.WithTimeout(ctx, time.Second)
 			defer cancel()
-			p.sendRevocation(first, conn.DeviceID, conn.Generation, revocationTargetSession, time.Now().Add(time.Hour), r)
+			p.sendRevocation(first, conn.DeviceID, conn.Generation, revocationTargetSession, time.Now().Add(time.Hour), r, revocationWaitForQueue)
 		}()
 		synctest.Wait()
 		id := r.GetRevocationId()
@@ -103,7 +103,7 @@ func TestDeferredRevocationTerminalCleanup(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			r := &ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_RelayGrantId{RelayGrantId: "grant"}}
-			p.sendRevocation(ctx, conn.DeviceID, conn.Generation, revocationTargetRelayGrant, expireAt, r)
+			p.sendRevocation(ctx, conn.DeviceID, conn.Generation, revocationTargetRelayGrant, expireAt, r, revocationWaitForQueue)
 			if n := p.PendingRevocations(); n != 1 {
 				t.Fatalf("pending revocations after the initial enqueue = %d, want 1", n)
 			}

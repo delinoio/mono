@@ -78,6 +78,13 @@ const (
 	revocationQueued
 )
 
+type revocationQueueMode uint8
+
+const (
+	revocationWaitForQueue revocationQueueMode = iota
+	revocationTryQueue
+)
+
 // revocation tracks delivery and acknowledgement on the original channel.
 type revocation struct {
 	deviceID string
@@ -538,36 +545,38 @@ func (p *DataPlane) HandleEvent(ctx context.Context, e events.Event, channels ch
 	if e.Kind == events.KindDeviceRemoved {
 		return
 	}
-	p.revokeAccess(ctx, revoked, sessions)
+	p.revokeAccess(ctx, revoked, sessions, revocationWaitForQueue)
 }
 
-func (p *DataPlane) revokeAccess(ctx context.Context, revoked []*grants.Grant, sessions []*session) {
+func (p *DataPlane) revokeAccess(ctx context.Context, revoked []*grants.Grant, sessions []*session, mode revocationQueueMode) {
 	if len(revoked) == 0 && len(sessions) == 0 {
 		return
 	}
-	// Expire the pending revocations that reached their end time before the
-	// event sends new ones, as the abandon and OpenSession paths do. Only the
-	// periodic sweep retries deferred enqueues.
-	p.sweepRevocations(ctx, p.S.Now(), false)
+	// End every local relay stream before notifying any of the agents.
 	for _, g := range revoked {
 		if conn := p.Relays.Get(g.DeviceID, g.ChannelGen); conn != nil {
 			conn.RevokeGrant(g.ID)
 		}
+	}
+	// Expire old revocations before sending new ones. Only the periodic
+	// sweep retries deferred enqueues.
+	p.sweepRevocations(ctx, p.S.Now(), false)
+	for _, g := range revoked {
 		// Keep the wall-clock comparison used for relay-grant revocations.
-		p.sendRevocation(ctx, g.DeviceID, g.ChannelGen, revocationTargetRelayGrant, g.RevocableUntil().Round(0), &ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_RelayGrantId{RelayGrantId: g.ID}})
+		p.sendRevocation(ctx, g.DeviceID, g.ChannelGen, revocationTargetRelayGrant, g.RevocableUntil().Round(0), &ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_RelayGrantId{RelayGrantId: g.ID}}, mode)
 	}
 	for _, s := range sessions {
 		deadline := s.retainUntil
 		if deadline.IsZero() {
 			deadline = s.expireAt
 		}
-		p.sendRevocation(ctx, s.deviceID, s.gen, revocationTargetSession, deadline, &ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_SessionId{SessionId: s.id}})
+		p.sendRevocation(ctx, s.deviceID, s.gen, revocationTargetSession, deadline, &ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_SessionId{SessionId: s.id}}, mode)
 	}
 }
 
-// sendRevocation makes the initial bounded enqueue. The pending record owns
+// sendRevocation makes the initial enqueue. The pending record owns
 // delivery after a failed enqueue on a channel that stays live.
-func (p *DataPlane) sendRevocation(ctx context.Context, deviceID string, gen uint64, target revocationTarget, expireAt time.Time, message *ownsandv1.SessionRevocation) {
+func (p *DataPlane) sendRevocation(ctx context.Context, deviceID string, gen uint64, target revocationTarget, expireAt time.Time, message *ownsandv1.SessionRevocation, mode revocationQueueMode) {
 	p.mu.Lock()
 	conn := p.S.Hub.Get(deviceID)
 	if conn == nil || conn.Generation != gen || conn.Value(removedDeviceKey{}) != nil {
@@ -583,15 +592,21 @@ func (p *DataPlane) sendRevocation(ctx context.Context, deviceID string, gen uin
 	if p.S.Now().Before(expireAt) {
 		p.revocations[id] = r
 	}
-	p.mu.Unlock()
-
-	err := conn.Send(ctx, r.envelope)
-	p.mu.Lock()
+	var sent bool
+	if mode == revocationTryQueue {
+		// As with the retry sweep, keep the lock through the immediate enqueue
+		// so it cannot race acknowledgement or terminal cleanup.
+		sent, _ = p.S.Hub.TrySend(deviceID, gen, r.envelope)
+	} else {
+		p.mu.Unlock()
+		sent = conn.Send(ctx, r.envelope) == nil
+		p.mu.Lock()
+	}
 	_, pending := p.revocations[id]
 	deferred, expired := false, false
 	if pending {
 		switch {
-		case err == nil:
+		case sent:
 			r.delivery = revocationQueued
 			p.revocations[id] = r
 		case p.S.Hub.Get(deviceID) != conn:
@@ -607,7 +622,7 @@ func (p *DataPlane) sendRevocation(ctx context.Context, deviceID string, gen uin
 	}
 	p.mu.Unlock()
 
-	if err == nil {
+	if sent {
 		r.logQueued(ctx, p.S.Logger)
 	} else if expired {
 		r.logExpired(ctx, p.S.Logger)

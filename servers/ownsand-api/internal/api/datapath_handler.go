@@ -127,7 +127,7 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 				(*hook)(rctx, sess)
 			}
 			h.sweepRevocations(rctx, h.S.Now(), false)
-			h.sendRevocation(rctx, sess.deviceID, sess.gen, revocationTargetSession, sess.expireAt, &ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_SessionId{SessionId: sess.id}})
+			h.sendRevocation(rctx, sess.deviceID, sess.gen, revocationTargetSession, sess.expireAt, &ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_SessionId{SessionId: sess.id}}, revocationWaitForQueue)
 		}
 		return nil, err
 	}

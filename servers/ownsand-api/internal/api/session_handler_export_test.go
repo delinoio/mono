@@ -33,7 +33,7 @@ func (p *DataPlane) SetDuringAbandon(fn func(ctx context.Context, sessionID stri
 	hook := func(ctx context.Context, s *session) {
 		fn(ctx, s.id, func() {
 			p.sendRevocation(ctx, s.deviceID, s.gen, revocationTargetSession, s.expireAt,
-				&ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_SessionId{SessionId: s.id}})
+				&ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_SessionId{SessionId: s.id}}, revocationWaitForQueue)
 		})
 	}
 	p.duringAbandon.Store(&hook)
