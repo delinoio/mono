@@ -41,6 +41,12 @@ describe("Dev Sessions after a runner profile rename", () => {
     await dialog.getByRole("combobox", "Guest OS").tap();
     await screen.getByRole("option", "Linux", { exact: true }).tap();
     await dialog.getByLabel("Workspace path").fill("/work");
+    await dialog.getByRole("combobox", "Source").tap();
+    await screen
+      .getByRole("option", "OwnSand base image of the guest OS", {
+        exact: true,
+      })
+      .tap();
     await dialog.getByRole("button", "Save changes").tap();
     await expect(dialog).toBeHidden();
     // Taps that land while the dialog exit transition runs are swallowed.
