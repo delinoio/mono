@@ -16,6 +16,7 @@ import (
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	v1 "github.com/delinoio/mono/protos/delino/sandflow/v1"
 	"github.com/delinoio/mono/servers/sandflow-api/internal/db"
@@ -53,6 +54,116 @@ func startWorkerProcess(t *testing.T, ctx context.Context, store *db.DB, origin 
 func unknownAllowDelegation() []byte {
 	field := protowire.AppendTag(nil, 12, protowire.BytesType)
 	return protowire.AppendVarint(field, 0)
+}
+
+func TestScheduledRunOverlap(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("SANDFLOW_TEST_WORKER") == "" {
+		t.Skip("set SANDFLOW_TEST_WORKER to the built worker")
+	}
+	store := database(t)
+	f := &fixture{t: t, member: id(t)}
+	origin := f.origin()
+	service := &Service{DB: store, Access: &directoryFixture{member: f.member, organization: actor.OrganizationID}}
+	c := client(t, service)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	definition := validDefinition(t)
+	definition.IntervalSeconds = 120
+	saved, err := c.SaveWorkflow(ctx, request(&v1.SaveWorkflowRequest{Workflow: definition}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow, run := saved.Msg.Workflow.WorkflowId, id(t)
+	due := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Minute)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := store.Pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runSummary := func(status v1.Status) []byte {
+		t.Helper()
+		brief, err := proto.Marshal(&v1.Run{RunId: run, WorkflowId: workflow, Status: status, UpdatedAt: timestamppb.New(due)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return brief
+	}
+	// Leave the fixture off the worker's run queue while testing the scheduler.
+	exec("INSERT INTO runs(run_id,workflow_id,state,summary) VALUES($1,$2,$3,$4)", run, workflow, []byte("{}"), runSummary(v1.Status_STATUS_WAITING))
+	exec("UPDATE workflows SET next_trigger=$2 WHERE workflow_id=$1", workflow, due)
+	stop := startWorkerProcess(t, ctx, store, origin, nil)
+	defer stop()
+
+	runCount := func() int {
+		t.Helper()
+		var count int
+		if err := store.Pool.QueryRow(ctx, "SELECT count(*) FROM runs WHERE workflow_id=$1", workflow).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	list := func() *v1.Workflow {
+		t.Helper()
+		response, err := c.ListWorkflows(ctx, request(&v1.ListWorkflowsRequest{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(response.Msg.Workflows) != 1 {
+			t.Fatalf("listed %d workflows, want 1", len(response.Msg.Workflows))
+		}
+		return response.Msg.Workflows[0]
+	}
+	for i, status := range []v1.Status{v1.Status_STATUS_WAITING, v1.Status_STATUS_RUNNING, v1.Status_STATUS_PAUSED} {
+		if i > 0 {
+			exec("UPDATE runs SET summary=$2 WHERE run_id=$1", run, runSummary(status))
+			exec("UPDATE workflows SET next_trigger=$2 WHERE workflow_id=$1", workflow, due)
+		}
+		next := waitForSchedule(t, ctx, store, workflow, due)
+		if count := runCount(); count != 1 {
+			t.Fatalf("scheduled a new run while %s: got %d runs, want 1", status, count)
+		}
+		skips := list()
+		if skips.LastSkippedAt == nil || !next.Equal(skips.LastSkippedAt.AsTime().Add(120*time.Second)) || skips.SkippedCount != uint64(i+1) {
+			t.Fatalf("after %s: skipped at %v, count %d, next %v", status, skips.LastSkippedAt, skips.SkippedCount, next)
+		}
+	}
+
+	// Old replicas can cancel a run without its finished_at column.
+	exec("UPDATE runs SET summary=$2 WHERE run_id=$1", run, runSummary(v1.Status_STATUS_CANCELLED))
+	if err := store.ReconcileFinishedRuns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	exec("UPDATE workflows SET next_trigger=$2 WHERE workflow_id=$1", workflow, due)
+	waitForSchedule(t, ctx, store, workflow, due)
+	if count := runCount(); count != 2 {
+		t.Fatalf("after reconciliation: got %d runs, want 2", count)
+	}
+	if count := list().SkippedCount; count != 3 {
+		t.Fatalf("counted a start as a skip: got %d skips, want 3", count)
+	}
+}
+
+func waitForSchedule(t *testing.T, ctx context.Context, store *db.DB, workflow string, due time.Time) time.Time {
+	t.Helper()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var next time.Time
+		if err := store.Pool.QueryRow(ctx, "SELECT next_trigger FROM workflows WHERE workflow_id=$1", workflow).Scan(&next); err != nil {
+			t.Fatal(err)
+		}
+		if next.After(due) {
+			return next
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
 }
 
 func TestScheduledWorkflowDropsUnknownDefinitionFields(t *testing.T) {

@@ -31,7 +31,7 @@ func workerEvent(line []byte) bool {
 		return false
 	case "sandflow_worker_started", "sandflow_worker_failed", "sandflow_worker_stopped",
 		"sandflow_attempt_failed", "sandflow_attempt_pending", "sandflow_session_cleanup_failed",
-		"sandflow_run_advanced", "sandflow_access_deferred", "sandflow_workflow_undecodable":
+		"sandflow_run_advanced", "sandflow_access_deferred", "sandflow_workflow_undecodable", "sandflow_schedule_skipped":
 	default:
 		return false
 	}
