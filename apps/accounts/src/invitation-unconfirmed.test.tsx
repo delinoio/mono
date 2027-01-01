@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
+import { click } from "./testing/billing-harness.ts";
 import { ACCOUNT_ID, createFakeApi, type FakeApi } from "./testing/fake-api.ts";
 import { createDeferralRegistry } from "./testing/form-submit-deferral.ts";
 import { renderApp, settle } from "./testing/render.tsx";
@@ -31,13 +32,6 @@ function unavailable() {
     "could not confirm that the email provider accepted the invitation email",
     Code.Unavailable,
   );
-}
-
-async function click(element: Element) {
-  await act(async () => {
-    fireEvent.click(element);
-  });
-  await settle();
 }
 
 /** Opens the Members page of an account without pending invitations. */

@@ -2,14 +2,9 @@
 // Members whose names render the same share no visible difference, so their
 // rows, role fields, action names and confirmations need the user ID.
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  screen,
-  within,
-} from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
+import { click } from "./testing/billing-harness.ts";
 import { ACCOUNT_ID, createFakeApi, OWNER } from "./testing/fake-api.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
@@ -25,13 +20,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
 });
-
-async function click(element: Element) {
-  await act(async () => {
-    fireEvent.click(element);
-  });
-  await settle();
-}
 
 describe("billing members whose names render identically", () => {
   test.each([
