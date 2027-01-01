@@ -2,7 +2,7 @@
 import { useHostLanguage } from "delino-i18n/react";
 import { HostLanguageBanner } from "delino-ui/app-shell";
 import { ToastRegion } from "delino-ui/toast";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnswerRetryProvider } from "./answer-retry.tsx";
 import { OrgPage } from "./App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "./auth.tsx";
@@ -89,11 +89,24 @@ export default function SandCrew(props: Props) {
     () => ({ organizationPath, organizationId }),
     [organizationPath, organizationId],
   );
+  const currentReset = useRef(onReset);
+  currentReset.current = onReset;
   const [initial, setInitial] =
     useState<Awaited<ReturnType<typeof loadInitialLanguage>>>();
   useEffect(() => {
-    void loadInitialLanguage().then(setInitial, onReset);
-  }, [onReset]);
+    let active = true;
+    void loadInitialLanguage().then(
+      (value) => {
+        if (active) setInitial(value);
+      },
+      () => {
+        if (active) currentReset.current();
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
   return initial ? (
     <I18nProvider initial={initial}>
       <style>{styles}</style>
