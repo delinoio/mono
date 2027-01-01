@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { toast } from "delino-ui/toast";
-import { useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import {
   ConfirmDialog,
   Empty,
@@ -12,7 +12,7 @@ import {
   PageHeader,
   RefetchNotice,
 } from "../../components/ui.tsx";
-import { formatIsoDate } from "../../format.ts";
+import { formatIsoDateTime } from "../../format.ts";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import {
   AccountCenterPath,
@@ -26,6 +26,21 @@ import {
 import { AccountSection, RouteId, routePath } from "../../router.tsx";
 
 const SESSIONS_QUERY_KEY = ["logto-account", "sessions"] as const;
+
+function MetaLine({ parts }: { parts: readonly ReactNode[] }) {
+  const shown = parts.filter(Boolean);
+  if (shown.length === 0) return null;
+  return (
+    <span className="muted">
+      {shown.map((part, index) => (
+        <Fragment key={index}>
+          {index === 0 ? null : " · "}
+          {part}
+        </Fragment>
+      ))}
+    </span>
+  );
+}
 
 function DeviceIcon({
   kind,
@@ -99,7 +114,7 @@ export function SessionsSection() {
   const queryClient = useQueryClient();
   const i18n = useI18n();
   const currentI18n = useCurrentI18n(i18n);
-  const { lang, t } = i18n;
+  const { lang, t, rich } = i18n;
   const returnPath = routePath({
     id: RouteId.Account,
     section: AccountSection.Sessions,
@@ -179,17 +194,6 @@ export function SessionsSection() {
                 aria-label={t("account.sessions.activeList")}
               >
                 {sessions.map((session) => {
-                  const metaParts = [
-                    session.location,
-                    session.ip,
-                    session.current
-                      ? t("account.sessions.activeNow")
-                      : session.lastActiveAt
-                        ? t("account.sessions.lastActive", {
-                            date: formatIsoDate(session.lastActiveAt, lang),
-                          })
-                        : undefined,
-                  ].filter(Boolean);
                   return (
                     <li key={session.id} className="list-row">
                       <div className="list-row-lead">
@@ -213,11 +217,26 @@ export function SessionsSection() {
                               </Badge>
                             ) : null}
                           </div>
-                          {metaParts.length > 0 ? (
-                            <span className="muted">
-                              {metaParts.join(" · ")}
-                            </span>
-                          ) : null}
+                          <MetaLine
+                            parts={[
+                              session.location,
+                              session.ip,
+                              session.current
+                                ? t("account.sessions.activeNow")
+                                : session.lastActiveAt
+                                  ? rich("account.sessions.lastActive", {
+                                      date: (
+                                        <time dateTime={session.lastActiveAt}>
+                                          {formatIsoDateTime(
+                                            session.lastActiveAt,
+                                            lang,
+                                          )}
+                                        </time>
+                                      ),
+                                    })
+                                  : undefined,
+                            ]}
+                          />
                         </div>
                       </div>
                       <div className="list-actions">
@@ -256,21 +275,27 @@ export function SessionsSection() {
                 aria-label={t("account.sessions.appsList")}
               >
                 {authorizedApps.map((app) => {
-                  const meta = [
-                    app.scopes,
-                    app.authorizedAt
-                      ? t("account.sessions.authorizedOn", {
-                          date: formatIsoDate(app.authorizedAt, lang),
-                        })
-                      : undefined,
-                  ].filter(Boolean);
                   return (
                     <li key={app.id} className="list-row">
                       <div className="list-main">
                         <span className="list-title">{app.name}</span>
-                        {meta.length > 0 ? (
-                          <span className="muted">{meta.join(" · ")}</span>
-                        ) : null}
+                        <MetaLine
+                          parts={[
+                            app.scopes,
+                            app.authorizedAt
+                              ? rich("account.sessions.authorizedOn", {
+                                  date: (
+                                    <time dateTime={app.authorizedAt}>
+                                      {formatIsoDateTime(
+                                        app.authorizedAt,
+                                        lang,
+                                      )}
+                                    </time>
+                                  ),
+                                })
+                              : undefined,
+                          ]}
+                        />
                       </div>
                       <div className="list-actions">
                         <Button
