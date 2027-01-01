@@ -502,35 +502,20 @@ export function CreateSandboxDialog({
       // so it always boots cold.
       memorySnapshot!.deviceId === "" ||
       (shown.device !== ALL && shown.device !== memorySnapshot!.deviceId));
-  // Each option shows the name and the state. Devices with the same text also
-  // show their ID.
-  const deviceOptionLabels = useMemo(
-    () =>
-      deviceSelectLabels(
-        devices.map((d) => ({
-          deviceId: d.deviceId,
-          label: deviceOptionLabel(d.name, d.state, i18n),
-        })),
-      ),
-    [devices, i18n],
-  );
-  // Remember each listed device's option text and state, so a pending or
-  // partial inventory refresh that omits the selected device keeps its option
-  // until a complete or terminal read establishes its absence.
+  // Remember each listed device's name and state, so a pending or partial
+  // inventory refresh that omits the selected device keeps its option until a
+  // complete or terminal read establishes its absence.
   const knownDevices = useRef(
-    new Map<string, { label: string; state: DeviceState }>(),
+    new Map<string, { name: string; state: DeviceState }>(),
   );
   useEffect(() => {
     for (const item of devices) {
-      const label = deviceOptionLabels.get(item.deviceId);
-      if (label !== undefined) {
-        knownDevices.current.set(item.deviceId, {
-          label,
-          state: item.state,
-        });
-      }
+      knownDevices.current.set(item.deviceId, {
+        name: item.name,
+        state: item.state,
+      });
     }
-  }, [devices, deviceOptionLabels]);
+  }, [devices]);
   const selectedDevice = devices.find((item) => item.deviceId === shown.device);
   const deviceUnavailable =
     shown.device !== ALL && !selectedDevice && deviceList.absenceEstablished;
@@ -538,9 +523,27 @@ export function CreateSandboxDialog({
     shown.device !== ALL && !selectedDevice && !deviceUnavailable
       ? knownDevices.current.get(shown.device)
       : undefined;
-  const selectedDeviceLabel = selectedDevice
-    ? deviceOptionLabels.get(selectedDevice.deviceId)
-    : retainedDevice?.label;
+  // Each option shows the name and the state. Devices with the same text also
+  // show their ID. A retained device joins the same check, so a partial
+  // refresh that lists a same-named device keeps both options distinct.
+  const deviceOptionLabels = useMemo(() => {
+    const rows = devices.map((d) => ({
+      deviceId: d.deviceId,
+      label: deviceOptionLabel(d.name, d.state, i18n),
+    }));
+    if (retainedDevice !== undefined && shown.device !== ALL) {
+      rows.push({
+        deviceId: shown.device,
+        label: deviceOptionLabel(
+          retainedDevice.name,
+          retainedDevice.state,
+          i18n,
+        ),
+      });
+    }
+    return deviceSelectLabels(rows);
+  }, [devices, i18n, retainedDevice, shown.device]);
+  const selectedDeviceLabel = deviceOptionLabels.get(shown.device);
   const selectedDeviceState = selectedDevice?.state ?? retainedDevice?.state;
   const liveDeviceSelectionSummary =
     selectedDeviceState !== undefined &&
@@ -556,7 +559,7 @@ export function CreateSandboxDialog({
     : liveDeviceSelectionSummary;
   const unlistedDeviceLabel =
     shown.device !== ALL && !selectedDevice
-      ? (attempt?.deviceLabel ?? retainedDevice?.label)
+      ? (attempt?.deviceLabel ?? selectedDeviceLabel)
       : undefined;
   const selectedDeviceId = shown.device === ALL ? undefined : shown.device;
   const retryAttempt =
