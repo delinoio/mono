@@ -363,11 +363,12 @@ describe("mobile card layout for wide tables (<= 760px)", () => {
       .find(
         (row) =>
           row.textContent?.includes("acme-robotics/firmware") === true &&
-          within(row).queryByRole("button", { name: "Cancel" }) !== null,
+          within(row).queryByRole("button", { name: /^Cancel request / }) !==
+            null,
       );
     expect(jobRow).toBeDefined();
     const tableCancel = within(jobRow as HTMLElement).getByRole("button", {
-      name: "Cancel",
+      name: /^Cancel request /,
     });
     await act(async () => {
       tableCancel.focus();
@@ -390,11 +391,12 @@ describe("mobile card layout for wide tables (<= 760px)", () => {
       .find(
         (card) =>
           card.textContent?.includes("acme-robotics/firmware") === true &&
-          within(card).queryByRole("button", { name: "Cancel" }) !== null,
+          within(card).queryByRole("button", { name: /^Cancel request / }) !==
+            null,
       );
     expect(jobCard).toBeDefined();
     const cardCancel = within(jobCard as HTMLElement).getByRole("button", {
-      name: "Cancel",
+      name: /^Cancel request /,
     });
     expect(cardCancel).not.toBe(tableCancel);
 
