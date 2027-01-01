@@ -216,31 +216,29 @@ export function SandboxesPage() {
     (s) => s.sandboxId,
   );
   const idLabels = sandboxIdLabels(sandboxes);
-  const normalizedSearch = search.trim().toLowerCase();
-  const displaySearch = displayWhitespace(search).toLowerCase();
+  const normalizedSearch = foldCase(search.trim());
+  const displaySearch = foldCase(displayWhitespace(search));
   const visibleSandboxes =
     normalizedSearch === ""
       ? sandboxes
       : sandboxes.filter((s) => {
-          if (s.sandboxId.toLowerCase().includes(normalizedSearch)) return true;
-          if (
-            shortIdText(s.sandboxId).toLowerCase().includes(normalizedSearch)
-          ) {
+          if (foldCase(s.sandboxId).includes(normalizedSearch)) return true;
+          if (foldCase(shortIdText(s.sandboxId)).includes(normalizedSearch)) {
             return true;
           }
-          if (s.deviceId.toLowerCase().includes(normalizedSearch)) return true;
+          if (foldCase(s.deviceId).includes(normalizedSearch)) return true;
           const dName = deviceNames.get(s.deviceId);
-          if (dName && dName.toLowerCase().includes(normalizedSearch)) {
+          if (dName && foldCase(dName).includes(normalizedSearch)) {
             return true;
           }
           return Object.entries(s.labels).some(
             ([k, v]) =>
-              displayWhitespace(labelText(k, v))
-                .toLowerCase()
-                .includes(displaySearch) ||
-              `${k}=${v}`.toLowerCase().includes(normalizedSearch) ||
-              k.toLowerCase().includes(normalizedSearch) ||
-              v.toLowerCase().includes(normalizedSearch),
+              foldCase(displayWhitespace(labelText(k, v))).includes(
+                displaySearch,
+              ) ||
+              foldCase(`${k}=${v}`).includes(normalizedSearch) ||
+              foldCase(k).includes(normalizedSearch) ||
+              foldCase(v).includes(normalizedSearch),
           );
         });
   const onlineDeviceCount = devices.filter(
@@ -710,4 +708,19 @@ function labelText(key: string, value: string): string {
  */
 function displayWhitespace(text: string): string {
   return text.replace(/[ \t\n\r\f]+/g, " ").trim();
+}
+
+/**
+ * Fold text for case-insensitive search. Lowercasing then uppercasing
+ * approximates Unicode case folding, so `Straße` matches `STRASSE` and
+ * `Fußball` matches `FUSSBALL`, including the uppercase `ẞ`. The dotless `ı`
+ * stays out of the conversion because it uppercases to `I` and would then
+ * match an ASCII `i`, which Unicode case folding keeps distinct.
+ */
+function foldCase(text: string): string {
+  if (!text.includes("\u0131")) return text.toLowerCase().toUpperCase();
+  return text
+    .split("\u0131")
+    .map((part) => part.toLowerCase().toUpperCase())
+    .join("\u0131");
 }

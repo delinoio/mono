@@ -109,6 +109,60 @@ function transportWithSandboxLabels(
   };
 }
 
+function transportWithGermanDevicesAndLabels(): Transport {
+  const mock = createMockTransport();
+  return {
+    ...mock,
+    async unary(method, ...args) {
+      const response = await mock.unary(method, ...args);
+      if (method.name === "ListDevices") {
+        const { devices } = response.message as ListDevicesResponse;
+        const strasse = devices.find(
+          (device) => device.deviceId === MOCK_IDS.buildBox,
+        );
+        const worker = devices.find(
+          (device) => device.deviceId === MOCK_IDS.studioMac,
+        );
+        if (!strasse || !worker) return response;
+        const renamed = (device: typeof strasse, name: string) => {
+          const copy = clone(DeviceSchema, device);
+          copy.name = name;
+          return copy;
+        };
+        return {
+          ...response,
+          message: {
+            ...response.message,
+            devices: [renamed(strasse, "Straße"), renamed(worker, "Worker")],
+          },
+        } as typeof response;
+      }
+      if (method.name !== "ListSandboxes") return response;
+
+      const { sandboxes } = response.message as ListSandboxesResponse;
+      const strasse = sandboxes.find(
+        (sandbox) => sandbox.sandboxId === MOCK_IDS.runningSandbox,
+      );
+      const worker = sandboxes.find(
+        (sandbox) => sandbox.sandboxId === MOCK_IDS.pausedSandbox,
+      );
+      if (!strasse || !worker) return response;
+      const first = clone(SandboxSchema, strasse);
+      first.labels = { city: "Berlin" };
+      const second = clone(SandboxSchema, worker);
+      second.deviceId = MOCK_IDS.studioMac;
+      second.labels = { team: "Fußball" };
+      return {
+        ...response,
+        message: {
+          ...response.message,
+          sandboxes: [first, second],
+        },
+      } as typeof response;
+    },
+  };
+}
+
 describe("sandbox search", () => {
   test("distinguishes same-named devices in sandbox rows", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
@@ -220,6 +274,54 @@ describe("sandbox search", () => {
       WAIT,
     );
     expect(screen.queryByText("No sandboxes match")).toBeNull();
+  });
+
+  test("matches uppercase German device names and label values", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+      transport: transportWithGermanDevicesAndLabels(),
+    });
+
+    await screen.findByRole("table", {}, WAIT);
+    await waitFor(() => {
+      expect(document.querySelectorAll("tbody tr")).toHaveLength(2);
+      const text = screen.getByRole("table").textContent;
+      expect(text).toContain("Straße");
+      expect(text).toContain("Worker");
+      expect(text).toContain("city=Berlin");
+      expect(text).toContain("team=Fußball");
+    }, WAIT);
+
+    const search = await screen.findByRole(
+      "searchbox",
+      { name: "Search sandboxes" },
+      WAIT,
+    );
+    const expectSingleMatch = async (query: string, expected: string) => {
+      await act(async () => {
+        fireEvent.input(search, { target: { value: "" } });
+      });
+      await waitFor(
+        () => expect(document.querySelectorAll("tbody tr")).toHaveLength(2),
+        WAIT,
+      );
+      await act(async () => {
+        fireEvent.input(search, { target: { value: query } });
+      });
+      await waitFor(() => {
+        const matched = document.querySelectorAll("tbody tr");
+        expect(matched).toHaveLength(1);
+        expect(matched[0]?.textContent).toContain(expected);
+        expect(screen.queryByText("No sandboxes match")).toBeNull();
+      }, WAIT);
+    };
+
+    await expectSingleMatch("Straße", "Straße");
+    await expectSingleMatch("STRASSE", "Straße");
+    await expectSingleMatch("Fußball", "Fußball");
+    await expectSingleMatch("FUSSBALL", "Fußball");
+    await expectSingleMatch("TEAM=FUSSBALL", "Fußball");
+    await expectSingleMatch("WORKER", "Worker");
+    await expectSingleMatch("BERLIN", "Berlin");
   });
 
   test("matches a sandbox label with its displayed escaped separators", async () => {
