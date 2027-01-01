@@ -129,6 +129,8 @@ In the **Request log**, keep the selected request while it matches the search an
 
 When an operator selects a request in the Request log on a compact viewport, bring its inspector into view so the updated trace is visible.
 
+The **Route** column shows the alias when one is set, followed by the chosen provider and model, so requests with the same alias and model remain distinguishable by provider.
+
 The selected request row and its **Inspect** button expose the selection to assistive technology, and the **Inspect** button identifies the request trace it controls. The trace panel is a named region that announces the updated trace when a selection finishes loading.
 
 The request trace shows **Unsettled** in place of the cost while the charge is unsettled. A settled request with no charge, such as a cache hit, shows the formatted zero amount.

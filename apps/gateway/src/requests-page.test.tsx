@@ -371,6 +371,87 @@ test("the request trace distinguishes an unsettled charge from a zero-cost cache
   expect(cachedTrace.queryByText("Unsettled")).toBeNull();
 });
 
+test("the route column distinguishes two providers for the same alias and model", async () => {
+  openRequests(
+    "#!/requests",
+    [],
+    undefined,
+    [],
+    ["view"],
+    [
+      {
+        ID: "req-first",
+        Alias: "same",
+        Model: "Shared",
+        Provider: "FirstVendor",
+        Status: "200",
+        DurationMS: 10,
+        MicroUSD: 0,
+        Attempts: [
+          {
+            Provider: "FirstVendor",
+            Model: "Shared",
+            Status: 200,
+            DurationMS: 10,
+          },
+        ],
+      },
+      {
+        ID: "req-second",
+        Alias: "same",
+        Model: "Shared",
+        Provider: "SecondVendor",
+        Status: "200",
+        DurationMS: 12,
+        MicroUSD: 0,
+        Attempts: [
+          {
+            Provider: "SecondVendor",
+            Model: "Shared",
+            Status: 200,
+            DurationMS: 12,
+          },
+        ],
+      },
+    ],
+  );
+
+  const firstRow = (
+    await screen.findByRole("button", { name: "Inspect req-first" })
+  ).closest("tr")!;
+  const secondRow = screen
+    .getByRole("button", { name: "Inspect req-second" })
+    .closest("tr")!;
+  expect(
+    within(firstRow).getByText("same → FirstVendor / Shared"),
+  ).toBeTruthy();
+  expect(
+    within(secondRow).getByText("same → SecondVendor / Shared"),
+  ).toBeTruthy();
+
+  fireEvent.click(
+    within(firstRow).getByRole("button", { name: "Inspect req-first" }),
+  );
+  const firstTrace = within(
+    await screen.findByRole("region", { name: "Request trace · req-first" }),
+  );
+  await firstTrace.findByRole("heading", {
+    name: "Request trace · req-first",
+  });
+  expect(firstTrace.getByText("1. FirstVendor / Shared")).toBeTruthy();
+  expect(firstTrace.queryByText(/SecondVendor/)).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Inspect req-second" }));
+  const secondTrace = within(
+    await screen.findByRole("region", { name: "Request trace · req-second" }),
+  );
+  await secondTrace.findByRole("heading", {
+    name: "Request trace · req-second",
+  });
+  expect(secondTrace.getByText("1. SecondVendor / Shared")).toBeTruthy();
+  expect(secondTrace.queryByText(/FirstVendor/)).toBeNull();
+});
+
 test("a successful Playground comparison refreshes the Request log", async () => {
   let resolveComparison!: (response: Response) => void;
   const pending = new Promise<Response>((resolve) => {
