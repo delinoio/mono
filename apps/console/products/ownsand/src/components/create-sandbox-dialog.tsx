@@ -39,6 +39,7 @@ import { useOrg } from "./shell.tsx";
 import {
   ErrorNotice,
   FormDialog,
+  isTerminalError,
   ListNoun,
   Loading,
   MorePagesNotice,
@@ -327,7 +328,11 @@ export function CreateSandboxDialog({
   // view offers the way back to the draft.
   const [reviewedKey, setReviewedKey] = useState<string>();
   const sending = useRef(false);
-  const [source, setSource] = useState(`base:${BaseImage.LINUX}`);
+  const [draftSource, setDraftSource] = useState<{
+    value: string;
+    label?: string;
+  } | null>({ value: `base:${BaseImage.LINUX}` });
+  const source = draftSource?.value ?? "";
   const vcpuDraft = useRef<NumberInputDraft>(null);
   const memoryDraft = useRef<NumberInputDraft>(null);
   const diskDraft = useRef<NumberInputDraft>(null);
@@ -444,7 +449,6 @@ export function CreateSandboxDialog({
     device,
     labelText,
   };
-  const sourceRequest = sourceOf(source);
   const shownMinDisk = minDiskOf(shown.source);
   const templateIdLabels = sourcePickerTemplateIdLabels(templates.rows);
   const sourceOptions = [
@@ -473,8 +477,33 @@ export function CreateSandboxDialog({
     ...snapshotOptions,
   ];
   const selectedSource = sourceOptions.find(
-    (option) => option.value === shown.source,
+    (option) => option.value === source,
   );
+  const sourceInventory = source.startsWith("template:")
+    ? templates
+    : source.startsWith("snapshot:")
+      ? snapshots
+      : undefined;
+  const sourceRemoved = !selectedSource && sourceInventory?.isComplete;
+  if (open && !attempt && sourceInventory) {
+    if (sourceRemoved) {
+      setDraftSource(null);
+    } else if (selectedSource && selectedSource.label !== draftSource?.label) {
+      // Keep the current label, including any disambiguation from later pages.
+      setDraftSource(selectedSource);
+    }
+  }
+  const retainedSourceLabel =
+    !attempt &&
+    !selectedSource &&
+    !sourceRemoved &&
+    !isTerminalError(sourceInventory?.boundary.error)
+      ? draftSource?.label
+      : undefined;
+  const shownSource = attempt
+    ? sourceOptions.find((option) => option.value === shown.source)
+    : selectedSource;
+  const fallbackSourceLabel = attempt?.sourceLabel ?? retainedSourceLabel;
   // What a memory snapshot needs, and whether the shown settings meet it. An
   // unspecified network mode of a snapshot reads as outbound, like the console
   // shows it elsewhere.
@@ -597,11 +626,13 @@ export function CreateSandboxDialog({
   const replayAuthError = retryAttempt?.replayAuthError;
   const replayError = attempt?.replayError;
   const fieldsLocked = attempt !== undefined;
-  // The source picker waits for its lists. Until it shows, the person cannot
-  // see or change the source, so the form must not send the default one.
+  // Do not send a draft while either list is still on its first load. Keep an
+  // explicit selection or its removal error visible if a list becomes pending.
   const sourcesPending =
     !fieldsLocked &&
     (templates.boundary.isPending || snapshots.boundary.isPending);
+  const sourcePickerPending =
+    sourcesPending && draftSource !== null && draftSource.label === undefined;
   // Requests of earlier openings that the draft offers to recover.
   const earlier = fieldsLocked
     ? []
@@ -763,6 +794,7 @@ export function CreateSandboxDialog({
             return;
           }
           const memoryValue = values.resources.memory;
+          const sourceRequest = sourceOf(source);
 
           // Start the retry window before dispatch. A lost response can
           // hide a reservation made with this key.
@@ -969,29 +1001,43 @@ export function CreateSandboxDialog({
         </div>
       )}
       {sourcesPending ? (
-        // Render the source picker once its options are known, so the
-        // trigger shows the selected option's name from the start.
         <Loading label={t("sandboxes.createDialog.loadingSources")} />
-      ) : (
+      ) : null}
+      {!sourcePickerPending ? (
         <Select
           label={t("sandboxes.createDialog.source")}
-          value={selectedSource || fieldsLocked ? shown.source : null}
+          value={shownSource || fallbackSourceLabel ? shown.source : null}
           placeholder={t("sandboxes.createDialog.chooseSource")}
+          description={
+            retainedSourceLabel ? (
+              <span role="status">
+                {t("sandboxes.createDialog.sourceWaiting")}
+              </span>
+            ) : undefined
+          }
+          error={
+            !fieldsLocked && !draftSource
+              ? t("sandboxes.createDialog.sourceUnavailable")
+              : undefined
+          }
           disabled={fieldsLocked}
-          onValueChange={(v) => v && setSource(v)}
+          onValueChange={(value) => {
+            const option = sourceOptions.find((item) => item.value === value);
+            if (option) setDraftSource(option);
+          }}
         >
           {sourceOptions.map(({ value, label }) => (
             <SelectOption key={value} value={value}>
               {label}
             </SelectOption>
           ))}
-          {!selectedSource && attempt ? (
-            <SelectOption value={shown.source}>
-              {attempt.sourceLabel}
+          {!shownSource && fallbackSourceLabel ? (
+            <SelectOption value={shown.source} disabled>
+              {fallbackSourceLabel}
             </SelectOption>
           ) : null}
         </Select>
-      )}
+      ) : null}
       {memoryRestore ? (
         <div className="field-helper" role="status">
           <p>

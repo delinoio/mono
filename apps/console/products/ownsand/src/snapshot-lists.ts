@@ -173,16 +173,19 @@ export function useSnapshots(
     rows,
     boundary,
     pages,
-    isComplete: isCompleteSnapshotList(query),
+    isComplete: isCompleteSourceList(query),
     hasNextPage: query.hasNextPage,
     isRefreshPaused: query.fetchStatus === "paused",
     fetchNextPage: query.fetchNextPage,
   };
 }
 
-function isCompleteSnapshotList(
+function isCompleteSourceList(
   query:
-    | Pick<QueryState<SnapshotListData>, "status" | "fetchStatus" | "data">
+    | Pick<
+        QueryState<InfiniteData<{ nextPageToken: string }>>,
+        "status" | "fetchStatus" | "data"
+      >
     | undefined,
 ): boolean {
   // A last page with a token, new or repeated, leaves the list incomplete.
@@ -204,7 +207,7 @@ export function cacheRulesOutSnapshotDeletion(
   );
   return (
     isTerminalError(query?.error) ||
-    (isCompleteSnapshotList(query) &&
+    (isCompleteSourceList(query) &&
       !query?.data?.pages.some((page) =>
         page.snapshots.some((snapshot) => snapshot.snapshotId === snapshotId),
       ))
@@ -234,7 +237,7 @@ export function cacheRulesOutTemplateSource(
     (snapshot) => snapshot.snapshotId,
   ).find((snapshot) => snapshot.snapshotId === snapshotId);
   if (row) return row.state !== SnapshotState.READY;
-  return isCompleteSnapshotList(query);
+  return isCompleteSourceList(query);
 }
 
 export function templateListOptions(
@@ -317,6 +320,7 @@ export function useTemplates(
     rows,
     boundary,
     pages,
+    isComplete: isCompleteSourceList(query),
     hasNextPage: query.hasNextPage,
     isRefreshPaused: query.fetchStatus === "paused",
     fetchNextPage: query.fetchNextPage,

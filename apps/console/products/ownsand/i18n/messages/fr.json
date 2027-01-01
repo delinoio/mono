@@ -269,6 +269,8 @@
   "sandboxes.createDialog.loadingSources": "Chargement des sources",
   "sandboxes.createDialog.source": "Source",
   "sandboxes.createDialog.chooseSource": "Choisir une source",
+  "sandboxes.createDialog.sourceUnavailable": "La source sélectionnée est indisponible. Choisissez une autre source.",
+  "sandboxes.createDialog.sourceWaiting": "Attendez le chargement de la source sélectionnée ou choisissez une autre source.",
   "sandboxes.createDialog.memoryRestoreRequires": "Cet instantané contient un état de mémoire. Un bac à sable ne le restaure que sur l’appareil qui a pris l’instantané, avec ces réglages : {vcpus} vCPU, {memory} Mio de mémoire, {disk} Gio de disque, réseau : {network}.",
   "sandboxes.createDialog.memoryRestoreMismatch": "Les réglages ou l’appareil actuels ne correspondent pas : le bac à sable démarre depuis le disque de l’instantané et ne restaure pas l’état de mémoire.",
   "sandboxes.createDialog.vcpus": "vCPU",

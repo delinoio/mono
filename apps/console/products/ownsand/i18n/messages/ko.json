@@ -269,6 +269,8 @@
   "sandboxes.createDialog.loadingSources": "소스 불러오는 중",
   "sandboxes.createDialog.source": "소스",
   "sandboxes.createDialog.chooseSource": "소스 선택",
+  "sandboxes.createDialog.sourceUnavailable": "선택한 소스를 사용할 수 없습니다. 다른 소스를 선택하세요.",
+  "sandboxes.createDialog.sourceWaiting": "선택한 소스가 로드될 때까지 기다리거나 다른 소스를 선택하세요.",
   "sandboxes.createDialog.memoryRestoreRequires": "이 스냅샷에는 메모리 상태가 있습니다. 샌드박스는 스냅샷을 만든 기기에서 다음 설정과 일치할 때만 메모리 상태를 복원합니다. vCPU {vcpus}개, 메모리 {memory}MiB, 디스크 {disk}GiB, 네트워크: {network}.",
   "sandboxes.createDialog.memoryRestoreMismatch": "현재 설정 또는 기기가 일치하지 않아 메모리 상태를 복원하지 않고 스냅샷 디스크에서 샌드박스를 시작합니다.",
   "sandboxes.createDialog.vcpus": "vCPU",

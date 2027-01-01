@@ -269,6 +269,8 @@
   "sandboxes.createDialog.loadingSources": "Carregando origens",
   "sandboxes.createDialog.source": "Origem",
   "sandboxes.createDialog.chooseSource": "Escolha uma origem",
+  "sandboxes.createDialog.sourceUnavailable": "A origem selecionada está indisponível. Escolha outra origem.",
+  "sandboxes.createDialog.sourceWaiting": "Aguarde o carregamento da origem selecionada ou escolha outra origem.",
   "sandboxes.createDialog.memoryRestoreRequires": "Este snapshot contém estado de memória. Um sandbox só o restaura no dispositivo que criou o snapshot, com estas configurações: {vcpus} vCPUs, {memory} MiB de memória, {disk} GiB de disco, rede: {network}.",
   "sandboxes.createDialog.memoryRestoreMismatch": "As configurações ou o dispositivo atuais não correspondem, então o sandbox inicia a partir do disco do snapshot e não restaura o estado de memória.",
   "sandboxes.createDialog.vcpus": "vCPUs",
