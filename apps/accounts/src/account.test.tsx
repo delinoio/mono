@@ -1177,6 +1177,73 @@ describe("account management pages", () => {
     delete document.documentElement.dataset.theme;
   });
 
+  test("Preferences: keeps a newer appearance preview when a visit left during an earlier save finishes", async () => {
+    const api = createFakeApi();
+    api.accountPreferences = {
+      ...api.accountPreferences,
+      appearance: AccountAppearance.LIGHT,
+    };
+    let release!: () => void;
+    // Workaround: tsconfig lib is ES2023, which lacks Promise.withResolvers.
+    // Remove this wrapper when the lib includes ES2024.
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.gates.set("UpdatePreferences", gate);
+    renderApp("/account/preferences", { api, strict: true });
+
+    await waitFor(() => {
+      expect(document.documentElement.dataset.theme).toBe("light");
+    });
+    fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+    await waitFor(() => {
+      expect(
+        api.calls.some((call) => call.method === "UpdatePreferences"),
+      ).toBe(true);
+    });
+
+    await leavePreferences();
+    fireEvent.click(screen.getByRole("link", { name: "Preferences" }));
+    expect(
+      await screen.findByRole("heading", { name: "Preferences", level: 1 }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "System" }));
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(
+      screen
+        .getByRole("radio", { name: "System" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+
+    const readsBeforeRelease = api.calls.filter(
+      (call) => call.method === "GetPreferences",
+    ).length;
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => {
+      expect(api.accountPreferences.appearance).toBe(AccountAppearance.DARK);
+      expect(
+        api.calls.filter((call) => call.method === "GetPreferences").length,
+      ).toBeGreaterThan(readsBeforeRelease);
+    });
+    await settle();
+
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(
+      screen
+        .getByRole("radio", { name: "System" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(window.localStorage.getItem("delino.appearance")).toBe("dark");
+
+    await leavePreferences();
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(window.localStorage.getItem("delino.appearance")).toBe("dark");
+  });
+
   test("Preferences and data export describe only what they change and contain", async () => {
     renderApp("/account/preferences");
     expect(

@@ -1212,6 +1212,15 @@ h2 {
   max-height: 40vh;
 }
 
+/* A failed send adds an error notice that can make the composer taller than
+   the space below the sticky top bar on a short or zoomed viewport. A pinned
+   composer then covers transcript actions such as Resume again at every
+   scroll position, so let the composer scroll with the transcript while the
+   notice is shown. */
+.composer:has(> .notice) {
+  position: static;
+}
+
 .composer-actions {
   display: flex;
   flex-wrap: wrap;

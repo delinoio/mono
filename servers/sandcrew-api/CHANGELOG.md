@@ -1,5 +1,15 @@
 # @servers/sandcrew-api
 
+## 0.2.4
+
+### Patch Changes
+
+- d3ce673: Add the Lino assistant runner profile atomically so setup preserves concurrent organization settings changes.
+- dba2256: Send the stored origin client with SandRun cleanup, poll and resume calls for delegated sessions.
+- ab0d055: Delete delegated creation cancellations when an organization membership ends.
+- c4cd0cb: Keep the `WatchSession` viewer heartbeat running while the stream catches up on a transcript, stop the heartbeat before removing the viewer row, and log a failed removal with the session ID and stream ID.
+- 8d27f7e: Share PostgreSQL pool initialization between the server packages.
+
 ## 0.2.3
 
 ### Patch Changes

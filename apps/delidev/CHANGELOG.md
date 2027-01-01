@@ -1,5 +1,30 @@
 # @apps/delidev
 
+## 0.6.6
+
+### Patch Changes
+
+- 3514f1d: Show one transcript row per tool call with its latest title and diff content.
+- 087ce8e: Preserve whitespace in approved local agent folder paths when adding or removing them. Reject folders whose canonical paths are not valid UTF-8.
+- fe645a0: Keep internal DeliDev helpers private.
+- Updated dependencies [e61e86e]
+- Updated dependencies [cdc13e8]
+- Updated dependencies [7e24c2d]
+- Updated dependencies [1bc50ae]
+- Updated dependencies [26f0930]
+- Updated dependencies [d3ce673]
+- Updated dependencies [86e8c4c]
+- Updated dependencies [98dae2e]
+- Updated dependencies [40a5f81]
+- Updated dependencies [e05e293]
+- Updated dependencies [94e8349]
+- Updated dependencies [8771090]
+  - delino-ui@0.0.14
+  - @delino/ownsand-protos@0.5.3
+  - @delino/sandcrew-protos@0.1.2
+  - @delino/sandrun-protos@0.4.2
+  - @delino/sandflow-protos@0.0.3
+
 ## 0.6.5
 
 ### Patch Changes

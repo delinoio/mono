@@ -30,8 +30,10 @@ import {
   longSelectionWorkflow,
   MEMORY_KEY,
   memoryFixture,
+  RUN_PAGED_KEY,
   RUN_PICKER_KEY,
   runFixture,
+  runPagedFixture,
   runPickerFixture,
   SELECTION_PROFILE_KEY,
   SELECTION_REVISION_KEY,
@@ -170,14 +172,19 @@ function createBackend(baseUrl: string) {
       const picker = sessionStorage.getItem(RUN_PICKER_KEY)
         ? runPickerFixture()
         : null;
+      const paged = sessionStorage.getItem(RUN_PAGED_KEY)
+        ? runPagedFixture()
+        : null;
       const spacing = sessionStorage.getItem(EVENT_SPACING_KEY)
         ? eventSpacingFixture()
         : null;
-      const workflow = picker?.workflow ?? fixture?.workflow;
+      const workflow = paged?.workflow ?? picker?.workflow ?? fixture?.workflow;
       const workflows = spacing ?? (workflow ? [workflow] : []);
       const runs = spacing
         ? []
-        : (picker?.runs ?? (fixture ? [fixture.run] : []));
+        : paged
+          ? paged.pages.flat()
+          : (picker?.runs ?? (fixture ? [fixture.run] : []));
       const selection = () =>
         sessionStorage.getItem(LONG_SELECTIONS_KEY) !== null;
       return createRouterTransport((router) =>
@@ -240,7 +247,12 @@ function createBackend(baseUrl: string) {
             }
             return {};
           },
-          listRuns: () => ({ runs }),
+          listRuns: ({ pageToken }) => {
+            if (!paged) return { runs };
+            return pageToken === "older"
+              ? { runs: paged.pages[1] }
+              : { runs: paged.pages[0], nextPageToken: "older" };
+          },
           getRun: ({ runId }) => ({
             run: runs.find((run) => run.runId === runId),
           }),

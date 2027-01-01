@@ -137,6 +137,8 @@ export const MOCK_IDS = {
   activeSession: "0194c200-0000-7000-8000-000000000001",
   /** Paused after a resume waited too long; limited retention. */
   pausedSession: "0194c200-0000-7000-8000-000000000002",
+  /** Paused with an expired resume wait and no transcript; added by a fixture. */
+  pausedEmptySession: "0194c200-0000-7000-8000-00000000000f",
   /** Ended because the agent exited. */
   endedSession: "0194c200-0000-7000-8000-000000000003",
   /** Ended because the agent could not be installed. */
@@ -249,6 +251,10 @@ export interface MockTransportOptions {
   sessionRefreshFixture?: () => string | null;
   /** Adds another member's ended session whose end reason is the expired paused-session retention. */
   pausedRetentionExpiredSession?: () => boolean;
+  /** Adds the owner's paused session with an expired resume wait and no transcript. */
+  pausedEmptySession?: () => boolean;
+  /** Fails SendMessage with the fixture's Connect code. */
+  failSendMessage?: () => Code | undefined;
   /** Hides the caller's own sessions so the My sessions filter starts empty in browser tests. */
   emptyMineSessions?: () => boolean;
   /** Supplies the current VAPID key for notification tests. */
@@ -1429,6 +1435,21 @@ export function createMockTransport(
     seededPermission.permissionRequestId,
     seededTurn,
   );
+
+  if (options.pausedEmptySession?.()) {
+    addSession({
+      sessionId: MOCK_IDS.pausedEmptySession,
+      organizationId: MOCK_IDS.acme,
+      ownerUserId: MOCK_USER,
+      label: "Resume the build tools",
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      state: SessionState.PAUSED,
+      pausedAt: timestampFromMs(now() - 2 * 3600_000),
+      scheduledDeletionTime: timestampFromMs(now() + 29 * DAY_MS),
+      resumeWaitExpired: true,
+    });
+  }
 
   addSession(
     {
@@ -3273,6 +3294,13 @@ export function createMockTransport(
       },
       async sendMessage(req) {
         await respond();
+        const failure = options.failSendMessage?.();
+        if (failure !== undefined) {
+          throw new ConnectError(
+            "The session cannot be resumed right now. Try again in a moment.",
+            failure,
+          );
+        }
         const response = acceptInput(req, (record, inputId) => {
           requireText(req.text, "text");
           requireNotEnded(record);

@@ -1,5 +1,11 @@
 # @delino/sandflow-protos
 
+## 0.0.3
+
+### Patch Changes
+
+- e05e293: Skip scheduled SandFlow starts while an earlier run of the same workflow is unfinished. Existing paused or waiting runs block their workflow's schedule until they finish or are cancelled. Workflow responses include the last skip time and total skip count. The SandFlow guide explains how skips affect scheduled, manual, and event starts.
+
 ## 0.0.2
 
 ### Patch Changes

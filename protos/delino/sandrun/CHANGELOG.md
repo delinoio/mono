@@ -1,5 +1,11 @@
 # @delino/sandrun-protos
 
+## 0.4.2
+
+### Patch Changes
+
+- 40a5f81: Keep a newly saved runner profile template when a reopened editor changes the guest OS. Ask the administrator to select a source before replacing the template.
+
 ## 0.4.1
 
 ### Patch Changes

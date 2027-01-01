@@ -14,6 +14,7 @@ import {
   BadgeTone,
   formatCell,
   redactValue,
+  sameValue,
 } from "./format";
 import { pageLabel, type Page } from "./navigation";
 import {
@@ -70,6 +71,8 @@ export type DialogView =
   | {
       action: Action;
       initial?: Record<string, string>;
+      // The provider row that an open Delete form selected.
+      provider?: Values;
       choices?: Record<string, Choice[]>;
       locked?: string[];
       credentialRotation?: CredentialRotation;
@@ -647,6 +650,24 @@ function RowInspector({
   );
 }
 
+// The fields of a provider row that define the provider. The observed model
+// health changes on refresh without changing the provider itself.
+function providerDefinition(row: Values): Values {
+  return {
+    Name: String(row.Name ?? ""),
+    BaseURL: String(row.BaseURL ?? ""),
+    Mock: Boolean(row.Mock),
+    Local: Boolean(row.Local),
+    RequiresKey: Boolean(row.RequiresKey),
+    Steps: asArray(row.Steps),
+    Limits: asRecord(row.Limits),
+    Operations: asArray(row.Operations),
+    Auth: row.Auth ?? "",
+    SessionHeader: row.SessionHeader ?? "",
+    ForwardUserAgent: Boolean(row.ForwardUserAgent),
+  };
+}
+
 function needsRefresh(method: Method) {
   return (
     method === "config.apply" ||
@@ -712,6 +733,9 @@ interface Props {
   // The catalog models that exist, when the page lists them. Edit opens from
   // this list, and model.set can also create an absent model.
   models?: readonly Values[];
+  // The providers that exist, when the page lists them. Delete opens from this
+  // list and stays bound to the opened definition.
+  providers?: readonly Values[];
   permissions: string[];
   onOpen: (view: DialogView) => void;
   onClose: () => void;
@@ -734,6 +758,7 @@ export function OperationDialog({
   aliases,
   providerKeys,
   models,
+  providers,
   permissions,
   onOpen,
   onClose,
@@ -797,6 +822,21 @@ export function OperationDialog({
     Boolean(revokeName) &&
     providerKeys !== undefined &&
     !providerKeys.some((row) => String(row.Name ?? "") === revokeName);
+  // Delete opens from a listed provider, and provider.delete submits only its
+  // name. Keep the opened definition so a refresh that replaces or removes the
+  // provider under the same name cannot leave the earlier confirmation valid.
+  const deleteProvider =
+    "action" in view && view.action === "provider.delete"
+      ? view.provider
+      : undefined;
+  const providerChanged =
+    deleteProvider !== undefined &&
+    providers !== undefined &&
+    !providers.some(
+      (row) =>
+        String(row.Name ?? "") === String(deleteProvider.Name ?? "") &&
+        sameValue(providerDefinition(row), providerDefinition(deleteProvider)),
+    );
   const scopeParentField =
     "action" in view
       ? view.action === "team.create"
@@ -1003,6 +1043,7 @@ export function OperationDialog({
       workspaceUnavailable ||
       inactivePrimary ||
       revokeTargetMissing ||
+      providerChanged ||
       editTargetMissing ||
       !("action" in view)
     )
@@ -1079,6 +1120,12 @@ export function OperationDialog({
     </p>
   ) : null;
 
+  const providerChangedNotice = providerChanged ? (
+    <p className="notice notice-warning" role="alert">
+      {t("dialog.providerChanged")}
+    </p>
+  ) : null;
+
   const modelUnavailableNotice = editTargetMissing ? (
     <p className="notice notice-warning" role="alert">
       {t("dialog.modelUnavailable")}
@@ -1109,6 +1156,7 @@ export function OperationDialog({
   ) : inactiveNotice ||
     scopeParentUnavailableNotice ||
     revokeUnavailableNotice ||
+    providerChangedNotice ||
     workspaceUnavailableNotice ||
     modelUnavailableNotice ||
     notice ? (
@@ -1116,6 +1164,7 @@ export function OperationDialog({
       {inactiveNotice}
       {scopeParentUnavailableNotice}
       {revokeUnavailableNotice}
+      {providerChangedNotice}
       {workspaceUnavailableNotice}
       {modelUnavailableNotice}
       {notice && (
@@ -1299,6 +1348,7 @@ export function OperationDialog({
                     workspaceUnavailable ||
                     inactivePrimary ||
                     revokeTargetMissing ||
+                    providerChanged ||
                     editTargetMissing ||
                     !scopeParentValid
                   }

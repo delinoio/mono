@@ -1093,6 +1093,7 @@
   "dialog.teamUnavailable": "A equipe selecionada não está mais disponível no diretório atual. Feche este formulário e abra-o novamente a partir de uma equipe da lista.",
   "dialog.organizationUnavailable": "A organização selecionada não está mais disponível no diretório atual. Feche este formulário e abra-o novamente a partir de uma organização da lista.",
   "dialog.providerKeyUnavailable": "A chave do provedor selecionada não está mais disponível na lista atual. Feche este formulário e abra-o novamente a partir de uma chave da lista.",
+  "dialog.providerChanged": "O provedor selecionado mudou ou não está mais na lista atual. Feche este formulário e abra “Excluir” novamente para revisar o provedor atual antes de excluí-lo.",
   "dialog.workspaceUnavailable": "O espaço de trabalho selecionado não está mais disponível no diretório atual. Feche este formulário e abra-o novamente a partir de um espaço de trabalho da lista.",
   "dialog.modelUnavailable": "Este modelo não está mais no catálogo. Feche este formulário e use “+ Atualizar modelo” para revisar a alteração antes de adicionar um modelo.",
   "dialog.keyVersions": "Versões da chave ({count})",

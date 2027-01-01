@@ -7,6 +7,7 @@ import {
 } from "@connectrpc/connect-query";
 import {
   AccountAppearance,
+  type AccountPreferences,
   AccountService,
   type GetPreferencesResponse,
 } from "@delino/accounts-protos/v1/account_pb";
@@ -39,6 +40,7 @@ import {
   appearanceFromValue,
   appearanceToValue,
   applyAppearance,
+  hasActiveAppearancePreview,
   previewAppearance,
   restoreSavedAppearance,
   storeSavedAppearance,
@@ -55,6 +57,51 @@ const COMMON_TIME_ZONES: readonly { value: string; label: string }[] = [
   { value: "Europe/Berlin", label: "Europe/Berlin (CET/CEST)" },
   { value: "America/Sao_Paulo", label: "America/Sao_Paulo (BRT)" },
 ];
+
+type PreferencesDraft = {
+  language?: string;
+  timeZone?: string;
+  appearance?: AccountAppearance;
+  billingNotices?: boolean;
+  productUpdates?: boolean;
+};
+
+type SavedPreferences = Required<PreferencesDraft>;
+
+/** The saved values that an untouched Preferences control falls back to. */
+function savedPreferences(
+  saved: AccountPreferences | undefined,
+): SavedPreferences {
+  return {
+    language: saved?.language ?? "",
+    timeZone: saved?.timeZone ?? "",
+    appearance:
+      saved?.appearance !== undefined &&
+      saved.appearance !== AccountAppearance.UNSPECIFIED
+        ? saved.appearance
+        : AccountAppearance.SYSTEM,
+    billingNotices: saved?.billingAndAccountNoticesEnabled ?? true,
+    productUpdates: saved?.productUpdatesEnabled ?? false,
+  };
+}
+
+/**
+ * Drops draft fields whose value matches the server snapshot. A field that
+ * matches the saved value is not an edit, so a later refresh can replace it.
+ */
+function pruneMatchingSavedFields(
+  draft: PreferencesDraft,
+  saved: SavedPreferences,
+): PreferencesDraft {
+  let next: PreferencesDraft | undefined;
+  for (const key of Object.keys(draft) as (keyof PreferencesDraft)[]) {
+    if (draft[key] === saved[key]) {
+      next ??= { ...draft };
+      delete next[key];
+    }
+  }
+  return next ?? draft;
+}
 
 export function PreferencesSection() {
   const queryClient = useQueryClient();
@@ -85,20 +132,37 @@ export function PreferencesSection() {
     },
   });
   const saved = query.data?.preferences;
+  const savedValues = savedPreferences(saved);
 
-  const [draft, setDraft] = useState<{
-    language?: string;
-    timeZone?: string;
-    appearance?: AccountAppearance;
-    billingNotices?: boolean;
-    productUpdates?: boolean;
-  }>({});
+  // The draft holds only edits that differ from the saved snapshot. Matching a
+  // field back to its saved value drops it, except while a save is pending:
+  // the in-flight request will store the submitted value, so a newer click
+  // must stay as a draft for the next save.
+  const [draft, setDraft] = useState<PreferencesDraft>({});
   // The draft as of the latest render, for the save that finishes after the
   // user kept editing.
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
   const [saving, setSaving] = useState(false);
   const [submitError, setSubmitError] = useState<unknown>();
+
+  const setDraftField = <K extends keyof PreferencesDraft>(
+    key: K,
+    value: PreferencesDraft[K],
+  ) => {
+    setDraft((current) => {
+      if (!saving && value === savedValues[key]) {
+        if (current[key] === undefined) return current;
+        const next = { ...current };
+        delete next[key];
+        return next;
+      }
+      if (current[key] === value) return current;
+      const next = { ...current };
+      next[key] = value;
+      return next;
+    });
+  };
 
   // Synchronize persisted server preferences (e.g. from a fresh browser or
   // another device) with the active document theme and language provider
@@ -111,6 +175,17 @@ export function PreferencesSection() {
       selectedWhileInitialReadRef.current = true;
     }
   }, [i18n.pendingLanguage]);
+  // A server snapshot confirms the draft fields whose values match it, so a
+  // later refresh can replace them instead of keeping the stale draft. While
+  // a save is pending, a refreshed snapshot can still hold the pre-save value,
+  // so it must not discard a newer edit that matches that value.
+  useEffect(() => {
+    if (!saved || saving) return;
+    setDraft((current) =>
+      pruneMatchingSavedFields(current, savedPreferences(saved)),
+    );
+  }, [saved, saving]);
+
   useEffect(() => {
     if (!saved) return;
     const syncKey = `${saved.language ?? ""}|${saved.appearance}|${saved.updateTime?.seconds ?? ""}:${saved.updateTime?.nanos ?? ""}`;
@@ -158,8 +233,8 @@ export function PreferencesSection() {
     };
   }, []);
 
-  const savedLanguage = saved?.language ?? "";
-  const savedTimeZone = saved?.timeZone ?? "";
+  const savedLanguage = savedValues.language;
+  const savedTimeZone = savedValues.timeZone;
   const selectedLanguage = draft.language ?? (savedLanguage || lang);
   const selectedTimeZone = draft.timeZone ?? (savedTimeZone || "UTC");
   // The controls show the effective display language and UTC when the account
@@ -167,16 +242,9 @@ export function PreferencesSection() {
   // the user chooses an explicit value.
   const submittedLanguage = draft.language ?? savedLanguage;
   const submittedTimeZone = draft.timeZone ?? savedTimeZone;
-  const selectedAppearance =
-    draft.appearance ??
-    (saved?.appearance !== undefined &&
-    saved.appearance !== AccountAppearance.UNSPECIFIED
-      ? saved.appearance
-      : AccountAppearance.SYSTEM);
-  const billingNotices =
-    draft.billingNotices ?? saved?.billingAndAccountNoticesEnabled ?? true;
-  const productUpdates =
-    draft.productUpdates ?? saved?.productUpdatesEnabled ?? false;
+  const selectedAppearance = draft.appearance ?? savedValues.appearance;
+  const billingNotices = draft.billingNotices ?? savedValues.billingNotices;
+  const productUpdates = draft.productUpdates ?? savedValues.productUpdates;
 
   // Keep the saved zone selectable next to the previewed one, so a selection
   // outside the common list can be undone without leaving the form.
@@ -202,16 +270,17 @@ export function PreferencesSection() {
       });
       // Fields that the user changed after the request started keep their
       // draft for the next save, and the saved value does not replace them on
-      // screen. After the page is left, no draft stays on screen: leaving
-      // discarded the preview, so the saved value applies.
+      // screen. A newer Preferences visit keeps its active appearance preview
+      // until it is left; otherwise the saved appearance applies now.
       const latest = mountedRef.current ? latestDraft.current : {};
-      if (
-        latest.appearance === undefined ||
-        latest.appearance === selectedAppearance
-      ) {
-        applyAppearance(selectedAppearance);
-      } else {
+      const keepAppearancePreview = mountedRef.current
+        ? latest.appearance !== undefined &&
+          latest.appearance !== selectedAppearance
+        : hasActiveAppearancePreview();
+      if (keepAppearancePreview) {
         storeSavedAppearance(selectedAppearance);
+      } else {
+        applyAppearance(selectedAppearance);
       }
       if (
         submittedLanguage &&
@@ -288,7 +357,7 @@ export function PreferencesSection() {
                 value={selectedLanguage}
                 onValueChange={(value) => {
                   if (!value) return;
-                  setDraft((prev) => ({ ...prev, language: value }));
+                  setDraftField("language", value);
                 }}
               >
                 {locales.map((item) => (
@@ -308,7 +377,7 @@ export function PreferencesSection() {
                 value={selectedTimeZone}
                 onValueChange={(value) => {
                   if (!value) return;
-                  setDraft((prev) => ({ ...prev, timeZone: value }));
+                  setDraftField("timeZone", value);
                 }}
               >
                 {timeZones.map((tz) => (
@@ -336,7 +405,7 @@ export function PreferencesSection() {
               onValueChange={(value) => {
                 if (!value) return;
                 const next = appearanceFromValue(value);
-                setDraft((prev) => ({ ...prev, appearance: next }));
+                setDraftField("appearance", next);
                 previewAppearance(next);
               }}
             >
@@ -371,7 +440,7 @@ export function PreferencesSection() {
                   )}
                   checked={billingNotices}
                   onCheckedChange={(checked) =>
-                    setDraft((prev) => ({ ...prev, billingNotices: checked }))
+                    setDraftField("billingNotices", checked)
                   }
                 />
               </div>
@@ -384,7 +453,7 @@ export function PreferencesSection() {
                   )}
                   checked={productUpdates}
                   onCheckedChange={(checked) =>
-                    setDraft((prev) => ({ ...prev, productUpdates: checked }))
+                    setDraftField("productUpdates", checked)
                   }
                 />
               </div>
