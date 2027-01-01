@@ -91,6 +91,23 @@ describe("line endings of reordered lines in a large diff", () => {
     ).toBe(true);
   });
 
+  test.each([0, 490, 500])(
+    "ignores a CRLF on an inserted duplicate after %i identical LF prefix lines",
+    (prefixLines) => {
+      const prefix = "padding line\n".repeat(prefixLines);
+      const oldText = `${prefix}A\nA\nB\nB\nA\nA\n`;
+      // The only longest match maps the first four old lines to new lines
+      // 2, 4, 5 and 6. The third new line is inserted, so its CRLF is not a
+      // switch of a match.
+      const insertedCrlf = `${prefix}B\nA\nB\r\nA\nB\nB\n`;
+      const matchedCrlf = `${prefix}B\nA\r\nB\nA\nB\nB\n`;
+      const allLf = `${prefix}B\nA\nB\nA\nB\nB\n`;
+      expect(diffLines(oldText, insertedCrlf).lineEndingsChanged).toBe(false);
+      expect(diffLines(oldText, matchedCrlf).lineEndingsChanged).toBe(true);
+      expect(diffLines(oldText, allLf).lineEndingsChanged).toBe(false);
+    },
+  );
+
   test.each([0, 495, 500])(
     "reports changed endings on the only longest match of shifted repeated lines (%i prefix lines)",
     (padding) => {
