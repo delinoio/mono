@@ -18,11 +18,11 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
-// billingEnforceSlots is the worker limit for one enforcement pass
+// billingEnforceSlots is the worker's global concurrency limit
 // (billingEnforceParallel in package api).
 const billingEnforceSlots = 8
 
-// billingEnforceOrgSlots is the limit of one organization within one pass
+// billingEnforceOrgSlots is the largest concurrency limit for one organization
 // (billingEnforceOrgParallel in package api).
 const billingEnforceOrgSlots = 4
 
@@ -118,10 +118,9 @@ func newStaleFixtureWith(t *testing.T, victimCount int, extra ...testenv.Option)
 		// and the database update that changes the victim's phase.
 		o.Timing.CommandWait = 30 * time.Second
 		// Each sandbox ordering lock holds one connection, and at most
-		// half of the pool can hold one. Make room for the held commands
-		// of one organization and a caller, whatever pool size the test
-		// database URL sets.
-		pool := newSandboxOrderTestPool(t, o.DB.Pool.Config(), 2*(billingEnforceOrgSlots+1))
+		// half of the shared pool can hold one. Give the worker enough
+		// ordering slots for one organization to use its maximum allowance.
+		pool := newSandboxOrderTestPool(t, o.DB.Pool.Config(), 4*billingEnforceOrgSlots)
 		t.Cleanup(pool.Close)
 		o.DB = &db.DB{Pool: pool}
 	}}, extra...)...)

@@ -124,6 +124,32 @@ func (e *BillingEnforcer) HasPendingKickForTest() bool {
 	return len(e.kick) > 0
 }
 
+// RunWithCompletionForTest observes when the worker accounts for a completed
+// command, including one canceled by lease loss.
+func (e *BillingEnforcer) RunWithCompletionForTest(ctx context.Context, commandCompleted func()) {
+	e.run(ctx, commandCompleted)
+}
+
+// Pass runs the selection and waits for its work without requiring the lease.
+func (e *BillingEnforcer) Pass(ctx context.Context) error {
+	return e.pass(ctx, nil, nil)
+}
+
+func (e *BillingEnforcer) pass(ctx context.Context, period *lease.Period, observeTargets func(pause, resume []billingTarget)) error {
+	pause, resume, err := e.selectTargets(ctx, period)
+	if err != nil {
+		return err
+	}
+	if observeTargets != nil {
+		observeTargets(pause, resume)
+	}
+	e.s.initOrderSlots()
+	perOrg := max(1, min(billingEnforceOrgParallel, cap(e.s.orderSlots.sem)/2))
+	return runBillingWork(ctx, e.billingWork(ctx, period, pause, resume), billingEnforceParallel, perOrg, func() error {
+		return e.s.checkBillingPeriod(ctx, period)
+	})
+}
+
 // PassUnderLeaseForTest runs one pass the way the scheduled worker does: it
 // captures the current lease period, so the billing writes of the pass run in
 // a transaction that rechecks the lease. It returns nil without a pass when
