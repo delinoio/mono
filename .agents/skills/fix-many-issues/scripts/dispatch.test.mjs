@@ -1177,6 +1177,49 @@ test("sample rotates one machine's readings and returns its capacity and intake"
   assert.deepEqual(await status(), {});
 });
 
+test("next reports remaining free launch slots after reservations", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000000 });
+  const { send } = await setup(t);
+  const host = machine("a", 4, {
+    samples: [sample(999000), sample(999500)],
+  });
+  const snapshot = {
+    machines: [host],
+    maxStarts: 4,
+    candidates: [issue("one"), issue("two")],
+  };
+  const planned = await send("next", snapshot);
+  assert.equal(planned.launch.length, 2);
+  assert.equal(planned.freeSlots, 2);
+  assert.deepEqual(planned.needsSample, []);
+  const intake = await send("intake", snapshot);
+  assert.equal(intake.free, 2);
+  assert.equal(intake.pressure, 0);
+});
+
+test("stale probes expose zero slots and request a fresh sample", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000000 });
+  const { dir, send } = await setup(t);
+  const file = join(dir, "snapshot.json");
+  const reading = join(dir, "reading.json");
+  const host = machine("a", 2, { samples: [sample(1), sample(2)] });
+  const snapshot = { machines: [host], maxStarts: 2, candidates: [issue("one")] };
+  writeFileSync(file, JSON.stringify(snapshot));
+  const stale = await send("next", snapshot);
+  assert.equal(stale.launch.length, 0);
+  assert.equal(stale.freeSlots, 0);
+  assert.deepEqual(stale.needsSample, ["a"]);
+  const blocked = await send("intake", snapshot);
+  assert.equal(blocked.free, 0);
+  assert.equal(blocked.newIssues, 0);
+  writeFileSync(reading, JSON.stringify([sample(999500), sample(999900)]));
+  await main(["sample", dir, file, "a", reading]);
+  const refreshed = await send("next", JSON.parse(readFileSync(file, "utf8")));
+  assert.equal(refreshed.launch.length, 1);
+  assert.equal(refreshed.freeSlots, 1);
+  assert.deepEqual(refreshed.needsSample, []);
+});
+
 test("sample measures the local machine twice when no reading is supplied", async (t) => {
   const { dir } = await setup(t);
   const file = join(dir, "snapshot.json");
@@ -1276,6 +1319,13 @@ test("progress reports show measured throughput, separate reviews and suppress u
     threadId: "thread",
   });
   const start = await send("report", snapshot);
+  assert.equal(
+    start.freeSlots,
+    (await send("capacity", snapshot)).reduce(
+      (n, m) => n + m.available.slots,
+      0,
+    ),
+  );
   assert.equal(start.machines[0].implementations, 1);
   assert.equal(start.machines[0].reviews, 1);
   assert.equal(start.machines[0].load.idleFraction, 0.75);
@@ -1794,7 +1844,10 @@ test("intake follows slots and distinct CI and review waits across refills", asy
   const input = join(dir, "intake.json");
   writeFileSync(input, JSON.stringify(snapshot));
   const result = await main(["intake", dir, input]);
+  assert.equal(result.free, 5);
+  assert.equal(result.slots, 5);
   assert.equal(result.backlog, 8);
+  assert.equal(result.pressure, 3);
   assert.equal(result.newIssues, 2);
   assert.equal((await send("next", snapshot)).launch.length, 2);
   assert.equal((await send("next", snapshot)).launch.length, 0);

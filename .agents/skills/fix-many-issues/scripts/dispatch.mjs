@@ -420,7 +420,7 @@ function issueIntake(
         (limits.maxActiveIssues ?? Infinity) - current.activeIssues,
         Math.max(0, free - pressure),
       );
-  return { free, slots, backlog, newIssues, reasons: current.reasons };
+  return { free, slots, backlog, pressure, newIssues, reasons: current.reasons };
 }
 
 function plan(jobs, input, limits) {
@@ -665,7 +665,18 @@ function plan(jobs, input, limits) {
     }
     idle.push({ id, reason });
   }
-  return { launch, deferred, remaining: ordered.length - launch.length, idle };
+  const freeSlots = [...pool.values()].reduce((n, m) => n + m.slots, 0);
+  const needsSample = budgets
+    .filter((m) => m.idleReason === "stale probe")
+    .map((m) => m.id);
+  return {
+    launch,
+    deferred,
+    remaining: ordered.length - launch.length,
+    idle,
+    freeSlots,
+    needsSample,
+  };
 }
 
 function assignment(jobs, key, version) {
@@ -1082,7 +1093,9 @@ function progressState(jobs, snapshot, limits, previousKey) {
     retries,
     partial,
   } = dashboard(jobs);
-  const machines = capacity(jobs, snapshot.machines)
+  const budgets = capacity(jobs, snapshot.machines);
+  const freeSlots = budgets.reduce((n, m) => n + m.available.slots, 0);
+  const machines = budgets
     .map(({ id, implementations, reviews, idleReason, load, available }) => ({
       exhausted: Object.keys(available).filter((k) => available[k] === 0),
       id,
@@ -1107,6 +1120,7 @@ function progressState(jobs, snapshot, limits, previousKey) {
     bottleneck,
     retries,
     partial,
+    freeSlots,
   };
   // Compare milestones, ignoring the clock and routine load fluctuations.
   const key = JSON.stringify({
@@ -1138,7 +1152,11 @@ function progress(jobs, snapshot, run, limits) {
 }
 
 function next(jobs, snapshot, limits) {
-  const { launch, remaining, idle } = plan(jobs, snapshot, limits);
+  const { launch, remaining, idle, freeSlots, needsSample } = plan(
+    jobs,
+    snapshot,
+    limits,
+  );
   return {
     launch: launch.map((job) => ({
       key: job.key,
@@ -1154,6 +1172,8 @@ function next(jobs, snapshot, limits) {
     })),
     remaining,
     idle,
+    freeSlots,
+    needsSample,
   };
 }
 
