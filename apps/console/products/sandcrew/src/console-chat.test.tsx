@@ -4411,6 +4411,54 @@ describe("chat view", () => {
     });
   });
 
+  test("returns to the session list without waiting for the deleted session lookup", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const heldLookup = holdResponse();
+    let deleted = false;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "DeleteSession") {
+          const response = await base.unary(method, ...rest);
+          deleted = true;
+          return response;
+        }
+        if (method.name === "GetSession" && deleted) {
+          await heldLookup.promise;
+          throw new ConnectError("session not found", Code.NotFound);
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(chatPath, { transport });
+    await click(await screen.findByRole("button", { name: "Delete session" }));
+    const dialog = await screen.findByRole("alertdialog");
+    try {
+      await click(
+        within(dialog).getByRole("button", { name: "Delete session" }),
+      );
+      expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      const list = await screen.findByRole("list", { name: "Sessions" });
+      expect(within(list).queryByText("Fix the flaky upload test")).toBeNull();
+      expect(within(list).getByText("Upgrade the build tools")).toBeTruthy();
+    } finally {
+      await act(async () => heldLookup.resolve());
+    }
+    await settle();
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`);
+    const list = await screen.findByRole("list", { name: "Sessions" });
+    expect(within(list).queryByText("Fix the flaky upload test")).toBeNull();
+    expect(
+      calls.filter(
+        (call) =>
+          call.method === "GetSession" &&
+          (call.input as { sessionId?: string }).sessionId ===
+            MOCK_IDS.activeSession,
+      ).length,
+    ).toBeGreaterThan(1);
+  });
+
   test("shows a not-found notice for a deleted session", async () => {
     renderConsole(
       `/orgs/${ACME}/sessions/0194c200-0000-7000-8000-0000000000ff`,
