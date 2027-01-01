@@ -1930,14 +1930,26 @@ describe("web push", () => {
     expect(calls).toEqual(["subscribe while activated"]);
   });
 
-  test("stops when the user does not grant permission", async () => {
-    const { env, calls } = fakeEnvironment("default", "denied");
+  test("stops when the user closes the permission prompt without choosing", async () => {
+    const { env, calls } = fakeEnvironment("default", "default");
     const error = await subscribeToPush(async () => "AAAA", env).catch(
       (e: unknown) => e,
     );
     expect(error).toBeInstanceOf(PushOptInError);
     expect((error as PushOptInError).failure).toBe(
       PushOptInFailure.PermissionNotGranted,
+    );
+    expect(calls).toEqual(["requestPermission"]);
+  });
+
+  test("stops when the user denies permission", async () => {
+    const { env, calls } = fakeEnvironment("default", "denied");
+    const error = await subscribeToPush(async () => "AAAA", env).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(PushOptInError);
+    expect((error as PushOptInError).failure).toBe(
+      PushOptInFailure.PermissionDenied,
     );
     expect(calls).toEqual(["requestPermission"]);
   });

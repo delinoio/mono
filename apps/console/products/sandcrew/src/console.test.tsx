@@ -11564,7 +11564,38 @@ describe("web push opt-in", () => {
     await waitFor(() => expect(document.activeElement).toBe(third));
   });
 
-  test("explains a permission that the user did not grant", async () => {
+  test("tells the user to retry from the page after dismissing the permission prompt", async () => {
+    renderSettings({
+      hasPushManager: true,
+      notification: {
+        permission: "default",
+        requestPermission: async () => "default",
+      },
+      serviceWorker: {
+        register: async () => {
+          throw new Error("not called");
+        },
+      },
+    });
+    await click(
+      await screen.findByRole("button", {
+        name: "Turn on notifications on this browser",
+      }),
+    );
+    expect(
+      await screen.findByText(
+        /permission was not granted.*try again from this page/i,
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: "Turn on notifications on this browser",
+      }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/browser settings/i)).toBeNull();
+  });
+
+  test("explains denied permission with how to allow notifications", async () => {
     renderSettings({
       hasPushManager: true,
       notification: {
@@ -11583,7 +11614,9 @@ describe("web push opt-in", () => {
       }),
     );
     expect(
-      await screen.findByText(/Notifications are not allowed for this site/),
+      await screen.findByText(
+        /Notifications are blocked for this site\..*browser settings/i,
+      ),
     ).toBeTruthy();
   });
 
@@ -11687,15 +11720,13 @@ describe("web push opt-in", () => {
     renderSettings(env);
     await click(await screen.findByRole("button", { name: turnOnName }));
     expect(
-      await screen.findByText(/Notifications are not allowed for this site/),
+      await screen.findByText(/Notifications were not turned on/),
     ).toBeTruthy();
     change("denied");
     expect(
       await screen.findByText(/Notifications are blocked for this site/),
     ).toBeTruthy();
-    expect(
-      screen.queryByText(/Notifications are not allowed for this site/),
-    ).toBeNull();
+    expect(screen.queryByText(/Notifications were not turned on/)).toBeNull();
     expect(screen.queryByRole("button", { name: turnOnName })).toBeNull();
   });
 
@@ -11704,13 +11735,11 @@ describe("web push opt-in", () => {
     renderSettings(env);
     await click(await screen.findByRole("button", { name: turnOnName }));
     expect(
-      await screen.findByText(/Notifications are not allowed for this site/),
+      await screen.findByText(/Notifications were not turned on/),
     ).toBeTruthy();
     change("granted");
     await waitFor(() => {
-      expect(
-        screen.queryByText(/Notifications are not allowed for this site/),
-      ).toBeNull();
+      expect(screen.queryByText(/Notifications were not turned on/)).toBeNull();
     });
     expect(screen.getByRole("button", { name: turnOnName })).toBeTruthy();
   });
