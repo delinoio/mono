@@ -49,6 +49,7 @@ import {
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
+  DeadlineValue,
   ErrorNotice,
   isTerminalError,
   Loading,
@@ -60,10 +61,10 @@ import {
   useActionSignInNotice,
 } from "../components/ui.tsx";
 import {
+  deadlineTexts,
   formatDuration,
   formatTime,
   labels,
-  maxDeadlineText,
   maxTtlText,
 } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
@@ -334,6 +335,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     ? undefined
     : device.data?.device?.name;
   const ended = sandboxEnded(s);
+  const deadlines = deadlineTexts(s, i18n);
   // A sandbox that ended elsewhere has no Delete action, so an open
   // confirmation closes with it.
   if (ended && confirmDelete) {
@@ -708,11 +710,15 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
             </div>
             <div className="detail-kv-row">
               <dt>{t("sandbox.details.idleDeadline")}</dt>
-              <dd>{ended ? "—" : formatTime(s.idleDeadline, lang)}</dd>
+              <dd>
+                <DeadlineValue value={deadlines.idle} />
+              </dd>
             </div>
             <div className="detail-kv-row">
               <dt>{t("sandbox.details.maxDeadline")}</dt>
-              <dd>{maxDeadlineText(s, i18n)}</dd>
+              <dd>
+                <DeadlineValue value={deadlines.max} />
+              </dd>
             </div>
           </dl>
         </section>

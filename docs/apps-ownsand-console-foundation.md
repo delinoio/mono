@@ -187,6 +187,7 @@ Before automatic sign-in, run the [in-app browser script](packages-delino-ui-fou
 - In `apps/console/products/ownsand/src/embed.tsx`, a translation that fails to load keeps the workspace, the unsent input and the current language. A notice above the workspace says that the language could not be loaded and offers **Try again**. The failure never ends the session.
 
 - A timestamp shown in the console includes the UTC offset of the local time, so the two occurrences of a repeated daylight-saving hour stay distinct.
+- The sandbox list and sandbox detail show seconds on both the idle and maximum deadlines when a running sandbox's deadlines are less than one minute apart, so the earlier deadline or an exact tie stays distinct. Each shown deadline carries its exact instant, including sub-millisecond nanoseconds, as machine-readable time metadata.
 
 ## Storage
 

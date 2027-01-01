@@ -36,6 +36,7 @@ import {
 import { useShowMoreFocus } from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
+  DeadlineValue,
   Empty,
   ErrorNotice,
   PageHeader,
@@ -48,11 +49,10 @@ import {
 } from "../components/ui.tsx";
 import { useDevices } from "../devices.ts";
 import {
+  deadlineTexts,
   deviceSelectLabels,
   formatMib,
   formatPlainNumber,
-  formatTime,
-  maxDeadlineText,
   labels,
 } from "../format.ts";
 import { useI18n } from "../i18n.ts";
@@ -639,7 +639,7 @@ function SandboxRow({
 }) {
   const i18n = useI18n();
   const { t } = i18n;
-  const ended = sandboxEnded(s);
+  const deadlines = deadlineTexts(s, i18n);
   return (
     <tr>
       <td data-card-slot="title">
@@ -668,10 +668,10 @@ function SandboxRow({
         {resourcesText(s.resources, i18n)}
       </td>
       <td data-card-slot="meta" data-label={t("sandboxes.table.idleDeadline")}>
-        {ended ? "—" : formatTime(s.idleDeadline, i18n.lang)}
+        <DeadlineValue value={deadlines.idle} />
       </td>
       <td data-card-slot="meta" data-label={t("sandboxes.table.maxDeadline")}>
-        {maxDeadlineText(s, i18n)}
+        <DeadlineValue value={deadlines.max} />
       </td>
       <td
         className="wrap"
