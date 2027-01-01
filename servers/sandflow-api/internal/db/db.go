@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 
 	"github.com/delinoio/mono/servers/internal/migratelock"
 	"github.com/delinoio/mono/servers/internal/pgtx"
@@ -47,5 +48,6 @@ func (d *DB) Migrate(ctx context.Context) error {
 	}
 	sqlDB := stdlib.OpenDB(*d.Pool.Config().ConnConfig)
 	defer sqlDB.Close()
-	return migratelock.Up(ctx, sqlDB, migrations, 0x73616e64666c6f77)
+	return migratelock.Up(ctx, sqlDB, migrations, 0x73616e64666c6f77,
+		goose.NewGoMigration(9, &goose.GoFunc{RunDB: backfillFinishedRuns}, nil))
 }
