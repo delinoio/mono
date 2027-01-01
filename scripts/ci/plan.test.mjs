@@ -2620,7 +2620,10 @@ test("the workflow contract selects fixtures but not the workflow lint", async (
         format: true,
         fixtures: selected,
         fixtureTests: selected
-          ? ["scripts/ci/deploy-signing-budget.test.mjs"]
+          ? [
+              "scripts/ci/deploy-signing-budget.test.mjs",
+              "scripts/ci/deploy-workflow.test.mjs",
+            ]
           : [],
         changesets: false,
         go: false,

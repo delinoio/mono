@@ -254,6 +254,7 @@ function planFixtures(paths, existingSkillTests = new Set()) {
       tests.add("scripts/ci/repository-rules.test.mjs");
     } else if (path === "docs/repository-workflow-contract.md") {
       tests.add("scripts/ci/deploy-signing-budget.test.mjs");
+      tests.add("scripts/ci/deploy-workflow.test.mjs");
     } else if (isTurboConfigInput(path)) {
       // The planner tests check that the planner selects the files that a
       // `turbo.json` names outside its package.

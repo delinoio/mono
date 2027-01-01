@@ -2,7 +2,7 @@
 //
 // Tests for `.github/workflows/deploy.yml` and `.github/workflows/ownsand-linux-image.yml`.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   linkSync,
@@ -13,7 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import {
   baseEnv,
@@ -25,6 +25,112 @@ import {
   workflowStep,
   workflowStepRunScript,
 } from "./deploy-fixtures.mjs";
+import { isolateGitEnvironment } from "./git-fixture-env.mjs";
+
+const dispatchRevisionStepName =
+  "Require the deploy workflow of the dispatch revision";
+
+function dispatchRevisionPaths(workflow) {
+  const script = workflowStepRunScript(
+    workflow,
+    "plan",
+    dispatchRevisionStepName,
+  );
+  const match = script.match(
+    /git diff --quiet "\$DISPATCH_SHA" HEAD -- ([^;\n]+);/,
+  );
+  assert.ok(
+    match,
+    `the "${dispatchRevisionStepName}" step compares the dispatch revision with the planned revision`,
+  );
+  return match[1].trim().split(/\s+/);
+}
+
+function workflowRunScripts(workflow) {
+  const lines = workflow.split("\n");
+  const scripts = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = /^(\s*)(?:- )?run:[ \t]*(.*)$/.exec(lines[index]);
+    if (!match) continue;
+    const indent = match[1].length;
+    const value = match[2].trim();
+    if (/^[|>][+-]?\d*$/.test(value)) {
+      const block = [];
+      index += 1;
+      for (; index < lines.length; index += 1) {
+        const line = lines[index];
+        if (line.trim() !== "" && line.search(/\S/) <= indent) {
+          index -= 1;
+          break;
+        }
+        block.push(line);
+      }
+      scripts.push(block.join("\n"));
+    } else if (value !== "") {
+      scripts.push(value);
+    }
+  }
+  return scripts;
+}
+
+function repositoryScriptReferences(workflow) {
+  const references = new Set();
+  for (const script of workflowRunScripts(workflow)) {
+    for (const line of script.split("\n")) {
+      const command = line.trim();
+      if (command === "" || command.startsWith("#")) continue;
+      for (const match of command.matchAll(
+        /(?:^|[\s"'=(])((?:\.\/)?(?:cmds|scripts\/ci)\/[A-Za-z0-9._/-]+)/g,
+      )) {
+        const path = match[1].replace(/^\.\//, "");
+        if (path.endsWith("/") || path.endsWith("...") || path.includes("*")) {
+          continue;
+        }
+        references.add(path);
+      }
+    }
+  }
+  return [...references].sort();
+}
+
+function localReusableWorkflows(workflow) {
+  const workflows = new Set();
+  for (const match of workflow.matchAll(
+    /^[ \t]*(?:- )?uses:[ \t]*["']?\.\/(\.github\/workflows\/[A-Za-z0-9._/-]+)/gm,
+  )) {
+    workflows.add(match[1]);
+  }
+  return [...workflows].sort();
+}
+
+function missingDispatchRevisionPaths(workflow) {
+  const entries = dispatchRevisionPaths(workflow);
+  const required = new Set([
+    ".github/workflows/deploy.yml",
+    ...localReusableWorkflows(workflow),
+    ...repositoryScriptReferences(workflow),
+  ]);
+  return [...required]
+    .filter(
+      (path) =>
+        !entries.some((entry) =>
+          entry.endsWith("/") ? path.startsWith(entry) : path === entry,
+        ),
+    )
+    .sort();
+}
+
+function withoutDispatchRevisionPath(workflow, path) {
+  const script = workflowStepRunScript(
+    workflow,
+    "plan",
+    dispatchRevisionStepName,
+  );
+  const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const mutated = script.replace(new RegExp(` ${escaped}(?=\\s|;)`, "u"), "");
+  assert.notEqual(mutated, script, `the dispatch revision list has ${path}`);
+  return workflow.replace(script, () => mutated);
+}
 
 test("deploy.yml keeps pending runs in the concurrency queue", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
@@ -424,3 +530,115 @@ test("deploy.yml waits for selected static sites before versioning and tagging",
   assert.match(job, /deploy-static-sites/);
   assert.match(job, /!failure\(\)/);
 });
+
+test("deploy.yml checks every local workflow and repository script for the dispatch revision", () => {
+  const workflow = readYamlFixture(".github/workflows/deploy.yml");
+  assert.deepEqual(missingDispatchRevisionPaths(workflow), []);
+
+  const addedWorkflow = `${workflow}\n  extra-installers:\n    uses: ./.github/workflows/extra-installers.yml\n`;
+  assert.deepEqual(missingDispatchRevisionPaths(addedWorkflow), [
+    ".github/workflows/extra-installers.yml",
+  ]);
+
+  const addedScript = `${workflow}\n  extra-packaging:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cmds/ownsand-agent/scripts/extra.sh\n`;
+  assert.deepEqual(missingDispatchRevisionPaths(addedScript), [
+    "cmds/ownsand-agent/scripts/extra.sh",
+  ]);
+
+  for (const path of dispatchRevisionPaths(workflow)) {
+    const missing = missingDispatchRevisionPaths(
+      withoutDispatchRevisionPath(workflow, path),
+    );
+    assert.ok(
+      missing.length > 0,
+      `removing ${path} from the dispatch revision path list must fail the coverage check`,
+    );
+  }
+});
+
+test("the workflow contract lists the dispatch revision paths of deploy.yml", () => {
+  const workflow = readYamlFixture(".github/workflows/deploy.yml");
+  const contract = readYamlFixture("docs/repository-workflow-contract.md");
+  const described = contract.match(
+    /^1\. `plan` fails when (.+?) differs between the dispatch revision and the current `main`/m,
+  );
+  assert.ok(described, "the contract describes the plan revision check");
+  const documented = [...described[1].matchAll(/`([^`]+)`/g)].map(
+    (match) => match[1],
+  );
+  assert.deepEqual(documented.sort(), dispatchRevisionPaths(workflow).sort());
+});
+
+test(
+  "the dispatch revision step rejects any change to a path it checks",
+  {
+    skip: process.platform === "win32" && "the workflow step is a bash script",
+  },
+  (t) => {
+    const workflow = readYamlFixture(".github/workflows/deploy.yml");
+    const script = workflowStepRunScript(
+      workflow,
+      "plan",
+      dispatchRevisionStepName,
+    );
+    const env = isolateGitEnvironment({ ...process.env });
+    const dir = scratch(t);
+    const git = (...args) =>
+      execFileSync("git", args, { cwd: dir, env, encoding: "utf8" }).trim();
+    const commit = (message) => {
+      git("add", "-A");
+      git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--quiet",
+        "-m",
+        message,
+      );
+    };
+    const runStep = (dispatchSha) =>
+      spawnSync("bash", ["-c", script], {
+        cwd: dir,
+        env: { ...env, DISPATCH_SHA: dispatchSha },
+        encoding: "utf8",
+      });
+    git("init", "--quiet");
+    writeFileSync(join(dir, "README.md"), "dispatch revision\n");
+    commit("dispatch");
+    const dispatchSha = git("rev-parse", "HEAD");
+    const changes = new Set([
+      "cmds/ownsand-agent/packaging/sign-macos.sh",
+      ".github/workflows/installers.yml",
+    ]);
+    for (const path of dispatchRevisionPaths(workflow)) {
+      changes.add(path.endsWith("/") ? `${path}changed.txt` : path);
+    }
+    for (const changed of changes) {
+      mkdirSync(dirname(join(dir, changed)), { recursive: true });
+      writeFileSync(join(dir, changed), "changed\n");
+      commit(`change ${changed}`);
+      const result = runStep(dispatchSha);
+      assert.equal(
+        result.status,
+        1,
+        `${changed} must fail the dispatch revision check\n${result.stdout}${result.stderr}`,
+      );
+      assert.match(
+        result.stdout,
+        /::error::The deploy workflow or its scripts changed/,
+      );
+      git("reset", "--hard", dispatchSha);
+    }
+    mkdirSync(join(dir, "docs"), { recursive: true });
+    writeFileSync(join(dir, "docs", "unrelated.md"), "unrelated\n");
+    commit("unrelated document");
+    const result = runStep(dispatchSha);
+    assert.equal(
+      result.status,
+      0,
+      `an unrelated document must pass the dispatch revision check\n${result.stdout}${result.stderr}`,
+    );
+  },
+);
