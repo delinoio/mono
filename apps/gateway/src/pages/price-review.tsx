@@ -168,11 +168,17 @@ function sameProposal(left: PriceReview, right: PriceReview) {
 }
 
 interface DecisionProblem {
-  text: string;
+  error: unknown;
   Provider: string;
   Model: string;
   /** The proposal, or undefined when the notice belongs to the row. */
   Proposal: string | undefined;
+}
+
+interface DecisionOutcome {
+  choice: Decision;
+  model: string;
+  provider: string;
 }
 
 function describesProposal(problem: DecisionProblem, review: PriceReview) {
@@ -209,8 +215,8 @@ export function PriceReviewCard({
     revision: number;
   }>();
   const [problem, setProblem] = useState<DecisionProblem>();
-  const [loadProblem, setLoadProblem] = useState("");
-  const [done, setDone] = useState("");
+  const [loadProblem, setLoadProblem] = useState<{ error: unknown }>();
+  const [outcome, setOutcome] = useState<DecisionOutcome>();
   const decisions = useContext(PriceReviewDecisions);
   if (!decisions) throw new Error("Price reviews need a decision provider");
   const { pending, setPending } = decisions;
@@ -228,7 +234,7 @@ export function PriceReviewCard({
       (result) => {
         if (controller.signal.aborted) return;
         const current = asArray<PriceReview>(result.data);
-        setLoadProblem("");
+        setLoadProblem(undefined);
         setReviews(current);
         setProblem((existing) =>
           existing && current.some((item) => describesProposal(existing, item))
@@ -239,9 +245,7 @@ export function PriceReviewCard({
       },
       (error) => {
         if (controller.signal.aborted) return;
-        setLoadProblem(
-          t("priceReview.loadFailed", { reason: friendly(error) }),
-        );
+        setLoadProblem({ error });
         setLastLoad({ data, revision });
       },
     );
@@ -251,7 +255,7 @@ export function PriceReviewCard({
   async function decide(review: PriceReview, choice: Decision) {
     setPending(workspace, true);
     setProblem(undefined);
-    setDone("");
+    setOutcome(undefined);
     try {
       await execute(session, "model.resolve", {
         Provider: review.Provider,
@@ -262,20 +266,13 @@ export function PriceReviewCard({
       setReviews((current) =>
         current.filter((item) => !sameProposal(item, review)),
       );
-      setDone(
-        t(
-          choice === Decision.Accept
-            ? "priceReview.theNewPriceOfIs"
-            : "priceReview.keepsItsCurrentPrice",
-          { model: review.Model, provider: review.Provider },
-        ),
-      );
+      setOutcome({ choice, model: review.Model, provider: review.Provider });
       refresh();
     } catch (error) {
       const replaced =
         error instanceof ManagementError && error.code === "already_exists";
       setProblem({
-        text: friendly(error),
+        error,
         Provider: review.Provider,
         Model: review.Model,
         // A replacement notice explains the new proposal for the same row.
@@ -297,19 +294,26 @@ export function PriceReviewCard({
     }
   }
 
-  const visibleProblem =
-    problem && reviews.some((item) => describesProposal(problem, item))
-      ? problem.text
-      : "";
   const feedback = (
     <>
-      {[loadProblem, visibleProblem].filter(Boolean).map((text) => (
-        <p className="notice" role="alert" key={text}>
-          {text}
+      {loadProblem && (
+        <p className="notice" role="alert">
+          {t("priceReview.loadFailed", { reason: friendly(loadProblem.error) })}
         </p>
-      ))}
-      <p className="notice notice-info" role="status" hidden={!done}>
-        {done}
+      )}
+      {problem && reviews.some((item) => describesProposal(problem, item)) && (
+        <p className="notice" role="alert">
+          {friendly(problem.error)}
+        </p>
+      )}
+      <p className="notice notice-info" role="status" hidden={!outcome}>
+        {outcome &&
+          t(
+            outcome.choice === Decision.Accept
+              ? "priceReview.theNewPriceOfIs"
+              : "priceReview.keepsItsCurrentPrice",
+            { model: outcome.model, provider: outcome.provider },
+          )}
       </p>
     </>
   );

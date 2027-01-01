@@ -10,12 +10,15 @@ import {
   within,
 } from "@testing-library/react";
 import { Console } from "./console";
+import { source } from "./i18n";
+import { LanguageProvider } from "./language";
 import { rememberSession, type Values } from "./operations";
 
 afterEach(() => {
   cleanup();
   window.history.replaceState(null, "", window.location.href.split("#")[0]);
   window.sessionStorage.clear();
+  window.localStorage.clear();
   rs.restoreAllMocks();
 });
 
@@ -53,7 +56,11 @@ function openModels(responses: Values, permissions = ["view", "manage"]) {
   });
   rememberSession(window, { ID: "local" });
   window.history.replaceState(null, "", "#!/models");
-  render(<Console />);
+  render(
+    <LanguageProvider initial={{ lang: "en", messages: source }}>
+      <Console />
+    </LanguageProvider>,
+  );
   return { calls, results };
 }
 
@@ -124,6 +131,69 @@ test("a person compares and accepts a price change", async () => {
       2,
     ),
   );
+});
+
+test("price confirmations use the selected language after refreshing and comparing models", async () => {
+  const alpha = { ...review, Provider: "alpha", Model: "sample" };
+  const beta = { ...alpha, Provider: "beta", Proposal: "p2" };
+  const models = [
+    { Provider: "alpha", ID: "sample" },
+    { Provider: "beta", ID: "sample" },
+  ];
+  const { calls, results } = openModels({
+    "model.list": models,
+    "model.review": [alpha, beta],
+    "model.compare": failure("internal", 500),
+  });
+  const acceptAlpha = await screen.findByRole("button", {
+    name: "Accept new price of sample from alpha",
+  });
+  results["model.review"] = [beta];
+  await act(async () => {
+    fireEvent.click(acceptAlpha);
+  });
+  const english = "The new price for sample from alpha is now in use.";
+  screen.getByText(english);
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
+    target: { value: "ko" },
+  });
+  const refresh = await screen.findByRole("button", { name: "새로고침" });
+  const beforeRefresh = calls.length;
+  await act(async () => {
+    fireEvent.click(refresh);
+  });
+  expect(calls.slice(beforeRefresh).map((call) => call.action)).toEqual([
+    "identity.list",
+    "model.list",
+    "model.review",
+  ]);
+  expect(screen.queryByText(english)).toBeNull();
+  const translated = "alpha의 sample에 새 가격을 적용했습니다.";
+  screen.getByText(translated);
+
+  for (const { Provider } of models) {
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: `비교할 ${Provider}의 sample 선택`,
+      }),
+    );
+  }
+  fireEvent.click(screen.getByRole("button", { name: "선택 항목 비교(2)" }));
+  await screen.findByText(
+    "요청에 실패했습니다. 다시 시도하기 전에 요청 상태를 확인해 주세요.",
+  );
+  expect(calls.find((call) => call.action === "model.compare")?.input).toEqual({
+    Models: models,
+  });
+  screen.getByText(translated);
+
+  results["model.review"] = [];
+  fireEvent.click(
+    screen.getByRole("button", { name: "beta의 sample 새 가격 수락" }),
+  );
+  await screen.findByText("beta의 sample에 새 가격을 적용했습니다.");
+  expect(screen.queryByText(translated)).toBeNull();
 });
 
 test("mixed price proposals identify the source in each row", async () => {

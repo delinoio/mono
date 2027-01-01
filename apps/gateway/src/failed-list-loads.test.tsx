@@ -189,17 +189,21 @@ test("a failed preset search hides the earlier empty statement", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-test("a visible preset search error follows the selected language without a new request", async () => {
+test("a preset search error follows the selected language through Refresh and retry", async () => {
   const requests = openConsole(
     "providers/presets",
     "catalog.search",
     Response.json(
-      { code: "internal", message: "Private server message" },
-      { status: 500, headers: { "X-Request-ID": "preset-request-id" } },
+      { code: "unavailable", message: "Private server message" },
+      { status: 503, headers: { "X-Request-ID": "preset-request-id" } },
+    ),
+    Response.json(
+      { code: "unavailable" },
+      { status: 503, headers: { "X-Request-ID": "preset-retry-id" } },
     ),
   );
   expect((await screen.findByRole("alert")).textContent).toBe(
-    "Request failed. Check its status before retrying. Request ID preset-request-id",
+    "Could not verify the result. Check your connection and the current state before retrying. Request ID preset-request-id",
   );
 
   fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
@@ -207,10 +211,30 @@ test("a visible preset search error follows the selected language without a new 
   });
   await screen.findByRole("heading", { name: "제공업체" });
 
+  const reason =
+    "결과를 확인하지 못했습니다. 다시 시도하기 전에 연결 상태와 현재 상태를 확인해 주세요.";
   expect(screen.getByRole("alert").textContent).toBe(
-    "요청에 실패했습니다. 다시 시도하기 전에 요청 상태를 확인해 주세요. 요청 ID preset-request-id",
+    `${reason} 요청 ID preset-request-id`,
+  );
+
+  const fetched = rs.mocked(globalThis.fetch);
+  const beforeRefresh = fetched.mock.calls.length;
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "새로고침" }));
+  });
+  expect(
+    fetched.mock.calls
+      .slice(beforeRefresh)
+      .map(([, options]) => JSON.parse(String(options?.body)).action),
+  ).toEqual(["identity.list", "provider.list"]);
+  expect(screen.getByRole("alert").textContent).toBe(
+    `${reason} 요청 ID preset-request-id`,
   );
   expect(requests).toEqual([{}]);
+
+  fireEvent.click(screen.getByRole("button", { name: "프리셋 찾기" }));
+  await screen.findByText(`${reason} 요청 ID preset-retry-id`);
+  expect(requests).toEqual([{}, {}]);
 });
 
 test("a failed preset search clears previous matches and allows a retry", async () => {
