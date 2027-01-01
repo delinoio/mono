@@ -196,7 +196,9 @@ describe("low-balance alert settings", () => {
         failConfirmation,
       );
       if (failConfirmation) {
-        const retry = screen.getByRole("button", "Try again");
+        const retry = screen.getByRole("button", {
+          name: "Try again: low-balance alert settings",
+        });
         await expect(retry).toBeVisible();
         await expect(threshold).toHaveValue("30,000");
         await app.screenshot("alert-confirmation-failed");
@@ -373,6 +375,126 @@ describe("billing settings after the caller becomes a viewer", () => {
     await expect(screen.getByRole("button", "Save")).toBeHidden();
     await app.screenshot("viewer-sees-saved-settings");
   });
+});
+
+describe("settings refresh failure notices", () => {
+  for (const width of [1280, 320]) {
+    test(`names each stale section and holds only its read on retry at ${width} CSS px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 1000 });
+      await app.open("/billing-settings?owner");
+      await browser.evaluate(() =>
+        window.alertSettingsFixture.populateSettings(),
+      );
+      await screen.getByRole("link", "Settings").click();
+      const topUp = screen.getByRole("region", "Automatic top-up", {
+        exact: true,
+      });
+      const alert = screen.getByRole("region", "Low-balance alert", {
+        exact: true,
+      });
+      await expect(
+        topUp.getByRole("textbox", "Top-up amount (credits)"),
+      ).toHaveValue("50000");
+      await expect(
+        alert.getByRole("textbox", "Alert threshold (credits)"),
+      ).toHaveValue("20000");
+
+      await expect
+        .poll(() => browser.evaluate(() => window.capUsageFixture.readCount()))
+        .toBe(1);
+      await expect
+        .poll(() =>
+          browser.evaluate(() => window.alertSettingsFixture.readCount()),
+        )
+        .toBe(1);
+
+      await browser.evaluate(async () => {
+        window.alertSettingsFixture.failSettingsReads();
+        const now = Date.now;
+        // Make the cached settings stale for the window-focus refetch.
+        Date.now = () => now() + 11_000;
+        try {
+          window.dispatchEvent(new Event("visibilitychange"));
+          await Promise.resolve();
+        } finally {
+          Date.now = now;
+        }
+        return null;
+      });
+      const topUpAlert = topUp.getByRole("alert");
+      const alertAlert = alert.getByRole("alert");
+      await expect(topUpAlert).toContainText(
+        "Could not refresh automatic top-up settings. The settings shown may be out of date.",
+      );
+      await expect(alertAlert).toContainText(
+        "Could not refresh low-balance alert settings. The settings shown may be out of date.",
+      );
+      const topUpRetry = topUpAlert.getByRole("button", {
+        name: "Try again: automatic top-up settings",
+      });
+      const alertRetry = alertAlert.getByRole("button", {
+        name: "Try again: low-balance alert settings",
+      });
+      await expect(topUpRetry).toBeVisible();
+      await expect(alertRetry).toBeVisible();
+      await expect
+        .poll(() => browser.evaluate(() => window.capUsageFixture.readCount()))
+        .toBe(2);
+      await expect
+        .poll(() =>
+          browser.evaluate(() => window.alertSettingsFixture.readCount()),
+        )
+        .toBe(2);
+      await app.screenshot(`settings-refresh-notices-${width}`);
+
+      await browser.evaluate(() =>
+        window.alertSettingsFixture.holdSettingsRead("autoTopUp"),
+      );
+      await topUpRetry.click();
+      await expect
+        .poll(() => browser.evaluate(() => window.capUsageFixture.readCount()))
+        .toBe(3);
+      expect(
+        await browser.evaluate(() => window.alertSettingsFixture.readCount()),
+      ).toBe(2);
+      await expect(topUpRetry).toHaveAttribute("aria-busy", "true");
+      await browser.evaluate(() =>
+        window.alertSettingsFixture.releaseSettingsRead("autoTopUp"),
+      );
+      await expect(topUpAlert).toBeHidden();
+      await expect(alertAlert).toBeVisible();
+      await expect
+        .poll(() => browser.evaluate(() => window.capUsageFixture.readCount()))
+        .toBe(3);
+
+      await browser.evaluate(() =>
+        window.alertSettingsFixture.holdSettingsRead("alert"),
+      );
+      await alertRetry.click();
+      await expect
+        .poll(() =>
+          browser.evaluate(() => window.alertSettingsFixture.readCount()),
+        )
+        .toBe(3);
+      expect(
+        await browser.evaluate(() => window.capUsageFixture.readCount()),
+      ).toBe(3);
+      await expect(alertRetry).toHaveAttribute("aria-busy", "true");
+      await browser.evaluate(() =>
+        window.alertSettingsFixture.releaseSettingsRead("alert"),
+      );
+      await expect(alertAlert).toBeHidden();
+      await expect
+        .poll(() =>
+          browser.evaluate(() => window.alertSettingsFixture.readCount()),
+        )
+        .toBe(3);
+    });
+  }
 });
 
 describe("billing settings language changes", () => {

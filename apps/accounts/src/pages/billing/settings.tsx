@@ -87,6 +87,7 @@ function SettingsForm({
   title,
   id,
   description,
+  notice,
   editable,
   pending: pendingOutside = false,
   onSubmit,
@@ -95,6 +96,8 @@ function SettingsForm({
   title: string;
   id: string;
   description?: ReactNode;
+  /** A retryable notice above the form, such as a failed refresh. */
+  notice?: ReactNode;
   editable: boolean;
   pending?: boolean;
   onSubmit: () => Promise<unknown>;
@@ -129,6 +132,7 @@ function SettingsForm({
     <section className="section" aria-labelledby={id}>
       <h2 id={id}>{title}</h2>
       {description ? <p className="muted">{description}</p> : null}
+      {notice}
       <form
         ref={formRef}
         className="form"
@@ -291,19 +295,28 @@ function AutoTopUpSection() {
     </section>
   ) : settings.isLoadingError ? (
     <section className="section" aria-label={t("autoTopUp.title")}>
-      <ErrorNotice error={settings.error} onRetry={() => void refetch()} />
+      <ErrorNotice
+        error={settings.error}
+        title={t("autoTopUp.loadFailed")}
+        retryLabel={t("autoTopUp.retry")}
+        onRetry={() => refetch()}
+      />
     </section>
   ) : (
-    // The notice and the form are siblings in a fragment in every loaded
-    // state, so that a failed refetch does not remount the form and discard
-    // its draft.
-    <>
-      <RefetchNotice
-        error={settings.isRefetchError ? settings.error : undefined}
-        onRetry={() => void refetch()}
-      />
-      <AutoTopUpForm queryKey={queryKey} settings={settings.data.settings} />
-    </>
+    // The notice stays inside the named section, above the form, so a failed
+    // refetch does not remount the form and discard its draft.
+    <AutoTopUpForm
+      queryKey={queryKey}
+      settings={settings.data.settings}
+      notice={
+        <RefetchNotice
+          error={settings.isRefetchError ? settings.error : undefined}
+          title={t("autoTopUp.refreshFailed")}
+          retryLabel={t("autoTopUp.retry")}
+          onRetry={() => refetch()}
+        />
+      }
+    />
   );
 }
 
@@ -341,9 +354,11 @@ interface AutoTopUpFormState {
 function AutoTopUpForm({
   queryKey,
   settings,
+  notice,
 }: {
   queryKey: QueryKey;
   settings: AutoTopUpSettings | undefined;
+  notice?: ReactNode;
 }) {
   const { billingAccountId, role } = useBillingAccount();
   const queryClient = useQueryClient();
@@ -426,6 +441,7 @@ function AutoTopUpForm({
       title={t("autoTopUp.title")}
       id="auto-top-up-title"
       description={t("autoTopUp.description")}
+      notice={notice}
       editable={editable}
       pending={savePending}
       onSubmit={async () => {
@@ -581,27 +597,32 @@ function AlertSection() {
     <section className="section" aria-label={t("alert.title")}>
       <ErrorNotice
         error={settings.error}
-        onRetry={() => void settings.refetch()}
+        title={t("alert.loadFailed")}
+        retryLabel={t("alert.retry")}
+        onRetry={() => settings.refetch()}
       />
     </section>
   ) : (
-    // A fragment in every loaded state; see AutoTopUpSection.
-    <>
-      <RefetchNotice
-        error={settings.isRefetchError ? settings.error : undefined}
-        onRetry={() => void settings.refetch()}
-      />
-      <AlertForm
-        fetchedThreshold={
-          settings.data.settings?.lowBalanceThresholdUsdMicros ??
-          DEFAULT_ALERT_THRESHOLD_USD_MICROS
-        }
-        queryKey={alertQuery.queryKey}
-        readVersion={
-          queryClient.getQueryState(alertQuery.queryKey)?.dataUpdateCount ?? 0
-        }
-      />
-    </>
+    // The notice stays inside the named section, above the form; see
+    // AutoTopUpSection.
+    <AlertForm
+      fetchedThreshold={
+        settings.data.settings?.lowBalanceThresholdUsdMicros ??
+        DEFAULT_ALERT_THRESHOLD_USD_MICROS
+      }
+      queryKey={alertQuery.queryKey}
+      readVersion={
+        queryClient.getQueryState(alertQuery.queryKey)?.dataUpdateCount ?? 0
+      }
+      notice={
+        <RefetchNotice
+          error={settings.isRefetchError ? settings.error : undefined}
+          title={t("alert.refreshFailed")}
+          retryLabel={t("alert.retry")}
+          onRetry={() => settings.refetch()}
+        />
+      }
+    />
   );
 }
 
@@ -609,10 +630,12 @@ function AlertForm({
   fetchedThreshold,
   queryKey,
   readVersion,
+  notice,
 }: {
   fetchedThreshold: bigint;
   queryKey: QueryKey;
   readVersion: number;
+  notice?: ReactNode;
 }) {
   const { billingAccountId, role } = useBillingAccount();
   const queryClient = useQueryClient();
@@ -648,6 +671,7 @@ function AlertForm({
       title={t("alert.title")}
       id="alert-title"
       description={t("alert.description")}
+      notice={notice}
       editable={editable}
       onSubmit={async () => {
         const checked = checkAlertThreshold(threshold);

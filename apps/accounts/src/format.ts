@@ -316,11 +316,16 @@ export function isInvalidInvitationError(error: unknown): boolean {
 /**
  * A short, plain message for an RPC error. It never includes request data
  * or credentials, only the server's message for validation errors. A server
- * message is shown as received, untranslated.
+ * message is shown as received, untranslated. `fallback` replaces the generic
+ * sentence when the error has no more specific message.
  */
-export function errorMessage(error: unknown, text: Text = englishText): string {
+export function errorMessage(
+  error: unknown,
+  text: Text = englishText,
+  fallback?: string,
+): string {
   if (!(error instanceof ConnectError)) {
-    return text.t("errors.generic");
+    return fallback ?? text.t("errors.generic");
   }
   switch (error.code) {
     case Code.Unauthenticated:
@@ -344,6 +349,6 @@ export function errorMessage(error: unknown, text: Text = englishText): string {
     case Code.FailedPrecondition:
       return error.rawMessage || text.t("errors.invalidRequest");
     default:
-      return text.t("errors.generic");
+      return fallback ?? text.t("errors.generic");
   }
 }

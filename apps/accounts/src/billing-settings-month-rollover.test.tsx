@@ -177,10 +177,18 @@ test("keeps the draft when a rollover read fails and the user retries", async ()
   expect(capUsage()).toBe("25,000 credits");
   expect(topUpAmount()).toBe(amount);
   expect(amount.value).toBe("75000");
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Try again: automatic top-up settings",
+    }),
+  );
   await advance();
 
-  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(
+    screen.queryByRole("button", {
+      name: "Try again: automatic top-up settings",
+    }),
+  ).toBeNull();
   expect(requestAccounts(api)).toEqual([ACCOUNT_ID, ACCOUNT_ID, ACCOUNT_ID]);
   expect(capUsage()).toBe("0 credits");
   expect(topUpAmount()).toBe(amount);
