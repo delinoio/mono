@@ -459,13 +459,26 @@ function requestId() {
   return ms.slice(0, 8) + "-" + ms.slice(8) + "-7" + random.slice(15);
 }
 
-type Send = (action: Action, stepId?: string, valueJson?: string) => void;
+type Send = (
+  action: Action,
+  stepId?: string,
+  valueJson?: string,
+  trigger?: HTMLElement | null,
+) => void;
+
+function availableControl(control: HTMLElement | null) {
+  return control?.isConnected &&
+    !(control instanceof HTMLButtonElement && control.disabled)
+    ? control
+    : null;
+}
 interface Controls {
   organizationId: string;
   send: Send;
   pending: boolean;
   status: Status;
   live: boolean;
+  registerSummary(stepId: string, summary: HTMLElement | null): void;
 }
 
 function stepAlertKey(step: Step) {
@@ -567,14 +580,43 @@ export function Timeline({
       await client.invalidateQueries();
     },
   });
+  const stepSummaries = useRef(new Map<string, HTMLElement>());
+  const registerSummary = useCallback(
+    (stepId: string, summary: HTMLElement | null) => {
+      if (summary) stepSummaries.current.set(stepId, summary);
+      else stepSummaries.current.delete(stepId);
+    },
+    [],
+  );
+  const actionFocus = useRef<{
+    stepId: string;
+    trigger: HTMLElement | null;
+  } | null>(null);
   const actionErrorArea = useRef<HTMLDivElement>(null);
   const revealedActionError = useRef<Error>(null);
-  // An action control disables while its request is pending, so the browser
-  // drops focus to the body. On failure, focus the error and scroll only as
-  // far as needed, so a long timeline cannot hide the result off-screen.
+  const pending = action.isPending || sharedPending;
+  // A pending action disables its control, so the browser drops focus to the
+  // body. On failure, return focus to that control; when a successful action
+  // removes its controls, move focus to the completed step summary. A failed
+  // cancellation without a step keeps focusing the error and scrolling it
+  // into view.
   useEffect(() => {
+    if (!visible || pending) return;
+    const target = actionFocus.current;
+    if (target && (action.error || action.status === "success")) {
+      actionFocus.current = null;
+      if (action.error) revealedActionError.current = action.error;
+      const element =
+        availableControl(target.trigger) ??
+        stepSummaries.current.get(target.stepId) ??
+        timelineSection.current;
+      if (element) {
+        element.focus({ preventScroll: true });
+        element.scrollIntoView({ block: "nearest" });
+      }
+      return;
+    }
     if (
-      !visible ||
       !action.error ||
       revealedActionError.current === action.error ||
       !actionErrorArea.current
@@ -583,8 +625,7 @@ export function Timeline({
     revealedActionError.current = action.error;
     actionErrorArea.current.focus({ preventScroll: true });
     actionErrorArea.current.scrollIntoView({ block: "nearest" });
-  }, [visible, action.error]);
-  const pending = action.isPending || sharedPending;
+  }, [visible, pending, action.error, action.status]);
   const run = query.data?.run;
   if (!run)
     return query.isPending ? (
@@ -592,9 +633,13 @@ export function Timeline({
     ) : (
       <Problem error={query.error} />
     );
-  const send: Send = (actionType, stepId, valueJson) => {
-    if (client.isMutating({ mutationKey: pendingKey, exact: true }) === 0)
+  const send: Send = (actionType, stepId, valueJson, trigger) => {
+    if (client.isMutating({ mutationKey: pendingKey, exact: true }) === 0) {
+      actionFocus.current = stepId
+        ? { stepId, trigger: trigger ?? null }
+        : null;
       action.mutate({ runId, action: actionType, stepId, valueJson });
+    }
   };
   const controls = {
     organizationId: run.organizationId,
@@ -602,6 +647,7 @@ export function Timeline({
     pending,
     status: run.status,
     live: visible && !terminal(run.status),
+    registerSummary,
   };
   const alerts = alertOwners(run);
   return (
@@ -783,7 +829,13 @@ function StepItem({
   const { t, lang } = useI18n();
   const { step, index, children } = node;
   const kind = kinds[step.kind] ?? "unknown";
-  const { send, pending, status } = controls;
+  const { send, pending, status, registerSummary } = controls;
+  const registerStepSummary = useCallback(
+    (element: HTMLElement | null) => {
+      registerSummary(step.stepId, element);
+    },
+    [registerSummary, step.stepId],
+  );
   const [input, setInput] = useState("");
   const summaryId = useId();
   const payloadId = useId();
@@ -799,7 +851,7 @@ function StepItem({
   return (
     <article className="step" aria-labelledby={summaryId}>
       <details open={waiting || step.status === Status.PAUSED}>
-        <summary id={summaryId}>
+        <summary id={summaryId} ref={registerStepSummary}>
           <span className="number">{index.toLocaleString(lang)}</span>
           <strong>{step.name}</strong>{" "}
           <small>{typeof kind === "string" ? t(kind) : kind.sdk}</small>{" "}
@@ -836,7 +888,9 @@ function StepItem({
                 aria-labelledby={`${approveLabelId} ${summaryId}`}
                 aria-describedby={step.payloadJson ? payloadId : undefined}
                 disabled={pending}
-                onClick={() => send(Action.APPROVE, step.stepId)}
+                onClick={(e) =>
+                  send(Action.APPROVE, step.stepId, undefined, e.currentTarget)
+                }
               >
                 <span id={approveLabelId}>{t("approve")}</span>
               </Button>
@@ -845,7 +899,9 @@ function StepItem({
                 aria-describedby={step.payloadJson ? payloadId : undefined}
                 variant={ButtonVariant.Secondary}
                 disabled={pending}
-                onClick={() => send(Action.REJECT, step.stepId)}
+                onClick={(e) =>
+                  send(Action.REJECT, step.stepId, undefined, e.currentTarget)
+                }
               >
                 <span id={rejectLabelId}>{t("reject")}</span>
               </Button>
@@ -873,7 +929,9 @@ function StepItem({
                 </label>
                 <Button
                   disabled={pending || !valid}
-                  onClick={() => send(Action.EVENT, step.stepId, input)}
+                  onClick={(e) =>
+                    send(Action.EVENT, step.stepId, input, e.currentTarget)
+                  }
                 >
                   {t("send")}
                 </Button>
@@ -892,7 +950,9 @@ function StepItem({
                   aria-labelledby={`${retryLabelId} ${summaryId}`}
                   aria-describedby={step.payloadJson ? payloadId : undefined}
                   disabled={pending}
-                  onClick={() => send(Action.RETRY, step.stepId)}
+                  onClick={(e) =>
+                    send(Action.RETRY, step.stepId, undefined, e.currentTarget)
+                  }
                 >
                   <span id={retryLabelId}>{t("retry")}</span>
                 </Button>
@@ -1280,11 +1340,12 @@ function Resolve({ step, controls }: { step: Step; controls: Controls }) {
           <Button
             variant={ButtonVariant.Secondary}
             disabled={controls.pending || !!problem}
-            onClick={() =>
+            onClick={(e) =>
               controls.send(
                 Action.RESOLVE,
                 step.stepId,
                 JSON.stringify(JSON.parse(value)),
+                e.currentTarget,
               )
             }
           >
