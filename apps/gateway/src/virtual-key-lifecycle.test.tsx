@@ -256,6 +256,21 @@ test("an active primary inspector still requires management permissions", () => 
   expect(screen.queryByRole("button", { name: "Revoke key" })).toBeNull();
 });
 
+test("version revocation actions name their own version ID", () => {
+  useDeadlineTimers();
+  renderInspector(
+    key("Overlap", {
+      Versions: [{ ID: "v1", RevokedAt: deadline }, { ID: "v2" }],
+    }),
+  );
+
+  expect(
+    screen
+      .getAllByRole("button", { name: /^Revoke version / })
+      .map((action) => action.getAttribute("aria-label")),
+  ).toEqual(["Revoke version v1", "Revoke version v2"]);
+});
+
 test("only the previous version loses its immediate revoke action when grace ends", () => {
   useDeadlineTimers();
   const { onOpen } = renderInspector(
@@ -267,7 +282,7 @@ test("only the previous version loses its immediate revoke action when grace end
   const current = within(screen.getByText("v2").closest(".version-row")!);
 
   expect(previous.getByText("Active")).toBeTruthy();
-  fireEvent.click(previous.getByRole("button", { name: "Revoke version" }));
+  fireEvent.click(previous.getByRole("button", { name: "Revoke version v1" }));
   expect(onOpen).toHaveBeenCalledWith({
     action: "key.revoke",
     initial: { KeyID: "Overlap", "VersionID?": "v1" },
@@ -275,9 +290,13 @@ test("only the previous version loses its immediate revoke action when grace end
 
   act(() => rs.advanceTimersByTime(3000));
   expect(previous.getByText("Revoked")).toBeTruthy();
-  expect(previous.queryByRole("button", { name: "Revoke version" })).toBeNull();
+  expect(
+    previous.queryByRole("button", { name: "Revoke version v1" }),
+  ).toBeNull();
   expect(current.getByText("Active")).toBeTruthy();
-  expect(current.getByRole("button", { name: "Revoke version" })).toBeTruthy();
+  expect(
+    current.getByRole("button", { name: "Revoke version v2" }),
+  ).toBeTruthy();
   expectPrimaryActions(true);
 });
 

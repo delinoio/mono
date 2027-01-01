@@ -590,6 +590,7 @@
   "keys.grantsNothing": "Grants nothing",
   "keys.allAliases": "All aliases",
   "keys.workspaceDefaults": "Workspace defaults",
+  "keys.inheritedLimits": "Inherited from parent key: {limits}",
   "keys.revoked": "Revoked {revokedAt}",
   "keys.scheduled": "Scheduled · {at}",
   "keys.expires": "Expires {expiresAt}",
