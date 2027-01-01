@@ -29,6 +29,7 @@ import { toast } from "delino-ui/toast";
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -177,6 +178,8 @@ interface TopUpQueue {
   queue: (attempt: TopUpAttempt, replay: boolean) => void;
   /** Drops accepted and rejected attempts when the dialog opens. */
   prune: () => void;
+  /** Claims the acceptance notice of an attempt once per provider lifetime. */
+  claimAccepted: (idempotencyKey: string) => boolean;
 }
 
 const TopUpQueueContext = createContext<TopUpQueue | undefined>(undefined);
@@ -218,6 +221,12 @@ export function TopUpQueueProvider({ children }: { children?: ReactNode }) {
     networkMode: "always",
   });
   const [attempts, setAttempts] = useState<TopUpAttempt[]>([]);
+  const notifiedAccepted = useRef(new Set<string>());
+  const claimAccepted = useCallback((key: string) => {
+    if (notifiedAccepted.current.has(key)) return false;
+    notifiedAccepted.current.add(key);
+    return true;
+  }, []);
 
   const send = async (
     attempt: TopUpAttempt,
@@ -361,6 +370,7 @@ export function TopUpQueueProvider({ children }: { children?: ReactNode }) {
         send,
         queue,
         prune: () => setAttempts((current) => current.filter(unresolved)),
+        claimAccepted,
       }}
     >
       {children}
@@ -402,7 +412,13 @@ export function TopUpActions({
   const i18n = useI18n();
   const { t } = i18n;
   const currentI18n = useCurrentI18n(i18n);
-  const { attempts, send, queue: queueAttempt, prune } = useTopUpQueue();
+  const {
+    attempts,
+    send,
+    queue: queueAttempt,
+    prune,
+    claimAccepted,
+  } = useTopUpQueue();
   const [dialog, setDialog] = useState<{
     opening: number;
     attemptKey?: string;
@@ -429,16 +445,13 @@ export function TopUpActions({
     );
   };
 
-  const notifiedAccepted = useRef(new Set<string>());
   useEffect(() => {
     for (const attempt of attempts) {
       if (attempt.status !== AttemptStatus.Accepted) continue;
-      const key = attempt.request.idempotencyKey;
-      if (notifiedAccepted.current.has(key)) continue;
-      notifiedAccepted.current.add(key);
+      if (!claimAccepted(attempt.request.idempotencyKey)) continue;
       onAccepted?.(attempt.request.billingAccountId);
     }
-  }, [attempts, onAccepted]);
+  }, [attempts, onAccepted, claimAccepted]);
 
   useEffect(() => {
     const key = dialog?.attemptKey;
