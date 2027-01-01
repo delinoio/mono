@@ -586,8 +586,9 @@ func (e *Engine) expireQueuedTx(ctx context.Context, tx pgx.Tx, req *Request) (b
 }
 
 // queue returns the QUEUED and RESUME_QUEUED requests in queue order: priority
-// (HIGH first), queue time (oldest first), request ID. The queue time of a
-// RESUME_QUEUED request is the time at which its owner asked for the resume.
+// (HIGH first), effective queue time (oldest first), request ID. The effective
+// queue time of a RESUME_QUEUED request is the time at which its owner asked
+// for the resume.
 func (e *Engine) queue(ctx context.Context, orgID string) ([]*Request, error) {
 	return e.queueFrom(ctx, e.svc.DB.Pool, orgID)
 }
@@ -599,7 +600,7 @@ type rowQuerier interface {
 
 func (e *Engine) queueFrom(ctx context.Context, q rowQuerier, orgID string) ([]*Request, error) {
 	rows, err := q.Query(ctx, "SELECT "+requestColumns+` FROM requests WHERE organization_id = $1 AND (state = $2 OR state = $3)
-		ORDER BY priority, CASE WHEN state = $3 THEN COALESCE(resume_queue_time, queue_time) ELSE queue_time END, request_id`,
+		ORDER BY priority, `+effectiveQueueTimeSQL+`, request_id`,
 		orgID, int16(reqQueued), int16(reqResumeQueued))
 	if err != nil {
 		return nil, err

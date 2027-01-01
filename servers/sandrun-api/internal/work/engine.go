@@ -374,8 +374,8 @@ func (e *Engine) CreateRequest(ctx context.Context, tx pgx.Tx, n NewRequest) (*R
 		devName, devGuest, devWorkspace = p.Name, int16(p.GuestOS), p.WorkspacePath
 	}
 	r, err := scanRequest(tx.QueryRow(ctx, `INSERT INTO requests (request_id, organization_id, runner_profile_id, kind, source, source_key, state, priority,
-		queue_time, queue_deadline, owner_user_id, label, pool_key, dev_profile_name, dev_guest_os, dev_workspace_path, create_time, update_time)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $9, $9)
+		queue_time, queue_order_time, queue_deadline, owner_user_id, label, pool_key, dev_profile_name, dev_guest_os, dev_workspace_path, create_time, update_time)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, $9, $9)
 		ON CONFLICT (organization_id, source, source_key) DO NOTHING RETURNING `+requestColumns,
 		id, p.OrganizationID, p.ID, int16(p.Kind), int16(n.Source), key, int16(reqQueued), int16(p.Priority),
 		now, deadline, n.OwnerUserID, n.Label, pool, devName, devGuest, devWorkspace))

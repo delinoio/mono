@@ -72,6 +72,11 @@ type Request struct {
 	// session is in the queue or in progress (RESUME_QUEUED and RESUMING).
 	ResumeQueueTime     *time.Time
 	ResumeQueueDeadline *time.Time
+	// QueueOrderTime orders the request in the ListRequests open list and its
+	// page tokens. A resume sets it to the resume time and it stays set when
+	// the resume starts and ends, so the position of a request does not move
+	// backward between pages. NULL means that an older instance wrote the row.
+	QueueOrderTime *time.Time
 }
 
 // queueDeadline is when the maximum queue wait of a request in the queue ends:
@@ -83,10 +88,14 @@ func (r *Request) queueDeadline() time.Time {
 	return r.QueueDeadline
 }
 
-// effectiveQueueTime is the time that orders a request in the queue: the
-// time of its resume in RESUME_QUEUED, the queue time otherwise.
+// effectiveQueueTime is the time that orders a request in the open list: the
+// stored queue order time, or for a row of an older instance the resume queue
+// time, then the queue time. It matches effectiveQueueTimeSQL.
 func (r *Request) effectiveQueueTime() time.Time {
-	if r.State == reqResumeQueued && r.ResumeQueueTime != nil {
+	if r.QueueOrderTime != nil {
+		return *r.QueueOrderTime
+	}
+	if r.ResumeQueueTime != nil {
 		return *r.ResumeQueueTime
 	}
 	return r.QueueTime
@@ -199,7 +208,7 @@ var openRunnerStates = []int16{int16(runCreating), int16(runPrep), int16(runWarm
 
 const requestColumns = `request_id::text, organization_id::text, runner_profile_id::text, kind, source, source_key, state, end_reason, priority,
 	queue_time, queue_deadline, start_time, end_time, COALESCE(runner_id::text, ''), start_attempts, owner_user_id, label, COALESCE(pool_key, ''),
-	create_time, update_time, change_seq, pause_time, resume_queue_time, resume_queue_deadline`
+	create_time, update_time, change_seq, pause_time, resume_queue_time, resume_queue_deadline, queue_order_time`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -223,7 +232,7 @@ func scanRequest(row scanner) (*Request, error) {
 	var kind, source, state, reason, priority int16
 	if err := row.Scan(&r.ID, &r.OrganizationID, &r.ProfileID, &kind, &source, &r.SourceKey, &state, &reason, &priority,
 		&r.QueueTime, &r.QueueDeadline, &r.StartTime, &r.EndTime, &r.RunnerID, &r.StartAttempts, &r.OwnerUserID, &r.Label, &r.PoolKey,
-		&r.CreateTime, &r.UpdateTime, &r.ChangeSeq, &r.PauseTime, &r.ResumeQueueTime, &r.ResumeQueueDeadline); err != nil {
+		&r.CreateTime, &r.UpdateTime, &r.ChangeSeq, &r.PauseTime, &r.ResumeQueueTime, &r.ResumeQueueDeadline, &r.QueueOrderTime); err != nil {
 		return nil, err
 	}
 	r.Kind, r.Source, r.State = sandrunv1.WorkloadKind(kind), Source(source), sandrunv1.RequestState(state)

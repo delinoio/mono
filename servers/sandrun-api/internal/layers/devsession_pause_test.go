@@ -483,34 +483,42 @@ func TestDevSessionResumeQueueOrder(t *testing.T) {
 	}
 }
 
-// TestDevSessionListRequestsResumeQueueOrder lists open requests after a paused
-// dev session resumes behind a queued request that is newer than the session.
-// The list orders the RESUME_QUEUED session by its resume time, like the
-// dispatcher, not by its original queue time.
-func TestDevSessionListRequestsResumeQueueOrder(t *testing.T) {
-	t.Parallel()
-	w := newWorkWorld(t, devsession.Timing{})
-	owner := w.env.User(w.org.Member)
-	profile := w.createProfile(t, devProfileProto("queue", 0, sandrunv1.Priority_PRIORITY_NORMAL))
+// resumeQueueOrderWorld builds a world where the paused dev session a and the
+// queued request b of the same profile wait behind another profile that holds
+// the only sandbox, and the owner of a has asked to resume it after b was
+// created. The listed profile contains only a and b.
+func resumeQueueOrderWorld(t *testing.T) (w *workWorld, owner *testenv.Clients, profile, a, b string) {
+	t.Helper()
+	w = newWorkWorld(t, devsession.Timing{})
+	owner = w.env.User(w.org.Member)
+	profile = w.createProfile(t, devProfileProto("queue", 0, sandrunv1.Priority_PRIORITY_NORMAL))
 	holderProfile := w.createProfile(t, devProfileProto("holder", 0, sandrunv1.Priority_PRIORITY_NORMAL))
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.MaxSandboxes = 1 })
-	a := w.waitState(t, w.createSession(t, owner, profile).GetDevSessionId(), stateRunning).GetDevSessionId()
+	a = w.waitState(t, w.createSession(t, owner, profile).GetDevSessionId(), stateRunning).GetDevSessionId()
 	if _, err := w.pause(t, owner, a); err != nil {
 		t.Fatal(err)
 	}
 	w.waitState(t, a, statePaused)
-	// Another profile holds the only sandbox so b waits in the queue and the
-	// resume of a waits in it. The listed profile contains only a and b.
 	holder := w.createSession(t, owner, holderProfile).GetDevSessionId()
 	w.waitState(t, holder, stateRunning)
 	w.env.Clock.Advance(time.Second)
-	b := w.createSession(t, owner, profile).GetDevSessionId()
+	b = w.createSession(t, owner, profile).GetDevSessionId()
 	w.waitState(t, b, stateQueued)
 	w.env.Clock.Advance(time.Second)
 	if _, err := w.resume(t, owner, a); err != nil {
 		t.Fatal(err)
 	}
 	w.waitState(t, a, stateResumeQueued)
+	return w, owner, profile, a, b
+}
+
+// TestDevSessionListRequestsResumeQueueOrder lists open requests after a paused
+// dev session resumes behind a queued request that is newer than the session.
+// The list orders the RESUME_QUEUED session by its resume time, like the
+// dispatcher, not by its original queue time.
+func TestDevSessionListRequestsResumeQueueOrder(t *testing.T) {
+	t.Parallel()
+	w, owner, profile, a, b := resumeQueueOrderWorld(t)
 
 	// The original queue time of a is earlier than b, but its resume time is
 	// later. Both the active-only and the mixed list return b first.
@@ -536,6 +544,88 @@ func TestDevSessionListRequestsResumeQueueOrder(t *testing.T) {
 		if want := []string{b, a}; !slices.Equal(got, want) {
 			t.Fatalf("IncludeEnded=%v: requests = %v, want %v", includeEnded, got, want)
 		}
+	}
+}
+
+// TestDevSessionListRequestsResumeTransitionPagination reads pages of open
+// requests while a RESUME_QUEUED dev session changes state between the page
+// reads. Its resume time stays the continuation key, so the later page returns
+// it and no request is skipped or repeated.
+func TestDevSessionListRequestsResumeTransitionPagination(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		change func(t *testing.T, w *workWorld, a string)
+		want   sandrunv1.RequestState
+	}{
+		{
+			name: "resuming",
+			// A resume call that reaches its limit counts as accepted, so the
+			// dispatcher moves the dev session to RESUMING while the sandbox
+			// stays PAUSED.
+			change: func(t *testing.T, w *workWorld, _ string) {
+				w.fake.SetResumeHook(func(context.Context, string) error {
+					return connect.NewWireError(connect.CodeDeadlineExceeded, errors.New("resume call limit"))
+				})
+			},
+			want: stateResuming,
+		},
+		{
+			name: "running",
+			change: func(t *testing.T, w *workWorld, a string) {
+				w.fake.SetSandboxState(w.osOrg, w.sandboxOf(t, w.session(t, a)), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+			},
+			want: stateRunning,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w, owner, profile, a, b := resumeQueueOrderWorld(t)
+			list := func(includeEnded bool, token string) ([]string, string) {
+				t.Helper()
+				resp, err := owner.Work.ListRequests(t.Context(), connect.NewRequest(&sandrunv1.ListRequestsRequest{
+					OrganizationId: w.org.ID, RunnerProfileId: profile, IncludeEnded: includeEnded, PageSize: 1, PageToken: token}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var ids []string
+				for _, r := range resp.Msg.GetRequests() {
+					ids = append(ids, r.GetRequestId())
+				}
+				return ids, resp.Msg.GetNextPageToken()
+			}
+
+			// The first page of each order returns b, whose token sorts before
+			// the resume time of a.
+			tokens := map[bool]string{}
+			for _, includeEnded := range []bool{false, true} {
+				got, token := list(includeEnded, "")
+				if want := []string{b}; !slices.Equal(got, want) || token == "" {
+					t.Fatalf("IncludeEnded=%v: first page = %v, token %q, want %v", includeEnded, got, token, want)
+				}
+				tokens[includeEnded] = token
+			}
+
+			// The change of state of a between the page reads must not move its
+			// continuation key back before b, or the next page loses it.
+			tc.change(t, w, a)
+			w.waitState(t, a, tc.want)
+			for _, includeEnded := range []bool{false, true} {
+				var got []string
+				token := tokens[includeEnded]
+				for page := 0; token != ""; page++ {
+					if page > 3 {
+						t.Fatalf("IncludeEnded=%v: pagination did not end, requests %v", includeEnded, got)
+					}
+					var ids []string
+					ids, token = list(includeEnded, token)
+					got = append(got, ids...)
+				}
+				if want := []string{a}; !slices.Equal(got, want) {
+					t.Fatalf("IncludeEnded=%v: remaining requests = %v, want %v", includeEnded, got, want)
+				}
+			}
+		})
 	}
 }
 

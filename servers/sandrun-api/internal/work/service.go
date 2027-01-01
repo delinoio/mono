@@ -62,9 +62,11 @@ const (
 	mixedTokenPrefix  = "m1:"
 )
 
-// effectiveQueueTimeSQL is the queue sort time of a request row. State 10 is
-// RESUME_QUEUED. It matches queueFrom in dispatch.go.
-const effectiveQueueTimeSQL = `CASE WHEN state = 10 THEN COALESCE(resume_queue_time, queue_time) ELSE queue_time END`
+// effectiveQueueTimeSQL is the time that orders an open request in
+// ListRequests and its page tokens. It matches Request.effectiveQueueTime and
+// the dispatcher queue order: the stored queue order time, or for rows and
+// writes of older instances the resume queue time, then the queue time.
+const effectiveQueueTimeSQL = `COALESCE(queue_order_time, resume_queue_time, queue_time)`
 
 // requestListOrder is the order of a ListRequests result, which selects the
 // format of its page token.
@@ -90,7 +92,8 @@ const (
 )
 
 // requestPageBoundary is the sort key of the last request of a page. The open
-// section uses priority and queueTime, the ended section uses endTime.
+// section uses priority and effective queue time, the ended section uses
+// endTime.
 type requestPageBoundary struct {
 	section   requestSection
 	priority  int16
