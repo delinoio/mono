@@ -569,7 +569,12 @@ export function RequestsPage({
                         </h3>
                         {attempts.map((att, idx) => {
                           const code = Number(att.Status ?? 0);
-                          const ok = code >= 200 && code < 300;
+                          // A Realtime session upgrades with HTTP 101 and ends
+                          // without an error code; the gateway records the
+                          // upgrade as a successful attempt.
+                          const ok =
+                            (att.Code ?? "") === "" &&
+                            ((code >= 200 && code < 300) || code === 101);
                           return (
                             <div
                               key={idx}

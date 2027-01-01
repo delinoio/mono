@@ -224,6 +224,33 @@ test("a failed request attempt shows its upstream failure code with status and r
   expect(attemptText).toContain("eligible");
 });
 
+test("a successful Realtime upgrade shows its attempt with success styling", async () => {
+  const completed = request("req-realtime", {
+    Status: "completed",
+    Unsettled: false,
+    Attempts: [
+      {
+        Provider: "provider",
+        Model: "realtime-model",
+        Status: 101,
+        Code: "",
+      },
+    ],
+  });
+  mockGateway({
+    "request.list": () => [completed],
+    "request.get": () => completed,
+  });
+  await open("requests");
+  select("req-realtime");
+
+  await screen.findByText("Request trace · req-realtime");
+  const attempt = panel().querySelector<HTMLElement>(".attempt-box")!;
+  expect(attempt.className).toBe("attempt-box attempt-ok");
+  const badge = within(attempt).getByText("101");
+  expect(badge.className).toBe("badge badge-success");
+});
+
 test("selecting a request brings its inspector into view on a compact screen", async () => {
   const rows = [request("req-a"), request("req-b")];
   mockGateway({
