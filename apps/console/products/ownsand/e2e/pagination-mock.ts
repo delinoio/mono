@@ -58,6 +58,7 @@ import {
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import type {
   CreateTemplateRequest,
+  ExportSnapshotResponse,
   ListSnapshotsResponse,
   ListTemplatesResponse,
   Snapshot,
@@ -98,6 +99,7 @@ import {
   SECOND_COLLIDING_SNAPSHOT_ID,
   SECOND_COLLIDING_TEMPLATE_ID,
   SNAPSHOT_COLLISION_FIXTURE,
+  SNAPSHOT_EXPORT_REFRESH_FIXTURE,
   TEMPLATE_COLLISION_FIXTURE,
   TEMPLATE_ROW_LAYOUT_FIXTURE,
   TEMPLATE_ROW_LAYOUT_IDS,
@@ -629,6 +631,10 @@ export function createMockTransport(): Transport {
   let createAttempts = 0;
   const snapshotCollision =
     sessionStorage.getItem(SNAPSHOT_COLLISION_FIXTURE) === "true";
+  const snapshotExportRefresh = sessionStorage.getItem(
+    SNAPSHOT_EXPORT_REFRESH_FIXTURE,
+  );
+  let snapshotExportStarted = false;
   const templateCollision =
     sessionStorage.getItem(TEMPLATE_COLLISION_FIXTURE) === "true";
   const templateRowLayout =
@@ -797,6 +803,65 @@ export function createMockTransport(): Transport {
   return {
     ...base,
     async unary(method, signal, timeout, header, input, contextValues) {
+      if (snapshotExportRefresh && method.name === "ExportSnapshot") {
+        const response = await base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+        const { snapshot } =
+          response.message as unknown as ExportSnapshotResponse;
+        if (!snapshot) return response;
+        snapshotExportStarted = true;
+        return {
+          ...response,
+          message: {
+            ...response.message,
+            snapshot: {
+              ...snapshot,
+              exportState: SnapshotExportState.EXPORTING,
+            },
+          },
+        };
+      }
+      if (snapshotExportStarted && method.name === "ListSnapshots") {
+        const response = await base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+        const { snapshots } =
+          response.message as unknown as ListSnapshotsResponse;
+        if (
+          snapshotExportRefresh === "hold-removal" &&
+          sessionStorage.getItem(SNAPSHOT_EXPORT_REFRESH_FIXTURE) !== "released"
+        ) {
+          await holdRequest(SNAPSHOT_EXPORT_REFRESH_FIXTURE);
+        }
+        if (snapshotExportRefresh === "retain") {
+          sessionStorage.setItem(SNAPSHOT_EXPORT_REFRESH_FIXTURE, "retained");
+        }
+        return {
+          ...response,
+          message: {
+            ...response.message,
+            snapshots:
+              snapshotExportRefresh === "retain"
+                ? snapshots.map((snapshot) => ({
+                    ...snapshot,
+                    exportState: SnapshotExportState.EXPORTING,
+                  }))
+                : [],
+            nextPageToken: "",
+          },
+        };
+      }
       const continuation = sessionStorage.getItem("ownsand-e2e-continuation");
       if (
         continuation !== null &&
