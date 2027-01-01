@@ -2478,6 +2478,283 @@ describe("session list", () => {
       );
     });
 
+    test("keeps a failed background refresh and its retry when the next page loads", async () => {
+      window.localStorage.setItem("sandcrew.session-filter", "all");
+      focusManager.setFocused(undefined);
+      let now = 1_700_000_000_000;
+      using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
+      const base = createMockTransport({ agentStepMs: 5 });
+      const firstRow = create(SessionSchema, {
+        sessionId: "0194c200-0000-7000-8000-0000000000a1",
+        organizationId: ACME,
+        ownerUserId: MOCK_USER,
+        label: "First fixture",
+        vendor: AgentVendor.CLAUDE_CODE,
+        state: SessionState.RUNNING,
+        createdAt: create(TimestampSchema, { seconds: 1_798_535_700n }),
+      });
+      const secondRow = create(SessionSchema, {
+        sessionId: "0194c200-0000-7000-8000-0000000000a2",
+        organizationId: ACME,
+        ownerUserId: MOCK_OTHER_USER,
+        label: "Second fixture",
+        vendor: AgentVendor.CLAUDE_CODE,
+        state: SessionState.WAITING_FOR_INPUT,
+        createdAt: create(TimestampSchema, { seconds: 1_798_526_600n }),
+      });
+      const thirdRow = create(SessionSchema, {
+        sessionId: "0194c200-0000-7000-8000-0000000000a3",
+        organizationId: ACME,
+        ownerUserId: MOCK_USER,
+        label: "Third fixture",
+        vendor: AgentVendor.CLAUDE_CODE,
+        state: SessionState.ENDED,
+        endReason: SessionEndReason.AGENT_EXITED,
+        createdAt: create(TimestampSchema, { seconds: 1_798_517_500n }),
+        endedAt: create(TimestampSchema, { seconds: 1_798_518_000n }),
+      });
+      const state = {
+        failRefresh: false,
+        firstPages: 0,
+        continuations: [] as string[],
+        firstRow,
+        secondRow,
+      };
+      const continuation = holdResponse();
+      interface ControlledWatch {
+        keepalive: () => void;
+        update: (session: Session) => void;
+      }
+      const watches: ControlledWatch[] = [];
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name !== "ListSessions") {
+            return base.unary(method, ...rest);
+          }
+          const input = rest[3] as Partial<ListSessionsRequest>;
+          if (input.pageToken) {
+            state.continuations.push(input.pageToken);
+            await continuation.promise;
+            const response = await base.unary(method, ...rest);
+            return {
+              ...response,
+              message: {
+                ...(response.message as ListSessionsResponse),
+                sessions: [thirdRow],
+                nextPageToken: "",
+              },
+            } as never;
+          }
+          state.firstPages++;
+          if (state.failRefresh) {
+            throw new ConnectError("refresh failed", Code.Unavailable);
+          }
+          const response = await base.unary(method, ...rest);
+          return {
+            ...response,
+            message: {
+              ...(response.message as ListSessionsResponse),
+              sessions: [state.firstRow, state.secondRow],
+              nextPageToken: "next-page",
+            },
+          } as never;
+        },
+        async stream(method, ...rest) {
+          const response = await base.stream(method, ...rest);
+          if (method.name !== "WatchSessions") return response;
+          const signal = rest[0] as AbortSignal;
+          const frames: WatchSessionsResponse[] = [];
+          let wake: (() => void) | undefined;
+          let ended = false;
+          const wakeGenerator = () => {
+            const next = wake;
+            wake = undefined;
+            next?.();
+          };
+          const abort = () => {
+            ended = true;
+            wakeGenerator();
+          };
+          signal.addEventListener("abort", abort, { once: true });
+          watches.push({
+            keepalive() {
+              frames.push(
+                create(WatchSessionsResponseSchema, {
+                  event: { case: "keepalive", value: {} },
+                }),
+              );
+              wakeGenerator();
+            },
+            update(session: Session) {
+              frames.push(
+                create(WatchSessionsResponseSchema, {
+                  event: { case: "session", value: session },
+                }),
+              );
+              wakeGenerator();
+            },
+          });
+          const message = (async function* () {
+            try {
+              while (!signal.aborted) {
+                const frame = frames.shift();
+                if (frame !== undefined) {
+                  yield frame;
+                  continue;
+                }
+                if (ended) return;
+                const gate = holdResponse();
+                wake = gate.resolve;
+                await gate.promise;
+              }
+            } finally {
+              signal.removeEventListener("abort", abort);
+            }
+          })();
+          return {
+            ...response,
+            message: message as unknown as typeof response.message,
+          };
+        },
+      };
+      const queryClient = new QueryClient({
+        defaultOptions: {
+          queries: { retry: false, staleTime: QUERY_STALE_TIME_MS },
+          mutations: { retry: false },
+        },
+      });
+      const queryKey = createConnectQueryKey({
+        schema: SessionService.method.listSessions,
+        input: { organizationId: ACME },
+        transport,
+        cardinality: "infinite",
+      });
+      const idle = () =>
+        waitFor(() => {
+          const queries = queryClient
+            .getQueryCache()
+            .findAll({ queryKey, exact: false });
+          expect(queries.length).toBeGreaterThan(0);
+          expect(
+            queries.every((query) => query.state.fetchStatus === "idle"),
+          ).toBe(true);
+        });
+      const activeWatch = () => {
+        const watch = watches.at(-1);
+        if (watch === undefined) throw new Error("no watch stream is open");
+        return watch;
+      };
+      const listText = () =>
+        screen.getByRole("list", { name: "Sessions" }).textContent;
+
+      renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
+      await screen.findByRole("list", { name: "Sessions" });
+      await waitFor(() => expect(watches).toHaveLength(1));
+      await act(async () => activeWatch().keepalive());
+      await waitFor(() => expect(state.firstPages).toBeGreaterThan(1));
+      await idle();
+
+      let visibility = "visible";
+      const original = Object.getOwnPropertyDescriptor(
+        document,
+        "visibilityState",
+      );
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => visibility,
+      });
+      const setVisibility = (next: string) =>
+        act(async () => {
+          visibility = next;
+          document.dispatchEvent(
+            new Event("visibilitychange", { bubbles: true }),
+          );
+        });
+      try {
+        state.firstRow = create(SessionSchema, {
+          ...firstRow,
+          state: SessionState.ENDED,
+          endReason: SessionEndReason.AGENT_EXITED,
+        });
+        state.failRefresh = true;
+        now += QUERY_STALE_TIME_MS + 1;
+        await setVisibility("hidden");
+        await setVisibility("visible");
+        await screen.findByText(/refresh failed/i);
+        await waitFor(() => expect(watches).toHaveLength(2));
+        await act(async () => activeWatch().keepalive());
+        await idle();
+        expect(screen.getByText(/refresh failed/i)).toBeTruthy();
+
+        state.secondRow = create(SessionSchema, {
+          ...secondRow,
+          label: "Second fixture updated",
+        });
+        await act(async () => activeWatch().update(state.secondRow));
+        await waitFor(() =>
+          expect(listText()).toContain("Second fixture updated"),
+        );
+        await idle();
+        expect(screen.getByText(/refresh failed/i)).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+
+        const firstPagesBefore = state.firstPages;
+        await click(screen.getByRole("button", { name: "Show more" }));
+        await waitFor(() => expect(state.continuations).toEqual(["next-page"]));
+        expect(state.firstPages).toBe(firstPagesBefore);
+        expect(screen.getByText(/refresh failed/i)).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+        await act(async () => continuation.resolve());
+        await idle();
+        expect(state.firstPages).toBe(firstPagesBefore);
+        await waitFor(() =>
+          expect(
+            within(screen.getByRole("list", { name: "Sessions" })).getAllByRole(
+              "link",
+            ),
+          ).toHaveLength(3),
+        );
+        expect(listText()).toContain("First fixture");
+        expect(listText()).toContain("Second fixture updated");
+        expect(listText()).toContain("Third fixture");
+        expect(
+          within(
+            within(screen.getByRole("list", { name: "Sessions" }))
+              .getByText("First fixture")
+              .closest("li")!,
+          ).getByText("Running"),
+        ).toBeTruthy();
+        expect(screen.getByText(/refresh failed/i)).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+        state.failRefresh = false;
+        await click(screen.getByRole("button", { name: "Try again" }));
+        await waitFor(() =>
+          expect(state.firstPages).toBe(firstPagesBefore + 1),
+        );
+        await idle();
+        await waitFor(() =>
+          expect(screen.queryByText(/refresh failed/i)).toBeNull(),
+        );
+        expect(
+          within(
+            within(screen.getByRole("list", { name: "Sessions" }))
+              .getByText("First fixture")
+              .closest("li")!,
+          ).getByText("Ended: The agent exited"),
+        ).toBeTruthy();
+      } finally {
+        continuation.resolve();
+        if (original) {
+          Object.defineProperty(document, "visibilityState", original);
+        } else {
+          Reflect.deleteProperty(document, "visibilityState");
+        }
+      }
+    });
+
     test("clears no failure of a healthy list after a watched row update", async () => {
       const { state, publish } = await openFailingList("update");
       const requestsBefore = state.firstPages;

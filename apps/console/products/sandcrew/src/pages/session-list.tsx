@@ -141,6 +141,23 @@ function hasFailedContinuation(query: { state: Query["state"] }): boolean {
   );
 }
 
+/**
+ * A settled refresh failure of a list with loaded pages. A continuation
+ * fetch succeeds without refreshing those pages, so the refresh-failed
+ * notice and its retry must survive that fetch until a refresh succeeds.
+ */
+function captureRefreshFailure(query: Query): QueryFailure | undefined {
+  if (
+    query.state.status !== "error" ||
+    query.state.fetchStatus !== "idle" ||
+    query.state.data === undefined ||
+    hasFailedContinuation(query)
+  ) {
+    return undefined;
+  }
+  return captureFailure(query);
+}
+
 /** Whether the last loaded page names a page that the list does not hold. */
 function hasNextPage(data: unknown): boolean {
   const pages = (data as SessionPages | undefined)?.pages;
@@ -546,6 +563,36 @@ export function SessionListPage() {
     staleTime: (query) =>
       hasFailedContinuation(query) ? "static" : defaultStaleTime(query),
   });
+  const listQueryKey = lists[filter].queryOptions.queryKey;
+  const [preservedRefreshError, setPreservedRefreshError] = useState<unknown>();
+  const fetchNextPage: typeof list.fetchNextPage = async (options) => {
+    const query = queryClient
+      .getQueryCache()
+      .find({ queryKey: listQueryKey, exact: true });
+    const failure =
+      query === undefined ? undefined : captureRefreshFailure(query);
+    if (failure !== undefined) setPreservedRefreshError(failure.error);
+    const result = await list.fetchNextPage(options);
+    if (
+      failure !== undefined &&
+      query !== undefined &&
+      query.state.status === "success" &&
+      query.state.fetchStatus === "idle"
+    ) {
+      query.setState(failure);
+    }
+    if (failure !== undefined) setPreservedRefreshError(undefined);
+    return result;
+  };
+  // A continuation fetch keeps the previous refresh error in Query state
+  // while it runs, but marks it as a forward-page failure. Keep the
+  // refresh-failed notice visible until that fetch settles.
+  const paginatedList =
+    preservedRefreshError !== undefined &&
+    list.error === preservedRefreshError &&
+    list.isFetchNextPageError
+      ? { ...list, isFetchNextPageError: false }
+      : list;
   const watch = useWatchSessions(organizationId, userId, filter, lists);
   useEffect(() => {
     if (leaveOnNotFound(list.error)) return;
@@ -663,7 +710,7 @@ export function SessionListPage() {
           onRetry={watch.retry}
         />
       ) : null}
-      <QueryBoundary query={list} loading={t("sessions.loading")}>
+      <QueryBoundary query={paginatedList} loading={t("sessions.loading")}>
         {(data) => {
           const sessions = data.pages.flatMap((p) => p.sessions);
           if (sessions.length === 0) {
@@ -698,7 +745,7 @@ export function SessionListPage() {
           );
         }}
       </QueryBoundary>
-      <ListPagination query={list} />
+      <ListPagination query={{ ...paginatedList, fetchNextPage }} />
     </>
   );
 }
