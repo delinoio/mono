@@ -308,6 +308,7 @@
   "providerKeys.rotate": "Renouveler {name}",
   "providerKeys.revoke": "Révoquer {name}",
   "providerKeys.secretsAreNeverDisplayedAfter": "Les secrets ne sont jamais affichés après l’enregistrement. Utilisez « Renouveler » avec le même nom de clé pour remplacer un identifiant sans changer les restrictions.",
+  "providerKeys.staleSnapshot": "Cette clé n’est plus dans la liste actuelle. Affichage d’un instantané précédent.",
   "routing.stateActive": "Actif",
   "routing.stateCooldown": "Temporisation",
   "routing.stateError": "Erreur",

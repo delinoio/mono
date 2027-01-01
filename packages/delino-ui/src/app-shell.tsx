@@ -595,24 +595,34 @@ export function HostLanguageBanner({
   onRetry,
   className,
 }: HostLanguageBannerProps) {
+  const [retrying, setRetrying] = useState(false);
+  const retry = useCallback(() => {
+    const result = onRetry();
+    if (!result || typeof (result as PromiseLike<unknown>).then !== "function")
+      return result;
+    setRetrying(true);
+    return Promise.resolve(result).finally(() => setRetrying(false));
+  }, [onRetry]);
+  const loading = retrying && Boolean(pendingAnnouncement);
   return (
     <div className={joinClassNames("dui-host-banner", className)}>
       <Banner
-        variant={BannerVariant.Danger}
-        role="alert"
-        className="host-language-failed"
+        variant={loading ? BannerVariant.Info : BannerVariant.Danger}
+        role={loading ? "status" : "alert"}
+        aria-busy={loading ? "true" : undefined}
+        className={loading ? "host-language-retrying" : "host-language-failed"}
         actions={
           <Button
             variant={ButtonVariant.Secondary}
             size={ButtonSize.Small}
-            pendingAnnouncement={pendingAnnouncement}
-            onClick={onRetry}
+            pendingAnnouncement={loading ? "" : pendingAnnouncement}
+            onClick={retry}
           >
             {retryLabel}
           </Button>
         }
       >
-        {message}
+        {loading ? pendingAnnouncement : message}
       </Banner>
     </div>
   );

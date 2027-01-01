@@ -30,6 +30,7 @@ import {
   formatCount,
   formatDate,
   formatIsoDate,
+  formatIsoDateTime,
   formatMonth,
   formatQuantity,
   formatTime,
@@ -190,6 +191,18 @@ describe("account API dates", () => {
     expect(formatIsoDate(undefined, "en")).toBe("");
     expect(formatIsoDate("", "en")).toBe("");
     expect(formatIsoDate("not a date", "en")).toBe("not a date");
+  });
+
+  test("formats a date string with its local time and keeps a value that is not a date", () => {
+    expect(formatIsoDateTime("2026-03-05T12:00:00Z", "en")).toBe(
+      "Mar 5, 2026, 12:00 PM",
+    );
+    expect(formatIsoDateTime("2026-03-05T12:00:00Z", "ko")).toBe(
+      "2026. 3. 5. 오후 12:00",
+    );
+    expect(formatIsoDateTime(undefined, "en")).toBe("");
+    expect(formatIsoDateTime("", "en")).toBe("");
+    expect(formatIsoDateTime("not a date", "en")).toBe("not a date");
   });
 });
 

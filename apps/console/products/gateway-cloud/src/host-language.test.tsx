@@ -18,14 +18,21 @@ rs.mock("@apps/gateway/embed", () => ({
 }));
 
 // Catalog downloads fail while the network is down.
-const network = rs.hoisted(() => ({ offline: false }));
+const network = rs.hoisted(() => ({
+  offline: false,
+  requests: [] as string[],
+  hold: null as { lang: string; promise: Promise<void> } | null,
+}));
 rs.mock("delino-i18n/react", () => ({
   ...actual,
   createI18n: (options: Parameters<typeof actual.createI18n>[0]) =>
     actual.createI18n({
       ...options,
       load: async (lang) => {
+        network.requests.push(lang);
         if (network.offline) throw new TypeError("Failed to fetch");
+        const hold = network.hold;
+        if (hold?.lang === lang) await hold.promise;
         return options.load(lang);
       },
     }),
@@ -34,6 +41,8 @@ rs.mock("delino-i18n/react", () => ({
 beforeEach(() => {
   localStorage.clear();
   network.offline = true;
+  network.requests.length = 0;
+  network.hold = null;
 });
 
 afterEach(() => {
@@ -86,6 +95,73 @@ test("a failed translation keeps the workspace and can be retried", async () => 
   expect(draft.value).toBe("unsent");
   expect(onReset).not.toHaveBeenCalled();
 });
+
+for (const { lang, label } of [
+  { lang: "fr", label: "Français" },
+  { lang: "ja", label: "日本語" },
+]) {
+  test(`retrying ${label} shows loading and ignores another retry`, async () => {
+    onReset.mockClear();
+    rs.spyOn(console, "error").mockImplementation(() => {});
+    const view = render(embed("en"));
+    const draft = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Draft",
+    });
+    fireEvent.change(draft, { target: { value: "unsent" } });
+
+    view.rerender(embed(lang));
+    expect(
+      await screen.findByText(`Could not load ${label}.`, { exact: false }),
+    ).toBeTruthy();
+    expect(network.requests.filter((item) => item === lang)).toHaveLength(1);
+
+    let release: () => void = () => {};
+    // Workaround: the console tsconfig lib is ES2023, which lacks
+    // Promise.withResolvers. Remove this wrapper when the lib includes ES2024.
+    network.hold = {
+      lang,
+      promise: new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    };
+    network.offline = false;
+    const retry = screen.getByRole("button", { name: "Retry" });
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(network.requests.filter((item) => item === lang)).toHaveLength(2),
+    );
+    await waitFor(() =>
+      expect(
+        document.querySelector<HTMLElement>(".dui-host-banner [role='status']"),
+      ).not.toBeNull(),
+    );
+    const status = document.querySelector<HTMLElement>(
+      ".dui-host-banner [role='status']",
+    )!;
+    expect(status.getAttribute("aria-busy")).toBe("true");
+    expect(status.textContent).toContain("Loading…");
+    expect(retry.getAttribute("aria-busy")).toBe("true");
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(retry);
+    expect(network.requests.filter((item) => item === lang)).toHaveLength(2);
+
+    network.hold = null;
+    release();
+    await waitFor(() => expect(document.documentElement.lang).toBe(lang));
+    await waitFor(() =>
+      expect(
+        screen.queryByText(`Could not load ${label}.`, { exact: false }),
+      ).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(document.querySelector(".dui-host-banner")).toBeNull(),
+    );
+    expect(screen.getByRole("textbox", { name: "Draft" })).toBe(draft);
+    expect(draft.value).toBe("unsent");
+    expect(onReset).not.toHaveBeenCalled();
+  });
+}
 
 test("a translation that fails on the first load keeps the session", async () => {
   onReset.mockClear();
