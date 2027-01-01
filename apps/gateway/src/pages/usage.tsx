@@ -141,9 +141,13 @@ export function UsagePage({
   let totalMicroUsd = 0n;
   let totalTokens = 0n;
   let unsettledCount = 0;
+  let unpricedCount = 0;
   for (const r of records) {
     totalMicroUsd += recordCost(r);
     totalTokens += recordTokens(r);
+    if (r.Basis === UsageBasis.Unknown) {
+      unpricedCount++;
+    }
     if (r.Basis === UsageBasis.Unknown || r.Basis === UsageBasis.Estimated) {
       unsettledCount++;
     }
@@ -153,7 +157,13 @@ export function UsagePage({
   // one that produced the server totals.
   const localGroups = new Map<
     string,
-    { key: string; requests: number; tokens: bigint; microUsd: bigint }
+    {
+      key: string;
+      requests: number;
+      tokens: bigint;
+      microUsd: bigint;
+      unpriced: number;
+    }
   >();
   for (const r of records) {
     const value = r[usageDimensions[groupBy]];
@@ -163,10 +173,14 @@ export function UsagePage({
       requests: 0,
       tokens: 0n,
       microUsd: 0n,
+      unpriced: 0,
     };
     cur.requests += 1;
     cur.tokens += recordTokens(r);
     cur.microUsd += recordCost(r);
+    if (r.Basis === UsageBasis.Unknown) {
+      cur.unpriced += 1;
+    }
     localGroups.set(dimKey, cur);
   }
 
@@ -179,6 +193,7 @@ export function UsagePage({
             requests: typeof item.Requests === "number" ? item.Requests : 0,
             tokens: exactInteger(item.Tokens),
             microUsd: exactInteger(item.MicroUSD),
+            unpriced: typeof item.Unpriced === "number" ? item.Unpriced : 0,
           };
         })
       : [];
@@ -201,6 +216,8 @@ export function UsagePage({
       : totalTokens;
   const summaryRequests =
     typeof totals?.Requests === "number" ? totals.Requests : records.length;
+  const summaryUnpriced =
+    typeof totals?.Unpriced === "number" ? totals.Unpriced : unpricedCount;
 
   function applyFilters(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -388,8 +405,20 @@ export function UsagePage({
             <div className="kpi-grid">
               <KpiCard
                 label={t("usage.totalSpend")}
-                value={formatMicroUSD(summarySpend)}
-                caption={t("usage.usdSettledAndEstimated")}
+                value={
+                  summaryUnpriced > 0
+                    ? t("usage.partialCost", {
+                        cost: formatMicroUSD(summarySpend),
+                      })
+                    : formatMicroUSD(summarySpend)
+                }
+                caption={[
+                  t("usage.usdSettledAndEstimated"),
+                  summaryUnpriced > 0 &&
+                    plural("usage.unpricedRequests", summaryUnpriced),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
                 icon="M12 3v18M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 3 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3"
               />
               <KpiCard
@@ -461,6 +490,16 @@ export function UsagePage({
                                   100,
                               )
                             : 0;
+                        // An unpriced group has no verified charge, so reserve
+                        // the unqualified zero amount for a known zero.
+                        const cost =
+                          row.unpriced > 0
+                            ? row.unpriced === row.requests
+                              ? t("usage.unpriced")
+                              : t("usage.partialCost", {
+                                  cost: formatMicroUSD(row.microUsd),
+                                })
+                            : formatMicroUSD(row.microUsd);
                         return (
                           <tr key={row.key}>
                             <td className="cell-mono cell-strong">{label}</td>
@@ -487,9 +526,7 @@ export function UsagePage({
                                 </span>
                               </div>
                             </td>
-                            <td className="cell-numeric cell-strong">
-                              {formatMicroUSD(row.microUsd)}
-                            </td>
+                            <td className="cell-numeric cell-strong">{cost}</td>
                           </tr>
                         );
                       })}
