@@ -113,6 +113,11 @@ test.each([
     );
 
     const team = await screen.findByRole("button", { name: "+ Team" });
+    // The page focuses its title in an effect that can still be pending when
+    // the data shows. Let it run first, or it takes the focus back later.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(document.getElementById("title")),
+    );
     team.focus();
     expect(document.activeElement).toBe(team);
     fireEvent.click(team);
