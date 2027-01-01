@@ -84,9 +84,19 @@ const workspaceNodeTest = "scripts/ci/workspace-node.test.mjs";
 const plannerTest = "scripts/ci/plan.test.mjs";
 const launcherTests = [plannerTest, workspaceNodeTest];
 const fixtureTestInputs = new Map([
-  [".github/workflows/lino-desktop.yml", ["scripts/ci/lino-release.test.mjs"]],
-  [".github/workflows/ci-lino.yml", ["scripts/ci/lino-release.test.mjs"]],
-  [".github/workflows/lino-ios.yml", ["scripts/ci/lino-release.test.mjs"]],
+  [
+    ".github/workflows/lino-desktop.yml",
+    ["scripts/ci/deploy-workflow.test.mjs", "scripts/ci/lino-release.test.mjs"],
+  ],
+  [
+    ".github/workflows/ci-lino.yml",
+    ["scripts/ci/deploy-workflow.test.mjs", "scripts/ci/lino-release.test.mjs"],
+  ],
+  [
+    ".github/workflows/lino-ios.yml",
+    ["scripts/ci/deploy-workflow.test.mjs", "scripts/ci/lino-release.test.mjs"],
+  ],
+  [".github/workflows/installers.yml", ["scripts/ci/deploy-workflow.test.mjs"]],
   [".github/workflows/nightly-tests.yml", ["scripts/ci/ci-workflows.test.mjs"]],
   [
     ".github/workflows/dependency-audit.yml",
@@ -100,7 +110,13 @@ const fixtureTestInputs = new Map([
     ".github/workflows/ci-e2e.yml",
     ["scripts/ci/e2e-summary-cache-outcome.test.mjs"],
   ],
-  [".github/workflows/ci-delidev.yml", ["scripts/ci/delidev-release.test.mjs"]],
+  [
+    ".github/workflows/ci-delidev.yml",
+    [
+      "scripts/ci/delidev-release.test.mjs",
+      "scripts/ci/deploy-workflow.test.mjs",
+    ],
+  ],
   // The Go test command of the SandFlow worker job.
   [".github/workflows/ci-rust.yml", [plannerTest]],
   // The release tests copy the root license files into their fixtures, and the
@@ -254,6 +270,7 @@ function planFixtures(paths, existingSkillTests = new Set()) {
       tests.add("scripts/ci/repository-rules.test.mjs");
     } else if (path === "docs/repository-workflow-contract.md") {
       tests.add("scripts/ci/deploy-signing-budget.test.mjs");
+      tests.add("scripts/ci/deploy-workflow.test.mjs");
     } else if (isTurboConfigInput(path)) {
       // The planner tests check that the planner selects the files that a
       // `turbo.json` names outside its package.

@@ -86,7 +86,7 @@ jobs:
         env:
           DISPATCH_SHA: ${{ github.sha }}
         run: |
-          if ! git diff --quiet "$DISPATCH_SHA" HEAD -- .github/workflows/deploy.yml .github/workflows/ci-delidev.yml .github/workflows/ci-lino.yml .github/workflows/lino-desktop.yml .github/workflows/lino-ios.yml scripts/ci/; then
+          if ! git diff --quiet "$DISPATCH_SHA" HEAD -- .github/workflows/deploy.yml .github/workflows/ci-delidev.yml .github/workflows/ci-lino.yml .github/workflows/installers.yml .github/workflows/lino-desktop.yml .github/workflows/lino-ios.yml cmds/ownsand-agent/packaging/ scripts/ci/; then
             echo "::error::The deploy workflow or its scripts changed on main after this run was dispatched at $DISPATCH_SHA. Start a new deployment."
             exit 1
           fi

@@ -372,6 +372,7 @@ test("skill and rule changes select only their tooling tests", (t) => {
 test("files that tooling tests read select those tests", async (t) => {
   const workflows = "scripts/ci/ci-workflows.test.mjs";
   const delidevRelease = "scripts/ci/delidev-release.test.mjs";
+  const deployWorkflow = "scripts/ci/deploy-workflow.test.mjs";
   const dependencyLicenses = "scripts/ci/dependency-licenses.test.mjs";
   const releaseBinaries = "scripts/ci/release-binaries.test.mjs";
   const workspaceNode = "scripts/ci/workspace-node.test.mjs";
@@ -380,20 +381,27 @@ test("files that tooling tests read select those tests", async (t) => {
   for (const [path, expected] of [
     [
       ".github/workflows/lino-desktop.yml",
-      ["scripts/ci/lino-release.test.mjs"],
+      [deployWorkflow, "scripts/ci/lino-release.test.mjs"],
     ],
     [
       ".github/workflows/ci-lino.yml",
-      [workflows, "scripts/ci/lino-release.test.mjs"],
+      [workflows, deployWorkflow, "scripts/ci/lino-release.test.mjs"],
     ],
-    [".github/workflows/lino-ios.yml", ["scripts/ci/lino-release.test.mjs"]],
+    [
+      ".github/workflows/lino-ios.yml",
+      [deployWorkflow, "scripts/ci/lino-release.test.mjs"],
+    ],
+    [".github/workflows/installers.yml", [deployWorkflow]],
     [".github/workflows/nightly-tests.yml", [workflows]],
     [".github/workflows/dependency-audit.yml", [workflows]],
     [
       ".github/workflows/ci-e2e.yml",
       [workflows, "scripts/ci/e2e-summary-cache-outcome.test.mjs"],
     ],
-    [".github/workflows/ci-delidev.yml", [workflows, delidevRelease]],
+    [
+      ".github/workflows/ci-delidev.yml",
+      [workflows, delidevRelease, deployWorkflow],
+    ],
     [".github/workflows/ci-rust.yml", [workflows, planner]],
     ["servers/sandflow-api/worker/build.rs", [planner]],
     ["oss-servers/gateway/packaging/dependencies.test.mjs", [planner]],
@@ -2620,7 +2628,10 @@ test("the workflow contract selects fixtures but not the workflow lint", async (
         format: true,
         fixtures: selected,
         fixtureTests: selected
-          ? ["scripts/ci/deploy-signing-budget.test.mjs"]
+          ? [
+              "scripts/ci/deploy-signing-budget.test.mjs",
+              "scripts/ci/deploy-workflow.test.mjs",
+            ]
           : [],
         changesets: false,
         go: false,

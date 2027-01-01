@@ -347,7 +347,7 @@ test("deployment builds Lino alongside other builds and uploads that archive onl
   );
   assert.match(
     deploy,
-    /git diff --quiet .* HEAD -- .*ci-lino\.yml .*lino-desktop\.yml .*lino-ios\.yml scripts\/ci\//,
+    /git diff --quiet .* HEAD -- .*ci-lino\.yml .*lino-desktop\.yml .*lino-ios\.yml .*scripts\/ci\//,
   );
   assert.match(
     deploy,
