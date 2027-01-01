@@ -37,7 +37,7 @@ import {
 import { ownsandDevicesUrl } from "../config.ts";
 import {
   enumLabel,
-  formatSpan,
+  formatQueueWait,
   labels,
   queueWaitMs,
   RUNNING_REQUEST_STATES,
@@ -427,7 +427,7 @@ export function OverviewPage() {
                   </div>
                   <div className="data-card-field">
                     <dt>{t("overview.queue.column.waiting")}</dt>
-                    <dd>{formatSpan(queueWaitMs(r, now) ?? 0, i18n)}</dd>
+                    <dd>{formatQueueWait(queueWaitMs(r, now), i18n)}</dd>
                   </div>
                 </dl>
               </li>
@@ -470,7 +470,7 @@ export function OverviewPage() {
                         tone={priorityTone(r.priority)}
                       />
                     </td>
-                    <td>{formatSpan(queueWaitMs(r, now) ?? 0, i18n)}</td>
+                    <td>{formatQueueWait(queueWaitMs(r, now), i18n)}</td>
                   </tr>
                 ))}
               </tbody>
