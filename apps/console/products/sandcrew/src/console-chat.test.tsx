@@ -4917,6 +4917,43 @@ describe("chat view", () => {
     expect(restartMessage.value).toBe("Late text");
   });
 
+  for (const blurred of [false, true]) {
+    test(`keeps the reading position when a scrolled-back chat ends with the composer ${blurred ? "blurred" : "focused"}`, async () => {
+      const deliverEnded = await endOpenChat();
+      const composer = screen.getByRole("textbox", { name: "Message" });
+      composer.focus();
+      if (blurred) composer.blur();
+      else expect(document.activeElement).toBe(composer);
+      const transcript = screen.getByRole("region", { name: "Transcript" });
+      const end = transcript.lastElementChild as HTMLElement;
+      // The user wheeled back: the end marker is below the viewport.
+      end.getBoundingClientRect = () =>
+        ({ top: window.innerHeight + 1000 }) as DOMRect;
+      fireEvent.scroll(window);
+      const focused: Element[] = [];
+      const originalFocus = HTMLElement.prototype.focus;
+      HTMLElement.prototype.focus = function (...args) {
+        focused.push(this);
+        return originalFocus.apply(this, args);
+      };
+      try {
+        await deliverEnded();
+        const ended = await screen.findByRole("region", {
+          name: "Session ended",
+        });
+        const restartMessage = within(ended).getByRole("textbox", {
+          name: "First message of the new session",
+        });
+        expect(focused).not.toContain(restartMessage);
+        if (!blurred) {
+          expect(document.activeElement).toBe(transcript);
+        }
+      } finally {
+        HTMLElement.prototype.focus = originalFocus;
+      }
+    });
+  }
+
   test("keeps the transcript focus and scroll position when an open chat ends", async () => {
     const deliverEnded = await endOpenChat();
     const control = document.querySelector<HTMLElement>(

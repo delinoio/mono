@@ -586,6 +586,8 @@
   "requests.kpi.queued": "キュー待ちのリクエスト",
   "requests.kpi.running": "実行中のリクエスト",
   "requests.kpi.ended": "終了したリクエスト",
+  "requests.kpi.canceled": "キャンセルされたリクエスト",
+  "requests.kpi.expired": "期限切れのリクエスト",
   "requests.kpi.failed": "失敗したリクエスト",
   "requests.kpi.loadedOnly": "読み込み済みのリクエストのみ",
   "runners.kpi.busy": "稼働中のランナー",

@@ -79,15 +79,23 @@ interface PageList {
   fetchNextPage(): Promise<unknown>;
 }
 
-export function More({ list }: { list: PageList }) {
+export function More({
+  list,
+  onMore,
+}: {
+  list: PageList;
+  onMore?: () => void;
+}) {
   const { t } = useI18n();
   return list.hasNextPage ? (
     <Button
       type="button"
       variant={ButtonVariant.Secondary}
       size={ButtonSize.Small}
-      disabled={list.isFetching}
-      onClick={() => void list.fetchNextPage()}
+      onClick={() => {
+        onMore?.();
+        return list.fetchNextPage();
+      }}
     >
       {t("more")}
     </Button>

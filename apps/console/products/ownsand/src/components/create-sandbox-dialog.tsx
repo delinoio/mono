@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
-import {
-  createConnectQueryKey,
-  useMutation,
-  useTransport,
-} from "@connectrpc/connect-query";
+import { useMutation, useTransport } from "@connectrpc/connect-query";
 import {
   Code,
   ConnectError,
@@ -32,6 +28,7 @@ import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  cancelUncachedSandboxLists,
   type DispatchDeadline,
   dispatchDeadlineKey,
   dispatchDeadlineRemainingMs,
@@ -73,7 +70,6 @@ import {
   ttlErrors,
 } from "../forms.ts";
 import { useI18n } from "../i18n.ts";
-import { cancelUncachedList } from "../pagination.ts";
 import { RouteId, routePath, useRouter } from "../router.tsx";
 import {
   CREATE_RESERVATION_MS,
@@ -879,14 +875,11 @@ export function CreateSandboxDialog({
           // Refresh allocation and sandbox data in the background so
           // navigation can use the reply immediately.
           void invalidateServices(queryClient, DeviceService);
-          const listKey = createConnectQueryKey({
-            schema: SandboxService.method.listSandboxes,
-            cardinality: "infinite",
-            input: { organizationId: attemptOrg },
-          });
-          void cancelUncachedList(queryClient, listKey, { exact: false }).then(
-            () => invalidateServices(queryClient, SandboxService),
-          );
+          void cancelUncachedSandboxLists(
+            queryClient,
+            transport,
+            attemptOrg,
+          ).then(() => invalidateServices(queryClient, SandboxService));
         }
         const sandboxId = res?.sandbox?.sandboxId;
         const confirmed = sandboxId !== undefined && SANDBOX_ID.test(sandboxId);

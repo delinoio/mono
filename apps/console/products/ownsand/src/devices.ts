@@ -24,6 +24,7 @@ import { useLayoutEffect, useMemo } from "react";
 import { isTerminalError, showsFullError } from "./components/ui.tsx";
 import {
   boundaryOf,
+  cancelUncachedList,
   FOLLOW_ALL_PAGES_OPTIONS,
   markContinuationRejections,
   updateCachedPages,
@@ -129,6 +130,22 @@ export function deviceListOptions(
       options.initialPageParam,
     ),
   };
+}
+
+/**
+ * Cancels pending uncached `ListDevices` first-page reads for the organization.
+ * Call it before invalidating `DeviceService` after a write or removal:
+ * invalidation reuses a pending read without cached data.
+ */
+export function cancelUncachedDeviceList(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+): Promise<void> {
+  return cancelUncachedList(
+    queryClient,
+    deviceListOptions(transport, organizationId).queryKey,
+  );
 }
 
 /** Shares one cached device inventory per organization with the table and pickers. */
