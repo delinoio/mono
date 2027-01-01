@@ -6,13 +6,21 @@ import {
   useQuery,
   useTransport,
 } from "@connectrpc/connect-query";
-import { Code, ConnectError } from "@connectrpc/connect";
-import { useIsMutating, useQueryClient } from "@tanstack/react-query";
+import { create } from "@bufbuild/protobuf";
+import { Code, ConnectError, type Transport } from "@connectrpc/connect";
+import {
+  type InfiniteData,
+  type QueryClient,
+  useIsMutating,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { SandboxState } from "@delino/ownsand-protos/v1/common_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import {
   type GetSandboxResponse,
+  GetSandboxResponseSchema,
+  type ListSandboxesResponse,
   type Sandbox,
   SandboxService,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
@@ -21,7 +29,13 @@ import {
   type Template,
 } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { toast } from "delino-ui/toast";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   invalidateServices,
   POLL_INTERVAL_MS,
@@ -97,7 +111,54 @@ function sourceText(
   }
 }
 
-/** Route `sandbox`: one sandbox with pause, resume, snapshot and delete. */
+/**
+ * The newest cached sandbox list row of the organization that reports this
+ * sandbox as deleting, when that list read is at least as recent as the
+ * cached detail read. The sandbox list stops polling on navigation, so a row
+ * that it already read is the newer state while the detail cache is still
+ * inside its stale time.
+ */
+function newerDeletingListSandbox(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+  sandboxId: string,
+  detailUpdatedAt: number,
+): Sandbox | undefined {
+  const listKey = createConnectQueryKey({
+    schema: SandboxService.method.listSandboxes,
+    transport,
+    cardinality: "infinite",
+  });
+  let newest: { updatedAt: number; sandbox: Sandbox } | undefined;
+  for (const query of queryClient
+    .getQueryCache()
+    .findAll({ queryKey: listKey })) {
+    if (query.state.dataUpdatedAt < detailUpdatedAt) continue;
+    const data = query.state.data as
+      InfiniteData<ListSandboxesResponse> | undefined;
+    if (data === undefined) continue;
+    const row = data.pages
+      .flatMap((page) => page.sandboxes)
+      .find(
+        (sandbox) =>
+          sandbox.organizationId === organizationId &&
+          sandbox.sandboxId === sandboxId &&
+          (sandbox.state === SandboxState.DELETING ||
+            (sandbox.state === SandboxState.UNREACHABLE &&
+              sandbox.lastKnownState === SandboxState.DELETING)),
+      );
+    if (row === undefined) continue;
+    if (newest === undefined || query.state.dataUpdatedAt > newest.updatedAt) {
+      newest = { updatedAt: query.state.dataUpdatedAt, sandbox: row };
+    }
+  }
+  return newest?.sandbox;
+}
+
+/**
+ * Route `sandbox`: one sandbox with pause, resume, snapshot and delete.
+ */
 export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   const { organizationId } = useOrg();
   const { signInError, startAction } = useActionSignInNotice();
@@ -208,6 +269,40 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
       void invalidateServices(queryClient, DeviceService);
     }
   }, [polledSandbox, queryClient]);
+
+  // A cached detail read stays fresh for the console's stale time. When a
+  // newer sandbox list read already reports a pending deletion, adopt that
+  // row so the page hides obsolete running actions and starts the deletion
+  // poll while it reads the current detail.
+  useLayoutEffect(() => {
+    const key = createQueryOptions(
+      SandboxService.method.getSandbox,
+      { organizationId, sandboxId },
+      { transport },
+    ).queryKey;
+    const cached = queryClient.getQueryData<GetSandboxResponse>(key)?.sandbox;
+    if (
+      cached === undefined ||
+      sandboxSettling(cached) ||
+      sandboxEnded(cached)
+    ) {
+      return;
+    }
+    const pending = newerDeletingListSandbox(
+      queryClient,
+      transport,
+      organizationId,
+      sandboxId,
+      queryClient.getQueryState(key)?.dataUpdatedAt ?? 0,
+    );
+    if (pending === undefined) return;
+    queryClient.setQueryData<GetSandboxResponse>(
+      key,
+      create(GetSandboxResponseSchema, { sandbox: pending }),
+    );
+    // Cancel an older detail read that can still finish with the old state.
+    void queryClient.refetchQueries({ queryKey: key, exact: true });
+  }, [organizationId, sandboxId, queryClient, transport]);
 
   if (query.isPending) return <Loading label={t("sandbox.loading")} />;
   const showError = query.data === undefined || showsFullError(query);
