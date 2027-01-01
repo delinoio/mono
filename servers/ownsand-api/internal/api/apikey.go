@@ -68,6 +68,14 @@ func (h APIKeyHandler) CreateApiKey(ctx context.Context, req *connect.Request[ow
 	if err != nil {
 		return nil, err
 	}
+	p, _, err := h.authorize(ctx, h.DB.Pool, orgID, action)
+	if err != nil {
+		return nil, h.internal(ctx, "create api key", err)
+	}
+	if err := validateName("name", req.Msg.GetName()); err != nil {
+		return nil, err
+	}
+	issuerErr := h.checkIssuer(ctx, orgID, p.ID, action)
 	var resp *ownsandv1.CreateApiKeyResponse
 	id := newID()
 	// auditID identifies this attempt's audit event, so commit recovery
@@ -75,19 +83,15 @@ func (h APIKeyHandler) CreateApiKey(ctx context.Context, req *connect.Request[ow
 	auditID := newID()
 	var prepared bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
-		p, _, err := h.authorize(ctx, tx, orgID, action)
-		if err != nil {
-			return err
-		}
-		if err := validateName("name", req.Msg.GetName()); err != nil {
-			return err
-		}
 		// A deletion in flight yields not_found, not a foreign key violation.
 		if err := lockOrganizationShare(ctx, tx, orgID); err != nil {
 			return err
 		}
-		if err := h.checkIssuer(ctx, tx, orgID, p.ID, action); err != nil {
+		if err := h.lockIssuer(ctx, tx, orgID, p.ID); err != nil {
 			return err
+		}
+		if issuerErr != nil {
+			return issuerErr
 		}
 		secret, err := auth.NewSecret(auth.SecretAPIKey)
 		if err != nil {

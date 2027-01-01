@@ -184,29 +184,36 @@ func (s *Service) checkKey(ctx context.Context, p auth.Principal, org string) er
 	return nil
 }
 
-// The caller holds the organization lock. A concurrent membership cleanup
-// either sees this new credential or finishes first and prevents its issue.
-func (s *Service) checkIssuer(ctx context.Context, tx pgx.Tx, org, user string, action authz.Action) error {
+func (s *Service) checkIssuer(ctx context.Context, org, user string, action authz.Action) error {
 	if s.Fixture != nil {
 		return nil
-	}
-	member := sharedGrant(ctx).MembershipID
-	var locked int
-	err := tx.QueryRow(ctx, `SELECT 1 FROM memberships WHERE organization_id=$1 AND user_id=$2 AND membership_id=$3 FOR SHARE`, org, user, member).Scan(&locked)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errNotFound("organization")
-	}
-	if err != nil {
-		return err
 	}
 	live, err := s.liveGrant(ctx, user, org)
 	if err != nil {
 		return err
 	}
-	if member != live.MembershipID || !authz.RoleAllowed(sharedRole(live), action) {
+	if sharedGrant(ctx).MembershipID != live.MembershipID || !authz.RoleAllowed(sharedRole(live), action) {
 		return errPermission("credential issuer changed")
 	}
 	return nil
+}
+
+// Hold the organization lock before checking the issuer's local membership.
+// Cleanup either observes the committed credential or removes the membership first.
+func (s *Service) lockIssuer(ctx context.Context, tx pgx.Tx, org, user string) error {
+	if s.Fixture != nil {
+		return nil
+	}
+	err := lockDirectoryMembership(ctx, tx, org, user, sharedGrant(ctx).MembershipID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errNotFound("organization")
+	}
+	return err
+}
+
+func lockDirectoryMembership(ctx context.Context, tx pgx.Tx, org, user, member string) error {
+	var locked int
+	return tx.QueryRow(ctx, `SELECT 1 FROM memberships WHERE organization_id=$1 AND user_id=$2 AND membership_id=$3 FOR SHARE`, org, user, member).Scan(&locked)
 }
 
 func (s *Service) authorizeShared(ctx context.Context, q db.Querier, p auth.Principal, org string, action authz.Action, snapshot *auth.MembershipSnapshot) (auth.Principal, pb.Role, error) {

@@ -73,6 +73,17 @@ func (h DeviceHandler) issueEnrollmentToken(ctx context.Context, msg *ownsandv1.
 	if err != nil {
 		return nil, err
 	}
+	p, _, err := h.authorize(ctx, h.DB.Pool, orgID, authz.ActionManageDevices)
+	if err != nil {
+		return nil, h.internal(ctx, "create enrollment token", err)
+	}
+	if err := h.checkBilling(ctx, h.DB.Pool, orgID, restrictWhenBlocked); err != nil {
+		return nil, err
+	}
+	if err := validate.EnrollmentTokenTTL(msg.GetTtl()); err != nil {
+		return nil, errInvalid(err)
+	}
+	issuerErr := h.checkIssuer(ctx, orgID, p.ID, authz.ActionManageDevices)
 	var resp *ownsandv1.CreateEnrollmentTokenResponse
 	// The token and audit event IDs identify this attempt, so the outcome of
 	// a COMMIT that failed is reconciled against this attempt and no other
@@ -80,26 +91,24 @@ func (h DeviceHandler) issueEnrollmentToken(ctx context.Context, msg *ownsandv1.
 	id, auditID := newID(), newID()
 	var prepared bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
-		p, _, err := h.authorize(ctx, tx, orgID, authz.ActionManageDevices)
-		if err != nil {
-			return err
-		}
+		// The billing state can change while the directory check is in flight.
 		if err := h.checkBilling(ctx, tx, orgID, restrictWhenBlocked); err != nil {
 			return err
-		}
-		if err := validate.EnrollmentTokenTTL(msg.GetTtl()); err != nil {
-			return errInvalid(err)
 		}
 		// A deletion in flight yields not_found, not a foreign key violation.
 		if err := lockOrganizationShare(ctx, tx, orgID); err != nil {
 			return err
 		}
-		if err := h.checkIssuer(ctx, tx, orgID, p.ID, authz.ActionManageDevices); err != nil {
+		if err := h.lockIssuer(ctx, tx, orgID, p.ID); err != nil {
 			return err
+		}
+		if issuerErr != nil {
+			return issuerErr
 		}
 		var secret auth.Secret
 		var publicKey []byte
 		if session == nil {
+			var err error
 			secret, err = auth.NewSecret(auth.SecretEnrollmentToken)
 			if err != nil {
 				return err
