@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -217,11 +218,21 @@ func (r *Runtime) MacOSHardwareModelSupported([]byte) bool { return true }
 // Kind returns RuntimeKindProcess.
 func (r *Runtime) Kind() config.RuntimeKind { return config.RuntimeKindProcess }
 
-// Capabilities reports the host OS as the only guest OS and its base image.
+// macOSGuestsSupportedOn reports whether the process runtime reports macOS
+// guest support on a host with the given OS and architecture. The runtime
+// runs a macOS guest as a host process, and the device capability contract
+// reports macOS guest support only on Apple silicon Macs.
+func macOSGuestsSupportedOn(goos, goarch string) bool {
+	return goos == "darwin" && goarch == "arm64"
+}
+
+// Capabilities reports the host OS as the only guest OS and its base image,
+// and macOS guest support on an Apple silicon Mac.
 func (r *Runtime) Capabilities(context.Context) vmruntime.Capabilities {
 	return vmruntime.Capabilities{
-		GuestOSes:  []ownsandv1.GuestOs{hostGuestOS},
-		BaseImages: []ownsandv1.BaseImage{hostBaseImage},
+		GuestOSes:            []ownsandv1.GuestOs{hostGuestOS},
+		BaseImages:           []ownsandv1.BaseImage{hostBaseImage},
+		MacOSGuestsSupported: macOSGuestsSupportedOn(runtime.GOOS, runtime.GOARCH),
 		Checks: []*ownsandv1.HypervisorCheck{{
 			CheckId: "process-test-runtime",
 			Passed:  false,

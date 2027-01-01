@@ -25,6 +25,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -294,6 +295,16 @@ func TestChannelLifecycleCommandsAndRemoval(t *testing.T) {
 	caps := capEnv.GetCapabilityReport()
 	if caps.GetHostOs() == 0 || caps.GetCapabilities().GetLogicalCpuCount() < 1 || len(caps.GetCapabilities().GetGuestOses()) == 0 {
 		t.Fatalf("capability report %v", caps)
+	}
+	guestOS, baseImage := processrt.HostGuest()
+	if got := caps.GetCapabilities().GetGuestOses(); !slices.Equal(got, []ownsandv1.GuestOs{guestOS}) {
+		t.Errorf("capability report guest OSes = %v, want [%v]", got, guestOS)
+	}
+	if got := caps.GetCapabilities().GetBuiltBaseImages(); !slices.Equal(got, []ownsandv1.BaseImage{baseImage}) {
+		t.Errorf("capability report base images = %v, want [%v]", got, baseImage)
+	}
+	if got, want := caps.GetCapabilities().GetMacosGuestsSupported(), runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"; got != want {
+		t.Errorf("capability report macos_guests_supported = %v, want %v", got, want)
 	}
 	report, _ := h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReportPage().GetReport() != nil })
 	if report.GetStateReportPage().GetReport().GetStateEpoch() == "" {
