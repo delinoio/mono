@@ -208,7 +208,7 @@ export function GitHubSection({
                       {i.githubAccountLogin} ·{" "}
                       {t(enumLabel(labels.gitHubInstallationState, i.state))}
                     </span>
-                    <span className="muted">
+                    <span className="muted github-installation-meta">
                       {t("integrations.github.runnerGroup", {
                         name:
                           i.runnerGroupName ||
