@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useMutation, useTransport } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutationState, useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import {
@@ -14,6 +14,7 @@ import {
   SnapshotState,
 } from "@delino/ownsand-protos/v1/common_pb";
 import {
+  type ExportSnapshotRequest,
   type Snapshot,
   SnapshotService,
   type Template,
@@ -156,7 +157,21 @@ export function SnapshotsPage() {
   };
   const snapshots = useSnapshots(organizationId, "management");
   const templates = useTemplates(organizationId, "management");
+  // Switching to Templates unmounts the snapshot rows and their buttons. The
+  // shared mutation cache keeps a pending export locked to its snapshot across
+  // that switch.
+  const pendingExports = {
+    mutationKey: [SnapshotService.method.exportSnapshot.name, organizationId],
+    exact: true,
+    status: "pending",
+  } as const;
+  const pendingExportSnapshotIds = useMutationState({
+    filters: pendingExports,
+    select: ({ state }) =>
+      (state.variables as ExportSnapshotRequest).snapshotId,
+  });
   const exportSnapshot = useMutation(SnapshotService.method.exportSnapshot, {
+    mutationKey: pendingExports.mutationKey,
     onSuccess: ({ snapshot }, { organizationId: submittedOrganizationId }) => {
       if (snapshot !== undefined && submittedOrganizationId !== undefined) {
         applyConfirmedSnapshotExport(
@@ -352,6 +367,9 @@ export function SnapshotsPage() {
                       s.state === SnapshotState.READY &&
                       (s.exportState === SnapshotExportState.NOT_EXPORTED ||
                         s.exportState === SnapshotExportState.EXPORT_FAILED);
+                    const exportPending = pendingExportSnapshotIds.includes(
+                      s.snapshotId,
+                    );
                     return (
                       <li key={s.snapshotId} className="list-row snapshot-row">
                         <div className="list-main">
@@ -413,7 +431,22 @@ export function SnapshotsPage() {
                                 id: displayId,
                               })}
                               pendingAnnouncement={t("common.loading")}
+                              disabled={exportPending || undefined}
+                              focusableWhenDisabled
+                              aria-busy={exportPending || undefined}
                               onClick={async () => {
+                                // Guard before React can render the disabled
+                                // button.
+                                if (
+                                  queryClient.isMutating({
+                                    ...pendingExports,
+                                    predicate: ({ state }) =>
+                                      (state.variables as ExportSnapshotRequest)
+                                        .snapshotId === s.snapshotId,
+                                  }) > 0
+                                ) {
+                                  return;
+                                }
                                 const action = startAction();
                                 try {
                                   const { snapshot } =
