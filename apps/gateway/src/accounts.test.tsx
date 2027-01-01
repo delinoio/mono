@@ -368,6 +368,38 @@ test("the page shows what is left in each account", async () => {
   expect(within(row("kimi-1")).queryByRole("meter")).toBeNull();
 });
 
+test.each([
+  [null, "40msecond · Weekly window"],
+  [100, "40msecond · Weekly window"],
+  [0, "20mfirst · Daily window"],
+])(
+  "Next reset picks the earliest window with confirmed allowance when the earlier window reports %s percent used",
+  async (earlierUsed, expected) => {
+    openAccounts({
+      "account.usage": {
+        Accounts: [
+          account("first", {
+            Pools: [],
+            Details: details({
+              Windows: [plan("daily", earlierUsed, after(20))],
+            }),
+          }),
+          account("second", {
+            Pools: [],
+            Details: details({
+              Windows: [plan("weekly", 90, after(40))],
+            }),
+          }),
+        ],
+        Pools: [],
+      },
+    });
+
+    await screen.findByRole("heading", { name: "first" });
+    expect(card("Next reset")).toBe(`Next reset${expected}`);
+  },
+);
+
 test("used vs. paid shows a known zero subscription fee without a ratio", async () => {
   openAccounts({
     "account.usage": {
