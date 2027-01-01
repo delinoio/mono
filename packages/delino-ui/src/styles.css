@@ -3265,11 +3265,27 @@
   }
 
   .dui-secret-value {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 13px;
     line-height: 1.5;
     word-break: break-all;
+    overflow-wrap: anywhere;
+    overflow: hidden;
+    resize: none;
     user-select: all;
+  }
+
+  .dui-secret-value:focus-visible {
+    outline: 2px solid var(--dui-color-focus-ring);
+    outline-offset: 2px;
   }
 
   .dui-secret-hint {

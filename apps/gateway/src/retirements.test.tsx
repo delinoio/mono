@@ -38,6 +38,8 @@ interface Held {
  */
 function openRetirements(overrides: Values = {}) {
   const requests: Held[] = [];
+  const arrivals = new Set<() => void>();
+  requestArrivals.set(requests, arrivals);
   const results: Values = {
     "identity.list": {
       Actor: "owner",
@@ -89,6 +91,8 @@ function openRetirements(overrides: Values = {}) {
           ),
         releaseRows,
       });
+      for (const wake of arrivals) wake();
+      arrivals.clear();
     });
   });
   rememberSession(window, { ID: "local" });
@@ -97,9 +101,19 @@ function openRetirements(overrides: Values = {}) {
   return requests;
 }
 
-/** Returns the request with the given number, once the console has sent it. */
+/** Wakes a waiting `request` call when the console sends another request. */
+const requestArrivals = new WeakMap<Held[], Set<() => void>>();
+
+/**
+ * Returns the request with the given number, once the console has sent it.
+ * Waits for the fetch mock to receive it instead of polling on a timer.
+ */
 async function request(requests: Held[], number: number) {
-  await expect.poll(() => requests.length).toBeGreaterThan(number);
+  while (requests.length <= number) {
+    const arrivals = requestArrivals.get(requests)!;
+    // Workaround: the gateway tsconfig lib is ES2023, which lacks Promise.withResolvers.
+    await new Promise<void>((wake) => arrivals.add(wake));
+  }
   return requests[number];
 }
 
@@ -286,6 +300,47 @@ test("each window of a filtered list keeps the provider", async () => {
   expect(row("ninety-model")).toBeNull();
 });
 
+test("the custom window starts with the selected provider and window", async () => {
+  const requests = openRetirements();
+  await (await request(requests, 0)).release([]);
+  reopenWithProvider("alpha");
+  await (await request(requests, 1)).release([]);
+
+  fireEvent.click(pill("90 days"));
+  await (await request(requests, 2)).release([]);
+
+  fireEvent.click(pill("Custom window"));
+  const days = screen.getByLabelText<HTMLInputElement>(/^Days ahead/);
+  const provider = screen.getByLabelText<HTMLInputElement>(/^Provider name/);
+  expect(days.value).toBe("90");
+  expect(provider.value).toBe("alpha");
+
+  fireEvent.submit(days.closest("form")!);
+  const custom = await request(requests, 3);
+  expect(custom.input).toEqual({ Days: 90, Provider: "alpha" });
+  await custom.release([]);
+});
+
+test("the custom window omits the provider for all providers", async () => {
+  const requests = openRetirements();
+  await (await request(requests, 0)).release([]);
+
+  fireEvent.click(pill("90 days"));
+  await (await request(requests, 1)).release([]);
+
+  fireEvent.click(pill("Custom window"));
+  const days = screen.getByLabelText<HTMLInputElement>(/^Days ahead/);
+  expect(days.value).toBe("90");
+  expect(screen.getByLabelText<HTMLInputElement>(/^Provider name/).value).toBe(
+    "",
+  );
+
+  fireEvent.submit(days.closest("form")!);
+  const custom = await request(requests, 2);
+  expect(custom.input).toEqual({ Days: 90 });
+  await custom.release([]);
+});
+
 test("a late reply for an earlier provider changes nothing", async () => {
   const requests = openRetirements();
   const all = await request(requests, 0);
@@ -308,6 +363,31 @@ test("a failed reload keeps no rows of the previous provider", async () => {
   expect(empty()).toBeNull();
 });
 
+test("the custom window rejects Days above 3650 before sending", async () => {
+  const requests = openRetirements();
+  await (await request(requests, 0)).release([]);
+  fireEvent.click(pill("Custom window"));
+  const days = (await screen.findByLabelText(
+    /^Days ahead/,
+  )) as HTMLInputElement;
+  expect(days.min).toBe("0");
+  expect(days.max).toBe("3650");
+  const submit = screen.getByRole("button", { name: "Upcoming retirements" });
+  fireEvent.change(days, { target: { value: "3651" } });
+  days.focus();
+  fireEvent.click(submit);
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Enter a whole number from 0 to 3650 for Days ahead (0–3650).",
+  );
+  expect(document.activeElement).toBe(days);
+  expect(requests).toHaveLength(1);
+
+  fireEvent.change(days, { target: { value: "3650" } });
+  fireEvent.click(submit);
+  const custom = await request(requests, 1);
+  expect(custom.input).toEqual({ Days: 3650 });
+  await custom.release([]);
+});
 test("a past retirement is neither counted nor listed", async () => {
   const models = [
     { Provider: "alpha", ID: "past-model", RetiresAt: inDays(-723) },

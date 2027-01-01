@@ -659,7 +659,17 @@ export function ModelsPage({
                 <button
                   type="button"
                   className="small"
-                  onClick={() => show({ action: "model.retirements" })}
+                  onClick={() =>
+                    show({
+                      action: "model.retirements",
+                      initial: {
+                        Days: days,
+                        ...(providerFilter !== ALL_PROVIDERS
+                          ? { "Provider?": providerFilter }
+                          : {}),
+                      },
+                    })
+                  }
                 >
                   {t("models.customWindow")}
                 </button>
@@ -816,6 +826,7 @@ export function ModelsPage({
                         <button
                           type="button"
                           className="small"
+                          aria-label={t("models.syncNowFor", { provider })}
                           onClick={() =>
                             show({
                               action: "model.sync",

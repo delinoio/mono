@@ -500,5 +500,8 @@ test("locks the enrollment lifetime picker while creation is pending", async () 
   const result = await screen.findByRole("dialog", {
     name: "Your new enrollment token",
   });
-  expect(within(result).getByText(secret)).toBeTruthy();
+  expect(
+    (within(result).getByLabelText("Enrollment token") as HTMLTextAreaElement)
+      .value,
+  ).toBe(secret);
 });

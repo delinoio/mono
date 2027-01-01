@@ -166,7 +166,7 @@ function focusInvalidField(form: HTMLFormElement, error: unknown) {
 }
 
 function Input({
-  field: [key, label, kind = "text", preset],
+  field: [key, label, kind = "text", preset, max],
   initial,
   choices,
   readOnly,
@@ -249,6 +249,7 @@ function Input({
             kind === "date" ? "datetime-local" : kind === "list" ? "text" : kind
           }
           min={kind === "number" ? 0 : undefined}
+          max={kind === "number" ? max : undefined}
         />
       )}
     </label>
@@ -995,7 +996,12 @@ export function OperationDialog({
               onSubmitParams={(params) => void perform("policy.set", params)}
             />
           ) : (
-            <form key={view.action} autoComplete="off" onSubmit={submit}>
+            <form
+              key={view.action}
+              autoComplete="off"
+              noValidate
+              onSubmit={submit}
+            >
               {editsModel ? (
                 <p className="dialog-help">{t("action.modelEditHelp")}</p>
               ) : (

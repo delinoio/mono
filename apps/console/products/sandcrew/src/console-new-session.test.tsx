@@ -1197,6 +1197,50 @@ describe("new-session draft", () => {
     },
   );
 
+  test("keeps a pending draft detached when the displayed runner is reselected", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const held = holdResponse();
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets") {
+          return {
+            ...(await base.unary(method, ...rest)),
+            message: create(ListSessionSecretsResponseSchema, {
+              secrets: [],
+            }),
+          } as never;
+        }
+        if (method.name === "CreateSession") await held.promise;
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(newSessionPath, { transport });
+    await type(await messageField(), "Build");
+    const profile = await screen.findByRole("combobox", {
+      name: "Runner profile",
+    });
+    expect(profile.textContent).toContain("Linux 4 vCPU");
+    await click(startButton());
+    expect(startButton().disabled).toBe(true);
+
+    await choose(profile, "Linux 4 vCPU");
+    await click(
+      await screen.findByRole("link", { name: "Add one in your settings" }),
+    );
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/settings`);
+    await back();
+    expect(window.location.pathname).toBe(newSessionPath);
+    expect(value(await messageField())).toBe("");
+
+    await click(startButton());
+    expect(
+      calls.filter((call) => call.method === "CreateSession"),
+    ).toHaveLength(1);
+    await act(async () => held.resolve());
+    await settle();
+  });
+
   test.each(["fails", "returns without a session"])(
     "restores the submitted draft in the reopened untouched form when the request %s",
     async (outcome) => {

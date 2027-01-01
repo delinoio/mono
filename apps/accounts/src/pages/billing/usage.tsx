@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useInfiniteQuery } from "@connectrpc/connect-query";
+import {
+  createInfiniteQueryOptions,
+  useInfiniteQuery,
+  useTransport,
+} from "@connectrpc/connect-query";
+import {
+  skipToken,
+  useInfiniteQuery as useTanStackInfiniteQuery,
+  useQuery,
+} from "@tanstack/react-query";
 import { Badge } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { DataTable, DataTableRegion } from "delino-ui/data-table";
@@ -96,7 +105,7 @@ function UsageSummary() {
   const retryOrgNames = linkedOrgs.continuationError
     ? linkedOrgs.retryContinuation
     : linkedOrgs.refetch;
-  const summary = useInfiniteQuery(
+  const options = createInfiniteQueryOptions(
     BillingUsageService.method.listUsageSummary,
     {
       billingAccountId,
@@ -106,12 +115,30 @@ function UsageSummary() {
       pageToken: "",
     },
     {
+      transport: useTransport(),
       pageParamKey: "pageToken",
       getNextPageParam: getNextUnusedPageParam,
     },
   );
+  // A refresh replaces the cached rows only after all loaded pages succeed.
+  // Each page already carries the full total for this account and month.
+  const totalKey = [...options.queryKey, "monthly-total"];
+  const { data: latestTotal } = useQuery<bigint>({
+    queryKey: totalKey,
+    queryFn: skipToken,
+  });
+  const summary = useTanStackInfiniteQuery({
+    ...options,
+    queryFn: async (context) => {
+      const page = await options.queryFn(context);
+      if (!context.signal.aborted) {
+        context.client.setQueryData(totalKey, page.totalAmountUsdMicros);
+      }
+      return page;
+    },
+  });
   const rows = summary.data?.pages.flatMap((page) => page.rows) ?? [];
-  const total = summary.data?.pages.at(-1)?.totalAmountUsdMicros;
+  const total = latestTotal ?? summary.data?.pages.at(-1)?.totalAmountUsdMicros;
   const i18n = useI18n();
   const { lang, t, rich } = i18n;
   return (

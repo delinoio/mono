@@ -355,9 +355,11 @@ export function SandboxesPage() {
               ·
             </span>
             <span className="muted">
-              {t("sandboxes.status.devicesOnline", {
-                count: formatPlainNumber(onlineDeviceCount, lang),
-              })}
+              {i18n.plural(
+                "sandboxes.status.devicesOnline",
+                onlineDeviceCount,
+                { count: formatPlainNumber(onlineDeviceCount, lang) },
+              )}
             </span>
           </span>
           <div className="actions">
