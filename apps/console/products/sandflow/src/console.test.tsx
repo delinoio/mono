@@ -3850,7 +3850,7 @@ test("suppresses autoFocus on compact or coarse-pointer viewports in Editor and 
   expect(document.activeElement).not.toBe(markdownInput);
 });
 
-test("places inline Start and Event validation errors cleanly below the input row", async () => {
+test("places inline Start and Event validation errors below the input row and describes their inputs", async () => {
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({
       workflows: [{ workflowId: "one", name: "Check" }],
@@ -3886,6 +3886,18 @@ test("places inline Start and Event validation errors cleanly below the input ro
     expect(error.closest(".row.start")).toBeNull();
     expect(error.classList.contains("field-error")).toBe(true);
   }
+  const describedBy = inputs.map((input) =>
+    input.getAttribute("aria-describedby"),
+  );
+  expect(new Set(describedBy).size).toBe(2);
+  for (const [index, input] of inputs.entries()) {
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    const error = errors.find((item) => item.id === describedBy[index]);
+    expect(error?.textContent).toBe(messages.invalidJson);
+  }
+  fireEvent.change(inputs[0], { target: { value: "{}" } });
+  expect(inputs[0].getAttribute("aria-describedby")).toBeNull();
+  expect(screen.getAllByText(messages.invalidJson)).toHaveLength(1);
 });
 
 test("discarding a rejected memory draft clears its error and restores the saved document", async () => {
@@ -4315,14 +4327,16 @@ test("does not start a run with input over 64 KiB of UTF-8", async () => {
   for (const value of [atLimit, `"${"é".repeat(32767)}"`]) {
     enter(messages.input, value);
     expect(input.getAttribute("aria-invalid")).toBe("false");
+    expect(input.getAttribute("aria-describedby")).toBeNull();
     expect(start.disabled).toBe(false);
     expect(screen.queryByText(messages.inputTooLarge)).toBeNull();
   }
   for (const value of [`"${"a".repeat(65535)}"`, `"${"é".repeat(32768)}"`]) {
     enter(messages.input, value);
     expect(input.getAttribute("aria-invalid")).toBe("true");
+    const error = screen.getByText(messages.inputTooLarge);
+    expect(input.getAttribute("aria-describedby")).toBe(error.id);
     expect(start.disabled).toBe(true);
-    screen.getByText(messages.inputTooLarge);
     fireEvent.submit(start.form as HTMLFormElement);
   }
   await act(async () => {});
@@ -4893,14 +4907,16 @@ test("does not deliver event data over 64 KiB of UTF-8", async () => {
   for (const value of [`"${"a".repeat(65534)}"`, `"${"é".repeat(32767)}"`]) {
     enter(messages.input, value);
     expect(input.getAttribute("aria-invalid")).toBe("false");
+    expect(input.getAttribute("aria-describedby")).toBeNull();
     expect(send.disabled).toBe(false);
     expect(screen.queryByText(messages.eventInputTooLarge)).toBeNull();
   }
   for (const value of [`"${"a".repeat(65535)}"`, `"${"é".repeat(32768)}"`]) {
     enter(messages.input, value);
     expect(input.getAttribute("aria-invalid")).toBe("true");
+    const error = screen.getByText(messages.eventInputTooLarge);
+    expect(input.getAttribute("aria-describedby")).toBe(error.id);
     expect(send.disabled).toBe(true);
-    screen.getByText(messages.eventInputTooLarge);
     fireEvent.click(send);
   }
   await act(async () => {});
