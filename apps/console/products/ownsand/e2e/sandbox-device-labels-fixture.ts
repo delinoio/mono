@@ -8,7 +8,7 @@ import {
 import { createMockTransport, MOCK_IDS } from "../src/mock/mock-api.ts";
 
 /** The ID of the second device that is named like the seeded build box. */
-export const DUPLICATE_DEVICE_ID = "0192f3c4-0000-7000-8000-0000000000d1";
+export const DUPLICATE_DEVICE_ID = "0192f3c4-0000-7000-8000-0000000000d3";
 
 /**
  * A control plane that lists a second online device named `build-box-1`, so

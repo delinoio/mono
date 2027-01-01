@@ -31,6 +31,7 @@ import {
   SnapshotState,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { ACCOUNTS_URL } from "./config.ts";
+import { distinguishingIdSuffix } from "./distinguishing-id.ts";
 import { distinctLabels } from "./revocation.ts";
 import {
   enumText,
@@ -431,6 +432,32 @@ export function deviceSelectLabels(
   return distinctLabels(
     devices.map(({ deviceId, label }) => ({ id: deviceId, label })),
     reservedLabels,
+  );
+}
+
+/**
+ * Labels for the sandbox Device filter. Each device whose label needed its ID
+ * to stay distinct starts with the shortest suffix of its device ID that no
+ * other device ID ends with, marked with a leading `…`, before the ordinary
+ * `<label> (<device ID>)` text. The one-line filter trigger cuts the end with
+ * an ellipsis, so the distinguishing part then stays visible.
+ */
+export function sandboxFilterDeviceLabels(
+  devices: readonly { deviceId: string; label: string }[],
+  reservedLabels: readonly string[] = [],
+): Map<string, string> {
+  const deviceIds = devices.map(({ deviceId }) => deviceId);
+  const labels = deviceSelectLabels(devices, reservedLabels);
+  return new Map(
+    devices.map(({ deviceId, label }) => {
+      const finalLabel = labels.get(deviceId)!;
+      return [
+        deviceId,
+        finalLabel === label
+          ? finalLabel
+          : `${distinguishingIdSuffix(deviceId, deviceIds)} · ${finalLabel}`,
+      ];
+    }),
   );
 }
 

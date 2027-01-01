@@ -11,17 +11,19 @@ import {
 import { clone } from "@bufbuild/protobuf";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { QueryClient } from "@tanstack/react-query";
-import { DeviceState } from "@delino/ownsand-protos/v1/common_pb";
+import { DeviceState, SandboxState } from "@delino/ownsand-protos/v1/common_pb";
 import {
   DeviceSchema,
   type ListDevicesRequest,
   type ListDevicesResponse,
 } from "@delino/ownsand-protos/v1/device_pb";
-import type {
-  CreateSandboxRequest,
-  ListSandboxesRequest,
+import {
+  type CreateSandboxRequest,
+  type ListSandboxesRequest,
+  type ListSandboxesResponse,
+  SandboxSchema,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
-import { deviceSelectLabels } from "./format.ts";
+import { deviceSelectLabels, sandboxFilterDeviceLabels } from "./format.ts";
 import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
 import {
@@ -31,11 +33,13 @@ import {
   settle,
 } from "./test-support.tsx";
 
-const DUPLICATE_ID = "0192f3c4-0000-7000-8000-0000000000d1";
-const LITERAL_ID = "0192f3c4-0000-7000-8000-0000000000d2";
+const DUPLICATE_ID = "0192f3c4-0000-7000-8000-0000000000d3";
+const LITERAL_ID = "0192f3c4-0000-7000-8000-0000000000d4";
 const WAIT = { timeout: 10_000 };
 const BUILD_BOX_ID_TEXT = `build-box-1 (${MOCK_IDS.buildBox})`;
 const DUPLICATE_ID_TEXT = `build-box-1 (${DUPLICATE_ID})`;
+const BUILD_BOX_FILTER_TEXT = `…1 · ${BUILD_BOX_ID_TEXT}`;
+const DUPLICATE_FILTER_TEXT = `…3 · ${DUPLICATE_ID_TEXT}`;
 const TEST_BUDGET_MS = 6 * WAIT.timeout + 2 * DEFAULT_WAIT_MS + TEST_SETUP_MS;
 
 beforeEach(() => {
@@ -98,6 +102,44 @@ describe("deviceSelectLabels", () => {
     expect([...labels.values()]).toEqual([
       "build-box-1 (Online)",
       "build-box-1 (Offline)",
+    ]);
+  });
+});
+
+describe("sandboxFilterDeviceLabels", () => {
+  test("starts colliding labels with the shortest distinguishing ID suffix", () => {
+    const first = "0193a000-0000-7000-8000-000000000104";
+    const second = "0193a000-0000-7000-8000-000000000105";
+    const third = "0193a000-0000-7000-8000-000000000204";
+    const labels = sandboxFilterDeviceLabels([
+      { deviceId: first, label: "Lab" },
+      { deviceId: second, label: "Lab" },
+      { deviceId: third, label: "Lab" },
+      { deviceId: "0193a000-0000-7000-8000-000000000106", label: "unique" },
+    ]);
+    expect([...labels]).toEqual([
+      [first, `…104 · Lab (${first})`],
+      [second, `…5 · Lab (${second})`],
+      [third, `…204 · Lab (${third})`],
+      ["0193a000-0000-7000-8000-000000000106", "unique"],
+    ]);
+  });
+
+  test("starts a label that collides with a reserved option with its suffix", () => {
+    const labels = sandboxFilterDeviceLabels(
+      [
+        {
+          deviceId: "0193a000-0000-7000-8000-000000000106",
+          label: "All devices",
+        },
+      ],
+      ["All devices"],
+    );
+    expect([...labels]).toEqual([
+      [
+        "0193a000-0000-7000-8000-000000000106",
+        "…6 · All devices (0193a000-0000-7000-8000-000000000106)",
+      ],
     ]);
   });
 });
@@ -214,17 +256,17 @@ describe("sandbox filter device options", () => {
         { name: "Device" },
         WAIT,
       );
-      await openUntil(filter, `All devices (${LITERAL_ID})`);
+      await openUntil(filter, `…4 · All devices (${LITERAL_ID})`);
       expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
         "All devices",
-        BUILD_BOX_ID_TEXT,
+        BUILD_BOX_FILTER_TEXT,
         "studio-mac",
-        DUPLICATE_ID_TEXT,
-        `All devices (${LITERAL_ID})`,
+        DUPLICATE_FILTER_TEXT,
+        `…4 · All devices (${LITERAL_ID})`,
       ]);
 
-      await chooseOption(`All devices (${LITERAL_ID})`);
-      expect(filter.textContent).toBe(`All devices (${LITERAL_ID})`);
+      await chooseOption(`…4 · All devices (${LITERAL_ID})`);
+      expect(filter.textContent).toBe(`…4 · All devices (${LITERAL_ID})`);
       await waitFor(
         () => expect(fixture.sandboxRequests.at(-1)?.deviceId).toBe(LITERAL_ID),
         WAIT,
@@ -245,16 +287,16 @@ describe("sandbox filter device options", () => {
         { name: "Device" },
         WAIT,
       );
-      await openUntil(filter, DUPLICATE_ID_TEXT);
+      await openUntil(filter, DUPLICATE_FILTER_TEXT);
       expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
         "All devices",
-        BUILD_BOX_ID_TEXT,
+        BUILD_BOX_FILTER_TEXT,
         "studio-mac",
-        DUPLICATE_ID_TEXT,
+        DUPLICATE_FILTER_TEXT,
       ]);
 
-      await chooseOption(DUPLICATE_ID_TEXT);
-      expect(filter.textContent).toBe(DUPLICATE_ID_TEXT);
+      await chooseOption(DUPLICATE_FILTER_TEXT);
+      expect(filter.textContent).toBe(DUPLICATE_FILTER_TEXT);
       await waitFor(
         () =>
           expect(fixture.sandboxRequests.at(-1)?.deviceId).toBe(DUPLICATE_ID),
@@ -262,7 +304,7 @@ describe("sandbox filter device options", () => {
       );
 
       await openOptions(filter);
-      await chooseOption(BUILD_BOX_ID_TEXT);
+      await chooseOption(BUILD_BOX_FILTER_TEXT);
       await waitFor(
         () =>
           expect(fixture.sandboxRequests.at(-1)?.deviceId).toBe(
@@ -298,12 +340,12 @@ describe("sandbox filter device options", () => {
 
       fixture.releaseLaterPage();
       await waitFor(
-        () => expect(filter.textContent).toBe(BUILD_BOX_ID_TEXT),
+        () => expect(filter.textContent).toBe(BUILD_BOX_FILTER_TEXT),
         WAIT,
       );
       expect(fixture.sandboxRequests.at(-1)?.deviceId).toBe(MOCK_IDS.buildBox);
       expect((await openOptions(filter)).map((o) => o.textContent)).toContain(
-        DUPLICATE_ID_TEXT,
+        DUPLICATE_FILTER_TEXT,
       );
     },
     TEST_BUDGET_MS,
@@ -326,9 +368,9 @@ describe("sandbox filter device options", () => {
         WAIT,
       );
       const options = [
-        [`${BUILD_BOX_ID_TEXT} (${MOCK_IDS.buildBox})`, MOCK_IDS.buildBox],
-        [DUPLICATE_ID_TEXT, DUPLICATE_ID],
-        [`${BUILD_BOX_ID_TEXT} (${LITERAL_ID})`, LITERAL_ID],
+        [`…1 · ${BUILD_BOX_ID_TEXT} (${MOCK_IDS.buildBox})`, MOCK_IDS.buildBox],
+        [`…3 · ${DUPLICATE_ID_TEXT}`, DUPLICATE_ID],
+        [`…4 · ${BUILD_BOX_ID_TEXT} (${LITERAL_ID})`, LITERAL_ID],
       ] as const;
       await openUntil(filter, options[2][0]);
       expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
@@ -374,6 +416,143 @@ describe("sandbox filter device options", () => {
         "build-box-1",
         "studio-mac",
       ]);
+    },
+    TEST_BUDGET_MS,
+  );
+});
+
+const FILTER_DEVICE_IDS = [
+  "0193a000-0000-7000-8000-000000000101",
+  "0193a000-0000-7000-8000-000000000102",
+  "0193a000-0000-7000-8000-000000000103",
+  "0193a000-0000-7000-8000-000000000104",
+  "0193a000-0000-7000-8000-000000000105",
+  "0193a000-0000-7000-8000-000000000106",
+  "0193a000-0000-7000-8000-000000000107",
+] as const;
+const LONG_DEVICE_NAME = "x".repeat(80);
+
+function sevenDeviceFilterFixture() {
+  const mock = createMockTransport();
+  const sandboxRequests: ListSandboxesRequest[] = [];
+  const devices = [
+    { deviceId: FILTER_DEVICE_IDS[0], name: "build-box-1" },
+    { deviceId: FILTER_DEVICE_IDS[1], name: "studio-mac" },
+    { deviceId: FILTER_DEVICE_IDS[2], name: "office-box" },
+    { deviceId: FILTER_DEVICE_IDS[3], name: LONG_DEVICE_NAME },
+    { deviceId: FILTER_DEVICE_IDS[4], name: LONG_DEVICE_NAME },
+    { deviceId: FILTER_DEVICE_IDS[5], name: "Lab" },
+    { deviceId: FILTER_DEVICE_IDS[6], name: "Lab" },
+  ];
+  const transport: Transport = {
+    ...mock,
+    async unary(method, ...rest) {
+      if (method.name === "ListDevices") {
+        const response = await mock.unary(method, ...rest);
+        const { devices: baseDevices } =
+          response.message as ListDevicesResponse;
+        const base = baseDevices[0]!;
+        return {
+          ...response,
+          message: {
+            ...response.message,
+            devices: devices.map(({ deviceId, name }) => {
+              const device = clone(DeviceSchema, base);
+              device.deviceId = deviceId;
+              device.name = name;
+              return device;
+            }),
+            nextPageToken: "",
+          } as unknown as typeof response.message,
+        };
+      }
+      if (method.name === "ListSandboxes") {
+        const request = rest[3] as ListSandboxesRequest;
+        sandboxRequests.push(request);
+        const baseArgs = [...rest] as typeof rest;
+        baseArgs[3] = {
+          ...request,
+          deviceId: undefined,
+          state: undefined,
+        } as unknown as (typeof rest)[3];
+        const response = await mock.unary(method, ...baseArgs);
+        const { sandboxes } = response.message as ListSandboxesResponse;
+        const base = sandboxes[0]!;
+        const all = devices.map(({ deviceId }, index) => {
+          const sandbox = clone(SandboxSchema, base);
+          sandbox.sandboxId = `0193b000-0000-7000-8000-00000000010${index + 1}`;
+          sandbox.deviceId = deviceId;
+          sandbox.state = SandboxState.RUNNING;
+          return sandbox;
+        });
+        return {
+          ...response,
+          message: {
+            ...response.message,
+            sandboxes: all.filter(
+              (sandbox) =>
+                request.deviceId === undefined ||
+                sandbox.deviceId === request.deviceId,
+            ),
+            nextPageToken: "",
+          } as unknown as typeof response.message,
+        };
+      }
+      return mock.unary(method, ...rest);
+    },
+  };
+  return { transport, sandboxRequests };
+}
+
+describe("sandbox filter closed device control", () => {
+  test(
+    "keeps the distinguishing device ID visible before the repeated name",
+    async () => {
+      const fixture = sevenDeviceFilterFixture();
+      renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+        transport: fixture.transport,
+      });
+      const filter = await screen.findByRole(
+        "combobox",
+        { name: "Device" },
+        WAIT,
+      );
+      const cases = [
+        {
+          id: FILTER_DEVICE_IDS[3],
+          name: LONG_DEVICE_NAME,
+          suffix: "4",
+        },
+        {
+          id: FILTER_DEVICE_IDS[4],
+          name: LONG_DEVICE_NAME,
+          suffix: "5",
+        },
+        { id: FILTER_DEVICE_IDS[5], name: "Lab", suffix: "6" },
+        { id: FILTER_DEVICE_IDS[6], name: "Lab", suffix: "7" },
+      ];
+      for (const { id, name, suffix } of cases) {
+        const label = `…${suffix} · ${name} (${id})`;
+        await openOptions(filter);
+        const option = screen.getByRole("option", { name: label });
+        expect(option.textContent).toBe(label);
+        await chooseOption(label);
+        // The closed control starts with the distinguishing suffix, so the
+        // trigger's end ellipsis cannot hide it at narrow widths.
+        expect(filter.textContent).toBe(label);
+        expect(filter.textContent!.indexOf(`…${suffix} ·`)).toBe(0);
+        await waitFor(
+          () => expect(fixture.sandboxRequests.at(-1)?.deviceId).toBe(id),
+          WAIT,
+        );
+        await waitFor(
+          () => expect(document.querySelectorAll("tbody tr")).toHaveLength(1),
+          WAIT,
+        );
+        expect(document.querySelector("tbody tr")?.textContent).toContain(
+          `${name} (${id})`,
+        );
+      }
     },
     TEST_BUDGET_MS,
   );

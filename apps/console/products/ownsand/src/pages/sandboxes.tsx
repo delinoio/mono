@@ -48,6 +48,7 @@ import {
   formatTime,
   maxDeadlineText,
   labels,
+  sandboxFilterDeviceLabels,
 } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import {
@@ -88,15 +89,22 @@ export function SandboxesPage() {
   );
   // The filter shows the name alone, so devices with the same name need the
   // ID in their option text. It also reserves the localized All devices label
-  // for the unrestricted filter option.
+  // for the unrestricted filter option. The filter starts a label that needed
+  // its ID with the distinguishing ID suffix, so the closed trigger keeps the
+  // distinguishing part before its end ellipsis; the table keeps the plain
+  // `<name> (<device ID>)` labels.
   const allDevicesLabel = t("sandboxes.filters.allDevices");
+  const deviceLabelRows = useMemo(
+    () => devices.map((d) => ({ deviceId: d.deviceId, label: d.name })),
+    [devices],
+  );
+  const deviceLabels = useMemo(
+    () => deviceSelectLabels(deviceLabelRows, [allDevicesLabel]),
+    [allDevicesLabel, deviceLabelRows],
+  );
   const filterLabels = useMemo(
-    () =>
-      deviceSelectLabels(
-        devices.map((d) => ({ deviceId: d.deviceId, label: d.name })),
-        [allDevicesLabel],
-      ),
-    [allDevicesLabel, devices],
+    () => sandboxFilterDeviceLabels(deviceLabelRows, [allDevicesLabel]),
+    [allDevicesLabel, deviceLabelRows],
   );
   const deviceId = deviceFilter?.id;
   const deviceName =
@@ -480,7 +488,7 @@ export function SandboxesPage() {
                         key={s.sandboxId}
                         sandbox={s}
                         organizationId={organizationId}
-                        deviceName={filterLabels.get(s.deviceId)}
+                        deviceName={deviceLabels.get(s.deviceId)}
                         idLabel={
                           idLabels.get(s.sandboxId) ?? shortIdText(s.sandboxId)
                         }
