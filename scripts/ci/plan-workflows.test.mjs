@@ -130,6 +130,28 @@ test("native bundles select the workspace sources they build", async (t) => {
   }
 });
 
+test("attributes that control the Rspress logos select workspace and site suites", async (t) => {
+  for (const [path, contents] of [
+    [".gitattributes", "/assets/delino-logo.png filter=lfs\n"],
+    ["assets/.gitattributes", "/delino-logo.png filter=lfs\n"],
+  ]) {
+    await t.test(path, (t) => {
+      const f = fixture(t);
+      f.write(path, contents);
+      const selected = plan(f.cwd, f.base, f.commit());
+      assert.deepEqual(
+        [selected.workspace, selected.e2e, selected.e2eApi],
+        [true, true, false],
+      );
+    });
+  }
+  const f = fixture(t);
+  f.write("cmds/.gitattributes", "* text eol=lf\n");
+  const selected = plan(f.cwd, f.base, f.commit());
+  assert.equal(selected.workspace, false);
+  assert.equal(selected.e2e, false);
+});
+
 test("changes to CI orchestration select the full validation in GitHub Actions", async (t) => {
   for (const [path, event] of [
     [".github/workflows/CI.yml", "pull_request"],

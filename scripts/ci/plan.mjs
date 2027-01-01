@@ -494,6 +494,16 @@ function isPnpmJobInput(path) {
 // their `turbo.json` files name the same files.
 const siteLogo = /^assets\/delino-logo[^/]*\.png$/;
 
+function isSiteLogoInput(path) {
+  // Git attributes decide whether checkout materializes the LFS image or
+  // leaves the pointer that the sites would then copy into their output.
+  return (
+    siteLogo.test(path) ||
+    path === ".gitattributes" ||
+    path === "assets/.gitattributes"
+  );
+}
+
 // The e2e support modules that the two Rspress sites share. Their suites import
 // them, and their TypeScript tasks compile them.
 const rspressE2eSupport = "scripts/dev/rspress-e2e/";
@@ -540,7 +550,7 @@ export function isE2eInput(path) {
   return (
     e2eInputs.has(path) ||
     isPnpmJobInput(path) ||
-    siteLogo.test(path) ||
+    isSiteLogoInput(path) ||
     path.startsWith(rspressE2eSupport) ||
     isE2eAppInput(path) ||
     isE2eExcludedPackageConfiguration(path) ||
@@ -710,7 +720,7 @@ export function isWorkspaceInput(path) {
     isPnpmJobInput(path) ||
     path === workspaceNodeHelper ||
     path === relayDigestVectors ||
-    siteLogo.test(path) ||
+    isSiteLogoInput(path) ||
     workspaceExternalInputs.has(path) ||
     // The real API suites of the consoles import the shared runner, so the app
     // TypeScript tasks compile it.
