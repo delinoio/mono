@@ -1047,6 +1047,7 @@ export function CreateSandboxDialog({
           label={t("sandboxes.createDialog.vcpus")}
           decrementLabel={t("sandboxes.createDialog.vcpusDecrease")}
           incrementLabel={t("sandboxes.createDialog.vcpusIncrease")}
+          locale={i18n.lang}
           value={shown.vcpu}
           disabled={fieldsLocked}
           onValueChange={setVcpu}
@@ -1061,6 +1062,7 @@ export function CreateSandboxDialog({
           label={t("sandboxes.createDialog.memory")}
           decrementLabel={t("sandboxes.createDialog.memoryDecrease")}
           incrementLabel={t("sandboxes.createDialog.memoryIncrease")}
+          locale={i18n.lang}
           value={shown.memory}
           disabled={fieldsLocked}
           onValueChange={setMemory}
@@ -1082,6 +1084,7 @@ export function CreateSandboxDialog({
               ? undefined
               : t("sandboxes.createDialog.diskMinimum", { min: shownMinDisk })
           }
+          locale={i18n.lang}
           value={shown.disk}
           disabled={fieldsLocked}
           onValueChange={setDisk}
@@ -1099,6 +1102,7 @@ export function CreateSandboxDialog({
           description={t("sandboxes.createDialog.idleTtlDescription")}
           decrementLabel={t("sandboxes.createDialog.idleTtlDecrease")}
           incrementLabel={t("sandboxes.createDialog.idleTtlIncrease")}
+          locale={i18n.lang}
           value={shown.idleMinutes}
           disabled={fieldsLocked}
           onValueChange={setIdleMinutes}
@@ -1113,6 +1117,7 @@ export function CreateSandboxDialog({
           description={t("sandboxes.createDialog.maxTtlDescription")}
           decrementLabel={t("sandboxes.createDialog.maxTtlDecrease")}
           incrementLabel={t("sandboxes.createDialog.maxTtlIncrease")}
+          locale={i18n.lang}
           value={shown.maxHours}
           disabled={fieldsLocked || shown.noMaxTtl}
           onValueChange={setMaxHours}
