@@ -156,7 +156,16 @@ export function Workflows({
       )
         return;
       const last = data.pages.at(-1);
-      if (!last || !pagination.getNextPageParam(last, data.pages)) return;
+      if (
+        !last ||
+        !pagination.getNextPageParam(
+          last,
+          data.pages,
+          undefined,
+          data.pageParams,
+        )
+      )
+        return;
       const loaded = data.pages.length;
       const result = await list.fetchNextPage();
       if (result.isError || (result.data?.pages.length ?? 0) <= loaded) return;
