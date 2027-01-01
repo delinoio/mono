@@ -8,7 +8,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { Code, ConnectError } from "@connectrpc/connect";
+import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
+import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
   addBillingAccounts,
   billingAccountsPageToken,
@@ -126,6 +127,68 @@ describe("a repeated continuation token", () => {
  * loaded, and then the replacement appears together.
  */
 describe("the recovery of a repeated continuation token", () => {
+  test("Home and Billing keep the previous rows until the replacement chain completes", async () => {
+    const api = createFakeApi();
+    const page = (item: number, nextPageToken: string) => ({
+      billingAccounts: [{ billingAccountId: `${item}`, name: `Item ${item}` }],
+      nextPageToken,
+    });
+    let finalPageRequested = false;
+    let releaseFinalPage!: () => void;
+    const finalPage = new Promise<void>((resolve) => {
+      releaseFinalPage = resolve;
+    });
+    let firstPages = 0;
+    api.transport = createRouterTransport(({ service }) => {
+      service(BillingAccountService, {
+        async listBillingAccounts({ pageToken }) {
+          switch (pageToken) {
+            case "":
+              firstPages += 1;
+              return firstPages === 1 ? page(1, "cycle") : page(3, "next");
+            case "cycle":
+              return page(2, "cycle");
+            case "next":
+              return page(4, "final");
+            case "final":
+              finalPageRequested = true;
+              await finalPage;
+              return page(5, "");
+            default:
+              throw new Error(`Unexpected page token: ${pageToken}`);
+          }
+        },
+      });
+    });
+    const names = (list: string) =>
+      listRows(list).map(
+        (row) => row.querySelector(".list-title")?.textContent,
+      );
+
+    renderApp("/billing", { api });
+    await screen.findByText(NOTICE);
+    const previousNames = ["Item 1", "Item 2"];
+    expect(names("Billing accounts")).toEqual(previousNames);
+    try {
+      await click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(finalPageRequested).toBe(true));
+      expect(screen.getByText("Loading more")).toBeTruthy();
+      expect(names("Billing accounts")).toEqual(previousNames);
+
+      await click(screen.getByRole("link", { name: "Home" }));
+      expect(names("Your billing accounts")).toEqual(previousNames);
+      await click(screen.getByRole("link", { name: "Billing accounts" }));
+      expect(names("Billing accounts")).toEqual(previousNames);
+    } finally {
+      await act(async () => releaseFinalPage());
+    }
+
+    await waitFor(() =>
+      expect(names("Billing accounts")).toEqual(["Item 3", "Item 4", "Item 5"]),
+    );
+    expect(screen.queryByText("Loading more")).toBeNull();
+  });
+
   /** The failed chain of 400 rows: the page after 200 rows repeats its token. */
   async function renderRepeatedChain() {
     const { api, at } = await renderChain(500, (_request, _token, at) =>

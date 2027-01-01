@@ -6,13 +6,18 @@ import type {
   MessageShape,
 } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { useInfiniteQuery } from "@connectrpc/connect-query";
-import type {
-  InfiniteData,
-  Query,
-  UseInfiniteQueryResult,
+import {
+  createInfiniteQueryOptions,
+  useTransport,
+} from "@connectrpc/connect-query";
+import {
+  type InfiniteData,
+  type Query,
+  type QueryCache,
+  useInfiniteQuery,
+  useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { LIST_PAGE_SIZE } from "./api.ts";
 
 /** The page of a list RPC that this app reads completely. */
@@ -91,6 +96,8 @@ export interface AllPages<Item> {
   retryContinuation: () => Promise<unknown>;
 }
 
+type ListQuery = Pick<Query, "state">;
+
 /** Optional React Query behavior overrides for `useAllPages`. */
 export interface AllPagesOptions {
   enabled?: boolean;
@@ -103,43 +110,13 @@ export interface AllPagesOptions {
    */
   stopAfterFirstNonEmptyPage?: boolean;
   staleTime?: number;
-  refetchOnMount?: boolean | "always" | ((query: Query) => boolean | "always");
+  refetchOnMount?:
+    boolean | "always" | ((query: ListQuery) => boolean | "always");
   refetchOnReconnect?:
-    boolean | "always" | ((query: Query) => boolean | "always");
+    boolean | "always" | ((query: ListQuery) => boolean | "always");
   refetchOnWindowFocus?:
-    boolean | "always" | ((query: Query) => boolean | "always");
+    boolean | "always" | ((query: ListQuery) => boolean | "always");
 }
-
-/**
- * `useInfiniteQuery` with the page parameter fixed to the `pageToken` request
- * field. The generic signature of connect-query constrains the parameter key
- * by the request type, which cannot be expressed for an arbitrary list RPC
- * here, so the call is typed by hand. `pageToken` is checked by the callers'
- * tests and by the `pageToken` field of every list request in the protos.
- */
-type PageTokenInfiniteQuery = <I extends DescMessage, O extends DescMessage>(
-  schema: DescMethodUnary<I, O>,
-  input: object,
-  options: {
-    pageParamKey: "pageToken";
-    getNextPageParam: (
-      last: MessageShape<O>,
-      allPages: MessageShape<O>[],
-      lastPageParam: unknown,
-      allPageParams: unknown[],
-    ) => string | undefined;
-    enabled?: boolean;
-    staleTime?: number;
-    refetchOnMount: boolean | "always" | ((query: Query) => boolean | "always");
-    refetchOnReconnect:
-      boolean | "always" | ((query: Query) => boolean | "always");
-    refetchOnWindowFocus:
-      boolean | "always" | ((query: Query) => boolean | "always");
-  },
-) => UseInfiniteQueryResult<
-  InfiniteData<MessageShape<O>, unknown>,
-  ConnectError
->;
 
 /**
  * The failure of a chain whose last page returns a token that the chain has
@@ -210,7 +187,7 @@ export function hasRepeatedToken(
  * whether the cached data of the query ended with a repeated token.
  */
 function canRefetchListOnLifecycle(
-  query: Query,
+  query: ListQuery,
   endsRepeated: (data: unknown) => boolean,
 ): boolean {
   return !(
@@ -218,6 +195,40 @@ function canRefetchListOnLifecycle(
       query.state.fetchMeta?.fetchMore?.direction === "forward") ||
     endsRepeated(query.state.data)
   );
+}
+
+// Home, Billing and remounted lists can observe the same query. Key the
+// recovery snapshot by the cache entry so it follows the request scope and
+// cannot outlive that entry or appear in a different list.
+const recoveryPages = new WeakMap<ListQuery, InfiniteData<unknown>>();
+
+function keepRecoveryPages<Page>(
+  cache: QueryCache,
+  query: ListQuery,
+  data: InfiniteData<Page>,
+  nextToken: (page: Page) => string,
+) {
+  if (recoveryPages.has(query)) return;
+  recoveryPages.set(query, data);
+  // Clear even when the replacement finishes without a mounted observer.
+  const unsubscribe = cache.subscribe((event) => {
+    if (event.query !== query) return;
+    const state = query.state;
+    const chain = state.data as InfiniteData<Page> | undefined;
+    const last = chain?.pages.at(-1);
+    if (
+      event.type === "removed" ||
+      (event.type === "updated" &&
+        (chain === undefined ||
+          (state.status === "success" &&
+            state.fetchStatus === "idle" &&
+            last !== undefined &&
+            nextToken(last) === "")))
+    ) {
+      recoveryPages.delete(query);
+      unsubscribe();
+    }
+  });
 }
 
 /**
@@ -241,17 +252,23 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   const pageSize = options?.pageSize ?? LIST_PAGE_SIZE;
   const stopAfterFirstNonEmptyPage =
     options?.stopAfterFirstNonEmptyPage ?? false;
-  const canRefetchOnLifecycle = (cached: Query) =>
+  const cache = useQueryClient().getQueryCache();
+  const transport = useTransport();
+  const canRefetchOnLifecycle = (cached: ListQuery) =>
+    !recoveryPages.has(cached) &&
     canRefetchListOnLifecycle(cached, (cachedData) => {
       const chain = cachedData as InfiniteData<MessageShape<O>> | undefined;
       return hasRepeatedToken(
         chain && { pages: chain.pages.map(read), pageParams: chain.pageParams },
       );
     });
-  const query = (useInfiniteQuery as unknown as PageTokenInfiniteQuery)(
+  // Every list request has a pageToken field. Widen the descriptor for the
+  // options factory because its generic key constraint cannot infer that field.
+  const listOptions = createInfiniteQueryOptions<DescMessage, O, "pageToken">(
     schema,
     { ...scope, pageSize, pageToken: "" },
     {
+      transport,
       pageParamKey: "pageToken",
       // A repeated token has no next page: the chain failed, see below.
       getNextPageParam: (last, _pages, _lastParam, usedParams) => {
@@ -263,19 +280,19 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
           ? undefined
           : token;
       },
-      enabled,
-      ...(options?.staleTime !== undefined
-        ? { staleTime: options.staleTime }
-        : {}),
-      refetchOnMount: options?.refetchOnMount ?? canRefetchOnLifecycle,
-      refetchOnReconnect: options?.refetchOnReconnect ?? canRefetchOnLifecycle,
-      refetchOnWindowFocus:
-        options?.refetchOnWindowFocus ?? canRefetchOnLifecycle,
     },
   );
-  // The rows of a chain that failed with a repeated token while its
-  // replacement chain loads; see the recovery below.
-  const [recoveryItems, setRecoveryItems] = useState<Item[] | undefined>();
+  const query = useInfiniteQuery({
+    ...listOptions,
+    enabled,
+    ...(options?.staleTime !== undefined
+      ? { staleTime: options.staleTime }
+      : {}),
+    refetchOnMount: options?.refetchOnMount ?? canRefetchOnLifecycle,
+    refetchOnReconnect: options?.refetchOnReconnect ?? canRefetchOnLifecycle,
+    refetchOnWindowFocus:
+      options?.refetchOnWindowFocus ?? canRefetchOnLifecycle,
+  });
   const {
     data,
     dataUpdatedAt,
@@ -329,48 +346,29 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     fetchNextPage,
   ]);
 
+  const cached = cache.find({ queryKey: listOptions.queryKey, exact: true });
+  const recovery = cached && (recoveryPages.get(cached) as typeof data);
+  // Use the previous chain for display while the query loads or retries the
+  // replacement. Paging and notices still follow the current query data.
+  const shown = recovery ?? data;
   const seen = new Set<string>();
-  const loadedItems: Item[] = [];
-  for (const page of data?.pages ?? []) {
+  const items: Item[] = [];
+  for (const page of shown?.pages ?? []) {
     for (const item of read(page).items) {
       const id = itemKey(item);
       if (!seen.has(id)) {
         seen.add(id);
-        loadedItems.push(item);
+        items.push(item);
       }
     }
   }
-  // The recovery of a repeated token reads the list again from the first page
-  // with the page count of the failed chain, so TanStack Query publishes each
-  // page of the replacement chain as it arrives and a page that fails later
-  // would leave an incomplete replacement. The replacement chain is complete
-  // when its last page has an empty token and nothing is fetching or failed.
-  // Until then the rows of the failed chain stay, and the replacement appears
-  // together. A failed recovery keeps them, and the next retry or a later
-  // successful chain ends the recovery.
-  const recoveryComplete =
-    !hasNextPage &&
-    !repeatedToken &&
-    fetchStatus === "idle" &&
-    !isFetchNextPageError &&
-    !isRefetchError;
-  const recovering =
-    recoveryItems !== undefined && data !== undefined && !recoveryComplete;
-  useEffect(() => {
-    if (
-      recoveryItems !== undefined &&
-      (data === undefined || recoveryComplete)
-    ) {
-      setRecoveryItems(undefined);
-    }
-  }, [recoveryItems, data, recoveryComplete]);
-  const items = recovering ? recoveryItems : loadedItems;
   return {
     items,
     // A recovery still shows the rows of the failed chain, whose end the
     // server has not reported.
     isExhausted:
-      !recovering && isListExhausted(data && { pages: data.pages.map(read) }),
+      recovery === undefined &&
+      isListExhausted(data && { pages: data.pages.map(read) }),
     isPending: query.isPending,
     isFetching: fetchStatus === "fetching",
     updatedAt: dataUpdatedAt,
@@ -401,7 +399,16 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     // resumes at that page.
     retryContinuation: () => {
       if (!repeatedToken) return fetchNextPage({ cancelRefetch: false });
-      setRecoveryItems(items);
+      if (cached !== undefined && data !== undefined) {
+        keepRecoveryPages(cache, cached, data, (page) => {
+          const listPage = read(page);
+          // A chain that stops after the first page with items ends even
+          // when that page returns a continuation token.
+          return stopAfterFirstNonEmptyPage && listPage.items.length > 0
+            ? ""
+            : listPage.nextPageToken;
+        });
+      }
       return refetch({ cancelRefetch: false });
     },
   };

@@ -650,6 +650,7 @@
   "policyForm.enterAJsonObjectFor": "Enter a valid JSON object in {label}.",
   "policyForm.enterSafeIntegersIn": "Use whole numbers no larger than {max} in {label}.",
   "policyForm.limitCannotBeDisplayed": "The value of {field} cannot be displayed in Guided mode.",
+  "policyForm.listCannotBeDisplayed": "The {field} list cannot be displayed in Guided mode. Use Advanced JSON to edit it.",
   "policyForm.virtualKeyIdOptionalBlank": "Virtual key ID (optional — blank for workspace policy)",
   "policyForm.leaveBlankForWorkspaceDefault": "Leave blank for workspace default",
   "policyForm.policyEditorMode": "Policy editor mode",

@@ -44,6 +44,7 @@ const SEARCH_PARAM = "q";
  * The form of a name that two canonically equivalent spellings share.
  * Lowercasing writes a word-final sigma as `ς`, so fold both sigma forms
  * together to keep a typed prefix matching names that use the other form.
+ * Include Unicode NEXT LINE (U+0085) when trimming edge white space.
  */
 function searchKey(text: string): string {
   return text
@@ -51,7 +52,7 @@ function searchKey(text: string): string {
     .toLowerCase()
     .normalize("NFC")
     .replace(/ς/gu, "σ")
-    .trim()
+    .replace(/^[\s\u0085]+|[\s\u0085]+$/gu, "")
     .replace(/\s+/gu, " ");
 }
 
@@ -272,15 +273,18 @@ export function CreateBillingAccountDialog({
         });
       }}
     >
-      <TextField
-        label={t("createAccount.name")}
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-        error={error}
-        autoFocus
-        autoComplete="off"
-        placeholder={t("createAccount.namePlaceholder")}
-      />
+      {(pending) => (
+        <TextField
+          label={t("createAccount.name")}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          readOnly={pending}
+          error={error}
+          autoFocus
+          autoComplete="off"
+          placeholder={t("createAccount.namePlaceholder")}
+        />
+      )}
     </FormDialog>
   );
 }

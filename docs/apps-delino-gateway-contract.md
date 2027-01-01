@@ -46,6 +46,8 @@ On Access, top-level **Create team** and **Create workspace** actions offer only
 
 On Policies, the **Effective limits** card shows the RPM, TPM, token cap and request cap separately, in both the workspace and the virtual key scope. Each limit shows the smallest positive value of the returned `Limits` layers with its unit, or `Unlimited`. The **Budget** tile shows the smallest positive lifetime `Budget` and, for each calendar period, the smallest `block` window `Amount` of the layers with its period, such as `$2.00 Daily`. A `warn` window blocks nothing and does not count. The tile shows `Unlimited` only when neither a lifetime budget nor a blocking window applies.
 
+On Policies, the **Inheritance breakdown & Raw JSON** summary counts each `Inherited` layer and the `Direct` layer that sets a limit, budget window, access restriction, guardrail, priority class or customer trust, and shows at least one layer.
+
 On Policies, the virtual key scope shows only the reply for the selected key. A new selection removes the policy of the previous key, and a late reply or error for an earlier selection changes nothing. When the page data refreshes, the console reads the policy of the selected key again and keeps the shown policy until the reply arrives. A failed read removes it and shows only the error. When a refreshed key list no longer contains the selected key, the console clears the selection, the shown policy and the edit target, so the page shows the workspace policy and the workspace edit target. Returning to the workspace scope cancels a key read in progress and clears its loading and error feedback. The abandoned reply changes nothing, and a workspace refresh does not read the selected key. Entering the virtual key scope again reads the selected key again.
 
 On Policies, a failed virtual key list load shows the error and offers a retry for the list. After a failed refresh, the chooser keeps the previous choices from the same workspace and identifies them as potentially stale. The displayed policy and **Look up by ID** remain available.
@@ -109,6 +111,8 @@ An incomplete or fractional guided numeric limit keeps Guided open with a locali
 
 A limit value in Limits JSON that a guided number field cannot show keeps the Advanced JSON editor open with the typed JSON intact and a localized error that names the field.
 
+A model or provider list entry that cannot appear as one guided comma-separated entry, such as a provider name with a comma, keeps the form in Advanced JSON with a localized error that names the list. Guided opens only when every entry can be shown, and a submission keeps the stored entry intact.
+
 After a replacement fails, the form shows the error for the current target. Selecting a different virtual key or returning to the workspace policy clears the previous error and its request ID.
 
 On Policies, the **Queue & priority** card shows whether requests can queue (`Queue.Enabled`) in both the workspace and the virtual key scope. It shows `Enabled` as a success badge only when `Queue.Enabled` is `true`, and `Disabled` otherwise, including when the field is missing, so a disabled queue with stored depth or wait values is distinct from an enabled queue. The card also shows the queue depth (`Queue.Depth`) and the maximum wait (`Queue.MaxWaitSeconds`) that `policy.get` returns. A zero or missing value shows `Default`.
@@ -144,6 +148,8 @@ The Usage filter fields do not overlap on a desktop viewport. A **From** or **Un
 **Advanced** prefills **From**, **Until (exclusive)** and **Provider name** from the displayed Usage report. Each field is empty when the report has no corresponding filter. Submitting a refinement keeps the same time boundaries unless the operator changes them.
 
 Send `CreateOnly: true` on both provider creation forms. The gateway checks the name in the configuration transaction so a partial form cannot replace an existing provider.
+
+On Providers, **Delete** shows the selected provider's name in a read-only field. **Remove this provider** confirms deletion of that provider only.
 
 On Agent runs, the trace of the selected run lists every tool call that `run.get` returns in `Tools`. Show the tool name, outcome, duration, time, request link and the run that reported the call. Show the rule of a call that has one and use the danger style for a blocked call. Never show tool arguments or results. A trace without tool calls has no tool section.
 
