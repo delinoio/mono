@@ -56,6 +56,11 @@ func TestGeminiStreamUsage(t *testing.T) {
 	const arrayWithUsage = `[{"candidates":[{"content":{"parts":[{"text":"Hel"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2,"totalTokenCount":12}},{"candidates":[{"content":{"parts":[{"text":"lo"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"totalTokenCount":30}}]`
 	const arrayWithNumericUsage = `[{"candidates":[{"content":{"parts":[{"text":"Hel"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2,"totalTokenCount":12}},{"candidates":[{"content":{"parts":[{"text":"lo"}]},"finishReason":1}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"totalTokenCount":30}}]`
 	const arrayWithToolUseUsage = `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"toolUsePromptTokenCount":100,"totalTokenCount":130}}]`
+	const arrayWithCachedOutsidePrompt = `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"cachedContentTokenCount":15,"toolUsePromptTokenCount":100,"totalTokenCount":130}}]`
+	const arrayWithUnspecifiedFinish = `[{"candidates":[{"finishReason":"FINISH_REASON_UNSPECIFIED"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"totalTokenCount":30}}]`
+	const arrayWithUnspecifiedBlock = `[{"promptFeedback":{"blockReason":"BLOCK_REASON_UNSPECIFIED"},"usageMetadata":{"promptTokenCount":10}}]`
+	const sseWithUnspecifiedFinish = "data: {\"candidates\":[{\"finishReason\":\"FINISH_REASON_UNSPECIFIED\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":20,\"totalTokenCount\":30}}\n\n"
+	const sseWithUnspecifiedBlock = "data: {\"promptFeedback\":{\"blockReason\":\"BLOCK_REASON_UNSPECIFIED\"},\"usageMetadata\":{\"promptTokenCount\":10}}\n\n"
 	const sseWithUsage = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hel\"}]}}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":2}}\n\n" +
 		"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"lo\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":20}}\n\n"
 	const sseWithNumericUsage = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"lo\"}]},\"finishReason\":1}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":20,\"totalTokenCount\":30}}\n\n"
@@ -88,6 +93,10 @@ func TestGeminiStreamUsage(t *testing.T) {
 			usage: metering.Usage{Input: 110, Output: 20}, cost: 150,
 		},
 		{
+			name: "json array cached tokens outside prompt", path: "/v1beta/models/gemini:streamGenerateContent",
+			contentType: "application/json", body: arrayWithCachedOutsidePrompt, status: http.StatusOK, calls: 1, unsettled: true,
+		},
+		{
 			name: "json array total mismatch", path: "/v1beta/models/gemini:streamGenerateContent",
 			contentType: "application/json",
 			body:        `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"toolUsePromptTokenCount":100,"totalTokenCount":125}}]`,
@@ -116,6 +125,16 @@ func TestGeminiStreamUsage(t *testing.T) {
 			status: http.StatusOK, calls: 1, unsettled: true, statusLog: "uncertain",
 		},
 		{
+			name: "json array unspecified finish reason", path: "/v1beta/models/gemini:streamGenerateContent",
+			contentType: "application/json", body: arrayWithUnspecifiedFinish,
+			status: http.StatusOK, calls: 1, unsettled: true, statusLog: "uncertain",
+		},
+		{
+			name: "json array unspecified block reason", path: "/v1beta/models/gemini:streamGenerateContent",
+			contentType: "application/json", body: arrayWithUnspecifiedBlock,
+			status: http.StatusOK, calls: 1, unsettled: true, statusLog: "uncertain",
+		},
+		{
 			name: "alt proto refused", path: "/v1beta/models/gemini:streamGenerateContent?alt=proto",
 			contentType: "application/json", body: `{}`, status: http.StatusBadRequest, code: "invalid_request",
 		},
@@ -136,6 +155,16 @@ func TestGeminiStreamUsage(t *testing.T) {
 			name: "sse numeric finish reason", path: "/v1beta/models/gemini:streamGenerateContent?alt=sse",
 			contentType: "text/event-stream", body: sseWithNumericUsage, status: http.StatusOK, calls: 1,
 			usage: metering.Usage{Input: 10, Output: 20}, cost: 50,
+		},
+		{
+			name: "sse unspecified finish reason", path: "/v1beta/models/gemini:streamGenerateContent?alt=sse",
+			contentType: "text/event-stream", body: sseWithUnspecifiedFinish,
+			status: http.StatusOK, calls: 1, unsettled: true, statusLog: "uncertain",
+		},
+		{
+			name: "sse unspecified block reason", path: "/v1beta/models/gemini:streamGenerateContent?alt=sse",
+			contentType: "text/event-stream", body: sseWithUnspecifiedBlock,
+			status: http.StatusOK, calls: 1, unsettled: true, statusLog: "uncertain",
 		},
 		{
 			name: "dollar alt sse", path: "/v1beta/models/gemini:streamGenerateContent?$alt=sse",
@@ -229,21 +258,27 @@ func TestGeminiStreamReconcileUsage(t *testing.T) {
 	t.Parallel()
 	const requestBody = `{"contents":[{"parts":[{"text":"hello"}]}]}`
 	const body = `[{"candidates":[{"content":{"parts":[{"text":"hi"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"toolUsePromptTokenCount":100,"totalTokenCount":130}}]`
-	const initialPolicy = `{"Limits":{"Tokens":500,"Budget":100000,"Windows":[{"Period":"daily","Amount":100000,"Reset":"00:00","TimeZone":"UTC","Action":"block"}]}}`
-	g, owner, token, calls := geminiFixture(t, "application/json", body, initialPolicy)
+	policy := func(tokens, budget int64) string {
+		return fmt.Sprintf(`{"Limits":{"Tokens":%d,"Budget":%d,"Windows":[{"Period":"daily","Amount":100000,"Reset":"00:00","TimeZone":"UTC","Action":"block"}]}}`, tokens, budget)
+	}
+	// The request quotes at 258 tokens and 514 micro-USD. Both limits below
+	// admit that estimate before the account has usage and reject it after the
+	// reconciled usage is applied. Tokens=300 admits 258 but rejects 130+258.
+	// Budget=600 admits 514 but rejects 150+514.
+	g, owner, token, calls := geminiFixture(t, "application/json", body, policy(300, 100000))
 	h := g.handler(http.NotFoundHandler())
-	send := func(idempotency string) *httptest.ResponseRecorder {
+	send := func(handler http.Handler, tok, idempotency string) *httptest.ResponseRecorder {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini:streamGenerateContent", strings.NewReader(requestBody))
-		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("Authorization", "Bearer "+tok)
 		r.Header.Set("Content-Type", "application/json")
 		if idempotency != "" {
 			r.Header.Set("Idempotency-Key", idempotency)
 		}
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
+		handler.ServeHTTP(w, r)
 		return w
 	}
-	w := send("reconcile-key")
+	w := send(h, token, "reconcile-key")
 	if w.Code != http.StatusOK || w.Body.String() != body || calls.Load() != 1 {
 		t.Fatalf("first request: status=%d body=%q calls=%d", w.Code, w.Body.String(), calls.Load())
 	}
@@ -317,13 +352,33 @@ func TestGeminiStreamReconcileUsage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	setPolicy(`{"Limits":{"Tokens":130,"Budget":100000,"Windows":[{"Period":"daily","Amount":100000,"Reset":"00:00","TimeZone":"UTC","Action":"block"}]}}`)
-	if w := send(""); w.Code != http.StatusPaymentRequired || w.Header().Get("X-Delino-Gateway-Code") != "budget_exhausted" || calls.Load() != 1 {
+	// The same token limit admits the request on an installation without prior
+	// usage, then rejects it after the reconciled 130 tokens are applied.
+	if w := send(h, token, ""); w.Code != http.StatusPaymentRequired || w.Header().Get("X-Delino-Gateway-Code") != "budget_exhausted" || calls.Load() != 1 {
 		t.Fatalf("token limit: status=%d code=%q calls=%d body=%s", w.Code, w.Header().Get("X-Delino-Gateway-Code"), calls.Load(), w.Body.String())
 	}
-	setPolicy(`{"Limits":{"Tokens":500,"Budget":150,"Windows":[{"Period":"daily","Amount":100000,"Reset":"00:00","TimeZone":"UTC","Action":"block"}]}}`)
-	if w := send(""); w.Code != http.StatusPaymentRequired || w.Header().Get("X-Delino-Gateway-Code") != "budget_exhausted" || calls.Load() != 1 {
+	fresh, _, freshToken, freshCalls := geminiFixture(t, "application/json", body, policy(300, 100000))
+	if w := send(fresh.handler(http.NotFoundHandler()), freshToken, ""); w.Code != http.StatusOK || freshCalls.Load() != 1 {
+		t.Fatalf("unused token limit: status=%d calls=%d body=%s", w.Code, freshCalls.Load(), w.Body.String())
+	}
+	setPolicy(policy(500, 600))
+	// The budget limit admits 514 micro-USD on an installation without prior
+	// usage, then rejects the 150 micro-USD reconciled charge plus 514.
+	if w := send(h, token, ""); w.Code != http.StatusPaymentRequired || w.Header().Get("X-Delino-Gateway-Code") != "budget_exhausted" || calls.Load() != 1 {
 		t.Fatalf("budget limit: status=%d code=%q calls=%d body=%s", w.Code, w.Header().Get("X-Delino-Gateway-Code"), calls.Load(), w.Body.String())
+	}
+	fresh, _, freshToken, freshCalls = geminiFixture(t, "application/json", body, policy(500, 600))
+	if w := send(fresh.handler(http.NotFoundHandler()), freshToken, ""); w.Code != http.StatusOK || freshCalls.Load() != 1 {
+		t.Fatalf("unused budget limit: status=%d calls=%d body=%s", w.Code, freshCalls.Load(), w.Body.String())
+	}
+	if err := g.db.View(t.Context(), func(s *state) error {
+		account := s.Ledger.Accounts[workspaceAccount]
+		if account.Used != 150 || account.Tokens != 130 || account.Reserved != 0 || account.PendingTokens != 0 || len(s.Ledger.Active) != 0 {
+			t.Errorf("account after denials = %+v, active = %d", account, len(s.Ledger.Active))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

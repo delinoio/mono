@@ -146,15 +146,16 @@ func geminiStreamComplete(event object) bool {
 	return true
 }
 
-// geminiEnum accepts a non-empty enum name or a positive numeric enum value.
-// Zero names an unspecified enum value, not a terminal reason.
+// geminiEnum accepts a non-empty named enum or a positive numeric enum value.
+// Zero, FINISH_REASON_UNSPECIFIED and BLOCK_REASON_UNSPECIFIED name the
+// unspecified enum value, not a terminal reason.
 func geminiEnum(raw json.RawMessage) bool {
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return false
 	}
 	var name string
 	if json.Unmarshal(raw, &name) == nil {
-		return name != ""
+		return name != "" && name != "FINISH_REASON_UNSPECIFIED" && name != "BLOCK_REASON_UNSPECIFIED"
 	}
 	var value int64
 	return json.Unmarshal(raw, &value) == nil && value > 0
@@ -186,6 +187,9 @@ func parseUsage(data object, backgroundResponse bool) (Usage, bool) {
 		AudioMS: count(data, "audio_ms"),
 		VideoMS: count(data, "video_ms"),
 	}
+	// cachedContentTokenCount is a subset of promptTokenCount, which excludes
+	// the separate toolUsePromptTokenCount that also adds to input.
+	promptTokens := u.Input
 	if data["toolUsePromptTokenCount"] != nil {
 		toolUsePrompt := count(data, "toolUsePromptTokenCount")
 		if toolUsePrompt > math.MaxInt64-u.Input {
@@ -215,6 +219,9 @@ func parseUsage(data object, backgroundResponse bool) (Usage, bool) {
 	u.CacheWrite = min(count(inputDetails, "cache_write_tokens", "cache_creation_input_tokens"), max(0, u.Input-u.Cached))
 	if data["cachedContentTokenCount"] != nil {
 		u.Cached = count(data, "cachedContentTokenCount")
+		if u.Cached > promptTokens {
+			return Usage{}, false
+		}
 	}
 	if backgroundResponse {
 		output, reasoning := responseOutputCounts(data)

@@ -41,10 +41,22 @@ func TestGeminiStreamArrayUsage(t *testing.T) {
 			body: `[{"candidates":[{"finishReason":0}],"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":5,"totalTokenCount":9}}]`,
 		},
 		{
+			name: "string unspecified finish reason",
+			body: `[{"candidates":[{"finishReason":"FINISH_REASON_UNSPECIFIED"}],"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":5,"totalTokenCount":9}}]`,
+		},
+		{
+			name: "string unspecified block reason",
+			body: `[{"promptFeedback":{"blockReason":"BLOCK_REASON_UNSPECIFIED"},"usageMetadata":{"promptTokenCount":4}}]`,
+		},
+		{
 			name: "tool use prompt tokens",
 			body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"toolUsePromptTokenCount":100,"totalTokenCount":130}}]`,
 			want: Usage{Input: 110, Output: 20},
 			ok:   true,
+		},
+		{
+			name: "tool use prompt cached tokens outside prompt",
+			body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"cachedContentTokenCount":15,"toolUsePromptTokenCount":100,"totalTokenCount":130}}]`,
 		},
 		{
 			name: "tool use prompt and thoughts",
@@ -119,16 +131,18 @@ func TestGeminiStreamArrayUsage(t *testing.T) {
 func TestGeminiStreamTerminalEnums(t *testing.T) {
 	t.Parallel()
 	for event, want := range map[string]bool{
-		`{"candidates":[{"finishReason":"STOP"}]}`:                    true,
-		`{"candidates":[{"finishReason":1}]}`:                         true,
-		`{"candidates":[{"finishReason":0}]}`:                         false,
-		`{"candidates":[{"finishReason":""}]}`:                        false,
-		`{"candidates":[]}`:                                           false,
-		`{"promptFeedback":{"blockReason":"SAFETY"}}`:                 true,
-		`{"promptFeedback":{"blockReason":1}}`:                        true,
-		`{"promptFeedback":{"blockReason":0}}`:                        false,
-		`{"candidates":[{"finishReason":1},{"finishReason":"STOP"}]}`: true,
-		`{"candidates":[{"finishReason":1},{"content":{}}]}`:          false,
+		`{"candidates":[{"finishReason":"STOP"}]}`:                      true,
+		`{"candidates":[{"finishReason":1}]}`:                           true,
+		`{"candidates":[{"finishReason":0}]}`:                           false,
+		`{"candidates":[{"finishReason":"FINISH_REASON_UNSPECIFIED"}]}`: false,
+		`{"candidates":[{"finishReason":""}]}`:                          false,
+		`{"candidates":[]}`:                                             false,
+		`{"promptFeedback":{"blockReason":"SAFETY"}}`:                   true,
+		`{"promptFeedback":{"blockReason":1}}`:                          true,
+		`{"promptFeedback":{"blockReason":0}}`:                          false,
+		`{"promptFeedback":{"blockReason":"BLOCK_REASON_UNSPECIFIED"}}`: false,
+		`{"candidates":[{"finishReason":1},{"finishReason":"STOP"}]}`:   true,
+		`{"candidates":[{"finishReason":1},{"content":{}}]}`:            false,
 		`{}`: false,
 	} {
 		if got := GeminiStreamComplete([]byte(event)); got != want {
@@ -142,6 +156,8 @@ func TestGeminiStreamArrayComplete(t *testing.T) {
 	for body, want := range map[string]bool{
 		`[{"candidates":[{"finishReason":1}],"usageMetadata":{"promptTokenCount":1}}]`: true,
 		`[{"candidates":[{"finishReason":"STOP"}]}]`:                                   true,
+		`[{"candidates":[{"finishReason":"FINISH_REASON_UNSPECIFIED"}]}]`:              false,
+		`[{"promptFeedback":{"blockReason":"BLOCK_REASON_UNSPECIFIED"}}]`:              false,
 		`[{"candidates":[{"content":{}}]}]`:                                            false,
 		`[{"error":{"code":500}},{"candidates":[{"finishReason":"STOP"}]}]`:            false,
 		`[]`: false,

@@ -570,6 +570,18 @@ func TestSettlementGeminiStreamArray(t *testing.T) {
 			input: 110, output: 20, used: 150,
 		},
 		{
+			name: "cached tokens outside prompt", status: "completed",
+			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(
+				`[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"cachedContentTokenCount":15,"toolUsePromptTokenCount":100,"totalTokenCount":130}}]`)},
+			held: true,
+		},
+		{
+			name: "unspecified string reason", status: "uncertain",
+			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(
+				`[{"candidates":[{"finishReason":"FINISH_REASON_UNSPECIFIED"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"totalTokenCount":30}}]`)},
+			held: true,
+		},
+		{
 			name: "blocked", status: "completed",
 			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(
 				`[{"promptFeedback":{"blockReason":"SAFETY"},"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":0}}]`)},
