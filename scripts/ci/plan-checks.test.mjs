@@ -28,6 +28,8 @@ import {
   isWorkspaceInput,
   main,
   plan,
+  planChecksGoPackages,
+  sandflowWorkerSchemas,
   workspaceGoDependencies,
 } from "./plan.mjs";
 import { root, fixture } from "./plan-fixtures.mjs";
@@ -382,6 +384,10 @@ test("the schemas that the SandFlow worker compiles select Rust checks", () => {
     ))
       schemas.add(match[1]);
   }
+  assert.deepEqual(
+    [...sandflowWorkerSchemas(root)].sort(),
+    [...schemas].map((schema) => `protos/${schema}`).sort(),
+  );
 });
 
 test("deleted Rust files still select Rust checks", (t) => {
@@ -519,8 +525,11 @@ test("the workspace selection covers the Go packages that its jobs read", () => 
       .map(({ dir }) => `${dir}/cmd/${posix.basename(dir)}`),
   ];
   const directories = goImportClosure(commands);
-  for (const directory of directories)
+  const plannerPackages = planChecksGoPackages(root);
+  for (const directory of directories) {
     assert.ok(isWorkspaceInput(`${directory}/example.go`), directory);
+    assert.ok(plannerPackages.has(directory), directory);
+  }
   for (const directory of workspaceGoDependencies)
     assert.ok(directories.includes(directory), `${directory} is not imported`);
   for (const path of [
@@ -550,8 +559,11 @@ test("the SandFlow worker test selection covers the Go inputs of those tests", (
   const directories = goImportClosure([...new Set(entries)], {
     testsOfEntries: true,
   });
-  for (const directory of directories)
+  const plannerPackages = planChecksGoPackages(root);
+  for (const directory of directories) {
     assert.ok(isSandflowWorkerTestInput(`${directory}/example.go`), directory);
+    assert.ok(plannerPackages.has(directory), directory);
+  }
 });
 
 test("SandFlow worker Go inputs select the Linux Rust jobs only", async (t) => {
@@ -611,8 +623,11 @@ test("the real API suite selection covers the Go packages that it builds", () =>
     "cmds/ownsand-guest",
   ];
   const directories = goImportClosure(commands);
-  for (const directory of directories)
+  const plannerPackages = planChecksGoPackages(root);
+  for (const directory of directories) {
     assert.ok(isE2eApiInput(`${directory}/example.go`), directory);
+    assert.ok(plannerPackages.has(directory), directory);
+  }
 });
 
 // The directories of the workspace packages that one manifest names with
