@@ -172,6 +172,7 @@
   "subscription.loading": "Loading the subscription",
   "subscription.price": "{price} per month. Each payment adds up to {creditCap}, based on the amount paid after discounts and before tax. Services need an active subscription.",
   "subscription.pending": "Waiting for Paddle to confirm the first payment. This page updates when the payment is confirmed. If you closed the checkout before paying, continue the checkout.",
+  "subscription.pendingViewer": "Waiting for Paddle to confirm the first payment. This page updates when the payment is confirmed. If you closed the checkout before paying, ask an owner or admin of the billing account to continue the checkout.",
   "subscription.pastDue": "Your subscription is paused or a renewal payment is overdue.",
   "subscription.endsOn": "Ends on {date}.",
   "subscription.renewsOn": "Renews on {date}.",

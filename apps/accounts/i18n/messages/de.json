@@ -147,6 +147,7 @@
   "subscription.loading": "Abonnement wird geladen",
   "subscription.price": "{price} pro Monat. Jede Zahlung erhöht das Guthaben um bis zu {creditCap}. Maßgeblich ist der gezahlte Betrag nach Abzug von Rabatten und vor Steuern. Für die Nutzung der Dienste ist ein aktives Abonnement erforderlich.",
   "subscription.pending": "Die Bestätigung der ersten Zahlung durch Paddle steht noch aus. Diese Seite wird aktualisiert, sobald die Zahlung bestätigt ist. Wenn Sie die Kaufabwicklung vor der Zahlung geschlossen haben, setzen Sie sie fort.",
+  "subscription.pendingViewer": "Die Bestätigung der ersten Zahlung durch Paddle steht noch aus. Diese Seite wird aktualisiert, sobald die Zahlung bestätigt ist. Wenn Sie die Kaufabwicklung vor der Zahlung geschlossen haben, bitten Sie einen Inhaber oder Administrator des Abrechnungskontos, die Kaufabwicklung fortzusetzen.",
   "subscription.pastDue": "Ihr Abonnement ist pausiert oder eine Verlängerungszahlung ist überfällig.",
   "subscription.endsOn": "Endet am {date}.",
   "subscription.renewsOn": "Wird am {date} verlängert.",
