@@ -47,9 +47,9 @@ import {
   FOLLOW_ALL_PAGES_OPTIONS,
   boundaryOf,
   cancelUncachedList,
-  uniqueRows,
   useFollowAllPages,
 } from "../pagination.ts";
+import { uniqueRows } from "../../../../src/shared/pagination.ts";
 import { useSecretMutation } from "../secret-mutation.ts";
 import { repeatedLabels } from "../revocation.ts";
 import { Link, RouteId, routePath } from "../router.tsx";
@@ -105,7 +105,8 @@ type EnrollmentTokenListData = InfiniteData<ListEnrollmentTokensResponse>;
 /** The loaded rows of the token list, one per token. */
 function tokenRows(data: EnrollmentTokenListData | undefined) {
   return uniqueRows(
-    data?.pages.map((page) => page.tokens) ?? [],
+    data?.pages,
+    (page) => page.tokens,
     (token) => token.enrollmentTokenId,
   );
 }

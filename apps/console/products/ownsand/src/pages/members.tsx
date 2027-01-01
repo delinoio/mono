@@ -52,9 +52,9 @@ import {
   FOLLOW_ALL_PAGES_OPTIONS,
   boundaryOf,
   cancelUncachedList,
-  uniqueRows,
   useFollowAllPages,
 } from "../pagination.ts";
+import { uniqueRows } from "../../../../src/shared/pagination.ts";
 import { useSecretMutation } from "../secret-mutation.ts";
 import { repeatedLabels } from "../revocation.ts";
 import { can, canManageMember, Permission } from "../roles.ts";
@@ -352,7 +352,8 @@ type InvitationListData = InfiniteData<ListInvitationsResponse>;
 
 function pendingInvitations(data: InvitationListData | undefined) {
   return uniqueRows(
-    data?.pages.map((page) => page.invitations) ?? [],
+    data?.pages,
+    (page) => page.invitations,
     (invitation) => invitation.invitationId,
   ).filter((invitation) => invitation.state === InvitationState.PENDING);
 }

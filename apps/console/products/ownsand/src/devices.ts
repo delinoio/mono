@@ -18,9 +18,9 @@ import { isTerminalError, showsFullError } from "./components/ui.tsx";
 import {
   boundaryOf,
   FOLLOW_ALL_PAGES_OPTIONS,
-  uniqueRows,
   useFollowAllPages,
 } from "./pagination.ts";
+import { uniqueRows } from "../../../src/shared/pagination.ts";
 
 /**
  * The query options of one organization's device inventory. The table, the
@@ -50,7 +50,8 @@ export function useDevices(organizationId: string) {
   const devices = useMemo(
     () =>
       uniqueRows(
-        data?.pages.map((page) => page.devices) ?? [],
+        data?.pages,
+        (page) => page.devices,
         (device) => device.deviceId,
       ),
     [data],

@@ -12,9 +12,9 @@ import { type BoundaryQuery, isTerminalError } from "./components/ui.tsx";
 import {
   type FollowedPages,
   FOLLOW_ALL_PAGES_OPTIONS,
-  uniqueRows,
   useFollowAllPages,
 } from "./pagination.ts";
+import { uniqueRows } from "../../../src/shared/pagination.ts";
 
 /** The members of one organization, as the members page and the settings show them. */
 export interface MembersResult extends FollowedPages {
@@ -61,7 +61,8 @@ export function useMembers(organizationId: string): MembersResult {
   const members = useMemo(
     () =>
       uniqueRows(
-        data?.pages.map((page) => page.members) ?? [],
+        data?.pages,
+        (page) => page.members,
         (m) => m.userId,
       ),
     [data],
