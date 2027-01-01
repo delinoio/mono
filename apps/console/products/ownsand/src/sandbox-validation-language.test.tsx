@@ -10,7 +10,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import englishMessages from "../i18n/messages/en.json";
+import germanMessages from "../i18n/messages/de.json";
+import frenchMessages from "../i18n/messages/fr.json";
 import koreanMessages from "../i18n/messages/ko.json";
+import { MAX_INT32 } from "./format.ts";
+import { MAX_DISK_GIB, MAX_RESOURCE_INT64 } from "./forms.ts";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
 import {
   createMockTransport,
@@ -110,7 +115,7 @@ describe("sandbox create validation language", () => {
       await settle(60);
       expect(
         within(dialog).getByText(
-          "Enter a whole number of vCPUs from 1 to 2147483647.",
+          "Enter a whole number of vCPUs from 1 to 2,147,483,647.",
         ),
       ).toBeTruthy();
       expect(requests).toHaveLength(0);
@@ -118,7 +123,7 @@ describe("sandbox create validation language", () => {
       await switchToKorean();
       const translated = koreanMessages["forms.resources.vcpuRange"].replace(
         "{max}",
-        "2147483647",
+        new Intl.NumberFormat("ko").format(MAX_INT32),
       );
       await waitFor(
         () => expect(within(dialog).getByText(translated)).toBeTruthy(),
@@ -233,5 +238,93 @@ describe("API key and billing validation language", () => {
       expect(requests).toHaveLength(0);
     },
     5 * WAIT.timeout + TEST_SETUP_MS,
+  );
+});
+
+describe("sandbox create resource bound language", () => {
+  const catalogs = {
+    en: englishMessages,
+    de: germanMessages,
+    fr: frenchMessages,
+  } as const;
+
+  test.each(["en", "de", "fr"] as const)(
+    "formats the resource range bounds for %s",
+    async (lang) => {
+      const { transport, requests } = recording(
+        createMockTransport(),
+        "CreateSandbox",
+      );
+      const initial = await loadInitialLanguage([lang]);
+      renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+        transport,
+        wrap: (console) => (
+          <I18nProvider initial={initial}>{console}</I18nProvider>
+        ),
+      });
+      await act(async () => {
+        fireEvent.click(
+          await screen.findByRole(
+            "button",
+            { name: catalogs[lang]["sandboxes.create"] },
+            WAIT,
+          ),
+        );
+      });
+      await settle(60);
+      const dialog = await screen.findByRole(
+        "dialog",
+        { name: catalogs[lang]["sandboxes.createDialog.title"] },
+        WAIT,
+      );
+      const format = new Intl.NumberFormat(lang);
+      const fields = [
+        {
+          label: catalogs[lang]["sandboxes.createDialog.vcpus"],
+          value: String(MAX_INT32 + 1),
+          message: catalogs[lang]["forms.resources.vcpuRange"].replace(
+            "{max}",
+            format.format(MAX_INT32),
+          ),
+        },
+        {
+          label: catalogs[lang]["sandboxes.createDialog.memory"],
+          value: "9007199254740992",
+          message: catalogs[lang]["forms.resources.memoryRange"].replace(
+            "{max}",
+            format.format(MAX_RESOURCE_INT64),
+          ),
+        },
+        {
+          label: catalogs[lang]["sandboxes.createDialog.disk"],
+          value: "8589934592",
+          message: catalogs[lang]["forms.resources.diskRange"].replace(
+            "{max}",
+            format.format(MAX_DISK_GIB),
+          ),
+        },
+      ] as const;
+      for (const field of fields) {
+        const input = within(dialog).getByLabelText<HTMLInputElement>(
+          field.label,
+        );
+        await act(async () => {
+          fireEvent.input(input, { target: { value: field.value } });
+        });
+      }
+      await act(async () => {
+        fireEvent.click(
+          within(dialog).getByRole("button", {
+            name: catalogs[lang]["common.create"],
+          }),
+        );
+      });
+      await settle(60);
+      for (const field of fields) {
+        expect(dialog.textContent).toContain(field.message);
+      }
+      expect(requests).toHaveLength(0);
+    },
+    3 * WAIT.timeout + TEST_SETUP_MS,
   );
 });
