@@ -27,6 +27,7 @@ import {
 } from "@delino/ownsand-protos/v1/device_pb";
 import { useMemo, useState } from "react";
 import { invalidateServices } from "../api.ts";
+import { useOpenerRemovalFocus } from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
@@ -223,6 +224,11 @@ export function EnrollmentTokensPage() {
   const revoke = useMutation(DeviceService.method.revokeEnrollmentToken, {
     onSuccess: refresh,
   });
+  // The Revoke button that opened the confirmation. When the list refresh of a
+  // revoke fails, a later refresh removes that button after the focus already
+  // returned to it, so the page heading takes the focus then.
+  const [revokeOpener, setRevokeOpener] = useState<HTMLElement | null>(null);
+  const openerRemovalFocus = useOpenerRemovalFocus(organizationId);
   const [creating, setCreating] = useState(false);
   const [ttl, setTtl] = useState(DEFAULT_TTL_HOURS);
   const [token, setToken] = useState<string>();
@@ -386,7 +392,10 @@ export function EnrollmentTokensPage() {
                                     prefix: t.tokenPrefix,
                                   })
                             }
-                            onClick={() => setRevoking(t)}
+                            onClick={(event) => {
+                              setRevokeOpener(event.currentTarget);
+                              setRevoking(t);
+                            }}
                           >
                             {i18n.t("enrollmentTokens.revoke")}
                           </Button>
@@ -409,7 +418,8 @@ export function EnrollmentTokensPage() {
         })}
         description={t("enrollmentTokens.revokeDialog.description")}
         confirmLabel={t("enrollmentTokens.revokeDialog.confirm")}
-        onConfirm={async () => {
+        onClosed={openerRemovalFocus.closed}
+        onConfirm={async (opening) => {
           if (!revoking) return false;
           // A list response can update the cache before this handler re-renders.
           // A terminal error, an inactive token or a complete list that omits
@@ -434,6 +444,9 @@ export function EnrollmentTokensPage() {
             organizationId,
             enrollmentTokenId: revoking.enrollmentTokenId,
           });
+          // A request of a dismissed opening leaves the focus where the SDK
+          // returned it.
+          if (opening.isCurrent()) openerRemovalFocus.watch(revokeOpener);
           toast.success(latestT("enrollmentTokens.revoked"));
         }}
       />
