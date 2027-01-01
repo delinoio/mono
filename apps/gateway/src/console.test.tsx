@@ -114,6 +114,47 @@ test("a model without known context capacity stays unknown in the list and edito
   ).toBe("");
 });
 
+test("editing a model context keeps a stored feature name that ends with a comma", async () => {
+  const calls = mockGateway({
+    "model.review": [],
+    "model.list": [
+      {
+        Provider: "manual",
+        ID: "comma-model",
+        Context: 4096,
+        Features: ["audio,", "text"],
+        Stale: false,
+      },
+    ],
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+
+  fireEvent.click(within(screen.getByRole("navigation")).getByText("Models"));
+  await screen.findByText("comma-model");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Edit comma-model from manual" }),
+  );
+  expect(
+    (screen.getByLabelText(/Features, comma-separated/) as HTMLInputElement)
+      .value,
+  ).toBe("audio,, text");
+  fireEvent.change(screen.getByLabelText(/Context limit/), {
+    target: { value: "8192" },
+  });
+  fireEvent.submit(screen.getByLabelText(/Context limit/).closest("form")!);
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  await expect
+    .poll(() =>
+      calls
+        .filter(({ action }) => action === "model.set")
+        .map(({ input }) => input),
+    )
+    .toEqual([{ Provider: "manual", ID: "comma-model", Context: 8192 }]);
+});
+
 test("local sign-in modes, password visibility toggle, and sign-out clear the tab session", async () => {
   const calls = mockGateway();
   render(<Console />);
