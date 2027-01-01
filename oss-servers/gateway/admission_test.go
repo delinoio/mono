@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/oss-servers/gateway/guard"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/keys"
 	"github.com/delinoio/mono/oss-servers/gateway/store"
@@ -70,6 +71,161 @@ func assertNoAdmission(t *testing.T, g *gateway) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAdmissionGuardRechecksPolicyAfterInspection(t *testing.T) {
+	t.Parallel()
+	p := newAccountPool(t, "upstream")
+	mask := guard.Rule{ID: "mask-greeting", Pattern: "hi", Action: guard.Mask}
+	block := guard.Rule{ID: "block-greeting", Pattern: "hi", Action: guard.Block}
+	p.configure(t, "policy.set", policy{Guard: guard.Policy{Rules: []guard.Rule{mask}}})
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	inspections := 0
+	p.g.beforeRequestInspection = func() {
+		inspections++
+		if inspections == 1 {
+			close(entered)
+			<-release
+		}
+	}
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- completion(t.Context(), p.g, p.token) }()
+	released := false
+	defer func() {
+		if !released {
+			close(release)
+			<-done
+		}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("request did not start inspection")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	update := func(action string, input any) {
+		t.Helper()
+		raw, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.g.db.Update(ctx, func(s *state) error {
+			_, err := p.g.configure(s, p.person.Actor, p.person.Workspace, action, raw, time.Now())
+			return err
+		}); err != nil {
+			t.Fatalf("%s during inspection: %v", action, err)
+		}
+	}
+	update("provider.set", map[string]any{"Name": "unrelated", "Mock": true})
+	update("policy.set", policy{Guard: guard.Policy{Rules: []guard.Rule{mask, block}}})
+	close(release)
+	released = true
+	w := <-done
+	if w.Code != http.StatusForbidden || w.Header().Get("X-Delino-Gateway-Code") != "permission_denied" {
+		t.Fatalf("response after policy change: %d %s", w.Code, w.Body)
+	}
+	p.mu.Lock()
+	attempts := len(p.attempts)
+	p.mu.Unlock()
+	if inspections != 2 || attempts != 0 {
+		t.Fatalf("inspected %d times, dispatched %d times", inspections, attempts)
+	}
+	if err := p.g.db.View(t.Context(), func(s *state) error {
+		trace := s.Requests[w.Header().Get("X-Request-ID")]
+		want := []guard.Event{{Rule: block.ID, Outcome: "blocked"}}
+		if trace == nil || trace.Status != "denied" || len(trace.Attempts) != 0 || !reflect.DeepEqual(trace.Events, want) {
+			t.Errorf("unexpected denial trace: %+v", trace)
+		}
+		if len(s.Ledger.Active) != 0 || len(s.Privacy.Claims) != 0 {
+			t.Error("blocked request left a reservation or claim")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAdmissionGuardFallback(t *testing.T) {
+	t.Parallel()
+	t.Run("reuse mask", func(t *testing.T) {
+		testAdmissionGuardFallback(t, false, http.StatusOK, 1, []string{"first", "second"})
+	})
+	t.Run("enforce new block", func(t *testing.T) {
+		testAdmissionGuardFallback(t, true, http.StatusInternalServerError, 2, []string{"first"})
+	})
+}
+
+func testAdmissionGuardFallback(t *testing.T, blockFallback bool, status, inspectionCount int, wantModels []string) {
+	t.Helper()
+	g, person, token := operationTestDB(t)
+	models := make(chan string, 2)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model    string
+			Messages []struct{ Content string }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if len(body.Messages) != 1 || body.Messages[0].Content != "[REDACTED]" {
+			t.Errorf("unexpected provider messages: %+v", body.Messages)
+		}
+		select {
+		case models <- body.Model:
+		default:
+			t.Errorf("unexpected provider attempt to %q", body.Model)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if body.Model == "first" {
+			if blockFallback {
+				if err := g.db.Update(r.Context(), func(s *state) error {
+					_, err := g.configure(s, person.Actor, person.Workspace, "policy.set", []byte(`{"Guard":{"Rules":[{"ID":"block-greeting","Pattern":"hi","Action":"block"}]}}`), time.Now())
+					return err
+				}); err != nil {
+					t.Errorf("install fallback block rule: %v", err)
+				}
+			}
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = io.WriteString(w, okBody)
+	}))
+	t.Cleanup(up.Close)
+	if err := g.db.Update(t.Context(), func(s *state) error {
+		for _, input := range []struct{ action, raw string }{
+			{"provider.set", `{"Name":"upstream","BaseURL":"` + up.URL + `"}`},
+			{"alias.set", `{"Name":"coding","Routes":[{"Provider":"upstream","Model":"first","Context":2048,"InputUSD":"0.000001","OutputUSD":"0.000001"},{"Provider":"upstream","Model":"second","Context":2048,"Priority":1,"InputUSD":"0.000001","OutputUSD":"0.000001"}]}`},
+			{"policy.set", `{"Guard":{"Rules":[{"ID":"mask-greeting","Pattern":"hi","Action":"mask"}]}}`},
+		} {
+			if _, err := g.configure(s, person.Actor, person.Workspace, input.action, []byte(input.raw), time.Now()); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inspections := 0
+	g.beforeRequestInspection = func() { inspections++ }
+	w := completion(t.Context(), g, token)
+	if w.Code != status {
+		t.Fatalf("fallback response: %d %s", w.Code, w.Body)
+	}
+	if len(models) != len(wantModels) {
+		t.Fatalf("dispatched %d times, want %d", len(models), len(wantModels))
+	}
+	for _, want := range wantModels {
+		if got := <-models; got != want {
+			t.Errorf("dispatched to %q, want %q", got, want)
+		}
+	}
+	if inspections != inspectionCount {
+		t.Fatalf("inspected %d times, want %d", inspections, inspectionCount)
 	}
 }
 

@@ -46,6 +46,8 @@ type gateway struct {
 	playgroundInfer http.HandlerFunc
 	allowInference  func(context.Context, string) (bool, error)
 	recordInference InferenceRecorder
+	// beforeRequestInspection is used by tests to pause request inspection.
+	beforeRequestInspection func()
 	// drain ends when the server starts to shut down. It is nil outside serve.
 	drain                   context.Context
 	billing                 []billingSource

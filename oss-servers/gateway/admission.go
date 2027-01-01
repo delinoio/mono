@@ -5,6 +5,7 @@ package gateway
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -35,7 +36,26 @@ type call struct {
 	failures        []native.Result
 	retention       privacy.Request
 	tags            map[string]string
+	inspection      *requestInspection
 }
+
+type requestInspectionKey struct {
+	body, policies [sha256.Size]byte
+	audioOutput    bool
+}
+
+type requestInspection struct {
+	key    requestInspectionKey
+	body   []byte
+	events []guard.Event
+	err    error
+}
+
+// requestInspectionNeeded ends the transaction before inspecting the request.
+type requestInspectionNeeded struct{ key requestInspectionKey }
+
+func (requestInspectionNeeded) Error() string { return "request needs guard inspection" }
+
 type dispatch struct {
 	events     []guard.Event
 	access     keys.Access
@@ -80,6 +100,47 @@ func (g *gateway) authorize(s *state, r *http.Request, now time.Time) (keys.Acce
 var errCheckBilling = errors.New("hosted inference requires billing authorization")
 
 func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatch, error) {
+	// Admission always inspects the original body. Fingerprint it outside the
+	// transaction and only for calls that have guard policies to apply.
+	var bodyDigest [sha256.Size]byte
+	if op.inspection != nil {
+		bodyDigest = sha256.Sum256(op.original.Body)
+	}
+	for {
+		d, err := g.admitAttempt(ctx, r, op, bodyDigest)
+		var needed requestInspectionNeeded
+		if !errors.As(err, &needed) {
+			return d, err
+		}
+		if op.inspection == nil {
+			bodyDigest = sha256.Sum256(op.original.Body)
+		}
+		needed.key.body = bodyDigest
+		op.inspection = nil
+		if err := g.inspectRequest(ctx, op, needed.key, d.decision.Guards); err != nil {
+			return d, err
+		}
+	}
+}
+
+func (g *gateway) inspectRequest(ctx context.Context, op *call, key requestInspectionKey, policies []guard.Policy) error {
+	ctx, cancel := context.WithDeadline(ctx, op.deadline)
+	defer cancel()
+	if g.beforeRequestInspection != nil {
+		g.beforeRequestInspection()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	body, events, err := guardRequest(op.original, policies)
+	if stopped := ctx.Err(); stopped != nil {
+		return stopped
+	}
+	op.inspection = &requestInspection{key: key, body: body, events: events, err: err}
+	return nil
+}
+
+func (g *gateway) admitAttempt(ctx context.Context, r *http.Request, op *call, bodyDigest [sha256.Size]byte) (dispatch, error) {
 	var d dispatch
 	err := g.db.Update(ctx, func(s *state) error {
 		now := time.Now().UTC()
@@ -140,9 +201,18 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 				return errDenied
 			}
 			if len(q.Body) > 0 {
-				q.Body, d.events, err = guardRequest(q, dec.Guards)
+				policies, err := json.Marshal(dec.Guards)
 				if err != nil {
 					return err
+				}
+				key := requestInspectionKey{body: bodyDigest, policies: sha256.Sum256(policies), audioOutput: q.AudioOutput}
+				inspection := op.inspection
+				if inspection == nil || inspection.key != key {
+					return requestInspectionNeeded{key: key}
+				}
+				q.Body, d.events = inspection.body, inspection.events
+				if inspection.err != nil {
+					return inspection.err
 				}
 				input := d.resource.Input
 				d.resource, err = s.Resources.Prepare(d.grant, q.Method, q.Path, q.Query, q.Body, now)
@@ -150,7 +220,6 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 					return err
 				}
 				d.resource.Input = input
-
 			}
 		}
 		d.request = q
