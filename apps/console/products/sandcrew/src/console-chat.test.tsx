@@ -653,6 +653,112 @@ describe("chat view", () => {
     expect(within(tool).getByText("Pending")).toBeTruthy();
   });
 
+  test("falls back to the supplied name when a resource link title is blank", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const session = create(SessionSchema, {
+      sessionId: MOCK_IDS.activeSession,
+      organizationId: ACME,
+      ownerUserId: MOCK_USER,
+      label: "Resource link labels",
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      state: SessionState.WAITING_FOR_INPUT,
+      permissionMode: PermissionMode.ASK,
+    });
+    const events = [
+      create(TranscriptEventSchema, {
+        sequence: 1n,
+        event: {
+          case: "toolCall",
+          value: {
+            toolCallId: "tool-resource-labels",
+            title: "Read linked resources",
+            kind: ToolKind.FETCH,
+            status: ToolCallStatus.COMPLETED,
+            content: [
+              {
+                uri: "http://localhost:3000/empty-title",
+                name: "empty-title.txt",
+                title: "",
+              },
+              {
+                uri: "http://localhost:3000/blank-title",
+                name: "blank-title.txt",
+                title: "   ",
+              },
+              {
+                uri: "http://localhost:3000/visible-title",
+                name: "visible-title.txt",
+                title: "Visible title",
+              },
+            ].map((value) => ({
+              content: {
+                case: "block" as const,
+                value: { block: { case: "resourceLink" as const, value } },
+              },
+            })),
+          },
+        },
+      }),
+    ];
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "GetSession") {
+          return {
+            ...response,
+            message: { ...(response.message as object), session },
+          } as never;
+        }
+        if (method.name === "ListSessionEvents") {
+          return {
+            ...response,
+            message: create(ListSessionEventsResponseSchema, {
+              events,
+              nextSequence: 0n,
+            }),
+          } as never;
+        }
+        return response;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        // A silent watch stream that caught up and sends no further events.
+        return {
+          ...response,
+          message: (async function* () {
+            yield create(WatchSessionResponseSchema, {
+              event: { case: "caughtUp", value: {} },
+            });
+          })(),
+        } as never;
+      },
+    };
+    renderConsole(chatPath, { transport });
+    const tool = await screen.findByRole("article", {
+      name: "Tool call: Read linked resources",
+    });
+    fireEvent.click(
+      within(tool).getByRole("button", { name: "Input and output" }),
+    );
+    expect(
+      within(tool)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual(["empty-title.txt", "blank-title.txt", "Visible title"]);
+    for (const name of [
+      "empty-title.txt",
+      "blank-title.txt",
+      "Visible title",
+    ]) {
+      const link = within(tool).getByRole("link", { name });
+      link.focus();
+      expect(document.activeElement).toBe(link);
+    }
+  });
+
   test("heads the transcript so that message headings skip no level", async () => {
     renderConsole(chatPath);
     const transcript = await screen.findByRole("region", {
