@@ -199,8 +199,30 @@ index c56b3e6ecc52a7078c4708b6256398ff0c0a2e77..75cded7d790caf12bd1b841310cac3da
      ...options.open === void 0 ? {} : { open: options.open }
    }),
    api: (context) => {
+diff --git a/dist/components/number-input/number-input.js b/dist/components/number-input/number-input.js
+index 6edd8e6ff6e73c82ab71deda61aa6b6c607f61f1..b5e8fb30377162a700fc71a9d4ad68738cb169b2 100644
+--- a/dist/components/number-input/number-input.js
++++ b/dist/components/number-input/number-input.js
+@@ -170,8 +170,15 @@
+         const input = el;
+         api.internal.readPlatform();
+         const write = () => {
+-          if (input.value !== store.get().text) {
+-            input.value = store.get().text;
++          const state = store.get();
++          // Workaround: the stored text keeps a typed draft outside the bounds
++          // while the stored value stays at the last accepted number. While the
++          // input is disabled, show the stored value instead, and restore the
++          // draft when it is enabled again. Remove when the SDK shows the
++          // controlled value of a disabled number input itself.
++          const text = isDisabled(state) ? display(state.value, state) : state.text;
++          if (input.value !== text) {
++            input.value = text;
+           }
+         };
+         write();
 diff --git a/dist/components/number-input/number-input-api.js b/dist/components/number-input/number-input-api.js
-index 7beec62bbba9d9a9a9c296d9fc140eb5d2640956..9744d14638c791082fea102e7e883094fb29a941 100644
+index 7beec62bbba9d9a9a9c296d9fc140eb5d2640956..c9801578ce9cbc50eef8677df2d1906d2469d0d5 100644
 --- a/dist/components/number-input/number-input-api.js
 +++ b/dist/components/number-input/number-input-api.js
 @@ -73,10 +73,16 @@ function canStep(state, direction, step = state.step) {
@@ -222,6 +244,49 @@ index 7beec62bbba9d9a9a9c296d9fc140eb5d2640956..9744d14638c791082fea102e7e883094
  }
  function stepSize(event) {
    return event.shiftKey ? "large" : event.altKey ? "small" : "step";
+@@ -393,6 +399,17 @@
+     }
+     const next = { ...state, ...synced };
+     const typed = next.text.trim() === "" ? null : parseNumber(next.text, localeOf(next), next.format);
++    // Workaround: a disabled input shows the controlled value instead of its
++    // kept draft (see `write` in number-input.js). Keep a draft across a
++    // disabled transition and while disabled, instead of replacing it with the
++    // controlled value. Remove with the disabled display workaround.
++    if (
++      !sameValue(typed, next.value) &&
++      (isDisabled(next) || isDisabled(state)) &&
++      state.text !== display(state.value, state)
++    ) {
++      return;
++    }
+     if (!sameValue(typed, next.value)) {
+       return { text: display(next.value, next) };
+     }
+@@ -401,8 +418,9 @@
+   let shownState = store.get();
+   let shownFormat = formatKey(shownState);
+   store.subscribe(() => {
++    const previous = shownState;
+     const state = store.get();
+-    const settingsChanged = state.format !== shownState.format || localeOf(state) !== localeOf(shownState) || state.step !== shownState.step;
++    const settingsChanged = state.format !== previous.format || localeOf(state) !== localeOf(previous) || state.step !== previous.step;
+     shownState = state;
+     const format = settingsChanged ? formatKey(state) : shownFormat;
+     if (format !== shownFormat) {
+@@ -417,6 +435,13 @@
+     shown = state.value;
+     const typed = state.text.trim() === "" ? null : parseNumber(state.text, localeOf(state), state.format);
+     if (!sameValue(typed, state.value)) {
++      // Workaround: a disabled input shows the controlled value instead of its
++      // kept draft (see `write` in number-input.js). Keep a typed draft across a
++      // disabled transition and while disabled, instead of replacing it with
++      // the controlled value. Remove with the disabled display workaround.
++      if ((isDisabled(state) || isDisabled(previous)) && state.text !== display(previous.value, previous)) {
++        return;
++      }
+       store.set({ text: display(state.value, state) });
+     }
+   });
 diff --git a/dist/components/popover/popover.js b/dist/components/popover/popover.js
 index 2006e2268a033e10935d0b6282b31dcdb3bfdaf0..5f3941b54b51fc767f0cc5708ca3036fc29af357 100644
 --- a/dist/components/popover/popover.js

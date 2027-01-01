@@ -1319,6 +1319,64 @@ const savedWorkflow = (workflowId: string, name: string) =>
     eventName: "release",
   });
 
+test("follows a newer workflow revision after the owner restores the original goal", async () => {
+  let head = savedWorkflow("one", "Original");
+  let memory = { workflowId: "one", revision: 1, markdown: "Notes" };
+  const saves: Workflow[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    listMemory: () => ({ memories: [memory] }),
+    saveMemory: ({ markdown }) => {
+      memory = { ...memory, revision: 2, markdown };
+      return { memory };
+    },
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      saves.push(workflow);
+      if (workflow.revision !== head.revision)
+        throw new ConnectError("workflow changed", Code.Aborted);
+      head = create(WorkflowSchema, { ...workflow, revision: 3 });
+      return { workflow: head };
+    },
+  });
+  await screen.findByRole("heading", { name: "Original" });
+  tab(messages.edit);
+  const originalGoal = field(messages.goal);
+  enter(messages.goal, originalGoal + "!");
+  enter(messages.goal, originalGoal);
+
+  // Another tab saves a new workflow revision. Saving memory refreshes the list.
+  head = create(WorkflowSchema, {
+    ...head,
+    name: "Renamed",
+    source: "Updated goal",
+    revision: 2,
+  });
+  tab(messages.memory);
+  await screen.findByDisplayValue("Notes");
+  enter("Markdown", "Updated notes");
+  tab(messages.save);
+  await screen.findByRole("heading", { name: "Renamed" });
+  tab(messages.edit);
+  expect(field(messages.name)).toBe("Renamed");
+  expect(field(messages.goal)).toBe("Updated goal");
+
+  enter(messages.goal, "Next goal");
+  tab(messages.save);
+  await screen.findByRole("button", { name: messages.runs, pressed: true });
+  expect(saves).toEqual([
+    expect.objectContaining({
+      name: "Renamed",
+      source: "Next goal",
+      revision: 2,
+    }),
+  ]);
+});
+
 test("keeps the drafts of one workflow across views and never gives them to another", async () => {
   let memory = { revision: 1, markdown: "Notes" };
   mount(<Workflows organizationId="studio" />, {

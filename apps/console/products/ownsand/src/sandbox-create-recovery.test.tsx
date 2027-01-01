@@ -131,6 +131,16 @@ function typeLabels(dialog: ReturnType<typeof within>, value: string) {
   });
 }
 
+function typeNumber(
+  dialog: ReturnType<typeof within>,
+  label: string,
+  value: string,
+) {
+  return act(async () => {
+    fireEvent.input(dialog.getByLabelText(label), { target: { value } });
+  });
+}
+
 /** Submits a create for `team` and dismisses the dialog while it is pending. */
 async function submitAndDismiss(team: string) {
   const dialog = await openForm();
@@ -229,6 +239,51 @@ describe("create sandbox recovery after dismissal", () => {
     expect(api.sandboxIds).toEqual([api.sandboxIds[0], api.sandboxIds[0]]);
     expect(await api.reserved("recover")).toHaveLength(1);
     expect(window.location.pathname).toBe(`${SANDBOXES}/${api.sandboxIds[0]}`);
+  });
+
+  test("shows the saved resources while reviewing over invalid draft values", async () => {
+    const api = holdCreateReplies();
+    renderConsole(SANDBOXES, { transport: api.transport });
+    await submitAndDismiss("resources");
+    await end(api.replies[0], lost());
+
+    const dialog = await openForm();
+    await typeNumber(dialog, "vCPUs", "0");
+    await typeNumber(dialog, "Memory (MiB)", "-1");
+    await typeNumber(dialog, "Maximum TTL (hours)", "999");
+
+    await click(dialog, "Review earlier request");
+    const vcpus = dialog.getByLabelText<HTMLInputElement>("vCPUs");
+    const memory = dialog.getByLabelText<HTMLInputElement>("Memory (MiB)");
+    const maxTtl = dialog.getByLabelText<HTMLInputElement>(
+      "Maximum TTL (hours)",
+    );
+    expect([vcpus.value, memory.value, maxTtl.value]).toEqual([
+      "2",
+      "4,096",
+      "24",
+    ]);
+    expect([vcpus.disabled, memory.disabled, maxTtl.disabled]).toEqual([
+      true,
+      true,
+      true,
+    ]);
+
+    await click(dialog, "Back to draft");
+    expect([vcpus.value, memory.value, maxTtl.value]).toEqual([
+      "0",
+      "-1",
+      "999",
+    ]);
+    await click(dialog, "Review earlier request");
+    await click(dialog, "Retry original request");
+    await settle();
+    await end(api.replies[1]);
+    expect(api.requests).toEqual([api.requests[0], api.requests[0]]);
+    const resources = api.requests[0]!.resources;
+    expect(resources?.vcpuCount).toBe(2);
+    expect(resources?.memoryMib).toBe(4096n);
+    expect(api.requests[0]!.maxTtl?.seconds).toBe(24n * 3600n);
   });
 
   test("returns from the reviewed request to the intact draft", async () => {

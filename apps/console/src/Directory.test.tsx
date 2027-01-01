@@ -3441,6 +3441,52 @@ test("localizes the document title for the active section", async () => {
   expect(document.title).toBe(`${ko.members} · Delino Console`);
 });
 
+test("formats the member count for the selected language", async () => {
+  const roster = Array.from({ length: 1_001 }, (_, index) =>
+    index === 0
+      ? owner
+      : {
+          membershipId: `member-${index}`,
+          userId: `user-${index}`,
+          role: OrganizationRole.MEMBER,
+        },
+  );
+  const reads: string[] = [];
+  mount(
+    "/orgs/studio/settings/members",
+    {
+      listOrganizationMembers: ({ pageToken }) => {
+        reads.push(pageToken);
+        const start = Number(pageToken || 0);
+        const end = start + 200;
+        return {
+          members: roster.slice(start, end),
+          nextPageToken: end < roster.length ? String(end) : "",
+        };
+      },
+    },
+    undefined,
+    { lang: "de", messages: de },
+  );
+  await screen.findByRole("heading", {
+    name: "Organisationsmitglieder (1.001)",
+  });
+  expect(reads).toHaveLength(6);
+  expect(screen.getByText("user-1000")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("combobox", { name: de.language }));
+  fireEvent.click(await screen.findByRole("option", { name: "English" }));
+  await screen.findByRole("heading", {
+    name: "Organization members (1,001)",
+  });
+
+  fireEvent.click(screen.getByRole("combobox", { name: messages.language }));
+  fireEvent.click(await screen.findByRole("option", { name: "Deutsch" }));
+  await screen.findByRole("heading", {
+    name: "Organisationsmitglieder (1.001)",
+  });
+});
+
 test("sets the document title on the invitation and access-denied pages", async () => {
   document.title = "Delino Console";
   mount(`/invite/${invitationId}`);

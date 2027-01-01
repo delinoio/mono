@@ -25,6 +25,7 @@ import {
   NOT_CONFIGURED,
   useAuth,
 } from "./auth.tsx";
+import { LanguageSelectionProvider } from "./components/language-select.tsx";
 import { Page } from "./components/shell.tsx";
 import {
   Loading,
@@ -131,7 +132,9 @@ export function Accounts({
         <CheckoutProvider checkout={checkout}>
           <RouterProvider onNavigate={clearInvitationOnLeave}>
             <Toasts />
-            <Routes config={config} />
+            <LanguageSelectionProvider>
+              <Routes config={config} />
+            </LanguageSelectionProvider>
           </RouterProvider>
         </CheckoutProvider>
       </LogtoAccountProvider>
