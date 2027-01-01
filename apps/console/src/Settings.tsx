@@ -754,9 +754,10 @@ export function Settings({
         actions={
           !membersAccessLost ? (
             <Button
+              pendingAnnouncement={t("loading")}
               onClick={() => {
                 focusMembersHeadingAfterRetry.current = true;
-                void members.refetch();
+                return members.refetch();
               }}
             >
               {t("retry")}
@@ -1236,9 +1237,10 @@ export function Settings({
           role="alert"
           actions={
             <Button
+              pendingAnnouncement={t("loading")}
               onClick={() => {
                 focusMembersHeadingAfterRetry.current = true;
-                void members.refetch();
+                return members.refetch();
               }}
             >
               {t("retry")}
@@ -1408,7 +1410,10 @@ export function Settings({
               variant={BannerVariant.Danger}
               role="alert"
               actions={
-                <Button onClick={() => void invitations.refetch()}>
+                <Button
+                  pendingAnnouncement={t("loading")}
+                  onClick={() => invitations.refetch()}
+                >
                   {t("retry")}
                 </Button>
               }

@@ -212,10 +212,17 @@ test.each(languages)(
       expect(within(list).getByText(label)).toBeTruthy();
     }
 
-    const signOutButtons = within(list).getAllByRole("button", {
-      name: catalog["account.sessions.signOut"],
-    });
-    fireEvent.click(signOutButtons[signOutButtons.length - 1]);
+    const signOutButtons = labels.map((label) =>
+      within(list).getByRole("button", {
+        name: `${catalog["account.sessions.signOut"]} ${label}`,
+      }),
+    );
+    expect(
+      within(list).queryByRole("button", {
+        name: catalog["account.sessions.signOut"],
+      }),
+    ).toBeNull();
+    fireEvent.click(signOutButtons[signOutButtons.length - 1]!);
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog.textContent).toContain(
       catalog["account.sessions.revokeTitle"].replace(

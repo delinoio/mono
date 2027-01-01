@@ -58,7 +58,7 @@ const simulate = (name: string) =>
       screen
         .getByRole("list", { name: `Routes for ${name}` })
         .closest("article") as HTMLElement,
-    ).getByRole("button", { name: "Simulate" }),
+    ).getByRole("button", { name: `Simulate ${name}` }),
   );
 const enter = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });

@@ -132,6 +132,7 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     create.error !== undefined && create.variables?.vendor === vendor
       ? create.error
       : undefined;
+  const pending = create.isPending;
 
   const selectable = (profiles.data ?? []).filter(
     (p) => p.allowed && p.selectable,
@@ -141,6 +142,13 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
       ? selectable[0]
       : selectable.find((p) => p.runnerProfileId === explicitProfileId);
   const formOpen = selectable.length > 0;
+  // The picker error can be offscreen when a refresh removes the chosen
+  // profile while the user types. Announce the blocking change in a live
+  // region that is present before it happens, without moving focus.
+  const chosenProfileUnavailable =
+    formOpen &&
+    explicitProfileId !== undefined &&
+    selectedProfile === undefined;
   // Focus after the shell's layout effect moves focus to the page heading for
   // an in-console navigation. With cached profiles the form mounts in that
   // same commit, so focusing during commit would still see the activated
@@ -366,6 +374,16 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
               onSubmit={submit}
               noValidate
             >
+              <div
+                className="dui-sr-only"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              >
+                {chosenProfileUnavailable ? (
+                  <span>{t("newSession.announce.runnerProfile")}</span>
+                ) : null}
+              </div>
               <section className="section form-card">
                 <Textarea
                   ref={firstMessageRef}
@@ -610,17 +628,28 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
               {incompleteReplyVendor === vendor ? (
                 <IncompleteSessionReplyNotice />
               ) : null}
+              <div
+                className="dui-sr-only"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+              >
+                {pending ? t("newSession.starting") : null}
+              </div>
               <div className="form-actions">
                 <Button
                   type="submit"
                   disabled={
-                    create.isPending ||
+                    pending ||
                     restoring ||
                     !hasCredential ||
                     selectedProfile === undefined
                   }
+                  focusableWhenDisabled={pending}
+                  aria-busy={pending ? "true" : undefined}
+                  data-pending={pending ? "" : undefined}
                 >
-                  {t("newSession.start")}
+                  {pending ? t("newSession.starting") : t("newSession.start")}
                 </Button>
               </div>
             </form>

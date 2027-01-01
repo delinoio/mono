@@ -27,18 +27,18 @@ const COLOR_TYPE_RGB = 2;
 const COLOR_TYPE_RGBA = 6;
 
 /** The iOS marketing icon is the 1024x1024 `ios-marketing` entry of the asset catalog. */
-export const IOS_MARKETING_ICON = "AppIcon-512@2x.png";
+const IOS_MARKETING_ICON = "AppIcon-512@2x.png";
 
-export const IOS_ICON_SOURCE = join("icons", "ios");
-export const IOS_ICON_TARGET = join(
+const IOS_ICON_SOURCE = join("icons", "ios");
+const IOS_ICON_TARGET = join(
   "gen",
   "apple",
   "Assets.xcassets",
   "AppIcon.appiconset",
 );
 /** The host project directory that `tauri <platform> init` creates, below `src-tauri/`. */
-export const IOS_HOST = join("gen", "apple");
-export const ANDROID_HOST = join("gen", "android");
+const IOS_HOST = join("gen", "apple");
+const ANDROID_HOST = join("gen", "android");
 /**
  * Set to `1` to install the tracked icons into a host project that existed
  * before this `init` run, for example one generated before the wrapper applied
@@ -53,15 +53,8 @@ const ANDROID_DENSITY_ICONS = [
   "ic_launcher_foreground.png",
   "ic_launcher_round.png",
 ];
-export const ANDROID_ICON_SOURCE = join("icons", "android");
-export const ANDROID_ICON_TARGET = join(
-  "gen",
-  "android",
-  "app",
-  "src",
-  "main",
-  "res",
-);
+const ANDROID_ICON_SOURCE = join("icons", "android");
+const ANDROID_ICON_TARGET = join("gen", "android", "app", "src", "main", "res");
 
 function readChunks(png) {
   if (
@@ -267,7 +260,7 @@ export function encodeRgbaPng(width, height, rgba) {
  * Apple rejects a marketing icon that carries one. Returns whether the file
  * existed.
  */
-export function flattenIosMarketingIcon(directory) {
+function flattenIosMarketingIcon(directory) {
   const path = join(directory, IOS_MARKETING_ICON);
   if (!existsSync(path)) return false;
   const png = readFileSync(path);

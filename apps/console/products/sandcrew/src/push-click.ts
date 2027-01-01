@@ -113,6 +113,36 @@ function probeTab(
 }
 
 /**
+ * Focuses one tab and resolves whether the focus succeeded within `timeoutMs`.
+ * A rejected focus and a focus that never settles are both failed attempts, so
+ * the caller can continue with another tab. The focus promise stays observed
+ * after a timeout, so a later rejection is not unhandled.
+ */
+function focusTab(
+  client: ClickWindowClient,
+  timeoutMs: number,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    function finish(focused: boolean) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(focused);
+    }
+    try {
+      void client.focus().then(
+        () => finish(true),
+        () => finish(false),
+      );
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+/**
  * Claims one tab for the chat in two steps, so that the worker never moves on
  * to another tab after the first one may have navigated.
  *
@@ -182,8 +212,9 @@ function commitToTab(port: MessagePort, timeoutMs: number): Promise<boolean> {
  *    `timeoutMs`, so silent tabs delay the fallback window by at most that
  *    budget, however many tabs there are.
  * 2. Selection: the worker takes the ready tabs in the order they answered. It
- *    focuses the tab; a `focus()` call that rejects is a failed attempt. Then it
- *    sends `commit`, and the tab answers `claimed` without navigating. A tab
+ *    focuses the tab; a `focus()` call that rejects or does not settle within
+ *    `timeoutMs` is a failed attempt. Then it sends `commit`, and the tab
+ *    answers `claimed` without navigating. A tab
  *    that does not claim within `timeoutMs` (it closed after it answered ready)
  *    has not navigated, so it is a failed attempt and the worker continues with
  *    the next ready tab.
@@ -194,8 +225,10 @@ function commitToTab(port: MessagePort, timeoutMs: number): Promise<boolean> {
  *
  * Only a tab that declares `OPEN_CHAT_PROTOCOL` is ready.
  * The worker closes the channel of every tab that it did not choose, so those
- * tabs never receive `commit`. When no tab succeeds, one new window opens at
- * the URL; a rejection of `openWindow` (a browser denial) is not caught.
+ * tabs never receive `commit`. When the browser cannot enumerate its windows,
+ * no tab has claimed the notification and the worker continues with an empty
+ * tab list. When no tab succeeds, one new window opens at the URL; a rejection
+ * of `openWindow` (a browser denial) is not caught.
  */
 export async function openNotifiedChat(
   clients: ClickClients,
@@ -204,10 +237,17 @@ export async function openNotifiedChat(
   timeoutMs: number = OPEN_CHAT_ACK_TIMEOUT_MS,
 ): Promise<void> {
   const url = new URL(rawUrl, origin).href;
-  const windows = await clients.matchAll({
-    type: "window",
-    includeUncontrolled: true,
-  });
+  let windows: readonly ClickWindowClient[];
+  try {
+    windows = await clients.matchAll({
+      type: "window",
+      includeUncontrolled: true,
+    });
+  } catch {
+    // A browser can refuse to enumerate windows. No tab claimed the
+    // notification, so fall through to one new window at the chat URL.
+    windows = [];
+  }
   const probes = windows
     .filter((client) => new URL(client.url).origin === origin)
     .map((client) => ({ client, probe: probeTab(client, url, timeoutMs) }));
@@ -233,9 +273,7 @@ export async function openNotifiedChat(
         continue;
       }
       const { entry, tab } = next;
-      try {
-        await entry.client.focus();
-      } catch {
+      if (!(await focusTab(entry.client, timeoutMs))) {
         entry.probe.cancel();
         continue;
       }

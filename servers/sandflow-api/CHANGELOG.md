@@ -1,5 +1,18 @@
 # @servers/sandflow-api
 
+## 0.1.2
+
+### Patch Changes
+
+- d1b5980: Defer runs and scheduled starts for one minute when their membership or billing check fails. Continue processing other due work immediately.
+- 63aa8ae: Reject malformed `ADDR` and `METRICS_ADDR` values at startup before any service work starts.
+- 0f7d28d: Discard unknown fields from saved workflow definitions and defer undecodable stored definitions so one bad schedule cannot block other scheduled starts.
+- 62c58a4: Resolve a relative `TMPDIR`, `TMP` or `TEMP` against the invoking directory in the SandFlow API development launcher so its Go build and server use the same temporary directory.
+- 4a01e6f: Accept SandCrew transcript pages of up to 16 MiB so that agent and manager steps no longer pause on a valid page above 8 MiB.
+- e05e293: Skip scheduled SandFlow starts while an earlier run of the same workflow is unfinished. Existing paused or waiting runs block their workflow's schedule until they finish or are cancelled. Workflow responses include the last skip time and total skip count. The SandFlow guide explains how skips affect scheduled, manual, and event starts.
+- bb9e081: Log the failure stage and the selected run or workflow ID in `sandflow_worker_failed` events from the SandFlow worker, distinguishing timeouts, and forward the stage through the API log bridge.
+- 8d27f7e: Share PostgreSQL pool initialization between the server packages.
+
 ## 0.1.1
 
 ### Patch Changes

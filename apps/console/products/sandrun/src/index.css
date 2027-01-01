@@ -460,6 +460,19 @@ h2 {
   background: var(--dui-color-danger);
 }
 
+@media (forced-colors: active) {
+  .meter-track {
+    background: Canvas;
+    border: 1px solid CanvasText;
+  }
+
+  .meter-fill,
+  .meter-fill[data-high="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}
+
 /* Integration status summary cards & tab toolbar */
 
 .integration-summary-grid {
@@ -520,6 +533,13 @@ h2 {
   margin-bottom: 16px;
   max-width: 100%;
   overflow-x: auto;
+}
+
+/* The forced-colors focus outline reaches 4px past a segmented item: a 2px
+   ring with a 2px offset. Reserve 5px so subpixel layout rounding does not
+   clip the outline or indicator at either end of the strip. */
+.tabs-toolbar .dui-segmented-control {
+  padding: 5px;
 }
 
 /* Lists & cards */

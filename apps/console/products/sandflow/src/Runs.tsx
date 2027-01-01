@@ -32,7 +32,14 @@ import {
   useIsMutating,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import {
   DateTime,
@@ -118,13 +125,23 @@ function runLabels(runIds: string[]): Map<string, string> {
   return labels;
 }
 
+// Native option text collapses consecutive spaces. Show repeated internal
+// spaces in the event identifier as non-breaking spaces so the selected and
+// listed option text keeps the stored spacing; the start request still sends
+// the stored event name unchanged.
+function displayedEventName(name: string) {
+  return name.replace(/ {2,}/g, (spaces) => "\u00a0".repeat(spaces.length));
+}
+
 function formatRunOption(
   item: { status: Status; createdAt?: Timestamp },
   label: string,
   lang: string,
   t: (key: MessageKey) => string,
 ): string {
-  const parts = [t(statuses[item.status] ?? "unknown")];
+  // The closed narrow picker cuts the end of the option text, so show the
+  // distinguishing run suffix before the localized status and creation time.
+  const parts = [`…${label}`, t(statuses[item.status] ?? "unknown")];
   if (item.createdAt) {
     parts.push(
       timestampDate(item.createdAt).toLocaleString(lang, {
@@ -133,7 +150,6 @@ function formatRunOption(
       }),
     );
   }
-  parts.push(label);
   return parts.join(" · ");
 }
 
@@ -145,7 +161,42 @@ export function Runs({
   visible?: boolean;
 }) {
   const { t, lang } = useI18n();
-  const compact = useCompactViewport();
+  const pickerControl = useRef<HTMLSelectElement>(null);
+  const historyControl = useRef<HTMLElement>(null);
+  const selectorFocus = useRef<"picker" | "history" | null>(null);
+  // The breakpoint replaces the history list and compact picker, so read the
+  // active control before React removes it and restore the equivalent control
+  // after the layout switch. Focus in any other control stays untouched.
+  const compact = useCompactViewport(() => {
+    const active = document.activeElement;
+    if (active === pickerControl.current) {
+      selectorFocus.current = "history";
+    } else if (
+      active instanceof HTMLButtonElement &&
+      active.hasAttribute("title") &&
+      active.parentElement === historyControl.current
+    ) {
+      selectorFocus.current = "picker";
+    } else {
+      selectorFocus.current = null;
+    }
+  });
+  const previousCompact = useRef(compact);
+  useLayoutEffect(() => {
+    if (previousCompact.current === compact) return;
+    previousCompact.current = compact;
+    const target = selectorFocus.current;
+    selectorFocus.current = null;
+    const control =
+      target === "picker"
+        ? pickerControl.current
+        : target === "history"
+          ? (historyControl.current?.querySelector<HTMLButtonElement>(
+              'button[aria-current="true"]',
+            ) ?? null)
+          : null;
+    control?.focus({ preventScroll: true });
+  }, [compact]);
   const { workflowId, eventName } = workflow;
   const [selected, select] = useState<string>();
   // A delayed start keeps a run that the owner selected after it began.
@@ -201,6 +252,7 @@ export function Runs({
             <label className="grow">
               {t("runs")}
               <select
+                ref={pickerControl}
                 value={runId ?? ""}
                 onChange={(e) => choose(e.target.value)}
               >
@@ -227,7 +279,7 @@ export function Runs({
       <Problem error={list.error} />
       <div className={compact ? "history compact" : "history"}>
         {!compact && (
-          <aside className="choices">
+          <aside className="choices" ref={historyControl}>
             {items.map((item) => (
               <button
                 key={item.runId}
@@ -408,7 +460,9 @@ function Start({
               <option value="manual">{t("manual")}</option>
               {eventName && (
                 <option value="event">
-                  {t("eventOption", { name: eventName })}
+                  {t("eventOption", {
+                    name: displayedEventName(eventName),
+                  })}
                 </option>
               )}
             </select>
@@ -448,13 +502,114 @@ function requestId() {
   return ms.slice(0, 8) + "-" + ms.slice(8) + "-7" + random.slice(15);
 }
 
-type Send = (action: Action, stepId?: string, valueJson?: string) => void;
+type Send = (
+  action: Action,
+  stepId?: string,
+  valueJson?: string,
+  trigger?: HTMLElement | null,
+) => void;
+
+function visibleInDisclosures(element: HTMLElement) {
+  let node: HTMLElement = element;
+  while (node.parentElement) {
+    const parent = node.parentElement;
+    if (
+      parent instanceof HTMLDetailsElement &&
+      !parent.open &&
+      node.tagName !== "SUMMARY"
+    )
+      return false;
+    node = parent;
+  }
+  return true;
+}
+
+function focusIfAvailable(element: HTMLElement | null) {
+  if (!element) return false;
+  element.focus({ preventScroll: true });
+  if (document.activeElement !== element) return false;
+  element.scrollIntoView({ block: "nearest" });
+  return true;
+}
+
+function holdsFocus(element: Element | null) {
+  return (
+    element !== null &&
+    element !== document.body &&
+    element !== document.documentElement &&
+    element.isConnected
+  );
+}
+
+interface FocusedStepControl {
+  control: HTMLElement;
+  stepId: string;
+}
+
+// A background poll can remove a focused step control, for example the event
+// input when another client delivers the event and the step closes. The
+// browser then leaves focus on the page body. When no other element takes
+// focus in that commit, focus the surviving step summary.
+function useRemovedStepControlFocus(
+  timeline: { current: HTMLElement | null },
+  summaries: { current: Map<string, HTMLElement> },
+) {
+  const focused = useRef<FocusedStepControl | null>(null);
+  useLayoutEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      const section = timeline.current;
+      if (!(target instanceof HTMLElement) || !section?.contains(target)) {
+        focused.current = null;
+        return;
+      }
+      const article = target.closest<HTMLElement>("article.step[data-step-id]");
+      const stepId = article?.dataset.stepId;
+      focused.current = article && stepId ? { control: target, stepId } : null;
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      focused.current = null;
+    };
+  }, [timeline]);
+  useLayoutEffect(() => {
+    const current = focused.current;
+    if (current === null) return;
+    const active = document.activeElement;
+    if (current.control.isConnected) {
+      if (active === current.control) return;
+      if (holdsFocus(active)) {
+        focused.current = null;
+        return;
+      }
+      // A pending action disables its control and drops focus to the page
+      // body before the action effect restores it. Release the record after
+      // that effect had its turn when focus really left the control.
+      queueMicrotask(() => {
+        if (
+          focused.current === current &&
+          document.activeElement !== current.control
+        )
+          focused.current = null;
+      });
+      return;
+    }
+    focused.current = null;
+    if (holdsFocus(active)) return;
+    const summary = summaries.current.get(current.stepId) ?? null;
+    if (summary?.isConnected && visibleInDisclosures(summary))
+      focusIfAvailable(summary);
+  });
+}
+
 interface Controls {
   organizationId: string;
   send: Send;
   pending: boolean;
   status: Status;
   live: boolean;
+  registerSummary(stepId: string, summary: HTMLElement | null): void;
 }
 
 function stepAlertKey(step: Step) {
@@ -556,24 +711,64 @@ export function Timeline({
       await client.invalidateQueries();
     },
   });
+  const stepSummaries = useRef(new Map<string, HTMLElement>());
+  const registerSummary = useCallback(
+    (stepId: string, summary: HTMLElement | null) => {
+      if (summary) stepSummaries.current.set(stepId, summary);
+      else stepSummaries.current.delete(stepId);
+    },
+    [],
+  );
+  useRemovedStepControlFocus(timelineSection, stepSummaries);
+  const actionFocus = useRef<{
+    stepId: string;
+    trigger: HTMLElement | null;
+  } | null>(null);
   const actionErrorArea = useRef<HTMLDivElement>(null);
   const revealedActionError = useRef<Error>(null);
-  // An action control disables while its request is pending, so the browser
-  // drops focus to the body. On failure, focus the error and scroll only as
-  // far as needed, so a long timeline cannot hide the result off-screen.
+  const pending = action.isPending || sharedPending;
+  // A pending action disables its control, so the browser drops focus to the
+  // body. On failure, return focus to that control; when a successful action
+  // removes its controls, move focus to the completed step summary. A failed
+  // cancellation without a step keeps focusing the error and scrolling it
+  // into view.
   useEffect(() => {
+    if (!visible || pending) return;
+    const target = actionFocus.current;
+    if (target && (action.error || action.status === "success")) {
+      const trigger = target.trigger;
+      const control =
+        trigger?.isConnected &&
+        !(trigger instanceof HTMLButtonElement && trigger.disabled) &&
+        visibleInDisclosures(trigger)
+          ? trigger
+          : null;
+      const summary = stepSummaries.current.get(target.stepId) ?? null;
+      const focused =
+        focusIfAvailable(control) ||
+        focusIfAvailable(
+          summary?.isConnected && visibleInDisclosures(summary)
+            ? summary
+            : null,
+        ) ||
+        (!action.error && focusIfAvailable(timelineSection.current));
+      if (focused) {
+        actionFocus.current = null;
+        if (action.error) revealedActionError.current = action.error;
+        return;
+      }
+    }
     if (
-      !visible ||
       !action.error ||
       revealedActionError.current === action.error ||
       !actionErrorArea.current
     )
       return;
+    actionFocus.current = null;
     revealedActionError.current = action.error;
     actionErrorArea.current.focus({ preventScroll: true });
     actionErrorArea.current.scrollIntoView({ block: "nearest" });
-  }, [visible, action.error]);
-  const pending = action.isPending || sharedPending;
+  }, [visible, pending, action.error, action.status]);
   const run = query.data?.run;
   if (!run)
     return query.isPending ? (
@@ -581,9 +776,13 @@ export function Timeline({
     ) : (
       <Problem error={query.error} />
     );
-  const send: Send = (actionType, stepId, valueJson) => {
-    if (client.isMutating({ mutationKey: pendingKey, exact: true }) === 0)
+  const send: Send = (actionType, stepId, valueJson, trigger) => {
+    if (client.isMutating({ mutationKey: pendingKey, exact: true }) === 0) {
+      actionFocus.current = stepId
+        ? { stepId, trigger: trigger ?? null }
+        : null;
       action.mutate({ runId, action: actionType, stepId, valueJson });
+    }
   };
   const controls = {
     organizationId: run.organizationId,
@@ -591,6 +790,7 @@ export function Timeline({
     pending,
     status: run.status,
     live: visible && !terminal(run.status),
+    registerSummary,
   };
   const alerts = alertOwners(run);
   return (
@@ -772,7 +972,13 @@ function StepItem({
   const { t, lang } = useI18n();
   const { step, index, children } = node;
   const kind = kinds[step.kind] ?? "unknown";
-  const { send, pending, status } = controls;
+  const { send, pending, status, registerSummary } = controls;
+  const registerStepSummary = useCallback(
+    (element: HTMLElement | null) => {
+      registerSummary(step.stepId, element);
+    },
+    [registerSummary, step.stepId],
+  );
   const [input, setInput] = useState("");
   const summaryId = useId();
   const payloadId = useId();
@@ -786,9 +992,13 @@ function StepItem({
   const valid = !tooLarge && isJson(input);
   const invalidInput = Boolean(input) && !valid;
   return (
-    <article className="step" aria-labelledby={summaryId}>
+    <article
+      className="step"
+      aria-labelledby={summaryId}
+      data-step-id={step.stepId}
+    >
       <details open={waiting || step.status === Status.PAUSED}>
-        <summary id={summaryId}>
+        <summary id={summaryId} ref={registerStepSummary}>
           <span className="number">{index.toLocaleString(lang)}</span>
           <strong>{step.name}</strong>{" "}
           <small>{typeof kind === "string" ? t(kind) : kind.sdk}</small>{" "}
@@ -825,7 +1035,9 @@ function StepItem({
                 aria-labelledby={`${approveLabelId} ${summaryId}`}
                 aria-describedby={step.payloadJson ? payloadId : undefined}
                 disabled={pending}
-                onClick={() => send(Action.APPROVE, step.stepId)}
+                onClick={(e) =>
+                  send(Action.APPROVE, step.stepId, undefined, e.currentTarget)
+                }
               >
                 <span id={approveLabelId}>{t("approve")}</span>
               </Button>
@@ -834,7 +1046,9 @@ function StepItem({
                 aria-describedby={step.payloadJson ? payloadId : undefined}
                 variant={ButtonVariant.Secondary}
                 disabled={pending}
-                onClick={() => send(Action.REJECT, step.stepId)}
+                onClick={(e) =>
+                  send(Action.REJECT, step.stepId, undefined, e.currentTarget)
+                }
               >
                 <span id={rejectLabelId}>{t("reject")}</span>
               </Button>
@@ -862,7 +1076,9 @@ function StepItem({
                 </label>
                 <Button
                   disabled={pending || !valid}
-                  onClick={() => send(Action.EVENT, step.stepId, input)}
+                  onClick={(e) =>
+                    send(Action.EVENT, step.stepId, input, e.currentTarget)
+                  }
                 >
                   {t("send")}
                 </Button>
@@ -881,7 +1097,9 @@ function StepItem({
                   aria-labelledby={`${retryLabelId} ${summaryId}`}
                   aria-describedby={step.payloadJson ? payloadId : undefined}
                   disabled={pending}
-                  onClick={() => send(Action.RETRY, step.stepId)}
+                  onClick={(e) =>
+                    send(Action.RETRY, step.stepId, undefined, e.currentTarget)
+                  }
                 >
                   <span id={retryLabelId}>{t("retry")}</span>
                 </Button>
@@ -958,7 +1176,8 @@ function AttemptRow({
     <div className="attempt">
       <small>
         {t("attempt")} {index.toLocaleString(lang)}{" "}
-        {attempt.manual && t("manual")} · <DateTime value={attempt.startedAt} />
+        {attempt.manual && t("suppliedResult")} ·{" "}
+        <DateTime value={attempt.startedAt} />
         {duration !== undefined && (
           <>
             {" "}
@@ -1268,11 +1487,12 @@ function Resolve({ step, controls }: { step: Step; controls: Controls }) {
           <Button
             variant={ButtonVariant.Secondary}
             disabled={controls.pending || !!problem}
-            onClick={() =>
+            onClick={(e) =>
               controls.send(
                 Action.RESOLVE,
                 step.stepId,
                 JSON.stringify(JSON.parse(value)),
+                e.currentTarget,
               )
             }
           >

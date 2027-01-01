@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
+	"github.com/delinoio/mono/servers/internal/dbpool"
 	"github.com/delinoio/mono/servers/internal/migratelock"
 	"github.com/delinoio/mono/servers/internal/pgtx"
 )
@@ -23,12 +24,8 @@ var files embed.FS
 type DB struct{ Pool *pgxpool.Pool }
 
 func Open(ctx context.Context, url string) (*DB, error) {
-	pool, err := pgxpool.New(ctx, url)
+	pool, err := dbpool.Open(ctx, url)
 	if err != nil {
-		return nil, err
-	}
-	if err = pool.Ping(ctx); err != nil {
-		pool.Close()
 		return nil, err
 	}
 	return &DB{Pool: pool}, nil

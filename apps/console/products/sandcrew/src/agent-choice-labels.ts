@@ -14,6 +14,14 @@ export interface AdvertisedChoice {
 const renderedText = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /**
+ * The visible text of one advertised agent choice. A rendered name that is
+ * empty falls back to the rendered choice ID.
+ */
+export function agentChoiceLabel(choice: AdvertisedChoice): string {
+  return renderedText(choice.name) || renderedText(choice.id);
+}
+
+/**
  * The menu text of each advertised agent choice, by choice ID. A choice whose
  * rendered name another choice or reserved label shares gets its description
  * in parentheses, and then its ID, until no menu text is shared. A choice
@@ -25,9 +33,7 @@ export function agentChoiceLabels(
   reservedLabels: readonly string[] = [],
 ): Map<string, string> {
   const reserved = reservedLabels.map(renderedText);
-  let labels = choices.map(
-    ({ id, name }) => renderedText(name) || renderedText(id),
-  );
+  let labels = choices.map(agentChoiceLabel);
   for (let round = 0; round <= choices.length + reserved.length; round += 1) {
     const counts = new Map<string, number>();
     for (const label of [...labels, ...reserved]) {

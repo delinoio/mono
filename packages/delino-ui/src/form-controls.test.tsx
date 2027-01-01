@@ -2708,6 +2708,83 @@ describe("PasswordInput", () => {
       unmount();
     }
   });
+
+  test("keeps line breaks in a multiline field and toggles its mask", async () => {
+    const { container } = render(
+      <PasswordInput
+        label="Value"
+        description="Multiline value"
+        multiline
+        defaultValue={"first\nsecond"}
+        toggleLabel="Show value"
+      />,
+    );
+    await act(async () => {});
+
+    const textarea = screen.getByLabelText("Value") as HTMLTextAreaElement;
+    expect(textarea.tagName).toBe("TEXTAREA");
+    expect(textarea.value).toBe("first\nsecond");
+    expect(container.querySelector("input")).toBeNull();
+    expectInputReferencesDescription(
+      textarea,
+      container.querySelector(".dui-text-field-description"),
+    );
+    const root = container.querySelector(".dui-password-input-multiline");
+    expect(root?.hasAttribute("data-visible")).toBe(false);
+    const toggle = screen.getByRole("button", { name: "Show value" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => {
+      fireEvent.click(toggle);
+    });
+    expect(root?.hasAttribute("data-visible")).toBe(true);
+    expect(
+      screen
+        .getByRole("button", { name: "Show value" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Show value" }));
+    });
+    expect(root?.hasAttribute("data-visible")).toBe(false);
+  });
+
+  test("forwards caller DOM props and ref to the multiline wrapper", async () => {
+    const ref = createRef<HTMLDivElement>();
+    const onKeyDown = rs.fn();
+    const onPaste = rs.fn();
+    const { container } = render(
+      <PasswordInput
+        ref={ref}
+        label="Value"
+        multiline
+        id="secret-value"
+        name="NPM_TOKEN"
+        data-fixture="wrapper"
+        style={{ marginTop: 4 }}
+        onKeyDown={onKeyDown}
+        onPaste={onPaste}
+      />,
+    );
+    await act(async () => {});
+
+    const textarea = screen.getByLabelText("Value") as HTMLTextAreaElement;
+    const wrapper = container.querySelector(".dui-password-input-multiline");
+    expect(wrapper).toBe(ref.current);
+    expect(wrapper?.id).toBe("secret-value");
+    expect(wrapper?.getAttribute("data-fixture")).toBe("wrapper");
+    expect((wrapper as HTMLElement).style.marginTop).toBe("4px");
+    expect(wrapper?.hasAttribute("name")).toBe(false);
+    expect(textarea.getAttribute("name")).toBe("NPM_TOKEN");
+
+    await act(async () => {
+      fireEvent.keyDown(textarea, { key: "Enter" });
+      fireEvent.paste(textarea);
+    });
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+    expect(onPaste).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("SegmentedControl", () => {

@@ -43,6 +43,7 @@ import zhHans from "../i18n/messages/zh-Hans.json";
 import { App } from "./App.tsx";
 import {
   callbackTarget,
+  organizationPath,
   productTarget,
   sameOrganizationId,
 } from "./catalog.ts";
@@ -1838,6 +1839,66 @@ test("keeps a manually edited team slug and rejects a trailing hyphen", () => {
   expect(slug.form?.checkValidity()).toBe(false);
 });
 
+test("explains the organization URL syntax in the selected Console language", async () => {
+  using replace = rs
+    .spyOn(window.location, "replace")
+    .mockImplementation(() => {});
+  const requests: { name: string; slug: string }[] = [];
+  mount("/orgs/studio/", {
+    createOrganization: (request) => {
+      requests.push({ name: request.name, slug: request.slug });
+      return {
+        organization: {
+          ...team,
+          organizationId: "new-org",
+          name: request.name,
+          slug: request.slug,
+        },
+      };
+    },
+  });
+  await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+  fireEvent.click(screen.getByRole("combobox", { name: messages.language }));
+  fireEvent.click(await screen.findByRole("option", { name: "Français" }));
+  fireEvent.click(
+    (await screen.findAllByRole("button", { name: fr.create }))[0],
+  );
+  const dialog = await screen.findByRole("dialog");
+  const name = within(dialog).getByLabelText(fr.name) as HTMLInputElement;
+  const slug = within(dialog).getByLabelText(fr.slug) as HTMLInputElement;
+  const submit = within(dialog).getByRole("button", { name: fr.create });
+  fireEvent.change(name, { target: { value: "Acme Labs" } });
+
+  for (const invalid of ["café", "ab-", "-ab"]) {
+    fireEvent.change(slug, { target: { value: invalid } });
+    expect(
+      within(dialog).getByText(
+        fr.slugDescription.replace("{path}", organizationPath(invalid)),
+      ).textContent,
+    ).toContain("ASCII");
+    fireEvent.click(submit);
+    expect(within(dialog).getByText(fr.slugInvalid)).toBeTruthy();
+    expect(slug.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(slug);
+    expect(requests).toHaveLength(0);
+  }
+
+  fireEvent.change(slug, { target: { value: "personal-studio" } });
+  expect(within(dialog).getByText(fr.slugReserved)).toBeTruthy();
+  expect(within(dialog).queryByText(fr.slugInvalid)).toBeNull();
+  fireEvent.click(submit);
+  expect(document.activeElement).toBe(slug);
+  expect(requests).toHaveLength(0);
+
+  fireEvent.change(slug, { target: { value: "a-b" } });
+  expect(within(dialog).queryByText(fr.slugReserved)).toBeNull();
+  expect(within(dialog).queryByText(fr.slugInvalid)).toBeNull();
+  fireEvent.click(submit);
+  await waitFor(() => expect(replace).toHaveBeenCalledWith("/orgs/a-b/"));
+  expect(requests).toStrictEqual([{ name: "Acme Labs", slug: "a-b" }]);
+});
+
 test.each([
   // The name fills the URL by script, which `minlength` does not check.
   ["filled from the name", "name", "AI", "Ops"],
@@ -2778,6 +2839,77 @@ test("focuses the Members heading after retrying a failed roster refresh", async
   });
   await waitFor(() => expect(document.activeElement).toBe(heading));
 });
+
+test.each([
+  ["/orgs/studio/settings/members", "members"],
+  ["/orgs/studio/settings/permissions", "permissions"],
+] as const)(
+  "keeps a roster refresh retry pending until the read settles on %s",
+  async (path, page) => {
+    let reads = 0;
+    let phase: "ok" | "fail" | "hold" = "ok";
+    const held: (() => void)[] = [];
+    mount(path, {
+      listOrganizationMembers: async () => {
+        reads += 1;
+        if (phase === "fail") {
+          throw new ConnectError("offline", Code.Unavailable);
+        }
+        if (phase === "hold") {
+          // Workaround: the console tsconfig lib lacks Promise.withResolvers.
+          // Remove this wrapper when the lib target includes ES2024.
+          await new Promise<void>((resolve) => {
+            held.push(resolve);
+          });
+        }
+        return { members: [owner] };
+      },
+    });
+    await screen.findByRole("heading", {
+      name: messages[page],
+      level: 1,
+    });
+    expect(reads).toBe(1);
+
+    phase = "fail";
+    await act(async () => onlineManager.setOnline(false));
+    await act(async () => onlineManager.setOnline(true));
+    const retry = await screen.findByRole("button", { name: messages.retry });
+    expect(reads).toBe(2);
+
+    phase = "hold";
+    retry.focus();
+    // A click event is what Enter produces on a native button.
+    fireEvent.keyDown(retry, { key: "Enter" });
+    fireEvent.click(retry);
+    await waitFor(() => expect(reads).toBe(3));
+    const pending = screen.getByRole("button", { name: messages.retry });
+    expect(pending.getAttribute("aria-busy")).toBe("true");
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
+    expect(pending.hasAttribute("data-pending")).toBe(true);
+
+    fireEvent.keyDown(pending, { key: "Enter" });
+    fireEvent.click(pending);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(reads).toBe(3);
+    expect(held).toHaveLength(1);
+
+    await act(async () => {
+      for (const release of held) release();
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: messages.retry })).toBeNull(),
+    );
+    expect(screen.queryByText(messages.failed)).toBeNull();
+    await screen.findByRole("heading", {
+      name: messages[page],
+      level: 1,
+    });
+    expect(reads).toBe(3);
+  },
+);
 
 test("shows the expiry date and time of a new invitation", async () => {
   const expiresAt = new Date("2027-01-03T14:30:00Z");

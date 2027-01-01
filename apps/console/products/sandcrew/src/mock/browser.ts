@@ -25,6 +25,8 @@ export function browserTransport() {
     sessionRefreshFixture: () => mockSetting("sandcrew.mock-session-refresh"),
     pausedRetentionExpiredSession: () =>
       mockSetting("sandcrew.mock-paused-retention-expired-session") === "true",
+    emptyMineSessions: () =>
+      mockSetting("sandcrew.mock-empty-mine-sessions") === "true",
     responseDelayMs: mockResponseDelayMs(),
     singleRowListPages:
       mockSetting("sandcrew.mock-single-row-list-pages") === "true",

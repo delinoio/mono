@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, rs, test } from "@rstest/core";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -15,11 +16,15 @@ import {
   percentLeft,
 } from "./accounts";
 import { Console } from "./console";
+import { source } from "./i18n";
+import { LanguageProvider } from "./language";
 import { rememberSession, type Values } from "./operations";
 
 afterEach(() => {
   cleanup();
+  rs.useRealTimers();
   window.history.replaceState(null, "", window.location.href.split("#")[0]);
+  window.localStorage.clear();
   window.sessionStorage.clear();
   rs.restoreAllMocks();
 });
@@ -105,7 +110,7 @@ const presets = [
   { ID: "other", Name: "Other" },
 ];
 
-function openAccounts(responses: Values, permissions?: string[]) {
+function prepareAccounts(responses: Values, permissions?: string[]) {
   const calls: { action: string; input: Values }[] = [];
   const results: Values = {
     "identity.list": {
@@ -136,8 +141,17 @@ function openAccounts(responses: Values, permissions?: string[]) {
   });
   rememberSession(window, { ID: "local" });
   window.history.replaceState(null, "", "#!/accounts");
-  render(<Console />);
   return { calls, results };
+}
+
+function openAccounts(responses: Values, permissions?: string[]) {
+  const prepared = prepareAccounts(responses, permissions);
+  render(
+    <LanguageProvider initial={{ lang: "en", messages: source }}>
+      <Console />
+    </LanguageProvider>,
+  );
+  return prepared;
 }
 
 const button = (name: string) => screen.getByRole("button", { name });
@@ -368,6 +382,97 @@ test("the page shows what is left in each account", async () => {
   expect(within(row("kimi-1")).queryByRole("meter")).toBeNull();
 });
 
+test("the next reset advances when its deadline passes", async () => {
+  const now = Date.parse("2026-12-30T00:00:00Z");
+  rs.useFakeTimers({ now, toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const { calls } = prepareAccounts({
+    "account.usage": {
+      Accounts: [
+        account("Soon", {
+          Pools: [],
+          Details: details({
+            Windows: [plan("daily", 20, new Date(now + 3300).toISOString())],
+          }),
+        }),
+        account("Later", {
+          Pools: [],
+          Details: details({
+            Windows: [
+              plan("daily", 30, new Date(now + 4 * minute).toISOString()),
+            ],
+          }),
+        }),
+      ],
+      Pools: [],
+    },
+  });
+  await act(async () => {
+    render(
+      <LanguageProvider initial={{ lang: "en", messages: source }}>
+        <Console />
+      </LanguageProvider>,
+    );
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  });
+
+  expect(card("Next reset")).toBe("Next reset1mSoon · Daily window");
+  act(() => rs.advanceTimersByTime(3300));
+  expect(card("Next reset")).toBe("Next reset4mLater · Daily window");
+  expect(within(row("Soon")).getByText("Stale")).toBeTruthy();
+  expect(within(row("Soon")).getByText("80% left · resets now")).toBeTruthy();
+  expect(within(row("Later")).getByText("70% left · resets 4m")).toBeTruthy();
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
+    target: { value: "de" },
+  });
+  await act(async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  });
+  expect(card("Nächste Zurücksetzung")).toBe(
+    "Nächste Zurücksetzung4 Min.Later · Zeitfenster: Täglich",
+  );
+  expect(within(row("Soon")).getByText("Veraltet")).toBeTruthy();
+  expect(
+    within(row("Soon")).getByText("80 % übrig · Zurücksetzung: jetzt"),
+  ).toBeTruthy();
+  expect(
+    within(row("Later")).getByText("70 % übrig · Zurücksetzung: 4 Min."),
+  ).toBeTruthy();
+  expect(sent(calls, "account.usage")).toHaveLength(1);
+});
+
+test.each([
+  [null, "40msecond · Weekly window"],
+  [100, "40msecond · Weekly window"],
+  [0, "20mfirst · Daily window"],
+])(
+  "Next reset picks the earliest window with confirmed allowance when the earlier window reports %s percent used",
+  async (earlierUsed, expected) => {
+    openAccounts({
+      "account.usage": {
+        Accounts: [
+          account("first", {
+            Pools: [],
+            Details: details({
+              Windows: [plan("daily", earlierUsed, after(20))],
+            }),
+          }),
+          account("second", {
+            Pools: [],
+            Details: details({
+              Windows: [plan("weekly", 90, after(40))],
+            }),
+          }),
+        ],
+        Pools: [],
+      },
+    });
+
+    await screen.findByRole("heading", { name: "first" });
+    expect(card("Next reset")).toBe(`Next reset${expected}`);
+  },
+);
+
 test("used vs. paid shows a known zero subscription fee without a ratio", async () => {
   openAccounts({
     "account.usage": {
@@ -552,6 +657,70 @@ test("a failed pool list keeps reconnect guidance neutral", async () => {
   expect(
     reconnecting.queryByText(/^The provider rejected this key\./),
   ).toBeNull();
+});
+
+test("a listed-order pool applies the pool.list order while the catalog loads", async () => {
+  let releaseCatalog!: (value: unknown) => void;
+  // Workaround: the gateway tsconfig lib is ES2023, which lacks Promise.withResolvers.
+  const heldCatalog = new Promise<unknown>((resolve) => {
+    releaseCatalog = resolve;
+  });
+  const orderedPool = { ...pool, Strategy: "ordered" };
+  openAccounts({
+    "account.usage": {
+      Accounts: [account("red"), account("blue")],
+      Pools: [orderedPool],
+    },
+    "pool.list": [
+      {
+        ...orderedPool,
+        Members: [{ Key: "blue" }, { Key: "red" }],
+        Accounts: [],
+      },
+    ],
+    "catalog.search": heldCatalog as unknown as Values,
+  });
+  await screen.findByText("Listed order");
+  const names = () =>
+    within(screen.getByRole("list", { name: "Accounts of coding-pool" }))
+      .getAllByRole("heading")
+      .map((item) => item.textContent);
+  await waitFor(() => expect(names()).toEqual(["blue", "red"]));
+  within(row("blue")).getByText("opencode-go");
+  releaseCatalog(presets);
+  await within(row("blue")).findByText("OpenCode Go");
+  expect(names()).toEqual(["blue", "red"]);
+});
+
+test("a listed-order pool does not claim an order before pool.list answers", async () => {
+  let releasePool!: (value: unknown) => void;
+  // Workaround: the gateway tsconfig lib is ES2023, which lacks Promise.withResolvers.
+  const heldPool = new Promise<unknown>((resolve) => {
+    releasePool = resolve;
+  });
+  openAccounts({
+    "account.usage": {
+      Accounts: [account("red"), account("blue")],
+      Pools: [{ ...pool, Strategy: "ordered" }],
+    },
+    "pool.list": heldPool as unknown as Values,
+  });
+  await screen.findByRole("heading", { name: "red" });
+  expect(screen.queryByText("Listed order")).toBeNull();
+  releasePool([
+    {
+      ...pool,
+      Strategy: "ordered",
+      Members: [{ Key: "blue" }, { Key: "red" }],
+      Accounts: [],
+    },
+  ]);
+  await screen.findByText("Listed order");
+  const names = () =>
+    within(screen.getByRole("list", { name: "Accounts of coding-pool" }))
+      .getAllByRole("heading")
+      .map((item) => item.textContent);
+  await waitFor(() => expect(names()).toEqual(["blue", "red"]));
 });
 
 test("an unauthorized reason explains that the provider rejected the key", async () => {
@@ -924,8 +1093,8 @@ test("an account of an uncurated provider reconnects with a provider key", async
 });
 
 /** Holds the answer to the next `pool.list` of Edit pool. */
-async function startEdit() {
-  await screen.findByRole("button", { name: "Edit pool coding-pool" });
+async function startEdit(name = "coding-pool") {
+  await screen.findByRole("button", { name: `Edit pool ${name}` });
   const fetched = rs.mocked(globalThis.fetch);
   const answer = fetched.getMockImplementation()!;
   let release = () => {};
@@ -938,7 +1107,7 @@ async function startEdit() {
       release = () => resolve(answer(input, { ...options, signal: null }));
     }));
   });
-  fireEvent.click(button("Edit pool coding-pool"));
+  fireEvent.click(button(`Edit pool ${name}`));
   await waitFor(() => expect(released).toBeDefined());
   return async () => {
     release();
@@ -952,6 +1121,37 @@ const stored = {
   Members: [{ Key: "go-1" }],
   Accounts: [],
 };
+
+function trackScroll() {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "scrollIntoView",
+  );
+  const scrolled: {
+    target: HTMLElement;
+    options?: ScrollIntoViewOptions;
+  }[] = [];
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    value: function (this: HTMLElement, options?: ScrollIntoViewOptions) {
+      scrolled.push({ target: this, options });
+    },
+  });
+  return {
+    scrolled,
+    restore() {
+      if (descriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "scrollIntoView",
+          descriptor,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+      }
+    },
+  };
+}
 
 test("a late pool does not open after a workspace change", async () => {
   openAccounts({
@@ -994,6 +1194,57 @@ test("a late pool does not replace another form", async () => {
     "typed",
   );
   expect(screen.queryByRole("button", { name: "Save pool" })).toBeNull();
+});
+
+test("Edit pool returns focus to the selected button after closing the editor", async () => {
+  const pools = [
+    pool,
+    { Name: "backup-pool", Owner: "me", Strategy: "reset_soonest" },
+    { Name: "final-pool", Owner: "me", Strategy: "reset_soonest" },
+  ];
+  const { calls } = openAccounts({
+    "account.usage": {
+      Accounts: [account("go-1", { Pools: ["final-pool"] })],
+      Pools: pools,
+    },
+    "pool.list": pools.map((item) => ({
+      ...item,
+      Members: [{ Key: "go-1" }],
+      Accounts: [],
+    })),
+  });
+  await waitFor(() => expect(sent(calls, "pool.list")).toHaveLength(1));
+  const trigger = (await screen.findByRole("button", {
+    name: "Edit pool final-pool",
+  })) as HTMLButtonElement;
+
+  // The initiating button stays focused and marked busy while pool.list runs.
+  trigger.focus();
+  const finish = await startEdit("final-pool");
+  expect(trigger.disabled).toBe(false);
+  expect(trigger.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(trigger);
+  await finish();
+  await screen.findByRole("button", { name: "Save pool" });
+  expect(screen.getByLabelText("Order of the accounts")).toBe(
+    document.activeElement,
+  );
+
+  fireEvent.click(button("Cancel"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.activeElement).toBe(trigger);
+
+  trigger.focus();
+  fireEvent.click(trigger);
+  await screen.findByRole("button", { name: "Save pool" });
+  const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+  // Native Escape cancels a modal dialog and closes it when not prevented.
+  expect(fireEvent(dialog, new Event("cancel", { cancelable: true }))).toBe(
+    true,
+  );
+  act(() => dialog.close());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.activeElement).toBe(trigger);
 });
 
 test("Edit pool starts from the current pool and keeps its models", async () => {
@@ -1136,6 +1387,107 @@ test("a pool that disappeared is not recreated", async () => {
   );
   await screen.findByText("This pool no longer exists. Refresh the page.");
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a failed pool read during Edit pool reveals the alert from the final pool", async () => {
+  const pools = Array.from({ length: 24 }, (_, index) => ({
+    ...pool,
+    Name: `pool-${index + 1}`,
+  }));
+  const { calls, results } = openAccounts({
+    "account.usage": {
+      Accounts: pools.map(({ Name }) =>
+        account(`account-${Name}`, { Pools: [Name] }),
+      ),
+      Pools: pools,
+    },
+    "pool.list": pools.map(({ Name }) => ({
+      ...pool,
+      Name,
+      Members: [{ Key: `account-${Name}` }],
+      Accounts: [],
+    })),
+  });
+  const last = await screen.findByRole("button", {
+    name: `Edit pool ${pools[23].Name}`,
+  });
+  await waitFor(() => expect(sent(calls, "pool.list")).toHaveLength(1));
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  const tracking = trackScroll();
+  try {
+    results["pool.list"] = Response.json(
+      { code: "unavailable" },
+      { status: 503 },
+    );
+    // A browser activates the focused button with Enter by firing click.
+    last.focus();
+    expect(document.activeElement).toBe(last);
+    fireEvent.click(last);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "Could not verify the result. Check your connection and the current state before retrying.",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(alert);
+    expect(tracking.scrolled).toContainEqual({
+      target: alert,
+      options: { block: "nearest" },
+    });
+  } finally {
+    tracking.restore();
+  }
+});
+
+test("Refresh clears a missing-pool notice when the pool returns", async () => {
+  const { calls, results } = openAccounts({
+    "account.usage": { Accounts: [account("go-1")], Pools: [pool] },
+    "pool.list": [stored],
+  });
+  await waitFor(() => expect(sent(calls, "pool.list")).toHaveLength(1));
+
+  results["pool.list"] = [];
+  fireEvent.click(button("Edit pool coding-pool"));
+  await screen.findByText("This pool no longer exists. Refresh the page.");
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  results["account.usage"] = {
+    Accounts: [account("go-1")],
+    Pools: [pool],
+  };
+  results["pool.list"] = [stored];
+  fireEvent.click(button("Refresh"));
+  await waitFor(() =>
+    expect(
+      screen.queryByText("This pool no longer exists. Refresh the page."),
+    ).toBeNull(),
+  );
+  expect(sent(calls, "pool.list")).toHaveLength(3);
+});
+
+test("Refresh keeps a missing-pool notice while the pool stays absent", async () => {
+  const ordered = { ...pool, Strategy: "ordered" };
+  const { calls, results } = openAccounts({
+    "account.usage": { Accounts: [account("go-1")], Pools: [ordered] },
+    "pool.list": [stored],
+  });
+  await screen.findByText("Listed order");
+  await waitFor(() => expect(sent(calls, "pool.list")).toHaveLength(1));
+
+  results["pool.list"] = [];
+  fireEvent.click(button("Edit pool coding-pool"));
+  await screen.findByText("This pool no longer exists. Refresh the page.");
+
+  results["account.usage"] = {
+    Accounts: [account("go-1")],
+    Pools: [ordered],
+  };
+  results["pool.list"] = [];
+  fireEvent.click(button("Refresh"));
+  await waitFor(() => expect(screen.queryByText("Listed order")).toBeNull());
+  screen.getByText("This pool no longer exists. Refresh the page.");
+  expect(sent(calls, "pool.list")).toHaveLength(3);
 });
 
 test("times, amounts and percentages keep small and large values distinct", () => {

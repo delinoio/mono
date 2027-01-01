@@ -14,6 +14,7 @@ import {
   BadgeTone,
   formatCell,
   redactValue,
+  sameValue,
 } from "./format";
 import { pageLabel, type Page } from "./navigation";
 import {
@@ -70,6 +71,8 @@ export type DialogView =
   | {
       action: Action;
       initial?: Record<string, string>;
+      // The provider row that an open Delete form selected.
+      provider?: Values;
       choices?: Record<string, Choice[]>;
       locked?: string[];
       credentialRotation?: CredentialRotation;
@@ -298,6 +301,7 @@ function CredentialForm({
   initial,
   rotation,
   pending,
+  blocked,
   statusFeedback,
   onCancel,
   onSubmitParams,
@@ -305,6 +309,7 @@ function CredentialForm({
   initial?: Record<string, string>;
   rotation?: CredentialRotation;
   pending: boolean;
+  blocked?: boolean;
   statusFeedback: React.ReactNode;
   onCancel: () => void;
   onSubmitParams: (params: Values) => void;
@@ -314,7 +319,7 @@ function CredentialForm({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || blocked) return;
     setLocalError("");
     const form = event.currentTarget;
     try {
@@ -471,7 +476,7 @@ function CredentialForm({
         >
           {t("common.cancel")}
         </button>
-        <button className="primary" disabled={pending}>
+        <button className="primary" disabled={pending || blocked}>
           {t("credentialForm.saveProviderKey")}
         </button>
       </div>
@@ -645,6 +650,24 @@ function RowInspector({
   );
 }
 
+// The fields of a provider row that define the provider. The observed model
+// health changes on refresh without changing the provider itself.
+function providerDefinition(row: Values): Values {
+  return {
+    Name: String(row.Name ?? ""),
+    BaseURL: String(row.BaseURL ?? ""),
+    Mock: Boolean(row.Mock),
+    Local: Boolean(row.Local),
+    RequiresKey: Boolean(row.RequiresKey),
+    Steps: asArray(row.Steps),
+    Limits: asRecord(row.Limits),
+    Operations: asArray(row.Operations),
+    Auth: row.Auth ?? "",
+    SessionHeader: row.SessionHeader ?? "",
+    ForwardUserAgent: Boolean(row.ForwardUserAgent),
+  };
+}
+
 function needsRefresh(method: Method) {
   return (
     method === "config.apply" ||
@@ -700,12 +723,19 @@ interface Props {
   session: Session;
   directory: Directory;
   directoryFresh: boolean;
+  workspaceUnavailable?: boolean;
   virtualKeys?: readonly Values[];
   // The aliases that exist, when the page lists them.
   aliases?: readonly Values[];
   // The provider keys that exist, when the page lists them. An open row
   // inspector resolves its Provider keys row from this list.
   providerKeys?: readonly Values[];
+  // The catalog models that exist, when the page lists them. Edit opens from
+  // this list, and model.set can also create an absent model.
+  models?: readonly Values[];
+  // The providers that exist, when the page lists them. Delete opens from this
+  // list and stays bound to the opened definition.
+  providers?: readonly Values[];
   permissions: string[];
   onOpen: (view: DialogView) => void;
   onClose: () => void;
@@ -723,9 +753,12 @@ export function OperationDialog({
   session,
   directory,
   directoryFresh,
+  workspaceUnavailable,
   virtualKeys,
   aliases,
   providerKeys,
+  models,
+  providers,
   permissions,
   onOpen,
   onClose,
@@ -737,6 +770,7 @@ export function OperationDialog({
   const noticeAlert = useRef<HTMLParagraphElement>(null);
   const pendingStatus = useRef<HTMLParagraphElement>(null);
   const restoreFocus = useRef<{ control: HTMLElement | null } | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const [notice, setNotice] = useState<string | ManagementError>("");
   const [selectedScopeParent, setSelectedScopeParent] = useState("");
   const [pendingOperation, setPendingOperation] =
@@ -763,6 +797,21 @@ export function OperationDialog({
   const inactivePrimary =
     targetKey !== undefined &&
     !isActivePrimaryKey(targetKey, targetByID, keyTime);
+  // Only **Edit** of a catalog model prefills model.set.
+  const editsModel =
+    "action" in view && view.action === "model.set" && Boolean(view.initial);
+  // Edit stays bound to its catalog model. model.set also creates an absent
+  // model, so a refresh that removes the target must block the submission.
+  const editProvider = editsModel ? String(view.initial?.Provider ?? "") : "";
+  const editModelID = editsModel ? String(view.initial?.ID ?? "") : "";
+  const editTargetMissing =
+    editsModel &&
+    models !== undefined &&
+    !models.some(
+      (row) =>
+        String(row.Provider ?? "") === editProvider &&
+        String(row.ID ?? "") === editModelID,
+    );
   // Revoke opens from a listed provider key. Keep its fixed name in the
   // current list so a delayed refresh cannot leave a stale confirmation.
   const revokeName =
@@ -773,6 +822,21 @@ export function OperationDialog({
     Boolean(revokeName) &&
     providerKeys !== undefined &&
     !providerKeys.some((row) => String(row.Name ?? "") === revokeName);
+  // Delete opens from a listed provider, and provider.delete submits only its
+  // name. Keep the opened definition so a refresh that replaces or removes the
+  // provider under the same name cannot leave the earlier confirmation valid.
+  const deleteProvider =
+    "action" in view && view.action === "provider.delete"
+      ? view.provider
+      : undefined;
+  const providerChanged =
+    deleteProvider !== undefined &&
+    providers !== undefined &&
+    !providers.some(
+      (row) =>
+        String(row.Name ?? "") === String(deleteProvider.Name ?? "") &&
+        sameValue(providerDefinition(row), providerDefinition(deleteProvider)),
+    );
   const scopeParentField =
     "action" in view
       ? view.action === "team.create"
@@ -853,10 +917,23 @@ export function OperationDialog({
 
   useLayoutEffect(() => {
     const node = dialog.current!;
+    const focused = document.activeElement;
+    // Return keyboard focus to the control that opened the dialog. Native
+    // dialog restoration can miss a control that changed state while the
+    // dialog opened, so keep the reference and restore it here.
+    opener.current =
+      focused instanceof HTMLElement &&
+      focused !== document.body &&
+      !node.contains(focused)
+        ? focused
+        : null;
     node.showModal();
     return () => {
       active.current?.controller.abort();
       node.close();
+      const target = opener.current;
+      opener.current = null;
+      if (target?.isConnected) target.focus({ preventScroll: true });
     };
   }, []);
 
@@ -906,12 +983,8 @@ export function OperationDialog({
     target.focus({ preventScroll: true });
   }, [pending]);
 
-  // Only **Edit** of a catalog model prefills model.set.
-  const editsModel =
-    "action" in view && view.action === "model.set" && Boolean(view.initial);
-
   async function perform(method: Method, params: Values) {
-    if (active.current) return;
+    if (active.current || workspaceUnavailable) return;
     const controller = new AbortController();
     const request = { controller, blocksDismissal: canCommit(method, params) };
     active.current = request;
@@ -967,8 +1040,11 @@ export function OperationDialog({
     event.preventDefault();
     if (
       pending ||
+      workspaceUnavailable ||
       inactivePrimary ||
       revokeTargetMissing ||
+      providerChanged ||
+      editTargetMissing ||
       !("action" in view)
     )
       return;
@@ -1044,9 +1120,27 @@ export function OperationDialog({
     </p>
   ) : null;
 
+  const providerChangedNotice = providerChanged ? (
+    <p className="notice notice-warning" role="alert">
+      {t("dialog.providerChanged")}
+    </p>
+  ) : null;
+
+  const modelUnavailableNotice = editTargetMissing ? (
+    <p className="notice notice-warning" role="alert">
+      {t("dialog.modelUnavailable")}
+    </p>
+  ) : null;
+
   const scopeParentUnavailableNotice = scopeParentNotice ? (
     <p className="notice notice-warning" role="alert">
       {scopeParentNotice}
+    </p>
+  ) : null;
+
+  const workspaceUnavailableNotice = workspaceUnavailable ? (
+    <p className="notice notice-warning" role="alert">
+      {t("dialog.workspaceUnavailable")}
     </p>
   ) : null;
 
@@ -1062,11 +1156,17 @@ export function OperationDialog({
   ) : inactiveNotice ||
     scopeParentUnavailableNotice ||
     revokeUnavailableNotice ||
+    providerChangedNotice ||
+    workspaceUnavailableNotice ||
+    modelUnavailableNotice ||
     notice ? (
     <>
       {inactiveNotice}
       {scopeParentUnavailableNotice}
       {revokeUnavailableNotice}
+      {providerChangedNotice}
+      {workspaceUnavailableNotice}
+      {modelUnavailableNotice}
       {notice && (
         <p ref={noticeAlert} className="notice" role="alert" tabIndex={-1}>
           {typeof notice === "string" ? notice : notice.message}
@@ -1124,6 +1224,7 @@ export function OperationDialog({
               initial={view.initial}
               aliases={aliases}
               pending={pending}
+              blocked={workspaceUnavailable}
               statusFeedback={statusFeedback}
               validationField={
                 notice instanceof ManagementError ? notice.field : undefined
@@ -1136,6 +1237,7 @@ export function OperationDialog({
               initial={view.initial}
               rotation={view.credentialRotation}
               pending={pending}
+              blocked={workspaceUnavailable}
               statusFeedback={statusFeedback}
               onCancel={() => dialog.current?.close()}
               onSubmitParams={(params) =>
@@ -1147,6 +1249,7 @@ export function OperationDialog({
               session={session}
               initial={view.initial}
               pending={pending}
+              blocked={workspaceUnavailable}
               statusFeedback={statusFeedback}
               onCancel={() => dialog.current?.close()}
               onSubmitParams={(params) =>
@@ -1157,6 +1260,7 @@ export function OperationDialog({
             <PoolForm
               initial={view.initial}
               pending={pending}
+              blocked={workspaceUnavailable}
               statusFeedback={statusFeedback}
               onCancel={() => dialog.current?.close()}
               onSubmitParams={(params) => void perform("pool.set", params)}
@@ -1172,6 +1276,7 @@ export function OperationDialog({
               session={session}
               initial={view.initial}
               pending={pending}
+              blocked={workspaceUnavailable}
               statusFeedback={statusFeedback}
               onTargetChange={() => setNotice("")}
               onCancel={() => dialog.current?.close()}
@@ -1240,8 +1345,11 @@ export function OperationDialog({
                   }
                   disabled={
                     pending ||
+                    workspaceUnavailable ||
                     inactivePrimary ||
                     revokeTargetMissing ||
+                    providerChanged ||
+                    editTargetMissing ||
                     !scopeParentValid
                   }
                 >
@@ -1284,7 +1392,7 @@ export function OperationDialog({
                   id="confirm"
                   type="button"
                   className="primary"
-                  disabled={pending}
+                  disabled={pending || workspaceUnavailable}
                   onClick={() =>
                     perform(confirmation.method, confirmation.params)
                   }

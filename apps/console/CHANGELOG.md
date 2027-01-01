@@ -1,5 +1,287 @@
 # @apps/console
 
+## 0.3.6
+
+### Patch Changes
+
+- aa96b0c: Show an empty state in the SandFlow new-workflow profile selector when the organization has no Linux runner profiles, and explain that a compatible profile must be created in SandRun.
+- 9ead9cd: Do not show a SandRun direct action failure toast after the user left the page that started the action.
+- da01eb2: Show an unknown runner profile source as unknown on the Runner profiles card and require a recognized source in the edit dialog.
+- 6a1a4d2: Reject personal API key names with no visible character and show the key ID for stored keys whose name has no visible character.
+- 3edfc5e: Show the localized unknown label instead of the number for workload kinds and priorities that the runner profile editor does not know.
+- 67bd94c: Show Delete only for eligible runner and dev session states in SandRun. Hide the action for unknown or unspecified states.
+- dd9aef1: Clear a rejected SandFlow workflow save error once the draft changes, so the editor does not keep showing an obsolete validation error after the owner corrects the input. A save conflict stays visible until the owner leaves Edit.
+- 341462a: Tell SandCrew users that browser notification permission was not granted and that they can retry from the page when they dismiss the permission prompt.
+- 440be47: Return focus to the matching Cancel action after closing a request cancellation confirmation across the table and card layouts.
+- ed19c85: Restore the document language when the Console language returns to English while SandRun or SandCrew is open, so the page language follows the visible interface.
+- 066d523: Wrap the SandRun Settings dev session limit Save button below the number field at narrow widths so it no longer covers the increment and decrement controls.
+- 9c46f5a: Keep loaded OwnSand templates after a background refresh rejects their continuation token, hide **Show more**, and restart from the first page without sending the rejected token again.
+- e885abb: Keep the already-a-member explanation at the Console invitation email field when a retry of the same address fails, and clear it once the address changes.
+- f1fc086: Show the OwnSand device limits confirmation in the language active when the save completes, also when the user left the device page while the save was pending.
+- ae77154: Allow pasted Gateway Cloud installation names surrounded by Unicode line separators.
+- 686b21b: Focus the Gateway Cloud policy editor when the installation details finish loading.
+- 7453404: Keep a confirmed OwnSand agent version policy when a refresh returns an older revision, and show the policy form's saved value until a newer policy is available.
+- 77d3faa: Refresh the SandRun Audit list after a successful write when its last Show more failed, keeping the continuation retry so the new event appears at the top and older events remain available.
+- ee5dd76: Keep the failed list refresh warning and retry visible while loading more rows in SandRun, until a refresh of the loaded pages succeeds.
+- f1891d9: Keep Start session disabled while a restored SandCrew new-session form waits for a pending agent option read to confirm its selected mode and model, and fall back to the agent defaults when that read no longer advertises them.
+- 60a8c42: Do not show the line-ending change notice in a large SandCrew tool diff when the changed ending belongs only to an inserted line that repeats a retained line.
+- 766f2f2: Reject a fractional vCPU, memory, or disk draft in the SandRun runner profile dialog as a field error without sending an update, and read profile resource fields with the selected console language so `1,5` is never saved as `15`.
+- b063c0b: Match the service's whitespace check for a manual agent result in SandFlow so text that contains only Unicode whitespace, including U+0085 NEXT LINE, cannot be submitted.
+- 4eed3a6: Reject nonzero command exit codes such as 1e-400 that JavaScript parses as zero when entering a manual SandFlow command result.
+- c3efcd3: Show the OwnSand organization ID copy feedback in the language active when the clipboard write settles.
+- edf4ac4: Read SandFlow runs and the selected run again when the owner returns to the Runs view, even when an earlier read is still pending.
+- ae4e799: Restore keyboard focus after closing, rejecting or outliving a SandFlow run cancellation prompt by focusing the Cancel run trigger, the error or the updated timeline.
+- c7255b1: Keep a failed SandFlow attempt output visible when a later manual result repeats the same value.
+- 58d048d: Disambiguate OwnSand template Delete names and confirmation titles when a template name matches the ID suffix generated for another template.
+- d50939d: Return keyboard focus to the Pause or Resume action of a SandRun dev session after a rejected pause or resume request, unless focus moved to another element.
+- 99c6bb5: Keep a pending OwnSand snapshot export disabled for its snapshot across switches between Snapshots and Templates, so it sends one request and one notification.
+- 3896184: Restore keyboard focus after confirming a SandFlow memory deletion by focusing the rejection error or the Markdown editor, and return focus to Delete memory when the prompt closes without a request.
+- 1c3204d: Reconcile a cached OwnSand sandbox detail with a newer sandbox list row that reports a pending deletion, so the page hides obsolete running actions and polls the deletion until it settles.
+- b7aad18: Show the chosen provider with the model in the Gateway console **Route** column so requests with the same alias and model remain distinguishable.
+- fedbe3c: Format the OwnSand enrollment token filter counts for the selected language, so English shows `1,000` and German shows `1.000`.
+- 433b724: Show an unknown queue wait as "—" on the SandRun Overview when the request has no queue timestamp, matching the Requests page.
+- e61e86e: Make a failed one-time secret copy keyboard-accessible in the secret dialog. The secret is now a read-only field that joins the Tab order and takes focus with its value selected after a failed copy, so the platform Select All shortcut selects only the displayed secret instead of unrelated dialog text.
+- 40a273d: Show the source label in OwnSand earlier sandbox request notices in the active language.
+- fbdf497: Reject a line feed in a SandRun runner profile workspace path with a field error, keep the previous field text and send no save request, instead of submitting the space-converted path.
+- 545a4a1: Flag an unsupported runner profile guest OS in the SandRun console instead of showing a misleading workspace path error.
+- 009061c: Show a Template ID error and require a compatible source when editing a saved template-backed runner profile changes its guest OS.
+- 4ffec77: Include the GitHub job ID in the Requests source when loaded GitHub jobs share a repository and job name, and show the same source on the request cards.
+- 9b76d12: Draw proportional device usage fills on the SandRun Overview for nonzero allocations below one percent, so a lightly used device is distinguishable from an idle one.
+- 3d7ce8b: Show the localized billing reason and billing link in the sandbox create dialog when a replay is rejected for billing.
+- 24e2313: Show the device ID in the OwnSand sandbox filter's missing-device status when another device has the same name, so the status identifies the omitted selection unambiguously.
+- ca63eab: Move keyboard focus to the surviving transcript row or the transcript when a streamed update in SandCrew removes the focused chat control, such as a permission option, the Stop button or a tool details trigger.
+- 8365e9c: Match uppercase German device names and label values, including the uppercase `SS` spelling of `ß`, in the OwnSand sandbox list search.
+- dc94d49: Start a new runner profile with the workload kind selected by the Runner profiles filter instead of always starting with GitHub job.
+- 830429b: Show a rejected SandRun request cancellation at the request's position in the list, focus it, and keep it visible when a refresh removes the request.
+- dcd2c37: Show the supplied resource name for a SandCrew resource link when its title is empty or contains only whitespace.
+- 4a2543e: Update the installation Details published policy when loading older usage returns a newer installation snapshot.
+- 74dcf9b: Show a failed older-usage load beside the Gateway Cloud installation pagination control and keep the loaded usage rows.
+- ab6fd71: Keep keyboard focus and expanded disclosures with the same content when a streamed update reorders or inserts content in a SandCrew tool call.
+- 7575bf3: Keep a confirmed Gateway Cloud installation revocation visible and remove its unavailable actions when the list refresh fails.
+- 9f6d888: Keep workspace picker labels distinct when a workspace or team name matches a label with an appended workspace ID.
+- 1cf56bf: Remove the duplicate list bullet from SandCrew Markdown task lists whose checkbox sits in a paragraph, such as task lists separated by blank lines.
+- c823367: Keep keyboard focus on the same Audit events control and keep it in view when the layout switches between the table and the cards.
+- d16c85a: Show the Audit target ID copy confirmation and failure notice in the language active when the clipboard write settles.
+- e6d034d: Scroll a dialog with its long title on short screens so its action buttons and focus indicator stay visible.
+- 279794a: Name the copied Audit target in the copy confirmation and failure notice, so a delayed copy result identifies the target that produced it.
+- bbd492d: Show a provider whose name matches the All providers label as `Provider: <name>` in the Provider keys filter, so the collapsed filter distinguishes it from the choice that shows every provider.
+- 734f6d7: Move keyboard focus to the active Runs view tab after a successful SandFlow workflow save hides the editor, so the next Tab stays in the visible workspace.
+- f27b642: Show the **Loading more devices** status again while the OwnSand device inventory retries a failed page, and keep **Try again** busy and disabled until the retry settles.
+- 04d5ca4: Show the UTC offset in OwnSand console timestamps so the two occurrences of a repeated daylight-saving hour show distinct device last-seen times.
+- 3854efe: Keep the keyboard-focused Provider keys action visible when the table's scroll viewport narrows.
+- c166de9: Avoid saying every personal API key is expired or revoked in the SandRun Active filter when a key has a state that the console cannot classify, and say instead that no known active keys matched.
+- 67a5273: Point the empty Active API key filter to loading the next page after a failed continuation instead of naming Show more.
+- 1df77f5: Keep a newly created personal API key visible in the SandRun API keys list when the first refresh after creation fails.
+- efd07b7: Accept the displayed localized integer in the SandFlow repeat interval field without shortening the scheduled interval to a fraction of the intended value.
+- cb80b25: Label a SandFlow attempt with an owner-supplied result as an owner-supplied result in run history, distinct from the manual start option.
+- d470eda: Refresh an inactive personal API key list from the first page after a successful creation, also when its earlier continuation failed.
+- afeb2ef: Keep the SandRun Overview device usage meters visible in forced colors mode by drawing each fill with the system highlight color inside a bordered track.
+- de28113: Clear a rejected SandCrew vendor credential save error when the input kind changes, so a file error does not stay beside the field of another kind.
+- cdc13e8: Session secret values in the SandCrew console use a multiline password field that keeps line feeds and counts them in the 32 KiB size limit. `delino-ui` `PasswordInput` accepts a `multiline` prop for multiline password fields.
+- 7181758: Restore keyboard focus after a SandFlow intervention settles by returning it to the initiating step control after a failure, to the visible step summary when that control is inside a collapsed disclosure, or to the completed step summary when a successful action removes its controls.
+- fcdf79a: Show the resource range limits in OwnSand sandbox create errors with the grouping separators of the active language.
+- 4ebe717: Link the originating OwnSand sandbox in a sandbox action notification that completes after the user leaves its page, so the notification cannot be mistaken for a change to the sandbox currently shown. The link uses the mounted sandbox URL and no router context, so the notification still renders after a switch to another product.
+- fb82f2a: Keep the focused SandRun Profiles workload filter label, focus outline and indicator fully visible inside the compact scrollable filter strip.
+- 69228e8: Tell members to ask an admin to create a runner profile when the workload filter hides every profile.
+- 727d5f4: Keep the submitted SandFlow workflow definition for copying when an unchanged save conflicts, until the owner leaves Edit.
+- d55e3cd: Keep keyboard focus in the SandFlow timeline when polling closes the focused event step by moving focus to its surviving step summary.
+- 0368d6e: Parse the sandbox create dialog's numeric fields in the language of the displayed form, so typed quantities keep their separators when the document language changes after a failed product translation.
+- 6bcf142: Show seconds on the idle and maximum deadlines of a sandbox when both are less than one minute apart, so the earlier deadline or an exact tie stays visible.
+- 652a9a1: Explain the organization URL syntax in the Create organization dialog in the selected Console language and show a localized correction at the URL field when the URL does not match the allowed pattern.
+- 1b595a4: Follow a later organization rename in Organization settings after the owner restores the current name, and keep Save unavailable until a new edit.
+- ca1fac9: Show the invalid GitHub installation details message and restart instructions for a malformed setup callback instead of the Console access-denied page.
+- 97d0925: Ask signed-out visitors to sign in and restart the GitHub App installation from their organization's integrations.
+- 611922b: Share the initial language loader between the OwnSand, SandCrew, and SandRun embeds without changing startup or reset behavior.
+- 46e0990: Explain that an invitation is unavailable when Accounts reports it missing, expired or already used, direct the user to the organization list or a new invitation, and stop offering acceptance for that invitation.
+- d0a3733: Format the organization member count for the selected Console language in the Members heading and the Permissions footer.
+- 51c5449: Explain the fixed membership and owner access on the personal organization Permissions page instead of promising immediate grant changes and non-owner management.
+- 137642e: Keep keyboard focus and the viewport position of the active permission control when the organization permissions matrix switches to stacked cards, and reveal the restored control in the horizontal matrix scroller.
+- 7de0f85: Show a failed organization rename next to the Organization profile form instead of only at the top of the Members page.
+- 3b92c52: Keep a Members or Permissions roster refresh retry pending until its read settles and ignore further presses meanwhile.
+- 74e3bee: Clear the previous SandCrew permission selection when an empty mode snapshot clears the agent modes.
+- e534582: Close the SandCrew session secret dialog when the session secret list is current without waiting for the unrelated vendor credential list.
+- 5ab6ff4: Use the shared media query and pagination helpers in SandFlow and SandCrew.
+- 7e0c18e: Share the pagination helpers between OwnSand and SandRun from the console shared module without changing list behavior.
+- 66dd929: Keep the taken organization URL warning at the URL field across a later failed creation retry while the URL stays unchanged, and show the general retry message separately.
+- 6ee1ef2: Validate organization names in Console with the Accounts API rule of 1 to 100 Unicode code points after trimming, so blank or overlong names are explained at the field instead of sent when creating or renaming a team.
+- 13328c2: Show the hosted organization name with its identifier once in the Access organization list.
+- 6229d51: Keep each Gateway Cloud installation registration and rotation result available until the user dismisses it.
+- a791353: Show rejected Gateway Cloud installation registrations after the user closes the form and keep the submitted name for correction.
+- af53fb2: Keep a pending Gateway Cloud installation revocation associated with the installation until it settles.
+- 26f0930: Show a loading status in the Gateway Cloud translation failure notice while **Retry** runs and prevent repeated retry actions until it settles.
+- b243cce: Include the calendar year in long-range virtual key expiration dates so deadlines in different years remain distinguishable.
+- c77c3b4: Show price review confirmations and errors in the selected console language, including when a refresh or model comparison leaves them visible.
+- 349ea68: Keep the provider deletion dialog bound to the provider selected on the Providers page.
+- 7229a34: Show **Unsettled** in the Gateway request trace until the charge is settled. Keep the zero amount visible for settled requests with no charge.
+- 7bcb02a: Show the Requests total, estimated or unsettled request count, and Usage records tab count in the console's selected number format.
+- 7769ff2: Show `—` for the All keys and Active filter counts while a terminal list error replaces the API key rows, instead of keeping the counts of the discarded rows or showing zeros after a failed first load.
+- 30b3f44: Reviewing an earlier sandbox create request now offers Back to draft, which returns to the new request with its typed values intact.
+- 35c6be8: Keep keyboard focus in the OwnSand mock billing link dialog when an account refresh disables the Link button. Return focus to an account option when the list recovers and focus is still on the fallback control.
+- 97e6357: Clear a rejected OwnSand API key name notice when the name changes, and do not show a rejection that arrives after the draft was corrected.
+- 4da0abe: Show the device ID for devices whose names differ only by whitespace or Unicode normalization in the Device picker, the Device filter and the Devices list, so their options and rows stay distinguishable.
+- cac0db3: Keep a removed OwnSand device out of the device list and disable its management actions when the device reads that follow the removal fail.
+- 25f49ce: Warn in the OwnSand device danger zone and removal confirmation that removing a device immediately deletes unexported snapshots with no remaining copy and the templates that reference them, separately from later local machine cleanup.
+- 6843bfb: Restore focus to the OwnSand page heading when a delayed enrollment token refresh removes the Revoke button that opened the revocation dialog.
+- 0b30d46: Exclude an OwnSand device that a device read reports as removed from the shared device inventory and new sandbox placements, while keeping a failed inventory continuation and its rejected token intact when the removal is applied.
+- f54d841: Exporting an already exported snapshot now reports that the export is already complete instead of that an export started.
+- 8bf6229: Move keyboard focus to the OwnSand Snapshots heading when an export refresh removes the focused snapshot row.
+- 90b7a59: Hide the OwnSand billing usage refresh notice and retry button when a terminal billing status error hides usage.
+- 08d2ff2: Keep the selected device in the Create a sandbox dialog while a pending, partial or transiently failed device inventory refresh can still list it.
+- 79c3d47: Lock the template name field while its creation request is pending so the displayed name stays the submitted one.
+- 86e8c4c: The locked review of an earlier sandbox create request shows the submitted resource values even when the newer draft has typed values outside the field bounds. A disabled number input now shows its controlled value and restores the typed draft when enabled again.
+- 50fa164: Show the occupied macOS guest slots in the OwnSand device allocation details.
+- dd7ed44: Show a positive-value error that names the 256 MiB minimum allocation when the OwnSand create form receives a zero or negative memory value, instead of the missing-input error.
+- 256b4e8: Keep an expired OwnSand sandbox create request saved when its expiry notice was hidden behind another request's locked view, and show the notice once in the next opening.
+- a5d5ead: Bring the focused Cancel button of a tall confirmation dialog into view when the dialog opens on a short viewport.
+- 2697fe5: On the OwnSand Sandboxes page, direct users to the billing notice or filters when billing blocks creation and no sandboxes match.
+- 4d25d62: Keep keyboard focus in the sandbox list after **Show more** loads another page, so the next Tab reaches the newly loaded row and a failed continuation focuses **Try again**.
+- 3abbfff: Use singular CPU wording for a one-processor OwnSand device in the host capacity labels.
+- 1671ad6: Use singular English wording for one online device on the OwnSand sandboxes status strip.
+- 345b57e: Show the full source sandbox ID on Snapshots rows when distinct loaded source sandboxes share a shortened ID, so their links stay distinct.
+- 303f6cc: Show the full selected label in the OwnSand sandbox list State and Device filters at narrow widths, so the French state selections stay distinguishable at 320 CSS pixels.
+- 1bffb43: Give the OwnSand create sandbox vCPU, memory, disk, idle TTL and maximum TTL stepper buttons accessible names that identify the resource or lifetime they change.
+- e50eec7: Show the selected source snapshot in the OwnSand template creation form.
+- 98dae2e: Keep misplaced digit group separators visible in the OwnSand create sandbox TTL fields and show the whole-number error without sending a request, and report malformed grouping from the `NumberInput` draft ref.
+- 309f3c1: Keep the linked account name in the OwnSand unlink confirmation when a transient billing usage refresh failure keeps the loaded usage visible.
+- e2b96db: Request the current UTC month's billing usage again when the billing section
+  is reopened after a month boundary.
+- 40a5f81: Keep a newly saved runner profile template when a reopened editor changes the guest OS. Ask the administrator to select a source before replacing the template.
+- 9da8bae: Announce in a live region when a runner-profile refresh removes the chosen profile and disables Start session.
+- 8ad6a4c: Announce newly streamed SandCrew permission requests through a polite status live region without moving focus from the composer.
+- 8af3460: Continue SandCrew notification click routing when focusing a tab does not settle within the protocol timeout.
+- 9094202: Revalidate edited SandCrew organization duration drafts when the Console language changes, so a pause delay that was invalid under the previous language clears its error when it is valid under the selected language.
+- 4c29d76: Show a busy loading placeholder in the SandCrew product area while the initial language catalog is pending, so the area is not empty before the workspace and its first session lookup mount.
+- e92043d: Keep the SandCrew chat and its unsent input when a session metadata refresh returns no session, and offer a retry for the failed refresh.
+- f6f10ca: Keep SandCrew session option controls disabled after closing and reopening the mode and model dialog while an edit is pending.
+- 826f997: Show the line-ending notice in SandCrew large tool diffs when repeated lines on both sides have a single longest in-order match and a matching line switches between LF and CRLF.
+- 2b0dea6: Block SandCrew new-session mode and model choices whose IDs exceed the session creation limit and explain which choice cannot be sent.
+- 9183269: Refresh the loaded SandCrew session list pages and keep the failed "Show more" retry when a live session arrives while a continuation fails.
+- b03aa1b: Name each SandCrew new-session model picker from its advertised description or config option ID when the agent sends an empty field name.
+- ee76ae3: Keep one history entry when a SandCrew notification click reaches a tab that already shows the notified chat, even when the current URL has a trailing slash, query parameter or fragment.
+- 361f4ea: Keep keyboard focus on the SandCrew Turn on notifications button when notification configuration fails, so the next Enter retries the action instead of moving focus to the page body.
+- 9ee37c4: Keep leading digits visible in numbered Markdown lists in SandCrew messages and expanded tool output.
+- 9e4772e: Open the notified chat in a new window when the browser cannot enumerate console tabs.
+- b449a4e: Keep a pending SandCrew new-session draft unavailable to a reopened form after the user reselects the displayed runner profile.
+- 4357e7c: Keep a pending SandCrew notification opt-in pending across settings category changes so returning to Notifications cannot start a second permission and subscription flow.
+- ecc1c98: Preserve consecutive spaces in SandCrew diff paths and tool locations.
+- dbabae5: Keep confirmed SandCrew browser notification registrations and removals in the browser list when the follow-up list refresh fails, and show the refresh failure with its retry action separately.
+- 2e14f32: Return to the SandCrew session list as soon as the service confirms session deletion, without waiting for a metadata lookup of the removed session.
+- 3aa0c85: Serialize vendor credential saves for the same credential across dialog reopenings so an older replacement cannot overwrite a newer confirmed change.
+- be64e32: Keep the focused session filter visible when a nonempty session list adds the summary cards.
+- 5909a81: Keep keyboard focus in the SandCrew session list after **Show more** loads another page, so the next Tab reaches the newly loaded sessions without going through the rows already loaded.
+- c420442: Show the SandCrew new-session creation result as soon as the service replies, without waiting for the background agent-options refresh.
+- 00876be: Close an open SandCrew notification removal prompt when a successful list refresh removes the selected browser registration, and show the latest label of the selected registration in the prompt.
+- 4373f6b: Give the SandCrew organization pause delay and retention stepper buttons distinct accessible names that identify their duration.
+- 8cbec9d: Offer Stop for a new SandCrew turn while the reply to an earlier cancellation is still delayed.
+- 0305cbb: Keep keyboard focus in an open organization switcher menu when an eligible SandCrew runner profile arrives in the background on the new-session page.
+- 92f8fb2: Keep unchecked session secret checkboxes above 3:1 contrast against the New session inset background in light and dark mode.
+- ab29c3d: Show the selected mode ID in a SandCrew chat mode-change divider when the mode has no display name, instead of the agent default.
+- 7eca03c: Wrap long SandCrew session end reasons inside the metadata header so the full reason stays readable at 320 px.
+- e365256: Give the SandFlow run input and event inputs distinct accessible names, and include the target step in each event input name so repeated event steps remain distinct.
+- d6ee46e: Preserve repeated internal spaces in the SandFlow event trigger selector so event identifiers that differ only by spacing stay distinguishable.
+- 83099a1: Show the latest loaded workflow revision in SandFlow after the owner restores all fields to their saved values.
+- 176eedd: Show JSON string results in SandFlow runs with their quotes so they remain distinct from `null`, booleans and numbers.
+- 983e706: Describe the SandFlow run input and waiting event input with their inline JSON validation message so assistive technology announces why the input is invalid when it is focused.
+- 2aad581: Keep the SandFlow translation failure banner visible below the sticky Console controls while the workflow editor is scrolled, without moving the current form position or losing its draft.
+- 16a525c: Explain a failed SandFlow translation download and offer a retry action in the workspace.
+- 59ffecc: Bring a rejected SandFlow memory save into view and move focus to its error when the editor is scrolled.
+- 13f5053: Describe the SandFlow memory editor and memory search field with their inline validation message so assistive technology announces why the field is invalid when it is focused.
+- 447322d: Require a new trigger choice in the SandFlow run view when the selected event trigger changes or disappears, and keep a failed event delivery distinct from a new manual start.
+- ff5296e: Keep Retry available after a memory deletion when the current document loads but the active revision search still fails.
+- 00fdda4: Keep the SandFlow duplicate-create warning after the owner leaves and returns to New.
+- 91c61ed: Keep the selected SandFlow run suffix visible before the status and localized creation time in the compact run selector so runs created at the same time remain distinguishable on narrow screens.
+- 1b693bb: Let workflow owners edit or delete memory again as soon as its save and history refresh finish, even while the workflow list is loading.
+- 20018b8: Keep an unresolved SandFlow start request ID and its pending lock across workflow switches so an unchanged retry cannot run the same request twice.
+- 0d64dc5: Keep the visible SandFlow workflow controls and translation failure alert in their actual language for assistive technology after the Console language changes.
+- f5801f1: Identify the selected dev session or runner by its full ID and label or profile name in the SandRun delete confirmation.
+- 42ae400: Keep the exact spacing of dev session labels in the Dev sessions table and mobile cards so labels that differ only by leading, trailing or repeated spaces remain distinguishable.
+- 1b9726e: Keep a completed dev session pause or resume in the Dev Sessions list when its action response arrives after a newer list read and the replacement refresh fails.
+- 3af0c97: Keep a failed Dev Sessions continuation error and its Try again action while a pause or resume transition polls the list, instead of restarting at the first page.
+- 1a412da: Wrap long GitHub runner group names in the GitHub installations list so the metadata line stays inside the row on narrow screens.
+- 61b8160: Use the shared latest-translator hook for the SandRun action sign-in notice and member success toast.
+- 576626f: Keep the upstream OwnSand explanation when the SandRun device pool is unavailable, so the device section names OwnSand instead of SandRun.
+- 2a83d09: Keep the exact spacing of dev session workspace paths on the Runner profiles page so paths that differ only by repeated spaces remain distinguishable.
+- f6ba04f: Remove an unlinked GitHub installation from SandRun even if the installation list fails to refresh.
+- c1459f9: Keep a SandRun console retry pending until its request settles and ignore further presses meanwhile.
+- 4454099: Include the target runner or request ID in SandRun row action accessible names.
+- 477ab72: Show the full runner ID in the Runners list for runners whose shortened IDs collide.
+- 94e8349: Keep an unsaved SandRun dev session limit draft tied to its visible text when the language changes, so an English invalid draft such as `1,00` submits the German decimal value of one session instead of the cached English value of 100.
+- 8771090: Show every digit of large per-user dev session limits before saving, including 2147483647 and its decremented value, so the number control no longer clips the final digits after a one-step change.
+- Updated dependencies [f5c3918]
+- Updated dependencies [ec09ca3]
+- Updated dependencies [73407b3]
+- Updated dependencies [318f976]
+- Updated dependencies [fafb76d]
+- Updated dependencies [5773d2e]
+- Updated dependencies [7e94667]
+- Updated dependencies [8a8094d]
+- Updated dependencies [480171f]
+- Updated dependencies [b7aad18]
+- Updated dependencies [e61e86e]
+- Updated dependencies [0437de6]
+- Updated dependencies [d590175]
+- Updated dependencies [9f6d888]
+- Updated dependencies [e6d034d]
+- Updated dependencies [f33386e]
+- Updated dependencies [87ba57e]
+- Updated dependencies [be680b8]
+- Updated dependencies [bbd492d]
+- Updated dependencies [e4c1f33]
+- Updated dependencies [ec43b3b]
+- Updated dependencies [3854efe]
+- Updated dependencies [70fec34]
+- Updated dependencies [a3fde49]
+- Updated dependencies [675b8ad]
+- Updated dependencies [e0dcf6a]
+- Updated dependencies [84b1f33]
+- Updated dependencies [c47e512]
+- Updated dependencies [cdc13e8]
+- Updated dependencies [71a7eec]
+- Updated dependencies [211cd3f]
+- Updated dependencies [e5f7ede]
+- Updated dependencies [7e24c2d]
+- Updated dependencies [15c12fb]
+- Updated dependencies [edb5c16]
+- Updated dependencies [cf89df5]
+- Updated dependencies [0a7d0e1]
+- Updated dependencies [79aebc2]
+- Updated dependencies [1bc50ae]
+- Updated dependencies [13328c2]
+- Updated dependencies [26f0930]
+- Updated dependencies [fb4b682]
+- Updated dependencies [b2f9423]
+- Updated dependencies [f78d08d]
+- Updated dependencies [b243cce]
+- Updated dependencies [c77c3b4]
+- Updated dependencies [bff3ff5]
+- Updated dependencies [43d2774]
+- Updated dependencies [73501b3]
+- Updated dependencies [349ea68]
+- Updated dependencies [20a04d8]
+- Updated dependencies [607fc1d]
+- Updated dependencies [200de2f]
+- Updated dependencies [38258d9]
+- Updated dependencies [4eb49a9]
+- Updated dependencies [7229a34]
+- Updated dependencies [a4d06d0]
+- Updated dependencies [d3ce673]
+- Updated dependencies [7bcb02a]
+- Updated dependencies [86e8c4c]
+- Updated dependencies [98dae2e]
+- Updated dependencies [40a5f81]
+- Updated dependencies [e05e293]
+- Updated dependencies [94e8349]
+- Updated dependencies [8771090]
+- Updated dependencies [3c3e621]
+  - @apps/gateway@0.6.6
+  - delino-ui@0.0.14
+  - @delino/ownsand-protos@0.5.3
+  - @delino/sandcrew-protos@0.1.2
+  - @delino/sandrun-protos@0.4.2
+  - @delino/sandflow-protos@0.0.3
+  - delino-i18n@0.2.1
+  - sandrun-sdk@0.3.2
+
 ## 0.3.5
 
 ### Patch Changes

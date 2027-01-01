@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from "node:fs";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   afterEach,
@@ -26,6 +27,40 @@ import { HEAVY_LIST_WAIT_MS } from "./testing/list-rows.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
 const ACCOUNT_PATH = `/billing/${ACCOUNT_ID}`;
+
+const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+
+function forcedColorsDeclarations(selector: string): string {
+  const marker = "@media (forced-colors: active)";
+  expect(css).toContain(marker);
+  let declarations = "";
+  for (
+    let start = css.indexOf(marker);
+    start !== -1;
+    start = css.indexOf(marker, start + marker.length)
+  ) {
+    const open = css.indexOf("{", start);
+    if (open === -1) break;
+    let depth = 0;
+    let end = css.length;
+    for (let index = open; index < css.length; index += 1) {
+      if (css[index] === "{") depth += 1;
+      else if (css[index] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          end = index;
+          break;
+        }
+      }
+    }
+    const block = css.slice(open + 1, end);
+    for (const match of block.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selectors = match[1]!.split(",").map((value) => value.trim());
+      if (selectors.includes(selector)) declarations += match[2]!;
+    }
+  }
+  return declarations;
+}
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -123,6 +158,49 @@ describe("billing account switcher", () => {
     await waitFor(() =>
       expect(window.location.pathname).toBe(`/billing/${ACCOUNT_ID}`),
     );
+  });
+
+  test("keeps the current account marker when keyboard focus moves to another account", async () => {
+    expect(forcedColorsDeclarations(".account-switcher-current-dot")).toMatch(
+      /background:\s*Highlight\s*;/,
+    );
+
+    const api = createFakeApi();
+    addBillingAccounts(api, 1);
+
+    renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
+    await click(
+      screen.getByRole("button", { name: /, Switch billing account$/ }),
+    );
+
+    const menu = await screen.findByRole("menu");
+    const otherItem = await screen.findByRole("menuitem", {
+      name: "Account 0001",
+    });
+    const currentItem = screen.getByRole("menuitem", {
+      name: "Acme Robotics",
+    });
+    expect(screen.getAllByRole("menuitem").at(-1)).toBe(otherItem);
+
+    const expectCurrentMarker = () => {
+      expect(currentItem.getAttribute("aria-current")).toBe("true");
+      expect(
+        currentItem.querySelector(".account-switcher-current-dot"),
+      ).toBeTruthy();
+      expect(otherItem.getAttribute("aria-current")).toBeNull();
+      expect(
+        otherItem.querySelector(".account-switcher-current-dot"),
+      ).toBeNull();
+    };
+    expectCurrentMarker();
+
+    await act(async () => {
+      fireEvent.keyDown(menu, { key: "End" });
+    });
+    expect(otherItem.hasAttribute("data-highlighted")).toBe(true);
+    expect(currentItem.hasAttribute("data-highlighted")).toBe(false);
+    expectCurrentMarker();
   });
 
   test("retries a failed account list read when reopened", async () => {

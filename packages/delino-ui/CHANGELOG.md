@@ -1,5 +1,18 @@
 # delino-ui
 
+## 0.0.14
+
+### Patch Changes
+
+- e61e86e: Make a failed one-time secret copy keyboard-accessible in the secret dialog. The secret is now a read-only field that joins the Tab order and takes focus with its value selected after a failed copy, so the platform Select All shortcut selects only the displayed secret instead of unrelated dialog text.
+- cdc13e8: Session secret values in the SandCrew console use a multiline password field that keeps line feeds and counts them in the 32 KiB size limit. `delino-ui` `PasswordInput` accepts a `multiline` prop for multiline password fields.
+- 7e24c2d: Keep a visible boundary around `Button` controls in forced-colors mode when system colors replace their fill.
+- 26f0930: Show a loading status in the Gateway Cloud translation failure notice while **Retry** runs and prevent repeated retry actions until it settles.
+- 86e8c4c: The locked review of an earlier sandbox create request shows the submitted resource values even when the newer draft has typed values outside the field bounds. A disabled number input now shows its controlled value and restores the typed draft when enabled again.
+- 98dae2e: Keep misplaced digit group separators visible in the OwnSand create sandbox TTL fields and show the whole-number error without sending a request, and report malformed grouping from the `NumberInput` draft ref.
+- 94e8349: Keep an unsaved SandRun dev session limit draft tied to its visible text when the language changes, so an English invalid draft such as `1,00` submits the German decimal value of one session instead of the cached English value of 100.
+- 8771090: Show every digit of large per-user dev session limits before saving, including 2147483647 and its decremented value, so the number control no longer clips the final digits after a one-step change.
+
 ## 0.0.13
 
 ### Patch Changes
