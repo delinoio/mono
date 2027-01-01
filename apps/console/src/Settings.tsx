@@ -357,17 +357,22 @@ export function Settings({
     refetchOnReconnect: "always",
     enabled: needsRoster,
     queryFn: async ({ signal }) => {
-      const result: OrganizationMember[] = [];
+      const byUserId = new Map<string, OrganizationMember>();
       let pageToken = "";
       do {
         const list = await api.listOrganizationMembers(
           { organizationId, pageSize: 200, pageToken },
           { signal },
         );
-        result.push(...list.members);
+        // A member can leave and rejoin while Console reads later pages. The
+        // old membership is on the earlier page and the current membership is
+        // on a later page, so keep the later row and its membership ID.
+        for (const member of list.members) {
+          byUserId.set(member.userId, member);
+        }
         pageToken = list.nextPageToken;
       } while (pageToken);
-      return result;
+      return [...byUserId.values()];
     },
   });
   const membersAccessMarker = useQuery({

@@ -2157,6 +2157,57 @@ test("keeps rejoined member controls hidden until the directory membership match
   ).toBeNull();
 });
 
+test("lists a rejoined member once and removes the current membership", async () => {
+  const removed: unknown[] = [];
+  const oldMembership = {
+    userId: "Test 10",
+    membershipId: "old-membership",
+    role: OrganizationRole.MEMBER,
+  };
+  const rejoinedMembership = {
+    userId: "Test 10",
+    membershipId: "new-membership",
+    role: OrganizationRole.MEMBER,
+  };
+  const firstPage = [
+    owner,
+    ...Array.from({ length: 198 }, (_, index) => ({
+      userId: `member-${index + 1}`,
+      membershipId: `membership-${index + 1}`,
+      role: OrganizationRole.MEMBER,
+    })),
+    oldMembership,
+  ];
+  mount("/orgs/studio/settings/members", {
+    listOrganizationMembers: ({ pageToken }) =>
+      pageToken
+        ? { members: [rejoinedMembership] }
+        : { members: firstPage, nextPageToken: "next" },
+    removeOrganizationMember: (request) => {
+      removed.push(request);
+      return {};
+    },
+  });
+
+  await screen.findByRole("heading", {
+    name: "Organization members (200)",
+  });
+  const removeButtons = screen.getAllByRole("button", {
+    name: "Remove Test 10",
+  });
+  expect(removeButtons).toHaveLength(1);
+  fireEvent.click(removeButtons[0]!);
+  const dialog = within(await screen.findByRole("alertdialog"));
+  expect(dialog.getByRole("heading", { name: "Remove Test 10?" })).toBeTruthy();
+  fireEvent.click(dialog.getAllByRole("button").at(-1)!);
+
+  await waitFor(() =>
+    expect(removed).toMatchObject([
+      { organizationId: "shared", membershipId: "new-membership" },
+    ]),
+  );
+});
+
 test.each(["   ", ""])(
   "explains the blank organization name %j without sending it",
   async (blank) => {
