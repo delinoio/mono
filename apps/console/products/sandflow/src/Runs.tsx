@@ -41,6 +41,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import {
@@ -542,10 +543,72 @@ interface StaleRun {
   count: number;
 }
 
+interface StaleRuns {
+  markers: Map<string, StaleRun>;
+  listeners: Set<() => void>;
+}
+
 // A rejected step decision leaves the cached run stale. Keep the read marker
 // per query client and run so returning to the run keeps its action controls
-// locked until a newer read arrives.
-const staleRuns = new WeakMap<QueryClient, Map<string, StaleRun>>();
+// locked until a newer read arrives. Markers are a small external store so a
+// successful read can clear the lock even when the cached data object stays
+// the same.
+const staleRuns = new WeakMap<QueryClient, StaleRuns>();
+
+function staleRunsOf(client: QueryClient) {
+  let runs = staleRuns.get(client);
+  if (!runs) {
+    runs = { markers: new Map(), listeners: new Set() };
+    staleRuns.set(client, runs);
+  }
+  return runs;
+}
+
+function publishStaleRuns(runs: StaleRuns) {
+  for (const listener of [...runs.listeners]) listener();
+}
+
+function markStaleRun(client: QueryClient, runId: string, marker: StaleRun) {
+  const runs = staleRunsOf(client);
+  runs.markers.set(runId, marker);
+  publishStaleRuns(runs);
+}
+
+function clearStaleRun(client: QueryClient, runId: string, marker: StaleRun) {
+  const runs = staleRuns.get(client);
+  if (!runs || runs.markers.get(runId) !== marker) return;
+  runs.markers.delete(runId);
+  publishStaleRuns(runs);
+}
+
+function runReadIsFresh(
+  state:
+    { data: GetRunResponse | undefined; dataUpdateCount: number } | undefined,
+  marker: StaleRun,
+) {
+  return (
+    state !== undefined &&
+    (state.data !== marker.data || state.dataUpdateCount > marker.count)
+  );
+}
+
+function useStaleRun(client: QueryClient, runId: string) {
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const runs = staleRunsOf(client);
+      runs.listeners.add(listener);
+      return () => {
+        runs.listeners.delete(listener);
+      };
+    },
+    [client],
+  );
+  const snapshot = useCallback(
+    () => staleRuns.get(client)?.markers.get(runId),
+    [client, runId],
+  );
+  return useSyncExternalStore(subscribe, snapshot);
+}
 
 function requestId() {
   const ms = Date.now().toString(16).padStart(12, "0");
@@ -762,13 +825,8 @@ export function Timeline({
       // A step-state conflict means the cached run is stale. Read the run
       // again, and keep the action controls locked until that read succeeds.
       const state = client.getQueryState(runKey);
-      let runs = staleRuns.get(client);
-      if (!runs) {
-        runs = new Map();
-        staleRuns.set(client, runs);
-      }
-      runs.set(runId, {
-        data: query.data,
+      markStaleRun(client, runId, {
+        data: state?.data,
         count: state?.dataUpdateCount ?? 0,
       });
       void (async () => {
@@ -781,15 +839,25 @@ export function Timeline({
       })();
     },
   });
-  const staleMarker = staleRuns.get(client)?.get(runId);
+  const staleMarker = useStaleRun(client, runId);
   const stale =
     staleMarker !== undefined &&
-    query.data === staleMarker.data &&
-    (client.getQueryState(runKey)?.dataUpdateCount ?? 0) <= staleMarker.count;
+    !runReadIsFresh(client.getQueryState(runKey), staleMarker);
   useEffect(() => {
-    if (staleMarker === undefined || stale) return;
-    staleRuns.get(client)?.delete(runId);
-  }, [client, runId, stale, staleMarker]);
+    if (staleMarker === undefined) return;
+    if (!stale) {
+      clearStaleRun(client, runId, staleMarker);
+      return;
+    }
+    // The query observer keeps unchanged data references, so watch the query
+    // cache for a successful read that releases the stale lock.
+    const check = () => {
+      if (runReadIsFresh(client.getQueryState(runKey), staleMarker))
+        clearStaleRun(client, runId, staleMarker);
+    };
+    check();
+    return client.getQueryCache().subscribe(check);
+  }, [client, runId, runKey, stale, staleMarker]);
   const stepSummaries = useRef(new Map<string, HTMLElement>());
   const registerSummary = useCallback(
     (stepId: string, summary: HTMLElement | null) => {
