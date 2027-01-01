@@ -64,6 +64,31 @@ afterEach(() => {
 const setupPath = "/github/setup?installation_id=3&code=code&state=state";
 const guidance =
   "Sign in, then start the GitHub installation again from your organization's integrations.";
+function stubAccounts() {
+  isAuthenticated = true;
+  rs.stubGlobal("fetch", async (url: string) => {
+    const method = new URL(url).pathname.split("/").at(-1);
+    const response =
+      method === "EnsurePersonalOrganization"
+        ? toBinary(
+            EnsurePersonalOrganizationResponseSchema,
+            create(EnsurePersonalOrganizationResponseSchema, { organization }),
+          )
+        : method === "ListOrganizations"
+          ? toBinary(
+              ListOrganizationsResponseSchema,
+              create(ListOrganizationsResponseSchema, {
+                organizations: [organization],
+              }),
+            )
+          : undefined;
+    if (!response) throw new Error(`Unexpected request: ${method}`);
+    return new Response(new Uint8Array(response), {
+      headers: { "Content-Type": "application/proto" },
+    });
+  });
+}
+
 const organization = {
   organizationId: "studio-id",
   name: "Studio",
@@ -138,28 +163,7 @@ test("shows GitHub setup guidance when the session ends", async () => {
 });
 
 test("passes the captured handoff to SandRun for the signed-in organization", async () => {
-  isAuthenticated = true;
-  rs.stubGlobal("fetch", async (url: string) => {
-    const method = new URL(url).pathname.split("/").at(-1);
-    const response =
-      method === "EnsurePersonalOrganization"
-        ? toBinary(
-            EnsurePersonalOrganizationResponseSchema,
-            create(EnsurePersonalOrganizationResponseSchema, { organization }),
-          )
-        : method === "ListOrganizations"
-          ? toBinary(
-              ListOrganizationsResponseSchema,
-              create(ListOrganizationsResponseSchema, {
-                organizations: [organization],
-              }),
-            )
-          : undefined;
-    if (!response) throw new Error(`Unexpected request: ${method}`);
-    return new Response(new Uint8Array(response), {
-      headers: { "Content-Type": "application/proto" },
-    });
-  });
+  stubAccounts();
   sessionStorage.setItem(
     "console.github.organization",
     organization.organizationId,
@@ -173,6 +177,26 @@ test("passes the captured handoff to SandRun for the signed-in organization", as
       installation: { githubInstallationId: 3n, code: "code", state: "state" },
     }),
   );
+  expect(window.location.search).toBe("");
+  expect(signInOrThrow).not.toHaveBeenCalled();
+});
+
+test("hands a malformed callback to SandRun with the initiating organization", async () => {
+  stubAccounts();
+  sessionStorage.setItem(
+    "console.github.organization",
+    organization.organizationId,
+  );
+  openConsole("/github/setup?installation_id=0&code=code&state=state");
+
+  await screen.findByText("SandRun setup");
+  expect(renderSandRun).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      organizationId: organization.organizationId,
+      installation: undefined,
+    }),
+  );
+  expect(screen.queryByText(messages.accessDeniedTitle)).toBeNull();
   expect(window.location.search).toBe("");
   expect(signInOrThrow).not.toHaveBeenCalled();
 });
