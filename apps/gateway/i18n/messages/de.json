@@ -589,6 +589,7 @@
   "keys.grantsNothing": "Gibt nichts frei",
   "keys.allAliases": "Alle Aliasse",
   "keys.workspaceDefaults": "Arbeitsbereichsstandards",
+  "keys.inheritedLimits": "Vom übergeordneten Schlüssel geerbt: {limits}",
   "keys.revoked": "Widerrufen {revokedAt}",
   "keys.scheduled": "Geplant · {at}",
   "keys.expires": "Läuft ab: {expiresAt}",

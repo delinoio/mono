@@ -1893,6 +1893,100 @@ test("reuses a delivery ID when retrying a lost start response", async () => {
 });
 
 test.each([
+  ["wide", false],
+  ["compact", true],
+])(
+  "keeps an unresolved start request ID and pending lock across workflow switches on a %s viewport",
+  async (_, compact) => {
+    if (compact) stubMatchMedia((query) => query.includes("max-width: 900px"));
+    const ids: string[] = [];
+    let started = false;
+    let hold = false;
+    let fail = true;
+    let release: (() => void) | undefined;
+    const client = mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({
+        workflows: [
+          savedWorkflow("one", "First"),
+          savedWorkflow("two", "Second"),
+        ],
+      }),
+      listRuns: () => ({
+        runs: started ? [{ runId: "run", status: Status.SUCCEEDED }] : [],
+      }),
+      getRun: ({ runId }) => ({
+        run: { runId, status: Status.SUCCEEDED, outputJson: '"Done"' },
+      }),
+      startRun: async ({ requestId }) => {
+        ids.push(requestId);
+        if (hold) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          started = true;
+          return { run: { runId: "run", status: Status.SUCCEEDED } };
+        }
+        if (fail) throw new ConnectError("start failed", Code.Internal);
+        started = true;
+        return { run: { runId: "run", status: Status.SUCCEEDED } };
+      },
+    });
+    await screen.findByRole("heading", { name: "First" });
+    await screen.findByText(messages.noRuns);
+    const startButton = () =>
+      screen.getByRole("button", {
+        name: messages.start,
+      }) as HTMLButtonElement;
+    const selectWorkflow = async (name: RegExp, heading: string) => {
+      fireEvent.click(screen.getByRole("button", { name }));
+      await screen.findByRole("heading", { name: heading });
+    };
+    const settled = async (count: number) => {
+      await waitFor(() => expect(ids).toHaveLength(count));
+      await waitFor(() => expect(client.isMutating()).toBe(0));
+    };
+
+    fireEvent.click(startButton());
+    await settled(1);
+    await screen.findByText(/start failed/);
+    fireEvent.click(startButton());
+    await settled(2);
+    expect(ids[1]).toBe(ids[0]);
+
+    await selectWorkflow(/^Second/, "Second");
+    await selectWorkflow(/^First/, "First");
+    fireEvent.click(startButton());
+    await settled(3);
+    expect(ids[2]).toBe(ids[0]);
+    await screen.findByText(/start failed/);
+
+    hold = true;
+    fireEvent.click(startButton());
+    await waitFor(() => expect(ids).toHaveLength(4));
+    await waitFor(() => expect(release).toBeDefined());
+    expect(ids[3]).toBe(ids[0]);
+    expect(startButton().disabled).toBe(true);
+
+    await selectWorkflow(/^Second/, "Second");
+    await selectWorkflow(/^First/, "First");
+    await waitFor(() => expect(startButton().disabled).toBe(true));
+    expect(
+      (screen.getByLabelText(messages.runInput) as HTMLInputElement).disabled,
+    ).toBe(true);
+    fireEvent.submit(startButton().closest("form")!);
+    expect(ids).toHaveLength(4);
+
+    fail = false;
+    await act(async () => release?.());
+    await screen.findByText('"Done"');
+    await waitFor(() => expect(startButton().disabled).toBe(false));
+    fireEvent.click(startButton());
+    await waitFor(() => expect(ids).toHaveLength(5));
+    expect(ids[4]).not.toBe(ids[0]);
+  },
+);
+
+test.each([
   ["held", false],
   ["completed", true],
 ] as const)(
@@ -2896,6 +2990,58 @@ test("an owner can supply an agent result without inventing a session or repeati
   );
 });
 
+test("rejects an agent result whose text is only server whitespace", async () => {
+  let request: InterveneRequest | undefined;
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        organizationId: "pinned",
+        status: Status.PAUSED,
+        steps: [
+          {
+            stepId: "review",
+            kind: Kind.AGENT,
+            name: "Review",
+            status: Status.PAUSED,
+          },
+        ],
+      },
+    }),
+    intervene: (r) => {
+      request = r;
+      return {};
+    },
+  });
+  fireEvent.click(
+    await screen.findByText(messages.resolve, { selector: "summary" }),
+  );
+  const button = screen.getByRole("button", { name: messages.resolve });
+  const textarea = screen.getByLabelText(/Result \(JSON/);
+  for (const text of ["", " ", "\u0085"]) {
+    fireEvent.change(textarea, {
+      target: { value: JSON.stringify({ sessionId: "", text }) },
+    });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    expect(
+      screen.getByText(messages.resolveAgentText).getAttribute("role"),
+    ).toBe("status");
+    expect(request).toBeUndefined();
+  }
+  const valueJson = '{"sessionId":"","text":"hello"}';
+  fireEvent.change(textarea, { target: { value: valueJson } });
+  expect(screen.queryByText(messages.resolveAgentText)).toBeNull();
+  expect(button.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(request).toMatchObject({
+      action: Action.RESOLVE,
+      stepId: "review",
+      valueJson,
+    }),
+  );
+});
+
 test("explains the required zero exit code for a manual command result", async () => {
   let request: InterveneRequest | undefined;
   mount(<Timeline runId="run" />, {
@@ -2948,6 +3094,67 @@ test("explains the required zero exit code for a manual command result", async (
       action: Action.RESOLVE,
       stepId: "build",
       valueJson: '{"exitCode":0,"stdout":"built","stderr":""}',
+    }),
+  );
+});
+
+test("rejects nonzero command exit codes that JSON.parse rounds to zero", async () => {
+  let request: InterveneRequest | undefined;
+  mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+    listRuns: () => ({ runs: [{ runId: "run", status: Status.PAUSED }] }),
+    getRun: () => ({
+      run: {
+        runId: "run",
+        organizationId: "studio",
+        status: Status.PAUSED,
+        steps: [
+          {
+            stepId: "build",
+            kind: Kind.COMMAND,
+            name: "Build",
+            status: Status.PAUSED,
+          },
+        ],
+      },
+    }),
+    intervene: (r) => {
+      request = r;
+      return {};
+    },
+  });
+  fireEvent.click(
+    await screen.findByText(messages.resolve, { selector: "summary" }),
+  );
+  const button = screen.getByRole("button", { name: messages.resolve });
+  const textarea = screen.getByLabelText(
+    /Result \(JSON/,
+  ) as HTMLTextAreaElement;
+  for (const exitCode of ["1e-400", "-2e-500", "1e-2"]) {
+    fireEvent.change(textarea, {
+      target: {
+        value: `{"exitCode":${exitCode},"stdout":"out","stderr":"err"}`,
+      },
+    });
+    const error = screen.getByText(
+      messages.resolveCommandExitCode.replace("{exitCode}", exitCode),
+    );
+    expect(textarea.getAttribute("aria-invalid")).toBe("true");
+    expect(button.hasAttribute("disabled")).toBe(true);
+    expect(error.getAttribute("role")).toBe("status");
+    expect(request).toBeUndefined();
+  }
+  fireEvent.change(textarea, {
+    target: { value: '{"exitCode":0,"stdout":"out","stderr":"err"}' },
+  });
+  expect(textarea.getAttribute("aria-invalid")).toBeNull();
+  expect(button.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(request).toMatchObject({
+      runId: "run",
+      action: Action.RESOLVE,
+      stepId: "build",
+      valueJson: '{"exitCode":0,"stdout":"out","stderr":"err"}',
     }),
   );
 });

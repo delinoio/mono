@@ -53,7 +53,7 @@ import {
   profileErrors as profileErrorDescriptors,
   profileFromForm,
   profileUpdateMask,
-  readDurationText,
+  readNumberText,
   recheckedTtlErrors,
   SourceKind,
   workspacePathIssue,
@@ -688,8 +688,8 @@ describe("runner profile form", () => {
     // A period does not group thousands in French.
     ["fr", "1.000", "1.000"],
     ["pt-BR", "1,5", "1.5"],
-  ])("reads the duration text in %s: %j", (lang, text, expected) => {
-    expect(readDurationText(text, lang)).toBe(expected);
+  ])("reads the number text in %s: %j", (lang, text, expected) => {
+    expect(readNumberText(text, lang)).toBe(expected);
   });
 
   test.each([
@@ -713,15 +713,24 @@ describe("runner profile form", () => {
     ["de", "1,5,0"],
     ["fr", "1 000"],
     ["de", ","],
-  ])("rejects the duration text in %s: %j", (lang, text) => {
-    expect(readDurationText(text, lang)).toBeUndefined();
+  ])("rejects the number text in %s: %j", (lang, text) => {
+    expect(readNumberText(text, lang)).toBeUndefined();
   });
 
-  test("keeps only an empty duration text empty", () => {
+  test("keeps only an empty number text empty", () => {
     for (const lang of ["en", "de"]) {
-      expect(readDurationText("", lang)).toBe("");
+      expect(readNumberText("", lang)).toBe("");
     }
   });
+
+  test.each(["de", "fr"])(
+    "reads a resource decimal comma in %s as a fraction",
+    (lang) => {
+      const draft = readNumberText("1,5", lang);
+      expect(draft).toBe("1.5");
+      expect(parseProfileResourceDraft(draft!)).toBeNaN();
+    },
+  );
 
   test.each(["en", "ko", "es", "fr", "de", "pt-BR"])(
     "reads the duration text that it shows in %s as the saved value",
@@ -731,7 +740,7 @@ describe("runner profile form", () => {
       // small values use an exponent.
       for (const value of [1.5, 1.001, 1 / 60_000, 1 / 3_600_000, 1e-7, 30]) {
         const shown = formatDurationText(value, lang);
-        const draft = readDurationText(shown, lang);
+        const draft = readNumberText(shown, lang);
         expect(draft).toBe(String(value));
         expect(parseProfileDurationFieldDraft(draft!, 3_600_000, value)).toBe(
           value,

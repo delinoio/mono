@@ -27,7 +27,11 @@ import {
   AlertDialogTitle,
 } from "delino-ui/alert-dialog";
 import { Button, ButtonVariant } from "delino-ui/button";
-import { useIsMutating, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useIsMutating,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import {
@@ -45,6 +49,9 @@ const methods = WorkflowService.method;
 // The API limits JSON inputs and manual values to 64 KiB of UTF-8, not
 // characters.
 const jsonByteLimit = 64 * 1024;
+// Match the engine's Go strings.TrimSpace check. JavaScript trim() keeps
+// U+0085 NEXT LINE as nonblank and strips U+FEFF, which Go keeps.
+const whitespaceOnly = /^\p{White_Space}*$/u;
 const statuses: Record<Status, MessageKey> = {
   [Status.UNSPECIFIED]: "unknown",
   [Status.PAUSED]: "paused",
@@ -236,6 +243,27 @@ export function Runs({
   );
 }
 
+interface StartAttempt {
+  input: string;
+  eventName: string;
+  id: string;
+  error?: Error;
+}
+
+// Switching workflows remounts the runs view. Keep the unresolved start
+// request per query client and workflow so returning to the workflow reuses
+// its request ID, shows its failure and blocks another start while pending.
+const startAttempts = new WeakMap<QueryClient, Map<string, StartAttempt>>();
+
+function startAttemptsOf(client: QueryClient) {
+  let attempts = startAttempts.get(client);
+  if (!attempts) {
+    attempts = new Map();
+    startAttempts.set(client, attempts);
+  }
+  return attempts;
+}
+
 function Start({
   workflowId,
   eventName,
@@ -249,13 +277,32 @@ function Start({
 }) {
   const { t } = useI18n();
   const refresh = useRefresh();
+  const client = useQueryClient();
+  const startKey = ["startRun", workflowId] as const;
+  // Another mount can hold the pending start after a workflow switch, so the
+  // shared mutation cache carries the lock.
+  const sharedPending =
+    useIsMutating({ mutationKey: startKey, exact: true }) > 0;
   // The confirmed run is selected from the response. A hidden view's refresh
   // must not hold the start pending.
   const start = useMutation(methods.startRun, {
-    onSuccess: () => {
+    mutationKey: startKey,
+    onSuccess: (_response, variables) => {
+      const id = variables.workflowId ?? workflowId;
+      const attempts = startAttemptsOf(client);
+      const attempt = attempts.get(id);
+      if (attempt && attempt.id === variables.requestId) attempts.delete(id);
       void refresh();
     },
+    onError: (error, variables) => {
+      const id = variables.workflowId ?? workflowId;
+      const attempts = startAttemptsOf(client);
+      const attempt = attempts.get(id);
+      if (attempt && attempt.id === variables.requestId)
+        attempts.set(id, { ...attempt, error });
+    },
   });
+  const pending = start.isPending || sharedPending;
   // Keep the event name that the owner chose, not only the choice. The
   // workflow can change while this form stays mounted, and a choice must not
   // move to another trigger. A changed or removed event resets to Manual.
@@ -266,32 +313,40 @@ function Start({
   const inputErrorId = useId();
   const tooLarge = exceedsJsonLimit(input);
   const valid = !tooLarge && isJson(input);
-  // A response lost after commit must resolve to the original run. Rotate
-  // only after acknowledgement or a change to the submitted parameters.
-  const last = useRef<{ input: string; eventName: string; id: string } | null>(
-    null,
-  );
+  const attempt = startAttempts.get(client)?.get(workflowId);
   return (
     <form
       className="stack compact start-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (start.isPending || !valid) return;
+        if (
+          pending ||
+          client.isMutating({ mutationKey: startKey, exact: true }) > 0 ||
+          !valid
+        )
+          return;
         const name = event ? eventName : "";
-        if (last.current?.input !== input || last.current.eventName !== name)
-          last.current = { input, eventName: name, id: requestId() };
+        const attempts = startAttemptsOf(client);
+        // A response lost after commit must resolve to the original run.
+        // Rotate only after acknowledgement or a change to the submitted
+        // parameters.
+        const previous = attempts.get(workflowId);
+        const id =
+          previous?.input === input && previous.eventName === name
+            ? previous.id
+            : requestId();
+        attempts.set(workflowId, { input, eventName: name, id });
         const startedSelection = selectionVersion.current;
         start.mutate(
           {
             workflowId,
             inputJson: input,
             eventName: name,
-            requestId: last.current.id,
+            requestId: id,
           },
           {
             onSuccess: ({ run }) => {
               if (run) {
-                last.current = null;
                 // A delayed start must not replace a run that the owner
                 // selected after it began.
                 if (selectionVersion.current === startedSelection)
@@ -307,7 +362,7 @@ function Start({
           <label>
             {t("triggers")}
             <select
-              disabled={start.isPending}
+              disabled={pending}
               value={event ? "event" : "manual"}
               onChange={(e) =>
                 setChosen(e.target.value === "event" ? eventName : undefined)
@@ -324,14 +379,14 @@ function Start({
           {t("runInput")}
           <input
             className="code"
-            disabled={start.isPending}
+            disabled={pending}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             aria-invalid={!valid}
             aria-describedby={!valid ? inputErrorId : undefined}
           />
         </label>
-        <Button type="submit" disabled={start.isPending || !valid}>
+        <Button type="submit" disabled={pending || !valid}>
           {t("start")}
         </Button>
       </div>
@@ -340,7 +395,7 @@ function Start({
           {t(tooLarge ? "inputTooLarge" : "invalidJson")}
         </small>
       )}
-      <Problem error={start.error} />
+      <Problem error={attempt?.error ?? start.error} />
     </form>
   );
 }
@@ -990,9 +1045,77 @@ interface ResolveProblem {
   values?: Record<string, string>;
 }
 
-function previewJsonValue(value: unknown) {
-  const text = JSON.stringify(value) ?? String(value);
-  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
+// JSON.parse turns a nonzero number such as 1e-400 into zero, so read the
+// token as written to accept only a literal zero exit code.
+function rawTopLevelValue(text: string, name: string) {
+  let i = 0;
+  const skipSpace = () => {
+    while (i < text.length && /\s/.test(text[i] ?? "")) i++;
+  };
+  const skipString = () => {
+    const start = i;
+    i++;
+    while (i < text.length) {
+      if (text[i] === "\\") i += 2;
+      else if (text[i] === '"') {
+        i++;
+        break;
+      } else i++;
+    }
+    return text.slice(start, i);
+  };
+  const skipValue = () => {
+    if (text[i] === '"') {
+      skipString();
+      return;
+    }
+    if (text[i] === "{" || text[i] === "[") {
+      const open = text[i];
+      const close = open === "{" ? "}" : "]";
+      let depth = 0;
+      while (i < text.length) {
+        if (text[i] === '"') {
+          skipString();
+          continue;
+        }
+        if (text[i] === open) depth++;
+        else if (text[i] === close && --depth === 0) {
+          i++;
+          return;
+        }
+        i++;
+      }
+      return;
+    }
+    while (i < text.length && !/[\s,}\]]/.test(text[i] ?? "")) i++;
+  };
+  skipSpace();
+  if (text[i] !== "{") return undefined;
+  i++;
+  let found: string | undefined;
+  while (i < text.length) {
+    skipSpace();
+    if (text[i] === "}") return found;
+    if (text[i] !== '"') return found;
+    const keyToken = skipString();
+    let key: string;
+    try {
+      key = JSON.parse(keyToken) as string;
+    } catch {
+      return found;
+    }
+    skipSpace();
+    if (text[i] !== ":") return found;
+    i++;
+    skipSpace();
+    const start = i;
+    skipValue();
+    if (key === name) found = text.slice(start, i);
+    skipSpace();
+    if (text[i] !== ",") return found;
+    i++;
+  }
+  return found;
 }
 
 function resolveProblem(value: string, agent: boolean): ResolveProblem | null {
@@ -1011,17 +1134,23 @@ function resolveProblem(value: string, agent: boolean): ResolveProblem | null {
     if (!record || !hasOnlyKeys(record, ["sessionId", "text"]))
       return { key: "resolveAgentShape" };
     if (record.sessionId !== "") return { key: "resolveAgentSessionId" };
-    if (typeof record.text !== "string" || !record.text.trim())
+    if (typeof record.text !== "string" || whitespaceOnly.test(record.text))
       return { key: "resolveAgentText" };
     return null;
   }
   if (!record || !hasOnlyKeys(record, ["exitCode", "stdout", "stderr"]))
     return { key: "resolveCommandShape" };
-  if (record.exitCode !== 0)
+  const rawExitCode = rawTopLevelValue(value, "exitCode");
+  if (record.exitCode !== 0 || rawExitCode !== "0") {
+    const exitCode =
+      rawExitCode ?? JSON.stringify(record.exitCode) ?? String(record.exitCode);
     return {
       key: "resolveCommandExitCode",
-      values: { exitCode: previewJsonValue(record.exitCode) },
+      values: {
+        exitCode: exitCode.length > 80 ? `${exitCode.slice(0, 79)}…` : exitCode,
+      },
     };
+  }
   if (typeof record.stdout !== "string" || typeof record.stderr !== "string")
     return { key: "resolveCommandFields" };
   return null;

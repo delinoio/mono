@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
-import { Code, ConnectError, type Transport } from "@connectrpc/connect";
+import {
+  Code,
+  ConnectError,
+  createClient,
+  type Transport,
+} from "@connectrpc/connect";
 import {
   act,
   cleanup,
@@ -10,7 +15,10 @@ import {
   within,
 } from "@testing-library/react";
 import { toast } from "delino-ui/toast";
+import { AgentVersionPolicyMode } from "@delino/ownsand-protos/v1/common_pb";
+import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import englishMessages from "../i18n/messages/en.json";
+import germanMessages from "../i18n/messages/de.json";
 import koreanMessages from "../i18n/messages/ko.json";
 import { shortIdText } from "./components/ui.tsx";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
@@ -85,6 +93,56 @@ async function release(call: { settle(error?: Error): void }) {
     call.settle();
   });
   await settle(100);
+}
+
+interface HeldClipboard {
+  writes: string[];
+  resolve(): Promise<void>;
+  reject(): Promise<void>;
+  restore(): void;
+}
+
+/** Holds clipboard writes until the test resolves or rejects them. */
+function holdClipboard(): HeldClipboard {
+  const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const writes: string[] = [];
+  let resolveWrite: (() => void) | undefined;
+  let rejectWrite: ((error: Error) => void) | undefined;
+  const clipboard: HeldClipboard = {
+    writes,
+    async resolve() {
+      await act(async () => {
+        resolveWrite!();
+      });
+    },
+    async reject() {
+      await act(async () => {
+        rejectWrite!(new Error("clipboard denied"));
+      });
+    },
+    restore() {
+      if (original) {
+        Object.defineProperty(navigator, "clipboard", original);
+      } else {
+        Reflect.deleteProperty(navigator, "clipboard");
+      }
+    },
+  };
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText(text: string) {
+        writes.push(text);
+        // Workaround: the console tsconfig lib lacks Promise.withResolvers.
+        // Remove this wrapper when the lib target includes ES2024.
+        return new Promise<void>((resolve, reject) => {
+          resolveWrite = resolve;
+          rejectWrite = reject;
+        });
+      },
+    },
+  });
+  return clipboard;
 }
 
 describe("billing link success toast language", () => {
@@ -534,4 +592,95 @@ describe("revoke and unlink toast language", () => {
       5 * WAIT.timeout + TEST_SETUP_MS,
     );
   });
+});
+
+describe("organization ID copy feedback language", () => {
+  async function openSettings(clipboard: HeldClipboard) {
+    const transport = createMockTransport();
+    await createClient(DeviceService, transport).updateAgentVersionPolicy({
+      organizationId: MOCK_IDS.acme,
+      mode: AgentVersionPolicyMode.PIN,
+      pinnedVersion: "1.4.2",
+    });
+    const initial = await loadInitialLanguage(["en"]);
+    renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, {
+      transport,
+      wrap: (console) => (
+        <I18nProvider initial={initial}>{console}</I18nProvider>
+      ),
+    });
+    await screen.findByRole("heading", { name: "Settings" }, WAIT);
+    await screen.findByRole("radio", { name: "Pin a version" }, WAIT);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    });
+    await waitFor(
+      () => expect(clipboard.writes).toEqual([MOCK_IDS.acme]),
+      WAIT,
+    );
+  }
+
+  async function switchToGerman() {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+    });
+    await act(async () => {
+      fireEvent.click(
+        await screen.findByRole("option", { name: "Deutsch" }, WAIT),
+      );
+    });
+    await screen.findByRole(
+      "heading",
+      { name: germanMessages["settings.title"] },
+      WAIT,
+    );
+    expect(document.documentElement.lang).toBe("de");
+  }
+
+  test(
+    "uses German when the language changes before the clipboard write settles",
+    async () => {
+      const clipboard = holdClipboard();
+      try {
+        await openSettings(clipboard);
+        await switchToGerman();
+        expect(screen.queryByText(germanMessages["secret.copied"])).toBeNull();
+        await clipboard.resolve();
+
+        expect(
+          await screen.findAllByText(germanMessages["secret.copied"], {}, WAIT),
+        ).toHaveLength(1);
+        expect(screen.queryByText(englishMessages["secret.copied"])).toBeNull();
+      } finally {
+        clipboard.restore();
+      }
+    },
+    5 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "uses German when the clipboard write fails after the language changes",
+    async () => {
+      const clipboard = holdClipboard();
+      try {
+        await openSettings(clipboard);
+        await switchToGerman();
+        await clipboard.reject();
+
+        expect(
+          await screen.findAllByText(
+            germanMessages["secret.copyFailed"],
+            {},
+            WAIT,
+          ),
+        ).toHaveLength(1);
+        expect(
+          screen.queryByText(englishMessages["secret.copyFailed"]),
+        ).toBeNull();
+      } finally {
+        clipboard.restore();
+      }
+    },
+    5 * WAIT.timeout + TEST_SETUP_MS,
+  );
 });

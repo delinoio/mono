@@ -589,6 +589,7 @@
   "keys.grantsNothing": "부여된 권한 없음",
   "keys.allAliases": "모든 별칭",
   "keys.workspaceDefaults": "워크스페이스 기본값",
+  "keys.inheritedLimits": "상위 키에서 상속: {limits}",
   "keys.revoked": "{revokedAt} 폐기됨",
   "keys.scheduled": "예약됨 · {at}",
   "keys.expires": "{expiresAt} 만료",

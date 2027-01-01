@@ -242,7 +242,7 @@ function positive(value: number | null): boolean {
   return value !== null && Number.isFinite(value) && value > 0;
 }
 
-/** Converts a native number field draft. NaN sends a fraction to range validation. */
+/** Converts a localized resource draft. NaN sends a fraction to range validation. */
 export function parseProfileResourceDraft(draft: string): number | null {
   if (draft === "") return null;
   if (draft.startsWith("-")) return Number(draft);
@@ -294,7 +294,7 @@ function multiplicity(n: number, factor: number): number {
 }
 
 /** A number with a period as the decimal separator, with an optional exponent. */
-const DURATION_TEXT = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+const NUMBER_TEXT = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 /** A number whose periods can group thousands, such as `1.000`. */
 const PERIOD_GROUPED = /^-?[1-9]\d{0,2}(?:\.\d{3})+(?:[eE][+-]?\d+)?$/;
 
@@ -308,10 +308,10 @@ function numberSeparators(lang: string): { decimal: string; group?: string } {
 }
 
 /**
- * Reads the text of a duration field in the selected language. Returns the
- * number with a period as the decimal separator, which is what
- * parseProfileDurationFieldDraft takes, `""` for an empty field, or
- * `undefined` for text that is not a number.
+ * Reads the text of a profile number field in the selected language. Returns
+ * the number with a period as the decimal separator, which is what
+ * parseProfileResourceDraft and parseProfileDurationFieldDraft take, `""` for
+ * an empty field, or `undefined` for text that is not a number.
  *
  * A native number input cannot do this: the browser reads it with its own
  * locale instead of the console language and drops or rejects a decimal comma,
@@ -320,10 +320,7 @@ function numberSeparators(lang: string): { decimal: string; group?: string } {
  * text could mean one thousand. A language with a decimal period accepts no
  * comma. Only a truly empty text is an empty field.
  */
-export function readDurationText(
-  text: string,
-  lang: string,
-): string | undefined {
+export function readNumberText(text: string, lang: string): string | undefined {
   if (text === "") return "";
   let number = text.trim();
   const { decimal, group } = numberSeparators(lang);
@@ -336,12 +333,12 @@ export function readDurationText(
     }
   }
   // A second comma or any other separator fails here.
-  return DURATION_TEXT.test(number) ? number : undefined;
+  return NUMBER_TEXT.test(number) ? number : undefined;
 }
 
 /**
  * Returns the text that a duration field shows for a saved value, with the
- * decimal separator of the selected language, so that readDurationText reads
+ * decimal separator of the selected language, so that readNumberText reads
  * it back as the same number.
  */
 export function formatDurationText(value: number | null, lang: string): string {
@@ -350,7 +347,7 @@ export function formatDurationText(value: number | null, lang: string): string {
 }
 
 /**
- * Converts the number that readDurationText returns for a profile duration, in
+ * Converts the number that readNumberText returns for a profile duration, in
  * minutes or hours (`unitMs` milliseconds). The draft is checked as an exact
  * decimal, so that Number cannot round a genuine fraction of a millisecond to a
  * whole value, however large or small its exponent is. A draft that is not a

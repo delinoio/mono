@@ -589,6 +589,7 @@
   "keys.grantsNothing": "Aucune autorisation",
   "keys.allAliases": "Tous les alias",
   "keys.workspaceDefaults": "Valeurs par défaut de l’espace de travail",
+  "keys.inheritedLimits": "Hérité de la clé parente : {limits}",
   "keys.revoked": "Révoquée : {revokedAt}",
   "keys.scheduled": "Planifiée · {at}",
   "keys.expires": "Expiration : {expiresAt}",

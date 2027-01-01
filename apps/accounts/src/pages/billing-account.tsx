@@ -69,6 +69,8 @@ export function BillingAccountPage({
     // Observe fetch completion even when data and its timestamp stay the same.
     notifyOnChangeProps: "all",
   });
+  const retryAccount = () => account.refetch({ cancelRefetch: false });
+
   if (account.isPending) {
     return (
       <Page showSidebar billingAccount={{ id: billingAccountId, section }}>
@@ -86,10 +88,7 @@ export function BillingAccountPage({
   ) {
     return (
       <Page showSidebar>
-        <ErrorNotice
-          error={account.error}
-          onRetry={() => void account.refetch()}
-        />
+        <ErrorNotice error={account.error} onRetry={retryAccount} />
         <Link to={routePath({ id: RouteId.Billing })}>
           {t("common.goToBillingAccounts")}
         </Link>
@@ -126,7 +125,7 @@ export function BillingAccountPage({
       >
         <RefetchNotice
           error={account.isRefetchError ? account.error : undefined}
-          onRetry={() => void account.refetch()}
+          onRetry={retryAccount}
         />
         <BillingAccountBody
           requestedSection={section}

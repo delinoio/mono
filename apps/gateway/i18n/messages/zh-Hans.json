@@ -589,6 +589,7 @@
   "keys.grantsNothing": "未授予任何权限",
   "keys.allAliases": "所有别名",
   "keys.workspaceDefaults": "工作区默认值",
+  "keys.inheritedLimits": "从父密钥继承：{limits}",
   "keys.revoked": "吊销时间：{revokedAt}",
   "keys.scheduled": "已计划 · {at}",
   "keys.expires": "过期时间：{expiresAt}",
