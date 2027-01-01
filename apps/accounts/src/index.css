@@ -566,9 +566,12 @@ h2 {
     width: 100%;
   }
 
+  /* Keep the localized amount and its credit unit on one line. A row
+     narrower than the amount scrolls the amount horizontally instead of
+     clipping the unit at the list edge. */
   .ledger-row .amount {
-    white-space: normal;
-    overflow-wrap: anywhere;
+    max-width: 100%;
+    overflow-x: auto;
   }
 }
 
