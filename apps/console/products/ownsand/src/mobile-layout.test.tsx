@@ -47,10 +47,14 @@ describe("mobile layout CSS rules", () => {
       /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.sign-in\s*\{[^}]*margin:\s*40px 16px 0;[^}]*padding:\s*24px 20px;/,
     );
     expect(css).toMatch(
-      /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.list-row\s*\{[^}]*flex-wrap:\s*wrap;/,
+      /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.list-row\s*\{[^}]*gap:\s*12px;[^}]*padding:\s*12px 16px;/,
     );
+    expect(css).not.toMatch(/\.list-row\s*\{[^}]*flex-wrap:\s*wrap;/);
     expect(css).toMatch(
       /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.list-actions\s*\{[^}]*flex-wrap:\s*wrap;/,
+    );
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.snapshot-row\s*\{[^}]*flex-direction:\s*column;[^}]*align-items:\s*stretch;/,
     );
     expect(css).not.toMatch(/\.member-row\s*\{[^}]*padding-inline:\s*12px;/);
     expect(css).toMatch(
