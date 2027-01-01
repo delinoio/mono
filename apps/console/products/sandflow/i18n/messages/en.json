@@ -31,6 +31,7 @@
   "profileHint": "Allow the profile in SandCrew for agent work. TypeScript requires SJE in the sandbox.",
   "triggers": "Triggers",
   "interval": "Repeat every (seconds, minimum 60)",
+  "intervalInvalid": "Enter a whole number of seconds from 60 to 31,536,000, or leave the field empty.",
   "eventName": "Start on event",
   "off": "Off",
   "triggerHint": "Leave both fields empty for manual runs only.",

@@ -31,6 +31,7 @@
   "profileHint": "エージェントを使うには、SandCrew でプロファイルの使用を許可してください。TypeScript にはサンドボックス内の SJE が必要です。",
   "triggers": "トリガー",
   "interval": "繰り返し間隔（秒、最小 60）",
+  "intervalInvalid": "60 秒から 31,536,000 秒までの整数を入力するか、欄を空にしてください。",
   "eventName": "開始イベント",
   "off": "オフ",
   "triggerHint": "手動でのみ実行する場合は、両方の欄を空にしてください。",

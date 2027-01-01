@@ -76,6 +76,43 @@ function retryList(list: {
 // SaveWorkflow measures these workflow fields in UTF-8 bytes.
 const sourceByteLimit = 128 * 1024;
 const constraintsByteLimit = 16 * 1024;
+const intervalSecondsMin = 60;
+const intervalSecondsMax = 365 * 24 * 60 * 60;
+const localeGroupSeparators = new Map<string, string>();
+function groupSeparator(lang: string): string {
+  let separator = localeGroupSeparators.get(lang);
+  if (separator === undefined) {
+    separator =
+      new Intl.NumberFormat(lang, { useGrouping: true })
+        .formatToParts(1234.5)
+        .find((part) => part.type === "group")?.value ?? "";
+    localeGroupSeparators.set(lang, separator);
+  }
+  return separator;
+}
+// Parses the repeat interval in the selected language. The field accepts
+// ungrouped ASCII digits or a whole number grouped as the selected language
+// displays it. A decimal separator is rejected even with a zero fraction, so
+// "60.000" cannot mean 60 in one language and 60,000 in another.
+function parseIntervalSeconds(text: string, lang: string): number | null {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  if (!/^[0-9]+$/.test(trimmed)) {
+    const group = groupSeparator(lang);
+    if (!group) return null;
+    const separator = /\s/u.test(group)
+      ? "[ \\u00a0\\u202f]"
+      : group.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+    if (!new RegExp(`^[0-9]{1,3}(?:${separator}[0-9]{3})+$`, "u").test(trimmed))
+      return null;
+  }
+  const value = Number(trimmed.replace(/\D/gu, ""));
+  return Number.isSafeInteger(value) &&
+    value >= intervalSecondsMin &&
+    value <= intervalSecondsMax
+    ? value
+    : null;
+}
 // SaveWorkflow limits a name and an event name to 200 UTF-8 bytes, not
 // characters.
 const nameByteLimit = 200;
@@ -560,7 +597,7 @@ function Editor({
   uncertain?: boolean;
   setUncertain?(uncertain: boolean): void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const refresh = useRefresh();
   const [autoFocus] = useState(shouldAutoFocus);
   const [blank] = useState(() =>
@@ -571,10 +608,20 @@ function Editor({
     }),
   );
   // Unsaved changes keep their base revision. Without changes, the form shows
-  // the stored workflow and follows its newer revisions.
-  const [edits, edit] = useState<{ base: Workflow; draft: Workflow }>();
+  // the stored workflow and follows its newer revisions. The interval keeps
+  // the owner's typed text while it differs from the canonical seconds.
+  const [edits, edit] = useState<{
+    base: Workflow;
+    draft: Workflow;
+    interval?: string;
+  }>();
   const base = edits?.base ?? initial ?? blank;
   const draft = edits?.draft ?? base;
+  const intervalText =
+    edits?.interval ??
+    (draft.intervalSeconds ? String(draft.intervalSeconds) : "");
+  const intervalSeconds = parseIntervalSeconds(intervalText, lang);
+  const intervalInvalid = intervalSeconds === null;
   // The source of the other authoring mode, after the owner switched modes.
   const [alternative, setAlternative] =
     useState<Pick<Workflow, "mode" | "source">>();
@@ -633,6 +680,7 @@ function Editor({
   const entryMissingId = useId();
   const sourceTooLongId = useId();
   const constraintsTooLongId = useId();
+  const intervalErrorId = useId();
   // Save stays disabled without a profile, so the form says why.
   const profileMissing = !draft.runnerProfileId || profileUnavailable;
   const nameField = useRef<HTMLDivElement>(null);
@@ -670,6 +718,7 @@ function Editor({
       {
         workflow: {
           ...draft,
+          intervalSeconds: intervalSeconds ?? draft.intervalSeconds,
           eventName: draft.eventName.trim(),
           constraints: goal ? draft.constraints : "",
           allowDelegation: goal && draft.allowDelegation,
@@ -690,14 +739,18 @@ function Editor({
   const conflicted =
     !save.isPending && (stale || save.error?.code === Code.Aborted);
   const { reset: resetSave } = save;
-  const update = (change: Partial<Workflow>) => {
+  const update = (change: Partial<Workflow>, interval = edits?.interval) => {
     drafting?.();
     // A rejected save error describes the draft that was sent, not this edit.
     // Keep an aborted save, which reports a conflict with a newer revision.
     if (save.isError && save.error?.code !== Code.Aborted) resetSave();
     const next = { ...draft, ...change };
+    const canonical = next.intervalSeconds ? String(next.intervalSeconds) : "";
+    const typed = interval === canonical ? undefined : interval;
     edit(
-      equals(WorkflowSchema, next, base) ? undefined : { base, draft: next },
+      equals(WorkflowSchema, next, base) && typed === undefined
+        ? undefined
+        : { base, draft: next, interval: typed },
     );
   };
   // A newer revision can arrive while a save is pending or as Edit closes.
@@ -742,7 +795,8 @@ function Editor({
           conflicted ||
           profileMissing ||
           sourceTooLong ||
-          constraintsTooLong
+          constraintsTooLong ||
+          intervalInvalid
         )
           return;
         if (nameTooLong || nameBlank) {
@@ -938,19 +992,29 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
         <hr />
         <h2>{t("triggers")}</h2>
         <div className="columns">
-          <label>
-            {t("interval")}
-            <input
-              type="number"
-              min={60}
-              max={31536000}
-              placeholder={t("off")}
-              value={draft.intervalSeconds || ""}
-              onChange={(e) =>
-                update({ intervalSeconds: Number(e.target.value) })
-              }
-            />
-          </label>
+          <div className="stack compact">
+            <label>
+              {t("interval")}
+              <input
+                type="text"
+                inputMode="numeric"
+                placeholder={t("off")}
+                value={intervalText}
+                aria-invalid={intervalInvalid ? true : undefined}
+                aria-describedby={intervalInvalid ? intervalErrorId : undefined}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  const seconds = parseIntervalSeconds(value, lang);
+                  update({ intervalSeconds: seconds ?? 0 }, value);
+                }}
+              />
+            </label>
+            {intervalInvalid && (
+              <small id={intervalErrorId} className="field-error" role="status">
+                {t("intervalInvalid")}
+              </small>
+            )}
+          </div>
           <div ref={eventNameField} className="stack compact">
             <label>
               {t("eventName")}
@@ -999,7 +1063,8 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
               conflicted ||
               entryMissing ||
               sourceTooLong ||
-              constraintsTooLong
+              constraintsTooLong ||
+              intervalInvalid
             }
             aria-describedby={
               profiles.empty

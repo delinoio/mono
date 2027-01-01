@@ -31,6 +31,7 @@
   "profileHint": "如需使用智能体，请在 SandCrew 中允许使用该配置。TypeScript 需要沙箱中安装 SJE。",
   "triggers": "触发器",
   "interval": "重复间隔（秒，至少 60）",
+  "intervalInvalid": "请输入 60 到 31,536,000 之间的整数秒数，或将此项留空。",
   "eventName": "启动事件",
   "off": "关闭",
   "triggerHint": "如需仅手动运行，请将这两项留空。",

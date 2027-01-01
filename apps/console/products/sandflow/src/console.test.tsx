@@ -73,9 +73,21 @@ function stubMatchMedia(matcher: (query: string) => boolean) {
     }) as MediaQueryList) as typeof window.matchMedia;
 }
 
+function messagesFor(lang: string) {
+  return lang === "en"
+    ? messages
+    : (JSON.parse(
+        readFileSync(
+          new URL(`../i18n/messages/${lang}.json`, import.meta.url),
+          "utf8",
+        ),
+      ) as typeof messages);
+}
+
 function mount(
   ui: ReactNode,
   service: Partial<ServiceImpl<typeof WorkflowService>> = {},
+  lang = "en",
 ) {
   const transport = createRouterTransport((router) =>
     router.service(WorkflowService, service),
@@ -85,7 +97,7 @@ function mount(
   });
   clients.add(client);
   render(
-    <I18nProvider initial={{ lang: "en", messages }}>
+    <I18nProvider initial={{ lang, messages: messagesFor(lang) }}>
       <TransportProvider transport={transport}>
         <QueryClientProvider client={client}>{ui}</QueryClientProvider>
       </TransportProvider>
@@ -192,6 +204,114 @@ test("authors a scheduled goal with a chosen Linux profile, preserving drafts wh
     allowDelegation: false,
   });
 });
+
+test.each(registry.locales.map(({ lang }) => lang))(
+  "saves the repeat interval as displayed in %s and without grouping",
+  async (lang) => {
+    const text = messagesFor(lang);
+    const saved: number[] = [];
+    const workflow = create(WorkflowSchema, {
+      workflowId: "wf-interval",
+      name: "Nightly audit",
+      mode: Mode.GOAL,
+      organizationId: "studio",
+      source: "Check the branch",
+      runnerProfileId: "linux",
+      revision: 1,
+      intervalSeconds: 3600,
+    });
+    mount(
+      <Workflows organizationId="studio" />,
+      {
+        listWorkflows: () => ({ workflows: [workflow] }),
+        listRunnerProfiles: () => ({
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+        }),
+        listRuns: () => ({ runs: [] }),
+        saveWorkflow: ({ workflow: next }) => {
+          if (!next) throw new Error("missing workflow");
+          saved.push(next.intervalSeconds);
+          return {
+            workflow: create(WorkflowSchema, {
+              ...next,
+              workflowId: "wf-interval",
+              revision: next.revision + 1,
+            }),
+          };
+        },
+      },
+      lang,
+    );
+    await screen.findByRole("heading", { name: "Nightly audit" });
+    fireEvent.click(screen.getByRole("button", { name: text.edit }));
+    const displayed = new Intl.NumberFormat(lang).format(60_000);
+    const grouped = await screen.findByLabelText(text.interval);
+    fireEvent.change(grouped, { target: { value: displayed } });
+    expect((grouped as HTMLInputElement).value).toBe(displayed);
+    fireEvent.click(screen.getByRole("button", { name: text.save }));
+    await waitFor(() => expect(saved).toEqual([60_000]));
+    fireEvent.click(await screen.findByRole("button", { name: text.edit }));
+    const ungrouped = await screen.findByLabelText(text.interval);
+    fireEvent.change(ungrouped, { target: { value: "60000" } });
+    fireEvent.click(screen.getByRole("button", { name: text.save }));
+    await waitFor(() => expect(saved).toEqual([60_000, 60_000]));
+  },
+);
+
+test.each([
+  ["de", "60,000"],
+  ["de", "60.00"],
+  ["es", "60,000"],
+  ["pt-BR", "60.00"],
+  ["en", "60.000"],
+  ["fr", "60,5"],
+  ["en", "59"],
+  ["en", "31536001"],
+] as const)(
+  "rejects the ambiguous or out-of-range repeat interval %j in %s",
+  async (lang, typed) => {
+    const text = messagesFor(lang);
+    const saved: number[] = [];
+    const workflow = create(WorkflowSchema, {
+      workflowId: "wf-interval",
+      name: "Nightly audit",
+      mode: Mode.GOAL,
+      organizationId: "studio",
+      source: "Check the branch",
+      runnerProfileId: "linux",
+      revision: 1,
+      intervalSeconds: 3600,
+    });
+    mount(
+      <Workflows organizationId="studio" />,
+      {
+        listWorkflows: () => ({ workflows: [workflow] }),
+        listRunnerProfiles: () => ({
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+        }),
+        listRuns: () => ({ runs: [] }),
+        saveWorkflow: ({ workflow: next }) => {
+          saved.push(next?.intervalSeconds ?? -1);
+          throw new Error("invalid interval reached SaveWorkflow");
+        },
+      },
+      lang,
+    );
+    await screen.findByRole("heading", { name: "Nightly audit" });
+    fireEvent.click(screen.getByRole("button", { name: text.edit }));
+    const field = await screen.findByLabelText(text.interval);
+    fireEvent.change(field, { target: { value: typed } });
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(field.getAttribute("aria-describedby")).toBeTruthy();
+    expect(screen.getByText(text.intervalInvalid)).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: text.save }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.submit(field.closest("form")!);
+    expect(saved).toEqual([]);
+  },
+);
 
 test.each([true, false])(
   "keeps a goal delegation choice of %s across mode switches and never saves it for TypeScript",
