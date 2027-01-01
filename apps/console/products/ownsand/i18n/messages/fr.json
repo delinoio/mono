@@ -492,6 +492,8 @@
   "snapshots.showMore": "Afficher plus d’instantanés",
   "snapshots.deleteDialog.title": "Supprimer l’instantané {id} ?",
   "snapshots.deleteDialog.description": "Supprimez d’abord ses modèles. Les bacs à sable créés à partir de cet instantané continuent de fonctionner.",
+  "snapshots.deleteDialog.descriptionExporting": "Supprimez d’abord ses modèles. Supprimer cet instantané annule son exportation en cours. Les bacs à sable créés à partir de cet instantané continuent de fonctionner.",
+  "snapshots.deleteDialog.descriptionExported": "Supprimez d’abord ses modèles. Supprimer cet instantané supprime aussi sa copie exportée du stockage distant. Les bacs à sable créés à partir de cet instantané continuent de fonctionner.",
   "snapshots.deleteDialog.confirm": "Supprimer l’instantané",
   "templates.title": "Modèles",
   "templates.empty.title": "Aucun modèle",

@@ -492,6 +492,8 @@
   "snapshots.showMore": "스냅샷 더 보기",
   "snapshots.deleteDialog.title": "스냅샷 {id}을(를) 삭제하시겠습니까?",
   "snapshots.deleteDialog.description": "이 스냅샷의 템플릿을 먼저 삭제하세요. 이 스냅샷으로 만든 샌드박스는 계속 실행됩니다.",
+  "snapshots.deleteDialog.descriptionExporting": "이 스냅샷의 템플릿을 먼저 삭제하세요. 이 스냅샷을 삭제하면 진행 중인 내보내기가 취소됩니다. 이 스냅샷으로 만든 샌드박스는 계속 실행됩니다.",
+  "snapshots.deleteDialog.descriptionExported": "이 스냅샷의 템플릿을 먼저 삭제하세요. 이 스냅샷을 삭제하면 원격 저장소에 내보낸 사본도 삭제됩니다. 이 스냅샷으로 만든 샌드박스는 계속 실행됩니다.",
   "snapshots.deleteDialog.confirm": "스냅샷 삭제",
   "templates.title": "템플릿",
   "templates.empty.title": "템플릿 없음",
