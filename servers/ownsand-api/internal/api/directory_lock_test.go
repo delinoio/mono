@@ -400,24 +400,43 @@ func TestSharedDirectoryInvalidEnrollmentSkipsGrantCheck(t *testing.T) {
 	}
 }
 
-func TestSharedDirectoryEnrollmentRechecksRevocation(t *testing.T) {
+func TestSharedDirectoryEnrollmentRechecksAccess(t *testing.T) {
 	t.Parallel()
-	env, d := directoryLockEnv(t)
-	token, err := env.User("alice").Device.CreateEnrollmentToken(t.Context(), connect.NewRequest(&pb.CreateEnrollmentTokenRequest{
-		OrganizationId: d.org, Ttl: durationpb.New(time.Hour),
-	}))
-	if err != nil {
-		t.Fatal(err)
+	for _, change := range []string{"revoked token", "demoted issuer"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			env, d := directoryLockEnv(t)
+			token, err := env.User("alice").Device.CreateEnrollmentToken(t.Context(), connect.NewRequest(&pb.CreateEnrollmentTokenRequest{
+				OrganizationId: d.org, Ttl: durationpb.New(time.Hour),
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tokenID := token.Msg.GetToken().GetEnrollmentTokenId()
+			checkDirectoryWait(t, env, d, 1, func(ctx context.Context) error {
+				_, err := env.Clients("").Agent.Enroll(ctx, connect.NewRequest(&pb.EnrollRequest{
+					EnrollmentToken: token.Msg.GetEnrollmentToken(), PublicKey: make([]byte, ed25519.PublicKeySize),
+					Name: "host", HostOs: pb.HostOs_HOST_OS_LINUX, Arch: pb.Arch_ARCH_AMD64, AgentVersion: "1.0.0",
+				}))
+				return err
+			}, func(ctx context.Context) {
+				if change == "demoted issuer" {
+					if _, err := env.DB.Pool.Exec(ctx, "UPDATE memberships SET role=$2 WHERE membership_id=$1", d.owner, pb.Role_ROLE_MEMBER); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					if _, err := env.DB.Pool.Exec(ctx, "UPDATE enrollment_tokens SET revoke_time=now() WHERE enrollment_token_id=$1", tokenID); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}, connect.CodeUnauthenticated)
+			var devices int
+			var tokenUsed bool
+			err = env.DB.Pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM devices WHERE organization_id=$1), use_time IS NOT NULL
+				FROM enrollment_tokens WHERE enrollment_token_id=$2`, d.org, tokenID).Scan(&devices, &tokenUsed)
+			if err != nil || devices != 0 || tokenUsed {
+				t.Fatalf("rejected enrollment changed state: devices=%d token used=%t err=%v", devices, tokenUsed, err)
+			}
+		})
 	}
-	checkDirectoryWait(t, env, d, 1, func(ctx context.Context) error {
-		_, err := env.Clients("").Agent.Enroll(ctx, connect.NewRequest(&pb.EnrollRequest{
-			EnrollmentToken: token.Msg.GetEnrollmentToken(), PublicKey: make([]byte, ed25519.PublicKeySize),
-			Name: "host", HostOs: pb.HostOs_HOST_OS_LINUX, Arch: pb.Arch_ARCH_AMD64, AgentVersion: "1.0.0",
-		}))
-		return err
-	}, func(ctx context.Context) {
-		if _, err := env.DB.Pool.Exec(ctx, "UPDATE enrollment_tokens SET revoke_time=now() WHERE enrollment_token_id=$1", token.Msg.GetToken().GetEnrollmentTokenId()); err != nil {
-			t.Fatal(err)
-		}
-	}, connect.CodeUnauthenticated)
 }
