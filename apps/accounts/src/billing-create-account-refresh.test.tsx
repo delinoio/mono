@@ -221,45 +221,66 @@ describe("billing account creation", () => {
     },
   );
 
-  test("a failed create keeps the dialog and the name, and a retry succeeds", async () => {
-    const api = createFakeApi();
-    renderApp("/billing", { api });
-    await screen.findByRole("link", { name: /Acme Robotics/ });
-    const input = await openDialog();
-    api.failNext.set(
-      "CreateBillingAccount",
-      new ConnectError("busy", Code.Unavailable),
-    );
-    await type(input, "Northwind");
-    await click(
-      within(screen.getByRole("dialog")).getByRole("button", {
+  test.each([true, false])(
+    "keeps the submitted name read-only until creation settles (success: %s)",
+    async (succeeds) => {
+      const api = createFakeApi();
+      renderApp("/billing", { api });
+      await screen.findByRole("link", { name: /Acme Robotics/ });
+      const input = await openDialog();
+      const dialog = screen.getByRole("dialog");
+      const create = within(dialog).getByRole("button", {
         name: "Create",
-      }),
-    );
-    await settle(60);
+      }) as HTMLButtonElement;
+      const held = deferNextCall(api, "CreateBillingAccount");
 
-    // The dialog stays with the entered name, shows an error and can retry.
-    const dialog = screen.getByRole("dialog");
-    expect(
-      (
-        within(dialog).getByRole("textbox", {
-          name: "Name",
-        }) as HTMLInputElement
-      ).value,
-    ).toBe("Northwind");
-    expect(within(dialog).getByRole("alert")).toBeTruthy();
-    const create = within(dialog).getByRole("button", {
-      name: "Create",
-    }) as HTMLButtonElement;
-    await waitFor(() => expect(create.disabled).toBe(false));
-    expect(window.location.pathname).toBe("/billing");
+      try {
+        expect(input.readOnly).toBe(false);
+        await type(input, "New account");
+        await click(create);
+        expect(calls(api, "CreateBillingAccount")).toEqual([
+          expect.objectContaining({ name: "New account" }),
+        ]);
+        expect(create.disabled).toBe(true);
+        expect(input.readOnly).toBe(true);
+        expect(input.value).toBe("New account");
 
-    await click(create);
-    expect(
-      await screen.findByRole("heading", { name: "Northwind", level: 1 }),
-    ).toBeTruthy();
-    expect(calls(api, "CreateBillingAccount")).toHaveLength(2);
-  });
+        if (succeeds) {
+          held.release();
+          expect(
+            await screen.findByRole("heading", {
+              name: "New account",
+              level: 1,
+            }),
+          ).toBeTruthy();
+          expect(screen.queryByRole("dialog")).toBeNull();
+          return;
+        }
+
+        held.fail(new ConnectError("create failed", Code.Internal));
+        await within(dialog).findByRole("alert");
+        expect(input.readOnly).toBe(false);
+        expect(input.value).toBe("New account");
+        expect(create.disabled).toBe(false);
+        expect(window.location.pathname).toBe("/billing");
+
+        await type(input, "Updated name");
+        await click(create);
+        expect(
+          await screen.findByRole("heading", {
+            name: "Updated name",
+            level: 1,
+          }),
+        ).toBeTruthy();
+        expect(calls(api, "CreateBillingAccount")).toEqual([
+          expect.objectContaining({ name: "New account" }),
+          expect.objectContaining({ name: "Updated name" }),
+        ]);
+      } finally {
+        held.release();
+      }
+    },
+  );
 
   test.each([
     CreateResponseFault.NoAccount,
