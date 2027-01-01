@@ -1,5 +1,13 @@
 # @servers/sandrun-api
 
+## 0.7.3
+
+### Patch Changes
+
+- f9a7650: Count acknowledged dev session upload bytes when a write ends with a caller context error.
+- 0127e51: Report delegated device runner counts and show the SandRun Overview device direct runner counts from the live queue while keeping delegated runner counts.
+- 1ccd985: End the lease acquisition callback context at the confirmed expiry deadline, so a scheduling delay cannot let acquisition work run past the expiry.
+
 ## 0.7.2
 
 ### Patch Changes

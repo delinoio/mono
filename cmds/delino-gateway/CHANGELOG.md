@@ -1,5 +1,53 @@
 # delino-gateway
 
+## 0.11.1
+
+### Patch Changes
+
+- 2d5ecd9: Keep reconnect guidance neutral until the gateway reports its reason.
+- 84dec0b: Keep keyboard focus with the moved route when reordering alias routes, so a second Move up or Move down continues with the same route.
+- ee8bd83: Keep untouched route features when editing an alias in the Gateway console, including an explicit empty list.
+- ce288a2: Keep keyboard focus on the invalid field when Advanced Usage validation fails, so the focused control stays visible.
+- 6d08d91: Clear the policy target when a refreshed virtual key list no longer contains the selected key, so the chooser, shown policy and replacement target match the workspace policy.
+- 008bad7: Preserve stored zero-valued tiers when editing an alias route that is already free.
+- 15edab5: Keep a stored alias route context limit, including `0`, when the operator switches the route between provider and account pool and back.
+- d949a89: Clear the earlier Playground comparison when a new comparison starts, so the earlier cards do not remain while the new comparison runs or beside its failure.
+- ea29132: Reject duplicate and over-limit Playground model alias lists before dispatch.
+- d303a7c: Keep the empty Request log guidance to the available actions when the viewer cannot open Playground.
+- 5280919: Refresh the Request log after a successful Playground comparison so the completed request appears without a manual refresh.
+- 2d810b2: Keep Usage totals and group sums exact and independent of record order when large valid ledger amounts are combined.
+- 22784f0: Keep a stored model feature name that contains a comma unchanged when the person edits another field of the model in the Gateway console.
+- 581eaa2: Reject a model form that names the same model as its recommended replacement before sending `model.set`.
+- 58a6e19: Fix Korean politeness and wording in Accounts, Lino, and Gateway UI copy.
+- 4498eb1: Cancel an in-progress virtual key policy read when returning to the workspace scope on Policies, so its loading state and error stay out of the workspace policy.
+- 8029ebd: Accept configuration collection keys that differ only by case in Gateway preview, apply and rollback, and reject only identical keys in those collections.
+- 4a388ee: Remove the failure feedback and request ID of a failed model comparison when the operator dismisses its selection in the Gateway console.
+- ef45877: Show the pending state on the cost estimate action and the decision preview while an estimate runs, and keep the Simulate routing action name.
+- f41625c: Show the key ID on ephemeral virtual key rows.
+- 48f37f3: Keep the JSON editor open with a localized error when a limit value cannot appear in its Guided number field.
+- f0fe9e7: Keep Guided open with a whole-number error for incomplete or fractional policy limits, so only an intentionally empty input removes a limit.
+- 03dec26: Keep a model edit and its unsaved input open when an older model comparison settles in the Gateway console.
+- 793636f: Mark virtual key rotation as a destructive action in the dialog.
+- 3c1a71c: Explain the local-only restriction in the Gateway alias editor and prevent account pool routes on local-only aliases.
+- 4cec529: Lock the Gateway console dialog fields while an operation is pending, so edits made after submission cannot be discarded by the result or a later submission.
+- 6c373f6: Expose the request error as an alert when a provider model status read fails on Models.
+- e1e8615: Keep the Models provider filter inside its card for long provider names.
+- 73d13be: Count only provider models with recorded observations in Observed models on Providers.
+- c54bc53: Count every route in an alias in the Overview setup readiness, so an alias with a primary and fallback route counts as two model routes.
+- aa8543d: Hide earlier provider preset matches and their setup actions while a new catalog search is pending, so a stale entry cannot open a draft for the previous query.
+- 16c1909: Clear the charge authorization in the Gateway Playground when the operator changes the prompt or virtual API key token, so that each changed set of calls needs its own consent.
+- 262a27b: Wrap long model and tool identifiers inside their policy cards.
+- 48f42a2: Lock the gateway console policy fields while a replacement reads the stored policy again or waits for the reply, so shown values match the submitted request.
+- 476ee05: Keep the Policies virtual key picker within the compact viewport width.
+- 736c85a: Retry a failed provider preset search with the visible query when you reopen the Preset catalog, so the results match the search field.
+- 84e3a94: Distinguish provider cards whose names differ by repeated internal spaces in their headings and Inspect names, and preserve each name's exact spacing.
+- 7a8f205: Show whether the request queue is enabled on the Policies page.
+- a9e8938: Show the loading indicator while the Request log inspector retries a failed trace read on refresh.
+- f3518bc: Keep a virtual key with every version revoked in the Revoked badge, count and filter after its expiry.
+- d899224: Let the virtual key forms send an explicit empty `Models` or `Providers` list with `[]`, distinct from a blank field that omits the list.
+- 0efc50b: Remove a resolved price proposal by provider, model and proposal value so a refresh that replaced its row during submission still removes it.
+- 6369ce8: Expose the selected Request log row and its Inspect button to assistive technology, and announce the updated request trace in a named region.
+
 ## 0.11.0
 
 ### Minor Changes

@@ -1,5 +1,11 @@
 # @delino/byoa-tauri
 
+## 0.1.7
+
+### Patch Changes
+
+- @delino/byoa-protocol@0.1.7
+
 ## 0.1.6
 
 ### Patch Changes

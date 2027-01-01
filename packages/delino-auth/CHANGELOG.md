@@ -1,5 +1,11 @@
 # delino-auth
 
+## 0.0.6
+
+### Patch Changes
+
+- 0dcb2f3: Share the browser auth context helper between Accounts, OwnSand, SandRun, SandCrew and Gateway Cloud without changing behavior.
+
 ## 0.0.5
 
 ### Patch Changes
