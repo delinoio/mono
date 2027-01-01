@@ -1223,12 +1223,17 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 // cancels the admitted creates and waits for them to return through their
 // cleanup, and only then sweeps the registrations: a create that registered
 // its VM or attached a native handle after the sweep would otherwise outlive
-// Close. A create whose stop is unconfirmed stays registered, so the sweep
-// stops it again and reports the error.
+// Close. The create admission fence closes before the wait for the filter
+// worker, so a create during shutdown fails before VM setup even while the
+// filter exit is held. A create whose stop is unconfirmed stays registered, so
+// the sweep stops it again and reports the error.
 func (r *Runtime) Close() error {
 	r.stop()
-	<-r.done
+	// Fence new creates before the wait below can block: a create admitted
+	// while the filter stops would otherwise start VM setup for Close to
+	// cancel and join.
 	r.creates.Close()
+	<-r.done
 	r.mu.Lock()
 	ids := make([]string, 0, len(r.vms))
 	for id := range r.vms {

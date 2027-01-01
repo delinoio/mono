@@ -317,6 +317,48 @@ func TestCreateAfterCloseIsRejected(t *testing.T) { //nolint:paralleltest // Not
 	}
 }
 
+func TestCloseFencesCreatesWhileFilterExitIsHeld(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
+	f := newCloseFixture(t, "close-held-filter")
+	held := f.newGate()
+	f.r.done = held.ch
+	stopped := make(chan struct{})
+	f.r.stop = func() { close(stopped) }
+	var setup atomic.Int32
+	origCopy := f.ops.copyFile
+	f.ops.copyFile = func(ctx context.Context, src, dst string) error {
+		setup.Add(1)
+		return origCopy(ctx, src, dst)
+	}
+	f.ops.createSystem = func(string, any) (*system, error) {
+		setup.Add(1)
+		return f.sys, nil
+	}
+	closed := f.closeAsync()
+	waitForSignal(t, stopped, "filter stop")
+	f.waitClosing()
+	requireBlocked(t, closed, "Close")
+	res := receive(t, f.create(t.Context()), "createVM")
+	if res.vm != nil || !errors.Is(res.err, errRuntimeClosed) {
+		t.Fatalf("createVM during filter shutdown = %v, %v, want nil, errRuntimeClosed", res.vm, res.err)
+	}
+	if n := setup.Load(); n != 0 {
+		t.Fatalf("create during filter shutdown ran %d VM setup steps", n)
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "disk.vhd")); err != nil {
+		t.Fatalf("create during filter shutdown changed the VM directory: %v", err)
+	}
+	held.release()
+	if err := receive(t, closed, "Close"); err != nil {
+		t.Fatalf("Close = %v", err)
+	}
+	f.r.mu.Lock()
+	tracked := len(f.r.vms)
+	f.r.mu.Unlock()
+	if tracked != 0 {
+		t.Fatalf("%d VMs remain tracked after Close", tracked)
+	}
+}
+
 func TestDeleteWaitsForCreateHeldAtCreateSystem(t *testing.T) { //nolint:paralleltest // Not parallel: replaces openSystemFunc.
 	f := newCloseFixture(t, "delete-held-create")
 	entered, release := f.holdCreateSystem()
