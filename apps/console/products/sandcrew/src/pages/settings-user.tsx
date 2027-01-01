@@ -521,7 +521,6 @@ function NotificationsSection({
     failure: PushOptInFailure;
     permission: NotificationPermission | undefined;
   }>();
-  const [pending, setPending] = useState(false);
   const [deletingId, setDeletingId] = useState<string>();
   const sectionRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -569,8 +568,6 @@ function NotificationsSection({
     deleting === undefined ? "" : pushSubscriptionName(deleting, t);
 
   const turnOn = async () => {
-    if (pending) return;
-    setPending(true);
     setError(undefined);
     setOptIn(undefined);
     try {
@@ -596,8 +593,6 @@ function NotificationsSection({
       } else {
         setError(e);
       }
-    } finally {
-      setPending(false);
     }
   };
 
@@ -633,11 +628,7 @@ function NotificationsSection({
           {t("notifications.blocked")}
         </p>
       ) : (
-        <Button
-          pendingAnnouncement={t("common.loading")}
-          onClick={turnOn}
-          disabled={pending}
-        >
+        <Button pendingAnnouncement={t("common.loading")} onClick={turnOn}>
           {t("notifications.turnOn")}
         </Button>
       )}
