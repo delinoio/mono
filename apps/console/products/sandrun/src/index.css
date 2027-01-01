@@ -460,6 +460,19 @@ h2 {
   background: var(--dui-color-danger);
 }
 
+@media (forced-colors: active) {
+  .meter-track {
+    background: Canvas;
+    border: 1px solid CanvasText;
+  }
+
+  .meter-fill,
+  .meter-fill[data-high="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}
+
 /* Integration status summary cards & tab toolbar */
 
 .integration-summary-grid {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from "node:fs";
 import { create } from "@bufbuild/protobuf";
 import { createRouterTransport, type Transport } from "@connectrpc/connect";
 import { DeviceState } from "@delino/sandrun-protos/v1/common_pb";
@@ -104,6 +105,33 @@ function meterWidths(container: HTMLElement): string[] {
     (fill) => fill.style.width,
   );
 }
+const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+
+function forcedColorsDeclaration(selectorPattern: RegExp): string {
+  const blocks = Array.from(
+    css.matchAll(/@media \(forced-colors: active\) \{\n([\s\S]*?)\n\}/g),
+    (match) => match[1]!,
+  );
+  for (const block of blocks) {
+    for (const [, selectors, declarations] of block.matchAll(
+      /(?:^|\n)\s*([^{}]+?)\s*\{([^{}]*)\}/g,
+    )) {
+      if (selectorPattern.test(selectors!)) return declarations!;
+    }
+  }
+  return "";
+}
+
+test("keeps device usage meter fills visible against their tracks in forced colors", () => {
+  const track = forcedColorsDeclaration(/\.meter-track\b/);
+  const fill = forcedColorsDeclaration(/\.meter-fill(?![\w-])/);
+  const high = forcedColorsDeclaration(/\.meter-fill\[data-high="true"\]/);
+  expect(track).toMatch(/background:\s*Canvas\b/);
+  expect(track).toMatch(/border:\s*1px solid CanvasText\b/);
+  expect(fill).toMatch(/forced-color-adjust:\s*none\b/);
+  expect(fill).toMatch(/background:\s*Highlight\b/);
+  expect(high).toMatch(/background:\s*Highlight\b/);
+});
 
 test.each([false, true])(
   "draws nonzero device usage below one percent (mobile cards: %s)",
