@@ -349,8 +349,11 @@ async function reloadKeepingFailedContinuation(query: Query): Promise<void> {
  * failure of the same query: a failed Show more (its retry notice and Try
  * again action) or a failed background refresh. The write changes only rows,
  * so it does not answer either failure. Restore the failure of each query that
- * the write changed, with the fetch metadata that marks a forward-page error,
- * so the loaded rows stay current and the retry still requests the same page.
+ * holds the row before the write, with the fetch metadata that marks a
+ * forward-page error, so the loaded rows stay current and the retry still
+ * requests the same page. A repeated snapshot of the cached row still clears
+ * the error through the write while structural sharing keeps the data
+ * reference, so membership is judged before the write.
  *
  * Scope: only queries that were settled in error with loaded data; lists
  * without a failure, and lists that do not hold the row, are unchanged.
@@ -363,27 +366,23 @@ function patchSessionLists(
   sessionId: string,
   next: Session | undefined,
 ): void {
-  const failures = queryClient
-    .getQueryCache()
-    .findAll({ queryKey })
-    .filter(
-      (query) =>
-        query.state.status === "error" &&
-        query.state.fetchStatus === "idle" &&
-        query.state.data !== undefined,
-    )
-    .map((query) => ({
-      query,
-      data: query.state.data,
-      failure: captureFailure(query),
-    }));
+  const failures: { query: Query; failure: QueryFailure }[] = [];
+  for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
+    if (
+      query.state.status === "error" &&
+      query.state.fetchStatus === "idle" &&
+      query.state.data !== undefined &&
+      updateSessionPages(query.state.data as SessionPages, sessionId, next)
+        .found
+    ) {
+      failures.push({ query, failure: captureFailure(query) });
+    }
+  }
   queryClient.setQueriesData<SessionPages>({ queryKey }, (data) => {
     const result = updateSessionPages(data, sessionId, next);
     return result.found ? result.data : undefined;
   });
-  for (const { query, data, failure } of failures) {
-    // An unchanged cache entry kept its error: the row was not in this list.
-    if (query.state.data === data) continue;
+  for (const { query, failure } of failures) {
     query.setState(failure);
   }
 }
