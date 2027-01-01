@@ -4,7 +4,7 @@ import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { describe, expect, test } from "@rstest/core";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { invalidateServices } from "./api.ts";
+import { invalidateServices } from "./query-client.ts";
 
 const ORG = "0193b000-0000-7000-8000-000000000001";
 
