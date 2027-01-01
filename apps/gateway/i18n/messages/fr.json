@@ -1093,6 +1093,7 @@
   "dialog.teamUnavailable": "L’équipe sélectionnée n’est plus disponible dans l’annuaire actuel. Fermez ce formulaire et rouvrez-le depuis une équipe de la liste.",
   "dialog.organizationUnavailable": "L’organisation sélectionnée n’est plus disponible dans l’annuaire actuel. Fermez ce formulaire et rouvrez-le depuis une organisation de la liste.",
   "dialog.providerKeyUnavailable": "La clé de fournisseur sélectionnée n’est plus disponible dans la liste actuelle. Fermez ce formulaire et rouvrez-le depuis une clé de la liste.",
+  "dialog.providerChanged": "Le fournisseur sélectionné a changé ou ne figure plus dans la liste actuelle. Fermez ce formulaire et rouvrez « Supprimer » pour vérifier le fournisseur actuel avant de le supprimer.",
   "dialog.workspaceUnavailable": "L’espace de travail sélectionné n’est plus disponible dans l’annuaire actuel. Fermez ce formulaire et rouvrez-le depuis un espace de travail de la liste.",
   "dialog.modelUnavailable": "Ce modèle n’est plus dans le catalogue. Fermez ce formulaire et utilisez « + Mettre à jour un modèle » pour vérifier la modification avant d’ajouter un modèle.",
   "dialog.keyVersions": "Versions de la clé ({count})",
