@@ -67,13 +67,13 @@ La opción `--state` de `sandbox list` admite los valores `queued`, `creating`, 
 
 ### Grupos precalentados
 
-| Comando                                     | Opciones                                                                                                                            |
-| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `delino ownsand pool create`                | `--name` (obligatoria), `--target-count` (de `0` a `50`, obligatoria) y [Opciones de creación](/es/guide/ownsand/sandboxes#options) |
-| `delino ownsand pool list`                  | `--page-size`, `--page-token`                                                                                                       |
-| `delino ownsand pool get <warm-pool-id>`    |                                                                                                                                     |
-| `delino ownsand pool update <warm-pool-id>` | `--target-count`, `--idle-ttl`, `--max-ttl`, `--clear-max-ttl`, `--label`, `--clear-labels`                                         |
-| `delino ownsand pool delete <warm-pool-id>` |                                                                                                                                     |
+| Comando                                     | Opciones                                                                                                                                                                       |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `delino ownsand pool create`                | `--name` (obligatoria), `--target-count` (de `0` a `50`, obligatoria) y [Opciones de creación](/es/guide/ownsand/sandboxes#options), excepto `--priority` y `--max-queue-wait` |
+| `delino ownsand pool list`                  | `--page-size`, `--page-token`                                                                                                                                                  |
+| `delino ownsand pool get <warm-pool-id>`    |                                                                                                                                                                                |
+| `delino ownsand pool update <warm-pool-id>` | `--target-count`, `--idle-ttl`, `--max-ttl`, `--clear-max-ttl`, `--label`, `--clear-labels`                                                                                    |
+| `delino ownsand pool delete <warm-pool-id>` |                                                                                                                                                                                |
 
 ### Instantáneas y plantillas
 

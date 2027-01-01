@@ -67,13 +67,13 @@ delino ownsand device list
 
 ### 웜 풀
 
-| 명령                                        | 플래그                                                                                               |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `delino ownsand pool create`                | `--name`(필수), `--target-count`(`0`~`50`, 필수) 및 [생성 옵션](/ko/guide/ownsand/sandboxes#options) |
-| `delino ownsand pool list`                  | `--page-size`, `--page-token`                                                                        |
-| `delino ownsand pool get <warm-pool-id>`    |                                                                                                      |
-| `delino ownsand pool update <warm-pool-id>` | `--target-count`, `--idle-ttl`, `--max-ttl`, `--clear-max-ttl`, `--label`, `--clear-labels`          |
-| `delino ownsand pool delete <warm-pool-id>` |                                                                                                      |
+| 명령                                        | 플래그                                                                                                                                         |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `delino ownsand pool create`                | `--name`(필수), `--target-count`(`0`~`50`, 필수) 및 `--priority`, `--max-queue-wait`를 제외한 [생성 옵션](/ko/guide/ownsand/sandboxes#options) |
+| `delino ownsand pool list`                  | `--page-size`, `--page-token`                                                                                                                  |
+| `delino ownsand pool get <warm-pool-id>`    |                                                                                                                                                |
+| `delino ownsand pool update <warm-pool-id>` | `--target-count`, `--idle-ttl`, `--max-ttl`, `--clear-max-ttl`, `--label`, `--clear-labels`                                                    |
+| `delino ownsand pool delete <warm-pool-id>` |                                                                                                                                                |
 
 ### 스냅샷 및 템플릿
 

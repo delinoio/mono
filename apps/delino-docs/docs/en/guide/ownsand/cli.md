@@ -67,13 +67,13 @@ Each command accepts `--help`. Use the full IDs that the CLI and the console sho
 
 ### Warm pools
 
-| Command                                     | Flags                                                                                                                 |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `delino ownsand pool create`                | `--name` (required), `--target-count` (`0` to `50`, required), and [Create options](/guide/ownsand/sandboxes#options) |
-| `delino ownsand pool list`                  | `--page-size`, `--page-token`                                                                                         |
-| `delino ownsand pool get <warm-pool-id>`    |                                                                                                                       |
-| `delino ownsand pool update <warm-pool-id>` | `--target-count`, `--idle-ttl`, `--max-ttl`, `--clear-max-ttl`, `--label`, `--clear-labels`                           |
-| `delino ownsand pool delete <warm-pool-id>` |                                                                                                                       |
+| Command                                     | Flags                                                                                                                                                            |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `delino ownsand pool create`                | `--name` (required), `--target-count` (`0` to `50`, required), and [Create options](/guide/ownsand/sandboxes#options) except `--priority` and `--max-queue-wait` |
+| `delino ownsand pool list`                  | `--page-size`, `--page-token`                                                                                                                                    |
+| `delino ownsand pool get <warm-pool-id>`    |                                                                                                                                                                  |
+| `delino ownsand pool update <warm-pool-id>` | `--target-count`, `--idle-ttl`, `--max-ttl`, `--clear-max-ttl`, `--label`, `--clear-labels`                                                                      |
+| `delino ownsand pool delete <warm-pool-id>` |                                                                                                                                                                  |
 
 ### Snapshots and templates
 

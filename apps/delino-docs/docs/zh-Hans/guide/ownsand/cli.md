@@ -67,13 +67,13 @@ delino ownsand device list
 
 ### 预热池
 
-| 命令                                        | 选项                                                                                                          |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `delino ownsand pool create`                | `--name`（必填）、`--target-count`（`0` 至 `50`，必填）及[创建选项](/zh-Hans/guide/ownsand/sandboxes#options) |
-| `delino ownsand pool list`                  | `--page-size`、`--page-token`                                                                                 |
-| `delino ownsand pool get <warm-pool-id>`    |                                                                                                               |
-| `delino ownsand pool update <warm-pool-id>` | `--target-count`、`--idle-ttl`、`--max-ttl`、`--clear-max-ttl`、`--label`、`--clear-labels`                   |
-| `delino ownsand pool delete <warm-pool-id>` |                                                                                                               |
+| 命令                                        | 选项                                                                                                                                                    |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `delino ownsand pool create`                | `--name`（必填）、`--target-count`（`0` 至 `50`，必填）及除 `--priority` 和 `--max-queue-wait` 外的[创建选项](/zh-Hans/guide/ownsand/sandboxes#options) |
+| `delino ownsand pool list`                  | `--page-size`、`--page-token`                                                                                                                           |
+| `delino ownsand pool get <warm-pool-id>`    |                                                                                                                                                         |
+| `delino ownsand pool update <warm-pool-id>` | `--target-count`、`--idle-ttl`、`--max-ttl`、`--clear-max-ttl`、`--label`、`--clear-labels`                                                             |
+| `delino ownsand pool delete <warm-pool-id>` |                                                                                                                                                         |
 
 ### 快照和模板
 

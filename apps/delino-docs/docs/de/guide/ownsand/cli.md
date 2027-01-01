@@ -67,13 +67,13 @@ Für `--state` bei `sandbox list` sind die Werte `queued`, `creating`, `running`
 
 ### Warm-Pools
 
-| Befehl                                      | Optionen                                                                                                                              |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `delino ownsand pool create`                | `--name` (erforderlich), `--target-count` (`0` bis `50`, erforderlich) und [Erstellungsoptionen](/de/guide/ownsand/sandboxes#options) |
-| `delino ownsand pool list`                  | `--page-size`, `--page-token`                                                                                                         |
-| `delino ownsand pool get <warm-pool-id>`    |                                                                                                                                       |
-| `delino ownsand pool update <warm-pool-id>` | `--target-count`, `--idle-ttl`, `--max-ttl`, `--clear-max-ttl`, `--label`, `--clear-labels`                                           |
-| `delino ownsand pool delete <warm-pool-id>` |                                                                                                                                       |
+| Befehl                                      | Optionen                                                                                                                                                                        |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `delino ownsand pool create`                | `--name` (erforderlich), `--target-count` (`0` bis `50`, erforderlich) und [Erstellungsoptionen](/de/guide/ownsand/sandboxes#options) außer `--priority` und `--max-queue-wait` |
+| `delino ownsand pool list`                  | `--page-size`, `--page-token`                                                                                                                                                   |
+| `delino ownsand pool get <warm-pool-id>`    |                                                                                                                                                                                 |
+| `delino ownsand pool update <warm-pool-id>` | `--target-count`, `--idle-ttl`, `--max-ttl`, `--clear-max-ttl`, `--label`, `--clear-labels`                                                                                     |
+| `delino ownsand pool delete <warm-pool-id>` |                                                                                                                                                                                 |
 
 ### Snapshots und Vorlagen
 
