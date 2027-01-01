@@ -305,6 +305,8 @@
   "providerKeys.usersCount.one": "ユーザー {count}人",
   "providerKeys.usersCount.other": "ユーザー {count}人",
   "providerKeys.inspect": "{name}の詳細を表示",
+  "providerKeys.rotate": "{name}をローテーション",
+  "providerKeys.revoke": "{name}を失効",
   "providerKeys.secretsAreNeverDisplayedAfter": "シークレットは登録後に表示されることはありません。制限を変えずに認証情報を差し替えるには、同じキー名で「ローテーション」を使用してください。",
   "routing.stateActive": "有効",
   "routing.stateCooldown": "クールダウン",

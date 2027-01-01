@@ -305,6 +305,8 @@
   "providerKeys.usersCount.one": "{count} usuario",
   "providerKeys.usersCount.other": "{count} usuarios",
   "providerKeys.inspect": "Inspeccionar {name}",
+  "providerKeys.rotate": "Rotar {name}",
+  "providerKeys.revoke": "Revocar {name}",
   "providerKeys.secretsAreNeverDisplayedAfter": "Los secretos nunca se muestran después del registro. Use «Rotar» con el mismo nombre de clave para reemplazar una credencial sin cambiar las restricciones.",
   "routing.stateActive": "Activa",
   "routing.stateCooldown": "Enfriamiento",
