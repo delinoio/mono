@@ -288,7 +288,7 @@ export function Settings({
   page: string;
   onCreateOrganization?: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const latestT = useLatestTranslate();
   const isCompactTable = useMediaQuery("(max-width: 760px)");
   const { organizationId, membership } = org;
@@ -523,6 +523,7 @@ export function Settings({
 
   const roster = members.data;
   const memberList = members.data ?? [];
+  const memberCount = new Intl.NumberFormat(lang).format(memberList.length);
   const confirmationStale =
     confirmation !== null &&
     !confirmationExecuting &&
@@ -708,7 +709,7 @@ export function Settings({
     );
     const permissionsFooterText = t(
       isTeam ? "permissionsFooter" : "permissionsPersonalFooter",
-      { count: String(memberList.length) },
+      { count: memberCount },
     );
 
     return (
@@ -1289,7 +1290,7 @@ export function Settings({
       {members.data ? (
         <Card aria-labelledby="members-list-heading">
           <h2 id="members-list-heading" className="console-card-subheading">
-            {t("organizationMembers", { count: String(memberList.length) })}
+            {t("organizationMembers", { count: memberCount })}
           </h2>
           <ul className="console-member-list" role="list">
             {memberList.map((member) => {
