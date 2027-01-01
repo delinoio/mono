@@ -17,6 +17,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, rs, test } from "@rstest/core";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -192,6 +193,64 @@ test("registration shows the credentials once and reloads the list", async () =>
   const row = (await screen.findByText("edge-seoul")).closest("tr")!;
   expect(within(row).getByText("Not connected")).toBeTruthy();
   expect(within(row).getByText("Not published")).toBeTruthy();
+});
+
+test("registration keeps each one-time result until the user dismisses it", async () => {
+  const replies: (() => void)[] = [];
+  const names: string[] = [];
+  let lists = 0;
+  open({
+    listInstallations: () => {
+      lists += 1;
+      return { installations: [] };
+    },
+    registerInstallation: ({ name }) => {
+      names.push(name);
+      return new Promise((resolve) => {
+        replies.push(() =>
+          resolve({
+            credentials: {
+              installationId: ID,
+              token: `dgh_${name}_placeholder`,
+              signingKey: new Uint8Array([251, 255, 1]),
+            },
+          }),
+        );
+      });
+    },
+  });
+  await screen.findByText("No installations yet");
+
+  for (const name of ["edge-a", "edge-b"]) {
+    click("Register installation");
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: name },
+    });
+    click("Register");
+    await waitFor(() => expect(names.at(-1)).toBe(name));
+    // Close the pending form; its one-time result must remain available.
+    click("Close");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+  expect(names).toEqual(["edge-a", "edge-b"]);
+
+  await act(async () => replies[0]!());
+  await screen.findByText("dgh_edge-a_placeholder");
+  expect(screen.queryByText("dgh_edge-b_placeholder")).toBeNull();
+
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  await act(async () => replies[1]!());
+  await waitFor(() => expect(lists).toBe(3));
+  // The second reply must not replace the result the user has not dismissed.
+  expect(screen.getByText("dgh_edge-a_placeholder")).toBeTruthy();
+  expect(screen.queryByText("dgh_edge-b_placeholder")).toBeNull();
+
+  click("I stored both credentials");
+  await screen.findByText("dgh_edge-b_placeholder");
+  expect(screen.queryByText("dgh_edge-a_placeholder")).toBeNull();
+
+  click("I stored both credentials");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 test("registration explains a used name and the installation limit", async () => {
