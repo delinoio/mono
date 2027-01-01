@@ -345,7 +345,7 @@ describe("invoice fallback focus", () => {
       await app.screenshot(`invoice-fallback-focus-${width}`);
     });
 
-    test(`keeps the focus off the heading when the language trigger had focus during a viewer's Invoices fallback at ${width}px`, async ({
+    test(`keeps focus on the language trigger during a viewer's Invoices fallback at ${width}px`, async ({
       app,
       browser,
       screen,
@@ -365,11 +365,7 @@ describe("invoice fallback focus", () => {
       await expect(heading).toBeVisible();
       await expect(browser).toHaveURL(`${app.baseUrl}${ACCOUNT_PATH}`);
       await expect(heading).not.toBeFocused();
-      await expect
-        .poll(() =>
-          browser.evaluate(() => document.activeElement?.tagName ?? ""),
-        )
-        .toBe("BODY");
+      await expect(language).toBeFocused();
     });
   }
 

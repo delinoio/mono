@@ -7,11 +7,19 @@ import {
   rs,
   test,
 } from "@rstest/core";
-import { createClient, type Transport } from "@connectrpc/connect";
+import { clone } from "@bufbuild/protobuf";
 import {
+  Code,
+  ConnectError,
+  createClient,
+  type Transport,
+} from "@connectrpc/connect";
+import {
+  SnapshotSchema,
   SnapshotService,
   type ListSnapshotsResponse,
   type ListTemplatesResponse,
+  TemplateSchema,
 } from "@delino/ownsand-protos/v1/snapshot_pb";
 import {
   act,
@@ -225,6 +233,123 @@ describe.each(
     });
   },
 );
+
+/** Opens the confirmation with keyboard activation, returns its title and dismisses it with Escape. */
+async function dismissDeleteConfirmationByKeyboard(button: HTMLElement) {
+  await act(async () => {
+    button.focus();
+    // A click event is what Enter on a native button produces.
+    fireEvent.click(button);
+  });
+  const dialog = await screen.findByRole("alertdialog");
+  const titleId = dialog.getAttribute("aria-labelledby");
+  expect(titleId).toBeTruthy();
+  const title = document.getElementById(titleId!)?.textContent ?? "";
+  await act(async () => {
+    fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+  });
+  await settle(60);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  return title;
+}
+
+// A template whose literal name matches the ID suffix generated for a
+// template with a shared name gets its own ID suffix.
+describe("templates whose generated labels collide with literal names", () => {
+  test("a literal name that matches a generated label gets its own template ID", async () => {
+    const firstId = "01999aaa-bbbb-7ccc-8ddd-000000000021";
+    const secondId = "01999aaa-bbbb-7ccc-8ddd-000000000022";
+    const thirdId = "01999aaa-bbbb-7ccc-8ddd-000000000031";
+    const sourceSnapshotId = "01999aaa-bbbb-7ccc-8ddd-0000000000b1";
+    const secondSnapshotId = "01999aaa-bbbb-7ccc-8ddd-0000000000b2";
+    const firstShort = shortIdText(firstId);
+    const secondShort = shortIdText(secondId);
+    const thirdShort = shortIdText(thirdId);
+    const sourceShort = shortIdText(sourceSnapshotId);
+    const names = ["Base image", "Base  image", `Base image (${firstShort})`];
+    const writes: string[] = [];
+    const mock = createMockTransport();
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...rest) {
+        if (
+          /^(Create|Delete|Update|Replace|Pause|Resume|Revoke|Export|Transfer|Accept|Unlink|Link)/.test(
+            method.name,
+          )
+        ) {
+          writes.push(method.name);
+          throw new ConnectError("unexpected write", Code.PermissionDenied);
+        }
+        const response = await mock.unary(method, ...rest);
+        if (method.name === "ListSnapshots") {
+          const page = response.message as ListSnapshotsResponse;
+          const base = page.snapshots[0]!;
+          page.snapshots = [sourceSnapshotId, secondSnapshotId].map(
+            (snapshotId) => {
+              const snapshot = clone(SnapshotSchema, base);
+              snapshot.snapshotId = snapshotId;
+              return snapshot;
+            },
+          );
+        }
+        if (method.name === "ListTemplates") {
+          const page = response.message as ListTemplatesResponse;
+          const base = page.templates[0]!;
+          page.templates = [firstId, secondId, thirdId].map(
+            (templateId, index) => {
+              const template = clone(TemplateSchema, base);
+              template.templateId = templateId;
+              template.name = names[index]!;
+              template.snapshotId = sourceSnapshotId;
+              return template;
+            },
+          );
+        }
+        return response;
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots?tab=templates`, {
+      transport,
+    });
+    const list = await screen.findByRole("list", { name: "Templates" });
+    await settle(60);
+    const rowWithTitle = (title: string) =>
+      within(list)
+        .getAllByRole("listitem")
+        .find(
+          (row) => row.querySelector(".list-title")?.textContent === title,
+        )!;
+    const deleteButton = (title: string) =>
+      within(rowWithTitle(title)).getByRole("button", { name: /^Delete/ });
+
+    const firstLabel = deleteButton("Base image").getAttribute("aria-label");
+    const secondLabel = deleteButton("Base  image").getAttribute("aria-label");
+    const thirdLabel = deleteButton(names[2]!).getAttribute("aria-label");
+    expect(firstLabel).toBe(
+      `Delete template Base image (${firstShort}) from snapshot ${sourceShort}`,
+    );
+    expect(secondLabel).toBe(
+      `Delete template Base  image (${secondShort}) from snapshot ${sourceShort}`,
+    );
+    expect(thirdLabel).toBe(
+      `Delete template Base image (${firstShort}) (${thirdShort}) from snapshot ${sourceShort}`,
+    );
+    expect(new Set([firstLabel, secondLabel, thirdLabel]).size).toBe(3);
+
+    const firstTitle = await dismissDeleteConfirmationByKeyboard(
+      deleteButton("Base image"),
+    );
+    const thirdTitle = await dismissDeleteConfirmationByKeyboard(
+      deleteButton(names[2]!),
+    );
+    expect(firstTitle).toBe(`Delete the template Base image (${firstShort})?`);
+    expect(thirdTitle).toBe(
+      `Delete the template Base image (${firstShort}) (${thirdShort})?`,
+    );
+    expect(firstTitle).not.toBe(thirdTitle);
+    expect(writes).toEqual([]);
+  });
+});
 
 describe("templates whose names differ", () => {
   test("ordinary distinct names keep the current wording", async () => {

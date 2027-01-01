@@ -1542,6 +1542,117 @@ test("reads the memory again when the owner returns to an unchanged view", async
   await screen.findByDisplayValue("After the run");
 });
 
+test("reads the runs again when the owner returns while the first list read is pending", async () => {
+  let runs = [{ runId: "run-first", status: Status.SUCCEEDED }];
+  let reads = 0;
+  let memoryReads = 0;
+  let release = () => {};
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),
+    listMemory: () => {
+      memoryReads += 1;
+      return { memories: [] };
+    },
+    getRun: ({ runId }) => ({
+      run: {
+        runId,
+        status: Status.SUCCEEDED,
+        outputJson: JSON.stringify("result of " + runId),
+      },
+    }),
+    listRuns: async () => {
+      const page = { runs: [...runs] };
+      reads += 1;
+      if (reads === 1)
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return page;
+    },
+  });
+  try {
+    await screen.findByRole("heading", { name: "First" });
+    await waitFor(() => expect(reads).toBe(1));
+    tab(messages.memory);
+    await waitFor(() => expect(memoryReads).toBe(1));
+    runs = [
+      { runId: "run-second", status: Status.SUCCEEDED },
+      { runId: "run-first", status: Status.SUCCEEDED },
+    ];
+    tab(messages.runs);
+    await waitFor(() => expect(reads).toBe(2));
+    const choices = () =>
+      document.querySelector("aside.choices") as HTMLElement;
+    await waitFor(() =>
+      expect(within(choices()).getAllByRole("button")).toHaveLength(2),
+    );
+    await act(async () => release());
+    await waitFor(() =>
+      expect(within(choices()).getAllByRole("button")).toHaveLength(2),
+    );
+  } finally {
+    release();
+  }
+});
+
+test("reads the selected run again when the owner returns while the first run read is pending", async () => {
+  let status = Status.WAITING;
+  let reads = 0;
+  let memoryReads = 0;
+  let release = () => {};
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),
+    listMemory: () => {
+      memoryReads += 1;
+      return { memories: [] };
+    },
+    listRuns: () => ({ runs: [{ runId: "run-first", status }] }),
+    getRun: async ({ runId }) => {
+      const readStatus = status;
+      reads += 1;
+      if (reads === 1)
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return {
+        run: {
+          runId,
+          status: readStatus,
+          outputJson:
+            readStatus === Status.SUCCEEDED
+              ? JSON.stringify("result of " + runId)
+              : "",
+        },
+      };
+    },
+  });
+  try {
+    await screen.findByRole("heading", { name: "First" });
+    await waitFor(() => expect(reads).toBe(1));
+    tab(messages.memory);
+    await waitFor(() => expect(memoryReads).toBe(1));
+    status = Status.SUCCEEDED;
+    tab(messages.runs);
+    await waitFor(() => expect(reads).toBe(2));
+    const timeline = () =>
+      screen
+        .getByRole("heading", { name: messages.timeline })
+        .closest("section") as HTMLElement;
+    await waitFor(() =>
+      expect(within(timeline()).getByText(messages.succeeded)).toBeTruthy(),
+    );
+    expect(within(timeline()).queryByText(messages.waiting)).toBeNull();
+    await act(async () => release());
+    await waitFor(() =>
+      expect(within(timeline()).getByText(messages.succeeded)).toBeTruthy(),
+    );
+    expect(within(timeline()).queryByText(messages.waiting)).toBeNull();
+    expect(reads).toBe(2);
+  } finally {
+    release();
+  }
+});
+
 test("refreshes an active memory search when the owner returns", async () => {
   const revisions = [{ revision: 1, markdown: "alpha before" }];
   const queries: string[] = [];
@@ -5358,23 +5469,33 @@ test("shows a failed approval while the run refresh is still failing", async () 
   );
 });
 
-test("resets the trigger to Manual when the workflow changes its event", async () => {
+test("requires a new trigger choice when the selected event disappears", async () => {
   let workflow = {
     ...savedWorkflow("one", "Check"),
-    eventName: "publish",
+    eventName: "first",
   };
-  const starts: string[] = [];
+  const starts: {
+    eventName: string;
+    requestId: string;
+    inputJson: string;
+  }[] = [];
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({ workflows: [workflow] }),
     listRuns: () => ({ runs: [] }),
-    startRun: (request) => {
-      starts.push(request.eventName);
-      return {};
+    startRun: async (request) => {
+      starts.push({
+        eventName: request.eventName,
+        requestId: request.requestId,
+        inputJson: request.inputJson,
+      });
+      throw new ConnectError("delivery failed", Code.Internal);
     },
   });
   await screen.findByText(messages.noRuns);
   const trigger = () =>
     screen.getByLabelText(messages.triggers) as HTMLSelectElement;
+  const start = () =>
+    screen.getByRole("button", { name: messages.start }) as HTMLButtonElement;
   const change = async (eventName: string) => {
     // Another tab saves a newer revision of the workflow.
     workflow = create(WorkflowSchema, {
@@ -5387,33 +5508,69 @@ test("resets the trigger to Manual when the workflow changes its event", async (
       await client.invalidateQueries();
     });
   };
+
+  enter(messages.runInput, '{"pending":true}');
   fireEvent.change(trigger(), { target: { value: "event" } });
-  expect(trigger().value).toBe("event");
-  await change("another-event");
+  fireEvent.click(start());
+  await waitFor(() => expect(starts).toHaveLength(1));
+  await screen.findByText(/delivery failed/);
+  expect(starts[0]).toMatchObject({
+    eventName: "first",
+    inputJson: '{"pending":true}',
+  });
+
+  // Removing the selected event requires an explicit new choice.
+  await change("");
+  await waitFor(() => expect(trigger().value).toBe(""));
+  expect([...trigger().options].map((option) => option.value)).toEqual([
+    "",
+    "manual",
+  ]);
+  expect(start().disabled).toBe(true);
+  // Resubmitting the unchanged input does not start a manual run.
+  fireEvent.submit(start().closest("form")!);
+  expect(starts).toHaveLength(1);
+
+  // Another event never becomes the selected trigger automatically.
+  await change("second");
   await waitFor(() =>
     expect(
       [...trigger().options].map((option) => option.textContent),
-    ).toContain(messages.eventOption.replace("{name}", "another-event")),
+    ).toContain(messages.eventOption.replace("{name}", "second")),
   );
+  expect(trigger().value).toBe("");
+  expect(start().disabled).toBe(true);
+  expect(field(messages.runInput)).toBe('{"pending":true}');
+  fireEvent.submit(start().closest("form")!);
+  expect(starts).toHaveLength(1);
+
+  // An explicit choice sends the kept input as a new start for that trigger.
+  fireEvent.change(trigger(), { target: { value: "event" } });
+  expect(trigger().value).toBe("event");
+  expect(screen.queryByText(/delivery failed/)).toBeNull();
+  expect(start().disabled).toBe(false);
+  fireEvent.click(start());
+  await waitFor(() => expect(starts).toHaveLength(2));
+  await screen.findByText(/delivery failed/);
+  expect(starts[1]).toMatchObject({
+    eventName: "second",
+    inputJson: '{"pending":true}',
+  });
+  expect(starts[1].requestId).not.toBe(starts[0].requestId);
+
+  // A manual start after a failed event delivery is a distinct request.
+  fireEvent.change(trigger(), { target: { value: "manual" } });
   expect(trigger().value).toBe("manual");
-  fireEvent.submit(
-    screen.getByRole("button", { name: messages.start }).closest("form")!,
-  );
-  await waitFor(() => expect(starts).toEqual([""]));
-  // Removing the event and adding one again never restores the choice.
-  fireEvent.change(trigger(), { target: { value: "event" } });
-  await change("");
-  await waitFor(() =>
-    expect(screen.queryByLabelText(messages.triggers)).toBeNull(),
-  );
-  await change("new-event");
-  await waitFor(() => expect(trigger().value).toBe("manual"));
-  // The owner can still choose the event deliberately.
-  fireEvent.change(trigger(), { target: { value: "event" } });
-  fireEvent.submit(
-    screen.getByRole("button", { name: messages.start }).closest("form")!,
-  );
-  await waitFor(() => expect(starts).toEqual(["", "new-event"]));
+  expect(screen.queryByText(/delivery failed/)).toBeNull();
+  fireEvent.click(start());
+  await waitFor(() => expect(starts).toHaveLength(3));
+  await screen.findByText(/delivery failed/);
+  expect(starts[2]).toMatchObject({
+    eventName: "",
+    inputJson: '{"pending":true}',
+  });
+  expect(starts[2].requestId).not.toBe(starts[1].requestId);
+  expect(starts[2].requestId).not.toBe(starts[0].requestId);
 });
 
 test("does not deliver event data over 64 KiB of UTF-8", async () => {

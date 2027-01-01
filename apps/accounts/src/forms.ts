@@ -73,6 +73,15 @@ const EMAIL_ATOM =
 const IPV4_ADDRESS = /^(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){3}$/;
 const IPV6_CHARACTERS = /^[0-9a-f:.]+$/i;
 
+// Go treats these characters as part of the mailbox address. Reject each
+// matched pair when it surrounds a pasted address.
+const EMAIL_WRAPPER_PAIRS = [
+  ["‹", "›"],
+  ["«", "»"],
+  ["“", "”"],
+  ["＜", "＞"],
+] as const;
+
 function isEmailDotAtom(value: string): boolean {
   return value.split(".").every((atom) => EMAIL_ATOM.test(atom));
 }
@@ -106,13 +115,14 @@ export function checkEmail(
     return { ok: false, error: text.t("validation.emailRequired") };
   }
   const [local = "", domain = "", extra] = email.split("@", 3);
-  // Pasted angle quotes can wrap an address. Go treats these Unicode
-  // characters as part of the address and would send to a different mailbox.
-  const hasAngleQuotes = email.startsWith("‹") && email.endsWith("›");
+  const hasWrapper = EMAIL_WRAPPER_PAIRS.some(
+    ([opening, closing]) =>
+      email.startsWith(opening) && email.endsWith(closing),
+  );
   if (
     new TextEncoder().encode(email).length > MAX_EMAIL_BYTES ||
     extra !== undefined ||
-    hasAngleQuotes ||
+    hasWrapper ||
     !isEmailDotAtom(local) ||
     !isEmailDomain(domain)
   ) {
