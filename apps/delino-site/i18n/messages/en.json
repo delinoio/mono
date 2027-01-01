@@ -41,7 +41,7 @@
   "developers.stack.hardware": "Your Hardware",
   "developers.stack.hardwareSub": "Linux · macOS · Windows",
   "developers.stack.ownsandSub": "VM Sandboxes",
-  "developers.stack.sandrunSub": "CI & Dev Queue",
+  "developers.stack.sandrunSub": "CI Runner Queue",
   "developers.stack.automation": "Agents and workflows",
   "developers.stack.sandcrewSub": "Coding sessions",
   "developers.stack.sandflowSub": "Workflow runs and approvals",

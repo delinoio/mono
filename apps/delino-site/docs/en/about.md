@@ -14,12 +14,12 @@ Delino builds a personal AI assistant and tools for engineering teams. You choos
 Delino wants AI tools to be convenient without taking control away from you.
 
 - **For individuals:** [Lino](/lino) is a personal assistant that remembers what you share, watches what you ask it to watch, and shows the evidence for each finding.
-- **For developers and teams:** [OwnSand and SandRun](/developers) run CI jobs and dev sessions in isolated virtual machines. SandCrew runs coding agents in those sessions. SandFlow combines commands, agent sessions, and approvals in repeatable workflows.
+- **For developers and teams:** [OwnSand](/developers) turns your machines into isolated VM sandboxes, and SandRun schedules GitHub Actions CI jobs on them. SandCrew runs coding agents in those sandboxes. SandFlow combines sandbox commands, agent sessions, and approvals in repeatable workflows.
 - **For app builders:** [Delino Gateway and BYOA by Delino](/developers) let you route model requests or embed local coding agents in desktop apps.
 
 ## Ways to work with your team
 
-Use [Delino Console](https://console.delino.io) to switch between products in one organization and check SandRun jobs. Continue an agent session in [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true), or use the [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) to manage OwnSand sandboxes and run SandRun dev sessions from your terminal.
+Use [Delino Console](https://console.delino.io) to switch between products in one organization and check SandRun jobs. Continue an agent session in [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true), or use the [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) to manage OwnSand sandboxes, SandCrew sessions, and SandFlow workflows from your terminal.
 
 ## Open source and source-available code
 

@@ -15,7 +15,7 @@ outline: false
 
 ### Delino Gateway
 
-アプリケーションから複数のモデルプロバイダーに 1 つのエンドポイントでアクセスできます。アプリケーションを変更することなく、モデルのエイリアス、ワークスペースキー、認証情報のローテーション、予算、リクエストの可視化を管理できます。Apache 2.0 ライセンスのセルフホスト型開発プレビュー版と、ホスト型プレビュー版（Gateway Cloud）を提供しています。
+アプリケーションから複数のモデルプロバイダーに 1 つのエンドポイントでアクセスできます。アプリケーションコードを変更することなく、モデルのエイリアス、ワークスペースキー、認証情報のローテーション、予算、リクエストの可視化を管理できます。Apache 2.0 ライセンスのセルフホスト型開発プレビュー版と、ホスト型プレビュー版（Gateway Cloud）を提供しています。
 
 [Delino Gateway ガイドを読む](https://docs.delino.io/guide/gateway) · [Gateway Cloud を開く](https://console.delino.io/products/gateway)
 
@@ -27,7 +27,7 @@ outline: false
 
 ### SandRun
 
-GitHub Actions のジョブと対話型の開発セッションを、優先順位付きの単一のキューから OwnSand デバイス上で実行できます。ジョブやセッションごとに新しい仮想マシンのサンドボックスが割り当てられ、作業が終了すると自動的にクリーンアップされます。
+優先順位付きのキューから OwnSand デバイス上で GitHub Actions のジョブを実行できます。各ジョブには新しい仮想マシンのサンドボックスが割り当てられ、作業が終了すると自動的に削除されます。
 
 [SandRun ガイドを読む](https://docs.delino.io/guide/sandrun) · [SandRun を開く](https://console.delino.io/products/sandrun)
 
@@ -53,8 +53,9 @@ GitHub Actions のジョブと対話型の開発セッションを、優先順�
 
 ダウンロード版の CLI は、まだ `delino login` に対応していません。サービスごとに別の API キーを使用してください。
 
-- `delino ownsand` では OwnSand の組織キーを使用して、デバイスの一覧表示やサンドボックスの管理ができます。
-- `delino sandrun` では SandRun の個人キーを使用します。利用できるのは開発セッションと MCP サーバーのみです。GitHub Actions ジョブは [Delino Console](https://console.delino.io/products/sandrun) で確認してください。
+- `delino ownsand` では OwnSand の個人キーまたは組織キー（`OWNSAND_API_KEY`）を使用して、デバイスの一覧表示やサンドボックスの管理ができます。
+- `delino sandcrew`（`SANDCREW_API_KEY`）でコーディングエージェントのセッションを管理し、`delino sandflow`（`SANDFLOW_API_KEY`）でワークフローを管理できます。
+- `delino mcp` を使用して、設定済みの各サービスにまたがる共有 MCP サーバーを実行できます。SandRun の GitHub Actions ジョブは [Delino Console](https://console.delino.io/products/sandrun) で確認してください。
 
 [Delino CLI をインストール](https://docs.delino.io/guide/getting-started/downloads) · [API キーを設定](https://docs.delino.io/guide/getting-started/downloads#access)
 
@@ -70,9 +71,9 @@ OpenAI Codex、Claude Code、Grok Build、Google Antigravity CLI、OpenCode な�
 
 - **Delino Gateway** は単独で利用できます。セルフホスト型のゲートウェイには Delino アカウントは不要です。
 - **OwnSand** は、Delino アカウント、組織、請求先アカウント、登録済みのデバイスが 1 台以上あれば、単独で利用できます。
-- **SandRun** は OwnSand を基盤としているため、CI ジョブと開発セッションで 1 つのキューと同じマシンを共有できます。
-- **SandCrew** は、各エージェントセッションを SandRun の開発セッション内で実行します。チームが利用できるランナープロファイルは管理者が選択します。
-- **SandFlow** は、コマンドを SandRun に、エージェントの作業を SandCrew に送信します。実行の詳細からリンク先のセッションを開くと、エージェントの作業内容を確認できます。
+- **SandRun** は OwnSand を基盤とし、同じマシン上の優先順位付きキューから GitHub Actions の CI ジョブをスケジュール実行します。
+- **SandCrew** は、コーディングエージェントのセッションを OwnSand サンドボックス内で直接実行するか、構成されている場合は従来の SandRun ランナープロファイルで実行します。チームが利用できるプロファイルは管理者が選択します。
+- **SandFlow** は、OwnSand または SandRun でサンドボックスコマンドを実行し、エージェントの作業を SandCrew に送信します。実行の詳細からリンク先のセッションを開くと、エージェントの作業内容を確認できます。
 - **DeliDev** と **Delino CLI** はクライアントです。サンドボックスへの接続に使用するコンピューターを登録する必要はありません。
 - **BYOA by Delino** は単独で利用でき、Delino アカウントは不要です。
 

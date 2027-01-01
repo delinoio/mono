@@ -80,7 +80,7 @@
   "developers.stack.hardware": "Votre matériel",
   "developers.stack.hardwareSub": "Linux · macOS · Windows",
   "developers.stack.ownsandSub": "Bacs à sable sur machines virtuelles",
-  "developers.stack.sandrunSub": "File d’attente pour la CI et le développement",
+  "developers.stack.sandrunSub": "File d’attente des exécuteurs CI",
   "developers.stack.standalone": "Outils autonomes",
   "developers.stack.gatewaySub": "Routage des modèles et budgets",
   "developers.stack.byoaSub": "Agents de développement pour ordinateur",

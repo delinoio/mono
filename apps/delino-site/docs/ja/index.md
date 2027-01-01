@@ -17,13 +17,13 @@ hero:
     alt: Delino ロゴ
 features:
   - title: Delino Gateway
-    details: アプリケーションから複数のモデルプロバイダーに単一のエンドポイントでアクセスできます。アプリケーションを変更せずに、ルートの変更、認証情報のローテーション、予算の設定ができます。セルフホストの開発プレビュー版とホスト型プレビュー版をご利用いただけます。
+    details: アプリケーションから複数のモデルプロバイダーに単一のエンドポイントでアクセスできます。アプリケーションコードに触れることなく、ルートの切り替え、認証情報のローテーション、予算の設定ができます。セルフホストの開発プレビュー版とホスト型プレビュー版をご利用いただけます。
     link: https://docs.delino.io/guide/gateway
   - title: OwnSand
     details: Linux、macOS、Windows デバイスでプライベートなサンドボックスクラウドを構築できます。各サンドボックスは仮想マシンで、ディスクはお使いのデバイス上に保持されます。
     link: https://docs.delino.io/guide/ownsand
   - title: SandRun
-    details: GitHub Actions のジョブと開発セッションを単一のキューから実行できます。ジョブやセッションごとに、OwnSand デバイス上に新しいサンドボックスが作成されます。
+    details: 優先順位付きのキューから OwnSand デバイス上で GitHub Actions のジョブを実行できます。各ジョブには新しいサンドボックスが割り当てられます。
     link: https://docs.delino.io/guide/sandrun
   - title: SandCrew
     details: サンドボックス内で Claude Code や OpenAI Codex と一緒に作業できます。変更内容の確認や権限リクエストへの応答ができ、後から会話を再開することもできます。
@@ -35,7 +35,7 @@ features:
     details: 1 つのデスクトップアプリで、エージェントセッションの再開、キューの確認、サンドボックスの管理ができます。モバイル版のビルドは内部テスト中です。
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
-    details: サービスごとに個別の API キーを使って、ターミナルから OwnSand のサンドボックスを管理し、SandRun の開発セッションを実行できます。
+    details: サービスごとの API キーを使用して、ターミナルから OwnSand サンドボックス、SandCrew セッション、SandFlow ワークフロー、共有 MCP サーバーを管理できます。
     link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
     details: デスクトップアプリケーションにコーディングエージェントを組み込み、各ユーザーが自分のアカウントでログインして、自分のプランでエージェントを実行できるようにします。

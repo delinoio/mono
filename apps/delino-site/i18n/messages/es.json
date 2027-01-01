@@ -80,7 +80,7 @@
   "developers.stack.hardware": "Su hardware",
   "developers.stack.hardwareSub": "Linux · macOS · Windows",
   "developers.stack.ownsandSub": "Sandboxes en máquinas virtuales",
-  "developers.stack.sandrunSub": "Cola de integración continua y desarrollo",
+  "developers.stack.sandrunSub": "Cola de ejecutores de CI",
   "developers.stack.standalone": "Herramientas independientes",
   "developers.stack.gatewaySub": "Enrutamiento de modelos y presupuestos",
   "developers.stack.byoaSub": "Agentes de programación de escritorio",

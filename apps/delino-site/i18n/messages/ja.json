@@ -80,7 +80,7 @@
   "developers.stack.hardware": "お手持ちのハードウェア",
   "developers.stack.hardwareSub": "Linux · macOS · Windows",
   "developers.stack.ownsandSub": "VM サンドボックス",
-  "developers.stack.sandrunSub": "CI・開発キュー",
+  "developers.stack.sandrunSub": "CI ランナーキュー",
   "developers.stack.standalone": "スタンドアロンツール",
   "developers.stack.gatewaySub": "モデルのルーティングと予算管理",
   "developers.stack.byoaSub": "デスクトップ向けコーディングエージェント",

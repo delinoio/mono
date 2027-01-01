@@ -39,7 +39,7 @@ To save something directly from another app, choose Lino in the share sheet of a
 
 Lino Desktop runs on macOS, Windows and Linux. On macOS and Windows, you choose how each computer helps: chat only, run background tasks only, or do both. The Linux app covers chat, memories, tasks and briefings, without computer setup.
 
-- **Read-only sandbox:** Background tasks run inside an isolated sandbox on one of your organization’s devices, such as your own computer, using only the files and context you share. Lino cannot control your desktop, click through your apps, or send messages, payments, or external changes on your behalf.
+- **Read-only sandbox:** Background tasks run inside an isolated sandbox on one of your organization’s devices, such as your own computer, using only the files and context you share. Lino cannot control your desktop, click through your apps, or make payments, send messages, or change external services on your behalf.
 - **Quiet hours and daily limits:** Set quiet hours in your local time zone, control how many tasks run at once, and set daily turn budgets. Set any daily limit to zero to pause that kind of work immediately.
 - **You own the originals:** Edit your notes, link or unlink related memories, download original files up to 16 MiB, or permanently delete a memory and its original file at any time.
 

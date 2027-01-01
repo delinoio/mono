@@ -80,7 +80,7 @@
   "developers.stack.hardware": "Ihre Hardware",
   "developers.stack.hardwareSub": "Linux · macOS · Windows",
   "developers.stack.ownsandSub": "VM-Sandboxes",
-  "developers.stack.sandrunSub": "CI- & Entwicklungswarteschlange",
+  "developers.stack.sandrunSub": "CI-Runner-Warteschlange",
   "developers.stack.standalone": "Eigenständige Tools",
   "developers.stack.gatewaySub": "Modell-Routing & Budgets",
   "developers.stack.byoaSub": "Coding-Agenten für den Desktop",

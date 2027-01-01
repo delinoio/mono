@@ -80,7 +80,7 @@
   "developers.stack.hardware": "Seu hardware",
   "developers.stack.hardwareSub": "Linux · macOS · Windows",
   "developers.stack.ownsandSub": "Sandboxes de máquinas virtuais",
-  "developers.stack.sandrunSub": "Fila de CI e desenvolvimento",
+  "developers.stack.sandrunSub": "Fila de executores de CI",
   "developers.stack.standalone": "Ferramentas independentes",
   "developers.stack.gatewaySub": "Roteamento de modelos e orçamentos",
   "developers.stack.byoaSub": "Agentes de programação para desktop",

@@ -39,7 +39,7 @@ Um etwas direkt aus einer anderen App zu speichern, wählen Sie auf einem iPhone
 
 Lino Desktop läuft unter macOS, Windows und Linux. Unter macOS und Windows legen Sie für jeden Computer fest, wie er Sie unterstützen soll: nur zum Chatten, nur zum Ausführen von Hintergrundaufgaben oder für beides. Die Linux-App bietet Chat, Erinnerungen, Aufgaben und Briefings, aber keine Computereinrichtung.
 
-- **Sandbox mit reinem Lesezugriff:** Hintergrundaufgaben laufen in einer isolierten Sandbox auf einem Gerät Ihrer Organisation, etwa Ihrem eigenen Computer, und verwenden nur die Dateien und Kontextinformationen, die Sie teilen. Lino kann weder Ihren Desktop steuern noch sich durch Ihre Apps klicken, in Ihrem Namen Nachrichten senden, Zahlungen tätigen oder Änderungen an externen Systemen vornehmen.
+- **Sandbox mit reinem Lesezugriff:** Hintergrundaufgaben laufen in einer isolierten Sandbox auf einem Gerät Ihrer Organisation, etwa Ihrem eigenen Computer, und verwenden nur die Dateien und Kontextinformationen, die Sie teilen. Lino kann weder Ihren Desktop steuern noch sich durch Ihre Apps klicken oder in Ihrem Namen Zahlungen tätigen, Nachrichten senden oder externe Dienste ändern.
 - **Ruhezeiten und Tageslimits:** Legen Sie Ruhezeiten in Ihrer lokalen Zeitzone fest, bestimmen Sie, wie viele Aufgaben gleichzeitig laufen dürfen, und richten Sie tägliche Budgets für Interaktionsrunden ein. Setzen Sie ein Tageslimit auf null, um die jeweilige Art von Arbeit sofort zu pausieren.
 - **Die Originale gehören Ihnen:** Sie können jederzeit Ihre Notizen bearbeiten, zusammengehörige Erinnerungen miteinander verknüpfen oder deren Verknüpfung aufheben, Originaldateien bis zu einer Größe von 16 MiB herunterladen oder eine Erinnerung samt Originaldatei dauerhaft löschen.
 

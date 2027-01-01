@@ -14,12 +14,12 @@ Delino entwickelt einen persönlichen KI-Assistenten und Tools für Entwicklungs
 Delino möchte Ihnen die Nutzung von KI-Tools erleichtern, ohne Ihnen die Kontrolle zu nehmen.
 
 - **Für Einzelpersonen:** [Lino](/de/lino) ist ein persönlicher Assistent, der sich merkt, was Sie ihm mitteilen, auf Ihren Wunsch hin Dinge im Blick behält und für jedes Ergebnis die zugehörigen Belege zeigt.
-- **Für Entwickler und Teams:** [OwnSand und SandRun](/de/developers) führen CI-Jobs und Entwicklungssitzungen in isolierten virtuellen Maschinen aus. SandCrew führt in diesen Sitzungen Coding-Agenten aus. SandFlow kombiniert Befehle, Agentensitzungen und Freigaben zu wiederholbaren Workflows.
+- **Für Entwickler und Teams:** [OwnSand](/de/developers) verwandelt Ihre Rechner in isolierte VM-Sandboxes, und SandRun plant darauf GitHub-Actions-CI-Jobs ein. SandCrew führt in diesen Sandboxes Coding-Agenten aus. SandFlow kombiniert Sandbox-Befehle, Agentensitzungen und Freigaben zu wiederholbaren Workflows.
 - **Für App-Entwickler:** Mit [Delino Gateway und BYOA by Delino](/de/developers) können Sie Modellanfragen weiterleiten oder lokale Coding-Agenten in Desktop-Apps einbetten.
 
 ## Möglichkeiten zur Zusammenarbeit im Team
 
-Mit [Delino Console](https://console.delino.io) können Sie innerhalb einer Organisation zwischen Produkten wechseln und SandRun-Jobs überprüfen. Setzen Sie eine Agentensitzung in [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) fort oder nutzen Sie die [Delino CLI](https://docs.delino.io/guide/getting-started/downloads), um OwnSand-Sandboxes zu verwalten und SandRun-Entwicklungssitzungen vom Terminal aus zu starten.
+Mit [Delino Console](https://console.delino.io) können Sie innerhalb einer Organisation zwischen Produkten wechseln und SandRun-Jobs überprüfen. Setzen Sie eine Agentensitzung in [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) fort oder nutzen Sie die [Delino CLI](https://docs.delino.io/guide/getting-started/downloads), um OwnSand-Sandboxes, SandCrew-Sitzungen und SandFlow-Workflows vom Terminal aus zu verwalten.
 
 ## Open Source und öffentlich einsehbarer Quellcode
 

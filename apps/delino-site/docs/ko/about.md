@@ -7,19 +7,19 @@ outline: false
 
 # Delino 소개
 
-Delino는 개인용 AI 비서와 엔지니어링 팀을 위한 도구를 만듭니다. 샌드박스를 실행할 머신은 사용자가 직접 선택합니다. Delino의 호스팅 서비스는 여러 머신에 걸쳐 작업을 조율합니다.
+Delino는 개인용 AI 비서와 엔지니어링 팀을 위한 도구를 만듭니다. 샌드박스를 실행할 기기는 사용자가 직접 선택합니다. Delino의 호스팅 서비스는 여러 기기에 걸쳐 작업을 조율합니다.
 
 ## 개인과 팀을 위한 제품
 
-Delino는 사용자가 제어권을 유지하면서도 AI 도구를 편리하게 사용할 수 있도록 하는 것을 목표로 합니다.
+Delino는 사용자가 제어권을 유지하면서 AI 도구를 편리하게 사용할 수 있는 환경을 지향합니다.
 
 - **개인용:** [Lino](/ko/lino)는 사용자가 공유한 내용을 기억하고, 요청한 대상을 모니터링하며, 발견한 내용마다 근거를 보여 주는 개인 비서입니다.
-- **개발자 및 팀용:** [OwnSand와 SandRun](/ko/developers)은 격리된 가상 머신에서 CI 작업과 개발 세션을 실행합니다. SandCrew는 해당 세션에서 코딩 에이전트를 실행합니다. SandFlow는 명령어, 에이전트 세션, 승인 절차를 결합하여 반복해서 실행할 수 있는 워크플로를 구성합니다.
+- **개발자 및 팀용:** [OwnSand](/ko/developers)는 사용자의 기기를 격리된 가상 머신 샌드박스로 전환하고, SandRun은 그 위에서 GitHub Actions CI 작업 일정을 관리합니다. SandCrew는 해당 샌드박스에서 코딩 에이전트를 실행합니다. SandFlow는 샌드박스 명령, 에이전트 세션, 승인 절차를 결합하여 반복해서 실행할 수 있는 워크플로를 구성합니다.
 - **앱 개발자용:** [Delino Gateway와 BYOA by Delino](/ko/developers)를 사용하면 모델 요청을 라우팅하거나 데스크톱 앱에 로컬 코딩 에이전트를 내장할 수 있습니다.
 
 ## 팀과 협업하는 방법
 
-[Delino Console](https://console.delino.io)에서 하나의 조직 내 여러 제품을 전환하며 사용하고 SandRun 작업을 확인하세요. [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)에서 에이전트 세션을 이어가거나 [Delino CLI](https://docs.delino.io/guide/getting-started/downloads)를 사용해 터미널에서 OwnSand 샌드박스를 관리하고 SandRun 개발 세션을 실행하세요.
+[Delino Console](https://console.delino.io)에서 하나의 조직 내 여러 제품을 전환하며 사용하고 SandRun 작업을 확인하세요. [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)에서 에이전트 세션을 이어가거나 [Delino CLI](https://docs.delino.io/guide/getting-started/downloads)를 사용해 터미널에서 OwnSand 샌드박스, SandCrew 세션, SandFlow 워크플로를 관리하세요.
 
 ## 오픈 소스 및 소스 공개 코드
 

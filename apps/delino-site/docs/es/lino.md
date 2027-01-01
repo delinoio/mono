@@ -39,7 +39,7 @@ Para guardar algo directamente desde otra aplicación, seleccione Lino en el men
 
 Lino Desktop funciona en macOS, Windows y Linux. En macOS y Windows, puede elegir cómo quiere usar cada equipo: solo para chatear, solo para ejecutar tareas en segundo plano o para ambas cosas. La aplicación para Linux ofrece chat, recuerdos, tareas y resúmenes, sin configuración del equipo.
 
-- **Sandbox de solo lectura:** Las tareas en segundo plano se ejecutan en un sandbox aislado en uno de los dispositivos de su organización, como su propio equipo, y solo utilizan los archivos y el contexto que comparte. Lino no puede controlar su escritorio, hacer clic en sus aplicaciones, enviar mensajes, realizar pagos ni efectuar cambios externos en su nombre.
+- **Sandbox de solo lectura:** Las tareas en segundo plano se ejecutan en un sandbox aislado en uno de los dispositivos de su organización, como su propio equipo, y solo utilizan los archivos y el contexto que comparte. Lino no puede controlar su escritorio, hacer clic en sus aplicaciones ni realizar pagos, enviar mensajes o modificar servicios externos en su nombre.
 - **Horario de silencio y límites diarios:** Establezca un horario de silencio en su zona horaria local, controle cuántas tareas se ejecutan a la vez y defina presupuestos diarios de turnos. Establezca cualquier límite diario en cero para pausar de inmediato ese tipo de actividad.
 - **Los originales le pertenecen:** Edite sus notas, vincule o desvincule recuerdos relacionados, descargue archivos originales de hasta 16 MiB o elimine permanentemente un recuerdo y su archivo original en cualquier momento.
 

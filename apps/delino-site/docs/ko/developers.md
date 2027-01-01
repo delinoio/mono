@@ -15,7 +15,7 @@ outline: false
 
 ### Delino Gateway
 
-애플리케이션에서 하나의 엔드포인트로 여러 모델 제공업체에 연결하세요. 애플리케이션을 수정하지 않고도 모델 별칭, 워크스페이스 키, 자격 증명 교체, 예산을 관리하고 요청 내역을 확인할 수 있습니다. Apache 2.0 라이선스가 적용되는 자체 호스팅 개발 프리뷰와 호스팅형 프리뷰(Gateway Cloud)로 제공됩니다.
+애플리케이션에서 하나의 엔드포인트로 여러 모델 제공업체에 연결하세요. 애플리케이션 코드를 수정하지 않고도 모델 별칭, 워크스페이스 키, 자격 증명 교체, 예산을 관리하고 요청 내역을 확인할 수 있습니다. Apache 2.0 라이선스가 적용되는 자체 호스팅 개발 프리뷰와 호스팅형 프리뷰(Gateway Cloud)로 제공됩니다.
 
 [Delino Gateway 가이드 읽기](https://docs.delino.io/guide/gateway) · [Gateway Cloud 열기](https://console.delino.io/products/gateway)
 
@@ -27,19 +27,19 @@ Linux, macOS, Windows 컴퓨터를 프라이빗 샌드박스 클라우드로 활
 
 ### SandRun
 
-하나의 우선순위 대기열에서 GitHub Actions 작업과 대화형 개발 세션을 OwnSand 기기에 배정해 실행하세요. 각 작업이나 세션에는 새로운 가상 머신 샌드박스가 할당되며, 작업이나 세션이 끝나면 샌드박스가 자동으로 정리됩니다.
+우선순위 대기열을 통해 OwnSand 기기에서 GitHub Actions 작업을 실행하세요. 각 작업에는 새로운 가상 머신 샌드박스가 할당되며, 작업이 끝나면 자동으로 삭제됩니다.
 
 [SandRun 가이드 읽기](https://docs.delino.io/guide/sandrun) · [SandRun 열기](https://console.delino.io/products/sandrun)
 
 ### SandCrew
 
-본인이나 조직의 제공업체 자격 증명으로 Claude Code 또는 OpenAI Codex와 코딩 세션을 시작하세요. 에이전트에 테스트 실패 원인을 조사해 달라고 요청하고, 변경 사항을 검토하고, 채팅에서 권한 요청에 응답하세요. 풀 리퀘스트를 열지 않고도 세션을 일시 중지했다가 나중에 재개할 수 있습니다.
+본인이나 조직의 제공업체 자격 증명으로 Claude Code 또는 OpenAI Codex와 코딩 세션을 시작하세요. 에이전트에게 테스트 실패 원인을 조사해 달라고 요청하고, 변경 사항을 검토하고, 채팅에서 권한 요청에 응답하세요. 풀 리퀘스트를 열지 않고도 세션을 일시 중지했다가 나중에 재개할 수 있습니다.
 
 [SandCrew 열기](https://console.delino.io/products/sandcrew)
 
 ### SandFlow
 
-목표와 제약 조건을 일상적인 언어로 설명하거나 TypeScript로 워크플로를 작성하세요. 워크플로를 직접 시작하거나, 일정에 따라 또는 이벤트가 발생했을 때 시작하도록 설정하세요. 예를 들어 테스트 명령을 실행하고, 에이전트에 실패 원인을 조사해 달라고 요청한 다음, 승인을 받을 때까지 기다렸다가 다음 단계로 진행할 수 있습니다. 실행 기록에서 각 단계에 사용된 기기, 시도 내역, 결과를 확인할 수 있습니다.
+목표와 제약 조건을 일상적인 언어로 설명하거나 TypeScript로 워크플로를 작성하세요. 워크플로를 직접 시작하거나, 일정에 따라 또는 이벤트가 발생했을 때 시작하도록 설정하세요. 예를 들어 테스트 명령을 실행하고, 에이전트에게 실패 원인을 조사해 달라고 요청한 다음, 승인을 받을 때까지 기다렸다가 다음 단계로 진행할 수 있습니다. 실행 기록에서 각 단계에 사용된 기기, 시도 내역, 결과를 확인할 수 있습니다.
 
 [SandFlow 열기](https://console.delino.io/products/sandflow)
 
@@ -53,8 +53,9 @@ Linux, macOS, Windows 컴퓨터를 프라이빗 샌드박스 클라우드로 활
 
 다운로드할 수 있는 CLI는 아직 `delino login`을 지원하지 않습니다. 서비스마다 별도의 API 키를 사용하세요.
 
-- `delino ownsand`에서 OwnSand 조직 키를 사용해 기기 목록을 확인하고 샌드박스를 관리하세요.
-- `delino sandrun`에서는 SandRun 개인 키를 개발 세션과 MCP 서버에만 사용하세요. GitHub Actions 작업은 [Delino Console](https://console.delino.io/products/sandrun)에서 확인하세요.
+- `delino ownsand`에서 개인 또는 조직 OwnSand API 키(`OWNSAND_API_KEY`)를 사용해 기기 목록을 확인하고 샌드박스를 관리하세요.
+- `delino sandcrew`(`SANDCREW_API_KEY`)로 코딩 에이전트 세션을 관리하고, `delino sandflow`(`SANDFLOW_API_KEY`)로 워크플로를 관리하세요.
+- `delino mcp`를 사용해 설정된 여러 서비스에 걸친 공용 MCP 서버를 실행하세요. SandRun GitHub Actions 작업은 [Delino Console](https://console.delino.io/products/sandrun)에서 확인하세요.
 
 [Delino CLI 설치](https://docs.delino.io/guide/getting-started/downloads) · [API 키 설정](https://docs.delino.io/guide/getting-started/downloads#access)
 
@@ -70,9 +71,9 @@ OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI, OpenCode 등의 �
 
 - **Delino Gateway**는 독립적으로 작동합니다. 자체 호스팅 게이트웨이에는 Delino 계정이 필요하지 않습니다.
 - **OwnSand**는 Delino 계정, 조직, 결제 계정, 등록된 기기 한 대 이상이 있으면 독립적으로 사용할 수 있습니다.
-- **SandRun**은 OwnSand를 기반으로 하므로 CI 작업과 개발 세션이 하나의 대기열과 동일한 컴퓨터를 공유합니다.
-- **SandCrew**는 각 에이전트 세션을 SandRun 개발 세션에서 실행합니다. 관리자가 팀에서 사용할 수 있는 러너 프로필을 선택합니다.
-- **SandFlow**는 명령을 SandRun으로 보내고 에이전트 작업을 SandCrew로 보냅니다. 실행 내역에서 연결된 세션을 열어 에이전트가 수행한 작업을 확인하세요.
+- **SandRun**은 OwnSand를 기반으로 동일한 기기에서 우선순위 대기열을 통해 GitHub Actions CI 작업 일정을 관리합니다.
+- **SandCrew**는 OwnSand 샌드박스에서 코딩 에이전트 세션을 직접 실행하거나, 구성된 경우 레거시 SandRun 러너 프로필에서 실행합니다. 관리자가 팀에서 사용할 수 있는 프로필을 선택합니다.
+- **SandFlow**는 OwnSand 또는 SandRun에서 샌드박스 명령을 실행하고 에이전트 작업은 SandCrew로 보냅니다. 실행 내역에서 연결된 세션을 열어 에이전트가 수행한 작업을 확인하세요.
 - **DeliDev**와 **Delino CLI**는 클라이언트입니다. 샌드박스에 연결할 때 사용하는 컴퓨터는 등록할 필요가 없습니다.
 - **BYOA by Delino**는 독립적으로 작동하며 Delino 계정이 필요하지 않습니다.
 
@@ -89,4 +90,4 @@ OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI, OpenCode 등의 �
 
 `FSL-1.1-ALv2`로 출시된 각 버전의 라이선스는 출시 2년 후 Apache License 2.0으로 전환됩니다.
 
-일상적인 메모, 링크 관리, 모니터링을 도와줄 개인 AI 비서를 찾고 계신가요? [Lino를 만나보세요](/ko/lino). 데이터가 어디에 보관되는지 알아보려면 [개인정보 보호 및 하드웨어](/ko/privacy)를 확인하세요.
+일상적인 메모, 링크 관리, 모니터링을 도와줄 개인 AI 비서를 찾고 계십니까? [Lino를 만나 보세요](/ko/lino). 데이터가 어디에 보관되는지 알아보려면 [개인정보 보호 및 하드웨어](/ko/privacy)를 확인하세요.
