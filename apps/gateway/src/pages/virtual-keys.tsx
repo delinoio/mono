@@ -41,6 +41,18 @@ function isRotationPending(rotation: Values): boolean {
   );
 }
 
+// The Gateway intersects an ephemeral key's grants with its parent key when
+// it inspects the key, so a parent grant change must also reflect on the
+// child rows. An omitted (null) list inherits the other side, while an
+// explicit empty list grants nothing.
+function intersectGrants(parent: unknown, child: unknown): unknown {
+  if (!Array.isArray(parent)) return child;
+  if (!Array.isArray(child)) return parent;
+  return (child as string[]).filter((item) =>
+    (parent as string[]).includes(item),
+  );
+}
+
 export function VirtualKeysPage({ permissions, data, open }: PageContext) {
   const [filter, setFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState<
@@ -214,8 +226,20 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                   const revoked = status === VirtualKeyStatus.Revoked;
                   const expired = status === VirtualKeyStatus.Expired;
                   const ephemeral = Boolean(row.ParentID);
-                  const models = asArray<string>(row.Models);
-                  const providers = asArray<string>(row.Providers);
+                  const parentRow = row.ParentID
+                    ? byId.get(String(row.ParentID))
+                    : undefined;
+                  // A child key effectively grants only what both it and its
+                  // parent allow. An omitted (null) list inherits the other
+                  // side, but an explicit empty list grants nothing.
+                  const modelsList = parentRow
+                    ? intersectGrants(parentRow.Models, row.Models)
+                    : row.Models;
+                  const providersList = parentRow
+                    ? intersectGrants(parentRow.Providers, row.Providers)
+                    : row.Providers;
+                  const models = asArray<string>(modelsList);
+                  const providers = asArray<string>(providersList);
                   const grants = [
                     ...models.map((name) => ({ kind: t("page.models"), name })),
                     ...providers.map((name) => ({
@@ -223,16 +247,11 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                       name,
                     })),
                   ];
-                  // An omitted (null) list inherits the enclosing scope, but
-                  // an explicit empty list grants nothing.
-                  const grantsNothing = [row.Models, row.Providers].some(
+                  const grantsNothing = [modelsList, providersList].some(
                     (list) => Array.isArray(list) && list.length === 0,
                   );
                   const rotation = asRecord(row.Rotation);
                   const hasScheduledRotation = isRotationPending(rotation);
-                  const parentRow = row.ParentID
-                    ? byId.get(String(row.ParentID))
-                    : undefined;
 
                   const limitParts = [
                     typeof row.MicroUSD === "number" && row.MicroUSD > 0
