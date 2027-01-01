@@ -45,6 +45,7 @@ const profilesByTier = {
   exceptional: ["astra", "opus", "neon"],
   "high-risk": ["sol", "opus", "neon"],
 };
+const profilesForNewWork = new Set(Object.values(profilesByTier).flat());
 
 function higherTier(current, proposed) {
   const tiers = Object.keys(profilesByTier);
@@ -420,6 +421,30 @@ function issueIntake(
   return { free, slots, backlog, pressure, newIssues, reasons: current.reasons };
 }
 
+// Bound discovery before the next page's costs, tags and tiers are known.
+// A shared provider's remaining starts count once across the entire pool.
+function refillRequest(pool, providerLimits, allowance) {
+  if (allowance <= 0) return null;
+  const available = new Set();
+  let slots = 0;
+  for (const m of pool.values()) {
+    if (!m.slots || resources.some((key) => m[key] <= 0)) continue;
+    const eligible = m.profiles.filter(
+      (profile) =>
+        profilesForNewWork.has(profile) &&
+        providerLimits.get(providers[profile]) !== 0,
+    );
+    if (!eligible.length) continue;
+    slots += m.slots;
+    for (const profile of eligible) available.add(providers[profile]);
+  }
+  let starts = 0;
+  for (const provider of available)
+    starts += providerLimits.get(provider) ?? Infinity;
+  const newIssues = Math.min(allowance, slots, starts);
+  return newIssues ? { newIssues, limit: Math.min(2 * newIssues, 20) } : null;
+}
+
 function plan(jobs, input, limits) {
   const { machines, candidates, maxStarts } = input;
   const { maxProviderStarts = {} } = input;
@@ -662,6 +687,17 @@ function plan(jobs, input, limits) {
     idle.push({ id, reason });
   }
   const freeSlots = [...pool.values()].reduce((n, m) => n + m.slots, 0);
+  // Repairs consume starts and slots, but only new issues spend issue intake.
+  // The shortlist may be empty even when the next page can fill these slots.
+  const refill = refillRequest(
+    pool,
+    providerLimits,
+    Math.min(
+      maxStarts - launch.length,
+      issueLimit - newIssues,
+      freeSlots - intake.pressure,
+    ),
+  );
   const needsSample = budgets
     .filter((m) => m.idleReason === "stale probe")
     .map((m) => m.id);
@@ -669,6 +705,7 @@ function plan(jobs, input, limits) {
     launch,
     deferred,
     remaining: ordered.length - launch.length,
+    refill,
     idle,
     freeSlots,
     needsSample,
@@ -1152,7 +1189,7 @@ function progress(jobs, snapshot, run, limits) {
 }
 
 function next(jobs, snapshot, limits) {
-  const { launch, remaining, idle, freeSlots, needsSample } = plan(
+  const { launch, remaining, refill, idle, freeSlots, needsSample } = plan(
     jobs,
     snapshot,
     limits,
@@ -1171,6 +1208,7 @@ function next(jobs, snapshot, limits) {
       note: job.note,
     })),
     remaining,
+    refill,
     idle,
     freeSlots,
     needsSample,
@@ -1500,7 +1538,26 @@ function runBatch(jobs, limits, steps, run) {
   return { results, jobsChanged, progressFile, initialProgressKey, progressKey };
 }
 
-export async function main(args) {
+// Keep the coordinator's next action visible even when it saves or filters
+// stdout. Only the last relevant step of a committed batch still applies.
+function notifyRefill(results) {
+  const latest = results.findLast(
+    (r) =>
+      Object.hasOwn(r, "refill") ||
+      ["waiting", "parked", "released", "done"].includes(r.state),
+  );
+  if (latest?.refill) {
+    console.error(
+      `Refill before yielding. Reuse spare summaries or fetch up to ${latest.refill.limit} more for up to ${latest.refill.newIssues} new issues, then run next within the remaining limits.`,
+    );
+  } else if (latest && !Object.hasOwn(latest, "refill")) {
+    console.error(
+      "Recheck capacity and run next before yielding, even with an empty shortlist.",
+    );
+  }
+}
+
+export async function main(args, notify) {
   const [command, run, input, machineId, probeInput] = args;
   if (command === "probe" && args.length === 1) return probe();
   if (command === "start" && args.length === 1) {
@@ -1606,6 +1663,7 @@ export async function main(args) {
         writeFileSync(progressFile + ".new", progressKey);
         renameSync(progressFile + ".new", progressFile);
       }
+      if (!limits.stopped) notify?.(results);
       return results;
     }
     if (command === "report") return progress(jobs, data, run, limits);
@@ -1619,6 +1677,7 @@ export async function main(args) {
     else result = applyEvent(jobs, command, data);
     writeFileSync(file + ".new", JSON.stringify(jobs));
     renameSync(file + ".new", file);
+    if (!limits.stopped) notify?.([result]);
     return result;
   } finally {
     rmdirSync(lock);
@@ -1627,7 +1686,7 @@ export async function main(args) {
 
 if (isWorkspaceCli(import.meta)) {
   try {
-    const result = await main(process.argv.slice(2));
+    const result = await main(process.argv.slice(2), notifyRefill);
     console.log(typeof result === "string" ? result : JSON.stringify(result));
   } catch (error) {
     console.error(error.message);
