@@ -353,6 +353,58 @@ describe("mobile card layout for wide tables (<= 760px)", () => {
     ).toBeTruthy();
   });
 
+  test("RequestsPage returns focus to the matching card action after crossing the mobile breakpoint", async () => {
+    const media = installMatchMedia(false);
+    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`);
+
+    const table = await screen.findByRole("table", { name: "Requests" });
+    const jobRow = within(table)
+      .getAllByRole("row")
+      .find(
+        (row) =>
+          row.textContent?.includes("acme-robotics/firmware") === true &&
+          within(row).queryByRole("button", { name: "Cancel" }) !== null,
+      );
+    expect(jobRow).toBeDefined();
+    const tableCancel = within(jobRow as HTMLElement).getByRole("button", {
+      name: "Cancel",
+    });
+    await act(async () => {
+      tableCancel.focus();
+      fireEvent.click(tableCancel);
+    });
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Cancel this request?",
+    });
+    expect(dialog.textContent).toContain(MOCK_IDS.queuedJob);
+
+    await act(async () => {
+      media.setMatches(true);
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("table", { name: "Requests" })).toBeNull(),
+    );
+    const list = screen.getByRole("list", { name: "Requests" });
+    const jobCard = within(list)
+      .getAllByRole("listitem")
+      .find(
+        (card) =>
+          card.textContent?.includes("acme-robotics/firmware") === true &&
+          within(card).queryByRole("button", { name: "Cancel" }) !== null,
+      );
+    expect(jobCard).toBeDefined();
+    const cardCancel = within(jobCard as HTMLElement).getByRole("button", {
+      name: "Cancel",
+    });
+    expect(cardCancel).not.toBe(tableCancel);
+
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+    });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(cardCancel));
+  });
+
   test("RunnersPage renders cards with delete action on mobile", async () => {
     installMatchMedia(true);
     renderConsole(`/orgs/${MOCK_IDS.acme}/runners`);
