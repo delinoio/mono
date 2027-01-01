@@ -119,7 +119,6 @@ func newFixtureSetup(t *testing.T, opts fixtureSetupOptions) *fixtureSetup {
 	if parent := os.Getenv(envStateDir); parent != "" {
 		keepConsoleLogs(t, vmsDir, filepath.Join(parent, consoleLogsDir))
 	}
-	t.Cleanup(func() { logFailedVMConsoles(t, vmsDir) })
 	runtimeOpts := opts.Runtime
 	runtimeOpts.VMsDir, runtimeOpts.Owner, runtimeOpts.Logger = vmsDir, scope.Owner, opts.Logger
 	newRuntime := opts.NewRuntime
@@ -136,5 +135,8 @@ func newFixtureSetup(t *testing.T, opts fixtureSetupOptions) *fixtureSetup {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
+	// Register the dump after the resource cleanups so it runs before
+	// Runtime.Close removes the VM directories.
+	t.Cleanup(func() { logFailedVMConsoles(t, vmsDir) })
 	return &fixtureSetup{Logger: opts.Logger, Scope: scope, Store: st, VMsDir: vmsDir, Runtime: rt, Manager: m}
 }

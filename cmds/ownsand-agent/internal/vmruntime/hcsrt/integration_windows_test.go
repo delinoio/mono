@@ -281,7 +281,8 @@ func waitForConsoleMarker(ctx context.Context, path, marker string) error {
 }
 
 // logFailedVMConsoles logs the end of each VM console after a test failure.
-// Defer it so it runs before the resource cleanups, even if setup calls Fatal.
+// Register it after the runtime close cleanup, or defer it so it runs before
+// the resource cleanups, because Runtime.Close removes the VM directories.
 func logFailedVMConsoles(t *testing.T, vmsDir string) {
 	if !t.Failed() {
 		return
