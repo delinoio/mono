@@ -83,6 +83,7 @@
   "products.link": "Link services",
   "products.unlink": "Unlink services",
   "products.saved": "Product billing updated.",
+  "products.offline": "You are offline. Reconnect to link or unlink services.",
   "meter.job": "CI jobs",
   "meter.step": "Workflow steps",
   "meter.inference": "Inference requests",

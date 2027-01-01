@@ -514,6 +514,7 @@
   "products.link": "Associer les services",
   "products.unlink": "Dissocier les services",
   "products.saved": "Facturation des produits mise à jour.",
+  "products.offline": "Vous êtes hors ligne. Reconnectez-vous pour associer ou dissocier des services.",
   "meter.job": "Tâches CI",
   "meter.step": "Étapes de workflow",
   "meter.inference": "Requêtes d’inférence",

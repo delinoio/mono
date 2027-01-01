@@ -514,6 +514,7 @@
   "products.link": "关联服务",
   "products.unlink": "取消关联服务",
   "products.saved": "已更新产品结算设置。",
+  "products.offline": "您当前处于离线状态。请重新连接以关联或取消关联服务。",
   "meter.job": "CI 作业",
   "meter.step": "工作流步骤",
   "meter.inference": "推理请求",

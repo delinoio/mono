@@ -6,13 +6,13 @@ import {
   type LinkedOrganization,
   ServiceId,
 } from "@delino/accounts-protos/v1/usage_pb";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
   createConnectQueryKey,
   useMutation,
   useTransport,
 } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { TextField } from "delino-ui/text-field";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { toast } from "delino-ui/toast";
@@ -158,15 +158,41 @@ export function OrganizationsSection() {
   );
 }
 
+/**
+ * Whether a request can leave the browser now. React Query pauses online-only
+ * mutations on `onlineManager`. `navigator.onLine` covers a page that loaded
+ * offline before an `offline` event reached the manager.
+ */
+function isOnline(): boolean {
+  return onlineManager.isOnline() && navigator.onLine !== false;
+}
+
+function subscribeOnline(onChange: () => void): () => void {
+  const unsubscribe = onlineManager.subscribe(onChange);
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    unsubscribe();
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
+}
+
 function ProductBilling({ account }: { account: string }) {
   const i18n = useI18n();
   const currentI18n = useCurrentI18n(i18n);
   const { t } = i18n;
   const [slug, setSlug] = useState("");
+  const online = useSyncExternalStore(subscribeOnline, isOnline);
   const client = useQueryClient();
   const transport = useTransport();
   const failure = useActionFailure();
   const update = useMutation(BillingUsageService.method.setProductBilling, {
+    // Never pause this billing change for a later replay: React Query would
+    // send it on reconnection after the user left this page. The form blocks
+    // offline submission, and this mode makes a request that starts as
+    // connectivity ends fail visibly instead of waiting in the cache.
+    networkMode: "always",
     onSuccess: async () => {
       // Match both the full list and the preview if the user opened Overview
       // while the update was pending. Neither may reuse an older first read.
@@ -185,6 +211,7 @@ function ProductBilling({ account }: { account: string }) {
     },
   });
   function submit(action: ProductBillingAction) {
+    if (!isOnline()) return;
     update.mutate(
       { billingAccountId: account, organizationSlug: slug.trim(), action },
       {
@@ -197,7 +224,7 @@ function ProductBilling({ account }: { account: string }) {
       },
     );
   }
-  const disabled = update.isPending || !slug.trim();
+  const disabled = update.isPending || !slug.trim() || !online;
   return (
     <section className="section stack">
       <p>{t("products.help")}</p>
@@ -222,6 +249,11 @@ function ProductBilling({ account }: { account: string }) {
           {t("products.unlink")}
         </Button>
       </div>
+      {online ? null : (
+        <p className="muted" role="status">
+          {t("products.offline")}
+        </p>
+      )}
       {failure.notice}
     </section>
   );

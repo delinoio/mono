@@ -514,6 +514,7 @@
   "products.link": "サービスをリンク",
   "products.unlink": "サービスのリンクを解除",
   "products.saved": "製品の請求設定を更新しました。",
+  "products.offline": "オフラインです。サービスをリンクまたはリンク解除するには、再接続してください。",
   "meter.job": "CI ジョブ",
   "meter.step": "ワークフローのステップ",
   "meter.inference": "推論リクエスト",

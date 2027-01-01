@@ -514,6 +514,7 @@
   "products.link": "서비스 연결",
   "products.unlink": "서비스 연결 해제",
   "products.saved": "제품 결제 설정을 업데이트했습니다.",
+  "products.offline": "오프라인 상태입니다. 서비스를 연결하거나 연결 해제하려면 다시 연결하세요.",
   "meter.job": "CI 작업",
   "meter.step": "워크플로 단계",
   "meter.inference": "추론 요청",

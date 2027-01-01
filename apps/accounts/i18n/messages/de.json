@@ -514,6 +514,7 @@
   "products.link": "Dienste verknüpfen",
   "products.unlink": "Verknüpfung der Dienste aufheben",
   "products.saved": "Produktabrechnung aktualisiert.",
+  "products.offline": "Sie sind offline. Verbinden Sie sich erneut, um Dienste zu verknüpfen oder die Verknüpfung aufzuheben.",
   "meter.job": "CI-Jobs",
   "meter.step": "Workflow-Schritte",
   "meter.inference": "Inferenzanfragen",
