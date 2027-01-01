@@ -132,7 +132,7 @@ describe("transcript notice", () => {
 describe("tool call resource links", () => {
   const LONG_NAME = "r".repeat(300);
 
-  function renderLinks(links: { uri: string; title: string }[]) {
+  function renderLinks(links: { uri: string; name?: string; title: string }[]) {
     const transcript = buildTranscript([
       create(TranscriptEventSchema, {
         sequence: 1n,
@@ -187,5 +187,46 @@ describe("tool call resource links", () => {
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
     expect(blocks[1]!.querySelector("a")).toBeNull();
     expect(blocks[1]!.querySelector("code")?.textContent).toBe(LONG_NAME);
+  });
+
+  test("uses the supplied name for a blank title and the URI for a blank name", () => {
+    const { container } = renderLinks([
+      {
+        uri: "https://example.com/empty-title",
+        name: "empty-title.txt",
+        title: "",
+      },
+      {
+        uri: "https://example.com/blank-title",
+        name: "blank-title.txt",
+        title: " \t ",
+      },
+      {
+        uri: "https://example.com/blank-name",
+        name: "  ",
+        title: "  ",
+      },
+      {
+        uri: "https://example.com/visible-title",
+        name: "visible-title.txt",
+        title: "Visible title",
+      },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Input and output" }));
+    const blocks = Array.from(container.querySelectorAll(".resource-link"));
+    expect(blocks.map((block) => block.textContent)).toEqual([
+      "empty-title.txt",
+      "blank-title.txt",
+      "https://example.com/blank-name",
+      "Visible title",
+    ]);
+    expect(
+      blocks.map((block) => block.querySelector("a")?.textContent),
+    ).toEqual([
+      "empty-title.txt",
+      "blank-title.txt",
+      "https://example.com/blank-name",
+      "Visible title",
+    ]);
   });
 });
