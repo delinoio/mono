@@ -204,6 +204,8 @@ message CapabilityReport {
   HostLoad host_load = 7;
   bool new_work_paused = 8;
   bool warm_claim_supported = 9;
+  // This channel includes the export command ID in upload URL requests.
+  bool export_attempt_id_supported = 10;
 }
 
 // State of one sandbox on the device.
@@ -523,6 +525,8 @@ message SignedUrlRequest {
   string snapshot_id = 2;
   SignedUrlOperation operation = 3;
   repeated int32 part_numbers = 4;
+  // The command ID of the export that needs these upload URLs.
+  string export_attempt_id = 5;
 }
 
 message SignedPartUrl {

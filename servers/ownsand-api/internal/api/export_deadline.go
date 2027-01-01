@@ -21,15 +21,30 @@ const DefaultExportAttemptTimeout = 7 * 24 * time.Hour
 
 const exportAttemptDeadlineExceeded = "attempt_deadline_exceeded"
 
-func (s *Service) expireExportAttempts(ctx context.Context, period *lease.Period) error {
-	timeout := s.Timing.ExportAttemptTimeout
-	if timeout <= 0 {
-		timeout = DefaultExportAttemptTimeout
+// Give one due row a turn ahead of new readers without stalling the pass if
+// a signer or another writer is still holding its lock.
+const exportExpiryLockWait = time.Second
+
+func (s *Service) exportAttemptTimeout() time.Duration {
+	if s.Timing.ExportAttemptTimeout > 0 {
+		return s.Timing.ExportAttemptTimeout
 	}
-	cutoff := s.now().Add(-timeout)
-	for remaining := exportVerifyBatch; remaining > 0; {
+	return DefaultExportAttemptTimeout
+}
+
+func (s *Service) exportDeadlineReached(started *time.Time) bool {
+	return started != nil && !s.now().Before(started.Add(s.exportAttemptTimeout()))
+}
+
+func (s *Service) expireExportAttempts(ctx context.Context, period *lease.Period) error {
+	cutoff := s.now().Add(-s.exportAttemptTimeout())
+	handled, err := s.expireExportAttemptChunk(ctx, period, cutoff, 1, true)
+	if err != nil {
+		return err
+	}
+	for remaining := exportVerifyBatch - handled; remaining > 0; {
 		limit := min(exportVerifyClaimChunk, remaining)
-		handled, err := s.expireExportAttemptChunk(ctx, period, cutoff, limit)
+		handled, err := s.expireExportAttemptChunk(ctx, period, cutoff, limit, false)
 		if err != nil || handled < limit {
 			return err
 		}
@@ -38,7 +53,7 @@ func (s *Service) expireExportAttempts(ctx context.Context, period *lease.Period
 	return nil
 }
 
-func (s *Service) expireExportAttemptChunk(ctx context.Context, period *lease.Period, cutoff time.Time, limit int) (int, error) {
+func (s *Service) expireExportAttemptChunk(ctx context.Context, period *lease.Period, cutoff time.Time, limit int, wait bool) (int, error) {
 	type attempt struct {
 		snapshotID, orgID, commandID, channelID, deviceID string
 		unstarted                                         bool
@@ -50,22 +65,34 @@ func (s *Service) expireExportAttemptChunk(ctx context.Context, period *lease.Pe
 	}
 	var failed []expiredExport
 	var callbackDone bool
+	var lockTimedOut bool
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		// Use the EXPORTING value in the query so even a generic plan can
-		// use the partial index on active attempts. SKIP LOCKED lets the
-		// signer or result handler finish before a later pass tries again.
-		rows, err := tx.Query(ctx, `SELECT snapshot_id::text, organization_id::text, COALESCE(export_command_id::text, ''),
-			COALESCE(export_channel_id::text, ''), COALESCE(export_device_id::text, ''), export_started_at IS NULL
-			FROM snapshots WHERE export_state = 2 AND (export_started_at <= $1 OR export_started_at IS NULL)
-			ORDER BY export_started_at, snapshot_id LIMIT $2 FOR UPDATE SKIP LOCKED`, cutoff, limit)
-		if err != nil {
-			return err
-		}
-		due, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (attempt, error) {
-			var a attempt
-			err := row.Scan(&a.snapshotID, &a.orgID, &a.commandID, &a.channelID, &a.deviceID, &a.unstarted)
-			return a, err
-		})
+		due, err := func() ([]attempt, error) {
+			lockCtx := ctx
+			suffix := " SKIP LOCKED"
+			if wait {
+				var cancel context.CancelFunc
+				lockCtx, cancel = context.WithTimeout(ctx, exportExpiryLockWait)
+				defer func() {
+					lockTimedOut = ctx.Err() == nil && errors.Is(lockCtx.Err(), context.DeadlineExceeded)
+					cancel()
+				}()
+				suffix = ""
+			}
+			// The EXPORTING value lets generic plans use the partial index.
+			rows, err := tx.Query(lockCtx, `SELECT snapshot_id::text, organization_id::text, COALESCE(export_command_id::text, ''),
+				COALESCE(export_channel_id::text, ''), COALESCE(export_device_id::text, ''), export_started_at IS NULL
+				FROM snapshots WHERE export_state = 2 AND (export_started_at <= $1 OR export_started_at IS NULL)
+				ORDER BY export_started_at, snapshot_id LIMIT $2 FOR UPDATE`+suffix, cutoff, limit)
+			if err != nil {
+				return nil, err
+			}
+			return pgx.CollectRows(rows, func(row pgx.CollectableRow) (attempt, error) {
+				var a attempt
+				err := row.Scan(&a.snapshotID, &a.orgID, &a.commandID, &a.channelID, &a.deviceID, &a.unstarted)
+				return a, err
+			})
+		}()
 		if err != nil || len(due) == 0 {
 			return err
 		}
@@ -87,9 +114,9 @@ func (s *Service) expireExportAttemptChunk(ctx context.Context, period *lease.Pe
 				}
 				continue
 			}
-			if a.channelID != "" {
+			if a.commandID != "" {
 				if _, err := tx.Exec(ctx, `INSERT INTO snapshot_export_expired_channels (snapshot_id, channel_id, device_id, command_id)
-					VALUES ($1, $2, NULLIF($3, '')::uuid, NULLIF($4, '')::uuid) ON CONFLICT (snapshot_id, channel_id) DO NOTHING`,
+					VALUES ($1, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, $4) ON CONFLICT (snapshot_id, command_id) DO NOTHING`,
 					a.snapshotID, a.channelID, a.deviceID, a.commandID); err != nil {
 					return err
 				}
@@ -113,14 +140,20 @@ func (s *Service) expireExportAttemptChunk(ctx context.Context, period *lease.Pe
 		callbackDone = true
 		return nil
 	})
+	if err != nil && lockTimedOut {
+		return 0, nil
+	}
 	if err != nil && (!callbackDone || !db.IsCommitOutcomeUnknown(err)) {
 		return 0, err
 	}
 	for _, a := range failed {
 		if err != nil {
-			s.commands.deferExportExpiry(a.commandID, a.orgID, a.snapshotID, a.channelID)
+			if a.commandID != "" {
+				s.commands.deferExportExpiry(a.commandID, a.orgID, a.snapshotID, a.channelID)
+			}
 			continue
 		}
+		s.commands.clearExportExpiry(a.commandID)
 		s.commands.removeExpiredExport(a.commandID, a.orgID, a.snapshotID, a.channelID)
 		a.outcome.log(ctx, s.Logger)
 	}
@@ -149,16 +182,16 @@ func (s *Service) logExpiredExportResult(ctx context.Context, conn *hub.Conn, re
 }
 
 // reconcileExportExpiries retries readback of ambiguous expiry commits. The
-// marker stays on the pending command if the database cannot be reached or
+// marker stays even without a pending command if the database cannot be reached or
 // the attempt is still active. Neither a replacement claim nor deletion of
 // the snapshot can make an inactive command current again.
 func (s *Service) reconcileExportExpiries(ctx context.Context) error {
 	for _, a := range s.commands.unconfirmedExportExpiries() {
 		var active, expired bool
 		err := s.DB.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM snapshots WHERE snapshot_id = $1 AND organization_id = $2
-			AND export_command_id = $3 AND export_channel_id = $4 AND export_state = $5),
-			EXISTS (SELECT 1 FROM snapshot_export_expired_channels WHERE snapshot_id = $1 AND channel_id = $4 AND command_id = $3)`,
-			a.info.snapshotID, a.info.orgID, a.commandID, a.info.channelID,
+			AND export_command_id = $3 AND export_state = $4),
+			EXISTS (SELECT 1 FROM snapshot_export_expired_channels WHERE snapshot_id = $1 AND command_id = $3)`,
+			a.snapshotID, a.orgID, a.commandID,
 			int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING)).Scan(&active, &expired)
 		if err != nil {
 			return err
@@ -166,8 +199,9 @@ func (s *Service) reconcileExportExpiries(ctx context.Context) error {
 		if active {
 			continue
 		}
-		if s.commands.removeExpiredExport(a.commandID, a.info.orgID, a.info.snapshotID, a.info.channelID) && expired {
-			snapshotExportOutcome{snapshotID: a.info.snapshotID, commandID: a.commandID, reason: exportAttemptDeadlineExceeded}.log(ctx, s.Logger)
+		s.commands.removeExpiredExport(a.commandID, a.orgID, a.snapshotID, a.channelID)
+		if s.commands.clearExportExpiry(a.commandID) && expired {
+			snapshotExportOutcome{snapshotID: a.snapshotID, commandID: a.commandID, reason: exportAttemptDeadlineExceeded}.log(ctx, s.Logger)
 		}
 	}
 	return nil

@@ -9,14 +9,16 @@ ALTER TABLE snapshots ADD COLUMN export_started_at timestamptz;
 -- of the snapshot's current export command. Channel IDs are never reused.
 CREATE TABLE snapshot_export_expired_channels (
     snapshot_id uuid NOT NULL REFERENCES snapshots(snapshot_id) ON DELETE CASCADE,
-    channel_id uuid NOT NULL,
+    channel_id uuid,
     device_id uuid,
-    command_id uuid,
-    PRIMARY KEY (snapshot_id, channel_id)
+    command_id uuid NOT NULL,
+    PRIMARY KEY (snapshot_id, command_id)
 );
 
 CREATE INDEX snapshot_export_expired_channels_command_idx
-    ON snapshot_export_expired_channels (command_id) WHERE command_id IS NOT NULL;
+    ON snapshot_export_expired_channels (command_id);
+CREATE INDEX snapshot_export_expired_channels_channel_idx
+    ON snapshot_export_expired_channels (snapshot_id, channel_id);
 
 -- 2 is SNAPSHOT_EXPORT_STATE_EXPORTING.
 CREATE INDEX snapshots_export_started_at_idx ON snapshots (export_started_at, snapshot_id) WHERE export_state = 2;

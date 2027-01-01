@@ -19,8 +19,6 @@ const DefaultCommandGrace = 2 * time.Minute
 // pendingCommand is the record of a sent command that has no result yet.
 type pendingCommand struct {
 	info commandInfo
-	// An ambiguous expiry commit requires a readback on a later verifier pass.
-	exportExpiryUnconfirmed bool
 	// closedAt is when the channel that carried the command closed, or the
 	// zero time while that channel is open. The record expires
 	// DefaultCommandGrace (Timing.CommandGrace) after closedAt. Every time
@@ -44,6 +42,8 @@ type commandStore struct {
 	mu      sync.Mutex
 	m       map[string]pendingCommand
 	deletes map[deleteCommandKey]string
+	// Keep ambiguous expiry commits even when a late result consumes the command.
+	exportExpiries map[string]unconfirmedExportExpiry
 }
 
 // add remembers the command, or returns the ID of an outstanding delete
@@ -100,28 +100,32 @@ func (p pendingCommand) matchesExport(orgID, snapshotID, channelID string) bool 
 func (c *commandStore) deferExportExpiry(id, orgID, snapshotID, channelID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	p, ok := c.m[id]
-	if ok && p.matchesExport(orgID, snapshotID, channelID) {
-		p.exportExpiryUnconfirmed = true
-		c.m[id] = p
+	if c.exportExpiries == nil {
+		c.exportExpiries = make(map[string]unconfirmedExportExpiry)
 	}
+	c.exportExpiries[id] = unconfirmedExportExpiry{id, orgID, snapshotID, channelID}
 }
 
 type unconfirmedExportExpiry struct {
-	commandID string
-	info      commandInfo
+	commandID, orgID, snapshotID, channelID string
 }
 
 func (c *commandStore) unconfirmedExportExpiries() []unconfirmedExportExpiry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var outstanding []unconfirmedExportExpiry
-	for id, p := range c.m {
-		if p.exportExpiryUnconfirmed {
-			outstanding = append(outstanding, unconfirmedExportExpiry{commandID: id, info: p.info})
-		}
+	outstanding := make([]unconfirmedExportExpiry, 0, len(c.exportExpiries))
+	for _, expiry := range c.exportExpiries {
+		outstanding = append(outstanding, expiry)
 	}
 	return outstanding
+}
+
+func (c *commandStore) clearExportExpiry(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.exportExpiries[id]
+	delete(c.exportExpiries, id)
+	return ok
 }
 
 // releaseDelete frees only the active delete that belongs to id.

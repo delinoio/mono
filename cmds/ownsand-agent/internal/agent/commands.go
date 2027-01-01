@@ -199,7 +199,7 @@ func (a *Agent) handleReceivedCommand(chanCtx, agentCtx context.Context, cmd *ow
 		}
 	case *ownsandv1.AgentCommand_ExportSnapshot:
 		var r *ownsandv1.ExportSnapshotResult
-		r, err = a.exportSnapshot(chanCtx, c.ExportSnapshot)
+		r, err = a.exportSnapshot(context.WithValue(chanCtx, exportAttemptKey{}, cmd.GetCommandId()), c.ExportSnapshot)
 		if r != nil {
 			res.Result = &ownsandv1.AgentCommandResult_ExportSnapshot{ExportSnapshot: r}
 		}

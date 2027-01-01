@@ -787,6 +787,7 @@ func (s *Service) handleCapabilityReport(ctx context.Context, conn *hub.Conn, r 
 	conn.SetValue(resumeFenceSupportKey{}, r.GetResumeFenceSupported())
 	conn.SetValue(warmClaimKey{}, r.GetWarmClaimSupported())
 	conn.SetValue(pauseFenceSupportKey{}, r.GetPauseFenceSupported())
+	conn.SetValue(exportAttemptSupportKey{}, r.GetExportAttemptIdSupported())
 	conn.RequestUpdateEvaluation(hub.UpdateEvaluationRequired)
 	return nil
 }

@@ -655,6 +655,35 @@ func TestRequestURLsGrantAndRejectionRemoveWaiter(t *testing.T) {
 	}
 }
 
+func TestRequestURLsIncludesExportAttemptID(t *testing.T) {
+	t.Parallel()
+	a, queue := newURLRequestAgent()
+	ctx := context.WithValue(t.Context(), exportAttemptKey{}, "export-command")
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.RequestURLs(ctx, "snapshot", ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_UPLOAD, []int32{1})
+		done <- err
+	}()
+	select {
+	case env := <-queue:
+		req := env.GetSignedUrlRequest()
+		if got := req.GetExportAttemptId(); got != "export-command" {
+			t.Errorf("export attempt ID = %q, want export-command", got)
+		}
+		a.deliverURLs(&ownsandv1.SignedUrlGrant{RequestId: req.GetRequestId()})
+	case <-time.After(time.Second):
+		t.Fatal("agent did not send an upload URL request")
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("upload URL request did not finish")
+	}
+}
+
 func TestRequestURLsFailureBeforeEnqueueStopsResponder(t *testing.T) {
 	t.Parallel()
 	a, queue := newURLRequestAgent()

@@ -75,9 +75,9 @@ type exportCommitPending struct {
 // another state or deleted keeps the export_result_stale log, and a row that
 // is still EXPORTING shows that the commit was rolled back, so the call
 // applies the result again. A row that another writer moved to the same
-// terminal state of the same attempt before the retry is indistinguishable
-// from the lost commit, so the outcome of this result is logged for it; that
-// window is limited to the retry delay.
+// terminal state of the same attempt before the retry can look like a lost
+// commit. The expiry worker records its transition separately, so a retry
+// recognizes that case as stale.
 func (s *Service) applyExportResult(ctx context.Context, info commandInfo, commandID string, res *ownsandv1.AgentCommandResult, pending *exportCommitPending) error {
 	var outcome *snapshotExportOutcome
 	var callbackDone bool
@@ -85,8 +85,9 @@ func (s *Service) applyExportResult(ctx context.Context, info commandInfo, comma
 		var export int16
 		var owner, ownerDevice string
 		var partSizeLimit int64
-		err := tx.QueryRow(ctx, `SELECT export_state, COALESCE(export_command_id::text, ''), COALESCE(export_device_id::text, ''), export_part_size_bytes
-			FROM snapshots WHERE snapshot_id = $1 FOR UPDATE`, info.snapshotID).Scan(&export, &owner, &ownerDevice, &partSizeLimit)
+		var started *time.Time
+		err := tx.QueryRow(ctx, `SELECT export_state, COALESCE(export_command_id::text, ''), COALESCE(export_device_id::text, ''), export_part_size_bytes, export_started_at
+			FROM snapshots WHERE snapshot_id = $1 FOR UPDATE`, info.snapshotID).Scan(&export, &owner, &ownerDevice, &partSizeLimit, &started)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // deleted meanwhile; its clean-up job removes the parts
 		}
@@ -95,6 +96,18 @@ func (s *Service) applyExportResult(ctx context.Context, info commandInfo, comma
 		}
 		state := ownsandv1.SnapshotExportState(export)
 		if p := pending.outcome; p != nil && owner == commandID && state == p.state() {
+			if state == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED {
+				var expired bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM snapshot_export_expired_channels
+					WHERE snapshot_id = $1 AND command_id = $2)`, info.snapshotID, commandID).Scan(&expired); err != nil {
+					return err
+				}
+				if expired {
+					s.Logger.InfoContext(ctx, "export_result_stale", slog.String("snapshot_id", info.snapshotID),
+						slog.String("command_id", commandID), slog.String("reason", exportAttemptDeadlineExceeded))
+					return nil
+				}
+			}
 			// The COMMIT of an earlier attempt succeeded and only its reply
 			// was lost. Nothing is applied again, and the outcome is logged
 			// once after this read-only transaction commits.
@@ -105,6 +118,11 @@ func (s *Service) applyExportResult(ctx context.Context, info commandInfo, comma
 		if state != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING || owner != commandID || ownerDevice != info.deviceID {
 			s.Logger.InfoContext(ctx, "export_result_stale", slog.String("snapshot_id", info.snapshotID), slog.String("command_id", commandID),
 				slog.String("current_command_id", owner), slog.String("export_state", ownsandv1.SnapshotExportState(export).String()))
+			return nil
+		}
+		if s.exportDeadlineReached(started) {
+			s.Logger.InfoContext(ctx, "export_result_stale", slog.String("snapshot_id", info.snapshotID),
+				slog.String("command_id", commandID), slog.String("reason", exportAttemptDeadlineExceeded))
 			return nil
 		}
 		// The row is still EXPORTING for this attempt, so an earlier commit of
@@ -467,6 +485,25 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 				sn.exportCommandID == "" || sn.exportDeviceID != conn.DeviceID || sn.exportChannelID != conn.ID {
 				return refuse(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "the snapshot is not being exported by this channel")
 			}
+			if s.exportDeadlineReached(sn.exportStartedAt) {
+				return refuse(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, exportDeadlineReason)
+			}
+			if attempt := r.GetExportAttemptId(); attempt != "" {
+				if attempt != sn.exportCommandID {
+					return refuse(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "the export attempt is no longer current")
+				}
+			} else {
+				// An older request has no attempt ID. After an expiry on
+				// this channel it could name either the old or new attempt.
+				var expired bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM snapshot_export_expired_channels
+					WHERE snapshot_id = $1 AND channel_id = $2)`, snapshotID, conn.ID).Scan(&expired); err != nil {
+					return err
+				}
+				if expired {
+					return refuse(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "an export attempt ID is required after a timeout on this channel")
+				}
+			}
 			presign = s.Objects.PresignPut
 		case ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_DOWNLOAD:
 			if sn.pb.GetExportState() != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED || sn.exportCommandID == "" ||
@@ -501,6 +538,9 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 			}
 		}
 		if r.GetOperation() == ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_UPLOAD {
+			if s.exportDeadlineReached(sn.exportStartedAt) {
+				return refuse(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, exportDeadlineReason)
+			}
 			// The deletion that waits for this row's lock records its
 			// clean-up job after this commit and keeps its final sweep
 			// behind this expiry whatever its own clock reads.
@@ -546,7 +586,10 @@ const noAssignedImportReason = "no import of the snapshot is assigned to this ch
 
 func validID(id string) bool { return validateID("id", id) == nil }
 
-var errExpiredExportChannel = errors.New("the agent channel still owns a timed-out snapshot export")
+const exportDeadlineReason = "the export attempt deadline has passed"
+
+type exportAttemptSupportKey struct{}
+
 var errExportClaimEnded = errors.New("the export claim ended before dispatch")
 
 func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Request[ownsandv1.ExportSnapshotRequest]) (*connect.Response[ownsandv1.ExportSnapshotResponse], error) {
@@ -569,7 +612,6 @@ func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Reques
 	}
 	var sn *snapshotRow
 	var conn *hub.Conn
-	var expiredChannel *hub.Conn
 	var abandoned *snapshotExportOutcome
 	claimed := false
 	// Every attempt has its own command ID, which the row stores with the
@@ -606,8 +648,8 @@ func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Reques
 		if sn.pb.GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
 			return errPrecondition("only a ready snapshot can be exported")
 		}
-		conn, expiredChannel, err = h.pickExportOwner(ctx, tx, sn)
-		if err != nil || expiredChannel != nil {
+		conn, err = h.pickExportOwner(ctx, tx, sn)
+		if err != nil {
 			return err
 		}
 		// export_owner_command_id marks the owner as assigned for this attempt.
@@ -635,10 +677,6 @@ func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Reques
 	}
 	if abandoned != nil {
 		abandoned.log(ctx, h.Logger)
-	}
-	if expiredChannel != nil {
-		h.Hub.CloseIfCurrent(expiredChannel, errExpiredExportChannel)
-		return nil, errUnavailable("the snapshot export channel must reconnect after the attempt timed out")
 	}
 	if claimed {
 		h.Logger.InfoContext(ctx, "export_started", slog.String("snapshot_id", sn.pb.GetSnapshotId()), slog.String("command_id", commandID), slog.String("channel_id", conn.ID))
@@ -687,25 +725,22 @@ func (s *Service) sendClaimedExport(ctx context.Context, conn *hub.Conn, orgID, 
 // only for a device that registered a successful import or reported the
 // snapshot, and the device removal and the state reports delete it, so a
 // copy device is eligible while the row exists and its channel is live. The
-// call skips channels with a timed-out attempt for sn because upload URL
-// requests carry only the snapshot ID. When every live holder is fenced, it
-// returns the first such channel to reconnect after releasing the row lock.
-// It takes no device row lock.
-func (h SnapshotHandler) pickExportOwner(ctx context.Context, tx pgx.Tx, sn *snapshotRow) (owner, reconnect *hub.Conn, err error) {
-	rows, err := tx.Query(ctx, "SELECT channel_id::text FROM snapshot_export_expired_channels WHERE snapshot_id = $1", sn.pb.GetSnapshotId())
+// call skips a channel with a timed-out attempt if the agent cannot include
+// the attempt ID in its upload URL requests. It takes no device row lock.
+func (h SnapshotHandler) pickExportOwner(ctx context.Context, tx pgx.Tx, sn *snapshotRow) (*hub.Conn, error) {
+	rows, err := tx.Query(ctx, "SELECT channel_id::text FROM snapshot_export_expired_channels WHERE snapshot_id = $1 AND channel_id IS NOT NULL", sn.pb.GetSnapshotId())
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	fenced, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
+	legacyBlocked := false
 	eligible := func(deviceID string) *hub.Conn {
 		conn := h.Hub.Live(deviceID)
-		if conn != nil && slices.Contains(fenced, conn.ID) {
-			if reconnect == nil {
-				reconnect = conn
-			}
+		if conn != nil && conn.Value(exportAttemptSupportKey{}) != true && slices.Contains(fenced, conn.ID) {
+			legacyBlocked = true
 			return nil
 		}
 		return conn
@@ -713,32 +748,32 @@ func (h SnapshotHandler) pickExportOwner(ctx context.Context, tx pgx.Tx, sn *sna
 	original := sn.pb.GetDeviceId()
 	if original != "" {
 		if conn := eligible(original); conn != nil {
-			return conn, nil, nil
+			return conn, nil
 		}
 	}
 	rows, err = tx.Query(ctx, "SELECT device_id::text FROM snapshot_copies WHERE snapshot_id = $1 ORDER BY device_id", sn.pb.GetSnapshotId())
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	copies, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for _, id := range copies {
 		if id == original {
 			continue
 		}
 		if conn := eligible(id); conn != nil {
-			return conn, nil, nil
+			return conn, nil
 		}
 	}
-	if reconnect != nil {
-		return nil, reconnect, nil
+	if legacyBlocked {
+		return nil, errUnavailable("the previous export attempt timed out and its agent must upgrade or reconnect before retrying")
 	}
 	if original == "" && len(copies) == 0 {
-		return nil, nil, errPrecondition("no device holds the snapshot")
+		return nil, errPrecondition("no device holds the snapshot")
 	}
-	return nil, nil, errUnavailable("no device that holds the snapshot has a live agent channel")
+	return nil, errUnavailable("no device that holds the snapshot has a live agent channel")
 }
 
 // recordUploadExpiryTx records expiry as the latest expiry of the upload URLs
