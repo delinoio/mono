@@ -1320,6 +1320,64 @@ test("reopens the editor on the current revision after a save conflict", async (
   await waitFor(() => expect(head.source).toBe("Fresh change"));
 });
 
+test("keeps the submitted workflow for copying when an unchanged save conflicts", async () => {
+  let head = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "First",
+    source: "First goal",
+    eventName: "old",
+    mode: Mode.GOAL,
+    organizationId: "studio",
+    runnerProfileId: "linux",
+  });
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      if (workflow.revision === 1) {
+        head = create(WorkflowSchema, {
+          ...workflow,
+          revision: 2,
+          name: "Second",
+          source: "Next goal",
+          eventName: "new",
+        });
+        throw new ConnectError("workflow changed", Code.Aborted);
+      }
+      head = create(WorkflowSchema, {
+        ...workflow,
+        revision: workflow.revision + 1,
+      });
+      return { workflow: head };
+    },
+  });
+  await screen.findByRole("heading", { name: "First" });
+  tab(messages.edit);
+  tab(messages.save);
+  await screen.findByText(messages.saveConflict);
+  // The rejected submission stays for copying until the owner leaves Edit.
+  expect(field(messages.name)).toBe("First");
+  expect(field(messages.goal)).toBe("First goal");
+  expect(field(messages.eventName)).toBe("old");
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+
+  tab(messages.runs);
+  await screen.findByRole("heading", { name: "Second" });
+  tab(messages.edit);
+  expect(screen.queryByText(messages.saveConflict)).toBeNull();
+  expect(field(messages.name)).toBe("Second");
+  expect(field(messages.goal)).toBe("Next goal");
+  expect(field(messages.eventName)).toBe("new");
+});
+
 test("loads a conflicted workflow revision from the next page after a new workflow moves it there", async () => {
   let stored = Array.from({ length: 20 }, (_, index) =>
     savedWorkflow(`w${index + 1}`, `Workflow ${index + 1}`),
