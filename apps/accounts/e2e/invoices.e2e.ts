@@ -22,9 +22,9 @@ const ACCOUNT_PATH = `/billing/${ACCOUNT_ID}`;
 const ACCOUNT_NAME = "Example billing account";
 const INVOICE_DATE = new Date("2026-11-01T12:00:00Z");
 
-function invoiceButtonName(transactionId = "txn_fixture") {
-  const date = INVOICE_DATE.toLocaleDateString("en", { dateStyle: "medium" });
-  return `Open invoice dated ${date} for $25.00 (transaction ${transactionId})`;
+function invoiceButtonName(transactionId = "txn_fixture", date = INVOICE_DATE) {
+  const shown = date.toLocaleDateString("en", { dateStyle: "medium" });
+  return `Open invoice dated ${shown} for $25.00 (transaction ${transactionId})`;
 }
 
 async function installInvoiceFixture(
@@ -450,6 +450,9 @@ describe("invoice navigation", () => {
     const beforeMidnight = timestampFromDate(
       new Date(midnight.getTime() - 1000),
     );
+    // The timestamp is 0.4 ms before local midnight, so its date is the
+    // previous local day. Both rows share that date and amount.
+    const shownDate = new Date(midnight.getTime() - 1);
     const invoice = await installInvoiceFixture(browser, app.baseUrl, {
       transactionIds,
       createTime: { ...beforeMidnight, nanos: 999_600_000 },
@@ -459,7 +462,9 @@ describe("invoice navigation", () => {
     await screen.getByRole("link", "Invoices").click();
     const [billingTab] = browser.tabs();
     const buttons = transactionIds.map((id) =>
-      screen.getByRole("button", invoiceButtonName(id), { exact: true }),
+      screen.getByRole("button", invoiceButtonName(id, shownDate), {
+        exact: true,
+      }),
     );
     for (const button of buttons) {
       await expect(button).toHaveCount(1);
