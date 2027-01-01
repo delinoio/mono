@@ -24,26 +24,27 @@ import { isWorkspaceCli } from "../../../../scripts/ci/workspace-node.mjs";
 
 const resources = ["cpu", "memoryGiB", "diskGiB"];
 const providers = {
+  deepseek: "omp",
   hydrogen: "gemini",
-  helium: "gemini",
   carbon: "gemini",
   neon: "gemini",
-  luna: "codex",
   terra: "codex",
   sol: "codex",
   astra: "codex",
-  haiku: "claude",
   sonnet: "claude",
   opus: "claude",
   // Retain these for pinned continuations until older runs have finished.
+  luna: "codex",
+  haiku: "claude",
+  helium: "gemini",
   "astra-xhigh": "codex",
   "opus-xhigh": "claude",
 };
 // Ordered from lowest to highest so a stale summary cannot undo an escalation.
 const profilesByTier = {
-  simple: ["hydrogen", "haiku", "luna"],
-  standard: ["luna", "haiku", "helium"],
-  advanced: ["luna", "sonnet", "helium"],
+  simple: ["hydrogen", "deepseek"],
+  standard: ["deepseek"],
+  advanced: ["deepseek", "sonnet"],
   complex: ["terra", "sonnet", "carbon"],
   exceptional: ["astra", "opus", "neon"],
   "high-risk": ["sol", "opus", "neon"],
