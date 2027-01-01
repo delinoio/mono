@@ -10,19 +10,35 @@ import (
 	"time"
 )
 
-// gateWriter blocks every write until release is closed and records the data.
+// gateWriter blocks every write until release is closed, records the data
+// after release, and reports when the first write enters it.
 type gateWriter struct {
-	release chan struct{}
-	mu      sync.Mutex
-	data    []byte
+	entered     chan struct{}
+	release     chan struct{}
+	enterOnce   sync.Once
+	releaseOnce sync.Once
+
+	mu   sync.Mutex
+	data []byte
+}
+
+func newGateWriter() *gateWriter {
+	return &gateWriter{entered: make(chan struct{}), release: make(chan struct{})}
 }
 
 func (g *gateWriter) Write(p []byte) (int, error) {
+	g.enterOnce.Do(func() { close(g.entered) })
 	<-g.release
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.data = append(g.data, p...)
 	return len(p), nil
+}
+
+// open releases the blocked writes. It is safe to call more than once so that
+// a cleanup can release the gate when the test fails before its own release.
+func (g *gateWriter) open() {
+	g.releaseOnce.Do(func() { close(g.release) })
 }
 
 func (g *gateWriter) written() string {
@@ -34,13 +50,19 @@ func (g *gateWriter) written() string {
 func TestCancelableWriterAbandonsBlockedWrite(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
-	gate := &gateWriter{release: make(chan struct{})}
+	gate := newGateWriter()
+	t.Cleanup(gate.open)
 	w := &cancelableWriter{ctx: ctx, w: gate}
 	result := make(chan error, 1)
 	go func() {
 		_, err := w.Write([]byte("first"))
 		result <- err
 	}()
+	select {
+	case <-gate.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the write did not enter the underlying writer")
+	}
 	cancel()
 	select {
 	case err := <-result:
@@ -54,7 +76,7 @@ func TestCancelableWriterAbandonsBlockedWrite(t *testing.T) {
 	if n, err := w.Write([]byte("second")); n != 0 || !errors.Is(err, errOutputAbandoned) {
 		t.Fatalf("write after abandon = %d, %v, want 0 and %v", n, err, errOutputAbandoned)
 	}
-	close(gate.release)
+	gate.open()
 	deadline := time.Now().Add(5 * time.Second)
 	for gate.written() != "first" {
 		if time.Now().After(deadline) {
@@ -134,8 +156,8 @@ func TestCancelableWriterAbandonedWriteKeepsItsBytesWhenBufferIsReused(t *testin
 
 func TestCancelableWriterDeliversWithoutCancellation(t *testing.T) {
 	t.Parallel()
-	gate := &gateWriter{release: make(chan struct{})}
-	close(gate.release)
+	gate := newGateWriter()
+	gate.open()
 	w := &cancelableWriter{ctx: t.Context(), w: gate}
 	if n, err := w.Write([]byte("data")); n != 4 || err != nil || gate.written() != "data" {
 		t.Fatalf("write = %d, %v, wrote %q, want 4, nil and data", n, err, gate.written())
