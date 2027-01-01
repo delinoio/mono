@@ -5,6 +5,7 @@ import {
   useId,
   useMemo,
   type ComponentProps,
+  type CSSProperties,
 } from "react";
 import ReactMarkdown, {
   type Components,
@@ -452,10 +453,36 @@ function CodeBlock({
   return <pre {...props} className="code-block" />;
 }
 
+function OrderedList({
+  node,
+  style,
+  ...props
+}: ComponentProps<"ol"> & ExtraProps) {
+  const items =
+    node?.children.filter(
+      (child) => child.type === "element" && child.tagName === "li",
+    ) ?? [];
+  const start =
+    typeof node?.properties.start === "number" ? node.properties.start : 1;
+  const last = start + Math.max(items.length - 1, 0);
+  // A decimal marker is digits plus a period and a space. One `ch` for each
+  // digit and one for the punctuation and space gives the list enough start
+  // padding for its widest marker, so the marker is never clipped by the
+  // surrounding message or disclosure panel.
+  const gutter = `${String(last).length + 1}ch`;
+  return (
+    <ol
+      {...props}
+      style={{ ...style, "--markdown-list-gutter": gutter } as CSSProperties}
+    />
+  );
+}
+
 const COMPONENTS: Components = {
   a: MessageLink,
   // `rehypeMessageHeadings` leaves no `h1` or `h2`.
   h3: FootnoteHeading,
+  ol: OrderedList,
   pre: CodeBlock,
 };
 

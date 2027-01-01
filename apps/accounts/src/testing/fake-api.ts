@@ -181,6 +181,12 @@ export interface FakeApi {
    */
   failContinuation: Map<string, ConnectError>;
   /**
+   * Makes the next `GetAutoTopUpSettings` or `GetAlertSettings` call of each
+   * listed method answer without its settings record once, like an
+   * incomplete read.
+   */
+  omitNextSettings: Set<string>;
+  /**
    * Replaces the `next_page_token` of a `ListBillingAccounts` response, so
    * that a test can serve a chain whose tokens repeat. It receives the token
    * of the request and the token that the fake would return.
@@ -826,6 +832,7 @@ export function createFakeApi({
     calls: [] as Call[],
     failNext: new Map<string, ConnectError>(),
     failContinuation: new Map<string, ConnectError>(),
+    omitNextSettings: new Set<string>(),
     billingAccountsNextToken: undefined,
     listNextToken: new Map(),
     gates: new Map<string, Promise<unknown>>(),
@@ -1500,7 +1507,9 @@ export function createFakeApi({
       async getAutoTopUpSettings(req) {
         record("GetAutoTopUpSettings", req);
         await awaitDeferredCall(api, "GetAutoTopUpSettings");
-        return { settings: load(req.billingAccountId).account.autoTopUp };
+        const { account } = load(req.billingAccountId);
+        if (api.omitNextSettings.delete("GetAutoTopUpSettings")) return {};
+        return { settings: account.autoTopUp };
       },
       async updateAutoTopUpSettings(req) {
         record("UpdateAutoTopUpSettings", req);
@@ -1519,11 +1528,10 @@ export function createFakeApi({
       async getAlertSettings(req) {
         record("GetAlertSettings", req);
         await awaitDeferredCall(api, "GetAlertSettings");
+        const { account } = load(req.billingAccountId);
+        if (api.omitNextSettings.delete("GetAlertSettings")) return {};
         return {
-          settings: {
-            lowBalanceThresholdUsdMicros: load(req.billingAccountId).account
-              .alertThreshold,
-          },
+          settings: { lowBalanceThresholdUsdMicros: account.alertThreshold },
         };
       },
       async updateAlertSettings(req) {
