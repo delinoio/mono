@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
@@ -1241,6 +1242,124 @@ test("next reports remaining free launch slots after reservations", async (t) =>
   assert.equal(intake.pressure, 0);
 });
 
+test("refill a drained shortlist on the same wake as a repair, even with stale Todo rows", async (t) => {
+  const { send, record, status } = await setup(t);
+  const snapshot = {
+    machines: [machine("a", 6)],
+    maxStarts: 4,
+    maxNewIssues: 3,
+    candidates: [issue("done"), issue("repair")],
+  };
+  const [done, repair] = (await send("next", snapshot)).launch;
+  const run = (job) =>
+    record(job, "running", { taskId: job.key, threadId: job.key });
+  await record(await run(done), "done", {
+    note: "Verified",
+    outcome: "merged",
+  });
+  const prs = [{ url: "pr", head: "sha" }];
+  const waiting = await record(await run(repair), "waiting", {
+    note: "CI",
+    prs,
+  });
+  const [, planned] = await send("batch", [
+    {
+      op: "wake",
+      key: waiting.key,
+      version: waiting.version,
+      note: "Fix CI",
+      prs,
+    },
+    { op: "next", snapshot },
+  ]);
+  assert.equal(planned.launch.length, 1);
+  assert.equal(planned.launch[0].threadId, repair.key);
+  assert.equal(planned.remaining, 0);
+  assert.equal(planned.freeSlots, 5);
+  assert.deepEqual(planned.refill, { newIssues: 3, limit: 6 });
+
+  snapshot.maxStarts -= planned.launch.length;
+  snapshot.candidates.push(issue("a"), issue("b"), issue("c"));
+  const filled = await send("next", snapshot);
+  assert.equal(filled.launch.length, 3);
+  assert.equal(filled.refill, null);
+  assert.equal((await status())[done.key].state, "done");
+});
+
+test("refill notices survive redirected JSON and stop once a batch fills the pool", async (t) => {
+  const { dir, send } = await setup(t);
+  const snapshot = {
+    machines: [machine("a", 12)],
+    maxStarts: 12,
+    candidates: [],
+  };
+  function cli(command, input) {
+    const result = spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, "dispatch.mjs"), command, dir, "-"],
+      { input: JSON.stringify(input), encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return { data: JSON.parse(result.stdout), notice: result.stderr };
+  }
+  const empty = cli("next", snapshot);
+  assert.deepEqual(empty.data.refill, { newIssues: 12, limit: 20 });
+  assert.match(empty.notice, /refill.*20/i);
+  snapshot.machines = [machine("a", 1, { diskGiB: 6 })];
+  snapshot.candidates = [issue("a")];
+  const [job] = (await send("next", snapshot)).launch;
+  const running = await send("ack", {
+    ...job,
+    result: { taskId: "task", childThreadId: "thread" },
+  });
+  const complete = {
+    ...running,
+    state: "waiting",
+    result: receipt,
+    note: "CI",
+    prs: [{ url: "pr", head: "sha" }],
+  };
+  const released = cli("complete", complete);
+  assert.match(released.notice, /next/);
+  const filled = cli("batch", [
+    { op: "next", snapshot },
+    { op: "next", snapshot: { ...snapshot, candidates: [issue("b")] } },
+  ]);
+  assert.equal(filled.data[1].launch.length, 1);
+  assert.equal(filled.notice, "");
+
+  await main(["stop", dir]);
+  const late = cli("record", {
+    ...released.data,
+    taskId: "task",
+    state: "done",
+    note: "Verified merge after stop",
+    outcome: "merged",
+  });
+  assert.equal(late.notice, "");
+});
+
+test("refill respects remaining intake, provider starts and usable resources", async (t) => {
+  const { plan, send } = await setup(t);
+  const hosts = [machine("a", 8), machine("b", 8)];
+  const first = await plan(hosts, [issue("one")], 8, 2);
+  assert.deepEqual(first.refill, { newIssues: 1, limit: 2 });
+  const deferred = await plan(
+    hosts,
+    [issue("native", 1, { tags: ["other"] })],
+    8,
+    8,
+    { omp: 2 },
+  );
+  assert.equal(deferred.remaining, 1);
+  assert.deepEqual(deferred.refill, { newIssues: 2, limit: 4 });
+  const capped = await plan(hosts, [issue("two")], 8, 8, { omp: 1 });
+  assert.equal(capped.refill, null);
+  assert.equal((await plan([machine("c", 4, { cpu: 0 })], [])).refill, null);
+  await send("limits", { maxActiveIssues: 2 });
+  assert.equal((await plan(hosts, [])).refill, null);
+});
+
 test("stale probes expose zero slots and request a fresh sample", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1000000 });
   const { dir, send } = await setup(t);
@@ -1252,6 +1371,7 @@ test("stale probes expose zero slots and request a fresh sample", async (t) => {
   const stale = await send("next", snapshot);
   assert.equal(stale.launch.length, 0);
   assert.equal(stale.freeSlots, 0);
+  assert.equal(stale.refill, null);
   assert.deepEqual(stale.needsSample, ["a"]);
   const blocked = await send("intake", snapshot);
   assert.equal(blocked.free, 0);
@@ -1893,7 +2013,9 @@ test("intake follows slots and distinct CI and review waits across refills", asy
   assert.equal(result.backlog, 8);
   assert.equal(result.pressure, 3);
   assert.equal(result.newIssues, 2);
-  assert.equal((await send("next", snapshot)).launch.length, 2);
+  const paused = await send("next", snapshot);
+  assert.equal(paused.launch.length, 2);
+  assert.equal(paused.refill, null);
   assert.equal((await send("next", snapshot)).launch.length, 0);
   assert.equal((await main(["intake", dir, input])).newIssues, 0);
   assert.equal((await plan(hosts, candidates, 8, 1)).launch.length, 1);
