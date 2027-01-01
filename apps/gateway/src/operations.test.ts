@@ -76,6 +76,35 @@ test("a model edit sends only what the person changed", () => {
     },
   );
 });
+
+test("a model edit clear of an explicit empty manual feature list differs from keeping it", () => {
+  const initial = { Provider: "p", ID: "m", "Features?": "[]" };
+  const fields = (features: string) => {
+    const data = new FormData();
+    data.set("Provider", "p");
+    data.set("ID", "m");
+    data.set("Features?", features);
+    return data;
+  };
+  const unchanged = fields("[]");
+  assert.deepEqual(
+    changedModel(
+      inputFor(operations["model.set"], unchanged),
+      initial,
+      unchanged,
+    ),
+    { Provider: "p", ID: "m" },
+  );
+  const erased = fields("");
+  assert.deepEqual(
+    changedModel(inputFor(operations["model.set"], erased), initial, erased),
+    { Provider: "p", ID: "m", Clear: ["Features"] },
+  );
+  assert.deepEqual(
+    form("model.set", { Provider: "p", ID: "m", "Features?": "[]" }),
+    { Provider: "p", ID: "m", Features: [] },
+  );
+});
 test("a model context limit cannot be set to zero", () => {
   assert.throws(
     () => form("model.set", { Provider: "p", ID: "m", "Context?": "0" }),

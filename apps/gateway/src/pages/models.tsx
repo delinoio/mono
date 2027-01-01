@@ -36,6 +36,10 @@ enum SyncStatusKind {
 
 const MODEL_COMPARISON_LIMIT = 32;
 
+enum ModelSource {
+  Manual = "manual",
+}
+
 type SyncStatus =
   | { kind: SyncStatusKind.Pending }
   | { kind: SyncStatusKind.LookupFailed; error: unknown }
@@ -481,6 +485,10 @@ export function ModelsPage({
                         const id = String(row.ID ?? "");
                         const provider = String(row.Provider ?? "");
                         const features = asArray<string>(row.Features);
+                        const manualEmptyFeatures =
+                          features.length === 0 &&
+                          asRecord(asRecord(row.Fields).Features).Source ===
+                            ModelSource.Manual;
                         const stale = Boolean(row.Stale);
                         const retires = !isZeroTime(row.RetiresAt);
                         const context = Number(row.Context);
@@ -573,7 +581,9 @@ export function ModelsPage({
                                           "Context?": hasKnownContext
                                             ? String(context)
                                             : "",
-                                          "Features?": features.join(", "),
+                                          "Features?": manualEmptyFeatures
+                                            ? "[]"
+                                            : features.join(", "),
                                           "RetiresAt?": dateTimeInputValue(
                                             row.RetiresAt,
                                           ),

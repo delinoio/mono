@@ -311,6 +311,7 @@ const definitions = {
       ["RetiresAt?", "field.retirement", "date"],
       ["Replacement?", "field.recommendedReplacement"],
     ],
+    explicitEmptyLists: true,
   },
   "usage.get": read("action.usageGet", [
     ["GroupBy?", "field.groupByForExampleModel"],
@@ -850,7 +851,8 @@ export const modelIdentity: readonly string[] = ["Provider", "ID"];
 
 // model.set turns every supplied value into a manual value that a later provider
 // sync cannot replace. Send only what the person changed in a prefilled form,
-// and clear the manual value of a field that the person emptied.
+// and clear the manual value of a field that the person emptied. A manual empty
+// list prefills as [] so emptying it also clears the manual value.
 export function changedModel(
   params: Values,
   initial: Record<string, string>,

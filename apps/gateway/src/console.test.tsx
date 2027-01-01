@@ -114,6 +114,51 @@ test("a model without known context capacity stays unknown in the list and edito
   ).toBe("");
 });
 
+test("the model editor clears an explicit empty manual feature override", async () => {
+  const calls = mockGateway({
+    "model.list": [
+      {
+        Provider: "manual",
+        ID: "custom-model",
+        Features: [],
+        Fields: { Features: { Source: "manual" } },
+        Stale: false,
+      },
+    ],
+    "model.review": [],
+    "model.set": Response.json({ code: "internal" }, { status: 500 }),
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+
+  fireEvent.click(within(screen.getByRole("navigation")).getByText("Models"));
+  await screen.findByText("custom-model");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Edit custom-model from manual" }),
+  );
+  const features = screen.getByLabelText<HTMLInputElement>(
+    /^Features, comma-separated/,
+  );
+  expect(features.value).toBe("[]");
+  fireEvent.change(features, { target: { value: "tools" } });
+  fireEvent.change(features, { target: { value: "" } });
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Update model",
+    }),
+  );
+
+  await waitFor(() =>
+    expect(calls.filter((call) => call.action === "model.set").length).toBe(1),
+  );
+  expect(calls.find((call) => call.action === "model.set")!.input).toEqual({
+    Provider: "manual",
+    ID: "custom-model",
+    Clear: ["Features"],
+  });
+});
+
 test("local sign-in modes, password visibility toggle, and sign-out clear the tab session", async () => {
   const calls = mockGateway();
   render(<Console />);
