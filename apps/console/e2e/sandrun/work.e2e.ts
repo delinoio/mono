@@ -9,7 +9,10 @@ import {
 import { AuditAction } from "@delino/sandrun-protos/v1/audit_pb";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
 import { MOCK_IDS } from "../../products/sandrun/src/mock/mock-api.ts";
-import { REQUEST_CANCELLATION_FIXTURE } from "../../products/sandrun/e2e/request-cancellation-fixture.ts";
+import {
+  REQUEST_CANCELLATION_FIXTURE,
+  REQUEST_CANCELLATION_LONG_LIST_FIXTURE,
+} from "../../products/sandrun/e2e/request-cancellation-fixture.ts";
 import {
   NEWER_ENDED_REQUEST_SOURCE,
   REQUEST_HISTORY_ORDER_FIXTURE,
@@ -1133,6 +1136,176 @@ describe("request cancellation", () => {
     };
   }
 
+  for (const viewport of [
+    { width: 1280, height: 800, cards: false },
+    { width: 390, height: 844, cards: true },
+  ] as const) {
+    test(`shows a cancellation rejection at the final row on a ${viewport.width}px viewport`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({
+        width: viewport.width,
+        height: viewport.height,
+      });
+      await app.open("/");
+      await browser.evaluate((key) => {
+        sessionStorage.setItem(key, "enabled");
+        return null;
+      }, REQUEST_CANCELLATION_LONG_LIST_FIXTURE);
+      await app.open("/orgs/acme/sandrun/requests");
+      const list = viewport.cards
+        ? screen.getByRole("list", "Requests")
+        : screen.getByRole("table", "Requests");
+      const finalJob = list
+        .getByRole(viewport.cards ? "listitem" : "row")
+        .filter({ hasText: "acme-robotics/firmware · job 30" });
+      await expect(finalJob).toBeVisible();
+      await finalJob.getByRole("button", /^Cancel request /).tap();
+      const dialog = screen.getByRole("alertdialog", "Cancel this request?");
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole("button", "Cancel request").tap();
+      await expect
+        .poll(() =>
+          browser.evaluate(
+            () =>
+              window.sandrunRequestCancellationLongListFixture!.state
+                .cancellations.length,
+          ),
+        )
+        .toBe(1);
+      await browser.evaluate(() => {
+        const fixture = window.sandrunRequestCancellationLongListFixture!;
+        fixture.completeCancellation();
+        fixture.completeRefresh();
+        return null;
+      });
+      const notice = screen.getByText("The request is no longer queued.");
+      await expect(notice).toBeVisible();
+      await expect(notice).toBeInViewport();
+      await expect(dialog).toHaveCount(0);
+      await expect(finalJob).toHaveCount(0);
+      await expect(list.getByRole("button", /^Cancel request /)).toHaveCount(
+        29,
+      );
+      await expect
+        .poll(() =>
+          browser.evaluate(() => {
+            const active = document.activeElement;
+            const box =
+              active instanceof HTMLElement
+                ? active.getBoundingClientRect()
+                : undefined;
+            return {
+              role: active?.getAttribute("role") ?? null,
+              text: active?.textContent ?? null,
+              inViewport:
+                box !== undefined &&
+                box.top >= 0 &&
+                box.bottom <= window.innerHeight &&
+                box.height > 0,
+            };
+          }),
+        )
+        .toEqual({
+          role: "alert",
+          text: "The request is no longer queued.",
+          inViewport: true,
+        });
+      await app.screenshot(`request-cancellation-long-list-${viewport.width}`);
+    });
+  }
+
+  for (const viewport of [
+    { width: 1280, height: 800, cards: false },
+    { width: 390, height: 844, cards: true },
+  ] as const) {
+    test(`keeps the rejection focused when a refresh empties the ${viewport.width}px list`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({
+        width: viewport.width,
+        height: viewport.height,
+      });
+      await app.open("/");
+      await browser.evaluate((key) => {
+        sessionStorage.setItem(key, "enabled");
+        return null;
+      }, REQUEST_CANCELLATION_FIXTURE);
+      await app.open("/orgs/acme/sandrun/requests");
+      await screen.getByRole("combobox", "Kind").tap();
+      await screen.getByRole("option", "GitHub job").tap();
+      await screen.getByRole("combobox", "State").tap();
+      await screen.getByRole("option", "Queued").tap();
+      const list = viewport.cards
+        ? screen.getByRole("list", "Requests")
+        : screen.getByRole("table", "Requests");
+      await expect(list.getByRole("button", /^Cancel request /)).toHaveCount(1);
+      const job = list
+        .getByRole(viewport.cards ? "listitem" : "row")
+        .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
+      await expect(job).toBeVisible();
+      await job.getByRole("button", /^Cancel request /).tap();
+      const dialog = screen.getByRole("alertdialog", "Cancel this request?");
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole("button", "Cancel request").tap();
+      await expect
+        .poll(() =>
+          browser.evaluate(
+            () =>
+              window.sandrunRequestCancellationFixture!.state.cancellations
+                .length,
+          ),
+        )
+        .toBe(1);
+      await browser.evaluate(() => {
+        window.sandrunRequestCancellationFixture!.completeCancellation("ended");
+        return null;
+      });
+      const notice = screen.getByText("The request is no longer queued.");
+      await expect(notice).toBeVisible();
+      await expect(dialog).toHaveCount(0);
+      await waitForDialogExit(browser);
+      await browser.evaluate(() => {
+        window.sandrunRequestCancellationFixture!.completeRefresh();
+        return null;
+      });
+      await expect(screen.getByText("No requests match")).toBeVisible();
+      await expect(notice).toBeVisible();
+      await expect(notice).toBeInViewport();
+      await expect
+        .poll(() =>
+          browser.evaluate(() => {
+            const active = document.activeElement;
+            const box =
+              active instanceof HTMLElement
+                ? active.getBoundingClientRect()
+                : undefined;
+            return {
+              role: active?.getAttribute("role") ?? null,
+              text: active?.textContent ?? null,
+              inViewport:
+                box !== undefined &&
+                box.top >= 0 &&
+                box.bottom <= window.innerHeight &&
+                box.height > 0,
+            };
+          }),
+        )
+        .toEqual({
+          role: "alert",
+          text: "The request is no longer queued.",
+          inViewport: true,
+        });
+      await app.screenshot(
+        `request-cancellation-single-row-empty-${viewport.width}`,
+      );
+    });
+  }
+
   test("returns focus to the matching card action after crossing the card layout breakpoint", async ({
     app,
     browser,
@@ -1296,12 +1469,10 @@ describe("request cancellation", () => {
         return null;
       }, outcome);
       if (outcome === "ended") {
-        // The default list hides ended work, so the notice follows the row.
+        // The default list hides ended work, but the rejection stays visible.
         await expect(job).toHaveCount(0);
-        await expect(notice).toHaveCount(0);
-      } else {
-        await expect(notice).toBeVisible();
       }
+      await expect(notice).toBeVisible();
       await waitForDialogExit(browser);
 
       if (outcome === "ended") {
