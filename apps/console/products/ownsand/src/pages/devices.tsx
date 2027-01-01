@@ -46,7 +46,11 @@ import {
   showsFullError,
   useActionSignInNotice,
 } from "../components/ui.tsx";
-import { deviceListOptions, useDevices } from "../devices.ts";
+import {
+  applyConfirmedDeviceRemoval,
+  deviceListOptions,
+  useDevices,
+} from "../devices.ts";
 import { cancelUncachedList } from "../pagination.ts";
 import {
   deviceAllocatedVcpu,
@@ -506,7 +510,23 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
       exact: true,
     }) > 0;
   const remove = useMutation(DeviceService.method.removeDevice, {
-    onSuccess: (_, { organizationId: submittedOrganizationId }) => {
+    onSuccess: (
+      { device },
+      { organizationId: submittedOrganizationId, deviceId: submittedDeviceId },
+    ) => {
+      if (
+        device !== undefined &&
+        submittedOrganizationId !== undefined &&
+        submittedDeviceId !== undefined
+      ) {
+        applyConfirmedDeviceRemoval(
+          queryClient,
+          transport,
+          submittedOrganizationId,
+          submittedDeviceId,
+          device,
+        );
+      }
       // Removing a device ends its sandboxes and deletes its local snapshots
       // and templates. Refresh all three services in the background so the
       // confirmation can navigate even while GetDevice is still pending.

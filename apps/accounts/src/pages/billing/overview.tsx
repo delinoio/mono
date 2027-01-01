@@ -289,18 +289,35 @@ function SubscriptionCard() {
   // The account whose new activation still waits for its payment credit. A
   // new object starts a new wait, and another account never polls for it.
   const [creditWait, setCreditWait] = useState<{ accountId: string }>();
+  // The polite announcements of the transition to ACTIVE and of a balance
+  // change during the payment-credit wait. They stay empty on a first load
+  // that already reports ACTIVE without a return from checkout.
+  const [activated, setActivated] = useState<{ accountId: string }>();
+  const [creditUpdate, setCreditUpdate] = useState<{
+    accountId: string;
+    balanceUsdMicros: bigint;
+  }>();
+  if (activated !== undefined && activated.accountId !== billingAccountId) {
+    setActivated(undefined);
+  }
+  if (
+    creditUpdate !== undefined &&
+    creditUpdate.accountId !== billingAccountId
+  ) {
+    setCreditUpdate(undefined);
+  }
   useEffect(() => {
     if (creditWait === undefined) return;
-    const end = setTimeout(
-      () => setCreditWait(undefined),
-      ACTIVATION_CREDIT_WAIT_MS,
-    );
+    const end = setTimeout(() => {
+      setCreditWait(undefined);
+      setCreditUpdate(undefined);
+    }, ACTIVATION_CREDIT_WAIT_MS);
     return () => clearTimeout(end);
   }, [creditWait]);
   // A second observer of the balance that the balance card and the credit
   // list show. React Query pauses the interval while the tab is in the
   // background.
-  useQuery(
+  const balance = useQuery(
     CreditService.method.getBalance,
     { billingAccountId },
     {
@@ -310,6 +327,37 @@ function SubscriptionCard() {
           : false,
     },
   );
+  const balanceUsdMicros = balance.data?.balanceUsdMicros;
+  const observedBalance = useRef<{
+    accountId: string;
+    balanceUsdMicros?: bigint;
+  }>({ accountId: billingAccountId, balanceUsdMicros });
+  // Remember the balance seen before an activation as the baseline of its
+  // wait, so the first late credit announces the new balance once.
+  useEffect(() => {
+    const last = observedBalance.current;
+    if (last.accountId !== billingAccountId) {
+      observedBalance.current = {
+        accountId: billingAccountId,
+        balanceUsdMicros,
+      };
+      return;
+    }
+    if (
+      creditWait?.accountId !== billingAccountId ||
+      balanceUsdMicros === undefined ||
+      last.balanceUsdMicros === undefined
+    ) {
+      observedBalance.current = {
+        accountId: billingAccountId,
+        balanceUsdMicros,
+      };
+      return;
+    }
+    if (last.balanceUsdMicros === balanceUsdMicros) return;
+    observedBalance.current = { accountId: billingAccountId, balanceUsdMicros };
+    setCreditUpdate({ accountId: billingAccountId, balanceUsdMicros });
+  }, [billingAccountId, balanceUsdMicros, creditWait?.accountId]);
 
   // When the stored status leaves PENDING, refresh the Top up action, the
   // balance and any posted grants. This runs once per transition within a
@@ -336,6 +384,8 @@ function SubscriptionCard() {
       lastStatus !== SubscriptionStatus.ACTIVE &&
       polledStatus === SubscriptionStatus.ACTIVE
     ) {
+      setActivated({ accountId: billingAccountId });
+      setCreditUpdate(undefined);
       setCreditWait({ accountId: billingAccountId });
     }
     if (
@@ -511,6 +561,21 @@ function SubscriptionCard() {
       {status === SubscriptionStatus.PAST_DUE ? (
         <p role="status">{t("subscription.pastDue")}</p>
       ) : null}
+      <p role="status" className="visually-hidden">
+        {status === SubscriptionStatus.ACTIVE &&
+        activated?.accountId === billingAccountId
+          ? t("subscription.activated")
+          : null}
+      </p>
+      <p role="status" className="visually-hidden">
+        {status === SubscriptionStatus.ACTIVE &&
+        creditWait?.accountId === billingAccountId &&
+        creditUpdate?.accountId === billingAccountId
+          ? t("balance.updated", {
+              balance: formatCredits(creditUpdate.balanceUsdMicros, i18n),
+            })
+          : null}
+      </p>
       {current && sub?.currentPeriodEnd !== undefined ? (
         <>
           <p>
