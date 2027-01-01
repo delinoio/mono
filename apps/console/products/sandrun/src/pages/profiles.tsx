@@ -648,6 +648,14 @@ function ProfileDialog({
               }
               disabled={!creating}
             >
+              {/* A workload kind that this console does not offer, such as
+                  one from a newer server, still needs an option. Otherwise
+                  the closed select shows its number. */}
+              {KINDS.includes(values.workloadKind) ? null : (
+                <SelectOption value={String(values.workloadKind)} disabled>
+                  {t(enumLabel(labels.workloadKind, values.workloadKind))}
+                </SelectOption>
+              )}
               {KINDS.map((k) => (
                 <SelectOption key={k} value={String(k)}>
                   {t(labels.workloadKind[k])}
@@ -790,6 +798,15 @@ function ProfileDialog({
                   {t("profiles.dialog.priorityDefault")}
                 </SelectOption>
               ) : null}
+              {/* A priority without an option, such as one from a newer server
+                  or UNSPECIFIED on an existing profile, still needs an option.
+                  Otherwise the closed select shows its number. */}
+              {PRIORITIES.includes(values.priority) ||
+              (creating && values.priority === Priority.UNSPECIFIED) ? null : (
+                <SelectOption value={String(values.priority)} disabled>
+                  {t(enumLabel(labels.priority, values.priority))}
+                </SelectOption>
+              )}
               {PRIORITIES.map((p) => (
                 <SelectOption key={p} value={String(p)}>
                   {t(labels.priority[p])}

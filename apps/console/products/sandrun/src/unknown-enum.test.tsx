@@ -58,7 +58,14 @@ import {
   test,
 } from "@rstest/core";
 import { QueryClient } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
@@ -69,10 +76,29 @@ import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
 
 /** A number that no enum of this console defines, as a newer server can send. */
 const NEWER = 99;
+const NEWER_PRIORITY = 88;
 
 const LANGUAGES = [
-  ["en", "Unknown", "Ended", "Completed", "unknown priority"],
-  ["ko", "알 수 없음", "종료됨", "완료", "우선순위: 알 수 없음"],
+  {
+    lang: "en",
+    unknown: "Unknown",
+    ended: "Ended",
+    completed: "Completed",
+    unknownPriority: "unknown priority",
+    workloadKind: "Workload kind",
+    priority: "Priority",
+    edit: "Edit",
+  },
+  {
+    lang: "ko",
+    unknown: "알 수 없음",
+    ended: "종료됨",
+    completed: "완료",
+    unknownPriority: "우선순위: 알 수 없음",
+    workloadKind: "워크로드 유형",
+    priority: "우선순위",
+    edit: "편집",
+  },
 ] as const;
 
 type Rewrites = Record<string, (message: never) => void>;
@@ -198,8 +224,17 @@ test("returns the unknown key only for a value without a label", () => {
 });
 
 describe.each(LANGUAGES)(
-  "enum values from a newer server in %s",
-  (lang, unknown, ended, completed, unknownPriority) => {
+  "enum values from a newer server in $lang",
+  ({
+    lang,
+    unknown,
+    ended,
+    completed,
+    unknownPriority,
+    workloadKind,
+    priority,
+    edit,
+  }) => {
     test("labels request states, end reasons, kinds and priorities", async () => {
       await renderConsole(acmePath("requests"), lang, {
         listRequests(
@@ -436,6 +471,49 @@ describe.each(LANGUAGES)(
         `· ${unknown} ·`,
       );
       expect(first!.textContent).toContain(unknownPriority);
+    });
+
+    test("labels runner profile editor kinds and priorities", async () => {
+      await renderConsole(acmePath("profiles"), lang, {
+        listRunnerProfiles(
+          response: MessageShape<typeof ListRunnerProfilesResponseSchema>,
+        ) {
+          for (const profile of response.profiles) {
+            profile.workloadKind = NEWER as WorkloadKind;
+            profile.priority = NEWER_PRIORITY as Priority;
+          }
+        },
+      });
+
+      const edits = await screen.findAllByRole("button", {
+        name: new RegExp(edit),
+      });
+      await act(async () => {
+        fireEvent.click(edits[0]!);
+      });
+      const dialog = await screen.findByRole("dialog");
+      const form = within(dialog);
+      // The workload kind of an existing profile is fixed, so its picker is
+      // closed. Both pickers still show the unknown label of their value
+      // instead of its number.
+      const kind = form.getByRole<HTMLButtonElement>("combobox", {
+        name: workloadKind,
+      });
+      expect(kind.disabled).toBe(true);
+      expect(kind.textContent).toBe(unknown);
+      expect(form.getByRole("combobox", { name: priority }).textContent).toBe(
+        unknown,
+      );
+      await act(async () => {
+        fireEvent.click(form.getByRole("combobox", { name: priority }));
+      });
+      const unknownOption = await screen.findByRole("option", {
+        name: unknown,
+      });
+      expect(unknownOption.getAttribute("aria-disabled")).toBe("true");
+      expect(
+        screen.queryByRole("option", { name: String(NEWER_PRIORITY) }),
+      ).toBeNull();
     });
 
     test("labels member and invitation roles", async () => {
