@@ -554,6 +554,70 @@ test("a failed pool list keeps reconnect guidance neutral", async () => {
   ).toBeNull();
 });
 
+test("a listed-order pool applies the pool.list order while the catalog loads", async () => {
+  let releaseCatalog!: (value: unknown) => void;
+  // Workaround: the gateway tsconfig lib is ES2023, which lacks Promise.withResolvers.
+  const heldCatalog = new Promise<unknown>((resolve) => {
+    releaseCatalog = resolve;
+  });
+  const orderedPool = { ...pool, Strategy: "ordered" };
+  openAccounts({
+    "account.usage": {
+      Accounts: [account("red"), account("blue")],
+      Pools: [orderedPool],
+    },
+    "pool.list": [
+      {
+        ...orderedPool,
+        Members: [{ Key: "blue" }, { Key: "red" }],
+        Accounts: [],
+      },
+    ],
+    "catalog.search": heldCatalog as unknown as Values,
+  });
+  await screen.findByText("Listed order");
+  const names = () =>
+    within(screen.getByRole("list", { name: "Accounts of coding-pool" }))
+      .getAllByRole("heading")
+      .map((item) => item.textContent);
+  await waitFor(() => expect(names()).toEqual(["blue", "red"]));
+  within(row("blue")).getByText("opencode-go");
+  releaseCatalog(presets);
+  await within(row("blue")).findByText("OpenCode Go");
+  expect(names()).toEqual(["blue", "red"]);
+});
+
+test("a listed-order pool does not claim an order before pool.list answers", async () => {
+  let releasePool!: (value: unknown) => void;
+  // Workaround: the gateway tsconfig lib is ES2023, which lacks Promise.withResolvers.
+  const heldPool = new Promise<unknown>((resolve) => {
+    releasePool = resolve;
+  });
+  openAccounts({
+    "account.usage": {
+      Accounts: [account("red"), account("blue")],
+      Pools: [{ ...pool, Strategy: "ordered" }],
+    },
+    "pool.list": heldPool as unknown as Values,
+  });
+  await screen.findByRole("heading", { name: "red" });
+  expect(screen.queryByText("Listed order")).toBeNull();
+  releasePool([
+    {
+      ...pool,
+      Strategy: "ordered",
+      Members: [{ Key: "blue" }, { Key: "red" }],
+      Accounts: [],
+    },
+  ]);
+  await screen.findByText("Listed order");
+  const names = () =>
+    within(screen.getByRole("list", { name: "Accounts of coding-pool" }))
+      .getAllByRole("heading")
+      .map((item) => item.textContent);
+  await waitFor(() => expect(names()).toEqual(["blue", "red"]));
+});
+
 test("an unauthorized reason explains that the provider rejected the key", async () => {
   openAccounts({
     "account.usage": {
