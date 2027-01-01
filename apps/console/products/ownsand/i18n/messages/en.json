@@ -135,6 +135,7 @@
   "forms.resources.vcpuRequired": "Enter at least 1 vCPU.",
   "forms.resources.memoryRange": "Enter a whole number of MiB from 1 to {max}.",
   "forms.resources.memoryRequired": "Enter the memory in MiB.",
+  "forms.resources.memoryPositive": "Enter a positive memory value. The minimum allocation is {min} MiB.",
   "forms.resources.diskRange": "Enter a whole number of GiB from 1 to {max}.",
   "forms.resources.diskRequired": "Enter the disk size in GiB.",
   "forms.resources.diskMinimum": "Enter at least {min} GiB, the disk size that the selected source needs.",

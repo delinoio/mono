@@ -127,6 +127,7 @@
   "forms.resources.vcpuRequired": "vCPU를 1개 이상 입력하세요.",
   "forms.resources.memoryRange": "메모리 용량(MiB)을 1~{max} 사이의 정수로 입력하세요.",
   "forms.resources.memoryRequired": "메모리 용량을 MiB 단위로 입력하세요.",
+  "forms.resources.memoryPositive": "양의 메모리 값을 입력하세요. 최소 할당량은 {min} MiB입니다.",
   "forms.resources.diskRange": "디스크 용량(GiB)을 1~{max} 사이의 정수로 입력하세요.",
   "forms.resources.diskRequired": "디스크 용량을 GiB 단위로 입력하세요.",
   "forms.resources.diskMinimum": "선택한 소스에 필요한 디스크 용량인 {min} GiB 이상을 입력하세요.",

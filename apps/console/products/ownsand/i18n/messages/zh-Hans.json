@@ -127,6 +127,7 @@
   "forms.resources.vcpuRequired": "请输入至少 1 个 vCPU。",
   "forms.resources.memoryRange": "请输入 1 到 {max} 之间的整数作为内存大小（MiB）。",
   "forms.resources.memoryRequired": "请输入内存大小（MiB）。",
+  "forms.resources.memoryPositive": "请输入大于 0 的内存值。最小分配量为 {min} MiB。",
   "forms.resources.diskRange": "请输入 1 到 {max} 之间的整数作为磁盘大小（GiB）。",
   "forms.resources.diskRequired": "请输入磁盘大小（GiB）。",
   "forms.resources.diskMinimum": "请输入至少 {min} GiB，这是所选来源所需的磁盘大小。",
