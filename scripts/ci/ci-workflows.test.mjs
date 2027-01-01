@@ -816,12 +816,16 @@ test("CI aggregate passes only successful or unselected skipped jobs", (t) => {
 });
 
 // The protos job runs the protobuf drift and breaking-change checks with the
-// planner's comparison base, so it needs the full history.
+// planner's comparison base. Pull requests compare the merge commit with its
+// merge parent; other events may use an older base and keep full history.
 test("CI workflow checks protobuf schemas in the protos job", () => {
   const jobs = validationJobs();
   assert.doesNotMatch(jobs.get("go-test"), /scripts\/protos\.sh/);
   const protosJob = jobs.get("protos");
-  assert.match(protosJob, /fetch-depth: 0/);
+  assert.match(
+    protosJob,
+    /^ {10}fetch-depth: \$\{\{ github\.event_name == 'pull_request' && 2 \|\| 0 \}\}$/m,
+  );
   assert.match(protosJob, /scripts\/protos\.sh check/);
   assert.match(protosJob, /scripts\/protos\.sh breaking "\$COMPARISON_BASE"/);
   assert.match(protosJob, /COMPARISON_BASE: \$\{\{ inputs\.base \}\}/);
@@ -1246,7 +1250,7 @@ test("the repeat job runs both test groups against the planned comparison", () =
     workflowJobs().get("changes"),
     /^ {6}flakyRunners: \$\{\{ steps\.plan\.outputs\.flakyRunners \}\}$/m,
   );
-  assert.match(job, /fetch-depth: 0/);
+  assert.match(job, /^ {10}fetch-depth: 2$/m);
   for (const name of ["base", "head"]) {
     assert.ok(job.includes(`CI_${name.toUpperCase()}: \${{ inputs.${name} }}`));
   }
@@ -1423,6 +1427,20 @@ test("formatting, tooling and pending changesets run in separate jobs", () => {
       command,
     );
   }
+});
+
+// Pull requests compare the merge commit with its merge parent, so a depth-2
+// fetch has every commit that the planner, formatter, protos and repeat jobs
+// read. Other events keep the full history.
+test("pull request checkouts fetch the merge commit and its parents", () => {
+  const jobs = validationJobs();
+  const conditional =
+    "fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}";
+  for (const name of ["changes", "format", "protos"]) {
+    assert.ok(jobs.get(name).includes(conditional), name);
+  }
+  assert.match(jobs.get("flaky-test"), /^ {10}fetch-depth: 2$/m);
+  assert.match(jobs.get("changesets"), /^ {10}fetch-depth: 0$/m);
 });
 
 // Read-only text check: the workspace-packages and workspace-servers filters

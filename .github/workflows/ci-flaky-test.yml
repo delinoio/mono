@@ -65,7 +65,9 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          fetch-depth: 0
+          # Only pull requests select this job; its comparison needs only the
+          # merge parent and the merge commit.
+          fetch-depth: 2
           lfs: ${{ contains(inputs.flakyRunners, 'e2e') }}
           persist-credentials: false
       # Node fixtures such as server-notices also invoke the pinned Go toolchain.
