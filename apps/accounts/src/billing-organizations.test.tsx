@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, test } from "@rstest/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
@@ -87,6 +88,80 @@ describe("organizations", () => {
     expect(
       screen.queryByText(/open its billing settings in OwnSand/),
     ).toBeNull();
+  });
+
+  test("blocks offline product billing changes and does not replay them after reconnecting elsewhere", async () => {
+    const api = createFakeApi();
+    api.userId = OWNER;
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    account.linked = [];
+    await renderAccount(undefined, { api });
+    await openTab("Organizations");
+    await screen.findByText("No linked organizations");
+    await type(
+      screen.getByRole("textbox", { name: "Organization slug" }),
+      "studio",
+    );
+    const link = screen.getByRole("button", {
+      name: "Link services",
+    }) as HTMLButtonElement;
+    const unlink = screen.getByRole("button", {
+      name: "Unlink services",
+    }) as HTMLButtonElement;
+    expect(link.disabled).toBe(false);
+
+    try {
+      await act(async () => {
+        onlineManager.setOnline(false);
+      });
+      const notice = screen.getByText(
+        "You are offline. Reconnect to link or unlink services.",
+      );
+      expect(notice.getAttribute("role")).toBe("status");
+      expect(link.disabled).toBe(true);
+      expect(unlink.disabled).toBe(true);
+      await click(link);
+
+      await openTab("Members");
+      await screen.findByRole("heading", { name: "Members" });
+      await act(async () => {
+        onlineManager.setOnline(true);
+      });
+      await settle();
+      expect(calls(api, "SetProductBilling")).toHaveLength(0);
+    } finally {
+      await act(async () => {
+        onlineManager.setOnline(true);
+      });
+    }
+
+    await openTab("Organizations");
+    expect(await screen.findByText("No linked organizations")).toBeTruthy();
+    expect(calls(api, "SetProductBilling")).toHaveLength(0);
+
+    await type(
+      screen.getByRole("textbox", { name: "Organization slug" }),
+      "studio",
+    );
+    const retry = screen.getByRole("button", {
+      name: "Link services",
+    }) as HTMLButtonElement;
+    expect(retry.disabled).toBe(false);
+    expect(
+      screen.queryByText(
+        "You are offline. Reconnect to link or unlink services.",
+      ),
+    ).toBeNull();
+    await click(retry);
+    await waitFor(() =>
+      expect(calls(api, "SetProductBilling")).toMatchObject([
+        {
+          billingAccountId: ACCOUNT_ID,
+          organizationSlug: "studio",
+          action: ProductBillingAction.LINK,
+        },
+      ]),
+    );
   });
 
   test.each([
