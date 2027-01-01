@@ -189,8 +189,20 @@ function BalanceCard() {
   });
   const i18n = useI18n();
   const { t } = i18n;
+  const sub = subscription.data?.subscription;
+  const cancellationEndMs =
+    sub?.status === SubscriptionStatus.ACTIVE &&
+    sub.cancelAtPeriodEnd &&
+    sub.currentPeriodEnd !== undefined
+      ? timestampMs(sub.currentPeriodEnd)
+      : undefined;
+  // A scheduled cancellation stays stored as ACTIVE until the server records
+  // the cancellation event, but billing stops counting it as active at the
+  // period end, so new top-ups need the effective standing.
+  const { ended: cancellationEnded, recheck: recheckCancellationEnd } =
+    usePaidPeriodEnded(cancellationEndMs);
   const active =
-    subscription.data?.subscription?.status === SubscriptionStatus.ACTIVE;
+    sub?.status === SubscriptionStatus.ACTIVE && !cancellationEnded;
   const canPay = can(role, Permission.ManagePayments);
   return (
     <section className="section" aria-labelledby="balance-title">
@@ -226,6 +238,9 @@ function BalanceCard() {
         key={billingAccountId}
         canPay={canPay}
         active={active}
+        recheckActive={() =>
+          sub?.status === SubscriptionStatus.ACTIVE && !recheckCancellationEnd()
+        }
         subscriptionLoaded={subscription.data !== undefined}
         onAccepted={(accountId) => {
           if (accountId === shownAccountId.current) {
