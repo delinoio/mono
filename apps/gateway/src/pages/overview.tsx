@@ -63,18 +63,21 @@ enum ServiceHealth {
   Unknown = "unknown",
 }
 
-function workspacePolicyConfigured(data: unknown): boolean {
-  // The first inherited layer is the stored workspace policy. The reply
-  // includes it even when every field has its default value.
-  const policy = asRecord(asArray(asRecord(data).Inherited)[0]);
-  const limits = asRecord(policy.Limits);
-  const access = asRecord(policy.Access);
-  const guard = asRecord(policy.Guard);
+function limitsConfigured(value: unknown): boolean {
+  const limits = asRecord(value);
   return (
     ["RPM", "TPM", "Concurrency", "Requests", "Tokens", "Budget"].some(
       (field) => typeof limits[field] === "number" && limits[field] > 0,
-    ) ||
-    asArray(limits.Windows).length > 0 ||
+    ) || asArray(limits.Windows).length > 0
+  );
+}
+
+function policyConfigured(value: unknown): boolean {
+  const policy = asRecord(value);
+  const access = asRecord(policy.Access);
+  const guard = asRecord(policy.Guard);
+  return (
+    limitsConfigured(policy.Limits) ||
     // An explicitly empty allowlist still restricts access.
     ["Providers", "Models", "Regions", "CIDRs"].some((field) =>
       Array.isArray(access[field]),
@@ -86,6 +89,23 @@ function workspacePolicyConfigured(data: unknown): boolean {
     ["Rules", "DenyNames", "DenyTypes"].some(
       (field) => asArray(guard[field]).length > 0,
     )
+  );
+}
+
+function workspacePolicyConfigured(data: unknown): boolean {
+  // The first inherited layer is the stored workspace policy. The reply
+  // includes it even when every field has its default value. Policies also
+  // shows the direct layer and the top-level Limits layers, so a configured
+  // limit in any of them must count as configured here.
+  const reply = asRecord(data);
+  const inherited = asArray(reply.Inherited);
+  const limits = reply.Limits;
+  return (
+    policyConfigured(inherited[0]) ||
+    policyConfigured(reply.Direct) ||
+    (Array.isArray(limits)
+      ? limits.some(limitsConfigured)
+      : limitsConfigured(limits))
   );
 }
 
