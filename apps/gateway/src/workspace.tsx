@@ -227,8 +227,10 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
   const focusDesktopNavOnCloseRef = useRef(false);
   // The workspace that the person last saw. Only the person moves the page to
   // another workspace after that, also when the workspace is no longer listed.
+  // `null` means the listed selection disappeared and the next workspace must
+  // be an explicit choice, even if a later directory lists it again.
   const [restored] = useState(() => restoreWorkspace(window));
-  const selection = useRef(restored);
+  const selection = useRef<string | null>(restored);
   const reset = useEffectEvent(onReset);
   const hasOpenOperationDialog = useEffectEvent(() => Boolean(dialog));
   // `offeredRoute` admits only offered pages, and every host offers Overview.
@@ -336,12 +338,20 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
         );
         if (signal.aborted) return;
         const options = directory.Workspaces ?? [];
-        const workspace = selection.current
-          ? options.find((w) => w.ID === selection.current)
-          : (options.find((w) => w.ID === session.Workspace) ?? options[0]);
+        const workspace =
+          selection.current === null
+            ? undefined
+            : selection.current
+              ? options.find((w) => w.ID === selection.current)
+              : (options.find((w) => w.ID === session.Workspace) ?? options[0]);
         if (workspace) {
           selection.current = workspace.ID;
           rememberWorkspace(window, workspace.ID);
+        } else if (selection.current) {
+          // The selected workspace left the directory. Wait for an explicit
+          // choice so a later directory cannot resume the old selection.
+          selection.current = null;
+          rememberWorkspace(window, "");
         }
         const current = { ...session, Workspace: workspace?.ID ?? "" };
         if (!workspace && method !== "identity.list") {
@@ -587,7 +597,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
         value={workspace}
         onChange={(event) => {
           selection.current = event.target.value;
-          rememberWorkspace(window, selection.current);
+          rememberWorkspace(window, event.target.value);
           loadPage({ page, tab });
         }}
       >

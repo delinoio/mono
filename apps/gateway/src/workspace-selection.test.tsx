@@ -161,3 +161,98 @@ test("a refresh after a lost selection keeps the picker unselected", async () =>
     "Select a workspace",
   );
 });
+
+test("a workspace that returns to the directory waits for an explicit choice", async () => {
+  window.history.replaceState(null, "", "#!/providers");
+  open();
+  await waitFor(() => expect(listed()).toBe("w"));
+  fireEvent.change(picker(), { target: { value: "w2" } });
+  await waitFor(() => expect(listed()).toBe("w2"));
+
+  // The directory stops listing the selected workspace.
+  workspaces = [{ ID: "w", Name: "Default" }];
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText(
+    "The workspace that you selected is no longer available. Select another workspace to continue.",
+  );
+  expect(picker().value).toBe("");
+
+  // A second refresh with only the other workspace keeps the picker empty.
+  const firstLostIdentity = calls.filter(
+    (call) => call.action === "identity.list",
+  ).length;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() =>
+    expect(
+      calls.filter((call) => call.action === "identity.list"),
+    ).toHaveLength(firstLostIdentity + 1),
+  );
+  await waitFor(() =>
+    expect(screen.queryByText("Loading Providers…")).toBeNull(),
+  );
+  expect(picker().value).toBe("");
+
+  // A later directory that lists both workspaces must not restore w2 alone.
+  workspaces = [
+    { ID: "w", Name: "Default" },
+    { ID: "w2", Name: "Alpha" },
+  ];
+  let release!: () => void;
+  delayIdentity = () =>
+    new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  const providerCalls = calls.filter(
+    (call) => call.action === "provider.list",
+  ).length;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText("Loading Providers…");
+  release();
+  await waitFor(() =>
+    expect(screen.queryByText("Loading Providers…")).toBeNull(),
+  );
+  delayIdentity = undefined;
+  expect(picker().value).toBe("");
+  expect(picker().options[picker().selectedIndex]?.textContent).toBe(
+    "Select a workspace",
+  );
+  expect(calls.filter((call) => call.action === "provider.list")).toHaveLength(
+    providerCalls,
+  );
+
+  // An explicit choice resumes workspace requests for the chosen workspace.
+  fireEvent.change(picker(), { target: { value: "w" } });
+  await waitFor(() => expect(listed()).toBe("w"));
+});
+
+test("choosing a workspace before the lost one returns keeps that choice", async () => {
+  window.history.replaceState(null, "", "#!/providers");
+  open();
+  await waitFor(() => expect(listed()).toBe("w"));
+  fireEvent.change(picker(), { target: { value: "w2" } });
+  await waitFor(() => expect(listed()).toBe("w2"));
+
+  workspaces = [{ ID: "w", Name: "Default" }];
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText(
+    "The workspace that you selected is no longer available. Select another workspace to continue.",
+  );
+  fireEvent.change(picker(), { target: { value: "w" } });
+  await waitFor(() => expect(listed()).toBe("w"));
+
+  workspaces = [
+    { ID: "w", Name: "Default" },
+    { ID: "w2", Name: "Alpha" },
+  ];
+  const providerCalls = calls.filter(
+    (call) => call.action === "provider.list",
+  ).length;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() =>
+    expect(
+      calls.filter((call) => call.action === "provider.list"),
+    ).toHaveLength(providerCalls + 1),
+  );
+  expect(picker().value).toBe("w");
+  expect(listed()).toBe("w");
+});
