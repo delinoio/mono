@@ -272,6 +272,8 @@
   "sandboxes.createDialog.chooseSource": "Elija un origen",
   "sandboxes.createDialog.retryTemplates": "Volver a intentar: cargar plantillas",
   "sandboxes.createDialog.retrySnapshots": "Volver a intentar: cargar instantáneas",
+  "sandboxes.createDialog.sourceUnavailable": "El origen seleccionado no está disponible. Elija otro origen.",
+  "sandboxes.createDialog.sourceWaiting": "Espere a que se cargue el origen seleccionado o elija otro origen.",
   "sandboxes.createDialog.memoryRestoreRequires": "Esta instantánea contiene estado de memoria. Un sandbox solo lo restaura en el dispositivo que creó la instantánea y con estos ajustes: {vcpus} vCPU, {memory} MiB de memoria, {disk} GiB de disco, red: {network}.",
   "sandboxes.createDialog.memoryRestoreMismatch": "Los ajustes o el dispositivo actuales no coinciden, así que el sandbox arranca desde el disco de la instantánea y no restaura el estado de memoria.",
   "sandboxes.createDialog.vcpus": "vCPU",

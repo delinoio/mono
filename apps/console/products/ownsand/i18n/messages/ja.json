@@ -272,6 +272,8 @@
   "sandboxes.createDialog.chooseSource": "ソースを選択",
   "sandboxes.createDialog.retryTemplates": "再試行: テンプレートを読み込む",
   "sandboxes.createDialog.retrySnapshots": "再試行: スナップショットを読み込む",
+  "sandboxes.createDialog.sourceUnavailable": "選択したソースは利用できません。別のソースを選択してください。",
+  "sandboxes.createDialog.sourceWaiting": "選択したソースの読み込みを待つか、別のソースを選択してください。",
   "sandboxes.createDialog.memoryRestoreRequires": "このスナップショットにはメモリ状態があります。サンドボックスがメモリ状態を復元するのは、スナップショットを作成したデバイスで、次の設定と一致する場合のみです。vCPU 数: {vcpus}、メモリ: {memory} MiB、ディスク: {disk} GiB、ネットワーク: {network}。",
   "sandboxes.createDialog.memoryRestoreMismatch": "現在の設定またはデバイスが一致しないため、サンドボックスはスナップショットのディスクから起動し、メモリ状態を復元しません。",
   "sandboxes.createDialog.vcpus": "vCPU 数",

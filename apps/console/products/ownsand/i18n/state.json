@@ -671,7 +671,9 @@
     "messages/sandboxes.createDialog.maxTtlIncrease": "6a2c84db0c3b18df909eb4bece41700a8b444c1ba8e63c187eeeaea8d18bc951",
     "messages/errors.subject": "8414f55e2728df2ccad089b2e9273943e2df8b9bead50b2f1a4dbab15491e28e",
     "messages/sandboxes.createDialog.retryTemplates": "db0c4f615c5a3e5f721ea9e6b9798c38c7eba141d2b5aea840d7980f0c1e8375",
-    "messages/sandboxes.createDialog.retrySnapshots": "44d322f8cd02fcb0bb5d7c783b907fdc32a80dce88fbcedb4718a7bfab505a15"
+    "messages/sandboxes.createDialog.retrySnapshots": "44d322f8cd02fcb0bb5d7c783b907fdc32a80dce88fbcedb4718a7bfab505a15",
+    "messages/sandboxes.createDialog.sourceUnavailable": "a5fa0596f337ea597c320659a28d2ba489df0455adf366bf5f83bb5f85a2a9bd",
+    "messages/sandboxes.createDialog.sourceWaiting": "ed15ead1624f9ecfdb921f948a19f7528d6a3dcb10bc9f23b1aef0257cfc8d0f"
   },
   "ja": {
     "messages/templates.createDialog.source": "2716dcec8963fb96649fd5f4446eec0ab9cc32a8102593f03646c0af2887474f",
@@ -1345,7 +1347,9 @@
     "messages/sandboxes.createDialog.maxTtlIncrease": "6a2c84db0c3b18df909eb4bece41700a8b444c1ba8e63c187eeeaea8d18bc951",
     "messages/errors.subject": "8414f55e2728df2ccad089b2e9273943e2df8b9bead50b2f1a4dbab15491e28e",
     "messages/sandboxes.createDialog.retryTemplates": "db0c4f615c5a3e5f721ea9e6b9798c38c7eba141d2b5aea840d7980f0c1e8375",
-    "messages/sandboxes.createDialog.retrySnapshots": "44d322f8cd02fcb0bb5d7c783b907fdc32a80dce88fbcedb4718a7bfab505a15"
+    "messages/sandboxes.createDialog.retrySnapshots": "44d322f8cd02fcb0bb5d7c783b907fdc32a80dce88fbcedb4718a7bfab505a15",
+    "messages/sandboxes.createDialog.sourceUnavailable": "a5fa0596f337ea597c320659a28d2ba489df0455adf366bf5f83bb5f85a2a9bd",
+    "messages/sandboxes.createDialog.sourceWaiting": "ed15ead1624f9ecfdb921f948a19f7528d6a3dcb10bc9f23b1aef0257cfc8d0f"
   },
   "zh-Hans": {
     "messages/templates.createDialog.source": "2716dcec8963fb96649fd5f4446eec0ab9cc32a8102593f03646c0af2887474f",
@@ -2019,7 +2023,9 @@
     "messages/sandboxes.createDialog.maxTtlIncrease": "6a2c84db0c3b18df909eb4bece41700a8b444c1ba8e63c187eeeaea8d18bc951",
     "messages/errors.subject": "8414f55e2728df2ccad089b2e9273943e2df8b9bead50b2f1a4dbab15491e28e",
     "messages/sandboxes.createDialog.retryTemplates": "db0c4f615c5a3e5f721ea9e6b9798c38c7eba141d2b5aea840d7980f0c1e8375",
-    "messages/sandboxes.createDialog.retrySnapshots": "44d322f8cd02fcb0bb5d7c783b907fdc32a80dce88fbcedb4718a7bfab505a15"
+    "messages/sandboxes.createDialog.retrySnapshots": "44d322f8cd02fcb0bb5d7c783b907fdc32a80dce88fbcedb4718a7bfab505a15",
+    "messages/sandboxes.createDialog.sourceUnavailable": "a5fa0596f337ea597c320659a28d2ba489df0455adf366bf5f83bb5f85a2a9bd",
+    "messages/sandboxes.createDialog.sourceWaiting": "ed15ead1624f9ecfdb921f948a19f7528d6a3dcb10bc9f23b1aef0257cfc8d0f"
   },
   "es": {
     "messages/templates.createDialog.source": "2716dcec8963fb96649fd5f4446eec0ab9cc32a8102593f03646c0af2887474f",
@@ -2693,7 +2699,9 @@
     "messages/sandboxes.createDialog.maxTtlIncrease": "6a2c84db0c3b18df909eb4bece41700a8b444c1ba8e63c187eeeaea8d18bc951",
     "messages/errors.subject": "8414f55e2728df2ccad089b2e9273943e2df8b9bead50b2f1a4dbab15491e28e",
     "messages/sandboxes.createDialog.retryTemplates": "db0c4f615c5a3e5f721ea9e6b9798c38c7eba141d2b5aea840d7980f0c1e8375",
-    "messages/sandboxes.createDialog.retrySnapshots": "44d322f8cd02fcb0bb5d7c783b907fdc32a80dce88fbcedb4718a7bfab505a15"
+    "messages/sandboxes.createDialog.retrySnapshots": "44d322f8cd02fcb0bb5d7c783b907fdc32a80dce88fbcedb4718a7bfab505a15",
+    "messages/sandboxes.createDialog.sourceUnavailable": "a5fa0596f337ea597c320659a28d2ba489df0455adf366bf5f83bb5f85a2a9bd",
+    "messages/sandboxes.createDialog.sourceWaiting": "ed15ead1624f9ecfdb921f948a19f7528d6a3dcb10bc9f23b1aef0257cfc8d0f"
   },
   "fr": {
     "messages/templates.createDialog.source": "2716dcec8963fb96649fd5f4446eec0ab9cc32a8102593f03646c0af2887474f",
@@ -3367,7 +3375,9 @@
     "messages/sandboxes.createDialog.maxTtlIncrease": "6a2c84db0c3b18df909eb4bece41700a8b444c1ba8e63c187eeeaea8d18bc951",
     "messages/errors.subject": "8414f55e2728df2ccad089b2e9273943e2df8b9bead50b2f1a4dbab15491e28e",
     "messages/sandboxes.createDialog.retryTemplates": "db0c4f615c5a3e5f721ea9e6b9798c38c7eba141d2b5aea840d7980f0c1e8375",
-    "messages/sandboxes.createDialog.retrySnapshots": "44d322f8cd02fcb0bb5d7c783b907fdc32a80dce88fbcedb4718a7bfab505a15"
+    "messages/sandboxes.createDialog.retrySnapshots": "44d322f8cd02fcb0bb5d7c783b907fdc32a80dce88fbcedb4718a7bfab505a15",
+    "messages/sandboxes.createDialog.sourceUnavailable": "a5fa0596f337ea597c320659a28d2ba489df0455adf366bf5f83bb5f85a2a9bd",
+    "messages/sandboxes.createDialog.sourceWaiting": "ed15ead1624f9ecfdb921f948a19f7528d6a3dcb10bc9f23b1aef0257cfc8d0f"
   },
   "de": {
     "messages/templates.createDialog.source": "2716dcec8963fb96649fd5f4446eec0ab9cc32a8102593f03646c0af2887474f",
@@ -4041,7 +4051,9 @@
     "messages/sandboxes.createDialog.maxTtlIncrease": "6a2c84db0c3b18df909eb4bece41700a8b444c1ba8e63c187eeeaea8d18bc951",
     "messages/errors.subject": "8414f55e2728df2ccad089b2e9273943e2df8b9bead50b2f1a4dbab15491e28e",
     "messages/sandboxes.createDialog.retryTemplates": "db0c4f615c5a3e5f721ea9e6b9798c38c7eba141d2b5aea840d7980f0c1e8375",
-    "messages/sandboxes.createDialog.retrySnapshots": "44d322f8cd02fcb0bb5d7c783b907fdc32a80dce88fbcedb4718a7bfab505a15"
+    "messages/sandboxes.createDialog.retrySnapshots": "44d322f8cd02fcb0bb5d7c783b907fdc32a80dce88fbcedb4718a7bfab505a15",
+    "messages/sandboxes.createDialog.sourceUnavailable": "a5fa0596f337ea597c320659a28d2ba489df0455adf366bf5f83bb5f85a2a9bd",
+    "messages/sandboxes.createDialog.sourceWaiting": "ed15ead1624f9ecfdb921f948a19f7528d6a3dcb10bc9f23b1aef0257cfc8d0f"
   },
   "pt-BR": {
     "messages/templates.createDialog.source": "2716dcec8963fb96649fd5f4446eec0ab9cc32a8102593f03646c0af2887474f",
@@ -4715,6 +4727,8 @@
     "messages/sandboxes.createDialog.maxTtlIncrease": "6a2c84db0c3b18df909eb4bece41700a8b444c1ba8e63c187eeeaea8d18bc951",
     "messages/errors.subject": "8414f55e2728df2ccad089b2e9273943e2df8b9bead50b2f1a4dbab15491e28e",
     "messages/sandboxes.createDialog.retryTemplates": "db0c4f615c5a3e5f721ea9e6b9798c38c7eba141d2b5aea840d7980f0c1e8375",
-    "messages/sandboxes.createDialog.retrySnapshots": "44d322f8cd02fcb0bb5d7c783b907fdc32a80dce88fbcedb4718a7bfab505a15"
+    "messages/sandboxes.createDialog.retrySnapshots": "44d322f8cd02fcb0bb5d7c783b907fdc32a80dce88fbcedb4718a7bfab505a15",
+    "messages/sandboxes.createDialog.sourceUnavailable": "a5fa0596f337ea597c320659a28d2ba489df0455adf366bf5f83bb5f85a2a9bd",
+    "messages/sandboxes.createDialog.sourceWaiting": "ed15ead1624f9ecfdb921f948a19f7528d6a3dcb10bc9f23b1aef0257cfc8d0f"
   }
 }

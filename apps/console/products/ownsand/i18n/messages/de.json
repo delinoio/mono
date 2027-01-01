@@ -272,6 +272,8 @@
   "sandboxes.createDialog.chooseSource": "Quelle auswählen",
   "sandboxes.createDialog.retryTemplates": "Erneut versuchen: Vorlagen laden",
   "sandboxes.createDialog.retrySnapshots": "Erneut versuchen: Snapshots laden",
+  "sandboxes.createDialog.sourceUnavailable": "Die ausgewählte Quelle ist nicht verfügbar. Wählen Sie eine andere Quelle aus.",
+  "sandboxes.createDialog.sourceWaiting": "Warten Sie, bis die ausgewählte Quelle geladen ist, oder wählen Sie eine andere Quelle aus.",
   "sandboxes.createDialog.memoryRestoreRequires": "Dieser Snapshot enthält einen Speicherzustand. Eine Sandbox stellt ihn nur auf dem Gerät wieder her, das den Snapshot erstellt hat, und nur mit diesen Einstellungen: {vcpus} vCPUs, {memory} MiB Arbeitsspeicher, {disk} GiB Speicherplatz, Netzwerk: {network}.",
   "sandboxes.createDialog.memoryRestoreMismatch": "Die aktuellen Einstellungen oder das Gerät stimmen nicht überein, daher startet die Sandbox vom Datenträger des Snapshots und stellt den Speicherzustand nicht wieder her.",
   "sandboxes.createDialog.vcpus": "vCPUs",
