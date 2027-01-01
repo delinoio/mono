@@ -53,6 +53,8 @@ export interface CreateOrganizationDialogProps {
   pending: boolean;
   /** The failure of the last creation request. */
   error: Error | null;
+  /** The failed input to restore when the dialog opens again. */
+  initialValues?: { name: string; slug: string } | null;
   onSubmit: (values: { name: string; slug: string }) => void;
 }
 
@@ -61,29 +63,42 @@ export function CreateOrganizationDialog({
   onOpenChange,
   pending,
   error,
+  initialValues,
   onSubmit,
 }: CreateOrganizationDialogProps) {
   const { t } = useI18n();
   const formRef = useRef<HTMLFormElement>(null);
   const errorBannerRef = useRef<HTMLElement>(null);
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialValues?.name ?? "");
   const [nameBlank, setNameBlank] = useState(false);
-  const [slug, setSlug] = useState("");
-  const [slugTouched, setSlugTouched] = useState(false);
-  const [submittedSlug, setSubmittedSlug] = useState("");
+  const [slug, setSlug] = useState(initialValues?.slug ?? "");
+  const [slugTouched, setSlugTouched] = useState(
+    initialValues ? initialValues.slug !== slugify(initialValues.name) : false,
+  );
+  const [submittedSlug, setSubmittedSlug] = useState(initialValues?.slug ?? "");
   const slugTaken =
     error !== null && ConnectError.from(error).code === Code.AlreadyExists;
   const slugReserved = isReservedSlug(slug);
+  // The SDK applies initial focus after mount, so a restored failure focuses
+  // its field or message instead of the name field.
+  const initialFocus =
+    error !== null
+      ? () => {
+          const field = formRef.current?.elements.namedItem("slug");
+          if (slugTaken && field instanceof HTMLInputElement) return field;
+          return errorBannerRef.current;
+        }
+      : "auto";
 
   useEffect(() => {
-    if (!error) return;
+    if (!open || !error) return;
     if (slugTaken) {
       const field = formRef.current?.elements.namedItem("slug");
       if (field instanceof HTMLInputElement) field.focus();
       return;
     }
     errorBannerRef.current?.focus();
-  }, [error, slugTaken]);
+  }, [open, error, slugTaken]);
 
   function handleOpenChange(next: boolean) {
     if (!next) {
@@ -91,13 +106,14 @@ export function CreateOrganizationDialog({
       setNameBlank(false);
       setSlug("");
       setSlugTouched(false);
+      setSubmittedSlug("");
     }
     onOpenChange(next);
   }
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent>
+      <DialogContent initialFocus={initialFocus}>
         <DialogTitle>{t("create")}</DialogTitle>
         <DialogDescription>{t("createDescription")}</DialogDescription>
         {error && !slugTaken ? (

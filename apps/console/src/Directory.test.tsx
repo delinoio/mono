@@ -688,6 +688,104 @@ test("a dismissed pending creation leaves no state in the next dialog", async ()
   expect(within(reopened).queryByRole("alert")).toBeNull();
   expect(name.value).toBe("Next Team");
 });
+test.each(dismissals)(
+  "a pending creation that fails after %s shows the result and restores the failed input",
+  async (_, dismiss) => {
+    using replace = rs
+      .spyOn(window.location, "replace")
+      .mockImplementation(() => {});
+    let fail = () => {};
+    let requests = 0;
+    mount("/orgs/studio/", {
+      createOrganization: (request) => {
+        requests += 1;
+        if (requests === 1)
+          return new Promise<never>((_, reject) => {
+            fail = () =>
+              reject(new ConnectError("Slug is taken", Code.AlreadyExists));
+          });
+        return {
+          organization: {
+            ...team,
+            organizationId: "new-org",
+            name: request.name,
+            slug: request.slug,
+          },
+        };
+      },
+    });
+    await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+    const pending = await submitCreateOrganization("Acme");
+    await waitFor(() => expect(requests).toBe(1));
+    dismiss(pending);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fail();
+
+    const taken = messages.slugTaken.replace("{slug}", "acme");
+    const failure = (await screen.findByText(taken)).closest("[role=alert]");
+    expect(failure).not.toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: messages.create })[0],
+    );
+    const reopened = await screen.findByRole("dialog");
+    const name = within(reopened).getByLabelText(
+      messages.name,
+    ) as HTMLInputElement;
+    const slug = within(reopened).getByLabelText(
+      messages.slug,
+    ) as HTMLInputElement;
+    expect(name.value).toBe("Acme");
+    expect(slug.value).toBe("acme");
+    expect(within(reopened).getByRole("alert").textContent).toBe(taken);
+    expect(document.activeElement).toBe(slug);
+
+    fireEvent.change(slug, { target: { value: "acme-labs" } });
+    expect(within(reopened).queryByRole("alert")).toBeNull();
+    fireEvent.click(
+      within(reopened).getByRole("button", { name: messages.create }),
+    );
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/orgs/acme-labs/"),
+    );
+    expect(requests).toBe(2);
+  },
+);
+
+test("a pending creation that fails with another error after Escape shows the general alert and restores the failed input", async () => {
+  let fail = () => {};
+  const gate = new Promise<never>((_, reject) => {
+    fail = () => reject(new ConnectError("database is down", Code.Unavailable));
+  });
+  mount("/orgs/studio/", {
+    createOrganization: () => gate,
+  });
+  await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+  const pending = await submitCreateOrganization("Acme");
+  fireEvent.keyDown(pending, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fail();
+
+  expect(
+    (await screen.findByText(messages.failed)).closest("[role=alert]"),
+  ).not.toBeNull();
+  fireEvent.click(screen.getAllByRole("button", { name: messages.create })[0]);
+  const reopened = await screen.findByRole("dialog");
+  expect(
+    (within(reopened).getByLabelText(messages.name) as HTMLInputElement).value,
+  ).toBe("Acme");
+  expect(
+    (within(reopened).getByLabelText(messages.slug) as HTMLInputElement).value,
+  ).toBe("acme");
+  const alert = within(reopened)
+    .getByText(messages.failed)
+    .closest("[role=alert]");
+  expect(alert).not.toBeNull();
+  expect(document.activeElement).toBe(alert);
+});
 
 test("names a taken organization URL at its field until the URL changes", async () => {
   using replace = rs

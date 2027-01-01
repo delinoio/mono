@@ -167,9 +167,18 @@ export function Directory({
   // the earlier result.
   const creation = useChange();
   const [createOpen, setCreateOpen] = useState(false);
+  // Keeps the failed input of a creation whose dialog was dismissed while the
+  // request was pending, so the result stays visible and opening the dialog
+  // again restores it.
+  const [creationFailure, setCreationFailure] = useState<{
+    values: { name: string; slug: string };
+    error: Error;
+  } | null>(null);
+  const [createKey, setCreateKey] = useState(0);
   // Counts dismissals of the Create organization dialog. A request can finish
   // after its dialog closed, and navigating then would discard newer work.
   const createDismissals = useRef(0);
+  const createOpenRef = useRef(false);
 
   // Products own their resource routes. Re-resolve the shell on history
   // changes without remounting the signed-in directory.
@@ -179,10 +188,17 @@ export function Directory({
     if (takeLeftOrganizationMarker()) setAccessChanged(true);
   }, []);
   const resetCreation = creation.reset;
+  const openCreate = useCallback(() => {
+    createOpenRef.current = true;
+    setCreateKey((key) => key + 1);
+    setCreateOpen(true);
+  }, []);
   const changeCreateOpen = useCallback(
     (open: boolean) => {
+      createOpenRef.current = open;
       if (!open) {
         createDismissals.current += 1;
+        setCreationFailure(null);
         resetCreation();
       }
       setCreateOpen(open);
@@ -236,31 +252,57 @@ export function Directory({
 
   const createDialog = (
     <CreateOrganizationDialog
-      key={visit}
+      key={`${visit}-${createKey}`}
       open={createOpen}
       onOpenChange={changeCreateOpen}
       pending={creation.isPending}
-      error={creation.error}
+      error={creation.error ?? creationFailure?.error ?? null}
+      initialValues={creationFailure?.values ?? null}
       onSubmit={({ name, slug: newSlug }) => {
         const dismissals = createDismissals.current;
+        setCreationFailure(null);
         const source = window.location.pathname.replace(/\/$/, "");
         const returnToMembers = /^\/orgs\/[^/]+\/settings\/members$/.test(
           source,
         );
         creation.mutate(async () => {
-          const { organization } = await api.createOrganization({
-            name,
-            slug: newSlug,
-          });
-          if (createDismissals.current === dismissals)
-            openOrganization(
-              organization,
-              returnToMembers ? "settings/members" : undefined,
-            );
+          try {
+            const { organization } = await api.createOrganization({
+              name,
+              slug: newSlug,
+            });
+            if (createDismissals.current === dismissals)
+              openOrganization(
+                organization,
+                returnToMembers ? "settings/members" : undefined,
+              );
+          } catch (error) {
+            if (
+              createDismissals.current !== dismissals &&
+              !createOpenRef.current
+            )
+              setCreationFailure({
+                values: { name, slug: newSlug },
+                error:
+                  error instanceof Error ? error : new Error(String(error)),
+              });
+            throw error;
+          }
         });
       }}
     />
   );
+
+  const creationFailureBanner =
+    creationFailure && !createOpen ? (
+      <div className="console-global-banner">
+        <Banner variant={BannerVariant.Danger} role="alert">
+          {ConnectError.from(creationFailure.error).code === Code.AlreadyExists
+            ? t("slugTaken", { slug: creationFailure.values.slug })
+            : t("failed")}
+        </Banner>
+      </div>
+    ) : null;
 
   const logoutBanner = logoutFailed ? (
     <div className="console-global-banner">
@@ -269,6 +311,13 @@ export function Directory({
       </Banner>
     </div>
   ) : null;
+
+  const globalBanners = (
+    <>
+      {logoutBanner}
+      {creationFailureBanner}
+    </>
+  );
 
   if (personal.isError || directory.isError)
     return (
@@ -281,7 +330,7 @@ export function Directory({
             onSignOut={onSignOut}
           />
         }
-        belowTopBar={logoutBanner}
+        belowTopBar={globalBanners}
       >
         <div className="console-centered-stage">
           <DocumentTitle title="Delino Console" />
@@ -311,7 +360,7 @@ export function Directory({
             onSignOut={onSignOut}
           />
         }
-        belowTopBar={logoutBanner}
+        belowTopBar={globalBanners}
       >
         <DocumentTitle title="Delino Console" />
         <DirectorySkeleton />
@@ -383,7 +432,7 @@ export function Directory({
             onSignOut={onSignOut}
           />
         }
-        belowTopBar={logoutBanner}
+        belowTopBar={globalBanners}
       >
         <div className="console-centered-stage">
           <DocumentTitle
@@ -429,7 +478,7 @@ export function Directory({
               onSignOut={onSignOut}
             />
           }
-          belowTopBar={logoutBanner}
+          belowTopBar={globalBanners}
         >
           <div className="console-centered-stage">
             <DocumentTitle
@@ -452,7 +501,7 @@ export function Directory({
               onSignOut={onSignOut}
             />
           }
-          belowTopBar={logoutBanner}
+          belowTopBar={globalBanners}
         >
           <div className="console-centered-stage">
             <DocumentTitle
@@ -469,11 +518,11 @@ export function Directory({
             organizations={directory.data}
             currentOrg={target}
             selectedProduct={sandrunEntry}
-            onCreateOrganization={() => setCreateOpen(true)}
+            onCreateOrganization={openCreate}
             showAccountActions={Boolean(onSignOut)}
             onSignOut={onSignOut}
           />
-          {logoutBanner}
+          {globalBanners}
           {rendered}
           {createDialog}
         </div>
@@ -499,11 +548,11 @@ export function Directory({
             organizations={directory.data}
             currentOrg={org}
             selectedProduct={selected}
-            onCreateOrganization={() => setCreateOpen(true)}
+            onCreateOrganization={openCreate}
             showAccountActions={Boolean(onSignOut)}
             onSignOut={onSignOut}
           />
-          {logoutBanner}
+          {globalBanners}
           {renderProduct(org)}
           {createDialog}
         </div>
@@ -533,7 +582,7 @@ export function Directory({
               onSignOut={onSignOut}
             />
           }
-          belowTopBar={logoutBanner}
+          belowTopBar={globalBanners}
         >
           <div className="console-centered-stage">
             <Card
@@ -640,7 +689,7 @@ export function Directory({
               onSignOut={onSignOut}
             />
           }
-          belowTopBar={logoutBanner}
+          belowTopBar={globalBanners}
         >
           <div className="console-centered-stage">
             {accessChanged ? (
@@ -708,17 +757,17 @@ export function Directory({
             organizations={directory.data}
             currentOrg={org}
             selectedProduct={selectedProduct}
-            onCreateOrganization={() => setCreateOpen(true)}
+            onCreateOrganization={openCreate}
             showAccountActions={Boolean(onSignOut)}
             onSignOut={onSignOut}
           />
         }
-        belowTopBar={logoutBanner}
+        belowTopBar={globalBanners}
         sidebar={
           <ConsoleSidebar
             org={org}
             activeSection={activeSidebarSection}
-            onCreateOrganization={() => setCreateOpen(true)}
+            onCreateOrganization={openCreate}
           />
         }
       >
@@ -730,7 +779,7 @@ export function Directory({
             api={api}
             org={org}
             page={rest[0]}
-            onCreateOrganization={() => setCreateOpen(true)}
+            onCreateOrganization={openCreate}
           />
         ) : (
           <div className="console-overview">
@@ -772,10 +821,7 @@ export function Directory({
                   >
                     {t("manageMembers")}
                   </a>
-                  <Button
-                    variant={ButtonVariant.Primary}
-                    onClick={() => setCreateOpen(true)}
-                  >
+                  <Button variant={ButtonVariant.Primary} onClick={openCreate}>
                     <PlusIcon />
                     <span>{t("create")}</span>
                   </Button>
