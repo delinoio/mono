@@ -1113,7 +1113,10 @@ function Composer({
       (event.metaKey || event.ctrlKey) &&
       !event.nativeEvent.isComposing
     ) {
+      // Prevent the line break for every repeated keydown, and send only on
+      // the first keydown of one press.
       event.preventDefault();
+      if (event.repeat) return;
       void submit();
     }
   };
