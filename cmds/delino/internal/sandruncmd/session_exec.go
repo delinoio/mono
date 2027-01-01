@@ -47,6 +47,9 @@ func (a *app) sessionExec(ctx context.Context, name string, args []string) error
 	}
 	org, c, err := a.orgSetup()
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return execInterruptedBeforeStart(err)
+		}
 		return err
 	}
 	w := newExecWriter(ctx, a)
@@ -375,6 +378,10 @@ func (u *utf8Stream) resumeOffset(receivedOffset int64) int64 {
 	return receivedOffset
 }
 
+func execInterruptedBeforeStart(err error) error {
+	return &exitError{code: ExitInterrupted, msg: "interrupted. The command did not start: " + describeError(err)}
+}
+
 // finishExec maps an exec result to the exit status of the ownsand sandbox
 // exec rules.
 func (a *app) finishExec(ctx context.Context, session string, w *execWriter, res *sandrun.ExecResult, err error) error {
@@ -396,7 +403,7 @@ func (a *app) finishExec(ctx context.Context, session string, w *execWriter, res
 			// The command did not start: the SDK or the server rejected it, or
 			// the credential lookup failed before the request.
 			if ctx.Err() != nil {
-				return &exitError{code: ExitInterrupted, msg: "interrupted. The command did not start: " + describeError(err)}
+				return execInterruptedBeforeStart(err)
 			}
 			return err
 		}
