@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/oss-servers/gateway/guard"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/metering"
 	"github.com/delinoio/mono/oss-servers/gateway/privacy"
@@ -48,6 +49,54 @@ func geminiFixture(t *testing.T, contentType, body, policy string) (*gateway, id
 		t.Fatal(err)
 	}
 	return g, owner, token, &calls
+}
+
+func TestGuardResponseGeminiStreamArray(t *testing.T) {
+	t.Parallel()
+	const body = `[{"candidates":[{"content":{"parts":[{"text":"sample-"}]}}]},{"candidates":[{"content":{"parts":[{"text":"code"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"totalTokenCount":30}}]`
+	const policy = `{"Guard":{"Rules":[{"ID":"example","Pattern":"sample-code","Action":"block"}]}}`
+	g, _, token, calls := geminiFixture(t, "application/json", body, policy)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini:streamGenerateContent", strings.NewReader(`{"contents":[{"parts":[{"text":"hello"}]}]}`))
+	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	g.handler(http.NotFoundHandler()).ServeHTTP(w, r)
+	if calls.Load() != 1 || w.Code != http.StatusForbidden || w.Header().Get("X-Delino-Gateway-Code") != "policy_denied" {
+		t.Fatalf("upstream calls = %d, status = %d, body = %q", calls.Load(), w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "sample-") || strings.Contains(w.Body.String(), `"candidates"`) {
+		t.Fatalf("blocked response contains provider content: %s", w.Body)
+	}
+}
+
+func TestMaskGeminiStreamArray(t *testing.T) {
+	t.Parallel()
+	const body = `[{"candidates":[{"content":{"parts":[{"text":"sample-"}]},"logprobsResult":{"chosenCandidates":[{"token":"sample-"},{"token":"code"}]}}]},{"candidates":[{"content":{"parts":[{"text":"code"}]},"finishReason":"STOP","groundingMetadata":{"groundingSupports":[{"segment":{"text":"code"}}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"totalTokenCount":30}}]`
+	const want = `[{"candidates":[{"content":{"parts":[{"text":"[REDACTED]"}]}}]},{"candidates":[{"content":{"parts":[{"text":""}]},"finishReason":"STOP"}],"usageMetadata":{"candidatesTokenCount":20,"promptTokenCount":10,"totalTokenCount":30}}]`
+	const path = "/v1beta/models/gemini:streamGenerateContent"
+	t.Run("upstream", func(t *testing.T) {
+		const policy = `{"Guard":{"Rules":[{"ID":"example","Pattern":"sample-code","Action":"mask"}]}}`
+		g, _, token, calls := geminiFixture(t, "application/json", body, policy)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(`{"contents":[{"parts":[{"text":"hello"}]}]}`))
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		g.handler(http.NotFoundHandler()).ServeHTTP(w, r)
+		if calls.Load() != 1 || w.Code != http.StatusOK || w.Body.String() != want {
+			t.Fatalf("upstream calls = %d, status = %d, body = %q, want %q", calls.Load(), w.Code, w.Body.String(), want)
+		}
+	})
+	t.Run("replay", func(t *testing.T) {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil)
+		w := httptest.NewRecorder()
+		replay(w, r, dispatch{
+			replay:   privacy.Result{Status: privacy.Replay, Body: []byte(body)},
+			decision: decision{Guards: []guard.Policy{{Rules: []guard.Rule{{ID: "example", Pattern: "sample-code", Action: guard.Mask}}}}},
+		})
+		if w.Code != http.StatusOK || w.Header().Get("X-Delino-Gateway-Cache") != "hit" || w.Body.String() != want {
+			t.Fatalf("replay status = %d, cache = %q, body = %q, want %q", w.Code, w.Header().Get("X-Delino-Gateway-Cache"), w.Body.String(), want)
+		}
+	})
 }
 
 func TestGeminiStreamUsage(t *testing.T) {

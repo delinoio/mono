@@ -150,6 +150,21 @@ func (g *inspector) filter(text string, protected bool) (string, error) {
 // block rule, or any rule over protected text, denies release and records that
 // event.
 func (g *inspector) redact(release string, protected bool, views iter.Seq[view]) (string, []string, error) {
+	hide, masked, err := g.matchRules(len(release), protected, views)
+	if err != nil {
+		return "", nil, err
+	}
+	if hide == nil {
+		return release, nil, nil
+	}
+	value, err := g.renderMask(release, hide, 0, len(release))
+	if err != nil {
+		return "", nil, err
+	}
+	return value, masked, nil
+}
+
+func (g *inspector) matchRules(size int, protected bool, views iter.Seq[view]) ([]bool, []string, error) {
 	// Check all blocking rules on the original so an earlier mask cannot hide
 	// content that a more restrictive policy would have denied. Compute the
 	// union of redactions on the original too. A partial redaction must never
@@ -161,7 +176,7 @@ func (g *inspector) redact(release string, protected bool, views iter.Seq[view])
 	for v := range views {
 		for i, rule := range g.rules {
 			if err := g.ctx.Err(); err != nil {
-				return "", nil, err
+				return nil, nil, err
 			}
 			if protected || rule.Action == Block {
 				if i < blocker && rule.re.MatchString(v.text) {
@@ -183,12 +198,12 @@ func (g *inspector) redact(release string, protected bool, views iter.Seq[view])
 					continue
 				}
 				if hide == nil {
-					hide = make([]bool, len(release))
+					hide = make([]bool, size)
 				}
 				from, to := v.cover(match[0], match[1])
 				for pos := from; pos < to; pos++ {
 					if pos%4096 == 0 && g.ctx.Err() != nil {
-						return "", nil, g.ctx.Err()
+						return nil, nil, g.ctx.Err()
 					}
 					hide[pos] = true
 				}
@@ -197,17 +212,17 @@ func (g *inspector) redact(release string, protected bool, views iter.Seq[view])
 		}
 	}
 	if err := g.ctx.Err(); err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
 	if blocker < len(g.rules) {
 		g.record(Event{Rule: g.rules[blocker].ID, Outcome: "blocked"})
-		return "", nil, ErrBlocked
+		return nil, nil, ErrBlocked
 	}
 	if tooDense {
-		return "", nil, ErrPayload
+		return nil, nil, ErrPayload
 	}
 	if hide == nil {
-		return release, nil, nil
+		return nil, nil, nil
 	}
 	var masked []string
 	for i, rule := range g.rules {
@@ -215,18 +230,24 @@ func (g *inspector) redact(release string, protected bool, views iter.Seq[view])
 			masked = append(masked, rule.ID)
 		}
 	}
+	return hide, masked, nil
+}
+
+// renderMask keeps bytes in their original range. A redaction that continues
+// from the preceding range has already emitted its marker there.
+func (g *inspector) renderMask(release string, hide []bool, start, end int) (string, error) {
 	var out strings.Builder
-	for pos, hidden := range hide {
+	for pos := start; pos < end; pos++ {
 		if pos%4096 == 0 && g.ctx.Err() != nil {
-			return "", nil, g.ctx.Err()
+			return "", g.ctx.Err()
 		}
-		if !hidden {
+		if !hide[pos] {
 			out.WriteByte(release[pos])
 		} else if pos == 0 || !hide[pos-1] {
 			out.WriteString("[REDACTED]")
 		}
 	}
-	return out.String(), masked, nil
+	return out.String(), nil
 }
 
 // filterJSON filters tool call arguments, which protocols encode as a JSON
@@ -391,7 +412,9 @@ func payload(ctx context.Context, body []byte, kind payloadKind, policies []Poli
 			return nil, g.events, err
 		}
 	}
-	if value, ok := obj.(string); ok {
+	if frames, ok := obj.([]any); ok && kind == responsePayload {
+		err = g.walkResponseArray(frames)
+	} else if value, ok := obj.(string); ok {
 		obj, err = g.filter(value, false)
 	} else {
 		err = g.walk(obj)
@@ -408,8 +431,8 @@ func payload(ctx context.Context, body []byte, kind payloadKind, policies []Poli
 	return body, g.events, err
 }
 
-// Response accepts one JSON payload or a complete event stream. Use NewStream
-// when the transport delivers individual SSE events.
+// Response accepts a complete JSON payload, including a Gemini stream array,
+// or a complete event stream. Use NewStream for individual SSE events.
 func Response(body []byte, policies ...Policy) ([]byte, []Event, error) {
 	b := bytes.TrimSpace(bytes.TrimPrefix(body, []byte("\uFEFF")))
 	switch field, _, _ := bytes.Cut(b, []byte(":")); string(field) {

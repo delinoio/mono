@@ -84,6 +84,8 @@ Do not forward client session headers. Send a conversation ID only to a provider
 
 A guard policy checks the fragments of a stream in assembled form. Group them by the numeric value of their protocol index, so that equal values in another spelling join one group. Fail the stream when an index is present and is not an integer from 0 to 2147483647.
 
+In a Gemini `streamGenerateContent` response, apply the same guard rules to server-sent events and JSON arrays. For each candidate, check the assembled answer and thought summary separately. Also check each original text part. Keep the response format and the placement of unmasked text when masking. If a rule masks a candidate's text, remove its token log probabilities, grounding metadata and citation metadata from every frame. These fields can contain the original text or refer to its original offsets. Release the original bytes when no rule matches. Apply these checks before releasing a cached response as well.
+
 Under an active guard policy, reject an upstream event stream with no `data` field if it contains a line other than a blank line, a comment or an `event`, `id` or `retry` field. A stream with a `data` field may include other fields, and content rules still apply to those lines.
 
 In a chat completion stream, apply content rules to each choice's assembled answer and reasoning separately. Join the text of list chunks and plain string deltas as one answer. Join the text inside thinking chunks with reasoning content deltas. Under a content policy, fail a stream with textual chunks whose type the gateway does not recognize. Preserve the provider's chunk structure when masking and release streams without matches byte for byte.

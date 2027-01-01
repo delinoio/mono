@@ -562,7 +562,7 @@ data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":
 // one value must join the same group.
 func TestStreamIndexForms(t *testing.T) {
 	t.Parallel()
-	for _, form := range []string{"1", "1.0", "1e0", "10e-1"} {
+	for _, form := range []string{"1", "1.0", "1e0", "10e-1", "0.0010E+3", "100000000000000000000e-20"} {
 		for name, raw := range map[string]string{
 			"tool call": `data: {"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"name":"read","arguments":"{\"q\":\"restr"}}]}}]}` + "\n\n" + `data: {"choices":[{"delta":{"tool_calls":[{"index":` + form + `,"function":{"arguments":"icted\"}"}}]}}]}` + "\n\n",
 			"choice":    `data: {"choices":[{"index":1,"delta":{"content":"restr"}}]}` + "\n\n" + `data: {"choices":[{"index":` + form + `,"delta":{"content":"icted"}}]}` + "\n\n",
@@ -585,7 +585,7 @@ func TestStreamIndexForms(t *testing.T) {
 
 func TestStreamInvalidIndex(t *testing.T) {
 	t.Parallel()
-	for _, form := range []string{`"1"`, "-1", "1.5", "true", "null", "{}", "1e400", "2147483648"} {
+	for _, form := range []string{`"1"`, "-1", "1.5", "true", "null", "{}", "1e400", "2147483648", "2147483647.00000001", "1e-99999"} {
 		for name, raw := range map[string]string{
 			"tool call": `{"choices":[{"delta":{"tool_calls":[{"index":` + form + `,"function":{"arguments":"{}"}}]}}]}`,
 			"choice":    `{"choices":[{"index":` + form + `,"delta":{"content":"a"}}]}`,
