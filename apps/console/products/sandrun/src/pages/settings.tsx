@@ -14,7 +14,7 @@ import { Select, SelectOption } from "delino-ui/select";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
 import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { invalidateServices, refreshAuditEventsAfterWrite } from "../api.ts";
 import { MemberListStatus } from "../components/member-list-status.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -141,30 +141,46 @@ function DevSessionLimit() {
       },
     },
   );
+  useEffect(() => {
+    const input = inputDraft.current;
+    if (!input) return;
+    const parsed = input.parsedValue();
+    const invalid = input.isInvalid();
+    setDraft((current) =>
+      current && (current.value !== parsed || current.invalid !== invalid)
+        ? { value: parsed, invalid }
+        : current,
+    );
+    setError((shown) => (invalid ? shown : undefined));
+  }, [lang]);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!hasChanges || update.isPending) return;
+    const input = inputDraft.current;
+    const submitted = input ? input.parsedValue() : value;
     const found = devSessionLimitError(
-      inputDraft.current?.isInvalid() ? Number.NaN : value,
+      input?.isInvalid() ? Number.NaN : submitted,
     );
     if (found !== undefined) {
       setError(found);
       return;
     }
-    if (value === stored) return;
+    if (submitted === stored) return;
     try {
       await update.mutateAsync({
         organizationId,
-        settings: value === null ? {} : { maxDevSessionsPerUser: value },
+        settings:
+          submitted === null ? {} : { maxDevSessionsPerUser: submitted },
         updateMask: create(FieldMaskSchema, {
           paths: ["max_dev_sessions_per_user"],
         }),
       });
       // Each edit creates a new draft, even if it returns to the submitted value.
       setDraft((current) => (current === draft ? undefined : current));
+      setError(undefined);
       toast.success(
         translateOnCompletion(
-          value === null
+          submitted === null
             ? "settings.devSessionLimit.removed"
             : "settings.devSessionLimit.saved",
         ),
