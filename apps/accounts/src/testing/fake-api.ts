@@ -48,6 +48,7 @@ import {
   type LinkedOrganization,
   Meter,
   OrganizationBillingStatusSchema,
+  ProductBillingAction,
   ServiceId,
   type UsageSummaryRow,
 } from "@delino/accounts-protos/v1/usage_pb";
@@ -1566,6 +1567,68 @@ export function createFakeApi({
           account.id,
         );
         return { linkedOrganizations: page, nextPageToken };
+      },
+      async setProductBilling(req) {
+        record("SetProductBilling", req);
+        await awaitDeferredCall(api, "SetProductBilling");
+        const link = req.action === ProductBillingAction.LINK;
+        if (!link && req.action !== ProductBillingAction.UNLINK) {
+          throw new ConnectError(
+            "link or unlink required",
+            Code.InvalidArgument,
+          );
+        }
+        if (req.organizationSlug === "" || req.organizationSlug.length > 63) {
+          throw new ConnectError(
+            "organization slug required",
+            Code.InvalidArgument,
+          );
+        }
+        const { account } = load(req.billingAccountId, PAYMENT_ROLES);
+        const sharedServices = [
+          ServiceId.SANDRUN,
+          ServiceId.SANDFLOW,
+          ServiceId.GATEWAY,
+          ServiceId.OWNSAND,
+        ] as const;
+        if (link) {
+          const organizationId = `directory-${req.organizationSlug}`;
+          for (const service of sharedServices) {
+            if (
+              account.linked.some(
+                (org) =>
+                  org.service === service &&
+                  org.organizationSlug === req.organizationSlug,
+              )
+            ) {
+              continue;
+            }
+            const linkTime = ts(new Date(T0.getTime() + account.linked.length));
+            account.linked.push({
+              service,
+              organizationId,
+              organizationName: req.organizationSlug,
+              organizationSlug: req.organizationSlug,
+              linkTime,
+              status: create(OrganizationBillingStatusSchema, {
+                service,
+                organizationId,
+                billingAccountId: account.id,
+                status: BillingStatus.ALLOWED,
+                reason: BillingStatusReason.NONE,
+                sequence: 1n,
+              }),
+            });
+          }
+          return {};
+        }
+        const shared = new Set<ServiceId>(sharedServices);
+        account.linked = account.linked.filter(
+          (org) =>
+            org.organizationSlug !== req.organizationSlug ||
+            !shared.has(org.service ?? ServiceId.UNSPECIFIED),
+        );
+        return {};
       },
       async listUsageSummary(req) {
         record("ListUsageSummary", req);
