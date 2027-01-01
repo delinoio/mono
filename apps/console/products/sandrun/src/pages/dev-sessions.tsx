@@ -79,6 +79,16 @@ import { requestStateTone } from "./requests.tsx";
 /** How often the list refreshes while a pause or a resume is in progress. */
 const PAUSE_REFRESH_INTERVAL_MS = 5_000;
 
+const DELETABLE_DEV_SESSION_STATES: ReadonlySet<RequestState> = new Set([
+  RequestState.QUEUED,
+  RequestState.STARTING,
+  RequestState.RUNNING,
+  RequestState.PAUSING,
+  RequestState.PAUSED,
+  RequestState.RESUME_QUEUED,
+  RequestState.RESUMING,
+]);
+
 /** Owner filter of the dev session list. */
 export enum OwnerFilter {
   Everyone = "everyone",
@@ -229,7 +239,7 @@ export function DevSessionsPage() {
   });
   function canDeleteSession(session: DevSession) {
     return (
-      !TERMINAL_REQUEST_STATES.has(session.state) &&
+      DELETABLE_DEV_SESSION_STATES.has(session.state) &&
       canDeleteDevSession(role, userId, session)
     );
   }
