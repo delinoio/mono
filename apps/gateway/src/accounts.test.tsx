@@ -1307,6 +1307,56 @@ test("a pool that disappeared is not recreated", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("Refresh clears a missing-pool notice when the pool returns", async () => {
+  const { calls, results } = openAccounts({
+    "account.usage": { Accounts: [account("go-1")], Pools: [pool] },
+    "pool.list": [stored],
+  });
+  await waitFor(() => expect(sent(calls, "pool.list")).toHaveLength(1));
+
+  results["pool.list"] = [];
+  fireEvent.click(button("Edit pool coding-pool"));
+  await screen.findByText("This pool no longer exists. Refresh the page.");
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  results["account.usage"] = {
+    Accounts: [account("go-1")],
+    Pools: [pool],
+  };
+  results["pool.list"] = [stored];
+  fireEvent.click(button("Refresh"));
+  await waitFor(() =>
+    expect(
+      screen.queryByText("This pool no longer exists. Refresh the page."),
+    ).toBeNull(),
+  );
+  expect(sent(calls, "pool.list")).toHaveLength(3);
+});
+
+test("Refresh keeps a missing-pool notice while the pool stays absent", async () => {
+  const ordered = { ...pool, Strategy: "ordered" };
+  const { calls, results } = openAccounts({
+    "account.usage": { Accounts: [account("go-1")], Pools: [ordered] },
+    "pool.list": [stored],
+  });
+  await screen.findByText("Listed order");
+  await waitFor(() => expect(sent(calls, "pool.list")).toHaveLength(1));
+
+  results["pool.list"] = [];
+  fireEvent.click(button("Edit pool coding-pool"));
+  await screen.findByText("This pool no longer exists. Refresh the page.");
+
+  results["account.usage"] = {
+    Accounts: [account("go-1")],
+    Pools: [ordered],
+  };
+  results["pool.list"] = [];
+  fireEvent.click(button("Refresh"));
+  await waitFor(() => expect(screen.queryByText("Listed order")).toBeNull());
+  screen.getByText("This pool no longer exists. Refresh the page.");
+  expect(sent(calls, "pool.list")).toHaveLength(3);
+});
+
 test("times, amounts and percentages keep small and large values distinct", () => {
   const now = new Date("2026-12-25T12:00:00").getTime();
   const at = (minutes: number) =>
