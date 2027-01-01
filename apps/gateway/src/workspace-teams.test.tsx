@@ -62,6 +62,64 @@ test("the picker and the Workspaces list name the team of each workspace", async
   expect(list.getByText("Team · Lab")).toBeTruthy();
 });
 
+test("Access adds team IDs to workspace rows when one organization has teams with the same name", async () => {
+  directory = {
+    Actor: "alice",
+    Organizations: [{ ID: "org-1", Name: "Acme" }],
+    Teams: [
+      { ID: "team-1", Name: "Research", Organization: "org-1" },
+      { ID: "team-2", Name: "Research", Organization: "org-1" },
+    ],
+    Workspaces: [
+      { ID: "w1", Name: "Default", Team: "team-1" },
+      { ID: "w2", Name: "Default", Team: "team-2" },
+    ],
+    Permissions: { w1: ["view"], w2: ["view"] },
+  };
+  await open();
+
+  const teams = within(
+    screen.getByRole("heading", { name: /^Teams/ }).closest("article")!,
+  );
+  expect(teams.getAllByText("Research")).toHaveLength(2);
+  expect(teams.getByText("team-1")).toBeTruthy();
+  expect(teams.getByText("team-2")).toBeTruthy();
+
+  const workspaces = within(
+    screen.getByRole("heading", { name: /^Workspaces/ }).closest("article")!,
+  );
+  expect(workspaces.getByText("Team · Research · Acme · team-1")).toBeTruthy();
+  expect(workspaces.getByText("Team · Research · Acme · team-2")).toBeTruthy();
+  expect(optionLabels()).toEqual([
+    "Default · Research · Acme · team-1",
+    "Default · Research · Acme · team-2",
+  ]);
+});
+
+test("Access keeps team names without IDs when the team names are distinct", async () => {
+  directory = {
+    Actor: "alice",
+    Organizations: [{ ID: "org-1", Name: "Acme" }],
+    Teams: [
+      { ID: "team-1", Name: "Research", Organization: "org-1" },
+      { ID: "team-2", Name: "Support", Organization: "org-1" },
+    ],
+    Workspaces: [
+      { ID: "w1", Name: "Default", Team: "team-1" },
+      { ID: "w2", Name: "Default", Team: "team-2" },
+    ],
+    Permissions: { w1: ["view"], w2: ["view"] },
+  };
+  await open();
+
+  const workspaces = within(
+    screen.getByRole("heading", { name: /^Workspaces/ }).closest("article")!,
+  );
+  expect(workspaces.getByText("Team · Research")).toBeTruthy();
+  expect(workspaces.getByText("Team · Support")).toBeTruthy();
+  expect(optionLabels()).toEqual(["Default · Research", "Default · Support"]);
+});
+
 test("workspace labels stay distinct when team names repeat or are hidden", () => {
   const labels = workspaceLabels({
     Actor: "alice",
