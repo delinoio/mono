@@ -423,7 +423,7 @@ test("a preset opens an editable provider draft and saves only the reviewed fiel
   );
   fireEvent.click(await screen.findByRole("tab", { name: "Preset catalog" }));
   await screen.findByText("https://api.anthropic.com");
-  fireEvent.click(button("Use preset"));
+  fireEvent.click(button("Use preset for Anthropic"));
   expect(document.activeElement).toBe(screen.getByDisplayValue("anthropic"));
   expect(screen.getByDisplayValue("https://api.anthropic.com")).toBeTruthy();
   expect(screen.getByDisplayValue(paths.join(", "))).toBeTruthy();
@@ -477,9 +477,9 @@ test("catalog listings without defaults never use a discovery URL as an endpoint
   );
   fireEvent.click(await screen.findByRole("tab", { name: "Preset catalog" }));
   fireEvent.click(
-    await screen.findByRole("button", { name: "Set up manually" }),
+    await screen.findByRole("button", { name: "Set up manually for Bedrock" }),
   );
-  expect(screen.queryByRole("button", { name: "Use preset" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Use preset/ })).toBeNull();
   expect(screen.getByDisplayValue("amazon-bedrock")).toBeTruthy();
   expect((screen.getByLabelText("Base URL") as HTMLInputElement).value).toBe(
     "",

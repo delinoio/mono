@@ -167,6 +167,22 @@ function sameProposal(left: PriceReview, right: PriceReview) {
   );
 }
 
+interface DecisionProblem {
+  text: string;
+  Provider: string;
+  Model: string;
+  /** The proposal, or undefined when the notice belongs to the row. */
+  Proposal: string | undefined;
+}
+
+function describesProposal(problem: DecisionProblem, review: PriceReview) {
+  return (
+    problem.Provider === review.Provider &&
+    problem.Model === review.Model &&
+    (problem.Proposal === undefined || problem.Proposal === review.Proposal)
+  );
+}
+
 function sourceLabel(source: PriceSource) {
   return source === PriceSource.Provider
     ? t("priceReview.sourceProvider")
@@ -192,7 +208,7 @@ export function PriceReviewCard({
     data: unknown;
     revision: number;
   }>();
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState<DecisionProblem>();
   const [loadProblem, setLoadProblem] = useState("");
   const [done, setDone] = useState("");
   const decisions = useContext(PriceReviewDecisions);
@@ -211,8 +227,14 @@ export function PriceReviewCard({
     execute(session, "model.review", {}, controller.signal).then(
       (result) => {
         if (controller.signal.aborted) return;
+        const current = asArray<PriceReview>(result.data);
         setLoadProblem("");
-        setReviews(asArray<PriceReview>(result.data));
+        setReviews(current);
+        setProblem((existing) =>
+          existing && current.some((item) => describesProposal(existing, item))
+            ? existing
+            : undefined,
+        );
         setLastLoad({ data, revision });
       },
       (error) => {
@@ -228,7 +250,7 @@ export function PriceReviewCard({
 
   async function decide(review: PriceReview, choice: Decision) {
     setPending(workspace, true);
-    setProblem("");
+    setProblem(undefined);
     setDone("");
     try {
       await execute(session, "model.resolve", {
@@ -250,11 +272,20 @@ export function PriceReviewCard({
       );
       refresh();
     } catch (error) {
-      setProblem(friendly(error));
+      const replaced =
+        error instanceof ManagementError && error.code === "already_exists";
+      setProblem({
+        text: friendly(error),
+        Provider: review.Provider,
+        Model: review.Model,
+        // A replacement notice explains the new proposal for the same row.
+        Proposal: replaced ? undefined : review.Proposal,
+      });
       if (
-        error instanceof ManagementError &&
-        (error.code === "already_exists" ||
-          (error.code === "invalid_argument" && error.field === "/ID"))
+        replaced ||
+        (error instanceof ManagementError &&
+          error.code === "invalid_argument" &&
+          error.field === "/ID")
       ) {
         setReviews((current) =>
           current.filter((item) => !sameProposal(item, review)),
@@ -266,9 +297,13 @@ export function PriceReviewCard({
     }
   }
 
+  const visibleProblem =
+    problem && reviews.some((item) => describesProposal(problem, item))
+      ? problem.text
+      : "";
   const feedback = (
     <>
-      {[loadProblem, problem].filter(Boolean).map((text) => (
+      {[loadProblem, visibleProblem].filter(Boolean).map((text) => (
         <p className="notice" role="alert" key={text}>
           {text}
         </p>

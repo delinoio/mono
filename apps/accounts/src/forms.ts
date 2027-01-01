@@ -17,10 +17,11 @@ export const MAX_ACCOUNT_NAME_LENGTH = 100;
 /**
  * The white space that Go's `strings.TrimSpace` removes (`unicode.IsSpace`):
  * U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A,
- * U+2028, U+2029, U+202F, U+205F and U+3000. The API server trims the
- * billing account name with it. `String.prototype.trim` differs: it also
- * removes U+FEFF and does not remove U+0085, so the app cannot use it for
- * a value that the server trims. Keep this set equal to `unicode.IsSpace`.
+ * U+2028, U+2029, U+202F, U+205F and U+3000. The API server trims billing
+ * account names, display names, usernames and email addresses with it.
+ * `String.prototype.trim` differs: it also removes U+FEFF and does not
+ * remove U+0085, so the app cannot use it for a value that the server trims.
+ * Keep this set equal to `unicode.IsSpace`.
  */
 const GO_SPACE_CLASS =
   "\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
@@ -30,7 +31,7 @@ const GO_SPACE_EDGES = new RegExp(
 );
 
 /** Removes the white space at the start and the end like `strings.TrimSpace`. */
-function trimGoSpace(input: string): string {
+export function trimGoSpace(input: string): string {
   return input.replace(GO_SPACE_EDGES, "");
 }
 
