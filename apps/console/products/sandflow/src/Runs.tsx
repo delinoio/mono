@@ -232,6 +232,9 @@ export function Runs({
   useResume(visible, list.refetch, cancelList);
   const items = list.data?.pages.flatMap((page) => page.runs) ?? [];
   const runId = selected ?? items[0]?.runId;
+  const summaryStatus = runId
+    ? items.find((item) => item.runId === runId)?.status
+    : undefined;
   // A scheduled start must not replace a run while the owner reviews it.
   useEffect(() => {
     if (runId && !selected) select(runId);
@@ -338,7 +341,12 @@ export function Runs({
           </aside>
         )}
         {runId ? (
-          <Timeline key={runId} runId={runId} visible={visible} />
+          <Timeline
+            key={runId}
+            runId={runId}
+            visible={visible}
+            summaryStatus={summaryStatus}
+          />
         ) : list.isPending ? (
           <p role="status">{t("loading")}</p>
         ) : (
@@ -646,6 +654,7 @@ interface Controls {
   organizationId: string;
   send: Send;
   pending: boolean;
+  stale: boolean;
   status: Status;
   live: boolean;
   registerSummary(stepId: string, summary: HTMLElement | null): void;
@@ -693,9 +702,11 @@ function Failure({ error, announce }: { error?: string; announce: boolean }) {
 export function Timeline({
   runId,
   visible = true,
+  summaryStatus,
 }: {
   runId: string;
   visible?: boolean;
+  summaryStatus?: Status;
 }) {
   const { t } = useI18n();
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -726,6 +737,36 @@ export function Timeline({
     [client, transport, runId],
   );
   useResume(visible, query.refetch, cancelRun);
+  // The selected list entry can report that the run ended before its detail
+  // read returns. Mark the cached timeline stale and request a fresh read;
+  // intervention controls stay disabled while that cached status is active.
+  const summaryEnded = terminal(summaryStatus);
+  const cachedStatus = query.data?.run?.status;
+  const markedStale = useRef(false);
+  useEffect(() => {
+    if (!summaryEnded || !cachedStatus || terminal(cachedStatus)) return;
+    if (markedStale.current) return;
+    markedStale.current = true;
+    void client.invalidateQueries({
+      queryKey: createConnectQueryKey({
+        schema: methods.getRun,
+        input: { runId },
+        cardinality: "finite",
+        transport,
+      }),
+      exact: true,
+      refetchType:
+        visible && query.fetchStatus !== "fetching" ? "active" : "none",
+    });
+  }, [
+    summaryEnded,
+    cachedStatus,
+    visible,
+    query.fetchStatus,
+    client,
+    transport,
+    runId,
+  ]);
   // Keep a pending action locked when the run unmounts during another
   // selection and mounts again before the request settles.
   const pendingKey = ["intervene", runId] as const;
@@ -815,8 +856,12 @@ export function Timeline({
     ) : (
       <Problem error={query.error} />
     );
+  const stale = summaryEnded && !terminal(run.status);
   const send: Send = (actionType, stepId, valueJson, trigger) => {
-    if (client.isMutating({ mutationKey: pendingKey, exact: true }) === 0) {
+    if (
+      !stale &&
+      client.isMutating({ mutationKey: pendingKey, exact: true }) === 0
+    ) {
       actionFocus.current = stepId
         ? { stepId, trigger: trigger ?? null }
         : null;
@@ -827,8 +872,9 @@ export function Timeline({
     organizationId: run.organizationId,
     send,
     pending,
+    stale,
     status: run.status,
-    live: visible && !terminal(run.status),
+    live: visible && !terminal(run.status) && !stale,
     registerSummary,
   };
   const alerts = alertOwners(run);
@@ -846,7 +892,7 @@ export function Timeline({
           <Button
             ref={cancelButton}
             variant={ButtonVariant.Secondary}
-            disabled={pending}
+            disabled={pending || stale}
             onClick={() => setConfirmCancel(true)}
           >
             {t("cancel")}
@@ -854,7 +900,7 @@ export function Timeline({
         )}
       </div>
       <AlertDialog
-        open={confirmCancel && !terminal(run.status)}
+        open={confirmCancel && !terminal(run.status) && !stale}
         onOpenChange={(next) => {
           if (!next) setConfirmCancel(false);
         }}
@@ -877,7 +923,7 @@ export function Timeline({
             <AlertDialogClose
               value="confirm"
               variant={ButtonVariant.Danger}
-              disabled={pending}
+              disabled={pending || stale}
               action={() => {
                 send(Action.CANCEL);
                 setConfirmCancel(false);
@@ -1011,7 +1057,7 @@ function StepItem({
   const { t, lang } = useI18n();
   const { step, index, children } = node;
   const kind = kinds[step.kind] ?? "unknown";
-  const { send, pending, status, registerSummary } = controls;
+  const { send, pending, stale, status, registerSummary } = controls;
   const registerStepSummary = useCallback(
     (element: HTMLElement | null) => {
       registerSummary(step.stepId, element);
@@ -1073,7 +1119,7 @@ function StepItem({
               <Button
                 aria-labelledby={`${approveLabelId} ${summaryId}`}
                 aria-describedby={step.payloadJson ? payloadId : undefined}
-                disabled={pending}
+                disabled={pending || stale}
                 onClick={(e) =>
                   send(Action.APPROVE, step.stepId, undefined, e.currentTarget)
                 }
@@ -1084,7 +1130,7 @@ function StepItem({
                 aria-labelledby={`${rejectLabelId} ${summaryId}`}
                 aria-describedby={step.payloadJson ? payloadId : undefined}
                 variant={ButtonVariant.Secondary}
-                disabled={pending}
+                disabled={pending || stale}
                 onClick={(e) =>
                   send(Action.REJECT, step.stepId, undefined, e.currentTarget)
                 }
@@ -1114,7 +1160,7 @@ function StepItem({
                   />
                 </label>
                 <Button
-                  disabled={pending || !valid}
+                  disabled={pending || stale || !valid}
                   onClick={(e) =>
                     send(Action.EVENT, step.stepId, input, e.currentTarget)
                   }
@@ -1135,7 +1181,7 @@ function StepItem({
                 <Button
                   aria-labelledby={`${retryLabelId} ${summaryId}`}
                   aria-describedby={step.payloadJson ? payloadId : undefined}
-                  disabled={pending}
+                  disabled={pending || stale}
                   onClick={(e) =>
                     send(Action.RETRY, step.stepId, undefined, e.currentTarget)
                   }
@@ -1486,9 +1532,22 @@ function resolveProblem(value: string, agent: boolean): ResolveProblem | null {
 }
 
 function Resolve({ step, controls }: { step: Step; controls: Controls }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const errorId = useId();
   const agent = step.kind === Kind.AGENT;
+  // A poll can add a failed attempt while the owner holds a draft. Keep the
+  // draft for copying, but submit it only after the owner reviews the latest
+  // attempt that the result will replace.
+  const attempts = JSON.stringify(
+    step.attempts.map((attempt) => attempt.attemptId),
+  );
+  const [openedAttempts] = useState(attempts);
+  const [reviewedAttempts, setReviewedAttempts] = useState<string | null>(
+    attempts,
+  );
+  const stale = attempts !== reviewedAttempts;
+  const changed = attempts !== openedAttempts;
+  const attemptNumber = step.attempts.length.toLocaleString(lang);
   const [value, setValue] = useState(() =>
     JSON.stringify(
       agent
@@ -1510,7 +1569,7 @@ function Resolve({ step, controls }: { step: Step; controls: Controls }) {
             className="code"
             rows={5}
             spellCheck={false}
-            disabled={controls.pending}
+            disabled={controls.pending || controls.stale}
             aria-invalid={problem ? true : undefined}
             aria-describedby={problem ? errorId : undefined}
             value={value}
@@ -1522,10 +1581,28 @@ function Resolve({ step, controls }: { step: Step; controls: Controls }) {
             {t(problem.key, problem.values)}
           </small>
         )}
+        {stale && (
+          <p role="alert">
+            {t("resolveNewAttempt", { attempt: attemptNumber })}
+          </p>
+        )}
+        {changed && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!stale}
+              disabled={controls.pending || controls.stale}
+              onChange={(e) =>
+                setReviewedAttempts(e.target.checked ? attempts : null)
+              }
+            />
+            {t("resolveReviewAttempt", { attempt: attemptNumber })}
+          </label>
+        )}
         <div>
           <Button
             variant={ButtonVariant.Secondary}
-            disabled={controls.pending || !!problem}
+            disabled={controls.pending || controls.stale || !!problem || stale}
             onClick={(e) =>
               controls.send(
                 Action.RESOLVE,

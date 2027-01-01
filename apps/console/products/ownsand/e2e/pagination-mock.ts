@@ -103,6 +103,9 @@ import {
   SECOND_COLLIDING_SNAPSHOT_ID,
   SECOND_COLLIDING_TEMPLATE_ID,
   SNAPSHOT_COLLISION_FIXTURE,
+  SNAPSHOT_DELETE_STATES_FIXTURE,
+  SNAPSHOT_EXPORTING_ID,
+  SNAPSHOT_EXPORTED_ID,
   SNAPSHOT_EXPORT_REFRESH_FIXTURE,
   TEMPLATE_COLLISION_FIXTURE,
   TEMPLATE_ROW_LAYOUT_FIXTURE,
@@ -436,7 +439,47 @@ declare global {
   }
 }
 
+function snapshotDeleteStatesTransport(): Transport {
+  const base = createBaseMock({
+    extraSnapshotIds: [SNAPSHOT_EXPORTING_ID, SNAPSHOT_EXPORTED_ID],
+  });
+  return {
+    ...base,
+    async unary(method, signal, timeout, header, input, contextValues) {
+      const response = await base.unary(
+        method,
+        signal,
+        timeout,
+        header,
+        input,
+        contextValues,
+      );
+      if (method.name !== "ListSnapshots") return response;
+      const page = response.message as unknown as ListSnapshotsResponse;
+      return {
+        ...response,
+        message: {
+          ...response.message,
+          snapshots: page.snapshots.map((snapshot) => ({
+            ...snapshot,
+            exportState:
+              snapshot.snapshotId === SNAPSHOT_EXPORTING_ID
+                ? SnapshotExportState.EXPORTING
+                : snapshot.snapshotId === SNAPSHOT_EXPORTED_ID
+                  ? SnapshotExportState.EXPORTED
+                  : SnapshotExportState.NOT_EXPORTED,
+          })),
+          nextPageToken: "",
+        },
+      };
+    },
+  };
+}
+
 export function createMockTransport(): Transport {
+  if (sessionStorage.getItem(SNAPSHOT_DELETE_STATES_FIXTURE) === "true") {
+    return snapshotDeleteStatesTransport();
+  }
   const deleteOutcome = Object.values(SandboxDeleteOutcome).find(
     (outcome) => sessionStorage.getItem(SANDBOX_DELETE_FIXTURE) === outcome,
   );
@@ -586,6 +629,9 @@ export function createMockTransport(): Transport {
   const pageCollidingSnapshots =
     pageSources &&
     sessionStorage.getItem(snapshotSourceContinuation) === "hold";
+  const sourcePickerTemplatesKey = "ownsand-e2e-source-picker-templates";
+  const pageSourcePickerTemplates =
+    pageSources && sessionStorage.getItem(sourcePickerTemplatesKey) !== null;
   const templateSourceStateKey = "ownsand-e2e-template-source-state";
   const refreshTemplateSource =
     sessionStorage.getItem(templateSourceStateKey) !== null;
@@ -684,16 +730,18 @@ export function createMockTransport(): Transport {
       extraMembers: Number(
         sessionStorage.getItem("ownsand-e2e-extra-members") ?? 0,
       ),
-      extraSnapshots:
-        pageSources && !pageCollidingSnapshots
+      extraSnapshots: pageSourcePickerTemplates
+        ? 1
+        : pageSources && !pageCollidingSnapshots
           ? 200
           : 2 * Number(methodName === "ListSnapshots"),
       extraSnapshotIds:
         snapshotCollision || pageCollidingSnapshots
           ? [FIRST_COLLIDING_SNAPSHOT_ID, SECOND_COLLIDING_SNAPSHOT_ID]
           : undefined,
-      extraTemplates:
-        pageSources && !pageCollidingSnapshots && !refreshTemplateSource
+      extraTemplates: pageSourcePickerTemplates
+        ? 399
+        : pageSources && !pageCollidingSnapshots && !refreshTemplateSource
           ? 200
           : 0,
       templateFixtures: templateCollision
@@ -1864,6 +1912,16 @@ export function createMockTransport(): Transport {
         ) {
           await holdRequest(snapshotSourceContinuation);
           sessionStorage.setItem(snapshotSourceContinuation, "released");
+        }
+        if (
+          pageSourcePickerTemplates &&
+          method.name === "ListTemplates" &&
+          pageToken !== "" &&
+          !signal?.aborted &&
+          sessionStorage.getItem(sourcePickerTemplatesKey) === "hold"
+        ) {
+          await holdRequest(sourcePickerTemplatesKey);
+          sessionStorage.setItem(sourcePickerTemplatesKey, "released");
         }
         if (sourceState !== null) {
           const page = response.message as unknown as ListSnapshotsResponse;

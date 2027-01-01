@@ -143,11 +143,19 @@ function sourceInventory(method: "ListTemplates" | "ListSnapshots") {
 }
 
 test.each([
-  { method: "ListTemplates", optionName: /^Template: / },
-  { method: "ListSnapshots", optionName: /^Snapshot / },
+  {
+    method: "ListTemplates",
+    optionName: /^Template: /,
+    retryName: "Try again loading templates",
+  },
+  {
+    method: "ListSnapshots",
+    optionName: /^Snapshot /,
+    retryName: "Try again loading snapshots",
+  },
 ] as const)(
   "keeps the selected source across $method refresh and retry",
-  async ({ method, optionName }) => {
+  async ({ method, optionName, retryName }) => {
     const fixture = sourceInventory(method);
     renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
       transport: fixture.transport,
@@ -185,7 +193,7 @@ test.each([
     expect(fixture.creates).toHaveLength(0);
 
     await act(async () => fixture.firstContinuation.release());
-    const retry = await dialog.findByRole("button", { name: "Try again" });
+    const retry = await dialog.findByRole("button", { name: retryName });
     expect(source.textContent).toBe(originalLabel);
     expect(dialog.getByText(WAITING)).toBeDefined();
     expect(create.disabled).toBe(true);

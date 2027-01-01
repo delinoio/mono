@@ -31,6 +31,7 @@ import { QueryClient } from "@tanstack/react-query";
 import {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -308,6 +309,180 @@ describe("composer draft while a send is pending", () => {
         "SandCrew is not available right now. Try again in a moment. (unavailable)",
       ),
     ).toBeTruthy();
+  });
+
+  test("keeps a failed message recoverable beside a newer draft", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const sent: { clientMessageId: string; text: string }[] = [];
+    let failFirst = true;
+    let release!: () => void;
+    // Workaround: the console tsconfig lib is ES2023, which lacks
+    // Promise.withResolvers. Remove this wrapper when the lib includes ES2024.
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const transport: Transport = {
+      ...base,
+      async unary(method, signal, timeout, header, input, contextValues) {
+        if (method.name === SessionService.method.sendMessage.name) {
+          sent.push(input as { clientMessageId: string; text: string });
+          if (failFirst) {
+            failFirst = false;
+            await held;
+            throw new ConnectError("deadline exceeded", Code.DeadlineExceeded);
+          }
+        }
+        return base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+      },
+    };
+    const field = await renderChat(transport);
+    const paragraph = "Explain the synthetic fix";
+    await submit(field, paragraph);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await type(field, "And add a test");
+    expect(field.value).toBe("And add a test");
+
+    await act(async () => release());
+    await waitFor(() =>
+      expect(screen.getByText("Failed message")).toBeTruthy(),
+    );
+    expect(field.value).toBe("And add a test");
+    expect(
+      screen.getByText("Something went wrong. Try again. (deadline_exceeded)"),
+    ).toBeTruthy();
+    expect(screen.getByText(paragraph)).toBeTruthy();
+
+    // Editing the newer draft leaves the failed message recoverable.
+    await type(field, "And add another test");
+    expect(screen.getByText(paragraph)).toBeTruthy();
+
+    // Sending the newer draft with Control+Enter keeps the failed message.
+    await act(async () =>
+      fireEvent.keyDown(field, { key: "Enter", ctrlKey: true }),
+    );
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]!.text).toBe("And add another test");
+    expect(sent[1]!.clientMessageId).not.toBe(sent[0]!.clientMessageId);
+    await waitFor(() => expect(field.value).toBe(""));
+    expect(screen.getByText("Failed message")).toBeTruthy();
+
+    await click(screen.getByRole("button", { name: "Retry failed message" }));
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]!.text).toBe(paragraph);
+    expect(sent[2]!.clientMessageId).toBe(sent[0]!.clientMessageId);
+    await waitFor(() =>
+      expect(screen.queryByText("Failed message")).toBeNull(),
+    );
+  });
+});
+
+describe("composer send shortcut", () => {
+  type ShortcutReply = "rejected" | "accepted" | "held";
+
+  async function renderShortcutChat(reply: ShortcutReply) {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const requests: { clientMessageId: string; text: string }[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const transport: Transport = {
+      ...base,
+      async unary(method, signal, timeout, header, input, contextValues) {
+        if (method.name === SessionService.method.sendMessage.name) {
+          requests.push(input as { clientMessageId: string; text: string });
+          if (reply === "rejected") {
+            throw new ConnectError("Message rejected", Code.InvalidArgument);
+          }
+          if (reply === "held") await held;
+        }
+        return base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+      },
+    };
+    const field = await renderChat(transport);
+    await type(field, "Explain the fix");
+    return { field, requests, release };
+  }
+
+  async function pressShortcut(field: HTMLTextAreaElement, repeat = false) {
+    const event = createEvent.keyDown(field, {
+      key: "Enter",
+      ctrlKey: true,
+      repeat,
+    });
+    await act(async () => {
+      fireEvent(field, event);
+    });
+    return event.defaultPrevented;
+  }
+
+  async function repeatShortcut(field: HTMLTextAreaElement) {
+    let prevented = true;
+    for (let index = 0; index < 3; index += 1) {
+      prevented = (await pressShortcut(field, true)) && prevented;
+    }
+    await settle();
+    return prevented;
+  }
+
+  test("retries nothing when a rejected send stays during key repeat", async () => {
+    const { field, requests } = await renderShortcutChat("rejected");
+    await pressShortcut(field);
+    await settle();
+    expect(
+      screen.getByText("Message rejected (invalid_argument)"),
+    ).toBeTruthy();
+
+    expect(await repeatShortcut(field)).toBe(true);
+
+    expect(requests).toHaveLength(1);
+    expect(field.value).toBe("Explain the fix");
+    expect(
+      screen.getByText("Message rejected (invalid_argument)"),
+    ).toBeTruthy();
+  });
+
+  test("does not validate a cleared composer during key repeat after success", async () => {
+    const { field, requests } = await renderShortcutChat("accepted");
+    await pressShortcut(field);
+    await settle();
+    expect(field.value).toBe("");
+
+    expect(await repeatShortcut(field)).toBe(true);
+
+    expect(requests).toHaveLength(1);
+    expect(field.value).toBe("");
+    expect(screen.queryByText("Enter a message.")).toBeNull();
+  });
+
+  test("sends once when the reply arrives after the shortcut keys release", async () => {
+    const { field, requests, release } = await renderShortcutChat("held");
+    await pressShortcut(field);
+    expect(await repeatShortcut(field)).toBe(true);
+
+    await act(async () => {
+      fireEvent.keyUp(field, { key: "Enter", ctrlKey: true });
+      release();
+    });
+    await settle();
+
+    expect(requests).toHaveLength(1);
+    expect(field.value).toBe("");
+    expect(screen.queryByText("Enter a message.")).toBeNull();
   });
 });
 

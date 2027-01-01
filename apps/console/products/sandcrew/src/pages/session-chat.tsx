@@ -71,11 +71,13 @@ import {
   Loading,
   PageHeader,
   QueryBoundary,
+  SignInAction,
   useActionSignInNotice,
 } from "../components/ui.tsx";
 import { useCreationRequestIds } from "../creation-request.ts";
 import {
   errorCodeLabel,
+  errorMessageWithCode,
   formatTime,
   guestOsName,
   labels,
@@ -241,6 +243,9 @@ function OwnerChat({ session }: { session: Session }) {
   // chat control, such as a permission option, Stop or a tool details trigger.
   useRemovedControlFocus(pageRef);
   const composerRef = useRef<HTMLFormElement>(null);
+  // Whether the transcript follows its end, shared so an ending session keeps
+  // the reading position of a user who scrolled back in the composer.
+  const followingRef = useRef(true);
   // The unsent text of the composer. The composer unmounts when the session
   // ends, and the restart field of the ended panel starts from this text, so
   // the draft stays available to copy or to start the new session with.
@@ -257,8 +262,9 @@ function OwnerChat({ session }: { session: Session }) {
   // entry to an ended session focuses it on fine-pointer desktops. A live
   // ENDED transition keeps the focus and the scroll position of a user who
   // reads the transcript, and focuses the field only when the composer that
-  // unmounts held the focus (the browser then moves it to `body`), so keyboard
-  // users keep their place.
+  // unmounts held the focus and the reader follows the end of the transcript,
+  // so a reader who scrolled back keeps their visible passage instead of
+  // scrolling to the field.
   const enteredEnded = useState(ended)[0];
   const restartFocus = useRef<boolean>(undefined);
   if (ended && restartFocus.current === undefined) {
@@ -266,7 +272,8 @@ function OwnerChat({ session }: { session: Session }) {
     // composer: the DOM still shows the focus of the last commit.
     restartFocus.current =
       (enteredEnded && shouldAutoFocus()) ||
-      (composerRef.current?.contains(document.activeElement) ?? false);
+      (followingRef.current &&
+        (composerRef.current?.contains(document.activeElement) ?? false));
   }
   const [deleting, setDeleting] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -496,6 +503,7 @@ function OwnerChat({ session }: { session: Session }) {
           </>
         }
         composerRef={ended ? endedPanelRef : composerRef}
+        followingRef={followingRef}
         ended={ended}
         acceptedOption={(permissionRequestId) =>
           answerRetry.acceptedOption(
@@ -725,6 +733,7 @@ export function TranscriptView({
   loadError,
   onRetry,
   composerRef,
+  followingRef,
   answer,
   acceptedOption,
   pendingOption,
@@ -752,6 +761,11 @@ export function TranscriptView({
    */
   noticeKey?: string;
   composerRef?: RefObject<HTMLElement | null>;
+  /**
+   * Whether the transcript follows its end, shared with the chat page so an
+   * ended session can keep the position of a reader who scrolled back.
+   */
+  followingRef?: RefObject<boolean>;
   answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
   acceptedOption?: (permissionRequestId: string) => string | undefined;
   pendingOption?: (permissionRequestId: string) => string | undefined;
@@ -796,7 +810,8 @@ export function TranscriptView({
   // True while the end of the transcript is in view. Content that is added
   // or that grows (streamed message chunks merge into one item) scrolls the
   // view only then, so a user who scrolled away keeps their position.
-  const following = useRef(true);
+  const ownFollowing = useRef(true);
+  const following = followingRef ?? ownFollowing;
   const composerHeight = useCallback(
     () => composerRef?.current?.getBoundingClientRect().height ?? 0,
     [composerRef],
@@ -928,6 +943,11 @@ function useComposerHeight(ref: RefObject<HTMLElement | null>) {
   }, [ref]);
 }
 
+interface FailedMessage {
+  readonly text: string;
+  readonly error: unknown;
+}
+
 function Composer({
   ref,
   session,
@@ -959,6 +979,12 @@ function Composer({
   useComposerHeight(ref);
   const [text, setText] = useState("");
   const [error, setError] = useState<MessageKey>();
+  // Sends that failed after the draft changed while they were pending. Their
+  // text is no longer in the field, so each keeps its own recovery notice and
+  // retry action; editing the newer draft does not discard them.
+  const [failedMessages, setFailedMessages] = useState<
+    readonly FailedMessage[]
+  >([]);
   // The composer belongs to one mounted chat. Resolve against the whole
   // transcript because an input can start before its SendMessage reply.
   const [receiptInputIds, setReceiptInputIds] = useState<readonly string[]>([]);
@@ -1033,16 +1059,9 @@ function Composer({
   if (run.running !== running) setRun({ running, turn });
   const [cancellingTurn, setCancellingTurn] = useState<number>();
 
-  const submit = async (event?: FormEvent) => {
-    event?.preventDefault();
+  const deliver = async (message: string, fromDraft: boolean) => {
     if (!historyLoaded || send.isPending) return;
-    // Send the entered text unchanged so indentation and trailing whitespace
-    // reach the agent; only a message without non-whitespace is rejected.
-    const message = text;
-    if (message.trim() === "") {
-      setError("chat.composer.error");
-      return;
-    }
+    setError(undefined);
     const attempt = unconfirmed.current.get(message) ?? {
       clientMessageId: uuidV7(),
       since: snapshotSession(),
@@ -1066,16 +1085,47 @@ function Composer({
         return response;
       }, since);
       unconfirmed.current.delete(message);
+      setFailedMessages((current) =>
+        current.filter((failed) => failed.text !== message),
+      );
       // The textarea stays editable while the message sends; clear only the
       // submitted draft, and keep one the user entered after submitting it.
-      if (draftRevision.current === submittedRevision) {
+      if (fromDraft && draftRevision.current === submittedRevision) {
         draftRef.current = "";
-        onDraftSent({ text });
+        onDraftSent({ text: message });
         setText("");
       }
-    } catch {
-      // The composer shows the mutation error and keeps the text.
+    } catch (error) {
+      // The composer shows the mutation error and keeps the text. A failure
+      // that arrives after the draft changed belongs to the earlier message,
+      // which is no longer in the field: keep it recoverable on its own
+      // instead of showing the error as if it belonged to the newer draft.
+      if (!fromDraft || draftRevision.current !== submittedRevision) {
+        setFailedMessages((current) => [
+          ...current.filter((failed) => failed.text !== message),
+          { text: message, error },
+        ]);
+        // The recovery notice shows this error; keep the mutation error from
+        // also appearing as if it belonged to the newer draft.
+        send.reset();
+      } else {
+        setFailedMessages((current) =>
+          current.filter((failed) => failed.text !== message),
+        );
+      }
     }
+  };
+  const submit = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (!historyLoaded || send.isPending) return;
+    // Send the entered text unchanged so indentation and trailing whitespace
+    // reach the agent; only a message without non-whitespace is rejected.
+    const message = text;
+    if (message.trim() === "") {
+      setError("chat.composer.error");
+      return;
+    }
+    await deliver(message, true);
   };
   const stop = async () => {
     const stoppedTurn = turn;
@@ -1100,7 +1150,10 @@ function Composer({
       (event.metaKey || event.ctrlKey) &&
       !event.nativeEvent.isComposing
     ) {
+      // Prevent the line break for every repeated keydown, and send only on
+      // the first keydown of one press.
       event.preventDefault();
+      if (event.repeat) return;
       void submit();
     }
   };
@@ -1133,6 +1186,29 @@ function Composer({
           {showReceipt ? t("chat.composer.accepted") : null}
         </div>
       </div>
+      {failedMessages.map((failed) => (
+        <div key={failed.text} className="notice notice-error" role="alert">
+          <div className="chat-failed-message">
+            <p>{errorMessageWithCode(failed.error, t)}</p>
+            <p className="muted">{t("chat.composer.failedMessage")}</p>
+            <p className="chat-failed-message-text">{failed.text}</p>
+          </div>
+          {failed.error instanceof ConnectError &&
+          failed.error.code === Code.Unauthenticated ? (
+            <SignInAction variant={ButtonVariant.Secondary} />
+          ) : (
+            <Button
+              type="button"
+              variant={ButtonVariant.Secondary}
+              pendingAnnouncement={t("common.loading")}
+              disabled={!historyLoaded || send.isPending}
+              onClick={() => void deliver(failed.text, false)}
+            >
+              {t("chat.composer.retryFailed")}
+            </Button>
+          )}
+        </div>
+      ))}
       {send.error ? <ErrorNotice error={send.error} /> : null}
       <div className="composer-actions">
         {running ? (
@@ -1210,7 +1286,13 @@ function EndedPanel({
   const restart = useMutation(
     SessionService.method.restartSessionFromTranscript,
     {
-      onSuccess: () => invalidateServices(queryClient, SessionService),
+      onSuccess: () => {
+        // Start the cache refresh without awaiting it. Invalidating the service
+        // refetches the active reads of the old session; awaiting them keeps
+        // the restart pending and delays the returned session or the
+        // incomplete-reply notice until those reads settle.
+        void invalidateServices(queryClient, SessionService);
+      },
     },
   );
   const requestIds = useCreationRequestIds();

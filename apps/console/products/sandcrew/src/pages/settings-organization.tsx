@@ -547,12 +547,20 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
             disabled={saving}
             onValueChange={(v) => {
               if (v === null) return;
+              const next =
+                v === RetentionKind.Unlimited
+                  ? RetentionKind.Unlimited
+                  : RetentionKind.Days;
+              if (next === draft.retention) return;
+              const restoreSavedDays =
+                draft.retention === RetentionKind.Days &&
+                invalidDurations.retentionDays;
               setDraft((d) => ({
                 ...d,
-                retention:
-                  v === RetentionKind.Unlimited
-                    ? RetentionKind.Unlimited
-                    : RetentionKind.Days,
+                retention: next,
+                retentionDays: restoreSavedDays
+                  ? saved.retentionDays
+                  : d.retentionDays,
               }));
               setDurationDraftInvalid("retentionDays", false);
             }}

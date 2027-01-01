@@ -225,3 +225,105 @@ describe("phone navigation strip", () => {
     });
   }
 });
+
+describe("sidebar link focus outline", () => {
+  for (const [width, label] of [
+    [320, "Profile"],
+    [500, "Profile"],
+    [760, "Profile"],
+    [1280, "Profile"],
+    [320, "Settings"],
+  ] as const) {
+    test(`keeps the keyboard focus outline inside the sidebar scroll container at ${width} px for ${label}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await interceptAccount(browser, app.baseUrl);
+      await browser.setViewport({ width, height: 800 });
+      await app.open(ACCOUNT_PATH);
+
+      const nav = screen.getByRole("navigation", {
+        name: "Billing account sections",
+      });
+      const home = nav.getByRole("link", { name: "Home" });
+      await home.focus();
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        await browser.keyboard.press("Tab");
+        const focused = await browser.evaluate(() => {
+          const active = document.activeElement;
+          return active instanceof HTMLElement &&
+            active.closest(".dui-sidebar-groups")
+            ? (active.textContent?.trim() ?? "")
+            : null;
+        });
+        if (focused === label) break;
+      }
+      await expect(nav.getByRole("link", { name: label })).toBeFocused();
+      // Let the strip reveal finish before measuring layout.
+      await delay(800);
+
+      const geometry = await browser.evaluate(() => {
+        const active = document.activeElement;
+        if (!(active instanceof HTMLElement)) return null;
+        const style = getComputedStyle(active);
+        const outlineWidth = Number.parseFloat(style.outlineWidth);
+        const outlineOffset = Number.parseFloat(style.outlineOffset);
+        const rect = active.getBoundingClientRect();
+        const outline = {
+          left: rect.left - outlineOffset - outlineWidth,
+          right: rect.right + outlineOffset + outlineWidth,
+          top: rect.top - outlineOffset - outlineWidth,
+          bottom: rect.bottom + outlineOffset + outlineWidth,
+        };
+        let clipper = active.parentElement;
+        while (clipper) {
+          const overflow = getComputedStyle(clipper);
+          if (
+            overflow.overflowX !== "visible" ||
+            overflow.overflowY !== "visible"
+          ) {
+            break;
+          }
+          clipper = clipper.parentElement;
+        }
+        if (!clipper) return null;
+        const bounds = clipper.getBoundingClientRect();
+        const clip = {
+          left: bounds.left + clipper.clientLeft,
+          top: bounds.top + clipper.clientTop,
+          right: bounds.left + clipper.clientLeft + clipper.clientWidth,
+          bottom: bounds.top + clipper.clientTop + clipper.clientHeight,
+        };
+        return {
+          label: active.textContent?.trim() ?? "",
+          outlineStyle: style.outlineStyle,
+          outlineWidth,
+          outlineOffset,
+          outline,
+          clip,
+        };
+      });
+
+      expect(geometry).not.toBeNull();
+      expect(geometry?.label).toBe(label);
+      expect(geometry?.outlineStyle).toBe("solid");
+      expect(geometry?.outlineWidth).toBeGreaterThan(0);
+      const outline = geometry?.outline;
+      const clip = geometry?.clip;
+      // Scroll offsets and subpixel layout can round by a fraction of a pixel.
+      expect(outline?.left, "left outline edge").toBeGreaterThanOrEqual(
+        (clip?.left ?? 0) - 0.5,
+      );
+      expect(outline?.right, "right outline edge").toBeLessThanOrEqual(
+        (clip?.right ?? 0) + 0.5,
+      );
+      expect(outline?.top, "top outline edge").toBeGreaterThanOrEqual(
+        (clip?.top ?? 0) - 0.5,
+      );
+      expect(outline?.bottom, "bottom outline edge").toBeLessThanOrEqual(
+        (clip?.bottom ?? 0) + 0.5,
+      );
+    });
+  }
+});

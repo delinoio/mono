@@ -600,6 +600,15 @@ body:has(
   color: var(--gw-text-muted);
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ==========================================================================
    Sign-in Screen (.entry-shell / #entry)
    ========================================================================== */
@@ -2952,7 +2961,19 @@ strong.value {
   .seg-btn-active:focus-visible {
     outline-color: CanvasText;
   }
-  .subtab-active {
+  /* Forced colors repaint the transparent idle underline with CanvasText, so
+     every tab shows the same underline. Hide the idle underline with Canvas
+     and draw the selected one with Highlight. The base button rule
+     transitions color and border-color; when forced colors become active,
+     that transition briefly paints every tab CanvasText, so stop it here so
+     the selected cue appears at once. */
+  .subtab,
+  .subtab:hover:not(:disabled) {
+    border-bottom-color: Canvas;
+    transition: none;
+  }
+  .subtab-active,
+  .subtab-active:hover:not(:disabled) {
     border-bottom-color: Highlight;
     color: Highlight;
   }

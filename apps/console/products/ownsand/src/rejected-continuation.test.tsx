@@ -84,7 +84,7 @@ function staleTokenTransport(method: string, mock: Transport) {
 }
 
 const lastTryAgain = () =>
-  screen.getAllByRole("button", { name: "Try again" }).at(-1)!;
+  screen.getAllByRole("button", { name: /^Try again\b/ }).at(-1)!;
 
 const click = (element: HTMLElement) =>
   act(async () => {

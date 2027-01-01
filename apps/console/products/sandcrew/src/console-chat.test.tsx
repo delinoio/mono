@@ -4674,6 +4674,86 @@ describe("chat view", () => {
     );
   });
 
+  test.each([
+    ["opens the returned session", false],
+    ["shows the incomplete-reply notice", true],
+  ])(
+    "shows the restart result before a held old-session refresh settles and %s",
+    async (_, incomplete) => {
+      const restartedId = "0194c200-1111-7000-8000-000000000099";
+      const held = holdResponse();
+      let holdOldSession = false;
+      let heldReads = 0;
+      const base = withReplySession(
+        createMockTransport({ agentStepMs: 5 }),
+        "RestartSessionFromTranscript",
+        incomplete
+          ? undefined
+          : create(SessionSchema, { sessionId: restartedId }),
+      );
+      const { transport } = recording({
+        ...base,
+        async unary(method, signal, timeout, header, input, contextValues) {
+          if (
+            method.name === "GetSession" &&
+            holdOldSession &&
+            heldReads === 0
+          ) {
+            heldReads = 1;
+            await held.promise;
+          }
+          return base.unary(
+            method,
+            signal,
+            timeout,
+            header,
+            input,
+            contextValues,
+          );
+        },
+      });
+      const endedPath = `/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`;
+      renderConsole(endedPath, { transport });
+      const ended = await screen.findByRole("region", {
+        name: "Session ended",
+      });
+      expect(
+        await screen.findByText("The notes are in NOTES.md."),
+      ).toBeTruthy();
+      const field = within(ended).getByRole("textbox", {
+        name: "First message of the new session",
+      }) as HTMLTextAreaElement;
+      await type(field, "Continue");
+      const restart = within(ended).getByRole<HTMLButtonElement>("button", {
+        name: "Start new session from transcript",
+      });
+      holdOldSession = true;
+      try {
+        await click(restart);
+        await waitFor(() => expect(heldReads).toBe(1));
+        if (incomplete) {
+          const notice = await within(ended).findByText(
+            INCOMPLETE_REPLY_MESSAGE,
+          );
+          expect(notice.closest('[role="alert"]')).not.toBeNull();
+          await waitFor(() => expect(restart.disabled).toBe(false));
+          expect(field.readOnly).toBe(false);
+          expect(field.value).toBe("Continue");
+          expect(window.location.pathname).toBe(endedPath);
+        } else {
+          await waitFor(() =>
+            expect(window.location.pathname).toBe(
+              sessionPath(ACME, restartedId),
+            ),
+          );
+        }
+      } finally {
+        await act(async () => held.resolve());
+        await settle();
+      }
+    },
+  );
+
   /** Delivers an ENDED state to the open chat of the active session. */
   async function endOpenChat(base: Transport = createMockTransport()) {
     const queryClient = testQueryClient();
@@ -4836,6 +4916,43 @@ describe("chat view", () => {
     await settle(60);
     expect(restartMessage.value).toBe("Late text");
   });
+
+  for (const blurred of [false, true]) {
+    test(`keeps the reading position when a scrolled-back chat ends with the composer ${blurred ? "blurred" : "focused"}`, async () => {
+      const deliverEnded = await endOpenChat();
+      const composer = screen.getByRole("textbox", { name: "Message" });
+      composer.focus();
+      if (blurred) composer.blur();
+      else expect(document.activeElement).toBe(composer);
+      const transcript = screen.getByRole("region", { name: "Transcript" });
+      const end = transcript.lastElementChild as HTMLElement;
+      // The user wheeled back: the end marker is below the viewport.
+      end.getBoundingClientRect = () =>
+        ({ top: window.innerHeight + 1000 }) as DOMRect;
+      fireEvent.scroll(window);
+      const focused: Element[] = [];
+      const originalFocus = HTMLElement.prototype.focus;
+      HTMLElement.prototype.focus = function (...args) {
+        focused.push(this);
+        return originalFocus.apply(this, args);
+      };
+      try {
+        await deliverEnded();
+        const ended = await screen.findByRole("region", {
+          name: "Session ended",
+        });
+        const restartMessage = within(ended).getByRole("textbox", {
+          name: "First message of the new session",
+        });
+        expect(focused).not.toContain(restartMessage);
+        if (!blurred) {
+          expect(document.activeElement).toBe(transcript);
+        }
+      } finally {
+        HTMLElement.prototype.focus = originalFocus;
+      }
+    });
+  }
 
   test("keeps the transcript focus and scroll position when an open chat ends", async () => {
     const deliverEnded = await endOpenChat();

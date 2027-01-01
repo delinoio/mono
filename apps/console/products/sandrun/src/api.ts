@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { DescMethodUnary } from "@bufbuild/protobuf";
 import type { Transport } from "@connectrpc/connect";
-import { createConnectQueryKey } from "@connectrpc/connect-query";
+import {
+  createConnectQueryKey,
+  createQueryOptions,
+} from "@connectrpc/connect-query";
 import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
@@ -197,6 +200,31 @@ export async function invalidateOrganizationDevSessions(
   });
   // Invalidation reuses an in-flight fetch when there is no cached data. Cancel
   // that first read because it may return rows with the pre-rename profile name.
+  await queryClient.cancelQueries({
+    queryKey,
+    fetchStatus: "fetching",
+    predicate: (query) => query.state.data === undefined,
+  });
+  await queryClient.invalidateQueries({ queryKey });
+}
+
+/**
+ * Re-reads the device capacity of one organization after its live runner set
+ * changes. `GetCapacity` reports device allocation and delegated runners from
+ * a snapshot, so an open Overview must read it again to show new usage.
+ */
+export async function invalidateOrganizationCapacity(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+): Promise<void> {
+  const { queryKey } = createQueryOptions(
+    WorkService.method.getCapacity,
+    { organizationId },
+    { transport },
+  );
+  // Invalidation reuses an in-flight first read when there is no cached data.
+  // Cancel that read because it may hold the state from before the runner change.
   await queryClient.cancelQueries({
     queryKey,
     fetchStatus: "fetching",
