@@ -44,7 +44,7 @@ For each machine supply the following in the snapshot.
 
 ## Bounded discovery
 
-1. Once per run, resolve the team at <https://linear.app/delinoio/team/AI> and its `Todo`, `Taken`, `Done` and `Canceled` status IDs. Pass the team and status IDs into implementation briefs so workers do not re-query team metadata or entity schemas. Refresh on mismatch. Both `Todo` and `Taken` can be unstarted. Listing leaves issues in `Todo`.
+1. Once per run, resolve the team at <https://linear.app/delinoio/team/AI> and its `Todo` status ID. Pass the team ID into implementation briefs so workers do not re-query team metadata or entity schemas. Refresh on mismatch. Listing leaves issues in `Todo`. Linear status changes only through the GitHub integration; never update an issue status through Linear.
 2. Reuse unassigned summaries first. For N open issue slots, set `limit` to `min(2 * N, 20)`. Keep each page small even when the backlog is large.
    - With `linear-server` `ListIssues`, use `view: { type: "Team", facet: "all", teamId: "<resolved team ID>", includeSubTeams: false }`, `filter: { status: { $is: "Todo" }, priority: { $is: "<Urgent|High|Medium|Low|No priority>" } }`, `orderBy: "createdAt"`, `orderDirection: "ASC"`, and `select` limited to summary fields (`identifier`, `title`, `url`, `priority`, `createdAt`, `labels`, `team`, `status`). Advance past empty priorities.
    - With `list_issues`, use the resolved team key as `team`, `includeSubTeams: false`, `includeArchived: false`, the exact `Todo` ID as `state`, and one `priority` at a time in order 1, 2, 3, 4, 0. Advance past empty priorities. Request only `id`, `title`, `url`, `priority`, `createdAt`, `labels`, `teamId` and `status`. Use the returned cursor within the same filter.
@@ -124,7 +124,7 @@ For recovery, non-T3 workers or other transitions use `node "$helper" record "$r
 | `launching`, `running`, `waiting`, `ready` | `blocked` | Record uncertainty in `note`. Retain the full reservation until reconciled. Recover to `running` with verified task and thread IDs or `ready` with the reason and a known thread. |
 | `launching`, `running`, `waiting`, `ready`, `blocked`, `transfer` | `parked` | Supply `stopped: true` and evidence of termination plus the prerequisite for resuming in `note`. Retain only disk. This also cancels a pending transfer. |
 | `parked` | `transfer` | Follow the transfer procedure below. The planner reserves a new checkout on the destination. |
-| Any unfinished assignment except `retry` or `released` | `released` | Confirm no live task, unfinished work or outstanding PR. Return only this run's confirmed `Taken` claim to `Todo` and read back. Record why work stopped in `note`. |
+| Any unfinished assignment except `retry` or `released` | `released` | Confirm no live task, unfinished work or outstanding PR. Do not change the Linear status; the GitHub integration owns status transitions. Record why work stopped in `note`. |
 | `released` | `retry` | Describe the changed prerequisite in `note`. Recheck eligibility in a fresh snapshot before dispatch. |
 | `done` | `retry` | Only for [confirmed main CI recurrence](main-ci.md). Supply the new failing `runUrl`, `revision` and reproduction evidence in `note`. Replan with the same cause in a fresh snapshot. |
 | `running`, `waiting`, `ready`, `parked`, `transfer`, `blocked` | `done` | Supply `outcome` of `merged`, `already-fixed` or `canceled`. Record evidence, final revision and Linear state where relevant in `note`. Include PRs when present. |
@@ -133,7 +133,7 @@ For recovery, non-T3 workers or other transitions use `node "$helper" record "$r
 
 - Compare `status` with this run's completion notifications, Linear activity, branches and PRs. A launch without an acknowledgement may already be running. Identify the original attempt before retrying. Do not infer failure from a disconnected host.
 - A `writing` directory excludes a second writer. After a crash, verify the writer stopped and inspect `jobs.json` before removing the empty lock directory. Only the atomically renamed file is committed. Reconcile external effects separately.
-- On cancellation stop dispatching. Preserve live claims and worktrees, report their owners and evidence, and hand off unresolved work. Never reclaim another run's `Taken` issues.
+- On cancellation stop dispatching. Preserve live claims and worktrees, report their owners and evidence, and hand off unresolved work. Never work an issue another run still has an active assignment for.
 
 ## Diagnose stalled work
 
