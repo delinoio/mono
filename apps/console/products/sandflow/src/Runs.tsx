@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
+import { Code } from "@connectrpc/connect";
 import {
   createConnectQueryKey,
   useInfiniteQuery,
@@ -37,6 +38,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -535,6 +537,16 @@ function Start({
   );
 }
 
+interface StaleRun {
+  data: GetRunResponse | undefined;
+  count: number;
+}
+
+// A rejected step decision leaves the cached run stale. Keep the read marker
+// per query client and run so returning to the run keeps its action controls
+// locked until a newer read arrives.
+const staleRuns = new WeakMap<QueryClient, Map<string, StaleRun>>();
+
 function requestId() {
   const ms = Date.now().toString(16).padStart(12, "0");
   const random = crypto.randomUUID();
@@ -712,18 +724,19 @@ export function Timeline({
         !visible || terminal(query.state.data?.run?.status) ? false : 2500,
     },
   );
-  const cancelRun = useCallback(
+  const runKey = useMemo(
     () =>
-      client.cancelQueries({
-        queryKey: createConnectQueryKey({
-          schema: methods.getRun,
-          input: { runId },
-          cardinality: "finite",
-          transport,
-        }),
-        exact: true,
+      createConnectQueryKey({
+        schema: methods.getRun,
+        input: { runId },
+        cardinality: "finite",
+        transport,
       }),
-    [client, transport, runId],
+    [runId, transport],
+  );
+  const cancelRun = useCallback(
+    () => client.cancelQueries({ queryKey: runKey, exact: true }),
+    [client, runKey],
   );
   useResume(visible, query.refetch, cancelRun);
   // Keep a pending action locked when the run unmounts during another
@@ -739,17 +752,44 @@ export function Timeline({
       await client.cancelQueries();
       if (run)
         client.setQueryData<GetRunResponse>(
-          createConnectQueryKey({
-            schema: methods.getRun,
-            input: { runId },
-            cardinality: "finite",
-            transport,
-          }),
+          runKey,
           (data) => data && { ...data, run },
         );
       await client.invalidateQueries();
     },
+    onError: (error) => {
+      if (error.code !== Code.FailedPrecondition) return;
+      // A step-state conflict means the cached run is stale. Read the run
+      // again, and keep the action controls locked until that read succeeds.
+      const state = client.getQueryState(runKey);
+      let runs = staleRuns.get(client);
+      if (!runs) {
+        runs = new Map();
+        staleRuns.set(client, runs);
+      }
+      runs.set(runId, {
+        data: query.data,
+        count: state?.dataUpdateCount ?? 0,
+      });
+      void (async () => {
+        await client.cancelQueries({ queryKey: runKey, exact: true });
+        await client.invalidateQueries({
+          queryKey: runKey,
+          exact: true,
+          refetchType: "all",
+        });
+      })();
+    },
   });
+  const staleMarker = staleRuns.get(client)?.get(runId);
+  const stale =
+    staleMarker !== undefined &&
+    query.data === staleMarker.data &&
+    (client.getQueryState(runKey)?.dataUpdateCount ?? 0) <= staleMarker.count;
+  useEffect(() => {
+    if (staleMarker === undefined || stale) return;
+    staleRuns.get(client)?.delete(runId);
+  }, [client, runId, stale, staleMarker]);
   const stepSummaries = useRef(new Map<string, HTMLElement>());
   const registerSummary = useCallback(
     (stepId: string, summary: HTMLElement | null) => {
@@ -765,7 +805,7 @@ export function Timeline({
   } | null>(null);
   const actionErrorArea = useRef<HTMLDivElement>(null);
   const revealedActionError = useRef<Error>(null);
-  const pending = action.isPending || sharedPending;
+  const pending = action.isPending || sharedPending || stale;
   // A pending action disables its control, so the browser drops focus to the
   // body. On failure, return focus to that control; when a successful action
   // removes its controls, move focus to the completed step summary. A failed
@@ -816,7 +856,10 @@ export function Timeline({
       <Problem error={query.error} />
     );
   const send: Send = (actionType, stepId, valueJson, trigger) => {
-    if (client.isMutating({ mutationKey: pendingKey, exact: true }) === 0) {
+    if (
+      !pending &&
+      client.isMutating({ mutationKey: pendingKey, exact: true }) === 0
+    ) {
       actionFocus.current = stepId
         ? { stepId, trigger: trigger ?? null }
         : null;

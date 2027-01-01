@@ -7433,6 +7433,82 @@ test("shows a failed approval while the run refresh is still failing", async () 
   );
 });
 
+test("refreshes a rejected step decision before accepting another intervention", async () => {
+  const actions: InterveneRequest[] = [];
+  let reads = 0;
+  let release: (() => void) | undefined;
+  mount(<Timeline runId="run" />, {
+    getRun: async () => {
+      reads += 1;
+      if (reads === 1)
+        return {
+          run: {
+            runId: "run",
+            status: Status.WAITING,
+            steps: [
+              {
+                stepId: "gate",
+                kind: Kind.APPROVAL,
+                name: "Gate",
+                status: Status.WAITING,
+              },
+            ],
+          },
+        };
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return {
+        run: {
+          runId: "run",
+          status: Status.SUCCEEDED,
+          steps: [
+            {
+              stepId: "gate",
+              kind: Kind.APPROVAL,
+              name: "Gate",
+              status: Status.SUCCEEDED,
+            },
+          ],
+        },
+      };
+    },
+    intervene: (request) => {
+      actions.push(request);
+      throw new ConnectError(
+        "operation does not match the current step",
+        Code.FailedPrecondition,
+      );
+    },
+  });
+  const approve = await screen.findByRole("button", {
+    name: /^Approve 1 Gate Approval Waiting$/,
+  });
+  fireEvent.click(approve);
+  await waitFor(() => expect(actions).toHaveLength(1));
+  await waitFor(() => expect(reads).toBe(2));
+  await waitFor(() =>
+    expect(
+      screen.getByText(/does not match the current step/).getAttribute("role"),
+    ).toBe("alert"),
+  );
+  const reject = screen.getByRole("button", {
+    name: /^Reject 1 Gate Approval Waiting$/,
+  }) as HTMLButtonElement;
+  expect(reject.disabled).toBe(true);
+  fireEvent.click(reject);
+  await act(async () => {});
+  expect(actions).toHaveLength(1);
+  release?.();
+  await screen.findByRole("article", {
+    name: /^1 Gate Approval Succeeded$/,
+  });
+  expect(
+    screen.queryByRole("button", { name: /^Reject 1 Gate Approval Waiting$/ }),
+  ).toBeNull();
+  expect(actions).toHaveLength(1);
+});
+
 test("requires a new trigger choice when the selected event disappears", async () => {
   let workflow = {
     ...savedWorkflow("one", "Check"),
