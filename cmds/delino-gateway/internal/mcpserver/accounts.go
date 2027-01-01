@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -363,7 +364,7 @@ func (s *Server) registerAccountsManage() {
 			if err != nil {
 				return nil, gated[removedAccount]{}, err
 			}
-			p := preview{Summary: "Remove the account " + account.Name + " from the gateway?", Details: []string{"Its key is deleted from the gateway.", "Pools: " + cmp.Or(strings.Join(account.Pools, ", "), "none")}}
+			p := preview{Summary: "Remove the account " + account.Name + " from the gateway?", Details: []string{"Its key is deleted from the gateway.", "Pools: " + cmp.Or(quoted(account.Pools), "none")}}
 			p.Details = append(p.Details, aliasEffects(account)...)
 			if !account.Mine {
 				p.Details = append(p.Details, "This account belongs to another person.")
@@ -383,6 +384,16 @@ func (s *Server) registerAccountsManage() {
 		})
 }
 
+// quoted lists names so that one name never reads as two. A name can contain a
+// comma.
+func quoted(names []string) string {
+	out := make([]string, len(names))
+	for i, name := range names {
+		out[i] = strconv.Quote(name)
+	}
+	return strings.Join(out, ", ")
+}
+
 // aliasEffects tells the person which aliases stop working with the removal.
 func aliasEffects(r connect.Removal) []string {
 	if r.AliasesUnknown {
@@ -390,19 +401,19 @@ func aliasEffects(r connect.Removal) []string {
 	}
 	var out []string
 	if len(r.Deleted) > 0 {
-		out = append(out, "Aliases that are deleted, so requests for them fail: "+strings.Join(r.Deleted, ", "))
+		out = append(out, "Aliases that are deleted, so requests for them fail: "+quoted(r.Deleted))
 	}
 	if r.DefaultAlias != "" {
-		out = append(out, "The default alias "+r.DefaultAlias+" is cleared, so requests that name no model fail.")
+		out = append(out, "The default alias "+strconv.Quote(r.DefaultAlias)+" is cleared, so requests that name no model fail.")
 	}
 	if r.ShadowAlias != "" {
-		out = append(out, "The shadow alias "+r.ShadowAlias+" is cleared, so shadow sampling stops.")
+		out = append(out, "The shadow alias "+strconv.Quote(r.ShadowAlias)+" is cleared, so shadow sampling stops.")
 	}
 	if r.SettingsUnknown {
 		out = append(out, "You cannot read the settings, so this preview does not show whether the removal clears the default or shadow alias.")
 	}
 	if len(r.Kept) > 0 {
-		out = append(out, "Aliases that are kept but lose this account, and serve only while another route or pool account can: "+strings.Join(r.Kept, ", "))
+		out = append(out, "Aliases that are kept but lose this account, and serve only while another route or pool account can: "+quoted(r.Kept))
 	}
 	return out
 }

@@ -237,7 +237,7 @@ func TestApprovalByDialog(t *testing.T) {
 				t.Fatalf("%s %+v: %+v", protocol, tc.answer, g)
 			}
 		}
-		if len(f.asked) != 4 || !strings.Contains(f.asked[0], "serve only while another route or pool account can: coding") {
+		if len(f.asked) != 4 || !strings.Contains(f.asked[0], `serve only while another route or pool account can: "coding"`) {
 			t.Fatalf("%q", f.asked)
 		}
 	}
@@ -305,8 +305,8 @@ func TestRemoveAccountNamesAliasEffects(t *testing.T) {
 	const (
 		deleted  = "Aliases that are deleted, so requests for them fail: "
 		kept     = "serve only while another route or pool account can: "
-		byDef    = "The default alias coding is cleared"
-		byShadow = "The shadow alias coding is cleared"
+		byDef    = `The default alias "coding" is cleared`
+		byShadow = `The shadow alias "coding" is cleared`
 	)
 	direct := func(keys ...string) []object {
 		routes := []object{}
@@ -345,7 +345,7 @@ func TestRemoveAccountNamesAliasEffects(t *testing.T) {
 	}
 
 	g := remove("")
-	shown(g, deleted+"coding\n", byDef, byShadow, kept+"team")
+	shown(g, deleted+`"coding"`+"\n", byDef, byShadow, kept+`"team"`)
 
 	// Another default alias changes what the person decided about.
 	f.g.set("config.get", object{"DefaultAlias": "team"})
@@ -357,19 +357,19 @@ func TestRemoveAccountNamesAliasEffects(t *testing.T) {
 	// A second route keeps the alias.
 	f.g.set("alias.list", aliases(direct("go-1", "go-2")))
 	g = remove(g.Confirmation)
-	shown(g, kept+"coding, team")
+	shown(g, kept+`"coding", "team"`)
 	if g.Status != statusChanged || strings.Contains(g.Preview.text(), deleted) {
 		t.Fatalf("%+v", g.Preview)
 	}
 
 	// Two direct routes to the same account do not.
 	f.g.set("alias.list", aliases(direct("go-1", "go-1")))
-	shown(remove(""), deleted+"coding\n")
+	shown(remove(""), deleted+`"coding"`+"\n")
 
 	// The preview says what it cannot read.
 	delete(f.g.answers, "config.get")
 	g = remove("")
-	shown(g, deleted+"coding\n", "You cannot read the settings")
+	shown(g, deleted+`"coding"`+"\n", "You cannot read the settings")
 	delete(f.g.answers, "alias.list")
 	g = remove(g.Confirmation)
 	shown(g, "You cannot list the aliases")
@@ -381,6 +381,24 @@ func TestRemoveAccountNamesAliasEffects(t *testing.T) {
 	f.g.set("alias.list", []object{})
 	if text := remove("").Preview.text(); strings.Contains(strings.ToLower(text), "alias") {
 		t.Errorf("%q", text)
+	}
+}
+
+// An alias name can contain a comma.
+func TestRemoveAccountQuotesNames(t *testing.T) {
+	t.Parallel()
+	direct := []object{{"Key": "go-1"}}
+	for want, aliases := range map[string][]object{
+		`: "coding, team"`:   {{"Name": "coding, team", "Routes": direct}},
+		`: "coding", "team"`: {{"Name": "coding", "Routes": direct}, {"Name": "team", "Routes": direct}},
+	} {
+		f := start(t, Manage, nil, "", nil)
+		f.g.set("alias.list", aliases)
+		var g gate
+		f.decode("remove_account", object{"name": "go-1"}, &g)
+		if g.Preview == nil || !strings.Contains(g.Preview.text(), want) {
+			t.Errorf("no %q in %+v", want, g.Preview)
+		}
 	}
 }
 
