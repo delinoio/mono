@@ -241,6 +241,7 @@
   "newSession.noSecrets": "セッションシークレットがありません。",
   "newSession.addSecret": "個人設定でシークレットを追加",
   "newSession.start": "セッションを開始",
+  "newSession.starting": "セッションを開始中…",
   "newSession.noProfile.title": "利用できるランナープロファイルがありません",
   "newSession.noProfile.manager": "組織設定で、SandCrew セッションでのランナープロファイルの使用を許可してください。",
   "newSession.noProfile.goToSettings": "組織設定を開く",

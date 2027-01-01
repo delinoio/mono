@@ -686,7 +686,9 @@ test.each([
     enter(messages.goal, "Check the branch");
     enter(messages.profile, "linux");
     enter(messages.eventName, eventName);
-    const input = screen.getByLabelText(messages.eventName) as HTMLInputElement;
+    const input = screen.getByLabelText(
+      messages.eventName,
+    ) as HTMLTextAreaElement;
     // The field keeps what the owner typed instead of truncating it.
     expect(input.value).toBe(eventName);
     fireEvent.click(screen.getByRole("button", { name: messages.save }));
@@ -726,13 +728,63 @@ test("trims surrounding spaces from an event name before saving", async () => {
   enter(messages.profile, "linux");
   enter(messages.eventName, "  release  ");
 
-  const input = screen.getByLabelText(messages.eventName) as HTMLInputElement;
+  const input = screen.getByLabelText(
+    messages.eventName,
+  ) as HTMLTextAreaElement;
   expect(input.value).toBe("  release  ");
   fireEvent.click(screen.getByRole("button", { name: messages.save }));
 
   await screen.findByText(/not saved/);
   expect(events).toEqual(["release"]);
   expect(input.value).toBe("  release  ");
+});
+
+test("preserves an embedded line break when editing a saved event name", async () => {
+  const eventNames: string[] = [];
+  const saved = {
+    ...savedWorkflow("one", "Before after"),
+    eventName: "before\nafter",
+  };
+  let reject = true;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [saved] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      eventNames.push(workflow.eventName);
+      if (reject) {
+        reject = false;
+        throw new ConnectError("invalid workflow text", Code.InvalidArgument);
+      }
+      return {
+        workflow: create(WorkflowSchema, {
+          ...workflow,
+          revision: workflow.revision + 1,
+        }),
+      };
+    },
+  });
+  await screen.findByRole("heading", { name: "Before after" });
+  tab(messages.edit);
+  const eventName = screen.getByLabelText(
+    messages.eventName,
+  ) as HTMLTextAreaElement;
+  expect(eventName.value).toBe("before\nafter");
+
+  enter(messages.interval, "120");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await screen.findByText(/invalid workflow text/);
+  expect(eventNames).toEqual(["before\nafter"]);
+
+  fireEvent.change(eventName, { target: { value: `${eventName.value}x` } });
+  expect(eventName.value).toBe("before\nafterx");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() =>
+    expect(eventNames).toEqual(["before\nafter", "before\nafterx"]),
+  );
 });
 
 test.each([
@@ -5926,6 +5978,49 @@ test("suppresses autoFocus on compact or coarse-pointer viewports in Editor and 
   });
   const markdownInput = await screen.findByLabelText("Markdown");
   expect(document.activeElement).not.toBe(markdownInput);
+});
+
+test("keeps the focused memory search visible when the loaded editor appears on a compact screen", async () => {
+  stubMatchMedia((query) => query.includes("max-width: 760px"));
+  const scrolled: { target: Element; options?: ScrollIntoViewOptions }[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (
+    options?: ScrollIntoViewOptions,
+  ) {
+    scrolled.push({ target: this, options });
+  };
+  let release: (() => void) | undefined;
+  let requested = false;
+  try {
+    mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+      listMemory: async () => {
+        requested = true;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return { memories: [{ revision: 1, markdown: "Loaded notes" }] };
+      },
+    });
+    const search = screen.getByLabelText(messages.search) as HTMLInputElement;
+    expect(screen.queryByLabelText("Markdown")).toBeNull();
+    await waitFor(() => expect(requested).toBe(true));
+    search.focus();
+    fireEvent.change(search, { target: { value: "first" } });
+    expect(document.activeElement).toBe(search);
+    expect(scrolled).toEqual([]);
+
+    await act(async () => release?.());
+
+    expect(await screen.findByLabelText("Markdown")).toBeTruthy();
+    expect(document.activeElement).toBe(search);
+    expect(search.value).toBe("first");
+    expect(scrolled).toContainEqual({
+      target: search,
+      options: { block: "nearest" },
+    });
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
 });
 
 test("associates run and memory validation messages with their invalid fields", async () => {

@@ -265,6 +265,7 @@ export function AliasRouteBuilder({
   initial,
   aliases,
   pending,
+  blocked,
   statusFeedback,
   validationField,
   onCancel,
@@ -274,6 +275,7 @@ export function AliasRouteBuilder({
   // The aliases the page lists. Unknown when the page does not list them.
   aliases?: readonly Values[];
   pending: boolean;
+  blocked?: boolean;
   statusFeedback: React.ReactNode;
   validationField?: string;
   onCancel: () => void;
@@ -431,7 +433,7 @@ export function AliasRouteBuilder({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || aliasChanged) return;
+    if (pending || blocked || aliasChanged) return;
     setLocalError(null);
     const trimmedName = name.trim();
     if (!trimmedName) {
@@ -939,7 +941,10 @@ export function AliasRouteBuilder({
         >
           {t("common.cancel")}
         </button>
-        <button className="primary" disabled={pending || aliasChanged}>
+        <button
+          className="primary"
+          disabled={pending || blocked || aliasChanged}
+        >
           {confirmsReplacement
             ? t("aliasForm.replaceAlias")
             : t("common.bindAlias")}

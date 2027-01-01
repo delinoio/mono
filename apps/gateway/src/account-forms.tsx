@@ -24,6 +24,7 @@ import { execute, friendly, type Session, type Values } from "./operations";
 interface FormProps {
   initial?: Record<string, string>;
   pending: boolean;
+  blocked?: boolean;
   statusFeedback: ReactNode;
   onCancel: () => void;
   onSubmitParams: (params: Values) => void;
@@ -82,6 +83,7 @@ export function ConnectAccountForm({
   session,
   initial,
   pending,
+  blocked,
   statusFeedback,
   onCancel,
   onSubmitParams,
@@ -115,7 +117,7 @@ export function ConnectAccountForm({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || blocked) return;
     setLocalError("");
     const form = event.currentTarget;
     const value = (name: string) => {
@@ -325,7 +327,7 @@ export function ConnectAccountForm({
         >
           {t("common.cancel")}
         </button>
-        <button className="primary" disabled={pending}>
+        <button className="primary" disabled={pending || blocked}>
           {reconnect ? t("common.reconnect") : t("accounts.connectAccount")}
         </button>
       </div>
@@ -337,6 +339,7 @@ export function ConnectAccountForm({
 export function PoolForm({
   initial,
   pending,
+  blocked,
   statusFeedback,
   onCancel,
   onSubmitParams,
@@ -395,7 +398,7 @@ export function PoolForm({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || selectedCount > maxPoolMembers) return;
+    if (pending || blocked || selectedCount > maxPoolMembers) return;
     const Members: PoolMember[] = choices
       .filter((choice) => choice.selected)
       .map(({ Key, Tier }) => ({ Key, Tier: Number(Tier) }));
@@ -532,7 +535,7 @@ export function PoolForm({
         </button>
         <button
           className="primary"
-          disabled={pending || selectedCount > maxPoolMembers}
+          disabled={pending || blocked || selectedCount > maxPoolMembers}
         >
           {t("accounts.savePool")}
         </button>

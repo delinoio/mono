@@ -3,6 +3,7 @@ import type { MessageInitShape } from "@bufbuild/protobuf";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import {
   Kind,
+  MemorySchema,
   Mode,
   RunSchema,
   Status,
@@ -20,6 +21,9 @@ export const RUN_PICKER_IDS = [
 ] as const;
 
 export const EVENT_SPACING_KEY = "sandflow-e2e-event-spacing";
+export const MEMORY_KEY = "sandflow-e2e-memory";
+export const MEMORY_DOCUMENT =
+  "Current notes from the loaded document.\nKeep the revision history concise.";
 export const EVENT_SPACING_WORKFLOWS = [
   {
     workflowId: "0193a000-0000-7000-8000-000000003001",
@@ -131,4 +135,14 @@ export function eventSpacingFixture(): MessageInitShape<
     mode: Mode.GOAL,
     organizationId: ACME,
   }));
+}
+
+export function memoryFixture(): MessageInitShape<typeof MemorySchema>[] {
+  return [
+    {
+      revision: 1,
+      markdown: MEMORY_DOCUMENT,
+      createdAt: timestampFromMs(1_700_000_000_000),
+    },
+  ];
 }

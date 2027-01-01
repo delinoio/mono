@@ -241,6 +241,7 @@
   "newSession.noSecrets": "Vous n’avez aucun secret de session.",
   "newSession.addSecret": "En ajouter un dans vos paramètres",
   "newSession.start": "Démarrer la session",
+  "newSession.starting": "Démarrage de la session…",
   "newSession.noProfile.title": "Aucun profil d’exécuteur disponible",
   "newSession.noProfile.manager": "Autorisez un profil d’exécuteur pour les sessions SandCrew dans les paramètres de l’organisation.",
   "newSession.noProfile.goToSettings": "Accéder aux paramètres de l’organisation",
