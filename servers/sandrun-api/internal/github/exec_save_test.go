@@ -4,6 +4,7 @@ package github_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -129,6 +130,93 @@ func TestRunnerExecIDSaveRetry(t *testing.T) {
 			t.Fatalf("runner program launches = %d, registrations = %d, want 1 and 1", s.launches.Load(), s.gh.Calls("generate_jitconfig"))
 		}
 		t.Log("The first holder stopped after the BUSY webhook while the ID save was blocked. The successor attached to the reserved exec, and the sandbox ended after the exit with one launch.")
+	})
+}
+
+// A successor that finds a busy runner still holding its pending reservation
+// retires the runner when OwnSand confirms the pending exec is unavailable.
+// A start that another driver already saved stays followed.
+func TestRunnerBusyPendingExec(t *testing.T) {
+	t.Parallel()
+	t.Run("confirmed unavailable", func(t *testing.T) {
+		t.Parallel()
+		s := newExecSaveScenario(t)
+		s.progress(t)
+		s.env.Stop()
+		s.attached = make(chan string, 2)
+		s.os.SetExec(func(context.Context, string, ownsand.ExecParams) (*ownsand.ExecResult, error) {
+			t.Error("the successor started a runner program")
+			return nil, errors.New("unexpected runner program start")
+		}, func(_ context.Context, _ string, execID string, _ ownsand.AttachParams) (*ownsand.ExecResult, error) {
+			select {
+			case s.attached <- execID:
+			default:
+			}
+			return nil, connect.NewWireError(connect.CodeNotFound, errors.New("exec not found"))
+		})
+		s.restart(t)
+		s.assertAttached(t, s.execID)
+		eventually(t, "the busy runner retired with start failed and its sandbox cleaned up", func() bool {
+			r := s.runner(t, s.runnerID)
+			return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_FAILED &&
+				r.GetEndReason() == sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED &&
+				s.storedID(t) == "" && s.pendingID(t) == "" && s.os.Active(s.osOrg) == 0
+		})
+		if req := s.requestOfJob(t, 1); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING {
+			t.Fatalf("request after the runner retired = %v, want RUNNING", req)
+		}
+		if s.launches.Load() != 1 || s.gh.Calls("generate_jitconfig") != 1 {
+			t.Fatalf("runner program launches = %d, registrations = %d, want 1 and 1",
+				s.launches.Load(), s.gh.Calls("generate_jitconfig"))
+		}
+		if _, ok := s.gh.RunnerByName(s.runnerName); ok {
+			t.Fatal("the retired runner kept its GitHub registration")
+		}
+		s.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, s.runnerName))
+		if req := s.requestOfJob(t, 1); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_ENDED ||
+			req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED {
+			t.Fatalf("request after the completed event = %v", req)
+		}
+		t.Log("The unavailable pending exec retired the busy runner and cleaned up its sandbox while the started job kept its outcome.")
+	})
+	t.Run("saved start keeps following", func(t *testing.T) {
+		t.Parallel()
+		s := newExecSaveScenario(t)
+		s.progress(t)
+		s.env.Stop()
+		var attaches atomic.Int32
+		s.os.SetExec(func(context.Context, string, ownsand.ExecParams) (*ownsand.ExecResult, error) {
+			t.Error("the successor started a runner program")
+			return nil, errors.New("unexpected runner program start")
+		}, func(ctx context.Context, _ string, execID string, _ ownsand.AttachParams) (*ownsand.ExecResult, error) {
+			if execID != s.execID {
+				t.Errorf("AttachExec ID = %s, want %s", execID, s.execID)
+			}
+			if attaches.Add(1) == 1 {
+				// Another driver commits the start while this attach is in flight.
+				if _, err := s.env.DB.Pool.Exec(ctx, `UPDATE runners SET program_exec_id = $2, pending_program_exec_id = NULL
+					WHERE runner_id = $1`, s.runnerID, execID); err != nil {
+					t.Errorf("store the start outcome: %v", err)
+				}
+				return nil, connect.NewWireError(connect.CodeNotFound, errors.New("exec not found"))
+			}
+			code := int64(0)
+			return &ownsand.ExecResult{ExecID: execID, Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
+		})
+		s.restart(t)
+		eventually(t, "the busy runner followed the saved exec and retired on its exit", func() bool {
+			r := s.runner(t, s.runnerID)
+			return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED &&
+				r.GetEndReason() == sandrunv1.RunnerEndReason_RUNNER_END_REASON_WORK_DONE &&
+				s.storedID(t) == s.execID && s.pendingID(t) == "" && s.os.Active(s.osOrg) == 0
+		})
+		if req := s.requestOfJob(t, 1); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING {
+			t.Fatalf("request after the followed exec exited = %v, want RUNNING", req)
+		}
+		if attaches.Load() < 2 {
+			t.Fatalf("AttachExec calls = %d, want the unavailable pending attach and a saved exec attach", attaches.Load())
+		}
+		t.Log("The unavailable pending attach left the start that another driver saved, and the follower kept that exec.")
 	})
 }
 
@@ -430,6 +518,16 @@ func (s *execSaveScenario) blockSave(t *testing.T) {
 		EXECUTE FUNCTION block_exec_save();`, s.runnerID, s.execID)); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// restart runs a replica of the SandRun instance with the shared OwnSand fake.
+func (s *execSaveScenario) restart(t *testing.T) {
+	t.Helper()
+	l := &layers.Layers{}
+	opts := layers.Options{OwnSand: s.os, GitHub: s.githubOptions(s.env.Clock.Now)}
+	s.env = s.env.NewReplica(t, testenv.WithLayerOptions(opts, l))
+	s.l = l
+	s.gh.Target, s.gh.TargetClient = s.env.Server.URL+"/webhooks/github", s.env.Server.Client()
 }
 
 func (s *execSaveScenario) unblockSave(t *testing.T) {

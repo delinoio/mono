@@ -45,7 +45,11 @@ func (e *Engine) recordStartFailure(ctx context.Context, runner *Runner, cause, 
 			return err
 		}
 		if failedExecID == "" {
-			if (cur.State != runCreating && cur.State != runPrep && cur.State != runWarm) ||
+			// A busy runner whose pending exec is unavailable retires through
+			// this path. A saved exec or another cause leaves its outcome to
+			// the program exit path.
+			busyPendingExec := cause == programExecUnavailableCause && cur.State == runBusy && cur.pendingProgramExecID != ""
+			if (cur.State != runCreating && cur.State != runPrep && cur.State != runWarm && !busyPendingExec) ||
 				!sameProgramStart(cur, runner) || cur.ProgramExecID != "" {
 				return nil
 			}

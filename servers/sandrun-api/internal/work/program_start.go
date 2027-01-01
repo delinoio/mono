@@ -76,6 +76,8 @@ func programStartUncertain(err error) bool {
 	return errors.As(err, &dataPath) || errors.Is(err, ErrStartUnconfirmed) || errors.Is(err, context.DeadlineExceeded)
 }
 
+const programExecUnavailableCause = "program_exec_unavailable"
+
 func programExecUnavailable(result *ownsand.ExecResult, err error) bool {
 	if result != nil && result.Kind == ownsand.ExecResultSandboxEnded {
 		return true
