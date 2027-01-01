@@ -4,6 +4,7 @@ package guard
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,29 @@ import (
 var email = Policy{Rules: []Rule{{ID: "email", Pattern: `[\w.]+@[\w.]+\.[a-z]+`, Action: Mask}}}
 var block = Policy{Rules: []Rule{{ID: "secret", Pattern: "restricted", Action: Block}}}
 var denied = Policy{DenyNames: []string{"erase"}}
+
+func TestRequestInspectionCancellation(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	g, err := compile([]Policy{block})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.ctx = ctx
+	views := func(yield func(view) bool) {
+		if yield(view{text: "hello"}) {
+			cancel()
+			yield(view{text: "restricted"})
+		}
+	}
+	if _, _, err := g.redact("hello", false, views); !errors.Is(err, context.Canceled) || len(g.events) != 0 {
+		t.Fatalf("inspection after cancellation returned %v with events %v", err, g.events)
+	}
+	if body, events, err := RequestContext(ctx, []byte(`{"input":"hello"}`), block); body != nil || len(events) != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled request returned %q, %v, %v", body, events, err)
+	}
+}
 
 func TestValidation(t *testing.T) {
 	t.Parallel()
