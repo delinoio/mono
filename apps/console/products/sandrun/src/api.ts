@@ -7,6 +7,7 @@ import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import type { Query, QueryClient } from "@tanstack/react-query";
 import {
+  captureQueryFailure,
   createQueryClient,
   invalidateServices,
   QUERY_STALE_TIME_MS,
@@ -19,31 +20,6 @@ export const PAGE_SIZE = 50;
 
 /** The largest page that the control plane returns. */
 export const MAX_PAGE_SIZE = 200;
-
-/** The settled error state of an Audit query, with its fetch metadata. */
-type QueryFailure = Pick<
-  Query["state"],
-  | "status"
-  | "error"
-  | "errorUpdatedAt"
-  | "errorUpdateCount"
-  | "fetchFailureCount"
-  | "fetchFailureReason"
-  | "fetchMeta"
->;
-
-function captureQueryFailure(query: Query): QueryFailure {
-  const { state } = query;
-  return {
-    status: state.status,
-    error: state.error,
-    errorUpdatedAt: state.errorUpdatedAt,
-    errorUpdateCount: state.errorUpdateCount,
-    fetchFailureCount: state.fetchFailureCount,
-    fetchFailureReason: state.fetchFailureReason,
-    fetchMeta: state.fetchMeta,
-  };
-}
 
 /** Whether an Audit query's last "Show more" failed and the query is idle. */
 function hasFailedAuditContinuation(query: Query): boolean {

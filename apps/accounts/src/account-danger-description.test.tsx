@@ -11,6 +11,8 @@ import {
 import { renderApp } from "./testing/render.tsx";
 
 const BILLING_HINT = "Resolve the billing ownership blocker above to continue.";
+const BILLING_PLURAL_HINT =
+  "Resolve each billing ownership blocker above to continue.";
 const PERSONAL_HINT = "Unlink your personal organization to continue.";
 const TEAM_HINT = "Resolve the team ownership blocker above to continue.";
 
@@ -67,7 +69,7 @@ describe("account danger zone deletion blocker description", () => {
     renderApp("/account/danger", { api });
 
     await screen.findByText("2 blockers");
-    await expectBlockedAction(BILLING_HINT);
+    await expectBlockedAction(BILLING_PLURAL_HINT);
 
     const [extraAccountId] = [...api.accounts.keys()].filter(
       (id) => id !== ACCOUNT_ID,
@@ -94,6 +96,7 @@ describe("account danger zone deletion blocker description", () => {
       expect(button.disabled).toBe(false);
       expect(button.getAttribute("aria-describedby")).toBeNull();
     });
+    expect(screen.queryByText(BILLING_PLURAL_HINT)).toBeNull();
     expect(screen.queryByText(BILLING_HINT)).toBeNull();
     expect(screen.queryByText(PERSONAL_HINT)).toBeNull();
     expect(screen.queryByText(TEAM_HINT)).toBeNull();
