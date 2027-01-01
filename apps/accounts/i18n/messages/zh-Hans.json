@@ -510,6 +510,8 @@
   "billing.credits.other": "{count} 点额度",
   "topUp.payment": "税前付款金额：{price}。",
   "products.slug": "组织标识符",
+  "products.slugDescription": "请使用目录标识符：3 至 63 个小写字母、数字或连字符，且必须以字母或数字开头和结尾。",
+  "products.slugInvalid": "请输入有效的目录标识符：3 至 63 个小写字母、数字或连字符，且必须以字母或数字开头和结尾。",
   "products.help": "只有组织所有者才能将此结算账户关联到组织。关联一次后，组织使用 OwnSand、SandRun、SandFlow 和 Gateway Cloud 的费用都将从此账户的额度中扣除。",
   "products.link": "关联服务",
   "products.unlink": "取消关联服务",

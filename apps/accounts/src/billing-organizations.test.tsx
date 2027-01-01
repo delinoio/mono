@@ -24,6 +24,7 @@ import {
   ADMIN,
   addBillingAccounts,
   createFakeApi,
+  type FakeApi,
   OWNER,
   VIEWER,
 } from "./testing/fake-api.ts";
@@ -31,6 +32,42 @@ import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
 setupBillingTest();
+
+/**
+ * Intercepts `SetProductBilling` like the directory-backed server: only
+ * `acme-labs` exists, overlong slugs are `invalid_argument`, and every other
+ * syntactically valid slug is `not_found`.
+ */
+function interceptProductBilling(api: FakeApi) {
+  const sent: Array<{
+    organizationSlug: string;
+    action: ProductBillingAction;
+  }> = [];
+  const unary = api.transport.unary.bind(api.transport);
+  api.transport.unary = async (method, ...args) => {
+    if (method.name === "SetProductBilling") {
+      const request = args[3] as {
+        organizationSlug: string;
+        action: ProductBillingAction;
+      };
+      sent.push({
+        organizationSlug: request.organizationSlug,
+        action: request.action,
+      });
+      if (request.organizationSlug.length > 63) {
+        throw new ConnectError(
+          "organization slug required",
+          Code.InvalidArgument,
+        );
+      }
+      if (request.organizationSlug !== "acme-labs") {
+        throw new ConnectError("organization not found", Code.NotFound);
+      }
+    }
+    return unary(method, ...args);
+  };
+  return sent;
+}
 
 describe("organizations", () => {
   test("explains the shared payer before linking the organization", async () => {
@@ -127,6 +164,96 @@ describe("organizations", () => {
       expectUpdatedList();
     },
   );
+
+  test("explains the directory slug and rejects malformed values before sending a product billing change", async () => {
+    const api = createFakeApi();
+    const sent = interceptProductBilling(api);
+    await renderAccount(ADMIN, { api });
+    await openTab("Organizations");
+    const slug = await screen.findByRole("textbox", {
+      name: "Organization slug",
+      description:
+        /3 to 63 lowercase letters, numbers, or hyphens, starting and ending with a letter or number/,
+    });
+    const link = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Link services",
+    });
+    const unlink = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Unlink services",
+    });
+    const invalidSlug =
+      "Enter a valid directory slug: 3 to 63 lowercase letters, numbers, or hyphens, starting and ending with a letter or number.";
+
+    await type(slug, "   ");
+    expect(link.disabled).toBe(true);
+    expect(unlink.disabled).toBe(true);
+    expect(slug.getAttribute("aria-invalid")).not.toBe("true");
+
+    for (const value of [
+      "ab",
+      "bad_slug",
+      "Upper Name",
+      "-leading",
+      "a".repeat(64),
+      "\u0085",
+    ]) {
+      await type(slug, value);
+      expect(link.disabled).toBe(false);
+      await click(link);
+      expect(slug.getAttribute("aria-invalid")).toBe("true");
+      expect(screen.getByText(invalidSlug)).toBeTruthy();
+      expect(sent).toEqual([]);
+    }
+
+    await type(slug, "  acme-labs  ");
+    expect(slug.getAttribute("aria-invalid")).not.toBe("true");
+    expect(screen.queryByText(invalidSlug)).toBeNull();
+    expect(link.disabled).toBe(false);
+    expect(unlink.disabled).toBe(false);
+    await click(link);
+    await waitFor(() =>
+      expect(sent).toEqual([
+        {
+          organizationSlug: "acme-labs",
+          action: ProductBillingAction.LINK,
+        },
+      ]),
+    );
+    expect(calls(api, "SetProductBilling")).toEqual([
+      expect.objectContaining({
+        organizationSlug: "acme-labs",
+        action: ProductBillingAction.LINK,
+      }),
+    ]);
+  });
+
+  test("shows a not-found failure for a well-formed slug that is not in the directory", async () => {
+    const api = createFakeApi();
+    const sent = interceptProductBilling(api);
+    await renderAccount(ADMIN, { api });
+    await openTab("Organizations");
+    const slug = screen.getByRole("textbox", { name: "Organization slug" });
+    await type(slug, "missing-org");
+    expect(slug.getAttribute("aria-invalid")).not.toBe("true");
+
+    const notFound =
+      "This item was not found, or you no longer have access to it.";
+    const before = new Set(
+      document.querySelectorAll('[data-slot="toast-title"]'),
+    );
+    await click(screen.getByRole("button", { name: "Link services" }));
+
+    expect(sent).toEqual([
+      { organizationSlug: "missing-org", action: ProductBillingAction.LINK },
+    ]);
+    await waitFor(() =>
+      expect(
+        Array.from(document.querySelectorAll('[data-slot="toast-title"]')).some(
+          (element) => !before.has(element) && element.textContent === notFound,
+        ),
+      ).toBe(true),
+    );
+  });
 
   test("shows organization IDs for linked organizations with duplicate names", async () => {
     const api = createFakeApi();

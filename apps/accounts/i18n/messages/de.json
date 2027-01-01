@@ -510,6 +510,8 @@
   "billing.credits.other": "{count} Credits",
   "topUp.payment": "Zahlungsbetrag vor Steuern: {price}.",
   "products.slug": "Organisations-Slug",
+  "products.slugDescription": "Der Verzeichnis-Slug enthält 3 bis 63 Zeichen: Kleinbuchstaben, Ziffern oder Bindestriche. Er muss mit einem Buchstaben oder einer Ziffer beginnen und enden.",
+  "products.slugInvalid": "Geben Sie einen gültigen Verzeichnis-Slug ein: 3 bis 63 Zeichen aus Kleinbuchstaben, Ziffern oder Bindestrichen, der mit einem Buchstaben oder einer Ziffer beginnt und endet.",
   "products.help": "Nur der Inhaber der Organisation kann dieses Abrechnungskonto verknüpfen. Eine einzige Verknüpfung reicht aus, um die Nutzung von OwnSand, SandRun, SandFlow und Gateway Cloud durch die Organisation mit dem Guthaben dieses Kontos zu bezahlen.",
   "products.link": "Dienste verknüpfen",
   "products.unlink": "Verknüpfung der Dienste aufheben",
