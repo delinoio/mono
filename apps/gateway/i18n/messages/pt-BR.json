@@ -75,6 +75,7 @@
   "form.enterFallbacksAsAJson": "Informe os fallbacks como um array JSON.",
   "form.check": "Verifique {label}.",
   "form.enterAWholeNumberFor": "Informe um número inteiro em {label}.",
+  "form.enterAWholeNumberInRange": "Informe um número inteiro de 0 a {max} em {label}.",
   "form.removeEmptyEntriesIn": "Remova as entradas vazias em {label}.",
   "form.checkTheJsonIn": "Verifique o JSON em {label}.",
   "form.replacementMustBeDifferentModel": "O substituto deve ser o ID de um modelo diferente.",

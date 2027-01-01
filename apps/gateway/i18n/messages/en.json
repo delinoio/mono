@@ -75,6 +75,7 @@
   "form.enterFallbacksAsAJson": "Enter fallbacks as a JSON array.",
   "form.check": "Check {label}.",
   "form.enterAWholeNumberFor": "Enter a whole number for {label}.",
+  "form.enterAWholeNumberInRange": "Enter a whole number from 0 to {max} for {label}.",
   "form.removeEmptyEntriesIn": "Remove empty entries in {label}.",
   "form.checkTheJsonIn": "Check the JSON in {label}.",
   "form.replacementMustBeDifferentModel": "The replacement must be the ID of a different model.",

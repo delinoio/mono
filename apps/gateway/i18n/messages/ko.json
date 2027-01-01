@@ -75,6 +75,7 @@
   "form.enterFallbacksAsAJson": "폴백을 JSON 배열로 입력해 주세요.",
   "form.check": "{label} 항목을 확인해 주세요.",
   "form.enterAWholeNumberFor": "{label} 항목에 정수를 입력해 주세요.",
+  "form.enterAWholeNumberInRange": "{label} 항목에 0부터 {max}까지의 정수를 입력해 주세요.",
   "form.removeEmptyEntriesIn": "{label}에서 빈 값을 삭제해 주세요.",
   "form.checkTheJsonIn": "{label}의 JSON을 확인해 주세요.",
   "form.replacementMustBeDifferentModel": "대체 모델은 다른 모델의 ID여야 합니다.",

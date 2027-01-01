@@ -127,11 +127,13 @@ type Kind =
   | "password"
   | "url"
   | string[];
+/** A field of an operation form. `max` limits a number field to 0 through `max`. */
 export type Field = [
   key: string,
   label: MessageKey,
   kind?: Kind,
   preset?: string,
+  max?: number,
 ];
 interface Operation {
   title: MessageKey;
@@ -283,7 +285,7 @@ const definitions = {
     ["Models", "field.modelsJsonArrayOfProvider", "json"],
   ]),
   "model.retirements": read("action.modelRetirements", [
-    ["Days", "field.daysAhead03650", "number", "30"],
+    ["Days", "field.daysAhead03650", "number", "30", 3650],
     ["Provider?", "field.providerName"],
   ]),
   "model.review": read("action.modelReview", [
@@ -791,7 +793,7 @@ export function inputFor(
   initial?: Record<string, string>,
 ): Values {
   const data: Values = {};
-  for (const [field, label, type] of op.fields) {
+  for (const [field, label, type, , max] of op.fields) {
     const raw = form.get(field);
     if (typeof raw !== "string" && raw !== null)
       throw new FormInputError(t("form.check", { label: t(label) }), field);
@@ -822,6 +824,11 @@ export function inputFor(
         if (!Number.isSafeInteger(n) || n < 0 || (key === "Context" && n === 0))
           throw new FormInputError(
             t("form.enterAWholeNumberFor", { label: t(label) }),
+            field,
+          );
+        if (max !== undefined && n > max)
+          throw new FormInputError(
+            t("form.enterAWholeNumberInRange", { label: t(label), max }),
             field,
           );
         data[key] = n;

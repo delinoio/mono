@@ -75,6 +75,7 @@
   "form.enterFallbacksAsAJson": "Saisissez les replis sous forme de tableau JSON.",
   "form.check": "Vérifiez le champ « {label} ».",
   "form.enterAWholeNumberFor": "Saisissez un nombre entier pour « {label} ».",
+  "form.enterAWholeNumberInRange": "Saisissez un nombre entier de 0 à {max} pour « {label} ».",
   "form.removeEmptyEntriesIn": "Supprimez les entrées vides dans « {label} ».",
   "form.checkTheJsonIn": "Vérifiez le JSON dans « {label} ».",
   "form.replacementMustBeDifferentModel": "Le remplacement doit être l’ID d’un modèle différent.",
