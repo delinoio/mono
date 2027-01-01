@@ -23,20 +23,14 @@ import {
   test,
 } from "@rstest/core";
 import { QueryClient } from "@tanstack/react-query";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { toast } from "delino-ui/toast";
 import { MAX_PAGE_SIZE } from "./api.ts";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
+import { click } from "./test-support.tsx";
 
 const ADA = "mock-user-ada";
 
@@ -84,13 +78,6 @@ async function settle() {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 40));
   });
-}
-
-async function click(element: HTMLElement) {
-  await act(async () => {
-    fireEvent.click(element);
-  });
-  await settle();
 }
 
 async function openMembers(organizationId: string) {
