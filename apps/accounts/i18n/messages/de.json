@@ -518,6 +518,7 @@
   "account.danger.servicesTitle": "Zugriff auf Dienste",
   "account.danger.servicesReady": "Der Zugriff auf alle Delino-Dienste endet, sobald Sie Ihr Konto löschen.",
   "account.danger.resolveBlockersHint": "Beseitigen Sie das oben aufgeführte Hindernis bezüglich des Eigentums am Abrechnungskonto, um fortzufahren.",
+  "account.danger.resolveBlockersPluralHint": "Beseitigen Sie jedes oben aufgeführte Hindernis bezüglich des Eigentums am Abrechnungskonto, um fortzufahren.",
   "account.danger.resolveTeamBlockerHint": "Beseitigen Sie das oben aufgeführte Hindernis bezüglich der Team-Inhaberschaft, um fortzufahren.",
   "account.danger.deleteAction": "Konto löschen",
   "account.danger.dialogTitle": "Ihr Delino-Konto löschen?",

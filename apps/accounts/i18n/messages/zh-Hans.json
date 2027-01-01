@@ -518,6 +518,7 @@
   "account.danger.servicesTitle": "服务访问权限",
   "account.danger.servicesReady": "删除账户后，您将立即失去对所有 Delino 服务的访问权限。",
   "account.danger.resolveBlockersHint": "请先解决上述结算账户所有权问题，然后再继续。",
+  "account.danger.resolveBlockersPluralHint": "请先解决上述每个结算账户的所有权问题，然后再继续。",
   "account.danger.resolveTeamBlockerHint": "请先解决上述团队所有权问题，然后再继续。",
   "account.danger.deleteAction": "删除账户",
   "account.danger.dialogTitle": "要删除您的 Delino 账户吗？",

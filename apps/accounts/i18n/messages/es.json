@@ -518,6 +518,7 @@
   "account.danger.servicesTitle": "Acceso a los servicios",
   "account.danger.servicesReady": "El acceso a todos los servicios de Delino finalizará en cuanto elimine la cuenta.",
   "account.danger.resolveBlockersHint": "Resuelva el impedimento relacionado con la titularidad de la cuenta de facturación indicado arriba para continuar.",
+  "account.danger.resolveBlockersPluralHint": "Resuelva cada impedimento relacionado con la titularidad de la cuenta de facturación indicado arriba para continuar.",
   "account.danger.resolveTeamBlockerHint": "Resuelva el impedimento relacionado con la propiedad del equipo indicado arriba para continuar.",
   "account.danger.deleteAction": "Eliminar cuenta",
   "account.danger.dialogTitle": "¿Desea eliminar su cuenta de Delino?",
