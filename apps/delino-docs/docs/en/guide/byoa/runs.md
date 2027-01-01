@@ -50,6 +50,8 @@ There is no time limit for an answer. An unanswered request waits until the run 
 
 Permission requests are not complete protection. [Each agent runs some actions without a request](/guide/byoa/agents#permissions).
 
+BYOA offers permanent Codex command prefix approvals only when the host enables them. A permanent rule applies to all Codex sessions and projects, including commands with extra arguments. Codex saves the rule when the user selects the option. The label shows the full command prefix. BYOA omits the option if the label exceeds 1024 bytes. Session-only approvals can still appear, and existing Codex rules still apply.
+
 ## Automatic approval {#automatic-approval}
 
 In an application, both parts must allow it:

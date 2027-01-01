@@ -12,6 +12,8 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/delinoio/mono/go/uuidv7"
 	v1 "github.com/delinoio/mono/protos/delino/sandflow/v1"
@@ -185,6 +187,89 @@ func create(t *testing.T, c rpc.WorkflowServiceClient) *v1.Workflow {
 		t.Fatal(err)
 	}
 	return response.Msg.Workflow
+}
+
+func TestWorkflowScheduleSkipFields(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := &Service{DB: database(t)}
+	c := client(t, s)
+	save := func(w *v1.Workflow) *v1.Workflow {
+		t.Helper()
+		response, err := c.SaveWorkflow(ctx, request(&v1.SaveWorkflowRequest{Workflow: w}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response.Msg.Workflow
+	}
+	verify := func(w *v1.Workflow, skippedAt *timestamppb.Timestamp, count uint64) {
+		t.Helper()
+		if !proto.Equal(w.LastSkippedAt, skippedAt) || w.SkippedCount != count {
+			t.Fatalf("skip fields = (%v, %d), want (%v, %d)", w.LastSkippedAt, w.SkippedCount, skippedAt, count)
+		}
+	}
+	w := validDefinition(t)
+	w.LastSkippedAt, w.SkippedCount = timestamppb.Now(), 99
+	w = save(w)
+	verify(w, nil, 0)
+
+	skippedAt := time.Now().UTC().Truncate(time.Microsecond)
+	if _, err := s.DB.Pool.Exec(ctx, "UPDATE workflows SET last_skipped_at=$2,skipped_count=3 WHERE workflow_id=$1", w.WorkflowId, skippedAt); err != nil {
+		t.Fatal(err)
+	}
+	w.LastSkippedAt, w.SkippedCount = timestamppb.New(skippedAt.Add(-time.Hour)), 99
+	w = save(w)
+	verify(w, timestamppb.New(skippedAt), 3)
+	list, err := c.ListWorkflows(ctx, request(&v1.ListWorkflowsRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Msg.Workflows) != 1 {
+		t.Fatalf("listed %d workflows, want 1", len(list.Msg.Workflows))
+	}
+	verify(list.Msg.Workflows[0], timestamppb.New(skippedAt), 3)
+	var raw []byte
+	if err := s.DB.Pool.QueryRow(ctx, "SELECT definition FROM workflows WHERE workflow_id=$1", w.WorkflowId).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var persisted v1.Workflow
+	if err := proto.Unmarshal(raw, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	verify(&persisted, nil, 0)
+}
+
+func TestManualAndEventStartsWithAnUnfinishedRun(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := &Service{DB: database(t)}
+	c := client(t, s)
+	w := create(t, c)
+	manual := &v1.StartRunRequest{WorkflowId: w.WorkflowId, RequestId: id(t)}
+	event := &v1.StartRunRequest{WorkflowId: w.WorkflowId, RequestId: id(t), EventName: w.EventName}
+	start := func(delivery *v1.StartRunRequest) string {
+		t.Helper()
+		response, err := c.StartRun(ctx, request(delivery))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response.Msg.Run.RunId
+	}
+	first, second, third := start(manual), start(event), start(&v1.StartRunRequest{WorkflowId: w.WorkflowId, RequestId: id(t)})
+	if first == second || second == third || first == third || start(event) != second {
+		t.Fatal("manual and event deliveries did not create distinct runs or the retry created a new run")
+	}
+	cancelled, err := c.Intervene(ctx, request(&v1.InterveneRequest{RunId: first, Action: v1.Action_ACTION_CANCEL}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var finishedAt *time.Time
+	if err := s.DB.Pool.QueryRow(ctx, "SELECT finished_at FROM runs WHERE run_id=$1", first).Scan(&finishedAt); err != nil {
+		t.Fatal(err)
+	}
+	if finishedAt == nil || !finishedAt.Equal(cancelled.Msg.Run.UpdatedAt.AsTime().Truncate(time.Microsecond)) {
+		t.Fatalf("cancelled run finish time = %v, want %v", finishedAt, cancelled.Msg.Run.UpdatedAt)
+	}
 }
 
 func TestDurableDispatchAndOwnerIsolation(t *testing.T) {

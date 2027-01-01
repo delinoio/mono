@@ -16,6 +16,7 @@ import (
 
 	"github.com/delinoio/mono/go/uuidv7"
 	v1 "github.com/delinoio/mono/protos/delino/sandflow/v1"
+	"github.com/delinoio/mono/servers/internal/prototime"
 )
 
 const (
@@ -82,6 +83,7 @@ func (s *Service) SaveWorkflow(ctx context.Context, r *connect.Request[v1.SaveWo
 	w = proto.CloneOf(w)
 	// Store a canonical definition without unknown fields that the Rust worker rejects.
 	w.ProtoReflect().SetUnknown(nil)
+	w.LastSkippedAt, w.SkippedCount = nil, 0
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		create := w.WorkflowId == ""
 		if create {
@@ -109,12 +111,16 @@ func (s *Service) SaveWorkflow(ctx context.Context, r *connect.Request[v1.SaveWo
 			return err
 		}
 		due := after(time.Now(), w.IntervalSeconds)
+		var lastSkippedAt *time.Time
 		if create {
-			_, err = tx.Exec(ctx, "INSERT INTO workflows (workflow_id,owner_id,definition,next_trigger,membership_id) VALUES($1,$2,$3,$4,$5)", w.WorkflowId, owner(ctx), data, due, membership(ctx))
+			err = tx.QueryRow(ctx, `INSERT INTO workflows (workflow_id,owner_id,definition,next_trigger,membership_id)
+ VALUES($1,$2,$3,$4,$5) RETURNING last_skipped_at,skipped_count`, w.WorkflowId, owner(ctx), data, due, membership(ctx)).Scan(&lastSkippedAt, &w.SkippedCount)
 		} else {
-			_, err = tx.Exec(ctx, "UPDATE workflows SET definition=$3,next_trigger=$4 WHERE workflow_id=$1 AND owner_id=$2", w.WorkflowId, owner(ctx), data, due)
+			err = tx.QueryRow(ctx, `UPDATE workflows SET definition=$3,next_trigger=$4
+ WHERE workflow_id=$1 AND owner_id=$2 RETURNING last_skipped_at,skipped_count`, w.WorkflowId, owner(ctx), data, due).Scan(&lastSkippedAt, &w.SkippedCount)
 		}
 		if err == nil {
+			w.LastSkippedAt = prototime.TimestampPtr(lastSkippedAt)
 			_, err = tx.Exec(ctx, `INSERT INTO pending_activations (membership_id,organization_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, grant.MembershipID, grant.OrganizationID)
 		}
 		return err
@@ -130,7 +136,7 @@ func (s *Service) ListWorkflows(ctx context.Context, r *connect.Request[v1.ListW
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.Pool.Query(ctx, `SELECT definition FROM workflows
+	rows, err := s.DB.Pool.Query(ctx, `SELECT definition,last_skipped_at,skipped_count FROM workflows
  WHERE inline_request_id IS NULL AND owner_id=$1 AND ($2::uuid IS NULL OR workflow_id<$2) AND membership_id = $4::uuid
  ORDER BY workflow_id DESC LIMIT $3`, owner(ctx), cursor, pageSize+1, membership(ctx))
 	if err != nil {
@@ -144,13 +150,16 @@ func (s *Service) ListWorkflows(ctx context.Context, r *connect.Request[v1.ListW
 			break
 		}
 		var data []byte
-		if err := rows.Scan(&data); err != nil {
+		var lastSkippedAt *time.Time
+		var skippedCount uint64
+		if err := rows.Scan(&data, &lastSkippedAt, &skippedCount); err != nil {
 			return nil, err
 		}
 		w := new(v1.Workflow)
 		if err := proto.Unmarshal(data, w); err != nil {
 			return nil, err
 		}
+		w.LastSkippedAt, w.SkippedCount = prototime.TimestampPtr(lastSkippedAt), skippedCount
 		out.Workflows = append(out.Workflows, w)
 	}
 	return connect.NewResponse(out), rows.Err()

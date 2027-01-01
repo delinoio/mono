@@ -357,6 +357,147 @@ func TestVerifyEnforcesManifestSizeLimit(t *testing.T) { //nolint:paralleltest /
 	}
 }
 
+type countingReader struct {
+	r    io.Reader
+	read int
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.read += n
+	return n, err
+}
+
+type errorReader struct{ err error }
+
+func (r errorReader) Read([]byte) (int, error) { return 0, r.err }
+
+func TestReadManifestInputBoundsReads(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name     string
+		size     int
+		wantRead int
+		wantLen  int
+	}{
+		{"empty", 0, 0, 0},
+		{"below the limit", 128, 128, 128},
+		{"at the limit", maxManifestBytes, maxManifestBytes, maxManifestBytes},
+		{"one byte above the limit", maxManifestBytes + 1, maxManifestBytes + 1, maxManifestBytes + 1},
+		{"far above the limit", maxManifestBytes * 2, maxManifestBytes + 1, maxManifestBytes + 1},
+	} {
+		raw := bytes.Repeat([]byte("x"), c.size)
+		cr := &countingReader{r: bytes.NewReader(raw)}
+		got, err := readManifestInput(cr)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if cr.read != c.wantRead {
+			t.Errorf("%s: read %d bytes, want %d", c.name, cr.read, c.wantRead)
+		}
+		if len(got) != c.wantLen || !bytes.Equal(got, raw[:c.wantLen]) {
+			t.Errorf("%s: result of %d bytes, want the first %d input bytes unchanged", c.name, len(got), c.wantLen)
+		}
+	}
+
+	cr := &countingReader{r: io.MultiReader(bytes.NewReader([]byte("data")), errorReader{err: errInjected})}
+	if _, err := readManifestInput(cr); !errors.Is(err, errInjected) {
+		t.Errorf("read error: got %v, want %v", err, errInjected)
+	}
+}
+
+// Every command reads local manifests through the bounded reader: an input
+// one byte above the limit takes errManifestTooLong, sign reports the size
+// before decoding, and rejected commands keep an existing output.
+func TestCommandsEnforceManifestSizeLimit(t *testing.T) { //nolint:paralleltest // Not parallel: replaces builtinKeys.
+	f := newFixture(t)
+	art := f.artifacts(t, "a", "x", PlatformLinuxAmd64)
+	base := `{"schema":1,"sequence":1,"releases":[],"revoked_versions":[]}`
+	const previous = "previous"
+	for _, c := range []struct {
+		name string
+		raw  []byte
+		want error
+	}{
+		{"at the limit", []byte(base + strings.Repeat(" ", maxManifestBytes-len(base))), nil},
+		{"above the limit", []byte(base + strings.Repeat(" ", maxManifestBytes+1-len(base))), errManifestTooLong},
+	} {
+		manifest := filepath.Join(f.dir, strings.ReplaceAll(c.name, " ", "-")+".json")
+		f.writeSignedCurrent(t, manifest, c.raw)
+		out := filepath.Join(f.dir, "out-"+strings.ReplaceAll(c.name, " ", "-")+".json")
+		sigOut := out + ".sig"
+		if err := os.WriteFile(out, []byte(previous), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(sigOut, []byte(previous), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.run(t, "verify", "--manifest", manifest, "--signature", manifest+".sig"); !errors.Is(err, c.want) {
+			t.Errorf("%s: verify error %v, want %v", c.name, err, c.want)
+		}
+		if err := f.run(t, "sign", "--manifest", manifest, "--out", sigOut); !errors.Is(err, c.want) {
+			t.Errorf("%s: sign error %v, want %v", c.name, err, c.want)
+		}
+		if err := f.addRelease(t, manifest, "1.0.0", art, out, "linux-amd64"); !errors.Is(err, c.want) {
+			t.Errorf("%s: add-release error %v, want %v", c.name, err, c.want)
+		}
+		if c.want != nil {
+			if got, err := os.ReadFile(out); err != nil || string(got) != previous {
+				t.Errorf("%s: add-release output %q (%v), want %q", c.name, got, err, previous)
+			}
+			if got, err := os.ReadFile(sigOut); err != nil || string(got) != previous {
+				t.Errorf("%s: sign output %q (%v), want %q", c.name, got, err, previous)
+			}
+		}
+	}
+
+	// An oversized malformed manifest takes the size error before decoding
+	// and leaves an existing signature file unchanged.
+	malformed := filepath.Join(f.dir, "malformed.json")
+	if err := os.WriteFile(malformed, []byte("{"+strings.Repeat(" ", maxManifestBytes)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sigOut := filepath.Join(f.dir, "malformed.sig")
+	if err := os.WriteFile(sigOut, []byte(previous), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.run(t, "sign", "--manifest", malformed, "--out", sigOut); !errors.Is(err, errManifestTooLong) {
+		t.Errorf("sign oversized malformed: error %v, want %v", err, errManifestTooLong)
+	}
+	if got, err := os.ReadFile(sigOut); err != nil || string(got) != previous {
+		t.Errorf("sign oversized malformed output %q (%v), want %q", got, err, previous)
+	}
+
+	// Missing inputs still propagate the file error in every command.
+	missing := filepath.Join(f.dir, "missing.json")
+	if err := f.run(t, "verify", "--manifest", missing, "--signature", missing+".sig"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("verify missing manifest: error %v, want %v", err, os.ErrNotExist)
+	}
+	if err := f.run(t, "sign", "--manifest", missing, "--out", filepath.Join(f.dir, "missing.sig")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("sign missing manifest: error %v, want %v", err, os.ErrNotExist)
+	}
+	if err := f.addRelease(t, missing, "1.0.0", art, filepath.Join(f.dir, "missing-out.json"), "linux-amd64"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("add-release missing manifest: error %v, want %v", err, os.ErrNotExist)
+	}
+
+	// add-release checks the signature file before it reports the manifest
+	// size, so a missing or oversized signature keeps its existing error.
+	oversized := filepath.Join(f.dir, "precedence.json")
+	if err := os.WriteFile(oversized, []byte(base+strings.Repeat(" ", maxManifestBytes+1-len(base))), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(f.dir, "precedence-out.json")
+	if err := f.addRelease(t, oversized, "1.0.0", art, out, "linux-amd64"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("add-release with missing signature: error %v, want %v", err, os.ErrNotExist)
+	}
+	if err := os.WriteFile(oversized+".sig", bytes.Repeat([]byte(" "), maxSignatureBytes+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.addRelease(t, oversized, "1.0.0", art, out, "linux-amd64"); !errors.Is(err, errSignatureTooLong) {
+		t.Errorf("add-release with oversized signature: error %v, want %v", err, errSignatureTooLong)
+	}
+}
+
 // A signature file is base64 plus surrounding whitespace, which the agent
 // ignores, so padding it to the limit must still verify and one more byte must
 // not, in verify and in the current-signature check of add-release.

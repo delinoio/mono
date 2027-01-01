@@ -50,6 +50,8 @@ No hay límite de tiempo para responder. Una solicitud sin respuesta queda pendi
 
 Las solicitudes de permiso no ofrecen una protección completa. [Cada agente realiza algunas acciones sin solicitar permiso](/es/guide/byoa/agents#permissions).
 
+BYOA ofrece opciones para aprobar permanentemente prefijos de comandos de Codex solo si la aplicación anfitriona las habilita. Una regla permanente se aplica a todas las sesiones y proyectos de Codex, incluso a comandos con argumentos adicionales. Codex guarda la regla cuando el usuario selecciona la opción. La etiqueta muestra el prefijo completo del comando. BYOA omite la opción si la etiqueta supera los 1024 bytes. Las aprobaciones limitadas a la sesión aún pueden aparecer y las reglas de Codex existentes siguen aplicándose.
+
 ## Aprobación automática {#automatic-approval}
 
 En una aplicación, ambas partes deben permitirla:

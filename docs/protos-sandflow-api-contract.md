@@ -18,6 +18,8 @@ The package is `delino.sandflow.v1`. The application imports `@delino/sandflow-p
 
 `Workflow.runner_profile_id` keeps its original wire type. An empty value selects OwnSand. A TypeScript program may omit its default vendor and specify one for each agent instead. Kind values 1–7 retain their meanings. Values 8–17 represent provisioning, exec, file read and write, snapshot, pause, resume, release, device listing and a SandCrew follow-up respectively.
 
+`Workflow.last_skipped_at` and `Workflow.skipped_count` are output-only fields in SaveWorkflow and ListWorkflows responses. They report when the scheduler last skipped a start for an unfinished run and the total number of such skips for that workflow. The time is absent and the count is zero before the first skip. SaveWorkflow ignores supplied values.
+
 - `SubmitProgram` creates an inline TypeScript run from the organization, name, source, JSON input and optional vendor and runner profile. Use a new lowercase UUID v7 per submission. A retry with the same arguments returns the current history of the original run.
 - `SendEvent` delivers JSON to all current waiters for a run and event name. An optional step ID restricts delivery to that waiter.
 - `WatchRun` streams the initial run and changed histories with keepalive frames every 20 seconds. Reconnect after rotation at 13 minutes. Success and cancellation close the stream.

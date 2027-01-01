@@ -13,15 +13,15 @@ If you need to run an agent on content that you do not trust, use a virtual mach
 
 ## The boundary in an application
 
-| Part           | Can do                                                                                                    | Cannot do                                                                     |
-| -------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Rust code      | Select the `byoa` executable, the agent executables, the permitted directories and automatic approval.    | It is trusted. BYOA does not limit it.                                        |
-| Web content    | List the agents, log in and out, start runs in permitted directories, answer permission requests, cancel. | Select an executable, its arguments or its environment, or change the policy. |
-| Another window | Use its own connection, if it has the permission `byoa:default`.                                          | Use the connection of the first window.                                       |
+| Part           | Can do                                                                                                                                        | Cannot do                                                                     |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Rust code      | Select the `byoa` executable, the agent executables and the permitted directories. Enable automatic approval or permanent Codex rule options. | It is trusted. BYOA does not limit it.                                        |
+| Web content    | List the agents, log in and out, start runs in permitted directories, answer permission requests, cancel.                                     | Select an executable, its arguments or its environment, or change the policy. |
+| Another window | Use its own connection, if it has the permission `byoa:default`.                                                                              | Use the connection of the first window.                                       |
 
 `byoa` checks the policy again for each run. The connection uses only stdin and stdout. BYOA opens no network port.
 
-The web content answers the permission requests. Code that an attacker injects into your web content can therefore approve any action. Protect the web content as you protect your Rust code:
+The web content answers permission requests. Code injected into the web content can select any option that BYOA offers. BYOA offers permanent Codex rule options only if the Rust host calls `allow_codex_persistent_rules()`. An injected script can then approve a command prefix permanently. The saved rule applies to all Codex sessions and projects, including commands with extra arguments. It outlives the run and the application. Protect the web content as you protect your Rust code.
 
 - Do not load remote content in a window with `byoa:default`.
 - Set a content security policy.
@@ -77,6 +77,7 @@ The npm packages have provenance information, which you can check with `npm audi
 - `command_path` selects the `byoa` that you ship.
 - The policy allows only directories that the user selected.
 - Automatic approval is off, or the user must turn it on and sees a warning.
+- If the Rust policy enables permanent Codex rule options, show the full scope of each rule before approval.
 - `byoa:default` is only in the capability of windows with your own content.
 - The application explains that the agent uses the user's plan.
 - The bundle contains the [license files](/guide/byoa/distribution#configure-the-bundle).

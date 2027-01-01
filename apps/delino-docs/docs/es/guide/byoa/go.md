@@ -97,13 +97,14 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 
 ## RunRequest
 
-| Campo         | Significado                                                                                                       |
-| ------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `Prompt`      | La instrucción.                                                                                                   |
-| `Directory`   | Una ruta absoluta sin enlaces simbólicos. Use `filepath.EvalSymlinks` para una ruta proporcionada por el usuario. |
-| `AutoApprove` | El agente actúa sin hacer preguntas.                                                                              |
-| `SessionID`   | Continúa una sesión. Si está vacío, inicia una nueva.                                                             |
-| `Model`       | El modelo del agente. Si está vacío, se selecciona el modelo predeterminado.                                      |
+| Campo                       | Significado                                                                                                       |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `Prompt`                    | La instrucción.                                                                                                   |
+| `Directory`                 | Una ruta absoluta sin enlaces simbólicos. Use `filepath.EvalSymlinks` para una ruta proporcionada por el usuario. |
+| `AutoApprove`               | El agente actúa sin hacer preguntas.                                                                              |
+| `AllowCodexPersistentRules` | Ofrece opciones para aprobar permanentemente prefijos de comandos de Codex. El valor predeterminado es `false`.   |
+| `SessionID`                 | Continúa una sesión. Si está vacío, inicia una nueva.                                                             |
+| `Model`                     | El modelo del agente. Si está vacío, se selecciona el modelo predeterminado.                                      |
 
 **Advertencia:** Los controladores no comprueban ninguna política. Su programa debe decidir qué directorios permite. Si un ID de sesión o un modelo proviene de una fuente externa, valide el ID de sesión con `agent.ValidSessionID` y el modelo con `agent.ValidIdentifier`, ya que se convierten en argumentos del agente.
 

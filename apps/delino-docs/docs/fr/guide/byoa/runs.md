@@ -50,6 +50,8 @@ Il n’y a pas de délai de réponse. Une demande sans réponse reste en attente
 
 Les demandes d’autorisation n’offrent pas une protection complète. [Chaque agent effectue certaines actions sans demander d’autorisation](/fr/guide/byoa/agents#permissions).
 
+BYOA propose des options d’approbation permanente des préfixes de commandes Codex uniquement si l’application hôte les active. Une règle permanente s’applique à toutes les sessions et à tous les projets Codex, y compris aux commandes qui comportent des arguments supplémentaires. Codex enregistre la règle lorsqu’un utilisateur sélectionne l’option. Le libellé affiche le préfixe complet de la commande. BYOA omet l’option si le libellé dépasse 1024 octets. Les approbations limitées à la session peuvent toujours apparaître et les règles Codex existantes continuent de s’appliquer.
+
 ## Approbation automatique {#automatic-approval}
 
 Dans une application, les deux parties doivent l’autoriser :

@@ -197,6 +197,19 @@ var errInvalidRelayOrigin = errors.New("ownsand: AuthorizeRelay response has an 
 // from a caller cancellation.
 var errCreateDeadline = errors.New("ownsand: CreateSandbox retry got no response within the retry window")
 
+// cleartextProxyError marks a local proxy policy failure. Retain the marker
+// through redaction so the data path can stop without retrying or falling back.
+type cleartextProxyError string
+
+func (e cleartextProxyError) Error() string { return string(e) }
+
+const errCleartextProxy = cleartextProxyError("ownsand: the default client uses HTTP/2 without TLS (h2c) for an http:// origin and cannot send it through a proxy. Use an https:// origin, exclude the origin with NO_PROXY, or set Options.HTTPClient")
+
+func isCleartextProxyError(err error) bool {
+	var proxyErr cleartextProxyError
+	return errors.As(err, &proxyErr)
+}
+
 // classify returns the failure kind of err and the retry delay of a
 // resource_exhausted error, if the error detail carries one. ctx is the
 // caller context: a cancelled caller is always terminal.
@@ -204,8 +217,8 @@ func classify(ctx context.Context, err error) (failureKind, time.Duration) {
 	if ctx.Err() != nil {
 		return failTerminal, 0
 	}
-	if isLocalCredentialError(err) {
-		// Credential acquisition failed before the RPC reached the transport.
+	if isLocalCredentialError(err) || isCleartextProxyError(err) {
+		// A local credential or proxy policy failure cannot recover by retrying.
 		return failTerminal, 0
 	}
 	if errors.Is(err, errStall) || errors.Is(err, errAttemptDeadline) || errors.Is(err, errStreamOverrun) || errors.Is(err, errAuthorizeDeadline) || errors.Is(err, errNotAccepted) || errors.Is(err, errRecoveryDeadline) {

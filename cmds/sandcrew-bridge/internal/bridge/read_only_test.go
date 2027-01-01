@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/go/uuidv7"
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
@@ -36,6 +37,34 @@ func TestReadOnlyStopsAfterConfigModeUpdate(t *testing.T) {
 	}
 	h.waitKind(failed+1, "agent_exited")
 	h.wait()
+	h.checkLog()
+}
+
+// A single violation writes one error, also when the adapter sends more
+// updates while the bridge stops it.
+func TestReadOnlyViolationReportedOnce(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t, readOnlyMode)
+	h.agent.killDelay = 500 * time.Millisecond
+	h.run()
+	h.waitIdle()
+
+	h.agent.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "default"})
+	for range 20 {
+		h.agent.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "late"}})
+	}
+	h.agent.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
+	h.wait()
+	var violations int
+	for _, event := range h.events() {
+		if e := event.GetBridgeError(); e != nil && e.GetMessage() == "the agent left read-only mode" {
+			violations++
+		}
+	}
+	if violations != 1 {
+		t.Fatalf("%d read-only violations, want 1", violations)
+	}
 	h.checkLog()
 }
 

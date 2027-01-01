@@ -402,15 +402,14 @@ func TestRunEndsSubscription(t *testing.T) { //nolint:paralleltest // Not parall
 }
 
 func TestRunPermission(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
-	request := `permission c EXECUTE UNSPECIFIED "rm a" reason=why [accept:ALLOW_ONCE:Allow once] ` +
-		`[rule-1:ALLOW_ALWAYS:Always allow commands that start with "rm"] [cancel:REJECT_ONCE:Reject and stop]`
+	const request = `permission c EXECUTE UNSPECIFIED "rm a" reason=why [accept:ALLOW_ONCE:Allow once] [cancel:REJECT_ONCE:Reject and stop]`
 	for _, test := range []struct {
 		prompt, option, answer string
 		outcome                byoav1.RunOutcome
 		request                string
 	}{
 		{"approve", "accept", `{"decision":"accept"}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED, request},
-		{"subagent", "rule-1", `{"decision":{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["rm"]}}}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED, request},
+		{"subagent", "accept", `{"decision":"accept"}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED, request},
 		{"approve", "cancel", `{"decision":"cancel"}`, byoav1.RunOutcome_RUN_OUTCOME_REJECTED, request},
 		{
 			"decline first", "accept", `{"decision":"accept"}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED,
@@ -419,6 +418,10 @@ func TestRunPermission(t *testing.T) { //nolint:paralleltest // Not parallel: ne
 		{
 			"decline first", "decline", `{"decision":"decline"}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED,
 			`permission c EXECUTE UNSPECIFIED "rm a" reason=why [decline:REJECT_ONCE:Reject] [accept:ALLOW_ONCE:Allow once]`,
+		},
+		{
+			"decline session", "acceptForSession", `{"decision":"acceptForSession"}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED,
+			`permission c EXECUTE UNSPECIFIED "rm a" reason=why [decline:REJECT_ONCE:Reject] [acceptForSession:ALLOW_ALWAYS:Always allow in this session] [accept:ALLOW_ONCE:Allow once]`,
 		},
 	} {
 		t.Run(test.prompt+" "+test.option, func(t *testing.T) {
@@ -429,6 +432,20 @@ func TestRunPermission(t *testing.T) { //nolint:paralleltest // Not parallel: ne
 			result.Expect(t, "started thread new-model", test.request, "resolved "+test.option, fmt.Sprintf("message answer %q", test.answer))
 		})
 	}
+}
+
+func TestRunPersistentRuleApproval(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
+	result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{
+		Prompt: "subagent", AllowCodexPersistentRules: true,
+	}, func(string) string { return "rule-1" })
+	if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+		t.Fatal(result.Outcome, result.Err)
+	}
+	result.Expect(t, "started thread new-model",
+		`permission c EXECUTE UNSPECIFIED "rm a" reason=why [accept:ALLOW_ONCE:Allow once] `+
+			`[rule-1:ALLOW_ALWAYS:Allow permanently for all Codex sessions and projects, also with extra arguments: commands that start with "rm"] `+
+			`[cancel:REJECT_ONCE:Reject and stop]`,
+		"resolved rule-1", fmt.Sprintf("message answer %q", `{"decision":{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["rm"]}}}`))
 }
 
 // waitReply waits for an approval reply that the fake app-server recorded and
@@ -476,7 +493,7 @@ func TestRunUnansweredApprovalRejects(t *testing.T) { //nolint:paralleltest // N
 			t.Setenv("BYOA_FAKE_REPLY_LOG", path)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			result := byoatest.Execute(ctx, newDriver(t), agent.RunRequest{Prompt: test.prompt}, func(text string) string {
+			result := byoatest.Execute(ctx, newDriver(t), agent.RunRequest{Prompt: test.prompt, AllowCodexPersistentRules: true}, func(text string) string {
 				if test.cancel && strings.HasPrefix(text, "permission") {
 					cancel()
 				}
@@ -531,10 +548,28 @@ func TestRunCommandApprovalShowsRequestedCommand(t *testing.T) { //nolint:parall
 	}
 }
 
-func TestRuleLabel(t *testing.T) {
+func TestPersistentRuleLabel(t *testing.T) {
 	t.Parallel()
-	if got := ruleLabel([]string{"/bin/zsh", "-lc", "echo hi"}); got != "Always allow this command" {
-		t.Error(got)
+	const want = `Allow permanently for all Codex sessions and projects, also with extra arguments: commands that start with "/bin/zsh -lc 'echo hi'"`
+	if got := ruleLabel([]string{"/bin/zsh", "-lc", "echo hi"}); got != want {
+		t.Errorf("label = %q, want %q", got, want)
+	}
+}
+
+func TestPersistentRuleLabelLimit(t *testing.T) {
+	t.Parallel()
+	const rule = `{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":[%q]}}`
+	const labelStart = `Allow permanently for all Codex sessions and projects, also with extra arguments: commands that start with ""`
+	atLimit := strings.Repeat("a", agent.MaximumPermissionOptionLabel-len(labelStart))
+	options := commandChoices([]json.RawMessage{
+		json.RawMessage(fmt.Sprintf(rule, atLimit[1:]+"é")),
+		json.RawMessage(fmt.Sprintf(rule, atLimit)),
+	}, true)
+	if len(options) != 2 || options[0].option.GetOptionId() != "rule-1" || options[1].option.GetOptionId() != "cancel" {
+		t.Fatalf("options = %v, want rule-1 and cancel", options)
+	}
+	if label := options[0].option.GetLabel(); len(label) != agent.MaximumPermissionOptionLabel {
+		t.Errorf("label bytes = %d, want %d", len(label), agent.MaximumPermissionOptionLabel)
 	}
 }
 

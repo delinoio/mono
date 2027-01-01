@@ -37,15 +37,21 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// The first signal stops the agent. A second one ends byoa at once.
 	context.AfterFunc(ctx, stop)
-	code := (&app{stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}).run(ctx, os.Args[1:])
+	command := &app{
+		stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr,
+		// Permission questions go to stderr and their answers come from stdin.
+		interactive: isTerminal(os.Stdin) && isTerminal(os.Stderr),
+	}
+	code := command.run(ctx, os.Args[1:])
 	stop()
 	os.Exit(code)
 }
 
 type app struct {
-	stdin  *os.File
-	stdout io.Writer
-	stderr io.Writer
+	stdin       *os.File
+	stdout      io.Writer
+	stderr      io.Writer
+	interactive bool
 
 	logLevel   slog.Level
 	agentPaths agentPaths

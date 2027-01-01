@@ -161,7 +161,18 @@ func TestWorkerDefersBlockedWork(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		readyWorkflow, readyRun, err = seed("ready-owner", readyOrg, readyMember, now.Add(-time.Hour), 1, 1)
+		due := now.Add(-time.Hour)
+		readyRunWorkflow, runID, err := seed("ready-owner", readyOrg, readyMember, due, 1, 1)
+		if err != nil {
+			return err
+		}
+		readyRun = runID
+		// Give the ready run and ready timer separate workflows so the timer
+		// tests queue progress without overlapping an existing run.
+		if _, err := tx.Exec(ctx, "UPDATE workflows SET next_trigger=NULL WHERE workflow_id=$1", readyRunWorkflow); err != nil {
+			return err
+		}
+		readyWorkflow, _, err = seed("ready-owner", readyOrg, readyMember, due, 1, 0)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -238,7 +249,7 @@ func TestWorkerDefersBlockedWork(t *testing.T) {
 	}
 	waitFor("ready work did not advance past the blocked queue", `SELECT
 		(SELECT due_at IS NULL FROM runs WHERE run_id=$1)
-		AND (SELECT count(*)=2 FROM runs WHERE workflow_id=$2)`, readyRun, readyWorkflow)
+		AND (SELECT count(*)=1 FROM runs WHERE workflow_id=$2)`, readyRun, readyWorkflow)
 	waitFor("blocked work was not deferred", `SELECT
 		(SELECT count(*)=$1 FROM runs WHERE workflow_id=$2 AND due_at>now() AND lease_id IS NULL AND lease_until IS NULL)
 		AND (SELECT count(*)=$3 FROM workflows WHERE owner_id='blocked-owner' AND next_trigger>now())
@@ -658,6 +669,17 @@ func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Ru
 				if err := d.Pool.QueryRow(ctx, "SELECT markdown FROM memory WHERE revision=2").Scan(&doc); err != nil || doc != want {
 					t.Fatal("missing memory")
 				}
+			}
+			var finishedAt *time.Time
+			if err := d.Pool.QueryRow(ctx, "SELECT finished_at FROM runs WHERE run_id=$1", flow.ID).Scan(&finishedAt); err != nil {
+				t.Fatal(err)
+			}
+			if flow.Status == engine.StatusSucceeded {
+				if finishedAt == nil || !finishedAt.Equal(flow.UpdatedAt.Truncate(time.Microsecond)) {
+					t.Fatalf("successful run finish time = %v, want %v", finishedAt, flow.UpdatedAt)
+				}
+			} else if finishedAt != nil {
+				t.Fatalf("paused run has a finish time: %v", finishedAt)
 			}
 			if err := service.archiveNext(ctx); err != nil {
 				t.Fatal(err)

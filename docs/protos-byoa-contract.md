@@ -144,6 +144,7 @@ The protocol stores nothing. The agents store their sessions and credentials.
 
 - No message has a field for a token, an API key or another credential.
 - No message can set the executable, its arguments, its environment, the permitted directories or the permission for `PERMISSION_MODE_AUTO_APPROVE`. The [host application sets this policy](project-byoa.md#process-and-security-boundary) when it starts `byoa`.
+- No message can enable persistent Codex rule options. The host enables them with `--allow-codex-persistent-rules` when it starts `byoa`.
 - The login URL and the device code are for the user only. A client opens only an `https` login URL.
 - Text, commands, paths, diffs and tool output come from the agent and are untrusted. A client shows them as text and never as HTML.
 

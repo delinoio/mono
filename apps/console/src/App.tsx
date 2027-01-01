@@ -65,6 +65,8 @@ import {
 import { useDocumentTitle } from "./shared/document-title.tsx";
 import { ACCOUNTS_ORIGIN, ConsoleTopBar, ExternalArrowIcon } from "./Shell.tsx";
 
+const githubSetupPath = "/github/setup";
+
 const OwnSand = lazy(() => import("../products/ownsand/src/embed.tsx"));
 const SandRun = lazy(() => import("../products/sandrun/src/embed.tsx"));
 const SandFlow = lazy(() => import("../products/sandflow/src/embed.tsx"));
@@ -128,9 +130,11 @@ function LoadingCard() {
 
 function SignInCard({
   alertMessage,
+  subtitle,
   onSignIn,
 }: {
   alertMessage?: string;
+  subtitle: string;
   onSignIn: () => void;
 }) {
   const { t } = useI18n();
@@ -140,7 +144,7 @@ function SignInCard({
       <h1 id="console-signin-title" className="console-auth-title">
         {t("signInTitle")}
       </h1>
-      <p className="console-auth-subtitle">{t("signInSubtitle")}</p>
+      <p className="console-auth-subtitle">{subtitle}</p>
       {alertMessage ? (
         <Banner
           variant={BannerVariant.Danger}
@@ -285,8 +289,12 @@ function Session({
     busy.current = true;
     setFailed(false);
     try {
-      if (window.location.pathname !== "/callback")
-        sessionStorage.setItem("console.return", window.location.pathname);
+      const { pathname } = window.location;
+      if (pathname === githubSetupPath) {
+        sessionStorage.removeItem("console.return");
+      } else if (pathname !== "/callback") {
+        sessionStorage.setItem("console.return", pathname);
+      }
       await signInOrThrow(window.location.origin + "/callback");
     } catch {
       setFailed(true);
@@ -313,9 +321,10 @@ function Session({
     if (!isLoading) setInitialized(true);
   }, [callback, isLoading]);
   const starting = isLoading && !initialized;
+  const isGitHubSetup = window.location.pathname === githubSetupPath;
   const pending = useSignInOnEntry(
     { isLoading: starting, isAuthenticated, signIn },
-    callback === undefined && !hidden,
+    callback === undefined && !hidden && !isGitHubSetup,
   );
   if (hidden) return null;
 
@@ -325,7 +334,13 @@ function Session({
       ? t("signInFailed")
       : undefined;
 
-  const retry = <SignInCard alertMessage={signInAlert} onSignIn={signIn} />;
+  const retry = (
+    <SignInCard
+      alertMessage={signInAlert}
+      subtitle={t(isGitHubSetup ? "gitHubSetupSignInNotice" : "signInSubtitle")}
+      onSignIn={signIn}
+    />
+  );
 
   function renderPage(product: ProductPath) {
     return (organization: Organization) =>

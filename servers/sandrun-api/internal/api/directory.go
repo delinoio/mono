@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"connectrpc.com/connect"
@@ -124,31 +125,44 @@ func (s *Service) RecheckDirectoryMembership(ctx context.Context, c Caller, acti
 	return nil
 }
 
+// removeProjection removes the local membership projection and runs the
+// membership end hooks. When a hook asks for a retry, it rolls back and runs
+// the transaction again with the per-attempt state reset. The after-commit
+// hooks run once for the committed attempt.
 func (s *Service) removeProjection(ctx context.Context, org, user, member string) error {
-	end := MembershipEnd{OrganizationID: org, UserID: user, MembershipID: member, Reason: MembershipRemoved}
-	removed := false
-	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		if err := LockOrganizationShare(ctx, tx, org); err != nil {
-			return err
+	for range membershipEndAttempts {
+		end := MembershipEnd{OrganizationID: org, UserID: user, MembershipID: member, Reason: MembershipRemoved}
+		removed := false
+		err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
+			if err := LockOrganizationShare(ctx, tx, org); err != nil {
+				return err
+			}
+			result, err := tx.Exec(ctx, `DELETE FROM memberships WHERE organization_id=$1 AND user_id=$2 AND membership_id=$3`, org, user, member)
+			if err != nil || result.RowsAffected() == 0 {
+				return err
+			}
+			removed = true
+			end.RevokedAPIKeyIDs, err = s.revokeAPIKeysTx(ctx, tx, org, user, end.Actor)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.Exec(ctx, `DELETE FROM github_install_states WHERE organization_id=$1 AND user_id=$2`, org, user); err != nil {
+				return err
+			}
+			return s.membershipEndInTx(ctx, tx, end)
+		})
+		if errors.Is(err, ErrRetryMembershipEnd) {
+			continue
 		}
-		result, err := tx.Exec(ctx, `DELETE FROM memberships WHERE organization_id=$1 AND user_id=$2 AND membership_id=$3`, org, user, member)
-		if err != nil || result.RowsAffected() == 0 {
-			return err
-		}
-		removed = true
-		end.RevokedAPIKeyIDs, err = s.revokeAPIKeysTx(ctx, tx, org, user, end.Actor)
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `DELETE FROM github_install_states WHERE organization_id=$1 AND user_id=$2`, org, user); err != nil {
-			return err
+		if removed {
+			s.membershipEndAfterCommit(ctx, end)
 		}
-		return s.membershipEndInTx(ctx, tx, end)
-	})
-	if err == nil && removed {
-		s.membershipEndAfterCommit(ctx, end)
+		return nil
 	}
-	return err
+	return ErrUnavailable("a dev session is starting; try again")
 }
 
 func (s *Service) syncGrant(ctx context.Context, p auth.Principal, grant productaccess.Grant) error {
@@ -290,43 +304,69 @@ func (s *Service) QueueActivation(ctx context.Context, tx pgx.Tx, caller Caller)
 	return err
 }
 
-func (s *Service) activate(ctx context.Context) error {
-	var org, member string
-	err := s.DB.Pool.QueryRow(ctx, `UPDATE sandrun_activations SET retry_at=now()+interval '30 seconds' WHERE membership_id=(SELECT membership_id FROM sandrun_activations WHERE retry_at<=now() ORDER BY retry_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING organization_id::text,membership_id::text`).Scan(&org, &member)
-	if err != nil {
-		return err
-	}
-	if err = s.Directory.Activate(ctx, org, member); err != nil && !errors.Is(err, productaccess.ErrDenied) {
-		return err
-	}
-	_, err = s.DB.Pool.Exec(ctx, `DELETE FROM sandrun_activations WHERE membership_id=$1`, member)
-	return err
+type directorySyncStep string
+
+const (
+	directorySyncStepActivate        directorySyncStep = "activate"
+	directorySyncStepReconcileMember directorySyncStep = "reconcile_member"
+)
+
+// directorySyncClaim names the row that a directory sync step claimed. The
+// fields stay empty when the step found no due row.
+type directorySyncClaim struct {
+	organizationID string
+	membershipID   string
 }
 
-func (s *Service) reconcileMember(ctx context.Context) error {
-	var org, user, member string
-	err := s.DB.Pool.QueryRow(ctx, `UPDATE memberships SET check_after=now()+interval '1 minute' WHERE membership_id=(SELECT membership_id FROM memberships WHERE check_after<=now() ORDER BY check_after LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING organization_id::text,user_id,membership_id::text`).Scan(&org, &user, &member)
+func (s *Service) activate(ctx context.Context) (directorySyncClaim, error) {
+	var claim directorySyncClaim
+	err := s.DB.Pool.QueryRow(ctx, `UPDATE sandrun_activations SET retry_at=now()+interval '30 seconds' WHERE membership_id=(SELECT membership_id FROM sandrun_activations WHERE retry_at<=now() ORDER BY retry_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING organization_id::text,membership_id::text`).Scan(&claim.organizationID, &claim.membershipID)
 	if err != nil {
-		return err
+		return claim, err
 	}
-	current, err := s.Directory.Membership(ctx, user, org)
-	if err != nil || current.ID == member {
-		return err
+	if err = s.Directory.Activate(ctx, claim.organizationID, claim.membershipID); err != nil && !errors.Is(err, productaccess.ErrDenied) {
+		return claim, err
 	}
-	return s.removeProjection(ctx, org, user, member)
+	_, err = s.DB.Pool.Exec(ctx, `DELETE FROM sandrun_activations WHERE membership_id=$1`, claim.membershipID)
+	return claim, err
+}
+
+func (s *Service) reconcileMember(ctx context.Context) (directorySyncClaim, error) {
+	var claim directorySyncClaim
+	var user string
+	err := s.DB.Pool.QueryRow(ctx, `UPDATE memberships SET check_after=now()+interval '1 minute' WHERE membership_id=(SELECT membership_id FROM memberships WHERE check_after<=now() ORDER BY check_after LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING organization_id::text,user_id,membership_id::text`).Scan(&claim.organizationID, &user, &claim.membershipID)
+	if err != nil {
+		return claim, err
+	}
+	current, err := s.Directory.Membership(ctx, user, claim.organizationID)
+	if err != nil || current.ID == claim.membershipID {
+		return claim, err
+	}
+	return claim, s.removeProjection(ctx, claim.organizationID, user, claim.membershipID)
 }
 
 func (s *Service) DirectoryWorker(ctx context.Context) error {
+	steps := []struct {
+		name directorySyncStep
+		run  func(context.Context) (directorySyncClaim, error)
+	}{
+		{name: directorySyncStepActivate, run: s.activate},
+		{name: directorySyncStepReconcileMember, run: s.reconcileMember},
+	}
 	for ctx.Err() == nil {
 		idle := true
-		for _, step := range []func(context.Context) error{s.activate, s.reconcileMember} {
+		for _, step := range steps {
 			attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
-			err := step(attempt)
+			claim, err := step.run(attempt)
 			cancel()
 			if err == nil {
 				idle = false
 			} else if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
-				s.Logger.WarnContext(ctx, "sandrun_directory_sync_failed")
+				attrs := []any{slog.String("step", string(step.name)), slog.Any("error", err)}
+				if claim.organizationID != "" {
+					attrs = append(attrs, slog.String("organization_id", claim.organizationID), slog.String("membership_id", claim.membershipID))
+				}
+				s.Logger.WarnContext(ctx, "sandrun_directory_sync_failed", attrs...)
 			}
 		}
 		if idle {

@@ -4,7 +4,7 @@
 
 Edit a workflow and check the organization, Linux profile and agent. Leave both trigger fields empty for manual starts only. You can still start a run manually with triggers enabled.
 
-- **Repeat every:** Enter seconds from 60 to 31,536,000 (365 days). After a delay, missed intervals produce one run, not a backlog.
+- **Repeat every:** Enter seconds from 60 to 31,536,000 (365 days). After a delay, the scheduler groups missed intervals into one scheduled start. If any run of the workflow is running, waiting for input or approval, or paused, the scheduler records a skip and checks again at the next interval. Manual and event starts stay available while an earlier run is unfinished.
 - **Start on event:** Enter a name. An authenticated `StartRun` request must match that name. Give each delivery its own request ID, a lowercase UUID v7, and reuse that ID when you retry the same delivery. This starts a run. **Send event** on the [timeline](/guide/sandflow/runs) instead answers a step in an existing run.
 
 A schedule does not grant permission to run commands. A goal's read-only manager asks before dispatching commands or agents unless you explicitly enable unattended delegation. Review the constraints and the permissions of the delegated work first. For a script, add [approval calls](/guide/sandflow/typescript) wherever you need a decision.

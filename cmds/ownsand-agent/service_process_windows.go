@@ -107,6 +107,11 @@ func runPayloadProcessWith(ctx context.Context, exe string, args []string, stder
 		}
 		return 0, fmt.Errorf("launch the service payload: %w", err)
 	}
+	// The process exists inside the job. A service launcher reports Running
+	// only from here, so that a failure to create the job or start the process
+	// keeps the service StartPending. Contexts without a service handler ignore
+	// this signal.
+	signalServiceReady(ctx)
 	defer ops.closeHandle(child.Process)
 	defer ops.closeHandle(child.Thread)
 	cancelWait := make(chan struct{})

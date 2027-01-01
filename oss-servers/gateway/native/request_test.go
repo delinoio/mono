@@ -353,6 +353,89 @@ func TestAudioOutputSelectors(t *testing.T) {
 	}
 }
 
+// Gemini streams arrive as SSE or as one JSON array. Only these response forms
+// are readable by the meter and the response filter.
+func TestGeminiAltQuery(t *testing.T) {
+	t.Parallel()
+	const body = `{"contents":[]}`
+	for _, query := range []string{
+		"",
+		"alt=json",
+		"alt=sse",
+		"alt=json;enum-encoding=int",
+		"alt=json%3Benum-encoding%3Dint",
+		"$alt=json",
+		"$alt=sse",
+		"$alt=json;enum-encoding=int",
+		"$alt=json%3Benum-encoding%3Dint",
+		"$alt=json;enum-encoding=int&key=client",
+		"alt=json;enum-encoding=int&key=client",
+	} {
+		path := "/v1beta/models/code:streamGenerateContent"
+		if query != "" {
+			path += "?" + query
+		}
+		r := httptest.NewRequest("POST", path, nil)
+		q, err := Parse(r, []byte(body))
+		if err != nil {
+			t.Errorf("%s: %v", path, err)
+			continue
+		}
+		if !q.Stream || !strings.HasSuffix(q.Operation, ":streamGenerateContent") {
+			t.Errorf("%s: selector %+v", path, q)
+		}
+		if strings.Contains(query, "key=client") && Token(r) != "client" {
+			t.Errorf("%s: token = %q", path, Token(r))
+		}
+	}
+	for _, query := range []string{
+		"alt=proto",
+		"alt=media",
+		"alt=xml",
+		"alt=json;enum-encoding=legacy",
+		"$alt=proto",
+		"$alt=media",
+	} {
+		for _, path := range []string{"/v1/models/code:generateContent", "/v1beta/models/code:streamGenerateContent"} {
+			if _, err := Parse(httptest.NewRequest("POST", path+"?"+query, nil), []byte(body)); err != ErrInvalid {
+				t.Errorf("%s?%s: err = %v, want invalid", path, query, err)
+			}
+		}
+	}
+	if _, err := Parse(httptest.NewRequest("POST", "/v1/chat/completions?alt=proto", nil), []byte(`{"model":"code","messages":[]}`)); err != nil {
+		t.Errorf("non-Gemini alt refused: %v", err)
+	}
+	for _, query := range []string{
+		"alt=json;enum-encoding=int",
+		"beta=true;extra=1",
+		"key=client;extra",
+		"$alt=json;enum-encoding=int&key=client;extra",
+		"$alt=json;enum-encoding=int&model=a;b",
+	} {
+		path := "/v1/chat/completions"
+		if strings.HasPrefix(query, "beta") {
+			path = "/v1/messages"
+		}
+		if strings.Contains(query, "$alt") {
+			path = "/v1beta/models/code:streamGenerateContent"
+		}
+		if _, err := Parse(httptest.NewRequest("POST", path+"?"+query, nil), []byte(`{"model":"code","messages":[]}`)); err != ErrInvalid {
+			t.Errorf("%s?%s: err = %v, want invalid", path, query, err)
+		}
+	}
+	r := httptest.NewRequest("POST", "/v1beta/models/code:streamGenerateContent?$alt=json;enum-encoding=int&key=client;extra", nil)
+	if got := Token(r); got != "" {
+		t.Errorf("raw semicolon in key: token = %q, want empty", got)
+	}
+	r.Header.Set("Authorization", "Bearer client")
+	if got := Token(r); got != "client" {
+		t.Errorf("header credential with malformed key query: token = %q, want client", got)
+	}
+	if _, err := Parse(r, []byte(body)); err != ErrInvalid {
+		t.Errorf("raw semicolon in key: err = %v, want invalid", err)
+	}
+}
+
 type rawPart struct {
 	header map[string][]string
 	value  string

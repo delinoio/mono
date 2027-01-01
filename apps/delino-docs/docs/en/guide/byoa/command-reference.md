@@ -59,14 +59,15 @@ byoa run [flags] <prompt>
 
 Runs one turn. The answer goes to stdout, and everything else goes to stderr. Several arguments become one prompt, with spaces between them. With `-` as the prompt, the command reads stdin to its end.
 
-| Flag             | Default               | Purpose                                          |
-| ---------------- | --------------------- | ------------------------------------------------ |
-| `--agent`        | `codex`               | The agent.                                       |
-| `--dir`          | The current directory | The working directory. The path can be relative. |
-| `--model`        | The agent's default   | The agent's name for the model.                  |
-| `--session`      | A new session         | Continues the session with this ID.              |
-| `--auto-approve` | Off                   | Lets the agent act without asking.               |
-| `--no-color`     | Off                   | Prints no colors.                                |
+| Flag                             | Default               | Purpose                                          |
+| -------------------------------- | --------------------- | ------------------------------------------------ |
+| `--agent`                        | `codex`               | The agent.                                       |
+| `--dir`                          | The current directory | The working directory. The path can be relative. |
+| `--model`                        | The agent's default   | The agent's name for the model.                  |
+| `--session`                      | A new session         | Continues the session with this ID.              |
+| `--auto-approve`                 | Off                   | Lets the agent act without asking.               |
+| `--allow-codex-persistent-rules` | Off                   | Offers permanent Codex command prefix approvals. |
+| `--no-color`                     | Off                   | Prints no colors.                                |
 
 `byoa` asks for permission only when stdin and stderr are terminals and stdin does not hold the prompt. Otherwise, it rejects the request. If the agent offers no option to reject it, `byoa` stops the run with an error.
 
@@ -80,11 +81,12 @@ byoa serve --stdio [flags]
 
 Serves the [protocol](/guide/byoa/protocol) to an application on stdin and stdout, until stdin closes.
 
-| Flag                      | Default                 | Purpose                                                                                                                |
-| ------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `--stdio`                 | Required                | Uses stdin and stdout.                                                                                                 |
-| `--allow-dir <directory>` | None. No run can start. | Allows runs in this directory and its subdirectories. The path must be absolute. Repeat the flag for more directories. |
-| `--allow-auto-approve`    | Off                     | Allows runs that act without asking.                                                                                   |
+| Flag                             | Default                 | Purpose                                                                                                                |
+| -------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `--stdio`                        | Required                | Uses stdin and stdout.                                                                                                 |
+| `--allow-dir <directory>`        | None. No run can start. | Allows runs in this directory and its subdirectories. The path must be absolute. Repeat the flag for more directories. |
+| `--allow-auto-approve`           | Off                     | Allows runs that act without asking.                                                                                   |
+| `--allow-codex-persistent-rules` | Off                     | Offers permanent Codex command prefix approvals.                                                                       |
 
 ## byoa version
 

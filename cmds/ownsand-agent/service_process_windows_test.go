@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -135,6 +136,257 @@ func TestHandlerStopsDuringPayloadPreparation(t *testing.T) {
 				t.Fatal("the service did not finish after cancellation")
 			}
 		})
+	}
+}
+
+// TestHandlerKeepsStartPendingDuringPayloadLaunch holds the payload process
+// start through a checkpoint and then injects a launch failure. The service
+// stays StartPending with advancing checkpoints, never reports Running, and
+// ends with the launch diagnostic and the service-specific error status.
+func TestHandlerKeepsStartPendingDuringPayloadLaunch(t *testing.T) { //nolint:paralleltest // Not parallel: replaces startPendingInterval.
+	shortenStartPendingInterval(t)
+	launchErr := errors.New("synthetic payload launch failure")
+	startEntered := make(chan struct{})
+	releaseStart := make(chan struct{})
+	ops := windowsPayloadProcessOps()
+	ops.start = func(context.Context, windows.Handle, string, []string, *os.File) (windows.ProcessInformation, error) {
+		close(startEntered)
+		<-releaseStart
+		return windows.ProcessInformation{}, launchErr
+	}
+	launchFailure := make(chan error, 1)
+	h := &handler{run: func(ctx context.Context, _ config.Config) (int, bool) {
+		_, err := runPayloadProcessWith(ctx, os.Args[0], nil, nil, ops)
+		launchFailure <- err
+		if err != nil {
+			return exitError, false
+		}
+		return exitOK, false
+	}}
+	status := make(chan svc.Status, 64)
+	type outcome struct {
+		specific bool
+		exit     uint32
+	}
+	result := make(chan outcome, 1)
+	go func() {
+		specific, exit := h.Execute(nil, make(chan svc.ChangeRequest), status)
+		result <- outcome{specific, exit}
+	}()
+	if s := nextStatus(t, status); s.State != svc.StartPending || s.Accepts != 0 {
+		t.Fatalf("first status = %+v, want StartPending without controls", s)
+	}
+	select {
+	case <-startEntered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the launcher did not reach the payload start")
+	}
+	for {
+		s := nextStatus(t, status)
+		if s.State != svc.StartPending || s.Accepts != 0 {
+			t.Fatalf("status while the payload start is pending = %+v, want StartPending without controls", s)
+		}
+		if s.CheckPoint > 0 {
+			break
+		}
+	}
+	close(releaseStart)
+	var got outcome
+	select {
+	case got = <-result:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the service did not finish after the payload launch failed")
+	}
+	if !got.specific || got.exit != uint32(exitError) || h.code != exitError {
+		t.Fatalf("service outcome = %+v, public code %d, want service-specific %d", got, h.code, exitError)
+	}
+	if err := <-launchFailure; !errors.Is(err, launchErr) || !strings.Contains(err.Error(), "launch the service payload") {
+		t.Fatalf("launch failure = %v, want the launch diagnostic", err)
+	}
+	for len(status) > 0 {
+		if s := <-status; s.State != svc.StartPending {
+			t.Fatalf("status after the failed launch = %+v, want StartPending only and no Running", s)
+		}
+	}
+}
+
+// TestHandlerReportsRunningAfterPayloadStart holds the payload start through
+// a checkpoint, starts the payload successfully, holds its waiter, and then
+// requests a stop. Running is reported once, only after the start, and the
+// stop request ends the payload and reports StopPending.
+func TestHandlerReportsRunningAfterPayloadStart(t *testing.T) { //nolint:paralleltest // Not parallel: replaces startPendingInterval.
+	shortenStartPendingInterval(t)
+	const fakeProcess, fakeThread = windows.Handle(0x2001), windows.Handle(0x2002)
+	startEntered := make(chan struct{})
+	releaseStart := make(chan struct{})
+	waiterStarted := make(chan struct{})
+	payloadExited := make(chan struct{})
+	var exitOnce sync.Once
+	ops := windowsPayloadProcessOps()
+	ops.start = func(context.Context, windows.Handle, string, []string, *os.File) (windows.ProcessInformation, error) {
+		close(startEntered)
+		<-releaseStart
+		return windows.ProcessInformation{Process: fakeProcess, Thread: fakeThread, ProcessId: 42}, nil
+	}
+	ops.wait = func(windows.Handle, <-chan struct{}) (uint32, error) {
+		close(waiterStarted)
+		<-payloadExited
+		return exitOK, nil
+	}
+	ops.signal = func(uint32) error {
+		exitOnce.Do(func() { close(payloadExited) })
+		return nil
+	}
+	ops.freeConsole = func() {}
+	ops.closeHandle = func(handle windows.Handle) error {
+		if handle == fakeProcess || handle == fakeThread {
+			return nil
+		}
+		return windows.CloseHandle(handle)
+	}
+	h := &handler{run: func(ctx context.Context, _ config.Config) (int, bool) {
+		code, err := runPayloadProcessWith(ctx, os.Args[0], nil, nil, ops)
+		if err != nil {
+			t.Errorf("run the payload: %v", err)
+			return exitError, false
+		}
+		return code, false
+	}}
+	requests := make(chan svc.ChangeRequest, 1)
+	status := make(chan svc.Status, 64)
+	type outcome struct {
+		specific bool
+		exit     uint32
+	}
+	result := make(chan outcome, 1)
+	go func() {
+		specific, exit := h.Execute(nil, requests, status)
+		result <- outcome{specific, exit}
+	}()
+	if s := nextStatus(t, status); s.State != svc.StartPending || s.Accepts != 0 {
+		t.Fatalf("first status = %+v, want StartPending without controls", s)
+	}
+	select {
+	case <-startEntered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the launcher did not reach the payload start")
+	}
+	for {
+		s := nextStatus(t, status)
+		if s.State != svc.StartPending || s.Accepts != 0 {
+			t.Fatalf("status while the payload start is pending = %+v, want StartPending without controls", s)
+		}
+		if s.CheckPoint > 0 {
+			break
+		}
+	}
+	close(releaseStart)
+	s, err := awaitRunning(status, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Accepts != svc.AcceptStop|svc.AcceptShutdown {
+		t.Fatalf("status after the payload start = %+v, want Running accepting stop and shutdown", s)
+	}
+	select {
+	case <-waiterStarted:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the payload waiter did not start")
+	}
+	requests <- svc.ChangeRequest{Cmd: svc.Stop}
+	if s := nextStatus(t, status); s.State != svc.StopPending {
+		t.Fatalf("status after the stop request = %+v, want StopPending", s)
+	}
+	select {
+	case got := <-result:
+		if got != (outcome{}) || h.code != exitOK {
+			t.Fatalf("service outcome = %+v, public code %d, want a clean stop", got, h.code)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the service did not finish after the stop request")
+	}
+	for len(status) > 0 {
+		if s := <-status; s.State == svc.Running {
+			t.Fatalf("Running reported twice: %+v", s)
+		}
+	}
+}
+
+// TestHandlerStopsWhilePayloadStartIsPending requests a stop while the
+// payload start is blocked. The service never reports Running, the canceled
+// start returns no launch error, and the stop completes as a clean stop.
+func TestHandlerStopsWhilePayloadStartIsPending(t *testing.T) { //nolint:paralleltest // Not parallel: replaces startPendingInterval.
+	shortenStartPendingInterval(t)
+	startEntered := make(chan struct{})
+	ops := windowsPayloadProcessOps()
+	ops.start = func(ctx context.Context, _ windows.Handle, _ string, _ []string, _ *os.File) (windows.ProcessInformation, error) {
+		close(startEntered)
+		<-ctx.Done()
+		return windows.ProcessInformation{}, ctx.Err()
+	}
+	launchResult := make(chan error, 1)
+	h := &handler{run: func(ctx context.Context, _ config.Config) (int, bool) {
+		code, err := runPayloadProcessWith(ctx, os.Args[0], nil, nil, ops)
+		launchResult <- err
+		if err != nil {
+			return exitError, false
+		}
+		return code, false
+	}}
+	requests := make(chan svc.ChangeRequest, 1)
+	status := make(chan svc.Status, 64)
+	type outcome struct {
+		specific bool
+		exit     uint32
+	}
+	result := make(chan outcome, 1)
+	go func() {
+		specific, exit := h.Execute(nil, requests, status)
+		result <- outcome{specific, exit}
+	}()
+	if s := nextStatus(t, status); s.State != svc.StartPending || s.Accepts != 0 {
+		t.Fatalf("first status = %+v, want StartPending without controls", s)
+	}
+	select {
+	case <-startEntered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the launcher did not reach the payload start")
+	}
+	requests <- svc.ChangeRequest{Cmd: svc.Stop}
+	stopDeadline := time.After(10 * time.Second)
+waitStopped:
+	for {
+		select {
+		case s := <-status:
+			switch s.State {
+			case svc.StartPending:
+				if s.Accepts != 0 {
+					t.Fatalf("status while the payload start is pending = %+v, want no accepted controls", s)
+				}
+			case svc.StopPending:
+				break waitStopped
+			default:
+				t.Fatalf("status after the stop request during the payload start = %+v, want StopPending", s)
+			}
+		case <-stopDeadline:
+			t.Fatal("the service did not report StopPending")
+		}
+	}
+	select {
+	case got := <-result:
+		if got != (outcome{}) || h.code != exitOK {
+			t.Fatalf("service outcome = %+v, public code %d, want a clean stop", got, h.code)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the service did not finish after the stop request")
+	}
+	if err := <-launchResult; err != nil {
+		t.Fatalf("canceled payload start returned %v", err)
+	}
+	for len(status) > 0 {
+		if s := <-status; s.State != svc.StopPending {
+			t.Fatalf("status after the stop during the payload start = %+v, want no Running", s)
+		}
 	}
 }
 
@@ -467,7 +719,6 @@ func TestHandlerCompletesAfterPayloadTerminationFails(t *testing.T) {
 
 			launchResult := make(chan error, 1)
 			h := &handler{run: func(ctx context.Context, _ config.Config) (int, bool) {
-				signalServiceReady(ctx)
 				ctx, cancel := context.WithCancel(ctx)
 				defer cancel()
 				stop := context.AfterFunc(t.Context(), cancel)

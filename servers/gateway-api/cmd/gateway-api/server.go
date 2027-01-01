@@ -85,6 +85,7 @@ type authOutcome string
 const (
 	outcomeAuthenticationRequired authOutcome = "authentication_required"
 	outcomePermissionDenied       authOutcome = "permission_denied"
+	outcomeStateUnavailable       authOutcome = "state_unavailable"
 )
 
 // authRejected builds the error of a rejected Logto user. It carries the request
@@ -124,7 +125,11 @@ func (s *server) Execute(ctx context.Context, req *connect.Request[v1.ExecuteReq
 
 		owner, err := s.engine.ServiceMember(ctx, token)
 		if err != nil {
-			return nil, authRejected(ctx, uuid.Must(uuid.NewV7()).String(), connect.CodeUnauthenticated, outcomeAuthenticationRequired, "invalid service token")
+			id := uuid.Must(uuid.NewV7()).String()
+			if errors.Is(err, identity.ErrUnauthenticated) || errors.Is(err, identity.ErrDenied) {
+				return nil, authRejected(ctx, id, connect.CodeUnauthenticated, outcomeAuthenticationRequired, "invalid service token")
+			}
+			return nil, authRejected(ctx, id, connect.CodeUnavailable, outcomeStateUnavailable, "service token verification unavailable")
 		}
 		member, err := s.check(ctx, owner.Subject, owner.Organization)
 		if err != nil {
