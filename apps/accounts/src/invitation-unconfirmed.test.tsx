@@ -128,7 +128,7 @@ test("shows no invitation when a failed request saved none", async () => {
   ).toBeNull();
 });
 
-test("names the submitted address when the draft changes during an unconfirmed send", async () => {
+test("names the submitted address after an unconfirmed send and unlocks the draft", async () => {
   const api = createFakeApi();
   const submitted = "submitted@example.test";
   const draft = "other-pending@example.test";
@@ -147,14 +147,17 @@ test("names the submitted address when the draft changes during an unconfirmed s
   const field = screen.getByRole<HTMLInputElement>("textbox", {
     name: "Email",
   });
-  expect(field.disabled).toBe(false);
-  await typeEmail(draft);
+  expect(field.disabled).toBe(true);
+  const submittedDraft = field.value;
   held.release();
   await settle();
 
-  expect(dialogAlert()).toBe(unconfirmedNotice(submitted));
-  expect(field.value).toBe(draft);
+  expect(field.value).toBe(submittedDraft);
+  expect(field.disabled).toBe(false);
   expect(send.disabled).toBe(false);
+  await typeEmail(draft);
+  expect(field.value).toBe(draft);
+  expect(dialogAlert()).toBe(unconfirmedNotice(submitted));
   expect(
     api.calls
       .filter(({ method }) => method === "CreateInvitation")

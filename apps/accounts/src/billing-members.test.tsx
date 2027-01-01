@@ -410,6 +410,61 @@ describe("members", () => {
     ]);
   });
 
+  test("keeps the submitted email and role locked until the invitation is sent", async () => {
+    const { api } = await renderAccount();
+    await openTab("Members");
+    const invite = screen.getByRole("button", { name: "Invite by email" });
+    await click(invite);
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Invite by email" }),
+    );
+    const email = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Email",
+    });
+    const role = dialog.getByRole("combobox", { name: "Role" });
+    const submitted = "first@example.test";
+    const request = expect.objectContaining({
+      email: submitted,
+      role: BillingAccountRole.VIEWER,
+    });
+
+    await type(email, submitted);
+    const held = deferNextCall(api, "CreateInvitation");
+    try {
+      await click(dialog.getByRole("button", { name: "Send invitation" }));
+      await waitFor(() =>
+        expect(calls(api, "CreateInvitation")).toEqual([request]),
+      );
+      expect(email.disabled).toBe(true);
+      expect(
+        role.matches(":disabled") ||
+          role.getAttribute("aria-disabled") === "true",
+      ).toBe(true);
+      expect(email.value).toBe(submitted);
+      expect(role.textContent).toContain("Viewer");
+    } finally {
+      held.release();
+    }
+
+    await screen.findByText(`Invitation sent to ${submitted}.`);
+    expect(
+      screen.queryByRole("dialog", { name: "Invite by email" }),
+    ).toBeNull();
+    await click(invite);
+    const reopened = within(
+      screen.getByRole("dialog", { name: "Invite by email" }),
+    );
+    const draft = reopened.getByRole<HTMLInputElement>("textbox", {
+      name: "Email",
+    });
+    expect(draft.value).toBe("");
+    expect(draft.disabled).toBe(false);
+    expect(
+      reopened.getByRole("combobox", { name: "Role" }).textContent,
+    ).toContain("Viewer");
+    expect(calls(api, "CreateInvitation")).toEqual([request]);
+  });
+
   test("revokes a pending invitation", async () => {
     const { api } = await renderAccount();
     await openTab("Members");
