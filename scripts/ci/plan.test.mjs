@@ -1962,7 +1962,6 @@ test("Rust sources, Cargo files, toolchain files and Tauri crates select Rust ch
     "Cargo.toml",
     "Cargo.lock",
     "rust-toolchain",
-    ".rustfmt.toml",
     ".github/workflows/ci-rust.yml",
     "servers/sandflow-api/internal/sje/runtime.ts",
     "servers/sandflow-api/worker/src/manager.txt",
@@ -1986,6 +1985,41 @@ test("Rust sources, Cargo files, toolchain files and Tauri crates select Rust ch
   f.write("docs/Cargo.toml.example");
   f.write("crates/rust-toolchain.md");
   assert.equal(plan(f.cwd, f.base, f.commit()).rust, false);
+});
+
+test("the Rust formatter configuration does not select the Rust build jobs", (t) => {
+  const f = fixture(t);
+  f.write(".rustfmt.toml");
+  const head = f.commit();
+  assert.equal(isRustInput(".rustfmt.toml"), false);
+  const output = join(f.cwd, "output");
+  t.mock.method(console, "log", () => {});
+  main(
+    {
+      CI_BASE: f.base,
+      CI_HEAD: head,
+      GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: join(f.cwd, "summary"),
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_REF: "refs/pull/1/merge",
+    },
+    f.cwd,
+  );
+  t.mock.restoreAll();
+  const published = readFileSync(output, "utf8");
+  assert.ok(published.includes("\nrust=false\n"), published);
+  assert.ok(published.includes("\nrustPlatforms=false\n"), published);
+  // Rust formatting is owned by the static job, which runs for every event.
+  const staticWorkflow = readFileSync(
+    join(root, ".github/workflows/ci-static.yml"),
+    "utf8",
+  );
+  assert.match(staticWorkflow, /^  rust-fmt:/m);
+  assert.match(staticWorkflow, /cargo fmt --all --check/);
+  assert.match(
+    readFileSync(join(root, ".github/workflows/CI.yml"), "utf8"),
+    /^  static:\n    uses: \.\/\.github\/workflows\/ci-static\.yml/m,
+  );
 });
 
 test("the schemas that the SandFlow worker compiles select Rust checks", () => {

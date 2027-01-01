@@ -743,15 +743,15 @@ export function isGoInput(path) {
   );
 }
 
-// Root Rust toolchain and formatter configuration, and the workflow that
-// defines the Rust job's packages, toolchain installation and caches.
+// Root Rust toolchain, worker fixtures, and the workflow that defines the
+// Rust job's packages, toolchain installation and caches. `.rustfmt.toml` is
+// not here: the independent `rust-fmt` job checks formatting for every event.
 const rustInputs = new Set([
   ".github/workflows/ci-rust.yml",
   sandflowRuntime,
   "servers/sandflow-api/worker/src/manager.txt",
   "servers/sandflow-api/worker/testdata/continuation.txt",
   "rust-toolchain",
-  ".rustfmt.toml",
 ]);
 
 // Rust sources, Cargo manifests and lockfiles, the root toolchain files and
