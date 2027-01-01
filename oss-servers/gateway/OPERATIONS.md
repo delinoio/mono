@@ -354,9 +354,9 @@ Files and video bytes stay with the provider. Keep the authorized workspace, key
 
 ### Gemini streams
 
-`POST /v1/models/{model}:streamGenerateContent` and `/v1beta/models/{model}:streamGenerateContent` return one JSON array by default, or server-sent events with `alt=sse`. The gateway accepts only `json`, `json;enum-encoding=int` and `sse` for the `alt` and `$alt` query parameters. Other values, including the documented `proto` and `media` forms, return HTTP 400 `invalid_request` before the request reaches a provider.
+`POST /v1/models/{model}:streamGenerateContent` and `/v1beta/models/{model}:streamGenerateContent` return one JSON array by default, or server-sent events with `alt=sse`. The gateway accepts only `json`, `json;enum-encoding=int` and `sse` for the `alt` and `$alt` query parameters. Other values, including the documented `proto` and `media` forms, return HTTP 400 `invalid_request` before the request reaches a provider. With `enum-encoding=int`, response enum values are numbers; the gateway accepts names and numbers for finish and block reasons.
 
-The gateway reads streaming usage from the final cumulative `usageMetadata` summary of a JSON array when the array ends with a finish or block reason and has no error element. A priced stream that reports no readable usage stays `Unsettled` and keeps its reservation until you [reconcile it](#incident-response).
+The gateway reads streaming usage from the final cumulative `usageMetadata` summary of a JSON array when the array ends with a finish or block reason and has no error element. A priced stream that reports no readable usage stays `Unsettled` and keeps its reservation until you [reconcile it](#incident-response). `toolUsePromptTokenCount` counts as input, and the summary must agree with `totalTokenCount`; a mismatch is unknown usage. A JSON array without a finish or block reason, or with an error element, is an uncertain attempt and keeps its idempotency claim until you reconcile it.
 
 ### Service tiers
 

@@ -78,20 +78,34 @@ func Parse(body []byte) (Usage, bool) {
 	return parseUsage(data, false)
 }
 
+// GeminiStreamComplete reports whether one Gemini response event carries a
+// finish or block reason. Google encodes an enum as its name or, with
+// enum-encoding=int, as a number.
+func GeminiStreamComplete(event []byte) bool {
+	var root object
+	if json.Unmarshal(event, &root) != nil {
+		return false
+	}
+	return geminiStreamComplete(root)
+}
+
+// GeminiStreamArrayComplete reports whether a Gemini stream response is one
+// JSON array whose last element carries a finish or block reason and that has
+// no error element.
+func GeminiStreamArrayComplete(body []byte) bool {
+	var events []object
+	if json.Unmarshal(body, &events) != nil {
+		return false
+	}
+	return geminiArrayComplete(events)
+}
+
 // parseGeminiStream reads the final usage summary of a stream that Google
 // returns as one JSON array. The stream is complete only when its last element
 // carries a finish or block reason and no element is an error.
 func parseGeminiStream(body []byte) (Usage, bool) {
 	var events []object
-	if json.Unmarshal(body, &events) != nil || len(events) == 0 {
-		return Usage{}, false
-	}
-	for _, event := range events {
-		if raw := event["error"]; raw != nil && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-			return Usage{}, false
-		}
-	}
-	if !geminiStreamComplete(events[len(events)-1]) {
+	if json.Unmarshal(body, &events) != nil || !geminiArrayComplete(events) {
 		return Usage{}, false
 	}
 	for i := len(events) - 1; i >= 0; i-- {
@@ -103,25 +117,47 @@ func parseGeminiStream(body []byte) (Usage, bool) {
 	return Usage{}, false
 }
 
-func geminiStreamComplete(event object) bool {
-	var feedback struct {
-		BlockReason string `json:"blockReason"`
+func geminiArrayComplete(events []object) bool {
+	if len(events) == 0 {
+		return false
 	}
-	if json.Unmarshal(event["promptFeedback"], &feedback) == nil && feedback.BlockReason != "" {
+	for _, event := range events {
+		if raw := event["error"]; raw != nil && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return false
+		}
+	}
+	return geminiStreamComplete(events[len(events)-1])
+}
+
+func geminiStreamComplete(event object) bool {
+	var feedback object
+	if json.Unmarshal(event["promptFeedback"], &feedback) == nil && geminiEnum(feedback["blockReason"]) {
 		return true
 	}
-	var candidates []struct {
-		FinishReason string `json:"finishReason"`
-	}
+	var candidates []object
 	if json.Unmarshal(event["candidates"], &candidates) != nil || len(candidates) == 0 {
 		return false
 	}
 	for _, candidate := range candidates {
-		if candidate.FinishReason == "" {
+		if !geminiEnum(candidate["finishReason"]) {
 			return false
 		}
 	}
 	return true
+}
+
+// geminiEnum accepts a non-empty enum name or a positive numeric enum value.
+// Zero names an unspecified enum value, not a terminal reason.
+func geminiEnum(raw json.RawMessage) bool {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return false
+	}
+	var name string
+	if json.Unmarshal(raw, &name) == nil {
+		return name != ""
+	}
+	var value int64
+	return json.Unmarshal(raw, &value) == nil && value > 0
 }
 
 func parseUsage(data object, backgroundResponse bool) (Usage, bool) {
@@ -149,6 +185,13 @@ func parseUsage(data object, backgroundResponse bool) (Usage, bool) {
 		Images:  count(data, "images", "image_count"),
 		AudioMS: count(data, "audio_ms"),
 		VideoMS: count(data, "video_ms"),
+	}
+	if data["toolUsePromptTokenCount"] != nil {
+		toolUsePrompt := count(data, "toolUsePromptTokenCount")
+		if toolUsePrompt > math.MaxInt64-u.Input {
+			return Usage{}, false
+		}
+		u.Input += toolUsePrompt
 	}
 	if raw := data["cost"]; raw != nil && !bytes.Equal(raw, []byte("null")) {
 		var n json.Number
@@ -217,6 +260,12 @@ func parseUsage(data object, backgroundResponse bool) (Usage, bool) {
 	}
 	if invalid || !u.valid() {
 		return Usage{}, false
+	}
+	if raw := data["totalTokenCount"]; raw != nil {
+		var total *int64
+		if json.Unmarshal(raw, &total) != nil || total == nil || *total < 0 || *total != u.Tokens() {
+			return Usage{}, false
+		}
 	}
 	return u, true
 }

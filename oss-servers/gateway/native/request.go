@@ -56,7 +56,8 @@ func Token(r *http.Request) string {
 	}
 	keys = append(keys, r.Header.Values("X-Api-Key")...)
 	keys = append(keys, r.Header.Values("X-Goog-Api-Key")...)
-	keys = append(keys, r.URL.Query()["key"]...)
+	values, _ := queryValues(r.URL.Path, r.URL.RawQuery)
+	keys = append(keys, values["key"]...)
 	if r.URL.Path == "/v1/realtime" {
 		for _, protocol := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
 			if v, ok := strings.CutPrefix(strings.TrimSpace(protocol), "openai-insecure-api-key."); ok {
@@ -153,29 +154,51 @@ func (q *Request) classify() bool {
 	return false
 }
 
-// parseQuery parses a raw query like url.ParseQuery, but keeps a semicolon
-// inside a value. Google REST clients send system parameters such as
-// $alt=json;enum-encoding=int, which url.ParseQuery refuses as a separator.
-func parseQuery(raw string) (url.Values, error) {
+// queryValues parses a native request query with the standard rules, except
+// that a Gemini alt or $alt value can contain the raw semicolon of
+// json;enum-encoding=int, which Google REST clients send and url.ParseQuery
+// refuses. Other paths and parameters keep the standard parse rules.
+func queryValues(path, raw string) (url.Values, error) {
+	if !gemini.MatchString(path) || !strings.Contains(raw, ";") {
+		return url.ParseQuery(raw)
+	}
 	values := url.Values{}
-	for raw != "" {
-		var pair string
-		pair, raw, _ = strings.Cut(raw, "&")
+	var firstErr error
+	for _, pair := range strings.Split(raw, "&") {
 		if pair == "" {
 			continue
 		}
 		key, value, _ := strings.Cut(pair, "=")
 		decodedKey, err := url.QueryUnescape(key)
 		if err != nil {
-			return nil, err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
-		decodedValue, err := url.QueryUnescape(value)
+		if strings.Contains(value, ";") && (decodedKey == "alt" || decodedKey == "$alt") {
+			decodedValue, err := url.QueryUnescape(value)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			values.Add(decodedKey, decodedValue)
+			continue
+		}
+		parsed, err := url.ParseQuery(pair)
 		if err != nil {
-			return nil, err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
-		values.Add(decodedKey, decodedValue)
+		for name, items := range parsed {
+			values[name] = append(values[name], items...)
+		}
 	}
-	return values, nil
+	return values, firstErr
 }
 
 // geminiAlt reports whether an alt or $alt value selects a Gemini response
@@ -191,7 +214,7 @@ func geminiAlt(value string) bool {
 
 func Parse(r *http.Request, body []byte) (Request, error) {
 	q := Request{Method: r.Method, Path: r.URL.Path, Body: body, ContentType: r.Header.Get("Content-Type")}
-	values, err := parseQuery(r.URL.RawQuery)
+	values, err := queryValues(r.URL.Path, r.URL.RawQuery)
 	if err != nil || !q.classify() || r.Header.Get("Content-Encoding") != "" {
 		return Request{}, ErrInvalid
 	}

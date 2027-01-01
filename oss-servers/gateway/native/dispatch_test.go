@@ -227,6 +227,8 @@ func TestStreamRequiresTerminalEvent(t *testing.T) {
 		{"/v1/messages", `{"model":"code","stream":true}`, `{"type":"message_stop"}`},
 		{"/v1/responses", `{"model":"code","stream":true}`, `{"type":"response.completed"}`},
 		{"/v1beta/models/code:streamGenerateContent?alt=sse", `{"contents":[]}`, `{"candidates":[{"finishReason":"STOP"}]}`},
+		{"/v1beta/models/code:streamGenerateContent?alt=sse", `{"contents":[]}`, `{"candidates":[{"finishReason":1}]}`},
+		{"/v1beta/models/code:streamGenerateContent?alt=sse", `{"contents":[]}`, `{"promptFeedback":{"blockReason":1}}`},
 	} {
 		r, q := parsed(t, tc.path, tc.body)
 		step := Step{Chunks: []string{"data: {\"delta\":\"hi\"}\n\n"}}

@@ -544,6 +544,7 @@ func TestSettlementGeminiStreamArray(t *testing.T) {
 	jsonHeader := http.Header{"Content-Type": {"application/json"}}
 	for _, test := range []struct {
 		name          string
+		status        string
 		result        native.Result
 		free          bool
 		held          bool
@@ -551,36 +552,60 @@ func TestSettlementGeminiStreamArray(t *testing.T) {
 		used          int64
 	}{
 		{
-			name: "reported",
+			name: "reported", status: "completed",
 			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(
 				`[{"candidates":[{"content":{"parts":[{"text":"Hel"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2}},{"candidates":[{"content":{"parts":[{"text":"lo"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20}}]`)},
 			input: 10, output: 20, used: 50,
 		},
 		{
-			name: "blocked",
+			name: "numeric finish reason", status: "completed",
+			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(
+				`[{"candidates":[{"content":{"parts":[{"text":"hi"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"totalTokenCount":30}},{"candidates":[{"finishReason":1}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"totalTokenCount":30}}]`)},
+			input: 10, output: 20, used: 50,
+		},
+		{
+			name: "tool use prompt tokens", status: "completed",
+			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(
+				`[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"toolUsePromptTokenCount":100,"totalTokenCount":130}}]`)},
+			input: 110, output: 20, used: 150,
+		},
+		{
+			name: "blocked", status: "completed",
 			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(
 				`[{"promptFeedback":{"blockReason":"SAFETY"},"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":0}}]`)},
 			input: 10, output: 0, used: 10,
 		},
 		{
-			name:   "missing usage",
+			name: "missing usage", status: "completed",
 			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(`[{"candidates":[{"finishReason":"STOP"}]}]`)},
 			held:   true,
 		},
 		{
-			name: "missing finish reason",
+			name: "missing finish reason", status: "uncertain",
 			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(
 				`[{"candidates":[{"content":{"parts":[{"text":"hi"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20}}]`)},
 			held: true,
 		},
 		{
-			name: "error element",
+			name: "numeric unspecified reason", status: "uncertain",
+			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(
+				`[{"candidates":[{"finishReason":0}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"totalTokenCount":30}}]`)},
+			held: true,
+		},
+		{
+			name: "total mismatch", status: "completed",
+			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(
+				`[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"toolUsePromptTokenCount":100,"totalTokenCount":125}}]`)},
+			held: true,
+		},
+		{
+			name: "error element", status: "uncertain",
 			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(
 				`[{"error":{"code":500,"message":"fail"}},{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20}}]`)},
 			held: true,
 		},
 		{
-			name:   "free",
+			name: "free", status: "completed",
 			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(`[{"candidates":[{"finishReason":"STOP"}]}]`)},
 			free:   true,
 		},
@@ -588,8 +613,10 @@ func TestSettlementGeminiStreamArray(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			f := newSettlement(t)
 			f.retention.Path = path
-			f.retention.Idempotency = ""
 			f.s.Privacy = privacy.State{}
+			if _, err := f.s.Privacy.Claim(f.retention, f.now); err != nil {
+				t.Fatal(err)
+			}
 			if test.free {
 				f.p = metering.Price{Free: true}
 			}
@@ -598,8 +625,15 @@ func TestSettlementGeminiStreamArray(t *testing.T) {
 			}
 			tr := f.s.Requests["request"]
 			a := f.s.Ledger.Accounts["ws"]
-			if tr.Status != "completed" || tr.Unsettled != test.held || a.Running != 0 || a.Used != test.used {
+			if tr.Status != test.status || tr.Unsettled != test.held || a.Running != 0 || a.Used != test.used {
 				t.Fatal(tr, a)
+			}
+			wantClaim := privacy.Unavailable
+			if test.status == "uncertain" {
+				wantClaim = privacy.Uncertain
+			}
+			if v, err := f.s.Privacy.Claim(f.retention, f.now); err != nil || v.Status != wantClaim {
+				t.Fatalf("claim = %+v, %v; want %s", v, err, wantClaim)
 			}
 			rec := f.s.Usage.Records["ws"]["request"]
 			if test.held {
@@ -618,6 +652,58 @@ func TestSettlementGeminiStreamArray(t *testing.T) {
 				t.Fatal(rec, a)
 			}
 		})
+	}
+}
+
+// An array without its terminal signal is an uncertain attempt. Its
+// idempotency claim stays with the reservation past the default retention
+// until usage.reconcile settles both.
+func TestGeminiStreamUncertainRetainsIdempotencyClaim(t *testing.T) {
+	t.Parallel()
+	f := newSettlement(t)
+	const path = "/v1beta/models/alias:streamGenerateContent"
+	f.retention.Path = path
+	f.s.Privacy = privacy.State{}
+	if _, err := f.s.Privacy.Claim(f.retention, f.now); err != nil {
+		t.Fatal(err)
+	}
+	err := f.finish(native.Result{Status: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: []byte(
+		`[{"candidates":[{"content":{"parts":[{"text":"hi"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20}}]`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := f.s.Requests["request"]
+	if tr.Status != "uncertain" || !tr.Unsettled {
+		t.Fatal(tr)
+	}
+	later := f.now.Add(2 * privacy.DefaultRetention)
+	f.s.Privacy.Purge(later)
+	if v, err := f.s.Privacy.Claim(f.retention, later); err != nil || v.Status != privacy.Uncertain || v.ID != tr.ID {
+		t.Fatalf("claim after retention = %+v, %v", v, err)
+	}
+	changed := f.retention
+	changed.Body = []byte("another prompt")
+	if _, err := f.s.Privacy.Claim(changed, later); !errors.Is(err, privacy.ErrConflict) {
+		t.Fatalf("reused idempotency key for another request: %v", err)
+	}
+	if _, err := f.g.reconcile(&f.s, "ws", json.RawMessage(`{"ID":"request","ChargeUSD":"0.000050","Input":10,"Output":20}`), later); err != nil {
+		t.Fatal(err)
+	}
+	if tr.Status != "reconciled" || tr.Unsettled {
+		t.Fatal(tr)
+	}
+	if _, active := f.s.Ledger.Active["request"]; active {
+		t.Fatal("reconciled request kept its hold")
+	}
+	a := f.s.Ledger.Accounts["ws"]
+	if a.Used != 50 || a.Tokens != 30 || a.Reserved != 0 {
+		t.Fatal(a)
+	}
+	if v, err := f.s.Privacy.Claim(f.retention, later); err != nil || v.Status != privacy.Unavailable {
+		t.Fatalf("claim after reconcile = %+v, %v", v, err)
+	}
+	if v, err := f.s.Privacy.Claim(f.retention, later.Add(privacy.DefaultRetention+time.Second)); err != nil || v.Status != privacy.New {
+		t.Fatalf("claim after settled retention = %+v, %v", v, err)
 	}
 }
 

@@ -83,7 +83,8 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	// A response withheld by a guardrail may already have incurred a charge.
 	// A read or cancellation can report the first usage of a stored resource.
 	responseID, usageMode := responseUsageKey(resource, id), resource.UsageMode()
-	uncertain := !resource.ReportsResponseUsage() && (result.Uncertain || failed && (result.Committed && !result.ClientRejected || result.Code == "policy_denied"))
+	premature := !t.Mock && !resource.ReportsResponseUsage() && geminiArrayPremature(retention.Path, result)
+	uncertain := !resource.ReportsResponseUsage() && (result.Uncertain || premature || failed && (result.Committed && !result.ClientRejected || result.Code == "policy_denied"))
 	if uncertain {
 		t.Status = "uncertain"
 		t.Unsettled = true
@@ -272,6 +273,13 @@ func eventStream(header http.Header) bool {
 // JSON array.
 func geminiStream(path string) bool {
 	return strings.HasSuffix(path, ":streamGenerateContent")
+}
+
+// geminiArrayPremature reports whether a successful Gemini stream response
+// arrived as a JSON array without its terminal signal.
+func geminiArrayPremature(path string, result native.Result) bool {
+	return result.Status >= 200 && result.Status < 300 && geminiStream(path) &&
+		!eventStream(result.Header) && !metering.GeminiStreamArrayComplete(result.Body)
 }
 
 func finishRetention(s *state, t *trace, r privacy.Request, result native.Result, resource resources.Request, failed, uncertain bool, now time.Time) error {

@@ -369,6 +369,7 @@ func TestGeminiAltQuery(t *testing.T) {
 		"$alt=json;enum-encoding=int",
 		"$alt=json%3Benum-encoding%3Dint",
 		"$alt=json;enum-encoding=int&key=client",
+		"alt=json;enum-encoding=int&key=client",
 	} {
 		path := "/v1beta/models/code:streamGenerateContent"
 		if query != "" {
@@ -403,6 +404,35 @@ func TestGeminiAltQuery(t *testing.T) {
 	}
 	if _, err := Parse(httptest.NewRequest("POST", "/v1/chat/completions?alt=proto", nil), []byte(`{"model":"code","messages":[]}`)); err != nil {
 		t.Errorf("non-Gemini alt refused: %v", err)
+	}
+	for _, query := range []string{
+		"alt=json;enum-encoding=int",
+		"beta=true;extra=1",
+		"key=client;extra",
+		"$alt=json;enum-encoding=int&key=client;extra",
+		"$alt=json;enum-encoding=int&model=a;b",
+	} {
+		path := "/v1/chat/completions"
+		if strings.HasPrefix(query, "beta") {
+			path = "/v1/messages"
+		}
+		if strings.Contains(query, "$alt") {
+			path = "/v1beta/models/code:streamGenerateContent"
+		}
+		if _, err := Parse(httptest.NewRequest("POST", path+"?"+query, nil), []byte(`{"model":"code","messages":[]}`)); err != ErrInvalid {
+			t.Errorf("%s?%s: err = %v, want invalid", path, query, err)
+		}
+	}
+	r := httptest.NewRequest("POST", "/v1beta/models/code:streamGenerateContent?$alt=json;enum-encoding=int&key=client;extra", nil)
+	if got := Token(r); got != "" {
+		t.Errorf("raw semicolon in key: token = %q, want empty", got)
+	}
+	r.Header.Set("Authorization", "Bearer client")
+	if got := Token(r); got != "client" {
+		t.Errorf("header credential with malformed key query: token = %q, want client", got)
+	}
+	if _, err := Parse(r, []byte(body)); err != ErrInvalid {
+		t.Errorf("raw semicolon in key: err = %v, want invalid", err)
 	}
 }
 

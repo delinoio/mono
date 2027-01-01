@@ -25,6 +25,50 @@ func TestGeminiStreamArrayUsage(t *testing.T) {
 			ok:   true,
 		},
 		{
+			name: "numeric finish reason",
+			body: `[{"candidates":[{"content":{"parts":[{"text":"lo"}]},"finishReason":1}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"totalTokenCount":30}}]`,
+			want: Usage{Input: 10, Output: 20},
+			ok:   true,
+		},
+		{
+			name: "numeric block reason",
+			body: `[{"promptFeedback":{"blockReason":1},"usageMetadata":{"promptTokenCount":7,"totalTokenCount":7}}]`,
+			want: Usage{Input: 7},
+			ok:   true,
+		},
+		{
+			name: "numeric unspecified reason",
+			body: `[{"candidates":[{"finishReason":0}],"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":5,"totalTokenCount":9}}]`,
+		},
+		{
+			name: "tool use prompt tokens",
+			body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"toolUsePromptTokenCount":100,"totalTokenCount":130}}]`,
+			want: Usage{Input: 110, Output: 20},
+			ok:   true,
+		},
+		{
+			name: "tool use prompt and thoughts",
+			body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"toolUsePromptTokenCount":100,"thoughtsTokenCount":5,"totalTokenCount":135}}]`,
+			want: Usage{Input: 110, Output: 25, Reasoning: 5},
+			ok:   true,
+		},
+		{
+			name: "total mismatch",
+			body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"toolUsePromptTokenCount":100,"totalTokenCount":125}}]`,
+		},
+		{
+			name: "total with missing component",
+			body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"totalTokenCount":30}}]`,
+		},
+		{
+			name: "null total",
+			body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"totalTokenCount":null}}]`,
+		},
+		{
+			name: "negative tool use prompt tokens",
+			body: `[{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"toolUsePromptTokenCount":-1}}]`,
+		},
+		{
 			name: "last reported summary",
 			body: `[{"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":5}},{"candidates":[{"finishReason":"STOP"}]}]`,
 			want: Usage{Input: 4, Output: 5},
@@ -69,5 +113,42 @@ func TestGeminiStreamArrayUsage(t *testing.T) {
 				t.Errorf("usage = %+v, parsed = %t, want %+v, %t", usage, ok, test.want, test.ok)
 			}
 		})
+	}
+}
+
+func TestGeminiStreamTerminalEnums(t *testing.T) {
+	t.Parallel()
+	for event, want := range map[string]bool{
+		`{"candidates":[{"finishReason":"STOP"}]}`:                    true,
+		`{"candidates":[{"finishReason":1}]}`:                         true,
+		`{"candidates":[{"finishReason":0}]}`:                         false,
+		`{"candidates":[{"finishReason":""}]}`:                        false,
+		`{"candidates":[]}`:                                           false,
+		`{"promptFeedback":{"blockReason":"SAFETY"}}`:                 true,
+		`{"promptFeedback":{"blockReason":1}}`:                        true,
+		`{"promptFeedback":{"blockReason":0}}`:                        false,
+		`{"candidates":[{"finishReason":1},{"finishReason":"STOP"}]}`: true,
+		`{"candidates":[{"finishReason":1},{"content":{}}]}`:          false,
+		`{}`: false,
+	} {
+		if got := GeminiStreamComplete([]byte(event)); got != want {
+			t.Errorf("%s: complete = %t, want %t", event, got, want)
+		}
+	}
+}
+
+func TestGeminiStreamArrayComplete(t *testing.T) {
+	t.Parallel()
+	for body, want := range map[string]bool{
+		`[{"candidates":[{"finishReason":1}],"usageMetadata":{"promptTokenCount":1}}]`: true,
+		`[{"candidates":[{"finishReason":"STOP"}]}]`:                                   true,
+		`[{"candidates":[{"content":{}}]}]`:                                            false,
+		`[{"error":{"code":500}},{"candidates":[{"finishReason":"STOP"}]}]`:            false,
+		`[]`: false,
+		`{}`: false,
+	} {
+		if got := GeminiStreamArrayComplete([]byte(body)); got != want {
+			t.Errorf("%s: complete = %t, want %t", body, got, want)
+		}
 	}
 }
