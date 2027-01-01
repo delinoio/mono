@@ -929,6 +929,28 @@ describe("account management pages", () => {
     delete document.documentElement.dataset.theme;
   });
 
+  test("Preferences: keeps the saved time zone available after previewing another option", async () => {
+    const api = createFakeApi();
+    api.accountPreferences.timeZone = "Asia/Kathmandu";
+    await renderAppWithI18n("/account/preferences", { api });
+
+    const picker = await screen.findByRole("combobox", { name: "Time zone" });
+    fireEvent.click(picker);
+    expect(
+      await screen.findByRole("option", { name: "Asia/Kathmandu" }),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("option", { name: "Asia/Tokyo (UTC+09:00)" }),
+    );
+    expect(picker.textContent).toContain("Asia/Tokyo (UTC+09:00)");
+
+    fireEvent.click(picker);
+    fireEvent.click(
+      await screen.findByRole("option", { name: "Asia/Kathmandu" }),
+    );
+    expect(picker.textContent).toContain("Asia/Kathmandu");
+  });
+
   test("Preferences: keeps a change made while the save is pending for the next save", async () => {
     const api = createFakeApi();
     let release: () => void = () => {};
