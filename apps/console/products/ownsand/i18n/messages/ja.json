@@ -468,6 +468,7 @@
   "snapshots.rowDetails": "{os} · {size} · 作成元: {sandbox} · {time}",
   "snapshots.rowDetailsWithMemory": "{os} · {size} · メモリ状態を含む · 作成元: {sandbox} · {time}",
   "snapshots.export": "エクスポート",
+  "snapshots.exportAlreadyComplete": "エクスポートはすでに完了しています。",
   "snapshots.exportNamed": "エクスポート: スナップショット {id}",
   "snapshots.exportStarted": "エクスポートを開始しました。",
   "snapshots.makeTemplate": "テンプレートを作成",

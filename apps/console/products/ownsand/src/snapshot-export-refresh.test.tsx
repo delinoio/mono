@@ -44,12 +44,15 @@ afterEach(() => {
 
 /**
  * The seeded Acme organization has one READY snapshot that is only on its
- * device and one template. ExportSnapshot returns the snapshot as EXPORTING,
- * and every later first page of ListSnapshots reports the state in
- * `readExportState`. The first post-export first page fails with `internal`
- * when `failFirstReadback` is set.
+ * device and one template. ExportSnapshot returns the snapshot in
+ * `responseExportState`, and every later first page of ListSnapshots reports
+ * the state in `readExportState`. The first post-export first page fails with
+ * `internal` when `failFirstReadback` is set.
  */
-function exportTransport(failFirstReadback: boolean) {
+function exportTransport(
+  failFirstReadback: boolean,
+  responseExportState: SnapshotExportState = SnapshotExportState.EXPORTING,
+) {
   const mock = createMockTransport();
   const state = {
     listReads: 0,
@@ -73,7 +76,7 @@ function exportTransport(failFirstReadback: boolean) {
         state.exportStarted = true;
         const message = response.message as unknown as ExportSnapshotResponse;
         if (message.snapshot !== undefined) {
-          message.snapshot.exportState = SnapshotExportState.EXPORTING;
+          message.snapshot.exportState = responseExportState;
         }
         return response;
       }
@@ -138,6 +141,9 @@ async function runExportTracking(failFirstReadback: boolean) {
     );
   });
   await waitFor(() => expect(state.postExportReads).toBe(1), WAIT);
+  expect(
+    (await screen.findAllByText("Export started.", {}, WAIT)).length,
+  ).toBeGreaterThan(0);
   if (failFirstReadback) {
     await screen.findByText(/The last refresh failed/, {}, WAIT);
   }
@@ -186,6 +192,43 @@ async function runExportTracking(failFirstReadback: boolean) {
   return state.listReads;
 }
 
+describe("an export of a snapshot that is already exported", () => {
+  test(
+    "reports that the export is already complete",
+    async () => {
+      const { transport, state } = exportTransport(
+        false,
+        SnapshotExportState.EXPORTED,
+      );
+      state.readExportState = SnapshotExportState.EXPORTED;
+      renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots`, { transport });
+      await screen.findByRole("list", { name: "Snapshots" }, WAIT);
+      const row = snapshotRow();
+      expect(within(row).getByText("Only on its device")).toBeTruthy();
+
+      await act(async () => {
+        fireEvent.click(
+          within(row).getByRole("button", {
+            name: `Export snapshot ${shortIdText(MOCK_IDS.snapshot)}`,
+          }),
+        );
+      });
+      expect(
+        await screen.findAllByText("Export already complete.", {}, WAIT),
+      ).toHaveLength(1);
+      expect(screen.queryByText("Export started.")).toBeNull();
+      await waitFor(
+        () => expect(within(row).getByText("Exported")).toBeTruthy(),
+        WAIT,
+      );
+      expect(
+        within(row).queryByRole("button", { name: /^Export snapshot/ }),
+      ).toBeNull();
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
 describe("a confirmed snapshot export whose list refresh fails", () => {
   test(
     "keeps the confirmed state and polls until the export settles",
@@ -193,6 +236,7 @@ describe("a confirmed snapshot export whose list refresh fails", () => {
       rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
       const controlReads = await runExportTracking(false);
       cleanup();
+      toast.dismiss();
       const failedReads = await runExportTracking(true);
       // The initial read, the readback and the poll for each state.
       expect(controlReads).toBe(4);

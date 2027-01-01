@@ -468,6 +468,7 @@
   "snapshots.rowDetails": "{os} · {size} · 来自 {sandbox} · {time}",
   "snapshots.rowDetailsWithMemory": "{os} · {size} · 包含内存状态 · 来自 {sandbox} · {time}",
   "snapshots.export": "导出",
+  "snapshots.exportAlreadyComplete": "导出已完成。",
   "snapshots.exportNamed": "导出快照 {id}",
   "snapshots.exportStarted": "导出已开始。",
   "snapshots.makeTemplate": "创建模板",
