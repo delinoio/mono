@@ -1998,6 +1998,201 @@ describe("chat view", () => {
     },
   );
 
+  test("offers Stop for the next turn while an earlier cancellation reply is delayed", async () => {
+    const base = createMockTransport();
+    const cancelReply = holdResponse();
+    const cancels: string[] = [];
+    const sessionFields = {
+      sessionId: MOCK_IDS.activeSession,
+      organizationId: ACME,
+      ownerUserId: MOCK_USER,
+      label: "Fix the flaky upload test",
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      permissionMode: PermissionMode.ASK,
+    };
+    const initialEvents = [
+      create(TranscriptEventSchema, {
+        sequence: 1n,
+        event: {
+          case: "userMessageChunk",
+          value: {
+            content: { block: { case: "text", value: "First request" } },
+          },
+        },
+      }),
+      create(TranscriptEventSchema, {
+        sequence: 2n,
+        event: {
+          case: "sessionState",
+          value: { state: AgentActivity.WORKING },
+        },
+      }),
+    ];
+    let nextSequence = 3n;
+    let sessionState = SessionState.RUNNING;
+    const live: WatchSessionResponse[] = [];
+    const updates = new EventTarget();
+    const enqueue = (response: WatchSessionResponse) => {
+      live.push(response);
+      updates.dispatchEvent(new Event("frame"));
+    };
+    const publishEvent = (
+      event: NonNullable<
+        MessageInitShape<typeof TranscriptEventSchema>["event"]
+      >,
+    ) =>
+      enqueue(
+        create(WatchSessionResponseSchema, {
+          event: {
+            case: "transcriptEvent",
+            value: create(TranscriptEventSchema, {
+              sequence: nextSequence++,
+              event,
+            }),
+          },
+        }),
+      );
+    const publishSession = (state: SessionState) => {
+      sessionState = state;
+      enqueue(
+        create(WatchSessionResponseSchema, {
+          event: {
+            case: "session",
+            value: create(SessionSchema, { ...sessionFields, state }),
+          },
+        }),
+      );
+    };
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        getSession() {
+          return {
+            session: create(SessionSchema, {
+              ...sessionFields,
+              state: sessionState,
+            }),
+          };
+        },
+        listSessionEvents({ afterSequence }) {
+          return {
+            events: initialEvents.filter(
+              (event) => event.sequence > afterSequence,
+            ),
+          };
+        },
+        async cancelTurn({ clientMessageId }) {
+          cancels.push(clientMessageId);
+          if (cancels.length === 1) await cancelReply.promise;
+          return {};
+        },
+        async *watchSession({ afterSequence }, { signal }) {
+          for (const event of initialEvents) {
+            if (event.sequence > afterSequence) {
+              yield create(WatchSessionResponseSchema, {
+                event: { case: "transcriptEvent", value: event },
+              });
+            }
+          }
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "caughtUp", value: {} },
+          });
+          while (!signal.aborted) {
+            const next = live.shift();
+            if (next !== undefined) {
+              yield next;
+              continue;
+            }
+            await new Promise<void>((resolve) => {
+              const done = () => {
+                updates.removeEventListener("frame", done);
+                signal.removeEventListener("abort", done);
+                resolve();
+              };
+              updates.addEventListener("frame", done);
+              signal.addEventListener("abort", done, { once: true });
+            });
+          }
+        },
+      }),
+    );
+    const fixtureMethods = new Set([
+      "GetSession",
+      "ListSessionEvents",
+      "CancelTurn",
+    ]);
+    const transport: Transport = {
+      unary(method, ...args) {
+        return (fixtureMethods.has(method.name) ? fixture : base).unary(
+          method,
+          ...args,
+        );
+      },
+      stream(method, ...args) {
+        return (method.name === "WatchSession" ? fixture : base).stream(
+          method,
+          ...args,
+        );
+      },
+    };
+
+    renderConsole(chatPath, { transport });
+    const stop = await screen.findByRole("button", { name: "Stop" });
+    await click(stop);
+    await waitFor(() => expect(isDisabled(stop)).toBe(true));
+    expect(cancels).toHaveLength(1);
+
+    await act(async () => {
+      publishEvent({
+        case: "turnEnded",
+        value: { stopReason: StopReason.CANCELLED },
+      });
+      publishEvent({
+        case: "sessionState",
+        value: { state: AgentActivity.IDLE },
+      });
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull(),
+    );
+    await act(async () => publishSession(SessionState.WAITING_FOR_INPUT));
+    await settle();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+
+    await act(async () => {
+      publishEvent({
+        case: "userMessageChunk",
+        value: {
+          content: { block: { case: "text", value: "Next request" } },
+        },
+      });
+      publishEvent({
+        case: "sessionState",
+        value: { state: AgentActivity.WORKING },
+      });
+      publishSession(SessionState.RUNNING);
+    });
+    await screen.findByText("Next request");
+    await settle();
+    const nextStop = await screen.findByRole("button", { name: "Stop" });
+    // The delayed reply of the first turn must not disable the new Stop.
+    await waitFor(() => expect(isDisabled(nextStop)).toBe(false));
+
+    await click(nextStop);
+    await waitFor(() => expect(cancels).toHaveLength(2));
+    await waitFor(() =>
+      expect(isDisabled(screen.getByRole("button", { name: "Stop" }))).toBe(
+        false,
+      ),
+    );
+
+    await act(async () => cancelReply.resolve());
+    await settle();
+    expect(isDisabled(screen.getByRole("button", { name: "Stop" }))).toBe(
+      false,
+    );
+  });
+
   test("sends a message, shows the reply and stops a running turn", async () => {
     // The held turn stays running until Stop, so the Stop button cannot
     // disappear before the test finds and clicks it on a slow machine.
