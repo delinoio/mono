@@ -32,7 +32,7 @@ Do all steps in PowerShell as administrator.
 
 1. Do [step 1](/guide/ownsand/quickstart#create-an-organization) and [step 2](/guide/ownsand/quickstart#link-billing) of the quickstart to select your organization and link a billing account.
 2. Download `ownsand-agent-windows-amd64.exe` (or `ownsand-agent-windows-arm64.exe` on Windows on Arm) and `SHA256SUMS` from the newest [device agent release](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
-3. Compare the hash with the entry in `SHA256SUMS`:
+3. Compare the hash with the entry in `SHA256SUMS`. On Windows on Arm, replace `ownsand-agent-windows-amd64.exe` with `ownsand-agent-windows-arm64.exe` in this step and the next:
 
    ```powershell
    (Get-FileHash .\ownsand-agent-windows-amd64.exe -Algorithm SHA256).Hash.ToLower()

@@ -32,7 +32,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 
 1. 빠른 시작 가이드의 [1단계](/ko/guide/ownsand/quickstart#create-an-organization)와 [2단계](/ko/guide/ownsand/quickstart#link-billing)에 따라 조직을 선택하고 결제 계정을 연결하세요.
 2. 최신 [기기 에이전트 릴리스](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)에서 `ownsand-agent-windows-amd64.exe`(Arm용 Windows에서는 `ownsand-agent-windows-arm64.exe`)와 `SHA256SUMS`를 다운로드하세요.
-3. 해시를 `SHA256SUMS`의 해당 항목과 비교하세요.
+3. 해시를 `SHA256SUMS`의 해당 항목과 비교하세요. Arm용 Windows에서는 이 단계와 다음 단계의 `ownsand-agent-windows-amd64.exe`를 `ownsand-agent-windows-arm64.exe`로 바꾸어 실행하세요.
 
    ```powershell
    (Get-FileHash .\ownsand-agent-windows-amd64.exe -Algorithm SHA256).Hash.ToLower()

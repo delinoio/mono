@@ -32,7 +32,7 @@ Execute todas as etapas no PowerShell como administrador.
 
 1. Siga a [etapa 1](/pt-BR/guide/ownsand/quickstart#create-an-organization) e a [etapa 2](/pt-BR/guide/ownsand/quickstart#link-billing) do guia de início rápido para selecionar sua organização e vincular uma conta de faturamento.
 2. Baixe `ownsand-agent-windows-amd64.exe` (ou `ownsand-agent-windows-arm64.exe` no Windows em Arm) e `SHA256SUMS` da [versão mais recente do agente de dispositivo](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
-3. Compare o hash com a entrada em `SHA256SUMS`:
+3. Compare o hash com a entrada em `SHA256SUMS`. No Windows em Arm, substitua `ownsand-agent-windows-amd64.exe` por `ownsand-agent-windows-arm64.exe` nesta etapa e na próxima:
 
    ```powershell
    (Get-FileHash .\ownsand-agent-windows-amd64.exe -Algorithm SHA256).Hash.ToLower()

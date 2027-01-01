@@ -32,7 +32,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 
 1. 按照快速入门的[第 1 步](/zh-Hans/guide/ownsand/quickstart#create-an-organization)和[第 2 步](/zh-Hans/guide/ownsand/quickstart#link-billing)选择您的组织并关联结算账户。
 2. 从最新的[设备代理程序发行版](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)下载 `ownsand-agent-windows-amd64.exe`（Arm 版 Windows 请下载 `ownsand-agent-windows-arm64.exe`）和 `SHA256SUMS`。
-3. 将哈希值与 `SHA256SUMS` 中的对应条目进行比对：
+3. 将哈希值与 `SHA256SUMS` 中的对应条目进行比对。在 Arm 版 Windows 上，请将此步骤和下一步中的 `ownsand-agent-windows-amd64.exe` 替换为 `ownsand-agent-windows-arm64.exe`：
 
    ```powershell
    (Get-FileHash .\ownsand-agent-windows-amd64.exe -Algorithm SHA256).Hash.ToLower()
