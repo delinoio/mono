@@ -1812,6 +1812,52 @@ test("keeps a rename made elsewhere until the owner edits the name", async () =>
   await waitFor(() => expect(field.value).toBe("Studio Guild"));
 });
 
+test("follows a later rename after the owner restores the current name", async () => {
+  let name = team.name;
+  const renames: string[] = [];
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: () => ({ organizations: [{ ...team, name }] }),
+    listOrganizationMembers: () => ({ members: [owner] }),
+    renameOrganization: (request) => {
+      renames.push(request.name);
+      name = request.name;
+      return {};
+    },
+  });
+
+  const field = (await screen.findByLabelText(
+    messages.name,
+  )) as HTMLInputElement;
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  expect(field.value).toBe("Studio");
+
+  // Another tab renames the team, then this page reads the directory again.
+  name = "Renamed";
+  await act(async () => onlineManager.setOnline(false));
+  await act(async () => onlineManager.setOnline(true));
+  await waitFor(() => expect(field.value).toBe("Renamed"));
+  expect(save.disabled).toBe(true);
+
+  fireEvent.change(field, { target: { value: "Test" } });
+  expect(save.disabled).toBe(false);
+  fireEvent.change(field, { target: { value: "Renamed" } });
+  expect(save.disabled).toBe(true);
+  expect(field.value).toBe("Renamed");
+
+  // A second rename elsewhere reaches the untouched field and Save cannot
+  // send the restored name back.
+  name = "Latest";
+  await act(async () => onlineManager.setOnline(false));
+  await act(async () => onlineManager.setOnline(true));
+  await waitFor(() => expect(field.value).toBe("Latest"));
+  expect(save.disabled).toBe(true);
+  fireEvent.submit(field.form as HTMLFormElement);
+  expect(client.isMutating()).toBe(0);
+  expect(renames).toStrictEqual([]);
+});
+
 test("shows the rename success toast in the language active when it completes", async () => {
   let completeRename!: () => void;
   mount("/orgs/studio/settings/members", {

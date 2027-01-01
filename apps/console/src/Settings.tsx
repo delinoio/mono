@@ -306,12 +306,23 @@ export function Settings({
   const [inviteFieldKey, setInviteFieldKey] = useState(0);
   const [inviteEmailFailure, setInviteEmailFailure] =
     useState<InviteEmailFailure | null>(null);
-  // Null until the owner edits the field, so that it follows a rename made
-  // elsewhere and Save cannot revert that rename.
-  const [orgNameDraft, setOrgNameDraft] = useState<string | null>(null);
-  const orgName = orgNameDraft ?? org.name;
+  // The edited name and the directory name the edit started from. A draft
+  // that restores the name it started from is not a pending rename, so the
+  // field follows a later directory rename and Save cannot revert it.
+  const [orgNameDraft, setOrgNameDraft] = useState<{
+    value: string;
+    baseName: string;
+  } | null>(null);
+  const orgNameRestored =
+    orgNameDraft !== null &&
+    orgNameDraft.baseName !== org.name &&
+    orgNameDraft.value.trim() === orgNameDraft.baseName;
+  const orgName =
+    orgNameDraft === null || orgNameRestored ? org.name : orgNameDraft.value;
   const orgNameChanged =
-    orgNameDraft !== null && orgNameDraft.trim() !== org.name;
+    orgNameDraft !== null &&
+    !orgNameRestored &&
+    orgNameDraft.value.trim() !== org.name;
   const orgNameBlank = !orgName.trim();
   const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(
     null,
@@ -1476,7 +1487,10 @@ export function Settings({
                   value={orgName}
                   disabled={change.isPending}
                   onChange={(event) =>
-                    setOrgNameDraft(event.currentTarget.value)
+                    setOrgNameDraft({
+                      value: event.currentTarget.value,
+                      baseName: org.name,
+                    })
                   }
                 />
               </div>
