@@ -14,6 +14,7 @@ import {
 } from "../format";
 import { canOperate, execute, friendly, type Values } from "../operations";
 import { plural, t } from "../i18n";
+import { useRefreshAt } from "../refresh-at";
 import {
   Badge,
   EmptyState,
@@ -47,6 +48,10 @@ type SyncStatus =
       lastSuccess: unknown;
       lastAttempt: unknown;
     };
+
+function retirementTime(value: unknown) {
+  return isZeroTime(value) ? Number.NaN : new Date(String(value)).getTime();
+}
 
 function recordedSyncStatus(data: unknown): SyncStatus {
   const { Failed, LastSuccess, LastAttempt } = asRecord(data);
@@ -120,11 +125,14 @@ export function ModelsPage({
   );
 
   // The catalog and `model.retirements` also return retirements that already
-  // happened, so count and list only the later ones.
-  const now = Date.now();
+  // happened, so count and list only the later ones. Render again when the
+  // earliest listed retirement passes, so the row, tab badge and catalog
+  // warning expire while the view stays open.
+  const now = useRefreshAt([
+    ...rows.map((r) => retirementTime(r.RetiresAt)),
+    ...(retirements ?? []).map((item) => retirementTime(item.RetiresAt)),
+  ]);
   const soonThreshold = now + 30 * 86_400_000;
-  const retirementTime = (value: unknown) =>
-    isZeroTime(value) ? Number.NaN : new Date(String(value)).getTime();
   const retiringSoon = rows.filter((r) => {
     const t = retirementTime(r.RetiresAt);
     return t > now && t <= soonThreshold;
