@@ -33,7 +33,6 @@ func (s *Service) tasks() []workerTask {
 	return []workerTask{
 		{"reconcile_pending_account_deletions", s.ReconcilePendingAccountDeletions},
 		{"process_auto_top_ups", s.ProcessAutoTopUps},
-		{"time_out_top_ups", s.TimeOutTopUps},
 		{"expire_grants", s.ExpireGrants},
 		{"reconcile_pending_adjustments", s.ReconcilePendingAdjustments},
 		{"suspend_due_organizations", func(ctx context.Context) error { return s.SuspendDue(ctx, SuspendFilter{}) }},
@@ -41,6 +40,7 @@ func (s *Service) tasks() []workerTask {
 		{"queue_expiry_notices", s.QueueExpiryNotices},
 		{deliverNotificationsTask, s.deliverWorkerNotifications},
 		{"refresh_status_metrics", s.RefreshStatusMetrics},
+		{"time_out_top_ups", s.TimeOutTopUps},
 	}
 }
 
