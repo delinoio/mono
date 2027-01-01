@@ -21,7 +21,7 @@ import {
   MemberService,
 } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
-import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { collect, paginate } from "sandrun-sdk";
 import {
   refreshAuditEventsAfterWrite,
@@ -44,7 +44,7 @@ import {
   useActionSignInNotice,
 } from "../components/ui.tsx";
 import { enumLabel, formatTime, labels } from "../format.ts";
-import { type MessageKey, type Translate, useI18n } from "../i18n.ts";
+import { type MessageKey, useI18n, useLatestTranslate } from "../i18n.ts";
 import { invitationLink } from "../../../../src/shared/invitation-secret.ts";
 import {
   currentRoster,
@@ -55,12 +55,9 @@ import {
 import { can, canManageMember, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
 
-function useSuccessToast(t: Translate) {
-  const translateOnCompletion = useRef(t);
-  useLayoutEffect(() => {
-    translateOnCompletion.current = t;
-  }, [t]);
-  return (key: MessageKey) => toast.success(translateOnCompletion.current(key));
+function useSuccessToast() {
+  const translateOnCompletion = useLatestTranslate();
+  return (key: MessageKey) => toast.success(translateOnCompletion(key));
 }
 
 const LIST_INVITATIONS = MemberService.method.listInvitations;
@@ -81,7 +78,7 @@ function invitationListQueryKey(transport: Transport, organizationId: string) {
 /** Route `members`: members, roles, leaving and invitations. */
 export function MembersPage() {
   const { lang, t } = useI18n();
-  const showSuccessToast = useSuccessToast(t);
+  const showSuccessToast = useSuccessToast();
   const { organizationId, role, currentRole } = useOrg();
   const { userId } = useAuth();
   const { navigate } = useRouter();
@@ -362,7 +359,7 @@ function Invitations({
   startAction: ReturnType<typeof useActionSignInNotice>["startAction"];
 }) {
   const { lang, t, rich } = useI18n();
-  const showSuccessToast = useSuccessToast(t);
+  const showSuccessToast = useSuccessToast();
   const { organizationId } = useOrg();
   const transport = useTransport();
   const queryClient = useQueryClient();
