@@ -205,23 +205,28 @@ export function DevicesPage() {
       )}
       <QueryBoundary query={boundary} loading={t("devices.loading")}>
         {() =>
+          // The empty state means that the organization has no device at all.
+          // While the inventory is incomplete, MorePagesNotice shows the
+          // loading status or the retry of the failed page.
           devices.length === 0 ? (
-            <Empty title={t("devices.empty.title")}>
-              {t("devices.empty.description")}
-              {can(role, Permission.ManageEnrollmentTokens) ? (
-                <div className="empty-actions">
-                  <Link
-                    className="button-link"
-                    to={routePath({
-                      id: RouteId.Enrollment,
-                      organizationId,
-                    })}
-                  >
-                    {t("devices.add")}
-                  </Link>
-                </div>
-              ) : null}
-            </Empty>
+            pages.isIncomplete ? null : (
+              <Empty title={t("devices.empty.title")}>
+                {t("devices.empty.description")}
+                {can(role, Permission.ManageEnrollmentTokens) ? (
+                  <div className="empty-actions">
+                    <Link
+                      className="button-link"
+                      to={routePath({
+                        id: RouteId.Enrollment,
+                        organizationId,
+                      })}
+                    >
+                      {t("devices.add")}
+                    </Link>
+                  </div>
+                ) : null}
+              </Empty>
+            )
           ) : (
             <>
               <div className="kpi-strip">
