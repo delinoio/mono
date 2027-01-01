@@ -492,6 +492,44 @@ test.each([
   },
 );
 
+test("clears a rejected server error when the event name changes", async () => {
+  let saves = 0;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      saves += 1;
+      if (!workflow) throw new Error("missing workflow");
+      if (workflow.eventName) {
+        throw new ConnectError("invalid workflow text", Code.InvalidArgument);
+      }
+      return {
+        workflow: create(WorkflowSchema, {
+          ...workflow,
+          workflowId: "workflow",
+          revision: 1,
+        }),
+      };
+    },
+  });
+  await screen.findByText("Linux dev");
+  enter(messages.name, "Release check");
+  enter(messages.goal, "Check the branch");
+  enter(messages.profile, "linux");
+  enter(messages.eventName, "release\u0085");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await screen.findByText(/invalid workflow text/);
+
+  enter(messages.eventName, "");
+  expect(screen.queryByText(/invalid workflow text/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() => expect(saves).toBe(2));
+  await screen.findByText(messages.noRuns);
+});
+
 test("moves focus to the error after a rejected event name save", async () => {
   let finish: (() => void) | undefined;
   mount(<Workflows organizationId="studio" />, {
@@ -993,6 +1031,60 @@ test.each([
     expect(head.revision).toBe(3);
   },
 );
+
+test("keeps a save conflict when editing after a failed refresh", async () => {
+  const tab = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+  let reads = 0;
+  let offline = false;
+  const workflow = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "Check",
+    source: "Check the branch",
+    mode: Mode.GOAL,
+    runnerProfileId: "linux",
+  });
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => {
+      reads += 1;
+      if (offline) throw new ConnectError("list unavailable", Code.Unavailable);
+      return { workflows: [workflow] };
+    },
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: () => {
+      offline = true;
+      throw new ConnectError("workflow changed", Code.Aborted);
+    },
+  });
+  await screen.findByRole("heading", { name: "Check" });
+  tab(messages.edit);
+  enter(messages.goal, "Stale change");
+  tab(messages.save);
+  await screen.findByText(messages.saveConflict);
+  await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2));
+  await screen.findByText(/list unavailable/);
+
+  enter(messages.goal, "Edited again");
+  expect(screen.getByText(messages.saveConflict)).toBeTruthy();
+  expect(
+    (
+      screen.getByRole("button", {
+        name: messages.save,
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+
+  tab(messages.runs);
+  tab(messages.edit);
+  expect(screen.queryByText(messages.saveConflict)).toBeNull();
+  expect(
+    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).value,
+  ).toBe("Check the branch");
+});
 
 test("flags a draft that a newer revision made stale before another save", async () => {
   let head = create(WorkflowSchema, {

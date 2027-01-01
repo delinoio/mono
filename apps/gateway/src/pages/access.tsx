@@ -576,6 +576,9 @@ export function AccessPage({
                               <button
                                 type="button"
                                 className="link"
+                                aria-label={t("access.workspaceFor", {
+                                  name: teamLabel(directory, team.ID),
+                                })}
                                 onClick={() =>
                                   open({
                                     action: "workspace.create",

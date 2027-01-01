@@ -63,15 +63,27 @@ pub fn installed() -> bool {
     has_service(w!("ownsand-agent")).unwrap_or(true)
 }
 
-pub fn platform() -> Option<&'static str> {
-    if !has_service(w!("vmcompute")).unwrap_or(false) {
+fn select(arch: &str, hyper_v: bool, remove: bool) -> Option<&'static str> {
+    if !hyper_v && !remove {
         return None;
     }
-    match std::env::consts::ARCH {
+    match arch {
         "x86_64" => Some("windows-amd64"),
         "aarch64" => Some("windows-arm64"),
         _ => None,
     }
+}
+
+pub fn platform() -> Option<&'static str> {
+    select(
+        std::env::consts::ARCH,
+        has_service(w!("vmcompute")).unwrap_or(false),
+        false,
+    )
+}
+
+pub fn removal_platform() -> Option<&'static str> {
+    select(std::env::consts::ARCH, false, true)
 }
 
 pub async fn connect() -> io::Result<NamedPipeClient> {
@@ -182,3 +194,7 @@ pub fn uninstall_desktop() -> io::Result<()> {
     Command::new(path).spawn()?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "tests/windows.rs"]
+mod tests;

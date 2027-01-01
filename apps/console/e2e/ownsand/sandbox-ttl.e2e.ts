@@ -247,7 +247,9 @@ describe("sandbox create memory", () => {
         }
         await browser.keyboard.press("Enter");
         await expect(
-          dialog.getByText("Enter the memory in MiB."),
+          dialog.getByText(
+            "Enter a positive memory value. The minimum allocation is 256 MiB.",
+          ),
         ).toBeVisible();
         await expect(memory).toHaveAttribute("aria-invalid", "true");
         await expect(memory).toHaveValue("-300");
@@ -386,7 +388,9 @@ describe("sandbox create memory", () => {
         await memory.fill("0");
         await submit();
         await expect(
-          dialog.getByText("Enter the memory in MiB."),
+          dialog.getByText(
+            "Enter a positive memory value. The minimum allocation is 256 MiB.",
+          ),
         ).toBeVisible();
         await expect(memory).toHaveAttribute("aria-invalid", "true");
         await expect(memory).toHaveValue("0");

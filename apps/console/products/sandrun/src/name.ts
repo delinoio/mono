@@ -9,6 +9,8 @@ export enum DisplayNameError {
 }
 
 const SURROUNDING_WHITE_SPACE = /^\p{White_Space}+|\p{White_Space}+$/gu;
+const VISIBLE_CHARACTER =
+  /[^\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
 
 /**
  * Trims Unicode White_Space from both edges of a display name. `String.trim`
@@ -31,4 +33,14 @@ export function validateDisplayName(
   }
   if (count === 0) return DisplayNameError.Length;
   if (/\p{Cc}/u.test(name)) return DisplayNameError.ControlCharacter;
+}
+
+/**
+ * Checks whether a display name has a character that renders as visible text.
+ * Unicode White_Space, control characters, format characters such as U+200B
+ * ZERO WIDTH SPACE and other default-ignorable code points render as nothing
+ * or only spacing, so a name with none of the others looks blank.
+ */
+export function hasVisibleCharacter(name: string): boolean {
+  return VISIBLE_CHARACTER.test(name);
 }

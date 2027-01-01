@@ -958,6 +958,7 @@
   "access.teams": "Teams ({count})",
   "access.noTeamsVisible": "Keine Teams sichtbar.",
   "access.workspace": "+ Arbeitsbereich",
+  "access.workspaceFor": "+ Arbeitsbereich für {name}",
   "access.workspaces": "Arbeitsbereiche ({count})",
   "access.noWorkspacesAssignedYetCreate": "Noch keine Arbeitsbereiche zugewiesen. Erstellen Sie einen Arbeitsbereich in einem von Ihnen verwalteten Team oder fragen Sie einen Team-Administrator nach Zugriff.",
   "access.serviceAccountsWithCount": "Dienstkonten ({count})",

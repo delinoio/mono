@@ -143,6 +143,14 @@ pub async fn run(remove: bool) -> Result<()> {
                 .map_err(|_| FAILED)?,
         );
     }
+    #[cfg(windows)]
+    let platform = if remove {
+        platform::removal_platform()
+    } else {
+        platform::platform()
+    }
+    .ok_or("unsupported")?;
+    #[cfg(target_os = "macos")]
     let platform = platform::platform().ok_or("unsupported")?;
     let bytes = package(platform).await?;
     let result = tokio::task::spawn_blocking(move || {

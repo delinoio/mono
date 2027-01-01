@@ -69,6 +69,7 @@ const MAX_SESSION_SECRETS = 100;
 const PUSH_OPT_IN_MESSAGES: Record<PushOptInFailure, MessageKey> = {
   [PushOptInFailure.Unsupported]: "notifications.unsupported",
   [PushOptInFailure.PermissionNotGranted]: "notifications.notGranted",
+  [PushOptInFailure.PermissionDenied]: "notifications.blocked",
 };
 
 /** Whether an opt-in failure notice still describes the current permission. */
@@ -81,8 +82,9 @@ function optInFailureApplies(
     case PushOptInFailure.Unsupported:
       return support === PushSupport.Unsupported;
     case PushOptInFailure.PermissionNotGranted:
-      // The blocked notice replaces the warning when the browser denies the
-      // permission, and a granted permission makes the warning obsolete.
+    case PushOptInFailure.PermissionDenied:
+      // The blocked notice replaces the warning when the browser reports the
+      // denied permission, and a granted permission makes the warning obsolete.
       return support === PushSupport.Available && permission === "default";
   }
 }
