@@ -39,16 +39,21 @@ body {
   line-height: 1.5;
 }
 
-a:where(:not(.dui-button)) {
+/* Skip anchors that render a `delino-ui` Button and links inside `AppSidebar`,
+   whose colors, underlines and forced-colors Highlight/HighlightText are owned
+   by the layered `delino-ui` stylesheet. The exclusions sit in `:where()` so
+   these rules keep the specificity of the plain `a` rules and one-class link
+   rules such as `.list-link` and `.button-link` still win. */
+a:where(:not(.dui-button, .dui-sidebar a)) {
   color: var(--dui-color-accent-graphic);
   text-decoration: none;
 }
 
-a:where(:not(.dui-button)):hover {
+a:where(:not(.dui-button, .dui-sidebar a)):hover {
   text-decoration: underline;
 }
 
-a:where(:not(.dui-button)):focus-visible {
+a:where(:not(.dui-button, .dui-sidebar a)):focus-visible {
   outline: 2px solid var(--dui-color-focus-ring);
   outline-offset: 2px;
   border-radius: 4px;
