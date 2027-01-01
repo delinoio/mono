@@ -27,6 +27,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { visibleName } from "../../account-names.ts";
 import {
   cancelPendingFirstRead,
   invalidateServices,
@@ -73,11 +74,11 @@ function displayName(member: BillingAccountMember): string {
 /**
  * The name as the roster renders it: HTML collapses each run of whitespace to
  * one space and ignores whitespace at both edges, and canonically equivalent
- * Unicode spellings look the same, so names that differ only there need the
- * user ID to tell the members apart.
+ * Unicode spellings look the same, so names that match after normalization
+ * need the user ID to tell the members apart.
  */
 function renderedName(member: BillingAccountMember): string {
-  return displayName(member).normalize("NFC").replace(/\s+/g, " ").trim();
+  return visibleName(displayName(member));
 }
 
 function roleUpdateUserId(variables: unknown): string | undefined {

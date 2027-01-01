@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** A name as a reader sees it: one Unicode spelling and single spaces. */
-function visibleName(name: string): string {
+export function visibleName(name: string): string {
   return name.normalize("NFC").replace(/\s+/g, " ").trim();
 }
 
