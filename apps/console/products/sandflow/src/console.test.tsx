@@ -2952,6 +2952,67 @@ test("explains the required zero exit code for a manual command result", async (
   );
 });
 
+test("rejects nonzero command exit codes that JSON.parse rounds to zero", async () => {
+  let request: InterveneRequest | undefined;
+  mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+    listRuns: () => ({ runs: [{ runId: "run", status: Status.PAUSED }] }),
+    getRun: () => ({
+      run: {
+        runId: "run",
+        organizationId: "studio",
+        status: Status.PAUSED,
+        steps: [
+          {
+            stepId: "build",
+            kind: Kind.COMMAND,
+            name: "Build",
+            status: Status.PAUSED,
+          },
+        ],
+      },
+    }),
+    intervene: (r) => {
+      request = r;
+      return {};
+    },
+  });
+  fireEvent.click(
+    await screen.findByText(messages.resolve, { selector: "summary" }),
+  );
+  const button = screen.getByRole("button", { name: messages.resolve });
+  const textarea = screen.getByLabelText(
+    /Result \(JSON/,
+  ) as HTMLTextAreaElement;
+  for (const exitCode of ["1e-400", "-2e-500", "1e-2"]) {
+    fireEvent.change(textarea, {
+      target: {
+        value: `{"exitCode":${exitCode},"stdout":"out","stderr":"err"}`,
+      },
+    });
+    const error = screen.getByText(
+      messages.resolveCommandExitCode.replace("{exitCode}", exitCode),
+    );
+    expect(textarea.getAttribute("aria-invalid")).toBe("true");
+    expect(button.hasAttribute("disabled")).toBe(true);
+    expect(error.getAttribute("role")).toBe("status");
+    expect(request).toBeUndefined();
+  }
+  fireEvent.change(textarea, {
+    target: { value: '{"exitCode":0,"stdout":"out","stderr":"err"}' },
+  });
+  expect(textarea.getAttribute("aria-invalid")).toBeNull();
+  expect(button.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(request).toMatchObject({
+      runId: "run",
+      action: Action.RESOLVE,
+      stepId: "build",
+      valueJson: '{"exitCode":0,"stdout":"out","stderr":"err"}',
+    }),
+  );
+});
+
 test("reports a failed run history read without saying there are no runs", async () => {
   let offline = true;
   mount(<Workflows organizationId="studio" />, {

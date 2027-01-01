@@ -990,9 +990,77 @@ interface ResolveProblem {
   values?: Record<string, string>;
 }
 
-function previewJsonValue(value: unknown) {
-  const text = JSON.stringify(value) ?? String(value);
-  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
+// JSON.parse turns a nonzero number such as 1e-400 into zero, so read the
+// token as written to accept only a literal zero exit code.
+function rawTopLevelValue(text: string, name: string) {
+  let i = 0;
+  const skipSpace = () => {
+    while (i < text.length && /\s/.test(text[i] ?? "")) i++;
+  };
+  const skipString = () => {
+    const start = i;
+    i++;
+    while (i < text.length) {
+      if (text[i] === "\\") i += 2;
+      else if (text[i] === '"') {
+        i++;
+        break;
+      } else i++;
+    }
+    return text.slice(start, i);
+  };
+  const skipValue = () => {
+    if (text[i] === '"') {
+      skipString();
+      return;
+    }
+    if (text[i] === "{" || text[i] === "[") {
+      const open = text[i];
+      const close = open === "{" ? "}" : "]";
+      let depth = 0;
+      while (i < text.length) {
+        if (text[i] === '"') {
+          skipString();
+          continue;
+        }
+        if (text[i] === open) depth++;
+        else if (text[i] === close && --depth === 0) {
+          i++;
+          return;
+        }
+        i++;
+      }
+      return;
+    }
+    while (i < text.length && !/[\s,}\]]/.test(text[i] ?? "")) i++;
+  };
+  skipSpace();
+  if (text[i] !== "{") return undefined;
+  i++;
+  let found: string | undefined;
+  while (i < text.length) {
+    skipSpace();
+    if (text[i] === "}") return found;
+    if (text[i] !== '"') return found;
+    const keyToken = skipString();
+    let key: string;
+    try {
+      key = JSON.parse(keyToken) as string;
+    } catch {
+      return found;
+    }
+    skipSpace();
+    if (text[i] !== ":") return found;
+    i++;
+    skipSpace();
+    const start = i;
+    skipValue();
+    if (key === name) found = text.slice(start, i);
+    skipSpace();
+    if (text[i] !== ",") return found;
+    i++;
+  }
+  return found;
 }
 
 function resolveProblem(value: string, agent: boolean): ResolveProblem | null {
@@ -1017,11 +1085,17 @@ function resolveProblem(value: string, agent: boolean): ResolveProblem | null {
   }
   if (!record || !hasOnlyKeys(record, ["exitCode", "stdout", "stderr"]))
     return { key: "resolveCommandShape" };
-  if (record.exitCode !== 0)
+  const rawExitCode = rawTopLevelValue(value, "exitCode");
+  if (record.exitCode !== 0 || rawExitCode !== "0") {
+    const exitCode =
+      rawExitCode ?? JSON.stringify(record.exitCode) ?? String(record.exitCode);
     return {
       key: "resolveCommandExitCode",
-      values: { exitCode: previewJsonValue(record.exitCode) },
+      values: {
+        exitCode: exitCode.length > 80 ? `${exitCode.slice(0, 79)}…` : exitCode,
+      },
     };
+  }
   if (typeof record.stdout !== "string" || typeof record.stderr !== "string")
     return { key: "resolveCommandFields" };
   return null;
