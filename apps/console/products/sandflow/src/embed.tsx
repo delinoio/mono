@@ -22,7 +22,7 @@ function Workspace({
   const language = useI18n();
   const host = useHostLanguage(language, lang);
   return (
-    <div className="sandflow-root">
+    <div className="sandflow-root" lang={language.lang}>
       {host.failed && (
         <HostLanguageBanner
           message={language.t("failed")}
