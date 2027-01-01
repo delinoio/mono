@@ -168,7 +168,10 @@ type handler struct {
 // Execute runs the agent as a service. It reports the exit status that
 // service.WindowsExitStatus derives from the outcome, so that the failure
 // actions of the service restart the agent after an installed update or an
-// error and not after a stop request, a missing enrollment or a removal.
+// error and not after a stop request, a missing enrollment or a removal. A
+// stop or shutdown request that is already pending when the agent ends wins
+// over its outcome: the service reports success, so that the failure actions
+// do not restart a service that the operator or the system stopped.
 func (h *handler) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
 	// The service stays StartPending, with an advancing checkpoint so that a
 	// slow preparation does not end in a start timeout (error 1053), until the
@@ -205,6 +208,15 @@ func (h *handler) Execute(_ []string, requests <-chan svc.ChangeRequest, status 
 			status <- svc.Status{State: svc.StartPending, CheckPoint: checkpoint, WaitHint: startPendingWaitHint}
 		case o := <-done:
 			cancel()
+			// Go picks a ready case at random, so a stop request that
+			// arrived together with the agent outcome may not have been
+			// received yet. Take it before mapping the outcome to the
+			// service status, or a failure or an installed update would
+			// report a restart status for an accepted stop.
+			if takePendingStop(requests, status) {
+				status <- svc.Status{State: svc.StopPending}
+				return h.finish(o.code, o.updated, true)
+			}
 			return h.finish(o.code, o.updated, false)
 		case r := <-requests:
 			switch r.Cmd {
@@ -216,6 +228,26 @@ func (h *handler) Execute(_ []string, requests <-chan svc.ChangeRequest, status 
 				o := <-done
 				return h.finish(o.code, o.updated, true)
 			}
+		}
+	}
+}
+
+// takePendingStop receives the control requests that are already queued,
+// without blocking, and reports whether one of them is a stop or shutdown
+// request. It echoes the status for an interrogate request, as the Execute
+// loop does, and ignores other requests.
+func takePendingStop(requests <-chan svc.ChangeRequest, status chan<- svc.Status) bool {
+	for {
+		select {
+		case req := <-requests:
+			switch req.Cmd {
+			case svc.Interrogate:
+				status <- req.CurrentStatus
+			case svc.Stop, svc.Shutdown:
+				return true
+			}
+		default:
+			return false
 		}
 	}
 }

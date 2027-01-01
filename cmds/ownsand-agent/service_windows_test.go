@@ -158,6 +158,224 @@ func TestHandlerReportsTheRestartStatus(t *testing.T) {
 	}
 }
 
+// executeHandlerWithPendingControl stages a ready agent completion and a
+// pending control request in one Execute call. The status consumer holds
+// after StartPending, so Execute blocks at its next report while the test
+// queues the pending requests and lets the run function return. When the
+// consumer resumes, Go picks between the ready outcome and request cases at
+// random; both orders must end in the same status and exit.
+func executeHandlerWithPendingControl(t *testing.T, code int, updated bool, pending []svc.ChangeRequest) (h *handler, specific bool, exit uint32, reports []svc.Status) {
+	t.Helper()
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	letComplete := func() { releaseOnce.Do(func() { close(release) }) }
+	ready := make(chan struct{})
+	requests := make(chan svc.ChangeRequest, len(pending)+1)
+	status := make(chan svc.Status)
+	resumeDrain := make(chan struct{})
+	var resumeOnce sync.Once
+	releaseDrain := func() { resumeOnce.Do(func() { close(resumeDrain) }) }
+	stopDrain := make(chan struct{})
+	var stopOnce sync.Once
+	stopStatusDrain := func() { stopOnce.Do(func() { close(stopDrain) }) }
+	var collected []svc.Status
+	drainDone := make(chan struct{})
+	go func() {
+		defer close(drainDone)
+		for first := true; ; first = false {
+			select {
+			case s := <-status:
+				collected = append(collected, s)
+				if first {
+					select {
+					case <-resumeDrain:
+					case <-stopDrain:
+						return
+					}
+				}
+			case <-stopDrain:
+				return
+			}
+		}
+	}()
+	h = &handler{run: func(ctx context.Context, _ config.Config) (int, bool) {
+		signalServiceReady(ctx)
+		close(ready)
+		<-release
+		return code, updated
+	}}
+	type result struct {
+		specific bool
+		exit     uint32
+	}
+	res := make(chan result, 1)
+	execDone := make(chan struct{})
+	go func() {
+		defer close(execDone)
+		s, e := h.Execute(nil, requests, status)
+		res <- result{s, e}
+	}()
+	t.Cleanup(func() {
+		letComplete()
+		releaseDrain()
+		timer := time.NewTimer(10 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-execDone:
+		case <-timer.C:
+			t.Error("Execute did not return during cleanup")
+		}
+		stopStatusDrain()
+		select {
+		case <-drainDone:
+		case <-timer.C:
+			t.Error("the status drain did not finish during cleanup")
+		}
+	})
+	select {
+	case <-ready:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run function did not signal readiness")
+	}
+	for _, req := range pending {
+		requests <- req
+	}
+	letComplete()
+	// Give the run goroutine time to hand its outcome to Execute while the
+	// status drain still holds the next report, so the following select sees
+	// both cases. This affects only which case Go selects, never the result.
+	time.Sleep(time.Millisecond)
+	releaseDrain()
+	select {
+	case r := <-res:
+		stopStatusDrain()
+		select {
+		case <-drainDone:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the status drain did not finish")
+		}
+		return h, r.specific, r.exit, collected
+	case <-time.After(10 * time.Second):
+		t.Fatal("Execute did not return")
+	}
+	return nil, false, 0, nil
+}
+
+func TestHandlerReportsSuccessForPendingStopAtCompletion(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		code    int
+		updated bool
+	}{
+		{"error", exitError, false},
+		{"installed update", exitOK, true},
+	} {
+		for _, control := range []struct {
+			name string
+			cmd  svc.Cmd
+		}{
+			{"stop", svc.Stop},
+			{"shutdown", svc.Shutdown},
+		} {
+			t.Run(tc.name+"/"+control.name, func(t *testing.T) {
+				for i := range 100 {
+					h, specific, exit, reports := executeHandlerWithPendingControl(t, tc.code, tc.updated, []svc.ChangeRequest{{Cmd: control.cmd}})
+					if specific || exit != 0 {
+						t.Fatalf("iteration %d: Execute = (%v, %d), want success (false, 0)", i, specific, exit)
+					}
+					if h.code != tc.code {
+						t.Fatalf("iteration %d: public exit code = %d, want %d", i, h.code, tc.code)
+					}
+					if len(reports) < 2 || reports[0].State != svc.StartPending || reports[len(reports)-1].State != svc.StopPending {
+						t.Fatalf("iteration %d: reports = %+v, want StartPending first and StopPending last", i, reports)
+					}
+					for _, report := range reports[1 : len(reports)-1] {
+						if report.State != svc.Running {
+							t.Fatalf("iteration %d: unexpected report %+v before StopPending (reports %+v)", i, report, reports)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestHandlerKeepsRestartStatusWithPendingInterrogate(t *testing.T) {
+	t.Parallel()
+	echo := svc.Status{State: svc.StartPending, CheckPoint: 99}
+	for _, tc := range []struct {
+		name         string
+		code         int
+		updated      bool
+		wantSpecific bool
+		wantExit     uint32
+	}{
+		{"error", exitError, false, true, exitError},
+		{"installed update", exitOK, true, true, service.ExitWindowsRestart},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for i := range 100 {
+				h, specific, exit, reports := executeHandlerWithPendingControl(t, tc.code, tc.updated, []svc.ChangeRequest{{Cmd: svc.Interrogate, CurrentStatus: echo}})
+				if specific != tc.wantSpecific || exit != tc.wantExit {
+					t.Fatalf("iteration %d: Execute = (%v, %d), want (%v, %d)", i, specific, exit, tc.wantSpecific, tc.wantExit)
+				}
+				if h.code != tc.code {
+					t.Fatalf("iteration %d: public exit code = %d, want %d", i, h.code, tc.code)
+				}
+				echoes := 0
+				for _, report := range reports {
+					if report == echo {
+						echoes++
+					}
+					if report.State == svc.StopPending {
+						t.Fatalf("iteration %d: reported StopPending without a stop request (reports %+v)", i, reports)
+					}
+				}
+				if echoes != 1 {
+					t.Fatalf("iteration %d: interrogate echoes = %d, want 1 (reports %+v)", i, echoes, reports)
+				}
+			}
+		})
+	}
+}
+
+func TestTakePendingStop(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		queued  []svc.Cmd
+		want    bool
+		echoes  int
+		pending int
+	}{
+		{name: "none"},
+		{name: "stop", queued: []svc.Cmd{svc.Stop}, want: true},
+		{name: "shutdown", queued: []svc.Cmd{svc.Shutdown}, want: true},
+		{name: "interrogate only", queued: []svc.Cmd{svc.Interrogate}, echoes: 1},
+		{name: "stop behind interrogate", queued: []svc.Cmd{svc.Interrogate, svc.Stop}, want: true, echoes: 1},
+		{name: "ignores other controls", queued: []svc.Cmd{svc.Pause, svc.Continue}},
+		{name: "stops at the first stop", queued: []svc.Cmd{svc.Stop, svc.Shutdown}, want: true, pending: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := make(chan svc.ChangeRequest, 4)
+			status := make(chan svc.Status, 4)
+			for _, cmd := range tc.queued {
+				requests <- svc.ChangeRequest{Cmd: cmd, CurrentStatus: svc.Status{State: svc.Running}}
+			}
+			if got := takePendingStop(requests, status); got != tc.want {
+				t.Fatalf("takePendingStop = %v, want %v", got, tc.want)
+			}
+			if len(status) != tc.echoes {
+				t.Fatalf("%d status echoes, want %d", len(status), tc.echoes)
+			}
+			if len(requests) != tc.pending {
+				t.Fatalf("%d requests left, want %d", len(requests), tc.pending)
+			}
+		})
+	}
+}
+
 func TestStartupDiagnosticForInvalidConfiguration(t *testing.T) {
 	clearAgentEnv(t)
 	const rawLevel = "fixture-invalid-level"
