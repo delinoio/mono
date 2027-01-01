@@ -101,7 +101,7 @@ describe("billing account heading focus", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
-  test("does not focus the heading when the language trigger had focus during a viewer's Invoices fallback", async () => {
+  test("keeps focus on the language trigger during a viewer's Invoices fallback", async () => {
     const api = createFakeApi();
     api.userId = VIEWER;
     const read = deferNextCall(api, "GetBillingAccount");
@@ -111,11 +111,10 @@ describe("billing account heading focus", () => {
     expect(document.activeElement).toBe(language);
 
     await act(async () => read.release());
-    const heading = await accountHeading();
+    await accountHeading();
     await waitFor(() => expect(window.location.pathname).toBe(ACCOUNT_PATH));
     await settle();
-    expect(document.activeElement).not.toBe(heading);
-    expect(document.activeElement).toBe(document.body);
+    expect(document.activeElement).toBe(language);
   });
 
   test("keeps an owner's empty Invoices deep link on Invoices without moving focus", async () => {
@@ -132,6 +131,55 @@ describe("billing account heading focus", () => {
     await settle();
     expect(window.location.pathname).toBe(`${ACCOUNT_PATH}/invoices`);
     expect(document.activeElement).toBe(document.body);
+  });
+
+  test("keeps the open language menu and its keyboard focus when Invoices loads", async () => {
+    const api = createFakeApi();
+    api.accounts.get(ACCOUNT_ID)!.invoices = [];
+    const read = deferNextCall(api, "GetBillingAccount");
+    const invoicesPath = `${ACCOUNT_PATH}/invoices`;
+    renderApp(invoicesPath, { api });
+
+    const language = screen.getByRole("combobox", { name: "Language" });
+    let focusedOption: Element;
+    try {
+      await waitFor(() =>
+        expect(api.calls.map(({ method }) => method)).toContain(
+          "GetBillingAccount",
+        ),
+      );
+      expect(screen.queryByRole("heading", { name: "Invoices" })).toBeNull();
+      await act(async () => {
+        language.focus();
+        fireEvent.keyDown(language, { key: "ArrowDown" });
+      });
+      expect(language.getAttribute("aria-expanded")).toBe("true");
+      const options = await screen.findAllByRole("option");
+      expect(options).toHaveLength(8);
+      focusedOption = await waitFor(() => {
+        expect(options).toContain(document.activeElement);
+        return document.activeElement!;
+      });
+    } finally {
+      await act(async () => read.release());
+    }
+
+    await screen.findByRole("heading", { name: "Invoices", level: 1 });
+    await screen.findByText("No invoices yet");
+    expect(window.location.pathname).toBe(invoicesPath);
+
+    const loadedLanguage = screen.getByRole("combobox", { name: "Language" });
+    expect(loadedLanguage.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByRole("option")).toHaveLength(8);
+    expect(document.activeElement).toBe(focusedOption);
+
+    await act(async () => fireEvent.keyDown(focusedOption, { key: "Escape" }));
+    await waitFor(() => expect(document.activeElement).toBe(loadedLanguage));
+    expect(loadedLanguage.getAttribute("aria-expanded")).toBe("false");
+    await act(async () =>
+      fireEvent.keyDown(loadedLanguage, { key: "ArrowDown" }),
+    );
+    expect(await screen.findAllByRole("option")).toHaveLength(8);
   });
 
   test("focuses the new heading after switching to an uncached account", async () => {
