@@ -15,9 +15,9 @@ import {
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { watchQueue } from "sandrun-sdk";
-import { resetWorkLists } from "../api.ts";
+import { invalidateOrganizationCapacity, resetWorkLists } from "../api.ts";
 import { SetupGuide } from "../components/setup.tsx";
 import {
   RunnerProfileNotice,
@@ -143,6 +143,28 @@ function liveDeviceRunnerCounts(
       runnerCountList(counts),
     ]),
   );
+}
+
+/**
+ * Identifies the direct runners assigned to devices. The capacity snapshot
+ * carries their allocation, so a change to this set requires a new read.
+ */
+function liveDeviceRunnerSignature(
+  runners: Iterable<{
+    runnerId: string;
+    ownsandDeviceId: string;
+    state: RunnerState;
+  }>,
+): string {
+  const entries: string[] = [];
+  for (const runner of runners) {
+    if (runner.ownsandDeviceId === "") continue;
+    entries.push(
+      `${runner.runnerId}\u0000${runner.state}\u0000${runner.ownsandDeviceId}`,
+    );
+  }
+  entries.sort();
+  return entries.join("\n");
 }
 
 function combinedDeviceRunnerCounts(
@@ -296,6 +318,26 @@ export function OverviewPage() {
   const liveRunnerCounts = view.hasSnapshot
     ? liveDeviceRunnerCounts(view.runners.values())
     : undefined;
+  const liveRunnerSignature = useMemo(
+    () =>
+      view.hasSnapshot
+        ? liveDeviceRunnerSignature(view.runners.values())
+        : undefined,
+    [view.hasSnapshot, view.runners],
+  );
+  const lastRunnerSignature = useRef<string | undefined>(undefined);
+  // `GetCapacity` reads device allocation and delegated runner counts from a
+  // snapshot. Read it again after the live direct runner set changes so the
+  // device usage and counts converge with the queue summary. The first
+  // completed snapshot only records the baseline because the initial capacity
+  // read already covers it.
+  useEffect(() => {
+    if (liveRunnerSignature === undefined) return;
+    const previous = lastRunnerSignature.current;
+    lastRunnerSignature.current = liveRunnerSignature;
+    if (previous === undefined || previous === liveRunnerSignature) return;
+    void invalidateOrganizationCapacity(queryClient, transport, organizationId);
+  }, [liveRunnerSignature, queryClient, transport, organizationId]);
 
   return (
     <>
