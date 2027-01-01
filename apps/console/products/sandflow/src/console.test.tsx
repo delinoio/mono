@@ -140,6 +140,15 @@ function enter(name: string, value: string) {
   fireEvent.change(screen.getByLabelText(name), { target: { value } });
 }
 
+function makeBodyFocusable() {
+  const previous = document.body.getAttribute("tabindex");
+  document.body.tabIndex = -1;
+  return () => {
+    if (previous === null) document.body.removeAttribute("tabindex");
+    else document.body.setAttribute("tabindex", previous);
+  };
+}
+
 test("Console pins the organization when listing profiles and saving a workflow", async () => {
   const organizations: string[] = [];
   let saved: Workflow | undefined;
@@ -3626,7 +3635,7 @@ test("shows the entire proposed batch before approval and sends JSON only to the
   );
 });
 
-test("brings a failed step action into view and keeps focus on its error", async () => {
+test("returns focus to the failed step action and keeps its error alert", async () => {
   let finish: (() => void) | undefined;
   const steps = [
     ...Array.from({ length: 18 }, (_, index) => ({
@@ -3673,8 +3682,7 @@ test("brings a failed step action into view and keeps focus on its error", async
   ) {
     scrolled.push({ target: this, options });
   };
-  const previousBodyTabIndex = document.body.getAttribute("tabindex");
-  document.body.tabIndex = -1;
+  const restoreBody = makeBodyFocusable();
   try {
     send.focus();
     fireEvent.click(send);
@@ -3688,22 +3696,499 @@ test("brings a failed step action into view and keeps focus on its error", async
 
     const error = await screen.findByRole("alert");
     expect(error.textContent).toContain("event delivery failed");
-    const errorArea = error.closest("div[tabindex='-1']");
-    expect(errorArea).not.toBeNull();
-    expect(document.activeElement).toBe(errorArea);
+    await waitFor(() => expect(send.disabled).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(send));
     expect(scrolled).toContainEqual({
-      target: errorArea,
+      target: send,
       options: { block: "nearest" },
     });
-    expect(send.disabled).toBe(false);
   } finally {
     Element.prototype.scrollIntoView = original;
-    if (previousBodyTabIndex === null)
-      document.body.removeAttribute("tabindex");
-    else document.body.setAttribute("tabindex", previousBodyTabIndex);
+    restoreBody();
   }
 });
 
+test("returns focus to the approval control after a failed intervention", async () => {
+  let rejectRequest: ((error: unknown) => void) | undefined;
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        organizationId: "org",
+        runId: "run",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "gate",
+            kind: Kind.APPROVAL,
+            name: "Gate",
+            status: Status.WAITING,
+          },
+          {
+            stepId: "deploy",
+            kind: Kind.APPROVAL,
+            name: "Deploy",
+            status: Status.WAITING,
+          },
+        ],
+      },
+    }),
+    intervene: async (request) => {
+      expect(request).toMatchObject({
+        action: Action.APPROVE,
+        stepId: "gate",
+      });
+      await new Promise<void>((_, reject) => {
+        rejectRequest = reject;
+      });
+      return {};
+    },
+  });
+  const approve = (await screen.findByRole("button", {
+    name: /^Approve 1 Gate Approval Waiting$/,
+  })) as HTMLButtonElement;
+  const reject = screen.getByRole("button", {
+    name: /^Reject 1 Gate Approval Waiting$/,
+  });
+  const restoreBody = makeBodyFocusable();
+  try {
+    approve.focus();
+    fireEvent.keyDown(approve, { key: "Enter" });
+    fireEvent.click(approve);
+    await waitFor(() => expect(approve.disabled).toBe(true));
+    await waitFor(() => expect(rejectRequest).toBeDefined());
+    // Model the browser leaving disabled Approve and dropping focus to the body.
+    document.body.focus();
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => {
+      rejectRequest?.(new ConnectError("approval failed", Code.Internal));
+    });
+
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("approval failed");
+    await waitFor(() => expect(approve.disabled).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(approve));
+    expect(document.activeElement).not.toBe(reject);
+    expect(document.activeElement).not.toBe(document.body);
+  } finally {
+    restoreBody();
+  }
+});
+
+test.each([
+  ["approval", Action.APPROVE, messages.approve],
+  ["rejection", Action.REJECT, messages.reject],
+] as const)(
+  "returns focus to the completed step summary after a successful %s",
+  async (_, action, label) => {
+    let finished: (() => void) | undefined;
+    let accepted = false;
+    const currentRun = () => ({
+      organizationId: "org",
+      runId: "run",
+      status: Status.WAITING,
+      steps: [
+        {
+          stepId: "gate",
+          kind: Kind.APPROVAL,
+          name: "Gate",
+          status: accepted ? Status.SUCCEEDED : Status.WAITING,
+        },
+        {
+          stepId: "deploy",
+          kind: Kind.APPROVAL,
+          name: "Deploy",
+          status: Status.WAITING,
+        },
+      ],
+    });
+    mount(<Timeline runId="run" />, {
+      getRun: () => ({ run: currentRun() }),
+      intervene: async (request) => {
+        expect(request).toMatchObject({ action, stepId: "gate" });
+        await new Promise<void>((resolve) => {
+          finished = resolve;
+        });
+        accepted = true;
+        return { run: currentRun() };
+      },
+    });
+    const article = await screen.findByRole("article", {
+      name: /^1 Gate Approval Waiting$/,
+    });
+    const summary = article.querySelector("summary");
+    expect(summary).not.toBeNull();
+    const trigger = within(article).getByRole("button", {
+      name: new RegExp(`^${label} 1 Gate Approval Waiting$`),
+    }) as HTMLButtonElement;
+    const restoreBody = makeBodyFocusable();
+    try {
+      trigger.focus();
+      fireEvent.keyDown(trigger, { key: "Enter" });
+      fireEvent.click(trigger);
+      await waitFor(() => expect(trigger.disabled).toBe(true));
+      await waitFor(() => expect(finished).toBeDefined());
+      document.body.focus();
+      expect(document.activeElement).toBe(document.body);
+
+      await act(async () => finished?.());
+
+      await waitFor(() =>
+        expect(within(article).queryByRole("button")).toBeNull(),
+      );
+      await waitFor(() => expect(document.activeElement).toBe(summary));
+    } finally {
+      restoreBody();
+    }
+  },
+);
+
+test("returns focus to the completed step summary after a successful event delivery", async () => {
+  let finished: (() => void) | undefined;
+  let delivered = false;
+  const currentRun = () => ({
+    organizationId: "org",
+    runId: "run",
+    status: Status.WAITING,
+    steps: [
+      {
+        stepId: "wait",
+        kind: Kind.EVENT,
+        name: "Wait",
+        status: delivered ? Status.SUCCEEDED : Status.WAITING,
+        payloadJson: delivered ? undefined : '{"event":"release"}',
+      },
+      {
+        stepId: "deploy",
+        kind: Kind.APPROVAL,
+        name: "Deploy",
+        status: Status.WAITING,
+      },
+    ],
+  });
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({ run: currentRun() }),
+    intervene: async (request) => {
+      expect(request).toMatchObject({
+        action: Action.EVENT,
+        stepId: "wait",
+        valueJson: '{"ok":true}',
+      });
+      await new Promise<void>((resolve) => {
+        finished = resolve;
+      });
+      delivered = true;
+      return { run: currentRun() };
+    },
+  });
+  const article = await screen.findByRole("article", {
+    name: /^1 Wait Event Waiting$/,
+  });
+  const summary = article.querySelector("summary");
+  expect(summary).not.toBeNull();
+  fireEvent.change(within(article).getByLabelText(messages.eventInput), {
+    target: { value: '{"ok":true}' },
+  });
+  const send = within(article).getByRole("button", {
+    name: messages.send,
+  }) as HTMLButtonElement;
+  await waitFor(() => expect(send.disabled).toBe(false));
+  const restoreBody = makeBodyFocusable();
+  try {
+    send.focus();
+    fireEvent.keyDown(send, { key: "Enter" });
+    fireEvent.click(send);
+    await waitFor(() => expect(send.disabled).toBe(true));
+    await waitFor(() => expect(finished).toBeDefined());
+    document.body.focus();
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => finished?.());
+
+    await waitFor(() =>
+      expect(
+        within(article).queryByRole("button", { name: messages.send }),
+      ).toBeNull(),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(summary));
+  } finally {
+    restoreBody();
+  }
+});
+
+test("returns focus to the completed step summary after a successful retry", async () => {
+  let finished: (() => void) | undefined;
+  let restarted = false;
+  const currentRun = () => ({
+    organizationId: "org",
+    runId: "run",
+    status: restarted ? Status.RUNNING : Status.PAUSED,
+    steps: [
+      {
+        stepId: "first",
+        kind: Kind.COMMAND,
+        name: "Check",
+        status: restarted ? Status.RUNNING : Status.PAUSED,
+      },
+      {
+        stepId: "second",
+        kind: Kind.COMMAND,
+        name: "Second",
+        status: Status.PAUSED,
+      },
+    ],
+  });
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({ run: currentRun() }),
+    intervene: async (request) => {
+      expect(request).toMatchObject({ action: Action.RETRY, stepId: "first" });
+      await new Promise<void>((resolve) => {
+        finished = resolve;
+      });
+      restarted = true;
+      return { run: currentRun() };
+    },
+  });
+  const article = await screen.findByRole("article", {
+    name: /^1 Check Command Paused$/,
+  });
+  const summary = article.querySelector("summary");
+  expect(summary).not.toBeNull();
+  const retry = within(article).getByRole("button", {
+    name: /^Retry 1 Check Command Paused$/,
+  }) as HTMLButtonElement;
+  const restoreBody = makeBodyFocusable();
+  try {
+    retry.focus();
+    fireEvent.keyDown(retry, { key: "Enter" });
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry.disabled).toBe(true));
+    await waitFor(() => expect(finished).toBeDefined());
+    document.body.focus();
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => finished?.());
+
+    await waitFor(() =>
+      expect(
+        within(article).queryByRole("button", { name: /^Retry/ }),
+      ).toBeNull(),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(summary));
+  } finally {
+    restoreBody();
+  }
+});
+
+test("focuses the visible step summary when a failed action's step details are collapsed", async () => {
+  let rejectRequest: ((error: unknown) => void) | undefined;
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        organizationId: "org",
+        runId: "run",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "gate",
+            kind: Kind.APPROVAL,
+            name: "Gate",
+            status: Status.WAITING,
+          },
+          {
+            stepId: "deploy",
+            kind: Kind.APPROVAL,
+            name: "Deploy",
+            status: Status.WAITING,
+          },
+        ],
+      },
+    }),
+    intervene: async (request) => {
+      expect(request).toMatchObject({
+        action: Action.APPROVE,
+        stepId: "gate",
+      });
+      await new Promise<void>((_, reject) => {
+        rejectRequest = reject;
+      });
+      return {};
+    },
+  });
+  const article = await screen.findByRole("article", {
+    name: /^1 Gate Approval Waiting$/,
+  });
+  const summary = article.querySelector("summary");
+  const details = article.querySelector("details");
+  expect(summary).not.toBeNull();
+  expect(details).not.toBeNull();
+  const approve = screen.getByRole("button", {
+    name: /^Approve 1 Gate Approval Waiting$/,
+  }) as HTMLButtonElement;
+  const restoreBody = makeBodyFocusable();
+  try {
+    approve.focus();
+    fireEvent.click(approve);
+    await waitFor(() => expect(approve.disabled).toBe(true));
+    await waitFor(() => expect(rejectRequest).toBeDefined());
+    // Model the browser leaving disabled Approve and dropping focus to the body.
+    document.body.focus();
+    fireEvent.click(summary!);
+    expect(details?.open).toBe(false);
+
+    await act(async () => {
+      rejectRequest?.(new ConnectError("approval failed", Code.Internal));
+    });
+
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("approval failed");
+    await waitFor(() => expect(approve.disabled).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(summary));
+    expect(document.activeElement).not.toBe(approve);
+    expect(document.activeElement).not.toBe(document.body);
+  } finally {
+    restoreBody();
+  }
+});
+
+test("focuses the visible step summary when a failed manual result disclosure is collapsed", async () => {
+  let rejectRequest: ((error: unknown) => void) | undefined;
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        organizationId: "org",
+        runId: "run",
+        status: Status.PAUSED,
+        steps: [
+          {
+            stepId: "check",
+            kind: Kind.COMMAND,
+            name: "Check",
+            status: Status.PAUSED,
+          },
+        ],
+      },
+    }),
+    intervene: async (request) => {
+      expect(request).toMatchObject({
+        action: Action.RESOLVE,
+        stepId: "check",
+      });
+      await new Promise<void>((_, reject) => {
+        rejectRequest = reject;
+      });
+      return {};
+    },
+  });
+  const article = await screen.findByRole("article", {
+    name: /^1 Check Command Paused$/,
+  });
+  const summary = article.querySelector("summary");
+  expect(summary).not.toBeNull();
+  const resolveSummary = within(article).getByText(messages.resolve, {
+    selector: "summary",
+  });
+  fireEvent.click(resolveSummary);
+  const resolveDetails = resolveSummary.closest("details");
+  expect(resolveDetails?.open).toBe(true);
+  const resolve = within(article).getByRole("button", {
+    name: messages.resolve,
+  }) as HTMLButtonElement;
+  const restoreBody = makeBodyFocusable();
+  try {
+    resolve.focus();
+    fireEvent.click(resolve);
+    await waitFor(() => expect(resolve.disabled).toBe(true));
+    await waitFor(() => expect(rejectRequest).toBeDefined());
+    document.body.focus();
+    fireEvent.click(resolveSummary);
+    expect(resolveDetails?.open).toBe(false);
+
+    await act(async () => {
+      rejectRequest?.(new ConnectError("result failed", Code.Internal));
+    });
+
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("result failed");
+    await waitFor(() => expect(resolve.disabled).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(summary));
+    expect(document.activeElement).not.toBe(resolve);
+    expect(document.activeElement).not.toBe(document.body);
+  } finally {
+    restoreBody();
+  }
+});
+
+test("focuses the action error when a failed step's summary is also hidden", async () => {
+  let rejectRequest: ((error: unknown) => void) | undefined;
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        organizationId: "org",
+        runId: "run",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "plan",
+            kind: Kind.COMMAND,
+            name: "Plan",
+            status: Status.SUCCEEDED,
+          },
+          {
+            stepId: "gate",
+            parentId: "plan",
+            kind: Kind.APPROVAL,
+            name: "Gate",
+            status: Status.WAITING,
+          },
+        ],
+      },
+    }),
+    intervene: async (request) => {
+      expect(request).toMatchObject({
+        action: Action.APPROVE,
+        stepId: "gate",
+      });
+      await new Promise<void>((_, reject) => {
+        rejectRequest = reject;
+      });
+      return {};
+    },
+  });
+  const approve = (await screen.findByRole("button", {
+    name: /^Approve 2 Gate Approval Waiting$/,
+  })) as HTMLButtonElement;
+  const childrenSummary = screen.getByText(`${messages.children} · 1`, {
+    selector: "summary",
+  });
+  const childrenDetails = childrenSummary.closest("details");
+  expect(childrenDetails).not.toBeNull();
+  const restoreBody = makeBodyFocusable();
+  try {
+    approve.focus();
+    fireEvent.click(approve);
+    await waitFor(() => expect(approve.disabled).toBe(true));
+    await waitFor(() => expect(rejectRequest).toBeDefined());
+    document.body.focus();
+    fireEvent.click(childrenSummary);
+    expect(childrenDetails?.open).toBe(false);
+
+    await act(async () => {
+      rejectRequest?.(new ConnectError("approval failed", Code.Internal));
+    });
+
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("approval failed");
+    const errorArea = error.closest("div[tabindex='-1']");
+    expect(errorArea).not.toBeNull();
+    await waitFor(() => expect(approve.disabled).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(errorArea));
+    expect(document.activeElement).not.toBe(approve);
+    expect(document.activeElement).not.toBe(document.body);
+  } finally {
+    restoreBody();
+  }
+});
 test("locks the submitted event input until its pending delivery completes", async () => {
   const actions: InterveneRequest[] = [];
   let delivered = false;
@@ -5244,6 +5729,7 @@ test("does not save a memory document over 64 KiB of UTF-8", async () => {
   for (const value of ["a".repeat(65536), "é".repeat(32768)]) {
     enter("Markdown", value);
     expect(editor.getAttribute("aria-invalid")).toBe("false");
+    expect(editor.getAttribute("aria-describedby")).toBeNull();
     expect(save.disabled).toBe(false);
     expect(screen.queryByText(messages.memoryTooLarge)).toBeNull();
   }
@@ -5251,14 +5737,16 @@ test("does not save a memory document over 64 KiB of UTF-8", async () => {
   for (const value of ["a".repeat(65537), "é".repeat(32769)]) {
     enter("Markdown", value);
     expect(editor.getAttribute("aria-invalid")).toBe("true");
+    const error = screen.getByText(messages.memoryTooLarge);
+    expect(editor.getAttribute("aria-describedby")).toBe(error.id);
     expect(save.disabled).toBe(true);
-    screen.getByText(messages.memoryTooLarge);
     fireEvent.click(save);
     fireEvent.submit(save.form ?? editor);
   }
   expect(saved).toHaveLength(0);
   enter("Markdown", "Shorter");
   expect(save.disabled).toBe(false);
+  expect(editor.getAttribute("aria-describedby")).toBeNull();
   expect(screen.queryByText(messages.memoryTooLarge)).toBeNull();
   fireEvent.click(save);
   await waitFor(() => expect(saved).toHaveLength(1));
@@ -5281,7 +5769,8 @@ test("suppresses autoFocus on compact or coarse-pointer viewports in Editor and 
   expect(document.activeElement).not.toBe(markdownInput);
 });
 
-test("places inline Start and Event validation errors below the input row and describes their inputs", async () => {
+test("associates run and memory validation messages with their invalid fields", async () => {
+  const searches: string[] = [];
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({
       workflows: [{ workflowId: "one", name: "Check" }],
@@ -5295,35 +5784,51 @@ test("places inline Start and Event validation errors below the input row and de
         status: Status.WAITING,
         steps: [
           {
-            stepId: "evt",
+            stepId: "evt-1",
             kind: Kind.EVENT,
-            name: "Wait",
+            name: "Build",
+            status: Status.WAITING,
+          },
+          {
+            stepId: "evt-2",
+            kind: Kind.EVENT,
+            name: "Deploy",
             status: Status.WAITING,
           },
         ],
       },
     }),
+    listMemory: ({ query }) => {
+      searches.push(query);
+      return { memories: [{ revision: 1, markdown: "Notes" }] };
+    },
   });
 
-  await screen.findByRole("button", { name: messages.send });
+  await screen.findAllByRole("button", { name: messages.send });
   const start = screen.getByRole("textbox", { name: messages.runInput });
-  const event = screen.getByRole("textbox", {
-    name: `${messages.eventInput} 1 Wait Event Waiting`,
-  });
-  fireEvent.change(start, { target: { value: "{bad" } });
-  fireEvent.change(event, { target: { value: "{bad" } });
+  const events = [
+    screen.getByRole("textbox", {
+      name: `${messages.eventInput} 1 Build Event Waiting`,
+    }),
+    screen.getByRole("textbox", {
+      name: `${messages.eventInput} 2 Deploy Event Waiting`,
+    }),
+  ];
+  const fields = [start, ...events];
+  for (const field of fields) {
+    fireEvent.change(field, { target: { value: "{bad" } });
+  }
 
   const errors = screen.getAllByText(messages.invalidJson);
-  expect(errors).toHaveLength(2);
+  expect(errors).toHaveLength(3);
   for (const error of errors) {
     expect(error.closest(".row.start")).toBeNull();
     expect(error.classList.contains("field-error")).toBe(true);
   }
-  const fields = [start, event];
   const describedBy = fields.map((input) =>
     input.getAttribute("aria-describedby"),
   );
-  expect(new Set(describedBy).size).toBe(2);
+  expect(new Set(describedBy).size).toBe(3);
   for (const [index, input] of fields.entries()) {
     expect(input.getAttribute("aria-invalid")).toBe("true");
     const error = errors.find((item) => item.id === describedBy[index]);
@@ -5331,7 +5836,17 @@ test("places inline Start and Event validation errors below the input row and de
   }
   fireEvent.change(start, { target: { value: "{}" } });
   expect(start.getAttribute("aria-describedby")).toBeNull();
-  expect(screen.getAllByText(messages.invalidJson)).toHaveLength(1);
+  expect(screen.getAllByText(messages.invalidJson)).toHaveLength(2);
+
+  tab(messages.memory);
+  await screen.findByDisplayValue("Notes");
+  const search = screen.getByLabelText(messages.search);
+  enter(messages.search, "a".repeat(513));
+  fireEvent.click(screen.getByRole("button", { name: messages.search }));
+  const searchError = await screen.findByText(messages.searchTooLong);
+  expect(search.getAttribute("aria-invalid")).toBe("true");
+  expect(search.getAttribute("aria-describedby")).toBe(searchError.id);
+  expect(searches).toEqual([""]);
 });
 
 test("discarding a rejected memory draft clears its error and restores the saved document", async () => {
@@ -5812,16 +6327,19 @@ test("clears the over-limit memory search report when the visible query fits the
   });
   await screen.findByDisplayValue("Current notes");
   const input = screen.getByLabelText(messages.search) as HTMLInputElement;
+  expect(input.getAttribute("aria-describedby")).toBeNull();
   enter(messages.search, "a".repeat(513));
   fireEvent.click(screen.getByRole("button", { name: messages.search }));
-  await screen.findByText(messages.searchTooLong);
+  const error = await screen.findByText(messages.searchTooLong);
   expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(input.getAttribute("aria-describedby")).toBe(error.id);
   expect(queries).toEqual([""]);
 
   // Removing one character leaves a 512-byte query, which the field accepts.
   enter(messages.search, "a".repeat(512));
   expect(screen.queryByText(messages.searchTooLong)).toBeNull();
   expect(input.getAttribute("aria-invalid")).toBeNull();
+  expect(input.getAttribute("aria-describedby")).toBeNull();
   expect(queries).toEqual([""]);
 
   // The search reads only after explicit submission.

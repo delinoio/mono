@@ -1093,8 +1093,8 @@ test("an account of an uncurated provider reconnects with a provider key", async
 });
 
 /** Holds the answer to the next `pool.list` of Edit pool. */
-async function startEdit() {
-  await screen.findByRole("button", { name: "Edit pool coding-pool" });
+async function startEdit(name = "coding-pool") {
+  await screen.findByRole("button", { name: `Edit pool ${name}` });
   const fetched = rs.mocked(globalThis.fetch);
   const answer = fetched.getMockImplementation()!;
   let release = () => {};
@@ -1107,7 +1107,7 @@ async function startEdit() {
       release = () => resolve(answer(input, { ...options, signal: null }));
     }));
   });
-  fireEvent.click(button("Edit pool coding-pool"));
+  fireEvent.click(button(`Edit pool ${name}`));
   await waitFor(() => expect(released).toBeDefined());
   return async () => {
     release();
@@ -1163,6 +1163,57 @@ test("a late pool does not replace another form", async () => {
     "typed",
   );
   expect(screen.queryByRole("button", { name: "Save pool" })).toBeNull();
+});
+
+test("Edit pool returns focus to the selected button after closing the editor", async () => {
+  const pools = [
+    pool,
+    { Name: "backup-pool", Owner: "me", Strategy: "reset_soonest" },
+    { Name: "final-pool", Owner: "me", Strategy: "reset_soonest" },
+  ];
+  const { calls } = openAccounts({
+    "account.usage": {
+      Accounts: [account("go-1", { Pools: ["final-pool"] })],
+      Pools: pools,
+    },
+    "pool.list": pools.map((item) => ({
+      ...item,
+      Members: [{ Key: "go-1" }],
+      Accounts: [],
+    })),
+  });
+  await waitFor(() => expect(sent(calls, "pool.list")).toHaveLength(1));
+  const trigger = (await screen.findByRole("button", {
+    name: "Edit pool final-pool",
+  })) as HTMLButtonElement;
+
+  // The initiating button stays focused and marked busy while pool.list runs.
+  trigger.focus();
+  const finish = await startEdit("final-pool");
+  expect(trigger.disabled).toBe(false);
+  expect(trigger.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(trigger);
+  await finish();
+  await screen.findByRole("button", { name: "Save pool" });
+  expect(screen.getByLabelText("Order of the accounts")).toBe(
+    document.activeElement,
+  );
+
+  fireEvent.click(button("Cancel"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.activeElement).toBe(trigger);
+
+  trigger.focus();
+  fireEvent.click(trigger);
+  await screen.findByRole("button", { name: "Save pool" });
+  const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+  // Native Escape cancels a modal dialog and closes it when not prevented.
+  expect(fireEvent(dialog, new Event("cancel", { cancelable: true }))).toBe(
+    true,
+  );
+  act(() => dialog.close());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.activeElement).toBe(trigger);
 });
 
 test("Edit pool starts from the current pool and keeps its models", async () => {
@@ -1305,6 +1356,56 @@ test("a pool that disappeared is not recreated", async () => {
   );
   await screen.findByText("This pool no longer exists. Refresh the page.");
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("Refresh clears a missing-pool notice when the pool returns", async () => {
+  const { calls, results } = openAccounts({
+    "account.usage": { Accounts: [account("go-1")], Pools: [pool] },
+    "pool.list": [stored],
+  });
+  await waitFor(() => expect(sent(calls, "pool.list")).toHaveLength(1));
+
+  results["pool.list"] = [];
+  fireEvent.click(button("Edit pool coding-pool"));
+  await screen.findByText("This pool no longer exists. Refresh the page.");
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  results["account.usage"] = {
+    Accounts: [account("go-1")],
+    Pools: [pool],
+  };
+  results["pool.list"] = [stored];
+  fireEvent.click(button("Refresh"));
+  await waitFor(() =>
+    expect(
+      screen.queryByText("This pool no longer exists. Refresh the page."),
+    ).toBeNull(),
+  );
+  expect(sent(calls, "pool.list")).toHaveLength(3);
+});
+
+test("Refresh keeps a missing-pool notice while the pool stays absent", async () => {
+  const ordered = { ...pool, Strategy: "ordered" };
+  const { calls, results } = openAccounts({
+    "account.usage": { Accounts: [account("go-1")], Pools: [ordered] },
+    "pool.list": [stored],
+  });
+  await screen.findByText("Listed order");
+  await waitFor(() => expect(sent(calls, "pool.list")).toHaveLength(1));
+
+  results["pool.list"] = [];
+  fireEvent.click(button("Edit pool coding-pool"));
+  await screen.findByText("This pool no longer exists. Refresh the page.");
+
+  results["account.usage"] = {
+    Accounts: [account("go-1")],
+    Pools: [ordered],
+  };
+  results["pool.list"] = [];
+  fireEvent.click(button("Refresh"));
+  await waitFor(() => expect(screen.queryByText("Listed order")).toBeNull());
+  screen.getByText("This pool no longer exists. Refresh the page.");
+  expect(sent(calls, "pool.list")).toHaveLength(3);
 });
 
 test("times, amounts and percentages keep small and large values distinct", () => {

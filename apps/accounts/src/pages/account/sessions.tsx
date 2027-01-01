@@ -141,6 +141,8 @@ export function SessionsSection() {
   const activeSessionsHeadingRef = useRef<HTMLHeadingElement>(null);
   const focusedSessionRef = useRef<{ id: string; index: number } | null>(null);
   const previousSessionsRef = useRef<string | undefined>(undefined);
+  const previousApiAvailableRef = useRef<boolean | undefined>(undefined);
+  const fallbackFocusLostRef = useRef(false);
   const [sessionUpdateVersion, setSessionUpdateVersion] = useState(0);
 
   const openSecurityCenter = () => {
@@ -159,14 +161,33 @@ export function SessionsSection() {
   // A background refresh can remove the row whose action has the keyboard
   // focus, which drops the focus to the page body. Move it to a surviving
   // row action, or to the list heading when no row control remains, and
-  // announce that the device list changed.
+  // announce that the device list changed. When the fallback notice clears,
+  // announce the restored list and move focus to its heading if the notice
+  // action had focus.
   useLayoutEffect(() => {
-    if (data === undefined) return;
+    if (data === undefined) {
+      previousApiAvailableRef.current = undefined;
+      return;
+    }
+    const wasFallback = previousApiAvailableRef.current === false;
+    previousApiAvailableRef.current = data.apiAvailable;
+    if (!data.apiAvailable) {
+      focusedSessionRef.current = null;
+      setSessionUpdateVersion((version) => (version === 0 ? version : 0));
+      return;
+    }
     const serialized = JSON.stringify(sessions);
     const previous = previousSessionsRef.current;
     previousSessionsRef.current = serialized;
-    if (previous !== undefined && previous !== serialized) {
+    if (wasFallback || (previous !== undefined && previous !== serialized)) {
       setSessionUpdateVersion((version) => version + 1);
+    }
+    if (wasFallback) {
+      const lostFocus = fallbackFocusLostRef.current;
+      fallbackFocusLostRef.current = false;
+      if (lostFocus && !isHoldingFocus(document.activeElement)) {
+        activeSessionsHeadingRef.current?.focus({ preventScroll: true });
+      }
     }
     const focused = focusedSessionRef.current;
     if (focused === null) return;
@@ -206,6 +227,13 @@ export function SessionsSection() {
         error={query.isRefetchError ? query.error : undefined}
         onRetry={() => query.refetch()}
       />
+      <p className="visually-hidden" role="status" aria-live="polite">
+        {sessionUpdateVersion > 0 ? (
+          <span key={sessionUpdateVersion}>
+            {t("account.sessions.updated")}
+          </span>
+        ) : null}
+      </p>
       {query.isPending ? (
         <Loading label={t("account.sessions.loading")} />
       ) : query.error && data === undefined ? (
@@ -216,6 +244,9 @@ export function SessionsSection() {
           <Button
             variant={ButtonVariant.Secondary}
             size={ButtonSize.Small}
+            onFocus={() => {
+              fallbackFocusLostRef.current = true;
+            }}
             onClick={openSecurityCenter}
           >
             {t("account.security.openSignInSettings")}
@@ -231,13 +262,6 @@ export function SessionsSection() {
             >
               {t("account.sessions.activeTitle")}
             </h2>
-            <p className="visually-hidden" role="status" aria-live="polite">
-              {sessionUpdateVersion > 0 ? (
-                <span key={sessionUpdateVersion}>
-                  {t("account.sessions.updated")}
-                </span>
-              ) : null}
-            </p>
             <p className="muted">{t("account.sessions.activeDescription")}</p>
             {sessions.length === 0 ? (
               <Empty title={t("account.sessions.activeEmpty")} />

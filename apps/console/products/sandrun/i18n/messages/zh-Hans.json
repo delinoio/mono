@@ -613,6 +613,7 @@
   "profiles.filter.allWorkloads": "全部",
   "profiles.empty.filteredTitle": "没有匹配的运行器配置",
   "profiles.empty.filteredDescription": "选择其他工作负载类型，或创建新的运行器配置。",
+  "profiles.empty.filteredMemberDescription": "选择其他工作负载类型，或联系管理员创建新的运行器配置。",
   "profiles.copyId": "复制 ID",
   "apiKeys.filter.label": "API 密钥状态",
   "apiKeys.filter.all": "全部密钥",

@@ -11,6 +11,7 @@ import {
   PageHeader,
   RefetchNotice,
 } from "../../components/ui.tsx";
+import { isHoldingFocus } from "../../focus.ts";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import {
   AccountCenterPath,
@@ -233,6 +234,9 @@ export function ConnectionsSection() {
   const [providerChanges, setProviderChanges] = useState<
     readonly ProviderSnapshot[]
   >([]);
+  const [recoveryVersion, setRecoveryVersion] = useState(0);
+  const previousApiAvailableRef = useRef<boolean | undefined>(undefined);
+  const fallbackFocusLostRef = useRef(false);
   const registerProviderLabel = useCallback(
     (target: string, label: HTMLSpanElement | null) => {
       if (label) {
@@ -250,7 +254,8 @@ export function ConnectionsSection() {
   // A refreshed action reverses the control under the user's focus. Move the
   // focus to the stable provider label, and announce changed provider states
   // so a background refresh cannot silently turn the next press into the
-  // opposite action.
+  // opposite action. When the fallback notice clears, announce the restored
+  // view and move focus to its heading if the notice action had focus.
   useLayoutEffect(() => {
     const target = detachedAction.current;
     detachedAction.current = undefined;
@@ -262,7 +267,27 @@ export function ConnectionsSection() {
         providersHeading.current?.focus({ preventScroll: true });
       }
     }
-    if (data === undefined || !data.apiAvailable) return;
+    if (data === undefined) {
+      previousApiAvailableRef.current = undefined;
+      return;
+    }
+    const wasFallback = previousApiAvailableRef.current === false;
+    previousApiAvailableRef.current = data.apiAvailable;
+    if (!data.apiAvailable) {
+      setRecoveryVersion((version) => (version === 0 ? version : 0));
+      setProviderChanges((changes) => (changes.length === 0 ? changes : []));
+      return;
+    }
+    if (wasFallback) {
+      setRecoveryVersion((version) => version + 1);
+      const lostFocus = fallbackFocusLostRef.current;
+      fallbackFocusLostRef.current = false;
+      if (lostFocus && !isHoldingFocus(document.activeElement)) {
+        providersHeading.current?.focus({ preventScroll: true });
+      }
+      previousProviders.current = providerSnapshots(data.providers);
+      return;
+    }
     const current = providerSnapshots(data.providers);
     const previous = previousProviders.current;
     previousProviders.current = current;
@@ -282,7 +307,10 @@ export function ConnectionsSection() {
         changes.push({ name: snapshot.name, connected: false });
       }
     }
-    if (changes.length > 0) setProviderChanges(changes);
+    if (changes.length > 0) {
+      setProviderChanges(changes);
+      setRecoveryVersion(0);
+    }
   }, [data]);
 
   return (
@@ -295,6 +323,22 @@ export function ConnectionsSection() {
         error={query.isRefetchError ? query.error : undefined}
         onRetry={() => query.refetch()}
       />
+      <p className="visually-hidden" role="status" aria-live="polite">
+        {recoveryVersion > 0 ? (
+          <span key={recoveryVersion}>{t("account.connections.updated")}</span>
+        ) : (
+          providerChanges
+            .map(
+              (change) =>
+                `${change.name}: ${
+                  change.connected
+                    ? t("account.connections.connected")
+                    : t("account.connections.notConnected")
+                }`,
+            )
+            .join("; ")
+        )}
+      </p>
       {query.isPending ? (
         <Loading label={t("account.connections.loading")} />
       ) : query.error && data === undefined ? (
@@ -305,6 +349,9 @@ export function ConnectionsSection() {
           <Button
             variant={ButtonVariant.Secondary}
             size={ButtonSize.Small}
+            onFocus={() => {
+              fallbackFocusLostRef.current = true;
+            }}
             onClick={openSecurityCenter}
           >
             {t("account.security.openSignInSettings")}
@@ -325,18 +372,6 @@ export function ConnectionsSection() {
             </h2>
             <p className="muted">
               {t("account.connections.providersDescription")}
-            </p>
-            <p className="visually-hidden" role="status" aria-live="polite">
-              {providerChanges
-                .map(
-                  (change) =>
-                    `${change.name}: ${
-                      change.connected
-                        ? t("account.connections.connected")
-                        : t("account.connections.notConnected")
-                    }`,
-                )
-                .join("; ")}
             </p>
             <ul
               className="list"
