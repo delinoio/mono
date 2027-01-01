@@ -78,6 +78,7 @@ afterEach(() => {
   onlineManager.setOnline(true);
   cleanup();
   client.clear();
+  sessionStorage.clear();
 });
 
 function mount(
@@ -1695,6 +1696,110 @@ test("hides the product switcher on a missing page of an inaccessible product", 
   });
   await screen.findByText(messages.missing);
   expect(screen.queryByRole("button", { name: /^Switch product:/ })).toBeNull();
+});
+
+test("keeps the rename draft across a failed refresh after a dismissed creation", async () => {
+  const path = "/orgs/studio/settings/members";
+  const existing = [
+    personal,
+    { ...team, name: "Example 2" },
+    {
+      ...team,
+      organizationId: "second",
+      name: "Second Team",
+      slug: "second",
+    },
+  ];
+  let organizations = [...existing];
+  let failRefresh = false;
+  let createRequests = 0;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  mount(path, {
+    listOrganizations: () => {
+      if (failRefresh) {
+        failRefresh = false;
+        throw new ConnectError("offline", Code.Unavailable);
+      }
+      return { organizations };
+    },
+    listOrganizationMembers: () => ({ members: [owner] }),
+    createOrganization: async (request) => {
+      createRequests += 1;
+      await gate;
+      const organization = {
+        ...team,
+        organizationId: "new-org",
+        name: request.name,
+        slug: request.slug,
+      };
+      organizations = [...organizations, organization];
+      failRefresh = true;
+      return { organization };
+    },
+  });
+
+  const field = (await screen.findByLabelText(
+    messages.name,
+  )) as HTMLInputElement;
+  expect(field.value).toBe("Example 2");
+  fireEvent.change(field, { target: { value: "Updated draft" } });
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Organization: Example 2" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: messages.create }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText(messages.name), {
+    target: { value: "Example 3" },
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.create }),
+  );
+  await waitFor(() => expect(createRequests).toBe(1));
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fireEvent.change(field, { target: { value: "Updated draft final" } });
+  release();
+
+  await screen.findByRole("button", { name: messages.retry });
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  using reload = rs
+    .spyOn(window.location, "reload")
+    .mockImplementation(() => {});
+  fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+  expect(reload).toHaveBeenCalledTimes(1);
+
+  cleanup();
+  client.clear();
+  mount(path, {
+    listOrganizations: () => ({ organizations }),
+    listOrganizationMembers: () => ({ members: [owner] }),
+  });
+  expect(await screen.findByLabelText(messages.name)).toHaveProperty(
+    "value",
+    "Updated draft final",
+  );
+  expect(
+    screen
+      .getByRole("button", { name: messages.save })
+      .hasAttribute("disabled"),
+  ).toBe(false);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Organization: Example 2" }),
+  );
+  await screen.findByRole("menuitem", { name: /Example 3/ });
+  for (const name of ["Personal", "Example 2", "Second Team"]) {
+    expect(
+      screen.getByRole("menuitem", { name: new RegExp(name) }),
+    ).toBeTruthy();
+  }
+  expect(createRequests).toBe(1);
 });
 
 test("keeps a rename made elsewhere until the owner edits the name", async () => {

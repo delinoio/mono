@@ -64,6 +64,59 @@ type PendingConfirmation =
   | { kind: ConfirmKind.Leave; member: OrganizationMember }
   | { kind: ConfirmKind.Delete };
 
+const ORGANIZATION_NAME_DRAFT_KEY = "console.organizationNameDraft";
+
+type OrganizationNameDraftOwner = {
+  organizationId: string;
+  membershipId: string;
+  userId: string;
+};
+
+function readOrganizationNameDraft(
+  owner: OrganizationNameDraftOwner,
+  restore: boolean,
+) {
+  try {
+    const stored = sessionStorage.getItem(ORGANIZATION_NAME_DRAFT_KEY);
+    if (stored === null || !restore) return null;
+    const draft = JSON.parse(stored) as Partial<
+      OrganizationNameDraftOwner & { name: string }
+    >;
+    if (
+      draft.organizationId !== owner.organizationId ||
+      draft.membershipId !== owner.membershipId ||
+      draft.userId !== owner.userId ||
+      typeof draft.name !== "string"
+    )
+      return null;
+    return draft.name;
+  } catch {
+    return null;
+  }
+}
+
+function saveOrganizationNameDraft(
+  owner: OrganizationNameDraftOwner,
+  name: string,
+) {
+  try {
+    sessionStorage.setItem(
+      ORGANIZATION_NAME_DRAFT_KEY,
+      JSON.stringify({ ...owner, name }),
+    );
+  } catch {
+    // Storage can be unavailable or full; the current page keeps the draft.
+  }
+}
+
+function clearOrganizationNameDraft() {
+  try {
+    sessionStorage.removeItem(ORGANIZATION_NAME_DRAFT_KEY);
+  } catch {
+    // Storage can be unavailable; there is no saved draft to clear.
+  }
+}
+
 enum SettingsChangeKind {
   Invite = "invite",
   Rename = "rename",
@@ -295,9 +348,60 @@ export function Settings({
   const [alreadyMemberEmail, setAlreadyMemberEmail] = useState<string | null>(
     null,
   );
+  const canEditOrgName = Boolean(
+    membership && page === "members" && isOwner && isTeam,
+  );
+  const draftOwner = useMemo(
+    () =>
+      membership && canEditOrgName
+        ? {
+            organizationId,
+            membershipId: membership.membershipId,
+            userId: membership.userId,
+          }
+        : undefined,
+    [canEditOrgName, membership, organizationId],
+  );
   // Null until the owner edits the field, so that it follows a rename made
-  // elsewhere and Save cannot revert that rename.
-  const [orgNameDraft, setOrgNameDraft] = useState<string | null>(null);
+  // elsewhere and Save cannot revert that rename. Restore the draft when the
+  // same membership returns after a failed directory refresh reloaded the page.
+  const [orgNameDraft, setOrgNameDraft] = useState<string | null>(() =>
+    membership
+      ? readOrganizationNameDraft(
+          {
+            organizationId,
+            membershipId: membership.membershipId,
+            userId: membership.userId,
+          },
+          canEditOrgName,
+        )
+      : null,
+  );
+  useEffect(() => {
+    clearOrganizationNameDraft();
+  }, []);
+  const orgNameDraftRef = useRef(orgNameDraft);
+  const cache = useQueryClient();
+  useEffect(
+    () => () => {
+      const draft = orgNameDraftRef.current;
+      const normalized = window.location.pathname.replace(/\/$/, "");
+      const onMembers =
+        normalized === `${organizationPath(org.slug)}/settings/members`;
+      const directoryError =
+        membership &&
+        cache.getQueryCache().find({
+          queryKey: ["directory", membership.userId],
+          exact: true,
+        })?.state.status === "error";
+      if (draft !== null && draftOwner && onMembers && directoryError) {
+        saveOrganizationNameDraft(draftOwner, draft);
+      } else {
+        clearOrganizationNameDraft();
+      }
+    },
+    [cache, draftOwner, membership, org.slug],
+  );
   const orgName = orgNameDraft ?? org.name;
   const orgNameChanged =
     orgNameDraft !== null && orgNameDraft.trim() !== org.name;
@@ -326,7 +430,6 @@ export function Settings({
     ],
     [membership?.membershipId, membership?.userId, organizationId],
   );
-  const cache = useQueryClient();
 
   const needsRoster = page === "members" || isPermissions;
   const members = useQuery({
@@ -1388,7 +1491,9 @@ export function Settings({
                   },
                   {
                     onSuccess: () => {
+                      orgNameDraftRef.current = null;
                       setOrgNameDraft(null);
+                      clearOrganizationNameDraft();
                       toast({ title: latestT("organizationRenamed") });
                     },
                   },
@@ -1405,9 +1510,10 @@ export function Settings({
                   error={orgNameBlank ? t("nameBlank") : undefined}
                   value={orgName}
                   disabled={change.isPending}
-                  onChange={(event) =>
-                    setOrgNameDraft(event.currentTarget.value)
-                  }
+                  onChange={(event) => {
+                    orgNameDraftRef.current = event.currentTarget.value;
+                    setOrgNameDraft(event.currentTarget.value);
+                  }}
                 />
               </div>
               <div className="console-profile-field">
