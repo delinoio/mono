@@ -66,6 +66,7 @@ func (p *DataPlane) checkStreams(ctx context.Context) {
 	keys := slices.Collect(maps.Keys(active))
 	allowed := make([]bool, len(keys))
 	failures := make([]error, len(keys))
+	late := make([]bool, len(keys))
 	var checks errgroup.Group
 	checks.SetLimit(directoryStreamCheckConcurrency)
 	for i, key := range keys {
@@ -76,7 +77,8 @@ func (p *DataPlane) checkStreams(ctx context.Context) {
 			// A slot can become free after the pass expired.
 			if pass.Err() == nil {
 				err := p.S.reauthorizeDataPath(auth.WithPrincipal(pass, key.caller), p.S.DB.Pool, key.org, key.member)
-				allowed[i] = err == nil && time.Now().Before(deadline)
+				late[i] = !time.Now().Before(deadline)
+				allowed[i] = err == nil && !late[i]
 				if !allowed[i] {
 					failures[i] = err
 				}
@@ -91,7 +93,7 @@ func (p *DataPlane) checkStreams(ctx context.Context) {
 	for i, key := range keys {
 		active[key] = allowed[i]
 		if !allowed[i] {
-			reason, code := streamAccessLoss(pass, failures[i])
+			reason, code := streamAccessLoss(failures[i], late[i])
 			p.S.Logger.WarnContext(ctx, "ownsand_stream_access_lost",
 				slog.String("organization_id", key.org),
 				slog.String("principal_id", key.caller.ID),
@@ -113,9 +115,9 @@ func (p *DataPlane) checkStreams(ctx context.Context) {
 	p.revokeAccess(ctx, revoked, sessions, revocationTryQueue)
 }
 
-func streamAccessLoss(pass context.Context, err error) (streamAccessLossReason, productaccess.Code) {
+func streamAccessLoss(err error, late bool) (streamAccessLossReason, productaccess.Code) {
 	code := directoryFailureCode(err)
-	if pass.Err() != nil || err == nil {
+	if err == nil {
 		return streamAccessLossPassDeadline, code
 	}
 	cause := err
@@ -126,10 +128,12 @@ func streamAccessLoss(pass context.Context, err error) (streamAccessLossReason, 
 	switch {
 	case errors.Is(cause, productaccess.ErrDenied):
 		return streamAccessLossDenied, code
+	case late:
+		return streamAccessLossPassDeadline, code
 	case errors.Is(cause, productaccess.ErrUnavailable):
 		return streamAccessLossDirectoryUnavailable, code
 	}
-	switch connectcode.Of(err) {
+	switch connectcode.Of(cause) {
 	case connect.CodeNotFound, connect.CodePermissionDenied, connect.CodeUnauthenticated:
 		return streamAccessLossDenied, code
 	}
