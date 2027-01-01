@@ -11,6 +11,7 @@ import {
   repositoryRoot,
   UnavailablePathPolicy,
 } from "./format-changed.mjs";
+import { isTestPath } from "./test-paths.mjs";
 import {
   declaredReleaseDirectories,
   declaredReleaseInputs,
@@ -834,10 +835,12 @@ export function isDelidevBuildInput(path) {
     // The Go packages and the generated protocol of the `byoa` command.
     (/^(?:go\/byoa|internal|protos\/delino\/byoa\/v1)\/.+\.go$/.test(path) &&
       !path.endsWith("_test.go")) ||
+    // Markdown documents and tests do not change the bundles.
     (/^(?:apps\/delidev|cmds\/byoa|crates\/(?:native-session|tauri-plugin-byoa))\//.test(
       path,
     ) &&
-      !/\.md$|\.test\.mjs$|_test\.go$/.test(path))
+      !/\.md$/.test(path) &&
+      !isTestPath(path))
   );
 }
 
@@ -891,6 +894,7 @@ const licenseInputs = new Set([
   "scripts/ci/format-changed.mjs",
   "scripts/ci/git-paths.mjs",
   "scripts/ci/plan.mjs",
+  "scripts/ci/test-paths.mjs",
   "scripts/ci/workspace-node.mjs",
   "scripts/ci/workspace-packages.mjs",
 ]);

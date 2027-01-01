@@ -3561,6 +3561,11 @@ test("DeliDev bundle inputs select the app builds except on a main push", (t) =>
     "internal/procgroup/procgroup_test.go",
     "protos/delino/ownsand/v1/ownsand.pb.go",
     "cmds/byoa/main_test.go",
+    "crates/tauri-plugin-byoa/tests/connection.rs",
+    "apps/delidev/src-tauri/tests/launch.rs",
+    "apps/delidev/src-tauri/src/sand/tests/session.rs",
+    "apps/delidev/src/app.test.tsx",
+    "apps/delidev/src/logo.test.ts",
     "packages/byoa-react/src/index.ts",
     "packages/byoa-tauri/src/index.ts",
     "pnpm-lock.yaml",
@@ -3589,6 +3594,27 @@ test("DeliDev bundle inputs select the app builds except on a main push", (t) =>
     assert.equal(record.delidevReason, platformReasonFor(row, true), row.name);
     t.mock.restoreAll();
   }
+});
+
+test("a test-only change does not select the DeliDev builds", (t) => {
+  const f = fixture(t);
+  f.write("crates/tauri-plugin-byoa/tests/connection.rs");
+  const head = f.commit();
+  const output = join(f.cwd, "output");
+  t.mock.method(console, "log", () => {});
+  main(
+    {
+      CI_BASE: f.base,
+      CI_HEAD: head,
+      GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: join(f.cwd, "summary"),
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_REF: "refs/pull/1/merge",
+    },
+    f.cwd,
+  );
+  t.mock.restoreAll();
+  assert.match(readFileSync(output, "utf8"), /\ndelidev=false\n/);
 });
 
 test("manifests, lockfiles and the policy select the license check", (t) => {
@@ -3897,6 +3923,7 @@ function dependencyFreePlannerArgs(t) {
     "empty-comparison.mjs",
     "format-changed.mjs",
     "git-paths.mjs",
+    "test-paths.mjs",
     "workspace-packages.mjs",
     "workspace-node.mjs",
   ]) {
