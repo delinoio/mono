@@ -619,6 +619,8 @@
   "apiKeys.filter.active": "Active",
   "apiKeys.empty.activeTitle": "No active personal API keys",
   "apiKeys.empty.activeDescription": "All of your keys are expired or revoked. You can create a new key above.",
+  "apiKeys.empty.activeUnknownTitle": "No known active personal API keys",
+  "apiKeys.empty.activeUnknownDescription": "At least one key has an unknown status, so the full list cannot be classified. You can create a new key above.",
   "topBar.delinoApps": "Delino apps",
   "topBar.apps.ownsand": "Sandboxes & devices",
   "topBar.apps.sandrun": "Runners & CI jobs",

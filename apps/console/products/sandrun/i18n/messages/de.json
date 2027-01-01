@@ -619,6 +619,8 @@
   "apiKeys.filter.active": "Aktiv",
   "apiKeys.empty.activeTitle": "Keine aktiven persönlichen API-Schlüssel",
   "apiKeys.empty.activeDescription": "Alle Ihre Schlüssel sind abgelaufen oder widerrufen. Oben können Sie einen neuen Schlüssel erstellen.",
+  "apiKeys.empty.activeUnknownTitle": "Keine bekannten aktiven persönlichen API-Schlüssel",
+  "apiKeys.empty.activeUnknownDescription": "Mindestens ein Schlüssel hat einen unbekannten Status, daher kann die vollständige Liste nicht klassifiziert werden. Oben können Sie einen neuen Schlüssel erstellen.",
   "topBar.delinoApps": "Delino-Apps",
   "topBar.apps.ownsand": "Sandboxes & Geräte",
   "topBar.apps.sandrun": "Runner & CI-Jobs",

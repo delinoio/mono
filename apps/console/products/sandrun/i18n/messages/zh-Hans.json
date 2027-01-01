@@ -619,6 +619,8 @@
   "apiKeys.filter.active": "有效",
   "apiKeys.empty.activeTitle": "没有有效的个人 API 密钥",
   "apiKeys.empty.activeDescription": "您的所有密钥均已过期或撤销。您可以在上方创建新密钥。",
+  "apiKeys.empty.activeUnknownTitle": "没有已知有效的个人 API 密钥",
+  "apiKeys.empty.activeUnknownDescription": "至少有一个密钥的状态未知，因此无法对完整列表进行分类。您可以在上方创建新密钥。",
   "topBar.delinoApps": "Delino 应用",
   "topBar.apps.ownsand": "沙箱与设备",
   "topBar.apps.sandrun": "运行器与 CI 作业",
