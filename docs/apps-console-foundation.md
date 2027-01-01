@@ -56,7 +56,7 @@ Within one organization, the home link, sidebar, catalog shortcuts, product swit
 
 Each authenticated page sets the browser tab title to the active page and product, separated by `·`, such as `Members · Delino Console`, `Requests · SandRun`, `Devices · OwnSand` or `Runs · SandFlow`. The title follows the selected Console language. Signed-out and loading screens use the localized Console sign-in title.
 
-A settings page drops its drafts and dialogs when the user leaves it. Members and Permissions can reuse the same membership's roster for ten seconds when switching directly between them. A reconnect refreshes the roster. A successful change still invalidates the directory and roster. When the user switches products, remove the previous product's styles and unmount its workspace before displaying the next product.
+A settings page drops its drafts and dialogs when the user leaves it. Members and Permissions can reuse the same membership's roster for ten seconds when switching directly between them. A reconnect refreshes the roster. A retry of a failed roster or invitation refresh keeps its Retry action pending and ignores further activations until the read settles. A successful change still invalidates the directory and roster. When the user switches products, remove the previous product's styles and unmount its workspace before displaying the next product.
 
 The catalog supplies route builders, navigation and lazy entry points. Product modules use these interfaces, not another product's internals. A link from a run to a session uses the organization recorded for that attempt. Keep invitation handoffs, GitHub installation callbacks and push notification targets distinct from sign-in.
 
