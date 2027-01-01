@@ -37,6 +37,7 @@ import {
 import {
   BillingStatus,
   BillingUsageService,
+  type LinkedOrganization,
   ServiceId,
 } from "@delino/accounts-protos/v1/usage_pb";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
@@ -733,7 +734,23 @@ function LinkedOrganizationsPreview() {
   );
   const i18n = useI18n();
   const { t } = i18n;
-  const preview = orgs.items;
+  // Keep the last loaded preview while a refresh reads an empty first page
+  // and its continuation. A list that ended with an empty token clears the
+  // retained preview, so a successful empty list hides the section.
+  const retainedPreview = useRef<{
+    billingAccountId: string;
+    organizations: LinkedOrganization[];
+  }>({ billingAccountId, organizations: [] });
+  if (retainedPreview.current.billingAccountId !== billingAccountId) {
+    retainedPreview.current = { billingAccountId, organizations: [] };
+  }
+  if (orgs.isExhausted || orgs.items.length > 0) {
+    retainedPreview.current = { billingAccountId, organizations: orgs.items };
+  }
+  const preview =
+    orgs.isExhausted || orgs.items.length > 0
+      ? orgs.items
+      : retainedPreview.current.organizations;
   // The first read and a list that ended without organizations show no
   // section, also when a later refetch of the empty list fails. A retry of a
   // failed first read is pending again, but it keeps the section and its
