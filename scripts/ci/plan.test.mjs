@@ -7,6 +7,7 @@ import test from "node:test";
 import { changedTests } from "./flaky-test.mjs";
 import { readWorkspacePackages } from "./workspace-packages.mjs";
 import {
+  isCiOrchestrationInput,
   isDelidevBuildInput,
   MAIN_PUSH_EVENT,
   MAIN_REF,
@@ -595,6 +596,8 @@ test("the modules that the server launchers import select their tests", (t) => {
 
 test("the modules that a selected job imports select that job", () => {
   for (const [entry, selects] of [
+    ["scripts/ci/comparison.mjs", isCiOrchestrationInput],
+    ["scripts/ci/plan.mjs", isCiOrchestrationInput],
     ["scripts/ci/dependency-licenses.mjs", isLicenseInput],
     ["scripts/ci/delidev-release.mjs", isDelidevBuildInput],
     ["oss-servers/gateway/packaging/dependencies.test.mjs", isWorkspaceInput],
