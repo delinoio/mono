@@ -80,6 +80,8 @@ func (s *Service) SaveWorkflow(ctx context.Context, r *connect.Request[v1.SaveWo
 		return nil, rpcError(connect.CodePermissionDenied, "workflow organization mismatch")
 	}
 	w = proto.CloneOf(w)
+	// Store a canonical definition without unknown fields that the Rust worker rejects.
+	w.ProtoReflect().SetUnknown(nil)
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		create := w.WorkflowId == ""
 		if create {
