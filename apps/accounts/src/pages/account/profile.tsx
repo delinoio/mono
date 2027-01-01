@@ -297,6 +297,7 @@ export function ProfileSection() {
                         size={ButtonSize.Small}
                         onClick={() => {
                           clearPhotoRead();
+                          setPhotoError(undefined);
                           setDraft((prev) => ({ ...prev, avatarUrl: "" }));
                         }}
                       >

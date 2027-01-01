@@ -162,6 +162,35 @@ describe("usage month limit", () => {
     expect(nextButton().disabled).toBe(true);
   });
 
+  test("activating Current month keeps focus in the month picker", async () => {
+    await renderUsage("2026-12-15T12:00:00Z");
+    const previous = screen.getByRole("button", {
+      name: "Previous month",
+    }) as HTMLButtonElement;
+    await act(async () => {
+      previous.focus();
+      fireEvent.click(previous);
+    });
+    await advance(SETTLE_MS);
+    expect(monthLabel()).toBe("November 2026 (UTC)");
+
+    const current = screen.getByRole("button", { name: "Current month" });
+    current.focus();
+    expect(document.activeElement).toBe(current);
+    await act(async () => {
+      fireEvent.click(current);
+    });
+    await advance(SETTLE_MS);
+    expect(monthLabel()).toBe("December 2026 (UTC)");
+    expect(screen.queryByRole("button", { name: "Current month" })).toBeNull();
+    expect(document.activeElement).toBe(previous);
+    expect(
+      document
+        .querySelector(".month-picker")!
+        .contains(document.activeElement as Node),
+    ).toBe(true);
+  });
+
   test("a hidden tab does not change the limit until it is visible", async () => {
     await renderUsage("2026-12-15T12:00:00Z");
     rs.setSystemTime(new Date("2027-01-10T08:00:00Z"));

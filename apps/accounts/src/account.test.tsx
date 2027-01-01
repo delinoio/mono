@@ -137,6 +137,37 @@ describe("account management pages", () => {
     });
   });
 
+  test("Profile: clears the photo upload error when the photo is removed", async () => {
+    rs.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue();
+    const api = createFakeApi();
+    renderApp("/account", { api });
+
+    await screen.findByRole("button", { name: "Upload photo" });
+    const fileInput = document.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+
+    const small = new File([new Uint8Array([137, 80, 78, 71])], "small.png", {
+      type: "image/png",
+    });
+    fireEvent.change(fileInput, { target: { files: [small] } });
+    expect(await screen.findByRole("button", { name: "Remove" })).toBeTruthy();
+
+    const oversized = new File([new Uint8Array(400 * 1024)], "big.png", {
+      type: "image/png",
+    });
+    fireEvent.change(fileInput, { target: { files: [oversized] } });
+    expect(
+      await screen.findByText("Choose an image smaller than 384 KB."),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(
+      screen.queryByText("Choose an image smaller than 384 KB."),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  });
+
   describe("Profile: overlapping photo reads", () => {
     const firstPhoto = new File(["first"], "first.png", { type: "image/png" });
     const secondPhoto = new File(["second"], "second.png", {
