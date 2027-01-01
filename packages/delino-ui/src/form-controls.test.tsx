@@ -2749,6 +2749,42 @@ describe("PasswordInput", () => {
     });
     expect(root?.hasAttribute("data-visible")).toBe(false);
   });
+
+  test("forwards caller DOM props and ref to the multiline wrapper", async () => {
+    const ref = createRef<HTMLDivElement>();
+    const onKeyDown = rs.fn();
+    const onPaste = rs.fn();
+    const { container } = render(
+      <PasswordInput
+        ref={ref}
+        label="Value"
+        multiline
+        id="secret-value"
+        name="NPM_TOKEN"
+        data-fixture="wrapper"
+        style={{ marginTop: 4 }}
+        onKeyDown={onKeyDown}
+        onPaste={onPaste}
+      />,
+    );
+    await act(async () => {});
+
+    const textarea = screen.getByLabelText("Value") as HTMLTextAreaElement;
+    const wrapper = container.querySelector(".dui-password-input-multiline");
+    expect(wrapper).toBe(ref.current);
+    expect(wrapper?.id).toBe("secret-value");
+    expect(wrapper?.getAttribute("data-fixture")).toBe("wrapper");
+    expect((wrapper as HTMLElement).style.marginTop).toBe("4px");
+    expect(wrapper?.hasAttribute("name")).toBe(false);
+    expect(textarea.getAttribute("name")).toBe("NPM_TOKEN");
+
+    await act(async () => {
+      fireEvent.keyDown(textarea, { key: "Enter" });
+      fireEvent.paste(textarea);
+    });
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+    expect(onPaste).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("SegmentedControl", () => {

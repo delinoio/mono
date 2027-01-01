@@ -134,15 +134,36 @@ export function PasswordInput({
     description !== null &&
     description !== false &&
     description !== "";
+  // Separate the password-specific state props from the remaining caller
+  // DOM props. The multiline branch renders its own wrapper and textarea, so
+  // it must forward DOM props such as id, ref, style and event handlers to
+  // the wrapper, like the single-line UI SDK root does.
+  const {
+    value: multilineValue,
+    defaultValue: multilineDefaultValue,
+    onValueChange: multilineOnValueChange,
+    autoComplete: multilineAutoComplete,
+    name: multilineName,
+    form: multilineForm,
+    required: multilineRequired,
+    readOnly: multilineReadOnly,
+    visible: controlledVisible,
+    onVisibleChange: multilineOnVisibleChange,
+    style: multilineStyle,
+    controller: _controller,
+    debug: _debug,
+    render: _render,
+    ...multilineDomProps
+  } = rootProps;
   // A multiline password input is a textarea whose text the browser masks
   // with `-webkit-text-security` while hidden. The UI SDK PasswordInput
   // control is an input, so the multiline field keeps its own visibility
   // state with the same button contract.
-  const visible = rootProps.visible ?? multilineVisible;
+  const visible = controlledVisible ?? multilineVisible;
   const toggleMultiline = (event: MouseEvent<HTMLButtonElement>) => {
     const next = !visible;
     let canceled = false;
-    rootProps.onVisibleChange?.(next, {
+    multilineOnVisibleChange?.(next, {
       reason: "toggle-press",
       event: event.nativeEvent,
       source: event.detail > 0 ? "mouse" : "keyboard",
@@ -153,8 +174,16 @@ export function PasswordInput({
         return canceled;
       },
     });
-    if (canceled || rootProps.visible !== undefined) return;
+    if (canceled || controlledVisible !== undefined) return;
     setMultilineVisible(next);
+  };
+  const multilineState = {
+    visible,
+    capsLock: false,
+    filled: Boolean(multilineValue ?? multilineDefaultValue),
+    disabled: disabled ?? false,
+    readOnly: multilineReadOnly ?? false,
+    required: multilineRequired ?? false,
   };
 
   return (
@@ -166,10 +195,18 @@ export function PasswordInput({
       <FieldLabel className="dui-text-field-label">{label}</FieldLabel>
       {multiline ? (
         <div
+          {...multilineDomProps}
           className={joinClassNames(
             "dui-password-input dui-password-input-multiline",
-            typeof className === "string" ? className : undefined,
+            typeof className === "function"
+              ? className(multilineState)
+              : className,
           )}
+          style={
+            typeof multilineStyle === "function"
+              ? multilineStyle(multilineState)
+              : multilineStyle
+          }
           data-visible={visible ? "" : undefined}
         >
           <TextareaPart
@@ -180,14 +217,14 @@ export function PasswordInput({
             aria-label={ariaLabel}
             aria-labelledby={resolveAriaLabelledBy(ariaLabel, ariaLabelledBy)}
             data-autofocus={marker}
-            value={rootProps.value}
-            defaultValue={rootProps.defaultValue}
-            onValueChange={rootProps.onValueChange}
-            autoComplete={rootProps.autoComplete}
-            name={rootProps.name}
-            form={rootProps.form}
-            required={rootProps.required}
-            readOnly={rootProps.readOnly}
+            value={multilineValue}
+            defaultValue={multilineDefaultValue}
+            onValueChange={multilineOnValueChange}
+            autoComplete={multilineAutoComplete}
+            name={multilineName}
+            form={multilineForm}
+            required={multilineRequired}
+            readOnly={multilineReadOnly}
             disabled={disabled}
             rows={rows}
             spellCheck={false}
