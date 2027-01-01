@@ -227,22 +227,29 @@ export function MemoryPanel({
   const conflictNotRefreshed =
     current.isRefetchError && save.error?.code === Code.Aborted;
   const unrefreshed = savedNotRefreshed || conflictNotRefreshed;
+  // A failed first read leaves the editor unavailable. Keep its error and
+  // retry action in the panel, including while a search shows its own result.
+  const readFailed = current.isError && !current.data;
   return (
     <div className="stack">
       <small>
         {mode === Mode.TYPESCRIPT ? t("typescriptMemoryHint") : t("memoryHint")}
       </small>
-      {revisionUnavailable || unrefreshed ? (
+      {readFailed || revisionUnavailable || unrefreshed ? (
         <div className="row">
-          <p role="alert">
-            {t(
-              revisionUnavailable
-                ? "savedRevisionUnavailable"
-                : savedNotRefreshed
-                  ? "savedNotRefreshed"
-                  : "conflictNotRefreshed",
-            )}
-          </p>
+          {readFailed ? (
+            <Problem error={current.error} />
+          ) : (
+            <p role="alert">
+              {t(
+                revisionUnavailable
+                  ? "savedRevisionUnavailable"
+                  : savedNotRefreshed
+                    ? "savedNotRefreshed"
+                    : "conflictNotRefreshed",
+              )}
+            </p>
+          )}
           <Button
             variant={ButtonVariant.Secondary}
             disabled={
