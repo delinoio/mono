@@ -348,10 +348,20 @@ export function ProfileSection() {
                         value={userId}
                         label={t("account.profile.copyAccountId")}
                         aria-label={t("account.profile.copyAccountId")}
-                        copiedMessage={t("account.profile.accountIdCopied")}
-                        copyFailedMessage={t(
-                          "account.profile.accountIdCopyFailed",
-                        )}
+                        onCopied={() => {
+                          toast.success(
+                            currentI18n.current.t(
+                              "account.profile.accountIdCopied",
+                            ),
+                          );
+                        }}
+                        onCopyError={() => {
+                          toast.error(
+                            currentI18n.current.t(
+                              "account.profile.accountIdCopyFailed",
+                            ),
+                          );
+                        }}
                       />
                     ) : null}
                   </span>

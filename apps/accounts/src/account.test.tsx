@@ -496,6 +496,51 @@ describe("account management pages", () => {
       });
       expect(await screen.findByText("Account ID copied.")).toBeTruthy();
     });
+
+    test("shows the success toast in the language selected when the write settles", async () => {
+      const api = createFakeApi();
+      api.userId = "user-synthetic-account";
+      let finish: () => void = () => {};
+      const writeText = rs.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      stubClipboard({ writeText });
+      await renderAppWithI18n("/account", { api });
+      await screen.findByLabelText("Display name");
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Copy account ID" }),
+        );
+      });
+      expect(writeText).toHaveBeenCalledWith("user-synthetic-account");
+
+      fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+      fireEvent.click(await screen.findByRole("option", { name: "Deutsch" }));
+      await waitFor(() => expect(document.documentElement.lang).toBe("de"));
+      expect(screen.queryByText("Konto-ID kopiert.")).toBeNull();
+
+      const previousTitles = new Set(
+        document.querySelectorAll('[data-slot="toast-title"]'),
+      );
+      await act(async () => {
+        finish();
+      });
+      await waitFor(() =>
+        expect(
+          Array.from(
+            document.querySelectorAll('[data-slot="toast-title"]'),
+          ).some((title) => !previousTitles.has(title)),
+        ).toBe(true),
+      );
+      expect(
+        Array.from(document.querySelectorAll('[data-slot="toast-title"]'))
+          .filter((title) => !previousTitles.has(title))
+          .map((title) => title.textContent),
+      ).toEqual(["Konto-ID kopiert."]);
+    });
   });
 
   test("Profile: the Upload photo button opens the picker and the file input is not a tab stop", async () => {
