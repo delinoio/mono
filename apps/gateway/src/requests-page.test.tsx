@@ -53,9 +53,14 @@ function openRequests(
       shadowInputs.push(JSON.parse(inputJson));
       return shadowReplies.shift()!;
     }
+    let result = results[action];
+    if (action === "request.get") {
+      const { ID } = JSON.parse(inputJson);
+      result = requestList.find((request) => request.ID === ID);
+    }
     return Response.json({
       requestId: "request-1",
-      resultJson: JSON.stringify(results[action] ?? []),
+      resultJson: JSON.stringify(result ?? []),
     });
   });
   rememberSession(window, { ID: "local" });
@@ -260,6 +265,41 @@ test("an operator with Playground permission sees the Playground empty guidance"
       "Send an inference request to /v1 or select “Open Playground” above to compare models.",
     ),
   ).toBeTruthy();
+});
+
+test("the request trace distinguishes an unsettled charge from a zero-cost cache hit", async () => {
+  openRequests(
+    "#!/requests",
+    [],
+    undefined,
+    [],
+    ["view"],
+    [
+      { ID: "uncertain", Status: "uncertain", Unsettled: true, MicroUSD: 0 },
+      { ID: "cached", Status: "ok", Hit: true, MicroUSD: 0 },
+    ],
+  );
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Inspect uncertain" }),
+  );
+  const uncertainTrace = within(
+    screen.getByRole("region", { name: "Request trace · uncertain" }),
+  );
+  await uncertainTrace.findByRole("heading", {
+    name: "Request trace · uncertain",
+  });
+  expect(uncertainTrace.getByText("Unsettled")).toBeTruthy();
+  expect(uncertainTrace.queryByText("$0.00")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Inspect cached" }));
+  const cachedTrace = within(
+    screen.getByRole("region", { name: "Request trace · cached" }),
+  );
+  await cachedTrace.findByRole("heading", { name: "Request trace · cached" });
+  expect(cachedTrace.getByText("Cache hit")).toBeTruthy();
+  expect(cachedTrace.getByText("$0.00")).toBeTruthy();
+  expect(cachedTrace.queryByText("Unsettled")).toBeNull();
 });
 
 test("a successful Playground comparison refreshes the Request log", async () => {
