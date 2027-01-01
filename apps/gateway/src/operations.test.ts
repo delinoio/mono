@@ -14,6 +14,7 @@ import {
   confirmationAction,
   display,
   execute,
+  friendly,
   inputFor,
   operations,
   presetProvider,
@@ -325,6 +326,37 @@ test("denials preserve correlation and never echo diagnostic payloads", async ()
   });
 });
 
+test("unavailable failures keep the request ID without a JSON body", async () => {
+  const message =
+    "Could not verify the result. Check your connection and the current state before retrying.";
+  for (const failure of [
+    {
+      body: JSON.stringify({ code: "unavailable" }),
+      status: 503,
+      requestId: "fixture-123",
+    },
+    { body: "Service unavailable", status: 503, requestId: "fixture-123" },
+    { body: "", status: 503, requestId: "fixture-123" },
+    { body: "Internal error", status: 500, requestId: "fixture-500" },
+  ]) {
+    mockFetch(
+      async () =>
+        new Response(failure.body, {
+          status: failure.status,
+          headers: { "X-Request-ID": failure.requestId },
+        }),
+    );
+    await assert.rejects(
+      execute({}, "provider.set"),
+      (err: ManagementError) => {
+        assert.equal(err.message, `${message} Request ID ${failure.requestId}`);
+        assert.equal(friendly(err), err.message);
+        return true;
+      },
+    );
+  }
+});
+
 test("a password attempt refusal shows the localized retry message", async () => {
   mockFetch(async () =>
     Response.json(
@@ -423,6 +455,12 @@ test("a located denial or conflict explains itself", async () => {
       "provider.set",
       "already_exists",
       { message: "The name exists.", field: "/Name" },
+      "The name exists. (/Name)",
+    ],
+    [
+      "provider.set",
+      "already_exists",
+      {},
       "That provider already exists. Choose a new name.",
     ],
     [
@@ -561,4 +599,32 @@ test("reconciliation preserves zero amounts and requires confirmation", () => {
     KeyID: "k",
     Tokens: 0,
   });
+});
+
+test("policy lookup and replacement offer the customer target", () => {
+  assert.deepEqual(form("policy.get", { "Customer?": " customer-a " }), {
+    Customer: "customer-a",
+  });
+  assert.deepEqual(
+    form("policy.get", {
+      "Key?": "key-a",
+      "Customer?": "customer-a",
+    }),
+    { Key: "key-a", Customer: "customer-a" },
+  );
+  assert.deepEqual(
+    form("policy.set", {
+      "Customer?": " customer-a ",
+      Limits: "{}",
+      Access: "{}",
+      Guard: "{}",
+      Confirm: "on",
+    }),
+    {
+      Customer: "customer-a",
+      Limits: {},
+      Access: {},
+      Guard: {},
+    },
+  );
 });

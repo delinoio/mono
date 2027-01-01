@@ -265,21 +265,52 @@ function inputError(error: unknown): string {
   return error instanceof Error ? error.message : friendly(error);
 }
 
+/** The scope of one policy that the form reads and replaces. */
+type PolicyTarget =
+  | { kind: "workspace" }
+  | { kind: "key"; id: string }
+  | { kind: "customer"; id: string }
+  | { kind: "conflict" };
+
+/** Reads the target from the two optional scope inputs. */
+function policyTarget(key: string, customer: string): PolicyTarget {
+  const keyId = key.trim();
+  const customerId = customer.trim();
+  if (keyId && customerId) return { kind: "conflict" };
+  if (keyId) return { kind: "key", id: keyId };
+  if (customerId) return { kind: "customer", id: customerId };
+  return { kind: "workspace" };
+}
+
+/** The identity of a target for comparing loads and drafts. */
+const targetId = (target: PolicyTarget) =>
+  target.kind === "workspace" || target.kind === "conflict"
+    ? target.kind
+    : `${target.kind}:${target.id}`;
+
 /** Reads the stored record that `policy.set` replaces. */
 async function readPolicy(
   session: Session,
-  key: string,
+  target: PolicyTarget,
   signal: AbortSignal,
 ): Promise<Values> {
-  const { data } = await execute(
-    session,
-    "policy.get",
-    key ? { Key: key } : {},
-    signal,
-  );
+  if (target.kind === "conflict") {
+    throw Error(t("policyForm.enterAVirtualKeyOrCustomer"));
+  }
+  const query =
+    target.kind === "key"
+      ? { Key: target.id }
+      : target.kind === "customer"
+        ? { Customer: target.id }
+        : {};
+  const { data } = await execute(session, "policy.get", query, signal);
   const reply = asRecord(data);
-  // The workspace policy is the first inherited layer.
-  const stored = key ? reply.Direct : asArray(reply.Inherited)[0];
+  // The workspace policy is the first inherited layer. A customer policy is
+  // the next inherited layer after it.
+  const stored =
+    target.kind === "key"
+      ? reply.Direct
+      : asArray(reply.Inherited)[target.kind === "customer" ? 1 : 0];
   // Without the record, a submission would reset each field that the person
   // did not change.
   if (!stored || typeof stored !== "object") {
@@ -341,11 +372,14 @@ export function PolicyForm({
 }) {
   const [advanced, setAdvanced] = useState(false);
   const [keyId, setKeyId] = useState(initial?.["Key?"] ?? "");
-  // The key whose policy the form edits. It follows the input when the person
-  // leaves it, so that a partly typed ID is not requested.
-  const [target, setTarget] = useState(keyId.trim());
+  const [customerId, setCustomerId] = useState(initial?.["Customer?"] ?? "");
+  // The scope whose policy the form edits. It follows the inputs when the
+  // person leaves them, so that a partly typed ID is not requested.
+  const [target, setTarget] = useState<PolicyTarget>(() =>
+    policyTarget(keyId, customerId),
+  );
   const [loaded, setLoaded] = useState<{
-    key: string;
+    target: string;
     stored: Values;
     draft: PolicyDraft;
   }>();
@@ -372,6 +406,11 @@ export function PolicyForm({
     setLocalError("");
     setModeError("");
     setReading(false);
+    const id = targetId(target);
+    if (target.kind === "conflict") {
+      setLoadError(t("policyForm.enterAVirtualKeyOrCustomer"));
+      return () => controller.abort();
+    }
     readPolicy(session, target, controller.signal).then(
       (stored) => {
         if (controller.signal.aborted) return;
@@ -383,14 +422,14 @@ export function PolicyForm({
           setModeError(listError);
         }
         setLoaded((current) => ({
-          key: target,
+          target: id,
           stored,
           // Keep edits when returning to the original target after another
           // target failed to load. A successfully loaded different target
           // starts a new draft.
-          draft: current?.key === target ? current.draft : emptyDraft(),
+          draft: current?.target === id ? current.draft : emptyDraft(),
         }));
-        setLoadedTarget(target);
+        setLoadedTarget(id);
       },
       (error) => {
         if (!controller.signal.aborted) {
@@ -401,8 +440,9 @@ export function PolicyForm({
     return () => controller.abort();
   }, [target]);
 
+  const id = targetId(target);
   const ready =
-    loadedTarget === target && loaded?.key === target ? loaded : undefined;
+    loadedTarget === id && loaded?.target === id ? loaded : undefined;
   // A replacement reads the stored policy again before it submits the request.
   // Freeze the shown target and fields until that request settles so that the
   // displayed values match the submitted fields.
@@ -514,10 +554,12 @@ export function PolicyForm({
     setAdvanced(next);
   }
 
-  function changeTarget(key: string) {
-    if (locked || key === target) return;
+  function changeTarget(key: string, customer: string) {
+    if (locked) return;
+    const next = policyTarget(key, customer);
+    if (targetId(next) === targetId(target)) return;
     setLoadedTarget(undefined);
-    setTarget(key);
+    setTarget(next);
     onTargetChange();
   }
 
@@ -527,8 +569,10 @@ export function PolicyForm({
     setLocalError("");
     setModeError("");
     const key = keyId.trim();
-    // Enter can submit from the key input. Show that policy first.
-    if (key !== target) return changeTarget(key);
+    const customer = customerId.trim();
+    const next = policyTarget(key, customer);
+    // Enter can submit from either target input. Show that policy first.
+    if (targetId(next) !== targetId(target)) return changeTarget(key, customer);
     const controller = reader.current;
     if (!ready || locked || !controller) return;
     if (!confirmed) {
@@ -546,12 +590,13 @@ export function PolicyForm({
     try {
       // Read again, so that an unchanged field keeps a value that another
       // operator stored while the form was open.
-      const stored = await readPolicy(session, key, controller.signal);
+      const stored = await readPolicy(session, target, controller.signal);
       if (controller.signal.aborted) return;
       const params = change(stored);
-      // The record of the workspace policy must not name another target.
-      if (key) params.Key = key;
+      if (target.kind === "key") params.Key = target.id;
+      else if (target.kind === "customer") params.Customer = target.id;
       else {
+        // The record of the workspace policy must not name another target.
         delete params.Key;
         delete params.Customer;
       }
@@ -567,23 +612,42 @@ export function PolicyForm({
     <form autoComplete="off" onSubmit={handleSubmit}>
       <p className="dialog-help">{helpOf("policy.set")}</p>
       <div className="heading">
-        <label className="grow">
-          <span>{t("policyForm.virtualKeyIdOptionalBlank")}</span>
-          <input
-            name="Key?"
-            spellCheck={false}
-            placeholder={t("policyForm.leaveBlankForWorkspaceDefault")}
-            value={keyId}
-            readOnly={locked}
-            onChange={(e) => {
-              if (locked) return;
-              setKeyId(e.target.value);
-            }}
-            onBlur={() => {
-              if (!locked) changeTarget(keyId.trim());
-            }}
-          />
-        </label>
+        <div className="form-grid-2 grow">
+          <label>
+            <span>{t("policyForm.virtualKeyIdOptionalBlank")}</span>
+            <input
+              name="Key?"
+              spellCheck={false}
+              placeholder={t("policyForm.leaveBlankForWorkspaceDefault")}
+              value={keyId}
+              readOnly={locked}
+              onChange={(e) => {
+                if (locked) return;
+                setKeyId(e.target.value);
+              }}
+              onBlur={() => {
+                if (!locked) changeTarget(keyId, customerId);
+              }}
+            />
+          </label>
+          <label>
+            <span>{t("policyForm.customerIdOptionalBlank")}</span>
+            <input
+              name="Customer?"
+              spellCheck={false}
+              placeholder={t("policyForm.leaveBlankForWorkspaceDefault")}
+              value={customerId}
+              readOnly={locked}
+              onChange={(e) => {
+                if (locked) return;
+                setCustomerId(e.target.value);
+              }}
+              onBlur={() => {
+                if (!locked) changeTarget(keyId, customerId);
+              }}
+            />
+          </label>
+        </div>
         <div
           className="segmented-inline"
           role="group"
