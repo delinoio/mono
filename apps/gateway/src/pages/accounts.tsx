@@ -94,7 +94,8 @@ function nextReset(accounts: Account[]) {
       resets.push({ at, label: `${account.Key} · ${label}` });
     } else if (serves(account)) {
       for (const { Kind, PercentUsed, ResetsAt } of windows) {
-        if (ResetsAt && (PercentUsed ?? 0) < 100)
+        // An unknown balance is not a confirmed allowance, unlike zero used.
+        if (ResetsAt && PercentUsed != null && PercentUsed < 100)
           resets.push({
             at: ResetsAt,
             label: `${account.Key} · ${windowName(Kind)}`,
