@@ -1895,6 +1895,160 @@ describe("session list", () => {
     }
   });
 
+  test.each(["healthy", "failed"] as const)(
+    "reconciles a live session after a held continuation settles %s",
+    async (outcome) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const queryClient = testQueryClient();
+      const makeSession = (sessionId: string, label: string) =>
+        create(SessionSchema, {
+          sessionId,
+          organizationId: ACME,
+          ownerUserId: MOCK_USER,
+          label,
+          vendor: AgentVendor.CLAUDE_CODE,
+          state: SessionState.ENDED,
+        });
+      const sessions = Array.from({ length: 51 }, (_, index) =>
+        makeSession(`seed-${index}`, `Seed session ${index}`),
+      );
+      const arrived = makeSession("live-arrival", "New live session");
+      const held = holdResponse();
+      const publish = holdResponse();
+      const state = {
+        failContinuation: outcome === "failed",
+        firstPages: 0,
+        continuations: [] as string[],
+      };
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          const response = await base.unary(method, ...rest);
+          if (method.name !== "ListSessions") return response;
+          const input = rest[3] as Partial<ListSessionsRequest>;
+          const token = input.pageToken ?? "";
+          const page = response.message as ListSessionsResponse;
+          const pageSize = input.pageSize || 50;
+          let start = 0;
+          if (token !== "") {
+            const last = sessions.findIndex((row) => row.sessionId === token);
+            start = last === -1 ? sessions.length : last + 1;
+          }
+          const rows = sessions.slice(start, start + pageSize);
+          page.sessions = rows;
+          page.nextPageToken =
+            start + rows.length < sessions.length
+              ? rows[rows.length - 1]!.sessionId
+              : "";
+          if (token === "") {
+            state.firstPages++;
+            return response;
+          }
+          state.continuations.push(token);
+          await held.promise;
+          if (state.failContinuation) {
+            throw new ConnectError("continuation failed", Code.Internal);
+          }
+          return response;
+        },
+        async stream(method, ...rest) {
+          const response = await base.stream(method, ...rest);
+          if (method.name !== "WatchSessions") return response;
+          return {
+            ...response,
+            message: (async function* () {
+              let sent = false;
+              for await (const keepalive of response.message) {
+                yield keepalive;
+                await publish.promise;
+                if (sent) continue;
+                sent = true;
+                yield create(WatchSessionsResponseSchema, {
+                  event: { case: "session", value: arrived },
+                }) as unknown as typeof keepalive;
+              }
+            })(),
+          };
+        },
+      };
+      const queryKey = createConnectQueryKey({
+        schema: SessionService.method.listSessions,
+        input: { organizationId: ACME },
+        transport,
+        cardinality: "infinite",
+      });
+      const listQuery = () =>
+        queryClient.getQueryCache().find({ queryKey, exact: false });
+      const listText = () =>
+        screen.getByRole("list", { name: "Sessions" }).textContent;
+      const rows = () =>
+        within(screen.getByRole("list", { name: "Sessions" })).getAllByRole(
+          "link",
+        );
+      try {
+        renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
+        await screen.findByRole("list", { name: "Sessions" });
+        expect(rows()).toHaveLength(50);
+        // The first change stream reconciles the initial first page.
+        await waitFor(() => expect(state.firstPages).toBeGreaterThan(1));
+        await waitFor(() =>
+          expect(listQuery()?.state.fetchStatus).toBe("idle"),
+        );
+        const firstPagesBefore = state.firstPages;
+
+        await click(screen.getByRole("button", { name: "Show more" }));
+        await waitFor(() => expect(state.continuations).toEqual(["seed-49"]));
+        // The live session joins the first page while the continuation waits.
+        sessions.unshift(arrived);
+        await act(async () => publish.resolve());
+        await waitFor(() =>
+          expect(listQuery()?.state).toMatchObject({
+            isInvalidated: true,
+            fetchStatus: "fetching",
+          }),
+        );
+
+        await act(async () => held.resolve());
+        if (outcome === "healthy") {
+          await waitFor(() => expect(rows()).toHaveLength(52));
+          expect(
+            screen.queryByRole("button", { name: "Try again" }),
+          ).toBeNull();
+        } else {
+          await waitFor(() => {
+            expect(rows()).toHaveLength(50);
+            expect(listText()).toContain("New live session");
+            expect(
+              screen.getByRole("button", { name: "Try again" }),
+            ).toBeTruthy();
+          });
+          expect(
+            screen.queryByRole("button", { name: "Show more" }),
+          ).toBeNull();
+          expect(state.continuations).toEqual(["seed-49"]);
+          state.failContinuation = false;
+          await click(screen.getByRole("button", { name: "Try again" }));
+        }
+        await waitFor(() => expect(rows()).toHaveLength(52));
+        await waitFor(() =>
+          expect(listQuery()?.state.fetchStatus).toBe("idle"),
+        );
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+        expect(state.firstPages).toBe(firstPagesBefore + 1);
+        expect(state.continuations).toEqual(["seed-49", "seed-48"]);
+        const hrefs = rows().map((link) => link.getAttribute("href"));
+        expect(new Set(hrefs).size).toBe(52);
+        expect(hrefs.sort()).toEqual(
+          sessions.map((row) => sessionPath(ACME, row.sessionId)).sort(),
+        );
+      } finally {
+        held.resolve();
+        publish.resolve();
+      }
+    },
+  );
+
   test("keeps a held continuation when a replacement watch reconciles the list", async () => {
     const base = createMockTransport({ singleRowListPages: true });
     const queryClient = testQueryClient();
