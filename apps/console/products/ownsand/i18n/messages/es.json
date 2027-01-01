@@ -492,6 +492,8 @@
   "snapshots.showMore": "Mostrar más instantáneas",
   "snapshots.deleteDialog.title": "¿Eliminar la instantánea {id}?",
   "snapshots.deleteDialog.description": "Elimine primero las plantillas de la instantánea. Los sandboxes creados a partir de ella seguirán en ejecución.",
+  "snapshots.deleteDialog.descriptionExporting": "Elimine primero las plantillas de la instantánea. Eliminar esta instantánea cancela su exportación en curso. Los sandboxes creados a partir de ella seguirán en ejecución.",
+  "snapshots.deleteDialog.descriptionExported": "Elimine primero las plantillas de la instantánea. Eliminar esta instantánea también elimina su copia exportada del almacenamiento remoto. Los sandboxes creados a partir de ella seguirán en ejecución.",
   "snapshots.deleteDialog.confirm": "Eliminar instantánea",
   "templates.title": "Plantillas",
   "templates.empty.title": "No hay plantillas",

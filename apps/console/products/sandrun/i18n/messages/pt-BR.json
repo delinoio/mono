@@ -586,6 +586,8 @@
   "requests.kpi.queued": "Solicitações na fila",
   "requests.kpi.running": "Solicitações em execução",
   "requests.kpi.ended": "Solicitações encerradas",
+  "requests.kpi.canceled": "Solicitações canceladas",
+  "requests.kpi.expired": "Solicitações expiradas",
   "requests.kpi.failed": "Solicitações com falha",
   "requests.kpi.loadedOnly": "Apenas solicitações carregadas",
   "runners.kpi.busy": "Executores ocupados",

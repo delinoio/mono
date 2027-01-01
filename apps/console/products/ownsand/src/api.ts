@@ -21,9 +21,15 @@ import {
 } from "@delino/ownsand-protos/v1/common_pb";
 import { GetDeviceResponseSchema } from "@delino/ownsand-protos/v1/device_pb";
 import { GetOrganizationResponseSchema } from "@delino/ownsand-protos/v1/organization_pb";
-import { GetSandboxResponseSchema } from "@delino/ownsand-protos/v1/sandbox_pb";
+import {
+  GetSandboxResponseSchema,
+  SandboxService,
+} from "@delino/ownsand-protos/v1/sandbox_pb";
 import { createAccessTokenInterceptor } from "delino-auth/connect";
-import { supersedeContinuationFailures } from "./pagination.ts";
+import {
+  cancelUncachedList,
+  supersedeContinuationFailures,
+} from "./pagination.ts";
 
 export { createQueryClient } from "../../../src/shared/query-client.ts";
 
@@ -155,6 +161,30 @@ export function snapshotSettling(snapshot: {
     snapshot.state === SnapshotState.CREATING ||
     snapshot.state === SnapshotState.DELETING ||
     snapshot.exportState === SnapshotExportState.EXPORTING
+  );
+}
+
+/**
+ * Cancels pending uncached `ListSandboxes` first-page reads for the
+ * organization, including filtered lists. Call it before invalidating
+ * `SandboxService` after a successful lifecycle change: invalidation reuses a
+ * pending read without cached data, so its older result would replace the
+ * refreshed list.
+ */
+export function cancelUncachedSandboxLists(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+): Promise<void> {
+  return cancelUncachedList(
+    queryClient,
+    createConnectQueryKey({
+      schema: SandboxService.method.listSandboxes,
+      cardinality: "infinite",
+      transport,
+      input: { organizationId },
+    }),
+    { exact: false },
   );
 }
 

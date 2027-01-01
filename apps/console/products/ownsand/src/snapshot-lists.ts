@@ -24,6 +24,7 @@ import { isTerminalError, showsFullError } from "./components/ui.tsx";
 import {
   FOLLOW_ALL_PAGES_OPTIONS,
   boundaryOf,
+  cancelUncachedList,
   lastRequestFailedOnLaterPage,
   markContinuationRejections,
   rejectedContinuationOf,
@@ -38,6 +39,13 @@ type ListSurface = "management" | "picker";
 type SnapshotListData = InfiniteData<ListSnapshotsResponse>;
 
 export const LIST_SURFACES: readonly ListSurface[] = ["management", "picker"];
+
+export type SnapshotListKind = "snapshots" | "templates";
+
+export const ALL_SNAPSHOT_LISTS: readonly SnapshotListKind[] = [
+  "snapshots",
+  "templates",
+];
 
 // Keep the management page position independent of the picker's automatic
 // continuation. Both keys still match SnapshotService invalidation.
@@ -250,6 +258,33 @@ export function templateListOptions(
       options.initialPageParam,
     ),
   };
+}
+
+/**
+ * Cancels pending uncached first-page reads of the affected snapshot or
+ * template lists for the submitted organization and both surfaces. Call it
+ * before invalidating `SnapshotService` after a write: invalidation reuses a
+ * pending read without cached data, so its older result would replace the
+ * fresh list.
+ */
+export function cancelUncachedSnapshotLists(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+  lists: readonly SnapshotListKind[],
+): Promise<void> {
+  return Promise.all(
+    lists.flatMap((list) => {
+      const options =
+        list === "snapshots" ? snapshotListOptions : templateListOptions;
+      return LIST_SURFACES.map((surface) =>
+        cancelUncachedList(
+          queryClient,
+          options(transport, organizationId, surface).queryKey,
+        ),
+      );
+    }),
+  ).then(() => undefined);
 }
 
 export function useTemplates(

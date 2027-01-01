@@ -492,6 +492,8 @@
   "snapshots.showMore": "もっと見る（スナップショット）",
   "snapshots.deleteDialog.title": "スナップショット {id} を削除しますか？",
   "snapshots.deleteDialog.description": "先に、このスナップショットから作成したテンプレートを削除してください。このスナップショットから作成したサンドボックスは引き続き稼働します。",
+  "snapshots.deleteDialog.descriptionExporting": "先に、このスナップショットから作成したテンプレートを削除してください。このスナップショットを削除すると、進行中のエクスポートがキャンセルされます。このスナップショットから作成したサンドボックスは引き続き稼働します。",
+  "snapshots.deleteDialog.descriptionExported": "先に、このスナップショットから作成したテンプレートを削除してください。このスナップショットを削除すると、リモートストレージにあるエクスポート済みのコピーも削除されます。このスナップショットから作成したサンドボックスは引き続き稼働します。",
   "snapshots.deleteDialog.confirm": "スナップショットを削除",
   "templates.title": "テンプレート",
   "templates.empty.title": "テンプレートはありません",
