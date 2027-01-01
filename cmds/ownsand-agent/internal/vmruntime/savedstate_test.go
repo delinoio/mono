@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -113,6 +114,13 @@ func TestSavedStateRejectsDamage(t *testing.T) {
 		"damaged record": func(dir string) error {
 			return os.WriteFile(filepath.Join(dir, savedStateRecordFile), []byte("{"), 0o600)
 		},
+		"non-regular record": func(dir string) error {
+			record := filepath.Join(dir, savedStateRecordFile)
+			if err := os.Remove(record); err != nil {
+				return err
+			}
+			return os.Mkdir(record, 0o700)
+		},
 		"other version": func(dir string) error {
 			return os.WriteFile(filepath.Join(dir, savedStateRecordFile), []byte(`{"version":2,"files":[{"name":"memory","size_bytes":12}]}`), 0o600)
 		},
@@ -135,6 +143,38 @@ func TestSavedStateRejectsDamage(t *testing.T) {
 				t.Fatalf("read = %v, want an incomplete state", err)
 			}
 		})
+	}
+}
+
+func TestReadSavedStateDistinguishesUnreadableAndMissing(t *testing.T) {
+	t.Parallel()
+	dir := stagedState(t)
+	if _, _, err := ReadSavedState(dir); !errors.Is(err, ErrIncompleteSavedState) ||
+		!errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrUnreadableSavedState) {
+		t.Fatalf("missing record = %v, want an incomplete state with the file error", err)
+	}
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires a host that enforces Unix file permissions")
+	}
+	if err := CompleteSavedState(dir); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(dir, savedStateRecordFile)
+	if err := os.Chmod(record, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadSavedState(dir); !errors.Is(err, ErrUnreadableSavedState) ||
+		!errors.Is(err, os.ErrPermission) || errors.Is(err, ErrIncompleteSavedState) {
+		t.Fatalf("unreadable record = %v, want an unreadable state with the permission error", err)
+	}
+	if _, err := FinishSavedState(dir); !errors.Is(err, ErrSaveUnfinished) || !errors.Is(err, ErrUnreadableSavedState) {
+		t.Fatalf("finish with unreadable record = %v, want an unfinished save", err)
+	}
+	if err := os.Chmod(record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, size, err := ReadSavedState(dir); err != nil || size != 19 {
+		t.Fatalf("read after restoring permissions = %d, %v, want 19 bytes", size, err)
 	}
 }
 

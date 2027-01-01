@@ -1,0 +1,5 @@
+---
+"ownsand-agent": patch
+---
+
+Keep paused sandboxes when the agent cannot read their saved memory state. Resume returns `unavailable` if this read fails before the runtime uses the state, so callers can retry.

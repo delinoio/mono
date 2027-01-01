@@ -110,8 +110,8 @@ func TestMemoryStatePauseKeepsProcesses(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireExited(t, v, true)
-	if size, ok := rt.HasCompleteSavedState(f.stateDir); !ok || size != info.SizeBytes || size == 0 {
-		t.Fatalf("saved state = %d, %v, want %d", size, ok, info.SizeBytes)
+	if size, err := rt.CheckSavedState(f.stateDir); err != nil || size != info.SizeBytes || size == 0 {
+		t.Fatalf("saved state = %d, %v, want %d", size, err, info.SizeBytes)
 	}
 	if ids, err := rt.Running(context.Background()); err != nil || len(ids) != 0 {
 		t.Fatalf("running = %v, %v", ids, err)
@@ -197,8 +197,8 @@ func TestMemoryStateFailures(t *testing.T) {
 	}
 	requireExited(t, v, false)
 	requireReady(t, v)
-	if _, ok := rt.HasCompleteSavedState(f.stateDir); ok {
-		t.Fatal("a failed save left a complete state")
+	if _, err := rt.CheckSavedState(f.stateDir); !errors.Is(err, vmruntime.ErrIncompleteSavedState) {
+		t.Fatalf("failed save left state that is not incomplete: %v", err)
 	}
 
 	rt.hooks = MemoryStateHooks{Restore: func(string) error { return injected }}
@@ -213,14 +213,14 @@ func TestMemoryStateFailures(t *testing.T) {
 	if _, err := rt.RestoreFromMemoryState(context.Background(), other, f.stateDir); err == nil {
 		t.Fatal("the state of another sandbox was restored")
 	}
-	if _, ok := rt.HasCompleteSavedState(f.stateDir); !ok {
-		t.Fatal("a rejected restore used the state")
+	if _, err := rt.CheckSavedState(f.stateDir); err != nil {
+		t.Fatalf("a rejected restore used the state: %v", err)
 	}
 	if _, err := rt.RestoreFromMemoryState(context.Background(), f.spec, f.stateDir); !errors.Is(err, injected) {
 		t.Fatalf("failed restore = %v", err)
 	}
-	if _, ok := rt.HasCompleteSavedState(f.stateDir); ok {
-		t.Fatal("a failed restore left a complete state")
+	if _, err := rt.CheckSavedState(f.stateDir); !errors.Is(err, vmruntime.ErrIncompleteSavedState) {
+		t.Fatalf("failed restore left state that is not incomplete: %v", err)
 	}
 	if err := rt.Delete(context.Background(), f.spec.SandboxID); err != nil {
 		t.Fatal(err)

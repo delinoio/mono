@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -44,6 +45,8 @@ type savingRuntime struct {
 	onSnapshot func() error
 	// restoreKeepsState makes a failed restore leave the state complete.
 	restoreKeepsState bool
+	// checkStateErr injects an error on the follow-up check of saved state.
+	checkStateErr error
 
 	saves, restores, savedSnapshots atomic.Int32
 	lastRestore                     vmruntime.Spec
@@ -101,9 +104,12 @@ func (r *savingRuntime) RestoreFromMemoryState(ctx context.Context, spec vmrunti
 	return v, os.RemoveAll(dir)
 }
 
-func (r *savingRuntime) HasCompleteSavedState(dir string) (int64, bool) {
+func (r *savingRuntime) CheckSavedState(dir string) (int64, error) {
+	if r.checkStateErr != nil {
+		return 0, r.checkStateErr
+	}
 	_, size, err := vmruntime.ReadSavedState(dir)
-	return size, err == nil
+	return size, err
 }
 
 func (r *savingRuntime) SnapshotFromSavedState(_ context.Context, _ vmruntime.Spec, stateDir, dst string) (vmruntime.SnapshotInfo, error) {
@@ -485,8 +491,8 @@ func TestMemoryStateRestoreRecoveryReservesDisk(t *testing.T) {
 				}
 				repair()
 			}
-			if _, complete := rt.HasCompleteSavedState(dir); !complete {
-				t.Fatal("recovery did not restore the saved memory state")
+			if _, err := rt.CheckSavedState(dir); err != nil {
+				t.Fatalf("recovery did not restore the saved memory state: %v", err)
 			}
 			e.mustPause(second)
 		})
@@ -555,8 +561,8 @@ func TestRestoreRecoveryKeepsDiskBetweenRetries(t *testing.T) {
 	e.mustPause(second)
 	close(release)
 	waitForRecovery()
-	if _, complete := rt.HasCompleteSavedState(e.memoryStateDir(first)); !complete {
-		t.Fatal("the retry did not restore the saved memory state")
+	if _, err := rt.CheckSavedState(e.memoryStateDir(first)); err != nil {
+		t.Fatalf("the retry did not restore the saved memory state: %v", err)
 	}
 	e.freeDisk.Store(need)
 	e.mustPause(third)
@@ -864,6 +870,47 @@ func TestRestartEndsPausedSandboxWithoutCompleteState(t *testing.T) {
 	}
 }
 
+func TestUnreadableSavedPauseSurvivesRestartAndResume(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires a host that enforces Unix file permissions")
+	}
+	e, rt := newSavingEnv(t)
+	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	e.mustPause(id)
+	before := e.m.StateEntry(id)
+	stateDir := e.memoryStateDir(id)
+	record := filepath.Join(stateDir, "state.json")
+	if err := os.Chmod(record, 0); err != nil {
+		t.Fatal(err)
+	}
+	e.restart()
+	requirePaused := func() {
+		t.Helper()
+		entry := e.m.StateEntry(id)
+		if entry.GetState() != statePaused || !entry.GetMemoryStateSaved() ||
+			entry.GetRevision().GetCounter() != before.GetRevision().GetCounter() {
+			t.Fatalf("entry = %v, want paused revision %v", entry, before)
+		}
+		if rt.deleteCallCount() != 0 || !rt.hasFiles(id) {
+			t.Fatal("unreadable saved state triggered runtime cleanup")
+		}
+		if _, err := os.Stat(filepath.Join(stateDir, "memory")); err != nil {
+			t.Fatalf("saved memory file was lost: %v", err)
+		}
+	}
+	requirePaused()
+	_, err := e.resumeCmd(id)
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+	requirePaused()
+	if err := os.Chmod(record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if entry, err := e.resumeCmd(id); err != nil || entry.GetState() != stateRunning {
+		t.Fatalf("resume after the record is readable = %v, %v", entry, err)
+	}
+}
+
 // A maximum deadline that passed while the agent was down ends the sandbox.
 func TestRestartEndsExpiredSavedPause(t *testing.T) {
 	t.Parallel()
@@ -932,24 +979,30 @@ func TestInterruptedRestore(t *testing.T) {
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.mustPause(id)
 	rt.restoreKeepsState = true
-	stopped, cancel := context.WithCancel(context.Background())
-	rt.onRestore = func(ctx context.Context) error {
+	for _, checkErr := range []error{nil, vmruntime.ErrUnreadableSavedState} {
+		stopped, cancel := context.WithCancel(t.Context())
+		rt.onRestore = func(ctx context.Context) error {
+			rt.checkStateErr = checkErr
+			cancel()
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		_, err := e.m.Resume(stopped, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
 		cancel()
-		<-ctx.Done()
-		return ctx.Err()
+		requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_ABORTED)
+		if s, _ := e.m.State(id); s != statePaused || rt.deleteCallCount() != 0 {
+			t.Fatalf("canceled restore with saved state check %v left sandbox in %v and called Delete %d times",
+				checkErr, s, rt.deleteCallCount())
+		}
 	}
-	_, err := e.m.Resume(stopped, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
-	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_ABORTED)
-	if s, _ := e.m.State(id); s != statePaused {
-		t.Fatalf("state after the canceled restore = %v", s)
-	}
+	rt.checkStateErr = nil
 	rt.onRestore = func(ctx context.Context) error {
 		e.clk.Advance(3 * time.Hour)
 		e.m.Tick(context.Background(), false)
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	_, err = e.resumeCmd(id)
+	_, err := e.resumeCmd(id)
 	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_ABORTED)
 	e.requireEnded(id, stateDeleted, reasonMaxTTL)
 }

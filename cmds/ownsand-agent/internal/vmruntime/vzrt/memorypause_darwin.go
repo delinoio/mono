@@ -235,10 +235,10 @@ func (r *Runtime) release(v *vm) {
 	r.mu.Unlock()
 }
 
-// HasCompleteSavedState implements vmruntime.MemoryStatePauser.
-func (r *Runtime) HasCompleteSavedState(stateDir string) (int64, bool) {
+// CheckSavedState implements vmruntime.MemoryStatePauser.
+func (r *Runtime) CheckSavedState(stateDir string) (int64, error) {
 	_, size, err := vmruntime.ReadSavedState(stateDir)
-	return size, err == nil
+	return size, err
 }
 
 // RestoreFromMemoryState implements vmruntime.MemoryStatePauser. It creates the
@@ -264,7 +264,7 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 	if v.gatewayMAC, err = vmruntime.ParseSavedMAC(saved.GatewayMAC); err != nil {
 		return nil, err
 	}
-	machineID, err := os.ReadFile(filepath.Join(stateDir, snapMachineID))
+	machineID, err := vmruntime.ReadSavedStateFile(filepath.Join(stateDir, snapMachineID))
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +272,7 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 		return nil, err
 	}
 	if v.guestOS == ownsandv1.GuestOs_GUEST_OS_MACOS {
-		if v.hardwareModel, err = os.ReadFile(filepath.Join(stateDir, images.MacOSHardwareModel)); err != nil {
+		if v.hardwareModel, err = vmruntime.ReadSavedStateFile(filepath.Join(stateDir, images.MacOSHardwareModel)); err != nil {
 			return nil, err
 		}
 	} else if v.console, err = vmruntime.OpenCappedLog(filepath.Join(spec.Dir, consoleFile), vmruntime.ConsoleLogLimit,

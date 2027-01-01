@@ -33,9 +33,6 @@ const (
 // savedStateVersion is the format version of savedState.
 const savedStateVersion = 1
 
-// errIncompleteSavedState reports a directory without a complete saved state.
-var errIncompleteSavedState = errors.New("hcsrt: no complete saved memory state")
-
 // savedState is the record of a complete memory state. The state restores only
 // into a VM with the same identity, size and network mode.
 type savedState struct {
@@ -54,15 +51,14 @@ type savedState struct {
 }
 
 // readSavedState returns the record of the complete memory state in dir and
-// the size of its state file. A missing or damaged record and a missing or
-// truncated state file wrap errIncompleteSavedState.
+// the size of its state file. It classifies errors like vmruntime.ReadSavedState.
 func readSavedState(dir string) (savedState, int64, error) {
 	incomplete := func(err error) (savedState, int64, error) {
-		return savedState{}, 0, fmt.Errorf("%w: %w", errIncompleteSavedState, err)
+		return savedState{}, 0, fmt.Errorf("%w: %w", vmruntime.ErrIncompleteSavedState, err)
 	}
-	b, err := os.ReadFile(filepath.Join(dir, savedStateRecordFile))
+	b, err := vmruntime.ReadSavedStateFile(filepath.Join(dir, savedStateRecordFile))
 	if err != nil {
-		return incomplete(err)
+		return savedState{}, 0, err
 	}
 	var s savedState
 	if err := json.Unmarshal(b, &s); err != nil {
@@ -75,14 +71,14 @@ func readSavedState(dir string) (savedState, int64, error) {
 	if s.StateFile != filepath.Base(s.StateFile) || filepath.Ext(s.StateFile) != savedStateFileExt || s.SizeBytes <= 0 {
 		return incomplete(errors.New("the record is damaged"))
 	}
-	st, err := os.Lstat(filepath.Join(dir, s.StateFile))
+	size, err := vmruntime.SavedStateFileSize(filepath.Join(dir, s.StateFile))
 	if err != nil {
-		return incomplete(err)
+		return savedState{}, 0, err
 	}
-	if !st.Mode().IsRegular() || st.Size() < s.SizeBytes {
-		return incomplete(fmt.Errorf("the state file has %d of %d bytes", st.Size(), s.SizeBytes))
+	if size < s.SizeBytes {
+		return incomplete(fmt.Errorf("the state file has %d of %d bytes", size, s.SizeBytes))
 	}
-	return s, st.Size(), nil
+	return s, size, nil
 }
 
 // checkSpec rejects a spec that differs from the VM that was saved.

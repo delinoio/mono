@@ -83,7 +83,8 @@ func newStateTestRuntime(t *testing.T, guestOS ownsandv1.GuestOs, network ownsan
 		},
 		start: func(context.Context, *vm) error {
 			calls.starts++
-			_, calls.stateDuringStart = r.HasCompleteSavedState(dir)
+			_, err := r.CheckSavedState(dir)
+			calls.stateDuringStart = err == nil
 			return calls.startErr
 		},
 		setClock: func(context.Context, *vm, time.Time) error { calls.clocks++; return nil },
@@ -95,8 +96,8 @@ func newStateTestRuntime(t *testing.T, guestOS ownsandv1.GuestOs, network ownsan
 
 func requireSavedState(t *testing.T, r *Runtime, dir string, want bool) {
 	t.Helper()
-	if _, ok := r.HasCompleteSavedState(dir); ok != want {
-		t.Fatalf("complete saved state = %v, want %v", ok, want)
+	if _, err := r.CheckSavedState(dir); want && err != nil || !want && !errors.Is(err, vmruntime.ErrIncompleteSavedState) {
+		t.Fatalf("saved state check = %v, want complete %v", err, want)
 	}
 }
 
@@ -118,8 +119,8 @@ func TestMemoryStatePauseAndRestore(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if size, ok := r.HasCompleteSavedState(dir); !ok || size != info.SizeBytes || calls.saves != 1 || calls.stops != 1 {
-				t.Fatalf("saved state = %d, %v (%+v), calls = %+v", size, ok, info, calls)
+			if size, err := r.CheckSavedState(dir); err != nil || size != info.SizeBytes || calls.saves != 1 || calls.stops != 1 {
+				t.Fatalf("saved state = %d, %v (%+v), calls = %+v", size, err, info, calls)
 			}
 			if ids, err := r.Running(t.Context()); err != nil || len(ids) != 0 {
 				t.Fatalf("running = %v, %v", ids, err)
@@ -247,6 +248,32 @@ func TestMemoryStateRestoreFailures(t *testing.T) {
 	}
 	if len(r.vms) != 0 {
 		t.Fatal("a failed restore left a tracked VM")
+	}
+}
+
+func TestMemoryStateRestoreKeepsUnreadableMachineID(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("requires a host that enforces file permissions")
+	}
+	r, v, spec, dir, calls := newStateTestRuntime(t, ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
+	if _, err := r.PauseToMemoryState(t.Context(), v, dir); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, snapMachineID)
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); !errors.Is(err, vmruntime.ErrUnreadableSavedState) ||
+		!errors.Is(err, fs.ErrPermission) || calls.loads != 0 || calls.starts != 0 {
+		t.Fatalf("restore with unreadable machine ID = %v, loads = %d, starts = %d", err, calls.loads, calls.starts)
+	}
+	requireSavedState(t, r, dir, true)
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); err != nil {
+		t.Fatalf("restore after the machine ID is readable: %v", err)
 	}
 }
 

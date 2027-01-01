@@ -86,8 +86,8 @@ func TestReadSavedStateAcceptsOnlyACompleteState(t *testing.T) {
 			tc.setup(t, dir)
 			got, size, err := readSavedState(dir)
 			if !tc.want {
-				if !errors.Is(err, errIncompleteSavedState) || size != 0 {
-					t.Fatalf("readSavedState = %d, %v, want errIncompleteSavedState", size, err)
+				if !errors.Is(err, vmruntime.ErrIncompleteSavedState) || size != 0 {
+					t.Fatalf("readSavedState = %d, %v, want vmruntime.ErrIncompleteSavedState", size, err)
 				}
 				return
 			}
@@ -98,8 +98,8 @@ func TestReadSavedStateAcceptsOnlyACompleteState(t *testing.T) {
 			}
 		})
 	}
-	if _, _, err := readSavedState(filepath.Join(t.TempDir(), "missing")); !errors.Is(err, errIncompleteSavedState) {
-		t.Fatalf("missing directory: %v, want errIncompleteSavedState", err)
+	if _, _, err := readSavedState(filepath.Join(t.TempDir(), "missing")); !errors.Is(err, vmruntime.ErrIncompleteSavedState) {
+		t.Fatalf("missing directory: %v, want vmruntime.ErrIncompleteSavedState", err)
 	}
 }
 

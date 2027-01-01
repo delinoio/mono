@@ -226,10 +226,10 @@ func (r *Runtime) unregister(v *vm) {
 	}
 }
 
-// HasCompleteSavedState implements vmruntime.MemoryStatePauser.
-func (r *Runtime) HasCompleteSavedState(stateDir string) (int64, bool) {
+// CheckSavedState implements vmruntime.MemoryStatePauser.
+func (r *Runtime) CheckSavedState(stateDir string) (int64, error) {
 	_, size, err := readSavedState(stateDir)
-	return size, err == nil
+	return size, err
 }
 
 // RestoreFromMemoryState implements vmruntime.MemoryStatePauser. A failure

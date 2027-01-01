@@ -125,9 +125,9 @@ func (f *memoryPauseFixture) requireSteps(want ...string) {
 
 func (f *memoryPauseFixture) requireComplete(want bool) {
 	f.t.Helper()
-	size, ok := f.r.HasCompleteSavedState(f.stateDir)
-	if ok != want || want && size != int64(len("memory")) {
-		f.t.Fatalf("HasCompleteSavedState = %d, %v, want complete %v", size, ok, want)
+	size, err := f.r.CheckSavedState(f.stateDir)
+	if want && (err != nil || size != int64(len("memory"))) || !want && !errors.Is(err, vmruntime.ErrIncompleteSavedState) {
+		f.t.Fatalf("CheckSavedState = %d, %v, want complete %v", size, err, want)
 	}
 }
 
@@ -435,7 +435,7 @@ func TestRestoreFromMemoryStateRejectsWithoutAVM(t *testing.T) { //nolint:parall
 			if err := invalidateSavedState(f.stateDir); err != nil {
 				t.Fatal(err)
 			}
-		}, errIncompleteSavedState.Error()},
+		}, vmruntime.ErrIncompleteSavedState.Error()},
 		{"other resources", func(_ *testing.T, f *memoryPauseFixture) { f.spec.Resources.VcpuCount++ }, "vCPUs"},
 		{"missing disk", func(t *testing.T, f *memoryPauseFixture) {
 			if err := os.Remove(filepath.Join(f.dir, diskFile)); err != nil {
@@ -494,8 +494,8 @@ func TestSnapshotFromSavedState(t *testing.T) { //nolint:paralleltest // Not par
 	t.Run("partial state", func(t *testing.T) {
 		f := newMemoryPauseFixture(t)
 		dst := filepath.Join(t.TempDir(), "snapshot")
-		if _, err := f.r.SnapshotFromSavedState(t.Context(), f.spec, f.stateDir, dst); !errors.Is(err, errIncompleteSavedState) {
-			t.Fatalf("snapshot = %v, want errIncompleteSavedState", err)
+		if _, err := f.r.SnapshotFromSavedState(t.Context(), f.spec, f.stateDir, dst); !errors.Is(err, vmruntime.ErrIncompleteSavedState) {
+			t.Fatalf("snapshot = %v, want vmruntime.ErrIncompleteSavedState", err)
 		}
 		if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("the snapshot directory exists: %v", err)
@@ -591,7 +591,7 @@ func TestCreateRuntimeStateFile(t *testing.T) {
 	if st, err := os.Stat(path); err != nil || st.Size() == 0 {
 		t.Fatalf("state file = %v, %v", st, err)
 	}
-	if _, _, err := readSavedState(dir); !errors.Is(err, errIncompleteSavedState) {
-		t.Fatalf("readSavedState = %v, want errIncompleteSavedState", err)
+	if _, _, err := readSavedState(dir); !errors.Is(err, vmruntime.ErrIncompleteSavedState) {
+		t.Fatalf("readSavedState = %v, want vmruntime.ErrIncompleteSavedState", err)
 	}
 }
