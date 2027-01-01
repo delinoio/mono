@@ -89,7 +89,7 @@ mod share {
     use std::{
         fs, io,
         path::{Path, PathBuf},
-        time::Duration,
+        time::{Duration, SystemTime},
     };
 
     use base64::{Engine, engine::general_purpose::STANDARD};
@@ -177,6 +177,10 @@ mod share {
     }
 
     fn next(inbox: &Path, owner: &str) -> io::Result<Option<Draft>> {
+        next_at(inbox, owner, SystemTime::now())
+    }
+
+    fn next_at(inbox: &Path, owner: &str, now: SystemTime) -> io::Result<Option<Draft>> {
         let entries = match fs::read_dir(inbox) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             result => result?,
@@ -184,15 +188,25 @@ mod share {
         let mut pending = Vec::new();
         for entry in entries {
             let entry = entry?;
-            let Ok(id) = entry.file_name().to_string_lossy().parse::<Uuid>() else {
-                continue;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let id = match name.strip_prefix('.') {
+                Some(staging) if staging.parse::<Uuid>().is_ok() => {
+                    expire_staging(&entry.path(), now)?;
+                    continue;
+                }
+                Some(_) => continue,
+                None => match name.parse::<Uuid>() {
+                    Ok(id) => id,
+                    Err(_) => continue,
+                },
             };
             let path = entry.path();
             let manifest = path.join("items.json");
             match fs::metadata(&manifest) {
                 Ok(metadata) => {
                     let modified = metadata.modified()?;
-                    if modified.elapsed().unwrap_or_default() < TTL {
+                    if now.duration_since(modified).unwrap_or_default() < TTL {
                         pending.push((modified, id, path));
                         continue;
                     }
@@ -239,6 +253,22 @@ mod share {
             remove(&path)?;
         }
         Ok(None)
+    }
+
+    fn expire_staging(path: &Path, now: SystemTime) -> io::Result<()> {
+        let metadata = match fs::metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if !metadata.is_dir() || now.duration_since(metadata.modified()?).unwrap_or_default() < TTL
+        {
+            return Ok(());
+        }
+        if let Err(error) = remove(path) {
+            tracing::warn!(kind = ?error.kind(), "lino_share_staging_removal_failed");
+        }
+        Ok(())
     }
 
     fn remove(path: &Path) -> io::Result<()> {
@@ -311,83 +341,5 @@ mod share {
     }
 
     #[cfg(all(test, desktop))]
-    #[test]
-    fn shares_are_atomic_expiring_and_bound_to_the_confirmed_owner() {
-        let inbox = tempfile::tempdir().unwrap();
-        let root = inbox.path();
-        let id = Uuid::now_v7();
-        let staging = root.join(format!(".{id}"));
-        fs::create_dir(&staging).unwrap();
-        fs::write(staging.join("items.json"), br#"{"items":[{"text":{"value":"note"}},{"link":{"value":"https://example.org"}},{"file":{"name":"a.png","mime":"image/png"}}]}"#).unwrap();
-        fs::write(staging.join("2"), b"png").unwrap();
-        assert!(next(root, "one").unwrap().is_none());
-        let path = root.join(id.to_string());
-        fs::rename(staging, &path).unwrap();
-        let mut draft = next(root, "one").unwrap().unwrap();
-        assert_eq!(
-            draft.preview(),
-            json!({"id":id,"items":["note","https://example.org","a.png"]})
-        );
-        let modified = fs::metadata(path.join("items.json"))
-            .unwrap()
-            .modified()
-            .unwrap();
-        let requests = draft.confirm("one".into()).unwrap();
-        assert_eq!(
-            fs::metadata(path.join("items.json"))
-                .unwrap()
-                .modified()
-                .unwrap(),
-            modified
-        );
-        assert_eq!(draft.message(0, requests[0]).unwrap()["text"], "note");
-        assert_eq!(
-            draft.message(1, requests[1]).unwrap()["url"],
-            "https://example.org"
-        );
-        assert_eq!(draft.message(2, requests[2]).unwrap()["content"], "cG5n");
-        assert!(next(root, "two").unwrap().is_none());
-        assert_eq!(
-            next(root, "one")
-                .unwrap()
-                .unwrap()
-                .confirm("one".into())
-                .unwrap(),
-            requests
-        );
-        fs::File::options()
-            .write(true)
-            .open(path.join("items.json"))
-            .unwrap()
-            .set_modified(std::time::SystemTime::now() - TTL)
-            .unwrap();
-        assert!(next(root, "one").unwrap().is_none());
-        assert!(!path.exists());
-    }
-
-    #[cfg(all(test, desktop))]
-    #[test]
-    fn evicted_files_do_not_block_the_next_share() {
-        let inbox = tempfile::tempdir().unwrap();
-        let root = inbox.path();
-        let empty = root.join(Uuid::now_v7().to_string());
-        let partial = root.join(Uuid::now_v7().to_string());
-        let ready = root.join(Uuid::now_v7().to_string());
-        for path in [&empty, &partial, &ready] {
-            fs::create_dir(path).unwrap();
-        }
-        fs::write(
-            partial.join("items.json"),
-            br#"{"items":[{"file":{"name":"a.png","mime":"image/png"}}]}"#,
-        )
-        .unwrap();
-        fs::write(
-            ready.join("items.json"),
-            br#"{"items":[{"text":{"value":"note"}}]}"#,
-        )
-        .unwrap();
-        assert_eq!(next(root, "one").unwrap().unwrap().path, ready);
-        assert!(!empty.exists());
-        assert!(!partial.exists());
-    }
+    mod tests;
 }
