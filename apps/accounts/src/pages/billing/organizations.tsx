@@ -7,12 +7,16 @@ import {
   ServiceId,
 } from "@delino/accounts-protos/v1/usage_pb";
 import { useState } from "react";
-import { useMutation } from "@connectrpc/connect-query";
+import {
+  createConnectQueryKey,
+  useMutation,
+  useTransport,
+} from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { TextField } from "delino-ui/text-field";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { toast } from "delino-ui/toast";
-import { invalidateServices } from "../../api.ts";
+import { cancelPendingFirstRead, invalidateServices } from "../../api.ts";
 import { useActionFailure } from "../../components/action-failure.tsx";
 import { can, Permission } from "../../roles.ts";
 import { Badge, BadgeVariant } from "delino-ui/badge";
@@ -160,9 +164,25 @@ function ProductBilling({ account }: { account: string }) {
   const { t } = i18n;
   const [slug, setSlug] = useState("");
   const client = useQueryClient();
+  const transport = useTransport();
   const failure = useActionFailure();
   const update = useMutation(BillingUsageService.method.setProductBilling, {
-    onSuccess: () => invalidateServices(client, BillingUsageService),
+    onSuccess: async () => {
+      // Match both the full list and the preview if the user opened Overview
+      // while the update was pending. Neither may reuse an older first read.
+      const cancellation = cancelPendingFirstRead(client, {
+        queryKey: createConnectQueryKey({
+          schema: BillingUsageService.method.listLinkedOrganizations,
+          transport,
+          input: { billingAccountId: account },
+          cardinality: "infinite",
+          pageParamKey: "pageToken",
+        }),
+        exact: false,
+      });
+      if (cancellation) await cancellation;
+      return invalidateServices(client, BillingUsageService);
+    },
   });
   function submit(action: ProductBillingAction) {
     update.mutate(
