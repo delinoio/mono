@@ -43,6 +43,7 @@ import zhHans from "../i18n/messages/zh-Hans.json";
 import { App } from "./App.tsx";
 import {
   callbackTarget,
+  organizationPath,
   productTarget,
   sameOrganizationId,
 } from "./catalog.ts";
@@ -1781,6 +1782,66 @@ test("keeps a manually edited team slug and rejects a trailing hyphen", () => {
   expect(slug.value).toBe("my-team");
   fireEvent.change(slug, { target: { value: "aaa-" } });
   expect(slug.form?.checkValidity()).toBe(false);
+});
+
+test("explains the organization URL syntax in the selected Console language", async () => {
+  using replace = rs
+    .spyOn(window.location, "replace")
+    .mockImplementation(() => {});
+  const requests: { name: string; slug: string }[] = [];
+  mount("/orgs/studio/", {
+    createOrganization: (request) => {
+      requests.push({ name: request.name, slug: request.slug });
+      return {
+        organization: {
+          ...team,
+          organizationId: "new-org",
+          name: request.name,
+          slug: request.slug,
+        },
+      };
+    },
+  });
+  await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+  fireEvent.click(screen.getByRole("combobox", { name: messages.language }));
+  fireEvent.click(await screen.findByRole("option", { name: "Français" }));
+  fireEvent.click(
+    (await screen.findAllByRole("button", { name: fr.create }))[0],
+  );
+  const dialog = await screen.findByRole("dialog");
+  const name = within(dialog).getByLabelText(fr.name) as HTMLInputElement;
+  const slug = within(dialog).getByLabelText(fr.slug) as HTMLInputElement;
+  const submit = within(dialog).getByRole("button", { name: fr.create });
+  fireEvent.change(name, { target: { value: "Acme Labs" } });
+
+  for (const invalid of ["café", "ab-", "-ab"]) {
+    fireEvent.change(slug, { target: { value: invalid } });
+    expect(
+      within(dialog).getByText(
+        fr.slugDescription.replace("{path}", organizationPath(invalid)),
+      ).textContent,
+    ).toContain("ASCII");
+    fireEvent.click(submit);
+    expect(within(dialog).getByText(fr.slugInvalid)).toBeTruthy();
+    expect(slug.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(slug);
+    expect(requests).toHaveLength(0);
+  }
+
+  fireEvent.change(slug, { target: { value: "personal-studio" } });
+  expect(within(dialog).getByText(fr.slugReserved)).toBeTruthy();
+  expect(within(dialog).queryByText(fr.slugInvalid)).toBeNull();
+  fireEvent.click(submit);
+  expect(document.activeElement).toBe(slug);
+  expect(requests).toHaveLength(0);
+
+  fireEvent.change(slug, { target: { value: "a-b" } });
+  expect(within(dialog).queryByText(fr.slugReserved)).toBeNull();
+  expect(within(dialog).queryByText(fr.slugInvalid)).toBeNull();
+  fireEvent.click(submit);
+  await waitFor(() => expect(replace).toHaveBeenCalledWith("/orgs/a-b/"));
+  expect(requests).toStrictEqual([{ name: "Acme Labs", slug: "a-b" }]);
 });
 
 test.each([
