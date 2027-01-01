@@ -224,6 +224,7 @@
   "newSession.addCredential": "Añadir una credencial en su configuración",
   "newSession.runnerProfile": "Perfil de ejecutor",
   "newSession.error.runnerProfile": "El perfil de ejecutor ya no está disponible. Elija otro perfil.",
+  "newSession.announce.runnerProfile": "El perfil de ejecutor seleccionado ya no está disponible. «Iniciar la sesión» está desactivado hasta que elija otro perfil.",
   "newSession.loadingOptions": "Cargando las opciones del agente",
   "newSession.error.options": "No se pudieron cargar las opciones del agente.",
   "newSession.error.credentials": "No se pudieron cargar las credenciales del agente.",

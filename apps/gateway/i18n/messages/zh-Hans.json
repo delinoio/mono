@@ -1093,6 +1093,7 @@
   "dialog.teamUnavailable": "所选团队在当前目录中已不可用。请关闭此表单，从列表中的团队重新打开。",
   "dialog.organizationUnavailable": "所选组织在当前目录中已不可用。请关闭此表单，从列表中的组织重新打开。",
   "dialog.providerKeyUnavailable": "所选提供商密钥在当前列表中已不可用。请关闭此表单，从列表中的密钥重新打开。",
+  "dialog.modelUnavailable": "该模型已不在目录中。请关闭此表单，使用“+ 更新模型”在添加模型前查看更改。",
   "dialog.keyVersions": "密钥版本（{count}）",
   "dialog.revokeVersion": "吊销版本",
   "dialog.viewRawJson": "查看原始 JSON",

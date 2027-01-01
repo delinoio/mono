@@ -224,6 +224,7 @@
   "newSession.addCredential": "Zugangsdaten in Ihren Einstellungen hinzufügen",
   "newSession.runnerProfile": "Runner-Profil",
   "newSession.error.runnerProfile": "Das Runner-Profil ist nicht mehr verfügbar. Wählen Sie ein anderes Profil aus.",
+  "newSession.announce.runnerProfile": "Das ausgewählte Runner-Profil ist nicht mehr verfügbar. „Sitzung starten“ ist deaktiviert, bis Sie ein anderes Profil auswählen.",
   "newSession.loadingOptions": "Agentenoptionen werden geladen",
   "newSession.error.options": "Die Agentenoptionen konnten nicht geladen werden.",
   "newSession.error.credentials": "Die Zugangsdaten des Agenten konnten nicht geladen werden.",
