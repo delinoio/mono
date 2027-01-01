@@ -1076,6 +1076,43 @@ test("hosted provider presets require replacing loopback endpoints", async () =>
   expect(calls.some((call) => call.action === "provider.set")).toBe(false);
 });
 
+test("hosted provider deletion stays bound to the selected provider", async () => {
+  permit([...actions, "provider.delete"]);
+  results["provider.list"] = [{ Name: "alpha" }, { Name: "beta" }];
+  results["provider.delete"] = Response.json(
+    { code: "unavailable" },
+    { status: 503 },
+  );
+  open("#!/providers");
+
+  const alpha = await screen.findByRole("heading", { name: "alpha" });
+  await screen.findByRole("heading", { name: "beta" });
+  fireEvent.click(
+    within(alpha.closest("article")!).getByRole("button", { name: "Delete" }),
+  );
+  const dialog = within(await screen.findByRole("dialog"));
+  const name = dialog.getByLabelText<HTMLInputElement>("Name");
+  const confirmation = dialog.getByRole<HTMLInputElement>("checkbox", {
+    name: "Remove this provider",
+  });
+  const deletions = () =>
+    calls
+      .filter(({ action }) => action === "provider.delete")
+      .map(({ input }) => input);
+
+  expect(name.value).toBe("alpha");
+  expect(confirmation.checked).toBe(false);
+  fireEvent.submit(name.form!);
+  expect(deletions()).toEqual([]);
+
+  fireEvent.click(confirmation);
+  fireEvent.change(name, { target: { value: "beta" } });
+  fireEvent.submit(name.form!);
+  await dialog.findByRole("alert");
+  expect(deletions()).toEqual([{ Name: "alpha" }]);
+  expect(name.readOnly).toBe(true);
+});
+
 test("provider keys accept a secret and no reference", async () => {
   open("#!/provider-keys");
   fireEvent.click(
