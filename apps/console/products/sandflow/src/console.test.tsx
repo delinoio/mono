@@ -1281,6 +1281,89 @@ test.each([undefined, Code.Internal])(
   },
 );
 
+test.each([Code.Internal, undefined])(
+  "keeps the unknown-result warning after leaving and returning to New (%s)",
+  async (code) => {
+    const stored: Workflow[] = [savedWorkflow("existing", "Existing check")];
+    let sent = 0;
+    let release: (() => void) | undefined;
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [...stored] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({ runs: [] }),
+      saveWorkflow: async ({ workflow }) => {
+        if (!workflow) throw new Error("missing workflow");
+        sent += 1;
+        const created = create(WorkflowSchema, {
+          ...workflow,
+          workflowId: "workflow-" + sent,
+          revision: 1,
+        });
+        if (sent === 1) {
+          // Workaround: the console tsconfig lib is ES2023, which lacks
+          // Promise.withResolvers. Remove this wrapper when the lib target
+          // includes ES2024.
+          await new Promise<void>((resolve) => (release = resolve));
+          stored.unshift(created);
+          if (code === undefined) return {};
+          throw new ConnectError("response lost", code);
+        }
+        stored.unshift(created);
+        return { workflow: created };
+      },
+    });
+    await screen.findByRole("heading", { name: "Existing check" });
+    fireEvent.click(screen.getByRole("button", { name: `+ ${messages.new}` }));
+    await screen.findByRole("heading", { name: messages.newWorkflow });
+    await screen.findByText("Linux dev");
+    const fillDraft = () => {
+      enter(messages.name, "Release check");
+      enter(messages.goal, "Check the branch");
+      enter(messages.profile, "linux");
+    };
+    fillDraft();
+    const save = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: messages.save }));
+      });
+    await save();
+    await waitFor(() => expect(release).toBeDefined());
+
+    fireEvent.click(screen.getByRole("button", { name: /Existing check/ }));
+    await screen.findByRole("heading", { name: "Existing check" });
+    fireEvent.click(screen.getByRole("button", { name: `+ ${messages.new}` }));
+    await screen.findByRole("heading", { name: messages.newWorkflow });
+    fillDraft();
+
+    await act(async () => release?.());
+    await screen.findByText(messages.saveUncertain);
+    await screen.findByRole("button", { name: /Release check/ });
+
+    await save();
+    const dialog = screen.getByRole("alertdialog", { name: messages.saveCopy });
+    expect(dialog.textContent).toContain(messages.saveCopyConfirm);
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: messages.close }),
+      );
+    });
+    expect(sent).toBe(1);
+
+    await save();
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByRole("alertdialog")).getByRole("button", {
+          name: messages.saveAnyway,
+        }),
+      );
+    });
+    await waitFor(() => expect(sent).toBe(2));
+    await screen.findByRole("heading", { name: "Release check" });
+  },
+);
+
 test("sends a rejected create again without a confirmation", async () => {
   let sent = 0;
   mount(<Workflows organizationId="studio" />, {
