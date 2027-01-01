@@ -678,6 +678,59 @@ test("rotation and revocation act on the selected installation", async () => {
   ).toBeTruthy();
 });
 
+test("a confirmed revocation stays revoked when the list refresh fails", async () => {
+  let failList = false;
+  let listRevoked = false;
+  let revokes = 0;
+  open({
+    listInstallations: () => {
+      if (failList) throw new ConnectError("fixture", Code.Internal);
+      return { installations: [installation({ revoked: listRevoked })] };
+    },
+    revokeInstallation: () => {
+      revokes += 1;
+      failList = true;
+      return {};
+    },
+  });
+  const before = (await screen.findByText("edge-seoul")).closest("tr")!;
+  expect(within(before).getByText("Serving")).toBeTruthy();
+  expect(within(before).getAllByRole("button")).toHaveLength(4);
+
+  click("Revoke edge-seoul");
+  fireEvent.click(screen.getByLabelText(/Permanently revoke/));
+  click("Revoke installation");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Could not verify",
+  );
+  expect(screen.getByRole("status").textContent).toContain("Stale");
+  const row = screen.getByText("edge-seoul").closest("tr")!;
+  expect(within(row).getByText("Revoked")).toBeTruthy();
+  expect(within(row).queryByText("Serving")).toBeNull();
+  expect(
+    within(row)
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label")),
+  ).toEqual(["Details edge-seoul"]);
+  expect(revokes).toBe(1);
+
+  failList = false;
+  listRevoked = true;
+  click("Refresh");
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).not.toContain("Stale"),
+  );
+  const refreshedRow = screen.getByText("edge-seoul").closest("tr")!;
+  expect(within(refreshedRow).getByText("Revoked")).toBeTruthy();
+  expect(
+    within(refreshedRow)
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label")),
+  ).toEqual(["Details edge-seoul"]);
+});
+
 test("details identify each UTC usage hour across daylight saving and calendar years", async () => {
   open({
     getInstallation: () => ({
