@@ -53,6 +53,14 @@ async function refreshAfterStaleWindow() {
   });
 }
 
+function statusRegion() {
+  const status = document.querySelector<HTMLElement>(
+    'main p[role="status"][aria-live="polite"]',
+  );
+  if (!status) throw new Error("Missing account status region");
+  return status;
+}
+
 test("Sessions: announces recovery and focuses the active sessions heading when the fallback notice clears", async () => {
   rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
   let response = UNAVAILABLE_SESSIONS;
@@ -81,6 +89,8 @@ test("Sessions: announces recovery and focuses the active sessions heading when 
     noticeAction.focus();
   });
   expect(document.activeElement).toBe(noticeAction);
+  const status = statusRegion();
+  expect(status.textContent).toBe("");
 
   response = { apiAvailable: true, sessions: [], authorizedApps: [] };
   await refreshAfterStaleWindow();
@@ -93,11 +103,10 @@ test("Sessions: announces recovery and focuses the active sessions heading when 
   });
   expect(document.activeElement).toBe(heading);
   expect(heading.tabIndex).toBe(-1);
+  expect(statusRegion()).toBe(status);
+  expect(status.textContent).toBe("Active sessions updated.");
   const section = heading.closest("section");
   if (!section) throw new Error("Missing active sessions section");
-  expect(within(section).getByRole("status").textContent).toBe(
-    "Active sessions updated.",
-  );
   expect(within(section).getByText("No active sessions found.")).toBeTruthy();
   expect(screen.getByText("No authorized applications.")).toBeTruthy();
 });
@@ -129,6 +138,8 @@ test("Connected accounts: announces recovery and focuses the providers heading w
     noticeAction.focus();
   });
   expect(document.activeElement).toBe(noticeAction);
+  const status = statusRegion();
+  expect(status.textContent).toBe("");
 
   response = {
     apiAvailable: true,
@@ -149,10 +160,8 @@ test("Connected accounts: announces recovery and focuses the providers heading w
   });
   expect(document.activeElement).toBe(heading);
   expect(heading.tabIndex).toBe(-1);
-  const status = document.querySelector<HTMLElement>(
-    'p[role="status"][aria-live="polite"]',
-  );
-  expect(status?.textContent).toBe("Connected accounts updated.");
+  expect(statusRegion()).toBe(status);
+  expect(status.textContent).toBe("Connected accounts updated.");
   expect(screen.getByText("GitHub")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Connect GitHub" })).toBeTruthy();
 });
@@ -184,6 +193,8 @@ test("Security: announces recovery and focuses the passkeys heading when the fal
     noticeAction.focus();
   });
   expect(document.activeElement).toBe(noticeAction);
+  const status = statusRegion();
+  expect(status.textContent).toBe("");
 
   response = {
     apiAvailable: true,
@@ -199,10 +210,8 @@ test("Security: announces recovery and focuses the passkeys heading when the fal
   const heading = screen.getByRole("heading", { name: "Passkeys", level: 2 });
   expect(document.activeElement).toBe(heading);
   expect(heading.tabIndex).toBe(-1);
-  const status = document.querySelector<HTMLElement>(
-    'main p[role="status"][aria-live="polite"]',
-  );
-  expect(status?.textContent).toBe("Security settings updated.");
+  expect(statusRegion()).toBe(status);
+  expect(status.textContent).toBe("Security settings updated.");
   expect(screen.getByText("No passkeys registered yet")).toBeTruthy();
 });
 
@@ -224,6 +233,8 @@ test("Sessions: leaves focus outside the fallback notice when it clears", async 
     queryClient: createQueryClient(),
   });
   await screen.findByRole("button", { name: "Open sign-in settings" });
+  const status = statusRegion();
+  expect(status.textContent).toBe("");
   const signOut = screen.getByRole("button", { name: "Sign out" });
   await act(async () => {
     signOut.focus();
@@ -235,4 +246,6 @@ test("Sessions: leaves focus outside the fallback notice when it clears", async 
   await settle();
 
   expect(document.activeElement).toBe(signOut);
+  expect(statusRegion()).toBe(status);
+  expect(status.textContent).toBe("Active sessions updated.");
 });

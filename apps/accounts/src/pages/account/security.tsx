@@ -121,7 +121,11 @@ export function SecuritySection() {
     }
     const wasFallback = previousApiAvailableRef.current === false;
     previousApiAvailableRef.current = data.apiAvailable;
-    if (!data.apiAvailable || !wasFallback) return;
+    if (!data.apiAvailable) {
+      setSecurityUpdateVersion((version) => (version === 0 ? version : 0));
+      return;
+    }
+    if (!wasFallback) return;
     setSecurityUpdateVersion((version) => version + 1);
     const lostFocus = fallbackFocusLostRef.current;
     fallbackFocusLostRef.current = false;
@@ -140,6 +144,13 @@ export function SecuritySection() {
         error={query.isRefetchError ? query.error : undefined}
         onRetry={() => query.refetch()}
       />
+      <p className="visually-hidden" role="status" aria-live="polite">
+        {securityUpdateVersion > 0 ? (
+          <span key={securityUpdateVersion}>
+            {t("account.security.updated")}
+          </span>
+        ) : null}
+      </p>
       {query.isPending ? (
         <Loading label={t("account.security.loading")} />
       ) : query.error && data === undefined ? (
@@ -186,13 +197,6 @@ export function SecuritySection() {
                 </Button>
               </div>
             </div>
-            <p className="visually-hidden" role="status" aria-live="polite">
-              {securityUpdateVersion > 0 ? (
-                <span key={securityUpdateVersion}>
-                  {t("account.security.updated")}
-                </span>
-              ) : null}
-            </p>
             <p className="muted">
               {t("account.security.passkeys.description")}
             </p>

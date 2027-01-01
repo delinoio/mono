@@ -273,7 +273,11 @@ export function ConnectionsSection() {
     }
     const wasFallback = previousApiAvailableRef.current === false;
     previousApiAvailableRef.current = data.apiAvailable;
-    if (!data.apiAvailable) return;
+    if (!data.apiAvailable) {
+      setRecoveryVersion((version) => (version === 0 ? version : 0));
+      setProviderChanges((changes) => (changes.length === 0 ? changes : []));
+      return;
+    }
     if (wasFallback) {
       setRecoveryVersion((version) => version + 1);
       const lostFocus = fallbackFocusLostRef.current;
@@ -319,6 +323,22 @@ export function ConnectionsSection() {
         error={query.isRefetchError ? query.error : undefined}
         onRetry={() => query.refetch()}
       />
+      <p className="visually-hidden" role="status" aria-live="polite">
+        {recoveryVersion > 0 ? (
+          <span key={recoveryVersion}>{t("account.connections.updated")}</span>
+        ) : (
+          providerChanges
+            .map(
+              (change) =>
+                `${change.name}: ${
+                  change.connected
+                    ? t("account.connections.connected")
+                    : t("account.connections.notConnected")
+                }`,
+            )
+            .join("; ")
+        )}
+      </p>
       {query.isPending ? (
         <Loading label={t("account.connections.loading")} />
       ) : query.error && data === undefined ? (
@@ -352,24 +372,6 @@ export function ConnectionsSection() {
             </h2>
             <p className="muted">
               {t("account.connections.providersDescription")}
-            </p>
-            <p className="visually-hidden" role="status" aria-live="polite">
-              {recoveryVersion > 0 ? (
-                <span key={recoveryVersion}>
-                  {t("account.connections.updated")}
-                </span>
-              ) : (
-                providerChanges
-                  .map(
-                    (change) =>
-                      `${change.name}: ${
-                        change.connected
-                          ? t("account.connections.connected")
-                          : t("account.connections.notConnected")
-                      }`,
-                  )
-                  .join("; ")
-              )}
             </p>
             <ul
               className="list"

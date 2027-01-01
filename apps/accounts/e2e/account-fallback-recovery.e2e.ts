@@ -75,6 +75,31 @@ async function interceptFallbackRecovery(
   };
 }
 
+async function markPersistentStatusRegion(browser: Browser) {
+  const region = browser.locator('main p[role="status"][aria-live="polite"]');
+  await expect(region).toHaveText("");
+  const marked = await browser.evaluate(() => {
+    const status = document.querySelector(
+      'main p[role="status"][aria-live="polite"]',
+    );
+    if (!(status instanceof HTMLElement)) return false;
+    status.dataset.recoveryProbe = "mounted";
+    return true;
+  });
+  expect(marked).toBe(true);
+}
+
+async function expectRecoveredStatus(browser: Browser, text: string) {
+  await expect(browser.locator('main [role="status"]')).toHaveText(text);
+  const persisted = await browser.evaluate(() => {
+    const status = document.querySelector(
+      'main p[role="status"][aria-live="polite"][data-recovery-probe="mounted"]',
+    );
+    return status?.textContent ?? null;
+  });
+  expect(persisted).toBe(text);
+}
+
 async function refreshAfterStaleWindow(browser: Browser) {
   await browser.evaluate(async () => {
     const now = Date.now;
@@ -109,15 +134,14 @@ describe("personal account fallback recovery", () => {
       await expect(noticeAction).toBeVisible();
       await noticeAction.focus();
       await expect(noticeAction).toBeFocused();
+      await markPersistentStatusRegion(browser);
 
       await refreshAfterStaleWindow(browser);
       await expect.poll(() => state.reads).toBeGreaterThanOrEqual(2);
 
       const heading = screen.getByRole("heading", "Active sessions");
       await expect(heading).toBeFocused();
-      await expect(browser.locator('main [role="status"]')).toHaveText(
-        "Active sessions updated.",
-      );
+      await expectRecoveredStatus(browser, "Active sessions updated.");
       await expect(screen.getByText("No active sessions found.")).toBeVisible();
       await expect(
         screen.getByText("No authorized applications."),
@@ -141,15 +165,14 @@ describe("personal account fallback recovery", () => {
       await expect(noticeAction).toBeVisible();
       await noticeAction.focus();
       await expect(noticeAction).toBeFocused();
+      await markPersistentStatusRegion(browser);
 
       await refreshAfterStaleWindow(browser);
       await expect.poll(() => state.reads).toBeGreaterThanOrEqual(2);
 
       const heading = screen.getByRole("heading", "Sign-in providers");
       await expect(heading).toBeFocused();
-      await expect(browser.locator('main [role="status"]')).toHaveText(
-        "Connected accounts updated.",
-      );
+      await expectRecoveredStatus(browser, "Connected accounts updated.");
       await expect(screen.getByText("GitHub")).toBeVisible();
       await browser.keyboard.press("Tab");
       await expect(screen.getByRole("button", "Connect GitHub")).toBeFocused();

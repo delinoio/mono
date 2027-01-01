@@ -173,6 +173,7 @@ export function SessionsSection() {
     previousApiAvailableRef.current = data.apiAvailable;
     if (!data.apiAvailable) {
       focusedSessionRef.current = null;
+      setSessionUpdateVersion((version) => (version === 0 ? version : 0));
       return;
     }
     const serialized = JSON.stringify(sessions);
@@ -226,6 +227,13 @@ export function SessionsSection() {
         error={query.isRefetchError ? query.error : undefined}
         onRetry={() => query.refetch()}
       />
+      <p className="visually-hidden" role="status" aria-live="polite">
+        {sessionUpdateVersion > 0 ? (
+          <span key={sessionUpdateVersion}>
+            {t("account.sessions.updated")}
+          </span>
+        ) : null}
+      </p>
       {query.isPending ? (
         <Loading label={t("account.sessions.loading")} />
       ) : query.error && data === undefined ? (
@@ -254,13 +262,6 @@ export function SessionsSection() {
             >
               {t("account.sessions.activeTitle")}
             </h2>
-            <p className="visually-hidden" role="status" aria-live="polite">
-              {sessionUpdateVersion > 0 ? (
-                <span key={sessionUpdateVersion}>
-                  {t("account.sessions.updated")}
-                </span>
-              ) : null}
-            </p>
             <p className="muted">{t("account.sessions.activeDescription")}</p>
             {sessions.length === 0 ? (
               <Empty title={t("account.sessions.activeEmpty")} />
