@@ -114,3 +114,39 @@ test("Usage breakdown shows the server report after Apply", async () => {
   await waitFor(() => expect(kpi("Total tokens")).toBe("12"));
   expect(breakdownCells("m-a").tokens).toBe("12");
 });
+
+test.each([
+  ["largest first", true],
+  ["largest last", false],
+])(
+  "Usage breakdown sums large ledger amounts exactly with the largest record %s",
+  async (_, largestFirst) => {
+    const large = {
+      ID: "large",
+      Model: "m-a",
+      Usage: { Input: 9007199254740991, Output: 0 },
+      MicroUSD: 9007199254740991,
+    };
+    const small = [1, 2, 3, 4, 5].map((count) => ({
+      ID: `small-${count}`,
+      Model: "m-a",
+      Usage: { Input: 1, Output: 0 },
+      MicroUSD: 1,
+    }));
+    const records = (largestFirst ? [large, ...small] : [...small, large]).map(
+      (record, index) => ({
+        ...record,
+        At: `2026-01-02T03:04:${String(index + 5).padStart(2, "0")}Z`,
+      }),
+    );
+    await openUsage({ "usage.list": records });
+    expect(kpi("Total tokens")).toBe("9,007,199,254,740,996");
+    expect(kpi("Total spend")).toBe("$9,007,199,254.740996");
+    expect(kpi("Requests")).toBe("6");
+    expect(breakdownCells("m-a")).toEqual({
+      requests: "6",
+      tokens: "9,007,199,254,740,996",
+      cost: "$9,007,199,254.740996",
+    });
+  },
+);
