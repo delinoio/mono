@@ -647,6 +647,102 @@ function findBacktickRun(text: string, from: number, length: number): number {
   return -1;
 }
 
+/** Returns the end index of a valid inline link destination, after `)`. */
+function parseInlineLinkEnd(text: string, open: number): number | undefined {
+  let index = open + 1;
+  while (index < text.length && /[ \t\n\r]/.test(text[index]!)) index += 1;
+  if (text[index] === ")") return index + 1;
+  if (index >= text.length) return undefined;
+  if (text[index] === "<") {
+    index += 1;
+    let closed = false;
+    while (index < text.length) {
+      const current = text[index]!;
+      if (current === "\\") {
+        index += 2;
+        continue;
+      }
+      if (current === ">") {
+        closed = true;
+        index += 1;
+        break;
+      }
+      if (current === "<" || current === "\n" || current === "\r") {
+        return undefined;
+      }
+      index += 1;
+    }
+    if (!closed) return undefined;
+  } else {
+    const start = index;
+    let depth = 0;
+    while (index < text.length) {
+      const current = text[index]!;
+      if (current === "\\") {
+        index += 2;
+        continue;
+      }
+      if (current === "(") {
+        depth += 1;
+        index += 1;
+        continue;
+      }
+      if (current === ")") {
+        if (depth === 0) break;
+        depth -= 1;
+        index += 1;
+        continue;
+      }
+      if (
+        current === " " ||
+        current === "\t" ||
+        current === "\n" ||
+        current === "\r"
+      ) {
+        break;
+      }
+      index += 1;
+    }
+    if (depth !== 0 || index === start) return undefined;
+  }
+  let hadSpace = false;
+  while (index < text.length && /[ \t\n\r]/.test(text[index]!)) {
+    index += 1;
+    hadSpace = true;
+  }
+  if (text[index] === ")") return index + 1;
+  if (!hadSpace || index >= text.length) return undefined;
+  const opener = text[index]!;
+  const closer =
+    opener === '"'
+      ? '"'
+      : opener === "'"
+        ? "'"
+        : opener === "("
+          ? ")"
+          : undefined;
+  if (closer === undefined) return undefined;
+  index += 1;
+  let closedTitle = false;
+  while (index < text.length) {
+    const current = text[index]!;
+    if (current === "\\") {
+      index += 2;
+      continue;
+    }
+    if (current === closer) {
+      closedTitle = true;
+      index += 1;
+      break;
+    }
+    if (opener === "(" && current === "(") return undefined;
+    index += 1;
+  }
+  if (!closedTitle) return undefined;
+  while (index < text.length && /[ \t\n\r]/.test(text[index]!)) index += 1;
+  return text[index] === ")" ? index + 1 : undefined;
+}
+
 /**
  * Scans one inline Markdown block for link, image and footnote references.
  * A backtick run without a matching closing run is literal text, so scanner
@@ -724,22 +820,12 @@ function scanInlineReferences(text: string): InlineReferenceToken[] {
     }
     const nextChar = text[first.next];
     if (nextChar === "(") {
-      let cursor = first.next + 1;
-      let depth = 1;
-      while (cursor < text.length && depth > 0) {
-        const current = text[cursor]!;
-        if (current === "\\") {
-          cursor += 2;
-          continue;
-        }
-        if (current === "(") {
-          depth += 1;
-        } else if (current === ")") {
-          depth -= 1;
-        }
-        cursor += 1;
+      const end = parseInlineLinkEnd(text, first.next);
+      if (end !== undefined) {
+        index = end;
+        continue;
       }
-      index = cursor;
+      index = first.next;
       continue;
     }
     if (nextChar === "[") {
@@ -797,37 +883,138 @@ function inlineReferenceSets(text: string): {
 }
 
 /**
- * Rewrites link and image reference labels in `source` with the labels in
- * `replacements`, preserving the rendered text of shortcut and collapsed
- * references.
+ * Rewrites link and image reference labels in one footnote definition with
+ * the labels in `replacements`, preserving the rendered text of shortcut and
+ * collapsed references and leaving code blocks unchanged.
  */
 export function rewriteReferenceLabels(
   source: string,
   replacements: ReadonlyMap<string, string>,
 ): string {
   const edits: { start: number; end: number; text: string }[] = [];
-  for (const token of scanInlineReferences(source)) {
-    if (token.kind !== "link" || token.rewrite === undefined) continue;
-    const replacement = replacements.get(token.label);
-    if (replacement === undefined || replacement === token.label) continue;
-    if (token.rewrite.type === "label") {
+  const lines = source.split("\n");
+  const lineStarts: number[] = [];
+  let offset = 0;
+  for (const line of lines) {
+    lineStarts.push(offset);
+    offset += line.length + 1;
+  }
+  let fence: Fence | undefined;
+  let html: HtmlBlock | undefined;
+  let paragraphStart: number | undefined;
+  let paragraphEnd = 0;
+  let paragraphOpen = false;
+  const flushParagraph = (): void => {
+    if (paragraphStart === undefined) return;
+    const base = paragraphStart;
+    const text = source.slice(paragraphStart, paragraphEnd);
+    for (const token of scanInlineReferences(text)) {
+      if (token.kind !== "link" || token.rewrite === undefined) continue;
+      const replacement = replacements.get(token.label);
+      if (replacement === undefined || replacement === token.label) continue;
+      if (token.rewrite.type === "label") {
+        edits.push({
+          start: base + token.rewrite.start,
+          end: base + token.rewrite.end,
+          text: replacement,
+        });
+        continue;
+      }
+      if (text[token.end] === ":") {
+        const lineStart = text.lastIndexOf("\n", token.start - 1) + 1;
+        if (/^ {0,3}$/.test(text.slice(lineStart, token.start))) continue;
+      }
       edits.push({
-        start: token.rewrite.start,
-        end: token.rewrite.end,
-        text: replacement,
+        start: base + token.rewrite.at,
+        end: base + token.rewrite.at,
+        text: `[${replacement}]`,
       });
+    }
+    paragraphStart = undefined;
+  };
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex]!;
+    const lineStart = lineStarts[lineIndex]!;
+    const lineEnd = lineStart + line.length;
+    if (lineIndex === 0) {
+      const label = footnoteDefinitionLabel(line);
+      if (label === undefined) {
+        paragraphStart = 0;
+        paragraphEnd = source.length;
+        break;
+      }
+      const firstBody = line.slice(label.contentStart).trimStart();
+      if (firstBody === "") {
+        paragraphOpen = false;
+        continue;
+      }
+      const opening = openFence(firstBody);
+      if (opening !== undefined) {
+        fence = { ...opening };
+        paragraphOpen = false;
+        continue;
+      }
+      const openedHtml = openHtmlBlock(firstBody);
+      if (openedHtml !== undefined) {
+        if (!openedHtml.close(firstBody)) html = openedHtml;
+        paragraphOpen = false;
+        continue;
+      }
+      paragraphStart = lineStart + label.contentStart;
+      paragraphEnd = lineEnd;
+      paragraphOpen = true;
       continue;
     }
-    if (source[token.end] === ":") {
-      const lineStart = source.lastIndexOf("\n", token.start - 1) + 1;
-      if (/^ {0,3}$/.test(source.slice(lineStart, token.start))) continue;
+    if (line.trim() === "") {
+      flushParagraph();
+      paragraphOpen = false;
+      if (html !== undefined && html.blankEnds) html = undefined;
+      continue;
     }
-    edits.push({
-      start: token.rewrite.at,
-      end: token.rewrite.at,
-      text: `[${replacement}]`,
-    });
+    if (html !== undefined) {
+      flushParagraph();
+      paragraphOpen = false;
+      if (html.close(line)) html = undefined;
+      continue;
+    }
+    const stripped = consumeIndent(line, 0, 4);
+    const content = stripped === undefined ? line : line.slice(stripped);
+    if (fence !== undefined) {
+      flushParagraph();
+      paragraphOpen = false;
+      if (closesFence(content, fence)) fence = undefined;
+      continue;
+    }
+    if (stripped !== undefined) {
+      const opening = openFence(content);
+      if (opening !== undefined) {
+        flushParagraph();
+        paragraphOpen = false;
+        fence = { ...opening };
+        continue;
+      }
+    }
+    if (stripped !== undefined && !paragraphOpen) {
+      if (/^(?: {4}|\t)/.test(content)) {
+        flushParagraph();
+        paragraphOpen = false;
+        continue;
+      }
+      const openedHtml = openHtmlBlock(content);
+      if (openedHtml !== undefined) {
+        flushParagraph();
+        paragraphOpen = false;
+        if (!openedHtml.close(content)) html = openedHtml;
+        continue;
+      }
+    }
+    if (paragraphStart === undefined) {
+      paragraphStart = lineStart;
+    }
+    paragraphEnd = lineEnd;
+    paragraphOpen = true;
   }
+  flushParagraph();
   if (edits.length === 0) return source;
   edits.sort((first, second) => second.start - first.start);
   let result = source;

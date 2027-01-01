@@ -824,4 +824,86 @@ describe("chat footnotes across content blocks", () => {
     expectResolvedFootnote(article!, "Result", "Note text.");
     expect(article!.querySelector("pre")).toBeNull();
   });
+
+  test("resumes scanning after an invalid inline link opener", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(1n, "See [broken](unfinished and Result[^note]."),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/invalid-link-opener",
+          name: "invalid-link-opener.md",
+          title: "Invalid link opener source",
+        },
+      }),
+      agentText(3n, "[^note]: Note text."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expectResolvedFootnote(article!, "Result", "Note text.");
+    expect(article!.textContent).toContain(
+      "See [broken](unfinished and Result",
+    );
+  });
+
+  test("preserves fenced code while rewriting conflicting footnote labels", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(
+        1n,
+        "[^a]: See [source].\n\n[source]: https://first.example/evidence",
+      ),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/first-coded-footnote",
+          name: "first-coded-footnote.md",
+          title: "First coded footnote source",
+        },
+      }),
+      agentText(
+        3n,
+        "[^b]: See [source].\n\n    ~~~text\n    [source]\n    ~~~\n\n        [source]\n\n[source]: https://second.example/evidence",
+      ),
+      agentBlock(4n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/second-coded-footnote",
+          name: "second-coded-footnote.md",
+          title: "Second coded footnote source",
+        },
+      }),
+      agentText(5n, "Compare A[^a] and B[^b]."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expect(article!.textContent).not.toContain("[^");
+    const notes = [...article!.querySelectorAll<HTMLElement>(".footnotes li")];
+    expect(notes).toHaveLength(2);
+    const hrefs = notes
+      .map((note) =>
+        within(note).getByRole("link", { name: "source" }).getAttribute("href"),
+      )
+      .sort();
+    expect(hrefs).toEqual([
+      "https://first.example/evidence",
+      "https://second.example/evidence",
+    ]);
+    const codes = [...article!.querySelectorAll("pre.code-block code")].map(
+      (code) => code.textContent?.trim(),
+    );
+    expect(codes).toEqual(["[source]", "[source]"]);
+    expect(article!.textContent).not.toContain("source-shared");
+  });
 });
