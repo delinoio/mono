@@ -446,9 +446,12 @@ export function BillingSection() {
               disabled={!billingAccountId || unlink.isPending}
               onClick={() => {
                 if (!billingAccountId) return;
+                // A transient usage refresh failure keeps the loaded usage on
+                // the page, so the confirmation names the same account. A
+                // terminal failure hides the usage and leaves the name out.
                 const name =
-                  !usage.isError &&
-                  usage.data?.billingAccountId === billingAccountId
+                  usage.data?.billingAccountId === billingAccountId &&
+                  !showsFullError(usage)
                     ? usage.data.billingAccountName
                     : undefined;
                 setUnlinkTarget({ id: billingAccountId, name });

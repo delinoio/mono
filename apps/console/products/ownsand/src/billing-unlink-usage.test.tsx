@@ -528,6 +528,92 @@ describe("the unlink action without usage", () => {
     expect(content.getByRole("table", { name: USAGE_TABLE_NAME })).toBeTruthy();
   });
 
+  test(
+    "a transient usage refresh failure keeps the account name in the unlink confirmation",
+    async () => {
+      rs.useFakeTimers({ toFake: ["Date"] });
+      const mock = createMockTransport();
+      let failUsage: Code | undefined;
+      const calls = { usage: 0, unlink: 0 };
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...rest) {
+          if (method.name === "GetBillingUsage") {
+            calls.usage += 1;
+            if (failUsage !== undefined) {
+              throw new ConnectError("usage refresh failed", failUsage);
+            }
+          }
+          if (method.name === "UnlinkBillingAccount") calls.unlink += 1;
+          return mock.unary(method, ...rest);
+        },
+      };
+      // The default console stale time. A tab return after it refreshes both
+      // the status and the usage.
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: 10_000 } },
+      });
+      renderConsole(SETTINGS, { transport, queryClient });
+      const content = within(await billing());
+      const unlink = () =>
+        content.getByRole("button", { name: "Unlink billing account" });
+      const openAndCancel = async (name: string) => {
+        await click(unlink());
+        const dialog = await screen.findByRole("alertdialog", { name });
+        await click(within(dialog).getByRole("button", { name: "Cancel" }));
+        await waitFor(
+          () => expect(screen.queryByRole("alertdialog")).toBeNull(),
+          WAIT,
+        );
+      };
+      const tabReturn = async () => {
+        rs.setSystemTime(Date.now() + 11_000);
+        await act(async () => {
+          window.dispatchEvent(new Event("visibilitychange"));
+        });
+      };
+
+      await content.findByText("Acme Robotics billing", undefined, WAIT);
+      await openAndCancel("Unlink Acme Robotics billing?");
+
+      failUsage = Code.Internal;
+      const beforeFailure = calls.usage;
+      await tabReturn();
+      await waitFor(() => expect(calls.usage).toBe(beforeFailure + 1), WAIT);
+      await content.findByRole("button", { name: "Try again" });
+      expect(content.getByText("Acme Robotics billing")).toBeTruthy();
+      await openAndCancel("Unlink Acme Robotics billing?");
+
+      // A terminal error hides the loaded account, so the confirmation falls
+      // back to the unnamed title.
+      failUsage = Code.PermissionDenied;
+      const beforeTerminal = calls.usage;
+      await tabReturn();
+      await waitFor(() => expect(calls.usage).toBe(beforeTerminal + 1), WAIT);
+      await waitFor(
+        () => expect(content.queryByText("Acme Robotics billing")).toBeNull(),
+        WAIT,
+      );
+      await openAndCancel("Unlink the billing account?");
+
+      failUsage = undefined;
+      const beforeRecovery = calls.usage;
+      await tabReturn();
+      await waitFor(() => expect(calls.usage).toBe(beforeRecovery + 1), WAIT);
+      await content.findByText("Acme Robotics billing", undefined, WAIT);
+      await waitFor(
+        () =>
+          expect(
+            content.queryByRole("button", { name: "Try again" }),
+          ).toBeNull(),
+        WAIT,
+      );
+      await openAndCancel("Unlink Acme Robotics billing?");
+      expect(calls.unlink).toBe(0);
+    },
+    4 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
   test("an admin sees usage when status omits the account ID", async () => {
     const transport = createMockTransport({ userId: ADMIN });
     const client = createClient(BillingService, transport);
