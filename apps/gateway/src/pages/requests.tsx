@@ -161,6 +161,10 @@ export function RequestsPage({
   const [statusFilter, setStatusFilter] = useState<
     "all" | "failed" | "unsettled" | "cached"
   >("all");
+  const [reconciled, setReconciled] = useState<{
+    data: unknown;
+    byId: Map<string, Values>;
+  }>(() => ({ data, byId: new Map() }));
   const requestedId = initialOptions?.requestId;
   const {
     selectedId,
@@ -206,14 +210,29 @@ export function RequestsPage({
 
   const rows = asArray<Values>(data);
   // A trace fetched after the current list snapshot can report a newer outcome
-  // for the same request. Reconcile that row so the table and status filters
-  // agree with the trace; an older trace never overrides a refreshed list.
+  // for the same request. Keep those outcomes for the list snapshot so a
+  // selection change does not discard them, and drop them on a list refresh;
+  // an older trace never overrides a refreshed list.
   const traceId = trace ? String(trace.ID ?? "") : "";
+  const newerTrace =
+    trace && traceId && traceDetail?.data === data ? trace : null;
+  if (newerTrace && traceId) {
+    if (reconciled.data !== data) {
+      setReconciled({ data, byId: new Map([[traceId, newerTrace]]) });
+    } else if (reconciled.byId.get(traceId) !== newerTrace) {
+      const byId = new Map(reconciled.byId);
+      byId.set(traceId, newerTrace);
+      setReconciled({ data, byId });
+    }
+  }
+
+  const reconciledById = reconciled.data === data ? reconciled.byId : null;
   const displayRows =
-    trace && traceId && traceDetail?.data === data
-      ? rows.map((row) =>
-          String(row.ID ?? "") === traceId ? { ...row, ...trace } : row,
-        )
+    reconciledById && reconciledById.size > 0
+      ? rows.map((row) => {
+          const newer = reconciledById.get(String(row.ID ?? ""));
+          return newer ? { ...row, ...newer } : row;
+        })
       : rows;
   const canUse = canOperate("playground", permissions);
 

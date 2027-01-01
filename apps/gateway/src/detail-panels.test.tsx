@@ -304,6 +304,66 @@ test("a newer trace updates the request row and status filters", async () => {
   expect(selectedRow()).toContain("req-1");
 });
 
+test("a reconciled trace outcome stays when another request is selected", async () => {
+  const running = request("req-a", {
+    Status: "running",
+    DurationMS: 0,
+    Unsettled: false,
+    ReconciliationEligible: false,
+    Attempts: [],
+  });
+  const failed = request("req-a", {
+    Status: "503",
+    DurationMS: 80,
+    Unsettled: false,
+    ReconciliationEligible: false,
+    Attempts: [
+      {
+        Provider: "provider-req-a",
+        Model: "m",
+        Status: 503,
+        DurationMS: 80,
+      },
+    ],
+  });
+  const ok = request("req-b", {
+    Unsettled: false,
+    ReconciliationEligible: false,
+  });
+  const calls = mockGateway({
+    "request.list": () => [running, ok],
+    "request.get": (input) => (String(input.ID) === "req-a" ? failed : ok),
+  });
+  await open("requests");
+
+  select("req-a");
+  await screen.findByText("Request trace · req-a");
+  const rowA = () =>
+    screen.getByRole("button", { name: "Inspect req-a" }).closest("tr")!;
+  expect(within(rowA()).getByText("503")).toBeTruthy();
+  expect(within(rowA()).getByText("80 ms")).toBeTruthy();
+
+  select("req-b");
+  await screen.findByText("Request trace · req-b");
+  expect(within(rowA()).getByText("503")).toBeTruthy();
+  expect(within(rowA()).getByText("80 ms")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+  expect(selectedRow()).toContain("req-a");
+  expect(panel().textContent).toContain("Request trace · req-a");
+  expect(within(rowA()).getByText("503")).toBeTruthy();
+  expect(within(rowA()).getByText("80 ms")).toBeTruthy();
+  expect(screen.queryByText("No matching requests")).toBeNull();
+  expect(
+    calls.filter(
+      (call) => call.action === "request.get" && call.input.ID === "req-a",
+    ),
+  ).toHaveLength(1);
+  expect(calls.filter((call) => call.action === "request.list")).toHaveLength(
+    1,
+  );
+});
+
 test("selecting a request brings its inspector into view on a compact screen", async () => {
   const rows = [request("req-a"), request("req-b")];
   mockGateway({

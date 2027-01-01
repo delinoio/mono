@@ -3,4 +3,4 @@
 "delino-gateway": patch
 ---
 
-Update a Gateway Request log row and the status filters with the newer status, duration and attempts from its loaded request trace.
+Keep a Gateway Request log row and the status filters updated with the newer status, duration and attempts from a loaded request trace, also after selecting another request, until the list refreshes.
