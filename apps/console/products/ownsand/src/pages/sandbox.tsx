@@ -37,6 +37,7 @@ import {
   useState,
 } from "react";
 import {
+  cancelUncachedSandboxLists,
   invalidateServices,
   POLL_INTERVAL_MS,
   sandboxEnded,
@@ -67,8 +68,10 @@ import {
   maxTtlText,
 } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
-import { useReconcileRemovedDevice } from "../devices.ts";
-import { cancelUncachedList } from "../pagination.ts";
+import {
+  cancelUncachedDeviceList,
+  useReconcileRemovedDevice,
+} from "../devices.ts";
 import {
   Link,
   mountedPath,
@@ -76,7 +79,10 @@ import {
   routePath,
   useRouter,
 } from "../router.tsx";
-import { LIST_SURFACES, snapshotListOptions } from "../snapshot-lists.ts";
+import {
+  ALL_SNAPSHOT_LISTS,
+  cancelUncachedSnapshotLists,
+} from "../snapshot-lists.ts";
 import { enumText, type MessageKey } from "../text.ts";
 import { LabelList, resourcesText } from "./sandboxes.tsx";
 
@@ -214,21 +220,49 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   );
   const refresh = () =>
     invalidateServices(queryClient, SandboxService, SnapshotService);
+  const cancelSandboxLists = (submittedOrganizationId: string) =>
+    cancelUncachedSandboxLists(queryClient, transport, submittedOrganizationId);
+  const invalidateSandboxLists = () =>
+    queryClient.invalidateQueries({
+      queryKey: createConnectQueryKey({
+        schema: SandboxService.method.listSandboxes,
+        cardinality: undefined,
+      }),
+    });
   const pause = useMutation(SandboxService.method.pauseSandbox, {
     mutationKey: pauseKey,
-    onSuccess: refresh,
+    onSuccess: (_, { organizationId: submittedOrganizationId }) =>
+      submittedOrganizationId === undefined
+        ? refresh()
+        : cancelSandboxLists(submittedOrganizationId).then(refresh),
   });
   const resume = useMutation(SandboxService.method.resumeSandbox, {
     mutationKey: resumeKey,
-    onSuccess: refresh,
+    onSuccess: (_, { organizationId: submittedOrganizationId }) =>
+      submittedOrganizationId === undefined
+        ? refresh()
+        : cancelSandboxLists(submittedOrganizationId).then(refresh),
   });
   // Deleting a sandbox frees its allocation on the device. DeleteSandbox
   // can return while the sandbox is still `DELETING`, so the effect below
   // invalidates the device queries again once the polled state settles.
   const remove = useMutation(SandboxService.method.deleteSandbox, {
-    onSuccess: () => {
-      void invalidateServices(queryClient, DeviceService);
-      return refresh();
+    onSuccess: (_, { organizationId: submittedOrganizationId }) => {
+      const cancel =
+        submittedOrganizationId === undefined
+          ? Promise.resolve()
+          : Promise.all([
+              cancelSandboxLists(submittedOrganizationId),
+              cancelUncachedDeviceList(
+                queryClient,
+                transport,
+                submittedOrganizationId,
+              ),
+            ]);
+      return cancel.then(() => {
+        void invalidateServices(queryClient, DeviceService);
+        return refresh();
+      });
     },
   });
   const snapshot = useMutation(SnapshotService.method.createSnapshot, {
@@ -240,14 +274,11 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     // Cached lists keep their pages.
     onSuccess: (_, { organizationId: submittedOrganizationId }) => {
       if (submittedOrganizationId === undefined) return refresh();
-      return Promise.all(
-        LIST_SURFACES.map((surface) =>
-          cancelUncachedList(
-            queryClient,
-            snapshotListOptions(transport, submittedOrganizationId, surface)
-              .queryKey,
-          ),
-        ),
+      return cancelUncachedSnapshotLists(
+        queryClient,
+        transport,
+        submittedOrganizationId,
+        ALL_SNAPSHOT_LISTS,
       ).then(refresh);
     },
   });
@@ -275,9 +306,13 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
       sandboxSettling(before) &&
       !sandboxSettling(polledSandbox)
     ) {
-      void invalidateServices(queryClient, DeviceService);
+      void cancelUncachedDeviceList(
+        queryClient,
+        transport,
+        organizationId,
+      ).then(() => invalidateServices(queryClient, DeviceService));
     }
-  }, [polledSandbox, queryClient]);
+  }, [organizationId, polledSandbox, queryClient, transport]);
 
   // A cached detail read stays fresh for the console's stale time. When a
   // newer sandbox list read already reports a pending deletion, adopt that
@@ -364,12 +399,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     const current = await readSandboxFresh();
     if (current !== undefined && current.state !== s.state) {
       // The sandbox lists show the stale state until they are read again.
-      void queryClient.invalidateQueries({
-        queryKey: createConnectQueryKey({
-          schema: SandboxService.method.listSandboxes,
-          cardinality: undefined,
-        }),
-      });
+      void cancelSandboxLists(organizationId).then(invalidateSandboxLists);
     }
   }
   const act = async <T,>(
@@ -455,16 +485,19 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
         // the user returns to within it, showing the sandbox as running. The
         // detail of this sandbox was just read above, so it stays cached
         // instead of being read a second time.
-        void invalidateServices(queryClient, SnapshotService);
-        void queryClient.invalidateQueries({
-          queryKey: createConnectQueryKey({
-            schema: SandboxService.method.listSandboxes,
-            cardinality: undefined,
-          }),
+        void Promise.all([
+          cancelSandboxLists(organizationId),
+          ...(ended
+            ? [cancelUncachedDeviceList(queryClient, transport, organizationId)]
+            : []),
+        ]).then(() => {
+          void invalidateServices(queryClient, SnapshotService);
+          void invalidateSandboxLists();
+          // A pending delete has not freed the device allocation yet; the
+          // effect above refreshes the device queries once the polled state
+          // settles.
+          if (ended) void invalidateServices(queryClient, DeviceService);
         });
-        // A pending delete has not freed the device allocation yet; the effect
-        // above refreshes the device queries once the polled state settles.
-        if (ended) void invalidateServices(queryClient, DeviceService);
         return;
       }
       throw error;

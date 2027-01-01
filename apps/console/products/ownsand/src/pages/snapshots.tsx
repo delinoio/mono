@@ -52,15 +52,14 @@ import {
   MAX_DISPLAY_NAME_BYTES,
 } from "../forms.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
-import { type FollowedPages, cancelUncachedList } from "../pagination.ts";
+import { type FollowedPages } from "../pagination.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 import {
-  LIST_SURFACES,
   applyConfirmedSnapshotExport,
   cacheRulesOutSnapshotDeletion,
   cacheRulesOutTemplateSource,
-  snapshotListOptions,
-  templateListOptions,
+  cancelUncachedSnapshotLists,
+  type SnapshotListKind,
   useSnapshots,
   useTemplates,
 } from "../snapshot-lists.ts";
@@ -139,21 +138,17 @@ export function SnapshotsPage() {
   // those uncached reads first. Cached lists keep their pages.
   const refreshAfterWrite = (
     submittedOrganizationId: string | undefined,
-    lists: "snapshots" | "templates",
+    lists: SnapshotListKind,
   ) => {
     if (submittedOrganizationId === undefined) {
       refresh();
       return;
     }
-    const listOptions =
-      lists === "snapshots" ? snapshotListOptions : templateListOptions;
-    void Promise.all(
-      LIST_SURFACES.map((surface) =>
-        cancelUncachedList(
-          queryClient,
-          listOptions(transport, submittedOrganizationId, surface).queryKey,
-        ),
-      ),
+    void cancelUncachedSnapshotLists(
+      queryClient,
+      transport,
+      submittedOrganizationId,
+      [lists],
     ).then(refresh);
   };
   const snapshots = useSnapshots(organizationId, "management");

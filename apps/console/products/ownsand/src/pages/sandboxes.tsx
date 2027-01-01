@@ -46,7 +46,7 @@ import {
   isTerminalError,
   shortIdText,
 } from "../components/ui.tsx";
-import { useDevices } from "../devices.ts";
+import { cancelUncachedDeviceList, useDevices } from "../devices.ts";
 import {
   deviceSelectLabels,
   formatMib,
@@ -215,8 +215,21 @@ export function SandboxesPage() {
       }
     }
     previousDeleting.current.ids = deleting;
-    if (settled) void invalidateServices(queryClient, DeviceService);
-  }, [listData, listKey, listSucceeded, queryClient]);
+    if (settled) {
+      void cancelUncachedDeviceList(
+        queryClient,
+        transport,
+        organizationId,
+      ).then(() => invalidateServices(queryClient, DeviceService));
+    }
+  }, [
+    listData,
+    listKey,
+    listSucceeded,
+    organizationId,
+    queryClient,
+    transport,
+  ]);
 
   const pendingNextPages = useRef(new Set<string>());
   // A continuation response can repeat rows from an earlier page, for example

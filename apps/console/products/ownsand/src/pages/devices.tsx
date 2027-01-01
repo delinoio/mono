@@ -28,7 +28,7 @@ import {
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { type FormEvent, useRef, useState } from "react";
-import { invalidateServices } from "../api.ts";
+import { cancelUncachedSandboxLists, invalidateServices } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
@@ -48,11 +48,10 @@ import {
 } from "../components/ui.tsx";
 import {
   applyConfirmedDeviceRemoval,
-  deviceListOptions,
+  cancelUncachedDeviceList,
   useDevices,
   useReconcileRemovedDevice,
 } from "../devices.ts";
-import { cancelUncachedList } from "../pagination.ts";
 import {
   deviceAllocatedVcpu,
   deviceSelectLabels,
@@ -74,6 +73,10 @@ import {
 import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
+import {
+  ALL_SNAPSHOT_LISTS,
+  cancelUncachedSnapshotLists,
+} from "../snapshot-lists.ts";
 import { enumText, type Text } from "../text.ts";
 
 function vcpuSummary(d: Device, text: Text): string {
@@ -551,14 +554,29 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
         refresh();
         return;
       }
-      // Invalidation reuses a pending fetch that has no cached data, so the
-      // first device list read that started before the removal could still
-      // cache the removed device. Cancel only that uncached read of the
-      // submitted organization first. A cached list keeps its pages.
-      void cancelUncachedList(
-        queryClient,
-        deviceListOptions(transport, submittedOrganizationId).queryKey,
-      ).then(refresh);
+      // Invalidation reuses a pending fetch that has no cached data, so list
+      // reads that started before the removal could still cache the removed
+      // device, its ended sandboxes and its deleted local snapshots and
+      // templates. Cancel those uncached reads of the submitted organization
+      // first. Cached lists keep their pages.
+      void Promise.all([
+        cancelUncachedDeviceList(
+          queryClient,
+          transport,
+          submittedOrganizationId,
+        ),
+        cancelUncachedSandboxLists(
+          queryClient,
+          transport,
+          submittedOrganizationId,
+        ),
+        cancelUncachedSnapshotLists(
+          queryClient,
+          transport,
+          submittedOrganizationId,
+          ALL_SNAPSHOT_LISTS,
+        ),
+      ]).then(refresh);
     },
   });
   // The fields the user has edited and not saved yet. A field that is absent
