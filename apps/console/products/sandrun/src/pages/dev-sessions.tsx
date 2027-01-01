@@ -107,6 +107,20 @@ function devSessionsById(
 }
 
 /**
+ * Renders a dev session label with its exact spaces before the shortened ID.
+ * Labels can differ only by leading, trailing or repeated spaces, so the label
+ * must keep them as written.
+ */
+function DevSessionLabel({ label }: { label: string }) {
+  if (label === "") return null;
+  return (
+    <>
+      <span className="dev-session-label">{label}</span>{" "}
+    </>
+  );
+}
+
+/**
  * Route `dev-sessions`: dev session metadata of the organization. The owner of
  * a session can pause and resume it. The route shows no command, output or file
  * content and runs no command; commands and
@@ -407,7 +421,7 @@ export function DevSessionsPage() {
                   <li key={s.devSessionId} className="data-card">
                     <div className="data-card-head">
                       <span className="data-card-title">
-                        {s.label !== "" ? `${s.label} ` : null}
+                        <DevSessionLabel label={s.label} />
                         <ShortId id={s.devSessionId} />
                       </span>
                       <span className="data-card-status">
@@ -523,7 +537,7 @@ export function DevSessionsPage() {
                     return (
                       <tr key={s.devSessionId}>
                         <td>
-                          {s.label !== "" ? `${s.label} ` : null}
+                          <DevSessionLabel label={s.label} />
                           <ShortId id={s.devSessionId} />
                         </td>
                         <td>
