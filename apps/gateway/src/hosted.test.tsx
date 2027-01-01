@@ -463,6 +463,33 @@ test("virtual key rotation submits with the destructive action treatment and kee
   expect(overlap.value).toBe("60");
 });
 
+test("virtual key inspector version revocation actions name their version IDs", async () => {
+  permit([...actions, "key.revoke"]);
+  results["key.list"] = [
+    {
+      ID: "key-1",
+      Name: "primary",
+      Owner: "alice",
+      Versions: [
+        { ID: "v1", RevokedAt: new Date(Date.now() + 60_000).toISOString() },
+        { ID: "v2" },
+      ],
+    },
+  ];
+  open("#!/virtual-keys");
+  const row = await screen.findByRole("row", { name: /primary/ });
+  fireEvent.click(
+    within(row).getByRole("button", { name: "Inspect primary (key-1)" }),
+  );
+
+  const inspector = within(screen.getByRole("dialog"));
+  expect(
+    inspector
+      .getAllByRole("button", { name: /^Revoke version / })
+      .map((action) => action.getAttribute("aria-label")),
+  ).toEqual(["Revoke version v1", "Revoke version v2"]);
+});
+
 test("navigation and routes contain only the pages that the host offers", async () => {
   open("#!/health");
   await screen.findByText("https://api.example/v1");

@@ -1893,6 +1893,100 @@ test("reuses a delivery ID when retrying a lost start response", async () => {
 });
 
 test.each([
+  ["wide", false],
+  ["compact", true],
+])(
+  "keeps an unresolved start request ID and pending lock across workflow switches on a %s viewport",
+  async (_, compact) => {
+    if (compact) stubMatchMedia((query) => query.includes("max-width: 900px"));
+    const ids: string[] = [];
+    let started = false;
+    let hold = false;
+    let fail = true;
+    let release: (() => void) | undefined;
+    const client = mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({
+        workflows: [
+          savedWorkflow("one", "First"),
+          savedWorkflow("two", "Second"),
+        ],
+      }),
+      listRuns: () => ({
+        runs: started ? [{ runId: "run", status: Status.SUCCEEDED }] : [],
+      }),
+      getRun: ({ runId }) => ({
+        run: { runId, status: Status.SUCCEEDED, outputJson: '"Done"' },
+      }),
+      startRun: async ({ requestId }) => {
+        ids.push(requestId);
+        if (hold) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          started = true;
+          return { run: { runId: "run", status: Status.SUCCEEDED } };
+        }
+        if (fail) throw new ConnectError("start failed", Code.Internal);
+        started = true;
+        return { run: { runId: "run", status: Status.SUCCEEDED } };
+      },
+    });
+    await screen.findByRole("heading", { name: "First" });
+    await screen.findByText(messages.noRuns);
+    const startButton = () =>
+      screen.getByRole("button", {
+        name: messages.start,
+      }) as HTMLButtonElement;
+    const selectWorkflow = async (name: RegExp, heading: string) => {
+      fireEvent.click(screen.getByRole("button", { name }));
+      await screen.findByRole("heading", { name: heading });
+    };
+    const settled = async (count: number) => {
+      await waitFor(() => expect(ids).toHaveLength(count));
+      await waitFor(() => expect(client.isMutating()).toBe(0));
+    };
+
+    fireEvent.click(startButton());
+    await settled(1);
+    await screen.findByText(/start failed/);
+    fireEvent.click(startButton());
+    await settled(2);
+    expect(ids[1]).toBe(ids[0]);
+
+    await selectWorkflow(/^Second/, "Second");
+    await selectWorkflow(/^First/, "First");
+    fireEvent.click(startButton());
+    await settled(3);
+    expect(ids[2]).toBe(ids[0]);
+    await screen.findByText(/start failed/);
+
+    hold = true;
+    fireEvent.click(startButton());
+    await waitFor(() => expect(ids).toHaveLength(4));
+    await waitFor(() => expect(release).toBeDefined());
+    expect(ids[3]).toBe(ids[0]);
+    expect(startButton().disabled).toBe(true);
+
+    await selectWorkflow(/^Second/, "Second");
+    await selectWorkflow(/^First/, "First");
+    await waitFor(() => expect(startButton().disabled).toBe(true));
+    expect(
+      (screen.getByLabelText(messages.runInput) as HTMLInputElement).disabled,
+    ).toBe(true);
+    fireEvent.submit(startButton().closest("form")!);
+    expect(ids).toHaveLength(4);
+
+    fail = false;
+    await act(async () => release?.());
+    await screen.findByText('"Done"');
+    await waitFor(() => expect(startButton().disabled).toBe(false));
+    fireEvent.click(startButton());
+    await waitFor(() => expect(ids).toHaveLength(5));
+    expect(ids[4]).not.toBe(ids[0]);
+  },
+);
+
+test.each([
   ["held", false],
   ["completed", true],
 ] as const)(
@@ -2469,6 +2563,115 @@ test("keeps pending cancellation locked after switching to another run and back"
     ).disabled,
   ).toBe(false);
   fireEvent.click(within(dialog).getByRole("button", { name: messages.close }));
+});
+
+test("restores focus after Escape and a rejected cancellation of a waiting run", async () => {
+  const actions: InterveneRequest[] = [];
+  let rejectCancel: ((error: unknown) => void) | undefined;
+  mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+    listRuns: () => ({ runs: [{ runId: "run", status: Status.WAITING }] }),
+    getRun: () => ({
+      run: {
+        organizationId: "org",
+        runId: "run",
+        status: Status.WAITING,
+      },
+    }),
+    intervene: async (request) => {
+      actions.push(request);
+      await new Promise<void>((_, reject) => {
+        rejectCancel = reject;
+      });
+      return {};
+    },
+  });
+  const trigger = await screen.findByRole("button", { name: messages.cancel });
+  trigger.focus();
+  fireEvent.click(trigger);
+
+  const dialog = await screen.findByRole("alertdialog", {
+    name: messages.cancel,
+  });
+  const close = within(dialog).getByRole("button", { name: messages.close });
+  await waitFor(() => expect(document.activeElement).toBe(close));
+  await act(async () => {
+    fireEvent.keyDown(close, { key: "Escape" });
+  });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+
+  trigger.focus();
+  fireEvent.click(trigger);
+  const reopened = await screen.findByRole("alertdialog", {
+    name: messages.cancel,
+  });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(reopened).getByRole("button", { name: messages.close }),
+    ),
+  );
+  const confirm = within(reopened).getByRole("button", {
+    name: messages.cancel,
+  }) as HTMLButtonElement;
+  confirm.focus();
+  expect(document.activeElement).toBe(confirm);
+  await act(async () => {
+    fireEvent.keyDown(confirm, { key: "Enter" });
+    fireEvent.click(confirm);
+  });
+  await waitFor(() => expect(actions).toHaveLength(1));
+  await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(true));
+
+  await act(async () => {
+    rejectCancel?.(new ConnectError("cancel failed", Code.Internal));
+  });
+  const error = await screen.findByRole("alert");
+  expect(error.textContent).toContain("cancel failed");
+  const errorArea = error.closest("div[tabindex='-1']");
+  expect(errorArea).not.toBeNull();
+  expect(document.activeElement).toBe(errorArea);
+  await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
+});
+
+test("moves focus to the updated timeline when the cancel prompt becomes obsolete", async () => {
+  let completed = false;
+  const client = mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+    listRuns: () => ({
+      runs: [
+        {
+          runId: "run",
+          status: completed ? Status.SUCCEEDED : Status.WAITING,
+        },
+      ],
+    }),
+    getRun: () => ({
+      run: {
+        organizationId: "org",
+        runId: "run",
+        status: completed ? Status.SUCCEEDED : Status.WAITING,
+      },
+    }),
+  });
+  const trigger = await screen.findByRole("button", { name: messages.cancel });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const dialog = await screen.findByRole("alertdialog", {
+    name: messages.cancel,
+  });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(dialog).getByRole("button", { name: messages.close }),
+    ),
+  );
+
+  completed = true;
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(screen.queryByRole("button", { name: messages.cancel })).toBeNull();
+  const timeline = screen.getByRole("region", { name: messages.timeline });
+  await waitFor(() => expect(document.activeElement).toBe(timeline));
 });
 
 test("names retry controls for each repeated paused step", async () => {

@@ -433,10 +433,36 @@ function RowInspector({
   permissions: string[];
   onOpen: (view: DialogView) => void;
 }) {
+  const root = useRef<HTMLDivElement>(null);
+  const focusedControl = useRef<HTMLElement | null>(null);
   const keys = page === "Virtual keys" ? (virtualKeys ?? [row]) : [];
   const byId = virtualKeysById(keys);
   const key = byId.get(String(row.ID ?? ""));
   const keyTime = useVirtualKeyClock(keys);
+  useLayoutEffect(() => {
+    const rootNode = root.current;
+    const previous = focusedControl.current;
+    if (!rootNode || !previous || previous.isConnected) return;
+    focusedControl.current = null;
+    const dialog = rootNode.closest("dialog");
+    if (!dialog?.open) return;
+    const active = document.activeElement;
+    // Focus may have moved to a surviving control outside the inspector, such
+    // as the dialog close button, before the tracked control disappeared.
+    if (
+      active instanceof HTMLElement &&
+      active !== dialog &&
+      dialog.contains(active)
+    )
+      return;
+    // The focused control disappeared after a deadline or refresh. Keep focus
+    // inside the open dialog instead of letting it fall to the document body.
+    const target =
+      rootNode.querySelector<HTMLElement>(
+        "button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary",
+      ) ?? dialog.querySelector<HTMLElement>("button");
+    target?.focus();
+  });
   const activePrimary =
     key &&
     !key.ParentID &&
@@ -450,7 +476,14 @@ function RowInspector({
     page === "Virtual keys" ? asArray<Values>(safe.Versions) : [];
 
   return (
-    <div className="section-stack">
+    <div
+      ref={root}
+      className="section-stack"
+      onFocusCapture={(event) => {
+        if (event.target instanceof HTMLElement)
+          focusedControl.current = event.target;
+      }}
+    >
       {page === "Virtual keys" && (
         <div className="row">
           {keyActions
@@ -511,6 +544,7 @@ function RowInspector({
                       <button
                         type="button"
                         className="danger-subtle small"
+                        aria-label={`${t("dialog.revokeVersion")} ${verId}`}
                         onClick={() =>
                           onOpen({
                             action: "key.revoke",
