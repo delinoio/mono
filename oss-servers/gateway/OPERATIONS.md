@@ -352,6 +352,12 @@ The matrix lists recognized paths. Use only verified upstream combinations. Deli
 
 Files and video bytes stay with the provider. Keep the authorized workspace, key and upstream account available for later access. Expiry or deletion ends access. The gateway cannot restore originals. Listings filter one provider page at a time.
 
+### Gemini streaming
+
+For a native Gemini call, omit the response format or set `alt` or `$alt` to `json`, `json;enum-encoding=int` or `sse`. Other values return `invalid_request` before dispatch.
+
+When `:streamGenerateContent` returns a complete JSON array with a final finish or block reason and no error element, the gateway uses the last `usageMetadata` report once. If a priced stream returns without usable usage, the gateway releases the concurrency slot and keeps the reservation. Find the `Unsettled` request in `request.get` and reconcile its usage with `usage.reconcile`.
+
 ### Service tiers
 
 The gateway accepts an omitted or `null` `service_tier` on `/v1/chat/completions`, `/v1/responses` and `/v1/messages`. Chat Completions and Responses also accept `auto`, `default`, `flex` and `on_demand`. Messages also accepts `auto` and `standard_only`. The gateway forwards accepted values unchanged.

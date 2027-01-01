@@ -162,7 +162,15 @@ func Parse(r *http.Request, body []byte) (Request, error) {
 	values.Del("key")
 	for name, v := range values {
 		switch name {
-		case "model", "alt", "prettyPrint", "after", "before", "limit", "order", "purpose", "starting_after", "stream", "include[]", "include", "variant", "index", "$alt", "output":
+		case "model", "prettyPrint", "after", "before", "limit", "order", "purpose", "starting_after", "stream", "include[]", "include", "variant", "index", "output":
+		case "alt", "$alt":
+			if gemini.MatchString(q.Path) {
+				switch v[0] {
+				case "json", "json;enum-encoding=int", "sse":
+				default:
+					return Request{}, ErrInvalid
+				}
+			}
 		case "beta":
 			// Anthropic SDKs mark beta calls of the Messages API with this
 			// parameter. Claude Code sends it on every call.

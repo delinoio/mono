@@ -105,8 +105,15 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	// A successful priced background stream without an attributable final
 	// report still holds its reservation for reconciliation by request ID.
 	unattributedResponse := responseID == id && billable && !price.Free
+	geminiStream := strings.HasSuffix(retention.Path, ":streamGenerateContent")
+	events := eventStream(result.Header)
 	if billable && batch == "" && usageMode != resources.UsageNone {
-		u, parsed = metering.Parse(result.Body)
+		switch {
+		case result.GeminiArrayUsage != nil:
+			u, parsed = *result.GeminiArrayUsage, true
+		case !geminiStream || events || price.Free:
+			u, parsed = metering.Parse(result.Body)
+		}
 		if !uncertain {
 			switch {
 			case deferred:
@@ -143,7 +150,7 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 		if !parsed {
 			u = quote.Usage
 			rec.Estimated = true
-			// A completed event stream without a usage summary has no
+			// A completed inference stream without a usage summary has no
 			// metering evidence, for example a chat completion whose client
 			// did not set stream_options.include_usage. The provider can
 			// have generated far more than the estimate, so keep the hold
@@ -152,7 +159,7 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 			// The relay does not extract usage from Realtime frames. A
 			// batch response without an ID also leaves its charge unknown.
 			realtime := retention.Path == "/v1/realtime" && result.Status == http.StatusSwitchingProtocols
-			if !uncertain && !price.Free && (realtime || eventStream(result.Header) || resource.CreatesBatch()) {
+			if !uncertain && !price.Free && (realtime || events || geminiStream || resource.CreatesBatch()) {
 				u.Incomplete = true
 				slog.Warn("usage missing from completed response", "request_id", id, "provider", c.Provider, "model", c.Model)
 			}

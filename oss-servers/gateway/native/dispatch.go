@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/delinoio/mono/oss-servers/gateway/metering"
 )
 
 // A Step is one ordered Mock attempt. Chunks contain raw SSE events.
@@ -84,6 +86,9 @@ type Result struct {
 	First  time.Duration
 	Body   []byte
 	Header http.Header
+	// GeminiArrayUsage is the completed JSON array's reported usage, when
+	// available. Body still carries the response delivered to the client.
+	GeminiArrayUsage *metering.Usage
 }
 
 func Error(w http.ResponseWriter, r *http.Request, status int, code, requestID string, retryable bool) {
@@ -327,6 +332,11 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		}
 		reset(0)
 		res.First = elapsed()
+		if t.Mock == nil && strings.HasSuffix(q.Operation, ":streamGenerateContent") {
+			if usage, ok := metering.ParseGeminiArray(body); ok {
+				res.GeminiArrayUsage = &usage
+			}
+		}
 		if t.Filter != nil {
 			body, err = t.Filter(body)
 			if err != nil {
