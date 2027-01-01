@@ -37,6 +37,11 @@ const catalogs: Record<Language, Record<string, string>> = {
   "pt-BR": ptBR,
 };
 
+const desktopChrome = (platform: string, override = "") =>
+  `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36${override ? ` ${override}` : ""}`;
+const androidChrome = (override = "") =>
+  `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36${override ? ` ${override}` : ""}`;
+
 const sessions = [
   {
     uid: "unknown-mobile",
@@ -47,14 +52,58 @@ const sessions = [
     userAgent: "Mozilla/5.0 (X11; Linux x86_64)",
   },
   {
-    uid: "chrome-android",
-    userAgent:
-      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    uid: "chrome-linux",
+    userAgent: desktopChrome("X11; Linux x86_64"),
   },
   {
-    uid: "chrome-linux",
-    userAgent:
-      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    uid: "opera-linux",
+    userAgent: desktopChrome("X11; Linux x86_64", "OPR/114.0.0.0"),
+  },
+  {
+    uid: "edge-linux",
+    userAgent: desktopChrome("X11; Linux x86_64", "Edg/131.0.0.0"),
+  },
+  {
+    uid: "chrome-windows",
+    userAgent: desktopChrome("Windows NT 10.0; Win64; x64"),
+  },
+  {
+    uid: "opera-windows",
+    userAgent: desktopChrome("Windows NT 10.0; Win64; x64", "OPR/114.0.0.0"),
+  },
+  {
+    uid: "edge-windows",
+    userAgent: desktopChrome("Windows NT 10.0; Win64; x64", "Edg/131.0.0.0"),
+  },
+  {
+    uid: "chrome-macos",
+    userAgent: desktopChrome("Macintosh; Intel Mac OS X 10_15_7"),
+  },
+  {
+    uid: "opera-macos",
+    userAgent: desktopChrome(
+      "Macintosh; Intel Mac OS X 10_15_7",
+      "OPR/114.0.0.0",
+    ),
+  },
+  {
+    uid: "edge-macos",
+    userAgent: desktopChrome(
+      "Macintosh; Intel Mac OS X 10_15_7",
+      "Edg/131.0.0.0",
+    ),
+  },
+  {
+    uid: "chrome-android",
+    userAgent: androidChrome(),
+  },
+  {
+    uid: "opera-android",
+    userAgent: androidChrome("OPR/85.0.0.0"),
+  },
+  {
+    uid: "edge-android",
+    userAgent: androidChrome("EdgA/131.0.0.0"),
   },
   {
     uid: "firefox-windows",
@@ -138,8 +187,18 @@ test.each(languages)(
     const labels = [
       on(catalog["account.sessions.mobileBrowser"], "Android"),
       on(catalog["account.sessions.webBrowser"], "Linux"),
-      on("Chrome", "Android"),
       on("Chrome", "Linux"),
+      on("Opera", "Linux"),
+      on("Edge", "Linux"),
+      on("Chrome", "Windows"),
+      on("Opera", "Windows"),
+      on("Edge", "Windows"),
+      on("Chrome", "macOS"),
+      on("Opera", "macOS"),
+      on("Edge", "macOS"),
+      on("Chrome", "Android"),
+      on("Opera", "Android"),
+      on("Edge", "Android"),
       on("Firefox", "Windows"),
     ];
     expect(within(list).getAllByRole("listitem")).toHaveLength(labels.length);
@@ -153,7 +212,10 @@ test.each(languages)(
     fireEvent.click(signOutButtons[signOutButtons.length - 1]);
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog.textContent).toContain(
-      catalog["account.sessions.revokeTitle"].replace("{device}", labels[4]),
+      catalog["account.sessions.revokeTitle"].replace(
+        "{device}",
+        labels[labels.length - 1],
+      ),
     );
   },
 );

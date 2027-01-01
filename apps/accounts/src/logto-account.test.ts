@@ -233,6 +233,27 @@ describe("createLogtoAccountClient", () => {
     `Mozilla/5.0 (${device}; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ${tokens} Mobile/15E148 Safari/604.1`;
   const androidAgent = (tokens: string) =>
     `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) ${tokens} Mobile Safari/537.36`;
+  const desktopAgent = (platform: string, override = "") =>
+    `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36${override ? ` ${override}` : ""}`;
+
+  async function getDecodedSessions(userAgent: string) {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const body = String(input).endsWith("/api/my-account/sessions")
+        ? {
+            sessions: [{ lastSubmission: { signInContext: { userAgent } } }],
+          }
+        : { grants: [] };
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    const client = createLogtoAccountClient(
+      "https://auth.delino.test",
+      async () => "account-token",
+    );
+    return (await client.getSessions()).sessions;
+  }
 
   test.each([
     {
@@ -299,28 +320,63 @@ describe("createLogtoAccountClient", () => {
   ])(
     "getSessions classifies a mobile session as $browser on $os",
     async ({ browser, os, userAgent }) => {
-      rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-        const body = String(input).endsWith("/api/my-account/sessions")
-          ? {
-              sessions: [{ lastSubmission: { signInContext: { userAgent } } }],
-            }
-          : { grants: [] };
-        return new Response(JSON.stringify(body), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      });
+      const sessions = await getDecodedSessions(userAgent);
 
-      const client = createLogtoAccountClient(
-        "https://auth.delino.test",
-        async () => "account-token",
-      );
-      const result = await client.getSessions();
-
-      expect(result.sessions).toEqual([
+      expect(sessions).toEqual([
         expect.objectContaining({
           device: { browser, os },
           kind: SessionDeviceKind.Mobile,
+        }),
+      ]);
+    },
+  );
+
+  test.each(
+    [
+      {
+        name: "Linux",
+        platform: "X11; Linux x86_64",
+        os: SessionOperatingSystem.Linux,
+      },
+      {
+        name: "Windows",
+        platform: "Windows NT 10.0; Win64; x64",
+        os: SessionOperatingSystem.Windows,
+      },
+      {
+        name: "macOS",
+        platform: "Macintosh; Intel Mac OS X 10_15_7",
+        os: SessionOperatingSystem.MacOS,
+      },
+    ].flatMap(({ name, platform, os }) => [
+      {
+        platform: name,
+        browser: SessionBrowser.Chrome,
+        os,
+        userAgent: desktopAgent(platform),
+      },
+      {
+        platform: name,
+        browser: SessionBrowser.Edge,
+        os,
+        userAgent: desktopAgent(platform, "Edg/131.0.0.0"),
+      },
+      {
+        platform: name,
+        browser: SessionBrowser.Opera,
+        os,
+        userAgent: desktopAgent(platform, "OPR/114.0.0.0"),
+      },
+    ]),
+  )(
+    "getSessions classifies a desktop session on $platform as $browser on $os",
+    async ({ browser, os, userAgent }) => {
+      const sessions = await getDecodedSessions(userAgent);
+
+      expect(sessions).toEqual([
+        expect.objectContaining({
+          device: { browser, os },
+          kind: SessionDeviceKind.Browser,
         }),
       ]);
     },
