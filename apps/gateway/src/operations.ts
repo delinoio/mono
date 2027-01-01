@@ -920,23 +920,264 @@ function isMasked(key: string, item: unknown, oneTime: boolean) {
   );
 }
 
-export function display(value: unknown, oneTime = false) {
-  return JSON.stringify(
+type JsonReplacer = (key: string, value: unknown) => unknown;
+
+const maxSafeInteger = BigInt(Number.MAX_SAFE_INTEGER);
+const minSafeInteger = -maxSafeInteger;
+
+/**
+ * Parses JSON and keeps integers outside the JavaScript safe range as BigInt,
+ * so that a 64-bit value from the gateway reaches the console without rounding.
+ */
+function parseExactJson(text: string): unknown {
+  let at = 0;
+  const invalid = (): never => {
+    throw new SyntaxError("Invalid JSON");
+  };
+  const skipSpace = () => {
+    while (at < text.length) {
+      const char = text[at];
+      if (char === " " || char === "\t" || char === "\n" || char === "\r") at++;
+      else break;
+    }
+  };
+  const parseString = (): string => {
+    if (text[at] !== '"') return invalid();
+    const start = at;
+    at++;
+    while (at < text.length) {
+      const char = text[at];
+      if (char === "\\") {
+        at += 2;
+        continue;
+      }
+      if (char === '"') {
+        at++;
+        return JSON.parse(text.slice(start, at)) as string;
+      }
+      if (char !== undefined && char < " ") invalid();
+      at++;
+    }
+    return invalid();
+  };
+  const numberPattern = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+  const parseNumber = (): number | bigint => {
+    numberPattern.lastIndex = at;
+    const match = numberPattern.exec(text);
+    if (!match) return invalid();
+    at = numberPattern.lastIndex;
+    const token = match[0];
+    if (!token.includes(".") && !token.includes("e") && !token.includes("E")) {
+      const exact = BigInt(token);
+      if (exact > maxSafeInteger || exact < minSafeInteger) return exact;
+    }
+    return Number(token);
+  };
+  const parseArray = (): unknown[] => {
+    at++;
+    skipSpace();
+    const items: unknown[] = [];
+    if (text[at] === "]") {
+      at++;
+      return items;
+    }
+    for (;;) {
+      items.push(parseValue());
+      skipSpace();
+      if (text[at] === ",") {
+        at++;
+        skipSpace();
+        continue;
+      }
+      if (text[at] === "]") {
+        at++;
+        return items;
+      }
+      return invalid();
+    }
+  };
+  const parseObject = (): Record<string, unknown> => {
+    at++;
+    skipSpace();
+    const record: Record<string, unknown> = {};
+    if (text[at] === "}") {
+      at++;
+      return record;
+    }
+    for (;;) {
+      const key = parseString();
+      skipSpace();
+      if (text[at] !== ":") invalid();
+      at++;
+      skipSpace();
+      const item = parseValue();
+      Object.defineProperty(record, key, {
+        value: item,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+      skipSpace();
+      if (text[at] === ",") {
+        at++;
+        skipSpace();
+        continue;
+      }
+      if (text[at] === "}") {
+        at++;
+        return record;
+      }
+      return invalid();
+    }
+  };
+  const parseValue = (): unknown => {
+    skipSpace();
+    const char = text[at];
+    if (char === "{") return parseObject();
+    if (char === "[") return parseArray();
+    if (char === '"') return parseString();
+    if (char === "t" && text.startsWith("true", at)) {
+      at += 4;
+      return true;
+    }
+    if (char === "f" && text.startsWith("false", at)) {
+      at += 5;
+      return false;
+    }
+    if (char === "n" && text.startsWith("null", at)) {
+      at += 4;
+      return null;
+    }
+    return parseNumber();
+  };
+  const value = parseValue();
+  skipSpace();
+  if (at !== text.length) invalid();
+  return value;
+}
+
+/**
+ * Serializes JSON and writes BigInt values as exact integer numbers, so that a
+ * replacement keeps the 64-bit fields of the stored policy unchanged.
+ */
+export function stringifyExactJson(
+  value: unknown,
+  replacer?: JsonReplacer,
+  space?: number,
+): string | undefined {
+  const gap =
+    typeof space === "number" && space > 0
+      ? " ".repeat(Math.min(10, Math.floor(space)))
+      : "";
+  const stack: object[] = [];
+  const serialize = (key: string, holder: object): string | undefined => {
+    let item = (holder as Record<string, unknown>)[key];
+    if (item !== null && item !== undefined) {
+      const json = item as { toJSON?: (key: string) => unknown };
+      if (typeof item === "object" && typeof json.toJSON === "function")
+        item = json.toJSON(key);
+    }
+    if (replacer) item = replacer(key, item);
+    switch (typeof item) {
+      case "bigint":
+        return item.toString();
+      case "number":
+        return Number.isFinite(item) ? String(item) : "null";
+      case "boolean":
+        return item ? "true" : "false";
+      case "string":
+        return JSON.stringify(item);
+      case "undefined":
+      case "function":
+      case "symbol":
+        return undefined;
+      case "object": {
+        if (item === null) return "null";
+        if (stack.includes(item))
+          throw new TypeError("Converting circular structure to JSON");
+        stack.push(item);
+        const stepback = gap ? "\n" + gap.repeat(stack.length - 1) : "";
+        const indent = gap ? "\n" + gap.repeat(stack.length) : "";
+        let text: string;
+        if (Array.isArray(item)) {
+          const parts: string[] = [];
+          for (let i = 0; i < item.length; i++)
+            parts.push(serialize(String(i), item) ?? "null");
+          text =
+            parts.length === 0
+              ? "[]"
+              : `[${indent}${parts.join("," + indent)}${stepback}]`;
+        } else {
+          const parts: string[] = [];
+          const record = item as Record<string, unknown>;
+          for (const name of Object.keys(record)) {
+            const part = serialize(name, record);
+            if (part !== undefined)
+              parts.push(`${JSON.stringify(name)}:${gap ? " " : ""}${part}`);
+          }
+          text =
+            parts.length === 0
+              ? "{}"
+              : `{${indent}${parts.join("," + indent)}${stepback}}`;
+        }
+        stack.pop();
+        return text;
+      }
+    }
+    return undefined;
+  };
+  return serialize("", { "": value });
+}
+
+export function display(value: unknown, oneTime = false): string {
+  return stringifyExactJson(
     value,
     (key, item) => (isMasked(key, item, oneTime) ? secretMask : item),
     2,
-  );
+  ) as string;
 }
 
 // A guard pattern can contain the text that it matches, such as a leaked token,
 // so the Policies page and its result dialogs never render patterns, not even in
 // the raw JSON. This is for display only: requests keep the stored patterns.
 export function maskGuardPatterns<T>(policy: T): T {
-  return JSON.parse(
-    JSON.stringify(policy, (key, item) =>
-      key === "Pattern" ? secretMask : item,
-    ),
-  ) as T;
+  if (Array.isArray(policy)) return policy.map(maskGuardPatterns) as T;
+  if (policy && typeof policy === "object") {
+    const masked: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(policy as Values))
+      Object.defineProperty(masked, key, {
+        value: key === "Pattern" ? secretMask : maskGuardPatterns(item),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    return masked as T;
+  }
+  return policy;
+}
+
+function maskSecrets<T>(value: T, oneTime: boolean): T {
+  if (Array.isArray(value))
+    return value.map((item) => maskSecrets(item, oneTime)) as T;
+  if (value && typeof value === "object") {
+    const masked: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Values))
+      Object.defineProperty(masked, key, {
+        value: isMasked(key, item, oneTime)
+          ? secretMask
+          : maskSecrets(item, oneTime),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    return masked as T;
+  }
+  return value;
+}
+
+/** A copy with masked fields replaced, keeping exact integer types. */
+export function redactValue<T>(value: T): T {
+  return maskSecrets(value, false);
 }
 
 const sessionKey = "delino.gateway.session";
@@ -1063,7 +1304,7 @@ export async function execute<T = unknown>(
       body: JSON.stringify({
         action,
         workspace: session.Workspace || "",
-        inputJson: JSON.stringify(input),
+        inputJson: stringifyExactJson(input) ?? "null",
       }),
       cache: "no-store",
       credentials: headers["X-Delino-Gateway-Console"] ? "same-origin" : "omit",
@@ -1129,5 +1370,9 @@ export async function execute<T = unknown>(
     }
     throw error;
   }
-  return { id, data: JSON.parse(body.resultJson || "null") };
+  const text = body.resultJson || "null";
+  // policy.set replaces the whole record, so preserve 64-bit limits that the
+  // form does not edit instead of rounding them through a JavaScript number.
+  const exact = action === "policy.get" || action === "policy.set";
+  return { id, data: exact ? parseExactJson(text) : JSON.parse(text) };
 }

@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { language, type MessageKey, t } from "./i18n";
-import { display, isSecretKey, secretMask, type Values } from "./operations";
+import {
+  display,
+  isSecretKey,
+  redactValue,
+  secretMask,
+  type Values,
+} from "./operations";
+
+export { redactValue };
 
 const formats = new Map<string, Intl.NumberFormat>();
 
@@ -93,6 +101,13 @@ export function formatDecimal(value: number, digits: number): string {
 }
 
 export function formatCompactTokens(value: unknown): string {
+  if (typeof value === "bigint") {
+    if (value <= 0n) return "—";
+    return numberFormat({
+      notation: "compact",
+      maximumFractionDigits: value >= 1_000_000n ? 1 : 0,
+    }).format(value);
+  }
   if (typeof value !== "number" || Number.isNaN(value) || value <= 0)
     return "—";
   return numberFormat({
@@ -219,7 +234,10 @@ export function formatDuration(ms: unknown): string {
 
 export function formatCell(key: string, value: unknown): string {
   if (value == null || value === "" || isZeroTime(value)) return "—";
-  if (key === "MicroUSD" && typeof value === "number")
+  if (
+    key === "MicroUSD" &&
+    (typeof value === "number" || typeof value === "bigint")
+  )
     return formatMicroUSD(value);
   if (typeof value === "boolean") return t(value ? "common.yes" : "common.no");
   if (Array.isArray(value)) return String(value.length);
@@ -285,19 +303,21 @@ export function healthLabel(health: string): string {
   return label ? t(label) : health.charAt(0).toUpperCase() + health.slice(1);
 }
 
-export function redactValue<T>(value: T): T {
-  return JSON.parse(display(value)) as T;
-}
-
 // The YAML card is submitted back as the complete configuration, so mask only
 // string values. `redactValue` also masks lists, and whole entries with a secret
 // name, which would drop a provider or alias that the user named "secret".
 export function redactSecretStrings(value: unknown): unknown {
-  return JSON.parse(
-    JSON.stringify(value, (key, item) =>
-      typeof item === "string" && isSecretKey(key) ? secretMask : item,
-    ),
-  );
+  if (Array.isArray(value)) return value.map(redactSecretStrings);
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value as Values).map(([key, item]) => [
+        key,
+        typeof item === "string" && isSecretKey(key)
+          ? secretMask
+          : redactSecretStrings(item),
+      ]),
+    );
+  return value;
 }
 
 export function asRecord(value: unknown): Values {
