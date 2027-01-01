@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { create } from "@bufbuild/protobuf";
+import { create, equals } from "@bufbuild/protobuf";
 import { Code } from "@connectrpc/connect";
 import {
   createConnectQueryKey,
@@ -531,10 +531,12 @@ function Editor({
   );
   // Unsaved changes keep their base revision. Without changes, the form shows
   // the stored workflow and follows its newer revisions.
-  const [edits, edit] = useState<Workflow>();
-  const draft = edits ?? initial ?? blank;
+  const [edits, edit] = useState<{ base: Workflow; draft: Workflow }>();
+  const base = edits?.base ?? initial ?? blank;
+  const draft = edits?.draft ?? base;
   // The source of the other authoring mode, after the owner switched modes.
-  const [alternative, setAlternative] = useState<string>();
+  const [alternative, setAlternative] =
+    useState<Pick<Workflow, "mode" | "source">>();
   const revert = useCallback(() => {
     edit(undefined);
     setAlternative(undefined);
@@ -641,9 +643,7 @@ function Editor({
   }
   // The draft keeps the revision that it started from. A newer stored revision
   // makes a save fail, so the editor reports the conflict before any save.
-  const stale = Boolean(
-    edits && initial && edits.revision !== initial.revision,
-  );
+  const stale = Boolean(edits && initial && base.revision !== initial.revision);
   const conflicted =
     !save.isPending && (stale || save.error?.code === Code.Aborted);
   const { reset: resetSave } = save;
@@ -652,7 +652,10 @@ function Editor({
     // A rejected save error describes the draft that was sent, not this edit.
     // Keep an aborted save, which reports a conflict with a newer revision.
     if (save.isError && save.error?.code !== Code.Aborted) resetSave();
-    edit({ ...draft, ...change });
+    const next = { ...draft, ...change };
+    edit(
+      equals(WorkflowSchema, next, base) ? undefined : { base, draft: next },
+    );
   };
   // A newer revision can arrive while a save is pending or as Edit closes.
   // Discard the draft only after the warning has appeared in the visible editor.
@@ -746,11 +749,11 @@ function Editor({
             <select
               value={draft.mode}
               onChange={(e) => {
-                setAlternative(draft.source);
-                update({
-                  mode: Number(e.target.value),
-                  source: alternative ?? (goal ? sample : ""),
-                });
+                const mode = Number(e.target.value);
+                const source =
+                  alternative?.mode === mode ? alternative.source : undefined;
+                setAlternative({ mode: draft.mode, source: draft.source });
+                update({ mode, source: source ?? (goal ? sample : "") });
               }}
             >
               <option value={Mode.GOAL}>{t("goal")}</option>
