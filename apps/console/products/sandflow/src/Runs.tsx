@@ -466,11 +466,27 @@ type Send = (
   trigger?: HTMLElement | null,
 ) => void;
 
-function availableControl(control: HTMLElement | null) {
-  return control?.isConnected &&
-    !(control instanceof HTMLButtonElement && control.disabled)
-    ? control
-    : null;
+function visibleInDisclosures(element: HTMLElement) {
+  let node: HTMLElement = element;
+  while (node.parentElement) {
+    const parent = node.parentElement;
+    if (
+      parent instanceof HTMLDetailsElement &&
+      !parent.open &&
+      node.tagName !== "SUMMARY"
+    )
+      return false;
+    node = parent;
+  }
+  return true;
+}
+
+function focusIfAvailable(element: HTMLElement | null) {
+  if (!element) return false;
+  element.focus({ preventScroll: true });
+  if (document.activeElement !== element) return false;
+  element.scrollIntoView({ block: "nearest" });
+  return true;
 }
 interface Controls {
   organizationId: string;
@@ -604,17 +620,27 @@ export function Timeline({
     if (!visible || pending) return;
     const target = actionFocus.current;
     if (target && (action.error || action.status === "success")) {
-      actionFocus.current = null;
-      if (action.error) revealedActionError.current = action.error;
-      const element =
-        availableControl(target.trigger) ??
-        stepSummaries.current.get(target.stepId) ??
-        timelineSection.current;
-      if (element) {
-        element.focus({ preventScroll: true });
-        element.scrollIntoView({ block: "nearest" });
+      const trigger = target.trigger;
+      const control =
+        trigger?.isConnected &&
+        !(trigger instanceof HTMLButtonElement && trigger.disabled) &&
+        visibleInDisclosures(trigger)
+          ? trigger
+          : null;
+      const summary = stepSummaries.current.get(target.stepId) ?? null;
+      const focused =
+        focusIfAvailable(control) ||
+        focusIfAvailable(
+          summary?.isConnected && visibleInDisclosures(summary)
+            ? summary
+            : null,
+        ) ||
+        (!action.error && focusIfAvailable(timelineSection.current));
+      if (focused) {
+        actionFocus.current = null;
+        if (action.error) revealedActionError.current = action.error;
+        return;
       }
-      return;
     }
     if (
       !action.error ||
@@ -622,6 +648,7 @@ export function Timeline({
       !actionErrorArea.current
     )
       return;
+    actionFocus.current = null;
     revealedActionError.current = action.error;
     actionErrorArea.current.focus({ preventScroll: true });
     actionErrorArea.current.scrollIntoView({ block: "nearest" });

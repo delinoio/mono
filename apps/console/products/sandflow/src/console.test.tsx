@@ -3979,6 +3979,216 @@ test("returns focus to the completed step summary after a successful retry", asy
     restoreBody();
   }
 });
+
+test("focuses the visible step summary when a failed action's step details are collapsed", async () => {
+  let rejectRequest: ((error: unknown) => void) | undefined;
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        organizationId: "org",
+        runId: "run",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "gate",
+            kind: Kind.APPROVAL,
+            name: "Gate",
+            status: Status.WAITING,
+          },
+          {
+            stepId: "deploy",
+            kind: Kind.APPROVAL,
+            name: "Deploy",
+            status: Status.WAITING,
+          },
+        ],
+      },
+    }),
+    intervene: async (request) => {
+      expect(request).toMatchObject({
+        action: Action.APPROVE,
+        stepId: "gate",
+      });
+      await new Promise<void>((_, reject) => {
+        rejectRequest = reject;
+      });
+      return {};
+    },
+  });
+  const article = await screen.findByRole("article", {
+    name: /^1 Gate Approval Waiting$/,
+  });
+  const summary = article.querySelector("summary");
+  const details = article.querySelector("details");
+  expect(summary).not.toBeNull();
+  expect(details).not.toBeNull();
+  const approve = screen.getByRole("button", {
+    name: /^Approve 1 Gate Approval Waiting$/,
+  }) as HTMLButtonElement;
+  const restoreBody = makeBodyFocusable();
+  try {
+    approve.focus();
+    fireEvent.click(approve);
+    await waitFor(() => expect(approve.disabled).toBe(true));
+    await waitFor(() => expect(rejectRequest).toBeDefined());
+    // Model the browser leaving disabled Approve and dropping focus to the body.
+    document.body.focus();
+    fireEvent.click(summary!);
+    expect(details?.open).toBe(false);
+
+    await act(async () => {
+      rejectRequest?.(new ConnectError("approval failed", Code.Internal));
+    });
+
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("approval failed");
+    await waitFor(() => expect(approve.disabled).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(summary));
+    expect(document.activeElement).not.toBe(approve);
+    expect(document.activeElement).not.toBe(document.body);
+  } finally {
+    restoreBody();
+  }
+});
+
+test("focuses the visible step summary when a failed manual result disclosure is collapsed", async () => {
+  let rejectRequest: ((error: unknown) => void) | undefined;
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        organizationId: "org",
+        runId: "run",
+        status: Status.PAUSED,
+        steps: [
+          {
+            stepId: "check",
+            kind: Kind.COMMAND,
+            name: "Check",
+            status: Status.PAUSED,
+          },
+        ],
+      },
+    }),
+    intervene: async (request) => {
+      expect(request).toMatchObject({
+        action: Action.RESOLVE,
+        stepId: "check",
+      });
+      await new Promise<void>((_, reject) => {
+        rejectRequest = reject;
+      });
+      return {};
+    },
+  });
+  const article = await screen.findByRole("article", {
+    name: /^1 Check Command Paused$/,
+  });
+  const summary = article.querySelector("summary");
+  expect(summary).not.toBeNull();
+  const resolveSummary = within(article).getByText(messages.resolve, {
+    selector: "summary",
+  });
+  fireEvent.click(resolveSummary);
+  const resolveDetails = resolveSummary.closest("details");
+  expect(resolveDetails?.open).toBe(true);
+  const resolve = within(article).getByRole("button", {
+    name: messages.resolve,
+  }) as HTMLButtonElement;
+  const restoreBody = makeBodyFocusable();
+  try {
+    resolve.focus();
+    fireEvent.click(resolve);
+    await waitFor(() => expect(resolve.disabled).toBe(true));
+    await waitFor(() => expect(rejectRequest).toBeDefined());
+    document.body.focus();
+    fireEvent.click(resolveSummary);
+    expect(resolveDetails?.open).toBe(false);
+
+    await act(async () => {
+      rejectRequest?.(new ConnectError("result failed", Code.Internal));
+    });
+
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("result failed");
+    await waitFor(() => expect(resolve.disabled).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(summary));
+    expect(document.activeElement).not.toBe(resolve);
+    expect(document.activeElement).not.toBe(document.body);
+  } finally {
+    restoreBody();
+  }
+});
+
+test("focuses the action error when a failed step's summary is also hidden", async () => {
+  let rejectRequest: ((error: unknown) => void) | undefined;
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        organizationId: "org",
+        runId: "run",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "plan",
+            kind: Kind.COMMAND,
+            name: "Plan",
+            status: Status.SUCCEEDED,
+          },
+          {
+            stepId: "gate",
+            parentId: "plan",
+            kind: Kind.APPROVAL,
+            name: "Gate",
+            status: Status.WAITING,
+          },
+        ],
+      },
+    }),
+    intervene: async (request) => {
+      expect(request).toMatchObject({
+        action: Action.APPROVE,
+        stepId: "gate",
+      });
+      await new Promise<void>((_, reject) => {
+        rejectRequest = reject;
+      });
+      return {};
+    },
+  });
+  const approve = (await screen.findByRole("button", {
+    name: /^Approve 2 Gate Approval Waiting$/,
+  })) as HTMLButtonElement;
+  const childrenSummary = screen.getByText(`${messages.children} · 1`, {
+    selector: "summary",
+  });
+  const childrenDetails = childrenSummary.closest("details");
+  expect(childrenDetails).not.toBeNull();
+  const restoreBody = makeBodyFocusable();
+  try {
+    approve.focus();
+    fireEvent.click(approve);
+    await waitFor(() => expect(approve.disabled).toBe(true));
+    await waitFor(() => expect(rejectRequest).toBeDefined());
+    document.body.focus();
+    fireEvent.click(childrenSummary);
+    expect(childrenDetails?.open).toBe(false);
+
+    await act(async () => {
+      rejectRequest?.(new ConnectError("approval failed", Code.Internal));
+    });
+
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("approval failed");
+    const errorArea = error.closest("div[tabindex='-1']");
+    expect(errorArea).not.toBeNull();
+    await waitFor(() => expect(approve.disabled).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(errorArea));
+    expect(document.activeElement).not.toBe(approve);
+    expect(document.activeElement).not.toBe(document.body);
+  } finally {
+    restoreBody();
+  }
+});
 test("locks the submitted event input until its pending delivery completes", async () => {
   const actions: InterveneRequest[] = [];
   let delivered = false;
