@@ -21,6 +21,7 @@ import { Switch } from "delino-ui/switch";
 import { toast } from "delino-ui/toast";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { invalidateServices } from "../../api.ts";
+import { useLanguageSelection } from "../../components/language-select.tsx";
 import {
   ErrorNotice,
   Loading,
@@ -53,6 +54,7 @@ export function PreferencesSection() {
   const queryClient = useQueryClient();
   const i18n = useI18n();
   const currentI18n = useCurrentI18n(i18n);
+  const { applySavedLanguage } = useLanguageSelection();
   const { lang, locales, setLanguage, t } = i18n;
 
   const query = useQuery(AccountService.method.getPreferences, {});
@@ -120,11 +122,15 @@ export function PreferencesSection() {
       saved.language !== currentI18n.current.lang &&
       currentI18n.current.locales.some((item) => item.lang === saved.language)
     ) {
-      void currentI18n.current.setLanguage(saved.language).catch(() => {
-        // Keep the active catalog if the saved language chunk cannot be loaded.
-      });
+      applySavedLanguage(saved.language);
     }
-  }, [saved, draft.appearance, draft.language, currentI18n]);
+  }, [
+    saved,
+    draft.appearance,
+    draft.language,
+    currentI18n,
+    applySavedLanguage,
+  ]);
 
   // Leaving the page discards an unsaved appearance preview.
   const mountedRef = useRef(true);
