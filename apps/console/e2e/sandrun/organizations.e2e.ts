@@ -1513,6 +1513,97 @@ describe("organization settings", () => {
     await expect(save).toBeDisabled();
     await app.screenshot("organization-settings-limit-kept-after-older-read");
   });
+
+  test("keeps the increment control clear of Save in French at narrow widths", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Globex Admin")).toBeVisible();
+    await browser.evaluate(() => {
+      sessionStorage.setItem("sandrun-e2e-settings-limit", "5");
+      return null;
+    });
+    await screen.getByRole("combobox", "Language").tap();
+    await screen.getByRole("option", "Français").tap();
+    await app.open(`/orgs/${GLOBEX}/settings`);
+
+    const input = screen.getByLabel("Limite par utilisateur");
+    const save = screen.getByRole("button", "Enregistrer la limite");
+    const updates = () =>
+      browser.evaluate(() => window.sandrunSettingsUpdates ?? null);
+    await expect(input).toHaveValue("5");
+
+    for (const width of [320, 360, 375, 390]) {
+      await browser.setViewport({ width, height: 568 });
+      await input.fill("4");
+      await expect(save).toBeEnabled();
+      const layout = await browser.evaluate(() => {
+        const form = document
+          .getElementById("limit-title")
+          ?.parentElement?.querySelector("form");
+        if (!(form instanceof HTMLFormElement)) {
+          throw new Error("Expected the dev session limit form");
+        }
+        const group = form.querySelector(".dui-number-input-group");
+        const increment = form.querySelector('button[aria-label="Augmenter"]');
+        const saveButton = form.querySelector('button[type="submit"]');
+        if (
+          !(group instanceof Element) ||
+          !(increment instanceof Element) ||
+          !(saveButton instanceof Element)
+        ) {
+          throw new Error("Missing the dev session limit controls");
+        }
+        increment.scrollIntoView({ block: "center", inline: "center" });
+        const groupRect = group.getBoundingClientRect();
+        const incrementRect = increment.getBoundingClientRect();
+        const saveRect = saveButton.getBoundingClientRect();
+        const x = incrementRect.left + incrementRect.width / 2;
+        const y = incrementRect.top + incrementRect.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        return {
+          x,
+          y,
+          hitsIncrement:
+            hit !== null && (hit === increment || increment.contains(hit)),
+          overlapsSave: !(
+            saveRect.left >= groupRect.right ||
+            saveRect.right <= groupRect.left ||
+            saveRect.top >= groupRect.bottom ||
+            saveRect.bottom <= groupRect.top
+          ),
+          saveBelowControl: saveRect.top >= groupRect.bottom,
+          viewportWidth: document.documentElement.clientWidth,
+          documentWidth: document.documentElement.scrollWidth,
+        };
+      });
+      expect(layout.viewportWidth, `${width}px viewport`).toBe(width);
+      expect(layout.documentWidth, `${width}px horizontal overflow`).toBe(
+        layout.viewportWidth,
+      );
+      expect(layout.overlapsSave, `${width}px Save overlaps control`).toBe(
+        false,
+      );
+      expect(
+        layout.hitsIncrement,
+        `${width}px increment center hits increment`,
+      ).toBe(true);
+      if (width <= 375) {
+        expect(
+          layout.saveBelowControl,
+          `${width}px Save wraps below the control`,
+        ).toBe(true);
+      }
+      await browser.mouse.move(layout.x, layout.y);
+      await browser.mouse.down();
+      await browser.mouse.up();
+      await expect(input).toHaveValue("5");
+      expect(await updates()).toEqual([]);
+    }
+  });
 });
 
 describe("organization switcher UUIDs", () => {

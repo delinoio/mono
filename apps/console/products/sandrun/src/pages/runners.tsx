@@ -439,6 +439,9 @@ export function RunnersPage() {
                     {canDelete ? (
                       <div className="data-card-actions">
                         <Button
+                          aria-label={t("runners.deleteAction", {
+                            runnerId: r.runnerId,
+                          })}
                           variant={ButtonVariant.Danger}
                           size={ButtonSize.Small}
                           onClick={() => setDeletingId(r.runnerId)}
@@ -528,6 +531,9 @@ export function RunnersPage() {
                           <td>
                             {isDeletableRunnerState(r.state) ? (
                               <Button
+                                aria-label={t("runners.deleteAction", {
+                                  runnerId: r.runnerId,
+                                })}
                                 variant={ButtonVariant.Danger}
                                 size={ButtonSize.Small}
                                 onClick={() => setDeletingId(r.runnerId)}
