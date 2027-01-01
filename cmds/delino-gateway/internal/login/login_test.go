@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -201,8 +202,123 @@ func TestStuckKeychain(t *testing.T) { //nolint:paralleltest // Not parallel: re
 	t.Cleanup(func() { keychainWait = old })
 	block := make(chan struct{})
 	t.Cleanup(func() { close(block) })
-	if _, err := withKeychain(func() (string, error) { <-block; return "late", nil }); !errors.Is(err, errKeychainBusy) {
+	if _, err := withKeychain(keychainWait, func() (string, error) { <-block; return "late", nil }, nil); !errors.Is(err, errKeychainBusy) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestRefusedKeychainWrite(t *testing.T) { //nolint:paralleltest // Not parallel: replaces keychainSet.
+	s := setup(t, Keychain)
+	l := Login{Kind: Installation, URL: server}
+	secret := Secret{Token: "saved"}
+	var account string
+	keychainSet = func(service, name, value string) error {
+		account = name
+		if err := keyring.Set(service, name, value); err != nil {
+			return err
+		}
+		return errors.New("the keychain refused the write")
+	}
+	t.Cleanup(func() { keychainSet = keyring.Set })
+	if got := save(t, s, l, secret); got != File || resolve(t, Request{}).Token != secret.Token {
+		t.Fatalf("fallback stored login in %s", got)
+	}
+	if _, err := keyring.Get(program, account); !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatalf("the refused entry survived: %v", err)
+	}
+}
+
+func TestLateKeychainWriteIsDeleted(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the keychain calls and timeout.
+	s := setup(t, Keychain)
+	oldWait := keychainWait
+	keychainWait = 50 * time.Millisecond
+	block := make(chan struct{})
+	release := sync.OnceFunc(func() { close(block) })
+	deleteResult := make(chan string, 1)
+	var stored atomic.Bool
+	keychainSet = func(_, _, _ string) error {
+		<-block
+		stored.Store(true)
+		return nil
+	}
+	keychainDelete = func(_, account string) error {
+		if !stored.CompareAndSwap(true, false) {
+			return keyring.ErrNotFound
+		}
+		deleteResult <- account
+		return nil
+	}
+	t.Cleanup(func() {
+		release()
+		keychainSet, keychainDelete, keychainWait = keyring.Set, keyring.Delete, oldWait
+	})
+	l := Login{Kind: Installation, URL: server}
+	if got := save(t, s, l, Secret{Token: "saved"}); got != File {
+		t.Fatalf("fallback stored login in %s", got)
+	}
+	x, err := s.read()
+	if err != nil || len(x.Logins[l.key()].AbandonedGenerations) != 1 {
+		t.Fatalf("the fallback did not record the abandoned write: %v", err)
+	}
+	r := x.Logins[l.key()]
+	release()
+	select {
+	case account := <-deleteResult:
+		if account != r.accountFor(r.AbandonedGenerations[0]) || stored.Load() {
+			t.Fatal("the late write was not deleted")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the late write did not trigger cleanup")
+	}
+}
+
+func TestAbandonedKeychainWritesAreRetried(t *testing.T) { //nolint:paralleltest // Not parallel: replaces keychainSet.
+	s := setup(t, Keychain)
+	l := Login{Kind: Installation, URL: server}
+	var accounts []string
+	keychainSet = func(_, account, _ string) error {
+		accounts = append(accounts, account)
+		return errors.New("the keychain refused the write")
+	}
+	t.Cleanup(func() { keychainSet = keyring.Set })
+	for range 2 {
+		if got := save(t, s, l, Secret{Token: "pending"}); got != File {
+			t.Fatalf("fallback stored login in %s", got)
+		}
+	}
+	// Deliver the writes after the CLI stopped waiting, without running its
+	// late callback. Only one arrives before the next save.
+	if err := keyring.Set(program, accounts[0], `{"Token":"old"}`); err != nil {
+		t.Fatal(err)
+	}
+	keychainSet = keyring.Set
+	if got := save(t, s, l, Secret{Token: "new"}); got != Keychain {
+		t.Fatalf("replacement stored login in %s", got)
+	}
+	if _, err := keyring.Get(program, accounts[0]); !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatalf("the replacement left an abandoned entry: %v", err)
+	}
+	x, err := s.read()
+	r := x.Logins[l.key()]
+	if err != nil || len(r.AbandonedGenerations) != 1 || r.accountFor(r.AbandonedGenerations[0]) != accounts[1] {
+		t.Fatalf("the replacement did not retain just the missing entry: %v", err)
+	}
+	if err := keyring.Set(program, accounts[1], `{"Token":"old"}`); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := s.Remove(t.Context(), Installation, "", func(_ context.Context, _ Login, secret Secret) error {
+		if secret.Token != "new" {
+			t.Error("logout did not use the current login")
+		}
+		return nil
+	})
+	if err != nil || !removed.Revoked || removed.KeychainCleanupFailed {
+		t.Fatalf("logout did not delete the login: %+v, %v", removed, err)
+	}
+	for _, account := range []string{accounts[1], r.account()} {
+		if _, err := keyring.Get(program, account); !errors.Is(err, keyring.ErrNotFound) {
+			t.Fatalf("the keychain kept an entry for the removed login: %v", err)
+		}
 	}
 }
 
