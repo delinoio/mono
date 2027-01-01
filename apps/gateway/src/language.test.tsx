@@ -17,6 +17,7 @@ import {
 } from "./format";
 import { plural, registry, t } from "./i18n";
 import { LanguageProvider, loadInitialLanguage } from "./language";
+import type { Values } from "./operations";
 import { Workspace } from "./workspace";
 
 const korean: Record<string, string> =
@@ -42,7 +43,7 @@ async function open(requested: string[] = ["en"]) {
   );
 }
 
-function mockGateway() {
+function mockGateway(usageRecords: Values[] = []) {
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
     const { action } = JSON.parse(String(init?.body));
     const data =
@@ -55,7 +56,9 @@ function mockGateway() {
           }
         : action === "usage.get"
           ? { Requests: 1234, Tokens: 5, MicroUSD: 1_500_000 }
-          : [];
+          : action === "usage.list"
+            ? usageRecords
+            : [];
     return Response.json({ resultJson: JSON.stringify(data) });
   });
 }
@@ -149,6 +152,39 @@ test("numbers, amounts and times use the selected language", async () => {
   expect(formatMicroUSD(1_500_000)).toBe("$1.50");
   expect(formatCompactTokens(1_500_000)).toBe("1.5M");
   expect(formatCompactTokens(12_345)).toBe("12K");
+});
+
+test.each([
+  ["en", "1,234"],
+  ["de", "1.234"],
+  ["fr", "1\u202f234"],
+])("Usage counts use the %s number format", async (lang, count) => {
+  mockGateway(
+    Array.from({ length: 1234 }, () => ({
+      Model: "m",
+      Basis: "unknown",
+      MicroUSD: 0,
+      Usage: { Input: 1, Output: 1 },
+    })),
+  );
+  sessionStorage.setItem("delino.gateway.session", "s");
+  window.history.replaceState(null, "", "#!/usage");
+  await open([lang]);
+
+  const label = await screen.findByText(t("common.requests"), {
+    selector: ".kpi-label",
+  });
+  const card = label.closest("article")!;
+  await waitFor(() =>
+    expect(card.querySelector(".value")?.textContent).toBe(count),
+  );
+  expect(card.querySelector(".kpi-caption")?.textContent).toBe(
+    t("usage.estimatedUnsettled", { unsettledCount: count }),
+  );
+  const recordsTab = t("usage.usageRecords", { count });
+  expect(screen.getByRole("tab", { name: recordsTab }).textContent).toBe(
+    recordsTab,
+  );
 });
 
 test("the customer count caption is grammatical for one customer", async () => {

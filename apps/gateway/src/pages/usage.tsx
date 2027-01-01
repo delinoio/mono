@@ -131,7 +131,7 @@ export function UsagePage({
     { id: "breakdown", label: t("usage.breakdown") },
     {
       id: "records",
-      label: t("usage.usageRecords", { count: records.length }),
+      label: t("usage.usageRecords", { count: formatNumber(records.length) }),
     },
     ...(supports("billing.get")
       ? [{ id: "billing" as const, label: t("usage.billingReconciliation") }]
@@ -403,7 +403,9 @@ export function UsagePage({
                 value={formatNumber(summaryRequests)}
                 caption={
                   unsettledCount > 0
-                    ? t("usage.estimatedUnsettled", { unsettledCount })
+                    ? t("usage.estimatedUnsettled", {
+                        unsettledCount: formatNumber(unsettledCount),
+                      })
                     : t("usage.allSettled")
                 }
                 icon="M2 12h4l3-7 4 14 3-7h6"
