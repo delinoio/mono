@@ -112,10 +112,17 @@ test("shows the initial billing deadline after organization creation", async ({
   await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
   const deadline = await browser.evaluate(() => {
     Date.now = () => Date.UTC(2026, 10, 20, 12);
-    return new Date(Date.UTC(2026, 10, 23, 12)).toLocaleString("en-US", {
+    const date = new Date(Date.UTC(2026, 10, 23, 12));
+    const local = date.toLocaleString("en-US", {
       dateStyle: "medium",
       timeStyle: "short",
     });
+    const offset = new Intl.DateTimeFormat("en-US", {
+      timeZoneName: "shortOffset",
+    })
+      .formatToParts(date)
+      .find((part) => part.type === "timeZoneName")?.value;
+    return `${local} ${offset}`;
   });
 
   await screen.getByRole("button", "Create organization").tap();

@@ -185,6 +185,8 @@ Before automatic sign-in, run the [in-app browser script](packages-delino-ui-fou
 - The language menu stays usable while a catalog loads. Selection order carries over when the user switches organizations. If the latest selection fails, the console shows retry guidance and keeps the active language and saved preference. A failed catalog from an earlier selection shows no toast.
 - In `apps/console/products/ownsand/src/embed.tsx`, a translation that fails to load keeps the workspace, the unsent input and the current language. A notice above the workspace says that the language could not be loaded and offers **Try again**. The failure never ends the session.
 
+- A timestamp shown in the console includes the UTC offset of the local time, so the two occurrences of a repeated daylight-saving hour stay distinct.
+
 ## Storage
 
 The [shared sign-out flag](packages-delino-auth-foundation.md#storage) in `sessionStorage` prevents an immediate sign-in on return from Logto.

@@ -21,11 +21,17 @@ const SEED_MEMBERSHIP_TIME = Date.UTC(2026, 9, 21, 12);
 
 async function joinedLabel(browser: Browser, time: number): Promise<string> {
   return browser.evaluate((ms) => {
-    const label = new Date(ms).toLocaleString("en-US", {
+    const date = new Date(ms);
+    const label = date.toLocaleString("en-US", {
       dateStyle: "medium",
       timeStyle: "short",
     });
-    return `Joined ${label}`;
+    const offset = new Intl.DateTimeFormat("en-US", {
+      timeZoneName: "shortOffset",
+    })
+      .formatToParts(date)
+      .find((part) => part.type === "timeZoneName")?.value;
+    return `Joined ${label} ${offset}`;
   }, time);
 }
 
