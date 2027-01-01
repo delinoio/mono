@@ -135,13 +135,7 @@ async function openKeys() {
   const region = await screen.findByRole("region", {
     name: "Provider keys table",
   });
-  await waitFor(() =>
-    expect(
-      FakeResizeObserver.instances.some((observer) =>
-        observer.targets.includes(region),
-      ),
-    ).toBe(true),
-  );
+  return region;
 }
 
 /** Moves focus to the next tab stop, as a browser handles the Tab key. */
@@ -173,7 +167,14 @@ function focusFirstRevokeByKeyboard() {
 
 for (const fromWidth of [390, 400]) {
   test(`narrowing the Provider keys table viewport from ${fromWidth}px to 320px keeps the focused action in view`, async () => {
-    await openKeys();
+    const region = await openKeys();
+    await waitFor(() =>
+      expect(
+        FakeResizeObserver.instances.some((observer) =>
+          observer.targets.includes(region),
+        ),
+      ).toBe(true),
+    );
     const tracking = trackScroll();
     try {
       resizeTo(fromWidth);
