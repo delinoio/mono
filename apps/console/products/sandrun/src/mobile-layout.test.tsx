@@ -342,7 +342,7 @@ describe("mobile card layout for wide tables (<= 760px)", () => {
     expect(screen.queryByRole("table", { name: "Requests" })).toBeNull();
 
     const cancelButton = within(list).getAllByRole("button", {
-      name: "Cancel",
+      name: /^Cancel request /,
     })[0]!;
     expect(cancelButton.closest(".data-card-actions")).toBeTruthy();
     await act(async () => {
@@ -414,7 +414,7 @@ describe("mobile card layout for wide tables (<= 760px)", () => {
     expect(screen.queryByRole("table", { name: "Runners" })).toBeNull();
 
     const deleteButton = within(list).getAllByRole("button", {
-      name: "Delete",
+      name: /^Delete runner /,
     })[0]!;
     expect(deleteButton.closest(".data-card-actions")).toBeTruthy();
     await act(async () => {

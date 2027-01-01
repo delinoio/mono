@@ -26,6 +26,7 @@ import {
   OWNSAND_REMOVAL_FIXTURE,
 } from "../../products/sandrun/e2e/ownsand-removal-fixture.ts";
 import { waitForDialogExit } from "../../products/sandrun/e2e/dialog-exit.ts";
+import { MOCK_IDS } from "../../products/sandrun/src/mock/mock-api.ts";
 
 import { ACME, NORTHWIND } from "./seed-data.ts";
 
@@ -77,7 +78,7 @@ describe("OwnSand removal and work lists", () => {
       row: "0193b000…00e3",
       active: "Queued",
       ended: "Canceled",
-      action: "Cancel",
+      action: `Cancel request ${MOCK_IDS.queuedDev}`,
       loading: "Loading requests",
       empty: "No requests match",
       history: "Show ended requests",
@@ -87,7 +88,7 @@ describe("OwnSand removal and work lists", () => {
       row: DELETION_RUNNER_ID,
       active: "Busy",
       ended: "Deleted",
-      action: "Delete",
+      action: `Delete runner ${DELETION_RUNNER_ID}`,
       loading: "Loading runners",
       empty: "No runners match",
       history: "Show ended runners",

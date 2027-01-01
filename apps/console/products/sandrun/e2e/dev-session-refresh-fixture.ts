@@ -28,7 +28,7 @@ export const DEV_SESSION_REFRESH_CASES = [
   {
     page: "Requests",
     workRow: "0193b000…00e3",
-    action: "Cancel",
+    action: /^Cancel request /,
     dialog: "Cancel this request?",
     confirm: "Cancel request",
     session: "msvc build",
@@ -42,7 +42,7 @@ export const DEV_SESSION_REFRESH_CASES = [
   {
     page: "Runners",
     workRow: "0193b000…00f4",
-    action: "Delete",
+    action: /^Delete runner /,
     dialog: "Delete this runner?",
     confirm: "Delete runner",
     session: "active compiler session",

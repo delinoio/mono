@@ -14,6 +14,7 @@ import { CONTRASTING_RUNNER_FIXTURE } from "../../products/sandrun/e2e/profile-f
 import { PROFILE_SAVE_FIXTURE } from "../../products/sandrun/e2e/profile-integration-fixture.ts";
 import { waitForDialogExit } from "../../products/sandrun/e2e/dialog-exit.ts";
 import { SETUP_GUIDANCE_FIXTURE } from "../../products/sandrun/e2e/setup-guidance-fixture.ts";
+import { MOCK_IDS } from "../../products/sandrun/src/mock/mock-api.ts";
 
 import { ACME, NORTHWIND } from "./seed-data.ts";
 
@@ -328,7 +329,7 @@ describe("runner profile deletion refresh", () => {
       .getByRole("table", "Requests")
       .getByRole("row")
       .filter({ hasText: "0193b000…00e1" })
-      .getByRole("button", "Cancel");
+      .getByRole("button", `Cancel request ${MOCK_IDS.queuedJob}`);
     await expect(action).toBeVisible();
     await screen.getByRole("link", "Runner profiles").tap();
     await screen
