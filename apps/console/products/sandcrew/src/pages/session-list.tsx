@@ -271,7 +271,9 @@ function createSessionListOptions(
  *
  * A list whose last "Show more" failed is reloaded too, and keeps the failure:
  * a successful reload of the loaded pages would make the list look complete
- * while the page is still missing, and drop the retry for it.
+ * while the page is still missing, and drop the retry for it. A reload also
+ * follows a "Show more" that this reconciliation waited for and settled in
+ * failure, so the queued refresh keeps that failure and its retry.
  */
 async function reconcileSessionLists(
   queryClient: QueryClient,
@@ -302,15 +304,18 @@ async function reconcileSessionLists(
         { queryKey, predicate: (other) => other === query },
         { cancelRefetch: false },
       ),
-      settled(cache, query).then(() =>
-        // A failed continuation keeps its error and retry for the user.
-        query.state.status === "error"
-          ? undefined
-          : queryClient.invalidateQueries({
-              queryKey,
-              predicate: (other) => other === query,
-            }),
-      ),
+      settled(cache, query).then(() => {
+        if (hasFailedContinuation(query)) {
+          // The awaited continuation failed: reload the loaded pages and keep
+          // its error and retry for the next token of the reloaded pages.
+          return reloadKeepingFailedContinuation(query);
+        }
+        if (query.state.status === "error") return;
+        return queryClient.invalidateQueries({
+          queryKey,
+          predicate: (other) => other === query,
+        });
+      }),
     );
   }
   await Promise.all(pending);
