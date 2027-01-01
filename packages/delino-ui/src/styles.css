@@ -1829,10 +1829,13 @@
      stops sizing these parts. */
   .dui-number-input-control {
     box-sizing: border-box;
-    width: 80px;
+    /* Fallback for browsers without field-sizing: fits the 13 characters of
+       the largest signed 32-bit limit with group separators. The @supports
+       rule below sizes the control to its actual formatted value instead. */
+    width: calc(13ch + 8px);
+    min-width: 80px;
     height: auto;
     margin-inline: 0;
-    min-width: 0;
     padding: 0 4px;
     border: 0;
     background: transparent;
@@ -1842,6 +1845,17 @@
     font-variant-numeric: tabular-nums;
     text-align: center;
     outline: none;
+  }
+
+  /* Sizes the control to its formatted value so a large number keeps every
+     digit visible while short values keep the 80px minimum. Remove the
+     fallback width when field-sizing is supported by every browser the package
+     targets. */
+  @supports (field-sizing: content) {
+    .dui-number-input-control {
+      width: auto;
+      field-sizing: content;
+    }
   }
 
   .dui-number-input-button {
