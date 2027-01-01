@@ -15,31 +15,17 @@ type Removal struct {
 	Providers, Pools []string
 	// Mine is false for the account of another person.
 	Mine bool
-	// AliasesUnknown is true when the aliases cannot be read. All the fields
+	// SettingsUnknown is true when the settings cannot be read. All the fields
 	// below are then empty.
-	AliasesUnknown bool
+	SettingsUnknown bool
 	// Deleted aliases have only direct routes to the account. Kept aliases reach
 	// it too, but have another route or a route to a pool.
 	Deleted, Kept []string
-	// SettingsUnknown is true when an alias is deleted and the settings cannot
-	// say whether it is the default or shadow alias.
-	SettingsUnknown bool
 	// DefaultAlias and ShadowAlias name a deleted alias that the removal clears.
 	DefaultAlias, ShadowAlias string
-	// Failures are the reads that failed, for the log.
-	Failures []ReadFailure
-}
-
-// ReadFailure names a failed action. It holds no message of the gateway.
-type ReadFailure struct{ Action, Code string }
-
-func (r *Removal) failed(action string, err error) {
-	code := "unknown"
-	var p *Problem
-	if errors.As(err, &p) {
-		code = p.Code
-	}
-	r.Failures = append(r.Failures, ReadFailure{action, code})
+	// ReadError is the code of the failed settings read, for the log. It holds
+	// no message of the gateway.
+	ReadError string
 }
 
 // Removal reads one account and predicts what credential.revoke does to the
@@ -47,8 +33,10 @@ func (r *Removal) failed(action string, err error) {
 // the pool memberships, deletes an alias without routes and clears the default
 // and shadow alias that name it.
 //
-// A read that fails only makes its facts unknown, so that the person learns
-// what the preview cannot show.
+// When the settings cannot be read, the removal only marks its effects as
+// unknown, so that the person learns what the preview cannot show. alias.list is
+// no substitute: together with the pools of an earlier read it could miss an
+// alias of a pool that the account joined between the two.
 func (k *Connector) Removal(ctx context.Context, name string) (Removal, error) {
 	accounts, err := k.usage(ctx)
 	if err != nil {
@@ -69,42 +57,27 @@ func (k *Connector) Removal(ctx context.Context, name string) (Removal, error) {
 		Aliases                   map[string]struct{ Routes []aliasRoute }
 		Pools                     map[string]struct{ Members []struct{ Key string } }
 	}
-	aliases := map[string][]aliasRoute{}
-	settingsErr := k.Caller.Call(ctx, "config.get", struct{}{}, &settings)
-	if settingsErr == nil {
-		for alias, a := range settings.Aliases {
-			aliases[alias] = a.Routes
+	if err := k.Caller.Call(ctx, "config.get", struct{}{}, &settings); err != nil {
+		// A canceled call has no preview.
+		if ctx.Err() != nil {
+			return Removal{}, ctx.Err()
 		}
-		out.Pools = []string{}
-		for _, pool := range slices.Sorted(maps.Keys(settings.Pools)) {
-			if slices.ContainsFunc(settings.Pools[pool].Members, func(m struct{ Key string }) bool { return m.Key == name }) {
-				out.Pools = append(out.Pools, pool)
-			}
+		out.SettingsUnknown, out.ReadError = true, "unknown"
+		var p *Problem
+		if errors.As(err, &p) {
+			out.ReadError = p.Code
 		}
-	} else {
-		out.failed("config.get", settingsErr)
-		var list []struct {
-			Name   string
-			Routes []aliasRoute
-		}
-		if err := k.Caller.Call(ctx, "alias.list", struct{}{}, &list); err != nil {
-			out.failed("alias.list", err)
-			out.AliasesUnknown = true
-		}
-		for _, a := range list {
-			aliases[a.Name] = a.Routes
-		}
-	}
-	// A canceled call has no preview.
-	if err := ctx.Err(); err != nil {
-		return Removal{}, err
-	}
-	if out.AliasesUnknown {
 		return out, nil
 	}
+	out.Pools = []string{}
+	for _, pool := range slices.Sorted(maps.Keys(settings.Pools)) {
+		if slices.ContainsFunc(settings.Pools[pool].Members, func(m struct{ Key string }) bool { return m.Key == name }) {
+			out.Pools = append(out.Pools, pool)
+		}
+	}
 
-	for _, alias := range slices.Sorted(maps.Keys(aliases)) {
-		routes := aliases[alias]
+	for _, alias := range slices.Sorted(maps.Keys(settings.Aliases)) {
+		routes := settings.Aliases[alias].Routes
 		if !reaches(routes, name, out.Pools) {
 			continue
 		}
@@ -113,10 +86,6 @@ func (k *Connector) Removal(ctx context.Context, name string) (Removal, error) {
 		} else {
 			out.Deleted = append(out.Deleted, alias)
 		}
-	}
-	if settingsErr != nil {
-		out.SettingsUnknown = len(out.Deleted) > 0
-		return out, nil
 	}
 	if slices.Contains(out.Deleted, settings.DefaultAlias) {
 		out.DefaultAlias = settings.DefaultAlias

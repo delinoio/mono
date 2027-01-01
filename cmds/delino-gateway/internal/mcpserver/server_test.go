@@ -418,27 +418,61 @@ func TestRemoveAccountQuotesNames(t *testing.T) {
 	shown(t, removal(t, f, ""), deletedAliases+`"coding", "team"`)
 }
 
-// The preview says what it cannot read, whatever the reason.
-func TestRemoveAccountWithUnreadableFacts(t *testing.T) {
+// The preview says that it cannot read the settings, whatever the reason, also
+// when no alias would be deleted.
+func TestRemoveAccountWithUnreadableSettings(t *testing.T) {
 	t.Parallel()
 	denied := func(object) (any, error) { return nil, &connect.Problem{Code: "permission_denied"} }
-	for name, fail := range map[string]func(object) (any, error){"denied": denied, "unavailable": unavailable} {
-		f := start(t, Manage, nil, "", nil)
-		f.g.set("credential.revoke", true)
-		f.g.set("alias.list", []object{{"Name": "coding", "Routes": directRoutes("go-1")}})
-		f.g.answers["config.get"] = fail
-		g := removal(t, f, "")
-		shown(t, g, deletedAliases+`"coding"`, "The settings cannot be read")
+	for code, fail := range map[string]func(object) (any, error){"permission_denied": denied, "unavailable": unavailable} {
+		for _, routes := range [][]object{directRoutes("go-1"), {{"Pool": "plans", "Model": "m"}}} {
+			f := start(t, Manage, nil, "", nil)
+			f.g.set("credential.revoke", true)
+			f.g.set("config.get", settingsWith("coding", map[string][]object{"coding": routes}))
+			readable := removal(t, f, "")
+			f.g.set("alias.list", []object{{"Name": "coding", "Routes": routes}})
+			f.g.answers["config.get"] = fail
+			g := removal(t, f, readable.Confirmation)
+			shown(t, g, "The settings cannot be read", `Pools: "plans"`)
+			if g.Status != statusChanged || strings.Contains(g.Preview.text(), "coding") {
+				t.Fatalf("%s: %+v", code, g.Preview)
+			}
+			if log := f.log.String(); !strings.Contains(log, "action=config.get code="+code) {
+				t.Errorf("%s: %s", code, log)
+			}
+		}
+	}
+}
 
-		f.g.answers["alias.list"] = fail
-		g = removal(t, f, g.Confirmation)
-		shown(t, g, "The aliases cannot be read")
-		if g.Status != statusChanged {
-			t.Fatalf("%s: %+v", name, g)
+// The account joins a pool, and an alias for the pool appears, while the
+// settings cannot be read. An alias list with the earlier pools would miss that
+// alias, so the preview must not give a list.
+func TestRemoveAccountGivesNoListAcrossReads(t *testing.T) {
+	t.Parallel()
+	f := start(t, Manage, nil, "", nil)
+	f.g.set("credential.revoke", true)
+	f.g.answers["config.get"] = unavailable
+	usage := func(pools ...string) object {
+		return object{"Accounts": []object{{"Key": "go-1", "Providers": []string{"p"}, "Pools": pools, "Status": "active", "Details": object{}}}}
+	}
+	f.g.answers["account.usage"] = func(object) (any, error) {
+		// The fake holds its lock here. The change lands after this read.
+		f.g.answers["alias.list"] = func(object) (any, error) {
+			return []object{{"Name": "coding", "Routes": directRoutes("go-1")}, {"Name": "extra", "Routes": []object{{"Pool": "extra", "Model": "m"}}}}, nil
 		}
-		if log := f.log.String(); !strings.Contains(log, "action=config.get") || !strings.Contains(log, "action=alias.list") {
-			t.Errorf("%s: %s", name, log)
-		}
+		return usage("plans"), nil
+	}
+	g := removal(t, f, "")
+	shown(t, g, "The settings cannot be read")
+	if strings.Contains(g.Preview.text(), "Aliases that are") || len(f.g.called("alias.list")) != 0 {
+		t.Fatalf("%+v", g.Preview)
+	}
+
+	// The next read of the pools sees the change and asks again.
+	f.g.set("account.usage", usage("extra", "plans"))
+	g = removal(t, f, g.Confirmation)
+	shown(t, g, `Pools: "extra", "plans"`)
+	if g.Status != statusChanged {
+		t.Fatalf("%+v", g)
 	}
 }
 
