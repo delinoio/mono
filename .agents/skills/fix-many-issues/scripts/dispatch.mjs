@@ -28,11 +28,11 @@ const providers = {
   carbon: "gemini",
   neon: "gemini",
   terra: "codex",
-  sol: "codex",
   astra: "codex",
   sonnet: "claude",
   opus: "claude",
   // Retain these for pinned continuations until older runs have finished.
+  sol: "codex",
   "astra-xhigh": "codex",
   "opus-xhigh": "claude",
 };
@@ -41,9 +41,9 @@ const profilesByTier = {
   simple: ["deepseek"],
   standard: ["deepseek"],
   advanced: ["deepseek", "sonnet"],
-  complex: ["sonnet", "sol", "terra", "carbon"],
+  complex: ["sonnet", "astra", "terra", "carbon"],
   exceptional: ["astra", "opus", "neon"],
-  "high-risk": ["sol", "opus", "neon"],
+  "high-risk": ["astra", "opus", "neon"],
 };
 const profilesForNewWork = new Set(Object.values(profilesByTier).flat());
 

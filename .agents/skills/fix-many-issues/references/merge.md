@@ -60,7 +60,7 @@ Before a repair, group findings by root cause. Verify triggers against the base,
 
 After two repair rounds on a URL, pause before each further repair. Record the remaining blocker, why previous attempts missed it, the smallest testable fix and remaining budget. Proceed only with a concrete new approach that fits the assignment and budget. Otherwise park with evidence and a resumption condition. Count from the original URL across pushes. The ten-attempt stop still applies.
 
-When a `deepseek` worker enters a second consecutive non-conflict defect repair round on the same URL (driven by Codex `P0`/`P1`/`P2` findings or independent review blocking findings, excluding mechanical base-merge or conflict-only rounds), follow [model escalation](models.md#reassess-after-discovery) and hand off via `transfer` to a fresh `sonnet` or `sol` worker instead of sending another defect repair to `deepseek`.
+When a `deepseek` worker enters a second consecutive non-conflict defect repair round on the same URL (driven by Codex `P0`/`P1`/`P2` findings or independent review blocking findings, excluding mechanical base-merge or conflict-only rounds), follow [model escalation](models.md#reassess-after-discovery) and hand off via `transfer` to a fresh `sonnet` or `astra` worker instead of sending another defect repair to `deepseek`.
 
 Run independent repairs concurrently through the existing [dispatcher](dispatch.md#plan). Resume each owning worker in its assigned worktree, except on an escalated transfer where the replacement starts in a fresh worktree at the verified pushed checkpoint. Never start competing workers for a stack. Repair only the lowest failing layer of each stack this round. Preserve ready lower layers and unrelated changes.
 
