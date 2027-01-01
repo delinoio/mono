@@ -835,26 +835,6 @@ h2 {
   justify-content: space-between;
 }
 
-/* Wraps a `Switch` whose label and description the row already shows, so only
-   the control is visible. The `.dui-switch-text` label stays for assistive
-   technology. */
-.switch-control-only {
-  flex: none;
-}
-
-.preferences-switch-row .switch-control-only .dui-switch-field {
-  width: auto;
-}
-
-.switch-control-only .dui-switch-text {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 .deletion-checklist {
   margin: 16px 0;
 }
