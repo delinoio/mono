@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { trimGoSpace } from "./go-space.ts";
+
 // Invitation email addresses follow the Accounts API rules
 // (servers/accounts-api/internal/api/validate.go, invitationEmail) and the
 // checks of the Accounts web app (apps/accounts/src/forms.ts, checkEmail).
@@ -10,19 +12,6 @@
 /** Upper limit of an email address in bytes (UTF-8). */
 const MAX_EMAIL_BYTES = 254;
 
-// The white space that Go's `strings.TrimSpace` removes (`unicode.IsSpace`):
-// U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A,
-// U+2028, U+2029, U+202F, U+205F and U+3000. The API server trims the
-// invitation address with it. `String.prototype.trim` differs: it also
-// removes U+FEFF and does not remove U+0085, so the app cannot use it for a
-// value that the server trims.
-const GO_SPACE_CLASS =
-  "\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
-const GO_SPACE_EDGES = new RegExp(
-  `^[${GO_SPACE_CLASS}]+|[${GO_SPACE_CLASS}]+$`,
-  "g",
-);
-
 // Go's net/mail allows RFC 5322 dot-atoms, including non-ASCII Unicode
 // scalar values, in both parts of a plain address.
 const EMAIL_ATOM =
@@ -32,7 +21,7 @@ const IPV6_CHARACTERS = /^[0-9a-f:.]+$/i;
 
 /** Removes the white space at the start and the end like `strings.TrimSpace`. */
 export function trimInvitationEmail(input: string): string {
-  return input.replace(GO_SPACE_EDGES, "");
+  return trimGoSpace(input);
 }
 
 function isEmailDotAtom(value: string): boolean {

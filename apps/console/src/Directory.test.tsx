@@ -1565,7 +1565,54 @@ test.each([
   expect(onSubmit).toHaveBeenCalledWith({ name: name.trim(), slug: expected });
 });
 
-test("explains a whitespace-only organization name and does not submit it", () => {
+test.each([
+  ["spaces", "   "],
+  ["NEXT LINE", "\u0085"],
+  ["mixed Unicode whitespace", " \t\u0085 "],
+])(
+  "explains a whitespace-only organization name (%s) and does not submit it",
+  (_, blank) => {
+    const onSubmit = rs.fn();
+    render(
+      <I18nProvider initial={{ lang: "en", messages }}>
+        <CreateOrganizationDialog
+          open
+          onOpenChange={() => {}}
+          pending={false}
+          error={null}
+          onSubmit={onSubmit}
+        />
+      </I18nProvider>,
+    );
+    const dialog = screen.getByRole("dialog");
+    const name = within(dialog).getByLabelText(
+      messages.name,
+    ) as HTMLInputElement;
+    const slug = within(dialog).getByLabelText(messages.slug);
+    fireEvent.change(name, { target: { value: blank } });
+    fireEvent.change(slug, { target: { value: "local-scope" } });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.create }),
+    );
+
+    expect(screen.getByText(messages.nameBlank)).toBeTruthy();
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(name);
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.change(name, { target: { value: "Acme Labs" } });
+    expect(screen.queryByText(messages.nameBlank)).toBeNull();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.create }),
+    );
+    expect(onSubmit).toHaveBeenCalledWith({
+      name: "Acme Labs",
+      slug: "local-scope",
+    });
+  },
+);
+
+test("explains an overlong organization name and does not submit it", () => {
   const onSubmit = rs.fn();
   render(
     <I18nProvider initial={{ lang: "en", messages }}>
@@ -1581,26 +1628,67 @@ test("explains a whitespace-only organization name and does not submit it", () =
   const dialog = screen.getByRole("dialog");
   const name = within(dialog).getByLabelText(messages.name) as HTMLInputElement;
   const slug = within(dialog).getByLabelText(messages.slug);
-  fireEvent.change(name, { target: { value: "   " } });
-  fireEvent.change(slug, { target: { value: "local-scope" } });
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: messages.create }),
-  );
+  const create = within(dialog).getByRole("button", {
+    name: messages.create,
+  });
+  const tooLong = messages.nameTooLong.replace("{max}", "100");
 
-  expect(screen.getByText(messages.nameBlank)).toBeTruthy();
+  fireEvent.change(name, { target: { value: "😀".repeat(101) } });
+  fireEvent.change(slug, { target: { value: "local-scope" } });
+  fireEvent.click(create);
+
+  expect(screen.getByText(tooLong)).toBeTruthy();
   expect(name.getAttribute("aria-invalid")).toBe("true");
   expect(document.activeElement).toBe(name);
   expect(onSubmit).not.toHaveBeenCalled();
 
-  fireEvent.change(name, { target: { value: "Acme Labs" } });
-  expect(screen.queryByText(messages.nameBlank)).toBeNull();
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: messages.create }),
-  );
+  const longest = "😀".repeat(100);
+  fireEvent.change(name, { target: { value: ` ${longest} ` } });
+  expect(screen.queryByText(tooLong)).toBeNull();
+  fireEvent.click(create);
   expect(onSubmit).toHaveBeenCalledWith({
-    name: "Acme Labs",
+    name: longest,
     slug: "local-scope",
   });
+});
+
+test("keeps blank and overlong organization names unsent to Accounts", async () => {
+  let requests = 0;
+  mount("/orgs/studio/", {
+    createOrganization: () => {
+      requests += 1;
+      throw new ConnectError("invalid_argument", Code.InvalidArgument);
+    },
+  });
+  await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+  fireEvent.click(screen.getAllByRole("button", { name: messages.create })[0]);
+  const dialog = await screen.findByRole("dialog");
+  const name = within(dialog).getByLabelText(messages.name) as HTMLInputElement;
+  const slug = within(dialog).getByLabelText(messages.slug);
+  const create = within(dialog).getByRole("button", {
+    name: messages.create,
+  });
+  fireEvent.change(slug, { target: { value: "valid-team" } });
+
+  for (const blank of ["   ", "\u0085"]) {
+    fireEvent.change(name, { target: { value: blank } });
+    fireEvent.click(create);
+    expect(within(dialog).getByText(messages.nameBlank)).toBeTruthy();
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+  }
+
+  const tooLong = messages.nameTooLong.replace("{max}", "100");
+  fireEvent.change(name, { target: { value: "😀".repeat(101) } });
+  fireEvent.click(create);
+  expect(within(dialog).getByText(tooLong)).toBeTruthy();
+  expect(name.getAttribute("aria-invalid")).toBe("true");
+  expect(requests).toBe(0);
+
+  fireEvent.change(name, { target: { value: ` ${"😀".repeat(100)} ` } });
+  expect(within(dialog).queryByText(tooLong)).toBeNull();
+  fireEvent.click(create);
+  await waitFor(() => expect(requests).toBe(1));
 });
 
 test("keeps a manually edited team slug and rejects a trailing hyphen", () => {
@@ -2277,7 +2365,7 @@ test("keeps rejoined member controls hidden until the directory membership match
   ).toBeNull();
 });
 
-test.each(["   ", ""])(
+test.each(["   ", "", "\u0085", " \u0085 "])(
   "explains the blank organization name %j without sending it",
   async (blank) => {
     let name = team.name;
@@ -2313,6 +2401,40 @@ test.each(["   ", ""])(
     await waitFor(() => expect(renames).toStrictEqual(["Studio Labs"]));
   },
 );
+
+test("explains an overlong organization name without sending the rename", async () => {
+  let name = team.name;
+  const renames: string[] = [];
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: () => ({ organizations: [{ ...team, name }] }),
+    listOrganizationMembers: () => ({ members: [owner] }),
+    renameOrganization: (request) => {
+      renames.push(request.name);
+      name = request.name;
+      return {};
+    },
+  });
+
+  const field = (await screen.findByLabelText(
+    messages.name,
+  )) as HTMLInputElement;
+  const save = screen.getByRole("button", { name: messages.save });
+  const tooLong = messages.nameTooLong.replace("{max}", "100");
+
+  fireEvent.change(field, { target: { value: "😀".repeat(101) } });
+  expect(screen.getByText(tooLong)).toBeTruthy();
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  fireEvent.click(save);
+  expect(document.activeElement).toBe(field);
+  expect(client.isMutating()).toBe(0);
+  expect(renames).toStrictEqual([]);
+
+  const longest = "😀".repeat(100);
+  fireEvent.change(field, { target: { value: ` ${longest} ` } });
+  expect(screen.queryByText(tooLong)).toBeNull();
+  fireEvent.click(save);
+  await waitFor(() => expect(renames).toStrictEqual([longest]));
+});
 
 test("restores pending invitations after a failed directory refresh and retry", async () => {
   const path = "/orgs/studio/settings/members";

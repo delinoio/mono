@@ -70,6 +70,7 @@
   "slugPlaceholder": "studio",
   "slugReserved": "이 URL은 예약되어 있습니다. 다른 URL을 입력하세요.",
   "nameBlank": "조직 이름은 비워 둘 수 없습니다.",
+  "nameTooLong": "조직 이름은 {max}자 이하여야 합니다.",
   "slugTaken": "“{slug}” URL은 이미 사용 중입니다. 다른 URL을 입력하세요.",
   "createdOn": "생성일 {date}",
   "activeProducts": "활성 제품",
