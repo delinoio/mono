@@ -876,6 +876,42 @@ describe("pending subscription polling", () => {
     expect(checkout.opened).toEqual([checkoutUrl(ACCOUNT_ID)]);
   });
 
+  test("a failed continue checkout retires when polling confirms activation", async () => {
+    const checkout = fakeCheckout();
+    const api = await renderPending(SubscriptionStatus.PENDING, { checkout });
+    const card = screen.getByRole("region", { name: "Subscription" });
+    api.failNext.set(
+      "StartSubscription",
+      new ConnectError("try again", Code.Unavailable),
+    );
+    await act(async () => {
+      fireEvent.click(
+        within(card).getByRole("button", { name: "Continue checkout" }),
+      );
+    });
+    await advance(SETTLE_MS);
+    expect(within(card).getByRole("alert").textContent).toContain(
+      "Delino Accounts is not available right now. Try again in a moment.",
+    );
+    expect(
+      within(card).getByRole("button", { name: "Continue checkout" }),
+    ).toBeTruthy();
+    expect(checkout.opened).toEqual([]);
+
+    confirm(api);
+    await advance(POLL_MS);
+    await advance(SETTLE_MS);
+    expect(within(card).getByText("Active")).toBeTruthy();
+    expect(
+      within(card).queryByRole("button", { name: "Continue checkout" }),
+    ).toBeNull();
+    expect(within(card).queryByRole("alert")).toBeNull();
+
+    // A later settled poll does not bring the failure back.
+    await advance(POLL_MS + 200);
+    expect(within(card).queryByRole("alert")).toBeNull();
+  });
+
   test("unmounting stops the polling", async () => {
     const api = await renderPending(SubscriptionStatus.PENDING);
     await advance(POLL_MS);

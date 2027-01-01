@@ -471,6 +471,20 @@ function SubscriptionCard() {
     status === SubscriptionStatus.CANCELED ||
     status === SubscriptionStatus.PENDING ||
     status === SubscriptionStatus.UNSPECIFIED;
+  // A failed checkout attempt stays while the action can be retried. Once a
+  // successful read removes that action, its retry instruction is stale. An
+  // `AlreadyExists` failure instead explains the stored subscription, so it
+  // stays with the refreshed card.
+  if (
+    !startable &&
+    startError !== undefined &&
+    !(
+      startError instanceof ConnectError &&
+      startError.code === Code.AlreadyExists
+    )
+  ) {
+    setStartError(undefined);
+  }
 
   return (
     <section className="section" aria-labelledby="subscription-title">
