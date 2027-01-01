@@ -20,6 +20,7 @@ afterEach(() => {
   cleanup();
   window.history.replaceState(null, "", window.location.href.split("#")[0]);
   window.sessionStorage.clear();
+  rs.useRealTimers();
   rs.restoreAllMocks();
 });
 
@@ -327,6 +328,66 @@ test("a past retirement is neither counted nor listed", async () => {
   expect(
     screen.getByText("1 model is scheduled to retire within 30 days."),
   ).toBeTruthy();
+});
+
+test("a retirement expires in the row and tab count without another interaction", async () => {
+  const now = Date.parse("2026-12-30T00:00:00Z");
+  rs.useFakeTimers({ now, toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const retiring = {
+    Provider: "alpha",
+    ID: "expiring-model",
+    RetiresAt: new Date(now + 1800).toISOString(),
+  };
+  const results: Values = {
+    "identity.list": {
+      Actor: "owner",
+      InstallationOwner: true,
+      Users: [{ ID: "owner", Email: "owner@example.org" }],
+      Organizations: [],
+      Teams: [],
+      Workspaces: [{ ID: "w", Name: "Workspace one" }],
+      Services: [],
+      Bindings: [],
+      Permissions: { w: ["manage_keys", "manage", "view"] },
+    },
+    "config.get": {},
+    "model.list": [retiring],
+    "model.retirements": [retiring],
+  };
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
+    const { action } = JSON.parse(String(options?.body));
+    return Response.json({
+      resultJson: JSON.stringify(results[action] ?? null),
+    });
+  });
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/models/retirements");
+  await act(async () => {
+    render(<Console />);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  });
+
+  expect(row("expiring-model")).toBeTruthy();
+  expect(
+    screen.getByRole("tab", { name: /^Upcoming retirements/ }).textContent,
+  ).toBe("Upcoming retirements1");
+
+  act(() => rs.advanceTimersByTime(3600));
+  expect(row("expiring-model")).toBeNull();
+  expect(
+    screen.getByRole("tab", { name: /^Upcoming retirements/ }).textContent,
+  ).toBe("Upcoming retirements");
+
+  openTab(/^Catalog/);
+  expect(screen.queryByText(/scheduled to retire within 30 days/)).toBeNull();
+  openTab(/^Upcoming retirements/);
+  await act(async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  });
+  expect(row("expiring-model")).toBeNull();
+  expect(
+    screen.getByRole("tab", { name: /^Upcoming retirements/ }).textContent,
+  ).toBe("Upcoming retirements");
 });
 
 test("catalog retirement dates distinguish the same day in different years", async () => {
