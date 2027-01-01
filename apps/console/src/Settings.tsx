@@ -338,10 +338,12 @@ export function Settings({
       needsRoster ? membership?.membershipId : null,
     ],
     // Members and Permissions share the roster during a direct switch. Drop
-    // it once neither page observes it, and still refresh on invalidation.
+    // it once neither page observes it, and still refresh on invalidation,
+    // window focus or reconnect.
     gcTime: 0,
     staleTime: 10_000,
     refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
     enabled: needsRoster,
     queryFn: async ({ signal }) => {
       const result: OrganizationMember[] = [];
