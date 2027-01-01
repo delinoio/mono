@@ -843,6 +843,10 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
               <NavGroups
                 page={page}
                 onSelect={(name) => {
+                  if (name === page) {
+                    closeMobileNav(true);
+                    return;
+                  }
                   closeMobileNav(false);
                   navigate(name);
                 }}
