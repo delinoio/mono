@@ -121,9 +121,11 @@ describe("Interactive shared primitives", () => {
     );
 
     expect(screen.getByText("API key created")).toBeTruthy();
-    const code = screen.getByText("dln_live_secret_12345");
-    expect(code.classList.contains("dui-secret-value")).toBe(true);
-    expect(code.classList.contains("secret-value")).toBe(true);
+    const value = screen.getByLabelText("API key") as HTMLTextAreaElement;
+    expect(value.value).toBe("dln_live_secret_12345");
+    expect(value.readOnly).toBe(true);
+    expect(value.classList.contains("dui-secret-value")).toBe(true);
+    expect(value.classList.contains("secret-value")).toBe(true);
 
     const copyBtn = screen.getByRole("button", { name: "Copy" });
     expect(copyBtn.hasAttribute("data-autofocus")).toBe(true);
@@ -184,13 +186,116 @@ describe("Interactive shared primitives", () => {
     await waitFor(() => expect(writes).toEqual(["first-secret"]));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(screen.getByText("second-secret")).toBeTruthy();
+    expect(
+      (screen.getByLabelText("Enrollment token") as HTMLTextAreaElement).value,
+    ).toBe("second-secret");
 
     await act(async () => {
       resolveFirst();
     });
     expect(screen.queryByText("Copied stale.")).toBeNull();
     toast.dismiss();
+  });
+
+  test("SecretDialog focuses and selects the read-only value after a failed copy", async () => {
+    setClipboard(async () => {
+      throw new Error("denied");
+    });
+    const onClose = rs.fn();
+
+    render(
+      <>
+        <ToastRegion />
+        <SecretDialog
+          title="Your new enrollment token"
+          description="Copy this token now."
+          label="Enrollment token"
+          secret="INERT DEMO TEXT"
+          doneLabel="Done"
+          copyLabel="Copy"
+          copiedMessage="Copied."
+          copyFailedMessage="Copy failed. Select the text and copy it."
+          onClose={onClose}
+        />
+      </>,
+    );
+
+    const field = screen.getByLabelText(
+      "Enrollment token",
+    ) as HTMLTextAreaElement;
+    expect(field.readOnly).toBe(true);
+    expect(field.tabIndex).toBe(-1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(field.tabIndex).toBe(0);
+    expect(field.value.slice(field.selectionStart, field.selectionEnd)).toBe(
+      "INERT DEMO TEXT",
+    );
+    expect(
+      screen.getByText("Copy failed. Select the text and copy it."),
+    ).toBeTruthy();
+
+    setClipboard(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(() => expect(field.tabIndex).toBe(-1));
+  });
+
+  test("SecretDialog recalculates the secret field height when its width changes", () => {
+    const originalResizeObserver = globalThis.ResizeObserver;
+    const callbacks: ResizeObserverCallback[] = [];
+    class FakeResizeObserver implements ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        callbacks.push(callback);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    }
+    globalThis.ResizeObserver = FakeResizeObserver;
+    try {
+      render(
+        <SecretDialog
+          title="Your new enrollment token"
+          description="Copy this token now."
+          label="Enrollment token"
+          secret="ose_long_enrollment_token_value"
+          doneLabel="Done"
+          copyLabel="Copy"
+          copiedMessage="Copied."
+          copyFailedMessage="Copy failed."
+          onClose={rs.fn()}
+        />,
+      );
+      const field = screen.getByLabelText(
+        "Enrollment token",
+      ) as HTMLTextAreaElement;
+      let height = 40;
+      Object.defineProperty(field, "scrollHeight", {
+        configurable: true,
+        get: () => height,
+      });
+      const notify = (width: number) => {
+        const callback = callbacks[callbacks.length - 1];
+        callback?.(
+          [{ contentRect: { width } } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      };
+
+      notify(300);
+      expect(field.style.height).toBe("40px");
+      height = 80;
+      notify(300);
+      expect(field.style.height).toBe("40px");
+      notify(240);
+      expect(field.style.height).toBe("80px");
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver;
+    }
   });
 
   test("SecretDialog disables copying when the secret has no value", async () => {

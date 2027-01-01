@@ -239,7 +239,13 @@ describe("one-time results during list refresh", () => {
 
         const result = screen.getByRole("dialog", fixture.secret);
         await expect(form).toBeHidden();
-        await expect(result).toContainText(fixture.value);
+        expect(
+          await browser.evaluate(
+            () =>
+              (document.querySelector(".secret-value") as HTMLTextAreaElement)
+                .value,
+          ),
+        ).toContain(fixture.value);
         expect(await credentialState(browser, "refresh")).toBe("held");
         // Headless Chromium can deny system clipboard access. Capture the
         // fixture text at the browser clipboard API to check the Copy action.
@@ -267,7 +273,13 @@ describe("one-time results during list refresh", () => {
         });
         await copy.tap();
         expect(await credentialState(browser, "copied")).toBe(expected);
-        await expect(result).toContainText(fixture.value);
+        expect(
+          await browser.evaluate(
+            () =>
+              (document.querySelector(".secret-value") as HTMLTextAreaElement)
+                .value,
+          ),
+        ).toContain(fixture.value);
         await result.getByRole("button", "Done").tap();
 
         await expect(rows).toHaveCount(1);

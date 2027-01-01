@@ -87,6 +87,18 @@ export enum SourceKind {
   Unknown = "unknown",
 }
 
+/**
+ * Guest OS values that the console offers and can validate. Windows stays
+ * out: OwnSand Windows guests need NONE networking and SandRun requires
+ * OUTBOUND, so the API rejects Windows profiles. A saved Windows profile
+ * still opens in the dialog and must move to one of these guests before it
+ * can be saved.
+ */
+export const SUPPORTED_GUEST_OSES: readonly GuestOs[] = [
+  GuestOs.LINUX,
+  GuestOs.MACOS,
+];
+
 /** The values of the runner profile form. */
 export interface ProfileFormValues {
   name: string;
@@ -140,6 +152,11 @@ export function workspacePathIssue(
   guestOs: GuestOs,
   path: string,
 ): Parameters<Translate> | undefined {
+  const windows = guestOs === GuestOs.WINDOWS;
+  // An unsupported guest OS has no path syntax to check. The Guest OS field
+  // error explains the missing choice, so the path must not show a misleading
+  // syntax error.
+  if (!windows && !SUPPORTED_GUEST_OSES.includes(guestOs)) return undefined;
   if (path.trim() === "") {
     return ["profiles.form.workspacePath.required"];
   }
@@ -156,7 +173,6 @@ export function workspacePathIssue(
     return ["profiles.form.workspacePath.invalidCharacter"];
   }
 
-  const windows = guestOs === GuestOs.WINDOWS;
   if (windows) {
     if (!WINDOWS_DRIVE_ROOT.test(path)) {
       return [
@@ -166,10 +182,7 @@ export function workspacePathIssue(
         },
       ];
     }
-  } else if (
-    (guestOs !== GuestOs.LINUX && guestOs !== GuestOs.MACOS) ||
-    !path.startsWith("/")
-  ) {
+  } else if (!path.startsWith("/")) {
     return [
       "profiles.form.workspacePath.absolute",
       {
@@ -535,6 +548,10 @@ export function profileErrors(
     // networking and SandRun requires OUTBOUND. Remove this rule together
     // with the API rejection when SandRun supports Windows guests again.
     errors.guestOs = ["profiles.form.guestOsWindowsUnsupported"];
+  } else if (!SUPPORTED_GUEST_OSES.includes(values.guestOs)) {
+    // A newer server can send a guest OS value that this console does not
+    // know; the profile needs a supported choice before it can save.
+    errors.guestOs = ["profiles.form.guestOsUnsupported"];
   }
   if (values.sourceKind === SourceKind.Unknown) {
     errors.sourceKind = ["profiles.form.sourceRequired"];
