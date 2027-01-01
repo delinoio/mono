@@ -185,6 +185,7 @@ export function DevSessionsPage() {
   const list = useInfiniteQuery({
     ...listOptions,
     queryFn: async (context) => {
+      const requestStartedAt = Date.now();
       const page = await listOptions.queryFn(context);
       return syncListedDevSessions(
         queryClient,
@@ -192,6 +193,7 @@ export function DevSessionsPage() {
         organizationId,
         context.queryKey,
         page,
+        requestStartedAt,
       );
     },
     refetchOnMount: refetchUnlessContinuationFailed,

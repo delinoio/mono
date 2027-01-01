@@ -177,11 +177,12 @@ const pendingDevSessionReads = new WeakMap<object, Map<string, number>>();
 
 /**
  * Records row read times when a tracked Dev Sessions query publishes fetched
- * pages. Each page records its own observation time before publication, so a
- * multi-page refetch keeps the observation time of every fetched page, an
- * earlier page cannot take the publication time of a later page, and a canceled
- * refetch commits nothing. A continuation fetch preserves the read times of
- * retained pages. A manual cache write does not change the row read times.
+ * pages. Each page records the time its request started before publication, so
+ * a delayed response cannot make an earlier-cycle observation look newer than
+ * an action, a multi-page refetch keeps the observation time of every fetched
+ * page, and a canceled refetch commits nothing. A continuation fetch preserves
+ * the read times of retained pages. A manual cache write does not change the
+ * row read times.
  */
 function trackDevSessionListQuery(
   queryClient: QueryClient,
@@ -389,9 +390,11 @@ export async function endCachedDevSession(
  * therefore keeps a known ended session terminal or omits its row, even when
  * switching back to a cached filter or a stale read returns the old state.
  * The returned page can publish with the query only after every page of the
- * read arrives, so the query tracks the row read times after publication.
- * Other rows, filters and pages stay as they are, and a list that holds no
- * matching active row keeps its data, error and timestamp.
+ * read arrives, so the query tracks the row read times after publication. The
+ * request start time bounds the observation, because a delayed response can
+ * still carry a state from before an action. Other rows, filters and pages stay
+ * as they are, and a list that holds no matching active row keeps its data,
+ * error and timestamp.
  */
 export function syncListedDevSessions(
   queryClient: QueryClient,
@@ -399,6 +402,7 @@ export function syncListedDevSessions(
   organizationId: string,
   sourceQueryKey: readonly unknown[],
   page: ListDevSessionsResponse,
+  requestStartedAt: number,
 ): ListDevSessionsResponse {
   const queryKey = devSessionListQueryKey(transport, organizationId);
   const ended: EndedDevSession[] = [];
@@ -472,14 +476,13 @@ export function syncListedDevSessions(
   }
   const result = changed ? { ...page, devSessions } : page;
   if (sourceQuery !== undefined) {
-    const readAt = Date.now();
     let pending = pendingDevSessionReads.get(sourceQuery);
     if (pending === undefined) {
       pending = new Map();
       pendingDevSessionReads.set(sourceQuery, pending);
     }
     for (const session of result.devSessions) {
-      pending.set(session.devSessionId, readAt);
+      pending.set(session.devSessionId, requestStartedAt);
     }
   }
   return result;
