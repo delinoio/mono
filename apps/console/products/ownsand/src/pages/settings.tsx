@@ -2,11 +2,14 @@
 import { create } from "@bufbuild/protobuf";
 import {
   createConnectQueryKey,
+  createQueryOptions,
   useMutation,
-  useQuery,
   useTransport,
 } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
+import {
+  useQuery as useReactQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button, ButtonVariant } from "delino-ui/button";
 import {
   SegmentedControl,
@@ -21,6 +24,7 @@ import {
   Role,
 } from "@delino/ownsand-protos/v1/common_pb";
 import {
+  type AgentVersionPolicy,
   DeviceService,
   type GetAgentVersionPolicyResponse,
   GetAgentVersionPolicyResponseSchema,
@@ -213,6 +217,24 @@ export function SettingsPage() {
   );
 }
 
+/**
+ * The newer of two agent version policies of the same organization. A policy
+ * response without a revision cannot be ordered and replaces the cached
+ * policy. A read that arrives with a smaller revision than the cached policy
+ * keeps the cached policy, so a readback that began before or raced with a
+ * save cannot revert the confirmed policy.
+ */
+function keepNewerPolicy(
+  incoming: AgentVersionPolicy | undefined,
+  current: AgentVersionPolicy | undefined,
+): AgentVersionPolicy | undefined {
+  if (incoming === undefined || current === undefined) return incoming;
+  if (incoming.revision === undefined || current.revision === undefined) {
+    return incoming;
+  }
+  return current.revision > incoming.revision ? current : incoming;
+}
+
 /** The values that the user changed and did not save yet. */
 interface PolicyDraft {
   mode?: AgentVersionPolicyMode;
@@ -235,7 +257,6 @@ function useAgentPolicyForm() {
   const update = useMutation(DeviceService.method.updateAgentVersionPolicy, {
     onSuccess: ({ policy }, { organizationId }) => {
       if (policy?.revision !== undefined) {
-        const revision = policy.revision;
         // Use the confirmed policy if the readback fails, unless the cache
         // already holds a newer one. A delayed response must not replace a
         // policy that a refresh or another save has cached since.
@@ -247,11 +268,12 @@ function useAgentPolicyForm() {
         });
         queryClient.setQueryData<GetAgentVersionPolicyResponse>(
           key,
-          (cached) =>
-            cached?.policy?.revision !== undefined &&
-            cached.policy.revision > revision
+          (cached) => {
+            const keep = keepNewerPolicy(policy, cached?.policy);
+            return keep === cached?.policy
               ? cached
-              : create(GetAgentVersionPolicyResponseSchema, { policy }),
+              : create(GetAgentVersionPolicyResponseSchema, { policy: keep });
+          },
         );
       }
       return invalidateServices(queryClient, DeviceService);
@@ -338,8 +360,28 @@ function AgentPolicy({
   const { organizationId } = useOrg();
   const i18n = useI18n();
   const { t, lang } = i18n;
-  const policy = useQuery(DeviceService.method.getAgentVersionPolicy, {
-    organizationId,
+  const transport = useTransport();
+  const policyOptions = createQueryOptions(
+    DeviceService.method.getAgentVersionPolicy,
+    { organizationId },
+    { transport },
+  );
+  const policy = useReactQuery({
+    ...policyOptions,
+    // A policy read that began before a save committed can reach the cache
+    // after the console cached the confirmed policy. Compare the revision
+    // where the reply is written and keep the newer cached policy.
+    structuralSharing: (previous, next) => {
+      const read = next as GetAgentVersionPolicyResponse;
+      const cached = previous as GetAgentVersionPolicyResponse | undefined;
+      const keep = keepNewerPolicy(read.policy, cached?.policy);
+      return policyOptions.structuralSharing(
+        previous,
+        keep === read.policy
+          ? read
+          : create(GetAgentVersionPolicyResponseSchema, { policy: keep }),
+      );
+    },
   });
   const {
     editable,
