@@ -1247,6 +1247,44 @@ func TestReadTarContextStopsBeforeTheFirstEntry(t *testing.T) {
 	}
 }
 
+func TestWriteTarContextPacksTheCurrentSizeOfAnOpenFile(t *testing.T) {
+	t.Parallel()
+	src := t.TempDir()
+	f, err := os.OpenFile(filepath.Join(src, "f"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatalf("create open file: %v", err)
+	}
+	defer f.Close()
+	if _, err := f.Write([]byte("hello")); err != nil {
+		t.Fatalf("write open file: %v", err)
+	}
+	// On Windows, a directory entry can keep the size from before the write
+	// until the file is closed, so the walk's DirEntry.Info can be stale.
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		t.Fatalf("read source directory: %v", err)
+	}
+	info, err := entries[0].Info()
+	if err != nil {
+		t.Fatalf("stat source entry: %v", err)
+	}
+	if info.Size() == int64(len("hello")) {
+		t.Skip("directory entries report the size of an open file without delay")
+	}
+	var archive bytes.Buffer
+	if err := WriteTarContext(context.Background(), &archive, src); err != nil {
+		t.Fatalf("pack open file: %v", err)
+	}
+	out := t.TempDir()
+	if err := ReadTarContext(context.Background(), &archive, out); err != nil {
+		t.Fatalf("extract archive: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(out, "f"))
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("extracted file = %q, %v; want hello", got, err)
+	}
+}
+
 func TestTarRoundTripKeepsLinks(t *testing.T) {
 	t.Parallel()
 	requireSymlinks(t)

@@ -54,6 +54,14 @@ func CopyTreeContext(ctx context.Context, src, dst string) error {
 	return CopyTreeWithFileSync(ctx, src, dst, nil)
 }
 
+// walkEntryInfo returns the current metadata of one entry of a tree walk.
+// It does not use fs.DirEntry.Info from the walk: on Windows, directory
+// queries can return a delayed copy of a recently changed entry's metadata,
+// so two walks of one unchanged tree can observe different sizes and times.
+func walkEntryInfo(path string) (fs.FileInfo, error) {
+	return os.Lstat(path)
+}
+
 // CopyTreeWithFileSync is CopyTreeContext with an optional flush of each
 // regular file after its mode is set and before its writer is closed.
 func CopyTreeWithFileSync(ctx context.Context, src, dst string, syncFile func(*os.File) error) error {
@@ -73,7 +81,7 @@ func CopyTreeWithFileSync(ctx context.Context, src, dst string, syncFile func(*o
 			return err
 		}
 		target := filepath.Join(dst, rel)
-		info, err := d.Info()
+		info, err := walkEntryInfo(path)
 		if err != nil {
 			return err
 		}
@@ -364,7 +372,7 @@ func makeDirsWritable(path string) {
 // for cancellation before visiting each entry.
 func TreeSizeContext(ctx context.Context, dir string) (int64, error) {
 	var total int64
-	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -372,7 +380,7 @@ func TreeSizeContext(ctx context.Context, dir string) (int64, error) {
 			return err
 		}
 		if d.Type().IsRegular() {
-			info, err := d.Info()
+			info, err := walkEntryInfo(path)
 			if err != nil {
 				return err
 			}
@@ -460,7 +468,7 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 			}
 			return nil
 		}
-		info, err := d.Info()
+		info, err := walkEntryInfo(path)
 		if err != nil {
 			return err
 		}
