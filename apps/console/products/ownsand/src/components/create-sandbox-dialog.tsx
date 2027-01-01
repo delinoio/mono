@@ -23,7 +23,7 @@ import { Select, SelectOption } from "delino-ui/select";
 import { Textarea } from "delino-ui/textarea";
 import {
   BaseImage,
-  type DeviceState,
+  DeviceState,
   GuestOs,
   NetworkMode,
   SnapshotState,
@@ -49,7 +49,11 @@ import {
   shortIdText,
   TextWithAccountsLink,
 } from "./ui.tsx";
-import { isDeviceUnavailableInCache, useDevices } from "../devices.ts";
+import {
+  isDeviceRemovedInCache,
+  isDeviceUnavailableInCache,
+  useDevices,
+} from "../devices.ts";
 import {
   deviceOptionLabel,
   deviceSelectLabels,
@@ -517,17 +521,45 @@ export function CreateSandboxDialog({
     }
   }, [devices]);
   const selectedDevice = devices.find((item) => item.deviceId === shown.device);
-  const deviceUnavailable =
-    shown.device !== ALL && !selectedDevice && deviceList.absenceEstablished;
-  const retainedDevice =
-    shown.device !== ALL && !selectedDevice && !deviceUnavailable
+  const rememberedDevice =
+    shown.device !== ALL && selectedDevice === undefined
       ? knownDevices.current.get(shown.device)
       : undefined;
+  // A device that a detail read or an inventory row reports as REMOVED is not
+  // a new placement target, even while a partial inventory hides it.
+  const selectedRemoved =
+    shown.device !== ALL &&
+    (selectedDevice?.state === DeviceState.REMOVED ||
+      rememberedDevice?.state === DeviceState.REMOVED ||
+      isDeviceRemovedInCache(
+        queryClient,
+        transport,
+        organizationId,
+        shown.device,
+      ));
+  const deviceUnavailable =
+    shown.device !== ALL &&
+    (selectedRemoved || (!selectedDevice && deviceList.absenceEstablished));
+  const retainedDevice =
+    shown.device !== ALL && !selectedDevice && !deviceUnavailable
+      ? rememberedDevice
+      : undefined;
+  // A removed device is not a new placement target. A locked attempt keeps
+  // its submitted device option, because a retry repeats that request.
+  const optionDevices = useMemo(
+    () =>
+      devices.filter(
+        (item) =>
+          item.state !== DeviceState.REMOVED ||
+          item.deviceId === attempt?.request.placement?.deviceId,
+      ),
+    [attempt?.request.placement?.deviceId, devices],
+  );
   // Each option shows the name and the state. Devices with the same text also
   // show their ID. A retained device joins the same check, so a partial
   // refresh that lists a same-named device keeps both options distinct.
   const deviceOptionLabels = useMemo(() => {
-    const rows = devices.map((d) => ({
+    const rows = optionDevices.map((d) => ({
       deviceId: d.deviceId,
       label: deviceOptionLabel(d.name, d.state, i18n),
     }));
@@ -542,7 +574,7 @@ export function CreateSandboxDialog({
       });
     }
     return deviceSelectLabels(rows);
-  }, [devices, i18n, retainedDevice, shown.device]);
+  }, [optionDevices, i18n, retainedDevice, shown.device]);
   const selectedDeviceLabel = deviceOptionLabels.get(shown.device);
   const selectedDeviceState = selectedDevice?.state ?? retainedDevice?.state;
   const liveDeviceSelectionSummary =
@@ -1139,7 +1171,7 @@ export function CreateSandboxDialog({
           <SelectOption value={ALL}>
             {t("sandboxes.createDialog.anyDevice")}
           </SelectOption>
-          {devices.map((d) => (
+          {optionDevices.map((d) => (
             <SelectOption key={d.deviceId} value={d.deviceId}>
               {/* A locked attempt retries the original request, so its device
               keeps the submitted text while the live inventory changes. */}

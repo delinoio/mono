@@ -67,6 +67,7 @@ import {
   maxTtlText,
 } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
+import { useReconcileRemovedDevice } from "../devices.ts";
 import { cancelUncachedList } from "../pagination.ts";
 import { Link, RouteId, routePath } from "../router.tsx";
 import { LIST_SURFACES, snapshotListOptions } from "../snapshot-lists.ts";
@@ -197,6 +198,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     { organizationId, deviceId: deviceId ?? "" },
     { enabled: deviceId !== undefined && deviceId !== "" },
   );
+  useReconcileRemovedDevice(organizationId, device.data?.device);
   // Only a template source needs a name; the other sources send no request.
   const templates = useQuery(
     SnapshotService.method.listTemplates,

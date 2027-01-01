@@ -50,6 +50,7 @@ import {
   applyConfirmedDeviceRemoval,
   deviceListOptions,
   useDevices,
+  useReconcileRemovedDevice,
 } from "../devices.ts";
 import { cancelUncachedList } from "../pagination.ts";
 import {
@@ -471,6 +472,9 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
       );
     },
   });
+  // Another session's removal reaches this page as a GetDevice tombstone.
+  // Drop the device from the shared inventory before the next picker mounts.
+  useReconcileRemovedDevice(organizationId, query.data?.device);
   // Identifies a limits save of one device in the shared mutation cache, so
   // the form stays locked when the page unmounts and mounts again during the
   // save and its readback.
