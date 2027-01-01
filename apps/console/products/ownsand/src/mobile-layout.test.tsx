@@ -95,6 +95,12 @@ describe("mobile layout CSS rules", () => {
       /\.header-meta-row \.dui-badge \{[^}]*max-inline-size:\s*100%;[^}]*padding-block:\s*4px;[^}]*line-height:\s*1\.25;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/,
     );
   });
+
+  test("stacks the filter selects across the narrow grid so their selected labels fit", () => {
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.filters-search,\s*\.filters\s*>\s*\.dui-text-field,\s*\.filters\s*>\s*\.dui-checkbox-field,\s*\.filters\s*>\s*button,\s*\.filters\s*>\s*\.dui-button\s*\{\s*grid-column:\s*1\s*\/\s*-1;/,
+    );
+  });
 });
 
 describe("ApiKeysPage heading hierarchy", () => {
