@@ -161,17 +161,27 @@ export function RequestsPage({
   const [statusFilter, setStatusFilter] = useState<
     "all" | "failed" | "unsettled" | "cached"
   >("all");
+  const [reconciled, setReconciled] = useState<{
+    data: unknown;
+    byId: Map<string, Values>;
+  }>(() => ({ data, byId: new Map() }));
   const requestedId = initialOptions?.requestId;
   const {
     selectedId,
-    detail: trace,
+    detail: traceDetail,
     busy: traceBusy,
     error: traceError,
     load: loadTrace,
     selectWithoutFetch,
-  } = useSelectedDetail<Values>(data, requestedId ?? "", async (id) =>
-    asRecord((await execute(session, "request.get", { ID: id })).data),
+  } = useSelectedDetail<{ row: Values; data: unknown }>(
+    data,
+    requestedId ?? "",
+    async (id) => ({
+      row: asRecord((await execute(session, "request.get", { ID: id })).data),
+      data,
+    }),
   );
+  const trace = traceDetail?.row ?? null;
   const inspectorRef = useRef<HTMLElement>(null);
   const inspectorId = useId();
 
@@ -199,6 +209,31 @@ export function RequestsPage({
   const [shadowResult, setShadowResult] = useState<unknown>(null);
 
   const rows = asArray<Values>(data);
+  // A trace fetched after the current list snapshot can report a newer outcome
+  // for the same request. Keep those outcomes for the list snapshot so a
+  // selection change does not discard them, and drop them on a list refresh;
+  // an older trace never overrides a refreshed list.
+  const traceId = trace ? String(trace.ID ?? "") : "";
+  const newerTrace =
+    trace && traceId && traceDetail?.data === data ? trace : null;
+  if (newerTrace && traceId) {
+    if (reconciled.data !== data) {
+      setReconciled({ data, byId: new Map([[traceId, newerTrace]]) });
+    } else if (reconciled.byId.get(traceId) !== newerTrace) {
+      const byId = new Map(reconciled.byId);
+      byId.set(traceId, newerTrace);
+      setReconciled({ data, byId });
+    }
+  }
+
+  const reconciledById = reconciled.data === data ? reconciled.byId : null;
+  const displayRows =
+    reconciledById && reconciledById.size > 0
+      ? rows.map((row) => {
+          const newer = reconciledById.get(String(row.ID ?? ""));
+          return newer ? { ...row, ...newer } : row;
+        })
+      : rows;
   const canUse = canOperate("playground", permissions);
 
   const { tabs, active: tab } = pageTabs(requestedTab, [
@@ -224,7 +259,7 @@ export function RequestsPage({
   }
 
   const query = filter.trim().toLowerCase();
-  const matches = rows.filter((row) => {
+  const matches = displayRows.filter((row) => {
     const statusStr = String(row.Status ?? "").toLowerCase();
     const isFailed =
       statusStr.startsWith("4") ||

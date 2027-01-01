@@ -288,6 +288,8 @@
   "chat.composer.sendAndResume": "Send and resume",
   "chat.composer.send": "Send",
   "chat.composer.accepted": "Message accepted",
+  "chat.composer.failedMessage": "Failed message",
+  "chat.composer.retryFailed": "Retry failed message",
   "chat.ended.error": "Enter the first message of the new session.",
   "chat.ended.label": "Session ended",
   "chat.ended.title": "The session ended",
