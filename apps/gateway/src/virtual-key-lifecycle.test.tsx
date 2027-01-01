@@ -212,11 +212,17 @@ test("the active primary inspector loses lifecycle actions as the key expires wh
   useDeadlineTimers();
   renderInspector(key("Direct", { ExpiresAt: deadline }));
   expectPrimaryActions(true);
+  const limits = screen.getByRole("button", { name: "Change key limits" });
+  limits.focus();
+  expect(document.activeElement).toBe(limits);
 
   act(() => rs.advanceTimersByTime(3000));
   expectPrimaryActions(false);
   expect(screen.getByRole("button", { name: "Inspect policy" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Revoke key" })).toBeTruthy();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Inspect policy" }),
+  );
 });
 
 test("a primary inspector follows the refreshed key even while open", () => {
@@ -298,6 +304,51 @@ test("only the previous version loses its immediate revoke action when grace end
     current.getByRole("button", { name: "Revoke version v2" }),
   ).toBeTruthy();
   expectPrimaryActions(true);
+});
+
+test("focus stays in the open key inspector when the focused version action disappears", () => {
+  useDeadlineTimers();
+  renderInspector(
+    key("Grace", {
+      ExpiresAt: new Date(now + 60_000).toISOString(),
+      Versions: [{ ID: "v1", RevokedAt: new Date(now + 2650).toISOString() }],
+    }),
+  );
+  const revoke = screen.getByRole("button", { name: "Revoke version v1" });
+  revoke.focus();
+  expect(document.activeElement).toBe(revoke);
+
+  act(() => rs.advanceTimersByTime(2650));
+  expect(
+    screen.queryByRole("button", { name: "Revoke version v1" }),
+  ).toBeNull();
+  expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(
+    true,
+  );
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Inspect policy" }),
+  );
+});
+
+test("focus stays on the dialog close button when an unfocused version action disappears", () => {
+  useDeadlineTimers();
+  renderInspector(
+    key("Grace", {
+      ExpiresAt: new Date(now + 60_000).toISOString(),
+      Versions: [{ ID: "v1", RevokedAt: new Date(now + 2650).toISOString() }],
+    }),
+  );
+  const revoke = screen.getByRole("button", { name: "Revoke version v1" });
+  revoke.focus();
+  const close = screen.getByRole("button", { name: "Close" });
+  close.focus();
+  expect(document.activeElement).toBe(close);
+
+  act(() => rs.advanceTimersByTime(2650));
+  expect(
+    screen.queryByRole("button", { name: "Revoke version v1" }),
+  ).toBeNull();
+  expect(document.activeElement).toBe(close);
 });
 
 test("a named ephemeral row shows its key ID with the parent name", () => {
