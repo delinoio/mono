@@ -123,7 +123,7 @@ func Start(ctx context.Context, cfg config.Config, st *store.Store, logger *slog
 	if s.owner == "" {
 		return nil, errors.New("empty desktop management grant")
 	}
-	listener, err := listen(s.owner, info)
+	listener, err := listen(ctx, s.owner, info, logger)
 	if err != nil {
 		return nil, err
 	}

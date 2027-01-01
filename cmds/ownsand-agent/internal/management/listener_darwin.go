@@ -3,7 +3,9 @@
 package management
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"os"
 	"strconv"
@@ -14,7 +16,7 @@ import (
 
 const socketPath = "/var/run/ownsand-agent.sock"
 
-func listen(owner string, info os.FileInfo) (net.Listener, error) {
+func listen(_ context.Context, owner string, info os.FileInfo, _ *slog.Logger) (net.Listener, error) {
 	uid, err := strconv.ParseUint(owner, 10, 32)
 	if err != nil || uid == 0 || strconv.FormatUint(uid, 10) != owner || info.Sys().(*syscall.Stat_t).Uid != 0 || info.Mode().Perm()&0022 != 0 || os.Geteuid() != 0 {
 		return nil, errors.New("invalid desktop owner or grant permissions")
