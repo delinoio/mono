@@ -11,7 +11,7 @@ Gateway Cloud は、Delino Gateway のホスト型プレビューです。2 つ�
 
 ## Web コンソールを使用する {#console}
 
-1. [Delino Console](https://console.delino.io) にログインしてください。個人組織が自動的に作成されます。[Gateway Cloud](https://console.delino.io/products/gateway) を開くと、個人組織の**概要**が表示されます。チームで作業するには、先に Delino Console でチームの組織を選択してから、その組織で Gateway Cloud を開いてください。Gateway Cloud を開いてもワークスペースは作成されないため、まず Gateway 管理者が**アクセス**でチームとワークスペースを作成します。
+1. [Delino Console](https://console.delino.io) にログインしてください。個人組織が自動的に作成されます。[Gateway Cloud](https://console.delino.io/products/gateway) を開くと、個人組織の**概要**が表示されます。チームで作業するには、先に Delino Console でチームの組織を選択してから、その組織で Gateway Cloud を開いてください。Gateway Cloud を開いてもワークスペースは作成されないため、まず Gateway 管理者が**アクセス**でチームを作成します。チームを作成すると、`Default` ワークスペースも自動的に作成されます。
 2. プロバイダー、プロバイダーキー、エイリアスを追加します。各ページは、[Gateway Cloud で利用できない機能](#differences)を除き、自分のインストール環境のコンソールと同じです。
 3. 仮想キーを発行します。**概要**に SDK 用のベース URL が表示されます。
 4. 自分のサブスクリプションを複数使用するには、**アカウント** を開きます。**モデル** には、判断待ちの大きな料金変更が表示されます。

@@ -21,16 +21,16 @@ printf '%s\n' '{
 
 O resultado contém `KeyID`, `VersionID` e `Token`. O gateway armazena apenas um hash do token, portanto, copie o token agora. O token começa com `dgv_`.
 
-| Campo       | Rótulo no console                     | Significado                                                                  |
-| ----------- | ------------------------------------- | ---------------------------------------------------------------------------- |
-| `Name`      | **Nome**                              | Um nome para identificar a chave.                                            |
-| `Owner`     | **ID da conta de serviço**            | Usuário ou conta de serviço a quem pertence a chave. Por padrão, é você.     |
-| `ExpiresAt` | **Expiração**                         | Fim da validade, no formato de data e hora RFC 3339. Por padrão, não expira. |
-| `Models`    | **Modelos, separados por vírgula**    | Modelos permitidos.                                                          |
-| `Providers` | **Provedores, separados por vírgula** | Provedores permitidos.                                                       |
-| `Requests`  | **Limite de requisições**             | Número máximo de solicitações durante a vida útil da chave.                  |
-| `Tokens`    | **Limite de tokens**                  | Número máximo de tokens durante a vida útil da chave.                        |
-| `MicroUSD`  | **Orçamento em micro-USD**            | Custo máximo durante a vida útil da chave. USD 1 equivale a 1000000.         |
+| Campo       | Rótulo no console                                                     | Significado                                                                  |
+| ----------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `Name`      | **Nome**                                                              | Um nome para identificar a chave.                                            |
+| `Owner`     | **ID da conta de serviço**                                            | Usuário ou conta de serviço a quem pertence a chave. Por padrão, é você.     |
+| `ExpiresAt` | **Expiração**                                                         | Fim da validade, no formato de data e hora RFC 3339. Por padrão, não expira. |
+| `Models`    | **Modelos, separados por vírgula, ou [] para não conceder nenhum**    | Modelos permitidos.                                                          |
+| `Providers` | **Provedores, separados por vírgula, ou [] para não conceder nenhum** | Provedores permitidos.                                                       |
+| `Requests`  | **Limite de requisições**                                             | Número máximo de solicitações durante a vida útil da chave.                  |
+| `Tokens`    | **Limite de tokens**                                                  | Número máximo de tokens durante a vida útil da chave.                        |
+| `MicroUSD`  | **Orçamento em micro-USD**                                            | Custo máximo durante a vida útil da chave. USD 1 equivale a 1000000.         |
 
 - `Models` compara o ID do modelo no provedor, não o nome do alias. Uma chave que tenha o nome do alias nessa lista não pode usar o alias.
 - Se você omitir `Models` ou `Providers`, a chave não adicionará nenhuma restrição. Uma lista vazia não permite nada.

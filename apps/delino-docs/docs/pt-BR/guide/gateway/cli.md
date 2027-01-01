@@ -38,7 +38,7 @@ O `delino-gateway` reúne o servidor e a ferramenta de gerenciamento em um únic
 | `delino-gateway version`                                               | Exibe a versão.                                                                                                  |
 | `delino-gateway help`                                                  | Exibe a lista de comandos.                                                                                       |
 
-As opções `-h`, `--help` e `--version` após um comando apenas exibem a ajuda ou a versão, e o comando não é executado.
+Após um comando `delino-gateway`, as opções `-h`, `--help` e `--version` apenas exibem a ajuda ou a versão, e o comando não é executado. `delino mcp` oferece suporte a `-h` e `--help`, mas não a `--version`.
 
 `<client>` é `claude-code`, `codex` ou `opencode`. Para o Gateway Cloud, adicione `--cloud` a `setup`, `account`, `delino mcp` e `delino mcp install`.
 
@@ -52,7 +52,7 @@ As opções `-h`, `--help` e `--version` após um comando apenas exibem a ajuda 
 | `--cloud`          | Desativada                                                                 | Usa o Gateway Cloud e o login dele. Somente para `setup`, `account`, `delino mcp` e `delino mcp install`.                                                                                  |
 | `--dry-run`        | Desativada                                                                 | Mostra as alterações sem gravar nada. Somente para `init`, `setup`, `delino mcp install` e `skill install`.                                                                                |
 | `--undo`           | Desativada                                                                 | Restaura o estado anterior. Somente para `setup`, `delino mcp install` e `skill install`.                                                                                                  |
-| `--json`           | Desativada                                                                 | Exibe o resultado e os erros em JSON.                                                                                                                                                      |
+| `--json`           | Desativada                                                                 | Exibe o resultado e os erros em JSON. Somente para comandos `delino-gateway`; `delino mcp install` usa `--output json`, e `delino mcp` não oferece suporte a saída em JSON.                |
 | `--url <url>`      | `DELINO_GATEWAY_URL`, o servidor do login salvo ou `http://127.0.0.1:8080` | Endereço do gateway. Para os comandos `cloud` e com `--cloud`, o padrão é `https://gateway.api.delino.io`.                                                                                 |
 | `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE` ou o espaço de trabalho do login salvo          | Espaço de trabalho da ação. Os comandos `cloud` não usam a variável.                                                                                                                       |
 
@@ -267,15 +267,16 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 - Um erro contém um código do [Connect](https://connectrpc.com/docs/protocol/#error-codes) em `code` e o código do gateway em `message`. O cabeçalho `X-Request-ID` contém o ID da solicitação.
 - Se uma entrada estiver incorreta, os detalhes do erro conterão um texto, o `field` e, muitas vezes, um `hint`.
 
-| `code`                | `message`                 | Significado                                                                        |
-| --------------------- | ------------------------- | ---------------------------------------------------------------------------------- |
-| `invalid_argument`    | `invalid_input`           | Ação ou campo desconhecido, ou valor não permitido.                                |
-| `unauthenticated`     | `authentication_required` | O token está ausente, incorreto ou expirado.                                       |
-| `permission_denied`   | `permission_denied`       | A função não permite a ação ou o objeto pertence a outro escopo.                   |
-| `already_exists`      | `conflict`                | O objeto já existe ou seu estado não permite a alteração.                          |
-| `failed_precondition` | `preview_required`        | A confirmação não corresponde ao estado atual.                                     |
-| `resource_exhausted`  | `request_too_large`       | A requisição ultrapassa o limite de tamanho. Nada foi alterado.                    |
-| `resource_exhausted`  | `archive_too_large`       | `backup.create` não consegue retornar um arquivo que caiba nos limites de tamanho. |
-| `not_found`           | `resource_unavailable`    | O objeto não existe.                                                               |
-| `unavailable`         | `provider_unavailable`    | Não foi possível ler a lista de modelos do provedor.                               |
-| `unavailable`         | `state_unavailable`       | O banco de dados não está disponível. É possível que a alteração tenha sido salva. |
+| `code`                | `message`                 | Significado                                                                                    |
+| --------------------- | ------------------------- | ---------------------------------------------------------------------------------------------- |
+| `invalid_argument`    | `invalid_input`           | Ação ou campo desconhecido, ou valor não permitido.                                            |
+| `unauthenticated`     | `authentication_required` | O token está ausente, incorreto ou expirado.                                                   |
+| `permission_denied`   | `permission_denied`       | A função não permite a ação ou o objeto pertence a outro escopo.                               |
+| `already_exists`      | `conflict`                | O objeto já existe ou seu estado não permite a alteração.                                      |
+| `failed_precondition` | `preview_required`        | A confirmação não corresponde ao estado atual.                                                 |
+| `resource_exhausted`  | `request_too_large`       | A requisição ultrapassa o limite de tamanho. Nada foi alterado.                                |
+| `resource_exhausted`  | `archive_too_large`       | `backup.create` não consegue retornar um arquivo que caiba nos limites de tamanho.             |
+| `resource_exhausted`  | `rate_limited`            | Muitas tentativas de senha, convite ou recuperação. Aguarde o tempo indicado em `Retry-After`. |
+| `not_found`           | `resource_unavailable`    | O objeto não existe.                                                                           |
+| `unavailable`         | `provider_unavailable`    | Não foi possível ler a lista de modelos do provedor.                                           |
+| `unavailable`         | `state_unavailable`       | O banco de dados não está disponível. É possível que a alteração tenha sido salva.             |

@@ -98,9 +98,9 @@ O agente precisa da sua aprovação antes de qualquer uma destas ações:
 
 Se o cliente puder exibir uma caixa de diálogo, ele mostrará a alteração e pedirá sua aprovação. Caso contrário, o agente receberá uma prévia e um valor de confirmação. O valor é válido uma única vez, por 10 minutos e somente para essa alteração exata. O agente deve mostrar a prévia a você primeiro.
 
-Para alterar uma política, o agente usa a ferramenta `set_policy`, que mostra a você a nova política e a que será substituída. A ferramenta geral `run_action` recusa `policy.set`.
+Para alterar uma política, o agente chama a operação `set_policy` por meio de `execute`, que mostra a você a nova política e a que será substituída. A operação geral `run_action` recusa `policy.set`.
 
-**Aviso:** Sem uma caixa de diálogo, o gateway não consegue verificar se o agente perguntou a você. Use as solicitações de permissão do seu cliente nas ferramentas que alteram algo.
+**Aviso:** Sem uma caixa de diálogo, o gateway não consegue verificar se o agente perguntou a você. Use as solicitações de permissão do seu cliente para `execute`.
 
 Estas tarefas sempre ficam com você:
 

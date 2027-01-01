@@ -26,7 +26,7 @@ A preset is only a set of suggested values. It does not prove that your account 
 
 A preset of the `subscription` kind is for a plan with a fixed fee. For such a plan, follow [Pools of your own accounts](/guide/gateway/account-pools), and read the provider's rules first. These presets require a version later than 0.3.0.
 
-The console can only add providers with a new name. If the name already exists, it shows `That provider already exists. Choose a new name.` To change a provider, use the CLI.
+The console can only add providers with a new name. If the name already exists, it shows **That provider already exists. Choose a new name.** To change a provider, use the CLI.
 
 ## Add a provider with the CLI
 

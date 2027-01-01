@@ -26,7 +26,7 @@ Eine Vorlage enthält nur Vorschläge für die Werte. Sie ist kein Nachweis daf�
 
 Eine Vorlage der Art `subscription` gehört zu einem Tarif mit fester Gebühr. Lesen Sie für einen solchen Tarif zuerst die Regeln des Anbieters und folgen Sie dann [Pools aus eigenen Konten](/de/guide/gateway/account-pools). Diese Vorlagen setzen eine neuere Version als 0.3.0 voraus.
 
-Über die Konsole können Sie nur Anbieter mit einem neuen Namen hinzufügen. Wenn der Name bereits vorhanden ist, wird `That provider already exists. Choose a new name.` angezeigt. Verwenden Sie die CLI, um einen Anbieter zu ändern.
+Über die Konsole können Sie nur Anbieter mit einem neuen Namen hinzufügen. Wenn der Name bereits vorhanden ist, wird **Dieser Anbieter ist bereits vorhanden. Wählen Sie einen neuen Namen.** angezeigt. Verwenden Sie die CLI, um einen Anbieter zu ändern.
 
 ## Anbieter über die CLI hinzufügen
 

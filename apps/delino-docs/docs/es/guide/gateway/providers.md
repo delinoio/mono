@@ -26,7 +26,7 @@ Un preajuste es solo un conjunto de valores sugeridos. No garantiza que su cuent
 
 Un preajuste de tipo `subscription` es para un plan con una cuota fija. Para un plan de este tipo, lea antes las reglas del proveedor y siga [Grupos de sus propias cuentas](/es/guide/gateway/account-pools). Estos preajustes requieren una versión posterior a la 0.3.0.
 
-La consola solo añade proveedores con un nombre nuevo. Si el nombre ya existe, muestra `That provider already exists. Choose a new name.` Para modificar un proveedor, use la CLI.
+La consola solo añade proveedores con un nombre nuevo. Si el nombre ya existe, muestra **Ese proveedor ya existe. Elija otro nombre.** Para modificar un proveedor, use la CLI.
 
 ## Añadir un proveedor con la CLI
 

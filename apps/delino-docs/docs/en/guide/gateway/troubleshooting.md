@@ -134,14 +134,14 @@ The gateway cannot use its database, or it is shutting down. Check `GET /readyz`
 
 ## The console
 
-| Problem                                            | Cause and fix                                                                                                                                                                                                    |
-| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The sign-in page opens again after a reload        | The session expired, or the browser blocks cookies or tab storage. Each browser tab has its own session. After an invitation, a password reset or an OIDC sign-in, reloading always ends the session in the tab. |
-| `No workspace selected.`                           | You have no role that includes a workspace. Ask an admin for a role.                                                                                                                                             |
-| `Stale data. Refresh to check for changes.`        | The page is older than one minute. Select **Refresh**.                                                                                                                                                           |
-| A button that another person sees is missing       | Your role does not have the permission.                                                                                                                                                                          |
-| **Usage** is empty after a test                    | Mock requests are not recorded in usage. Look in **Requests**.                                                                                                                                                   |
-| `That provider already exists. Choose a new name.` | The console does not replace a provider. Use [`provider.set`](/guide/gateway/providers) in the CLI.                                                                                                              |
+| Problem                                              | Cause and fix                                                                                                                                                                                                    |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The sign-in page opens again after a reload          | The session expired, or the browser blocks cookies or tab storage. Each browser tab has its own session. After an invitation, a password reset or an OIDC sign-in, reloading always ends the session in the tab. |
+| **No workspace selected.**                           | You have no role that includes a workspace. Ask an admin for a role.                                                                                                                                             |
+| **Stale data. Refresh to check for changes.**        | The page is older than one minute. Select **Refresh**.                                                                                                                                                           |
+| A button that another person sees is missing         | Your role does not have the permission.                                                                                                                                                                          |
+| **Usage** is empty after a test                      | Mock requests are not recorded in usage. Look in **Requests**.                                                                                                                                                   |
+| **That provider already exists. Choose a new name.** | The console does not replace a provider. Use [`provider.set`](/guide/gateway/providers) in the CLI.                                                                                                              |
 
 ## Alerts do not arrive
 
@@ -152,15 +152,15 @@ The gateway cannot use its database, or it is shutting down. Check `GET /readyz`
 
 ## Your own accounts and AI agents {#accounts}
 
-| Problem                                                  | Cause and fix                                                                                                                                                                              |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Result: unverified` after `account connect`             | The key is saved, but it is not yet confirmed that the provider accepts it. Look at `delino-gateway account status` later, or add `--test` to send one real request, which can cost money. |
-| `Result: rejected`, or the status `reconnect_needed`     | The provider refused the key, or the key expired. Create a new key, and use `delino-gateway account reconnect <name>`.                                                                     |
-| The command asks for a statement and saves nothing       | Read the provider's terms. If the statement is true for your account, add `--own-account`.                                                                                                 |
-| The local page does not open                             | The page is available only on the computer where the command runs, for 10 minutes. On a remote computer, use a terminal or `--stdin`.                                                      |
-| One of your own accounts shows no value or no used share | The model has no price, or the plan has no fee and no `LimitUSD`. [Describe the plan](/guide/gateway/account-pools#plan).                                                                  |
-| The agent does not see the gateway's tools               | Restart the client after `mcp install`. Check the login with `delino-gateway whoami`. The server uses the saved login and gets an environment variable only if the client forwards it.     |
-| `this action needs a server with --allow <level>`        | The [level](/guide/gateway/ai-agents#levels) of the MCP server is too low. If you agree with the change, run `mcp install` again with this level.                                          |
+| Problem                                                  | Cause and fix                                                                                                                                                                                 |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Result: unverified` after `account connect`             | The key is saved, but it is not yet confirmed that the provider accepts it. Look at `delino-gateway account status` later, or add `--test` to send one real request, which can cost money.    |
+| `Result: rejected`, or the status `reconnect_needed`     | The provider refused the key, or the key expired. Create a new key, and use `delino-gateway account reconnect <name>`.                                                                        |
+| The command asks for a statement and saves nothing       | Read the provider's terms. If the statement is true for your account, add `--own-account`.                                                                                                    |
+| The local page does not open                             | The page is available only on the computer where the command runs, for 10 minutes. On a remote computer, use a terminal or `--stdin`.                                                         |
+| One of your own accounts shows no value or no used share | The model has no price, or the plan has no fee and no `LimitUSD`. [Describe the plan](/guide/gateway/account-pools#plan).                                                                     |
+| The agent does not see the gateway's tools               | Restart the client after `delino mcp install`. Check the login with `delino-gateway whoami`. The server uses the saved login and gets an environment variable only if the client forwards it. |
+| `this action needs a server with --allow <level>`        | The [level](/guide/gateway/ai-agents#levels) of the MCP server is too low. If you agree with the change, run `delino mcp install` again with this level.                                      |
 
 ## Get help
 

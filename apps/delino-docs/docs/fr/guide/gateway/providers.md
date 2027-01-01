@@ -26,7 +26,7 @@ Un préréglage n’est qu’un ensemble de valeurs suggérées. Il ne garantit 
 
 Un préréglage de type `subscription` est destiné à un forfait à prix fixe. Pour un tel forfait, lisez d’abord les règles du fournisseur, puis suivez [Pools de vos propres comptes](/fr/guide/gateway/account-pools). Ces préréglages nécessitent une version ultérieure à la 0.3.0.
 
-La console ne permet d’ajouter que des fournisseurs portant un nouveau nom. Si le nom existe déjà, elle affiche `That provider already exists. Choose a new name.` Pour modifier un fournisseur, utilisez la CLI.
+La console ne permet d’ajouter que des fournisseurs portant un nouveau nom. Si le nom existe déjà, elle affiche **Ce fournisseur existe déjà. Choisissez un autre nom.** Pour modifier un fournisseur, utilisez la CLI.
 
 ## Ajouter un fournisseur avec la CLI
 

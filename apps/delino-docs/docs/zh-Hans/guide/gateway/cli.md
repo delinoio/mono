@@ -38,7 +38,7 @@
 | `delino-gateway version`                                               | 输出版本号。                                                                                                |
 | `delino-gateway help`                                                  | 输出命令列表。                                                                                              |
 
-在命令后加上 `-h`、`--help` 或 `--version` 只会输出帮助信息或版本号，不会执行该命令。
+在 `delino-gateway` 命令后加上 `-h`、`--help` 或 `--version` 只会输出帮助信息或版本号，不会执行该命令。`delino mcp` 支持 `-h` 和 `--help`，但不支持 `--version`。
 
 `<client>` 为 `claude-code`、`codex` 或 `opencode`。对于 Gateway Cloud，请在 `setup`、`account`、`delino mcp` 和 `delino mcp install` 中添加 `--cloud`。
 
@@ -52,7 +52,7 @@
 | `--cloud`          | 关闭                                                                       | 使用 Gateway Cloud 及其登录信息。仅适用于 `setup`、`account`、`delino mcp` 和 `delino mcp install`。                                                           |
 | `--dry-run`        | 关闭                                                                       | 显示更改，但不写入任何内容。仅适用于 `init`、`setup`、`delino mcp install` 和 `skill install`。                                                                |
 | `--undo`           | 关闭                                                                       | 恢复以前的状态。仅适用于 `setup`、`delino mcp install` 和 `skill install`。                                                                                    |
-| `--json`           | 关闭                                                                       | 以 JSON 格式输出结果和错误信息。                                                                                                                               |
+| `--json`           | 关闭                                                                       | 以 JSON 格式输出结果和错误信息。仅适用于 `delino-gateway` 命令；`delino mcp install` 使用 `--output json`，而 `delino mcp` 不支持 JSON 输出。                  |
 | `--url <url>`      | `DELINO_GATEWAY_URL`、已保存登录信息中的服务器，或 `http://127.0.0.1:8080` | 网关地址。对于 `cloud` 命令以及使用 `--cloud` 时，默认值为 `https://gateway.api.delino.io`。                                                                   |
 | `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`，或已保存登录信息中的工作区                     | 执行操作的工作区。`cloud` 命令不使用该变量。                                                                                                                   |
 
@@ -267,15 +267,16 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 - 发生错误时，`code` 包含 [Connect](https://connectrpc.com/docs/protocol/#error-codes) 错误码，`message` 包含网关错误码。`X-Request-ID` 响应头包含请求 ID。
 - 如果输入不正确，错误详情中会包含说明和 `field`，通常还有 `hint`。
 
-| `code`                | `message`                 | 含义                                           |
-| --------------------- | ------------------------- | ---------------------------------------------- |
-| `invalid_argument`    | `invalid_input`           | 操作或字段未知，或使用了不允许的值。           |
-| `unauthenticated`     | `authentication_required` | 令牌缺失、错误或已过期。                       |
-| `permission_denied`   | `permission_denied`       | 当前角色不允许执行该操作，或对象属于其他范围。 |
-| `already_exists`      | `conflict`                | 对象已存在，或其当前状态不允许该更改。         |
-| `failed_precondition` | `preview_required`        | 确认值与当前状态不匹配。                       |
-| `resource_exhausted`  | `request_too_large`       | 请求超出了大小上限。没有任何更改。             |
-| `resource_exhausted`  | `archive_too_large`       | `backup.create` 无法返回符合大小上限的归档。   |
-| `not_found`           | `resource_unavailable`    | 对象不存在。                                   |
-| `unavailable`         | `provider_unavailable`    | 无法读取提供商的模型列表。                     |
-| `unavailable`         | `state_unavailable`       | 数据库不可用。更改可能已保存。                 |
+| `code`                | `message`                 | 含义                                                            |
+| --------------------- | ------------------------- | --------------------------------------------------------------- |
+| `invalid_argument`    | `invalid_input`           | 操作或字段未知，或使用了不允许的值。                            |
+| `unauthenticated`     | `authentication_required` | 令牌缺失、错误或已过期。                                        |
+| `permission_denied`   | `permission_denied`       | 当前角色不允许执行该操作，或对象属于其他范围。                  |
+| `already_exists`      | `conflict`                | 对象已存在，或其当前状态不允许该更改。                          |
+| `failed_precondition` | `preview_required`        | 确认值与当前状态不匹配。                                        |
+| `resource_exhausted`  | `request_too_large`       | 请求超出了大小上限。没有任何更改。                              |
+| `resource_exhausted`  | `archive_too_large`       | `backup.create` 无法返回符合大小上限的归档。                    |
+| `resource_exhausted`  | `rate_limited`            | 密码、邀请或恢复尝试次数过多。请等待 `Retry-After` 指定的时间。 |
+| `not_found`           | `resource_unavailable`    | 对象不存在。                                                    |
+| `unavailable`         | `provider_unavailable`    | 无法读取提供商的模型列表。                                      |
+| `unavailable`         | `state_unavailable`       | 数据库不可用。更改可能已保存。                                  |

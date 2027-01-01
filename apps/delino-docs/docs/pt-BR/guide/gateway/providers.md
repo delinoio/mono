@@ -26,7 +26,7 @@ Uma predefinição é apenas um conjunto de valores sugeridos. Ela não garante 
 
 Uma predefinição do tipo `subscription` serve para um plano com valor fixo. Para um plano desse tipo, leia primeiro as regras do provedor e depois siga [Pools das suas próprias contas](/pt-BR/guide/gateway/account-pools). Essas predefinições exigem uma versão posterior à 0.3.0.
 
-O console só adiciona provedores com um nome novo. Se o nome já existir, ele exibirá `That provider already exists. Choose a new name.` Para alterar um provedor, use a CLI.
+O console só adiciona provedores com um nome novo. Se o nome já existir, ele exibirá **Esse provedor já existe. Escolha um novo nome.** Para alterar um provedor, use a CLI.
 
 ## Adicionar um provedor pela CLI
 
