@@ -4,6 +4,7 @@ import { useQuery as useRpc, useTransport } from "@connectrpc/connect-query";
 import {
   AgentActivity,
   PermissionOptionKind,
+  type ToolCallContent,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import { SessionState } from "@delino/sandcrew-protos/v1/common_pb";
 import { CredentialService } from "@delino/sandcrew-protos/v1/credential_pb";
@@ -517,6 +518,25 @@ function Transcript({
         : [],
     ),
   );
+  const toolCalls = new Map<
+    string,
+    { title: string; content: ToolCallContent[] }
+  >();
+  for (const { event } of events) {
+    if (event.case === "toolCall") {
+      toolCalls.set(event.value.toolCallId, {
+        title: event.value.title,
+        content: event.value.content,
+      });
+    } else if (event.case === "toolCallUpdate") {
+      const current = toolCalls.get(event.value.toolCallId);
+      toolCalls.set(event.value.toolCallId, {
+        title: event.value.title ?? current?.title ?? "",
+        content: event.value.content?.items ?? current?.content ?? [],
+      });
+    }
+  }
+  const shownToolCalls = new Set<string>();
   const rows: ReactNode[] = [];
   let text = "";
   let mine = false;
@@ -549,42 +569,44 @@ function Transcript({
     }
     flush();
     if (event.case === "toolCall" || event.case === "toolCallUpdate") {
-      const content =
-        event.case === "toolCall"
-          ? event.value.content
-          : event.value.content?.items;
-      const diffs = (content ?? []).filter(
-        ({ content: item }) => item.case === "diff",
-      );
-      if (event.value.title || diffs.length > 0) {
-        rows.push(
-          <li key={rows.length} className="chat-tool">
-            {event.value.title ? (
-              <div className="chat-tool-header">
-                <span className="chat-tool-title">{event.value.title}</span>
-              </div>
-            ) : null}
-            {diffs.map(({ content: item }, index) =>
-              item.case === "diff" ? (
-                <Collapsible key={index} className="chat-diff-disclosure">
-                  <CollapsibleTrigger size={ButtonSize.Small}>
-                    {item.value.path}
-                  </CollapsibleTrigger>
-                  <CollapsiblePanel className="chat-diff-panel">
-                    <pre className="code-block">
-                      <span className="diff-line diff-removed">
-                        − {item.value.oldText}
-                      </span>
-                      <span className="diff-line diff-added">
-                        + {item.value.newText}
-                      </span>
-                    </pre>
-                  </CollapsiblePanel>
-                </Collapsible>
-              ) : null,
-            )}
-          </li>,
+      const toolCallId = event.value.toolCallId;
+      if (!shownToolCalls.has(toolCallId)) {
+        shownToolCalls.add(toolCallId);
+        const toolCall = toolCalls.get(toolCallId);
+        const title = toolCall?.title ?? "";
+        const diffs = (toolCall?.content ?? []).filter(
+          ({ content: item }) => item.case === "diff",
         );
+        if (title || diffs.length > 0) {
+          rows.push(
+            <li key={rows.length} className="chat-tool">
+              {title ? (
+                <div className="chat-tool-header">
+                  <span className="chat-tool-title">{title}</span>
+                </div>
+              ) : null}
+              {diffs.map(({ content: item }, index) =>
+                item.case === "diff" ? (
+                  <Collapsible key={index} className="chat-diff-disclosure">
+                    <CollapsibleTrigger size={ButtonSize.Small}>
+                      {item.value.path}
+                    </CollapsibleTrigger>
+                    <CollapsiblePanel className="chat-diff-panel">
+                      <pre className="code-block">
+                        <span className="diff-line diff-removed">
+                          − {item.value.oldText}
+                        </span>
+                        <span className="diff-line diff-added">
+                          + {item.value.newText}
+                        </span>
+                      </pre>
+                    </CollapsiblePanel>
+                  </Collapsible>
+                ) : null,
+              )}
+            </li>,
+          );
+        }
       }
     }
     if (
