@@ -650,7 +650,8 @@ function Editor({
   const update = (change: Partial<Workflow>) => {
     drafting?.();
     // A rejected save error describes the draft that was sent, not this edit.
-    if (save.isError) resetSave();
+    // Keep an aborted save, which reports a conflict with a newer revision.
+    if (save.isError && save.error?.code !== Code.Aborted) resetSave();
     edit({ ...draft, ...change });
   };
   // A newer revision can arrive while a save is pending or as Edit closes.

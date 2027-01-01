@@ -1032,6 +1032,60 @@ test.each([
   },
 );
 
+test("keeps a save conflict when editing after a failed refresh", async () => {
+  const tab = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+  let reads = 0;
+  let offline = false;
+  const workflow = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "Check",
+    source: "Check the branch",
+    mode: Mode.GOAL,
+    runnerProfileId: "linux",
+  });
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => {
+      reads += 1;
+      if (offline) throw new ConnectError("list unavailable", Code.Unavailable);
+      return { workflows: [workflow] };
+    },
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: () => {
+      offline = true;
+      throw new ConnectError("workflow changed", Code.Aborted);
+    },
+  });
+  await screen.findByRole("heading", { name: "Check" });
+  tab(messages.edit);
+  enter(messages.goal, "Stale change");
+  tab(messages.save);
+  await screen.findByText(messages.saveConflict);
+  await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2));
+  await screen.findByText(/list unavailable/);
+
+  enter(messages.goal, "Edited again");
+  expect(screen.getByText(messages.saveConflict)).toBeTruthy();
+  expect(
+    (
+      screen.getByRole("button", {
+        name: messages.save,
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+
+  tab(messages.runs);
+  tab(messages.edit);
+  expect(screen.queryByText(messages.saveConflict)).toBeNull();
+  expect(
+    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).value,
+  ).toBe("Check the branch");
+});
+
 test("flags a draft that a newer revision made stale before another save", async () => {
   let head = create(WorkflowSchema, {
     workflowId: "one",
