@@ -1093,6 +1093,7 @@
   "dialog.teamUnavailable": "El equipo seleccionado ya no está disponible en el directorio actual. Cierre este formulario y vuelva a abrirlo desde un equipo de la lista.",
   "dialog.organizationUnavailable": "La organización seleccionada ya no está disponible en el directorio actual. Cierre este formulario y vuelva a abrirlo desde una organización de la lista.",
   "dialog.providerKeyUnavailable": "La clave de proveedor seleccionada ya no está disponible en la lista actual. Cierre este formulario y vuelva a abrirlo desde una clave de la lista.",
+  "dialog.modelUnavailable": "Este modelo ya no está en el catálogo. Cierre este formulario y use “+ Actualizar modelo” para revisar el cambio antes de añadir un modelo.",
   "dialog.keyVersions": "Versiones de clave ({count})",
   "dialog.revokeVersion": "Revocar versión",
   "dialog.viewRawJson": "Ver JSON sin formato",
