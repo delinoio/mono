@@ -16,7 +16,9 @@ import {
   within,
 } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import { toast } from "delino-ui/toast";
+import { changeRoleAndRefetch } from "./testing/billing-harness.ts";
 import {
   ACCOUNT_ID,
   ADMIN,
@@ -219,6 +221,79 @@ describe("automatic top-up save", () => {
         settings: expect.objectContaining({ enabled: false }),
       }),
     );
+  });
+
+  test("keeps the confirmed settings and counters when the follow-up reads fail", async () => {
+    const api = createFakeApi();
+    api.userId = ADMIN;
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    account.autoTopUp = {
+      ...account.autoTopUp,
+      enabled: false,
+      thresholdUsdMicros: 10_000_000n,
+      amountUsdMicros: 50_000_000n,
+      monthlyCapUsdMicros: 200_000_000n,
+      monthToDateUsdMicros: 25_000_000n,
+      consecutiveFailures: 2,
+    };
+    const { save } = await renderSettings(api);
+    const toggle = screen.getByRole("switch", { name: "Automatic top-up" });
+    const threshold = () =>
+      screen.getByRole("textbox", {
+        name: "Threshold (credits)",
+      }) as HTMLInputElement;
+    const counter = (term: string) =>
+      screen.getByText(term).nextSibling?.textContent;
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(threshold().value).toBe("10000");
+    expect(counter("Monthly cap usage")).toBe("25,000 credits");
+    expect(counter("Failed top-ups in a row")).toBe("2");
+
+    await click(toggle);
+    await type(threshold(), "30000");
+    account.autoTopUp = {
+      ...account.autoTopUp,
+      monthToDateUsdMicros: 50_000_000n,
+      consecutiveFailures: 0,
+    };
+    const readFailure = new ConnectError("read failed", Code.Unavailable);
+    api.failNext.set("GetAutoTopUpSettings", readFailure);
+    await click(save);
+    await settle(60);
+    expect(updates(api)).toEqual([
+      expect.objectContaining({
+        settings: expect.objectContaining({
+          enabled: true,
+          thresholdUsdMicros: 30_000_000n,
+        }),
+      }),
+    ]);
+    expect(counter("Monthly cap usage")).toBe("50,000 credits");
+    expect(counter("Failed top-ups in a row")).toBe("0");
+
+    api.failNext.set(
+      "GetAutoTopUpSettings",
+      new ConnectError("read failed", Code.Unavailable),
+    );
+    await changeRoleAndRefetch(api, ADMIN, BillingAccountRole.VIEWER);
+    expect(screen.getByText("Your role: Viewer")).toBeTruthy();
+    const readOnlyToggle = screen.getByRole("switch", {
+      name: "Automatic top-up",
+    }) as HTMLButtonElement;
+    expect(readOnlyToggle.disabled).toBe(true);
+    expect(readOnlyToggle.getAttribute("aria-checked")).toBe("true");
+    expect(threshold().disabled).toBe(true);
+    expect(threshold().value).toBe("30000");
+    expect(counter("Monthly cap usage")).toBe("50,000 credits");
+    expect(counter("Failed top-ups in a row")).toBe("0");
+
+    await click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(readOnlyToggle.disabled).toBe(true);
+    expect(readOnlyToggle.getAttribute("aria-checked")).toBe("true");
+    expect(threshold().value).toBe("30000");
+    expect(counter("Monthly cap usage")).toBe("50,000 credits");
+    expect(counter("Failed top-ups in a row")).toBe("0");
   });
 
   test("a rejected save keeps the newer draft available for retry", async () => {
