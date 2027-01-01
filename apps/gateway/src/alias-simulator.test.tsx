@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { Console } from "./console";
 import { rememberSession, type Values } from "./operations";
+import { ResultContent } from "./result";
 
 afterEach(() => {
   cleanup();
@@ -64,6 +65,12 @@ const enter = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const run = () =>
   fireEvent.click(screen.getByRole("button", { name: "Simulate routing" }));
+const candidate = (preview: HTMLElement, label: string) => {
+  const list = within(preview).getByRole("list", { name: "Candidate routes" });
+  return within(list)
+    .getAllByRole("listitem")
+    .find((item) => within(item).queryByText(label) !== null) as HTMLElement;
+};
 
 test("choosing another alias removes the decision of the earlier one", async () => {
   await openAliases();
@@ -330,31 +337,141 @@ test("the estimate preview shows quoted route costs as dollars and Raw JSON keep
   const preview = (
     await screen.findByRole("heading", { name: "Decision preview" })
   ).closest("article") as HTMLElement;
-  const selected = (
-    await within(preview).findByRole("heading", { name: "vendor / large" })
-  ).closest("article") as HTMLElement;
+  await within(preview).findByRole("list", { name: "Candidate routes" });
+  const selected = candidate(preview, "vendor / large");
   const selectedExpected = within(selected)
     .getByText("Expected cost")
     .closest("div") as HTMLElement;
   const selectedMaximum = within(selected)
     .getByText("Maximum cost")
     .closest("div") as HTMLElement;
-  expect(within(selected).getByText("Selected route")).toBeTruthy();
+  expect(within(selected).getByText("Selected for execution")).toBeTruthy();
   expect(within(selectedExpected).getByText("$1.30")).toBeTruthy();
   expect(within(selectedMaximum).getByText("$1.30")).toBeTruthy();
 
-  const other = within(preview)
-    .getByRole("heading", { name: "vendor / small" })
-    .closest("article") as HTMLElement;
+  const other = candidate(preview, "vendor / small");
   const otherExpected = within(other)
     .getByText("Expected cost")
     .closest("div") as HTMLElement;
-  expect(within(other).queryByText("Selected route")).toBeNull();
+  expect(within(other).getByText("Candidate")).toBeTruthy();
   expect(within(otherExpected).getByText("$0.65")).toBeTruthy();
 
-  const raw = screen.getByText("Raw JSON").closest("details") as HTMLElement;
+  const raw = within(preview)
+    .getByText("Raw JSON")
+    .closest("details") as HTMLElement;
   expect(raw.textContent).toContain('"Expected": 1300000');
   expect(raw.textContent).toContain('"Maximum": 1300000');
   expect(raw.textContent).toContain('"Expected": 650000');
   expect(raw.textContent).toContain('"Selected": 1');
+});
+
+test("the estimate preview marks an unpriced quote instead of showing it as free", async () => {
+  const results: Values = {
+    "identity.list": {
+      Actor: "owner",
+      Workspaces: [{ ID: "w", Name: "Workspace one" }],
+      Permissions: { w: ["view", "use"] },
+    },
+    "alias.list": [{ Name: "alpha", Routes: [] }],
+  };
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
+    const { action } = JSON.parse(String(options?.body));
+    if (action === "estimate") {
+      return Response.json({
+        requestId: "quote-3",
+        resultJson: JSON.stringify({
+          Routes: [
+            { Provider: "vendor", Model: "unpriced", Cost: 0 },
+            { Provider: "vendor", Model: "free", Cost: 0 },
+          ],
+          Quotes: [
+            { Expected: 0, Maximum: 0, Known: false },
+            { Expected: 0, Maximum: 0, Known: true },
+          ],
+          Selected: 1,
+        }),
+      });
+    }
+    return Response.json({
+      resultJson: JSON.stringify(results[action] ?? []),
+    });
+  });
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/aliases");
+  render(<Console />);
+  await screen.findByRole("list", { name: "Routes for alpha" });
+  simulate("alpha");
+  enter("Virtual key ID", "vk_unpriced");
+  fireEvent.click(screen.getByRole("button", { name: "Estimate cost" }));
+
+  const preview = (
+    await screen.findByRole("heading", { name: "Decision preview" })
+  ).closest("article") as HTMLElement;
+  await within(preview).findByRole("list", { name: "Candidate routes" });
+  const unpriced = candidate(preview, "vendor / unpriced");
+  const unpricedExpected = within(unpriced)
+    .getByText("Expected cost")
+    .closest("div") as HTMLElement;
+  const unpricedMaximum = within(unpriced)
+    .getByText("Maximum cost")
+    .closest("div") as HTMLElement;
+  expect(within(unpricedExpected).getByText("Unpriced")).toBeTruthy();
+  expect(within(unpricedMaximum).getByText("Unpriced")).toBeTruthy();
+  expect(within(unpriced).queryByText("$0.00")).toBeNull();
+
+  const free = candidate(preview, "vendor / free");
+  const freeExpected = within(free)
+    .getByText("Expected cost")
+    .closest("div") as HTMLElement;
+  const freeMaximum = within(free)
+    .getByText("Maximum cost")
+    .closest("div") as HTMLElement;
+  expect(within(freeExpected).getByText("$0.00")).toBeTruthy();
+  expect(within(freeMaximum).getByText("$0.00")).toBeTruthy();
+});
+
+test("the dialog route preview marks an unpriced quote and keeps known zero costs", () => {
+  render(
+    <ResultContent
+      method="estimate"
+      oneTime={false}
+      data={{
+        Routes: [
+          { Provider: "vendor", Model: "unpriced", Cost: 0 },
+          { Provider: "vendor", Model: "free", Cost: 0 },
+        ],
+        Quotes: [
+          { Expected: 0, Maximum: 0, Known: false },
+          { Expected: 0, Maximum: 0, Known: true },
+        ],
+        Selected: 1,
+      }}
+    />,
+  );
+  const card = (name: string) =>
+    screen.getByRole("heading", { name }).closest("article") as HTMLElement;
+  const unpriced = card("vendor / unpriced");
+  expect(
+    within(
+      within(unpriced).getByText("Expected cost").closest("div") as HTMLElement,
+    ).getByText("Unpriced"),
+  ).toBeTruthy();
+  expect(
+    within(
+      within(unpriced).getByText("Maximum cost").closest("div") as HTMLElement,
+    ).getByText("Unpriced"),
+  ).toBeTruthy();
+  expect(within(unpriced).queryByText("$0.00")).toBeNull();
+
+  const free = card("vendor / free");
+  expect(
+    within(
+      within(free).getByText("Expected cost").closest("div") as HTMLElement,
+    ).getByText("$0.00"),
+  ).toBeTruthy();
+  expect(
+    within(
+      within(free).getByText("Maximum cost").closest("div") as HTMLElement,
+    ).getByText("$0.00"),
+  ).toBeTruthy();
 });

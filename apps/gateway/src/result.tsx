@@ -265,6 +265,8 @@ function RoutePreview({ data }: { data: unknown }) {
             .filter((part) => part != null && part !== "")
             .map(String)
             .join(" / ");
+          // A quote with unavailable pricing is not a zero charge.
+          const unpriced = quote.Known === false || Boolean(route.UnknownCost);
           return (
             <article className="compare-card" key={index}>
               <div className="compare-card-head">
@@ -281,13 +283,17 @@ function RoutePreview({ data }: { data: unknown }) {
                 <div className="kv-row">
                   <dt>{t("result.expectedCost")}</dt>
                   <dd className="cell-numeric">
-                    {formatMicroUSD(quote.Expected)}
+                    {unpriced
+                      ? t("usage.unpriced")
+                      : formatMicroUSD(quote.Expected)}
                   </dd>
                 </div>
                 <div className="kv-row">
                   <dt>{t("result.maximumCost")}</dt>
                   <dd className="cell-numeric">
-                    {formatMicroUSD(quote.Maximum)}
+                    {unpriced
+                      ? t("usage.unpriced")
+                      : formatMicroUSD(quote.Maximum)}
                   </dd>
                 </div>
               </dl>

@@ -138,7 +138,10 @@ test("the decision preview surfaces the routing status before the candidate rout
   expect(acceptedItems).toHaveLength(2);
   expect(within(acceptedItems[0]).getByText("north / small")).toBeTruthy();
   expect(within(acceptedItems[0]).getByText("Candidate")).toBeTruthy();
-  expect(within(acceptedItems[0]).getByText(/Estimated cost:/)).toBeTruthy();
+  expect(within(acceptedItems[0]).getByText("Expected cost")).toBeTruthy();
+  expect(within(acceptedItems[0]).getByText("$0.0012")).toBeTruthy();
+  expect(within(acceptedItems[0]).getByText("Maximum cost")).toBeTruthy();
+  expect(within(acceptedItems[0]).getByText("$0.0024")).toBeTruthy();
   expect(within(acceptedItems[1]).getByText("south / large")).toBeTruthy();
   expect(
     within(acceptedItems[1]).getByText("Selected for execution"),
