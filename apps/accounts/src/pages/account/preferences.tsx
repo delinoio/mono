@@ -156,14 +156,14 @@ export function PreferencesSection() {
   const productUpdates =
     draft.productUpdates ?? saved?.productUpdatesEnabled ?? false;
 
-  const timeZones = COMMON_TIME_ZONES.some(
-    (tz) => tz.value === selectedTimeZone,
-  )
-    ? COMMON_TIME_ZONES
-    : [
-        { value: selectedTimeZone, label: selectedTimeZone },
-        ...COMMON_TIME_ZONES,
-      ];
+  // Keep the saved zone selectable next to the previewed one, so a selection
+  // outside the common list can be undone without leaving the form.
+  const extraTimeZones = [savedTimeZone, selectedTimeZone]
+    .filter((value) => value !== "")
+    .filter((value, index, values) => values.indexOf(value) === index)
+    .filter((value) => !COMMON_TIME_ZONES.some((tz) => tz.value === value))
+    .map((value) => ({ value, label: value }));
+  const timeZones = [...extraTimeZones, ...COMMON_TIME_ZONES];
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();

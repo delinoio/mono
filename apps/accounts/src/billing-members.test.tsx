@@ -1130,7 +1130,9 @@ describe("invitation acceptance", () => {
     // Leave and return inside one batched update: React never renders the
     // billing route, so the invitation page stays mounted for the new visit.
     await act(async () => {
-      fireEvent.click(screen.getByRole("link", { name: "Not now" }));
+      fireEvent.click(
+        screen.getByRole("link", { name: "Return to billing accounts" }),
+      );
       window.history.replaceState(null, "", INVITATION_PATH);
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
@@ -1221,7 +1223,9 @@ describe("invitation acceptance", () => {
       try {
         await click(screen.getByRole("button", { name: "Accept invitation" }));
         expect(queryClient.isMutating()).toBe(1);
-        await click(screen.getByRole("link", { name: "Not now" }));
+        await click(
+          screen.getByRole("link", { name: "Return to billing accounts" }),
+        );
         await screen.findByText("No billing accounts yet");
         expect(calls(api, "ListBillingAccounts")).toHaveLength(1);
         const historyLength = window.history.length;
@@ -1257,7 +1261,9 @@ describe("invitation acceptance", () => {
       try {
         await click(screen.getByRole("button", { name: "Accept invitation" }));
         expect(queryClient.isMutating()).toBe(1);
-        await click(screen.getByRole("link", { name: "Not now" }));
+        await click(
+          screen.getByRole("link", { name: "Return to billing accounts" }),
+        );
         await firstRead.captured;
         expect(calls(api, "ListBillingAccounts")).toHaveLength(1);
         const historyLength = window.history.length;

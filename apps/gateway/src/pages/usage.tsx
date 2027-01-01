@@ -145,6 +145,13 @@ export function UsagePage({
   const hasAppliedFilters = Boolean(
     appliedQuery?.from || appliedQuery?.to || appliedQuery?.provider,
   );
+  // Both Usage dialogs refine the displayed report, so they start from its
+  // applied scope instead of an unfiltered workspace query.
+  const appliedScope = {
+    "From?": appliedQuery?.from ?? "",
+    "To?": appliedQuery?.to ?? "",
+    "Provider?": appliedQuery?.provider ?? "",
+  };
   const records = report?.records ?? asArray<Values>(data);
   const unapplied =
     from !== (appliedQuery?.from ?? "") ||
@@ -420,11 +427,7 @@ export function UsagePage({
                 onClick={() =>
                   open({
                     action: "usage.get",
-                    initial: {
-                      "From?": appliedQuery?.from ?? "",
-                      "To?": appliedQuery?.to ?? "",
-                      "Provider?": appliedQuery?.provider ?? "",
-                    },
+                    initial: { ...appliedScope, "GroupBy?": groupBy },
                   })
                 }
               >
@@ -601,7 +604,9 @@ export function UsagePage({
                   <button
                     type="button"
                     className="ghost small"
-                    onClick={() => open({ action: "usage.list" })}
+                    onClick={() =>
+                      open({ action: "usage.list", initial: appliedScope })
+                    }
                   >
                     {t("usage.filterDialog")}
                   </button>
