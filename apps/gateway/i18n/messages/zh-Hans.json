@@ -717,6 +717,8 @@
   "usage.completeFrom": "请输入完整的开始日期和时间，或清空该字段。",
   "usage.completeUntil": "请输入完整的结束日期和时间，或清空该字段。",
   "usage.untilAfterFrom": "结束日期和时间必须晚于开始日期和时间。",
+  "usage.nonexistentFrom": "开始时间在该日期的本地时区中不存在。请选择其他时间。",
+  "usage.nonexistentUntil": "结束时间在该日期的本地时区中不存在。请选择其他时间。",
   "usage.filtersUnapplied": "筛选条件的更改尚未应用到这些结果。",
   "usage.advanced": "高级",
   "usage.totalSpend": "总支出",

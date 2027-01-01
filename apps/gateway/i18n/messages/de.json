@@ -717,6 +717,8 @@
   "usage.completeFrom": "Geben Sie das Startdatum und die Startzeit vollständig ein oder leeren Sie das Feld.",
   "usage.completeUntil": "Geben Sie das Enddatum und die Endzeit vollständig ein oder leeren Sie das Feld.",
   "usage.untilAfterFrom": "Das Ende muss nach dem Beginn liegen.",
+  "usage.nonexistentFrom": "Die Startzeit existiert an diesem Datum in Ihrer lokalen Zeitzone nicht. Wählen Sie eine andere Zeit.",
+  "usage.nonexistentUntil": "Die Endzeit existiert an diesem Datum in Ihrer lokalen Zeitzone nicht. Wählen Sie eine andere Zeit.",
   "usage.filtersUnapplied": "Die Filteränderungen sind auf diese Ergebnisse noch nicht angewendet.",
   "usage.advanced": "Erweitert",
   "usage.totalSpend": "Gesamtausgaben",
