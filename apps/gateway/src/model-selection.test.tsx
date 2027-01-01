@@ -28,6 +28,7 @@ async function openCatalog(
   ],
   compareReply: Promise<void> = Promise.resolve(),
   permissions: string[] = ["view"],
+  compareStatus = 200,
 ) {
   const compared: Values[] = [];
   const results: Values = {
@@ -43,6 +44,12 @@ async function openCatalog(
     if (action === "model.compare") {
       compared.push(JSON.parse(inputJson));
       await compareReply;
+      if (compareStatus >= 400) {
+        return Response.json(
+          { code: "internal", requestId: "compare-request-1" },
+          { status: compareStatus },
+        );
+      }
     }
     return Response.json({
       resultJson: JSON.stringify(results[action] ?? []),
@@ -183,6 +190,44 @@ test("Clear removes hidden selections and a row changes only itself", async () =
   filterProvider("");
   expect(box("Select m1 from a for comparison").checked).toBe(false);
   expect(box("Select m2 from b for comparison").checked).toBe(false);
+});
+
+test("Clear removes the comparison failure and its request ID", async () => {
+  await openCatalog(
+    ["a", "b"],
+    ["m1", "m2"],
+    undefined,
+    undefined,
+    undefined,
+    500,
+  );
+  fireEvent.click(header());
+  fireEvent.click(screen.getByRole("button", { name: "Compare selected (2)" }));
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Request ID compare-request-1");
+
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("2 selected")).toBeNull();
+});
+
+test("unchecking the last selected model removes the comparison failure", async () => {
+  await openCatalog(
+    ["a", "b"],
+    ["m1", "m2"],
+    undefined,
+    undefined,
+    undefined,
+    500,
+  );
+  fireEvent.click(header());
+  fireEvent.click(screen.getByRole("button", { name: "Compare selected (2)" }));
+  await screen.findByRole("alert");
+
+  fireEvent.click(box("Select m1 from a for comparison"));
+  fireEvent.click(box("Select m2 from b for comparison"));
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("the provider filter can select a provider named all", async () => {
