@@ -93,8 +93,8 @@ type SettingsChange =
     };
 
 // The submitted invitation address that the field still shows, and the reason
-// the form rejected it. The message hides once the field no longer trims to
-// that value.
+// the form rejected it. The message stays until the address changes, including
+// across a retry of the same address.
 type InviteEmailFailure = {
   value: string;
   reason: "required" | "invalid" | "alreadyMember";
@@ -1150,7 +1150,12 @@ export function Settings({
                 return;
               }
               const email = checked.value;
-              setInviteEmailFailure(null);
+              if (
+                inviteEmailFailure?.reason !== "alreadyMember" ||
+                inviteEmailFailure.value !== email
+              ) {
+                setInviteEmailFailure(null);
+              }
               change.mutate({
                 kind: SettingsChangeKind.Invite,
                 run: async () => {
@@ -1171,6 +1176,7 @@ export function Settings({
                     });
                     return;
                   }
+                  setInviteEmailFailure(null);
                   await cache.cancelQueries({ queryKey: invitationsKey });
                   // Match Accounts' comparison of invitation addresses.
                   const emailKey = email.replace(/[A-Z]/g, (letter) =>
@@ -1221,7 +1227,16 @@ export function Settings({
                 }
                 value={inviteEmail}
                 disabled={change.isPending}
-                onChange={(event) => setInviteEmail(event.currentTarget.value)}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  setInviteEmail(value);
+                  if (
+                    inviteEmailFailure !== null &&
+                    trimInvitationEmail(value) !== inviteEmailFailure.value
+                  ) {
+                    setInviteEmailFailure(null);
+                  }
+                }}
               />
             </div>
             <Button

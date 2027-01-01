@@ -2853,6 +2853,62 @@ test("explains at the email field that the inviter is already a member", async (
   await waitFor(() => expect(link()).toBeTruthy());
 });
 
+test("keeps the already-member explanation when an unchanged retry fails", async () => {
+  const attempted: string[] = [];
+  mount(
+    "/orgs/studio/settings/members",
+    invitationFixture((email) => {
+      attempted.push(email);
+      if (attempted.length === 1) {
+        throw new ConnectError("already a member", Code.AlreadyExists);
+      }
+      throw new ConnectError("unavailable", Code.Unavailable);
+    }),
+  );
+  await screen.findByLabelText(messages.email);
+
+  fireEvent.change(screen.getByLabelText(messages.email), {
+    target: { value: "me@example.test" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: messages.inviteMember }));
+  expect(await screen.findByText(messages.inviteAlreadyMember)).toBeTruthy();
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: messages.inviteMember,
+      }).disabled,
+    ).toBe(false),
+  );
+  expect(
+    screen.getByLabelText(messages.email).getAttribute("aria-invalid"),
+  ).toBe("true");
+
+  fireEvent.click(screen.getByRole("button", { name: messages.inviteMember }));
+  await waitFor(() => {
+    expect(screen.getByText(messages.failed)).toBeTruthy();
+    expect(
+      screen.getByLabelText<HTMLInputElement>(messages.email).disabled,
+    ).toBe(false);
+    expect(
+      screen.getByLabelText(messages.email).getAttribute("aria-invalid"),
+    ).toBe("true");
+  });
+  expect(screen.getByLabelText<HTMLInputElement>(messages.email).value).toBe(
+    "me@example.test",
+  );
+  expect(screen.getByText(messages.inviteAlreadyMember)).toBeTruthy();
+  expect(attempted).toStrictEqual(["me@example.test", "me@example.test"]);
+
+  fireEvent.change(screen.getByLabelText(messages.email), {
+    target: { value: "other@example.test" },
+  });
+  expect(screen.queryByText(messages.inviteAlreadyMember)).toBeNull();
+  fireEvent.change(screen.getByLabelText(messages.email), {
+    target: { value: "me@example.test" },
+  });
+  expect(screen.queryByText(messages.inviteAlreadyMember)).toBeNull();
+});
+
 test("invites bracketed IP domains and blocks invalid invitation addresses", async () => {
   const attempted: string[] = [];
   mount(
