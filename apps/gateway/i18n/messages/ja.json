@@ -75,6 +75,7 @@
   "form.enterFallbacksAsAJson": "フォールバックはJSON配列で入力してください。",
   "form.check": "{label}を確認してください。",
   "form.enterAWholeNumberFor": "{label}には整数を入力してください。",
+  "form.enterAWholeNumberInRange": "{label}には 0 から {max} までの整数を入力してください。",
   "form.removeEmptyEntriesIn": "{label}の空の項目を削除してください。",
   "form.checkTheJsonIn": "{label}のJSONを確認してください。",
   "form.replacementMustBeDifferentModel": "代替モデルは別のモデルのIDである必要があります。",

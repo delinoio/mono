@@ -75,6 +75,7 @@
   "form.enterFallbacksAsAJson": "Geben Sie Fallbacks als JSON-Array ein.",
   "form.check": "Prüfen Sie {label}.",
   "form.enterAWholeNumberFor": "Geben Sie eine ganze Zahl für {label} ein.",
+  "form.enterAWholeNumberInRange": "Geben Sie eine ganze Zahl von 0 bis {max} für {label} ein.",
   "form.removeEmptyEntriesIn": "Entfernen Sie leere Einträge in {label}.",
   "form.checkTheJsonIn": "Prüfen Sie das JSON in {label}.",
   "form.replacementMustBeDifferentModel": "Der Ersatz muss die ID eines anderen Modells sein.",

@@ -308,6 +308,30 @@ test("a failed reload keeps no rows of the previous provider", async () => {
   expect(empty()).toBeNull();
 });
 
+test("the custom window rejects Days above 3650 before sending", async () => {
+  const requests = openRetirements();
+  await (await request(requests, 0)).release([]);
+  fireEvent.click(pill("Custom window"));
+  const days = (await screen.findByLabelText(
+    /^Days ahead/,
+  )) as HTMLInputElement;
+  expect(days.min).toBe("0");
+  expect(days.max).toBe("3650");
+  fireEvent.change(days, { target: { value: "3651" } });
+  days.focus();
+  fireEvent.submit(days.closest("form")!);
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Enter a whole number from 0 to 3650 for Days ahead (0–3650).",
+  );
+  expect(document.activeElement).toBe(days);
+  expect(requests).toHaveLength(1);
+
+  fireEvent.change(days, { target: { value: "3650" } });
+  fireEvent.submit(days.closest("form")!);
+  const custom = await request(requests, 1);
+  expect(custom.input).toEqual({ Days: 3650 });
+  await custom.release([]);
+});
 test("a past retirement is neither counted nor listed", async () => {
   const models = [
     { Provider: "alpha", ID: "past-model", RetiresAt: inDays(-723) },
