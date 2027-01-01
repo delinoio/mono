@@ -123,9 +123,11 @@ describe.each(FLOWS)("$name secret dialog", (flow) => {
         },
       });
       const dialog = await start();
-      const secret = within(dialog).getByLabelText(/./, {
-        selector: "code",
-      }).textContent;
+      const secret = (
+        within(dialog).getByLabelText(/./, {
+          selector: "textarea",
+        }) as HTMLTextAreaElement
+      ).value;
       const copy = within(dialog).getByRole("button", { name: "Copy" });
       await click(copy);
       expect(written).toEqual([secret]);

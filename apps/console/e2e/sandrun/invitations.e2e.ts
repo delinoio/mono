@@ -213,8 +213,11 @@ describe("invitations", () => {
     await expect(invitation).toBeVisible();
     const link = await browser.evaluate(
       () =>
-        document.querySelector('code[aria-label="Invitation link"]')
-          ?.textContent ?? "",
+        (
+          document.querySelector(
+            'textarea[aria-label="Invitation link"]',
+          ) as HTMLTextAreaElement | null
+        )?.value ?? "",
     );
     expect(link).toContain("/invitations/accept#secret=");
     await invitation.getByRole("button", "Done").tap();
