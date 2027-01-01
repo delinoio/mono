@@ -102,6 +102,10 @@ import {
   delegatedAuditTransport,
 } from "./audit-delegated-fixture.ts";
 import {
+  AUDIT_LONG_LIST_FIXTURE,
+  auditLongListTransport,
+} from "./audit-long-list-fixture.ts";
+import {
   REQUEST_HISTORY_ORDER_FIXTURE,
   requestHistoryOrderFixtures,
 } from "./request-history-order-fixture.ts";
@@ -508,6 +512,10 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
 
   if (sessionStorage.getItem(AUDIT_DELEGATED_FIXTURE) === "enabled") {
     return delegatedAuditTransport(createSettingsMock(options));
+  }
+
+  if (sessionStorage.getItem(AUDIT_LONG_LIST_FIXTURE) === "enabled") {
+    return auditLongListTransport(createSettingsMock(options));
   }
 
   if (sessionStorage.getItem(REQUEST_HISTORY_ORDER_FIXTURE) === "enabled") {

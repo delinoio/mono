@@ -10,7 +10,7 @@ import {
   type ListAuditEventsResponse,
 } from "@delino/sandrun-protos/v1/audit_pb";
 import { useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { PAGE_SIZE } from "../api.ts";
 import { refetchUnlessContinuationFailed } from "../complete-list-pagination.ts";
 import { useOrg } from "../components/shell.tsx";
@@ -25,7 +25,10 @@ import {
 import { enumLabel, formatPreciseTime, labels, memberName } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { useMembers } from "../members.ts";
-import { useMobileTableLayout } from "../use-media-query.ts";
+import {
+  matchesMobileTableLayout,
+  useMobileTableLayout,
+} from "../use-media-query.ts";
 
 /**
  * The precise event time as visible text and a machine-readable timestamp.
@@ -99,11 +102,125 @@ function auditEventsById(
   return [...events.values()];
 }
 
+type AuditControlFocus = {
+  eventId: string;
+  tag: string;
+  label: string;
+  viewportTop: number;
+};
+
+/** Identifies a focused control inside one audit event across layouts. */
+function auditControlFocus(
+  element: Element | null,
+): Omit<AuditControlFocus, "viewportTop"> | null {
+  if (!(element instanceof HTMLElement)) return null;
+  const event = element.closest<HTMLElement>("[data-audit-event-id]");
+  const eventId = event?.dataset.auditEventId;
+  const label = element.getAttribute("aria-label");
+  if (!event || eventId === undefined || label === null) return null;
+  return { eventId, tag: element.tagName.toLowerCase(), label };
+}
+
 /** Route `audit`: audit events of the organization, newest first. */
 export function AuditPage() {
   const { lang, t } = useI18n();
   const { organizationId } = useOrg();
-  const mobileCards = useMobileTableLayout();
+  const auditFocus = useRef<AuditControlFocus | null>(null);
+  const layout = useRef<boolean | null>(null);
+  const rememberAuditFocus = (element: Element | null) => {
+    const control = auditControlFocus(element);
+    auditFocus.current =
+      control === null || !(element instanceof HTMLElement)
+        ? null
+        : {
+            ...control,
+            viewportTop: element.getBoundingClientRect().top,
+          };
+  };
+  const mobileCards = useMobileTableLayout(() => {
+    const active = document.activeElement;
+    const control = auditControlFocus(active);
+    if (control === null || !(active instanceof HTMLElement)) {
+      auditFocus.current = null;
+      return;
+    }
+    const remembered = auditFocus.current;
+    if (
+      remembered?.eventId !== control.eventId ||
+      remembered.tag !== control.tag ||
+      remembered.label !== control.label
+    ) {
+      auditFocus.current = {
+        ...control,
+        viewportTop: active.getBoundingClientRect().top,
+      };
+    }
+  });
+  const previousLayout = useRef(mobileCards);
+  useLayoutEffect(() => {
+    layout.current = mobileCards;
+    if (previousLayout.current === mobileCards) return;
+    previousLayout.current = mobileCards;
+    const target = auditFocus.current;
+    auditFocus.current = null;
+    if (target === null) return;
+    const event = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-audit-event-id]"),
+    ).find((node) => node.dataset.auditEventId === target.eventId);
+    if (event === undefined) return;
+    const control = Array.from(
+      event.querySelectorAll<HTMLElement>(target.tag),
+    ).find((node) => node.getAttribute("aria-label") === target.label);
+    if (control === undefined) return;
+    control.focus({ preventScroll: true });
+    const region = control.closest<HTMLElement>(".table-wrap");
+    if (region !== null) {
+      const view = region.getBoundingClientRect();
+      const item = control.getBoundingClientRect();
+      // Reveal the restored control in the table scroller without changing
+      // the page's vertical anchor.
+      const horizontalDelta = Math.min(
+        item.left - view.left,
+        Math.max(0, item.right - view.right),
+      );
+      if (horizontalDelta !== 0) region.scrollLeft += horizontalDelta;
+    }
+    const delta = control.getBoundingClientRect().top - target.viewportTop;
+    if (delta !== 0) window.scrollBy(0, delta);
+    const restored = control.getBoundingClientRect();
+    if (restored.top < 0 || restored.bottom > window.innerHeight) {
+      control.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+    auditFocus.current = {
+      ...target,
+      viewportTop: control.getBoundingClientRect().top,
+    };
+  }, [mobileCards]);
+  useEffect(() => {
+    const rememberViewportTop = () => {
+      if (matchesMobileTableLayout() !== layout.current) return;
+      const active = document.activeElement;
+      const control = auditControlFocus(active);
+      const remembered = auditFocus.current;
+      if (
+        control === null ||
+        remembered === null ||
+        control.eventId !== remembered.eventId ||
+        control.tag !== remembered.tag ||
+        control.label !== remembered.label ||
+        !(active instanceof HTMLElement)
+      ) {
+        return;
+      }
+      remembered.viewportTop = active.getBoundingClientRect().top;
+    };
+    window.addEventListener("scroll", rememberViewportTop, { passive: true });
+    window.addEventListener("resize", rememberViewportTop);
+    return () => {
+      window.removeEventListener("scroll", rememberViewportTop);
+      window.removeEventListener("resize", rememberViewportTop);
+    };
+  }, []);
   const { members } = useMembers(organizationId);
   const names = useMemo(
     () => new Map(members.map((member) => [member.userId, member.displayName])),
@@ -148,9 +265,17 @@ export function AuditPage() {
           return events.length === 0 ? (
             <Empty title={t("audit.empty")} />
           ) : mobileCards ? (
-            <ul className="data-card-list" aria-label={t("audit.title")}>
+            <ul
+              className="data-card-list"
+              aria-label={t("audit.title")}
+              onFocus={(event) => rememberAuditFocus(event.target)}
+            >
               {events.map((e) => (
-                <li key={e.auditEventId} className="data-card">
+                <li
+                  key={e.auditEventId}
+                  className="data-card"
+                  data-audit-event-id={e.auditEventId}
+                >
                   <div className="data-card-head">
                     <span className="data-card-title">
                       {t(enumLabel(labels.auditAction, e.action))}
@@ -214,6 +339,7 @@ export function AuditPage() {
               role="region"
               aria-label={t("audit.tableRegion")}
               tabIndex={0}
+              onFocus={(event) => rememberAuditFocus(event.target)}
             >
               <table className="table" aria-label={t("audit.title")}>
                 <thead>
@@ -227,7 +353,10 @@ export function AuditPage() {
                 </thead>
                 <tbody>
                   {events.map((e) => (
-                    <tr key={e.auditEventId}>
+                    <tr
+                      key={e.auditEventId}
+                      data-audit-event-id={e.auditEventId}
+                    >
                       <td>
                         <EventTime ts={e.createTime} lang={lang} />
                       </td>
