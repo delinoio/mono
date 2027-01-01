@@ -132,7 +132,7 @@ export interface SnapshotStatus {
   state: SnapshotState;
 }
 
-export interface WaitForSnapshotReadyOptions {
+interface WaitForSnapshotReadyOptions {
   /** The snapshot phase gives up after this long, measured on `clock`. */
   timeoutMs: number;
   /** The pause between two polls. */
@@ -231,7 +231,7 @@ export async function waitForSnapshotReady(
 /** One cleanup action; the signal aborts when the step times out. */
 export type CleanupStep = (signal: AbortSignal) => unknown;
 
-export interface RunCleanupOptions {
+interface RunCleanupOptions {
   /** Each step is given this long before it is abandoned. */
   stepTimeoutMs: number;
   clock?: Clock;
@@ -284,7 +284,7 @@ export async function runCleanup(
   return errors;
 }
 
-export interface WithCleanupOptions extends RunCleanupOptions {
+interface WithCleanupOptions extends RunCleanupOptions {
   /** The deadline of the body on the same monotonic clock as cleanup. */
   bodyDeadline?: number;
   /**
@@ -420,7 +420,7 @@ function isUncertainCreate(error: unknown): boolean {
   );
 }
 
-export interface CreateWithinBudgetOptions<S> {
+interface CreateWithinBudgetOptions<S> {
   /**
    * Creates the sandbox. It must pass `signal` to the call and hand the
    * request it sends to `onRequest` before the call, so that cleanup can
@@ -584,7 +584,7 @@ export interface ListedSnapshot {
   sourceSandboxId: string;
 }
 
-export interface SnapshotCleanupOptions {
+interface SnapshotCleanupOptions {
   /** The ID of the sandbox that the fixture snapshots. */
   sandboxId: string;
   /** Reads one page of the snapshots whose source is the fixture sandbox. */
