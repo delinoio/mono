@@ -31,6 +31,7 @@
   "profileHint": "Permita o perfil no SandCrew para usar agentes. O TypeScript requer SJE no sandbox.",
   "triggers": "Gatilhos",
   "interval": "Intervalo em segundos (mínimo de 60)",
+  "intervalInvalid": "Insira um número inteiro de segundos entre 60 e 31.536.000 ou deixe o campo vazio.",
   "eventName": "Evento de início",
   "off": "Desativado",
   "triggerHint": "Deixe os dois campos em branco para executar apenas manualmente.",

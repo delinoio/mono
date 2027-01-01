@@ -19,6 +19,7 @@ import {
 
 export {
   createQueryClient,
+  invalidateMethods,
   invalidateServices,
 } from "../../../src/shared/query-client.ts";
 export { uuidV7 } from "../../../src/shared/uuid.ts";

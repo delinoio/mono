@@ -39,7 +39,7 @@ import {
 } from "react";
 import {
   cancelPendingFirstRead,
-  invalidateServices,
+  invalidateBillingAccountService,
   sendAllowedKey,
   SendNotAllowedError,
 } from "../../api.ts";
@@ -290,7 +290,9 @@ export function TopUpQueueProvider({ children }: { children?: ReactNode }) {
     finish(AttemptStatus.Accepted);
     // Invalidation reuses an in-flight first balance read, and its response
     // can predate this payment. Cancel that read for the paying account first
-    // so the invalidation starts a new request. Other accounts are unaffected.
+    // so the invalidation starts a new request. The invalidation refreshes
+    // only the paying account, so another account's active reads, including
+    // an invoice continuation, keep their in-flight requests.
     const cancellation = cancelPendingFirstRead(queryClient, {
       queryKey: createConnectQueryKey({
         schema: CreditService.method.getBalance,
@@ -300,9 +302,20 @@ export function TopUpQueueProvider({ children }: { children?: ReactNode }) {
       }),
       exact: true,
     });
+    const billingAccountId = attempt.request.billingAccountId;
     void (cancellation
-      ? cancellation.then(() => invalidateServices(queryClient, CreditService))
-      : invalidateServices(queryClient, CreditService));
+      ? cancellation.then(() =>
+          invalidateBillingAccountService(
+            queryClient,
+            CreditService,
+            billingAccountId,
+          ),
+        )
+      : invalidateBillingAccountService(
+          queryClient,
+          CreditService,
+          billingAccountId,
+        ));
   };
 
   const queue = (attempt: TopUpAttempt, replay: boolean) => {

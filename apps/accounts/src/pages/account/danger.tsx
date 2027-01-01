@@ -14,7 +14,7 @@ import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { invalidateServices } from "../../api.ts";
 import { useAuth } from "../../auth.tsx";
 import {
@@ -50,6 +50,7 @@ export function DangerSection() {
   const deletion = useDialogSubmission(confirmOpen, {
     keepPendingOnClose: true,
   });
+  const deleteHintId = useId();
 
   const status = query.data;
   const blockers = status?.blockingBillingAccounts ?? [];
@@ -64,6 +65,15 @@ export function DangerSection() {
     blockers.length === 0 &&
     !personalLinked;
   const latestExport = status?.latestExport;
+  const deleteHint = canDelete
+    ? undefined
+    : personalLinked && blockers.length === 0
+      ? t("account.danger.resolvePersonalBillingHint")
+      : ownsTeam
+        ? t("account.danger.resolveTeamBlockerHint")
+        : blockers.length > 1
+          ? t("account.danger.resolveBlockersPluralHint")
+          : t("account.danger.resolveBlockersHint");
 
   const onRequestExport = async () => {
     if (exporting) return;
@@ -309,6 +319,7 @@ export function DangerSection() {
               <Button
                 variant={ButtonVariant.Danger}
                 disabled={!canDelete}
+                aria-describedby={deleteHint ? deleteHintId : undefined}
                 onClick={() => {
                   setConfirmInput("");
                   setConfirmInputError(undefined);
@@ -317,15 +328,9 @@ export function DangerSection() {
               >
                 {t("account.danger.deleteAction")}
               </Button>
-              {!canDelete ? (
-                <span className="muted">
-                  {personalLinked && blockers.length === 0
-                    ? t("account.danger.resolvePersonalBillingHint")
-                    : ownsTeam
-                      ? t("account.danger.resolveTeamBlockerHint")
-                      : blockers.length > 1
-                        ? t("account.danger.resolveBlockersPluralHint")
-                        : t("account.danger.resolveBlockersHint")}
+              {deleteHint ? (
+                <span id={deleteHintId} className="muted">
+                  {deleteHint}
                 </span>
               ) : null}
             </div>

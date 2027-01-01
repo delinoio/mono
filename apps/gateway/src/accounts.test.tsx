@@ -368,6 +368,38 @@ test("the page shows what is left in each account", async () => {
   expect(within(row("kimi-1")).queryByRole("meter")).toBeNull();
 });
 
+test.each([
+  [null, "40msecond · Weekly window"],
+  [100, "40msecond · Weekly window"],
+  [0, "20mfirst · Daily window"],
+])(
+  "Next reset picks the earliest window with confirmed allowance when the earlier window reports %s percent used",
+  async (earlierUsed, expected) => {
+    openAccounts({
+      "account.usage": {
+        Accounts: [
+          account("first", {
+            Pools: [],
+            Details: details({
+              Windows: [plan("daily", earlierUsed, after(20))],
+            }),
+          }),
+          account("second", {
+            Pools: [],
+            Details: details({
+              Windows: [plan("weekly", 90, after(40))],
+            }),
+          }),
+        ],
+        Pools: [],
+      },
+    });
+
+    await screen.findByRole("heading", { name: "first" });
+    expect(card("Next reset")).toBe(`Next reset${expected}`);
+  },
+);
+
 test("used vs. paid shows a known zero subscription fee without a ratio", async () => {
   openAccounts({
     "account.usage": {
@@ -552,6 +584,70 @@ test("a failed pool list keeps reconnect guidance neutral", async () => {
   expect(
     reconnecting.queryByText(/^The provider rejected this key\./),
   ).toBeNull();
+});
+
+test("a listed-order pool applies the pool.list order while the catalog loads", async () => {
+  let releaseCatalog!: (value: unknown) => void;
+  // Workaround: the gateway tsconfig lib is ES2023, which lacks Promise.withResolvers.
+  const heldCatalog = new Promise<unknown>((resolve) => {
+    releaseCatalog = resolve;
+  });
+  const orderedPool = { ...pool, Strategy: "ordered" };
+  openAccounts({
+    "account.usage": {
+      Accounts: [account("red"), account("blue")],
+      Pools: [orderedPool],
+    },
+    "pool.list": [
+      {
+        ...orderedPool,
+        Members: [{ Key: "blue" }, { Key: "red" }],
+        Accounts: [],
+      },
+    ],
+    "catalog.search": heldCatalog as unknown as Values,
+  });
+  await screen.findByText("Listed order");
+  const names = () =>
+    within(screen.getByRole("list", { name: "Accounts of coding-pool" }))
+      .getAllByRole("heading")
+      .map((item) => item.textContent);
+  await waitFor(() => expect(names()).toEqual(["blue", "red"]));
+  within(row("blue")).getByText("opencode-go");
+  releaseCatalog(presets);
+  await within(row("blue")).findByText("OpenCode Go");
+  expect(names()).toEqual(["blue", "red"]);
+});
+
+test("a listed-order pool does not claim an order before pool.list answers", async () => {
+  let releasePool!: (value: unknown) => void;
+  // Workaround: the gateway tsconfig lib is ES2023, which lacks Promise.withResolvers.
+  const heldPool = new Promise<unknown>((resolve) => {
+    releasePool = resolve;
+  });
+  openAccounts({
+    "account.usage": {
+      Accounts: [account("red"), account("blue")],
+      Pools: [{ ...pool, Strategy: "ordered" }],
+    },
+    "pool.list": heldPool as unknown as Values,
+  });
+  await screen.findByRole("heading", { name: "red" });
+  expect(screen.queryByText("Listed order")).toBeNull();
+  releasePool([
+    {
+      ...pool,
+      Strategy: "ordered",
+      Members: [{ Key: "blue" }, { Key: "red" }],
+      Accounts: [],
+    },
+  ]);
+  await screen.findByText("Listed order");
+  const names = () =>
+    within(screen.getByRole("list", { name: "Accounts of coding-pool" }))
+      .getAllByRole("heading")
+      .map((item) => item.textContent);
+  await waitFor(() => expect(names()).toEqual(["blue", "red"]));
 });
 
 test("an unauthorized reason explains that the provider rejected the key", async () => {
