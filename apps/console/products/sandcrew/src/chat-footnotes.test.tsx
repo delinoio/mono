@@ -462,4 +462,98 @@ describe("chat footnotes across content blocks", () => {
     expect(note?.textContent).not.toContain("Outside paragraph.");
     expect(note?.textContent).toContain("const example = 1;");
   });
+
+  test("does not import a link definition with invalid trailing text", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(
+        1n,
+        "[^note]: See [source].\n\n[source]: https://example.com not-a-title",
+      ),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/invalid-link",
+          name: "invalid-link.md",
+          title: "Invalid link source",
+        },
+      }),
+      agentText(3n, "Result[^note]."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    const occurrences = article!.textContent?.match(/not-a-title/g) ?? [];
+    expect(occurrences).toHaveLength(1);
+    expectResolvedFootnote(article!, "Result", "See");
+    const note = article!.querySelector<HTMLElement>(".footnotes li");
+    expect(note?.textContent).not.toContain("not-a-title");
+  });
+
+  test("ends lazy continuation after a setext heading inside a shared footnote", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(1n, "[^note]: Heading\n    =======\nOutside paragraph."),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/setext-source",
+          name: "setext-source.md",
+          title: "Setext source",
+        },
+      }),
+      agentText(3n, "Result[^note]."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    const occurrences =
+      article!.textContent?.match(/Outside paragraph\./g) ?? [];
+    expect(occurrences).toHaveLength(1);
+    expectResolvedFootnote(article!, "Result", "Heading");
+    const note = article!.querySelector<HTMLElement>(".footnotes li");
+    expect(note?.textContent).not.toContain("Outside paragraph.");
+  });
+
+  test("does not import dependencies of an unused sibling footnote", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(
+        1n,
+        "[^unused]: See [source].\n\n[source]: https://example.com/evidence",
+      ),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/unused-footnote",
+          name: "unused-footnote.md",
+          title: "Unused footnote source",
+        },
+      }),
+      agentText(
+        3n,
+        "Local[^local]. Literal [source].\n\n[^local]: Local note.",
+      ),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expect(article!.textContent).toContain("Literal [source].");
+    expect(
+      article!.querySelector('a[href="https://example.com/evidence"]'),
+    ).toBeNull();
+    expectResolvedFootnote(article!, "Local", "Local note.");
+  });
 });

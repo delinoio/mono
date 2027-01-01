@@ -135,13 +135,13 @@ export function ContentBlockView({ block }: { block: ContentBlock }) {
 /**
  * Renders the content blocks of one message. Each text block keeps its own
  * Markdown document, so a non-text block renders independently and a
- * preceding unclosed code fence cannot consume it. A text block that contains
- * footnote syntax receives the parsed definitions from the other text blocks
- * of the message. Each imported footnote brings only the link and image
+ * preceding unclosed code fence cannot consume it. A text block that
+ * references a footnote defined in another text block receives that
+ * definition. Each imported footnote brings only the link and image
  * definitions that it references, and a definition in the destination block
  * always takes precedence, so footnote references and their evidence resolve
- * across resource links and unsupported content without changing the
- * destination block's own links.
+ * across resource links and unsupported content without importing unused
+ * definitions or changing the destination block's own links.
  */
 function MessageBlocks({ blocks }: { blocks: readonly ContentBlock[] }) {
   const textIndices: number[] = [];
@@ -157,7 +157,12 @@ function MessageBlocks({ blocks }: { blocks: readonly ContentBlock[] }) {
   const parsedBlocks = new Map<number, TextBlockDefinitions>();
   const footnotes = new Map<
     string,
-    { blockIndex: number; source: string; references: readonly string[] }
+    {
+      blockIndex: number;
+      source: string;
+      references: readonly string[];
+      uses: ReadonlySet<string>;
+    }
   >();
   const allDefinitions = new Map<
     string,
@@ -175,6 +180,7 @@ function MessageBlocks({ blocks }: { blocks: readonly ContentBlock[] }) {
             blockIndex,
             source,
             references: parsed.footnoteReferences.get(identifier) ?? [],
+            uses: parsed.footnoteDefinitionUses.get(identifier) ?? new Set(),
           });
         }
       }
@@ -185,7 +191,6 @@ function MessageBlocks({ blocks }: { blocks: readonly ContentBlock[] }) {
       }
     }
   }
-  const sharedFootnotes = [...footnotes.values()];
   return (
     <>
       {blocks.map((block, index) => {
@@ -193,17 +198,52 @@ function MessageBlocks({ blocks }: { blocks: readonly ContentBlock[] }) {
         if (block.block.case !== "text") {
           return <ContentBlockView key={index} block={block} />;
         }
-        if (sharedFootnotes.length === 0 || !block.block.value.includes("[^")) {
+        const parsed = parsedBlocks.get(index);
+        if (
+          footnotes.size === 0 ||
+          parsed === undefined ||
+          !block.block.value.includes("[^")
+        ) {
           return <Markdown key={index} text={block.block.value} />;
         }
+        const needed = new Set<string>();
+        const pending = [...parsed.footnoteUses];
+        while (pending.length > 0) {
+          const identifier = pending.pop()!;
+          if (needed.has(identifier)) continue;
+          if (parsed.footnotes.has(identifier)) {
+            needed.add(identifier);
+            for (const use of parsed.footnoteDefinitionUses.get(identifier) ??
+              []) {
+              pending.push(use);
+            }
+            continue;
+          }
+          const definition = footnotes.get(identifier);
+          if (definition === undefined) continue;
+          needed.add(identifier);
+          for (const use of definition.uses) pending.push(use);
+        }
+        const importedFootnotes: {
+          blockIndex: number;
+          source: string;
+          references: readonly string[];
+        }[] = [];
+        for (const [identifier, definition] of footnotes) {
+          if (
+            needed.has(identifier) &&
+            !parsed.footnotes.has(identifier) &&
+            definition.blockIndex !== index
+          ) {
+            importedFootnotes.push(definition);
+          }
+        }
         const parts: string[] = [];
-        const localDefinitions = parsedBlocks.get(index)?.definitions;
         const importedLinks = new Map<string, string>();
-        for (const definition of sharedFootnotes) {
-          if (definition.blockIndex === index) continue;
+        for (const definition of importedFootnotes) {
           parts.push(definition.source);
           for (const label of definition.references) {
-            if (localDefinitions?.has(label) || importedLinks.has(label)) {
+            if (parsed.definitions.has(label) || importedLinks.has(label)) {
               continue;
             }
             const source =

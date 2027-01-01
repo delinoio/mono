@@ -655,6 +655,10 @@ function updateFootnoteBody(state: FootnoteBodyState, line: string): void {
     state.paragraph = false;
     return;
   }
+  if (state.paragraph && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line)) {
+    state.paragraph = false;
+    return;
+  }
   const opening = openFence(line);
   if (opening !== undefined) {
     state.fence = opening;
@@ -670,12 +674,69 @@ function updateFootnoteBody(state: FootnoteBodyState, line: string): void {
   state.paragraph = footnoteLineContinuesParagraph(line);
 }
 
+/** Adds the footnote labels that `line` references, ignoring code spans. */
+function addFootnoteReferences(line: string, labels: Set<string>): void {
+  let index = 0;
+  while (index < line.length) {
+    const char = line[index]!;
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    if (char === "`") {
+      let run = 0;
+      while (line[index + run] === "`") run += 1;
+      const fence = "`".repeat(run);
+      const close = line.indexOf(fence, index + run);
+      index = close === -1 ? index + run : close + run;
+      continue;
+    }
+    if (char !== "[" || line[index + 1] !== "^") {
+      index += 1;
+      continue;
+    }
+    let cursor = index + 2;
+    let label = "";
+    let closed = false;
+    while (cursor < line.length) {
+      const current = line[cursor]!;
+      if (current === "\\") {
+        if (cursor + 1 >= line.length) break;
+        label += current + line[cursor + 1]!;
+        cursor += 2;
+        continue;
+      }
+      if (current === "]") {
+        closed = true;
+        cursor += 1;
+        break;
+      }
+      if (current === "[" || current === " " || current === "\t") break;
+      label += current;
+      cursor += 1;
+      if (label.length > 999) break;
+    }
+    if (!closed) {
+      index += 2;
+      continue;
+    }
+    const isDefinition =
+      line[cursor] === ":" && line.slice(0, index).trim() === "";
+    if (label !== "" && !isDefinition) labels.add(label.toUpperCase());
+    index = cursor;
+  }
+}
+
 /** A top-level footnote or link reference definition from a text block. */
 export interface TextBlockDefinitions {
   footnotes: Map<string, string>;
   /** Link and image reference labels used by each footnote. */
   footnoteReferences: Map<string, readonly string[]>;
   definitions: Map<string, string>;
+  /** Footnote labels referenced by the rendered text of the block. */
+  footnoteUses: ReadonlySet<string>;
+  /** Footnote labels referenced inside each footnote definition body. */
+  footnoteDefinitionUses: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 /**
@@ -689,6 +750,8 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
   const footnotes = new Map<string, string>();
   const footnoteReferences = new Map<string, readonly string[]>();
   const definitions = new Map<string, string>();
+  const footnoteUses = new Set<string>();
+  const footnoteDefinitionUses = new Map<string, Set<string>>();
   const lines = text.split("\n");
   let frames: ContainerFrame[] = [];
   let fence: FenceState | undefined;
@@ -762,15 +825,21 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
       const label = footnoteDefinitionLabel(content);
       if (label !== undefined) {
         const source = [content.trimStart()];
+        const definitionUses = new Set<string>();
         const state: FootnoteBodyState = {
           fence: undefined,
           html: undefined,
           paragraph: false,
         };
-        updateFootnoteBody(
-          state,
-          content.slice(label.contentStart).trimStart(),
-        );
+        const firstBody = content.slice(label.contentStart).trimStart();
+        updateFootnoteBody(state, firstBody);
+        if (
+          state.fence === undefined &&
+          state.html === undefined &&
+          !/^(?: {4}|\t)/.test(firstBody)
+        ) {
+          addFootnoteReferences(firstBody, definitionUses);
+        }
         index += 1;
         while (index < lines.length) {
           const nextRaw = lines[index]!;
@@ -794,13 +863,22 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
             ) {
               source.push(next);
               index += 1;
+              addFootnoteReferences(next, definitionUses);
               continue;
             }
             break;
           }
           source.push(next);
           index += 1;
-          updateFootnoteBody(state, next.slice(stripped));
+          const bodyLine = next.slice(stripped);
+          updateFootnoteBody(state, bodyLine);
+          if (
+            state.fence === undefined &&
+            state.html === undefined &&
+            !/^(?: {4}|\t)/.test(bodyLine)
+          ) {
+            addFootnoteReferences(bodyLine, definitionUses);
+          }
         }
         while (source.length > 0 && source.at(-1)!.trim() === "") {
           source.pop();
@@ -810,6 +888,7 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
           const body = source.join("\n");
           footnotes.set(key, body);
           footnoteReferences.set(key, referenceLabels(body));
+          footnoteDefinitionUses.set(key, definitionUses);
         }
         paragraphOpen = false;
         continue;
@@ -856,7 +935,16 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
           }
           afterDestination = parsed.afterDestination;
         }
-        if (afterDestination === "") {
+        let hasTitle = false;
+        if (afterDestination !== "") {
+          if (!LINK_TITLE_LINE.test(afterDestination)) {
+            paragraphOpen = true;
+            index += 1;
+            continue;
+          }
+          hasTitle = true;
+        }
+        if (!hasTitle) {
           const titleRaw = lines[nextIndex];
           if (titleRaw !== undefined) {
             const title = titleRaw.endsWith("\r")
@@ -875,6 +963,7 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
         continue;
       }
     }
+    addFootnoteReferences(content, footnoteUses);
     paragraphOpen =
       frames.length > 0 ||
       !(
@@ -885,7 +974,13 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
       );
     index += 1;
   }
-  return { footnotes, footnoteReferences, definitions };
+  return {
+    footnotes,
+    footnoteReferences,
+    definitions,
+    footnoteUses,
+    footnoteDefinitionUses,
+  };
 }
 
 const FootnoteLabelIdContext = createContext("");
