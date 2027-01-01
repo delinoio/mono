@@ -269,17 +269,23 @@ export function SignInFailureNotice() {
  * A `not_found`, `permission_denied` or `invalid_argument` error never offers
  * a retry either: the same request fails the same way, so the button would be
  * futile. `children` (for example a link out of the page) render after the
- * buttons.
+ * buttons. `subject` names the failed list in the alert, and `retryLabel`
+ * overrides the retry button's accessible name when several notices share the
+ * displayed text.
  */
 export function ErrorNotice({
   error,
   onRetry,
   onSignIn,
+  subject,
+  retryLabel,
   children,
 }: {
   error: unknown;
   onRetry?: () => void | Promise<unknown>;
   onSignIn?: () => void | Promise<void>;
+  subject?: string;
+  retryLabel?: string;
   children?: ReactNode;
 }) {
   const i18n = useI18n();
@@ -291,10 +297,16 @@ export function ErrorNotice({
       error.code === Code.InvalidArgument);
   const unauthenticated =
     error instanceof ConnectError && error.code === Code.Unauthenticated;
+  const message = <TextWithAccountsLink text={errorMessage(error, i18n)} />;
   return (
     <div className="notice notice-error" role="alert">
       <p>
-        <TextWithAccountsLink text={errorMessage(error, i18n)} />
+        {subject === undefined
+          ? message
+          : i18n.rich("errors.subject", {
+              subject: <strong>{subject}</strong>,
+              error: message,
+            })}
       </p>
       {unauthenticated ? (
         <SignInButton onSignIn={onSignIn} />
@@ -302,6 +314,7 @@ export function ErrorNotice({
         <Button
           variant={ButtonVariant.Secondary}
           pendingAnnouncement={i18n.t("common.loading")}
+          aria-label={retryLabel}
           onClick={onRetry}
         >
           {i18n.t("common.tryAgain")}
@@ -340,24 +353,36 @@ export function showsFullError(query: BoundaryQuery<unknown>): boolean {
  */
 export function RefreshFailedNotice({
   query,
+  subject,
+  retryLabel,
 }: {
   query: BoundaryQuery<unknown>;
+  subject?: string;
+  retryLabel?: string;
 }) {
   const i18n = useI18n();
   const billing = billingReasonOf(query.error) !== undefined;
+  const message = (
+    <TextWithAccountsLink text={errorMessage(query.error, i18n)} />
+  );
   return (
     <div className="notice notice-error" role="alert">
       <p>
         {i18n.rich("errors.refreshFailed", {
-          error: (
-            <TextWithAccountsLink text={errorMessage(query.error, i18n)} />
-          ),
+          error:
+            subject === undefined
+              ? message
+              : i18n.rich("errors.subject", {
+                  subject: <strong>{subject}</strong>,
+                  error: message,
+                }),
         })}
       </p>
       {billing ? null : (
         <Button
           variant={ButtonVariant.Secondary}
           disabled={query.isFetching}
+          aria-label={retryLabel}
           onClick={() => void query.refetch()}
         >
           {i18n.t("common.tryAgain")}
@@ -377,10 +402,14 @@ export function RefreshFailedNotice({
 export function QueryBoundary<T>({
   query,
   loading,
+  subject,
+  retryLabel,
   children,
 }: {
   query: BoundaryQuery<T>;
   loading: string;
+  subject?: string;
+  retryLabel?: string;
   children: (data: T) => ReactNode;
 }) {
   const failed = query.error !== null && query.error !== undefined;
@@ -389,12 +418,23 @@ export function QueryBoundary<T>({
   }
   if (showsFullError(query)) {
     return (
-      <ErrorNotice error={query.error} onRetry={() => void query.refetch()} />
+      <ErrorNotice
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        subject={subject}
+        retryLabel={retryLabel}
+      />
     );
   }
   return (
     <>
-      {failed ? <RefreshFailedNotice query={query} /> : null}
+      {failed ? (
+        <RefreshFailedNotice
+          query={query}
+          subject={subject}
+          retryLabel={retryLabel}
+        />
+      ) : null}
       {children(query.data as T)}
     </>
   );
@@ -461,12 +501,16 @@ const MORE_PAGES_TEXT = {
 export function MorePagesNotice({
   noun,
   pages,
+  subject,
+  retryLabel,
 }: {
   noun: ListNoun;
   pages: Pick<
     FollowedPages,
     "isIncomplete" | "isLoadingMore" | "loadMoreError" | "retryLoadMore"
   >;
+  subject?: string;
+  retryLabel?: string;
 }) {
   const { t } = useI18n();
   const text = MORE_PAGES_TEXT[noun];
@@ -482,6 +526,8 @@ export function MorePagesNotice({
         <ErrorNotice
           error={pages.loadMoreError}
           onRetry={pages.retryLoadMore}
+          subject={subject}
+          retryLabel={retryLabel}
         />
       </>
     );
