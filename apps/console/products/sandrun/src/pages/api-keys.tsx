@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { create } from "@bufbuild/protobuf";
 import { timestampFromMs, timestampMs } from "@bufbuild/protobuf/wkt";
 import type { Transport } from "@connectrpc/connect";
 import {
@@ -23,6 +24,7 @@ import { TextField } from "delino-ui/text-field";
 import {
   type ApiKey,
   ApiKeyService,
+  ListApiKeysResponseSchema,
   type ListApiKeysResponse,
 } from "@delino/sandrun-protos/v1/api_key_pb";
 import { ApiKeyState } from "@delino/sandrun-protos/v1/common_pb";
@@ -134,6 +136,62 @@ function cachedApiKey(
   return data?.pages
     .flatMap((page) => page.apiKeys)
     .find((key) => key.apiKeyId === apiKeyId);
+}
+
+/**
+ * Applies the key that a successful `CreateApiKey` returned to the cached list
+ * before it refreshes, so the confirmed key stays visible when the refresh
+ * read fails. The server lists keys in ascending ID order, so the new key goes
+ * after the loaded pages. A list with an unloaded continuation keeps its
+ * loaded pages and shows only the refresh failure.
+ */
+async function applyConfirmedApiKey(
+  queryClient: QueryClient,
+  organizationId: string | undefined,
+  transport: Transport,
+  confirmed: ApiKey | undefined,
+): Promise<void> {
+  if (confirmed === undefined) return;
+  const { queryKey } = apiKeyListOptions(organizationId, transport);
+  // A list read that started before the create can answer without the new key.
+  await queryClient.cancelQueries({ queryKey, exact: true });
+  queryClient.setQueryData<InfiniteData<ListApiKeysResponse>>(
+    queryKey,
+    (data) => {
+      if (data === undefined) {
+        return {
+          pages: [
+            create(ListApiKeysResponseSchema, {
+              apiKeys: [confirmed],
+              nextPageToken: "",
+            }),
+          ],
+          pageParams: [""],
+        };
+      }
+      const lastPage = data.pages.at(-1);
+      if (lastPage === undefined || lastPage.nextPageToken !== "") {
+        return undefined;
+      }
+      if (
+        data.pages.some((page) =>
+          page.apiKeys.some((key) => key.apiKeyId === confirmed.apiKeyId),
+        )
+      ) {
+        return undefined;
+      }
+      return {
+        ...data,
+        pages: [
+          ...data.pages.slice(0, -1),
+          {
+            ...lastPage,
+            apiKeys: [...lastPage.apiKeys, confirmed],
+          },
+        ],
+      };
+    },
+  );
 }
 
 /**
@@ -399,6 +457,12 @@ export function ApiKeysPage() {
                   ? undefined
                   : timestampFromMs(Date.now() + days * DAY_MS),
             },
+          );
+          await applyConfirmedApiKey(
+            queryClient,
+            organizationId,
+            transport,
+            res.apiKey,
           );
           void refresh(true);
           if (!opening.isCurrent()) return;
