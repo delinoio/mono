@@ -32,6 +32,30 @@ func openTestFIFOWriter(t *testing.T, fifo string) *os.File {
 	}
 }
 
+// waitForFIFOReaderClosed waits until a nonblocking writer open of fifo fails
+// with ENXIO, which proves that no process has the FIFO read end open. A
+// forked child inherits the descriptor until it executes a new program, so a
+// reader can stay open for a moment after the command closed it. The wait is
+// bounded so a reader that never closes still fails the test.
+func waitForFIFOReaderClosed(t *testing.T, fifo, message string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		probe, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		if errors.Is(err, syscall.ENXIO) {
+			return
+		}
+		if err != nil {
+			t.Fatalf("probe FIFO for readers: %v", err)
+		}
+		_ = probe.Close()
+		if time.Now().After(deadline) {
+			t.Fatal(message)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // releaseAbandonedFIFOOpen releases a read-end open(2) that a canceled
 // command left blocked on a FIFO with no writer. It makes one nonblocking
 // writer open: success means a reader was blocked in open, and closing the
@@ -87,21 +111,7 @@ func TestFileWriteFIFOWithoutWriterEndsOnCancel(t *testing.T) {
 	// reader that already closed needs no release. Once the abandoned reader
 	// closes, a nonblocking writer open must fail with ENXIO.
 	releaseAbandonedFIFOOpen(t, fifo)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		probe, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
-		if errors.Is(err, syscall.ENXIO) {
-			break
-		}
-		if err != nil {
-			t.Fatalf("probe FIFO for readers: %v", err)
-		}
-		_ = probe.Close()
-		if time.Now().After(deadline) {
-			t.Fatal("the abandoned open kept the FIFO read end open")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForFIFOReaderClosed(t, fifo, "the abandoned open kept the FIFO read end open")
 	if calls := r.f.callNames(); len(calls) != 0 {
 		t.Fatalf("API received calls during a canceled FIFO open: %v", calls)
 	}
@@ -151,13 +161,12 @@ func TestFileWriteFIFOWithStalledWriterEndsOnCancel(t *testing.T) {
 			if calls := r.f.callNames(); len(calls) != 0 {
 				t.Fatalf("API received calls before the first chunk: %v", calls)
 			}
-			probe, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
-			if probe != nil {
-				_ = probe.Close()
-			}
-			if !errors.Is(err, syscall.ENXIO) {
-				t.Fatalf("want the FIFO reader closed after cancellation, got %v", err)
-			}
+			// The command closes its FIFO reader before it reports
+			// completion, but another process that forks while the
+			// descriptor is open inherits the read end until it execs.
+			// Wait, without accepting a read end that never closes, until
+			// the kernel reports no reader.
+			waitForFIFOReaderClosed(t, fifo, "want the FIFO reader closed after cancellation")
 		})
 	}
 }
