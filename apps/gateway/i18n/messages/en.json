@@ -77,6 +77,7 @@
   "form.enterAWholeNumberFor": "Enter a whole number for {label}.",
   "form.removeEmptyEntriesIn": "Remove empty entries in {label}.",
   "form.checkTheJsonIn": "Check the JSON in {label}.",
+  "form.replacementMustBeDifferentModel": "The replacement must be the ID of a different model.",
   "form.couldNotVerifyTheResult": "Could not verify the result. Check your connection and the current state before retrying.",
   "form.accessDeniedAskAWorkspace": "Access denied. Ask a workspace owner for permission.",
   "form.tooManyPasswordAttempts": "Too many attempts. Wait a while and try again.",
