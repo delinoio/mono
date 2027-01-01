@@ -33,6 +33,7 @@ import {
   RequestState,
   Role,
   RunnerState,
+  WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
 import {
   DevSessionService,
@@ -59,7 +60,10 @@ import {
   REMOVED_MEMBER_ID,
   memberRemovalFixture,
 } from "../e2e/member-removal-fixture.ts";
-import { requestCancellationFixture } from "../e2e/request-cancellation-fixture.ts";
+import {
+  requestCancellationFixture,
+  requestCancellationLongListFixture,
+} from "../e2e/request-cancellation-fixture.ts";
 import {
   editProfile,
   ownSessionDelete,
@@ -990,6 +994,73 @@ describe("work", () => {
       expect(
         (await screen.findByText(rejection)).closest('[role="alert"]'),
       ).not.toBeNull();
+    });
+
+    test("keeps the rejection focused at the final row when a refresh removes the request", async () => {
+      const fixture = requestCancellationLongListFixture(createMockTransport);
+      renderConsole(requestPage, { transport: fixture.transport });
+      const table = await screen.findByRole("table", { name: "Requests" });
+      const finalRow = await screen.findByRole("row", {
+        name: /acme-robotics\/firmware · job 30/,
+      });
+      await click(within(finalRow).getByRole("button", { name: CANCEL }));
+      const confirmation = within(
+        await screen.findByRole("alertdialog", {
+          name: "Cancel this request?",
+        }),
+      );
+      await click(confirmation.getByRole("button", { name: "Cancel request" }));
+      await act(async () => fixture.completeCancellation());
+      const notice = (await screen.findByText(rejection)).closest<HTMLElement>(
+        '[role="alert"]',
+      );
+      expect(notice).not.toBeNull();
+      await waitFor(() => expect(dialog()).toBeNull());
+      expect(document.activeElement).toBe(notice);
+
+      await act(async () => fixture.completeRefresh());
+      await waitFor(() =>
+        expect(screen.queryByRole("row", { name: /job 30/ })).toBeNull(),
+      );
+      const refreshedNotice = (
+        await screen.findByText(rejection)
+      ).closest<HTMLElement>('[role="alert"]');
+      expect(refreshedNotice).not.toBeNull();
+      expect(document.activeElement).toBe(refreshedNotice);
+      expect(
+        within(table).getAllByRole("button", { name: CANCEL }),
+      ).toHaveLength(29);
+      const rows = within(table).getAllByRole("row");
+      expect(rows.at(-1)?.contains(refreshedNotice)).toBe(true);
+    });
+
+    test("keeps focus on the rejection when a refresh empties the list", async () => {
+      const fixture = requestCancellationFixture(createMockTransport);
+      renderConsole(
+        `${requestPage}?kind=${WorkloadKind.GITHUB_JOB}&state=${RequestState.QUEUED}`,
+        { transport: fixture.transport },
+      );
+      const table = await screen.findByRole("table", { name: "Requests" });
+      expect(
+        within(table).getAllByRole("button", { name: CANCEL }),
+      ).toHaveLength(1);
+      await submitCancellation();
+      await act(async () => fixture.completeCancellation("ended"));
+      const notice = (await screen.findByText(rejection)).closest<HTMLElement>(
+        '[role="alert"]',
+      );
+      expect(notice).not.toBeNull();
+      await waitFor(() => expect(dialog()).toBeNull());
+      expect(document.activeElement).toBe(notice);
+
+      await act(async () => fixture.completeRefresh());
+      expect(await screen.findByText("No requests match")).toBeTruthy();
+      expect(screen.queryByRole("table", { name: "Requests" })).toBeNull();
+      const refreshedNotice = (
+        await screen.findByText(rejection)
+      ).closest<HTMLElement>('[role="alert"]');
+      expect(refreshedNotice).not.toBeNull();
+      expect(document.activeElement).toBe(refreshedNotice);
     });
 
     test("explains a requeued attempt and cancels the new attempt with its count", async () => {

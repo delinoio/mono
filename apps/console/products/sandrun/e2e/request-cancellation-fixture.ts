@@ -8,13 +8,20 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import {
+  Priority,
   RequestEndReason,
   RequestState,
+  WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
 import { type Request, WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
 
 export const REQUEST_CANCELLATION_FIXTURE = "sandrun-e2e-request-cancellation";
+
+export const REQUEST_CANCELLATION_LONG_LIST_FIXTURE =
+  "sandrun-e2e-request-cancellation-long-list";
+export const LONG_LIST_CANCELLATION_TARGET =
+  "0193b000-0000-7000-8000-000000009999";
 
 type Outcome = "running" | "ended" | "requeued" | "unavailable";
 
@@ -131,4 +138,92 @@ export function requestCancellationFixture(
       releaseRefresh();
     },
   };
+}
+
+export interface RequestCancellationLongListFixture {
+  state: {
+    cancellations: string[];
+    expectedStartAttempts: number[];
+    refreshCalls: number;
+  };
+  completeCancellation: () => void;
+  completeRefresh: () => void;
+}
+
+/**
+ * Serves thirty queued GitHub jobs and rejects cancellation of the final job
+ * with `FailedPrecondition`. The next list read omits that job.
+ */
+export function requestCancellationLongListFixture(
+  createMock: (options?: MockTransportOptions) => Transport,
+  options?: MockTransportOptions,
+): RequestCancellationLongListFixture & { transport: Transport } {
+  const mock = createMock(options);
+  const queuedAt = timestampNow();
+  let jobs = Array.from({ length: 30 }, (_, index) => ({
+    requestId:
+      index === 29
+        ? LONG_LIST_CANCELLATION_TARGET
+        : `0193b000-0000-7000-8000-000000009${String(index + 1).padStart(3, "0")}`,
+    runnerProfileId: MOCK_IDS.linuxProfile,
+    kind: WorkloadKind.GITHUB_JOB,
+    sourceKey: String(31_900_000 + index),
+    state: RequestState.QUEUED,
+    priority: Priority.NORMAL,
+    queuedAt,
+    githubJob: {
+      githubInstallationId: 41_000_001n,
+      repositoryFullName: "acme-robotics/firmware",
+      githubWorkflowRunId: 77_900n + BigInt(index),
+      jobName: `job ${index + 1}`,
+      githubJobId: 31_900_000n + BigInt(index),
+    },
+  }));
+  let completeCancellation!: () => void;
+  const cancellation = new Promise<void>((resolve) => {
+    completeCancellation = resolve;
+  });
+  let completeRefresh!: () => void;
+  const refresh = new Promise<void>((resolve) => {
+    completeRefresh = resolve;
+  });
+  let rejected = false;
+  const state = {
+    cancellations: [] as string[],
+    expectedStartAttempts: [] as number[],
+    refreshCalls: 0,
+  };
+  const fixture = createRouterTransport((router) => {
+    router.service(WorkService, {
+      async cancelRequest(request) {
+        state.cancellations.push(request.requestId);
+        state.expectedStartAttempts.push(request.expectedStartAttempts ?? -1);
+        await cancellation;
+        jobs = jobs.filter((job) => job.requestId !== request.requestId);
+        rejected = true;
+        throw new ConnectError(
+          "only a QUEUED request can be canceled",
+          Code.FailedPrecondition,
+        );
+      },
+      async listRequests() {
+        if (rejected) {
+          state.refreshCalls += 1;
+          await refresh;
+        }
+        return { requests: jobs, nextPageToken: "" };
+      },
+    });
+  });
+  const transport: Transport = {
+    ...mock,
+    unary(method, ...args) {
+      const selected =
+        method.name === "CancelRequest" || method.name === "ListRequests"
+          ? fixture
+          : mock;
+      return selected.unary(method, ...args);
+    },
+  };
+  return { transport, state, completeCancellation, completeRefresh };
 }

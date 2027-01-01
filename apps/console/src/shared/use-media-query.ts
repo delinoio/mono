@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 
 /** Whether `query` matches now. It is `false` where `matchMedia` is missing. */
 export function matchesMedia(query: string): boolean {
@@ -12,8 +12,17 @@ export function matchesMedia(query: string): boolean {
   return window.matchMedia(query).matches;
 }
 
-/** Subscribes to a CSS media query and returns whether it currently matches. */
-export function useMediaQuery(query: string): boolean {
+/**
+ * Subscribes to a CSS media query and returns whether it currently matches.
+ * `onMediaChange` runs before the returned value updates, so a caller can read
+ * the DOM that the query change replaces, for example the active control.
+ */
+export function useMediaQuery(
+  query: string,
+  onMediaChange?: () => void,
+): boolean {
+  const onMediaChangeRef = useRef(onMediaChange);
+  onMediaChangeRef.current = onMediaChange;
   return useSyncExternalStore(
     (onStoreChange) => {
       if (
@@ -23,14 +32,18 @@ export function useMediaQuery(query: string): boolean {
         return () => {};
       }
       const media = window.matchMedia(query);
+      const handleChange = () => {
+        onMediaChangeRef.current?.();
+        onStoreChange();
+      };
       if (typeof media.addEventListener === "function") {
-        media.addEventListener("change", onStoreChange);
-        return () => media.removeEventListener("change", onStoreChange);
+        media.addEventListener("change", handleChange);
+        return () => media.removeEventListener("change", handleChange);
       }
       // Safari before 14 and other older webviews have only `addListener`.
       // Remove this branch when the Console supports none of them.
-      media.addListener(onStoreChange);
-      return () => media.removeListener(onStoreChange);
+      media.addListener(handleChange);
+      return () => media.removeListener(handleChange);
     },
     () => matchesMedia(query),
     () => false,

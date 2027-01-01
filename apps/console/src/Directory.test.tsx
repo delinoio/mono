@@ -1532,6 +1532,75 @@ test("renders stacked member permission cards instead of a matrix table at <= 76
   });
 });
 
+test("keeps permission focus on the same member and product across the card breakpoint", async () => {
+  let compact = false;
+  const listeners = new Set<EventListener>();
+  using _matchMedia = rs
+    .spyOn(window, "matchMedia")
+    .mockImplementation((query: string) => ({
+      get matches() {
+        return query === "(max-width: 760px)" ? compact : false;
+      },
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: (
+        _type: string,
+        listener: EventListenerOrEventListenerObject,
+      ) => {
+        listeners.add(listener as EventListener);
+      },
+      removeEventListener: (
+        _type: string,
+        listener: EventListenerOrEventListenerObject,
+      ) => {
+        listeners.delete(listener as EventListener);
+      },
+      dispatchEvent: () => false,
+    }));
+
+  const members = [
+    owner,
+    ...Array.from({ length: 14 }, (_, index) => ({
+      userId: `member-${index + 1}`,
+      membershipId: `member-${index + 1}`,
+      role: OrganizationRole.MEMBER,
+    })),
+  ];
+  mount("/orgs/studio/settings/permissions", {
+    listOrganizationMembers: () => ({ members }),
+  });
+
+  const matrixControl = await screen.findByRole("combobox", {
+    name: "member-14, SandRun",
+  });
+  matrixControl.focus();
+  expect(document.activeElement).toBe(matrixControl);
+
+  function resizeToCompact(next: boolean) {
+    compact = next;
+    act(() => {
+      for (const listener of listeners) listener(new Event("change"));
+    });
+  }
+
+  resizeToCompact(true);
+  expect(screen.queryByRole("table")).toBeNull();
+  const cardControl = screen.getByRole("combobox", {
+    name: "member-14, SandRun",
+  });
+  expect(cardControl).not.toBe(matrixControl);
+  expect(document.activeElement).toBe(cardControl);
+
+  resizeToCompact(false);
+  const matrixAgain = screen.getByRole("combobox", {
+    name: "member-14, SandRun",
+  });
+  expect(matrixAgain).not.toBe(cardControl);
+  expect(document.activeElement).toBe(matrixAgain);
+});
+
 test.each([
   ["Acme Labs", "acme-labs"],
   ["  --Acme Labs--  ", "acme-labs"],

@@ -295,6 +295,25 @@ export function formatMonth(value: UtcMonth, lang = englishText.lang): string {
 export const INVITATION_LIMIT_MESSAGE = "too many invitations; try again later";
 
 /**
+ * The `failed_precondition` message of `AcceptInvitation` when the invitation
+ * is expired, revoked, already accepted, or its billing account was deleted
+ * (the contract of `servers/accounts-api`).
+ */
+export const INVALID_INVITATION_MESSAGE = "the invitation is no longer valid";
+
+/**
+ * True when `AcceptInvitation` failed because the invitation can never be
+ * accepted again. Other failures, such as an unavailable server, stay retryable.
+ */
+export function isInvalidInvitationError(error: unknown): boolean {
+  return (
+    error instanceof ConnectError &&
+    error.code === Code.FailedPrecondition &&
+    error.rawMessage === INVALID_INVITATION_MESSAGE
+  );
+}
+
+/**
  * A short, plain message for an RPC error. It never includes request data
  * or credentials, only the server's message for validation errors. A server
  * message is shown as received, untranslated.

@@ -825,20 +825,24 @@ function Details({ installation }: { installation: Installation }) {
   });
   let report = installation;
   let revoked = known.revoked || installation.revoked;
+  let latest = data?.pages[0];
   // Every response includes the installation as of the read, even when the
   // requested usage hours are old. Revocation is independent of report time.
   for (const page of data?.pages ?? []) {
     const detail = page.installation;
     if (!detail) continue;
     if (detail.reportedUnix >= report.reportedUnix) report = detail;
+    if (
+      !latest?.installation ||
+      detail.reportedUnix >= latest.installation.reportedUnix
+    )
+      latest = page;
     revoked ||= detail.revoked;
   }
   // A refresh can replace a page that held a newer report.
   if (known.report.reportedUnix > report.reportedUnix) report = known.report;
   if (report !== known.report || revoked !== known.revoked)
     setKnown({ report, revoked });
-
-  const latest = data?.pages[0];
   useLeaseExpiry([report]);
   const { status, reportedUnix } = report;
   const usage = data?.pages.flatMap((page) => page.usage) ?? [];

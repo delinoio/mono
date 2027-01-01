@@ -13,6 +13,7 @@ import {
   SignInFailureNotice,
   SignInUnavailableNotice,
 } from "../components/ui.tsx";
+import { isInvalidInvitationError } from "../format.ts";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import { useI18n } from "../i18n.ts";
 import {
@@ -215,6 +216,20 @@ export function InvitationPage({ configured }: { configured: boolean }) {
         ) : (
           <SignInUnavailableNotice />
         )}
+      </Page>
+    );
+  }
+
+  if (isInvalidInvitationError(acceptError)) {
+    return (
+      <Page narrow>
+        <PageHeader title={t("invitation.join.title")} />
+        <div className="notice">
+          <p role="alert">{t("invitation.noLongerValid")}</p>
+          <Link to={routePath({ id: RouteId.Billing })}>
+            {t("common.goToBillingAccounts")}
+          </Link>
+        </div>
       </Page>
     );
   }

@@ -84,16 +84,25 @@ function directory() {
           (entry) => entry.organizationId === organizationId,
         );
         if (!organization) return { members: [] };
-        return {
-          members: [
-            organization.membership,
-            {
-              membershipId: "member",
-              userId: "mock-user-member",
-              role: OrganizationRole.MEMBER,
-            },
-          ],
-        };
+        const members = [
+          organization.membership,
+          {
+            membershipId: "member",
+            userId: "mock-user-member",
+            role: OrganizationRole.MEMBER,
+          },
+        ];
+        const memberCount = Number(
+          sessionStorage.getItem("console.memberCount") ?? "0",
+        );
+        for (let index = members.length + 1; index <= memberCount; index++) {
+          members.push({
+            membershipId: `member-${index}`,
+            userId: `mock-user-${index}`,
+            role: OrganizationRole.MEMBER,
+          });
+        }
+        return { members };
       },
       listOrganizations: () => ({ organizations }),
     }),

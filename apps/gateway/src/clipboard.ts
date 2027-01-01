@@ -27,6 +27,7 @@ export function useCopyState() {
       window.clearTimeout(timer.current);
       timer.current = undefined;
     }
+    setState(CopyState.Idle);
     const clipboard = navigator.clipboard;
     if (!clipboard || typeof clipboard.writeText !== "function") {
       setState(CopyState.Failed);
