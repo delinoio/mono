@@ -309,7 +309,7 @@
   "common.column.priority": "Priority",
   "requests.title": "Requests",
   "requests.tableRegion": "Requests table",
-  "requests.description": "Each request is one GitHub Actions job or dev session. Active requests are sorted by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
+  "requests.description": "Each request is one GitHub Actions job or dev session. Active requests are sorted by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first. A request that changes while more pages load, including one that ends, keeps its loaded position until the list reloads.",
   "requests.filter.allKinds": "All kinds",
   "requests.filter.showEnded": "Show ended requests",
   "requests.loading": "Loading requests",
