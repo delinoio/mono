@@ -98,3 +98,29 @@ test("workspace creation actions tell teams with the same name apart", async () 
     screen.getByRole("button", { name: "+ Workspace for Platform · Labs" }),
   ).toBeTruthy();
 });
+
+test("workspace creation actions add team IDs when one organization has teams with the same name", async () => {
+  renderAccess({
+    ...base,
+    Teams: [
+      { ID: "team-1", Name: "Research", Organization: "org-1" },
+      { ID: "team-2", Name: "Research", Organization: "org-1" },
+    ],
+    Permissions: {
+      "org-1": ["view", "manage", "manage_roles"],
+      "team-1": ["view", "manage", "manage_roles"],
+      "team-2": ["view", "manage", "manage_roles"],
+    },
+  });
+
+  expect(
+    await screen.findByRole("button", {
+      name: "+ Workspace for Research · Acme · team-1",
+    }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("button", {
+      name: "+ Workspace for Research · Acme · team-2",
+    }),
+  ).toBeTruthy();
+});
