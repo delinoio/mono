@@ -89,7 +89,9 @@ function usagePercent(used: bigint, limit: bigint): number {
   if (limit <= 0n) return 0;
   if (used <= 0n) return 0;
   if (used >= limit) return 100;
-  return Number((used * 100n) / limit);
+  // Keep fractional percent so a nonzero allocation below one percent still
+  // draws a proportional fill. Scale by 1e6 percent units to preserve ratios.
+  return Number((used * 100_000_000n) / limit) / 1_000_000;
 }
 
 interface DeviceRunnerCount {
