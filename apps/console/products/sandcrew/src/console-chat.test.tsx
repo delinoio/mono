@@ -2544,6 +2544,55 @@ describe("chat view", () => {
     expect((message as HTMLTextAreaElement).value).toBe("Adjusted.");
   });
 
+  test("clears an obsolete message size error with the chat draft", async () => {
+    const { transport, calls } = recording(
+      createMockTransport({ agentStepMs: 5 }),
+    );
+    renderConsole(chatPath, { transport });
+    const message = (await screen.findByRole("textbox", {
+      name: "Message",
+    })) as HTMLTextAreaElement;
+    const oversized = "word ".repeat(210_000);
+    const sizeAlert =
+      "the prompt is larger than the 1 MiB input limit (invalid_argument)";
+
+    await type(message, oversized);
+    await click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(sizeAlert)).toBeTruthy();
+    expect(message.value).toBe(oversized);
+
+    await type(message, "");
+    expect(screen.queryByText(sizeAlert)).toBeNull();
+    expect(message.getAttribute("aria-invalid")).toBeNull();
+
+    await click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Enter a message.")).toBeTruthy();
+    expect(screen.queryByText(sizeAlert)).toBeNull();
+    expect(message.getAttribute("aria-invalid")).toBe("true");
+
+    await type(message, "hi");
+    expect(screen.queryByText("Enter a message.")).toBeNull();
+    expect(screen.queryByText(sizeAlert)).toBeNull();
+    expect(message.getAttribute("aria-invalid")).toBeNull();
+
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(
+        calls
+          .filter((call) => call.method === "SendMessage")
+          .map((call) => {
+            const input = call.input;
+            return input !== null &&
+              typeof input === "object" &&
+              "text" in input
+              ? input.text
+              : undefined;
+          }),
+      ).toContain("hi"),
+    );
+    await waitFor(() => expect(message.value).toBe(""));
+  });
+
   test("reuses the message ID when a failed send is retried", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const sent: { clientMessageId: string; text: string }[] = [];
@@ -5024,6 +5073,45 @@ describe("chat view", () => {
     await act(async () => fail());
     await waitFor(() => expect(field.readOnly).toBe(false));
     expect(field.value).toBe("Continue");
+  });
+
+  test("clears an obsolete message size error with the restart draft", async () => {
+    renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`);
+    const ended = await screen.findByRole("region", { name: "Session ended" });
+    const field = within(ended).getByRole("textbox", {
+      name: "First message of the new session",
+    }) as HTMLTextAreaElement;
+    const submit = within(ended).getByRole("button", {
+      name: "Start new session from transcript",
+    });
+    const oversized = "word ".repeat(210_000);
+    const sizeAlert =
+      "the prompt is larger than the 1 MiB input limit (invalid_argument)";
+
+    await type(field, oversized);
+    await click(submit);
+    expect(await within(ended).findByText(sizeAlert)).toBeTruthy();
+    expect(field.value).toBe(oversized);
+
+    await type(field, "");
+    expect(within(ended).queryByText(sizeAlert)).toBeNull();
+    expect(field.getAttribute("aria-invalid")).toBeNull();
+
+    await click(submit);
+    expect(
+      await within(ended).findByText(
+        "Enter the first message of the new session.",
+      ),
+    ).toBeTruthy();
+    expect(within(ended).queryByText(sizeAlert)).toBeNull();
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+
+    await type(field, "hi");
+    expect(
+      within(ended).queryByText("Enter the first message of the new session."),
+    ).toBeNull();
+    expect(within(ended).queryByText(sizeAlert)).toBeNull();
+    expect(field.getAttribute("aria-invalid")).toBeNull();
   });
 
   test("keeps the restart panel in view when an ended chat follows the end of the transcript", async () => {

@@ -1356,6 +1356,10 @@ function EndedPanel({
             edited.current = true;
             setText(v);
             setError(undefined);
+            // A restart error belongs to the failed draft; editing the field
+            // clears the notice. Do not reset a pending restart, which would
+            // drop the request the form still waits on.
+            if (!restart.isPending) restart.reset();
           }}
           error={error === undefined ? undefined : t(error)}
           // The pending restart carries the submitted text, and a successful
