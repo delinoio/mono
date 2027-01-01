@@ -30,6 +30,7 @@ import {
   SessionState,
 } from "@delino/sandcrew-protos/v1/common_pb";
 import {
+  GetSessionResponseSchema,
   ListSessionEventsResponseSchema,
   SessionSchema,
   SessionService,
@@ -309,6 +310,110 @@ describe("chat view", () => {
     // the stream does not replay session changes.
     await waitFor(() => expect(gets()).toBeGreaterThan(1));
   });
+
+  test.each([
+    { failure: "an empty reply", deadline: false },
+    { failure: "a deadline error", deadline: true },
+  ])(
+    "keeps the chat and draft with a metadata retry when a refresh fails with $failure",
+    async ({ deadline }) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      let caughtUp = false;
+      let failRefresh = false;
+      let refreshes = 0;
+      let watchAborted = false;
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name === "GetSession" && caughtUp) {
+            refreshes++;
+            if (failRefresh) {
+              if (deadline) {
+                throw new ConnectError(
+                  "deadline exceeded",
+                  Code.DeadlineExceeded,
+                );
+              }
+              const response = await base.unary(method, ...rest);
+              return {
+                ...response,
+                message: create(GetSessionResponseSchema),
+              } as never;
+            }
+          }
+          return base.unary(method, ...rest);
+        },
+        async stream(method, ...rest) {
+          const response = await base.stream(method, ...rest);
+          if (method.name !== "WatchSession") return response;
+          const signal = rest[0];
+          signal?.addEventListener(
+            "abort",
+            () => {
+              watchAborted = true;
+            },
+            { once: true },
+          );
+          return {
+            ...response,
+            message: (async function* () {
+              for await (const message of response.message) {
+                if (
+                  (message as WatchSessionResponse).event.case === "caughtUp"
+                ) {
+                  caughtUp = true;
+                  failRefresh = true;
+                }
+                yield message;
+              }
+            })(),
+          };
+        },
+      };
+      renderConsole(chatPath, { transport });
+      const transcript = await screen.findByRole("region", {
+        name: "Transcript",
+      });
+      const field = screen.getByRole("textbox", { name: "Message" });
+      await waitFor(() => expect(isDisabled(field)).toBe(false));
+      const draft = "Twelve chars";
+      expect(draft).toHaveLength(12);
+      await type(field, draft);
+      await waitFor(() => expect(caughtUp).toBe(true));
+      await waitFor(() => expect(refreshes).toBeGreaterThan(0));
+
+      const notice = await screen.findByText(/The last refresh failed/);
+      expect(notice.closest('[role="alert"]')).not.toBeNull();
+      // The failed refresh keeps the chat, its draft and its live stream.
+      expect(screen.getByRole("region", { name: "Transcript" })).toBe(
+        transcript,
+      );
+      expect(
+        (
+          screen.getByRole("textbox", {
+            name: "Message",
+          }) as HTMLTextAreaElement
+        ).value,
+      ).toBe(draft);
+      expect(watchAborted).toBe(false);
+
+      // The metadata retry reads the session again and clears the notice
+      // while the draft stays.
+      failRefresh = false;
+      await click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(refreshes).toBeGreaterThan(1));
+      await waitFor(() =>
+        expect(screen.queryByText(/The last refresh failed/)).toBeNull(),
+      );
+      expect(
+        (
+          screen.getByRole("textbox", {
+            name: "Message",
+          }) as HTMLTextAreaElement
+        ).value,
+      ).toBe(draft);
+    },
+  );
 
   test("shows a stopped chat stream inside the transcript, before its end", async () => {
     const base = createMockTransport({ agentStepMs: 5 });

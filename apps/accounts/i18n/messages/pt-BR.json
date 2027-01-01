@@ -273,7 +273,7 @@
   "alert.refreshFailed": "Não foi possível atualizar as configurações do alerta de saldo baixo. As configurações exibidas podem estar desatualizadas.",
   "alert.retry": "Tentar novamente: configurações do alerta de saldo baixo",
   "alert.loading": "Carregando o alerta de saldo baixo",
-  "alert.description": "Enquanto a recarga automática estiver desativada, proprietários e administradores receberão um e-mail quando o saldo ficar abaixo deste valor.",
+  "alert.description": "Enquanto a recarga automática estiver desativada, proprietários e administradores receberão um e-mail quando o saldo ficar abaixo deste valor, mas somente se manterem a opção “Avisos de cobrança e da conta” ativada em Preferências.",
   "alert.threshold": "Limite do alerta (créditos)",
   "alert.thresholdHint": "O mínimo é {min}. O padrão é {default}.",
   "alert.saved": "Alerta salvo.",

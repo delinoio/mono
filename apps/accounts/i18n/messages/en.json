@@ -298,7 +298,7 @@
   "alert.refreshFailed": "Could not refresh low-balance alert settings. The settings shown may be out of date.",
   "alert.retry": "Try again: low-balance alert settings",
   "alert.loading": "Loading the low-balance alert",
-  "alert.description": "While automatic top-up is off, owners and admins get an email when the balance falls below this amount.",
+  "alert.description": "While automatic top-up is off, owners and admins get an email when the balance falls below this amount, but only if they keep “Billing and account notices” on in Preferences.",
   "alert.threshold": "Alert threshold (credits)",
   "alert.thresholdHint": "At least {min}. The default is {default}.",
   "alert.saved": "Alert saved.",

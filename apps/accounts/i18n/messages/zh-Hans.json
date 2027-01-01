@@ -273,7 +273,7 @@
   "alert.refreshFailed": "无法刷新余额不足提醒设置。显示的设置可能已过时。",
   "alert.retry": "重试：余额不足提醒设置",
   "alert.loading": "正在加载余额不足提醒",
-  "alert.description": "关闭自动充值后，余额低于此金额时，所有者和管理员会收到电子邮件提醒。",
+  "alert.description": "关闭自动充值后，余额低于此金额时，所有者和管理员会收到电子邮件提醒，但仅当他们在偏好设置中开启“结算和账户通知”时才会发送。",
   "alert.threshold": "提醒阈值（点）",
   "alert.thresholdHint": "最低为 {min}，默认值为 {default}。",
   "alert.saved": "提醒已保存。",

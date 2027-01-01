@@ -895,11 +895,13 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
           virtualKeys={
             page === "Virtual keys" ? asArray(snapshot.data) : undefined
           }
-          credentials={
-            page === "Provider keys" ? asArray(snapshot.data) : undefined
-          }
           aliases={
             page === "Aliases" ? asArray<Values>(snapshot.data) : undefined
+          }
+          providerKeys={
+            page === "Provider keys"
+              ? asArray<Values>(snapshot.data)
+              : undefined
           }
           permissions={permissions}
           onOpen={setDialog}

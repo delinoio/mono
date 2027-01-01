@@ -1088,6 +1088,7 @@
   "dialog.keyActionUnavailable": "このキーの状態が {status} に変わりました。{action} は利用できなくなりました。",
   "dialog.teamUnavailable": "選択したチームは現在のディレクトリで利用できなくなりました。このフォームを閉じて、一覧にあるチームから開き直してください。",
   "dialog.organizationUnavailable": "選択した組織は現在のディレクトリで利用できなくなりました。このフォームを閉じて、一覧にある組織から開き直してください。",
+  "dialog.providerKeyUnavailable": "選択したプロバイダーキーは現在の一覧で利用できなくなりました。このフォームを閉じて、一覧にあるキーから開き直してください。",
   "dialog.keyVersions": "キーのバージョン ({count})",
   "dialog.revokeVersion": "バージョンを失効",
   "dialog.viewRawJson": "生のJSONを表示",
