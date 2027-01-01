@@ -5,7 +5,6 @@ package guard
 import (
 	"bytes"
 	"encoding/json"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -214,11 +213,40 @@ func index(obj map[string]any, key string, fallback int) (string, error) {
 	if !ok {
 		return "", ErrPayload
 	}
-	n, err := number.Float64()
-	if err != nil || n < 0 || n > math.MaxInt32 || n != math.Trunc(n) {
+	raw := number.String()
+	mantissa, exponent := raw, ""
+	if e := strings.IndexAny(raw, "eE"); e >= 0 {
+		mantissa, exponent = raw[:e], raw[e+1:]
+	}
+	mantissa, negative := strings.CutPrefix(mantissa, "-")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		return "0", nil
+	}
+	significant := strings.TrimRight(digits, "0")
+	if negative || len(significant) > 10 {
 		return "", ErrPayload
 	}
-	return strconv.Itoa(int(n)), nil
+	power := 0
+	if exponent != "" {
+		var err error
+		power, err = strconv.Atoi(exponent)
+		if err != nil {
+			return "", ErrPayload
+		}
+	}
+	// Count the exponent needed to put every significant digit to the left
+	// of the decimal point. Bound the exponent before appending any zeros.
+	minPower := len(fraction) - (len(digits) - len(significant))
+	if power < minPower || power > minPower+10-len(significant) {
+		return "", ErrPayload
+	}
+	canonical := significant + strings.Repeat("0", power-minPower)
+	if _, err := strconv.ParseUint(canonical, 10, 31); err != nil {
+		return "", ErrPayload
+	}
+	return canonical, nil
 }
 
 func (p fragments) add(obj map[string]any, inspectTools, inspectContent bool) error {
@@ -285,21 +313,7 @@ func (p fragments) add(obj map[string]any, inspectTools, inspectContent bool) er
 		}
 		p.collect("response/"+text(obj, "type")+"/"+output+"/"+content, obj, "delta")
 	}
-	candidates, _ := obj["candidates"].([]any)
-	for i, v := range candidates {
-		choice, _ := v.(map[string]any)
-		content, _ := choice["content"].(map[string]any)
-		parts, _ := content["parts"].([]any)
-		n, err := index(choice, "index", i)
-		if err != nil {
-			return err
-		}
-		for _, v := range parts {
-			part, _ := v.(map[string]any)
-			p.collect("gemini/"+n, part, "text")
-		}
-	}
-	return nil
+	return p.addGemini(obj, inspectContent)
 }
 
 func (p fragments) collectChatChunks(group string, chunks []any) error {
@@ -443,6 +457,14 @@ func (p fragments) check(g *inspector) (func(), error) {
 	var undo []func()
 	for group, fields := range p.fields {
 		if strings.HasSuffix(group, placeholder) {
+			continue
+		}
+		if strings.HasPrefix(group, "gemini/") {
+			restore, err := g.checkGeminiText(fields)
+			if err != nil {
+				return nil, err
+			}
+			undo = append(undo, restore)
 			continue
 		}
 		var all strings.Builder

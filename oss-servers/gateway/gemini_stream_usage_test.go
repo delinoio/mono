@@ -50,6 +50,24 @@ func geminiFixture(t *testing.T, contentType, body, policy string) (*gateway, id
 	return g, owner, token, &calls
 }
 
+func TestGuardResponseGeminiStreamArray(t *testing.T) {
+	t.Parallel()
+	const body = `[{"candidates":[{"content":{"parts":[{"text":"sample-"}]}}]},{"candidates":[{"content":{"parts":[{"text":"code"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"totalTokenCount":30}}]`
+	const policy = `{"Guard":{"Rules":[{"ID":"example","Pattern":"sample-code","Action":"block"}]}}`
+	g, _, token, calls := geminiFixture(t, "application/json", body, policy)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini:streamGenerateContent", strings.NewReader(`{"contents":[{"parts":[{"text":"hello"}]}]}`))
+	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	g.handler(http.NotFoundHandler()).ServeHTTP(w, r)
+	if calls.Load() != 1 || w.Code != http.StatusForbidden || w.Header().Get("X-Delino-Gateway-Code") != "policy_denied" {
+		t.Fatalf("upstream calls = %d, status = %d, body = %q", calls.Load(), w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "sample-") || strings.Contains(w.Body.String(), `"candidates"`) {
+		t.Fatalf("blocked response contains provider content: %s", w.Body)
+	}
+}
+
 func TestGeminiStreamUsage(t *testing.T) {
 	t.Parallel()
 	const requestBody = `{"contents":[{"parts":[{"text":"hello"}]}]}`
