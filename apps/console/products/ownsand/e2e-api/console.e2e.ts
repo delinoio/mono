@@ -201,10 +201,13 @@ describe("API keys", () => {
     await screen.getByLabel("Name").fill("nightly-ci");
     await screen.getByRole("button", "Create key").tap();
     const secretDialog = screen.getByRole("dialog", "Your new API key");
-    await expect(secretDialog).toContainText("osk_");
+    await expect(secretDialog).toBeVisible();
     const apiKey = await browser.evaluate(
-      () => document.querySelector(".secret-value")?.textContent ?? "",
+      () =>
+        (document.querySelector(".secret-value") as HTMLTextAreaElement | null)
+          ?.value ?? "",
     );
+    expect(apiKey).toMatch(/^osk_/);
     expect((await listSandboxes(apiKey, organizationId)).status).toBe(200);
 
     await secretDialog.getByRole("button", "Done").tap();

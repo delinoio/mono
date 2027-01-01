@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "./button.tsx";
 import {
   Dialog,
@@ -36,7 +36,7 @@ export interface SecretDialogProps {
   onClose: () => void;
   /** Called once the dialog open/close transition completes. */
   onOpenChangeComplete?: (open: boolean) => void;
-  /** Optional additional class name applied to the secret `<code>` element. */
+  /** Optional additional class name applied to the secret read-only field. */
   valueClassName?: string;
 }
 
@@ -66,10 +66,26 @@ export function SecretDialog({
   // after the dialog closed or after another secret replaced it shows no
   // feedback over the current secret.
   const copyResult = useRef(0);
+  // After a failed copy the field joins the keyboard order so the user can
+  // select only the displayed secret and copy it manually. Before that it
+  // stays out of the Tab order so Done remains the next stop after Copy.
+  const [copyFailed, setCopyFailed] = useState(false);
+  const valueRef = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
+    setCopyFailed(false);
     return () => {
       copyResult.current += 1;
     };
+  }, [secret]);
+  useLayoutEffect(() => {
+    const field = valueRef.current;
+    if (field === null) return;
+    // Grow the read-only field to show the whole secret without its own
+    // scrollbar. Layout is unavailable in tests, where scrollHeight is zero.
+    field.style.height = "auto";
+    if (field.scrollHeight > 0) {
+      field.style.height = `${field.scrollHeight}px`;
+    }
   }, [secret]);
 
   async function copy() {
@@ -84,9 +100,16 @@ export function SecretDialog({
       }
       await navigator.clipboard.writeText(value);
       if (result !== copyResult.current) return;
+      setCopyFailed(false);
       toast.success(copiedMessage);
     } catch {
       if (result !== copyResult.current) return;
+      setCopyFailed(true);
+      const field = valueRef.current;
+      if (field !== null) {
+        field.focus();
+        field.select();
+      }
       toast.error(copyFailedMessage);
     }
   }
@@ -106,7 +129,8 @@ export function SecretDialog({
           <>
             <div className="dui-secret">
               <span className="dui-secret-label">{label}</span>
-              <code
+              <textarea
+                ref={valueRef}
                 className={
                   valueClassName
                     ? `dui-secret-value ${valueClassName}`
@@ -114,9 +138,13 @@ export function SecretDialog({
                 }
                 aria-label={label}
                 dir="ltr"
-              >
-                {value}
-              </code>
+                readOnly
+                rows={1}
+                spellCheck={false}
+                autoComplete="off"
+                value={value}
+                tabIndex={copyFailed ? 0 : -1}
+              />
             </div>
             {hint ? <p className="dui-secret-hint">{hint}</p> : null}
           </>

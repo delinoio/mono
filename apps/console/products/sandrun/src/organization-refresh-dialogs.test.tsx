@@ -179,7 +179,9 @@ test("hides an open one-time secret dialog and restores it after retrying the or
   const dialog = await screen.findByRole("dialog", {
     name: "Your new personal API key",
   });
-  const secret = dialog.querySelector("code")?.textContent;
+  const secret = (
+    dialog.querySelector("textarea") as HTMLTextAreaElement | null
+  )?.value;
   expect(secret).toMatch(/^sandrun_/);
 
   control.failNext();
@@ -199,7 +201,9 @@ test("hides an open one-time secret dialog and restores it after retrying the or
   const restored = await screen.findByRole("dialog", {
     name: "Your new personal API key",
   });
-  expect(restored.querySelector("code")?.textContent).toBe(secret);
+  expect(
+    (restored.querySelector("textarea") as HTMLTextAreaElement | null)?.value,
+  ).toBe(secret);
 });
 
 test("hides an open revoke confirmation and restores it after retrying the organization", async () => {

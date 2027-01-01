@@ -149,9 +149,9 @@ describe("invitations", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Your invitation link",
     });
-    expect(dialog.querySelector("code")?.textContent).toContain(
-      "/invitations/accept#secret=sri_",
-    );
+    expect(
+      (dialog.querySelector("textarea") as HTMLTextAreaElement | null)?.value,
+    ).toContain("/invitations/accept#secret=sri_");
     await click(within(dialog).getByRole("button", { name: "Done" }));
     expect(
       screen.queryByRole("dialog", { name: "Your invitation link" }),

@@ -64,7 +64,8 @@ describe("personal API keys", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Your new personal API key",
     });
-    const value = dialog.querySelector("code")!.textContent!;
+    const value = (dialog.querySelector("textarea") as HTMLTextAreaElement)
+      .value;
     expect(value).toMatch(/^sandrun_[0-9a-f]{48}$/);
     expect(dialog.textContent).toContain("appears only once");
     expect(dialog.textContent).toContain("SandRun cannot show it again");
@@ -685,9 +686,9 @@ describe("form dialog openings", () => {
     expect(within(dialog).queryByRole("alert")).toBeNull();
     await act(async () => calls[1].settle());
     const secret = await screen.findByRole("dialog", { name: secretTitle });
-    expect(within(secret).getByLabelText("API key").textContent).toMatch(
-      /^sandrun_/,
-    );
+    expect(
+      (within(secret).getByLabelText("API key") as HTMLTextAreaElement).value,
+    ).toMatch(/^sandrun_/);
     await dismiss(secret);
     expect(await screen.findByText("retry-key · Active")).toBeTruthy();
   });
