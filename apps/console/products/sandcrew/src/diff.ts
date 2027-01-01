@@ -107,10 +107,11 @@ function unambiguousAnchors(pairs: LinePair[]): LinePair[] {
  * Without the LCS, compare endings only on matches that need no search: the
  * common prefix and suffix, then lines whose text occurs exactly once on each
  * side of the remaining lines, as far as they keep their order, then (for sides
- * with the same line count) lines at the same position with equal text, then the lines whose text occurs
- * on the other side, paired by their common prefix and suffix, then (for
- * filtered sides of equal length) the pairs of an alignment that skips one line
- * on each side.
+ * with the same line count) lines at the same position with equal text, then
+ * the lines whose text occurs on the other side, paired by their common prefix
+ * and suffix, then by their longest in-order match when that remainder fits the
+ * cell limit, else (for filtered sides of equal length) the pairs of an
+ * alignment that skips one line on each side.
  *
  * This clears the ending of each line whose text occurs once on each side, so
  * that the later checks do not pair a reordered line again.
@@ -239,6 +240,37 @@ function overCapLineEndingsChanged(a: TextLine[], b: TextLine[]): boolean {
     oldSharedEnd--;
     newSharedEnd--;
   }
+  const oldLength = oldSharedEnd - sharedStart;
+  const newLength = newSharedEnd - sharedStart;
+  if (
+    oldLength > 0 &&
+    newLength > 0 &&
+    oldLength * newLength <= MAX_DIFF_CELLS
+  ) {
+    const longestMatch = longestLineMatch(
+      oldShared,
+      sharedStart,
+      oldSharedEnd,
+      newShared,
+      sharedStart,
+      newSharedEnd,
+      (oldLine, newLine) => oldLine.text === newLine.text,
+    );
+    const longestKeptEndings = longestLineMatch(
+      oldShared,
+      sharedStart,
+      oldSharedEnd,
+      newShared,
+      sharedStart,
+      newSharedEnd,
+      (oldLine, newLine) =>
+        oldLine.text === newLine.text && !lineEndingChanged(oldLine, newLine),
+    );
+    // Report a change only if every longest in-order match has an LF/CRLF
+    // change, because another longest match that keeps its endings counts as
+    // a valid matching alignment.
+    return longestKeptEndings < longestMatch;
+  }
   return shiftedAlignmentsChangeEnding(
     oldShared,
     sharedStart,
@@ -247,6 +279,35 @@ function overCapLineEndingsChanged(a: TextLine[], b: TextLine[]): boolean {
     sharedStart,
     newSharedEnd,
   );
+}
+
+/**
+ * The length of the longest in-order matching pair sequence of the two lines
+ * ranges, where a pair can match only when `matches` returns true. Only two
+ * rows of lengths are kept, so no comparison matrix is allocated.
+ */
+function longestLineMatch(
+  oldLines: TextLine[],
+  oldStart: number,
+  oldEnd: number,
+  newLines: TextLine[],
+  newStart: number,
+  newEnd: number,
+  matches: (oldLine: TextLine, newLine: TextLine) => boolean,
+): number {
+  const width = newEnd - newStart;
+  let previous = new Uint32Array(width + 1);
+  let current = new Uint32Array(width + 1);
+  for (let i = oldStart; i < oldEnd; i++) {
+    const oldLine = oldLines[i]!;
+    for (let j = newStart; j < newEnd; j++) {
+      current[j - newStart + 1] = matches(oldLine, newLines[j]!)
+        ? previous[j - newStart]! + 1
+        : Math.max(previous[j - newStart + 1]!, current[j - newStart]!);
+    }
+    [previous, current] = [current, previous];
+  }
+  return previous[width]!;
 }
 
 /**
