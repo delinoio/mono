@@ -256,7 +256,23 @@ func indexOfRoute(c routing.Candidate) routeIndex {
 	return routeIndex{c.Provider, c.Key, c.Model, c.Version}
 }
 
+type planningBody struct {
+	text        string
+	measurement metering.Measurement
+}
+
+func measureRequest(body []byte) metering.Measurement {
+	if len(body) == 0 {
+		body = []byte("{}")
+	}
+	return metering.Measure(body)
+}
+
 func plan(s *state, access keys.Access, q native.Request, headers http.Header, ip, id, account string, skip []routing.Candidate, now time.Time) (decision, error) {
+	return planRequest(s, access, q, nil, headers, ip, id, account, skip, now)
+}
+
+func planRequest(s *state, access keys.Access, q native.Request, body *planningBody, headers http.Header, ip, id, account string, skip []routing.Candidate, now time.Time) (decision, error) {
 	var d decision
 	ws := access.Workspace
 	sp := s.Spaces[ws]
@@ -289,7 +305,11 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		Task: headers.Get("X-Delino-Gateway-Task"), Session: native.Session(headers, q), Features: requirements(q), Output: outputCap(q),
 	}
 	if len(a.Rules) > 0 {
-		d.Request.Text = selectionText(q.Body)
+		if body == nil {
+			d.Request.Text = selectionText(q.Body)
+		} else {
+			d.Request.Text = body.text
+		}
 		d.Request.Complexity = (len(d.Request.Text) + 3) / 4
 	}
 	if d.Request.Output < 0 {
@@ -306,10 +326,6 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		return d, err
 	}
 	permitted.LocalOnly = permitted.LocalOnly || a.LocalOnly
-	body := q.Body
-	if len(body) == 0 {
-		body = []byte("{}")
-	}
 	routes, choices, denied := s.planRoutes(ws, sp, a, access, q.Operation, now)
 	d.Choices = choices
 	// Prepare has already authenticated the response handle and fixed its
@@ -365,10 +381,14 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 			// The provider charges when a batch runs the file, not for the upload.
 			quote = metering.Quote{Known: true}
 		default:
-			// Read the ordinary body on its first quote and reuse the
-			// measurement for every candidate in this plan.
+			// Admission supplies the original body's measurement. The
+			// management preview measures on its first ordinary quote.
 			if !measured {
-				measurement = metering.Measure(body)
+				if body == nil {
+					measurement = measureRequest(q.Body)
+				} else {
+					measurement = body.measurement
+				}
 				if q.Method == http.MethodPost && q.Path == "/v1/responses" {
 					d.shortCacheWrite = measurement.RequestsShortCacheWrite()
 					d.longCacheWrite = measurement.RequestsLongCacheWrite()

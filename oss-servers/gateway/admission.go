@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -31,6 +32,8 @@ type call struct {
 	organization    string
 	start, deadline time.Time
 	original        native.Request
+	resourceInput   resources.ParsedRequest
+	planning        *planningBody
 	inspection      *requestInspection
 	tried           []routing.Candidate
 	prior           native.Result
@@ -61,10 +64,10 @@ type requestInspectionKey struct {
 }
 
 type requestInspection struct {
-	key    requestInspectionKey
-	body   []byte
-	events []guard.Event
-	err    error
+	key           requestInspectionKey
+	resourceInput *resources.ParsedRequest
+	events        []guard.Event
+	err           error
 }
 
 type inspectionRequired struct {
@@ -118,10 +121,16 @@ func (g *gateway) inspectRequest(ctx context.Context, op *call, needed *inspecti
 		inspect = guardRequest
 	}
 	body, events, err := inspect(ctx, q, needed.policies)
+	result := &requestInspection{key: key, events: events, err: err}
+	if err == nil && ctx.Err() == nil && !bytes.Equal(q.Body, body) {
+		// Keep reference validation with the inspection that rewrote the body.
+		input := resources.ParseRequest(q.Method, q.Path, q.Query, body)
+		result.resourceInput = &input
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	op.inspection = &requestInspection{key: key, body: body, events: events, err: err}
+	op.inspection = result
 	return nil
 }
 
@@ -142,6 +151,11 @@ func (g *gateway) authorize(s *state, r *http.Request, now time.Time) (keys.Acce
 var errCheckBilling = errors.New("hosted inference requires billing authorization")
 
 func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatch, error) {
+	if op.planning == nil {
+		q := op.original
+		op.resourceInput = resources.ParseRequest(q.Method, q.Path, q.Query, q.Body)
+		op.planning = &planningBody{text: selectionText(q.Body), measurement: measureRequest(q.Body)}
+	}
 	// Admission starts from the same original body on each pass. Hash it
 	// outside the transaction, and only when the call needs inspection.
 	var bodyDigest [sha256.Size]byte
@@ -195,7 +209,7 @@ func (g *gateway) admitOnce(ctx context.Context, r *http.Request, op *call, body
 		if cfg.ResourceSeconds > 0 {
 			d.grant.Expires = now.Add(time.Duration(cfg.ResourceSeconds) * time.Second)
 		}
-		d.resource, err = s.Resources.Prepare(d.grant, q.Method, q.Path, q.Query, q.Body, now)
+		d.resource, err = s.Resources.Prepare(d.grant, op.resourceInput, now)
 		if err != nil {
 			return err
 		}
@@ -211,7 +225,7 @@ func (g *gateway) admitOnce(ctx context.Context, r *http.Request, op *call, body
 		}
 		d.resource.Input = cmp.Or(q.BatchInput, d.resource.Input)
 		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-		dec, err := plan(s, a, q, r.Header, ip, op.id, d.resource.Account, op.tried, now)
+		dec, err := planRequest(s, a, q, op.planning, r.Header, ip, op.id, d.resource.Account, op.tried, now)
 		if err != nil {
 			d.decision = dec
 			return recovering(err, dec.Plan)
@@ -235,16 +249,18 @@ func (g *gateway) admitOnce(ctx context.Context, r *http.Request, op *call, body
 					// Roll back and inspect the original body without the row lock.
 					return &inspectionRequired{policies: dec.Guards, digest: key.policies}
 				}
-				q.Body, d.events, err = result.body, result.events, result.err
-				if err != nil {
-					return err
+				d.events = result.events
+				if result.err != nil {
+					return result.err
 				}
-				input := d.resource.Input
-				d.resource, err = s.Resources.Prepare(d.grant, q.Method, q.Path, q.Query, q.Body, now)
-				if err != nil {
-					return err
+				if result.resourceInput != nil {
+					input := d.resource.Input
+					d.resource, err = s.Resources.Prepare(d.grant, *result.resourceInput, now)
+					if err != nil {
+						return err
+					}
+					d.resource.Input = input
 				}
-				d.resource.Input = input
 			}
 		}
 		d.request = q
@@ -291,7 +307,7 @@ func (g *gateway) admitOnce(ctx context.Context, r *http.Request, op *call, body
 			if hit.Status != privacy.New {
 				delete(s.Requests, op.id)
 				if hit.JobID != "" {
-					res, e := s.Resources.Prepare(d.grant, "GET", q.Path+"/"+hit.JobID, "", nil, now)
+					res, e := s.Resources.Prepare(d.grant, resources.ParseRequest(http.MethodGet, q.Path+"/"+hit.JobID, "", nil), now)
 					if e != nil || !s.reaches(sp, a, cfg.Aliases[dec.Request.Model], q.Operation, res.Account, dec.Plan.Policy, now) {
 						return errDenied
 					}

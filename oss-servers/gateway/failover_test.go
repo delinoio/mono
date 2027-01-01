@@ -397,6 +397,82 @@ func TestFailoverKeepsAccountBinding(t *testing.T) {
 	}
 }
 
+func TestFailoverRewritesReferencesOnEachAttempt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, policy, input string
+	}{
+		{name: "original", input: "KEYWORD"},
+		{name: "guarded", policy: `{"Guard":{"Rules":[{"ID":"keyword","Pattern":"^KEYWORD$","Action":"mask"}]}}`, input: "[REDACTED]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			g, person, token := operationTestDB(t)
+			var mu sync.Mutex
+			var attempts []string
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Model    string
+					Input    string
+					Previous string `json:"previous_response_id"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				if body.Previous != "resp_upstream" || body.Input != tc.input {
+					t.Errorf("provider request: %+v", body)
+				}
+				mu.Lock()
+				attempts = append(attempts, body.Model)
+				mu.Unlock()
+				if body.Model == "first" {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"id":"resp_new","usage":{"input_tokens":3,"output_tokens":2}}`)
+			}))
+			t.Cleanup(up.Close)
+			if err := g.db.Update(t.Context(), func(s *state) error {
+				now := time.Now()
+				type setting struct{ action, raw string }
+				setup := []setting{
+					{"provider.set", `{"Name":"loop","RequiresKey":true,"Operations":["/v1/responses"],"BaseURL":"` + up.URL + `"}`},
+					{"credential.set", `{"Name":"cred","Provider":"loop","Secret":"provider-test"}`},
+					{"alias.set", `{"Name":"coding","Rules":[{"Name":"keyword","Keywords":["keyword"],"Model":"first"}],"Routes":[{"Provider":"loop","Key":"cred","Model":"second","Context":2048,"Free":true},{"Provider":"loop","Key":"cred","Model":"first","Context":2048,"Free":true}]}`},
+				}
+				if tc.policy != "" {
+					setup = append(setup, setting{"policy.set", tc.policy})
+				}
+				for _, input := range setup {
+					if _, err := g.configure(s, person.Actor, person.Workspace, input.action, []byte(input.raw), now); err != nil {
+						return err
+					}
+				}
+				a, err := s.Keys.Authenticate(token, "", now)
+				if err != nil {
+					return err
+				}
+				s.Resources.Records = map[string]resources.Record{
+					"resp_local": {Kind: resources.Response, Workspace: a.Workspace, Key: a.KeyID, Account: "loop/cred", Upstream: "resp_upstream"},
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"coding","input":"KEYWORD","previous_response_id":"resp_local"}`))
+			r.Header.Set("Authorization", "Bearer "+token)
+			w := httptest.NewRecorder()
+			g.handler(http.NotFoundHandler()).ServeHTTP(w, r)
+			mu.Lock()
+			defer mu.Unlock()
+			if w.Code != http.StatusOK || !slices.Equal(attempts, []string{"first", "second"}) {
+				t.Fatalf("status %d, attempts %v, body %s", w.Code, attempts, w.Body)
+			}
+		})
+	}
+}
+
 func TestResponsesRejectsUntypedItemReferencesBeforeDispatch(t *testing.T) {
 	t.Parallel()
 	p := newAccountPool(t, "first")

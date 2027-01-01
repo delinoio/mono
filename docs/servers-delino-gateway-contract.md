@@ -210,6 +210,8 @@ Group usage by UTC settlement hour. Seal each hour for Cloud delivery once the i
 
 ## Storage
 
+Inference admission reads and measures the request body outside the installation state write lock. Queued polls and fallbacks reuse the original body facts. Admission authorizes resources against current state under the lock and applies their upstream identifiers to the body before dispatch.
+
 Use `delino_gateway_state` for installation state. Refuse initialization if the previous `openproxy_state` table is visible. The new installation ID, encryption contexts and authenticated backup header require a separate installation. Follow the [transition guide](../oss-servers/gateway/OPERATIONS.md#moving-from-openproxy) before changing traffic.
 
 Store bulk data that replicas share, such as the models.dev catalog, in `delino_gateway_documents`, never in the state row. Each document has a kind, a schema version and a content version, and is encrypted and authenticated with the installation key. In workspace state, store models.dev facts only for models that a route uses or an operator edited. `model.list` adds the other models when it reads them. Both modes create the table at startup.
