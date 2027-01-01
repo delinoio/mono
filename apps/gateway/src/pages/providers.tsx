@@ -80,6 +80,11 @@ export function ProvidersPage({
   const hosted = Boolean(getHost()?.organizationId);
   const presets =
     presetResult && "presets" in presetResult ? presetResult.presets : null;
+  const presetStatus = presetBusy
+    ? t("providers.searching")
+    : presets?.length === 0
+      ? t("providers.noMatchingProviderPresetsFound")
+      : "";
 
   async function searchPresets(query: string) {
     // A new search must not expose the earlier query's matches or setup actions.
@@ -408,6 +413,7 @@ export function ProvidersPage({
               className="inline-form"
               onSubmit={(event: SubmitEvent<HTMLFormElement>) => {
                 event.preventDefault();
+                if (presetBusy) return;
                 void searchPresets(presetQuery);
               }}
             >
@@ -418,12 +424,17 @@ export function ProvidersPage({
                 value={presetQuery}
                 onChange={setPresetQuery}
               />
-              <button type="submit" className="small" disabled={presetBusy}>
-                {presetBusy
-                  ? t("providers.searching")
-                  : t("providers.findPresets")}
+              <button
+                type="submit"
+                className="small"
+                aria-disabled={presetBusy}
+              >
+                {t("providers.findPresets")}
               </button>
             </form>
+            <p className="caption" role="status">
+              {presetStatus}
+            </p>
             {!presetBusy && presetResult && "error" in presetResult && (
               <p className="notice" role="alert">
                 {friendly(presetResult.error)}
@@ -489,15 +500,7 @@ export function ProvidersPage({
                   );
                 })}
               </div>
-            ) : (
-              // Only a successful search can report that no presets match.
-              presets &&
-              !presetBusy && (
-                <p className="caption">
-                  {t("providers.noMatchingProviderPresetsFound")}
-                </p>
-              )
-            )}
+            ) : null}
           </article>
         )}
       </SubTabs>

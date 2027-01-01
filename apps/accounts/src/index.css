@@ -495,6 +495,15 @@ h2 {
   min-width: 0;
 }
 
+/* Let long metadata, such as a service organization ID, a session address,
+   an application scope or a connected identity, wrap inside the clipped list
+   row. */
+.list-main > .muted {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .list-title {
   min-width: 0;
   font-weight: 600;
@@ -562,11 +571,6 @@ h2 {
   flex-direction: column;
   align-items: flex-end;
   gap: 2px;
-}
-
-/* Let a long service organization ID wrap inside the clipped ledger row. */
-.ledger-row .list-main > .muted {
-  overflow-wrap: anywhere;
 }
 
 @media (max-width: 480px) {

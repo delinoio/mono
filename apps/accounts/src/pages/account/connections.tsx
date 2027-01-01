@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { toast } from "delino-ui/toast";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   ConfirmDialog,
   ErrorNotice,
@@ -67,6 +67,8 @@ function ProviderIcon({ target }: { target: string }) {
 
 function ProviderRow({
   provider,
+  titleId,
+  actionId,
   blockedLastMethod,
   onDisconnect,
   onConnect,
@@ -74,6 +76,8 @@ function ProviderRow({
   registerLabel,
 }: {
   provider: LogtoConnectedAccount;
+  titleId: string;
+  actionId: string;
   blockedLastMethod: boolean;
   onDisconnect: (provider: LogtoConnectedAccount) => void;
   onConnect: () => void;
@@ -108,7 +112,12 @@ function ProviderRow({
         <ProviderIcon target={provider.target} />
         <div className="list-main">
           <div className="list-title-row">
-            <span className="list-title" tabIndex={-1} ref={trackLabel}>
+            <span
+              className="list-title"
+              id={titleId}
+              tabIndex={-1}
+              ref={trackLabel}
+            >
               {provider.name}
             </span>
             <Badge
@@ -148,6 +157,8 @@ function ProviderRow({
       >
         {provider.connected ? (
           <Button
+            id={actionId}
+            aria-labelledby={`${actionId} ${titleId}`}
             variant={ButtonVariant.Secondary}
             size={ButtonSize.Small}
             disabled={blockedLastMethod}
@@ -156,7 +167,12 @@ function ProviderRow({
             {t("account.connections.disconnect")}
           </Button>
         ) : (
-          <Button size={ButtonSize.Small} onClick={onConnect}>
+          <Button
+            id={actionId}
+            aria-labelledby={`${actionId} ${titleId}`}
+            size={ButtonSize.Small}
+            onClick={onConnect}
+          >
             {t("account.connections.connect")}
           </Button>
         )}
@@ -166,6 +182,7 @@ function ProviderRow({
 }
 
 export function ConnectionsSection() {
+  const rowPrefix = useId();
   const client = useLogtoAccountClient();
   const queryClient = useQueryClient();
   const i18n = useI18n();
@@ -324,17 +341,23 @@ export function ConnectionsSection() {
               role="list"
               aria-label={t("account.connections.providersList")}
             >
-              {providers.map((provider) => (
-                <ProviderRow
-                  key={provider.target}
-                  provider={provider}
-                  blockedLastMethod={provider.connected && !canDisconnectAny}
-                  onDisconnect={openDisconnectDialog}
-                  onConnect={openSecurityCenter}
-                  onActionDetached={trackDetachedAction}
-                  registerLabel={registerProviderLabel}
-                />
-              ))}
+              {providers.map((provider, index) => {
+                const titleId = `${rowPrefix}-provider-${index}-name`;
+                const actionId = `${rowPrefix}-provider-${index}-action`;
+                return (
+                  <ProviderRow
+                    key={provider.target}
+                    provider={provider}
+                    titleId={titleId}
+                    actionId={actionId}
+                    blockedLastMethod={provider.connected && !canDisconnectAny}
+                    onDisconnect={openDisconnectDialog}
+                    onConnect={openSecurityCenter}
+                    onActionDetached={trackDetachedAction}
+                    registerLabel={registerProviderLabel}
+                  />
+                );
+              })}
             </ul>
           </section>
 

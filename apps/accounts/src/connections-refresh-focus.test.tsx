@@ -86,7 +86,7 @@ test("Connected accounts: a refreshed provider action reversal moves focus to th
 
   const googleRow = row("Google");
   const originalButton = within(googleRow).getByRole("button", {
-    name: "Disconnect",
+    name: "Disconnect Google",
   }) as HTMLButtonElement;
   originalButton.focus();
   expect(document.activeElement).toBe(originalButton);
@@ -106,7 +106,7 @@ test("Connected accounts: a refreshed provider action reversal moves focus to th
   expect(document.activeElement).toBe(googleLabel);
   expect((googleLabel as HTMLElement).tabIndex).toBe(-1);
   expect(
-    within(row("Google")).getByRole("button", { name: "Connect" }),
+    within(row("Google")).getByRole("button", { name: "Connect Google" }),
   ).toBeTruthy();
   expect(document.activeElement).not.toBe(originalButton);
 
@@ -129,7 +129,7 @@ test("Connected accounts: a refreshed provider action reversal moves focus to th
   expect(originalButton.isConnected).toBe(false);
   expect(document.activeElement).toBe(googleLabel);
   expect(
-    within(row("Google")).getByRole("button", { name: "Disconnect" }),
+    within(row("Google")).getByRole("button", { name: "Disconnect Google" }),
   ).toBeTruthy();
   expect(document.activeElement).not.toBe(originalButton);
   expect(status.textContent).toContain("Google: Connected");
@@ -212,7 +212,7 @@ test("Connected accounts: a confirmed disconnect returns focus to the provider r
     return item;
   };
   const disconnect = within(row("Google")).getByRole("button", {
-    name: "Disconnect",
+    name: "Disconnect Google",
   }) as HTMLButtonElement;
 
   // Cancelling returns focus to the unchanged Disconnect action.
@@ -240,7 +240,7 @@ test("Connected accounts: a confirmed disconnect returns focus to the provider r
   await settle();
 
   expect(
-    within(row("Google")).getByRole("button", { name: "Connect" }),
+    within(row("Google")).getByRole("button", { name: "Connect Google" }),
   ).toBeTruthy();
   expect(document.activeElement).toBe(
     within(row("Google")).getByText("Google"),
