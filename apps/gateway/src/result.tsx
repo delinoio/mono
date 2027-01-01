@@ -245,6 +245,61 @@ function CompareCards({ method, items }: { method: string; items: Values[] }) {
   );
 }
 
+/** Whether a route preview result has quote entries to display. */
+export function hasRoutePreview(data: unknown): boolean {
+  const preview = asRecord(data);
+  return !preview.Denial && asArray(preview.Quotes).length > 0;
+}
+
+function RoutePreview({ data }: { data: unknown }) {
+  const preview = asRecord(data);
+  const quotes = asArray<Values>(preview.Quotes);
+  const routes = asArray<Values>(preview.Routes);
+  const selected = typeof preview.Selected === "number" ? preview.Selected : -1;
+  return (
+    <div className="section-stack">
+      <div className="compare-grid">
+        {quotes.map((quote, index) => {
+          const route = asRecord(routes[index]);
+          const target = [route.Provider, route.Model]
+            .filter((part) => part != null && part !== "")
+            .map(String)
+            .join(" / ");
+          return (
+            <article className="compare-card" key={index}>
+              <div className="compare-card-head">
+                <h3>
+                  {target || t("result.routeNumber", { number: index + 1 })}
+                </h3>
+                {index === selected && (
+                  <Badge tone={BadgeTone.Success}>
+                    {t("result.selectedRoute")}
+                  </Badge>
+                )}
+              </div>
+              <dl className="kv-compact">
+                <div className="kv-row">
+                  <dt>{t("result.expectedCost")}</dt>
+                  <dd className="cell-numeric">
+                    {formatMicroUSD(quote.Expected)}
+                  </dd>
+                </div>
+                <div className="kv-row">
+                  <dt>{t("result.maximumCost")}</dt>
+                  <dd className="cell-numeric">
+                    {formatMicroUSD(quote.Maximum)}
+                  </dd>
+                </div>
+              </dl>
+            </article>
+          );
+        })}
+      </div>
+      <RawJsonDetails value={data} />
+    </div>
+  );
+}
+
 interface Props {
   method: string;
   data: unknown;
@@ -295,6 +350,13 @@ export function ResultContent({ method, data, oneTime, inspect }: Props) {
 
   if (["playground", "model.compare"].includes(method) && Array.isArray(data)) {
     return <CompareCards method={method} items={asArray(data)} />;
+  }
+
+  if (
+    (method === "estimate" || method === "simulate") &&
+    hasRoutePreview(data)
+  ) {
+    return <RoutePreview data={data} />;
   }
 
   if (method === "config.import" && data && typeof data === "object") {

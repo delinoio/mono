@@ -11,7 +11,7 @@ import {
 import { attemptOrder, candidateWeight } from "../alias-route-order";
 import { canOperate, execute, friendly, type Values } from "../operations";
 import { plural, t } from "../i18n";
-import { ResultContent } from "../result";
+import { hasRoutePreview, ResultContent } from "../result";
 import {
   Badge,
   EmptyState,
@@ -625,7 +625,9 @@ export function AliasesPage({
                   description={t("aliases.chooseAVirtualKeyAnd")}
                 />
               )}
-              {simResult && <RawJsonDetails value={simResult.data} />}
+              {simResult && !hasRoutePreview(simResult.data) && (
+                <RawJsonDetails value={simResult.data} />
+              )}
             </article>
           </div>
         )}

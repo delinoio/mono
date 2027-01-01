@@ -287,3 +287,74 @@ test("the simulator announces the pending state and each decision outcome", asyn
   expect(preview.getAttribute("aria-busy")).toBe("false");
   expect(document.activeElement).toBe(preview);
 });
+
+test("the estimate preview shows quoted route costs as dollars and Raw JSON keeps micro-USD", async () => {
+  const results: Values = {
+    "identity.list": {
+      Actor: "owner",
+      Workspaces: [{ ID: "w", Name: "Workspace one" }],
+      Permissions: { w: ["view", "use"] },
+    },
+    "alias.list": [{ Name: "alpha", Routes: [] }],
+  };
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
+    const { action } = JSON.parse(String(options?.body));
+    if (action === "estimate") {
+      return Response.json({
+        requestId: "quote-2",
+        resultJson: JSON.stringify({
+          Routes: [
+            { Provider: "vendor", Model: "small", Cost: 650000 },
+            { Provider: "vendor", Model: "large", Cost: 1300000 },
+          ],
+          Quotes: [
+            { Expected: 650000, Maximum: 650000, Known: true },
+            { Expected: 1300000, Maximum: 1300000, Known: true },
+          ],
+          Selected: 1,
+        }),
+      });
+    }
+    return Response.json({
+      resultJson: JSON.stringify(results[action] ?? []),
+    });
+  });
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/aliases");
+  render(<Console />);
+  await screen.findByRole("list", { name: "Routes for alpha" });
+  simulate("alpha");
+  enter("Virtual key ID", "vk_synthetic");
+  fireEvent.click(screen.getByRole("button", { name: "Estimate cost" }));
+
+  const preview = (
+    await screen.findByRole("heading", { name: "Decision preview" })
+  ).closest("article") as HTMLElement;
+  const selected = (
+    await within(preview).findByRole("heading", { name: "vendor / large" })
+  ).closest("article") as HTMLElement;
+  const selectedExpected = within(selected)
+    .getByText("Expected cost")
+    .closest("div") as HTMLElement;
+  const selectedMaximum = within(selected)
+    .getByText("Maximum cost")
+    .closest("div") as HTMLElement;
+  expect(within(selected).getByText("Selected route")).toBeTruthy();
+  expect(within(selectedExpected).getByText("$1.30")).toBeTruthy();
+  expect(within(selectedMaximum).getByText("$1.30")).toBeTruthy();
+
+  const other = within(preview)
+    .getByRole("heading", { name: "vendor / small" })
+    .closest("article") as HTMLElement;
+  const otherExpected = within(other)
+    .getByText("Expected cost")
+    .closest("div") as HTMLElement;
+  expect(within(other).queryByText("Selected route")).toBeNull();
+  expect(within(otherExpected).getByText("$0.65")).toBeTruthy();
+
+  const raw = screen.getByText("Raw JSON").closest("details") as HTMLElement;
+  expect(raw.textContent).toContain('"Expected": 1300000');
+  expect(raw.textContent).toContain('"Maximum": 1300000');
+  expect(raw.textContent).toContain('"Expected": 650000');
+  expect(raw.textContent).toContain('"Selected": 1');
+});
