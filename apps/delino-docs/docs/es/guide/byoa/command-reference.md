@@ -59,14 +59,15 @@ byoa run [flags] <prompt>
 
 Ejecuta un turno. La respuesta se envía a stdout y todo lo demás a stderr. Si hay varios argumentos, se combinan en una sola instrucción, separados por espacios. Si la instrucción es `-`, se lee stdin hasta el final.
 
-| Opción           | Valor predeterminado         | Función                                               |
-| ---------------- | ---------------------------- | ----------------------------------------------------- |
-| `--agent`        | `codex`                      | El agente.                                            |
-| `--dir`          | El directorio actual         | El directorio de trabajo. La ruta puede ser relativa. |
-| `--model`        | El predeterminado del agente | El nombre del modelo del agente.                      |
-| `--session`      | Una sesión nueva             | Continúa la sesión con este ID.                       |
-| `--auto-approve` | Desactivada                  | Permite que el agente actúe sin pedir permiso.        |
-| `--no-color`     | Desactivada                  | Muestra la salida sin colores.                        |
+| Opción                           | Valor predeterminado         | Función                                                                     |
+| -------------------------------- | ---------------------------- | --------------------------------------------------------------------------- |
+| `--agent`                        | `codex`                      | El agente.                                                                  |
+| `--dir`                          | El directorio actual         | El directorio de trabajo. La ruta puede ser relativa.                       |
+| `--model`                        | El predeterminado del agente | El nombre del modelo del agente.                                            |
+| `--session`                      | Una sesión nueva             | Continúa la sesión con este ID.                                             |
+| `--auto-approve`                 | Desactivada                  | Permite que el agente actúe sin pedir permiso.                              |
+| `--allow-codex-persistent-rules` | Desactivada                  | Ofrece opciones para aprobar permanentemente prefijos de comandos de Codex. |
+| `--no-color`                     | Desactivada                  | Muestra la salida sin colores.                                              |
 
 `byoa` solo pide permiso cuando stdin y stderr son terminales y stdin no contiene la instrucción. En caso contrario, rechaza la solicitud. Si el agente no ofrece ninguna opción para rechazarla, `byoa` detiene la ejecución con un error.
 
@@ -80,11 +81,12 @@ byoa serve --stdio [flags]
 
 Ofrece el [protocolo](/es/guide/byoa/protocol) a una aplicación a través de stdin y stdout hasta que se cierra stdin.
 
-| Opción                    | Valor predeterminado                            | Función                                                                                                                                |
-| ------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `--stdio`                 | Obligatoria                                     | Usa stdin y stdout.                                                                                                                    |
-| `--allow-dir <directory>` | Ninguno. No se puede iniciar ninguna ejecución. | Permite ejecuciones en este directorio y sus subdirectorios. La ruta debe ser absoluta. Repita la opción para indicar más directorios. |
-| `--allow-auto-approve`    | Desactivada                                     | Permite ejecuciones en las que el agente actúa sin pedir permiso.                                                                      |
+| Opción                           | Valor predeterminado                            | Función                                                                                                                                |
+| -------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `--stdio`                        | Obligatoria                                     | Usa stdin y stdout.                                                                                                                    |
+| `--allow-dir <directory>`        | Ninguno. No se puede iniciar ninguna ejecución. | Permite ejecuciones en este directorio y sus subdirectorios. La ruta debe ser absoluta. Repita la opción para indicar más directorios. |
+| `--allow-auto-approve`           | Desactivada                                     | Permite ejecuciones en las que el agente actúa sin pedir permiso.                                                                      |
+| `--allow-codex-persistent-rules` | Desactivada                                     | Ofrece opciones para aprobar permanentemente prefijos de comandos de Codex.                                                            |
 
 ## byoa version
 

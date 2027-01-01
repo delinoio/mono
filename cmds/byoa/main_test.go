@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,10 +22,11 @@ import (
 	"github.com/delinoio/mono/go/byoa/agent"
 	"github.com/delinoio/mono/go/byoa/byoatest"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 func TestMain(m *testing.M) {
-	byoatest.Main(m, map[string]func([]string){"byoa": func(arguments []string) {
+	byoatest.Main(m, map[string]func([]string){"codex": codexWithPersistentRule, "byoa": func(arguments []string) {
 		os.Exit((&app{stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}).run(context.Background(), arguments))
 	}, "claude": func(arguments []string) {
 		switch arguments[0] {
@@ -52,6 +54,35 @@ func TestMain(m *testing.M) {
 			}
 		}
 	}})
+}
+
+// codexWithPersistentRule offers the same command approval in every turn.
+func codexWithPersistentRule(arguments []string) {
+	if arguments[0] == "--version" {
+		fmt.Println("codex-cli 0.179.0")
+		return
+	}
+	type message = byoatest.Message
+	stream := byoatest.NewStream()
+	for request := stream.Read(); request != nil; request = stream.Read() {
+		reply := func(result message) { stream.Write(message{"id": request["id"], "result": result}) }
+		switch request["method"] {
+		case "initialize", "thread/unsubscribe":
+			reply(message{})
+		case "thread/start":
+			reply(message{"thread": message{"id": "thread"}, "model": "model"})
+		case "turn/start":
+			reply(message{"turn": message{"id": "turn"}})
+			stream.Write(message{"id": 90, "method": "item/commandExecution/requestApproval", "params": message{
+				"threadId": "thread", "itemId": "command", "command": "echo hi",
+				"availableDecisions": []any{"accept", message{"acceptWithExecpolicyAmendment": message{"execpolicy_amendment": []string{"echo"}}}, "cancel"},
+			}})
+		case nil:
+			stream.Write(message{"method": "turn/completed", "params": message{
+				"threadId": "thread", "turn": message{"id": "turn", "status": "completed"},
+			}})
+		}
+	}
 }
 
 // runApp runs a command with an empty HOME and PATH, so that it finds no real
@@ -198,6 +229,114 @@ func TestRunPrintsAnswerAndRejectsWithoutTerminal(t *testing.T) { //nolint:paral
 	}
 	if code, stdout, _ = runApp(t, "", "run", "--auto-approve", "--agent", "claude-code", "--agent-path", "claude-code="+path, "--dir", t.TempDir(), "go"); code != exitOK || stdout != "go\ntrue\n" {
 		t.Fatalf("automatic run: code %d, stdout %q", code, stdout)
+	}
+}
+
+func TestCodexPersistentRulesFlag(t *testing.T) { //nolint:paralleltest // Not parallel: byoatest.Use changes the process environment.
+	path := "codex=" + byoatest.Use(t, "codex")
+	for _, test := range []struct {
+		name    string
+		enabled bool
+	}{
+		{"default", false},
+		{"opt-in", true},
+	} {
+		args := []string{"--agent-path", path, "--log-level", "warn"}
+		if test.enabled {
+			args = append(args, "--allow-codex-persistent-rules")
+		}
+		t.Run("run/"+test.name, func(t *testing.T) {
+			stdin, err := os.Open(os.DevNull)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stdin.Close()
+			var output bytes.Buffer
+			// EOF rejects the request after the terminal displays its options.
+			command := &app{stdin: stdin, stdout: io.Discard, stderr: &output, interactive: true}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			arguments := append([]string{"run", "--no-color", "--dir", t.TempDir()}, args...)
+			code := command.run(ctx, append(arguments, "prompt"))
+			text := output.String()
+			if code != exitOK || !strings.Contains(text, "1) Allow once") || !strings.Contains(text, "Reject and stop") || !strings.Contains(text, question) {
+				t.Fatalf("exit %d, terminal output = %q", code, text)
+			}
+			const label = `2) Allow permanently for all Codex sessions and projects, also with extra arguments: commands that start with "echo"`
+			if strings.Contains(text, label) != test.enabled {
+				t.Errorf("permanent option enabled = %v, terminal output = %q", test.enabled, text)
+			}
+		})
+		t.Run("serve/"+test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			options := serveCodexPermission(t, append([]string{"serve", "--stdio", "--allow-dir", dir}, args...), dir)
+			want := []string{"accept", "cancel"}
+			if test.enabled {
+				want = []string{"accept", "rule-1", "cancel"}
+			}
+			if !slices.Equal(options, want) {
+				t.Errorf("option IDs = %q, want %q", options, want)
+			}
+		})
+	}
+}
+
+func serveCodexPermission(t *testing.T, arguments []string, directory string) []string {
+	t.Helper()
+	stdin, client, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	output, stdout := io.Pipe()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { _ = output.CloseWithError(ctx.Err()) })
+	defer stop()
+	ended := make(chan int, 1)
+	go func() {
+		ended <- (&app{stdin: stdin, stdout: stdout, stderr: io.Discard}).run(ctx, arguments)
+		_ = stdout.Close()
+	}()
+	defer func() {
+		_ = client.Close()
+		_, _ = io.Copy(io.Discard, output)
+		_ = output.Close()
+		if code := <-ended; code != exitOK {
+			t.Errorf("serve exit = %d", code)
+		}
+	}()
+	encoder := json.NewEncoder(client)
+	for _, message := range []byoatest.Message{
+		{"id": "hello", "hello": byoatest.Message{"protocolVersion": byoatest.Message{"major": 1}}},
+		{"id": "run", "startRun": byoatest.Message{
+			"agent": "AGENT_CODEX", "permissionMode": "PERMISSION_MODE_ASK", "prompt": "prompt", "workingDirectory": directory,
+		}},
+	} {
+		if err := encoder.Encode(message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decoder := json.NewDecoder(output)
+	for {
+		var line json.RawMessage
+		if err := decoder.Decode(&line); err != nil {
+			t.Fatal(err)
+		}
+		var message byoav1.ServerMessage
+		if err := protojson.Unmarshal(line, &message); err != nil {
+			t.Fatal(err)
+		}
+		if message.GetError() != nil || message.GetRun() != nil {
+			t.Fatalf("serve ended before the approval request: %s", line)
+		}
+		if request := message.GetRunEvent().GetPermissionRequest(); request != nil {
+			var ids []string
+			for _, option := range request.GetOptions() {
+				ids = append(ids, option.GetOptionId())
+			}
+			return ids
+		}
 	}
 }
 

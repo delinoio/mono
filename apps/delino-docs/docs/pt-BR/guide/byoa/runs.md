@@ -50,6 +50,8 @@ Não há prazo para responder. Uma solicitação sem resposta fica pendente até
 
 As solicitações de permissão não oferecem proteção completa. [Cada agente realiza algumas ações sem solicitar permissão](/pt-BR/guide/byoa/agents#permissions).
 
+O BYOA oferece opções para aprovar permanentemente prefixos de comandos do Codex apenas quando o aplicativo host as habilita. Uma regra permanente se aplica a todas as sessões e a todos os projetos do Codex, inclusive a comandos com argumentos adicionais. O Codex salva a regra quando o usuário seleciona a opção. O rótulo mostra o prefixo completo do comando. O BYOA omite a opção se o rótulo exceder 1024 bytes. As aprovações válidas apenas na sessão ainda podem aparecer, e as regras existentes do Codex continuam a valer.
+
 ## Aprovação automática {#automatic-approval}
 
 Em um aplicativo, as duas partes precisam permitir a aprovação automática:

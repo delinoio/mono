@@ -97,13 +97,14 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 
 ## RunRequest
 
-| Champ         | Signification                                                                                                      |
-| ------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `Prompt`      | L’invite.                                                                                                          |
-| `Directory`   | Un chemin absolu sans liens symboliques. Utilisez `filepath.EvalSymlinks` pour un chemin fourni par l’utilisateur. |
-| `AutoApprove` | L’agent agit sans poser de questions.                                                                              |
-| `SessionID`   | Reprend une session. Si ce champ est vide, une nouvelle session démarre.                                           |
-| `Model`       | Le modèle de l’agent. Si ce champ est vide, le modèle par défaut est sélectionné.                                  |
+| Champ                       | Signification                                                                                                      |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `Prompt`                    | L’invite.                                                                                                          |
+| `Directory`                 | Un chemin absolu sans liens symboliques. Utilisez `filepath.EvalSymlinks` pour un chemin fourni par l’utilisateur. |
+| `AutoApprove`               | L’agent agit sans poser de questions.                                                                              |
+| `AllowCodexPersistentRules` | Propose des options d’approbation permanente des préfixes de commandes Codex. La valeur par défaut est `false`.    |
+| `SessionID`                 | Reprend une session. Si ce champ est vide, une nouvelle session démarre.                                           |
+| `Model`                     | Le modèle de l’agent. Si ce champ est vide, le modèle par défaut est sélectionné.                                  |
 
 **Avertissement :** Les pilotes ne vérifient l’application d’aucune politique. Votre programme doit déterminer les répertoires qu’il autorise. Si un identifiant de session ou un modèle provient d’une source externe, vérifiez l’identifiant de session avec `agent.ValidSessionID` et le modèle avec `agent.ValidIdentifier`, car ils sont transmis à l’agent en tant qu’arguments.
 

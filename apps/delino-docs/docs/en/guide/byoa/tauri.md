@@ -46,12 +46,15 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 `tauri_plugin_byoa::init` takes a function that returns a `Policy`. The plugin calls this function for each new connection, so it can use the current state of your application.
 
-| Method                    | Effect                                                                                                                                        | Without it                                                      |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `allow_directory(path)`   | Allows runs in this directory and its subdirectories. The path must be absolute, and the directory must exist. You can call it several times. | No run can start. The user can still see the agents and log in. |
-| `allow_auto_approve()`    | Allows runs in which the agent acts without asking.                                                                                           | Such a run fails with `AUTO_APPROVE_NOT_ALLOWED`.               |
-| `command_path(path)`      | Uses this `byoa` executable. The path must be absolute. The plugin does not search anywhere else.                                             | The plugin [searches for `byoa`](#search).                      |
-| `agent_path(agent, path)` | Uses this executable for one agent. `agent` is `Agent::Codex`, `ClaudeCode`, `Grok`, `Antigravity` or `OpenCode`.                             | `byoa` [searches for the agent](/guide/byoa/agents#search).     |
+| Method                           | Effect                                                                                                                                        | Without it                                                      |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `allow_directory(path)`          | Allows runs in this directory and its subdirectories. The path must be absolute, and the directory must exist. You can call it several times. | No run can start. The user can still see the agents and log in. |
+| `allow_auto_approve()`           | Allows runs in which the agent acts without asking.                                                                                           | Such a run fails with `AUTO_APPROVE_NOT_ALLOWED`.               |
+| `allow_codex_persistent_rules()` | Offers permanent Codex command prefix approvals.                                                                                              | BYOA hides permanent Codex rule options.                        |
+| `command_path(path)`             | Uses this `byoa` executable. The path must be absolute. The plugin does not search anywhere else.                                             | The plugin [searches for `byoa`](#search).                      |
+| `agent_path(agent, path)`        | Uses this executable for one agent. `agent` is `Agent::Codex`, `ClaudeCode`, `Grok`, `Antigravity` or `OpenCode`.                             | `byoa` [searches for the agent](/guide/byoa/agents#search).     |
+
+To use `allow_codex_persistent_rules()`, install a `byoa` release that supports `--allow-codex-persistent-rules`.
 
 **Warning:** A permitted directory is not a sandbox. It limits only where a run can start. The agent can access any file that the user can access.
 
