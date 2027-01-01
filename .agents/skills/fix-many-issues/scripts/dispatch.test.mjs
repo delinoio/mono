@@ -1366,22 +1366,116 @@ test("stale probes expose zero slots and request a fresh sample", async (t) => {
   const file = join(dir, "snapshot.json");
   const reading = join(dir, "reading.json");
   const host = machine("a", 2, { samples: [sample(1), sample(2)] });
-  const snapshot = { machines: [host], maxStarts: 2, candidates: [issue("one")] };
+  const unknownCpu = machine("b", 2, {
+    samples: [sample(999000, { idleFraction: null })],
+  });
+  const offline = machine("c", 2, {
+    idleReason: "offline",
+    samples: [sample(1)],
+  });
+  const snapshot = {
+    machines: [host, unknownCpu, offline],
+    maxStarts: 4,
+    candidates: [issue("one")],
+  };
   writeFileSync(file, JSON.stringify(snapshot));
   const stale = await send("next", snapshot);
   assert.equal(stale.launch.length, 0);
   assert.equal(stale.freeSlots, 0);
   assert.equal(stale.refill, null);
-  assert.deepEqual(stale.needsSample, ["a"]);
+  assert.deepEqual(stale.needsSample, ["a", "b"]);
   const blocked = await send("intake", snapshot);
   assert.equal(blocked.free, 0);
   assert.equal(blocked.newIssues, 0);
+  assert.deepEqual(blocked.needsSample, ["a", "b"]);
   writeFileSync(reading, JSON.stringify([sample(999500), sample(999900)]));
-  await main(["sample", dir, file, "a", reading]);
-  const refreshed = await send("next", JSON.parse(readFileSync(file, "utf8")));
-  assert.equal(refreshed.launch.length, 1);
-  assert.equal(refreshed.freeSlots, 1);
-  assert.deepEqual(refreshed.needsSample, []);
+  const sampledA = await main(["sample", dir, file, "a", reading]);
+  assert.deepEqual(sampledA.intake.needsSample, ["b"]);
+  const refreshedA = await send("next", JSON.parse(readFileSync(file, "utf8")));
+  assert.equal(refreshedA.launch.length, 1);
+  assert.equal(refreshedA.freeSlots, 1);
+  assert.deepEqual(refreshedA.needsSample, ["b"]);
+  await main(["sample", dir, file, "b", reading]);
+  const refreshedAll = await send(
+    "next",
+    JSON.parse(readFileSync(file, "utf8")),
+  );
+  assert.deepEqual(refreshedAll.needsSample, []);
+});
+
+test("stale probe notices appear on stderr even when freeSlots is zero and refill is null", async (t) => {
+  const { dir } = await setup(t);
+  function cli(command, input) {
+    const result = spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, "dispatch.mjs"), command, dir, "-"],
+      { input: JSON.stringify(input), encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return { data: JSON.parse(result.stdout), notice: result.stderr };
+  }
+  const now = Date.now();
+  const fresh = [sample(now - 2000), sample(now - 1000)];
+  const stale = [sample(1), sample(2)];
+  const local = machine("local", 1, { samples: fresh });
+  const remote = machine("m1-16", 2, { samples: stale });
+  const offline = machine("win", 2, { idleReason: "offline", samples: stale });
+
+  // Local takes the one issue, leaving freeSlots = 0 and refill = null,
+  // while m1-16 is stale and win is explicitly offline.
+  const fullWithStale = cli("next", {
+    machines: [local, remote, offline],
+    maxStarts: 3,
+    candidates: [issue("one")],
+  });
+  assert.equal(fullWithStale.data.launch.length, 1);
+  assert.equal(fullWithStale.data.freeSlots, 0);
+  assert.equal(fullWithStale.data.refill, null);
+  assert.deepEqual(fullWithStale.data.needsSample, ["m1-16"]);
+  assert.match(fullWithStale.notice, /Refresh stale machine probes \(m1-16\)/);
+  assert.doesNotMatch(fullWithStale.notice, /win/);
+
+  // When both stale probes and refill capacity exist, stderr reminds of both.
+  const withRefill = cli("next", {
+    machines: [machine("local", 3, { samples: fresh }), remote],
+    maxStarts: 3,
+    candidates: [],
+  });
+  assert.ok(withRefill.data.refill);
+  assert.match(
+    withRefill.notice,
+    /Refresh stale machine probes \(m1-16\) and refill/,
+  );
+
+  // Once the stale machine is refreshed, stderr clears.
+  const cleared = cli("next", {
+    machines: [
+      machine("local", 1, { samples: fresh }),
+      machine("m1-16", 2, { samples: fresh }),
+    ],
+    maxStarts: 2,
+    candidates: [issue("two"), issue("three")],
+  });
+  assert.deepEqual(cleared.data.needsSample, []);
+  assert.equal(cleared.notice, "");
+
+  // Stopping the run fences next rather than emitting stale-probe reminders.
+  await main(["stop", dir]);
+  const stopped = spawnSync(
+    process.execPath,
+    [join(import.meta.dirname, "dispatch.mjs"), "next", dir, "-"],
+    {
+      input: JSON.stringify({
+        machines: [remote],
+        maxStarts: 1,
+        candidates: [],
+      }),
+      encoding: "utf8",
+    },
+  );
+  assert.equal(stopped.status, 1);
+  assert.match(stopped.stderr, /Run stopped/);
+  assert.doesNotMatch(stopped.stderr, /Refresh stale machine probes/);
 });
 
 test("sample measures the local machine twice when no reading is supplied", async (t) => {
