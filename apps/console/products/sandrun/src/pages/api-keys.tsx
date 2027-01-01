@@ -44,6 +44,7 @@ import { type MessageKey, useI18n } from "../i18n.ts";
 import {
   API_KEY_NAME_LIMIT,
   DisplayNameError,
+  hasVisibleCharacter,
   trimDisplayName,
   validateDisplayName,
 } from "../name.ts";
@@ -75,12 +76,22 @@ function effectiveKeyState(key: ApiKey, now: number): ApiKeyState {
     : key.state;
 }
 
+/**
+ * The name shown for a key in rows, Revoke controls and confirmation titles.
+ * A stored name with no visible character (for example one created before the
+ * form rejected them or through the API) falls back to the key ID so the
+ * controls remain recognizable.
+ */
+function keyDisplayName(key: ApiKey): string {
+  return hasVisibleCharacter(key.name) ? key.name : key.apiKeyId;
+}
+
 function keyNameAndPrefix(key: ApiKey) {
   // Compare the name as the user sees it: the row text and the accessible
   // names collapse runs of whitespace, so names that differ only in interior
   // spacing look identical and need the key ID to tell them apart.
   return JSON.stringify([
-    key.name.replace(/\s+/g, " ").trim(),
+    keyDisplayName(key).replace(/\s+/g, " ").trim(),
     key.displayPrefix,
   ]);
 }
@@ -293,6 +304,7 @@ export function ApiKeysPage() {
                   {visibleKeys.map((k) => {
                     const showId = hasCollision(k);
                     const state = effectiveKeyState(k, now);
+                    const name = keyDisplayName(k);
                     return (
                       <li
                         key={k.apiKeyId}
@@ -301,7 +313,7 @@ export function ApiKeysPage() {
                       >
                         <div className="list-main">
                           <span className="list-title api-key-title">
-                            {k.name} · {t(enumLabel(labels.apiKeyState, state))}
+                            {name} · {t(enumLabel(labels.apiKeyState, state))}
                           </span>
                           <span className="muted">
                             <code>{k.displayPrefix}…</code> ·{" "}
@@ -331,7 +343,7 @@ export function ApiKeysPage() {
                         state === ApiKeyState.EXPIRED ? (
                           <Button
                             aria-label={t("apiKeys.revokeAction", {
-                              name: k.name,
+                              name,
                               reference: keyReference(k, showId),
                             })}
                             variant={ButtonVariant.Danger}
@@ -367,7 +379,7 @@ export function ApiKeysPage() {
         onSubmit={async (opening) => {
           const trimmed = trimDisplayName(name);
           const error = validateDisplayName(trimmed, API_KEY_NAME_LIMIT);
-          if (error !== undefined) {
+          if (error !== undefined || !hasVisibleCharacter(trimmed)) {
             setNameError(
               error === DisplayNameError.ControlCharacter
                 ? "common.nameControlCharacter"
@@ -439,7 +451,7 @@ export function ApiKeysPage() {
           revoking === undefined
             ? t("apiKeys.revokeDialog.titleUnnamed")
             : t("apiKeys.revokeDialog.title", {
-                name: revoking.name,
+                name: keyDisplayName(revoking),
                 reference: keyReference(revoking, hasCollision(revoking)),
               })
         }
