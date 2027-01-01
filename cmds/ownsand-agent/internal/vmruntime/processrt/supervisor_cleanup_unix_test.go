@@ -81,12 +81,21 @@ func startSupervisedCommand(t *testing.T, args []string, cleanup guestCleanup) *
 		<-s.done
 		replyRead.Close()
 	})
-	var reply supervisorReply
-	if err := json.NewDecoder(replyRead).Decode(&reply); err != nil || reply.PID <= 0 {
-		t.Fatalf("supervisor startup reply = %+v, err = %v; want a helper PID", reply, err)
+	pid, err := decodeSupervisorStartupReply(replyRead, s.done, s.startupErr)
+	if err != nil {
+		t.Fatal(err)
 	}
-	s.helperPID = reply.PID
+	s.helperPID = pid
 	return s
+}
+
+// startupErr returns the error that superviseGuest returned, if any. Read it
+// only after done is closed.
+func (s *supervisedHelper) startupErr() error {
+	if stored := s.err.Load(); stored != nil {
+		return stored.(error)
+	}
+	return nil
 }
 
 // closeAndWait closes the control pipe and returns how long the supervisor
