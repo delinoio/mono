@@ -32,27 +32,34 @@ const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
 
 function forcedColorsDeclarations(selector: string): string {
   const marker = "@media (forced-colors: active)";
-  const start = css.indexOf(marker);
-  expect(start).toBeGreaterThan(-1);
-  const open = css.indexOf("{", start);
-  let depth = 0;
-  let end = open;
-  for (let index = open; index < css.length; index += 1) {
-    if (css[index] === "{") depth += 1;
-    else if (css[index] === "}") {
-      depth -= 1;
-      if (depth === 0) {
-        end = index;
-        break;
+  expect(css).toContain(marker);
+  let declarations = "";
+  for (
+    let start = css.indexOf(marker);
+    start !== -1;
+    start = css.indexOf(marker, start + marker.length)
+  ) {
+    const open = css.indexOf("{", start);
+    if (open === -1) break;
+    let depth = 0;
+    let end = css.length;
+    for (let index = open; index < css.length; index += 1) {
+      if (css[index] === "{") depth += 1;
+      else if (css[index] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          end = index;
+          break;
+        }
       }
     }
+    const block = css.slice(open + 1, end);
+    for (const match of block.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selectors = match[1]!.split(",").map((value) => value.trim());
+      if (selectors.includes(selector)) declarations += match[2]!;
+    }
   }
-  const block = css.slice(open + 1, end);
-  for (const match of block.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    const selectors = match[1]!.split(",").map((value) => value.trim());
-    if (selectors.includes(selector)) return match[2]!;
-  }
-  return "";
+  return declarations;
 }
 
 beforeEach(() => {
