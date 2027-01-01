@@ -318,8 +318,10 @@ func TestRunningRacesLaunchPublication(t *testing.T) {
 		t.Fatal("hasExited while the child runs")
 	}
 
-	f.stopChild(cmd)
+	// Join the readers before killing the child so reaping cannot interrupt
+	// their launch-record verification.
 	stopReaders()
+	f.stopChild(cmd)
 	if !v.hasExited() {
 		t.Fatal("hasExited false after the child exit")
 	}
