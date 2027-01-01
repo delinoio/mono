@@ -54,6 +54,27 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Resolve the Gateway race cache paths and key
+        id: go-race-cache-key
+        env:
+          CACHE_INPUTS_HASH: ${{ hashFiles('go.sum') }}
+        run: |
+          set -euo pipefail
+          # The Gateway shard in ci-go.yml saves this cache on main.
+          prefix="go-test-race-$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-unknown}-$(go env GOVERSION)-"
+          {
+            echo "prefix=$prefix"
+            echo "key=$prefix$CACHE_INPUTS_HASH"
+            echo 'paths<<EOF'
+            go env GOCACHE GOMODCACHE
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+      - name: Restore the Gateway race module and build caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-race-cache-key.outputs.paths }}
+          key: ${{ steps.go-race-cache-key.outputs.key }}
+          restore-keys: ${{ steps.go-race-cache-key.outputs.prefix }}
       - &setup-pnpm
         uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
       - &setup-node
