@@ -348,11 +348,27 @@ export function workspaceFilter(paths, base, e2e = false) {
   return filters;
 }
 
+// Whether the changed paths select the protobuf check. The step runs
+// `scripts/protos.sh`, which needs Bash, so native Windows cannot start it.
+function selectsProtos(paths) {
+  return paths.some(
+    (path) => path.startsWith("protos/") || path === "scripts/protos.sh",
+  );
+}
+
 // The steps for a planner selection. `goPackages` are the changed Go
 // packages; `paths` are the changed paths.
 export function selectSteps(
   selection,
-  { base, head, paths, goPackages, e2e = false, allowUntested = false },
+  {
+    base,
+    head,
+    paths,
+    goPackages,
+    e2e = false,
+    allowUntested = false,
+    platform = process.platform,
+  },
 ) {
   const steps = [
     {
@@ -420,11 +436,7 @@ export function selectSteps(
         command: ["go", "test", "-count=1", ...goPackages],
       });
     }
-    if (
-      paths.some(
-        (path) => path.startsWith("protos/") || path === "scripts/protos.sh",
-      )
-    ) {
+    if (selection.go && selectsProtos(paths) && platform !== "win32") {
       steps.push({
         step: Step.Protos,
         command: ["scripts/protos.sh", "check"],
@@ -516,7 +528,14 @@ function runStep(step, command, { root, head, stdout }) {
   }
 }
 
-export function main(argv, { stdout = process.stdout } = {}) {
+export function main(
+  argv,
+  {
+    stdout = process.stdout,
+    platform = process.platform,
+    cwd = process.cwd(),
+  } = {},
+) {
   const { values } = nodeUtil.parseArgs({
     args: argv,
     options: {
@@ -526,7 +545,7 @@ export function main(argv, { stdout = process.stdout } = {}) {
       "allow-untested": { type: "boolean" },
     },
   });
-  const root = git(process.cwd(), ["rev-parse", "--show-toplevel"]).trim();
+  const root = git(cwd, ["rev-parse", "--show-toplevel"]).trim();
   const base = values.base
     ? git(root, ["rev-parse", "--verify", `${values.base}^{commit}`]).trim()
     : defaultBase(root);
@@ -545,6 +564,7 @@ export function main(argv, { stdout = process.stdout } = {}) {
     goPackages: goPackages.packages,
     e2e: values.e2e ?? false,
     allowUntested: values["allow-untested"] ?? false,
+    platform,
   });
   stdout.write(
     `${JSON.stringify({ event: "check_changed_plan", base, head, changed: paths.length, selection, steps: steps.map((s) => s.step) })}\n`,
@@ -552,6 +572,11 @@ export function main(argv, { stdout = process.stdout } = {}) {
   if (goPackages.skipped.length > 0) {
     stdout.write(
       `check_changed_note reason=no-go-files-for-host skipped=${goPackages.skipped.join(",")}; CI checks them on the hosts that build them\n`,
+    );
+  }
+  if (selection.go && selectsProtos(paths) && platform === "win32") {
+    stdout.write(
+      "check_changed_note native Windows skips scripts/protos.sh check because the script needs Bash; CI runs it\n",
     );
   }
   if (selection.e2e && !values.e2e) {
