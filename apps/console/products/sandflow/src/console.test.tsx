@@ -4455,6 +4455,70 @@ test("discarding a rejected memory draft clears its error and restores the saved
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
 
+test("brings a rejected memory save into view and keeps focus on its error while the editor is scrolled", async () => {
+  const memories = Array.from({ length: 20 }, (_, index) => ({
+    revision: 20 - index,
+    markdown: index === 0 ? "Current notes" : `Revision ${20 - index}`,
+  }));
+  let finish: (() => void) | undefined;
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: () => ({ memories }),
+    saveMemory: async () => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      throw new ConnectError("invalid memory document", Code.InvalidArgument);
+    },
+  });
+  await screen.findByDisplayValue("Current notes");
+  expect(
+    screen.getAllByText(/^(Current notes|Revision \d+)$/, { selector: "pre" }),
+  ).toHaveLength(20);
+  enter("Markdown", "Draft to reject");
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  const scrolled: { target: Element; options?: ScrollIntoViewOptions }[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (
+    options?: ScrollIntoViewOptions,
+  ) {
+    scrolled.push({ target: this, options });
+  };
+  const previousBodyTabIndex = document.body.getAttribute("tabindex");
+  document.body.tabIndex = -1;
+  try {
+    save.focus();
+    fireEvent.click(save);
+    await waitFor(() => expect(finish).toBeDefined());
+    await waitFor(() => expect(save.disabled).toBe(true));
+    // Model the browser leaving disabled Save and dropping focus to the body.
+    document.body.focus();
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => finish?.());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("invalid memory document");
+    const errorArea = alert.closest("div[tabindex='-1']");
+    expect(errorArea).not.toBeNull();
+    expect(document.activeElement).toBe(errorArea);
+    expect(scrolled).toContainEqual({
+      target: errorArea,
+      options: { block: "nearest" },
+    });
+    expect(
+      (screen.getByLabelText("Markdown") as HTMLTextAreaElement).value,
+    ).toBe("Draft to reject");
+    expect(save.disabled).toBe(false);
+  } finally {
+    Element.prototype.scrollIntoView = original;
+    if (previousBodyTabIndex === null)
+      document.body.removeAttribute("tabindex");
+    else document.body.setAttribute("tabindex", previousBodyTabIndex);
+  }
+});
+
 test("discarding a conflicting memory draft shows the newer revision and saves against it", async () => {
   let head = { revision: 1, markdown: "revision A" };
   const revisions: number[] = [];
