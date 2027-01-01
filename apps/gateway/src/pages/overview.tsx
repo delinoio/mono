@@ -11,6 +11,7 @@ import {
   statusTone,
 } from "../format";
 import { pageDefinition, pageLabel, type Page } from "../navigation";
+import { limitsConfigured, policyConfigured } from "../policy-layers";
 import {
   canOperate,
   execute,
@@ -61,35 +62,6 @@ enum ServiceHealth {
   Degraded = "degraded",
   Stale = "stale",
   Unknown = "unknown",
-}
-
-function limitsConfigured(value: unknown): boolean {
-  const limits = asRecord(value);
-  return (
-    ["RPM", "TPM", "Concurrency", "Requests", "Tokens", "Budget"].some(
-      (field) => typeof limits[field] === "number" && limits[field] > 0,
-    ) || asArray(limits.Windows).length > 0
-  );
-}
-
-function policyConfigured(value: unknown): boolean {
-  const policy = asRecord(value);
-  const access = asRecord(policy.Access);
-  const guard = asRecord(policy.Guard);
-  return (
-    limitsConfigured(policy.Limits) ||
-    // An explicitly empty allowlist still restricts access.
-    ["Providers", "Models", "Regions", "CIDRs"].some((field) =>
-      Array.isArray(access[field]),
-    ) ||
-    typeof access.MaxRetentionDays === "number" ||
-    access.LocalOnly === true ||
-    Array.isArray(guard.AllowNames) ||
-    Array.isArray(guard.AllowTypes) ||
-    ["Rules", "DenyNames", "DenyTypes"].some(
-      (field) => asArray(guard[field]).length > 0,
-    )
-  );
 }
 
 function workspacePolicyConfigured(data: unknown): boolean {

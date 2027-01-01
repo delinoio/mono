@@ -10,6 +10,7 @@ import {
 } from "../format";
 import { plural, t } from "../i18n";
 import { pageDefinition } from "../navigation";
+import { policyLayerActive } from "../policy-layers";
 import {
   canOperate,
   execute,
@@ -248,6 +249,11 @@ export function PoliciesPage({
     })),
     { label: t("policies.virtualKeyPolicy"), settings: guardSettings(direct) },
   ].filter((layer) => layer.settings.length > 0);
+  const activeLayerCount = Math.max(
+    1,
+    inherited.filter(policyLayerActive).length +
+      (policyLayerActive(direct) ? 1 : 0),
+  );
   const priorities = Object.keys(asRecord(queue.Priorities));
   const queueEnabled = queue.Enabled === true;
 
@@ -626,10 +632,7 @@ export function PoliciesPage({
             <div className="card-header-compact">
               <RawJsonDetails
                 value={activePolicy}
-                summary={plural(
-                  "policies.rawJsonLayers",
-                  Math.max(1, inherited.length),
-                )}
+                summary={plural("policies.rawJsonLayers", activeLayerCount)}
               />
             </div>
           </article>
