@@ -74,6 +74,34 @@ function longestIncreasingLength(values: number[]): number {
   return increasingRanks(values).reduce((a, b) => Math.max(a, b), 0);
 }
 
+/**
+ * The longest common subsequence length of `a[oldStart..oldEnd)` and
+ * `b[newStart..newEnd)` under `matches`.
+ */
+function commonSubsequenceLength(
+  a: TextLine[],
+  oldStart: number,
+  oldEnd: number,
+  b: TextLine[],
+  newStart: number,
+  newEnd: number,
+  matches: (oldLine: TextLine, newLine: TextLine) => boolean,
+): number {
+  const newCount = newEnd - newStart;
+  let previous = new Uint32Array(newCount + 1);
+  let current = new Uint32Array(newCount + 1);
+  for (let i = oldStart; i < oldEnd; i++) {
+    const oldLine = a[i]!;
+    for (let j = 0; j < newCount; j++) {
+      current[j + 1] = matches(oldLine, b[newStart + j]!)
+        ? previous[j]! + 1
+        : Math.max(previous[j + 1]!, current[j]!);
+    }
+    [previous, current] = [current, previous];
+  }
+  return previous[newCount]!;
+}
+
 /** A line of the old side and the line of the new side with the same text. */
 interface LinePair {
   oldIndex: number;
@@ -104,10 +132,14 @@ function unambiguousAnchors(pairs: LinePair[]): LinePair[] {
 }
 
 /**
- * Without the LCS, compare endings only on matches that need no search: the
- * common prefix and suffix, then lines whose text occurs exactly once on each
- * side of the remaining lines, as far as they keep their order, then (for sides
- * with the same line count) lines at the same position with equal text, then the lines whose text occurs
+ * Compares endings above the LCS cell limit. After the common prefix and
+ * suffix, a changed region that fits in the cell limit compares exactly by the
+ * longest alignment that keeps its endings, so a switch is reported only when
+ * every longest alignment has one. Otherwise, without the LCS, compare endings
+ * only on matches that need no search: the common prefix and suffix, then
+ * lines whose text occurs exactly once on each side of the remaining lines, as
+ * far as they keep their order, then (for sides with the same line count)
+ * lines at the same position with equal text, then the lines whose text occurs
  * on the other side, paired by their common prefix and suffix, then (for
  * filtered sides of equal length) the pairs of an alignment that skips one line
  * on each side.
@@ -132,6 +164,33 @@ function overCapLineEndingsChanged(a: TextLine[], b: TextLine[]): boolean {
     if (lineEndingChanged(a[endA - 1]!, b[endB - 1]!)) return true;
     endA--;
     endB--;
+  }
+  // The changed region can be small even when the whole diff is above the cell
+  // limit. Bound the exact comparison by the same limit, and report a change
+  // only when every longest alignment switches an ending.
+  const oldCount = endA - start;
+  const newCount = endB - start;
+  if (oldCount * newCount <= MAX_DIFF_CELLS) {
+    const longest = commonSubsequenceLength(
+      a,
+      start,
+      endA,
+      b,
+      start,
+      endB,
+      (oldLine, newLine) => oldLine.text === newLine.text,
+    );
+    const kept = commonSubsequenceLength(
+      a,
+      start,
+      endA,
+      b,
+      start,
+      endB,
+      (oldLine, newLine) =>
+        oldLine.text === newLine.text && !lineEndingChanged(oldLine, newLine),
+    );
+    return kept < longest;
   }
   // The index of each text that occurs once in the range, else null.
   const unique = (
