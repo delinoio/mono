@@ -183,10 +183,17 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 		g.shadow(r, op.original, d.access, d.cfg)
 	}
 	if d.access.RunID != "" {
+		model, provider := d.candidate.Model, d.candidate.Provider
 		go pollRunAuthorization(ctx, cancel, op.id, time.Now(), func(ctx context.Context) error {
 			return g.db.View(ctx, func(s *state) error {
-				_, err := g.authorize(s, r, time.Now(), false)
-				return err
+				access, err := g.authorize(s, r, time.Now(), false)
+				if err != nil {
+					return err
+				}
+				if !access.Allows(model, provider) {
+					return errDenied
+				}
+				return nil
 			})
 		})
 	}
@@ -251,41 +258,59 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 func pollRunAuthorization(ctx context.Context, cancel context.CancelFunc, requestID string, dispatchedAt time.Time, check func(context.Context) error) {
 	const verificationGrace = 5 * time.Second
 	deadline := dispatchedAt.Add(verificationGrace)
-	failing := false
+	timeout := time.NewTimer(time.Until(deadline))
+	defer timeout.Stop()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
+
+	ticks := ticker.C
+	checked := make(chan error, 1)
+	failing := false
+poll:
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-		}
-		// A stalled read must also respect the verification deadline.
-		checkCtx, stopCheck := context.WithDeadline(ctx, deadline)
-		err := check(checkCtx)
-		stopCheck()
-		if ctx.Err() != nil {
-			return
-		}
-		switch {
-		case err == nil:
-			deadline = time.Now().Add(verificationGrace)
-			failing = false
-		case errors.Is(err, keys.ErrDenied), errors.Is(err, errDenied):
-			cancel()
-			return
-		default:
-			if !failing {
+		case <-timeout.C:
+			break poll
+		case <-ticks:
+			if !time.Now().Before(deadline) {
+				break poll
+			}
+			// Allow one read at a time. Its result can arrive after cancellation.
+			ticks = nil
+			go func() { checked <- check(ctx) }()
+		case err := <-checked:
+			if ctx.Err() != nil {
+				return
+			}
+			now := time.Now()
+			if !now.Before(deadline) {
+				break poll
+			}
+			ticks = ticker.C
+			switch {
+			case err == nil:
+				deadline = now.Add(verificationGrace)
+				timeout.Reset(time.Until(deadline))
+				failing = false
+			case errors.Is(err, keys.ErrDenied), errors.Is(err, errDenied):
+				cancel()
+				return
+			case !failing:
 				slog.WarnContext(ctx, "run authorization unavailable", "request_id", requestID, "outcome", "read_failed")
 				failing = true
 			}
-			if !time.Now().Before(deadline) {
-				slog.WarnContext(ctx, "run authorization unavailable", "request_id", requestID, "outcome", "cancelled")
-				cancel()
-				return
-			}
 		}
 	}
+	if ctx.Err() != nil {
+		return
+	}
+	cancel()
+	if !failing {
+		slog.WarnContext(ctx, "run authorization unavailable", "request_id", requestID, "outcome", "read_failed")
+	}
+	slog.WarnContext(ctx, "run authorization unavailable", "request_id", requestID, "outcome", "cancelled")
 }
 
 // guardResponse selects the guard mode from the framing that the provider

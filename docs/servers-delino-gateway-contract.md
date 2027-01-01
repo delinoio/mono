@@ -24,7 +24,7 @@ Provider and credential `RPM` and `TPM` limits count every attempt whose dispatc
 
 After a request queues, poll admission with exponential backoff from 50 milliseconds and jitter, with at most one second between polls. Notice available capacity or an expired queue ticket on the next poll. Cancel the wait immediately on client disconnect or server drain.
 
-For a dispatched inference request bound to an agent run, recheck authorization every 250 milliseconds. Cancel the request as soon as a check denies access, including when the run stops, the key is revoked or a grant is removed. If a state read fails, retry on the next poll. Cancel the request if a check fails five seconds or more after the last successful check, or after dispatch if no poll has succeeded. An unfinished state read times out at the same deadline.
+For a dispatched inference request bound to an agent run, recheck authorization every 250 milliseconds. Cancel the request as soon as a check denies access. This includes when the run stops, the key is revoked, a grant is removed or the key no longer allows the selected model or provider. If a state read fails, retry on the next poll. If authorization still cannot be verified five seconds after the last successful check, cancel the upstream request even if a read is still in progress. Measure the first five seconds from dispatch.
 
 With the queue enabled, a fallback takes capacity that it does not already hold in the queue order of an admission. Waiting requests of a higher or the same priority go first. A fallback does not wait in the queue. It skips a route whose capacity belongs to a waiting request.
 
