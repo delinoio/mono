@@ -724,6 +724,42 @@ test("names a taken organization URL at its field until the URL changes", async 
   await waitFor(() => expect(replace).toHaveBeenCalledWith("/orgs/acme-labs/"));
 });
 
+test("keeps a taken organization URL warning across a failed retry", async () => {
+  let attempts = 0;
+  mount("/orgs/studio/", {
+    createOrganization: () => {
+      attempts += 1;
+      if (attempts === 1)
+        throw new ConnectError(
+          "organization slug is not available",
+          Code.AlreadyExists,
+        );
+      throw new ConnectError("database is down", Code.Unavailable);
+    },
+  });
+  await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+  const dialog = await submitCreateOrganization("Acme");
+  const taken = messages.slugTaken.replace("{slug}", "acme");
+  expect((await within(dialog).findByRole("alert")).textContent).toBe(taken);
+  const slug = within(dialog).getByLabelText(messages.slug) as HTMLInputElement;
+
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.create }),
+  );
+  const failed = await within(dialog).findByText(messages.failed);
+  expect(attempts).toBe(2);
+  expect(document.activeElement).toBe(failed.closest("[role=alert]"));
+  expect(within(dialog).getByText(taken)).toBeTruthy();
+  expect(slug.getAttribute("aria-invalid")).toBe("true");
+  expect(slug.value).toBe("acme");
+
+  fireEvent.change(slug, { target: { value: "acme-labs" } });
+  expect(within(dialog).queryByText(taken)).toBeNull();
+  expect(slug.getAttribute("aria-invalid")).not.toBe("true");
+  expect(within(dialog).getByText(messages.failed)).toBeTruthy();
+});
+
 test("keeps the general message for another creation failure", async () => {
   mount("/orgs/studio/", {
     createOrganization: () => {
