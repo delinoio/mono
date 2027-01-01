@@ -675,7 +675,7 @@ function Editor({
   const [eventNameRejections, rejectEventName] = useState(0);
   const eventNameErrorId = useId();
   const eventNameField = useRef<HTMLDivElement>(null);
-  const eventNameInput = useRef<HTMLInputElement>(null);
+  const eventNameInput = useRef<HTMLTextAreaElement>(null);
   const sourceBlank = !draft.source.trim();
   const [sourceRejections, rejectSource] = useState(0);
   const sourceRequiredId = useId();
@@ -1047,9 +1047,14 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
           <div ref={eventNameField} className="stack compact">
             <label>
               {t("eventName")}
+              {/* A single-line input strips line breaks from its visible value,
+                  so editing a stored identifier with an embedded line break
+                  would drop that break. A one-row textarea keeps the stored
+                  value, including its line breaks, while editing. */}
               {/* No maxLength: it counts UTF-16 units and truncates silently. */}
-              <input
+              <textarea
                 ref={eventNameInput}
+                rows={1}
                 value={draft.eventName}
                 placeholder={t("off")}
                 aria-invalid={eventNameTooLong ? true : undefined}

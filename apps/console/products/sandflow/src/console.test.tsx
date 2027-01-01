@@ -686,7 +686,9 @@ test.each([
     enter(messages.goal, "Check the branch");
     enter(messages.profile, "linux");
     enter(messages.eventName, eventName);
-    const input = screen.getByLabelText(messages.eventName) as HTMLInputElement;
+    const input = screen.getByLabelText(
+      messages.eventName,
+    ) as HTMLTextAreaElement;
     // The field keeps what the owner typed instead of truncating it.
     expect(input.value).toBe(eventName);
     fireEvent.click(screen.getByRole("button", { name: messages.save }));
@@ -726,13 +728,63 @@ test("trims surrounding spaces from an event name before saving", async () => {
   enter(messages.profile, "linux");
   enter(messages.eventName, "  release  ");
 
-  const input = screen.getByLabelText(messages.eventName) as HTMLInputElement;
+  const input = screen.getByLabelText(
+    messages.eventName,
+  ) as HTMLTextAreaElement;
   expect(input.value).toBe("  release  ");
   fireEvent.click(screen.getByRole("button", { name: messages.save }));
 
   await screen.findByText(/not saved/);
   expect(events).toEqual(["release"]);
   expect(input.value).toBe("  release  ");
+});
+
+test("preserves an embedded line break when editing a saved event name", async () => {
+  const eventNames: string[] = [];
+  const saved = {
+    ...savedWorkflow("one", "Before after"),
+    eventName: "before\nafter",
+  };
+  let reject = true;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [saved] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      eventNames.push(workflow.eventName);
+      if (reject) {
+        reject = false;
+        throw new ConnectError("invalid workflow text", Code.InvalidArgument);
+      }
+      return {
+        workflow: create(WorkflowSchema, {
+          ...workflow,
+          revision: workflow.revision + 1,
+        }),
+      };
+    },
+  });
+  await screen.findByRole("heading", { name: "Before after" });
+  tab(messages.edit);
+  const eventName = screen.getByLabelText(
+    messages.eventName,
+  ) as HTMLTextAreaElement;
+  expect(eventName.value).toBe("before\nafter");
+
+  enter(messages.interval, "120");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await screen.findByText(/invalid workflow text/);
+  expect(eventNames).toEqual(["before\nafter"]);
+
+  fireEvent.change(eventName, { target: { value: `${eventName.value}x` } });
+  expect(eventName.value).toBe("before\nafterx");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() =>
+    expect(eventNames).toEqual(["before\nafter", "before\nafterx"]),
+  );
 });
 
 test.each([
