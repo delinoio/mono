@@ -286,6 +286,8 @@ export function RequestsPage() {
   if (canceling !== undefined && !cancelOpen) {
     setCanceling(undefined);
   }
+  const cancelingRequest =
+    canceling === undefined ? undefined : requests.get(canceling.requestId);
   const cancellationNotice = (() => {
     if (cancellationRejection === undefined) return undefined;
     const rejectedRequest = requests.get(cancellationRejection.requestId);
@@ -590,7 +592,21 @@ export function RequestsPage() {
         open={cancelOpen}
         onOpenChange={(open) => !open && setCanceling(undefined)}
         title={t("requests.cancelDialog.title")}
-        description={t("requests.cancelDialog.description")}
+        description={
+          cancelingRequest === undefined ? (
+            t("requests.cancelDialog.description")
+          ) : (
+            <>
+              <span className="requests-cancel-target">
+                {t("requests.cancelDialog.target", {
+                  requestId: cancelingRequest.requestId,
+                  source: requestSource(cancelingRequest) || "—",
+                })}
+              </span>{" "}
+              {t("requests.cancelDialog.description")}
+            </>
+          )
+        }
         confirmLabel={t("requests.cancelDialog.confirm")}
         // The start-attempt count is part of the identity: a requeued request
         // is a new queue entry that can be canceled while the old call runs.

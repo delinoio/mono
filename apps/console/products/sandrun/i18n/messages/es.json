@@ -310,6 +310,7 @@
   "requests.cancellationRejected": "La solicitud ya no está en la cola.",
   "requests.cancellationAttemptChanged": "El intento seleccionado cambió. La solicitud está de nuevo en la cola y se puede cancelar.",
   "requests.cancelDialog.title": "¿Cancelar esta solicitud?",
+  "requests.cancelDialog.target": "Solicitud {requestId} · {source}",
   "requests.cancelDialog.description": "La solicitud queda en estado Cancelada y no se le asigna ningún ejecutor. Si se trata de un trabajo de GitHub, este permanece en la cola de GitHub hasta que GitHub lo cancela.",
   "requests.cancelDialog.confirm": "Cancelar solicitud",
   "overview.title": "Vista general",

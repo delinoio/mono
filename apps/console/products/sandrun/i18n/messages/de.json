@@ -310,6 +310,7 @@
   "requests.cancellationRejected": "Die Anfrage befindet sich nicht mehr in der Warteschlange.",
   "requests.cancellationAttemptChanged": "Der ausgewählte Versuch hat sich geändert. Die Anfrage ist wieder in der Warteschlange und kann abgebrochen werden.",
   "requests.cancelDialog.title": "Diese Anfrage abbrechen?",
+  "requests.cancelDialog.target": "Anfrage {requestId} · {source}",
   "requests.cancelDialog.description": "Die Anfrage endet mit dem Status „Abgebrochen“ und erhält keinen Runner. Ein GitHub-Job bleibt in der Warteschlange von GitHub, bis GitHub ihn abbricht.",
   "requests.cancelDialog.confirm": "Anfrage abbrechen",
   "overview.title": "Übersicht",

@@ -1107,6 +1107,14 @@ h2 {
   margin-top: 16px;
 }
 
+.requests-cancel-target {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--dui-color-text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .id {
   white-space: nowrap;
 }
