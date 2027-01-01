@@ -455,6 +455,12 @@ func TestRetention(t *testing.T) {
 		t.Fatal(got)
 	}
 	e.eventually("the deletion", func() bool { return m.g.State() == devEnded })
+	// The database commit is visible before the worker records the end metric
+	// and then logs the transition to ENDED.
+	e.eventually("the session end log", func() bool {
+		records := e.logs.records("session_state_changed")
+		return len(records) > 0 && records[len(records)-1]["state"] == "ENDED"
+	})
 	e.quiet("another end", func() bool {
 		return len(e.fake.Calls("DeleteDevSession")) != 1 || e.metric("session_ends") != 1 || e.state(fresh.SessionId) != paused
 	})
