@@ -786,6 +786,62 @@ test("details load older usage from the oldest returned hour", async () => {
   expect(screen.queryByRole("button", { name: "Load older usage" })).toBeNull();
 });
 
+test("details show an older usage failure beside the pagination control and retry the oldest hour", async () => {
+  const bounds: bigint[] = [];
+  let calls = 0;
+  open({
+    getInstallation: ({ beforeUnix }) => {
+      bounds.push(beforeUnix);
+      calls += 1;
+      if (beforeUnix === 0n)
+        return {
+          installation: installation(),
+          usage: Array.from({ length: 168 }, (_, index) => ({
+            hourUnix: 1000n * 3600n - BigInt(index) * 3600n,
+            requests: 1n,
+          })),
+        };
+      if (calls === 2) throw new ConnectError("fixture", Code.Internal);
+      return {
+        installation: installation(),
+        usage: Array.from({ length: 3 }, (_, index) => ({
+          hourUnix: 832n * 3600n - BigInt(index) * 3600n,
+          requests: 77n + BigInt(index),
+        })),
+      };
+    },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Details edge-seoul" }),
+  );
+  const details = within(await screen.findByRole("dialog"));
+  const table = await details.findByRole("region", {
+    name: "Hourly usage table",
+  });
+  const rows = () => within(table).getAllByRole("row").slice(1);
+  expect(rows()).toHaveLength(168);
+
+  fireEvent.click(details.getByRole("button", { name: "Load older usage" }));
+  const alert = await details.findByRole("alert");
+  expect(alert.textContent).toContain("Could not verify");
+  expect(rows()).toHaveLength(168);
+  const controls = details.getByRole("button", {
+    name: "Load older usage",
+  }).parentElement!;
+  expect(controls.contains(alert)).toBe(true);
+  expect(
+    table.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+
+  fireEvent.click(details.getByRole("button", { name: "Load older usage" }));
+  await waitFor(() => expect(rows()).toHaveLength(171));
+  expect(bounds).toEqual([0n, 833n * 3600n, 833n * 3600n]);
+  expect(details.queryByRole("alert")).toBeNull();
+  expect(
+    details.queryByRole("button", { name: "Load older usage" }),
+  ).toBeNull();
+});
+
 test("details use a newer installation snapshot returned while loading older usage", async () => {
   const initial = installation({
     version: 2n,
