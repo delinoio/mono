@@ -225,6 +225,25 @@ export function SnapshotsPage() {
       : snapshotId;
   };
 
+  // Distinct source sandboxes can repeat across loaded snapshots. Only two or
+  // more distinct sandbox IDs with the same abbreviation need the full ID.
+  const sourceSandboxShortIdCounts = new Map<string, number>();
+  for (const sourceSandboxId of new Set(
+    snapshots.rows.map((row) => row.sourceSandboxId),
+  )) {
+    const shortId = shortIdText(sourceSandboxId);
+    sourceSandboxShortIdCounts.set(
+      shortId,
+      (sourceSandboxShortIdCounts.get(shortId) ?? 0) + 1,
+    );
+  }
+  const sourceSandboxLabel = (sourceSandboxId: string) => {
+    const shortId = shortIdText(sourceSandboxId);
+    return sourceSandboxShortIdCounts.get(shortId) === 1
+      ? shortId
+      : sourceSandboxId;
+  };
+
   // Only templates whose names look the same as another name show their id.
   const templateIdLabels = collidingTemplateIdLabels(templates.rows);
 
@@ -360,7 +379,14 @@ export function SnapshotsPage() {
                                       sandboxId: s.sourceSandboxId,
                                     })}
                                   >
-                                    <ShortId id={s.sourceSandboxId} />
+                                    {sourceSandboxLabel(s.sourceSandboxId) ===
+                                    shortIdText(s.sourceSandboxId) ? (
+                                      <ShortId id={s.sourceSandboxId} />
+                                    ) : (
+                                      <code className="id-full">
+                                        {s.sourceSandboxId}
+                                      </code>
+                                    )}
                                   </Link>
                                 ),
                                 time: formatTime(s.createTime, lang),
