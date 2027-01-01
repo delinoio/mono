@@ -39,8 +39,16 @@ const drainCompletion = `{"choices":[],"usage":{"prompt_tokens":3,"completion_to
 
 func newDrainFixture(t *testing.T, window time.Duration) *drainFixture {
 	t.Helper()
+	return newDrainFixtureWithStore(t, window, nil)
+}
+
+func newDrainFixtureWithStore(t *testing.T, window time.Duration, wrap func(installationStore) installationStore) *drainFixture {
+	t.Helper()
 	installation := newID()
 	g, person, token := operationTestInstallation(t, installation)
+	if wrap != nil {
+		g.db = wrap(g.db)
+	}
 	g.idempotencyTTL = 24 * time.Hour
 	f := &drainFixture{g: g, installation: installation, person: person, token: token, entered: make(chan struct{}, 4), release: make(chan struct{}), done: make(chan error, 1)}
 	up := httptest.NewServer(http.HandlerFunc(f.provider))
