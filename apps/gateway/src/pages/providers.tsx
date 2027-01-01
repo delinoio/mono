@@ -469,6 +469,13 @@ export function ProvidersPage({
                         <button
                           type="button"
                           className="small"
+                          aria-label={
+                            ready
+                              ? t("providers.usePresetFor", { name: Name })
+                              : t("providers.setUpManuallyFor", {
+                                  name: Name,
+                                })
+                          }
                           onClick={() =>
                             open({ action: "provider.set", initial })
                           }

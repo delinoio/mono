@@ -1006,13 +1006,13 @@ test("hosted provider presets require replacing loopback endpoints", async () =>
       "This local endpoint is unavailable in Gateway Cloud. Use a supported public HTTPS endpoint.",
     ),
   ).toHaveLength(4);
-  expect(screen.queryByRole("button", { name: "Use preset" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Use preset/ })).toBeNull();
   expect(
-    screen.getAllByRole("button", { name: "Set up manually" }),
+    screen.getAllByRole("button", { name: /^Set up manually for / }),
   ).toHaveLength(4);
 
   fireEvent.click(
-    screen.getAllByRole("button", { name: "Set up manually" })[0]!,
+    screen.getByRole("button", { name: "Set up manually for LiteLLM" }),
   );
   expect((screen.getByLabelText("Base URL") as HTMLInputElement).value).toBe(
     "",
