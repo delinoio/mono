@@ -67,11 +67,7 @@ impl AllowedDirs {
     }
 
     pub fn add(&self, raw_path: &str) -> Result<Vec<String>> {
-        let trimmed = raw_path.trim();
-        if trimmed.is_empty() {
-            return Err(CommandError::invalid(Field::Resource));
-        }
-        let candidate = Path::new(trimmed);
+        let candidate = Path::new(raw_path);
         if !candidate.is_absolute() {
             return Err(CommandError::invalid(Field::Resource));
         }
@@ -80,30 +76,32 @@ impl AllowedDirs {
         if !canonical.is_dir() {
             return Err(CommandError::invalid(Field::Resource));
         }
-        let normalized = canonical.to_string_lossy().into_owned();
+        let canonical_path = canonical
+            .into_os_string()
+            .into_string()
+            .map_err(|_| CommandError::invalid(Field::Resource))?;
 
         let _guard = self.0.guard.lock().unwrap_or_else(|e| e.into_inner());
         let _lock = lock_private_file(&self.0.data_dir, DIRS_LOCK)
             .map_err(|_| CommandError::from(ErrorCode::StorageFailed))?;
         let mut dirs = read_stored(&self.0.data_dir)?;
-        if !dirs.iter().any(|entry| entry == &normalized) {
+        if !dirs.iter().any(|entry| entry == &canonical_path) {
             if dirs.len() >= MAX_ALLOWED_DIRS {
                 return Err(CommandError::invalid(Field::Resource));
             }
-            dirs.push(normalized);
+            dirs.push(canonical_path);
             write_stored(&self.0.data_dir, &dirs)?;
         }
         Ok(dirs)
     }
 
     pub fn remove(&self, raw_path: &str) -> Result<Vec<String>> {
-        let target = raw_path.trim();
         let _guard = self.0.guard.lock().unwrap_or_else(|e| e.into_inner());
         let _lock = lock_private_file(&self.0.data_dir, DIRS_LOCK)
             .map_err(|_| CommandError::from(ErrorCode::StorageFailed))?;
         let mut dirs = read_stored(&self.0.data_dir)?;
         let original_len = dirs.len();
-        dirs.retain(|entry| entry != target);
+        dirs.retain(|entry| entry != raw_path);
         if dirs.len() != original_len {
             write_stored(&self.0.data_dir, &dirs)?;
         }
