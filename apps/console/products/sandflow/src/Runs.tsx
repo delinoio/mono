@@ -871,9 +871,10 @@ function AttemptRow({
           <code>{attempt.sessionId}</code>
         ))}
       <Failure error={attempt.error} announce={announce} />
-      {attempt.outputJson && attempt.outputJson !== step.resultJson && (
-        <Output json={attempt.outputJson} />
-      )}
+      {attempt.outputJson &&
+        (attempt.error || attempt.outputJson !== step.resultJson) && (
+          <Output json={attempt.outputJson} />
+        )}
     </div>
   );
 }

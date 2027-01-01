@@ -4900,6 +4900,80 @@ test("shows every field of a step result instead of only its compact shape", asy
   expect(extraAgent.textContent).toContain('"text": "reviewed"');
 });
 
+test("retains a failed attempt output when the final result repeats it", async () => {
+  const output = '{"exitCode":0,"stdout":"built","stderr":""}';
+  const partial = '{"exitCode":0,"stdout":"partial","stderr":""}';
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.SUCCEEDED,
+        steps: [
+          {
+            stepId: "same",
+            kind: Kind.COMMAND,
+            name: "Same output",
+            status: Status.SUCCEEDED,
+            attempts: [
+              { attemptId: "timeout", error: "timed out", outputJson: output },
+              { attemptId: "manual", manual: true, outputJson: output },
+            ],
+            resultJson: output,
+          },
+          {
+            stepId: "different",
+            kind: Kind.COMMAND,
+            name: "Different output",
+            status: Status.SUCCEEDED,
+            attempts: [
+              {
+                attemptId: "timeout",
+                error: "timed out",
+                outputJson: partial,
+              },
+              { attemptId: "manual", manual: true, outputJson: output },
+            ],
+            resultJson: output,
+          },
+          {
+            stepId: "missing",
+            kind: Kind.COMMAND,
+            name: "Missing output",
+            status: Status.SUCCEEDED,
+            attempts: [
+              { attemptId: "timeout", error: "timed out" },
+              { attemptId: "manual", manual: true, outputJson: output },
+            ],
+            resultJson: output,
+          },
+        ],
+      },
+    }),
+  });
+  const cases = [
+    { name: /^1 Same output Command Succeeded$/, attempt: "built" },
+    { name: /^2 Different output Command Succeeded$/, attempt: "partial" },
+    { name: /^3 Missing output Command Succeeded$/, attempt: null },
+  ] as const;
+  for (const item of cases) {
+    const article = await screen.findByRole("article", { name: item.name });
+    fireEvent.click(article.querySelector("summary")!);
+    expect(article.querySelector("details")?.open).toBe(true);
+    const attempts = article.querySelectorAll(".attempt");
+    expect(attempts).toHaveLength(2);
+    const attemptOutput = attempts[0].querySelector("pre");
+    if (item.attempt === null) {
+      expect(attemptOutput).toBeNull();
+    } else {
+      expect(attemptOutput?.textContent).toContain(item.attempt);
+    }
+    expect(attempts[1].querySelector("pre")).toBeNull();
+    const results = article.querySelectorAll(".stack > pre");
+    expect(results).toHaveLength(1);
+    expect(results[0].textContent).toContain("built");
+  }
+});
+
 test("shows JSON strings differently from other scalar results", async () => {
   mount(<Timeline runId="run" />, {
     getRun: () => ({
