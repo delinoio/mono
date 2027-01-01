@@ -24,6 +24,7 @@ import {
 import {
   type ReactNode,
   type SubmitEvent,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -407,12 +408,22 @@ function InstallationDialog({
   const { t } = useI18n();
   const client = createClient(CloudService, useTransport());
   const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const initialFocus = useRef<HTMLElement | null>(null);
+  const focusIfUntouched = useCallback((target: HTMLElement | null) => {
+    if (target && document.activeElement === initialFocus.current) {
+      target.focus();
+    }
+  }, []);
   useLayoutEffect(() => {
     const node = dialog.current!;
     node.showModal();
-    node
-      .querySelector<HTMLElement>("#modal-body :is(input, textarea, button)")
-      ?.focus();
+    const target =
+      node.querySelector<HTMLElement>(
+        "#modal-body :is(input, textarea, button)",
+      ) ?? closeButton.current;
+    initialFocus.current = target;
+    target?.focus();
     return () => node.close();
   }, []);
   const close = () => dialog.current?.close();
@@ -497,6 +508,7 @@ function InstallationDialog({
           <PublishPolicy
             installation={state.installation}
             onCancel={close}
+            onEditorReady={focusIfUntouched}
             onPublish={async (configurationJson, expectedVersion) => {
               await client.publishPolicy({
                 installationId: state.installation.installationId,
@@ -535,6 +547,7 @@ function InstallationDialog({
       <div className="dialog-header">
         <h2 id="modal-title">{dialogTitle(state, t)}</h2>
         <button
+          ref={closeButton}
           type="button"
           className="ghost small"
           aria-label={t("dialog.close")}
@@ -677,20 +690,28 @@ function fitsPolicyLimit(text: string): boolean {
 function PublishPolicy({
   installation,
   onCancel,
+  onEditorReady,
   onPublish,
 }: {
   installation: Installation;
   onCancel: () => void;
+  onEditorReady: (editor: HTMLElement | null) => void;
   onPublish: (configuration: string, version: bigint) => Promise<void>;
 }) {
   const { t } = useI18n();
+  const editor = useRef<HTMLTextAreaElement>(null);
   // Read on every opening, then keep that revision as the base of this draft.
   const { data, error, fetchStatus, isFetchedAfterMount } = useQuery(
     CloudService.method.getInstallation,
     { installationId: installation.installationId },
     { staleTime: Infinity, refetchOnMount: "always" },
   );
-  if (fetchStatus !== "idle" || !isFetchedAfterMount)
+  const loading = fetchStatus !== "idle" || !isFetchedAfterMount;
+  const ready = !loading && !error && Boolean(data?.installation);
+  useLayoutEffect(() => {
+    if (ready) onEditorReady(editor.current);
+  }, [ready, onEditorReady]);
+  if (loading)
     return (
       <p className="caption" role="status">
         {t("cloud.loadingPolicy")}
@@ -731,6 +752,7 @@ function PublishPolicy({
                 : t("cloud.policyReplaces", { version: String(version) })}
             </span>
             <textarea
+              ref={editor}
               name="policy"
               className="code-input"
               required
