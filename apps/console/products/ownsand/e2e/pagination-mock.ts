@@ -72,6 +72,10 @@ import {
 import { createApiTransport } from "../src/api.ts";
 import { MAX_INT64 } from "../src/forms.ts";
 import { apiKeyCollisionTransport } from "./api-key-collision-fixture.ts";
+import {
+  ENROLLMENT_DEVICE_COLLISION_FIXTURE,
+  enrollmentDeviceCollisionTransport,
+} from "./enrollment-device-collision-fixture.ts";
 import { revokeCollisionTransport } from "../src/mock/revoke-collision-fixture.ts";
 import { organizationUuidTransport } from "./organization-uuid-fixture.ts";
 import {
@@ -477,6 +481,9 @@ export function createMockTransport(): Transport {
   }
   if (sessionStorage.getItem(SANDBOX_ID_COLLISION_FIXTURE) === "true") {
     return sandboxIdCollisionTransport();
+  }
+  if (sessionStorage.getItem(ENROLLMENT_DEVICE_COLLISION_FIXTURE) === "true") {
+    return enrollmentDeviceCollisionTransport(createBaseMock());
   }
   const billingUsageRole = sessionStorage.getItem(
     "ownsand-e2e-billing-usage-role",

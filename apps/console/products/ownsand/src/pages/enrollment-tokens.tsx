@@ -39,6 +39,7 @@ import {
   SecretDialog,
   ShortId,
   isTerminalError,
+  shortIdText,
   showsFullError,
 } from "../components/ui.tsx";
 import { formatTime, labels } from "../format.ts";
@@ -197,6 +198,13 @@ export function EnrollmentTokensPage() {
       ),
     [tokens, now],
   );
+  const deviceIdCollisions = useMemo(() => {
+    const deviceIds = new Set<string>();
+    for (const token of tokens) {
+      if (token.deviceId !== "") deviceIds.add(token.deviceId);
+    }
+    return repeatedLabels([...deviceIds].map(shortIdText));
+  }, [tokens]);
   const create = useSecretMutation(DeviceService.method.createEnrollmentToken, {
     secretOf: (res) => res.enrollmentToken,
     onSuccess: ({ organizationId: submittedOrganizationId }) => {
@@ -349,7 +357,13 @@ export function EnrollmentTokensPage() {
                               <>
                                 {" "}
                                 {i18n.rich("enrollmentTokens.rowDevice", {
-                                  device: <ShortId id={t.deviceId} />,
+                                  device: deviceIdCollisions.has(
+                                    shortIdText(t.deviceId),
+                                  ) ? (
+                                    <code>{t.deviceId}</code>
+                                  ) : (
+                                    <ShortId id={t.deviceId} />
+                                  ),
                                 })}
                               </>
                             ) : null}
