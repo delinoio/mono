@@ -35,6 +35,26 @@ func servicePayloads(dir string) service.Payloads {
 	return service.Payloads{Dir: dir, Write: store.WriteFileAtomic}
 }
 
+// launcherOps are the launcher actions that tests replace to simulate
+// preparation and process start failures. Production uses windowsLauncherOps.
+type launcherOps struct {
+	directory func() (string, error)
+	prepare   func(dir string, warn func(message string, err error)) (service.Payload, error)
+	fileInfo  func(path string) (fs.FileInfo, error)
+	run       func(ctx context.Context, exe string, args []string, logFile *os.File) (int, error)
+}
+
+func windowsLauncherOps() launcherOps {
+	return launcherOps{
+		directory: windowsLauncherDirectory,
+		prepare: func(dir string, warn func(message string, err error)) (service.Payload, error) {
+			return servicePayloads(dir).Prepare(warn)
+		},
+		fileInfo: payloadFileInfo,
+		run:      runPayloadProcess,
+	}
+}
+
 func runServiceLauncher(cfg config.Config, args []string, stderr io.Writer) int {
 	isService, err := svc.IsWindowsService()
 	if err != nil || !isService {
@@ -49,38 +69,64 @@ func runServiceLauncher(cfg config.Config, args []string, stderr io.Writer) int 
 // before that ends the service with the service-specific exit status and its
 // diagnostic, without Running.
 func runServiceLauncherWith(cfg config.Config, args []string, dispatch func(string, svc.Handler) error, reportStartupError func(string) error) int {
+	return runServiceLauncherWithOps(cfg, args, dispatch, reportStartupError, windowsLauncherOps())
+}
+
+// launcherStartupFailure describes a fatal launcher error for the Event Log.
+// It names the failed operation and keeps configured paths and unrecognized
+// error text out of the event, like the service log setup diagnostic.
+func launcherStartupFailure(operation string, err error) string {
+	return serviceLogFailure("could not "+operation, err)
+}
+
+// runServiceLauncherWithOps is runServiceLauncherWith with replaceable launcher
+// actions. A startup failure logs its structured diagnostic and, when the
+// service log is unavailable, attempts one Event Log entry under the failed
+// operation. Event Log failures leave the service exit status unchanged.
+func runServiceLauncherWithOps(cfg config.Config, args []string, dispatch func(string, svc.Handler) error, reportStartupError func(string) error, ops launcherOps) int {
 	return runUnderServiceManagerWithReadiness(cfg, nil, dispatch, reportStartupError, func(ctx context.Context, cfg config.Config, logFile *os.File) (int, bool) {
 		logger := newLogger(cfg)
-		dir, err := windowsLauncherDirectory()
-		if err != nil {
-			logger.Error("find the service launcher directory", "error", err)
+		payloadStarted := false
+		previousReady, _ := ctx.Value(serviceReadyKey{}).(func())
+		ctx = context.WithValue(ctx, serviceReadyKey{}, func() {
+			payloadStarted = true
+			if previousReady != nil {
+				previousReady()
+			}
+		})
+		reportFailure := func(operation string, err error) (int, bool) {
+			logger.Error(operation, "error", err)
+			if logFile == nil && !payloadStarted {
+				// Reporting is best effort. SCM still receives the service
+				// exit status and keeps the recovery actions.
+				_ = reportStartupError(launcherStartupFailure(operation, err))
+			}
 			return exitError, false
 		}
-		payloads := servicePayloads(dir)
-		payload, err := payloads.Prepare(func(message string, err error) {
+		dir, err := ops.directory()
+		if err != nil {
+			return reportFailure("find the service launcher directory", err)
+		}
+		payload, err := ops.prepare(dir, func(message string, err error) {
 			logger.Warn(message, "error", err)
 		})
 		if err != nil {
-			logger.Error("recover the service payload", "error", err)
-			return exitError, false
+			return reportFailure("recover the service payload", err)
 		}
-		started, err := payloadFileInfo(payload.Path)
+		started, err := ops.fileInfo(payload.Path)
 		if err != nil {
-			logger.Error("inspect the service payload", "error", err)
-			return exitError, false
+			return reportFailure("inspect the service payload", err)
 		}
-		code, err := runPayloadProcess(ctx, payload.Path, append([]string{"run"}, args...), logFile)
+		code, err := ops.run(ctx, payload.Path, append([]string{"run"}, args...), logFile)
 		if err != nil {
-			logger.Error("run the service payload", "error", err)
-			return exitError, false
+			return reportFailure("run the service payload", err)
 		}
 		if code != exitOK || ctx.Err() != nil {
 			return code, false
 		}
-		current, err := payloadFileInfo(payload.Path)
+		current, err := ops.fileInfo(payload.Path)
 		if err != nil {
-			logger.Error("read the published service payload", "error", err)
-			return exitError, false
+			return reportFailure("read the published service payload", err)
 		}
 		return code, !os.SameFile(started, current)
 	}, true)
