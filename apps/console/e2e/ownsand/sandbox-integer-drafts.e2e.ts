@@ -40,12 +40,12 @@ describe("sandbox create integer drafts", () => {
     {
       label: "vCPUs",
       key: "vcpuCount",
-      error: "Enter a whole number of vCPUs from 1 to 2147483647.",
+      error: "Enter a whole number of vCPUs from 1 to 2,147,483,647.",
     },
     {
       label: "Disk (GiB)",
       key: "diskGib",
-      error: "Enter a whole number of GiB from 1 to 8589934591.",
+      error: "Enter a whole number of GiB from 1 to 8,589,934,591.",
     },
   ];
   const drafts = ["9".repeat(309), "."];

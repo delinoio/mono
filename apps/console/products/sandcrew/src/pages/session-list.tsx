@@ -33,7 +33,7 @@ import {
 } from "delino-ui/segmented-control";
 import { shortIdText } from "delino-ui/short-id";
 import { StatCard, StatGrid } from "delino-ui/stat-card";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   captureQueryFailure,
   type QueryFailure,
@@ -568,6 +568,21 @@ export function SessionListPage() {
     }
     return { active, needsInput, paused, ended };
   }, [loadedSessions]);
+  const hasSummary = loadedSessions !== undefined && loadedSessions.length > 0;
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!hasSummary) return;
+    const focused = document.activeElement;
+    if (
+      focused instanceof HTMLElement &&
+      toolbarRef.current?.contains(focused)
+    ) {
+      // The summary strip inserts above the toolbar and moves the focused
+      // filter control down, possibly below the viewport. Keep that control
+      // visible without moving focus.
+      focused.scrollIntoView({ block: "nearest" });
+    }
+  }, [hasSummary]);
 
   return (
     <>
@@ -584,7 +599,7 @@ export function SessionListPage() {
           </Button>
         }
       />
-      {loadedSessions !== undefined && loadedSessions.length > 0 ? (
+      {hasSummary ? (
         <StatGrid className="kpi-grid">
           <StatCard
             label={t("sessions.kpi.active")}
@@ -608,7 +623,7 @@ export function SessionListPage() {
           />
         </StatGrid>
       ) : null}
-      <div className="toolbar toolbar-card">
+      <div ref={toolbarRef} className="toolbar toolbar-card">
         <SegmentedControl
           aria-label={t("sessions.filter")}
           value={filter}

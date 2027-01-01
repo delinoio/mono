@@ -291,6 +291,44 @@ describe("openNotifiedChat with a tab that closes or stalls", () => {
     expect(opened).toEqual([`${origin}${chatA}`]);
   });
 
+  it("continues with the next tab when focus never settles", async () => {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let rejectFocus: (error: Error) => void = () => {};
+      const held = fakeClient(`${origin}/a`, "ready", {
+        focusResult: () =>
+          new Promise((_, reject) => {
+            rejectFocus = reject;
+          }),
+      });
+      const healthy = fakeClient(`${origin}/b`, "ready");
+      const { clients, opened } = fakeClients([held.client, healthy.client]);
+      const done = openNotifiedChat(clients, origin, chatA);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const delivered = await Promise.race([
+        done.then(() => true),
+        new Promise<false>((resolve) => {
+          timer = setTimeout(() => resolve(false), 3350);
+        }),
+      ]);
+      clearTimeout(timer);
+      expect(delivered).toBe(true);
+      await settle();
+      expect(healthy.calls.log).toEqual([
+        `focus:${origin}/b`,
+        `commit:${origin}/b`,
+        `go:${origin}/b`,
+      ]);
+      expect(held.calls.commits).toBe(0);
+      expect(opened).toEqual([]);
+      rejectFocus(new Error("focus denied"));
+      await done;
+      await settle();
+      expect(healthy.calls.navigations).toBe(1);
+      expect(held.calls.commits).toBe(0);
+      expect(opened).toEqual([]);
+    }
+  });
+
   it("does not open a window after the tab claimed and acknowledged the commit", async () => {
     const healthy = fakeClient(`${origin}/a`, "ready");
     const { clients, opened } = fakeClients([healthy.client]);

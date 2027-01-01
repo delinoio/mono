@@ -613,6 +613,7 @@
   "profiles.filter.allWorkloads": "Alle",
   "profiles.empty.filteredTitle": "Keine passenden Runner-Profile",
   "profiles.empty.filteredDescription": "Wählen Sie einen anderen Workload-Typ oder erstellen Sie ein neues Runner-Profil.",
+  "profiles.empty.filteredMemberDescription": "Wählen Sie einen anderen Workload-Typ oder bitten Sie einen Administrator, ein neues Runner-Profil zu erstellen.",
   "profiles.copyId": "ID kopieren",
   "apiKeys.filter.label": "API-Schlüsselstatus",
   "apiKeys.filter.all": "Alle Schlüssel",

@@ -15,6 +15,7 @@ import {
 } from "@delino/sandcrew-protos/v1/notification_pb";
 import { OrganizationSchema } from "@delino/sandcrew-protos/v1/organization_pb";
 import { create } from "@bufbuild/protobuf";
+import type { Window as HappyDOMWindow } from "happy-dom";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { shortIdText } from "delino-ui/short-id";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -772,6 +773,107 @@ describe("web push opt-in", () => {
     ).toBeTruthy();
     expect(deleteCalls).toBe(0);
   });
+
+  test.each([1280, 320])(
+    "keeps keyboard focus on the retry action when notification configuration fails at %ipx",
+    async (width) => {
+      // The happy-dom Window exposes its viewport controls on window.happyDOM.
+      const viewport = (window as unknown as HappyDOMWindow).happyDOM;
+      const originalWidth = window.innerWidth;
+      viewport.setViewport({ width });
+      try {
+        const notification = {
+          permission: "denied" as NotificationPermission,
+          requestPermission: async () => "granted" as NotificationPermission,
+        };
+        let registerCalls = 0;
+        const env: PushEnvironment = {
+          hasPushManager: true,
+          notification,
+          serviceWorker: {
+            register: async () => {
+              registerCalls++;
+              throw new Error("not called");
+            },
+          },
+          watchPermission: (onChange) => {
+            document.addEventListener("visibilitychange", onChange);
+            return () =>
+              document.removeEventListener("visibilitychange", onChange);
+          },
+        };
+        const config = holdResponse();
+        let configCalls = 0;
+        const base = createMockTransport({ agentStepMs: 5 });
+        const transport: Transport = {
+          ...base,
+          async unary(method, ...args) {
+            if (
+              method.name === NotificationService.method.getWebPushConfig.name
+            ) {
+              configCalls++;
+              await config.promise;
+              throw new Error("GetWebPushConfig did not reject");
+            }
+            return base.unary(method, ...args);
+          },
+        };
+        renderSettings(env, transport);
+        expect(
+          await screen.findByText(
+            "Notifications are blocked for this site. Allow them in the browser settings to turn them on.",
+          ),
+        ).toBeTruthy();
+        expect(
+          await screen.findByText("No browser gets notifications"),
+        ).toBeTruthy();
+
+        // Allow notifications in the browser settings, then return to the tab.
+        notification.permission = "granted";
+        await act(async () => {
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        const turnOn = await screen.findByRole<HTMLButtonElement>("button", {
+          name: turnOnName,
+        });
+        await act(async () => {
+          turnOn.focus();
+          fireEvent.keyDown(turnOn, { key: "Enter" });
+          // A click event is what Enter on a native button produces.
+          fireEvent.click(turnOn);
+        });
+        await waitFor(() => expect(configCalls).toBe(1));
+        expect(turnOn.getAttribute("aria-busy")).toBe("true");
+        // A browser moves focus to the page body when the focused button
+        // becomes disabled. happy-dom keeps focus, so mirror the browser.
+        if (turnOn.disabled) {
+          await act(async () => {
+            const other = document.createElement("button");
+            document.body.append(other);
+            other.focus();
+            other.remove();
+          });
+        }
+        await act(async () => {
+          config.reject(
+            new ConnectError(
+              "The notification service is unavailable.",
+              Code.Unavailable,
+            ),
+          );
+        });
+        const alert = await screen.findByRole("alert");
+        expect(alert.textContent).toContain(
+          "SandCrew is not available right now. Try again in a moment. (unavailable)",
+        );
+        expect(turnOn.disabled).toBe(false);
+        expect(document.activeElement).toBe(turnOn);
+        expect(registerCalls).toBe(0);
+      } finally {
+        viewport.setViewport({ width: originalWidth });
+      }
+    },
+  );
 
   test("tells the user to retry from the page after dismissing the permission prompt", async () => {
     renderSettings({
