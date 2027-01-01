@@ -166,8 +166,13 @@ export function ProviderKeysPage({
           caption={
             [
               coolingCount > 0 &&
-                t("providerKeys.coolingDown", { coolingCount }),
-              failedCount > 0 && t("providerKeys.failed", { failedCount }),
+                t("providerKeys.coolingDown", {
+                  coolingCount: formatNumber(coolingCount),
+                }),
+              failedCount > 0 &&
+                t("providerKeys.failed", {
+                  failedCount: formatNumber(failedCount),
+                }),
               reconnectCount > 0 &&
                 plural("providerKeys.needToReconnectCount", reconnectCount),
             ]
