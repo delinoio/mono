@@ -950,7 +950,7 @@ describe("snapshot and template pagination", () => {
         sessionStorage.removeItem("ownsand-e2e-page-error");
         return true;
       });
-      await dialog.getByRole("button", "Try again").tap();
+      await dialog.getByRole("button", "Try again loading templates").tap();
       await expect(dialog.getByText(/Loading more templates/)).toBeHidden();
       await expect(notice).toBeHidden();
       expect(await sources.tokens("ListTemplates")).toEqual([
@@ -1005,4 +1005,121 @@ describe("snapshot and template pagination", () => {
       ).toBeVisible();
     },
   );
+});
+
+// A type alias, not an interface, so the object is a JSON value that
+// `browser.evaluate` can return.
+type HighlightedOptionView = {
+  text: string;
+  focused: boolean;
+  highlighted: boolean;
+  /** The whole highlighted option is inside the viewport. */
+  visible: boolean;
+  /** The whole highlighted option is inside the open menu's scrollport. */
+  inMenu: boolean;
+  viewport: number;
+};
+
+/** Waits for the open menu to settle and reports its highlighted option. */
+async function highlightedOptionView(): Promise<HighlightedOptionView> {
+  const empty: HighlightedOptionView = {
+    text: "",
+    focused: false,
+    highlighted: false,
+    visible: false,
+    inMenu: false,
+    viewport: window.innerHeight,
+  };
+  const menu = document.querySelector<HTMLElement>(".dui-select-content");
+  if (!menu) return empty;
+  for (let still = 0; still < 2;) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const moving = menu
+      .getAnimations({ subtree: true })
+      .some((animation) => animation.playState !== "finished");
+    still = moving ? 0 : still + 1;
+  }
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement)) return empty;
+  if (active.getAttribute("role") !== "option") return empty;
+  const box = active.getBoundingClientRect();
+  const menuBox = menu.getBoundingClientRect();
+  return {
+    text: active.textContent ?? "",
+    focused: document.activeElement === active,
+    highlighted: active.hasAttribute("data-highlighted"),
+    visible:
+      box.top >= -0.5 &&
+      box.bottom <= window.innerHeight + 0.5 &&
+      box.left >= -0.5 &&
+      box.right <= window.innerWidth + 0.5,
+    inMenu:
+      box.top >= menuBox.top - 0.5 &&
+      box.bottom <= menuBox.bottom + 0.5 &&
+      box.left >= menuBox.left - 0.5 &&
+      box.right <= menuBox.right + 0.5,
+    viewport: window.innerHeight,
+  };
+}
+
+describe("source picker template continuation", () => {
+  for (const width of [1280, 320]) {
+    pagedSources(
+      `keeps the highlighted snapshot visible after a template page arrives at ${width}px`,
+      async ({ app, browser, screen, sources }) => {
+        const continuation = "source-picker-templates";
+        await browser.setViewport({ width, height: 720 });
+        await sources.open("sandboxes", { [continuation]: "hold" });
+        await screen.getByRole("button", "Create sandbox").tap();
+        const dialog = screen.getByRole("dialog", "Create a sandbox");
+        const source = dialog.getByRole("combobox", "Source");
+        await expect(source).toBeVisible();
+        await expect.poll(() => sources.value(continuation)).toBe("held");
+
+        await source.focus();
+        await browser.keyboard.press("Enter");
+        const popup = browser.locator(".dui-select-content");
+        await expect(popup).toBeVisible();
+        await expect(browser.locator('[role="option"]')).toHaveCount(205);
+        const opened = await browser.evaluate(highlightedOptionView);
+        expect(opened.focused, "the selected option has focus").toBe(true);
+        await browser.keyboard.press("End");
+        const before = await browser.evaluate(highlightedOptionView);
+        expect(before.text).toMatch(/^Snapshot /);
+        expect(before.focused, "the highlighted snapshot has focus").toBe(true);
+        expect(before.highlighted, "the snapshot is highlighted").toBe(true);
+        expect(
+          before.visible,
+          "the highlighted snapshot starts inside the viewport",
+        ).toBe(true);
+        expect(
+          before.inMenu,
+          "the highlighted snapshot starts inside the menu",
+        ).toBe(true);
+
+        await sources.release(continuation);
+        await expect(browser.locator('[role="option"]')).toHaveCount(405);
+        const after = await browser.evaluate(highlightedOptionView);
+        expect(after.text).toBe(before.text);
+        expect(after.focused, "the highlighted snapshot keeps focus").toBe(
+          true,
+        );
+        expect(after.highlighted, "the snapshot stays highlighted").toBe(true);
+        expect(after.viewport).toBe(720);
+        expect(
+          after.visible,
+          "the highlighted snapshot stays inside the viewport",
+        ).toBe(true);
+        expect(
+          after.inMenu,
+          "the highlighted snapshot stays inside the menu",
+        ).toBe(true);
+
+        await browser.keyboard.press("Enter");
+        await expect(source).toHaveText(before.text);
+        await expect(popup).toBeHidden();
+        await app.screenshot(`source-picker-continuation-${width}`);
+      },
+    );
+  }
 });

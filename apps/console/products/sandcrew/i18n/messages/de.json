@@ -285,6 +285,8 @@
   "chat.composer.sendAndResume": "Senden und fortsetzen",
   "chat.composer.send": "Senden",
   "chat.composer.accepted": "Nachricht angenommen",
+  "chat.composer.failedMessage": "Nicht gesendete Nachricht",
+  "chat.composer.retryFailed": "Nicht gesendete Nachricht erneut senden",
   "chat.ended.error": "Geben Sie die erste Nachricht für die neue Sitzung ein.",
   "chat.ended.label": "Sitzung beendet",
   "chat.ended.title": "Die Sitzung wurde beendet",

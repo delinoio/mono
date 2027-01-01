@@ -475,6 +475,26 @@ export function CreateSandboxDialog({
   const selectedSource = sourceOptions.find(
     (option) => option.value === shown.source,
   );
+  // A later template page inserts options above the snapshots while the picker
+  // is open. The listbox keeps the highlighted option focused, but inserting
+  // options above it moves its element down out of view. Reveal the focused
+  // option again so Enter chooses the option that the user can see.
+  const sourcePickerOpen = useRef(false);
+  const shownSourceValues = useRef("");
+  const sourceValues = sourceOptions.map((option) => option.value).join("\n");
+  useLayoutEffect(() => {
+    const previous = shownSourceValues.current;
+    shownSourceValues.current = sourceValues;
+    if (!sourcePickerOpen.current || previous === sourceValues) return;
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      active.matches('[role="option"]') &&
+      active.closest('[role="listbox"]')
+    ) {
+      active.scrollIntoView({ block: "nearest" });
+    }
+  }, [sourceValues]);
   // What a memory snapshot needs, and whether the shown settings meet it. An
   // unspecified network mode of a snapshot reads as outbound, like the console
   // shows it elsewhere.
@@ -979,6 +999,9 @@ export function CreateSandboxDialog({
           placeholder={t("sandboxes.createDialog.chooseSource")}
           disabled={fieldsLocked}
           onValueChange={(v) => v && setSource(v)}
+          onOpenChange={(open) => {
+            sourcePickerOpen.current = open;
+          }}
         >
           {sourceOptions.map(({ value, label }) => (
             <SelectOption key={value} value={value}>
@@ -1013,11 +1036,15 @@ export function CreateSandboxDialog({
         <QueryBoundary
           query={templates.boundary}
           loading={t("templates.loading")}
+          subject={t("templates.title")}
+          retryLabel={t("sandboxes.createDialog.retryTemplates")}
         >
           {() => (
             <MorePagesNotice
               noun={ListNoun.Templates}
               pages={templates.pages}
+              subject={t("templates.title")}
+              retryLabel={t("sandboxes.createDialog.retryTemplates")}
             />
           )}
         </QueryBoundary>
@@ -1026,11 +1053,15 @@ export function CreateSandboxDialog({
         <QueryBoundary
           query={snapshots.boundary}
           loading={t("snapshots.loading")}
+          subject={t("snapshots.title")}
+          retryLabel={t("sandboxes.createDialog.retrySnapshots")}
         >
           {() => (
             <MorePagesNotice
               noun={ListNoun.Snapshots}
               pages={snapshots.pages}
+              subject={t("snapshots.title")}
+              retryLabel={t("sandboxes.createDialog.retrySnapshots")}
             />
           )}
         </QueryBoundary>
