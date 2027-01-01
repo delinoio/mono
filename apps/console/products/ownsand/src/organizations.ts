@@ -11,9 +11,9 @@ import { invalidateServices, LIST_ORGANIZATIONS_REQUEST } from "./api.ts";
 import {
   type FollowedPages,
   FOLLOW_ALL_PAGES_OPTIONS,
-  uniqueRows,
   useFollowAllPages,
 } from "./pagination.ts";
+import { uniqueRows } from "../../../src/shared/pagination.ts";
 
 /** Refreshes the shared organization list after the caller gains membership. */
 export async function refreshOrganizations(queryClient: QueryClient) {
@@ -71,7 +71,8 @@ export function useOrganizations(): OrganizationsResult {
   const organizations = useMemo(
     () =>
       uniqueRows(
-        data?.pages.map((page) => page.organizations) ?? [],
+        data?.pages,
+        (page) => page.organizations,
         (org) => org.organizationId,
       ),
     [data],

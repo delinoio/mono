@@ -46,9 +46,9 @@ import {
   FOLLOW_ALL_PAGES_OPTIONS,
   boundaryOf,
   cancelUncachedList,
-  uniqueRows,
   useFollowAllPages,
 } from "../pagination.ts";
+import { uniqueRows } from "../../../../src/shared/pagination.ts";
 import { can, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
 import { useSecretMutation } from "../secret-mutation.ts";
@@ -72,7 +72,8 @@ enum KeyScope {
 
 function keyRows(data: InfiniteData<ListApiKeysResponse> | undefined) {
   return uniqueRows(
-    data?.pages.map((page) => page.apiKeys) ?? [],
+    data?.pages,
+    (page) => page.apiKeys,
     (key) => key.apiKeyId,
   );
 }

@@ -3,6 +3,10 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { type BoundaryQuery, isTerminalError } from "./components/ui.tsx";
+import {
+  hasRepeatedContinuation,
+  nextPageTokenUnlessRepeated,
+} from "../../../src/shared/pagination.ts";
 
 interface TokenPage {
   nextPageToken: string;
@@ -11,33 +15,6 @@ interface TokenPage {
 interface PagedData {
   pages: readonly TokenPage[];
   pageParams: readonly unknown[];
-}
-
-function wasTokenUsed(token: string, pageParams: readonly unknown[]): boolean {
-  return token !== "" && pageParams.includes(token);
-}
-
-export function hasRepeatedContinuation(data: PagedData | undefined): boolean {
-  if (data === undefined) return false;
-  const last = data.pages.at(-1);
-  return (
-    last !== undefined && wasTokenUsed(last.nextPageToken, data.pageParams)
-  );
-}
-
-/**
- * The `getNextPageParam` of a list that has no used-token loop of its own: it
- * offers the next token unless the current chain already used it.
- */
-export function getNextPageParam(
-  last: TokenPage,
-  _pages: readonly TokenPage[],
-  _lastPageParam: unknown,
-  pageParams: readonly unknown[],
-): string | undefined {
-  return wasTokenUsed(last.nextPageToken, pageParams)
-    ? undefined
-    : last.nextPageToken || undefined;
 }
 
 /**
@@ -147,7 +124,7 @@ function refetchUnlessContinuationFailed(
  */
 export const FOLLOW_ALL_PAGES_OPTIONS = {
   pageParamKey: "pageToken",
-  getNextPageParam,
+  getNextPageParam: nextPageTokenUnlessRepeated,
   refetchOnWindowFocus: refetchUnlessContinuationFailed,
   refetchOnReconnect: refetchUnlessContinuationFailed,
   refetchOnMount: refetchUnlessContinuationFailed,
@@ -366,21 +343,6 @@ export function useFollowAllPages(
     retryLoadMore,
     error: laterPageFailed ? null : query.error,
   };
-}
-
-/**
- * Flattens the rows of every page and keeps one row for each ID. A change
- * between two page requests can repeat a row on the boundary of two pages.
- */
-export function uniqueRows<T>(
-  pages: ReadonlyArray<readonly T[]>,
-  idOf: (row: T) => string,
-): T[] {
-  const byId = new Map<string, T>();
-  for (const rows of pages) {
-    for (const row of rows) byId.set(idOf(row), row);
-  }
-  return [...byId.values()];
 }
 
 /**
