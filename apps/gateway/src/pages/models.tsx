@@ -816,6 +816,7 @@ export function ModelsPage({
                         <button
                           type="button"
                           className="small"
+                          aria-label={t("models.syncNowFor", { provider })}
                           onClick={() =>
                             show({
                               action: "model.sync",

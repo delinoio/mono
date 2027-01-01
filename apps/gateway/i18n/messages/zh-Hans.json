@@ -478,6 +478,7 @@
   "models.lastSuccessLastAttempt": "上次成功：{lastSuccess} · 上次尝试：{lastAttempt}",
   "models.loadingStatus": "正在加载状态…",
   "models.syncNow": "立即同步",
+  "models.syncNowFor": "为 {provider} 立即同步",
   "aliases.sampleInput": "解释这个路由决策。",
   "aliases.aliases": "别名（{count}）",
   "aliases.simulatorAndCostEstimator": "模拟器与费用估算",
