@@ -97,6 +97,21 @@ function exportStateVariant(state: SnapshotExportState): BadgeVariant {
       return BadgeVariant.Neutral;
   }
 }
+// Deleting a snapshot whose export has started cancels an active export and
+// removes its exported copy from remote storage. Tell the user which effect
+// applies before they confirm.
+function snapshotDeleteDescriptionKey(
+  exportState: SnapshotExportState | undefined,
+): MessageKey {
+  switch (exportState) {
+    case SnapshotExportState.EXPORTING:
+      return "snapshots.deleteDialog.descriptionExporting";
+    case SnapshotExportState.EXPORTED:
+      return "snapshots.deleteDialog.descriptionExported";
+    default:
+      return "snapshots.deleteDialog.description";
+  }
+}
 
 function snapshotsViewFromSearch(search: string): SnapshotsView {
   return new URLSearchParams(search).get("tab") === SnapshotsView.Templates
@@ -299,6 +314,14 @@ export function SnapshotsPage() {
   if (deletingTemplate && isTerminalError(templates.boundary.error)) {
     setDeletingTemplate(undefined);
   }
+
+  // Follow the loaded row when a refresh changes its export state, and keep
+  // the state captured at selection when an incomplete list omits it.
+  const deletingSnapshotRow = deletingSnapshot
+    ? (snapshots.rows.find(
+        ({ snapshotId }) => snapshotId === deletingSnapshot.snapshotId,
+      ) ?? deletingSnapshot)
+    : undefined;
 
   return (
     <>
@@ -730,7 +753,9 @@ export function SnapshotsPage() {
             ? snapshotLabel(deletingSnapshot.snapshotId)
             : "",
         })}
-        description={t("snapshots.deleteDialog.description")}
+        description={t(
+          snapshotDeleteDescriptionKey(deletingSnapshotRow?.exportState),
+        )}
         confirmLabel={t("snapshots.deleteDialog.confirm")}
         onClosed={openerRemovalFocus.closed}
         onConfirm={async (opening) => {
