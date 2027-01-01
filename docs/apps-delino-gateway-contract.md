@@ -145,6 +145,8 @@ The Usage filter fields do not overlap on a desktop viewport. A **From** or **Un
 
 Send `CreateOnly: true` on both provider creation forms. The gateway checks the name in the configuration transaction so a partial form cannot replace an existing provider.
 
+On Providers, **Delete** shows the selected provider's name in a read-only field. **Remove this provider** confirms deletion of that provider only.
+
 On Agent runs, the trace of the selected run lists every tool call that `run.get` returns in `Tools`. Show the tool name, outcome, duration, time, request link and the run that reported the call. Show the rule of a call that has one and use the danger style for a blocked call. Never show tool arguments or results. A trace without tool calls has no tool section.
 
 Keep the navigation and forms in sync with every v1 management action. Offer Hybrid controls to the installation owner on Access. On the Hybrid tab, list every held delivery that `hybrid.status` names in `HeldIDs`, each with its own retry control; `Held` is only their count. Require both workspace management and credential management for restore and rollback. Keep confirmations bound to the exact preview input. Head the result of a confirmed apply, rollback or restore **Result**, so that it does not read as a preview. Show model comparisons and Playground results side by side. A new shadow comparison removes the earlier report, so that a failed comparison, such as one with an end before its start, shows only its error. When a Playground result has a status other than 200, mark its card as failed and show the status and code.

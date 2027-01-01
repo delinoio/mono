@@ -742,6 +742,9 @@ export function OperationDialog({
     const formElement = event.currentTarget;
     try {
       const form = new FormData(formElement);
+      if (view.action === "provider.delete") {
+        form.set("Name", view.initial?.Name ?? "");
+      }
       const params = inputFor(
         op,
         form,
@@ -918,6 +921,8 @@ export function OperationDialog({
                   }
                   readOnly={
                     (editsModel && modelIdentity.includes(field[0])) ||
+                    (view.action === "provider.delete" &&
+                      field[0] === "Name") ||
                     view.locked?.includes(field[0])
                   }
                   pending={pending}
