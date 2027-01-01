@@ -23,12 +23,19 @@ type turn struct {
 
 	// streamed has the text IDs that arrived in parts.
 	streamed map[string]struct{}
-	// calls has the last state of each tool call.
-	calls map[string]*byoav1.ToolCall
+	// calls has the last state of each tool call of the run, and the file
+	// changes of its subagents for their approval requests.
+	calls map[callKey]*byoav1.ToolCall
 
 	mu sync.Mutex
 	// withdraw closes the open permission requests by JSON-RPC ID.
 	withdraw map[string]func()
+}
+
+// callKey identifies an item. An item ID is unique only in its thread, and each
+// subagent has its own thread.
+type callKey struct {
+	threadID, itemID string
 }
 
 type turnResult struct {
@@ -61,7 +68,7 @@ func (r turnResult) code() string {
 func newTurn(c *client, sink agent.Sink) *turn {
 	return &turn{
 		client: c, sink: sink, completed: make(chan turnResult, 16),
-		streamed: map[string]struct{}{}, calls: map[string]*byoav1.ToolCall{}, withdraw: map[string]func(){},
+		streamed: map[string]struct{}{}, calls: map[callKey]*byoav1.ToolCall{}, withdraw: map[string]func(){},
 	}
 }
 
@@ -121,11 +128,9 @@ func (t *turn) notification(message agent.Incoming) {
 			t.sink.Reasoning(delta.ItemID+"#"+strconv.Itoa(delta.SummaryIndex), delta.Delta)
 		}
 	case "item/started", "item/completed":
-		var params struct {
-			Item item `json:"item"`
-		}
+		var params itemParams
 		if json.Unmarshal(message.Params, &params) == nil {
-			t.item(params.Item, message.Method == "item/completed")
+			t.item(params.ThreadID, params.Item, message.Method == "item/completed")
 		}
 	case "serverRequest/resolved":
 		var params struct {
@@ -154,7 +159,33 @@ func (t *turn) notification(message agent.Incoming) {
 	}
 }
 
-func (t *turn) item(value item, completed bool) {
+// itemParams are the parameters of an item notification.
+type itemParams struct {
+	ThreadID string `json:"threadId"`
+	Item     item   `json:"item"`
+}
+
+// subagentNotification handles a notification of a subagent thread. A subagent
+// is not part of the events of the run.
+func (t *turn) subagentNotification(message agent.Incoming) {
+	switch message.Method {
+	case "serverRequest/resolved":
+		// Codex names the thread of the subagent when it withdraws a request of
+		// it.
+		t.notification(message)
+	case "item/started":
+		// An approval request of a file change does not carry the changes, so
+		// keep them from the item without reporting them.
+		var params itemParams
+		if json.Unmarshal(message.Params, &params) == nil && params.Item.Type == "fileChange" {
+			call := toolCall(params.Item)
+			call.Status = byoav1.ToolCallStatus_TOOL_CALL_STATUS_IN_PROGRESS
+			t.calls[callKey{params.ThreadID, params.Item.ID}] = call
+		}
+	}
+}
+
+func (t *turn) item(threadID string, value item, completed bool) {
 	switch value.Type {
 	case "agentMessage":
 		if _, streamed := t.streamed[value.ID]; completed && !streamed {
@@ -180,7 +211,7 @@ func (t *turn) item(value item, completed bool) {
 			call.Status = byoav1.ToolCallStatus_TOOL_CALL_STATUS_FAILED
 		}
 	}
-	t.calls[value.ID] = call
+	t.calls[callKey{threadID, value.ID}] = call
 	t.sink.ToolCall(call)
 }
 
@@ -289,6 +320,7 @@ const (
 // request answers a request of Codex or forwards it to the user.
 func (t *turn) request(message agent.Incoming) {
 	var params struct {
+		ThreadID           string            `json:"threadId"`
 		ItemID             string            `json:"itemId"`
 		Reason             string            `json:"reason"`
 		Command            string            `json:"command"`
@@ -301,7 +333,7 @@ func (t *turn) request(message agent.Incoming) {
 		return
 	}
 	call := &byoav1.ToolCall{}
-	if known := t.calls[params.ItemID]; known != nil {
+	if known := t.calls[callKey{params.ThreadID, params.ItemID}]; known != nil {
 		// The sink keeps the reported value, so do not change it.
 		call = proto.Clone(known).(*byoav1.ToolCall)
 	} else {
@@ -320,6 +352,9 @@ func (t *turn) request(message agent.Incoming) {
 		})
 	case "item/fileChange/requestApproval":
 		call.Kind = byoav1.ToolKind_TOOL_KIND_EDIT
+		if call.GetTitle() == "" {
+			call.Title = "Edit files (byoa cannot show the changes)"
+		}
 		t.ask(message.ID, call, params.Reason, []choice{
 			newChoice("accept", "Allow once", allowOnce, "accept"),
 			newChoice("acceptForSession", "Always allow in this session", allowAlways, "acceptForSession"),

@@ -273,10 +273,13 @@ func (c *client) handle(message agent.Incoming) {
 		}
 		return
 	}
-	// Codex names the thread of the subagent also when it withdraws a request of
-	// it. The other notifications of a subagent are not part of the run.
-	if t := c.turnOf(target.ThreadID, message.Method == "serverRequest/resolved"); t != nil {
+	if t := c.turnOf(target.ThreadID, false); t != nil {
 		t.notification(message)
+		return
+	}
+	// A subagent notification goes to the run that would get its requests.
+	if t := c.turnOf(target.ThreadID, true); t != nil {
+		t.subagentNotification(message)
 	}
 }
 

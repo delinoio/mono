@@ -60,6 +60,11 @@ func appServer(arguments []string) {
 				continue
 			}
 			// The answer to the approval request.
+			if request["id"] == float64(95) {
+				// The subagent asks after the run that started it got its answer.
+				stream.Write(message{"id": 96, "method": "item/fileChange/requestApproval", "params": message{"threadId": "child", "itemId": "f"}})
+				continue
+			}
 			answer, _ := json.Marshal(request["result"])
 			if replyLog != "" {
 				if file, err := os.OpenFile(replyLog, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
@@ -179,6 +184,36 @@ func appServer(arguments []string) {
 			case "file change end":
 				stream.Write(message{"id": 90, "method": "item/fileChange/requestApproval", "params": message{"threadId": "thread", "itemId": "f"}})
 				done("completed", nil)
+			case "same item ID", "earlier subagent file change":
+				childItem := func(method string, value message) {
+					notify(method, message{"threadId": "child", "turnId": "turn", "item": value})
+				}
+				fileChange := func(id, path string) message {
+					return message{"type": "fileChange", "id": id, "status": "inProgress", "changes": []message{
+						{"path": path, "kind": message{"type": "add"}, "diff": path + "\n"},
+					}}
+				}
+				if prompt == "same item ID" {
+					notify("thread/started", message{"thread": message{"id": "child", "parentThreadId": "thread"}})
+					item("item/started", fileChange("f", "/parent"))
+				}
+				// The other items of a subagent are not part of the run either.
+				childItem("item/completed", message{"type": "commandExecution", "id": "c", "status": "completed", "command": "ls"})
+				childItem("item/completed", message{"type": "agentMessage", "id": "a", "text": "child"})
+				childItem("item/started", fileChange("f", "/child"))
+				childItem("item/completed", fileChange("done", "/done"))
+				id, thread := 96, "child"
+				if prompt == "same item ID" {
+					id, thread = 95, "thread"
+				}
+				stream.Write(message{"id": id, "method": "item/fileChange/requestApproval", "params": message{"threadId": thread, "itemId": "f"}})
+			case "file change without item":
+				// An item of the parent with the same ID is not the subagent's.
+				notify("thread/started", message{"thread": message{"id": "child", "parentThreadId": "thread"}})
+				item("item/started", message{"type": "fileChange", "id": "f", "status": "inProgress", "changes": []message{
+					{"path": "/parent", "kind": message{"type": "add"}, "diff": "/parent\n"},
+				}})
+				stream.Write(message{"id": 90, "method": "item/fileChange/requestApproval", "params": message{"threadId": "child", "itemId": "f"}})
 			case "approve", "subagent", "known subagent":
 				thread := "thread"
 				if prompt != "approve" {
@@ -527,6 +562,37 @@ func TestRunCommandApprovalShowsRequestedCommand(t *testing.T) { //nolint:parall
 			}
 			result.Expect(t, "started thread new-model", test.tool, test.permission+options, "resolved "+test.option,
 				fmt.Sprintf("message answer %q", fmt.Sprintf(`{"decision":%q}`, test.option)))
+		})
+	}
+}
+
+// A file change approval carries no changes, so it shows those of the item of
+// its own thread. Items of a subagent are not events of the run.
+func TestRunFileChangeApproval(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
+	const options = " [accept:ALLOW_ONCE:Allow once] [acceptForSession:ALLOW_ALWAYS:Always allow in this session] [decline:REJECT_ONCE:Reject]"
+	change := func(path string) string {
+		return fmt.Sprintf("f EDIT IN_PROGRESS %q paths=%s diff=%q", path, path, "@@ -0,0 +1,1 @@\n+"+path+"\n")
+	}
+	answer := fmt.Sprintf("message answer %q", `{"decision":"accept"}`)
+	for prompt, want := range map[string][]string{
+		"same item ID": {
+			"tool " + change("/parent"),
+			"permission " + change("/parent") + options, "resolved accept",
+			"permission " + change("/child") + options, "resolved accept",
+		},
+		// The subagent of an earlier process was not announced.
+		"earlier subagent file change": {"permission " + change("/child") + options, "resolved accept"},
+		"file change without item": {
+			"tool " + change("/parent"),
+			`permission f EDIT UNSPECIFIED "Edit files (byoa cannot show the changes)"` + options, "resolved accept",
+		},
+	} {
+		t.Run(prompt, func(t *testing.T) {
+			result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: prompt}, func(string) string { return "accept" })
+			if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+				t.Fatal(result.Outcome, result.Err)
+			}
+			result.Expect(t, append(append([]string{"started thread new-model"}, want...), answer)...)
 		})
 	}
 }
