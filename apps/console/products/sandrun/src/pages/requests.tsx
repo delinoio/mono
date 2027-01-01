@@ -210,6 +210,8 @@ export function RequestsPage() {
   const [cancellationRejection, setCancellationRejection] = useState<{
     requestId: string;
     startAttempts: number;
+    filterKey: string;
+    index: number;
   }>();
   // Keep rejections with the query cache so they also cover stale filtered
   // lists and cached rows shown after navigating back to Requests.
@@ -234,6 +236,13 @@ export function RequestsPage() {
   const effectiveIncludeEnded = hasStateFilter
     ? stateFilter.some((s) => TERMINAL_REQUEST_STATES.has(s))
     : includeEnded;
+  const listFilterKey = JSON.stringify([
+    organizationId,
+    kind,
+    state,
+    effectiveProfileId,
+    effectiveIncludeEnded,
+  ]);
   const listOptions = createInfiniteQueryOptions(
     WorkService.method.listRequests,
     {
@@ -296,19 +305,29 @@ export function RequestsPage() {
   const admin = can(role, Permission.CancelRequests);
   const now = useQueueWaitClock();
   const mobileCards = useMobileTableLayout();
+  const requests = requestsById(usableQueryData(list));
+  const orderedRequests = Array.from(requests.values());
+  const sources = requestSources(orderedRequests);
   // The confirmation stays open when the layout changes. Remember the request
   // it was opened for so closing returns focus to that row's current action.
   const cancelFocusRequestId = useRef<string | undefined>(undefined);
+  const cancelRejectionAnchor = useRef<{ filterKey: string; index: number }>({
+    filterKey: listFilterKey,
+    index: 0,
+  });
+  const cancellationNoticeRef = useRef<HTMLDivElement>(null);
   const openCancel = (r: Request) => {
     cancelFocusRequestId.current = r.requestId;
+    cancelRejectionAnchor.current = {
+      filterKey: listFilterKey,
+      index: Math.max(0, Array.from(requests.keys()).indexOf(r.requestId)),
+    };
     setCancellationRejection(undefined);
     setCanceling({
       requestId: r.requestId,
       startAttempts: r.startAttempts,
     });
   };
-  const requests = requestsById(usableQueryData(list));
-  const sources = requestSources(requests.values());
   const formatNumber = useMemo(
     () => new Intl.NumberFormat(lang).format,
     [lang],
@@ -354,18 +373,57 @@ export function RequestsPage() {
   }
   const cancelingRequest =
     canceling === undefined ? undefined : requests.get(canceling.requestId);
-  const cancellationNotice = (() => {
+  const rejectedRequest =
+    cancellationRejection === undefined
+      ? undefined
+      : requests.get(cancellationRejection.requestId);
+  const rejectionFilterUnchanged =
+    cancellationRejection !== undefined &&
+    cancellationRejection.filterKey === listFilterKey;
+  const cancellationNoticeText = (() => {
     if (cancellationRejection === undefined) return undefined;
-    const rejectedRequest = requests.get(cancellationRejection.requestId);
-    // Keep the rejection notice with its visible row: filters or a refresh
-    // that remove the rejected request must not leave the notice above the
-    // remaining rows or the empty list.
-    if (rejectedRequest === undefined) return undefined;
+    if (rejectedRequest === undefined) {
+      // A refresh can remove the rejected request from the filtered list.
+      // Keep the rejection at the row's former position so the owner can
+      // distinguish a failed cancellation from success.
+      return rejectionFilterUnchanged && usableQueryData(list) !== undefined
+        ? t("requests.cancellationRejected")
+        : undefined;
+    }
     return rejectedRequest.state === RequestState.QUEUED &&
       rejectedRequest.startAttempts > cancellationRejection.startAttempts
       ? t("requests.cancellationAttemptChanged")
       : t("requests.cancellationRejected");
   })();
+  const cancellationNoticeIndex = (() => {
+    if (
+      cancellationRejection === undefined ||
+      cancellationNoticeText === undefined
+    ) {
+      return undefined;
+    }
+    if (rejectedRequest !== undefined) {
+      const index = orderedRequests.findIndex(
+        (r) => r.requestId === cancellationRejection.requestId,
+      );
+      return index === -1 ? orderedRequests.length : index + 1;
+    }
+    return Math.min(cancellationRejection.index, orderedRequests.length);
+  })();
+  const cancellationNotice =
+    cancellationNoticeText === undefined ? null : (
+      <div
+        ref={cancellationNoticeRef}
+        className="notice"
+        role="alert"
+        tabIndex={-1}
+        onFocus={(event) =>
+          event.currentTarget.scrollIntoView?.({ block: "nearest" })
+        }
+      >
+        <p>{cancellationNoticeText}</p>
+      </div>
+    );
 
   return (
     <>
@@ -471,31 +529,29 @@ export function RequestsPage() {
           </Button>
         ) : null}
       </div>
-      {cancellationNotice !== undefined ? (
-        <div className="notice" role="alert">
-          <p>{cancellationNotice}</p>
-        </div>
-      ) : null}
       <RunnerProfileNotice query={profiles} />
       <QueryBoundary query={list} loading={t("requests.loading")}>
         {() => {
-          return requests.size === 0 ? (
-            <SetupEmpty
-              organizationId={organizationId}
-              title={t("requests.empty.title")}
-            >
-              {t("requests.empty.description")}
-            </SetupEmpty>
+          return orderedRequests.length === 0 ? (
+            <>
+              {cancellationNotice}
+              <SetupEmpty
+                organizationId={organizationId}
+                title={t("requests.empty.title")}
+              >
+                {t("requests.empty.description")}
+              </SetupEmpty>
+            </>
           ) : mobileCards ? (
             <ul className="data-card-list" aria-label={t("requests.title")}>
-              {Array.from(requests.values(), (r) => {
+              {orderedRequests.flatMap((r, index) => {
                 const wait = queueWaitMs(r, now);
                 const ended = TERMINAL_REQUEST_STATES.has(r.state);
                 const canCancel =
                   admin &&
                   r.state === RequestState.QUEUED &&
                   !isCancellationRejected(r);
-                return (
+                const card = (
                   <li key={r.requestId} className="data-card">
                     <div className="data-card-head">
                       <span className="data-card-title">
@@ -563,7 +619,27 @@ export function RequestsPage() {
                     ) : null}
                   </li>
                 );
+                return index === cancellationNoticeIndex
+                  ? [
+                      <li
+                        key="cancellation-rejection"
+                        className="data-card-list-notice"
+                      >
+                        {cancellationNotice}
+                      </li>,
+                      card,
+                    ]
+                  : [card];
               })}
+              {cancellationNoticeIndex === orderedRequests.length &&
+              cancellationNotice !== null ? (
+                <li
+                  key="cancellation-rejection"
+                  className="data-card-list-notice"
+                >
+                  {cancellationNotice}
+                </li>
+              ) : null}
             </ul>
           ) : (
             <div
@@ -590,9 +666,9 @@ export function RequestsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {Array.from(requests.values(), (r) => {
+                  {orderedRequests.flatMap((r, index) => {
                     const wait = queueWaitMs(r, now);
-                    return (
+                    const row = (
                       <tr key={r.requestId}>
                         <td>
                           <ShortId id={r.requestId} />
@@ -640,7 +716,23 @@ export function RequestsPage() {
                         ) : null}
                       </tr>
                     );
+                    return index === cancellationNoticeIndex
+                      ? [
+                          <tr key="cancellation-rejection">
+                            <td colSpan={admin ? 10 : 9}>
+                              {cancellationNotice}
+                            </td>
+                          </tr>,
+                          row,
+                        ]
+                      : [row];
                   })}
+                  {cancellationNoticeIndex === orderedRequests.length &&
+                  cancellationNotice !== null ? (
+                    <tr key="cancellation-rejection">
+                      <td colSpan={admin ? 10 : 9}>{cancellationNotice}</td>
+                    </tr>
+                  ) : null}
                 </tbody>
               </table>
             </div>
@@ -669,6 +761,9 @@ export function RequestsPage() {
         }
         confirmLabel={t("requests.cancelDialog.confirm")}
         finalFocus={() => {
+          if (cancellationNoticeRef.current !== null) {
+            return cancellationNoticeRef.current;
+          }
           const requestId = cancelFocusRequestId.current;
           return requestId === undefined
             ? undefined
@@ -722,7 +817,12 @@ export function RequestsPage() {
                 ),
             );
             if (opening.isCurrent()) {
-              setCancellationRejection({ requestId, startAttempts });
+              setCancellationRejection({
+                requestId,
+                startAttempts,
+                filterKey: cancelRejectionAnchor.current.filterKey,
+                index: cancelRejectionAnchor.current.index,
+              });
               setCanceling(undefined);
             }
             await invalidateServices(

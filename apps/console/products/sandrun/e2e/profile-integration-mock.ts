@@ -92,7 +92,10 @@ import {
 } from "./ownsand-removal-fixture.ts";
 import {
   REQUEST_CANCELLATION_FIXTURE,
+  REQUEST_CANCELLATION_LONG_LIST_FIXTURE,
+  type RequestCancellationLongListFixture,
   requestCancellationFixture,
+  requestCancellationLongListFixture,
 } from "./request-cancellation-fixture.ts";
 import {
   AUDIT_DELEGATED_FIXTURE,
@@ -192,6 +195,7 @@ declare global {
       ReturnType<typeof requestCancellationFixture>,
       "transport"
     >;
+    sandrunRequestCancellationLongListFixture?: RequestCancellationLongListFixture;
     sandrunOwnSandCapacityFixture?: Omit<
       ReturnType<typeof ownSandCapacityFixture>,
       "transport"
@@ -488,6 +492,17 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
       options,
     );
     window.sandrunRequestCancellationFixture = fixture;
+    return transport;
+  }
+
+  if (
+    sessionStorage.getItem(REQUEST_CANCELLATION_LONG_LIST_FIXTURE) === "enabled"
+  ) {
+    const { transport, ...fixture } = requestCancellationLongListFixture(
+      createSettingsMock,
+      options,
+    );
+    window.sandrunRequestCancellationLongListFixture = fixture;
     return transport;
   }
 
