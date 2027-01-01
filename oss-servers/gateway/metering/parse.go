@@ -52,8 +52,13 @@ func usageFields(root object) object {
 }
 
 // Parse reads a native usage summary, including the final summary in a
-// Responses stream. It deliberately never infers usage from response text.
+// Responses stream and the final cumulative summary in a Gemini stream JSON
+// array. It deliberately never infers usage from response text.
 func Parse(body []byte) (Usage, bool) {
+	body = bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(body), []byte("data:")))
+	if len(body) > 0 && body[0] == '[' {
+		return parseGeminiStream(body)
+	}
 	root := usageObject(body)
 	// Anthropic starts with provisional counts. Only a merged summary
 	// can account for subsequent cumulative output deltas.
@@ -71,6 +76,52 @@ func Parse(body []byte) (Usage, bool) {
 		return Usage{}, false
 	}
 	return parseUsage(data, false)
+}
+
+// parseGeminiStream reads the final usage summary of a stream that Google
+// returns as one JSON array. The stream is complete only when its last element
+// carries a finish or block reason and no element is an error.
+func parseGeminiStream(body []byte) (Usage, bool) {
+	var events []object
+	if json.Unmarshal(body, &events) != nil || len(events) == 0 {
+		return Usage{}, false
+	}
+	for _, event := range events {
+		if raw := event["error"]; raw != nil && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return Usage{}, false
+		}
+	}
+	if !geminiStreamComplete(events[len(events)-1]) {
+		return Usage{}, false
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i]["usageMetadata"] == nil && events[i]["usage"] == nil {
+			continue
+		}
+		return parseUsage(usageFields(events[i]), false)
+	}
+	return Usage{}, false
+}
+
+func geminiStreamComplete(event object) bool {
+	var feedback struct {
+		BlockReason string `json:"blockReason"`
+	}
+	if json.Unmarshal(event["promptFeedback"], &feedback) == nil && feedback.BlockReason != "" {
+		return true
+	}
+	var candidates []struct {
+		FinishReason string `json:"finishReason"`
+	}
+	if json.Unmarshal(event["candidates"], &candidates) != nil || len(candidates) == 0 {
+		return false
+	}
+	for _, candidate := range candidates {
+		if candidate.FinishReason == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func parseUsage(data object, backgroundResponse bool) (Usage, bool) {

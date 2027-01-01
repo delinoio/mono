@@ -534,6 +534,93 @@ func TestSettlementStreamWithoutUsage(t *testing.T) {
 	}
 }
 
+// A Gemini stream arrives as server-sent events or as one JSON array. The
+// array form is complete only when its last element has a finish or block
+// reason and no element is an error. Missing or unreadable usage on a priced
+// stream keeps the reservation.
+func TestSettlementGeminiStreamArray(t *testing.T) {
+	t.Parallel()
+	const path = "/v1beta/models/alias:streamGenerateContent"
+	jsonHeader := http.Header{"Content-Type": {"application/json"}}
+	for _, test := range []struct {
+		name          string
+		result        native.Result
+		free          bool
+		held          bool
+		input, output int64
+		used          int64
+	}{
+		{
+			name: "reported",
+			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(
+				`[{"candidates":[{"content":{"parts":[{"text":"Hel"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2}},{"candidates":[{"content":{"parts":[{"text":"lo"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20}}]`)},
+			input: 10, output: 20, used: 50,
+		},
+		{
+			name: "blocked",
+			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(
+				`[{"promptFeedback":{"blockReason":"SAFETY"},"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":0}}]`)},
+			input: 10, output: 0, used: 10,
+		},
+		{
+			name:   "missing usage",
+			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(`[{"candidates":[{"finishReason":"STOP"}]}]`)},
+			held:   true,
+		},
+		{
+			name: "missing finish reason",
+			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(
+				`[{"candidates":[{"content":{"parts":[{"text":"hi"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20}}]`)},
+			held: true,
+		},
+		{
+			name: "error element",
+			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(
+				`[{"error":{"code":500,"message":"fail"}},{"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20}}]`)},
+			held: true,
+		},
+		{
+			name:   "free",
+			result: native.Result{Status: 200, Header: jsonHeader, Body: []byte(`[{"candidates":[{"finishReason":"STOP"}]}]`)},
+			free:   true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newSettlement(t)
+			f.retention.Path = path
+			f.retention.Idempotency = ""
+			f.s.Privacy = privacy.State{}
+			if test.free {
+				f.p = metering.Price{Free: true}
+			}
+			if err := f.finish(test.result); err != nil {
+				t.Fatal(err)
+			}
+			tr := f.s.Requests["request"]
+			a := f.s.Ledger.Accounts["ws"]
+			if tr.Status != "completed" || tr.Unsettled != test.held || a.Running != 0 || a.Used != test.used {
+				t.Fatal(tr, a)
+			}
+			rec := f.s.Usage.Records["ws"]["request"]
+			if test.held {
+				if rec.Basis != metering.Unknown || rec.MicroUSD != 0 || a.Reserved != 5 || a.PendingTokens != 3 || len(f.s.Hybrid.Windows) != 0 {
+					t.Fatal(rec, a)
+				}
+				return
+			}
+			if test.free {
+				if rec.Basis != metering.Free || a.Reserved != 0 {
+					t.Fatal(rec, a)
+				}
+				return
+			}
+			if rec.Basis != metering.RateCard || rec.Estimated || rec.Usage.Input != test.input || rec.Usage.Output != test.output || rec.MicroUSD != test.used || a.Reserved != 0 {
+				t.Fatal(rec, a)
+			}
+		})
+	}
+}
+
 func TestRealtimeSettlement(t *testing.T) {
 	t.Parallel()
 	closed := native.Result{Status: http.StatusSwitchingProtocols, Committed: true}

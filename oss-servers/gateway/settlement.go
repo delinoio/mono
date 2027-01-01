@@ -151,8 +151,10 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 			// to verify.
 			// The relay does not extract usage from Realtime frames. A
 			// batch response without an ID also leaves its charge unknown.
+			// A Gemini stream is complete without usage in either wire form,
+			// as server-sent events or as one JSON array.
 			realtime := retention.Path == "/v1/realtime" && result.Status == http.StatusSwitchingProtocols
-			if !uncertain && !price.Free && (realtime || eventStream(result.Header) || resource.CreatesBatch()) {
+			if !uncertain && !price.Free && (realtime || eventStream(result.Header) || resource.CreatesBatch() || geminiStream(retention.Path)) {
 				u.Incomplete = true
 				slog.Warn("usage missing from completed response", "request_id", id, "provider", c.Provider, "model", c.Model)
 			}
@@ -263,6 +265,13 @@ func attributionOf(tags map[string]string, price metering.Price) attribution {
 // events, whatever the request asked for.
 func eventStream(header http.Header) bool {
 	return strings.HasPrefix(strings.ToLower(header.Get("Content-Type")), "text/event-stream")
+}
+
+// geminiStream reports whether the request asked for a Gemini streaming
+// response, which the provider can answer as server-sent events or as one
+// JSON array.
+func geminiStream(path string) bool {
+	return strings.HasSuffix(path, ":streamGenerateContent")
 }
 
 func finishRetention(s *state, t *trace, r privacy.Request, result native.Result, resource resources.Request, failed, uncertain bool, now time.Time) error {

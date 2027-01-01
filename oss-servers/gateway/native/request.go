@@ -153,16 +153,58 @@ func (q *Request) classify() bool {
 	return false
 }
 
+// parseQuery parses a raw query like url.ParseQuery, but keeps a semicolon
+// inside a value. Google REST clients send system parameters such as
+// $alt=json;enum-encoding=int, which url.ParseQuery refuses as a separator.
+func parseQuery(raw string) (url.Values, error) {
+	values := url.Values{}
+	for raw != "" {
+		var pair string
+		pair, raw, _ = strings.Cut(raw, "&")
+		if pair == "" {
+			continue
+		}
+		key, value, _ := strings.Cut(pair, "=")
+		decodedKey, err := url.QueryUnescape(key)
+		if err != nil {
+			return nil, err
+		}
+		decodedValue, err := url.QueryUnescape(value)
+		if err != nil {
+			return nil, err
+		}
+		values.Add(decodedKey, decodedValue)
+	}
+	return values, nil
+}
+
+// geminiAlt reports whether an alt or $alt value selects a Gemini response
+// form that the gateway can meter and filter. Google REST clients also send
+// json;enum-encoding=int.
+func geminiAlt(value string) bool {
+	switch value {
+	case "json", "json;enum-encoding=int", "sse":
+		return true
+	}
+	return false
+}
+
 func Parse(r *http.Request, body []byte) (Request, error) {
 	q := Request{Method: r.Method, Path: r.URL.Path, Body: body, ContentType: r.Header.Get("Content-Type")}
-	values, err := url.ParseQuery(r.URL.RawQuery)
+	values, err := parseQuery(r.URL.RawQuery)
 	if err != nil || !q.classify() || r.Header.Get("Content-Encoding") != "" {
 		return Request{}, ErrInvalid
 	}
 	values.Del("key")
 	for name, v := range values {
 		switch name {
-		case "model", "alt", "prettyPrint", "after", "before", "limit", "order", "purpose", "starting_after", "stream", "include[]", "include", "variant", "index", "$alt", "output":
+		case "alt", "$alt":
+			// Gemini can return only JSON or SSE. Its proto and media forms
+			// cannot be metered or filtered.
+			if gemini.MatchString(q.Path) && !geminiAlt(v[0]) {
+				return Request{}, ErrInvalid
+			}
+		case "model", "prettyPrint", "after", "before", "limit", "order", "purpose", "starting_after", "stream", "include[]", "include", "variant", "index", "output":
 		case "beta":
 			// Anthropic SDKs mark beta calls of the Messages API with this
 			// parameter. Claude Code sends it on every call.
