@@ -499,12 +499,13 @@ func (m *Manager) WithRunning(id string, fn func()) bool {
 	return true
 }
 
-// Guest returns the guest helper client of a sandbox with a VM.
+// Guest returns the guest helper client of a sandbox with a VM unless the
+// sandbox is ending. An exec saved during deletion must not start there.
 func (m *Manager) Guest(id string) (*guestclient.Client, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	sb, ok := m.sandboxes[id]
-	if !ok || sb.guest == nil {
+	if !ok || sb.guest == nil || sb.ending || sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_DELETING {
 		return nil, false
 	}
 	return sb.guest, true

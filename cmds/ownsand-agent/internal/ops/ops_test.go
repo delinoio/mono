@@ -753,11 +753,7 @@ func TestFenceForRemovalStopsExecRecordWrites(t *testing.T) {
 		once.Do(func() { close(entered) })
 		<-release
 	})
-	// Open the gate on every exit after the hook is installed. Sweep holds the
-	// dispatcher lock across the blocked save, so an early t.Fatal would
-	// otherwise make the dispatcher Close in newEnv's cleanup wait forever.
-	// Cleanups run last in, first out, so this runs before that Close. The
-	// normal release below calls it too; the Once makes the second call a no-op.
+	// Release the blocked save on every exit so the sweep and fence can finish.
 	var releaseOnce sync.Once
 	releaseGate := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(releaseGate)
@@ -1190,14 +1186,30 @@ func (a *admittedSandboxes) WithRunning(id string, fn func()) bool {
 	return ok
 }
 
+type beforeGuestStartSandboxes struct {
+	*sandboxes.Manager
+	beforeStart func()
+}
+
+func (s *beforeGuestStartSandboxes) Touch(id string) {
+	s.beforeStart()
+	s.Manager.Touch(id)
+}
+
 func TestAttachPausedBeforeGuestStart(t *testing.T) {
 	t.Parallel()
-	var gate *admittedSandboxes
+	starting, resume := make(chan struct{}), make(chan struct{})
+	var beforeStart, releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(resume) }) }
 	e := newEnvWith(t, envOptions{wrap: func(m *sandboxes.Manager) ops.Sandboxes {
-		gate = newAdmittedSandboxes(m)
-		return gate
+		return &beforeGuestStartSandboxes{Manager: m, beforeStart: func() {
+			beforeStart.Do(func() {
+				close(starting)
+				<-resume
+			})
+		}}
 	}})
-	t.Cleanup(gate.Release)
+	t.Cleanup(release)
 	marker := filepath.Join(t.TempDir(), "starts")
 	req := e.execReq("/bin/sh", "-c", `printf x >> "$1" || exit 1; printf 0123456789`, "exec", marker)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -1210,7 +1222,7 @@ func TestAttachPausedBeforeGuestStart(t *testing.T) {
 		}, original)
 	}()
 	select {
-	case <-gate.admitted:
+	case <-starting:
 	case <-ctx.Done():
 		t.Fatal("exec was not admitted")
 	}
@@ -1253,7 +1265,7 @@ func TestAttachPausedBeforeGuestStart(t *testing.T) {
 	if _, err := e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: e.sandbox}); err != nil {
 		t.Fatal(err)
 	}
-	gate.Release()
+	release()
 	select {
 	case out := <-handled:
 		if !out.Finished || out.Error != nil || last(original.frames).GetExecEvent().GetExited() == nil {

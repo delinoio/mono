@@ -219,25 +219,24 @@ func (h *handler) exec(ctx context.Context, req *ownsandv1.ExecRequest) (Outcome
 	if admitErr != nil {
 		return Outcome{}, admitErr
 	}
-	if existing {
-		// A retry of the same request attaches from offset 0.
-		h.accepted()
-		return h.streamExec(ctx, op, 0, 0, false)
+	if !existing {
+		// admitExec counted this worker under d.mu before Close could wait.
+		go d.startExec(op, req)
 	}
-	d.logger.Info("exec accepted", "exec_id", req.GetExecId(), "sandbox_id", req.GetSandboxId())
-	d.sb.Touch(req.GetSandboxId())
-	// admitExec already counted this worker in d.wg under d.mu, so Close
-	// cannot return before the goroutine below has started and finished.
-	go func() {
-		defer d.wg.Done()
-		// Release the child context from d.ctx once forwarding is over (final
-		// event, guest error final or d.ctx end). The kept result in op.log
-		// stays available until expiry or eviction at capacity.
-		defer op.cancel()
-		d.forwardExec(op.ctx, op, req)
-	}()
-	h.accepted()
-	return h.streamExec(ctx, op, 0, 0, false)
+	// A retry waits for the same save and attaches from offset zero.
+	return h.streamAdmittedExec(ctx, op, 0, 0, false)
+}
+
+func (d *Dispatcher) startExec(op *execOp, req *ownsandv1.ExecRequest) {
+	defer d.wg.Done()
+	// The retained result is independent of the forwarding context.
+	defer op.cancel()
+	if err := d.persistAdmission(op); err != nil {
+		return
+	}
+	d.logger.Info("exec accepted", "exec_id", req.GetExecId(), "sandbox_id", op.sandboxID)
+	d.sb.Touch(op.sandboxID)
+	d.forwardExec(op.ctx, op, req)
 }
 
 // admitExec registers a new exec or finds the record of a retry. It runs
@@ -269,29 +268,34 @@ func (h *handler) admitExec(req *ownsandv1.ExecRequest, digest []byte) (op *exec
 	if d.closed {
 		return nil, false, fail(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "agent is shutting down")
 	}
+	if d.persistFenced {
+		return nil, false, fail(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "agent could not record the exec")
+	}
 	sandboxID := req.GetSandboxId()
 	held := 0
-	var oldestID string
+	var oldest *execOp
 	var oldestEnd time.Time
-	for id, op := range d.execs {
-		if op.sandboxID != sandboxID {
+	for _, op := range d.execs {
+		if op.sandboxID != sandboxID || !op.evictionAt.IsZero() {
 			continue
 		}
 		held++
-		if end := op.log.EndTime(); !end.IsZero() && (oldestID == "" || end.Before(oldestEnd)) {
-			oldestID, oldestEnd = id, end
+		if op.pendingSave() {
+			continue
+		}
+		if end := op.log.EndTime(); !end.IsZero() && (oldest == nil || end.Before(oldestEnd)) {
+			oldest, oldestEnd = op, end
 		}
 	}
 	var evicted *execOp
-	var evictedAt time.Time
 	if held >= d.maxHeldExecs {
 		now := d.now()
-		if oldestID == "" {
+		if oldest == nil {
 			d.logCapacityRejectionLocked(d.execRejections, sandboxID, now, d.maxHeldExecs, "exec rejected at sandbox capacity")
 			return nil, false, fail(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "agent exec capacity for this sandbox reached")
 		}
-		evicted, evictedAt = d.execs[oldestID], now
-		d.forgetExecLocked(oldestID, evicted, evictedAt)
+		evicted = oldest
+		evicted.evictionAt = now
 	}
 
 	execCtx, cancel := context.WithCancel(d.ctx)
@@ -302,24 +306,10 @@ func (h *handler) admitExec(req *ownsandv1.ExecRequest, digest []byte) (op *exec
 		log:       execlog.New(req.GetExecId(), execlog.KeptOutputBytes),
 		ctx:       execCtx,
 		cancel:    cancel,
+		saved:     make(chan struct{}),
+		evicts:    evicted,
 	}
 	d.execs[req.GetExecId()] = op
-	if err := d.persistLocked(); err != nil {
-		// The at-most-once rule needs the record on disk before the
-		// command runs.
-		delete(d.execs, req.GetExecId())
-		if evicted != nil {
-			d.execs[oldestID] = evicted
-			delete(d.lost, oldestID)
-		}
-		cancel()
-		d.logger.Error("persist exec record failed", "exec_id", req.GetExecId(), "error", err)
-		return nil, false, fail(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "agent could not record the exec")
-	}
-	if evicted != nil {
-		d.ended[oldestID] = evictedAt
-		d.logger.Debug("evicted ended exec at sandbox capacity", "sandbox_id", sandboxID, "exec_id", oldestID)
-	}
 	d.wg.Add(1)
 	return op, false, nil
 }
@@ -337,8 +327,7 @@ func (h *handler) attach(ctx context.Context, req *ownsandv1.AttachExecRequest) 
 	}, req.GetExecId()); err != nil {
 		return Outcome{}, err
 	}
-	state, err := h.checkState(true)
-	if err != nil {
+	if _, err := h.checkState(true); err != nil {
 		return Outcome{}, err
 	}
 	d := h.d
@@ -355,8 +344,27 @@ func (h *handler) attach(ctx context.Context, req *ownsandv1.AttachExecRequest) 
 	if err := h.checkGrantDigest(op.digest); err != nil {
 		return Outcome{}, err
 	}
+	return h.streamAdmittedExec(ctx, op, req.GetStdoutOffset(), req.GetStderrOffset(), true)
+}
+
+func (h *handler) streamAdmittedExec(ctx context.Context, op *execOp, stdoutOff, stderrOff int64, attach bool) (Outcome, error) {
+	select {
+	case <-ctx.Done():
+		return Outcome{}, nil
+	case <-op.saved:
+		if op.saveErr != nil {
+			return Outcome{}, op.saveErr
+		}
+	}
+	paused := false
+	if attach {
+		// A pending save can span a pause or resume. Choose the replay mode
+		// when the attach is ready to stream.
+		state, _ := h.d.sb.State(op.sandboxID)
+		paused = state == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+	}
 	h.accepted()
-	return h.streamExec(ctx, op, req.GetStdoutOffset(), req.GetStderrOffset(), state == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	return h.streamExec(ctx, op, stdoutOff, stderrOff, paused)
 }
 
 // streamExec sends the event sequence of op from the offsets. On a paused

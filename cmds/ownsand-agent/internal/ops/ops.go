@@ -59,7 +59,8 @@ const KeepaliveInterval = 30 * time.Second
 type Sandboxes interface {
 	// State returns the current state of a sandbox known to the agent.
 	State(sandboxID string) (ownsandv1.SandboxState, bool)
-	// Guest returns the guest helper client of a running or paused sandbox.
+	// Guest returns the guest helper client of a running or paused sandbox
+	// that is not ending.
 	Guest(sandboxID string) (*guestclient.Client, bool)
 	// Touch records sandbox activity, which restarts the idle clock.
 	Touch(sandboxID string)
@@ -69,9 +70,9 @@ type Sandboxes interface {
 	// WithRunning calls fn only when the sandbox is RUNNING, has a VM, and
 	// is not ending. It reports whether it called fn. The sandbox cannot
 	// start to end until fn returns, so an end that starts later sees what fn
-	// registered with the dispatcher. fn runs with the sandbox state locked:
-	// it may take dispatcher locks, because the sandbox manager already calls
-	// the dispatcher with that lock held, but it must not call the Sandboxes.
+	// registered with the dispatcher. fn runs with the sandbox state locked.
+	// It may take the dispatcher's state lock, which the manager already
+	// takes in that order. It must not call Sandboxes or save exec records.
 	WithRunning(sandboxID string, fn func()) bool
 }
 
@@ -120,6 +121,14 @@ type execOp struct {
 	digest    []byte
 	idTime    time.Time
 	log       *execlog.Log
+	// The save result is published by closing saved. Until then the exec
+	// reserves a slot and can be ended, but it cannot reach the guest.
+	saved   chan struct{}
+	saveErr error
+	// Under d.mu, evictionAt reserves an ended exec for eviction by a pending
+	// admission. Keep the old result available until the replacement is saved.
+	evictionAt time.Time
+	evicts     *execOp
 	// ctx bounds the guest forwarding; cancel ends it. The forwarding
 	// goroutine cancels it when forwardExec returns; the kept result in log
 	// is independent of it.
@@ -171,7 +180,10 @@ type Dispatcher struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	mu sync.Mutex
+	// Lock order: persistMu may take mu, and the sandbox manager may take
+	// mu. Neither mu nor the manager lock may be held when taking persistMu.
+	persistMu sync.Mutex
+	mu        sync.Mutex
 	// closed is set by Close; no exec is admitted afterwards. It is
 	// guarded by mu so that it orders admission (and its wg.Add) before or
 	// after Close's wg.Wait.
@@ -187,12 +199,9 @@ type Dispatcher struct {
 	writes map[string]*fileOp
 	// ended remembers ended or expired operation IDs for 30 minutes.
 	ended map[string]time.Time
-	// persistFenced is set by FenceForRemoval: persistLocked then writes
-	// nothing. It is guarded by mu, so a save that already started finishes
-	// before the fence returns.
+	// persistFenced is read under mu and changed with both locks held.
 	persistFenced bool
-	// persistHook, when set by a test, runs in persistLocked after the fence
-	// check and before the records are written.
+	// persistHook runs after taking a snapshot and before writing it.
 	persistHook func()
 }
 
@@ -252,24 +261,31 @@ func New(sb Sandboxes, st *store.Store, opts Options) (*Dispatcher, error) {
 	if len(saved) > 0 {
 		d.logger.Info("loaded exec records of an earlier agent process", "count", len(d.lost))
 	}
-	return d, d.persistLocked()
+	// The dispatcher is still private, so the initial save needs no persistMu.
+	return d, d.saveExecsLocked()
 }
 
-// errPersistFenced is the error of persistLocked while the device removal
-// fences the exec store (see FenceForRemoval).
-var errPersistFenced = errors.New("ops: exec records are fenced for the device removal")
-
 // FenceForRemoval stops every write of the exec records: it waits for a save
-// that is in flight (saves run under d.mu), and every later save does
+// that is in flight (saves run under persistMu), and every later save does
 // nothing. The device removal calls it before it wipes the state directory,
 // because the retention sweep keeps running during the removal and would
 // otherwise re-create execs.json after the wipe. A new exec is refused while
 // the fence is set, because its record must be on disk before the exec runs.
 // ResumeAfterFailedRemoval lifts the fence.
 func (d *Dispatcher) FenceForRemoval() {
+	d.persistMu.Lock()
+	defer d.persistMu.Unlock()
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.persistFenced = true
-	d.mu.Unlock()
+	// Reject admissions the in-flight save did not capture. They must not
+	// wait for a failed removal to lift the fence and then run.
+	err := fail(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "agent could not record the exec")
+	for _, op := range d.execs {
+		if op.pendingSave() {
+			d.finishExecSaveLocked(op, err)
+		}
+	}
 }
 
 // ResumeAfterFailedRemoval lifts the fence of FenceForRemoval after a
@@ -277,35 +293,106 @@ func (d *Dispatcher) FenceForRemoval() {
 // changes that the fenced sweeps made in memory, so that the records on disk
 // do not stay behind until the next change.
 func (d *Dispatcher) ResumeAfterFailedRemoval() {
+	d.persistMu.Lock()
+	defer d.persistMu.Unlock()
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if !d.persistFenced {
+	fenced := d.persistFenced
+	d.persistFenced = false
+	d.mu.Unlock()
+	if !fenced {
 		return
 	}
-	d.persistFenced = false
-	if err := d.persistLocked(); err != nil {
+	if err := d.saveExecsLocked(); err != nil {
 		d.logger.Warn("persist exec records after a failed removal failed", "error", err)
 	}
 }
 
-// persistLocked writes the exec records. The caller holds d.mu or has
-// exclusive access. It returns errPersistFenced and writes nothing while the
-// device removal fences the exec store.
-func (d *Dispatcher) persistLocked() error {
+func (op *execOp) pendingSave() bool {
+	select {
+	case <-op.saved:
+		return false
+	default:
+		return true
+	}
+}
+
+func (d *Dispatcher) persistAdmission(op *execOp) error {
+	if !op.pendingSave() {
+		return op.saveErr
+	}
+	d.persistMu.Lock()
+	defer d.persistMu.Unlock()
+	// Another writer may already have saved this admission in its batch.
+	if op.pendingSave() {
+		if err := d.saveExecsLocked(); err != nil {
+			d.logger.Error("persist exec records failed", "exec_id", op.log.ExecID(), "sandbox_id", op.sandboxID, "error", err)
+		}
+	}
+	return op.saveErr
+}
+
+// saveExecsLocked saves a snapshot under persistMu, with mu released during
+// the write. Admissions after the snapshot belong to the next save.
+func (d *Dispatcher) saveExecsLocked() error {
+	d.mu.Lock()
 	if d.persistFenced {
-		return errPersistFenced
+		d.mu.Unlock()
+		return nil
 	}
-	if d.persistHook != nil {
-		d.persistHook()
-	}
+	hook := d.persistHook
 	records := make([]persistedExec, 0, len(d.execs)+len(d.lost))
-	for id, e := range d.execs {
-		records = append(records, persistedExec{ExecID: id, SandboxID: e.sandboxID, Digest: e.digest, IDTime: e.idTime})
+	var pending []*execOp
+	for id, op := range d.execs {
+		if op.pendingSave() {
+			pending = append(pending, op)
+		}
+		if !op.evictionAt.IsZero() && op.evictionAt.Sub(op.idTime) >= persistedExecRetention {
+			continue
+		}
+		records = append(records, persistedExec{ExecID: id, SandboxID: op.sandboxID, Digest: op.digest, IDTime: op.idTime})
 	}
 	for _, p := range d.lost {
 		records = append(records, p)
 	}
-	return d.st.SaveExecs(records)
+	d.mu.Unlock()
+
+	if hook != nil {
+		hook()
+	}
+	err := d.st.SaveExecs(records)
+	if len(pending) != 0 {
+		var admissionErr error
+		if err != nil {
+			admissionErr = fail(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "agent could not record the exec")
+		}
+		d.mu.Lock()
+		for _, op := range pending {
+			d.finishExecSaveLocked(op, admissionErr)
+		}
+		d.mu.Unlock()
+	}
+	return err
+}
+
+// finishExecSaveLocked commits or releases the reserved eviction and
+// publishes the save result to every waiter. The caller holds mu.
+func (d *Dispatcher) finishExecSaveLocked(op *execOp, err error) {
+	if err != nil {
+		delete(d.execs, op.log.ExecID())
+		op.cancel()
+	}
+	if evicted := op.evicts; evicted != nil {
+		if err == nil {
+			id := evicted.log.ExecID()
+			d.forgetExecLocked(id, evicted, evicted.evictionAt)
+			d.ended[id] = evicted.evictionAt
+			d.logger.Debug("evicted ended exec at sandbox capacity", "sandbox_id", op.sandboxID, "exec_id", id)
+		}
+		evicted.evictionAt = time.Time{}
+		op.evicts = nil
+	}
+	op.saveErr = err
+	close(op.saved)
 }
 
 // Close refuses new execs, stops the guest forwarding of every exec and
@@ -339,7 +426,7 @@ func (d *Dispatcher) ExecEnded(execID string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if e, ok := d.execs[execID]; ok {
-		return e.log.Final() != nil
+		return !e.pendingSave() && e.log.Final() != nil
 	}
 	if _, ok := d.lost[execID]; ok {
 		return true
@@ -370,11 +457,15 @@ func (d *Dispatcher) SandboxEnded(sandboxID string, reason ownsandv1.SandboxEndR
 // Sweep forgets execs 10 minutes after they ended, file operations 15
 // minutes after their last use and ended IDs after 30 minutes.
 func (d *Dispatcher) Sweep() {
+	d.persistMu.Lock()
+	defer d.persistMu.Unlock()
 	now := d.now()
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	changed := false
 	for id, e := range d.execs {
+		if e.pendingSave() || !e.evictionAt.IsZero() {
+			continue
+		}
 		if end := e.log.EndTime(); !end.IsZero() && now.Sub(end) >= execlog.Retention {
 			d.forgetExecLocked(id, e, now)
 			d.ended[id] = now
@@ -399,11 +490,12 @@ func (d *Dispatcher) Sweep() {
 			delete(d.ended, id)
 		}
 	}
+	d.mu.Unlock()
 	if changed {
 		// A fenced save is not a failure: the device removal deletes the
 		// records, and a failed removal saves them again when it lifts the
 		// fence.
-		if err := d.persistLocked(); err != nil && !errors.Is(err, errPersistFenced) {
+		if err := d.saveExecsLocked(); err != nil {
 			d.logger.Warn("persist exec records failed", "error", err)
 		}
 	}
