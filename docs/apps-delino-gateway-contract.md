@@ -181,7 +181,7 @@ The self-hosted build sets no host. Its pages and same-origin requests stay as t
 
 ## Localization
 
-The console follows the [localization contract](repository-localization-contract.md#react-apps) for the languages, the selection and the translation workflow. The language menu is in the top bar, also on the sign-in card. It lists each language by its native name. If a catalog cannot load, the current language stays and the menu names the language that failed. A message that is already on the screen, such as the reason of a failed request, stays in its language until the next action.
+The console follows the [localization contract](repository-localization-contract.md#react-apps) for the languages, the selection and the translation workflow. The language menu is in the top bar, also on the sign-in card. It lists each language by its native name. If a catalog cannot load, the current language stays and the menu names the language that failed. A message that is already on the screen, such as the reason of a failed request, may stay in its language until the next action. Price review notices and provider preset search errors follow the selected language.
 
 Keep every user-visible text of the console in the source catalog `i18n/messages/en.json`, not in components. `src/i18n.ts` returns the texts. Page names in routes, `Page` values, action names, field names, permissions, roles and values from the gateway are identifiers. They stay in English. Text that the gateway returns is shown as received. Format numbers, dates and amounts with `Intl` for the selected language. Amounts stay in US dollars.
 
