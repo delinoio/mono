@@ -376,7 +376,11 @@ export function AccountsPage({
     failed: boolean;
   }>();
   const [editing, setEditing] = useState(false);
-  const [editError, setEditError] = useState("");
+  // `pool` is set only for the missing-pool notice, which a refresh can clear.
+  const [editError, setEditError] = useState<{
+    message: string;
+    pool?: string;
+  }>();
   // The dialog always submits to the workspace on the screen. A late answer
   // must not open the pool of a workspace that the person has left, or replace
   // a form that opened in the meantime.
@@ -408,9 +412,18 @@ export function AccountsPage({
     void execute(session, "pool.list", {}, signal).then(
       (result) => {
         if (signal.aborted) return;
-        setPoolList({
-          rows: asArray<Pool>(result.data),
-          failed: false,
+        const rows = asArray<Pool>(result.data);
+        setPoolList({ rows, failed: false });
+        // A refresh that lists the pool again makes the missing-pool notice
+        // stale, because Edit pool can open the pool now.
+        setEditError((current) => {
+          if (!current?.pool) return current;
+          const { pool } = current;
+          return rows.some(
+            (item) => item.Name === pool && item.Owner === directory.Actor,
+          )
+            ? undefined
+            : current;
         });
       },
       () => {
@@ -487,7 +500,7 @@ export function AccountsPage({
   async function edit(name: string) {
     const { signal } = (pendingEdit.current = new AbortController());
     setEditing(true);
-    setEditError("");
+    setEditError(undefined);
     try {
       const result = await execute(session, "pool.list", {}, signal);
       if (signal.aborted) return;
@@ -503,9 +516,13 @@ export function AccountsPage({
             Names: JSON.stringify(own.map((account) => account.Key)),
           },
         });
-      else setEditError(t("accounts.thisPoolNoLongerExists"));
+      else
+        setEditError({
+          message: t("accounts.thisPoolNoLongerExists"),
+          pool: name,
+        });
     } catch (error) {
-      if (!signal.aborted) setEditError(friendly(error));
+      if (!signal.aborted) setEditError({ message: friendly(error) });
     } finally {
       setEditing(false);
     }
@@ -559,7 +576,7 @@ export function AccountsPage({
 
       {editError && (
         <p className="notice" role="alert">
-          {editError}
+          {editError.message}
         </p>
       )}
       {(poolList?.failed || services?.failed) && (
