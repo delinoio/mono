@@ -108,5 +108,7 @@
   "resolveAgentShape": "智能体结果只能包含 sessionId 和 text。",
   "resolveAgentSessionId": "智能体结果要求 sessionId 为空。",
   "resolveAgentText": "智能体结果要求 text 非空。",
+  "resolveNewAttempt": "有新的尝试。提交此结果前，请查看尝试 {attempt}。",
+  "resolveReviewAttempt": "我已查看尝试 {attempt}",
   "close": "关闭"
 }

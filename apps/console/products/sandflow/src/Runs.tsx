@@ -1641,9 +1641,22 @@ function resolveProblem(value: string, agent: boolean): ResolveProblem | null {
 }
 
 function Resolve({ step, controls }: { step: Step; controls: Controls }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const errorId = useId();
   const agent = step.kind === Kind.AGENT;
+  // A poll can add a failed attempt while the owner holds a draft. Keep the
+  // draft for copying, but submit it only after the owner reviews the latest
+  // attempt that the result will replace.
+  const attempts = JSON.stringify(
+    step.attempts.map((attempt) => attempt.attemptId),
+  );
+  const [openedAttempts] = useState(attempts);
+  const [reviewedAttempts, setReviewedAttempts] = useState<string | null>(
+    attempts,
+  );
+  const stale = attempts !== reviewedAttempts;
+  const changed = attempts !== openedAttempts;
+  const attemptNumber = step.attempts.length.toLocaleString(lang);
   const [value, setValue] = useState(() =>
     JSON.stringify(
       agent
@@ -1677,10 +1690,28 @@ function Resolve({ step, controls }: { step: Step; controls: Controls }) {
             {t(problem.key, problem.values)}
           </small>
         )}
+        {stale && (
+          <p role="alert">
+            {t("resolveNewAttempt", { attempt: attemptNumber })}
+          </p>
+        )}
+        {changed && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!stale}
+              disabled={controls.pending || controls.stale}
+              onChange={(e) =>
+                setReviewedAttempts(e.target.checked ? attempts : null)
+              }
+            />
+            {t("resolveReviewAttempt", { attempt: attemptNumber })}
+          </label>
+        )}
         <div>
           <Button
             variant={ButtonVariant.Secondary}
-            disabled={controls.pending || controls.stale || !!problem}
+            disabled={controls.pending || controls.stale || !!problem || stale}
             onClick={(e) =>
               controls.send(
                 Action.RESOLVE,

@@ -108,5 +108,7 @@
   "resolveAgentShape": "Un résultat d’agent doit contenir uniquement sessionId et text.",
   "resolveAgentSessionId": "Un résultat d’agent exige un sessionId vide.",
   "resolveAgentText": "Un résultat d’agent exige un text non vide.",
+  "resolveNewAttempt": "Une tentative plus récente est disponible. Vérifiez la tentative {attempt} avant de soumettre ce résultat pour celle-ci.",
+  "resolveReviewAttempt": "J’ai vérifié la tentative {attempt}",
   "close": "Fermer"
 }
