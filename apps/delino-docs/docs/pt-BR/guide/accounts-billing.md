@@ -11,18 +11,18 @@ Você usa uma única conta Delino para todos os serviços hospedados da Delino e
 
 Uma conta de faturamento tem seus próprios membros e funções, independentes dos das organizações. Um membro da equipe só pode ver a conta de faturamento depois que você o convida para ela.
 
-Uma conta de faturamento pode pagar pelo uso de várias organizações. Cada organização vincula os quatro serviços a uma só conta.
+Uma conta de faturamento pode pagar pelo uso de várias organizações. Cada organização vincula o OwnSand, o SandRun, o SandFlow e o Gateway Cloud a uma só conta.
 
 ## O que é cobrado
 
-| Produto                            | Cobrança da Delino                                                                                                                                     |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| OwnSand                            | Tráfego de retransmissão, armazenamento de snapshots exportados e chamadas de API. Consulte [Preços e uso](/pt-BR/guide/accounts-billing/prices).      |
-| SandRun                            | 5 créditos por tarefa de CI iniciada em um executor do SandRun. O uso do OwnSand é cobrado separadamente.                                              |
-| SandCrew e SandFlow                | 1 crédito por comando do SandFlow ou etapa de agente concluídos com sucesso. Também podem ser aplicadas cobranças do OwnSand e do provedor de modelos. |
-| Gateway Cloud                      | 0,1 crédito por [solicitação de modelo](/pt-BR/guide/gateway/cloud) bem-sucedida. Você paga diretamente aos provedores.                                |
-| Histórico de execuções do SandFlow | 30 créditos por GiB por mês pelas execuções bem-sucedidas e canceladas arquivadas no R2.                                                               |
-| Delino Gateway auto-hospedado      | Nenhuma. Não requer uma conta de faturamento.                                                                                                          |
+| Produto                            | Cobrança da Delino                                                                                                                                                                                                                  |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OwnSand                            | Tráfego de retransmissão, armazenamento de snapshots exportados e chamadas de API. Consulte [Preços e uso](/pt-BR/guide/accounts-billing/prices).                                                                                   |
+| SandRun                            | 5 créditos por tarefa de CI iniciada em um executor do SandRun. O uso do OwnSand é cobrado separadamente.                                                                                                                           |
+| SandCrew e SandFlow                | 1 crédito por etapa bem-sucedida do SandFlow de comando, agente, mensagem de acompanhamento, provisionamento de sandbox, execução em sandbox ou snapshot. Também podem ser aplicadas cobranças do OwnSand e do provedor de modelos. |
+| Gateway Cloud                      | 0,1 crédito por [solicitação de modelo](/pt-BR/guide/gateway/cloud) bem-sucedida. Você paga diretamente aos provedores.                                                                                                             |
+| Histórico de execuções do SandFlow | 30 créditos por GiB por mês pelas execuções bem-sucedidas e canceladas arquivadas no R2.                                                                                                                                            |
+| Delino Gateway auto-hospedado      | Nenhuma. Não requer uma conta de faturamento.                                                                                                                                                                                       |
 
 O [DeliDev](/pt-BR/guide/delidev) usa os serviços da organização selecionada. A [configuração do computador do Lino](/pt-BR/guide/lino/computer) também usa o OwnSand. Verifique a organização antes de começar a trabalhar. Você não precisa de uma conta de faturamento separada para cada aplicativo.
 

@@ -50,7 +50,7 @@ Delino 托管控制平面，负责为每个沙箱选择设备并控制访问权�
 - OwnSand 也可以独立使用。您需要一个 Delino 账户、一个组织、一个结算账户和至少一台设备。
 - SandRun 使用 OwnSand。所有工作共用一个队列，因此 CI 作业和开发会话可以使用同一批设备。
 - SandCrew 使用 SandRun 开发会话。SandFlow 既可以请求 SandRun 执行命令，也可以请求 SandCrew 调用智能体。要查看工作进度，请打开最初发起该工作的产品。
-- [Delino Console](/zh-Hans/guide/getting-started/console) 用于管理团队访问权限。[Delino CLI](/zh-Hans/guide/getting-started/cli) 让脚本可以访问 OwnSand 和 SandRun。
+- [Delino Console](/zh-Hans/guide/getting-started/console) 用于管理团队访问权限。[Delino CLI](/zh-Hans/guide/getting-started/cli) 让脚本可以访问 OwnSand、SandRun、SandCrew、SandFlow 以及共享的 MCP 服务器。
 - BYOA 可以独立使用，不需要 Delino 账户。
 
 ### 示例：一台 Linux 服务器和两台 Mac

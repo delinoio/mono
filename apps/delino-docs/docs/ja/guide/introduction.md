@@ -50,7 +50,7 @@ Codex や Claude Code などのコーディングエージェントを実行す�
 - OwnSand も単独で動作します。Delino アカウント、組織、請求先アカウント、1 台以上のデバイスが必要です。
 - SandRun は OwnSand を利用します。すべての作業を 1 つのキューで管理するため、CI ジョブと開発セッションで同じデバイスを利用できます。
 - SandCrew は SandRun の開発セッションを利用します。SandFlow は SandRun のコマンド実行と SandCrew のエージェントの両方をリクエストできます。進捗を確認するには、作業を開始した製品を開いてください。
-- [Delino Console](/ja/guide/getting-started/console) ではチームのアクセス権を管理します。[Delino CLI](/ja/guide/getting-started/cli) を使うと、スクリプトから OwnSand と SandRun にアクセスできます。
+- [Delino Console](/ja/guide/getting-started/console) ではチームのアクセス権を管理します。[Delino CLI](/ja/guide/getting-started/cli) を使うと、スクリプトから OwnSand、SandRun、SandCrew、SandFlow、および共通の MCP サーバーにアクセスできます。
 - BYOA は単独で動作します。Delino アカウントは不要です。
 
 ### 例：Linux サーバー 1 台と Mac 2 台

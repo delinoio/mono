@@ -13,4 +13,4 @@ Ao sair, você encerra a sessão do aplicativo, mas não a do navegador. O aplic
 
 ## Definir preferências
 
-Na primeira execução, o DeliDev pergunta se pode enviar análise de uso e relatórios de erros. Você pode continuar sem aceitar nenhum dos dois. Abra **Configurações** para escolher o idioma e a aparência, alterar essas opções de privacidade e consultar a versão do aplicativo. **Configurações** também funciona sem login.
+Na primeira vez que você abre o DeliDev, ele pergunta se pode enviar análises do produto e relatórios de erros. Você pode continuar sem aceitar nenhum dos dois. Abra **Configurações** para escolher o idioma e a aparência, alterar essas opções de privacidade e consultar a versão do aplicativo. **Configurações** também funciona sem login.

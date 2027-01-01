@@ -13,4 +13,4 @@ Al cerrar sesión, finaliza la sesión de la aplicación, no la del navegador. L
 
 ## Configurar preferencias
 
-En el primer inicio, DeliDev pregunta si puede enviar análisis de uso e informes de errores. Puede continuar sin activar ninguno. Abra **Ajustes** para elegir el idioma y la apariencia, cambiar estas preferencias de privacidad y consultar la versión de la aplicación. **Ajustes** también funciona sin iniciar sesión.
+La primera vez que abra DeliDev, le preguntará si puede enviar análisis del producto e informes de errores. Puede continuar sin activar ninguno. Abra **Ajustes** para elegir el idioma y la apariencia, cambiar estas preferencias de privacidad y consultar la versión de la aplicación. **Ajustes** también funciona sin iniciar sesión.

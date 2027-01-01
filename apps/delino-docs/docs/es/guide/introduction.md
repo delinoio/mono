@@ -50,7 +50,7 @@ Use BYOA de Delino ("Bring Your Own Agent") cuando desarrolle una aplicación de
 - OwnSand también funciona de forma independiente. Necesita una cuenta de Delino, una organización, una cuenta de facturación y al menos un dispositivo.
 - SandRun usa OwnSand. Mantiene una sola cola para todo el trabajo, de modo que un trabajo de CI y una sesión de desarrollo pueden usar los mismos dispositivos.
 - SandCrew usa sesiones de desarrollo de SandRun. SandFlow puede solicitar tanto comandos de SandRun como agentes de SandCrew. Abra el producto que inició el trabajo para consultar su progreso.
-- [Delino Console](/es/guide/getting-started/console) gestiona el acceso del equipo. La [CLI de Delino](/es/guide/getting-started/cli) permite que los scripts accedan a OwnSand y SandRun.
+- [Delino Console](/es/guide/getting-started/console) gestiona el acceso del equipo. La [CLI de Delino](/es/guide/getting-started/cli) permite que los scripts accedan a OwnSand, SandRun, SandCrew, SandFlow y al servidor MCP compartido.
 - BYOA funciona de forma independiente. No requiere una cuenta de Delino.
 
 ### Ejemplo: un servidor Linux y dos Mac

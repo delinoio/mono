@@ -60,7 +60,7 @@ Consultez la page [Comptes et facturation](/fr/guide/accounts-billing#set-up-bil
 Vous pouvez effectuer la plupart des tâches dans Delino Console. Téléchargez ces outils lorsque vous en avez besoin.
 
 - **Agent OwnSand pour appareils :** sur chaque ordinateur qui exécute des bacs à sable.
-- **[Delino CLI](/fr/guide/getting-started/cli) :** pour les scripts, les transferts de fichiers, les sessions de développement et le serveur MCP de SandRun.
+- **[Delino CLI](/fr/guide/getting-started/cli) :** pour les scripts, les transferts de fichiers, les sessions de développement, les sessions SandCrew, les workflows SandFlow et le serveur MCP Delino.
 - **Delino Gateway :** sur le serveur qui exécute la passerelle.
 
 La page [Téléchargements](/fr/guide/getting-started/downloads) répertorie les fichiers et explique comment les vérifier, les installer, les mettre à jour et les supprimer.

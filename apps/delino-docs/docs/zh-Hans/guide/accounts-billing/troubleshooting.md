@@ -55,11 +55,11 @@
 
 如果结算状态不允许执行某项操作，OwnSand 会拒绝该操作并显示以下消息之一。命令行工具和 SDK 显示的消息以第二列中的文本开头，以 Delino Accounts 的网址结尾。在解决结算问题之前，请勿重复发送同一请求。
 
-| 控制台消息的开头                                                       | CLI 和 SDK 消息的开头      | 原因                                    | 解决方法                                                                                                          |
-| ---------------------------------------------------------------------- | -------------------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `No billing account is linked to this organization.`                   | `billing account required` | 未关联结算账户。                        | 由组织所有者[关联结算账户](/zh-Hans/guide/accounts-billing#set-up-billing)。                                      |
-| `The linked billing account has no active subscription or no balance.` | `billing blocked`          | 订阅未生效，或余额小于或等于 0 点额度。 | [恢复结算账户](/zh-Hans/guide/accounts-billing/non-payment#recover)。                                             |
-| `This organization is suspended`                                       | `billing suspended`        | 组织已被封锁 3 天。                     | [恢复结算账户](/zh-Hans/guide/accounts-billing/non-payment#recover)。随后，OwnSand 会恢复运行之前由其暂停的沙箱。 |
+| 控制台消息的开头                                                       | CLI 和 SDK 消息的开头      | 原因                                                | 解决方法                                                                                                          |
+| ---------------------------------------------------------------------- | -------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `No billing account is linked to this organization.`                   | `billing account required` | 未关联结算账户。                                    | 由组织所有者[关联结算账户](/zh-Hans/guide/accounts-billing#set-up-billing)。                                      |
+| `The linked billing account has no active subscription or no balance.` | `billing blocked`          | 订阅未生效，或余额小于或等于 0 点额度。             | [恢复结算账户](/zh-Hans/guide/accounts-billing/non-payment#recover)。                                             |
+| `This organization is suspended`                                       | `billing suspended`        | 组织已被封锁 3 天，或在 30 天内再次解除了结算关联。 | [恢复结算账户](/zh-Hans/guide/accounts-billing/non-payment#recover)。随后，OwnSand 会恢复运行之前由其暂停的沙箱。 |
 
 在 Delino Accounts 中关联组织时，请查看以下消息。
 

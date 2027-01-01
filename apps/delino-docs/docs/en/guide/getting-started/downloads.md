@@ -14,7 +14,7 @@ Each tool has its own releases. The name of a release is the name of the tool, a
 | OwnSand device agent | [ownsand-agent](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | Functional Source License (`FSL-1.1-ALv2`) |
 | Delino Gateway       | [delino-gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | Apache License 2.0                         |
 
-The Delino CLI is the command `delino`. It contains the commands of OwnSand (`delino ownsand`), SandCrew (`delino sandcrew`), SandFlow (`delino sandflow`) and SandRun (`delino sandrun`). It replaces the separate tools `ownsand` and `sandrun`, which get no new versions.
+The Delino CLI is the command `delino`. It contains the commands of OwnSand (`delino ownsand`), SandCrew (`delino sandcrew`), SandFlow (`delino sandflow`), SandRun (`delino sandrun`) and the Delino MCP server (`delino mcp`). It replaces the separate tools `ownsand` and `sandrun`, which get no new versions.
 
 Use `amd64` for Intel and AMD processors. Use `arm64` for Apple silicon and other 64-bit ARM processors.
 
@@ -143,7 +143,8 @@ The device agent runs as a Windows service. See the [OwnSand guide](/guide/ownsa
 The Delino CLI uses an API key for each service:
 
 - **OwnSand:** In the [OwnSand console](https://console.delino.io/products/ownsand), open **API keys**. Create a [personal or organization key](/guide/ownsand/organizations#api-keys) and set it as `OWNSAND_API_KEY`.
-- **SandRun:** Create a personal key in **API keys** in the [SandRun console](https://console.delino.io/products/sandrun), and set it as `SANDRUN_API_KEY`. This key works only for dev sessions and the MCP server.
+- **SandRun:** Create a personal key in **API keys** in the [SandRun console](https://console.delino.io/products/sandrun), and set it as `SANDRUN_API_KEY`. This key works only for SandRun dev sessions and SandRun MCP operations.
+- **SandCrew and SandFlow:** Delino Console does not have an **API keys** page for these services. Create personal keys from the CLI after signing in as a Logto user with `delino login` (requires `DELINO_LOGTO_ENDPOINT` and `DELINO_LOGTO_APP_ID` for a registered Logto tenant and application; existing API keys cannot manage keys). Select an organization with `--org`, `SANDCREW_ORG` or `SANDFLOW_ORG`, run `delino sandcrew api-key create --name <name>` or `delino sandflow api-key create --name <name>`, and set the returned secret as `SANDCREW_API_KEY` or `SANDFLOW_API_KEY`. Use `api-key list` and `api-key revoke <api-key-id>` in the same command group to manage keys. Because `SANDCREW_API_KEY` and `SANDFLOW_API_KEY` take precedence over your saved Logto sign-in, temporarily unset `SANDCREW_API_KEY` or `SANDFLOW_API_KEY` before running `api-key` commands. Without a registered Logto CLI application, use SandCrew and SandFlow in [Delino Console](https://console.delino.io).
 
 In Bash, this command reads the key without showing it:
 
@@ -171,7 +172,9 @@ To update Delino Gateway, read the [Delino Gateway guide](/guide/gateway) first.
 
 ## Uninstall {#uninstall}
 
-1. Delete the executable file. On Linux and macOS:
+1. Revoke the key that the tool used. For OwnSand and SandRun, open **API keys** in the console. For SandCrew and SandFlow, while signed in as a Logto user, temporarily unset `SANDCREW_API_KEY` or `SANDFLOW_API_KEY` and run `delino sandcrew api-key revoke <api-key-id>` or `delino sandflow api-key revoke <api-key-id>` before deleting the executable and settings directory.
+
+2. Delete the executable file. On Linux and macOS:
 
    ```sh
    sudo rm /usr/local/bin/delino
@@ -179,15 +182,13 @@ To update Delino Gateway, read the [Delino Gateway guide](/guide/gateway) first.
 
    On Windows, delete `delino.exe` from `%LOCALAPPDATA%\Programs\Delino`.
 
-2. Delete the settings directory, if it exists:
+3. Delete the settings directory, if it exists:
 
    | System  | Directory                              |
    | ------- | -------------------------------------- |
    | Linux   | `~/.config/delino`                     |
    | macOS   | `~/Library/Application Support/delino` |
    | Windows | `%AppData%\delino`                     |
-
-3. In the console, open **API keys** and revoke the key that the tool used.
 
 Before you remove the device agent, remove the device in the OwnSand console. See the [OwnSand guide](/guide/ownsand) for more about devices.
 

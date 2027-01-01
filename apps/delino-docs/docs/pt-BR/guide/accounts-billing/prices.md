@@ -23,7 +23,7 @@ Não há cobrança pelos seguintes itens:
 ### Serviços compartilhados da organização
 
 - O SandRun cobra 5 créditos quando um trabalho de CI é iniciado em um executor do SandRun, mesmo que o trabalho falhe. Trabalhos na fila e executores ociosos não geram cobrança de créditos por trabalho. O uso do OwnSand continua sendo contabilizado separadamente.
-- O SandFlow cobra 1 crédito por comando ou etapa de agente concluído com sucesso. Não há cobrança por espera, aprovações, tentativas com falha e reexecução.
+- O SandFlow cobra 1 crédito por etapa concluída com sucesso de comando, agente, mensagem de acompanhamento, provisionamento de sandbox, execução em sandbox (incluindo códigos de saída diferentes de zero) ou snapshot. Não há cobrança por espera, aprovações, leitura e gravação de arquivos, operações de pausa, retomada e liberação, tentativas com falha e reexecução.
 - O Gateway Cloud cobra 0,1 crédito por solicitação bem-sucedida a um modelo, ou 1.000 créditos por 10.000 solicitações. Uma solicitação com fallback é contabilizada apenas uma vez. Solicitações simuladas e consultas de status de lotes são gratuitas. Você paga aos provedores de modelos separadamente. A Delino não cobra pelo gateway que você hospeda.
 - O SandFlow cobra 30 créditos por GiB a cada 730 horas pelo armazenamento de históricos de execução no R2. O armazenamento é contabilizado a cada 5 minutos depois que o SandFlow verifica o arquivamento de uma execução concluída com sucesso ou cancelada. Não há cobrança pelo armazenamento de históricos que ainda estão no banco de dados nem de transcrições de conversas do SandCrew.
 

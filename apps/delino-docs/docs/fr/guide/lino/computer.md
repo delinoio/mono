@@ -1,6 +1,6 @@
 # Configurer un ordinateur
 
-Utilisez **Mon ordinateur** sous macOS ou Windows pour exécuter des tâches, avec ou sans chat. Choisissez le mode chat uniquement si vous ne pouvez pas exécuter de système invité Linux ou si cet ordinateur appartient déjà à une autre organisation. Ce choix ne modifie ni le service OwnSand existant ni les tâches qu’il exécute. L’application Linux n’a pas de vue **Mon ordinateur**. Elle propose la discussion, les souvenirs, les tâches et les synthèses, mais ne permet pas de configurer un ordinateur.
+Utilisez **Mon ordinateur** sous macOS ou Windows pour exécuter des tâches, avec ou sans chat. Choisissez **Discuter uniquement** si vous ne pouvez pas exécuter de système invité Linux ou si cet ordinateur appartient déjà à une autre organisation. Ce choix ne modifie ni le service OwnSand existant ni les tâches qu’il exécute. L’application Linux n’a pas de vue **Mon ordinateur**. Elle propose la discussion, les souvenirs, les tâches et les synthèses, mais ne permet pas de configurer un ordinateur.
 
 ## Préparer l’organisation
 

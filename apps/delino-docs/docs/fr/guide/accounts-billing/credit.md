@@ -44,7 +44,7 @@ Les recharges nécessitent un abonnement actif. Le montant de la recharge est d�
 
 La page confirme que Paddle a accepté la recharge. Le crédit apparaît dans **Solde** lorsque Paddle confirme le paiement.
 
-Si le résultat du paiement est inconnu, ouvrez de nouveau **Recharger** et sélectionnez **Réessayer la recharge**. Cette nouvelle tentative vérifie la même recharge sans vous débiter à nouveau. Cette option est disponible pendant 24 heures, et uniquement tant que vous restez sur la page. Ensuite, consultez **Factures** avant de sélectionner **Faire une autre recharge**, car une autre recharge entraîne un nouveau débit. Il arrive qu’une nouvelle tentative indique que la recharge ne peut plus être réessayée. Cette tentative n’a lancé aucun paiement, mais consultez **Factures** avant de faire une autre recharge.
+Si le résultat du paiement est inconnu, ouvrez de nouveau **Recharger** et sélectionnez **Réessayer la recharge**. Cette nouvelle tentative vérifie la même recharge sans vous débiter à nouveau. Vous pouvez réessayer pendant 24 heures tant que vous restez sur la page. Si le délai de 24 heures expire ou si une tentative indique que la recharge ne peut plus être réessayée, aucun nouveau débit n’a été lancé ; consultez **Factures** avant de sélectionner **Faire une autre recharge**, car une autre recharge crée un nouveau débit.
 
 ## Configurer la recharge automatique {#automatic-top-up}
 
@@ -93,20 +93,20 @@ Si le navigateur bloque la nouvelle fenêtre, le PDF s’ouvre dans l’onglet a
 
 Le crédit n’est pas remboursable. Cela inclut le crédit restant lorsque vous résiliez l’abonnement ou supprimez le compte de facturation.
 
-Si un paiement fait malgré tout l’objet d’un remboursement ou d’une rétrofacturation, le crédit correspondant à cet achat est déduit du solde et apparaît dans le registre sous le libellé **Remboursement**. Le solde peut devenir négatif, auquel cas les organisations associées sont bloquées. Si une rétrofacturation est tranchée en faveur de Delino, le crédit est rétabli sous le libellé **Annulation de rétrofacturation**. Tant qu’une rétrofacturation est en cours, vous ne pouvez pas effectuer de recharge.
+Si un paiement fait l’objet d’un remboursement ou d’une rétrofacturation, le crédit correspondant à cet achat est déduit du solde et apparaît dans le registre sous le libellé **Remboursement**. Le solde peut devenir négatif, auquel cas les organisations associées sont bloquées. Si une rétrofacturation est tranchée en faveur de Delino, le crédit est rétabli sous le libellé **Annulation de rétrofacturation**. Tant qu’une rétrofacturation est en cours, vous ne pouvez pas effectuer de recharge.
 
 ## E-mails de facturation {#emails}
 
 Les propriétaires et les administrateurs reçoivent les e-mails suivants. Ils sont rédigés en anglais.
 
-| Objet                                                       | Motif                                                                                                       |
-| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `A Delino payment failed`                                   | Un renouvellement d’abonnement, une recharge ou une recharge automatique a échoué.                          |
-| `Delino turned off automatic top-up`                        | Deux recharges automatiques consécutives ont échoué.                                                        |
-| `Your Delino credit balance fell below its alert threshold` | Le solde est passé sous le seuil d’alerte de solde faible alors que la recharge automatique est désactivée. |
-| `Your Delino credit expires soon`                           | Du crédit expire dans les 7 prochains jours.                                                                |
-| `A linked organization was blocked for non-payment`         | Une organisation est bloquée. L’e-mail indique l’heure de la suspension.                                    |
-| `A linked organization was suspended for non-payment`       | Une organisation est restée bloquée pendant 3 jours.                                                        |
+| Objet                                                       | Motif                                                                                                                                |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `A Delino payment failed`                                   | Un renouvellement d’abonnement, une recharge ou une recharge automatique a échoué.                                                   |
+| `Delino turned off automatic top-up`                        | Deux recharges automatiques consécutives ont échoué.                                                                                 |
+| `Your Delino credit balance fell below its alert threshold` | Le solde est passé sous le seuil d’alerte de solde faible alors que la recharge automatique est désactivée.                          |
+| `Your Delino credit expires soon`                           | Du crédit expire dans les 7 prochains jours.                                                                                         |
+| `A linked organization was blocked for non-payment`         | Une organisation est bloquée. L’e-mail indique l’heure de la suspension.                                                             |
+| `A linked organization was suspended for non-payment`       | Une organisation est restée bloquée pendant 3 jours, ou son association de facturation a de nouveau été supprimée dans les 30 jours. |
 
 Pour modifier le seuil d’alerte de solde faible, ouvrez **Paramètres** et saisissez un montant dans **Seuil d’alerte (crédits)**. Saisissez un multiple de 10 crédits. La valeur par défaut est de 10 000 crédits et le minimum est de 0 crédits. Tant que la recharge automatique est désactivée, vous recevez un e-mail chaque fois que le solde passe sous ce seuil.
 

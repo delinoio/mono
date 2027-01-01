@@ -1,6 +1,6 @@
 # Set up a computer
 
-Use **My computer** on macOS or Windows to run tasks, with or without chat. Choose chat only if you cannot run a Linux guest or this computer already belongs to another organization. This choice leaves an existing OwnSand service and its jobs alone. The Linux app has no **My computer**. It offers chat, memories, tasks and briefings, but cannot set up a computer.
+Use **My computer** on macOS or Windows to run tasks, with or without chat. Choose **Chat only** if you cannot run a Linux guest or this computer already belongs to another organization. This choice leaves an existing OwnSand service and its jobs alone. The Linux app has no **My computer**. It offers chat, memories, tasks and briefings, but cannot set up a computer.
 
 ## Prepare the organization
 

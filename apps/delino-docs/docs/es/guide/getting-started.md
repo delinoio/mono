@@ -60,7 +60,7 @@ Consulte [Cuentas y facturación](/es/guide/accounts-billing#set-up-billing) par
 Puede realizar la mayoría de las tareas en Delino Console. Descargue estas herramientas cuando las necesite.
 
 - **Agente de dispositivo de OwnSand:** En cada equipo que ejecute sandboxes.
-- **[Delino CLI](/es/guide/getting-started/cli):** Para scripts, transferencias de archivos, sesiones de desarrollo y el servidor MCP de SandRun.
+- **[Delino CLI](/es/guide/getting-started/cli):** Para scripts, transferencias de archivos, sesiones de desarrollo, sesiones de SandCrew, flujos de trabajo de SandFlow y el servidor MCP de Delino.
 - **Delino Gateway:** En el servidor que ejecute la puerta de enlace.
 
 En [Descargas](/es/guide/getting-started/downloads) se enumeran los archivos y se explica cómo verificarlos, instalarlos, actualizarlos y eliminarlos.
