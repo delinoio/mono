@@ -127,7 +127,7 @@ func (g *gateway) prepare(ctx context.Context, r *http.Request, op *call, d *dis
 	}
 	err := g.db.Update(ctx, func(s *state) error {
 		now := time.Now().UTC()
-		a, err := g.authorize(s, r, now)
+		a, err := g.authorize(s, r, now, true)
 		if err != nil {
 			return err
 		}
@@ -196,7 +196,7 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					if g.db.View(ctx, func(s *state) error { _, err := g.authorize(s, r, time.Now()); return err }) != nil {
+					if g.db.View(ctx, func(s *state) error { _, err := g.authorize(s, r, time.Now(), false); return err }) != nil {
 						cancel()
 						return
 					}
@@ -204,35 +204,56 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 			}
 		}()
 	}
-	filter := func(b []byte, events []guard.Event, err error) ([]byte, error) {
+	filter := func(framing native.Framing, body []byte, events []guard.Event, filterErr error) ([]byte, error) {
 		if len(events) == 0 && !d.resource.Bound() {
-			return b, err
+			return body, filterErr
 		}
-		if e := g.db.Update(ctx, func(s *state) error {
+		stream := framing == native.FramingEvents
+		var resource resources.Request
+		var rewritten []byte
+		var needsWrite bool
+		apply := func(s *state, write bool) error {
 			now := time.Now().UTC()
-			if _, e := g.authorize(s, r, now); e != nil {
-				return e
+			if _, err := g.authorize(s, r, now, !stream); err != nil {
+				return err
 			}
 			t := s.Requests[op.id]
 			if t == nil || s.space(t.Workspace).Epoch != d.epoch {
 				return errDenied
 			}
-			t.Events = append(t.Events, events...)
-			if err == nil && len(b) > 0 && d.resource.Bound() {
-				var e error
-				b, e = s.Resources.Response(d.grant, &d.resource, d.candidate.ResourceAccount(), b, now)
-				if e != nil {
-					return e
-				}
-				if d.resource.CreatesDeferredResponse() || d.resource.ReportsResponseUsage() {
-					return s.recordBackgroundResponseUsage(t, d, b)
-				}
+			if write {
+				t.Events = append(t.Events, events...)
 			}
-			return nil
-		}); e != nil {
-			return nil, e
+			// Each transaction starts from the original bytes and request.
+			// A handle assigned by the read pass may differ after a concurrent write.
+			resource, rewritten = d.resource, body
+			if filterErr != nil || len(body) == 0 || !resource.Bound() {
+				return nil
+			}
+			var err error
+			rewritten, needsWrite, err = s.Resources.Response(d.grant, &resource, d.candidate.ResourceAccount(), body, now)
+			if err != nil || !write && needsWrite {
+				return err
+			}
+			if resource.CreatesDeferredResponse() || resource.ReportsResponseUsage() {
+				needsWrite, err = s.recordBackgroundResponseUsage(t, d, resource, rewritten, write)
+			}
+			return err
 		}
-		return b, err
+		if stream && len(events) == 0 {
+			if err := g.db.View(ctx, func(s *state) error { return apply(s, false) }); err != nil {
+				return nil, err
+			}
+			if !needsWrite {
+				d.resource = resource
+				return rewritten, filterErr
+			}
+		}
+		if err := g.db.Update(ctx, func(s *state) error { return apply(s, true) }); err != nil {
+			return nil, err
+		}
+		d.resource = resource
+		return rewritten, filterErr
 	}
 	if d.target.SessionHeader != "" {
 		d.target.Session = g.upstreamSession(d, op)
@@ -247,10 +268,15 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 // single document, and buffer event streams to check tool names split across
 // deltas. The request stream flag only applies when no framing is reported,
 // as for WebSocket messages.
-func guardResponse(t *native.Target, id string, request native.Request, policies []guard.Policy, filter func([]byte, []guard.Event, error) ([]byte, error)) {
+func guardResponse(t *native.Target, id string, request native.Request, policies []guard.Policy, filter func(native.Framing, []byte, []guard.Event, error) ([]byte, error)) {
+	var framing native.Framing
+	forward := func(b []byte, events []guard.Event, err error) ([]byte, error) {
+		return filter(framing, b, events, err)
+	}
 	if request.Method == http.MethodGet && request.Operation == "/v1/responses/{id}/input_items" {
+		t.Framed = func(f native.Framing) { framing = f }
 		t.Filter = func(b []byte) ([]byte, error) {
-			return filter(guard.ResponseInputItems(b, policies...))
+			return forward(guard.ResponseInputItems(b, policies...))
 		}
 		return
 	}
@@ -258,6 +284,7 @@ func guardResponse(t *native.Target, id string, request native.Request, policies
 	s := guard.NewStream(policies...)
 	events := stream
 	t.Framed = func(f native.Framing) {
+		framing = f
 		events = f == native.FramingEvents
 		if events != stream {
 			slog.Info("response framing differs from request", "request_id", id, "stream_requested", stream, "framing", f.String())
@@ -265,15 +292,15 @@ func guardResponse(t *native.Target, id string, request native.Request, policies
 	}
 	t.Filter = func(b []byte) ([]byte, error) {
 		if len(policies) == 0 {
-			return filter(b, nil, nil)
+			return forward(b, nil, nil)
 		}
 		if events {
-			return filter(s.Push(b))
+			return forward(s.Push(b))
 		}
-		return filter(guard.Response(b, policies...))
+		return forward(guard.Response(b, policies...))
 	}
 	if len(policies) > 0 {
-		t.Finish = func() ([]byte, error) { return filter(s.Finish()) }
+		t.Finish = func() ([]byte, error) { return forward(s.Finish()) }
 	}
 }
 
@@ -312,7 +339,7 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 	var preview decision
 	var previewConfig settings
 	if err := g.db.View(admission, func(s *state) error {
-		a, err := g.authorize(s, r, time.Now().UTC())
+		a, err := g.authorize(s, r, time.Now().UTC(), false)
 		if err != nil {
 			return err
 		}

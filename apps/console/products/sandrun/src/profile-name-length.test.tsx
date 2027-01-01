@@ -16,6 +16,7 @@ import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
+import { click } from "./test-support.tsx";
 
 const queryClients: QueryClient[] = [];
 
@@ -31,13 +32,6 @@ async function settle(ms = 40) {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, ms));
   });
-}
-
-async function click(element: HTMLElement) {
-  await act(async () => {
-    fireEvent.click(element);
-  });
-  await settle();
 }
 
 async function type(element: HTMLElement, value: string) {

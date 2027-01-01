@@ -134,8 +134,12 @@ func (g *gateway) inspectRequest(ctx context.Context, op *call, needed *inspecti
 	return nil
 }
 
-func (g *gateway) authorize(s *state, r *http.Request, now time.Time) (keys.Access, error) {
-	a, err := s.Keys.Authenticate(native.Token(r), r.Header.Get("X-Delino-Gateway-Run"), now)
+func (g *gateway) authorize(s *state, r *http.Request, now time.Time, recordUse bool) (keys.Access, error) {
+	authenticate := s.Keys.CheckToken
+	if recordUse {
+		authenticate = s.Keys.Authenticate
+	}
+	a, err := authenticate(native.Token(r), r.Header.Get("X-Delino-Gateway-Run"), now)
 	if err != nil {
 		return a, keys.ErrDenied
 	}
@@ -182,7 +186,7 @@ func (g *gateway) admitOnce(ctx context.Context, r *http.Request, op *call, body
 	var d dispatch
 	err := g.db.Update(ctx, func(s *state) error {
 		now := time.Now().UTC()
-		a, err := g.authorize(s, r, now)
+		a, err := g.authorize(s, r, now, true)
 		if err != nil {
 			return err
 		}

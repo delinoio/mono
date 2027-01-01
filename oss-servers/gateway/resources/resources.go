@@ -648,6 +648,7 @@ func (q Request) FinalResponseReports() [][]byte { return q.finalReports }
 
 // ClaimUsage assigns billing for a response or video to one request. Call
 // within the write transaction that records the usage or binds it to its create.
+// A read transaction can test a claim on its disposable snapshot.
 func (s *State) ClaimUsage(q Request, account string) bool {
 	id := q.createdID
 	if q.UsageMode() == UsageReportedOnly {

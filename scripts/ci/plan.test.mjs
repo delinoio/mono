@@ -271,6 +271,8 @@ test("files that tooling tests read select those tests", async (t) => {
   const qaMobile = "scripts/dev/qa-mobile.test.mjs";
   const planner = "scripts/ci/plan.test.mjs";
   const checks = "scripts/ci/plan-checks.test.mjs";
+  const events = "scripts/ci/plan-events.test.mjs";
+  const workspace = "scripts/ci/plan-workspace.test.mjs";
   for (const [path, expected] of [
     [
       ".github/workflows/lino-desktop.yml",
@@ -295,14 +297,27 @@ test("files that tooling tests read select those tests", async (t) => {
       ".github/workflows/ci-delidev.yml",
       [workflows, delidevRelease, deployWorkflow],
     ],
+    [".github/workflows/CI.yml", [workflows, checks]],
+    [".github/workflows/ci-static.yml", [workflows, checks]],
     [".github/workflows/ci-rust.yml", [workflows, checks]],
     ["servers/sandflow-api/worker/build.rs", [checks]],
+    ["servers/sandflow-api/internal/api/worker.go", [checks]],
+    [
+      "servers/sandflow-api/internal/api/worker_integration_test.go",
+      [checks, events, workspace],
+    ],
+    ["go/uuidv7/uuidv7_test.go", [events, workspace]],
+    ["apps/gateway/console.go", [workspace]],
+    ["apps/gateway/console_test.go", [events, workspace]],
     ["oss-servers/gateway/packaging/dependencies.test.mjs", [planner]],
     [
       "scripts/ci/repository-rules.mjs",
       [planner, "scripts/ci/repository-rules.test.mjs", workspaceNode],
     ],
-    ["cmds/ownsand-agent/images/linux/kernelcache_test.go", [checks]],
+    [
+      "cmds/ownsand-agent/images/linux/kernelcache_test.go",
+      [checks, events, workspace],
+    ],
     [
       "apps/delidev/src-tauri/tauri.conf.json",
       [
@@ -405,6 +420,67 @@ test("files that tooling tests read select those tests", async (t) => {
       const result = plan(f.cwd, f.base, f.commit());
       assert.equal(result.fixtures, true);
       assert.deepEqual(result.fixtureTests, expected);
+    });
+  }
+});
+
+test("the schemas and Go packages that the planner check test reads select it", async (t) => {
+  const checks = "scripts/ci/plan-checks.test.mjs";
+  const f = fixture(t);
+  // The SandFlow worker compiles the schemas that `build.rs` names and the
+  // schemas that they import.
+  f.write(
+    "servers/sandflow-api/worker/build.rs",
+    'fn main() { protox::compile(["delino/accounts/v1/usage.proto", "delino/sandflow/v1/sandflow.proto"], ["../../../protos"])?; }\n',
+  );
+  f.write(
+    "protos/delino/accounts/v1/usage.proto",
+    'import "delino/accounts/v1/billing_account.proto";\n',
+  );
+  f.write(
+    "protos/delino/accounts/v1/billing_account.proto",
+    'syntax = "proto3";\n',
+  );
+  f.write("protos/delino/sandflow/v1/sandflow.proto", 'syntax = "proto3";\n');
+  f.write("protos/delino/lino/v1/lino.proto", 'syntax = "proto3";\n');
+  // The workspace and real API commands, the packages that they import, and a
+  // Go package outside every import closure.
+  f.write("servers/accounts-api/package.json", '{"name":"accounts-api"}\n');
+  f.write(
+    "servers/accounts-api/cmd/accounts-api/main.go",
+    'package main\nimport _ "github.com/delinoio/mono/servers/internal/telemetry"\n',
+  );
+  f.write("servers/internal/telemetry/telemetry.go", "package telemetry\n");
+  f.write(
+    "servers/sandflow-api/internal/api/serve.go",
+    'package api\nimport _ "github.com/delinoio/mono/servers/internal/consolehttp"\n',
+  );
+  f.write("servers/internal/consolehttp/http.go", "package consolehttp\n");
+  f.write(
+    "cmds/ownsand-guest/main.go",
+    'package main\nimport _ "github.com/delinoio/mono/cmds/ownsand-guest/guest"\n',
+  );
+  f.write("cmds/ownsand-guest/guest/exec.go", "package guest\n");
+  f.write(
+    "servers/lino-api/internal/assistant/prompt.go",
+    "package assistant\n",
+  );
+  const base = f.commit();
+  for (const [path, expected] of [
+    ["protos/delino/sandflow/v1/sandflow.proto", [checks]],
+    ["protos/delino/accounts/v1/billing_account.proto", [checks]],
+    ["protos/delino/lino/v1/lino.proto", []],
+    ["servers/internal/telemetry/telemetry.go", [checks]],
+    ["servers/internal/consolehttp/http.go", [checks]],
+    ["cmds/ownsand-guest/guest/exec.go", [checks]],
+    ["servers/lino-api/internal/assistant/prompt.go", []],
+  ]) {
+    await t.test(path, (t) => {
+      f.write(path, `${readFileSync(join(f.cwd, path), "utf8")}// changed\n`);
+      const result = plan(f.cwd, base, f.commit());
+      assert.equal(result.fixtures, expected.length > 0, path);
+      assert.deepEqual(result.fixtureTests, expected, path);
+      f.git("reset", "--hard", base);
     });
   }
 });

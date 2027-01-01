@@ -2,15 +2,10 @@
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  screen,
-  within,
-} from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
+import { click } from "./testing/billing-harness.ts";
 import { ACCOUNT_ID, createFakeApi, OWNER } from "./testing/fake-api.ts";
-import { renderApp, settle } from "./testing/render.tsx";
+import { renderApp } from "./testing/render.tsx";
 
 /**
  * The linked organization preview of the billing account Overview when the
@@ -31,13 +26,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
 });
-
-async function click(element: Element) {
-  await act(async () => {
-    fireEvent.click(element);
-  });
-  await settle();
-}
 
 /**
  * Answers the first `ListLinkedOrganizations` page without organizations and

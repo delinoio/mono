@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
-import { posix } from "node:path";
+import { appendFileSync, readdirSync, readFileSync } from "node:fs";
+import { join, posix } from "node:path";
 import { changedTests } from "./flaky-test.mjs";
 import { ComparisonEvent } from "./comparison.mjs";
 import { emptyTreeSha } from "./empty-comparison.mjs";
@@ -16,6 +16,7 @@ import {
   declaredReleaseDirectories,
   declaredReleaseInputs,
   isGatewaySource,
+  readWorkspacePackages,
   releaseOnlyPackageDirs,
   taskPackageDirs,
   workspacePackageDirs,
@@ -84,6 +85,9 @@ const workspaceNodeTest = "scripts/ci/workspace-node.test.mjs";
 // the files that they mirror, so a change to one of those files runs them.
 const plannerTest = "scripts/ci/plan.test.mjs";
 const checksTest = "scripts/ci/plan-checks.test.mjs";
+// Every tracked Go test file is read by these planner tests.
+const eventsTest = "scripts/ci/plan-events.test.mjs";
+const workspaceTest = "scripts/ci/plan-workspace.test.mjs";
 const launcherTests = [plannerTest, workspaceNodeTest];
 const fixtureTestInputs = new Map([
   [
@@ -121,6 +125,9 @@ const fixtureTestInputs = new Map([
   ],
   // The Go test command of the SandFlow worker job.
   [".github/workflows/ci-rust.yml", [checksTest]],
+  // The Rust formatting assertions on the static workflow jobs.
+  [".github/workflows/CI.yml", [checksTest]],
+  [".github/workflows/ci-static.yml", [checksTest]],
   // The release tests copy the root license files into their fixtures, and the
   // dependency license test reads the reference Apache text.
   [
@@ -219,6 +226,124 @@ const imageScriptTest = /^cmds\/ownsand-agent\/images\/linux\/[^/]+_test\.go$/;
 const skillScriptTest =
   /^\.agents\/skills\/(?:bug-bash|fix-many-issues)\/scripts\/[^/]+\.test\.mjs$/;
 
+const sandflowApiDirectory = "servers/sandflow-api/";
+
+// The commands whose Go import closure `plan-checks.test.mjs` reads to check
+// the workspace and real API suite selectors. The workspace command list also
+// names the command of every server workspace package, which the test derives
+// from the manifests; this is the fixed list of the other commands.
+const planChecksGoCommands = [
+  "cmds/sandcrew-bridge",
+  "cmds/delino-gateway",
+  "servers/accounts-api/cmd/accounts-api",
+  "servers/ownsand-api/cmd/ownsand-api",
+  "servers/sandrun-api/cmd/sandrun-api",
+  "servers/sandcrew-api/cmd/sandcrew-api",
+  "servers/ownsand-api/e2e/fixtures/accounts",
+  "servers/sandcrew-api/e2e/fixtures/sandrun",
+  "servers/internal/dbfixture/cmd/e2e-db",
+  "cmds/ownsand-agent",
+  "cmds/ownsand-guest",
+];
+
+// The package directories that a Go import scan reaches from `entries`. The
+// planner cross-check test follows the Go imports of the checked commands in
+// the source text, so it reads these package sources.
+function goImportClosure(root, entries, { testsOfEntries = false } = {}) {
+  const directories = new Set(entries);
+  for (const directory of directories) {
+    let names;
+    try {
+      names = readdirSync(join(root, directory));
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (!name.endsWith(".go")) continue;
+      if (
+        name.endsWith("_test.go") &&
+        !(testsOfEntries && entries.includes(directory))
+      )
+        continue;
+      let source;
+      try {
+        source = readFileSync(join(root, directory, name), "utf8");
+      } catch {
+        continue;
+      }
+      for (const [, imported] of source.matchAll(
+        /^(?:import)?\s*(?:[\w.]+\s+)?"github\.com\/delinoio\/mono\/([^"]+)"$/gm,
+      ))
+        directories.add(imported);
+    }
+  }
+  return directories;
+}
+
+// The Go package directories that `plan-checks.test.mjs` reads: the workspace
+// commands, the SandFlow worker test entries and the real API suite commands,
+// and every package that their sources import.
+export function planChecksGoPackages(root) {
+  const sandflowEntries = [];
+  try {
+    for (const name of readdirSync(join(root, "servers/sandflow-api"), {
+      recursive: true,
+    })) {
+      const path = posix.join("servers/sandflow-api", name);
+      if (path.endsWith(".go")) sandflowEntries.push(posix.dirname(path));
+    }
+  } catch {
+    // A fixture checkout can lack the SandFlow API sources.
+  }
+  let serverCommands = [];
+  try {
+    serverCommands = readWorkspacePackages(root, {
+      skipUnreadableManifests: true,
+    })
+      .filter(({ dir }) => dir.startsWith("servers/"))
+      .map(({ dir }) => `${dir}/cmd/${posix.basename(dir)}`);
+  } catch {
+    // A checkout without readable workspace directories has no commands.
+  }
+  return new Set([
+    ...goImportClosure(root, [...planChecksGoCommands, ...serverCommands]),
+    ...goImportClosure(root, [...new Set(sandflowEntries)], {
+      testsOfEntries: true,
+    }),
+  ]);
+}
+
+// The protobuf schemas that `servers/sandflow-api/worker/build.rs` compiles
+// and the schemas that they import. `plan-checks.test.mjs` reads them to check
+// the Rust selector of every schema that the worker compiles.
+export function sandflowWorkerSchemas(root) {
+  let build;
+  try {
+    build = readFileSync(
+      join(root, "servers/sandflow-api/worker/build.rs"),
+      "utf8",
+    );
+  } catch {
+    return new Set();
+  }
+  const schemas = new Set(
+    [...build.matchAll(/"(delino\/[^"]+\.proto)"/g)].map(
+      (match) => `protos/${match[1]}`,
+    ),
+  );
+  for (const schema of schemas) {
+    let source;
+    try {
+      source = readFileSync(join(root, schema), "utf8");
+    } catch {
+      continue;
+    }
+    for (const match of source.matchAll(/^import "(delino\/[^"]+\.proto)";/gm))
+      schemas.add(`protos/${match[1]}`);
+  }
+  return schemas;
+}
+
 function revisionHasPath(root, revision, path) {
   try {
     execFileSync("git", ["cat-file", "-e", `${revision}:${path}`], {
@@ -233,7 +358,7 @@ function revisionHasPath(root, revision, path) {
 
 // Publish only fixed test paths. A shared or unknown tooling input selects
 // the complete suite, even if another file selected a narrower set.
-function planFixtures(paths, existingSkillTests = new Set()) {
+function planFixtures(paths, existingSkillTests, root) {
   const tests = new Set();
   for (const path of paths) {
     for (const test of fixtureTestInputs.get(path) ?? []) tests.add(test);
@@ -241,6 +366,18 @@ function planFixtures(paths, existingSkillTests = new Set()) {
       tests.add("scripts/ci/native-version.test.mjs");
     if (imageScriptTest.test(path)) tests.add(checksTest);
     if (existingSkillTests.has(path)) tests.add(path);
+    // `plan-events.test.mjs` and `plan-workspace.test.mjs` read every tracked
+    // Go test file, and `plan-workspace.test.mjs` reads every Go file of the
+    // Gateway console.
+    if (path.endsWith("_test.go")) {
+      tests.add(eventsTest);
+      tests.add(workspaceTest);
+    }
+    if (path.startsWith(gatewayConsoleDir) && path.endsWith(".go"))
+      tests.add(workspaceTest);
+    // `plan-checks.test.mjs` reads the Go sources of the SandFlow API.
+    if (path.startsWith(sandflowApiDirectory) && path.endsWith(".go"))
+      tests.add(checksTest);
     if (realApiSuiteInput.test(path) || envLoaderInput.test(path))
       tests.add("scripts/ci/turbo-env.test.mjs");
     if (realApiSuiteInput.test(path))
@@ -293,6 +430,24 @@ function planFixtures(paths, existingSkillTests = new Set()) {
       tests.add("scripts/ci/ci-workflows.test.mjs");
     }
   }
+  if (paths.some((path) => path.endsWith(".proto"))) {
+    const schemas = sandflowWorkerSchemas(root);
+    if (paths.some((path) => schemas.has(path))) tests.add(checksTest);
+  }
+  if (
+    paths.some((path) => path.endsWith(".go") && !path.endsWith("_test.go"))
+  ) {
+    const packages = planChecksGoPackages(root);
+    if (
+      paths.some(
+        (path) =>
+          path.endsWith(".go") &&
+          !path.endsWith("_test.go") &&
+          packages.has(posix.dirname(path)),
+      )
+    )
+      tests.add(checksTest);
+  }
   return { fixtures: tests.size > 0, fixtureTests: [...tests].sort() };
 }
 
@@ -309,15 +464,16 @@ const e2eInputs = new Set([
 // The app e2e suites render sources from these workspace dependencies, direct
 // and transitive, in a browser. A change inside one of these packages changes
 // the app behavior without touching an `apps/<app>/` path. Keep this list equal
-// to the directories of the workspace dependencies of the apps and of those
-// dependencies; plan-checks.test.mjs cross-checks it against the package manifests,
-// because the planner runs without installing dependencies and cannot derive it
-// itself.
-// `packages/ownsand-sdk/` is not an app dependency and stays out.
+// to the directories of the workspace dependencies of the apps outside
+// `e2eExcludedApps` and of those dependencies;
+// plan-checks.test.mjs cross-checks it against the package manifests, because
+// the planner runs without installing dependencies and cannot derive it itself.
+// `packages/byoa-tauri/` and `protos/delino/lino/` are dependencies only of the
+// native apps in `e2eExcludedApps` and stay out. `packages/ownsand-sdk/` is not
+// an app dependency and stays out.
 export const e2eWorkspacePackages = [
   "apps/gateway/",
   "packages/byoa-react/",
-  "packages/byoa-tauri/",
   "packages/delino-auth/",
   "packages/delino-i18n/",
   "packages/delino-ui/",
@@ -325,7 +481,6 @@ export const e2eWorkspacePackages = [
   "protos/delino/accounts/",
   "protos/delino/byoa/",
   "protos/delino/gateway/",
-  "protos/delino/lino/",
   "protos/delino/ownsand/",
   "protos/delino/sandcrew/",
   "protos/delino/sandflow/",
@@ -362,8 +517,28 @@ function isE2eAppInput(path) {
   );
 }
 
-// Paths inside an app package (except the sources of an excluded app) or inside
-// a workspace package that an app depends on select the app e2e suites.
+// The workspace packages that only the native apps in `e2eExcludedApps` depend
+// on have no browser suite consumer, so their sources cannot change a browser
+// test job. Like the native apps, their manifests and Turbo configurations
+// stay inputs: every browser job installs the workspace and loads its task
+// graph. plan-checks.test.mjs fails when one of them gains a dependent outside
+// `e2eExcludedApps` or another workspace package becomes native-only.
+export const e2eExcludedPackages = [
+  "packages/byoa-tauri/",
+  "protos/delino/lino/",
+];
+const packageConfiguration = /^(?:package\.json|turbo\.jsonc?)$/;
+
+function isE2eExcludedPackageConfiguration(path) {
+  const prefix = e2eExcludedPackages.find((pkg) => path.startsWith(pkg));
+  return (
+    prefix !== undefined && packageConfiguration.test(path.slice(prefix.length))
+  );
+}
+
+// Paths inside an app package (except the sources of an excluded app), inside
+// a workspace package that an app depends on, or the configuration of an
+// excluded workspace package select the app e2e suites.
 export function isE2eInput(path) {
   return (
     e2eInputs.has(path) ||
@@ -371,6 +546,7 @@ export function isE2eInput(path) {
     siteLogo.test(path) ||
     path.startsWith(rspressE2eSupport) ||
     isE2eAppInput(path) ||
+    isE2eExcludedPackageConfiguration(path) ||
     e2eWorkspacePackages.some((prefix) => path.startsWith(prefix))
   );
 }
@@ -1008,7 +1184,7 @@ export function plan(cwd, base, head, { includeUntracked = false } = {}) {
   const licenses = paths.some(isLicenseInput);
   return {
     format,
-    ...planFixtures(paths, existingSkillTests),
+    ...planFixtures(paths, existingSkillTests, root),
     changesets,
     go,
     rust,

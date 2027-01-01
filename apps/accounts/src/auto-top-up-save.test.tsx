@@ -18,7 +18,7 @@ import {
 import { Code, ConnectError } from "@connectrpc/connect";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import { toast } from "delino-ui/toast";
-import { changeRoleAndRefetch } from "./testing/billing-harness.ts";
+import { changeRoleAndRefetch, click } from "./testing/billing-harness.ts";
 import {
   ACCOUNT_ID,
   ADMIN,
@@ -27,13 +27,6 @@ import {
 } from "./testing/fake-api.ts";
 import { createDeferralRegistry } from "./testing/form-submit-deferral.ts";
 import { renderApp, settle } from "./testing/render.tsx";
-
-async function click(element: Element) {
-  await act(async () => {
-    fireEvent.click(element);
-  });
-  await settle();
-}
 
 async function type(element: Element, value: string) {
   await act(async () => {
