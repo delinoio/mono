@@ -73,7 +73,7 @@ test("rank the Todo queue for https://linear.app/delinoio/team/AI and ignore dup
       issue("none", 0),
       issue("later", 1),
       issue("older", 1, { createdAt: "2025-01-01T00:00:00Z" }),
-      issue("taken", 1, { state: "Taken" }),
+      issue("done", 1, { state: "Done" }),
       issue("other", 1, { team: "ENG" }),
       issue("high", 2),
       issue("high", 2),
