@@ -564,6 +564,11 @@ h2 {
   gap: 2px;
 }
 
+/* Let a long service organization ID wrap inside the clipped ledger row. */
+.ledger-row .list-main > .muted {
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 480px) {
   .ledger-row .list-amount {
     align-items: flex-start;
