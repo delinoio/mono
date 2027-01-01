@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { Translator } from "delino-i18n";
+import en from "../i18n/messages/en.json";
+import ja from "../i18n/messages/ja.json";
+import { formatCredits } from "../src/money.ts";
 
 declare global {
   interface Window {
@@ -70,65 +74,128 @@ describe("billing usage month picker", () => {
   });
 });
 
+const catalogs = { en, ja };
+const extremeMicros = -9_223_372_036_854_775_807n;
+
 describe("billing usage ledger layout", () => {
-  test("keeps extreme debit and balance inside a narrow list", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/billing-usage");
-    await browser.evaluate(() => {
-      window.billingUsageFixture.seedExtremeLedger();
-      return null;
-    });
-    await browser.setViewport({ width: 320, height: 900 });
-    await screen.getByRole("link", "Usage").click();
-
-    const ledger = screen.getByRole("list", "Ledger entries");
-    const debit = ledger.getByText("-9,223,372,036,854,775.807 credits", {
-      exact: true,
-    });
-    const balance = ledger.getByText(
-      "Balance -9,223,372,036,854,775.807 credits",
-      { exact: true },
-    );
-    await expect(debit).toBeVisible();
-    await expect(balance).toBeVisible();
-
-    const layout = await browser.evaluate(() => {
-      const list = document.querySelector('[aria-label="Ledger entries"]')!;
-      const contentRects = (selector: string) => {
-        const element = list.querySelector(selector)!;
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        const listBounds = list.getBoundingClientRect();
-        return Array.from(range.getClientRects(), (bounds) => ({
-          left: bounds.left,
-          right: bounds.right,
-          listLeft: listBounds.left,
-          listRight: listBounds.right,
-        }));
-      };
-      return {
-        debit: contentRects(".ledger-row .amount"),
-        balance: contentRects(".ledger-row .muted"),
-        list: {
-          scrollWidth: list.scrollWidth,
-          clientWidth: list.clientWidth,
+  for (const { language, width } of [
+    { language: "en", width: 320 },
+    { language: "ja", width: 320 },
+    { language: "ja", width: 360 },
+    { language: "ja", width: 414 },
+  ] as const) {
+    test(`keeps an extreme ledger amount on one line at ${width} px in ${language}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const messages = catalogs[language];
+      const amountText = formatCredits(
+        extremeMicros,
+        new Translator(language, messages, en),
+      );
+      const balanceText = messages["ledger.balance"].replace(
+        "{amount}",
+        amountText,
+      );
+      await browser.setViewport({ width, height: 900 });
+      await browser.addInitScript(
+        ({ origin, language }) => {
+          if (location.origin === origin) {
+            localStorage.setItem(
+              "delino.language.selection",
+              JSON.stringify({ lang: language, generation: 1 }),
+            );
+          }
         },
-      };
-    });
-    for (const rects of [layout.debit, layout.balance]) {
-      expect(rects.length).toBeGreaterThan(0);
-      for (const rect of rects) {
-        expect(rect.left).toBeGreaterThanOrEqual(rect.listLeft);
-        expect(rect.right).toBeLessThanOrEqual(rect.listRight);
+        { origin: new URL(app.baseUrl).origin, language },
+      );
+      await app.open("/billing-usage");
+      await expect(browser.locator("html")).toHaveAttribute("lang", language);
+      await browser.evaluate(() => {
+        window.billingUsageFixture.seedExtremeLedger();
+        return null;
+      });
+      await screen
+        .getByRole("link", messages["billingAccount.tab.usage"])
+        .click();
+
+      const ledger = screen.getByRole("list", messages["ledger.list"]);
+      await expect(ledger.getByText(amountText, { exact: true })).toBeVisible();
+      await expect(
+        ledger.getByText(balanceText, { exact: true }),
+      ).toBeVisible();
+
+      const layout = await browser.evaluate((listName) => {
+        const list = [
+          ...document.querySelectorAll<HTMLElement>("ul.list"),
+        ].find((element) => element.getAttribute("aria-label") === listName)!;
+        const listBounds = list.getBoundingClientRect();
+        const amount = list.querySelector<HTMLElement>(".ledger-row .amount")!;
+        const balance = list.querySelector<HTMLElement>(
+          ".ledger-row .list-amount .muted",
+        )!;
+        const contentRects = (element: HTMLElement) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          return Array.from(range.getClientRects(), (bounds) => ({
+            left: bounds.left,
+            right: bounds.right,
+          }));
+        };
+        const insideList = (rect: { left: number; right: number }) =>
+          rect.left >= listBounds.left - 0.5 &&
+          rect.right <= listBounds.right + 0.5;
+        const amountBounds = amount.getBoundingClientRect();
+        const amountRects = contentRects(amount);
+        const balanceRects = contentRects(balance);
+        const overflowX = getComputedStyle(amount).overflowX;
+        amount.scrollLeft = amount.scrollWidth;
+        const scrolledLeft = amount.scrollLeft;
+        const scrolledRects = contentRects(amount);
+        const lastRight = Math.max(...scrolledRects.map((rect) => rect.right));
+        const endVisible =
+          scrolledRects.length > 0 &&
+          lastRight >= amountBounds.left - 0.5 &&
+          lastRight <= amountBounds.right + 0.5;
+        amount.scrollLeft = 0;
+        return {
+          amountText: amount.textContent,
+          amountLineCount: amountRects.length,
+          amountInsideList:
+            amountBounds.left >= listBounds.left - 0.5 &&
+            amountBounds.right <= listBounds.right + 0.5,
+          amountContentInsideList: amountRects.every(insideList),
+          amountClientWidth: amount.clientWidth,
+          amountScrollWidth: amount.scrollWidth,
+          overflowX,
+          scrolledLeft,
+          endVisible,
+          balanceInsideList:
+            balanceRects.length > 0 && balanceRects.every(insideList),
+          listScrolls: list.scrollWidth > list.clientWidth,
+          pageScrolls:
+            document.documentElement.scrollWidth >
+            document.documentElement.clientWidth,
+        };
+      }, messages["ledger.list"]);
+
+      expect(layout.amountText).toBe(amountText);
+      expect(layout.amountLineCount).toBe(1);
+      expect(layout.amountInsideList).toBe(true);
+      expect(layout.balanceInsideList).toBe(true);
+      expect(layout.endVisible).toBe(true);
+      expect(layout.listScrolls).toBe(false);
+      expect(layout.pageScrolls).toBe(false);
+      if (layout.amountScrollWidth > layout.amountClientWidth) {
+        expect(["auto", "scroll"]).toContain(layout.overflowX);
+        expect(layout.scrolledLeft).toBeGreaterThan(0);
+      } else {
+        expect(layout.amountContentInsideList).toBe(true);
+        expect(layout.scrolledLeft).toBe(0);
       }
-    }
-    expect(layout.list.scrollWidth).toBeLessThanOrEqual(
-      layout.list.clientWidth,
-    );
-  });
+    });
+  }
 });
 
 describe("billing usage pagination", () => {
