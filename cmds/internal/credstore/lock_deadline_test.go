@@ -10,6 +10,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/delinoio/mono/internal/filelock"
 )
 
 func TestLockRetryDeadline(t *testing.T) {
@@ -82,7 +84,7 @@ func TestLockRetryDeadline(t *testing.T) {
 					attempts++
 					time.Sleep(step.duration)
 					if step.acquires {
-						return tryLockFile(f)
+						return filelock.TryLock(f)
 					}
 					return false, nil
 				})
@@ -217,7 +219,7 @@ func TestLockRetrySuccessClassifiesDeadline(t *testing.T) {
 						return false, nil
 					}
 					time.Sleep(tc.retryDuration)
-					return tryLockFile(f)
+					return filelock.TryLock(f)
 				})
 				if release != nil {
 					defer release()

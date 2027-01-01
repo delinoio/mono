@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/internal/filelock"
 )
 
 func TestSaveLoadDelete(t *testing.T) {
@@ -103,7 +105,7 @@ func TestLockExcludesOtherHolders(t *testing.T) { //nolint:paralleltest // Not p
 	// Cleanups run last-in first-out, so this handle closes before the
 	// lock is released.
 	t.Cleanup(func() { _ = f.Close() })
-	if ok, err := tryLockFile(f); err != nil || ok {
+	if ok, err := filelock.TryLock(f); err != nil || ok {
 		t.Fatalf("a held lock was granted again: %v %v", ok, err)
 	}
 	// Observe the contender's lock attempts before it starts. The holder and

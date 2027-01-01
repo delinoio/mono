@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/internal/filelock"
 )
 
 // failureBound only bounds a test that would otherwise hang when the code
@@ -321,7 +323,7 @@ func TestListenUnixLockDeadline(t *testing.T) {
 			unixLockTry = func(f *os.File) (bool, error) {
 				waiter = f
 				attempts++
-				locked, err := tryLockFile(f)
+				locked, err := filelock.TryLock(f)
 				if locked {
 					now = now.Add(tc.lockDuration)
 				}
@@ -351,7 +353,7 @@ func TestListenUnixLockDeadline(t *testing.T) {
 				t.Fatalf("waiter file Stat returned %v, want a closed-file error", err)
 			}
 
-			unixLockTry = tryLockFile
+			unixLockTry = filelock.TryLock
 			unixLockBudget = 0
 			l, err = Listen("unix://" + path)
 			if err != nil {

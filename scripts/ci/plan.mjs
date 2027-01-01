@@ -482,6 +482,7 @@ export const workspaceGoDependencies = new Set([
   "go/sandrun",
   "go/uuidv7",
   "internal/backoff",
+  "internal/filelock",
   "internal/fsutil",
   "internal/loglevel",
   "internal/procgroup",

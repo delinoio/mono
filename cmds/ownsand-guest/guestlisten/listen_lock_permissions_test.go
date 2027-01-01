@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/internal/filelock"
 )
 
 func TestUnixLockPermissions(t *testing.T) {
@@ -219,7 +221,7 @@ func TestUnixLockPermissions(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer holder.Close()
-		if locked, err := tryLockFile(holder); !locked || err != nil {
+		if locked, err := filelock.TryLock(holder); !locked || err != nil {
 			t.Fatalf("take fixture lock: locked = %t, error = %v", locked, err)
 		}
 		if err := holder.Chmod(0o400); err != nil {
