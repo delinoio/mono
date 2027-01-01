@@ -25,6 +25,7 @@ import (
 	"github.com/delinoio/mono/go/sandrun"
 	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/internal/consolehttp"
+	"github.com/delinoio/mono/servers/internal/listenaddr"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/logtomachine"
 	"github.com/delinoio/mono/servers/internal/productaccess"
@@ -85,12 +86,30 @@ func allowedOrigins(raw string) ([]string, error) {
 	return origins, nil
 }
 
+func listenSettings() (addr, metricsAddr string, err error) {
+	addr = setting("ADDR", "127.0.0.1:8095")
+	if err := listenaddr.Validate("ADDR", addr); err != nil {
+		return "", "", err
+	}
+	metricsAddr = setting("METRICS_ADDR", "")
+	if metricsAddr != "" {
+		if err := listenaddr.Validate("METRICS_ADDR", metricsAddr); err != nil {
+			return "", "", err
+		}
+	}
+	return addr, metricsAddr, nil
+}
+
 func run(ctx context.Context, worker string, apiOnly bool) error {
 	archive, err := runArchive()
 	if err != nil {
 		return err
 	}
 	origins, err := allowedOrigins(setting("CORS_ORIGINS", "https://console.delino.io"))
+	if err != nil {
+		return err
+	}
+	addr, metricsAddr, err := listenSettings()
 	if err != nil {
 		return err
 	}
@@ -186,7 +205,7 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 	go billing.Run(service, database.Pool)
 	go storage.Run(service, database.Pool)
 	go s.MeterArchives(service)
-	err = consolehttp.Run(service, setting("ADDR", "127.0.0.1:8095"), setting("METRICS_ADDR", ""), consolehttp.NewHandler(origins, s.Handler(auth)), newMetricsHandler(tel))
+	err = consolehttp.Run(service, addr, metricsAddr, consolehttp.NewHandler(origins, s.Handler(auth)), newMetricsHandler(tel))
 	stop()
 	if done != nil {
 		if workerErr := <-done; workerErr != nil {
