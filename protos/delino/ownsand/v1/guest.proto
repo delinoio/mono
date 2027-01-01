@@ -26,6 +26,27 @@ service GuestService {
   rpc Serve(stream ServeRequest) returns (stream ServeResponse);
 }
 
+// GuestDiskService runs in the Linux guest init process on a separate vsock
+// port. Its handlers can run even when the guest helper cannot write to disk.
+service GuestDiskService {
+  rpc FreezeRootFilesystem(FreezeRootFilesystemRequest) returns (FreezeRootFilesystemResponse);
+  rpc ThawRootFilesystem(ThawRootFilesystemRequest) returns (ThawRootFilesystemResponse);
+}
+
+message FreezeRootFilesystemRequest {
+  // The device agent increments the generation for each freeze in this boot.
+  uint64 generation = 1;
+}
+
+message FreezeRootFilesystemResponse {}
+
+message ThawRootFilesystemRequest {
+  // The generation to release, even if its freeze has not arrived yet.
+  uint64 generation = 1;
+}
+
+message ThawRootFilesystemResponse {}
+
 message CheckReadyRequest {}
 
 message CheckReadyResponse {

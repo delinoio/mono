@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/netpolicy"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/ops"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
@@ -32,7 +33,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
-// The opt-in tests boot real microVMs with NONE network. They need /dev/kvm
+// The opt-in tests boot real microVMs. They need /dev/kvm
 // access, a Firecracker binary, a guest kernel and separate root file systems
 // from cmds/ownsand-agent/images/linux/. The agent must run as root to set up the jail.
 const (
@@ -188,6 +189,90 @@ func (e *env) exec(sandboxID string, cmd ...string) (string, *ownsandv1.ExecExit
 func TestFirecrackerIntegration(t *testing.T) {
 	t.Parallel()
 	testFirecrackerIntegration(t, envLifecycleRootfs, false)
+}
+
+func TestFirecrackerOutboundDiskSnapshot(t *testing.T) { //nolint:paralleltest // The OUTBOUND runtime owns the test network namespace's tap devices and nftables table.
+	if os.Getenv("OWNSAND_FC_TEST_OUTBOUND") != "1" {
+		t.Skip("set OWNSAND_FC_TEST_OUTBOUND=1 to test OUTBOUND pauses and cold restores")
+	}
+	binary, kernel, rootfs := os.Getenv(envBinary), os.Getenv(envKernel), os.Getenv(envLifecycleRootfs)
+	if binary == "" || kernel == "" || rootfs == "" {
+		t.Skipf("set %s, %s and %s to boot real microVMs", envBinary, envKernel, envLifecycleRootfs)
+	}
+	ctx := t.Context()
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := fcrt.New(fcrt.Options{Binary: binary, Kernel: kernel, Rootfs: rootfs, VMsDir: st.Path(store.VMsDir),
+		Logger: logger, Network: netpolicy.NewManager(logger)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeRuntime(t, rt) })
+	m, err := sandboxes.New(ctx, sandboxes.Options{Store: st, Runtime: rt, Logger: logger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	d, err := ops.New(m, st, ops.Options{Logger: logger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	m.SetExecTracker(d)
+
+	create := func(t *testing.T, snapshotID string) *ownsandv1.SandboxStateEntry {
+		t.Helper()
+		cmd := createCommand(snapshotID, 256, 1, true)
+		cmd.NetworkMode = ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND
+		entry, err := m.Create(t.Context(), cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := m.Delete(context.Background(), &ownsandv1.DeleteSandboxCommand{SandboxId: entry.GetSandboxId()}); err != nil {
+				t.Error(err)
+			}
+		})
+		return entry
+	}
+
+	for _, mode := range []string{"explicit pause", "temporary pause"} {
+		t.Run(mode, func(t *testing.T) {
+			e := &env{t: t, m: m, d: d}
+			source := create(t, "").GetSandboxId()
+			if _, exited := e.exec(source, "/bin/sh", "-c", "printf before > /root/marker"); !execSucceeded(exited) {
+				t.Fatalf("pre-pause write: %v", exited)
+			}
+			if mode == "explicit pause" {
+				if _, err := m.Pause(t.Context(), &ownsandv1.PauseSandboxCommand{SandboxId: source}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			snapID, _ := uuidv7.NewString()
+			snap, err := m.CreateSnapshot(t.Context(), &ownsandv1.CreateSnapshotCommand{SandboxId: source, SnapshotId: snapID})
+			if err != nil || snap.GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY || snap.GetHasMemoryState() {
+				t.Fatalf("disk-only snapshot: %v, %v", snap, err)
+			}
+			if mode == "explicit pause" {
+				if _, err := m.Resume(t.Context(), &ownsandv1.ResumeSandboxCommand{SandboxId: source}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if out, exited := e.exec(source, "/bin/sh", "-c", "printf after > /root/marker && cat /root/marker"); !execSucceeded(exited) || out != "after" {
+				t.Fatalf("source write after resume: %q, %v", out, exited)
+			}
+			restored := create(t, snapID)
+			if restored.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT {
+				t.Fatalf("restore path %v", restored.GetRestorePath())
+			}
+			if out, exited := e.exec(restored.GetSandboxId(), "/bin/cat", "/root/marker"); !execSucceeded(exited) || out != "before" {
+				t.Fatalf("cold-restored file: %q, %v", out, exited)
+			}
+		})
+	}
 }
 
 func TestFirecrackerLinuxBaseDiskSizing(t *testing.T) {

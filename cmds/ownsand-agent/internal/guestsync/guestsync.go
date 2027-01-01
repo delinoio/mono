@@ -18,9 +18,8 @@ import (
 )
 
 // Sync flushes the guest page cache to the disk with `sync` through the
-// guest helper of sandboxID, so a disk copy taken while the VM is paused
-// holds every completed write. The GuestService has no flush RPC; the exec
-// uses an agent-generated exec_id and never reaches a caller.
+// guest helper of sandboxID. Guest writes can continue after the flush.
+// The exec uses an agent-generated exec_id and never reaches a caller.
 func Sync(ctx context.Context, sandboxID string, dial guestclient.Dialer) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

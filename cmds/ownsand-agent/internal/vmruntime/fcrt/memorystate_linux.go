@@ -111,7 +111,14 @@ func (r *Runtime) writeMemoryState(ctx context.Context, v *vm, stateDir string) 
 	if err := v.captureSnapshot(context.WithoutCancel(ctx), stateDir, false); err != nil {
 		return err
 	}
+	names := []string{snapState, snapMemory}
 	if v.network == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
+		if v.diskFreeze.generation != 0 {
+			if err := v.diskFreeze.save(stateDir); err != nil {
+				return err
+			}
+			names = append(names, diskFreezeFile)
+		}
 		if err := store.WriteFileAtomic(filepath.Join(v.dir, linkFile), []byte(strconv.Itoa(v.link.Index)), 0o600); err != nil {
 			return err
 		}
@@ -121,7 +128,7 @@ func (r *Runtime) writeMemoryState(ctx context.Context, v *vm, stateDir string) 
 	}
 	spec := vmruntime.Spec{SandboxID: v.id, GuestOS: ownsandv1.GuestOs_GUEST_OS_LINUX, NetworkMode: v.network,
 		Resources: &ownsandv1.Resources{VcpuCount: v.vcpu, MemoryMib: v.memMiB}}
-	_, err := vmruntime.StageSavedState(stateDir, vmruntime.NewSavedState(spec), snapState, snapMemory)
+	_, err := vmruntime.StageSavedState(stateDir, vmruntime.NewSavedState(spec), names...)
 	return err
 }
 
@@ -133,7 +140,7 @@ func (r *Runtime) resumeAfterFailedSave(v *vm, wasPaused bool, cause error) erro
 		return cause
 	}
 	// The resume does not depend on the command context, which can have ended.
-	err := v.transitionState(context.Background(), vmStateResumed, vmStateRunning)
+	err := v.resume(context.Background())
 	if err == nil {
 		r.logger.Warn("memory-state pause failed; the microVM runs again", "sandbox_id", v.id, "error", cause)
 		return cause
@@ -205,13 +212,17 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 	if err != nil {
 		return nil, err
 	}
-	size, err := r.stoppedSavedState(spec, stateDir)
+	saved, size, err := r.stoppedSavedState(spec, stateDir)
 	if err != nil {
 		return nil, err
 	}
 	outbound := spec.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND
+	var freeze diskFreeze
 	link := 0
 	if outbound {
+		if freeze, err = readSavedDiskFreeze(stateDir, saved); err != nil {
+			return nil, err
+		}
 		if problem := r.outboundProblem(); problem != "" {
 			return nil, fmt.Errorf("fcrt: OUTBOUND sandboxes need CAP_NET_ADMIN, ip and nft: %s", problem)
 		}
@@ -240,7 +251,7 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 	}
 	v := &vm{id: spec.SandboxID, dir: spec.Dir, dirFile: dirFile, network: spec.NetworkMode,
 		vcpu: spec.Resources.GetVcpuCount(), memMiB: spec.Resources.GetMemoryMib(),
-		restore: ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE}
+		restore: ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE, diskFreeze: freeze}
 	if err := r.register(v); err != nil {
 		dirFile.Close()
 		return nil, err
@@ -273,7 +284,8 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 }
 
 // loadMemoryState starts the process of v, loads the state in stateDir, which
-// resumes the vCPUs, waits for the guest helper and sets the guest clock.
+// resumes the vCPUs, releases the disk freeze, waits for the guest helper and
+// sets the guest clock.
 func (r *Runtime) loadMemoryState(ctx context.Context, v *vm, stateDir string, link int) error {
 	if err := r.startProcess(ctx, v); err != nil {
 		return err
@@ -292,7 +304,7 @@ func (r *Runtime) loadMemoryState(ctx context.Context, v *vm, stateDir string, l
 	if err := v.loadSnapshot(ctx, stateDir, true); err != nil {
 		return err
 	}
-	if err := r.waitGuest(ctx, v); err != nil {
+	if err := r.waitRestoredGuest(ctx, v); err != nil {
 		return err
 	}
 	clockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -308,6 +320,17 @@ func (r *Runtime) loadMemoryState(ctx context.Context, v *vm, stateDir string, l
 		r.logger.Warn("set guest clock after memory restore failed", "sandbox_id", v.id, "error", clockErr)
 	}
 	return nil
+}
+
+// waitRestoredGuest shares the readiness deadline between thaw and the guest
+// helper probe. The helper may need to write before it can report readiness.
+func (r *Runtime) waitRestoredGuest(ctx context.Context, v *vm) error {
+	ctx, cancel := context.WithTimeout(ctx, readyTimeout)
+	defer cancel()
+	if err := v.waitRestoredDiskThaw(ctx); err != nil {
+		return err
+	}
+	return r.waitGuest(ctx, v)
 }
 
 func (v *vm) loadSnapshot(ctx context.Context, dir string, invalidate bool) error {
@@ -425,37 +448,43 @@ func (v *vm) captureSnapshot(ctx context.Context, dir string, syncJailModes bool
 }
 
 // stoppedSavedState checks that stateDir holds the complete state of spec, that
-// the disk of the sandbox exists and that the sandbox has no microVM. It returns
-// the size of the state.
-func (r *Runtime) stoppedSavedState(spec vmruntime.Spec, stateDir string) (int64, error) {
+// the disk of the sandbox exists and that the sandbox has no microVM.
+func (r *Runtime) stoppedSavedState(spec vmruntime.Spec, stateDir string) (vmruntime.SavedState, int64, error) {
 	saved, size, err := vmruntime.ReadSavedState(stateDir)
 	if err != nil {
-		return 0, err
+		return vmruntime.SavedState{}, 0, err
 	}
 	if err := saved.CheckSpec(spec); err != nil {
-		return 0, err
+		return vmruntime.SavedState{}, 0, err
 	}
 	if _, err := r.lookup(spec.SandboxID); err == nil {
-		return 0, fmt.Errorf("fcrt: sandbox %s still has a microVM", spec.SandboxID)
+		return vmruntime.SavedState{}, 0, fmt.Errorf("fcrt: sandbox %s still has a microVM", spec.SandboxID)
 	}
 	if !fileExists(filepath.Join(spec.Dir, diskFile)) {
-		return 0, fmt.Errorf("fcrt: the disk of paused sandbox %s is missing", spec.SandboxID)
+		return vmruntime.SavedState{}, 0, fmt.Errorf("fcrt: the disk of paused sandbox %s is missing", spec.SandboxID)
 	}
-	return size, nil
+	return saved, size, nil
 }
 
 // SnapshotFromSavedState implements vmruntime.MemoryStatePauser. The snapshot
 // has the content of a snapshot of a paused microVM: the disk and, for a NONE
-// sandbox, the memory state. The pause flushed the guest, and no process writes
-// to the files.
+// sandbox, the memory state. A disk-only capture requires the freeze that was
+// held when the vCPUs paused and the memory was saved.
 func (r *Runtime) SnapshotFromSavedState(ctx context.Context, spec vmruntime.Spec, stateDir, dstDir string) (vmruntime.SnapshotInfo, error) {
 	ctx, release, err := r.creates.Admit(ctx, spec.SandboxID, errRuntimeClosed)
 	if err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}
 	defer release()
-	if _, err := r.stoppedSavedState(spec, stateDir); err != nil {
+	saved, _, err := r.stoppedSavedState(spec, stateDir)
+	if err != nil {
 		return vmruntime.SnapshotInfo{}, err
+	}
+	if spec.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
+		freeze, err := readSavedDiskFreeze(stateDir, saved)
+		if err != nil || !freeze.held {
+			return vmruntime.SnapshotInfo{}, errors.Join(vmruntime.ErrSnapshotBoundary, err)
+		}
 	}
 	if err := os.MkdirAll(dstDir, 0o700); err != nil {
 		return vmruntime.SnapshotInfo{}, err

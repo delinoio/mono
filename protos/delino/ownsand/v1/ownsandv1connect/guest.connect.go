@@ -25,6 +25,8 @@ const _ = connect.IsAtLeastVersion1_13_0
 const (
 	// GuestServiceName is the fully-qualified name of the GuestService service.
 	GuestServiceName = "delino.ownsand.v1.GuestService"
+	// GuestDiskServiceName is the fully-qualified name of the GuestDiskService service.
+	GuestDiskServiceName = "delino.ownsand.v1.GuestDiskService"
 )
 
 // These constants are the fully-qualified names of the RPCs defined in this package. They're
@@ -41,6 +43,12 @@ const (
 	GuestServiceSetClockProcedure = "/delino.ownsand.v1.GuestService/SetClock"
 	// GuestServiceServeProcedure is the fully-qualified name of the GuestService's Serve RPC.
 	GuestServiceServeProcedure = "/delino.ownsand.v1.GuestService/Serve"
+	// GuestDiskServiceFreezeRootFilesystemProcedure is the fully-qualified name of the
+	// GuestDiskService's FreezeRootFilesystem RPC.
+	GuestDiskServiceFreezeRootFilesystemProcedure = "/delino.ownsand.v1.GuestDiskService/FreezeRootFilesystem"
+	// GuestDiskServiceThawRootFilesystemProcedure is the fully-qualified name of the GuestDiskService's
+	// ThawRootFilesystem RPC.
+	GuestDiskServiceThawRootFilesystemProcedure = "/delino.ownsand.v1.GuestDiskService/ThawRootFilesystem"
 )
 
 // GuestServiceClient is a client for the delino.ownsand.v1.GuestService service.
@@ -179,4 +187,100 @@ func (UnimplementedGuestServiceHandler) SetClock(context.Context, *connect.Reque
 
 func (UnimplementedGuestServiceHandler) Serve(context.Context, *connect.BidiStream[v1.ServeRequest, v1.ServeResponse]) error {
 	return connect.NewError(connect.CodeUnimplemented, errors.New("delino.ownsand.v1.GuestService.Serve is not implemented"))
+}
+
+// GuestDiskServiceClient is a client for the delino.ownsand.v1.GuestDiskService service.
+type GuestDiskServiceClient interface {
+	FreezeRootFilesystem(context.Context, *connect.Request[v1.FreezeRootFilesystemRequest]) (*connect.Response[v1.FreezeRootFilesystemResponse], error)
+	ThawRootFilesystem(context.Context, *connect.Request[v1.ThawRootFilesystemRequest]) (*connect.Response[v1.ThawRootFilesystemResponse], error)
+}
+
+// NewGuestDiskServiceClient constructs a client for the delino.ownsand.v1.GuestDiskService service.
+// By default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped
+// responses, and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
+// connect.WithGRPC() or connect.WithGRPCWeb() options.
+//
+// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
+// http://api.acme.com or https://acme.com/grpc).
+func NewGuestDiskServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) GuestDiskServiceClient {
+	baseURL = strings.TrimRight(baseURL, "/")
+	guestDiskServiceMethods := v1.File_delino_ownsand_v1_guest_proto.Services().ByName("GuestDiskService").Methods()
+	return &guestDiskServiceClient{
+		freezeRootFilesystem: connect.NewClient[v1.FreezeRootFilesystemRequest, v1.FreezeRootFilesystemResponse](
+			httpClient,
+			baseURL+GuestDiskServiceFreezeRootFilesystemProcedure,
+			connect.WithSchema(guestDiskServiceMethods.ByName("FreezeRootFilesystem")),
+			connect.WithClientOptions(opts...),
+		),
+		thawRootFilesystem: connect.NewClient[v1.ThawRootFilesystemRequest, v1.ThawRootFilesystemResponse](
+			httpClient,
+			baseURL+GuestDiskServiceThawRootFilesystemProcedure,
+			connect.WithSchema(guestDiskServiceMethods.ByName("ThawRootFilesystem")),
+			connect.WithClientOptions(opts...),
+		),
+	}
+}
+
+// guestDiskServiceClient implements GuestDiskServiceClient.
+type guestDiskServiceClient struct {
+	freezeRootFilesystem *connect.Client[v1.FreezeRootFilesystemRequest, v1.FreezeRootFilesystemResponse]
+	thawRootFilesystem   *connect.Client[v1.ThawRootFilesystemRequest, v1.ThawRootFilesystemResponse]
+}
+
+// FreezeRootFilesystem calls delino.ownsand.v1.GuestDiskService.FreezeRootFilesystem.
+func (c *guestDiskServiceClient) FreezeRootFilesystem(ctx context.Context, req *connect.Request[v1.FreezeRootFilesystemRequest]) (*connect.Response[v1.FreezeRootFilesystemResponse], error) {
+	return c.freezeRootFilesystem.CallUnary(ctx, req)
+}
+
+// ThawRootFilesystem calls delino.ownsand.v1.GuestDiskService.ThawRootFilesystem.
+func (c *guestDiskServiceClient) ThawRootFilesystem(ctx context.Context, req *connect.Request[v1.ThawRootFilesystemRequest]) (*connect.Response[v1.ThawRootFilesystemResponse], error) {
+	return c.thawRootFilesystem.CallUnary(ctx, req)
+}
+
+// GuestDiskServiceHandler is an implementation of the delino.ownsand.v1.GuestDiskService service.
+type GuestDiskServiceHandler interface {
+	FreezeRootFilesystem(context.Context, *connect.Request[v1.FreezeRootFilesystemRequest]) (*connect.Response[v1.FreezeRootFilesystemResponse], error)
+	ThawRootFilesystem(context.Context, *connect.Request[v1.ThawRootFilesystemRequest]) (*connect.Response[v1.ThawRootFilesystemResponse], error)
+}
+
+// NewGuestDiskServiceHandler builds an HTTP handler from the service implementation. It returns the
+// path on which to mount the handler and the handler itself.
+//
+// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
+// and JSON codecs. They also support gzip compression.
+func NewGuestDiskServiceHandler(svc GuestDiskServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
+	guestDiskServiceMethods := v1.File_delino_ownsand_v1_guest_proto.Services().ByName("GuestDiskService").Methods()
+	guestDiskServiceFreezeRootFilesystemHandler := connect.NewUnaryHandler(
+		GuestDiskServiceFreezeRootFilesystemProcedure,
+		svc.FreezeRootFilesystem,
+		connect.WithSchema(guestDiskServiceMethods.ByName("FreezeRootFilesystem")),
+		connect.WithHandlerOptions(opts...),
+	)
+	guestDiskServiceThawRootFilesystemHandler := connect.NewUnaryHandler(
+		GuestDiskServiceThawRootFilesystemProcedure,
+		svc.ThawRootFilesystem,
+		connect.WithSchema(guestDiskServiceMethods.ByName("ThawRootFilesystem")),
+		connect.WithHandlerOptions(opts...),
+	)
+	return "/delino.ownsand.v1.GuestDiskService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case GuestDiskServiceFreezeRootFilesystemProcedure:
+			guestDiskServiceFreezeRootFilesystemHandler.ServeHTTP(w, r)
+		case GuestDiskServiceThawRootFilesystemProcedure:
+			guestDiskServiceThawRootFilesystemHandler.ServeHTTP(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+}
+
+// UnimplementedGuestDiskServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedGuestDiskServiceHandler struct{}
+
+func (UnimplementedGuestDiskServiceHandler) FreezeRootFilesystem(context.Context, *connect.Request[v1.FreezeRootFilesystemRequest]) (*connect.Response[v1.FreezeRootFilesystemResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.ownsand.v1.GuestDiskService.FreezeRootFilesystem is not implemented"))
+}
+
+func (UnimplementedGuestDiskServiceHandler) ThawRootFilesystem(context.Context, *connect.Request[v1.ThawRootFilesystemRequest]) (*connect.Response[v1.ThawRootFilesystemResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.ownsand.v1.GuestDiskService.ThawRootFilesystem is not implemented"))
 }

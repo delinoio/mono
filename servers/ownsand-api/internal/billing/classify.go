@@ -137,10 +137,12 @@ var rpcClasses = map[string]RPCClass{
 	// RelayAgentService.
 	c.RelayAgentServiceConnectProcedure: RPCClassNotBilled,
 
-	// GuestService never reaches the control plane.
-	c.GuestServiceCheckReadyProcedure: RPCClassNotBilled,
-	c.GuestServiceSetClockProcedure:   RPCClassNotBilled,
-	c.GuestServiceServeProcedure:      RPCClassNotBilled,
+	// The guest services never reach the control plane.
+	c.GuestServiceCheckReadyProcedure:               RPCClassNotBilled,
+	c.GuestServiceSetClockProcedure:                 RPCClassNotBilled,
+	c.GuestServiceServeProcedure:                    RPCClassNotBilled,
+	c.GuestDiskServiceFreezeRootFilesystemProcedure: RPCClassNotBilled,
+	c.GuestDiskServiceThawRootFilesystemProcedure:   RPCClassNotBilled,
 
 	// BillingService is never billed, so an organization can always
 	// recover.
