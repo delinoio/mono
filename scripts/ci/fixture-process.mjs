@@ -2,6 +2,7 @@
 //
 // POSIX fixture commands run in a group owned by a dedicated Node process.
 import { execFileSync, fork, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   closeSync,
   openSync,
@@ -326,14 +327,6 @@ function ownProcessGroup() {
   });
 }
 
-async function capture(stream) {
-  const decoder = new StringDecoder("utf8");
-  let output = "";
-  stream.on("data", (chunk) => (output += decoder.write(chunk)));
-  await finished(stream, { cleanup: true });
-  return output + decoder.end();
-}
-
 // Match the native spawn environment conversion: skip undefined values and
 // stringify every other value, so the owner receives only JSON-safe strings.
 // `Object.fromEntries` defines own properties. An assignment to `__proto__`
@@ -399,6 +392,33 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
   const ownerFailure = Promise.withResolvers();
   let stopping = false;
   let ownerError;
+  let outputClosedByCaller = false;
+
+  async function capture(stream) {
+    const decoder = new StringDecoder("utf8");
+    let output = "";
+    stream.on("data", (chunk) => (output += decoder.write(chunk)));
+    try {
+      await finished(stream, { cleanup: true });
+    } catch (error) {
+      if (!outputClosedByCaller || error.code !== "ERR_STREAM_PREMATURE_CLOSE")
+        throw error;
+    }
+    return output + decoder.end();
+  }
+
+  // Simulate a disconnected output reader while the command still runs.
+  async function closeOutput() {
+    outputClosedByCaller = true;
+    await Promise.all(
+      [child.stdout, child.stderr].map(async (stream) => {
+        if (stream.closed) return;
+        const closed = once(stream, "close");
+        stream.destroy();
+        await closed;
+      }),
+    );
+  }
 
   function recordExit(status, signal) {
     commandExited = true;
@@ -528,6 +548,7 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
     })());
   return {
     child,
+    closeOutput,
     done,
     reap,
     signalGroup: (signal) => send({ type: "signalGroup", signal }),
