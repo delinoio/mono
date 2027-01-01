@@ -770,11 +770,19 @@ function hours(ms: number | undefined): number | null {
   return ms === undefined ? null : ms / HOUR_MS;
 }
 
-/**
- * The field mask of an update: the paths of the mutable fields that differ
- * from the stored profile. `workload_kind` never
- * change after creation, so they are never in the mask.
- */
+/** A base image follows Guest OS even when the user never edits Source. */
+export function requiresBaseImage(
+  before: ProfileFormValues,
+  after: ProfileFormValues,
+): boolean {
+  return (
+    before.sourceKind === SourceKind.BaseImage &&
+    after.sourceKind === SourceKind.BaseImage &&
+    before.guestOs !== after.guestOs
+  );
+}
+
+/** Only mutable fields that differ from the stored profile belong in the mask. */
 export function profileUpdateMask(
   before: ProfileFormValues,
   after: ProfileFormValues,

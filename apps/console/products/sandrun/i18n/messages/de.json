@@ -430,6 +430,7 @@
   "profiles.form.templateRequired": "Geben Sie die ID einer OwnSand-Vorlage für dieses Gastbetriebssystem ein.",
   "profiles.form.templateInvalid": "Geben Sie eine gültige UUID v7 für die Vorlagen-ID ein.",
   "profiles.form.sourceRequired": "Wählen Sie eine Quelle aus.",
+  "profiles.form.sourceChanged": "Dieses Profil verwendet jetzt die Vorlage {id}. Wählen Sie eine Quelle aus.",
   "profiles.form.vcpuRequired": "Geben Sie mindestens 1 vCPU an.",
   "profiles.form.vcpuRange": "Geben Sie eine ganze Zahl von 1 bis {max} für die Anzahl der vCPUs ein.",
   "profiles.form.memoryRequired": "Geben Sie den Arbeitsspeicher in MiB an.",

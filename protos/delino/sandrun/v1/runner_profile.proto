@@ -126,6 +126,9 @@ message UpdateRunnerProfileRequest {
   // `resources.vcpu_count`, `resources.memory_mib` and `resources.disk_gib`
   // each change only the named value.
   google.protobuf.FieldMask update_mask = 4;
+  // Set this when the base image changes only because guest_os changed.
+  // If the stored source is no longer a base image, fail with failed_precondition.
+  bool require_base_image = 5;
 }
 
 message UpdateRunnerProfileResponse {

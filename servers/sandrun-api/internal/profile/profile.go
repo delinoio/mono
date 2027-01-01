@@ -626,10 +626,6 @@ func (h *Handler) UpdateRunnerProfile(ctx context.Context, req *connect.Request[
 	if len(paths) == 0 {
 		return nil, api.ErrInvalidf("invalid update_mask: must name at least one path")
 	}
-	in := req.Msg.GetProfile()
-	if in == nil {
-		in = &sandrunv1.RunnerProfile{}
-	}
 	// The mask is applied to a snapshot outside the transaction, because the
 	// template check may call OwnSand. The transaction locks the row and
 	// writes only when the row still equals the snapshot; otherwise a
@@ -647,7 +643,7 @@ func (h *Handler) UpdateRunnerProfile(ctx context.Context, req *connect.Request[
 				return nil, err
 			}
 		}
-		p, err = ps.applyUpdate(ctx, c, id, in, paths)
+		p, err = ps.applyUpdate(ctx, c, id, req.Msg)
 		if !errors.Is(err, errProfileChanged) {
 			break
 		}
@@ -683,14 +679,14 @@ func sameRow(a, b *Profile) bool {
 // applyUpdate reads the profile, applies the mask, validates the result and
 // writes it. It returns errProfileChanged when the row changed between the
 // read and the write.
-func (ps *Profiles) applyUpdate(ctx context.Context, c api.Caller, id string, in *sandrunv1.RunnerProfile, paths []string) (*Profile, error) {
+func (ps *Profiles) applyUpdate(ctx context.Context, c api.Caller, id string, req *sandrunv1.UpdateRunnerProfileRequest) (*Profile, error) {
 	s := ps.svc
 	p, err := ps.Get(ctx, s.DB.Pool, c.OrganizationID, id)
 	if err != nil {
 		return nil, err
 	}
 	snapshot := *p
-	claim, err := ps.prepareUpdate(ctx, p, &snapshot, in, paths)
+	claim, err := ps.prepareUpdate(ctx, p, &snapshot, req)
 	if err != nil {
 		return nil, ps.staleOrOriginal(ctx, c, id, &snapshot, err)
 	}
@@ -753,7 +749,12 @@ func (ps *Profiles) applyUpdate(ctx context.Context, c api.Caller, id string, in
 // the template check and the preparation of a GitHub label claim. It reports
 // whether the update claims a GitHub label name. Its errors derive from the
 // snapshot only, so applyUpdate checks them against the current row.
-func (ps *Profiles) prepareUpdate(ctx context.Context, p, snapshot *Profile, in *sandrunv1.RunnerProfile, paths []string) (claim bool, err error) {
+func (ps *Profiles) prepareUpdate(ctx context.Context, p, snapshot *Profile, req *sandrunv1.UpdateRunnerProfileRequest) (claim bool, err error) {
+	// Check every snapshot, including retries after a concurrent source change.
+	if req.GetRequireBaseImage() && p.BaseImage == sandrunv1.GuestOs_GUEST_OS_UNSPECIFIED {
+		return false, api.ErrPrecondition("the profile no longer uses a base image. Review the source before changing the guest OS.")
+	}
+	in, paths := req.GetProfile(), req.GetUpdateMask().GetPaths()
 	oldTemplate := p.TemplateID
 	// Reject an unsupported effective guest OS before the mask is applied, so a
 	// legacy WINDOWS profile gets the guest OS guidance even when the mask

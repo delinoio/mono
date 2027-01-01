@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
 import { useMutation, useTransport } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { BadgeVariant } from "delino-ui/badge";
@@ -57,6 +58,7 @@ import {
   type ProfileFormValues,
   profileFromForm,
   profileUpdateMask,
+  requiresBaseImage,
   readNumberText,
   recheckedTtlErrors,
   SourceKind,
@@ -214,15 +216,14 @@ export function ProfilesPage() {
       translateOnCompletion("profiles.created", { name: profile.name }),
     );
   };
-  const canSubmitProfile = (profile: RunnerProfile) =>
-    canManageProfile(
-      profile,
-      usableQueryData(
-        queryClient.getQueryState<RunnerProfile[]>(
-          runnerProfilesQueryKey(organizationId, transport),
-        ),
-      ),
-    );
+  const currentProfile = (profile: RunnerProfile) =>
+    admin
+      ? usableQueryData(
+          queryClient.getQueryState<RunnerProfile[]>(
+            runnerProfilesQueryKey(organizationId, transport),
+          ),
+        )?.find((p) => p.runnerProfileId === profile.runnerProfileId)
+      : undefined;
 
   return (
     <>
@@ -448,7 +449,7 @@ export function ProfilesPage() {
       {editOpen && editing !== undefined ? (
         <ProfileDialog
           profile={editing === "new" ? undefined : editing}
-          canSubmitProfile={canSubmitProfile}
+          currentProfile={currentProfile}
           onCreated={profileCreated}
           onClose={() => setEditing(undefined)}
         />
@@ -464,7 +465,7 @@ export function ProfilesPage() {
         description={t("profiles.deleteDialog.description")}
         confirmLabel={t("profiles.deleteDialog.confirm")}
         onConfirm={async () => {
-          if (deleteTarget === undefined || !canSubmitProfile(deleteTarget))
+          if (deleteTarget === undefined || !currentProfile(deleteTarget))
             return;
           await remove.mutateAsync({
             organizationId,
@@ -479,12 +480,12 @@ export function ProfilesPage() {
 /** The create and edit dialog of a runner profile. */
 function ProfileDialog({
   profile,
-  canSubmitProfile,
+  currentProfile,
   onCreated,
   onClose,
 }: {
   profile: RunnerProfile | undefined;
-  canSubmitProfile: (profile: RunnerProfile) => boolean;
+  currentProfile: (profile: RunnerProfile) => RunnerProfile | undefined;
   onCreated: (profile: RunnerProfile) => void;
   onClose: () => void;
 }) {
@@ -498,6 +499,17 @@ function ProfileDialog({
     [profile],
   );
   const [values, setValues] = useState<ProfileFormValues>(initial);
+  // After a conflict, compare only Source with the saved template. Other
+  // fields still use the opening snapshot so untouched edits stay unmasked.
+  const [savedTemplate, setSavedTemplate] = useState<string>();
+  const before =
+    savedTemplate === undefined
+      ? initial
+      : {
+          ...initial,
+          sourceKind: SourceKind.Template,
+          templateId: savedTemplate,
+        };
   const [errors, setErrors] = useState<ProfileErrors>({});
   const warmCountDraft = useRef<NumberInputDraft>(null);
   const transport = useTransport();
@@ -559,17 +571,36 @@ function ProfileDialog({
         creating ? t("profiles.dialog.createSubmit") : t("common.saveChanges")
       }
       validate={() => {
+        const submitted = submittedValues();
         const found = profileErrors(
-          submittedValues(),
+          submitted,
           warmCountDraft.current?.hasFraction(),
         );
+        const source = profile && currentProfile(profile)?.source;
+        if (
+          source?.case === "ownsandTemplateId" &&
+          (requiresBaseImage(before, submitted) ||
+            (savedTemplate !== undefined &&
+              submitted.sourceKind === SourceKind.Unknown))
+        ) {
+          setSavedTemplate(source.value);
+          setValues({
+            ...values,
+            sourceKind: SourceKind.Unknown,
+            templateId: source.value,
+          });
+          found.sourceKind = [
+            "profiles.form.sourceChanged",
+            { id: source.value },
+          ];
+        }
         if (Object.keys(found).length === 0) return true;
         setErrors(found);
         return false;
       }}
       onSubmit={async (opening, submission) => {
         if (!can(role, Permission.ManageRunnerProfiles)) return;
-        if (profile !== undefined && !canSubmitProfile(profile)) return;
+        if (profile !== undefined && !currentProfile(profile)) return;
         const submitted = submittedValues();
         if (creating) {
           const { profile: created } = await createProfile.mutateAsync({
@@ -591,14 +622,30 @@ function ProfileDialog({
           }
           return;
         } else {
-          const mask = profileUpdateMask(initial, submitted);
+          const mask = profileUpdateMask(before, submitted);
           if (mask.paths.length > 0) {
-            const { profile: updated } = await updateProfile.mutateAsync({
-              organizationId,
-              runnerProfileId: profile.runnerProfileId,
-              profile: profileFromForm(submitted),
-              updateMask: mask,
-            });
+            const requireBaseImage = requiresBaseImage(before, submitted);
+            const { profile: updated } = await updateProfile
+              .mutateAsync({
+                organizationId,
+                runnerProfileId: profile.runnerProfileId,
+                profile: profileFromForm(submitted),
+                updateMask: mask,
+                requireBaseImage,
+              })
+              .catch(async (error: unknown) => {
+                if (
+                  requireBaseImage &&
+                  ConnectError.from(error).code === Code.FailedPrecondition
+                ) {
+                  await refreshRunnerProfiles(
+                    queryClient,
+                    transport,
+                    organizationId,
+                  );
+                }
+                throw error;
+              });
             submission.saved();
             await Promise.all([
               // The cached list takes the returned profile first, so a failed

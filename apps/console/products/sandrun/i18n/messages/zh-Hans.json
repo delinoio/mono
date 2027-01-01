@@ -430,6 +430,7 @@
   "profiles.form.templateRequired": "请输入适用于此客户机操作系统的 OwnSand 模板 ID。",
   "profiles.form.templateInvalid": "请输入有效的 UUID v7 作为模板 ID。",
   "profiles.form.sourceRequired": "请选择来源。",
+  "profiles.form.sourceChanged": "此运行器配置现在使用模板 {id}。请选择来源。",
   "profiles.form.vcpuRequired": "请输入至少 1 个 vCPU。",
   "profiles.form.vcpuRange": "请输入 1 至 {max} 之间的整数作为 vCPU 数量。",
   "profiles.form.memoryRequired": "请输入内存大小（MiB）。",
