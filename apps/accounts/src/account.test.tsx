@@ -929,6 +929,41 @@ describe("account management pages", () => {
     delete document.documentElement.dataset.theme;
   });
 
+  test("Preferences: keeps unset language and time zone values when saving notifications", async () => {
+    const api = createFakeApi();
+    api.accountPreferences = {
+      ...api.accountPreferences,
+      language: "",
+      timeZone: "",
+      appearance: AccountAppearance.LIGHT,
+    };
+    await renderAppWithI18n("/account/preferences", { api });
+
+    const productUpdates = await screen.findByRole("switch", {
+      name: "Product updates",
+    });
+    expect(document.documentElement.dataset.theme).toBe("light");
+    fireEvent.click(productUpdates);
+    fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+
+    await waitFor(() => {
+      expect(api.accountPreferences.productUpdatesEnabled).toBe(true);
+    });
+    expect(
+      api.calls.find((call) => call.method === "UpdatePreferences")?.request,
+    ).toMatchObject({
+      language: "",
+      timeZone: "",
+      appearance: AccountAppearance.LIGHT,
+      billingAndAccountNoticesEnabled: true,
+      productUpdatesEnabled: true,
+    });
+    expect(api.accountPreferences.language).toBe("");
+    expect(api.accountPreferences.timeZone).toBe("");
+    expect(api.accountPreferences.appearance).toBe(AccountAppearance.LIGHT);
+    expect(document.documentElement.dataset.theme).toBe("light");
+  });
+
   test("Preferences: keeps a change made while the save is pending for the next save", async () => {
     const api = createFakeApi();
     let release: () => void = () => {};
