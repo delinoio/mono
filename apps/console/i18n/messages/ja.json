@@ -122,6 +122,8 @@
   "permissionsOwnerNotice": "製品ロールは各製品内のアクセス権を制御します。権限の変更は即座に反映されます。",
   "permissionsReadOnlyNotice": "製品権限を変更できるのは組織オーナーのみです。現在のアクセス権を読み取り専用で表示しています。",
   "permissionsFooter": "メンバー {count} 名 · オーナー以外のメンバーの権限は、オーナーが管理します。",
+  "permissionsPersonalNotice": "個人組織のメンバーシップは固定されています。組織オーナーは常にすべての製品の管理者権限を持ちます。",
+  "permissionsPersonalFooter": "メンバー {count} 名",
   "permissionUpdated": "製品権限を更新しました。",
   "billingDescription": "請求先アカウント、クレジット残高、請求書は Delino Accounts で一元管理されます。",
   "billingCardTitle": "Delino Accounts で請求を管理",

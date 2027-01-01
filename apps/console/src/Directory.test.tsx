@@ -3154,13 +3154,31 @@ test("a modified click keeps the current page and leaves navigation to the brows
   expect(window.location.pathname).toBe("/orgs/studio/");
 });
 
-test("counts the single member of a personal organization without a plural", async () => {
-  mount("/orgs/personal-me/settings/permissions", {
+test("counts the single member of a team organization without a plural", async () => {
+  mount("/orgs/studio/settings/permissions", {
     listOrganizationMembers: () => ({ members: [owner] }),
   });
   await screen.findByText(
     "Members: 1 · Owners manage grants for all non-owner members.",
   );
+});
+
+test("explains fixed membership and owner access on the personal Permissions page", async () => {
+  mount("/orgs/personal-me/settings/permissions", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+  });
+  await screen.findByText(messages.permissionsPersonalNotice);
+  expect(
+    screen.getByText(
+      messages.permissionsPersonalFooter.replace("{count}", "1"),
+    ),
+  ).toBeTruthy();
+  expect(screen.getAllByText(messages.admin).length).toBeGreaterThan(0);
+  expect(screen.queryByText(messages.permissionsDescription)).toBeNull();
+  expect(screen.queryByText(messages.permissionsOwnerNotice)).toBeNull();
+  expect(
+    screen.queryByText(messages.permissionsFooter.replace("{count}", "1")),
+  ).toBeNull();
 });
 
 test("explains the personal organization Members page once", async () => {

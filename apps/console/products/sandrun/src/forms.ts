@@ -80,6 +80,11 @@ const utf8 = new TextEncoder();
 export enum SourceKind {
   BaseImage = "base_image",
   Template = "template",
+  /**
+   * A profile whose source oneof is unset, for example when a newer server
+   * sends a source variant that this console does not define.
+   */
+  Unknown = "unknown",
 }
 
 /** The values of the runner profile form. */
@@ -534,7 +539,9 @@ export function profileErrors(
     // with the API rejection when SandRun supports Windows guests again.
     errors.guestOs = ["profiles.form.guestOsWindowsUnsupported"];
   }
-  if (values.sourceKind === SourceKind.Template) {
+  if (values.sourceKind === SourceKind.Unknown) {
+    errors.sourceKind = ["profiles.form.sourceRequired"];
+  } else if (values.sourceKind === SourceKind.Template) {
     const templateId = values.templateId.trim();
     if (templateId === "") {
       errors.templateId = ["profiles.form.templateRequired"];
@@ -661,12 +668,17 @@ export function localizeProfileErrors(
 function profileSourceFromForm(
   values: ProfileFormValues,
 ): RunnerProfile["source"] {
-  return values.sourceKind === SourceKind.BaseImage
-    ? { case: "baseImage", value: values.guestOs }
-    : {
+  switch (values.sourceKind) {
+    case SourceKind.BaseImage:
+      return { case: "baseImage", value: values.guestOs };
+    case SourceKind.Template:
+      return {
         case: "ownsandTemplateId",
         value: canonicalTemplateId(values.templateId),
       };
+    case SourceKind.Unknown:
+      return { case: undefined };
+  }
 }
 
 /**
@@ -723,7 +735,9 @@ export function formFromProfile(profile: RunnerProfile): ProfileFormValues {
     sourceKind:
       profile.source.case === "ownsandTemplateId"
         ? SourceKind.Template
-        : SourceKind.BaseImage,
+        : profile.source.case === "baseImage"
+          ? SourceKind.BaseImage
+          : SourceKind.Unknown,
     templateId:
       profile.source.case === "ownsandTemplateId" ? profile.source.value : "",
     vcpuCount: profile.resources?.vcpuCount ?? null,
@@ -780,8 +794,9 @@ export function profileUpdateMask(
   const beforeSource = profileSourceFromForm(before);
   const afterSource = profileSourceFromForm(after);
   if (
-    beforeSource.case !== afterSource.case ||
-    beforeSource.value !== afterSource.value
+    afterSource.case !== undefined &&
+    (beforeSource.case !== afterSource.case ||
+      beforeSource.value !== afterSource.value)
   ) {
     paths.push(
       afterSource.case === "baseImage" ? "base_image" : "ownsand_template_id",

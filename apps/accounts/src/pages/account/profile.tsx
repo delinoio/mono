@@ -27,7 +27,7 @@ import {
   RefetchNotice,
 } from "../../components/ui.tsx";
 import { formatDate } from "../../format.ts";
-import { checkAccountName } from "../../forms.ts";
+import { checkAccountName, trimGoSpace } from "../../forms.ts";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import { initialsOf } from "../../initials.ts";
 import {
@@ -203,7 +203,7 @@ export function ProfileSection() {
       return;
     setSubmitError(undefined);
     const checkedName = checkAccountName(displayName, i18n);
-    const trimmedUsername = username.trim();
+    const trimmedUsername = trimGoSpace(username);
     const invalidUsername =
       trimmedUsername !== "" && !USERNAME_PATTERN.test(trimmedUsername);
     setRejectedName(checkedName.ok ? undefined : displayName);

@@ -227,7 +227,9 @@ test("a failed preset search clears previous matches and allows a retry", async 
     [{ ...preset, ID: "second", Name: "Second" }],
   );
   expect(await screen.findByText("First")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Use preset" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Use preset for First" }),
+  ).toBeTruthy();
 
   const input = screen.getByRole("searchbox", {
     name: "Search provider presets",
@@ -236,13 +238,15 @@ test("a failed preset search clears previous matches and allows a retry", async 
   searchPresets();
   await screen.findByRole("alert");
   expect(screen.queryByText("First")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Use preset" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Use preset/ })).toBeNull();
   expect(screen.queryByText(noPresets)).toBeNull();
   expect(input.value).toBe("second");
 
   searchPresets();
   expect(await screen.findByText("Second")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Use preset" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Use preset for Second" }),
+  ).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(requests).toEqual([{}, { Query: "second" }, { Query: "second" }]);
 });
@@ -268,8 +272,12 @@ test("a pending preset search hides earlier matches until the new search settles
     [],
   );
   expect(await screen.findByText("Alpha")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Use preset" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Set up manually" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Use preset for Alpha" }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Set up manually for Manual" }),
+  ).toBeTruthy();
 
   const input = screen.getByRole("searchbox", {
     name: "Search provider presets",
@@ -279,8 +287,8 @@ test("a pending preset search hides earlier matches until the new search settles
   expect(screen.getByRole("button", { name: "Searching…" })).toBeTruthy();
   expect(screen.queryByText("Alpha")).toBeNull();
   expect(screen.queryByText("Manual")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Use preset" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Set up manually" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Use preset/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Set up manually/ })).toBeNull();
   expect(screen.queryByText(noPresets)).toBeNull();
 
   await act(async () => {
@@ -296,7 +304,7 @@ test("a pending preset search hides earlier matches until the new search settles
     "Request failed. Check its status before retrying. Request ID preset-beta",
   );
   expect(screen.queryByText("Alpha")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Use preset" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Use preset/ })).toBeNull();
   expect(input.value).toBe("beta");
   expect(requests).toEqual([{}, { Query: "beta" }]);
 

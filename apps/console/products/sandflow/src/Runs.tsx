@@ -321,7 +321,7 @@ function Start({
           </label>
         )}
         <label className="grow">
-          {t("input")}
+          {t("runInput")}
           <input
             className="code"
             disabled={start.isPending}
@@ -655,6 +655,7 @@ function StepItem({
   const rejectLabelId = useId();
   const retryLabelId = useId();
   const inputErrorId = useId();
+  const eventLabelId = useId();
   const waiting = step.status === Status.WAITING && !terminal(status);
   const tooLarge = exceedsJsonLimit(input);
   const valid = !tooLarge && isJson(input);
@@ -721,10 +722,11 @@ function StepItem({
             <div className="stack compact">
               <div className="row start">
                 <label className="grow">
-                  {t("input")}
+                  <span id={eventLabelId}>{t("eventInput")}</span>
                   <input
                     className="code"
                     readOnly={pending}
+                    aria-labelledby={`${eventLabelId} ${summaryId}`}
                     value={input}
                     aria-invalid={invalidInput}
                     aria-describedby={invalidInput ? inputErrorId : undefined}

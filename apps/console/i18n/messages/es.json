@@ -122,6 +122,8 @@
   "permissionsOwnerNotice": "Los roles de producto controlan el acceso dentro de cada producto. Los cambios surten efecto de inmediato.",
   "permissionsReadOnlyNotice": "Solo los propietarios de la organización pueden cambiar los permisos de productos. Está viendo el acceso actual en modo de solo lectura.",
   "permissionsFooter": "Miembros: {count} · Los propietarios administran los permisos de todos los miembros que no son propietarios.",
+  "permissionsPersonalNotice": "La membresía de la organización personal es fija. Los propietarios de la organización siempre tienen acceso de administrador en todos los productos.",
+  "permissionsPersonalFooter": "Miembros: {count}",
   "permissionUpdated": "Permiso de producto actualizado.",
   "billingDescription": "Las cuentas de facturación, los saldos de créditos y las facturas se administran de forma centralizada en Delino Accounts.",
   "billingCardTitle": "Administrar facturación en Delino Accounts",
