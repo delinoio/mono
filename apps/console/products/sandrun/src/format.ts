@@ -413,6 +413,14 @@ export function queueWaitMs(
   return Math.max(0, until - timestampMs(queuedAt));
 }
 
+/** Formats a queue wait, or "—" when the request has no queue timestamp. */
+export function formatQueueWait(
+  waitMs: number | undefined,
+  localizer: Localizer,
+): string {
+  return waitMs === undefined ? "—" : formatSpan(waitMs, localizer);
+}
+
 /** A member's display name, or the Logto user ID when it has none. */
 export function memberName(
   members: ReadonlyMap<string, string>,

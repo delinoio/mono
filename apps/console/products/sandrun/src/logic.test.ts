@@ -31,7 +31,12 @@ import {
   SetupStep,
 } from "./components/setup.tsx";
 import { AuthMode, DEFAULT_API_ORIGIN, readConsoleConfig } from "./config.ts";
-import { formatDuration, formatSpan, queueWaitMs } from "./format.ts";
+import {
+  formatDuration,
+  formatQueueWait,
+  formatSpan,
+  queueWaitMs,
+} from "./format.ts";
 import {
   clearedTtlComparisonError,
   emptyProfileForm,
@@ -1938,6 +1943,8 @@ describe("queue view", () => {
   test("rounds elapsed queue waits to whole seconds", () => {
     expect(formatSpan(300, sourceLocalizer)).toBe("0 s");
     expect(formatSpan(500, sourceLocalizer)).toBe("1 s");
+    expect(formatQueueWait(undefined, sourceLocalizer)).toBe("—");
+    expect(formatQueueWait(300, sourceLocalizer)).toBe("0 s");
   });
 
   test("measures the queue wait until start, end or now", () => {
