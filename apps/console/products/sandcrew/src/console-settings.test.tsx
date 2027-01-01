@@ -10,6 +10,7 @@ import { GuestOs } from "@delino/sandcrew-protos/v1/common_pb";
 import {
   CredentialService,
   ListSessionSecretsResponseSchema,
+  ListVendorCredentialsResponseSchema,
   SessionSecretSchema,
 } from "@delino/sandcrew-protos/v1/credential_pb";
 import {
@@ -296,6 +297,80 @@ describe("settings", () => {
     await settle();
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(input.value).toBe("second");
+  });
+
+  test("serializes replacement saves for one organization credential across dialog reopenings", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const firstWrite = holdResponse();
+    let setCalls = 0;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "SetVendorCredential") {
+          setCalls++;
+          if (setCalls === 1) await firstWrite.promise;
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    const writes = () =>
+      calls.filter((c) => c.method === "SetVendorCredential");
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport: recorded,
+    });
+    const openReplace = async () => {
+      await click(
+        await screen.findByRole("button", {
+          name: "Replace the Claude Code credential",
+        }),
+      );
+      return screen.findByRole("dialog");
+    };
+
+    let dialog = await openReplace();
+    let form = within(dialog);
+    await type(form.getByLabelText("API key"), "older-inert-value");
+    await click(form.getByRole("button", { name: "Save credential" }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    try {
+      dialog = await openReplace();
+      form = within(dialog);
+      await choose(
+        form.getByRole("combobox", { name: "Kind" }),
+        "Claude Code token",
+      );
+      const token = form.getByLabelText(
+        "Claude Code token",
+      ) as HTMLInputElement;
+      await type(token, "newer-inert-value");
+      await click(form.getByRole("button", { name: "Save credential" }));
+      // The newer write waits for the held older write to settle instead of
+      // reaching the control plane first and being replaced by it.
+      await settle();
+      expect(writes()).toHaveLength(1);
+      expect(isDisabled(token)).toBe(true);
+
+      await act(async () => firstWrite.resolve());
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      const list = screen.getByRole("list", {
+        name: "Organization vendor credentials",
+      });
+      await waitFor(() =>
+        expect(within(list).getByText(/Claude Code token · set/)).toBeTruthy(),
+      );
+      expect(
+        writes().map((c) => {
+          const input = c.input as { value: Uint8Array };
+          return new TextDecoder().decode(input.value);
+        }),
+      ).toEqual(["older-inert-value", "newer-inert-value"]);
+    } finally {
+      await act(async () => firstWrite.resolve());
+    }
   });
 
   test.each([
@@ -660,6 +735,60 @@ describe("settings", () => {
     expect(inputBytes).toEqual(validBytes);
   });
 
+  test("clears a rejected auth.json save error when another kind replaces the file", async () => {
+    const base = createMockTransport();
+    const rejection = "auth.json has no ChatGPT tokens";
+    let rejectSave = true;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "SetVendorCredential" && rejectSave) {
+          rejectSave = false;
+          throw new ConnectError(rejection, Code.InvalidArgument);
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    await click(
+      await screen.findByRole("button", {
+        name: "Set the OpenAI Codex credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const form = within(dialog);
+    const kind = form.getByRole("combobox", { name: "Kind" });
+    await choose(kind, "Codex auth.json");
+    const input = form.getByLabelText("auth.json file") as HTMLInputElement;
+    const file = new File(["{}"], "auth.json", { type: "application/json" });
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [file] } });
+    });
+    expect(await form.findByText("Selected: auth.json")).toBeTruthy();
+    await click(form.getByRole("button", { name: "Save credential" }));
+    expect((await form.findByRole("alert")).textContent).toBe(
+      `${rejection} (invalid_argument)`,
+    );
+
+    await choose(kind, "API key");
+    expect(form.queryByRole("alert")).toBeNull();
+    expect(form.queryByLabelText("auth.json file")).toBeNull();
+    const field = form.getByLabelText("API key") as HTMLInputElement;
+    await type(field, "inert-label");
+    expect(field.value).toBe("inert-label");
+    expect(form.queryByRole("alert")).toBeNull();
+
+    await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await click(
+      screen.getByRole("button", {
+        name: "Set the OpenAI Codex credential",
+      }),
+    );
+    const reopened = await screen.findByRole("dialog");
+    expect(within(reopened).queryByRole("alert")).toBeNull();
+  });
+
   test("clears an early Save prompt and submits only the current file", async () => {
     const { transport, calls } = recording(createMockTransport());
     renderConsole(`/orgs/${ACME}/settings`, { transport });
@@ -806,6 +935,72 @@ describe("settings", () => {
     ).toHaveLength(1);
     expect(document.body.textContent).not.toContain("super-secret");
     expect(storedText()).not.toContain("super-secret");
+  });
+
+  test("closes the Add secret dialog when the secret list refreshes while the vendor refresh is held", async () => {
+    const base = createMockTransport();
+    const vendorHeld = holdResponse();
+    let holdVendor = false;
+    let savedName: string | undefined;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets") {
+          const response = await base.unary(method, ...rest);
+          return {
+            ...response,
+            message: create(ListSessionSecretsResponseSchema, {
+              secrets:
+                savedName === undefined
+                  ? []
+                  : [
+                      create(SessionSecretSchema, {
+                        sessionSecretId: "added-secret",
+                        name: savedName,
+                        valueSetAt: create(TimestampSchema, { seconds: 1n }),
+                      }),
+                    ],
+            }),
+          } as never;
+        }
+        if (method.name === "ListVendorCredentials") {
+          const response = await base.unary(method, ...rest);
+          if (holdVendor) await vendorHeld.promise;
+          return {
+            ...response,
+            message: create(ListVendorCredentialsResponseSchema, {
+              credentials: [],
+            }),
+          } as never;
+        }
+        if (method.name === "SetSessionSecret") {
+          const input = rest[3] as { name?: string };
+          const response = await base.unary(method, ...rest);
+          savedName = input.name;
+          holdVendor = true;
+          return response;
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    // Both credential lists are empty on the All settings tab.
+    await screen.findByRole("button", {
+      name: "Set the Claude Code credential",
+    });
+    expect(await screen.findByText("No session secrets")).toBeTruthy();
+    const add = screen.getByRole("button", { name: "Add secret" });
+    await waitFor(() => expect(isDisabled(add)).toBe(false));
+    await click(add);
+    const dialog = await screen.findByRole("dialog");
+    const name = "NPM_TOKEN";
+    await type(within(dialog).getByRole("textbox", { name: "Name" }), name);
+    await type(within(dialog).getByLabelText("Value"), "inert-value");
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText(name);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => vendorHeld.resolve());
   });
 
   test.each([100, 99])(

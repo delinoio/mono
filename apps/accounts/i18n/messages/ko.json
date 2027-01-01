@@ -426,6 +426,7 @@
   "account.sessions.activeDescription": "세션에서 로그아웃하면 해당 기기의 모든 Delino 웹 앱에서 새 액세스가 중단됩니다. 기존 액세스는 현재 액세스 토큰이 만료될 때까지 계속될 수 있습니다.",
   "account.sessions.activeList": "활성 세션",
   "account.sessions.activeEmpty": "활성 세션이 없습니다.",
+  "account.sessions.updated": "활성 세션이 업데이트되었습니다.",
   "account.sessions.currentBadge": "현재 세션",
   "account.sessions.deviceAuthBadge": "기기 로그인",
   "account.sessions.thisDevice": "이 기기",

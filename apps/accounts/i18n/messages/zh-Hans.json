@@ -426,6 +426,7 @@
   "account.sessions.activeDescription": "退出会话后，该设备在所有 Delino 网页应用中将不再获得新的访问权限。现有访问可以持续到当前访问令牌过期。",
   "account.sessions.activeList": "活跃会话",
   "account.sessions.activeEmpty": "未找到活跃会话。",
+  "account.sessions.updated": "活跃会话已更新。",
   "account.sessions.currentBadge": "当前会话",
   "account.sessions.deviceAuthBadge": "设备登录",
   "account.sessions.thisDevice": "此设备",

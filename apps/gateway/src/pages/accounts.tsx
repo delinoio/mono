@@ -9,7 +9,7 @@ import {
   type Overview,
   percentLeft,
   type Pool,
-  type PoolStrategy,
+  PoolStrategy,
   type Preset,
   servicePreset,
   strategyLabels,
@@ -96,7 +96,13 @@ function nextReset(accounts: Account[], now: number) {
       resets.push({ at, label: `${account.Key} · ${label}` });
     } else if (serves(account)) {
       for (const { Kind, PercentUsed, ResetsAt } of windows) {
-        if (ResetsAt && Date.parse(ResetsAt) > now && (PercentUsed ?? 0) < 100)
+        // An unknown balance is not a confirmed allowance, unlike zero used.
+        if (
+          ResetsAt &&
+          Date.parse(ResetsAt) > now &&
+          PercentUsed != null &&
+          PercentUsed < 100
+        )
           resets.push({
             at: ResetsAt,
             label: `${account.Key} · ${windowName(Kind)}`,
@@ -369,9 +375,13 @@ export function AccountsPage({
   const accounts = overview.Accounts ?? [];
   const pools = overview.Pools ?? [];
   // Names of services, and the order and state of pool members. The page stays
-  // useful without them.
-  const [extras, setExtras] = useState<{
-    pools: Pool[];
+  // useful without them. Each reply applies on its own, so the pool order does
+  // not wait for the service catalog.
+  const [poolList, setPoolList] = useState<{
+    rows: Pool[];
+    failed: boolean;
+  }>();
+  const [services, setServices] = useState<{
     providers: Values[];
     presets: Preset[];
     failed: boolean;
@@ -392,21 +402,33 @@ export function AccountsPage({
     const controller = new AbortController();
     const { signal } = controller;
     void Promise.allSettled(
-      ["pool.list", "provider.list", "catalog.search"].map((action) =>
+      ["provider.list", "catalog.search"].map((action) =>
         execute(session, action, {}, signal),
       ),
     ).then((results) => {
       if (signal.aborted) return;
-      const [poolRows, providers, presets] = results.map((result) =>
+      const [providers, presets] = results.map((result) =>
         result.status === "fulfilled" ? result.value.data : [],
       );
-      setExtras({
-        pools: asArray<Pool>(poolRows),
+      setServices({
         providers: asArray<Values>(providers),
         presets: asArray<Preset>(presets),
         failed: results.some((result) => result.status === "rejected"),
       });
     });
+    void execute(session, "pool.list", {}, signal).then(
+      (result) => {
+        if (signal.aborted) return;
+        setPoolList({
+          rows: asArray<Pool>(result.data),
+          failed: false,
+        });
+      },
+      () => {
+        if (signal.aborted) return;
+        setPoolList({ rows: [], failed: true });
+      },
+    );
     return () => controller.abort();
   }, [data]);
 
@@ -430,8 +452,10 @@ export function AccountsPage({
 
   function presetOf(account: Account) {
     const name = account.Providers?.[0];
-    const base = extras?.providers.find((item) => item.Name === name)?.BaseURL;
-    const presets = extras?.presets.filter((item) => item.Kind) ?? [];
+    const base = services?.providers.find(
+      (item) => item.Name === name,
+    )?.BaseURL;
+    const presets = services?.presets.filter((item) => item.Kind) ?? [];
     const preset =
       presets.find(
         (item) =>
@@ -521,14 +545,14 @@ export function AccountsPage({
         reason={
           (
             pool ??
-            extras?.pools.find((item) =>
+            poolList?.rows.find((item) =>
               item.Accounts?.some(({ Key }) => Key === account.Key),
             )
           )?.Accounts?.find(({ Key }) => Key === account.Key)?.Reason
         }
         now={now}
         onReconnect={
-          canConnect && extras && account.Details
+          canConnect && services && account.Details
             ? () => reconnect(account)
             : undefined
         }
@@ -559,7 +583,7 @@ export function AccountsPage({
           {editError}
         </p>
       )}
-      {extras?.failed && (
+      {(poolList?.failed || services?.failed) && (
         <p className="notice notice-warning" role="status">
           {t("accounts.someDetailsCouldNotBe")}
         </p>
@@ -598,19 +622,27 @@ export function AccountsPage({
           </div>
 
           {pools.map(({ Name, Owner, Strategy }) => {
-            const pool = extras?.pools.find((item) => item.Name === Name);
-            const order = pool?.Members?.map((member) => member.Key) ?? [];
+            const pool = poolList?.rows.find((item) => item.Name === Name);
+            const order = pool?.Members?.map((member) => member.Key);
             const members = accounts
               .filter((account) => account.Pools?.includes(Name))
-              .sort((a, b) => order.indexOf(a.Key) - order.indexOf(b.Key));
+              .sort((a, b) =>
+                order ? order.indexOf(a.Key) - order.indexOf(b.Key) : 0,
+              );
+            // Only `pool.list` supplies the listed order. Until then, do not
+            // label the pool with an order the page cannot confirm.
+            const listed =
+              Strategy !== PoolStrategy.Ordered || order !== undefined;
             return (
               <article className="entity-card account-card" key={Name}>
                 <div className="entity-card-head">
                   <div className="row">
                     <h2 className="entity-name">{Name}</h2>
-                    <Badge tone={BadgeTone.Accent}>
-                      {strategyLabel(Strategy)}
-                    </Badge>
+                    {listed && (
+                      <Badge tone={BadgeTone.Accent}>
+                        {strategyLabel(Strategy)}
+                      </Badge>
+                    )}
                     <Badge>{t("accounts.ownerOnly")}</Badge>
                   </div>
                   {Owner === directory.Actor &&

@@ -158,6 +158,14 @@ export interface HeldCall {
   settled: boolean;
 }
 
+/** A held transport with its recorded requests and teardown release. */
+export interface HeldTransport {
+  transport: Transport;
+  calls: Record<string, HeldCall[]>;
+  seen: Record<string, number>;
+  releaseAll: () => void;
+}
+
 /**
  * A transport that holds every request of the named methods that
  * `shouldHold` accepts, until the test settles it. Held requests are
@@ -169,7 +177,7 @@ export function holdingTransport(
   methods: string[],
   shouldHold: (method: string) => boolean = () => true,
   mock: Transport = createMockTransport(),
-) {
+): HeldTransport {
   const calls: Record<string, HeldCall[]> = {};
   const seen: Record<string, number> = {};
   let released: ConnectError | undefined;

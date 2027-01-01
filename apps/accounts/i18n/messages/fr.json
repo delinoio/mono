@@ -426,6 +426,7 @@
   "account.sessions.activeDescription": "La déconnexion d’une session empêche tout nouvel accès sur cet appareil dans toutes les applications web de Delino. L’accès existant peut continuer jusqu’à l’expiration du jeton d’accès actuel.",
   "account.sessions.activeList": "Sessions actives",
   "account.sessions.activeEmpty": "Aucune session active trouvée.",
+  "account.sessions.updated": "Les sessions actives ont été mises à jour.",
   "account.sessions.currentBadge": "Session actuelle",
   "account.sessions.deviceAuthBadge": "Connexion par appareil",
   "account.sessions.thisDevice": "Cet appareil",
