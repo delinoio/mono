@@ -161,7 +161,7 @@ When an operation can commit a change and refresh the workspace, disable **Close
 
 ### Hosted use
 
-An unavailable management request keeps the console and any open form visible. The error says that the result could not be verified, shows the request ID when available and asks the person to check the connection and current state before retrying. The console leaves another submission to the person.
+An unavailable management request keeps the console and any open form visible. The error says that the result could not be verified, shows the request ID when available, including when the failure response has no JSON body, and asks the person to check the connection and current state before retrying. The console leaves another submission to the person.
 
 The host can supply an organization ID for the `Delino-Organization-Id` header and close the view when access to the directory is denied. A local installation never sends this header.
 
