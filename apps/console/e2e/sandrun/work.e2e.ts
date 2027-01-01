@@ -1149,7 +1149,7 @@ describe("request cancellation", () => {
     const job = table
       .getByRole("row")
       .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
-    await job.getByRole("button", "Cancel", { exact: true }).tap();
+    await job.getByRole("button", /^Cancel request /).tap();
     const dialog = screen.getByRole("alertdialog", "Cancel this request?");
     await expect(dialog).toBeVisible();
 
@@ -1158,7 +1158,7 @@ describe("request cancellation", () => {
     const jobCard = list
       .getByRole("listitem")
       .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
-    const cardCancel = jobCard.getByRole("button", "Cancel", { exact: true });
+    const cardCancel = jobCard.getByRole("button", /^Cancel request /);
     await expect(cardCancel).toBeVisible();
     await expect(dialog).toBeVisible();
 
