@@ -296,6 +296,76 @@ func TestDelegatedPauseAndDelete(t *testing.T) {
 	fails(t, connect.CodeNotFound, e.as(alice).GetSession, &pb.GetSessionRequest{OrganizationId: e.org, SessionId: s.SessionId})
 }
 
+func (e *env) delegatedIdle(client string) (*pb.Session, manual) {
+	e.t.Helper()
+	c := e.manual()
+	workflow := e.delegate(client, auth.DelegatedScope)
+	created, err := workflow.CreateSession(e.t.Context(), actingFor(alice, e.creation("work")))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	s := created.Msg.Session
+	m := e.next(c)
+	boot(m.g, m.x)
+	m.emit(accepted(m.g.TakeInput(e.t.Context()).InputId), activity(working), turnEnded(), activity(idle))
+	e.reach(s.SessionId, waiting)
+	e.eventually("the flush", func() bool { return e.tail(s.SessionId) == 0 })
+	return s, m
+}
+
+func TestDelegatedAgentExitCleansUpWithOrigin(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t).setup()
+	s, m := e.delegatedIdle("workflow")
+	m.emit(&pb.BridgeEvent{Event: &pb.BridgeEvent_AgentExited{AgentExited: &pb.AgentExited{}}})
+	m.g.Exit(m.x, 0)
+	if got := e.reason(s.SessionId); got != pb.SessionEndReason_SESSION_END_REASON_AGENT_EXITED {
+		t.Fatal(got)
+	}
+	e.eventually("the cleanup", func() bool {
+		return !scalar[bool](e, "SELECT dev_cleanup FROM sessions") && e.tail(s.SessionId) == 0
+	})
+	if got := m.g.State(); got != devEnded {
+		t.Fatal(got)
+	}
+	if calls := e.fake.Calls("DeleteDevSession"); len(calls) != 1 || calls[0].Origin != "workflow" {
+		t.Fatal(calls)
+	}
+}
+
+func TestDelegatedPausedRetentionCleansUpWithOrigin(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t).setup()
+	s, m := e.delegatedIdle("workflow")
+	e.pause(s.SessionId)
+	e.exec("UPDATE sessions SET paused_at=paused_at-interval '40 days',scheduled_deletion_at=scheduled_deletion_at-interval '40 days'")
+	if got := e.reason(s.SessionId); got != pb.SessionEndReason_SESSION_END_REASON_PAUSED_RETENTION_EXPIRED {
+		t.Fatal(got)
+	}
+	e.eventually("the deletion", func() bool {
+		return m.g.State() == devEnded && !scalar[bool](e, "SELECT dev_cleanup FROM sessions")
+	})
+	if calls := e.fake.Calls("DeleteDevSession"); len(calls) != 1 || calls[0].Origin != "workflow" {
+		t.Fatal(calls)
+	}
+}
+
+func TestDelegatedOwnerResumeUsesStoredOrigin(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t).setup()
+	s, m := e.delegatedIdle("workflow")
+	e.pause(s.SessionId)
+	got := call(t, e.as(alice).ResumeSession, e.resume(s)).Session
+	if got.State == ended {
+		t.Fatal(got)
+	}
+	e.eventually("the resume", func() bool { return m.g.State() == devRunning })
+	e.quiet("an ended session", func() bool { return e.state(s.SessionId) == ended || m.g.State() == devEnded })
+	if calls := e.fake.Calls("ResumeDevSession"); len(calls) != 1 || calls[0].Origin != "workflow" {
+		t.Fatal(calls)
+	}
+}
+
 func TestDelegatedSessionSecrets(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t).setup()

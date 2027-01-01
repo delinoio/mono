@@ -202,7 +202,7 @@ func (s *Service) Poll(ctx context.Context, id string) (*Session, error) {
 		if err != nil || cur.Ended() && !cur.DevCleanup {
 			return cur, err
 		}
-		dev, err := s.Executor(cur).GetDevSession(ctx, cur.OwnerUserID, cur.OrganizationID, cur.DevSessionID)
+		dev, err := s.Executor(cur).GetDevSession(sandrun.WithOrigin(ctx, cur.Runtime.OriginClientID), cur.OwnerUserID, cur.OrganizationID, cur.DevSessionID)
 		if sandrun.Code(err) == connect.CodeNotFound && err != nil {
 			// Access loss ends collection. OwnSand enforces the lifetime
 			// membership independently, even if this user cannot delete.
@@ -329,6 +329,7 @@ func (s *Service) Pause(ctx context.Context, cur *Session) error {
 // Resume asks SandRun for the resume of a paused dev session and stores the
 // result.
 func (s *Service) Resume(ctx context.Context, cur *Session) (*Session, error) {
+	ctx = sandrun.WithOrigin(ctx, cur.Runtime.OriginClientID)
 	dev, err := s.Executor(cur).ResumeDevSession(ctx, cur.OwnerUserID, cur.OrganizationID, cur.DevSessionID)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -352,6 +353,7 @@ func (s *Service) Resume(ctx context.Context, cur *Session) (*Session, error) {
 
 // DeleteDev deletes the dev session of a session that SandCrew ended.
 func (s *Service) DeleteDev(ctx context.Context, cur *Session) error {
+	ctx = sandrun.WithOrigin(ctx, cur.Runtime.OriginClientID)
 	if err := s.deleteDev(ctx, cur.ExecutorKind, cur.OwnerUserID, cur.OrganizationID, cur.DevSessionID); err != nil {
 		return err
 	}
