@@ -99,10 +99,7 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 	if err := protectWindowsStagingInputs(dir, build, iso, opts.GuestBinary); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(build); err != nil {
-		return fmt.Errorf("imagebuild: remove the earlier build directory: %w", err)
-	}
-	if err := os.MkdirAll(build, 0o700); err != nil {
+	if err := resetWindowsBuildDir(ctx, build); err != nil {
 		return err
 	}
 	// The build directory stays after a failure for inspection (its disk
@@ -227,6 +224,20 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 		"apply_ms", applied.Sub(start).Milliseconds(), "first_boot_ms", ready.Sub(applied).Milliseconds(),
 		"total_ms", time.Since(start).Milliseconds())
 	return nil
+}
+
+// resetWindowsBuildDir removes the staging directory of an earlier build and
+// creates a fresh one. An already canceled build returns the context error
+// before it removes staging, so the Windows Setup logs and console.log of an
+// earlier failed build stay for inspection.
+func resetWindowsBuildDir(ctx context.Context, build string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(build); err != nil {
+		return fmt.Errorf("imagebuild: remove the earlier build directory: %w", err)
+	}
+	return os.MkdirAll(build, 0o700)
 }
 
 // buildVMStarter creates and starts the first-boot VM: hcsrt.StartBuildVM in

@@ -153,8 +153,14 @@ func Prepare(opts Options) (*PreparedBuild, error) {
 	return &PreparedBuild{opts: opts, imageDir: imageDir, build: build}, nil
 }
 
-// Build takes the destination lock and runs the prepared build.
+// Build takes the destination lock and runs the prepared build. An already
+// canceled build returns the context error before it opens the images
+// directory, so the staging directory of an earlier failed build stays for
+// inspection.
 func (p *PreparedBuild) Build(ctx context.Context, imagesDir string, logger *slog.Logger) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if imagesDir == "" {
 		return errors.New("imagebuild: the images directory is required")
 	}

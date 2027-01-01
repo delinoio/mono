@@ -744,3 +744,51 @@ func TestWindowsBuilderRejectsIncompatibleHosts(t *testing.T) { //nolint:paralle
 		})
 	}
 }
+
+// An already canceled Windows build returns the context error before it resets
+// staging, so the diagnostics of an earlier failed build stay; a live context
+// replaces staging with an empty directory.
+func TestResetWindowsBuildDir(t *testing.T) {
+	t.Parallel()
+	const stagedDiagnostics = "earlier failed build"
+	stage := func(t *testing.T) (dir, diagnostic string) {
+		t.Helper()
+		dir = filepath.Join(t.TempDir(), "windows.build")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		diagnostic = filepath.Join(dir, "console.log")
+		if err := os.WriteFile(diagnostic, []byte(stagedDiagnostics), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir, diagnostic
+	}
+
+	t.Run("canceled context keeps staged diagnostics", func(t *testing.T) {
+		t.Parallel()
+		dir, diagnostic := stage(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := resetWindowsBuildDir(ctx, dir); !errors.Is(err, context.Canceled) {
+			t.Fatalf("resetWindowsBuildDir = %v, want context.Canceled", err)
+		}
+		if got, err := os.ReadFile(diagnostic); err != nil || string(got) != stagedDiagnostics {
+			t.Fatalf("staged diagnostics = %q, %v; want %q", got, err, stagedDiagnostics)
+		}
+	})
+
+	t.Run("live context resets staging", func(t *testing.T) {
+		t.Parallel()
+		dir, diagnostic := stage(t)
+		if err := resetWindowsBuildDir(context.Background(), dir); err != nil {
+			t.Fatalf("resetWindowsBuildDir = %v, want nil", err)
+		}
+		if _, err := os.Lstat(diagnostic); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("earlier diagnostics survived the reset: %v", err)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != 0 {
+			t.Errorf("staging after the reset = %v, %v; want an empty directory", entries, err)
+		}
+	})
+}
