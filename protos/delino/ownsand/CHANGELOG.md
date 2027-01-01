@@ -1,5 +1,11 @@
 # @delino/ownsand-protos
 
+## 0.5.3
+
+### Patch Changes
+
+- 1bc50ae: Fail unfinished snapshot exports after seven days and clean up their uploaded parts. Bind upload URL requests to the attempt ID so a retry can use the same agent channel without interrupting other exports.
+
 ## 0.5.2
 
 ### Patch Changes
