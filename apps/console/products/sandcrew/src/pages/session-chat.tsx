@@ -68,10 +68,12 @@ import {
 } from "../components/ui.tsx";
 import { useCreationRequestIds } from "../creation-request.ts";
 import {
+  errorCodeLabel,
   formatTime,
   guestOsName,
   labels,
   sessionTitle,
+  timestampMs,
   vendorName,
 } from "../format.ts";
 import { type MessageKey, type Translate, useI18n } from "../i18n.ts";
@@ -291,6 +293,42 @@ function OwnerChat({ session }: { session: Session }) {
     historyLoaded && transcript.modeSnapshotSeen
       ? transcript.currentModeId
       : (session.agent?.currentModeId ?? "");
+  // Follow the transcript end only when the visible notice changes. Using the
+  // notice element itself would rerun the scroll on every render and move
+  // focus navigation away from an in-page link target.
+  const bannerState = [
+    SessionState.PAUSED,
+    SessionState.PAUSING,
+    SessionState.RESUME_QUEUED,
+    SessionState.RESUMING,
+    SessionState.DISCONNECTED,
+    SessionState.QUEUED,
+    SessionState.STARTING,
+  ].includes(session.state)
+    ? session.state
+    : "";
+  const streamError = transcriptState.stream.error;
+  const streamNotice =
+    transcriptState.stream.status === StreamStatus.Reconnecting ||
+    transcriptState.stream.status === StreamStatus.Failed
+      ? transcriptState.stream.status
+      : "";
+  const noticeKey = [
+    bannerState,
+    session.state === SessionState.PAUSED
+      ? `${session.resumeWaitExpired ? "1" : "0"}:${
+          timestampMs(session.scheduledDeletionTime) ?? ""
+        }`
+      : "",
+    streamNotice,
+    streamNotice === StreamStatus.Failed
+      ? `${errorCodeLabel(streamError) ?? ""}:${
+          streamError instanceof Error
+            ? streamError.message
+            : String(streamError ?? "")
+        }`
+      : "",
+  ].join("|");
   const readOnlyPolicy = readOnly ? (
     <p className="chat-policy" role="note">
       {t("chat.modeChanged", {
@@ -389,14 +427,6 @@ function OwnerChat({ session }: { session: Session }) {
           }
         />
       )}
-      <StateBanner
-        session={session}
-        onResume={() =>
-          runDirectAction(() =>
-            resume.mutateAsync({ organizationId, sessionId }),
-          )
-        }
-      />
       {signInError ? <ErrorNotice error={signInError} /> : null}
       <TranscriptView
         transcript={transcript}
@@ -404,8 +434,17 @@ function OwnerChat({ session }: { session: Session }) {
         loadError={transcriptState.loadError}
         onRetry={transcriptState.retryLoad}
         policy={readOnlyPolicy}
+        noticeKey={noticeKey}
         notice={
           <>
+            <StateBanner
+              session={session}
+              onResume={() =>
+                runDirectAction(() =>
+                  resume.mutateAsync({ organizationId, sessionId }),
+                )
+              }
+            />
             {transcriptState.stream.status === StreamStatus.Reconnecting ? (
               <p className="muted" role="status">
                 {t("chat.reconnecting")}
@@ -653,6 +692,7 @@ export function TranscriptView({
   acceptedOption,
   pendingOption,
   notice,
+  noticeKey,
   policy,
   ended,
 }: {
@@ -663,11 +703,17 @@ export function TranscriptView({
   /** The session policy, shown at the top of the transcript when restricted. */
   policy?: ReactNode;
   /**
-   * Live-update status (reconnecting, stopped with a retry action). It renders
-   * at the end of the transcript, before the end marker, so a reader who
-   * follows new messages sees it instead of finding it far above the viewport.
+   * Connection and recovery notices (session state, reconnecting, stopped with
+   * a retry action). They render at the end of the transcript, before the end
+   * marker, so a reader who follows new messages sees them instead of finding
+   * them far above the viewport.
    */
   notice?: ReactNode;
+  /**
+   * Identity of the notice content. It changes when the notice appears, updates
+   * or clears, without changing on renders that draw the same notice.
+   */
+  noticeKey?: string;
   composerRef?: RefObject<HTMLElement | null>;
   answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
   acceptedOption?: (permissionRequestId: string) => string | undefined;
@@ -731,49 +777,45 @@ export function TranscriptView({
   }, [loaded, followEnd]);
   useLayoutEffect(() => {
     followEnd();
-  }, [followEnd, loaded, transcript]);
-  if (loadError !== undefined && !loaded) {
-    return (
-      <>
+  }, [followEnd, loaded, noticeKey, transcript]);
+  return (
+    // Keep the notice at the same tree position across the loading, error and
+    // loaded branches so a recovery action that mounts while the transcript
+    // loads is not remounted and loses its DOM node. `chat-contents` makes the
+    // wrapper layout-neutral while the transcript is not loaded.
+    <section
+      ref={chat}
+      className={loaded ? "chat" : "chat-contents"}
+      aria-label={loaded ? t("chat.transcript.label") : undefined}
+    >
+      {loadError !== undefined && !loaded ? (
         <ErrorNotice
           title={t("chat.transcript.loadFailed")}
           error={loadError}
           onRetry={onRetry}
         />
-        {notice}
-      </>
-    );
-  }
-  if (!loaded) {
-    return (
-      <>
+      ) : !loaded ? (
         <Loading label={t("chat.transcript.loading")} />
-        {notice}
-      </>
-    );
-  }
-  return (
-    <section
-      ref={chat}
-      className="chat"
-      aria-label={t("chat.transcript.label")}
-    >
-      {/* Message headings start at `h3`, below this level of the outline. */}
-      <h2 className="dui-sr-only">{t("chat.transcript.label")}</h2>
-      {policy}
-      {count === 0 ? (
-        <p className="muted">{t("chat.transcript.empty")}</p>
       ) : (
-        transcript.items.map((item) => (
-          <ChatItemView
-            key={item.key}
-            item={item}
-            actions={{ answer, acceptedOption, pendingOption, ended }}
-          />
-        ))
+        <>
+          {/* Message headings start at `h3`, below this level of the outline. */}
+          <h2 className="dui-sr-only">{t("chat.transcript.label")}</h2>
+          {policy}
+          {count === 0 ? (
+            <p className="muted">{t("chat.transcript.empty")}</p>
+          ) : (
+            transcript.items.map((item) => (
+              <ChatItemView
+                key={item.key}
+                item={item}
+                actions={{ answer, acceptedOption, pendingOption, ended }}
+              />
+            ))
+          )}
+        </>
       )}
       {notice}
-      <div ref={end} />
+      {loaded ? <div ref={end} /> : null}
     </section>
   );
 }

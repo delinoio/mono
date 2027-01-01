@@ -898,6 +898,12 @@ h2 {
   border-left-color: var(--dui-color-danger);
 }
 
+/* Keeps the loading and error branches laid out as direct children of the
+   chat page while the transcript notice stays mounted across the load. */
+.chat-contents {
+  display: contents;
+}
+
 .chat {
   display: flex;
   flex-direction: column;
