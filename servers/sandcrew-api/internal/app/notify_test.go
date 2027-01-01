@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -85,6 +86,11 @@ func TestNotifications(t *testing.T) {
 
 	// An open stream of the owner suppresses it, also with other instances.
 	e.watch(alice, s.SessionId, 0)
+	e.eventually("the viewer", func() bool { return e.count("session_viewers") == 1 })
+	first := scalar[time.Time](e, "SELECT heartbeat_at FROM session_viewers WHERE session_id=$1", s.SessionId)
+	e.eventually("the idle viewer heartbeat", func() bool {
+		return scalar[time.Time](e, "SELECT heartbeat_at FROM session_viewers WHERE session_id=$1", s.SessionId).After(first)
+	})
 	m.emit(activity(working), turnEnded(), activity(idle))
 	e.quiet("a notification while the owner watches", func() bool { return e.posted.Load() != 2 })
 	e.exec("INSERT INTO session_viewers(instance_id,stream_id,session_id,user_id,heartbeat_at) VALUES('old',gen_random_uuid(),$1,'alice',now()-interval '91 seconds')", s.SessionId)
