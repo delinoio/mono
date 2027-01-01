@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -658,25 +660,16 @@ func (a *app) run(ctx context.Context, args []string) error {
 		rest = append([]string{group}, rest[2:]...)
 	}
 	if len(rest) < 2 {
-		return usageErr("delino ownsand %s needs a subcommand: %s", group, strings.Join(subNames(subs), ", "))
+		return usageErr("delino ownsand %s needs a subcommand: %s", group, strings.Join(slices.Sorted(maps.Keys(subs)), ", "))
 	}
 	cmd, ok := subs[rest[1]]
 	if !ok {
-		return usageErr("unknown command %q %q; subcommands: %s", group, rest[1], strings.Join(subNames(subs), ", "))
+		return usageErr("unknown command %q %q; subcommands: %s", group, rest[1], strings.Join(slices.Sorted(maps.Keys(subs)), ", "))
 	}
 	return cmd(a, ctx, group+" "+rest[1], rest[2:])
 }
 
 type commandFunc func(a *app, ctx context.Context, name string, args []string) error
-
-func subNames(m map[string]commandFunc) []string {
-	names := make([]string, 0, len(m))
-	for k := range m {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	return names
-}
 
 // commandTable lists every command of the CLI contract.
 var commandTable map[string]map[string]commandFunc
@@ -735,7 +728,7 @@ Commands:
 	}
 	sort.Strings(groups)
 	for _, g := range groups {
-		fmt.Fprintf(w, "  %-26s %s\n", g, strings.Join(subNames(commandTable[g]), ", "))
+		fmt.Fprintf(w, "  %-26s %s\n", g, strings.Join(slices.Sorted(maps.Keys(commandTable[g])), ", "))
 	}
 	fmt.Fprint(w, `
 Global flags:
