@@ -27,7 +27,7 @@ import {
   type Request,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   refreshAuditEventsAfterWrite,
   invalidateServices,
@@ -424,6 +424,18 @@ export function RequestsPage() {
         <p>{cancellationNoticeText}</p>
       </div>
     );
+  // The notice moves between the list and the empty state when a refresh
+  // removes the rejected request. If focus falls to the document body after
+  // that replacement, move it to the newly mounted notice.
+  useLayoutEffect(() => {
+    if (cancellationNoticeText === undefined) return;
+    const notice = cancellationNoticeRef.current;
+    if (notice === null) return;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    notice.focus({ preventScroll: true });
+    notice.scrollIntoView?.({ block: "nearest" });
+  }, [cancellationNoticeText, cancellationNoticeIndex, mobileCards]);
 
   return (
     <>
