@@ -45,6 +45,9 @@ const methods = WorkflowService.method;
 // The API limits JSON inputs and manual values to 64 KiB of UTF-8, not
 // characters.
 const jsonByteLimit = 64 * 1024;
+// Match the engine's Go strings.TrimSpace check. JavaScript trim() keeps
+// U+0085 NEXT LINE as nonblank and strips U+FEFF, which Go keeps.
+const whitespaceOnly = /^\p{White_Space}*$/u;
 const statuses: Record<Status, MessageKey> = {
   [Status.UNSPECIFIED]: "unknown",
   [Status.PAUSED]: "paused",
@@ -1011,7 +1014,7 @@ function resolveProblem(value: string, agent: boolean): ResolveProblem | null {
     if (!record || !hasOnlyKeys(record, ["sessionId", "text"]))
       return { key: "resolveAgentShape" };
     if (record.sessionId !== "") return { key: "resolveAgentSessionId" };
-    if (typeof record.text !== "string" || !record.text.trim())
+    if (typeof record.text !== "string" || whitespaceOnly.test(record.text))
       return { key: "resolveAgentText" };
     return null;
   }
