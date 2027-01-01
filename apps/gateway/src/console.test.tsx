@@ -609,7 +609,7 @@ test("raw JSON views show token settings and hide token text", async () => {
     within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }),
   );
 
-  fireEvent.click(button("Simulate"));
+  fireEvent.click(button("Simulate chat"));
   enter("Virtual key ID", "vk_1");
   fireEvent.click(button("Simulate routing"));
   expect(await raw("Raw JSON")).toContain('"BytesPerToken": 4');
@@ -1499,7 +1499,7 @@ async function openAliasDialog(
   await screen.findByText("$0.8125");
   fireEvent.click(within(screen.getByRole("navigation")).getByText("Aliases"));
   await screen.findByRole("list", { name: "Routes for chat" });
-  fireEvent.click(button(action));
+  fireEvent.click(button(action === "Edit" ? "Edit chat" : action));
   const dialog = within(screen.getByRole("dialog"));
   return {
     dialog,

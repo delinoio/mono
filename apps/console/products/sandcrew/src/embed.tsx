@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useHostLanguage } from "delino-i18n/react";
-import { HostLanguageBanner } from "delino-ui/app-shell";
+import { AppShellSkeleton, HostLanguageBanner } from "delino-ui/app-shell";
 import { ToastRegion } from "delino-ui/toast";
 import { useMemo } from "react";
 import { AnswerRetryProvider } from "./answer-retry.tsx";
@@ -10,6 +10,7 @@ import { OrgShell } from "./components/shell.tsx";
 import { PageHeader } from "./components/ui.tsx";
 import { useSandCrewDocumentTitle } from "./document-title.ts";
 import { useInitialLanguage } from "../../../src/shared/use-initial-language.ts";
+import source from "../i18n/messages/en.json";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
 import { NewSessionDraftProvider } from "./new-session-draft.tsx";
 import {
@@ -91,27 +92,33 @@ export default function SandCrew(props: Props) {
     [organizationPath, organizationId],
   );
   const initial = useInitialLanguage(loadInitialLanguage, onReset);
-  return initial ? (
-    <I18nProvider initial={initial}>
+  return (
+    <>
       <style>{styles}</style>
-      <AuthContextProvider
-        value={{
-          ...NOT_CONFIGURED,
-          isAuthenticated: true,
-          userId,
-          getAccessToken: token,
-          signIn: async () => onReset(),
-          signOut: onSignOut,
-        }}
-      >
-        <AnswerRetryProvider>
-          <NewSessionDraftProvider>
-            <RouterProvider mount={mount}>
-              <Pages {...props} />
-            </RouterProvider>
-          </NewSessionDraftProvider>
-        </AnswerRetryProvider>
-      </AuthContextProvider>
-    </I18nProvider>
-  ) : null;
+      {initial ? (
+        <I18nProvider initial={initial}>
+          <AuthContextProvider
+            value={{
+              ...NOT_CONFIGURED,
+              isAuthenticated: true,
+              userId,
+              getAccessToken: token,
+              signIn: async () => onReset(),
+              signOut: onSignOut,
+            }}
+          >
+            <AnswerRetryProvider>
+              <NewSessionDraftProvider>
+                <RouterProvider mount={mount}>
+                  <Pages {...props} />
+                </RouterProvider>
+              </NewSessionDraftProvider>
+            </AnswerRetryProvider>
+          </AuthContextProvider>
+        </I18nProvider>
+      ) : (
+        <AppShellSkeleton label={source["common.loading"]} />
+      )}
+    </>
+  );
 }

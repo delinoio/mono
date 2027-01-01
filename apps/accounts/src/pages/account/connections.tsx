@@ -145,14 +145,19 @@ export function ConnectionsSection() {
                               : t("account.connections.notConnected")}
                           </Badge>
                         </div>
-                        <span className="muted">
-                          {provider.connected
-                            ? (provider.identityLabel ??
-                              t("account.connections.connected"))
-                            : t("account.connections.connectHint", {
-                                provider: provider.name,
-                              })}
-                        </span>
+                        {provider.connected ? (
+                          provider.identityLabel ? (
+                            <span className="muted">
+                              {provider.identityLabel}
+                            </span>
+                          ) : null
+                        ) : (
+                          <span className="muted">
+                            {t("account.connections.connectHint", {
+                              provider: provider.name,
+                            })}
+                          </span>
+                        )}
                         {blockedLastMethod ? (
                           <span className="muted">
                             {t("account.connections.lastMethodGuard", {

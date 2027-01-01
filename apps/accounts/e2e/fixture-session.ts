@@ -10,12 +10,15 @@ export const FIXTURE_USER_ID = "fixture-user";
 export async function seedFixtureSession(
   browser: Browser,
   appOrigin: string,
-  { once = false }: { once?: boolean } = {},
+  {
+    once = false,
+    accountToken = false,
+  }: { once?: boolean; accountToken?: boolean } = {},
 ) {
   // Let the real SDK read a fixture session. Its tokens are only usable with
   // the browser's intercepted responses.
   await browser.addInitScript(
-    ({ appId, appOrigin, endpoint, once, resource, userId }) => {
+    ({ appId, appOrigin, endpoint, once, resource, userId, accountToken }) => {
       if (location.origin !== appOrigin) return;
       const prefix = `logto:${appId}`;
       if (once) {
@@ -35,15 +38,26 @@ export async function seedFixtureSession(
         }),
       );
       localStorage.setItem(`${prefix}:idToken`, `${header}.${claims}.fixture`);
+      const accessTokens: Record<
+        string,
+        { token: string; scope: string; expiresAt: number }
+      > = {
+        [`@${resource}`]: {
+          token: "fixture-token",
+          scope: "accounts:billing",
+          expiresAt: now + 3600,
+        },
+      };
+      if (accountToken) {
+        accessTokens["@"] = {
+          token: "fixture-account-token",
+          scope: "openid profile email identities sessions",
+          expiresAt: now + 3600,
+        };
+      }
       localStorage.setItem(
         `${prefix}:accessToken`,
-        JSON.stringify({
-          [`@${resource}`]: {
-            token: "fixture-token",
-            scope: "accounts:billing",
-            expiresAt: now + 3600,
-          },
-        }),
+        JSON.stringify(accessTokens),
       );
     },
     {
@@ -53,6 +67,7 @@ export async function seedFixtureSession(
       once,
       resource: API_RESOURCE,
       userId: FIXTURE_USER_ID,
+      accountToken,
     },
   );
 }

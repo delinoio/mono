@@ -155,10 +155,10 @@ test("keeps invoice dates and ledger times on December 31 just before midnight",
     });
     const ledgerRows = within(ledgerList).getAllByRole("listitem");
     expect(ledgerRows).toHaveLength(LEDGER.length);
-    const expectedTime = EXPECTED_MOMENT.toLocaleString(language.lang, {
+    const expectedTime = `${EXPECTED_MOMENT.toLocaleString(language.lang, {
       dateStyle: "medium",
       timeStyle: "short",
-    });
+    })} UTC`;
     for (const row of ledgerRows) {
       expect(row.textContent).toContain(expectedTime);
     }

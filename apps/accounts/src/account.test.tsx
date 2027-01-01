@@ -115,7 +115,7 @@ describe("account management pages", () => {
     });
     fireEvent.change(fileInput, { target: { files: [oversized] } });
     expect(
-      await screen.findByText("Choose an image smaller than 384 KB."),
+      await screen.findByText("Choose an image up to 383 KiB."),
     ).toBeTruthy();
 
     // Accompanying profile edits still save cleanly without the rejected avatar.
@@ -132,9 +132,7 @@ describe("account management pages", () => {
     });
     fireEvent.change(fileInput, { target: { files: [small] } });
     expect(await screen.findByRole("button", { name: "Remove" })).toBeTruthy();
-    expect(
-      screen.queryByText("Choose an image smaller than 384 KB."),
-    ).toBeNull();
+    expect(screen.queryByText("Choose an image up to 383 KiB.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => {
       expect(api.accountProfile.avatarUrl).toMatch(/^data:image\/png;base64,/);
@@ -162,13 +160,11 @@ describe("account management pages", () => {
     });
     fireEvent.change(fileInput, { target: { files: [oversized] } });
     expect(
-      await screen.findByText("Choose an image smaller than 384 KB."),
+      await screen.findByText("Choose an image up to 383 KiB."),
     ).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    expect(
-      screen.queryByText("Choose an image smaller than 384 KB."),
-    ).toBeNull();
+    expect(screen.queryByText("Choose an image up to 383 KiB.")).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
   });
 

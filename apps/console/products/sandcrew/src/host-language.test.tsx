@@ -20,7 +20,10 @@ rs.mock("./components/shell.tsx", () => ({
 }));
 
 // Catalog downloads fail while the network is down.
-const network = rs.hoisted(() => ({ offline: false }));
+const network = rs.hoisted(() => ({
+  offline: false,
+  hold: null as { lang: string; promise: Promise<void> } | null,
+}));
 rs.mock("delino-i18n/react", () => ({
   ...actual,
   createI18n: (options: Parameters<typeof actual.createI18n>[0]) =>
@@ -28,6 +31,8 @@ rs.mock("delino-i18n/react", () => ({
       ...options,
       load: async (lang) => {
         if (network.offline) throw new TypeError("Failed to fetch");
+        const hold = network.hold;
+        if (hold?.lang === lang) await hold.promise;
         return options.load(lang);
       },
     }),
@@ -37,6 +42,7 @@ beforeEach(() => {
   localStorage.clear();
   window.history.replaceState(null, "", "/orgs/acme/sandcrew/sessions/new");
   network.offline = true;
+  network.hold = null;
 });
 
 afterEach(() => {
@@ -91,6 +97,37 @@ test("a failed translation keeps the workspace and can be retried", async () => 
   expect(draft.value).toBe("unsent");
   expect(onReset).not.toHaveBeenCalled();
 });
+
+for (const lang of ["ko", "de", "fr"]) {
+  test(`shows loading while the initial ${lang} catalog is pending`, async () => {
+    onReset.mockClear();
+    localStorage.setItem(
+      "delino.language.selection",
+      JSON.stringify({ lang, generation: 1 }),
+    );
+    let release: () => void = () => {};
+    // Workaround: the console tsconfig lib is ES2023, which lacks
+    // Promise.withResolvers. Remove this wrapper when the lib includes ES2024.
+    network.hold = {
+      lang,
+      promise: new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    };
+    network.offline = false;
+    render(embed(lang));
+
+    const status = await screen.findByRole("status", { name: "Loading" });
+    expect(status.getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByRole("textbox", { name: "Draft" })).toBeNull();
+
+    network.hold = null;
+    release();
+    expect(await screen.findByRole("textbox", { name: "Draft" })).toBeTruthy();
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+    expect(onReset).not.toHaveBeenCalled();
+  });
+}
 
 test("a missing embedded path keeps product navigation and recovery", async () => {
   window.history.replaceState(null, "", "/orgs/acme/sandcrew/misc");

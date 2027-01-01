@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   asArray,
   BadgeTone,
@@ -43,6 +43,7 @@ export function AliasesPage({
   initialOptions,
   open,
 }: PageContext) {
+  const aliasNamePrefix = useId();
   const [filter, setFilter] = useState("");
 
   // Inline simulator & estimator state
@@ -202,12 +203,19 @@ export function AliasesPage({
                   const routes = asArray<Values>(row.Routes);
                   const strategy = strategyLabel(row);
                   const localOnly = Boolean(row.LocalOnly);
+                  const headingId = `${aliasNamePrefix}-${encodeURIComponent(name)}`;
 
                   return (
-                    <article className="entity-card" key={name}>
+                    <article
+                      className="entity-card"
+                      key={name}
+                      aria-labelledby={headingId}
+                    >
                       <div className="entity-card-head">
                         <div className="row">
-                          <h2 className="entity-name mono">{name}</h2>
+                          <h2 id={headingId} className="entity-name mono">
+                            {name}
+                          </h2>
                           {localOnly ? (
                             <Badge tone={BadgeTone.Success}>{strategy}</Badge>
                           ) : (
@@ -223,6 +231,9 @@ export function AliasesPage({
                               <button
                                 type="button"
                                 className="small"
+                                aria-label={t("aliases.simulateAlias", {
+                                  name,
+                                })}
                                 onClick={() => {
                                   editSimulator(() => setSimModel(name));
                                   setTab("simulator");
@@ -233,6 +244,9 @@ export function AliasesPage({
                               <button
                                 type="button"
                                 className="small"
+                                aria-label={t("aliases.estimateAlias", {
+                                  name,
+                                })}
                                 onClick={() =>
                                   open({
                                     action: "estimate",
@@ -248,6 +262,7 @@ export function AliasesPage({
                             <button
                               type="button"
                               className="small"
+                              aria-label={t("aliases.editAlias", { name })}
                               onClick={() => openEditAlias(row)}
                             >
                               {t("common.edit")}
@@ -265,6 +280,7 @@ export function AliasesPage({
                             <button
                               type="button"
                               className="danger-subtle small"
+                              aria-label={t("aliases.deleteAlias", { name })}
                               onClick={() =>
                                 open({
                                   action: "alias.delete",

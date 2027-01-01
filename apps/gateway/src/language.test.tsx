@@ -58,26 +58,29 @@ function mockGateway(
   usageRecords: Values[] = [],
   credentials: Values[] = [],
   models: Values[] = [],
+  responses: Values = {},
 ) {
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
     const { action } = JSON.parse(String(init?.body));
     const data =
-      action === "identity.list"
-        ? {
-            Actor: "u",
-            Users: [{ ID: "u" }],
-            Workspaces: [{ ID: "w", Name: "Main" }],
-            Permissions: { w: ["view"] },
-          }
-        : action === "usage.get"
-          ? { Requests: 1234, Tokens: 5, MicroUSD: 1_500_000 }
-          : action === "usage.list"
-            ? usageRecords
-            : action === "credential.list"
-              ? credentials
-              : action === "model.list"
-                ? models
-                : [];
+      action in responses
+        ? responses[action]
+        : action === "identity.list"
+          ? {
+              Actor: "u",
+              Users: [{ ID: "u" }],
+              Workspaces: [{ ID: "w", Name: "Main" }],
+              Permissions: { w: ["view"] },
+            }
+          : action === "usage.get"
+            ? { Requests: 1234, Tokens: 5, MicroUSD: 1_500_000 }
+            : action === "usage.list"
+              ? usageRecords
+              : action === "credential.list"
+                ? credentials
+                : action === "model.list"
+                  ? models
+                  : [];
     return Response.json({ resultJson: JSON.stringify(data) });
   });
 }
@@ -398,6 +401,93 @@ test.each([
     await open(["en"]);
   },
   15_000,
+);
+
+test.each([
+  ["fr", "13,99"],
+  ["de", "13,99"],
+  ["es", "13,99"],
+  ["en", "13.99"],
+  ["ko", "13.99"],
+] as const)(
+  "the account fee accepts the subscription price as displayed in %s",
+  async (lang, price) => {
+    mockGateway([], [], [], {
+      "identity.list": {
+        Actor: "u",
+        Users: [{ ID: "u" }],
+        Workspaces: [{ ID: "w", Name: "Main" }],
+        Permissions: { w: ["view", "use", "manage", "manage_keys"] },
+      },
+      "account.usage": { Accounts: [], Pools: [] },
+      "pool.list": [],
+      "provider.list": [],
+      "catalog.search": [
+        {
+          ID: "opencode-go",
+          Name: "OpenCode Go",
+          Kind: "subscription",
+          Service: "opencode-go",
+          BaseURL: "https://opencode.ai/go",
+          KeyURL: "https://opencode.ai/console",
+          Plans: [{ Name: "Go", FeeUSD: "13.99" }],
+        },
+      ],
+      "account.connect": { Replaced: false },
+    });
+    sessionStorage.setItem("delino.gateway.session", "s");
+    window.history.replaceState(null, "", "#!/accounts");
+    await open([lang]);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("accounts.connectAccountNew"),
+      }),
+    );
+    await screen.findByRole("option", { name: "OpenCode Go" });
+    fireEvent.change(screen.getByLabelText(t("accounts.fieldService")), {
+      target: { value: "opencode-go" },
+    });
+    fireEvent.click(screen.getByText(t("accounts.optionalPlanFeeAndRenewal")));
+    const plan = screen.getByLabelText<HTMLSelectElement>(
+      t("accounts.planOptional"),
+    );
+    const option = Array.from(plan.options).find(
+      (item) => item.value === "Go",
+    )!;
+    const displayed = option.textContent!.match(/\d+(?:[.,]\d+)?/)![0];
+    expect(displayed).toBe(price);
+    const fee = screen.getByLabelText<HTMLInputElement>(
+      t("accounts.feePerCycleInUsd"),
+    );
+    fireEvent.change(fee, { target: { value: displayed } });
+    expect(fee.validity.valid).toBe(true);
+    fireEvent.change(plan, { target: { value: "Go" } });
+    fireEvent.change(screen.getByLabelText(t("accounts.fieldName")), {
+      target: { value: "go-1" },
+    });
+    fireEvent.change(screen.getByLabelText(t("accounts.fieldPool")), {
+      target: { value: "coding-pool" },
+    });
+    fireEvent.change(screen.getByLabelText(t("common.key")), {
+      target: { value: "subscription-key" },
+    });
+    fireEvent.click(screen.getByLabelText(t("accounts.thisIsMyOwnAccount")));
+    fireEvent.submit(fee.closest("form")!);
+    await waitFor(() => {
+      const connect = rs
+        .mocked(globalThis.fetch)
+        .mock.calls.map(([, init]) => JSON.parse(String(init?.body)))
+        .find(({ action }) => action === "account.connect");
+      expect(connect && JSON.parse(connect.inputJson)).toMatchObject({
+        Service: "opencode-go",
+        Plan: { Name: "Go", FeeUSD: "13.99" },
+      });
+    });
+    cleanup();
+    localStorage.clear();
+    window.history.replaceState(null, "", "/");
+    await open(["en"]);
+  },
 );
 
 test("a page without a language provider is in English and has no menu", () => {

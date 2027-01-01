@@ -959,7 +959,8 @@ function AttemptRow({
     <div className="attempt">
       <small>
         {t("attempt")} {index.toLocaleString(lang)}{" "}
-        {attempt.manual && t("manual")} · <DateTime value={attempt.startedAt} />
+        {attempt.manual && t("suppliedResult")} ·{" "}
+        <DateTime value={attempt.startedAt} />
         {duration !== undefined && (
           <>
             {" "}
