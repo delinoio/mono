@@ -1082,6 +1082,8 @@
   "dialog.routeProvider": "Anbieter",
   "dialog.routePool": "Pool",
   "dialog.keyActionUnavailable": "Der Status dieses Schlüssels hat sich zu {status} geändert. {action} ist nicht mehr verfügbar.",
+  "dialog.teamUnavailable": "Das ausgewählte Team ist im aktuellen Verzeichnis nicht mehr verfügbar. Schließen Sie dieses Formular und öffnen Sie es von einem aufgeführten Team aus erneut.",
+  "dialog.organizationUnavailable": "Die ausgewählte Organisation ist im aktuellen Verzeichnis nicht mehr verfügbar. Schließen Sie dieses Formular und öffnen Sie es von einer aufgeführten Organisation aus erneut.",
   "dialog.keyVersions": "Schlüsselversionen ({count})",
   "dialog.revokeVersion": "Version widerrufen",
   "dialog.viewRawJson": "Roh-JSON ansehen",

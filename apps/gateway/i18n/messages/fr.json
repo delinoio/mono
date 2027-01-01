@@ -1082,6 +1082,8 @@
   "dialog.routeProvider": "Fournisseur",
   "dialog.routePool": "Pool",
   "dialog.keyActionUnavailable": "L’état de cette clé est passé à {status}. {action} n’est plus disponible.",
+  "dialog.teamUnavailable": "L’équipe sélectionnée n’est plus disponible dans l’annuaire actuel. Fermez ce formulaire et rouvrez-le depuis une équipe de la liste.",
+  "dialog.organizationUnavailable": "L’organisation sélectionnée n’est plus disponible dans l’annuaire actuel. Fermez ce formulaire et rouvrez-le depuis une organisation de la liste.",
   "dialog.keyVersions": "Versions de la clé ({count})",
   "dialog.revokeVersion": "Révoquer la version",
   "dialog.viewRawJson": "Voir le JSON brut",

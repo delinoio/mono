@@ -1082,6 +1082,8 @@
   "dialog.routeProvider": "Proveedor",
   "dialog.routePool": "Grupo",
   "dialog.keyActionUnavailable": "El estado de esta clave cambió a {status}. {action} ya no está disponible.",
+  "dialog.teamUnavailable": "El equipo seleccionado ya no está disponible en el directorio actual. Cierre este formulario y vuelva a abrirlo desde un equipo de la lista.",
+  "dialog.organizationUnavailable": "La organización seleccionada ya no está disponible en el directorio actual. Cierre este formulario y vuelva a abrirlo desde una organización de la lista.",
   "dialog.keyVersions": "Versiones de clave ({count})",
   "dialog.revokeVersion": "Revocar versión",
   "dialog.viewRawJson": "Ver JSON sin formato",

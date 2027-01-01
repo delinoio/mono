@@ -261,6 +261,70 @@ test.each([
   },
 );
 
+test("an open row workspace form keeps its name and disables creation after a delayed refresh removes its team", async () => {
+  results["identity.list"] = {
+    ...directory,
+    Teams: [
+      { ID: "team-alpha", Name: "Alpha", Organization: "org-1" },
+      { ID: "team-support", Name: "Support", Organization: "org-1" },
+    ],
+    Permissions: {
+      ...directory.Permissions,
+      "team-alpha": ["view", "manage", "manage_roles"],
+      "team-support": ["view", "manage", "manage_roles"],
+    },
+  };
+  open("#!/access/scopes");
+  await screen.findByRole("button", { name: "+ Workspace for Alpha" });
+
+  let release!: (response: Response) => void;
+  // Workaround: the gateway tsconfig lib is ES2023, which lacks Promise.withResolvers.
+  pendingIdentity = new Promise((resolve) => {
+    release = resolve;
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "+ Workspace for Alpha" }),
+  );
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Create workspace" }),
+  );
+  fireEvent.change(dialog.getByLabelText("Name"), {
+    target: { value: "Alpha workspace" },
+  });
+
+  release(
+    Response.json({
+      resultJson: JSON.stringify({
+        ...directory,
+        Teams: [{ ID: "team-support", Name: "Support", Organization: "org-1" }],
+        Permissions: {
+          ...directory.Permissions,
+          "team-support": ["view", "manage", "manage_roles"],
+        },
+      }),
+    }),
+  );
+  const alert = await dialog.findByRole("alert");
+  expect(alert.textContent).toBe(
+    "The selected team is no longer available in the current directory. Close this form and open it again from a listed team.",
+  );
+  expect(dialog.getByLabelText<HTMLInputElement>("Team ID").value).toBe(
+    "team-alpha",
+  );
+  expect(dialog.getByLabelText("Name")).toHaveProperty(
+    "value",
+    "Alpha workspace",
+  );
+  const create = dialog.getByRole<HTMLButtonElement>("button", {
+    name: "Create workspace",
+  });
+  expect(create.disabled).toBe(true);
+  fireEvent.click(create);
+  fireEvent.submit(dialog.getByLabelText("Name").closest("form")!);
+  expect(calls.some((call) => call.action === "workspace.create")).toBe(false);
+});
+
 test.each([
   {
     action: "team.create",
