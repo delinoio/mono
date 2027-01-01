@@ -248,8 +248,7 @@ func (a *app) runTurn(ctx context.Context, arguments []string) error {
 		return a.usageError(set, "run needs a prompt")
 	}
 	prompt := strings.Join(positional, " ")
-	// The questions go to stderr, so the user must see it too.
-	canAsk := isTerminal(a.stdin) && isTerminal(os.Stderr)
+	canAsk := a.interactive
 	if prompt == "-" {
 		text, err := readAll(ctx, a.stdin)
 		if err != nil {
