@@ -511,6 +511,7 @@ function RowInspector({
                       <button
                         type="button"
                         className="danger-subtle small"
+                        aria-label={`${t("dialog.revokeVersion")} ${verId}`}
                         onClick={() =>
                           onOpen({
                             action: "key.revoke",
