@@ -31,19 +31,27 @@ type AgentHandler struct{ *Service }
 // maxDeviceNameLength bounds the reported host name.
 const maxDeviceNameLength = 253
 
-// agentLimiterKey builds the per-device limiter key of an unary agent RPC.
-// deviceID must be normalized so that every spelling of one device shares a
-// bucket per operation.
+// agentLimiterKey builds a bucket key from an operation and a normalized device ID.
 func agentLimiterKey(op, deviceID string) string { return op + ":" + deviceID }
 
-// limitAgentRPC applies the per-device (or per-prefix) and per-client
-// limits of the unauthenticated device RPCs. The per-client key is the bare
-// client address, so these RPCs, AcceptInvitation and failed API key
-// validations share one bucket per address.
+// limitAgentRPC checks an enrollment bucket before the shared client bucket.
 func (s *Service) limitAgentRPC(ctx context.Context, key string) error {
+	if err := s.limitAgentDevice(key); err != nil {
+		return err
+	}
+	return s.limitAgentClient(ctx)
+}
+
+func (s *Service) limitAgentDevice(key string) error {
 	if ok, retry := s.Limits.PerDevice.Allow(key, 1); !ok {
 		return errRateLimited(retry)
 	}
+	return nil
+}
+
+// The device RPCs, AcceptInvitation and failed API key validations share one
+// bucket per trusted client address.
+func (s *Service) limitAgentClient(ctx context.Context) error {
 	if addr := clientAddr(ctx); addr != "" {
 		if ok, retry := s.Limits.PerClient.Allow(addr, 1); !ok {
 			return errRateLimited(retry)
@@ -293,7 +301,7 @@ func (h AgentHandler) CreateChallenge(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, err
 	}
-	if err := h.limitAgentRPC(ctx, agentLimiterKey("challenge", deviceID)); err != nil {
+	if err := h.limitAgentClient(ctx); err != nil {
 		return nil, err
 	}
 	nonce, expiry, err := h.Nonces.Issue(deviceID)
@@ -310,6 +318,42 @@ type deviceAuthRecord struct {
 	publicKey []byte
 	state     ownsandv1.DeviceState
 	removed   *time.Time
+}
+
+// withVerifiedDevice prechecks the proof without a row lock. Only failed proofs
+// spend tokens from the normalized device ID's bucket. The transaction must
+// recheck the proof against the locked row before it can consume the nonce.
+func (s *Service) withVerifiedDevice(ctx context.Context, deviceID string, nonce, signature []byte, purpose, operation string, fn func(pgx.Tx, deviceAuthRecord) error) error {
+	if _, err := s.Nonces.Check(deviceID, nonce); err != nil {
+		return s.limitFailedDeviceProof(operation, deviceID, errUnauthenticated("invalid or expired nonce"))
+	}
+	var publicKey []byte
+	err := s.DB.Pool.QueryRow(ctx, `SELECT public_key FROM devices
+		WHERE device_id = $1 AND (tombstone_expire_time IS NULL OR tombstone_expire_time > $2)`, deviceID, s.now()).Scan(&publicKey)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s.limitFailedDeviceProof(operation, deviceID, errNotFound("device"))
+	}
+	if err != nil {
+		return err
+	}
+	if !auth.VerifyDeviceSignature(publicKey, purpose, nonce, signature) {
+		return s.limitFailedDeviceProof(operation, deviceID, errUnauthenticated("invalid signature"))
+	}
+	return s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		rec, err := s.verifySignedNonce(ctx, tx, deviceID, nonce, signature, purpose)
+		if err != nil {
+			return err
+		}
+		setRPCOrganization(ctx, rec.orgID)
+		return fn(tx, rec)
+	})
+}
+
+func (s *Service) limitFailedDeviceProof(operation, deviceID string, failure error) error {
+	if err := s.limitAgentDevice(agentLimiterKey(operation, deviceID)); err != nil {
+		return err
+	}
+	return failure
 }
 
 // verifySignedNonce checks the nonce and the signature of a device RPC and
@@ -363,19 +407,14 @@ func (h AgentHandler) Authenticate(ctx context.Context, req *connect.Request[own
 	if err != nil {
 		return nil, err
 	}
-	if err := h.limitAgentRPC(ctx, agentLimiterKey("authenticate", deviceID)); err != nil {
+	if err := h.limitAgentClient(ctx); err != nil {
 		return nil, err
 	}
 	if !uuidv7.Valid(m.GetStateEpoch()) {
 		return nil, errInvalidf("invalid state_epoch: must be a canonical UUID v7")
 	}
 	var resp *ownsandv1.AuthenticateResponse
-	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
-		rec, err := h.verifySignedNonce(ctx, tx, deviceID, m.GetNonce(), m.GetSignature(), auth.PurposeAuthenticate)
-		if err != nil {
-			return err
-		}
-		setRPCOrganization(ctx, rec.orgID)
+	err = h.withVerifiedDevice(ctx, deviceID, m.GetNonce(), m.GetSignature(), auth.PurposeAuthenticate, "authenticate", func(tx pgx.Tx, rec deviceAuthRecord) error {
 		if rec.state == ownsandv1.DeviceState_DEVICE_STATE_REMOVED {
 			resp = &ownsandv1.AuthenticateResponse{Result: &ownsandv1.AuthenticateResponse_RemovalNotice{
 				RemovalNotice: &ownsandv1.RemovalNotice{RemoveTime: prototime.TimestampPtr(rec.removed)},
@@ -421,21 +460,16 @@ func (h AgentHandler) ConfirmRemoval(ctx context.Context, req *connect.Request[o
 	if err != nil {
 		return nil, err
 	}
-	if err := h.limitAgentRPC(ctx, agentLimiterKey("confirm-removal", deviceID)); err != nil {
+	if err := h.limitAgentClient(ctx); err != nil {
 		return nil, err
 	}
-	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
-		rec, err := h.verifySignedNonce(ctx, tx, deviceID, m.GetNonce(), m.GetSignature(), auth.PurposeConfirmRemoval)
-		if err != nil {
-			return err
-		}
-		setRPCOrganization(ctx, rec.orgID)
+	err = h.withVerifiedDevice(ctx, deviceID, m.GetNonce(), m.GetSignature(), auth.PurposeConfirmRemoval, "confirm-removal", func(tx pgx.Tx, rec deviceAuthRecord) error {
 		if rec.state != ownsandv1.DeviceState_DEVICE_STATE_REMOVED {
 			return errPrecondition("the device is not removed")
 		}
 		// Deleting the tombstone also ends the macOS machine identifier
 		// reservation of the device's sandboxes that ended with the removal.
-		_, err = tx.Exec(ctx, "DELETE FROM devices WHERE device_id = $1", deviceID)
+		_, err := tx.Exec(ctx, "DELETE FROM devices WHERE device_id = $1", deviceID)
 		return err
 	})
 	if err != nil {
