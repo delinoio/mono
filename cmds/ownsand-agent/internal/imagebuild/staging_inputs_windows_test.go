@@ -40,19 +40,21 @@ func TestWindowsStagingProtectsISOThroughJunction(t *testing.T) {
 		name string
 		// path returns the --iso path from the staging directory, the
 		// sibling backup directory and a directory outside both.
-		path     func(t *testing.T, staging, backup, outside string) string
+		path func(t *testing.T, staging, backup, outside string) string
+		// source returns the prepared ISO that path must select.
+		source   func(inside, backup, outside string) string
 		rejected bool
 	}{
 		{"junction outside staging to staging", func(t *testing.T, staging, _, outside string) string {
 			return filepath.Join(makeTestJunction(t, staging, filepath.Join(outside, "staging-junction")), "windows.iso")
-		}, true},
+		}, func(inside, _, _ string) string { return inside }, true},
 		{"junction chain through a symbolic link to staging", func(t *testing.T, staging, _, outside string) string {
 			link := stageTestLink(t, staging, filepath.Join(outside, "staging-link"))
 			return filepath.Join(makeTestJunction(t, link, filepath.Join(outside, "chain-junction")), "windows.iso")
-		}, true},
+		}, func(inside, _, _ string) string { return inside }, true},
 		{"junction inside staging to a sibling directory", func(t *testing.T, staging, backup, _ string) string {
-			return filepath.Join(makeTestJunction(t, filepath.Dir(backup), filepath.Join(staging, "backup-junction")), "windows.iso")
-		}, true},
+			return filepath.Join(makeTestJunction(t, backup, filepath.Join(staging, "backup-junction")), "windows.iso")
+		}, func(_, backup, _ string) string { return backup }, true},
 		{"junction to an external directory", func(t *testing.T, _, _, outside string) string {
 			external := filepath.Join(outside, "external")
 			if err := os.MkdirAll(external, 0o700); err != nil {
@@ -63,7 +65,7 @@ func TestWindowsStagingProtectsISOThroughJunction(t *testing.T) {
 				t.Fatal(err)
 			}
 			return filepath.Join(makeTestJunction(t, external, filepath.Join(outside, "external-junction")), "windows.iso")
-		}, false},
+		}, func(_, _, outside string) string { return filepath.Join(outside, "external", "windows.iso") }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -84,7 +86,19 @@ func TestWindowsStagingProtectsISOThroughJunction(t *testing.T) {
 				t.Fatal(err)
 			}
 			iso := tc.path(t, staging, filepath.Dir(backup), outside)
-			err := protectWindowsStagingInputs(filepath.Join(dir, images.WindowsDir), staging, iso, "")
+			seeded := tc.source(inside, backup, outside)
+			selectedInfo, err := os.Stat(iso)
+			if err != nil {
+				t.Fatalf("stat selected ISO %q: %v", iso, err)
+			}
+			seededInfo, err := os.Stat(seeded)
+			if err != nil {
+				t.Fatalf("stat seeded ISO %q: %v", seeded, err)
+			}
+			if !os.SameFile(selectedInfo, seededInfo) {
+				t.Fatalf("selected ISO %q does not refer to the seeded ISO %q", iso, seeded)
+			}
+			err = protectWindowsStagingInputs(filepath.Join(dir, images.WindowsDir), staging, iso, "")
 			if !tc.rejected {
 				if err != nil {
 					t.Fatalf("protectWindowsStagingInputs(%q) = %v, want nil", iso, err)
@@ -95,7 +109,7 @@ func TestWindowsStagingProtectsISOThroughJunction(t *testing.T) {
 				!strings.Contains(err.Error(), strconv.Quote(iso)) {
 				t.Fatalf("protectWindowsStagingInputs(%q) = %v, want the --iso uses-staging error", iso, err)
 			}
-			for file, expected := range map[string]string{inside: contents, backup: contents, marker: stale} {
+			for file, expected := range map[string]string{inside: contents, backup: contents, iso: contents, marker: stale} {
 				if got, err := os.ReadFile(file); err != nil || string(got) != expected {
 					t.Errorf("read %q = %q, %v", file, got, err)
 				}
