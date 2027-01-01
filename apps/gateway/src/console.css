@@ -1800,7 +1800,8 @@ strong.value {
   background: var(--gw-surface);
   color: var(--gw-text);
   box-shadow: var(--gw-shadow-dialog);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 :where(#shell.gw-app-shell, .entry-shell, .signing-out-screen)
@@ -1837,9 +1838,9 @@ strong.value {
 
 #modal-body {
   padding: 1.25rem 1.5rem 1.5rem;
-  overflow-y: auto;
   display: grid;
   gap: 1rem;
+  flex: none;
 }
 
 .dialog-help {
