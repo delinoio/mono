@@ -478,6 +478,7 @@
   "models.lastSuccessLastAttempt": "Último éxito: {lastSuccess} · Último intento: {lastAttempt}",
   "models.loadingStatus": "Cargando estado…",
   "models.syncNow": "Sincronizar ahora",
+  "models.syncNowFor": "Sincronizar ahora para {provider}",
   "aliases.sampleInput": "Explica la decisión de enrutamiento.",
   "aliases.aliases": "Alias ({count})",
   "aliases.simulatorAndCostEstimator": "Simulador y estimador de costes",

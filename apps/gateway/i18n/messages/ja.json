@@ -478,6 +478,7 @@
   "models.lastSuccessLastAttempt": "前回の成功: {lastSuccess} · 前回の試行: {lastAttempt}",
   "models.loadingStatus": "ステータスを読み込み中…",
   "models.syncNow": "今すぐ同期",
+  "models.syncNowFor": "{provider}を今すぐ同期",
   "aliases.sampleInput": "ルーティングの判断を説明してください。",
   "aliases.aliases": "エイリアス ({count})",
   "aliases.simulatorAndCostEstimator": "シミュレーターとコスト見積もり",

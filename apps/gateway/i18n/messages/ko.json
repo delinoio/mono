@@ -478,6 +478,7 @@
   "models.lastSuccessLastAttempt": "마지막 성공: {lastSuccess} · 마지막 시도: {lastAttempt}",
   "models.loadingStatus": "상태 불러오는 중…",
   "models.syncNow": "지금 동기화",
+  "models.syncNowFor": "{provider} 지금 동기화",
   "aliases.sampleInput": "라우팅 결정을 설명해 줘.",
   "aliases.aliases": "별칭({count})",
   "aliases.simulatorAndCostEstimator": "시뮬레이터 및 비용 추정",
