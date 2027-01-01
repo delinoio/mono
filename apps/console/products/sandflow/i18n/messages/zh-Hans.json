@@ -23,6 +23,8 @@
   "runtime": "运行环境",
   "profile": "Linux 运行器配置",
   "profileRequired": "请选择 Linux 运行器配置后再保存。",
+  "profileEmpty": "未找到 Linux 运行器配置。要保存此工作流，请在 SandRun 中创建兼容的 Linux 运行器配置。",
+  "profileEmptyOption": "未找到配置",
   "entryMissing": "请让模块以 async 默认导出开头，例如 export default async function。否则无法启动运行。",
   "profileUnavailable": "此 Linux 运行器配置已不可用。请选择其他 Linux 运行器配置后再保存。",
   "vendor": "智能体",
