@@ -6,7 +6,7 @@ use std::{
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
@@ -74,7 +74,80 @@ pub struct Owner {
 struct Connection {
     owner: Owner,
     lines: mpsc::Sender<String>,
-    closing: Arc<AtomicBool>,
+    gate: Arc<Gate>,
+}
+
+/// Coordinates the passage of lines with the close of a connection.
+///
+/// `pass` counts a line while `emit` runs. `close` marks the connection
+/// closed under the same lock and waits until each counted line returns, so
+/// no line can pass once `close` returns. `closed` stays readable without the
+/// lock so the supervisor can confirm the close reason without waiting for a
+/// line.
+struct Gate {
+    closed: AtomicBool,
+    passes: Mutex<usize>,
+    idle: Condvar,
+}
+
+impl Default for Gate {
+    fn default() -> Self {
+        Self {
+            closed: AtomicBool::new(false),
+            passes: Mutex::new(0),
+            idle: Condvar::new(),
+        }
+    }
+}
+
+impl Gate {
+    fn lock(&self) -> MutexGuard<'_, usize> {
+        // The counter stays valid after a panic in another thread.
+        self.passes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Marks the connection closed. The caller holds the connection map lock,
+    /// so a batch close cannot remove an entry while the supervisor still
+    /// observes the connection as open.
+    fn request_close(&self) {
+        let _passes = self.lock();
+        self.closed.store(true, Ordering::Release);
+    }
+
+    /// Waits until a line that passed before [`Self::request_close`] returns
+    /// from `emit`.
+    fn wait(&self) {
+        let mut passes = self.lock();
+        while *passes > 0 {
+            passes = self
+                .idle
+                .wait(passes)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    /// Passes one line unless the connection closed. Returns `false` when the
+    /// connection is closed. A line that passed finishes `emit` before a
+    /// concurrent close returns.
+    fn pass(&self, line: String, emit: &impl Fn(Event)) -> bool {
+        let mut passes = self.lock();
+        if self.closed.load(Ordering::Acquire) {
+            return false;
+        }
+        *passes += 1;
+        drop(passes);
+        emit(Event::Line { line });
+        let mut passes = self.lock();
+        *passes -= 1;
+        if *passes == 0 {
+            self.idle.notify_all();
+        }
+        true
+    }
 }
 
 impl State {
@@ -97,15 +170,15 @@ impl Connections {
         emit: impl Fn(Event) + Send + 'static,
     ) -> Result<u32, CloseReason> {
         let (lines, receiver) = mpsc::channel();
-        let closing = Arc::new(AtomicBool::new(false));
+        let gate = Arc::new(Gate::default());
         let id = self.0.next.fetch_add(1, Ordering::Relaxed);
         let connection = Connection {
             owner,
             lines,
-            closing: Arc::clone(&closing),
+            gate: Arc::clone(&gate),
         };
         self.0.open().insert(id, connection);
-        let mut child = start(&policy(), &closing).inspect_err(|_| {
+        let mut child = start(&policy(), &gate).inspect_err(|_| {
             self.0.open().remove(&id);
         })?;
         let (Some(stdin), Some(stdout), Some(stderr)) =
@@ -127,12 +200,12 @@ impl Connections {
         let state = Arc::clone(&self.0);
         thread::spawn(move || {
             // Pass the lines here, so that the last event follows all of them.
-            let pass = |line| emit(Event::Line { line });
+            let pass = |line| gate.pass(line, &emit);
             // Without the connection, stdin closes.
             let disconnect = || drop(state.open().remove(&id));
-            let code = supervise(&mut child, &closing, &received, pass, &disconnect);
+            let code = supervise(&mut child, &gate, &received, pass, &disconnect);
             disconnect();
-            let reason = if closing.load(Ordering::Acquire) {
+            let reason = if gate.is_closed() {
                 CloseReason::Closed
             } else {
                 CloseReason::UnexpectedExit
@@ -158,14 +231,26 @@ impl Connections {
     }
 
     /// Closes stdin. `byoa` then stops its runs and exits, and the `Closed`
-    /// event follows.
+    /// event follows. A line that the plugin already sends finishes before
+    /// this returns.
     pub fn close(&self, webview: &str, id: u32) {
-        let mut open = self.0.open();
-        if open
-            .get(&id)
-            .is_some_and(|connection| connection.owner.webview == webview)
-        {
-            close(open.remove(&id));
+        let connection = {
+            let mut open = self.0.open();
+            if open
+                .get(&id)
+                .is_some_and(|connection| connection.owner.webview == webview)
+            {
+                open.remove(&id)
+                    .inspect(|connection| connection.gate.request_close())
+            } else {
+                None
+            }
+        };
+        if let Some(connection) = connection {
+            let gate = Arc::clone(&connection.gate);
+            // The writer thread closes stdin when the connection drops.
+            drop(connection);
+            gate.wait();
         }
     }
 
@@ -186,30 +271,33 @@ impl Connections {
     }
 
     fn close_where(&self, matches: impl Fn(&Connection) -> bool) {
-        let ended: Vec<_> = self
-            .0
-            .open()
-            .extract_if(|_, connection| matches(connection))
+        let ended: Vec<_> = {
+            let mut open = self.0.open();
+            open.extract_if(|_, connection| {
+                let matched = matches(connection);
+                if matched {
+                    connection.gate.request_close();
+                }
+                matched
+            })
+            .collect()
+        };
+        let gates: Vec<_> = ended
+            .into_iter()
+            .map(|(_, connection)| Arc::clone(&connection.gate))
             .collect();
-        for (_, connection) in ended {
-            close(Some(connection));
+        for gate in &gates {
+            gate.wait();
         }
     }
 }
 
-fn close(connection: Option<Connection>) {
-    if let Some(connection) = connection {
-        // The writer thread closes stdin when the sender is dropped.
-        connection.closing.store(true, Ordering::Release);
-    }
-}
-
-fn start(policy: &Policy, closing: &AtomicBool) -> Result<Child, CloseReason> {
+fn start(policy: &Policy, gate: &Gate) -> Result<Child, CloseReason> {
     let Some(program) = find::command(policy.command.as_deref()) else {
         tracing::info!("byoa_command_not_found");
         return Err(CloseReason::CommandNotFound);
     };
-    if closing.load(Ordering::Acquire) {
+    if gate.is_closed() {
         return Err(CloseReason::Closed);
     }
     spawn(&program, policy).map_err(|error| {
@@ -283,9 +371,9 @@ fn read_log(mut stderr: impl BufRead, mut log: impl FnMut(&str)) {
 /// connection closed is killed.
 fn supervise(
     child: &mut Child,
-    closing: &AtomicBool,
+    gate: &Gate,
     lines: &mpsc::Receiver<String>,
-    pass: impl Fn(String),
+    pass: impl Fn(String) -> bool,
     disconnect: &impl Fn(),
 ) -> Option<i32> {
     let mut output_ended = false;
@@ -293,8 +381,7 @@ fn supervise(
     let code = loop {
         match lines.recv_timeout(POLL_INTERVAL) {
             Ok(line) => {
-                if !closing.load(Ordering::Acquire) {
-                    pass(line);
+                if pass(line) {
                     continue;
                 }
             }
@@ -313,7 +400,7 @@ fn supervise(
             Ok(None) => {}
             Err(_) => break None,
         }
-        if output_ended || closing.load(Ordering::Acquire) {
+        if output_ended || gate.is_closed() {
             let end = *deadline.get_or_insert_with(|| Instant::now() + STOP_TIMEOUT);
             if Instant::now() >= end {
                 tracing::warn!("byoa_killed");
@@ -324,9 +411,7 @@ fn supervise(
     };
     let end = Instant::now() + DRAIN_TIMEOUT;
     while let Ok(line) = lines.recv_timeout(end.saturating_duration_since(Instant::now())) {
-        if !closing.load(Ordering::Acquire) {
-            pass(line);
-        }
+        pass(line);
     }
     code
 }
@@ -334,6 +419,63 @@ fn supervise(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_close_marks_the_connection_closed_under_the_map_lock() {
+        let connections = Connections::default();
+        let gate = Arc::new(Gate::default());
+        let (lines, _lines) = mpsc::channel();
+        let id = 0;
+        connections.0.open().insert(
+            id,
+            Connection {
+                owner: Owner {
+                    webview: "main".into(),
+                    window: "window".into(),
+                },
+                lines,
+                gate: Arc::clone(&gate),
+            },
+        );
+
+        // Hold the pass lock so `request_close` pauses after a match. The
+        // supervisor below must wait for the map lock until the connection is
+        // marked closed, even when the map removal happened first.
+        let passes = gate.lock();
+        let (matched_tx, matched) = mpsc::channel();
+        let closer = {
+            let connections = connections.clone();
+            thread::spawn(move || {
+                connections.close_where(|_| {
+                    let _ = matched_tx.send(());
+                    true
+                });
+            })
+        };
+        matched.recv_timeout(Duration::from_secs(30)).unwrap();
+
+        // End the connection the way the supervisor does after it finishes.
+        let (result_tx, result) = mpsc::channel();
+        let supervisor = {
+            let state = Arc::clone(&connections.0);
+            let gate = Arc::clone(&gate);
+            thread::spawn(move || {
+                drop(state.open().remove(&id));
+                let _ = result_tx.send(gate.is_closed());
+            })
+        };
+        // If close released the map lock before marking the connection closed,
+        // the supervisor reports `false` here unless the order is wrong.
+        let observed = result.recv_timeout(Duration::from_millis(200));
+        drop(passes);
+        closer.join().unwrap();
+        supervisor.join().unwrap();
+        let closed = match observed {
+            Ok(closed) => closed,
+            Err(_) => result.recv_timeout(Duration::from_secs(30)).unwrap(),
+        };
+        assert!(closed, "the supervisor observed an open connection");
+    }
 
     #[test]
     fn reads_the_log_past_invalid_utf8() {

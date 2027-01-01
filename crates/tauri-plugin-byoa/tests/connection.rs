@@ -10,6 +10,7 @@ use std::{
     path::PathBuf,
     process,
     sync::mpsc::{self, Receiver, Sender},
+    thread,
     time::Duration,
 };
 
@@ -31,12 +32,13 @@ fn main() {
     }
     passes_lines_in_order_and_closes();
     stops_passing_lines_after_close();
+    close_waits_for_a_line_in_flight();
     reports_an_unexpected_exit();
     separates_owners();
     does_not_start_for_an_ended_webview();
     reports_a_missing_command();
     forwards_the_log_past_invalid_utf8();
-    println!("test result: ok. 7 passed");
+    println!("test result: ok. 8 passed");
 }
 
 fn fake_byoa(arguments: &[String]) -> ! {
@@ -137,6 +139,44 @@ fn stops_passing_lines_after_close() {
         close(&connections, id);
         assert_eq!(next(&events), closed(CloseReason::Closed), "{name}");
     }
+}
+
+/// A close waits until a line that the supervisor already sends to `emit`
+/// returns, and no line follows the close.
+fn close_waits_for_a_line_in_flight() {
+    let connections = Connections::default();
+    let (events_tx, events) = mpsc::channel();
+    let (entered_tx, entered) = mpsc::channel();
+    let (release_tx, release) = mpsc::channel::<()>();
+    let id = connections
+        .connect(owner("main"), policy, move |event| {
+            if event == line("block") {
+                entered_tx.send(()).unwrap();
+                release.recv_timeout(Duration::from_secs(30)).unwrap();
+            }
+            let _ = events_tx.send(event);
+        })
+        .unwrap();
+    assert_eq!(next(&events), line("serve --stdio"));
+    connections.send("main", id, "block".into()).unwrap();
+    entered.recv_timeout(Duration::from_secs(30)).unwrap();
+    let (done_tx, done) = mpsc::channel();
+    let closer = {
+        let connections = connections.clone();
+        thread::spawn(move || {
+            connections.close_webview("main");
+            let _ = done_tx.send(());
+        })
+    };
+    assert!(
+        done.recv_timeout(Duration::from_millis(200)).is_err(),
+        "close returned while a line was in flight"
+    );
+    release_tx.send(()).unwrap();
+    done.recv_timeout(Duration::from_secs(30)).unwrap();
+    closer.join().unwrap();
+    assert_eq!(next(&events), line("block"));
+    assert_eq!(next(&events), closed(CloseReason::Closed));
 }
 
 fn reports_an_unexpected_exit() {
