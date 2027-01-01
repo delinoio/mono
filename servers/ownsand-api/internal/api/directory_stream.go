@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"slices"
@@ -11,6 +12,10 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"connectrpc.com/connect"
+
+	"github.com/delinoio/mono/servers/internal/connectcode"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/grants"
 )
@@ -21,6 +26,14 @@ type streamAccess struct {
 	caller      auth.Principal
 	org, member string
 }
+
+type streamAccessLossReason string
+
+const (
+	streamAccessLossDenied               streamAccessLossReason = "denied"
+	streamAccessLossDirectoryUnavailable streamAccessLossReason = "directory_unavailable"
+	streamAccessLossPassDeadline         streamAccessLossReason = "pass_deadline"
+)
 
 func (p *DataPlane) WatchDirectory(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Second)
@@ -47,11 +60,13 @@ func (p *DataPlane) checkStreams(ctx context.Context) {
 	}
 	// Bound the whole pass even if Accounts is unreachable. A missed check
 	// closes the affected data path, but never deletes a resource.
-	pass, cancel := context.WithTimeout(ctx, 10*time.Second)
+	pass, cancel := context.WithTimeout(ctx, p.S.directoryPass())
 	defer cancel()
 	deadline, _ := pass.Deadline()
 	keys := slices.Collect(maps.Keys(active))
 	allowed := make([]bool, len(keys))
+	failures := make([]error, len(keys))
+	late := make([]bool, len(keys))
 	var checks errgroup.Group
 	checks.SetLimit(directoryStreamCheckConcurrency)
 	for i, key := range keys {
@@ -62,7 +77,11 @@ func (p *DataPlane) checkStreams(ctx context.Context) {
 			// A slot can become free after the pass expired.
 			if pass.Err() == nil {
 				err := p.S.reauthorizeDataPath(auth.WithPrincipal(pass, key.caller), p.S.DB.Pool, key.org, key.member)
-				allowed[i] = err == nil && time.Now().Before(deadline)
+				late[i] = !time.Now().Before(deadline)
+				allowed[i] = err == nil && !late[i]
+				if !allowed[i] {
+					failures[i] = err
+				}
 			}
 			return nil
 		})
@@ -74,7 +93,12 @@ func (p *DataPlane) checkStreams(ctx context.Context) {
 	for i, key := range keys {
 		active[key] = allowed[i]
 		if !allowed[i] {
-			p.S.Logger.WarnContext(ctx, "ownsand_stream_access_lost", slog.String("organization_id", key.org), slog.String("principal_id", key.caller.ID))
+			reason, code := streamAccessLoss(failures[i], late[i])
+			p.S.Logger.WarnContext(ctx, "ownsand_stream_access_lost",
+				slog.String("organization_id", key.org),
+				slog.String("principal_id", key.caller.ID),
+				slog.String("reason", string(reason)),
+				slog.String("code", string(code)))
 		}
 	}
 	denied := func(key streamAccess) bool { allowed, checked := active[key]; return checked && !allowed }
@@ -89,4 +113,29 @@ func (p *DataPlane) checkStreams(ctx context.Context) {
 	}
 	p.mu.Unlock()
 	p.revokeAccess(ctx, revoked, sessions, revocationTryQueue)
+}
+
+func streamAccessLoss(err error, late bool) (streamAccessLossReason, productaccess.Code) {
+	code := directoryFailureCode(err)
+	if err == nil {
+		return streamAccessLossPassDeadline, code
+	}
+	cause := err
+	var mapped *directoryAccessError
+	if errors.As(err, &mapped) {
+		cause = mapped.failure
+	}
+	switch {
+	case errors.Is(cause, productaccess.ErrDenied):
+		return streamAccessLossDenied, code
+	case late:
+		return streamAccessLossPassDeadline, code
+	case errors.Is(cause, productaccess.ErrUnavailable):
+		return streamAccessLossDirectoryUnavailable, code
+	}
+	switch connectcode.Of(cause) {
+	case connect.CodeNotFound, connect.CodePermissionDenied, connect.CodeUnauthenticated:
+		return streamAccessLossDenied, code
+	}
+	return streamAccessLossDirectoryUnavailable, code
 }
