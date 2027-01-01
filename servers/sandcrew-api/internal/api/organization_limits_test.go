@@ -113,9 +113,16 @@ func TestOrganizationPassThroughLimit(t *testing.T) {
 	if got := len(fake.Calls("CheckProductAccess")); got != 23 {
 		t.Fatalf("Accounts grant checks: got %d, want 23", got)
 	}
+	allow := func(address string) error {
+		_, err := organizations.AllowRunnerProfile(ctx, limitRequest(&pb.AllowRunnerProfileRequest{OrganizationId: org, RunnerProfileId: profile}, "alice", address))
+		return err
+	}
+	if err := allow(secondAddress); connect.CodeOf(err) != connect.CodeResourceExhausted {
+		t.Fatalf("AllowRunnerProfile after the shared burst: got %v, want resource_exhausted", err)
+	}
 	seconds.Add(1)
-	if err := listOrganizations("alice", secondAddress); err != nil {
-		t.Fatalf("ListOrganizations after one second: %v", err)
+	if err := allow(secondAddress); err != nil {
+		t.Fatalf("AllowRunnerProfile after one second: %v", err)
 	}
 	if err := listOrganizations("alice", firstAddress); connect.CodeOf(err) != connect.CodeResourceExhausted {
 		t.Fatalf("ListOrganizations after spending the refilled token: got %v, want resource_exhausted", err)

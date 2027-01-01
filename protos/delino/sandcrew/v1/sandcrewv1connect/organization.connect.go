@@ -44,6 +44,9 @@ const (
 	// OrganizationServiceUpdateOrganizationSettingsProcedure is the fully-qualified name of the
 	// OrganizationService's UpdateOrganizationSettings RPC.
 	OrganizationServiceUpdateOrganizationSettingsProcedure = "/delino.sandcrew.v1.OrganizationService/UpdateOrganizationSettings"
+	// OrganizationServiceAllowRunnerProfileProcedure is the fully-qualified name of the
+	// OrganizationService's AllowRunnerProfile RPC.
+	OrganizationServiceAllowRunnerProfileProcedure = "/delino.sandcrew.v1.OrganizationService/AllowRunnerProfile"
 	// OrganizationServiceListRunnerProfilesProcedure is the fully-qualified name of the
 	// OrganizationService's ListRunnerProfiles RPC.
 	OrganizationServiceListRunnerProfilesProcedure = "/delino.sandcrew.v1.OrganizationService/ListRunnerProfiles"
@@ -57,6 +60,9 @@ type OrganizationServiceClient interface {
 	GetOrganizationSettings(context.Context, *connect.Request[v1.GetOrganizationSettingsRequest]) (*connect.Response[v1.GetOrganizationSettingsResponse], error)
 	// Change the SandCrew settings with a field mask (owner and admin).
 	UpdateOrganizationSettings(context.Context, *connect.Request[v1.UpdateOrganizationSettingsRequest]) (*connect.Response[v1.UpdateOrganizationSettingsResponse], error)
+	// Add one allowed runner profile (owner and admin). If it is already
+	// allowed, return the current settings.
+	AllowRunnerProfile(context.Context, *connect.Request[v1.AllowRunnerProfileRequest]) (*connect.Response[v1.AllowRunnerProfileResponse], error)
 	// List the SandRun DEV_SESSION runner profiles with their eligibility.
 	ListRunnerProfiles(context.Context, *connect.Request[v1.ListRunnerProfilesRequest]) (*connect.Response[v1.ListRunnerProfilesResponse], error)
 }
@@ -90,6 +96,12 @@ func NewOrganizationServiceClient(httpClient connect.HTTPClient, baseURL string,
 			connect.WithSchema(organizationServiceMethods.ByName("UpdateOrganizationSettings")),
 			connect.WithClientOptions(opts...),
 		),
+		allowRunnerProfile: connect.NewClient[v1.AllowRunnerProfileRequest, v1.AllowRunnerProfileResponse](
+			httpClient,
+			baseURL+OrganizationServiceAllowRunnerProfileProcedure,
+			connect.WithSchema(organizationServiceMethods.ByName("AllowRunnerProfile")),
+			connect.WithClientOptions(opts...),
+		),
 		listRunnerProfiles: connect.NewClient[v1.ListRunnerProfilesRequest, v1.ListRunnerProfilesResponse](
 			httpClient,
 			baseURL+OrganizationServiceListRunnerProfilesProcedure,
@@ -104,6 +116,7 @@ type organizationServiceClient struct {
 	listOrganizations          *connect.Client[v1.ListOrganizationsRequest, v1.ListOrganizationsResponse]
 	getOrganizationSettings    *connect.Client[v1.GetOrganizationSettingsRequest, v1.GetOrganizationSettingsResponse]
 	updateOrganizationSettings *connect.Client[v1.UpdateOrganizationSettingsRequest, v1.UpdateOrganizationSettingsResponse]
+	allowRunnerProfile         *connect.Client[v1.AllowRunnerProfileRequest, v1.AllowRunnerProfileResponse]
 	listRunnerProfiles         *connect.Client[v1.ListRunnerProfilesRequest, v1.ListRunnerProfilesResponse]
 }
 
@@ -123,6 +136,11 @@ func (c *organizationServiceClient) UpdateOrganizationSettings(ctx context.Conte
 	return c.updateOrganizationSettings.CallUnary(ctx, req)
 }
 
+// AllowRunnerProfile calls delino.sandcrew.v1.OrganizationService.AllowRunnerProfile.
+func (c *organizationServiceClient) AllowRunnerProfile(ctx context.Context, req *connect.Request[v1.AllowRunnerProfileRequest]) (*connect.Response[v1.AllowRunnerProfileResponse], error) {
+	return c.allowRunnerProfile.CallUnary(ctx, req)
+}
+
 // ListRunnerProfiles calls delino.sandcrew.v1.OrganizationService.ListRunnerProfiles.
 func (c *organizationServiceClient) ListRunnerProfiles(ctx context.Context, req *connect.Request[v1.ListRunnerProfilesRequest]) (*connect.Response[v1.ListRunnerProfilesResponse], error) {
 	return c.listRunnerProfiles.CallUnary(ctx, req)
@@ -137,6 +155,9 @@ type OrganizationServiceHandler interface {
 	GetOrganizationSettings(context.Context, *connect.Request[v1.GetOrganizationSettingsRequest]) (*connect.Response[v1.GetOrganizationSettingsResponse], error)
 	// Change the SandCrew settings with a field mask (owner and admin).
 	UpdateOrganizationSettings(context.Context, *connect.Request[v1.UpdateOrganizationSettingsRequest]) (*connect.Response[v1.UpdateOrganizationSettingsResponse], error)
+	// Add one allowed runner profile (owner and admin). If it is already
+	// allowed, return the current settings.
+	AllowRunnerProfile(context.Context, *connect.Request[v1.AllowRunnerProfileRequest]) (*connect.Response[v1.AllowRunnerProfileResponse], error)
 	// List the SandRun DEV_SESSION runner profiles with their eligibility.
 	ListRunnerProfiles(context.Context, *connect.Request[v1.ListRunnerProfilesRequest]) (*connect.Response[v1.ListRunnerProfilesResponse], error)
 }
@@ -166,6 +187,12 @@ func NewOrganizationServiceHandler(svc OrganizationServiceHandler, opts ...conne
 		connect.WithSchema(organizationServiceMethods.ByName("UpdateOrganizationSettings")),
 		connect.WithHandlerOptions(opts...),
 	)
+	organizationServiceAllowRunnerProfileHandler := connect.NewUnaryHandler(
+		OrganizationServiceAllowRunnerProfileProcedure,
+		svc.AllowRunnerProfile,
+		connect.WithSchema(organizationServiceMethods.ByName("AllowRunnerProfile")),
+		connect.WithHandlerOptions(opts...),
+	)
 	organizationServiceListRunnerProfilesHandler := connect.NewUnaryHandler(
 		OrganizationServiceListRunnerProfilesProcedure,
 		svc.ListRunnerProfiles,
@@ -180,6 +207,8 @@ func NewOrganizationServiceHandler(svc OrganizationServiceHandler, opts ...conne
 			organizationServiceGetOrganizationSettingsHandler.ServeHTTP(w, r)
 		case OrganizationServiceUpdateOrganizationSettingsProcedure:
 			organizationServiceUpdateOrganizationSettingsHandler.ServeHTTP(w, r)
+		case OrganizationServiceAllowRunnerProfileProcedure:
+			organizationServiceAllowRunnerProfileHandler.ServeHTTP(w, r)
 		case OrganizationServiceListRunnerProfilesProcedure:
 			organizationServiceListRunnerProfilesHandler.ServeHTTP(w, r)
 		default:
@@ -201,6 +230,10 @@ func (UnimplementedOrganizationServiceHandler) GetOrganizationSettings(context.C
 
 func (UnimplementedOrganizationServiceHandler) UpdateOrganizationSettings(context.Context, *connect.Request[v1.UpdateOrganizationSettingsRequest]) (*connect.Response[v1.UpdateOrganizationSettingsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.sandcrew.v1.OrganizationService.UpdateOrganizationSettings is not implemented"))
+}
+
+func (UnimplementedOrganizationServiceHandler) AllowRunnerProfile(context.Context, *connect.Request[v1.AllowRunnerProfileRequest]) (*connect.Response[v1.AllowRunnerProfileResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.sandcrew.v1.OrganizationService.AllowRunnerProfile is not implemented"))
 }
 
 func (UnimplementedOrganizationServiceHandler) ListRunnerProfiles(context.Context, *connect.Request[v1.ListRunnerProfilesRequest]) (*connect.Response[v1.ListRunnerProfilesResponse], error) {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
@@ -214,6 +215,114 @@ func TestSettings(t *testing.T) {
 		t.Fatal(v)
 	}
 	if v = e.settings(nil, "paused_session_retention", "pause_delay"); v.PausedSessionRetention.GetDuration().AsDuration() != 30*day || v.PauseDelay.AsDuration() != 10*time.Minute {
+		t.Fatal(v)
+	}
+}
+
+func TestAllowRunnerProfile(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	p, q, removed, assistant, ineligible := dbtest.ID(t), dbtest.ID(t), dbtest.ID(t), dbtest.ID(t), dbtest.ID(t)
+	limited := sandrunfake.Profile(ineligible)
+	limited.MaxTtl = durationpb.New(time.Hour)
+	e.fake.SetProfiles(e.org, sandrunfake.Profile(p), sandrunfake.Profile(q), sandrunfake.Profile(removed), sandrunfake.Profile(assistant), limited)
+	manager := e.as(alice).orgs
+	member := e.as(carol).orgs
+	req := func(id string) *pb.AllowRunnerProfileRequest {
+		return &pb.AllowRunnerProfileRequest{OrganizationId: e.org, RunnerProfileId: id}
+	}
+	get := func() *pb.OrganizationSettings {
+		return call(t, member.GetOrganizationSettings, &pb.GetOrganizationSettingsRequest{OrganizationId: e.org}).Settings
+	}
+	fails(t, connect.CodeInvalidArgument, manager.AllowRunnerProfile, req(dbtest.ID(t)))
+	if e.count("organization_settings") != 0 {
+		t.Fatal("a rejected add left a settings row")
+	}
+
+	e.settings(&pb.OrganizationSettings{AllowedRunnerProfileIds: []string{p, removed}}, "allowed_runner_profile_ids")
+	// Lino has read the first list when another manager adds q and removes a profile.
+	saved := e.settings(&pb.OrganizationSettings{
+		AllowedRunnerProfileIds: []string{p, q},
+		PauseDelay:              durationpb.New(time.Hour),
+		PausedSessionRetention:  &pb.PausedSessionRetention{Retention: &pb.PausedSessionRetention_Unlimited{Unlimited: true}},
+	}, "allowed_runner_profile_ids", "pause_delay", "paused_session_retention")
+	added := call(t, manager.AllowRunnerProfile, req(strings.ToUpper(assistant))).Settings
+	if !slices.Equal(added.AllowedRunnerProfileIds, []string{p, q, assistant}) ||
+		!proto.Equal(added.PauseDelay, saved.PauseDelay) || !proto.Equal(added.PausedSessionRetention, saved.PausedSessionRetention) ||
+		!proto.Equal(added, get()) {
+		t.Fatalf("profile add changed other settings: %v", added)
+	}
+	fails(t, connect.CodePermissionDenied, member.AllowRunnerProfile, req(assistant))
+	fails(t, connect.CodeInvalidArgument, manager.AllowRunnerProfile, req("invalid"))
+	fails(t, connect.CodeInvalidArgument, manager.AllowRunnerProfile, req(dbtest.ID(t)))
+	fails(t, connect.CodeInvalidArgument, manager.AllowRunnerProfile, req(ineligible))
+	if !proto.Equal(added, get()) {
+		t.Fatal("a rejected add changed the settings")
+	}
+
+	full := append([]string(nil), added.AllowedRunnerProfileIds...)
+	for len(full) < 1000 {
+		full = append(full, dbtest.ID(t))
+	}
+	e.exec("UPDATE organization_settings SET allowed_runner_profile_ids=$2::text[]::uuid[] WHERE organization_id=$1", e.org, full)
+	before := get()
+	fails(t, connect.CodeInvalidArgument, manager.AllowRunnerProfile, req(removed))
+	upstreamCalls := len(e.fake.Calls("ListDevSessionProfiles"))
+	e.fake.SetProfiles(e.org)
+	if got := call(t, manager.AllowRunnerProfile, req(assistant)).Settings; !proto.Equal(before, got) || !proto.Equal(before, get()) {
+		t.Fatal("a repeated add changed the full list or its update time")
+	}
+	if len(e.fake.Calls("ListDevSessionProfiles")) != upstreamCalls {
+		t.Fatal("a repeated add consulted SandRun")
+	}
+}
+
+func TestAllowRunnerProfileConcurrentFirstWrites(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	first, second := dbtest.ID(t), dbtest.ID(t)
+	e.fake.SetProfiles(e.org, sandrunfake.Profile(first), sandrunfake.Profile(second))
+	entered, release := make(chan struct{}, 3), make(chan struct{})
+	e.fake.Before("ListDevSessionProfiles", func(ctx context.Context, _ sandrunfake.Call) error {
+		entered <- struct{}{}
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	results := make(chan error, 3)
+	manager := e.as(alice).orgs
+	for _, id := range []string{first, second, first} {
+		go func() {
+			res, err := manager.AllowRunnerProfile(ctx, connect.NewRequest(&pb.AllowRunnerProfileRequest{OrganizationId: e.org, RunnerProfileId: id}))
+			if err == nil && !slices.Contains(res.Msg.Settings.AllowedRunnerProfileIds, id) {
+				err = fmt.Errorf("profile %s is missing from the response", id)
+			}
+			results <- err
+		}()
+	}
+	for range 3 {
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal("profile lookups did not overlap:", ctx.Err())
+		}
+	}
+	close(release)
+	for range 3 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	v := call(t, manager.GetOrganizationSettings, &pb.GetOrganizationSettingsRequest{OrganizationId: e.org}).Settings
+	want := []string{first, second}
+	slices.Sort(want)
+	if !slices.Equal(slices.Sorted(slices.Values(v.AllowedRunnerProfileIds)), want) ||
+		v.PauseDelay.AsDuration() != 10*time.Minute || v.PausedSessionRetention.GetDuration().AsDuration() != 30*24*time.Hour {
 		t.Fatal(v)
 	}
 }

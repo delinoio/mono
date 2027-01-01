@@ -86,16 +86,7 @@ async function ensureProfile(transport: Transport, organizationId: string) {
   const { settings } = await crew.getOrganizationSettings({ organizationId });
   if (!settings) throw "configuration";
   if (!settings.allowedRunnerProfileIds.includes(runnerProfileId)) {
-    await crew.updateOrganizationSettings({
-      organizationId,
-      settings: {
-        allowedRunnerProfileIds: [
-          ...settings.allowedRunnerProfileIds,
-          runnerProfileId,
-        ],
-      },
-      updateMask: { paths: ["allowed_runner_profile_ids"] },
-    });
+    await crew.allowRunnerProfile({ organizationId, runnerProfileId });
   }
   const available = await pages(async (pageToken) => {
     const { profiles: items, nextPageToken } = await crew.listRunnerProfiles({

@@ -61,6 +61,7 @@ function fixture(
     loseCreate?: boolean;
     sandboxFailed?: boolean;
     missingVendor?: boolean;
+    concurrentAllowedProfiles?: string[];
     noAccess?: boolean;
     expired?: boolean;
     subject?: string;
@@ -144,6 +145,8 @@ function fixture(
   let linked = !options.blocked;
   let profile: RunnerProfile | undefined;
   let allowed = ["project"];
+  let concurrentAllowedProfiles = options.concurrentAllowedProfiles;
+  const profileSettingsCalls: string[] = [];
   let limits = options.registered
     ? resources({ ...minimum, vcpuCount: 4 })
     : { vcpuCount: 0, memoryMib: 0n, diskGib: 0n };
@@ -250,12 +253,31 @@ function fixture(
       },
     });
     router.service(CrewService, {
-      getOrganizationSettings: () => ({
-        settings: { allowedRunnerProfileIds: allowed },
-      }),
-      updateOrganizationSettings: (request) => {
-        allowed = request.settings?.allowedRunnerProfileIds ?? [];
-        return { settings: request.settings };
+      getOrganizationSettings: () => {
+        const snapshot = allowed;
+        if (concurrentAllowedProfiles) {
+          allowed = concurrentAllowedProfiles;
+          concurrentAllowedProfiles = undefined;
+        }
+        return { settings: { allowedRunnerProfileIds: snapshot } };
+      },
+      updateOrganizationSettings: () => {
+        profileSettingsCalls.push("UpdateOrganizationSettings");
+        throw new ConnectError(
+          "unexpected settings replacement",
+          Code.Unimplemented,
+        );
+      },
+      allowRunnerProfile: ({
+        organizationId: requestedOrg,
+        runnerProfileId,
+      }) => {
+        profileSettingsCalls.push("AllowRunnerProfile");
+        expect(requestedOrg).toBe(runnerOrganizationId);
+        expect(runnerProfileId).toBe("assistant");
+        if (!allowed.includes(runnerProfileId))
+          allowed = [...allowed, runnerProfileId];
+        return { settings: { allowedRunnerProfileIds: allowed } };
       },
       listRunnerProfiles: () => ({
         profiles: [
@@ -310,6 +332,7 @@ function fixture(
       createSetup(transport, local, subject),
     requests,
     events,
+    profileSettingsCalls,
     localState,
     linkInAccounts() {
       linked = true;
@@ -396,6 +419,14 @@ describe("Lino computer setup", () => {
     });
     expect(f.allowed()).toEqual(["project", "assistant"]);
     expect(JSON.stringify(f.snapshot())).not.toContain("enroll-once");
+  });
+  it("preserves profile additions and removals made after reading settings", async () => {
+    const f = fixture({ concurrentAllowedProfiles: ["concurrent"] });
+    await f.actions.start("both");
+    await f.actions.chooseOrganization("designated");
+    expect(f.snapshot().step).toBe("ready");
+    expect(f.allowed()).toEqual(["concurrent", "assistant"]);
+    expect(f.profileSettingsCalls).toEqual(["AllowRunnerProfile"]);
   });
   it("never starts setup on a computer registered elsewhere", async () => {
     const f = fixture({ registered: "company" });
@@ -640,6 +671,7 @@ describe("Lino computer setup", () => {
     expect(f.snapshot().step).toBe("vendor");
     await f.actions.retry();
     expect(f.events.filter((e) => e === "test")).toHaveLength(1);
+    expect(f.profileSettingsCalls).toEqual(["AllowRunnerProfile"]);
     expect(f.events).not.toContain("designated-assistant-CODEX");
   });
   it("isolates stored modes by user and never writes setup state during refresh", async () => {
