@@ -237,7 +237,7 @@ func TestApprovalByDialog(t *testing.T) {
 				t.Fatalf("%s %+v: %+v", protocol, tc.answer, g)
 			}
 		}
-		if len(f.asked) != 4 || !strings.Contains(f.asked[0], "Aliases that lose this account: coding") {
+		if len(f.asked) != 4 || !strings.Contains(f.asked[0], "Aliases that will survive, losing a route or a pool member: coding") {
 			t.Fatalf("%q", f.asked)
 		}
 	}
@@ -252,6 +252,108 @@ func TestApprovalByDialog(t *testing.T) {
 	}
 	var g gate
 	f.decode("remove_account", object{"name": "go-1"}, &g)
+	if g.Status != statusChanged || len(f.g.called("credential.revoke")) != 0 {
+		t.Fatalf("%+v", g)
+	}
+}
+
+// The preview names the aliases that the removal deletes and the aliases that
+// survive, with a cleared default or shadow alias.
+func TestRemoveAccountAliasPreview(t *testing.T) {
+	t.Parallel()
+	f := start(t, Manage, nil, "", nil)
+	f.g.set("alias.list", []object{
+		{"Name": "coding", "Routes": []object{{"Key": "go-1", "Provider": "p", "Model": "m"}}},
+		{"Name": "team", "Routes": []object{{"Pool": "plans", "Model": "m"}}},
+		{"Name": "canary", "Routes": []object{{"Key": "go-1", "Provider": "p", "Model": "m"}}},
+	})
+	f.g.set("config.get", object{"DefaultAlias": "coding", "ShadowAlias": "canary", "Policy": object{}})
+	var g gate
+	f.decode("remove_account", object{"name": "go-1"}, &g)
+	if g.Status != statusConfirm || g.Preview == nil {
+		t.Fatalf("%+v", g)
+	}
+	text := g.Preview.text()
+	for _, want := range []string{
+		"Aliases that will be deleted: canary, coding",
+		"Aliases that will survive, losing a route or a pool member: team",
+		"Default alias that will be cleared: coding",
+		"Shadow alias that will be cleared: canary",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("preview does not contain %q: %s", want, text)
+		}
+	}
+	if len(f.g.called("credential.revoke")) != 0 {
+		t.Fatal("removed without confirmation")
+	}
+}
+
+// An account without aliases shows no alias line.
+func TestRemoveAccountAliasPreviewNoAliases(t *testing.T) {
+	t.Parallel()
+	f := start(t, Manage, nil, "", nil)
+	f.g.set("alias.list", []object{})
+	var g gate
+	f.decode("remove_account", object{"name": "go-1"}, &g)
+	if g.Status != statusConfirm || g.Preview == nil {
+		t.Fatalf("%+v", g)
+	}
+	if text := g.Preview.text(); strings.Contains(strings.ToLower(text), "alias") {
+		t.Fatalf("preview names aliases for an account without aliases: %s", text)
+	}
+}
+
+// When the alias list or the configuration cannot be read, the preview says so.
+func TestRemoveAccountAliasPreviewUnreadable(t *testing.T) {
+	t.Parallel()
+	denied := func(object) (any, error) { return nil, &connect.Problem{Code: "permission_denied"} }
+	f := start(t, Manage, nil, "", nil)
+	f.g.answers["alias.list"] = denied
+	f.g.answers["config.get"] = denied
+	var g gate
+	f.decode("remove_account", object{"name": "go-1"}, &g)
+	if g.Status != statusConfirm || g.Preview == nil {
+		t.Fatalf("%+v", g)
+	}
+	text := g.Preview.text()
+	for _, want := range []string{"The alias list cannot be read", "The default and shadow alias cannot be read"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("preview does not contain %q: %s", want, text)
+		}
+	}
+}
+
+// A change of the alias facts after the preview ends the approval.
+func TestRemoveAccountAliasFactsChangeState(t *testing.T) {
+	t.Parallel()
+	f := start(t, Manage, nil, "", nil)
+	f.g.set("alias.list", []object{{"Name": "coding", "Routes": []object{{"Key": "go-1", "Provider": "p", "Model": "m"}}}})
+	f.g.set("config.get", object{"DefaultAlias": "coding", "Policy": object{}})
+	var first gate
+	f.decode("remove_account", object{"name": "go-1"}, &first)
+	if first.Status != statusConfirm || first.Confirmation == "" || first.Preview == nil || !strings.Contains(first.Preview.text(), "Aliases that will be deleted: coding") {
+		t.Fatalf("%+v", first)
+	}
+	// A second direct route keeps the alias after the removal.
+	f.g.set("alias.list", []object{{"Name": "coding", "Routes": []object{
+		{"Key": "go-1", "Provider": "p", "Model": "m"},
+		{"Key": "go-2", "Provider": "p", "Model": "m"},
+	}}})
+	var g gate
+	f.decode("remove_account", object{"name": "go-1", "confirmation": first.Confirmation}, &g)
+	if g.Status != statusChanged || len(f.g.called("credential.revoke")) != 0 {
+		t.Fatalf("%+v", g)
+	}
+	// A change of the default alias also changes the facts.
+	f.g.set("alias.list", []object{{"Name": "coding", "Routes": []object{{"Key": "go-1", "Provider": "p", "Model": "m"}}}})
+	f.g.set("config.get", object{"Policy": object{}})
+	f.decode("remove_account", object{"name": "go-1"}, &first)
+	if first.Status != statusConfirm || strings.Contains(first.Preview.text(), "Default alias that will be cleared") {
+		t.Fatalf("%+v", first)
+	}
+	f.g.set("config.get", object{"DefaultAlias": "coding", "Policy": object{}})
+	f.decode("remove_account", object{"name": "go-1", "confirmation": first.Confirmation}, &g)
 	if g.Status != statusChanged || len(f.g.called("credential.revoke")) != 0 {
 		t.Fatalf("%+v", g)
 	}

@@ -82,6 +82,25 @@ type workspace struct {
 
 type aliasRoute struct{ Key, Pool, Provider string }
 
+func (r aliasRoute) reaches(row usageRow) bool {
+	return r.Key == row.Key || r.Pool != "" && slices.Contains(row.Pools, r.Pool)
+}
+
+// Removal describes what removing one account does to the aliases that reach
+// it. KnowsAliases and KnowsConfig are false when the gateway did not permit
+// reading alias.list or config.get.
+type Removal struct {
+	// Deleted lists the aliases that lose every route and are deleted.
+	Deleted []string `json:",omitempty"`
+	// Surviving lists the aliases that keep working while losing a route or a
+	// pool member.
+	Surviving []string `json:",omitempty"`
+	// ClearedDefault and ClearedShadow name the default and shadow alias that
+	// the deletion clears.
+	ClearedDefault, ClearedShadow string `json:",omitempty"`
+	KnowsAliases, KnowsConfig     bool
+}
+
 func optional(err error) (bool, error) {
 	var p *Problem
 	if errors.As(err, &p) && p.Code == "permission_denied" {
@@ -151,13 +170,39 @@ func (w workspace) overview(row usageRow) Overview {
 		out.Models, out.UnpricedModels, out.ModelNames = &count, len(unpriced), names[:min(10, len(names))]
 	}
 	for name, routes := range w.aliases {
-		if slices.ContainsFunc(routes, func(r aliasRoute) bool {
-			return r.Key == row.Key || r.Pool != "" && slices.Contains(row.Pools, r.Pool)
-		}) {
+		if slices.ContainsFunc(routes, func(r aliasRoute) bool { return r.reaches(row) }) {
 			out.Aliases = append(out.Aliases, name)
 		}
 	}
 	slices.Sort(out.Aliases)
+	return out
+}
+
+func (w workspace) removal(row usageRow, knowsConfig bool, defaultAlias, shadowAlias string) Removal {
+	out := Removal{KnowsAliases: w.knowsAliases, KnowsConfig: knowsConfig}
+	if !w.knowsAliases {
+		return out
+	}
+	for name, routes := range w.aliases {
+		if !slices.ContainsFunc(routes, func(r aliasRoute) bool { return r.reaches(row) }) {
+			continue
+		}
+		if slices.ContainsFunc(routes, func(r aliasRoute) bool { return r.Key != row.Key }) {
+			out.Surviving = append(out.Surviving, name)
+		} else {
+			out.Deleted = append(out.Deleted, name)
+		}
+	}
+	slices.Sort(out.Deleted)
+	slices.Sort(out.Surviving)
+	if knowsConfig {
+		if defaultAlias != "" && slices.Contains(out.Deleted, defaultAlias) {
+			out.ClearedDefault = defaultAlias
+		}
+		if shadowAlias != "" && slices.Contains(out.Deleted, shadowAlias) {
+			out.ClearedShadow = shadowAlias
+		}
+	}
 	return out
 }
 
@@ -175,6 +220,26 @@ func (w workspace) find(name string) *Overview {
 type Report struct {
 	Overview
 	NextSteps []Step
+}
+
+// AccountRemoval returns one account and what removing it does to the aliases
+// that reach it.
+func (k *Connector) AccountRemoval(ctx context.Context, name string) (Report, Removal, error) {
+	w, err := k.load(ctx)
+	if err != nil {
+		return Report{}, Removal{}, err
+	}
+	i := slices.IndexFunc(w.accounts, func(r usageRow) bool { return r.Key == name })
+	if i < 0 {
+		return Report{}, Removal{}, &Problem{Code: "not_found", Message: "There is no account with this name.", Hint: "List the accounts to see their names."}
+	}
+	var cfg struct{ DefaultAlias, ShadowAlias string }
+	knowsConfig, err := optional(k.Caller.Call(ctx, "config.get", struct{}{}, &cfg))
+	if err != nil {
+		return Report{}, Removal{}, err
+	}
+	o := w.overview(w.accounts[i])
+	return Report{o, k.steps(w, o)}, w.removal(w.accounts[i], knowsConfig, cfg.DefaultAlias, cfg.ShadowAlias), nil
 }
 
 // Accounts returns the accounts that the caller can see. A name selects one.

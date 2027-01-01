@@ -359,21 +359,36 @@ func (s *Server) registerAccountsManage() {
 			if in.Name == "" {
 				return nil, gated[removedAccount]{}, errors.New("name is empty. Call list_accounts to see the names")
 			}
-			reports, err := s.connector.Accounts(ctx, in.Name)
+			report, removal, err := s.connector.AccountRemoval(ctx, in.Name)
 			if err != nil {
 				return nil, gated[removedAccount]{}, err
 			}
-			account := reports[0]
+			account := report
 			p := preview{Summary: "Remove the account " + account.Name + " from the gateway?", Details: []string{"Its key is deleted from the gateway.", "Pools: " + cmp.Or(strings.Join(account.Pools, ", "), "none")}}
-			if len(account.Aliases) > 0 {
-				p.Details = append(p.Details, "Aliases that lose this account: "+strings.Join(account.Aliases, ", "))
+			if len(removal.Deleted) > 0 {
+				p.Details = append(p.Details, "Aliases that will be deleted: "+strings.Join(removal.Deleted, ", "))
+			}
+			if len(removal.Surviving) > 0 {
+				p.Details = append(p.Details, "Aliases that will survive, losing a route or a pool member: "+strings.Join(removal.Surviving, ", "))
+			}
+			if removal.ClearedDefault != "" {
+				p.Details = append(p.Details, "Default alias that will be cleared: "+removal.ClearedDefault)
+			}
+			if removal.ClearedShadow != "" {
+				p.Details = append(p.Details, "Shadow alias that will be cleared: "+removal.ClearedShadow)
+			}
+			if !removal.KnowsAliases {
+				p.Details = append(p.Details, "The alias list cannot be read, so this preview cannot show which aliases the removal deletes or keeps.")
+			}
+			if !removal.KnowsConfig {
+				p.Details = append(p.Details, "The default and shadow alias cannot be read, so this preview cannot show whether they will be cleared.")
 			}
 			if !account.Mine {
 				p.Details = append(p.Details, "This account belongs to another person.")
 			}
 			confirmation := in.Confirmation
 			in.Confirmation = ""
-			res, out, ok, err := approve[removedAccount](ctx, s, req, in, []any{account.Providers, account.Pools, account.Aliases, account.Mine}, confirmation, p)
+			res, out, ok, err := approve[removedAccount](ctx, s, req, in, []any{account.Providers, account.Pools, account.Aliases, account.Mine, removal}, confirmation, p)
 			if err != nil || !ok {
 				return res, out, err
 			}
