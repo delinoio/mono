@@ -280,15 +280,19 @@ func (w *execWriter) writeOutput(kind sandrun.ExecEventKind, execID string, offs
 
 func (w *execWriter) flush(kind sandrun.ExecEventKind, execID string) error {
 	stream := w.stream(kind)
-	stream.invalidRun = false
 	if len(stream.pending) == 0 {
+		stream.invalidRun = false
 		return nil
 	}
 	offset := stream.resumeOffset(stream.next)
-	stream.pending = stream.pending[:0]
 	if err := w.writeOutput(kind, execID, offset, string(utf8.RuneError)); err != nil {
 		return err
 	}
+	// Keep the pending bytes until the replacement record is delivered, so an
+	// abandoned or failed write leaves the resume offset at the first pending
+	// byte.
+	stream.pending = stream.pending[:0]
+	stream.invalidRun = false
 	if kind == sandrun.ExecEventStderr {
 		w.flushedStderr = true
 	} else {
@@ -406,12 +410,12 @@ func (a *app) finishExec(ctx context.Context, session string, w *execWriter, res
 			return &exitError{code: ExitInterrupted, msg: msg + hint}
 		}
 		if jsonMode {
-			if err := w.flushAll(se.ExecID); err != nil {
-				return err
+			if ferr := w.flushAll(se.ExecID); ferr != nil {
+				return a.finishJSONWrite(session, w, se.ExecID, false, se.Started, se.StdoutOffset, se.StderrOffset, ferr)
 			}
 			obj := map[string]any{"event": "stream_error", "exec_id": se.ExecID, "message": describeError(se.Err), "stdout_offset": se.StdoutOffset, "stderr_offset": se.StderrOffset, "outcome_unknown": se.OutcomeUnknown}
-			if werr := writeJSON(a.env.Stdout, obj); werr != nil {
-				return werr
+			if werr := writeJSON(w.stdoutWriter(), obj); werr != nil {
+				return a.finishJSONWrite(session, w, se.ExecID, false, se.Started, se.StdoutOffset, se.StderrOffset, werr)
 			}
 			return &exitError{code: ExitDataPath}
 		}
@@ -419,8 +423,8 @@ func (a *app) finishExec(ctx context.Context, session string, w *execWriter, res
 	}
 	a.logger.Debug("sandrun exec ended", "exec_id", res.ExecID, "result", res.Kind.String())
 	if jsonMode {
-		if err := w.flushAll(res.ExecID); err != nil {
-			return err
+		if ferr := w.flushAll(res.ExecID); ferr != nil {
+			return a.finishJSONWrite(session, w, res.ExecID, true, true, res.StdoutOffset, res.StderrOffset, ferr)
 		}
 		obj := map[string]any{"event": res.Kind.String(), "exec_id": res.ExecID, "incomplete": res.Incomplete,
 			"stdout_offset": res.StdoutOffset, "stderr_offset": res.StderrOffset}
@@ -439,8 +443,8 @@ func (a *app) finishExec(ctx context.Context, session string, w *execWriter, res
 		case sandrun.ExecResultSandboxEnded:
 			obj["reason"] = res.SandboxEndReason
 		}
-		if err := writeJSON(a.env.Stdout, obj); err != nil {
-			return err
+		if werr := writeJSON(w.stdoutWriter(), obj); werr != nil {
+			return a.finishJSONWrite(session, w, res.ExecID, true, true, res.StdoutOffset, res.StderrOffset, werr)
 		}
 		if res.Incomplete {
 			return &exitError{code: ExitDataPath}
@@ -461,6 +465,28 @@ func (a *app) finishExec(ctx context.Context, session string, w *execWriter, res
 		a.warnf("the output is incomplete")
 	}
 	return &exitError{code: execExitStatus(res)}
+}
+
+// finishJSONWrite maps an error from a final JSON write. An interrupt that
+// abandoned the write exits with 130 and a resume command that keeps the
+// pending decoder bytes of each stream. A terminal result that already arrived
+// reports an interruption of its local delivery; a stream error keeps the
+// recorded start status. Any other write error is a local write failure.
+func (a *app) finishJSONWrite(session string, w *execWriter, execID string, resultArrived, started bool, stdoutOffset, stderrOffset int64, writeErr error) error {
+	if !errors.Is(writeErr, errOutputAbandoned) {
+		return writeErr
+	}
+	stdoutOffset = w.stdout.resumeOffset(stdoutOffset)
+	stderrOffset = w.stderr.resumeOffset(stderrOffset)
+	hint := a.attachCommand(session, execID, stdoutOffset, stderrOffset)
+	if resultArrived {
+		return &exitError{code: ExitInterrupted, msg: "interrupted. The command result arrived, but the interrupt stopped its local delivery. Continue with: " + hint}
+	}
+	msg := "interrupted. The command start was not confirmed. Check with: "
+	if started {
+		msg = "interrupted. Detached from the output stream after the command started. Continue with: "
+	}
+	return &exitError{code: ExitInterrupted, msg: msg + hint}
 }
 
 func (a *app) attachCommand(sessionID, execID string, stdoutOffset, stderrOffset int64) string {
