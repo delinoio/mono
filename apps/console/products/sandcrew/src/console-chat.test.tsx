@@ -19,8 +19,11 @@ import {
   PermissionOutcome,
   SessionModeSchema,
   StopReason,
+  ToolCallStatus,
+  ToolKind,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
+  AgentVendor,
   PermissionMode,
   SessionEndReason,
   SessionState,
@@ -37,7 +40,7 @@ import {
   type TranscriptEvent,
   type WatchSessionResponse,
 } from "@delino/sandcrew-protos/v1/session_pb";
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { QueryClient } from "@tanstack/react-query";
 import {
   afterEach,
@@ -62,6 +65,7 @@ import {
   createMockTransport,
   LONG_UNKNOWN_UPDATE_JSON,
   MOCK_IDS,
+  MOCK_USER,
 } from "./mock/mock-api.ts";
 import { sessionPath } from "./router.tsx";
 import { STREAM_IDLE_TIMEOUT_MS } from "./streams.ts";
@@ -777,6 +781,239 @@ describe("chat view", () => {
       ).toBeNull(),
     );
     expect(await screen.findByText("The command finished.")).toBeTruthy();
+  });
+
+  test("announces a newly streamed permission request without moving focus from the composer", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const initialEvents = [
+      create(TranscriptEventSchema, {
+        sequence: 1n,
+        event: {
+          case: "agentMessageChunk",
+          value: {
+            content: {
+              block: { case: "text", value: "The storage layer is ready." },
+            },
+          },
+        },
+      }),
+    ];
+    const sessionFields = {
+      sessionId: MOCK_IDS.activeSession,
+      organizationId: ACME,
+      ownerUserId: MOCK_USER,
+      label: "Fix the flaky upload test",
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      permissionMode: PermissionMode.ASK,
+    };
+    let nextSequence = 2n;
+    let sessionState = SessionState.RUNNING;
+    const live: WatchSessionResponse[] = [];
+    const updates = new EventTarget();
+    const enqueue = (response: WatchSessionResponse) => {
+      live.push(response);
+      updates.dispatchEvent(new Event("frame"));
+    };
+    const publishEvent = (
+      event: NonNullable<
+        MessageInitShape<typeof TranscriptEventSchema>["event"]
+      >,
+    ) => {
+      enqueue(
+        create(WatchSessionResponseSchema, {
+          event: {
+            case: "transcriptEvent",
+            value: create(TranscriptEventSchema, {
+              sequence: nextSequence++,
+              event,
+            }),
+          },
+        }),
+      );
+    };
+    const publishSession = (state: SessionState) => {
+      sessionState = state;
+      enqueue(
+        create(WatchSessionResponseSchema, {
+          event: {
+            case: "session",
+            value: create(SessionSchema, { ...sessionFields, state }),
+          },
+        }),
+      );
+    };
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        getSession() {
+          return {
+            session: create(SessionSchema, {
+              ...sessionFields,
+              state: sessionState,
+            }),
+          };
+        },
+        listSessionEvents({ afterSequence }) {
+          return {
+            events: initialEvents.filter(
+              (event) => event.sequence > afterSequence,
+            ),
+          };
+        },
+        async *watchSession({ afterSequence }, { signal }) {
+          for (const event of initialEvents) {
+            if (event.sequence > afterSequence) {
+              yield create(WatchSessionResponseSchema, {
+                event: { case: "transcriptEvent", value: event },
+              });
+            }
+          }
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "caughtUp", value: {} },
+          });
+          while (!signal.aborted) {
+            const next = live.shift();
+            if (next !== undefined) {
+              yield next;
+              continue;
+            }
+            await new Promise<void>((resolve) => {
+              const done = () => {
+                updates.removeEventListener("frame", done);
+                signal.removeEventListener("abort", done);
+                resolve();
+              };
+              updates.addEventListener("frame", done);
+              signal.addEventListener("abort", done, { once: true });
+            });
+          }
+        },
+      }),
+    );
+    const fixtureMethods = new Set([
+      "GetSession",
+      "ListSessionEvents",
+      "WatchSession",
+    ]);
+    const transport: Transport = {
+      unary(method, ...args) {
+        return (fixtureMethods.has(method.name) ? fixture : base).unary(
+          method,
+          ...args,
+        );
+      },
+      stream(method, ...args) {
+        return (method.name === "WatchSession" ? fixture : base).stream(
+          method,
+          ...args,
+        );
+      },
+    };
+    renderConsole(chatPath, { transport });
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message",
+    });
+    await waitFor(() => expect(field.disabled).toBe(false));
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    expect(
+      await within(transcript).findByText("The storage layer is ready."),
+    ).toBeTruthy();
+    field.focus();
+    expect(document.activeElement).toBe(field);
+    const liveStatusTexts = () =>
+      Array.from(document.querySelectorAll('[role="status"], [aria-live]')).map(
+        (element) => element.textContent ?? "",
+      );
+    expect(
+      liveStatusTexts().some((text) => text.includes("requesting permission")),
+    ).toBe(false);
+
+    await act(async () => {
+      publishEvent({
+        case: "toolCall",
+        value: {
+          toolCallId: "tool-live",
+          title: "go test ./...",
+          kind: ToolKind.EXECUTE,
+          status: ToolCallStatus.IN_PROGRESS,
+        },
+      });
+    });
+    expect(
+      await within(transcript).findByRole("article", {
+        name: "Tool call: go test ./...",
+      }),
+    ).toBeTruthy();
+    expect(
+      liveStatusTexts().some((text) => text.includes("requesting permission")),
+    ).toBe(false);
+    expect(document.activeElement).toBe(field);
+
+    await act(async () => {
+      publishEvent({
+        case: "permissionRequest",
+        value: {
+          permissionRequestId: "perm-live",
+          toolCallId: "tool-live",
+          options: [
+            {
+              optionId: "allow",
+              name: "Allow once",
+              kind: PermissionOptionKind.ALLOW_ONCE,
+            },
+            {
+              optionId: "always",
+              name: "Always allow",
+              kind: PermissionOptionKind.ALLOW_ALWAYS,
+            },
+          ],
+        },
+      });
+    });
+    const request = await within(transcript).findByRole("article", {
+      name: "Permission request for go test ./...",
+    });
+    expect(
+      within(request)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["Allow once", "Always allow"]);
+    await waitFor(() =>
+      expect(
+        liveStatusTexts().some((text) =>
+          text.includes("The agent is requesting permission for go test ./..."),
+        ),
+      ).toBe(true),
+    );
+    expect(document.activeElement).toBe(field);
+
+    await act(async () => {
+      publishEvent({
+        case: "sessionState",
+        value: { state: AgentActivity.WAITING_FOR_PERMISSION },
+      });
+    });
+    await act(async () => {
+      publishSession(SessionState.WAITING_FOR_INPUT);
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy(),
+    );
+    expect(document.activeElement).toBe(field);
+    expect(
+      liveStatusTexts().some((text) =>
+        text.includes("The agent is requesting permission for go test ./..."),
+      ),
+    ).toBe(true);
+
+    await act(async () => {
+      publishSession(SessionState.DISCONNECTED);
+    });
+    const banner = await screen.findByRole("status", { name: "Session state" });
+    expect(banner.textContent).toContain("The session's device is offline.");
+    expect(document.activeElement).toBe(field);
   });
 
   test("marks an unanswered permission request interrupted in an ended session", async () => {

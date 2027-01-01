@@ -87,7 +87,9 @@ import {
 import { StreamStatus } from "../streams.ts";
 import {
   buildTranscript,
+  ChatItemKind,
   isTurnRunning,
+  type PermissionItem,
   type Transcript,
 } from "../transcript.ts";
 import {
@@ -737,6 +739,37 @@ export function TranscriptView({
   const end = useRef<HTMLDivElement>(null);
   const chat = useRef<HTMLElement>(null);
   const count = transcript.items.length;
+  const [permissionAnnouncement, setPermissionAnnouncement] = useState<{
+    id: number;
+    text: string;
+  }>();
+  const announcedPermissions = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!loaded) {
+      announcedPermissions.current = null;
+      return;
+    }
+    const pending = transcript.items.filter(
+      (item): item is PermissionItem =>
+        item.kind === ChatItemKind.Permission && item.response === undefined,
+    );
+    if (announcedPermissions.current === null) {
+      // Requests in the stored history are already part of the transcript.
+      // Only a request that streams in after the history announces itself.
+      announcedPermissions.current = new Set(pending.map((item) => item.key));
+      return;
+    }
+    const announced = announcedPermissions.current;
+    const fresh = pending.filter((item) => !announced.has(item.key));
+    for (const item of pending) announced.add(item.key);
+    const latest = fresh.at(-1);
+    if (latest === undefined) return;
+    const subject = latest.toolTitle || t("chat.permission.aToolCall");
+    setPermissionAnnouncement((current) => ({
+      id: (current?.id ?? 0) + 1,
+      text: t("chat.permission.asks", { subject }),
+    }));
+  }, [loaded, t, transcript]);
   // True while the end of the transcript is in view. Content that is added
   // or that grows (streamed message chunks merge into one item) scrolls the
   // view only then, so a user who scrolled away keeps their position.
@@ -802,6 +835,20 @@ export function TranscriptView({
       className={loaded ? "chat" : "chat-contents"}
       aria-label={loaded ? t("chat.transcript.label") : undefined}
     >
+      {/* Persistent polite status so a streamed permission request reaches
+          assistive technology without moving focus from the composer. */}
+      <div
+        className="dui-sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {permissionAnnouncement === undefined ? null : (
+          <span key={permissionAnnouncement.id}>
+            {permissionAnnouncement.text}
+          </span>
+        )}
+      </div>
       {loadError !== undefined && !loaded ? (
         <ErrorNotice
           title={t("chat.transcript.loadFailed")}
