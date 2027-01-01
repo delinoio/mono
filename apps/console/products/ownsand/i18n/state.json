@@ -647,7 +647,17 @@
     "messages/labels.sandboxState.queued": "661ff40a07e037bbd5f7d4ec97a4df1503096ca910e7c9e2d7a4e9abd4e4e1a0",
     "messages/labels.endReason.queueExpired": "9ccd4cf4176d0b161f4bfbbcbee45dd3320ce36a127ee553eb0fdf1d8d2fda49",
     "messages/labels.endReason.canceled": "13ca2ee2499310d97a5515fb5fd80b75da66f4cf2775273658eb2b3fdcd3bd3d",
-    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3"
+    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3",
+    "messages/sandboxes.createDialog.vcpusDecrease": "0a3d39f7af5d1315d222954838c6f3fd9d5ab2202156bd01171db1e2cdf6e6ba",
+    "messages/sandboxes.createDialog.vcpusIncrease": "54466b604ce6a863cd2f23c1f639585e4b5c1a2d46b6a9e180c6fe443802d8c7",
+    "messages/sandboxes.createDialog.memoryDecrease": "941898dd2a6d568b8f7a21d41030b39c53631b7563fcb80c7ef7591384b764ae",
+    "messages/sandboxes.createDialog.memoryIncrease": "2db4d3b0478fe4a449e84b5f34b7fb297900cca7cc67f1916e17bec2dd5681c1",
+    "messages/sandboxes.createDialog.diskDecrease": "c1b549423d101d8aecc3430ef5083fda94dba3c13e08b5fe78a1215e3243e276",
+    "messages/sandboxes.createDialog.diskIncrease": "eb96daabc1916313cf75e3f7bb8bcf2c55f526cee9329431f0c0131b83ab437f",
+    "messages/sandboxes.createDialog.idleTtlDecrease": "7bcfdffc729e468d8634c7c06a41d85dfe0260db98912c5331181a557bf56cfb",
+    "messages/sandboxes.createDialog.idleTtlIncrease": "91b2d610588053725e737db8a39bf579e0f0828d3031a4ac488bed284ae8c12b",
+    "messages/sandboxes.createDialog.maxTtlDecrease": "30787242d8977403bd746cf02c37f0a63117f17e2ce2161c4ac2f5dee9e48207",
+    "messages/sandboxes.createDialog.maxTtlIncrease": "6a2c84db0c3b18df909eb4bece41700a8b444c1ba8e63c187eeeaea8d18bc951"
   },
   "ja": {
     "messages/templates.createDialog.source": "2716dcec8963fb96649fd5f4446eec0ab9cc32a8102593f03646c0af2887474f",
@@ -1297,7 +1307,17 @@
     "messages/labels.sandboxState.queued": "661ff40a07e037bbd5f7d4ec97a4df1503096ca910e7c9e2d7a4e9abd4e4e1a0",
     "messages/labels.endReason.queueExpired": "9ccd4cf4176d0b161f4bfbbcbee45dd3320ce36a127ee553eb0fdf1d8d2fda49",
     "messages/labels.endReason.canceled": "13ca2ee2499310d97a5515fb5fd80b75da66f4cf2775273658eb2b3fdcd3bd3d",
-    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3"
+    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3",
+    "messages/sandboxes.createDialog.vcpusDecrease": "0a3d39f7af5d1315d222954838c6f3fd9d5ab2202156bd01171db1e2cdf6e6ba",
+    "messages/sandboxes.createDialog.vcpusIncrease": "54466b604ce6a863cd2f23c1f639585e4b5c1a2d46b6a9e180c6fe443802d8c7",
+    "messages/sandboxes.createDialog.memoryDecrease": "941898dd2a6d568b8f7a21d41030b39c53631b7563fcb80c7ef7591384b764ae",
+    "messages/sandboxes.createDialog.memoryIncrease": "2db4d3b0478fe4a449e84b5f34b7fb297900cca7cc67f1916e17bec2dd5681c1",
+    "messages/sandboxes.createDialog.diskDecrease": "c1b549423d101d8aecc3430ef5083fda94dba3c13e08b5fe78a1215e3243e276",
+    "messages/sandboxes.createDialog.diskIncrease": "eb96daabc1916313cf75e3f7bb8bcf2c55f526cee9329431f0c0131b83ab437f",
+    "messages/sandboxes.createDialog.idleTtlDecrease": "7bcfdffc729e468d8634c7c06a41d85dfe0260db98912c5331181a557bf56cfb",
+    "messages/sandboxes.createDialog.idleTtlIncrease": "91b2d610588053725e737db8a39bf579e0f0828d3031a4ac488bed284ae8c12b",
+    "messages/sandboxes.createDialog.maxTtlDecrease": "30787242d8977403bd746cf02c37f0a63117f17e2ce2161c4ac2f5dee9e48207",
+    "messages/sandboxes.createDialog.maxTtlIncrease": "6a2c84db0c3b18df909eb4bece41700a8b444c1ba8e63c187eeeaea8d18bc951"
   },
   "zh-Hans": {
     "messages/templates.createDialog.source": "2716dcec8963fb96649fd5f4446eec0ab9cc32a8102593f03646c0af2887474f",
@@ -1947,7 +1967,17 @@
     "messages/labels.sandboxState.queued": "661ff40a07e037bbd5f7d4ec97a4df1503096ca910e7c9e2d7a4e9abd4e4e1a0",
     "messages/labels.endReason.queueExpired": "9ccd4cf4176d0b161f4bfbbcbee45dd3320ce36a127ee553eb0fdf1d8d2fda49",
     "messages/labels.endReason.canceled": "13ca2ee2499310d97a5515fb5fd80b75da66f4cf2775273658eb2b3fdcd3bd3d",
-    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3"
+    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3",
+    "messages/sandboxes.createDialog.vcpusDecrease": "0a3d39f7af5d1315d222954838c6f3fd9d5ab2202156bd01171db1e2cdf6e6ba",
+    "messages/sandboxes.createDialog.vcpusIncrease": "54466b604ce6a863cd2f23c1f639585e4b5c1a2d46b6a9e180c6fe443802d8c7",
+    "messages/sandboxes.createDialog.memoryDecrease": "941898dd2a6d568b8f7a21d41030b39c53631b7563fcb80c7ef7591384b764ae",
+    "messages/sandboxes.createDialog.memoryIncrease": "2db4d3b0478fe4a449e84b5f34b7fb297900cca7cc67f1916e17bec2dd5681c1",
+    "messages/sandboxes.createDialog.diskDecrease": "c1b549423d101d8aecc3430ef5083fda94dba3c13e08b5fe78a1215e3243e276",
+    "messages/sandboxes.createDialog.diskIncrease": "eb96daabc1916313cf75e3f7bb8bcf2c55f526cee9329431f0c0131b83ab437f",
+    "messages/sandboxes.createDialog.idleTtlDecrease": "7bcfdffc729e468d8634c7c06a41d85dfe0260db98912c5331181a557bf56cfb",
+    "messages/sandboxes.createDialog.idleTtlIncrease": "91b2d610588053725e737db8a39bf579e0f0828d3031a4ac488bed284ae8c12b",
+    "messages/sandboxes.createDialog.maxTtlDecrease": "30787242d8977403bd746cf02c37f0a63117f17e2ce2161c4ac2f5dee9e48207",
+    "messages/sandboxes.createDialog.maxTtlIncrease": "6a2c84db0c3b18df909eb4bece41700a8b444c1ba8e63c187eeeaea8d18bc951"
   },
   "es": {
     "messages/templates.createDialog.source": "2716dcec8963fb96649fd5f4446eec0ab9cc32a8102593f03646c0af2887474f",
@@ -2597,7 +2627,17 @@
     "messages/labels.sandboxState.queued": "661ff40a07e037bbd5f7d4ec97a4df1503096ca910e7c9e2d7a4e9abd4e4e1a0",
     "messages/labels.endReason.queueExpired": "9ccd4cf4176d0b161f4bfbbcbee45dd3320ce36a127ee553eb0fdf1d8d2fda49",
     "messages/labels.endReason.canceled": "13ca2ee2499310d97a5515fb5fd80b75da66f4cf2775273658eb2b3fdcd3bd3d",
-    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3"
+    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3",
+    "messages/sandboxes.createDialog.vcpusDecrease": "0a3d39f7af5d1315d222954838c6f3fd9d5ab2202156bd01171db1e2cdf6e6ba",
+    "messages/sandboxes.createDialog.vcpusIncrease": "54466b604ce6a863cd2f23c1f639585e4b5c1a2d46b6a9e180c6fe443802d8c7",
+    "messages/sandboxes.createDialog.memoryDecrease": "941898dd2a6d568b8f7a21d41030b39c53631b7563fcb80c7ef7591384b764ae",
+    "messages/sandboxes.createDialog.memoryIncrease": "2db4d3b0478fe4a449e84b5f34b7fb297900cca7cc67f1916e17bec2dd5681c1",
+    "messages/sandboxes.createDialog.diskDecrease": "c1b549423d101d8aecc3430ef5083fda94dba3c13e08b5fe78a1215e3243e276",
+    "messages/sandboxes.createDialog.diskIncrease": "eb96daabc1916313cf75e3f7bb8bcf2c55f526cee9329431f0c0131b83ab437f",
+    "messages/sandboxes.createDialog.idleTtlDecrease": "7bcfdffc729e468d8634c7c06a41d85dfe0260db98912c5331181a557bf56cfb",
+    "messages/sandboxes.createDialog.idleTtlIncrease": "91b2d610588053725e737db8a39bf579e0f0828d3031a4ac488bed284ae8c12b",
+    "messages/sandboxes.createDialog.maxTtlDecrease": "30787242d8977403bd746cf02c37f0a63117f17e2ce2161c4ac2f5dee9e48207",
+    "messages/sandboxes.createDialog.maxTtlIncrease": "6a2c84db0c3b18df909eb4bece41700a8b444c1ba8e63c187eeeaea8d18bc951"
   },
   "fr": {
     "messages/templates.createDialog.source": "2716dcec8963fb96649fd5f4446eec0ab9cc32a8102593f03646c0af2887474f",
@@ -3247,7 +3287,17 @@
     "messages/labels.sandboxState.queued": "661ff40a07e037bbd5f7d4ec97a4df1503096ca910e7c9e2d7a4e9abd4e4e1a0",
     "messages/labels.endReason.queueExpired": "9ccd4cf4176d0b161f4bfbbcbee45dd3320ce36a127ee553eb0fdf1d8d2fda49",
     "messages/labels.endReason.canceled": "13ca2ee2499310d97a5515fb5fd80b75da66f4cf2775273658eb2b3fdcd3bd3d",
-    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3"
+    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3",
+    "messages/sandboxes.createDialog.vcpusDecrease": "0a3d39f7af5d1315d222954838c6f3fd9d5ab2202156bd01171db1e2cdf6e6ba",
+    "messages/sandboxes.createDialog.vcpusIncrease": "54466b604ce6a863cd2f23c1f639585e4b5c1a2d46b6a9e180c6fe443802d8c7",
+    "messages/sandboxes.createDialog.memoryDecrease": "941898dd2a6d568b8f7a21d41030b39c53631b7563fcb80c7ef7591384b764ae",
+    "messages/sandboxes.createDialog.memoryIncrease": "2db4d3b0478fe4a449e84b5f34b7fb297900cca7cc67f1916e17bec2dd5681c1",
+    "messages/sandboxes.createDialog.diskDecrease": "c1b549423d101d8aecc3430ef5083fda94dba3c13e08b5fe78a1215e3243e276",
+    "messages/sandboxes.createDialog.diskIncrease": "eb96daabc1916313cf75e3f7bb8bcf2c55f526cee9329431f0c0131b83ab437f",
+    "messages/sandboxes.createDialog.idleTtlDecrease": "7bcfdffc729e468d8634c7c06a41d85dfe0260db98912c5331181a557bf56cfb",
+    "messages/sandboxes.createDialog.idleTtlIncrease": "91b2d610588053725e737db8a39bf579e0f0828d3031a4ac488bed284ae8c12b",
+    "messages/sandboxes.createDialog.maxTtlDecrease": "30787242d8977403bd746cf02c37f0a63117f17e2ce2161c4ac2f5dee9e48207",
+    "messages/sandboxes.createDialog.maxTtlIncrease": "6a2c84db0c3b18df909eb4bece41700a8b444c1ba8e63c187eeeaea8d18bc951"
   },
   "de": {
     "messages/templates.createDialog.source": "2716dcec8963fb96649fd5f4446eec0ab9cc32a8102593f03646c0af2887474f",
@@ -3897,7 +3947,17 @@
     "messages/labels.sandboxState.queued": "661ff40a07e037bbd5f7d4ec97a4df1503096ca910e7c9e2d7a4e9abd4e4e1a0",
     "messages/labels.endReason.queueExpired": "9ccd4cf4176d0b161f4bfbbcbee45dd3320ce36a127ee553eb0fdf1d8d2fda49",
     "messages/labels.endReason.canceled": "13ca2ee2499310d97a5515fb5fd80b75da66f4cf2775273658eb2b3fdcd3bd3d",
-    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3"
+    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3",
+    "messages/sandboxes.createDialog.vcpusDecrease": "0a3d39f7af5d1315d222954838c6f3fd9d5ab2202156bd01171db1e2cdf6e6ba",
+    "messages/sandboxes.createDialog.vcpusIncrease": "54466b604ce6a863cd2f23c1f639585e4b5c1a2d46b6a9e180c6fe443802d8c7",
+    "messages/sandboxes.createDialog.memoryDecrease": "941898dd2a6d568b8f7a21d41030b39c53631b7563fcb80c7ef7591384b764ae",
+    "messages/sandboxes.createDialog.memoryIncrease": "2db4d3b0478fe4a449e84b5f34b7fb297900cca7cc67f1916e17bec2dd5681c1",
+    "messages/sandboxes.createDialog.diskDecrease": "c1b549423d101d8aecc3430ef5083fda94dba3c13e08b5fe78a1215e3243e276",
+    "messages/sandboxes.createDialog.diskIncrease": "eb96daabc1916313cf75e3f7bb8bcf2c55f526cee9329431f0c0131b83ab437f",
+    "messages/sandboxes.createDialog.idleTtlDecrease": "7bcfdffc729e468d8634c7c06a41d85dfe0260db98912c5331181a557bf56cfb",
+    "messages/sandboxes.createDialog.idleTtlIncrease": "91b2d610588053725e737db8a39bf579e0f0828d3031a4ac488bed284ae8c12b",
+    "messages/sandboxes.createDialog.maxTtlDecrease": "30787242d8977403bd746cf02c37f0a63117f17e2ce2161c4ac2f5dee9e48207",
+    "messages/sandboxes.createDialog.maxTtlIncrease": "6a2c84db0c3b18df909eb4bece41700a8b444c1ba8e63c187eeeaea8d18bc951"
   },
   "pt-BR": {
     "messages/templates.createDialog.source": "2716dcec8963fb96649fd5f4446eec0ab9cc32a8102593f03646c0af2887474f",
@@ -4547,6 +4607,16 @@
     "messages/labels.sandboxState.queued": "661ff40a07e037bbd5f7d4ec97a4df1503096ca910e7c9e2d7a4e9abd4e4e1a0",
     "messages/labels.endReason.queueExpired": "9ccd4cf4176d0b161f4bfbbcbee45dd3320ce36a127ee553eb0fdf1d8d2fda49",
     "messages/labels.endReason.canceled": "13ca2ee2499310d97a5515fb5fd80b75da66f4cf2775273658eb2b3fdcd3bd3d",
-    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3"
+    "messages/labels.sandboxStateLastKnown.queued": "bfaf28e072ae22ace15a4ec512306898fd6a0b6d5a3171c27f7af5fcf986feb3",
+    "messages/sandboxes.createDialog.vcpusDecrease": "0a3d39f7af5d1315d222954838c6f3fd9d5ab2202156bd01171db1e2cdf6e6ba",
+    "messages/sandboxes.createDialog.vcpusIncrease": "54466b604ce6a863cd2f23c1f639585e4b5c1a2d46b6a9e180c6fe443802d8c7",
+    "messages/sandboxes.createDialog.memoryDecrease": "941898dd2a6d568b8f7a21d41030b39c53631b7563fcb80c7ef7591384b764ae",
+    "messages/sandboxes.createDialog.memoryIncrease": "2db4d3b0478fe4a449e84b5f34b7fb297900cca7cc67f1916e17bec2dd5681c1",
+    "messages/sandboxes.createDialog.diskDecrease": "c1b549423d101d8aecc3430ef5083fda94dba3c13e08b5fe78a1215e3243e276",
+    "messages/sandboxes.createDialog.diskIncrease": "eb96daabc1916313cf75e3f7bb8bcf2c55f526cee9329431f0c0131b83ab437f",
+    "messages/sandboxes.createDialog.idleTtlDecrease": "7bcfdffc729e468d8634c7c06a41d85dfe0260db98912c5331181a557bf56cfb",
+    "messages/sandboxes.createDialog.idleTtlIncrease": "91b2d610588053725e737db8a39bf579e0f0828d3031a4ac488bed284ae8c12b",
+    "messages/sandboxes.createDialog.maxTtlDecrease": "30787242d8977403bd746cf02c37f0a63117f17e2ce2161c4ac2f5dee9e48207",
+    "messages/sandboxes.createDialog.maxTtlIncrease": "6a2c84db0c3b18df909eb4bece41700a8b444c1ba8e63c187eeeaea8d18bc951"
   }
 }

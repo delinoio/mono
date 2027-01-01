@@ -940,8 +940,8 @@ export function CreateSandboxDialog({
       <div ref={resourceRow} className="field-row" {...draftEvents}>
         <NumberInput
           label={t("sandboxes.createDialog.vcpus")}
-          decrementLabel={t("common.decrease")}
-          incrementLabel={t("common.increase")}
+          decrementLabel={t("sandboxes.createDialog.vcpusDecrease")}
+          incrementLabel={t("sandboxes.createDialog.vcpusIncrease")}
           value={shown.vcpu}
           disabled={fieldsLocked}
           onValueChange={setVcpu}
@@ -954,8 +954,8 @@ export function CreateSandboxDialog({
         />
         <NumberInput
           label={t("sandboxes.createDialog.memory")}
-          decrementLabel={t("common.decrease")}
-          incrementLabel={t("common.increase")}
+          decrementLabel={t("sandboxes.createDialog.memoryDecrease")}
+          incrementLabel={t("sandboxes.createDialog.memoryIncrease")}
           value={shown.memory}
           disabled={fieldsLocked}
           onValueChange={setMemory}
@@ -970,8 +970,8 @@ export function CreateSandboxDialog({
         />
         <NumberInput
           label={t("sandboxes.createDialog.disk")}
-          decrementLabel={t("common.decrease")}
-          incrementLabel={t("common.increase")}
+          decrementLabel={t("sandboxes.createDialog.diskDecrease")}
+          incrementLabel={t("sandboxes.createDialog.diskIncrease")}
           description={
             shownMinDisk === undefined
               ? undefined
@@ -992,8 +992,8 @@ export function CreateSandboxDialog({
         <NumberInput
           label={t("sandboxes.createDialog.idleTtl")}
           description={t("sandboxes.createDialog.idleTtlDescription")}
-          decrementLabel={t("common.decrease")}
-          incrementLabel={t("common.increase")}
+          decrementLabel={t("sandboxes.createDialog.idleTtlDecrease")}
+          incrementLabel={t("sandboxes.createDialog.idleTtlIncrease")}
           value={shown.idleMinutes}
           disabled={fieldsLocked}
           onValueChange={setIdleMinutes}
@@ -1005,8 +1005,8 @@ export function CreateSandboxDialog({
         <NumberInput
           label={t("sandboxes.createDialog.maxTtl")}
           description={t("sandboxes.createDialog.maxTtlDescription")}
-          decrementLabel={t("common.decrease")}
-          incrementLabel={t("common.increase")}
+          decrementLabel={t("sandboxes.createDialog.maxTtlDecrease")}
+          incrementLabel={t("sandboxes.createDialog.maxTtlIncrease")}
           value={shown.maxHours}
           disabled={fieldsLocked || shown.noMaxTtl}
           onValueChange={setMaxHours}
