@@ -41,6 +41,20 @@ function isRotationPending(rotation: Values): boolean {
   );
 }
 
+function capParts(key: Values): string[] {
+  return [
+    typeof key.MicroUSD === "number" && key.MicroUSD > 0
+      ? t("keys.cap", { microUSD: formatMicroUSD(key.MicroUSD) })
+      : null,
+    typeof key.Requests === "number" && key.Requests > 0
+      ? t("keys.req", { requests: formatNumber(key.Requests) })
+      : null,
+    typeof key.Tokens === "number" && key.Tokens > 0
+      ? t("keys.tok", { tokens: formatCompactTokens(key.Tokens) })
+      : null,
+  ].filter((part): part is string => Boolean(part));
+}
+
 export function VirtualKeysPage({ permissions, data, open }: PageContext) {
   const [filter, setFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState<
@@ -234,23 +248,26 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                     ? byId.get(String(row.ParentID))
                     : undefined;
 
-                  const limitParts = [
-                    typeof row.MicroUSD === "number" && row.MicroUSD > 0
-                      ? t("keys.cap", {
-                          microUSD: formatMicroUSD(row.MicroUSD),
-                        })
-                      : null,
-                    typeof row.Requests === "number" && row.Requests > 0
-                      ? t("keys.req", {
-                          requests: formatNumber(row.Requests),
-                        })
-                      : null,
-                    typeof row.Tokens === "number" && row.Tokens > 0
-                      ? t("keys.tok", {
-                          tokens: formatCompactTokens(row.Tokens),
-                        })
-                      : null,
-                  ].filter(Boolean);
+                  const limitParts = capParts(row);
+                  // The Gateway enforces both the ephemeral key's own caps and
+                  // the caps of its active primary parent.
+                  const parentCaps =
+                    parentRow &&
+                    !parentRow.ParentID &&
+                    parentRow.Owner === row.Owner &&
+                    statuses.get(parentRow) === VirtualKeyStatus.Active
+                      ? capParts(parentRow)
+                      : [];
+                  const shownLimits = [
+                    ...limitParts,
+                    ...(parentCaps.length > 0
+                      ? [
+                          t("keys.inheritedLimits", {
+                            limits: parentCaps.join(" · "),
+                          }),
+                        ]
+                      : []),
+                  ];
 
                   return (
                     <tr key={id}>
@@ -342,12 +359,12 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                         )}
                       </td>
                       <td className="tabular">
-                        {revoked || limitParts.length === 0 ? (
+                        {revoked || shownLimits.length === 0 ? (
                           <span className="caption">
                             {revoked ? "—" : t("keys.workspaceDefaults")}
                           </span>
                         ) : (
-                          limitParts.join(" · ")
+                          shownLimits.join(" · ")
                         )}
                       </td>
                       <td>

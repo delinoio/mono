@@ -589,6 +589,7 @@
   "keys.grantsNothing": "何も付与されていません",
   "keys.allAliases": "すべてのエイリアス",
   "keys.workspaceDefaults": "ワークスペースのデフォルト",
+  "keys.inheritedLimits": "親キーから継承: {limits}",
   "keys.revoked": "失効: {revokedAt}",
   "keys.scheduled": "予定 · {at}",
   "keys.expires": "有効期限: {expiresAt}",
