@@ -109,8 +109,9 @@ test("CI workflow changes select only their own suites and wiring tests", (t) =>
           "scripts/ci/e2e-summary-cache-outcome.test.mjs",
         );
       }
-      // The planner tests check the Go test command of this workflow.
-      if (suite === "rust")
+      // The planner tests check the static workflow structure and the Go test
+      // command of these workflows.
+      if (name === "CI" || name === "ci-static" || suite === "rust")
         expected.fixtureTests.push("scripts/ci/plan-checks.test.mjs");
       if (name === "ci-tooling") expected.fixtureTests = [];
       assert.deepEqual(plan(f.cwd, base, head), expected, path);
