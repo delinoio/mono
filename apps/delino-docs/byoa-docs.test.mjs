@@ -27,8 +27,8 @@ test("BYOA docs show the current protocol version and execute directory warning"
 test("BYOA guides document host controls for permanent Codex rules", async () => {
   for (const language of languages) {
     const guide = new URL(`./docs/${language}/guide/byoa/`, import.meta.url);
-    const [commands, tauri, go] = await Promise.all(
-      ["command-reference.md", "tauri.md", "go.md"].map((page) =>
+    const [commands, tauri, go, security] = await Promise.all(
+      ["command-reference.md", "tauri.md", "go.md", "security.md"].map((page) =>
         readFile(new URL(page, guide), "utf8"),
       ),
     );
@@ -48,6 +48,11 @@ test("BYOA guides document host controls for permanent Codex rules", async () =>
       go,
       /^\| `AllowCodexPersistentRules`.*`false`/mu,
       `${language} Go field and default`,
+    );
+    assert.match(
+      security,
+      /`allow_codex_persistent_rules\(\)`/u,
+      `${language} security boundary for the Rust opt-in`,
     );
   }
 });

@@ -15,13 +15,13 @@ Si vous devez exécuter un agent sur du contenu auquel vous ne faites pas confia
 
 | Composant     | Peut                                                                                                                                                                     | Ne peut pas                                                                          |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| Code Rust     | Choisir l’exécutable `byoa`, les exécutables des agents et les répertoires autorisés, et configurer l’approbation automatique.                                           | Le code Rust est considéré comme fiable. BYOA ne lui impose aucune restriction.      |
+| Code Rust     | Choisir l’exécutable `byoa`, les exécutables des agents et les répertoires autorisés. Activer l’approbation automatique ou les options de règles permanentes de Codex.   | Le code Rust est considéré comme fiable. BYOA ne lui impose aucune restriction.      |
 | Contenu web   | Lister les agents, se connecter et se déconnecter, lancer des exécutions dans les répertoires autorisés, répondre aux demandes d’autorisation et annuler des exécutions. | Choisir un exécutable, ses arguments ou son environnement, ou modifier la politique. |
 | Autre fenêtre | Utiliser sa propre connexion si elle dispose de l’autorisation `byoa:default`.                                                                                           | Utiliser la connexion de la première fenêtre.                                        |
 
 `byoa` vérifie à nouveau la politique à chaque exécution. La connexion utilise uniquement stdin et stdout. BYOA n’ouvre aucun port réseau.
 
-Le contenu web répond aux demandes d’autorisation. Du code injecté par un attaquant dans votre contenu web peut donc autoriser n’importe quelle action. Protégez votre contenu web comme vous protégez votre code Rust :
+Le contenu web répond aux demandes d’autorisation. Du code injecté dans le contenu web peut sélectionner toute option proposée par BYOA. BYOA propose les options de règles permanentes de Codex uniquement si l’application hôte en Rust appelle `allow_codex_persistent_rules()`. Un script injecté peut alors approuver un préfixe de commandes de manière permanente. La règle enregistrée s’applique à toutes les sessions et à tous les projets Codex, y compris aux commandes qui comportent des arguments supplémentaires. Elle reste valide après la fin de l’exécution et la fermeture de l’application. Protégez votre contenu web comme vous protégez votre code Rust.
 
 - Ne chargez aucun contenu distant dans une fenêtre disposant de l’autorisation `byoa:default`.
 - Définissez une politique de sécurité du contenu (CSP).
@@ -77,6 +77,7 @@ Les paquets npm disposent d’informations de provenance que vous pouvez vérifi
 - `command_path` désigne l’exécutable `byoa` que vous distribuez.
 - La politique n’autorise que les répertoires sélectionnés par l’utilisateur.
 - L’approbation automatique est désactivée ou l’utilisateur doit l’activer lui-même et voit un avertissement.
+- Si la politique Rust active les options de règles permanentes de Codex, affichez la portée complète de chaque règle avant l’approbation.
 - `byoa:default` figure uniquement dans la capacité des fenêtres qui affichent votre propre contenu.
 - L’application explique que l’agent utilise le forfait de l’utilisateur.
 - Le paquet de distribution contient les [fichiers de licence](/fr/guide/byoa/distribution#configure-the-bundle).

@@ -13,15 +13,15 @@ Se precisar executar um agente em conteúdo no qual você não confia, use uma m
 
 ## Limites de atuação em um aplicativo
 
-| Componente   | O que pode fazer                                                                                                                                    | O que não pode fazer                                                              |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Código Rust  | Selecionar o executável do `byoa`, os executáveis dos agentes, os diretórios permitidos e a aprovação automática.                                   | É considerado confiável. O BYOA não impõe limites a ele.                          |
-| Conteúdo web | Listar os agentes, entrar e sair da conta, iniciar execuções nos diretórios permitidos, responder a solicitações de permissão e cancelar execuções. | Selecionar um executável, seus argumentos ou seu ambiente, ou alterar a política. |
-| Outra janela | Usar sua própria conexão quando tiver a permissão `byoa:default`.                                                                                   | Usar a conexão da primeira janela.                                                |
+| Componente   | O que pode fazer                                                                                                                                                     | O que não pode fazer                                                              |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Código Rust  | Selecionar o executável do `byoa`, os executáveis dos agentes e os diretórios permitidos. Ativar a aprovação automática ou as opções de regras permanentes do Codex. | É considerado confiável. O BYOA não impõe limites a ele.                          |
+| Conteúdo web | Listar os agentes, entrar e sair da conta, iniciar execuções nos diretórios permitidos, responder a solicitações de permissão e cancelar execuções.                  | Selecionar um executável, seus argumentos ou seu ambiente, ou alterar a política. |
+| Outra janela | Usar sua própria conexão quando tiver a permissão `byoa:default`.                                                                                                    | Usar a conexão da primeira janela.                                                |
 
 O `byoa` verifica a política novamente a cada execução. A conexão usa apenas stdin e stdout. O BYOA não abre nenhuma porta de rede.
 
-É o conteúdo web que responde às solicitações de permissão. Portanto, um código que um invasor injete no seu conteúdo web pode autorizar qualquer ação. Proteja esse conteúdo da mesma forma que protege seu código Rust:
+O conteúdo web responde às solicitações de permissão. Códigos injetados no conteúdo web podem selecionar qualquer opção que o BYOA ofereça. O BYOA oferece opções de regras permanentes do Codex apenas quando o aplicativo host em Rust chama `allow_codex_persistent_rules()`. Nesse caso, um script injetado pode aprovar permanentemente um prefixo de comandos. A regra salva se aplica a todas as sessões e a todos os projetos do Codex, inclusive a comandos com argumentos adicionais. A regra continua em vigor após o fim da execução e o fechamento do aplicativo. Proteja esse conteúdo da mesma forma que protege seu código Rust.
 
 - Não carregue conteúdo remoto em uma janela com a permissão `byoa:default`.
 - Defina uma política de segurança de conteúdo.
@@ -77,6 +77,7 @@ Os pacotes npm têm informações de procedência, que você pode verificar com 
 - `command_path` seleciona o `byoa` que você distribui.
 - A política permite apenas os diretórios selecionados pelo usuário.
 - A aprovação automática está desativada ou o usuário precisa ativá-la e recebe um aviso.
+- Se a política em Rust ativar as opções de regras permanentes do Codex, mostre o escopo completo de cada regra antes da aprovação.
 - A permissão `byoa:default` consta apenas na configuração de recursos das janelas com conteúdo próprio do aplicativo.
 - O aplicativo explica que o agente usa o plano do usuário.
 - O pacote de distribuição contém os [arquivos de licença](/pt-BR/guide/byoa/distribution#configure-the-bundle).
