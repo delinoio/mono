@@ -29,7 +29,7 @@ Console runs the [in-app browser script](packages-delino-ui-foundation.md#in-app
 - All requests use `WorkflowService` from `@delino/sandflow-protos`. The API origin defaults to `https://sandflow.api.delino.io`.
 - Assistive technology reads the workflow controls and the translation failure alert in their visible language after the Console language changes, even when the SandFlow translation cannot download.
 - The translation failure alert stays below the sticky Console controls while the workspace is scrolled, so the owner sees it where the language changed without moving the current Edit position or losing its draft.
-- The repeat interval field accepts the whole number of seconds as the selected language displays it or ungrouped digits, rejects decimal separators and out-of-range values at the field, and saves the same interval in every language.
+- The repeat interval field accepts the whole number of seconds as the selected language displays it or ungrouped digits, rejects decimal separators and out-of-range values at the field, keeps an accepted interval when the Console language changes, retains an invalid interval draft as an unsaved edit, and saves the same interval in every language.
 
 ## Storage
 

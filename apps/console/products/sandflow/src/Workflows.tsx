@@ -78,17 +78,21 @@ const sourceByteLimit = 128 * 1024;
 const constraintsByteLimit = 16 * 1024;
 const intervalSecondsMin = 60;
 const intervalSecondsMax = 365 * 24 * 60 * 60;
-const localeGroupSeparators = new Map<string, string>();
-function groupSeparator(lang: string): string {
-  let separator = localeGroupSeparators.get(lang);
-  if (separator === undefined) {
-    separator =
-      new Intl.NumberFormat(lang, { useGrouping: true })
-        .formatToParts(1234.5)
-        .find((part) => part.type === "group")?.value ?? "";
-    localeGroupSeparators.set(lang, separator);
+const localeNumberFormats = new Map<string, Intl.NumberFormat>();
+function localeNumberFormat(lang: string): Intl.NumberFormat {
+  let format = localeNumberFormats.get(lang);
+  if (format === undefined) {
+    format = new Intl.NumberFormat(lang, { useGrouping: true });
+    localeNumberFormats.set(lang, format);
   }
-  return separator;
+  return format;
+}
+function groupSeparator(lang: string): string {
+  return (
+    localeNumberFormat(lang)
+      .formatToParts(1234.5)
+      .find((part) => part.type === "group")?.value ?? ""
+  );
 }
 // Parses the repeat interval in the selected language. The field accepts
 // ungrouped ASCII digits or a whole number grouped as the selected language
@@ -613,19 +617,29 @@ function Editor({
   const base = edits?.base ?? initial ?? blank;
   const draft = edits?.draft ?? base;
   // Keep the typed interval text separate from the draft that pins the base
-  // revision. The text belongs to one base revision, so a newer loaded
-  // revision replaces it while a restored saved value stays clean.
+  // revision. The text belongs to one base revision and one validation
+  // language, so a newer loaded revision replaces it and a language change
+  // reformats an accepted interval instead of parsing its text again.
   const [intervalDraft, setIntervalDraft] = useState<{
     text: string;
+    seconds: number | null;
+    lang: string;
     revision: number;
   }>();
-  const intervalText =
-    intervalDraft?.revision === base.revision
-      ? intervalDraft.text
-      : draft.intervalSeconds
-        ? String(draft.intervalSeconds)
-        : "";
-  const intervalSeconds = parseIntervalSeconds(intervalText, lang);
+  const activeInterval =
+    intervalDraft?.revision === base.revision ? intervalDraft : undefined;
+  const intervalText = activeInterval
+    ? activeInterval.seconds === null || activeInterval.lang === lang
+      ? activeInterval.text
+      : activeInterval.seconds
+        ? localeNumberFormat(lang).format(activeInterval.seconds)
+        : ""
+    : draft.intervalSeconds
+      ? String(draft.intervalSeconds)
+      : "";
+  const intervalSeconds = activeInterval
+    ? activeInterval.seconds
+    : parseIntervalSeconds(intervalText, lang);
   const intervalInvalid = intervalSeconds === null;
   // The source of the other authoring mode, after the owner switched modes.
   const [alternative, setAlternative] =
@@ -745,14 +759,20 @@ function Editor({
   const conflicted =
     !save.isPending && (stale || save.error?.code === Code.Aborted);
   const { reset: resetSave } = save;
-  const update = (change: Partial<Workflow>) => {
+  const update = (change: Partial<Workflow>, interval = intervalDraft) => {
     drafting?.();
     // A rejected save error describes the draft that was sent, not this edit.
     // Keep an aborted save, which reports a conflict with a newer revision.
     if (save.isError && save.error?.code !== Code.Aborted) resetSave();
     const next = { ...draft, ...change };
+    // An invalid interval text is an unsaved edit even when its draft value
+    // still matches an Off interval in the saved workflow.
+    const invalidInterval =
+      interval?.revision === base.revision && interval.seconds === null;
     edit(
-      equals(WorkflowSchema, next, base) ? undefined : { base, draft: next },
+      equals(WorkflowSchema, next, base) && !invalidInterval
+        ? undefined
+        : { base, draft: next },
     );
   };
   // A newer revision can arrive while a save is pending or as Edit closes.
@@ -1007,8 +1027,14 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
                 onChange={(e) => {
                   const value = e.target.value;
                   const seconds = parseIntervalSeconds(value, lang);
-                  setIntervalDraft({ text: value, revision: base.revision });
-                  update({ intervalSeconds: seconds ?? 0 });
+                  const next = {
+                    text: value,
+                    seconds,
+                    lang,
+                    revision: base.revision,
+                  };
+                  setIntervalDraft(next);
+                  update({ intervalSeconds: seconds ?? 0 }, next);
                 }}
               />
             </label>
