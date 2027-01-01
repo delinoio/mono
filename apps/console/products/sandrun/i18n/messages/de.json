@@ -631,6 +631,7 @@
   "devSessions.quickStart.profileHint": "Ersetzen Sie {placeholder} durch ein Profil für Entwicklungssitzungen ({link}) oder lassen Sie sich die Profile mit {command} auflisten.",
   "apiKeys.empty.activeLoadedTitle": "Unter den bisher geladenen Schlüsseln ist kein aktiver",
   "apiKeys.empty.activeLoadedDescription": "Weitere API-Schlüssel sind verfügbar. Verwenden Sie unten „Mehr anzeigen“, um sie zu laden, oder erstellen Sie oben einen neuen Schlüssel.",
+  "apiKeys.empty.activeLoadedFailedDescription": "Weitere API-Schlüssel sind verfügbar. Laden Sie unten die nächste Seite, um sie zu sehen, oder erstellen Sie oben einen neuen Schlüssel.",
   "devSessions.quickStart.profilesLink": "Runner-Profile anzeigen",
   "browser.open": "Im Browser öffnen",
   "browser.continue": "Hier fortfahren",

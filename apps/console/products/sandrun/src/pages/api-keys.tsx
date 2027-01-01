@@ -367,7 +367,9 @@ export function ApiKeysPage() {
               {visibleKeys.length === 0 ? (
                 list.hasNextPage ? (
                   <Empty title={t("apiKeys.empty.activeLoadedTitle")}>
-                    {t("apiKeys.empty.activeLoadedDescription")}
+                    {list.isFetchNextPageError
+                      ? t("apiKeys.empty.activeLoadedFailedDescription")
+                      : t("apiKeys.empty.activeLoadedDescription")}
                   </Empty>
                 ) : unknownKeyState ? (
                   <Empty title={t("apiKeys.empty.activeUnknownTitle")}>
