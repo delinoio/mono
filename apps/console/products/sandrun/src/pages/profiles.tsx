@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
 import { useMutation, useTransport } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { BadgeVariant } from "delino-ui/badge";
@@ -57,6 +58,7 @@ import {
   type ProfileFormValues,
   profileFromForm,
   profileUpdateMask,
+  requiresBaseImage,
   readNumberText,
   recheckedTtlErrors,
   SourceKind,
@@ -215,15 +217,14 @@ export function ProfilesPage() {
       translateOnCompletion("profiles.created", { name: profile.name }),
     );
   };
-  const canSubmitProfile = (profile: RunnerProfile) =>
-    canManageProfile(
-      profile,
-      usableQueryData(
-        queryClient.getQueryState<RunnerProfile[]>(
-          runnerProfilesQueryKey(organizationId, transport),
-        ),
-      ),
-    );
+  const currentProfile = (profile: RunnerProfile) =>
+    admin
+      ? usableQueryData(
+          queryClient.getQueryState<RunnerProfile[]>(
+            runnerProfilesQueryKey(organizationId, transport),
+          ),
+        )?.find((p) => p.runnerProfileId === profile.runnerProfileId)
+      : undefined;
 
   return (
     <>
@@ -450,7 +451,7 @@ export function ProfilesPage() {
         <ProfileDialog
           profile={editing === "new" ? undefined : editing}
           defaultWorkloadKind={createWorkloadKind}
-          canSubmitProfile={canSubmitProfile}
+          currentProfile={currentProfile}
           onCreated={profileCreated}
           onClose={() => setEditing(undefined)}
         />
@@ -466,7 +467,7 @@ export function ProfilesPage() {
         description={t("profiles.deleteDialog.description")}
         confirmLabel={t("profiles.deleteDialog.confirm")}
         onConfirm={async () => {
-          if (deleteTarget === undefined || !canSubmitProfile(deleteTarget))
+          if (deleteTarget === undefined || !currentProfile(deleteTarget))
             return;
           await remove.mutateAsync({
             organizationId,
@@ -482,13 +483,13 @@ export function ProfilesPage() {
 function ProfileDialog({
   profile,
   defaultWorkloadKind,
-  canSubmitProfile,
+  currentProfile,
   onCreated,
   onClose,
 }: {
   profile: RunnerProfile | undefined;
   defaultWorkloadKind: WorkloadKind;
-  canSubmitProfile: (profile: RunnerProfile) => boolean;
+  currentProfile: (profile: RunnerProfile) => RunnerProfile | undefined;
   onCreated: (profile: RunnerProfile) => void;
   onClose: () => void;
 }) {
@@ -504,6 +505,18 @@ function ProfileDialog({
     [profile, defaultWorkloadKind],
   );
   const [values, setValues] = useState<ProfileFormValues>(initial);
+  // A template belongs to one guest OS. After a conflict, validate the
+  // pair together and keep the opening snapshot for unrelated fields.
+  const [savedTemplate, setSavedTemplate] =
+    useState<Pick<ProfileFormValues, "guestOs" | "templateId">>();
+  const before =
+    savedTemplate === undefined
+      ? initial
+      : {
+          ...initial,
+          sourceKind: SourceKind.Template,
+          ...savedTemplate,
+        };
   const [errors, setErrors] = useState<ProfileErrors>({});
   const warmCountDraft = useRef<NumberInputDraft>(null);
   const workspacePathLineBreak = useRef(false);
@@ -608,8 +621,27 @@ function ProfileDialog({
         const found = profileErrors(
           submitted,
           warmCountDraft.current?.hasFraction(),
-          profile === undefined ? undefined : initial,
+          profile === undefined ? undefined : before,
         );
+        const current = profile && currentProfile(profile);
+        if (
+          current?.source.case === "ownsandTemplateId" &&
+          (requiresBaseImage(before, submitted) ||
+            (savedTemplate !== undefined &&
+              submitted.sourceKind === SourceKind.Unknown))
+        ) {
+          const templateId = current.source.value;
+          setSavedTemplate({ guestOs: current.guestOs, templateId });
+          setValues({
+            ...values,
+            sourceKind: SourceKind.Unknown,
+            templateId,
+          });
+          found.sourceKind = [
+            "profiles.form.sourceChanged",
+            { id: templateId },
+          ];
+        }
         if (
           workspacePathLineBreak.current &&
           submitted.workloadKind === WorkloadKind.DEV_SESSION
@@ -624,7 +656,7 @@ function ProfileDialog({
       }}
       onSubmit={async (opening, submission) => {
         if (!can(role, Permission.ManageRunnerProfiles)) return;
-        if (profile !== undefined && !canSubmitProfile(profile)) return;
+        if (profile !== undefined && !currentProfile(profile)) return;
         const submitted = submittedValues();
         if (creating) {
           const { profile: created } = await createProfile.mutateAsync({
@@ -646,14 +678,30 @@ function ProfileDialog({
           }
           return;
         } else {
-          const mask = profileUpdateMask(initial, submitted);
+          const mask = profileUpdateMask(before, submitted);
           if (mask.paths.length > 0) {
-            const { profile: updated } = await updateProfile.mutateAsync({
-              organizationId,
-              runnerProfileId: profile.runnerProfileId,
-              profile: profileFromForm(submitted),
-              updateMask: mask,
-            });
+            const requireBaseImage = requiresBaseImage(before, submitted);
+            const { profile: updated } = await updateProfile
+              .mutateAsync({
+                organizationId,
+                runnerProfileId: profile.runnerProfileId,
+                profile: profileFromForm(submitted),
+                updateMask: mask,
+                requireBaseImage,
+              })
+              .catch(async (error: unknown) => {
+                if (
+                  requireBaseImage &&
+                  ConnectError.from(error).code === Code.FailedPrecondition
+                ) {
+                  await refreshRunnerProfiles(
+                    queryClient,
+                    transport,
+                    organizationId,
+                  );
+                }
+                throw error;
+              });
             submission.saved();
             await Promise.all([
               // The cached list takes the returned profile first, so a failed

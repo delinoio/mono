@@ -198,6 +198,7 @@
   "overview.ready": "{readyCount} / {count} 準備完了",
   "overview.openaiCompatibleEndpoint": "OpenAI互換エンドポイント",
   "overview.pointAnyOpenaiSdkTo": "任意のOpenAI SDKの接続先をこのURLにして、仮想キーとモデルエイリアスを指定してください。",
+  "overview.useAnyConfiguredAliasAsModel": "設定済みの任意のエイリアスをモデルとして使用できます",
   "overview.couldNotCopyAutomaticallySelect": "自動でコピーできませんでした。エンドポイントを選択して手動でコピーしてください。",
   "overview.workspaceHealth": "ワークスペースのヘルス",
   "overview.viewHealth": "ヘルスを表示 →",

@@ -22,6 +22,8 @@ import { Workspace } from "./workspace";
 
 const korean: Record<string, string> =
   await import("../i18n/messages/ko.json").then((module) => module.default);
+const japanese: Record<string, string> =
+  await import("../i18n/messages/ja.json").then((module) => module.default);
 
 beforeEach(() => {
   localStorage.clear();
@@ -206,6 +208,30 @@ test("the customer count caption is grammatical for one customer", async () => {
     "Across 2 customers",
   ]);
 });
+
+test.each([
+  ["ko", korean],
+  ["ja", japanese],
+] as const)(
+  "the Overview endpoint comment uses the %s catalog",
+  async (lang, catalog) => {
+    mockGateway();
+    sessionStorage.setItem("delino.gateway.session", "s");
+    await open([lang]);
+    const code = await waitFor(() => {
+      const pre = document.querySelector(".code-block");
+      expect(pre).not.toBeNull();
+      return pre!;
+    });
+    expect(code.textContent).toContain("OPENAI_BASE_URL=");
+    expect(code.textContent).toContain("OPENAI_API_KEY=<your-virtual-key>");
+    expect(code.textContent?.split("\n").at(-1)).toBe(
+      `# ${catalog["overview.useAnyConfiguredAliasAsModel"]}`,
+    );
+    cleanup();
+    await open(["en"]);
+  },
+);
 
 test("a page without a language provider is in English and has no menu", () => {
   mockGateway();

@@ -12,6 +12,7 @@ import {
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import consoleKorean from "../../../../gateway/i18n/messages/ko.json";
+import consoleJapanese from "../../../../gateway/i18n/messages/ja.json";
 import korean from "../i18n/messages/ko.json";
 import { App, Console } from "./App.tsx";
 import { LogtoBridge } from "./auth.tsx";
@@ -511,6 +512,34 @@ test("a build without a Logto registration explains itself", async () => {
     screen.queryByRole("button", { name: "Sign in with Delino" }),
   ).toBeNull();
 });
+
+test.each([["ko", consoleKorean] as const, ["ja", consoleJapanese] as const])(
+  "the Overview endpoint comment follows a stored %s selection after reload",
+  async (lang, catalog) => {
+    window.localStorage.clear();
+    window.localStorage.setItem(
+      "delino.language.selection",
+      JSON.stringify({ lang, generation: 1 }),
+    );
+    const initial = await loadInitialLanguage();
+    open("/", (app) => (
+      <LanguageProvider initial={initial}>{app}</LanguageProvider>
+    ));
+    const comment = catalog["overview.useAnyConfiguredAliasAsModel"];
+    expect(comment).not.toBe("Use any configured alias as the model");
+    await waitFor(() =>
+      expect(document.querySelector(".code-block")?.textContent).toBe(
+        `OPENAI_BASE_URL=https://api.example/v1\nOPENAI_API_KEY=<your-virtual-key>\n# ${comment}`,
+      ),
+    );
+    expect(
+      screen.getByRole("heading", {
+        level: 1,
+        name: catalog["overview.overview"],
+      }),
+    ).toBeTruthy();
+  },
+);
 
 test("one language menu translates this app and the embedded console", async () => {
   const api = rs.mocked(globalThis.fetch).getMockImplementation()!;

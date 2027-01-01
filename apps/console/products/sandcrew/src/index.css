@@ -1086,6 +1086,12 @@ h2 {
   font-size: 0.875rem;
 }
 
+/* Consecutive spaces in a path are significant for both display and copy. */
+.diff figcaption code,
+.chat-tool-locations code {
+  white-space: pre-wrap;
+}
+
 .diff-line {
   display: block;
 }

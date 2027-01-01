@@ -437,6 +437,7 @@
   "profiles.form.templateInvalid": "Enter a valid UUID v7 for the template ID.",
   "profiles.form.templateGuestOsMismatch": "The inherited {guestOs} template does not match the selected guest OS. Select a base image or enter a template ID for the selected guest OS.",
   "profiles.form.sourceRequired": "Select a source.",
+  "profiles.form.sourceChanged": "This profile now uses template {id}. Select a source.",
   "profiles.form.vcpuRequired": "Enter at least 1 vCPU.",
   "profiles.form.vcpuRange": "Enter a whole number of vCPUs from 1 to {max}.",
   "profiles.form.memoryRequired": "Enter the memory in MiB.",
