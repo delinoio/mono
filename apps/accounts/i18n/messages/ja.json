@@ -516,6 +516,7 @@
   "account.danger.servicesTitle": "サービスへのアクセス",
   "account.danger.servicesReady": "アカウントを削除すると、すべての Delino サービスにただちにアクセスできなくなります。",
   "account.danger.resolveBlockersHint": "続行するには、上記の請求先アカウントの所有権に関する問題を解決してください。",
+  "account.danger.resolveBlockersPluralHint": "続行するには、上記の請求先アカウントの所有権に関する問題をそれぞれ解決してください。",
   "account.danger.resolveTeamBlockerHint": "続行するには、上記のチームの所有権に関する問題を解決してください。",
   "account.danger.deleteAction": "アカウントを削除",
   "account.danger.dialogTitle": "Delino アカウントを削除しますか？",

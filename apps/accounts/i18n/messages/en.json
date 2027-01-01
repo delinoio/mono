@@ -540,6 +540,7 @@
   "account.danger.servicesTitle": "Service access",
   "account.danger.servicesReady": "Access to all Delino services ends as soon as you delete your account.",
   "account.danger.resolveBlockersHint": "Resolve the billing ownership blocker above to continue.",
+  "account.danger.resolveBlockersPluralHint": "Resolve each billing ownership blocker above to continue.",
   "account.danger.resolveTeamBlockerHint": "Resolve the team ownership blocker above to continue.",
   "account.danger.deleteAction": "Delete account",
   "account.danger.dialogTitle": "Delete your Delino account?",

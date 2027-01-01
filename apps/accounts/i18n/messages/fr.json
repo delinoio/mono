@@ -516,6 +516,7 @@
   "account.danger.servicesTitle": "Accès aux services",
   "account.danger.servicesReady": "Votre accès à tous les services Delino prendra fin dès la suppression du compte.",
   "account.danger.resolveBlockersHint": "Résolvez le point bloquant ci-dessus concernant la propriété du compte de facturation pour continuer.",
+  "account.danger.resolveBlockersPluralHint": "Résolvez chaque point bloquant ci-dessus concernant la propriété du compte de facturation pour continuer.",
   "account.danger.resolveTeamBlockerHint": "Résolvez le point bloquant ci-dessus concernant la propriété de l’équipe pour continuer.",
   "account.danger.deleteAction": "Supprimer le compte",
   "account.danger.dialogTitle": "Supprimer votre compte Delino ?",

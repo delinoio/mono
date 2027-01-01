@@ -516,6 +516,7 @@
   "account.danger.servicesTitle": "서비스 이용 권한",
   "account.danger.servicesReady": "계정을 삭제하면 모든 Delino 서비스 이용 권한이 즉시 종료됩니다.",
   "account.danger.resolveBlockersHint": "계속하려면 위의 결제 계정 소유권 관련 삭제 차단 사유를 해결하세요.",
+  "account.danger.resolveBlockersPluralHint": "계속하려면 위의 결제 계정 소유권 관련 삭제 차단 사유를 각각 해결하세요.",
   "account.danger.resolveTeamBlockerHint": "계속하려면 위의 팀 소유권 관련 삭제 차단 사유를 해결하세요.",
   "account.danger.deleteAction": "계정 삭제",
   "account.danger.dialogTitle": "Delino 계정을 삭제하시겠습니까?",

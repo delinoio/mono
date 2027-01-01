@@ -323,7 +323,9 @@ export function DangerSection() {
                     ? t("account.danger.resolvePersonalBillingHint")
                     : ownsTeam
                       ? t("account.danger.resolveTeamBlockerHint")
-                      : t("account.danger.resolveBlockersHint")}
+                      : blockers.length > 1
+                        ? t("account.danger.resolveBlockersPluralHint")
+                        : t("account.danger.resolveBlockersHint")}
                 </span>
               ) : null}
             </div>
