@@ -516,6 +516,7 @@
   "products.link": "Vincular serviços",
   "products.unlink": "Desvincular serviços",
   "products.saved": "Faturamento dos produtos atualizado.",
+  "products.offline": "Você está offline. Reconecte-se para vincular ou desvincular serviços.",
   "meter.job": "Tarefas de CI",
   "meter.step": "Etapas do fluxo de trabalho",
   "meter.inference": "Solicitações de inferência",

@@ -13,7 +13,7 @@ import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import { Textarea } from "delino-ui/textarea";
 import { type FormEvent, useEffect, useState } from "react";
-import { agentChoiceLabels } from "../agent-choice-labels.ts";
+import { agentChoiceLabels, agentOptionLabel } from "../agent-choice-labels.ts";
 import { invalidateServices } from "../api.ts";
 import { useCreationRequestIds } from "../creation-request.ts";
 import {
@@ -448,10 +448,16 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                         })),
                         [t("chat.agentDefaultMode")],
                       );
+                      const fieldLabel =
+                        agentOptionLabel({
+                          id: o.configOptionId,
+                          name: o.name,
+                          description: o.description,
+                        }) || t("chat.options.category.model");
                       return (
                         <Select
                           key={o.configOptionId}
-                          label={o.name}
+                          label={fieldLabel}
                           value={
                             selectedOptionValues.get(o.configOptionId) ??
                             AGENT_DEFAULT
