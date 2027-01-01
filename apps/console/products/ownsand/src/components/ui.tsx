@@ -278,7 +278,7 @@ export function ErrorNotice({
   children,
 }: {
   error: unknown;
-  onRetry?: () => void;
+  onRetry?: () => void | Promise<unknown>;
   onSignIn?: () => void | Promise<void>;
   children?: ReactNode;
 }) {
@@ -465,7 +465,7 @@ export function MorePagesNotice({
   noun: ListNoun;
   pages: Pick<
     FollowedPages,
-    "isIncomplete" | "loadMoreError" | "retryLoadMore"
+    "isIncomplete" | "isLoadingMore" | "loadMoreError" | "retryLoadMore"
   >;
 }) {
   const { t } = useI18n();
@@ -474,6 +474,11 @@ export function MorePagesNotice({
     return (
       <>
         <p className="muted">{t(text.notShown)}</p>
+        {pages.isLoadingMore ? (
+          <p className="muted" role="status">
+            {t(text.loading)}
+          </p>
+        ) : null}
         <ErrorNotice
           error={pages.loadMoreError}
           onRetry={pages.retryLoadMore}
