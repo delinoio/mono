@@ -108,5 +108,7 @@
   "resolveAgentShape": "Um resultado de agente deve conter apenas sessionId e text.",
   "resolveAgentSessionId": "Um resultado de agente exige um sessionId vazio.",
   "resolveAgentText": "Um resultado de agente exige um text não vazio.",
+  "resolveNewAttempt": "Há uma tentativa mais recente. Revise a tentativa {attempt} antes de enviar este resultado para ela.",
+  "resolveReviewAttempt": "Revisei a tentativa {attempt}",
   "close": "Fechar"
 }
