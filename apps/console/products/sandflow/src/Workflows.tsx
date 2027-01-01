@@ -734,6 +734,10 @@ function Editor({
   });
   function send() {
     drafting?.();
+    // A save of the unchanged form still submits the loaded revision. Pin that
+    // draft so a conflict keeps the submitted definition for copying instead of
+    // replacing it with a newer revision before the owner leaves Edit.
+    if (!edits) edit({ base, draft });
     save.mutate(
       {
         workflow: {
