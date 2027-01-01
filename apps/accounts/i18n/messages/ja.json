@@ -426,6 +426,7 @@
   "account.sessions.activeDescription": "セッションからログアウトすると、そのデバイスの Delino のすべてのウェブアプリで新しいアクセスが停止されます。既存のアクセスは、現在のアクセストークンが期限切れになるまで継続できます。",
   "account.sessions.activeList": "アクティブなセッション",
   "account.sessions.activeEmpty": "アクティブなセッションは見つかりませんでした。",
+  "account.sessions.updated": "アクティブなセッションを更新しました。",
   "account.sessions.currentBadge": "現在のセッション",
   "account.sessions.deviceAuthBadge": "デバイスログイン",
   "account.sessions.thisDevice": "このデバイス",
