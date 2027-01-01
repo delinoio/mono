@@ -649,6 +649,7 @@
   "policyForm.enterAJsonObjectFor": "‘{label}’에 유효한 JSON 객체를 입력해 주세요.",
   "policyForm.enterSafeIntegersIn": "‘{label}’에 {max} 이하의 정수를 입력해 주세요.",
   "policyForm.limitCannotBeDisplayed": "‘{field}’의 값은 안내형 모드에서 표시할 수 없습니다.",
+  "policyForm.listCannotBeDisplayed": "‘{field}’ 목록은 안내형 모드에서 표시할 수 없습니다. 고급 JSON에서 편집해 주세요.",
   "policyForm.virtualKeyIdOptionalBlank": "가상 키 ID (선택 — 비우면 워크스페이스 정책)",
   "policyForm.leaveBlankForWorkspaceDefault": "비워 두면 워크스페이스 기본값",
   "policyForm.policyEditorMode": "정책 편집 모드",

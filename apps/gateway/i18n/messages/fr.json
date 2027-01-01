@@ -649,6 +649,7 @@
   "policyForm.enterAJsonObjectFor": "Saisissez un objet JSON valide dans « {label} ».",
   "policyForm.enterSafeIntegersIn": "Saisissez des nombres entiers ne dépassant pas {max} dans « {label} ».",
   "policyForm.limitCannotBeDisplayed": "La valeur de «\u00a0{field}\u00a0» ne peut pas être affichée en mode Assisté.",
+  "policyForm.listCannotBeDisplayed": "La liste «\u00a0{field}\u00a0» ne peut pas être affichée en mode Assisté. Modifiez-la dans «\u00a0JSON avancé\u00a0».",
   "policyForm.virtualKeyIdOptionalBlank": "ID de clé virtuelle (facultatif — vide pour la politique de l’espace de travail)",
   "policyForm.leaveBlankForWorkspaceDefault": "Laissez vide pour la valeur par défaut de l’espace de travail",
   "policyForm.policyEditorMode": "Mode de l’éditeur de politique",

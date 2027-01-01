@@ -649,6 +649,7 @@
   "policyForm.enterAJsonObjectFor": "Introduzca un objeto JSON válido en «{label}».",
   "policyForm.enterSafeIntegersIn": "Introduzca números enteros de hasta {max} en «{label}».",
   "policyForm.limitCannotBeDisplayed": "El valor de {field} no se puede mostrar en el modo Guiado.",
+  "policyForm.listCannotBeDisplayed": "La lista «{field}» no se puede mostrar en el modo Guiado. Edítela en «JSON avanzado».",
   "policyForm.virtualKeyIdOptionalBlank": "ID de clave virtual (opcional; en blanco para la política del espacio de trabajo)",
   "policyForm.leaveBlankForWorkspaceDefault": "Déjelo en blanco para usar la predeterminada del espacio de trabajo",
   "policyForm.policyEditorMode": "Modo del editor de políticas",

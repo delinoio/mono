@@ -126,7 +126,7 @@ async function openForm(stored: {
   await screen.findByText("Effective limits");
   fireEvent.click(screen.getByRole("button", { name: "Replace policy" }));
   const dialog = within(screen.getByRole("dialog"));
-  await dialog.findByLabelText("Requests / min (RPM)");
+  await dialog.findByLabelText("Content and tool rules (JSON)");
 
   const field = (label: string) =>
     dialog.getByLabelText(label) as HTMLInputElement;
@@ -248,6 +248,72 @@ test("an empty stored list stays empty and a cleared input removes a restriction
   expect(params.Access).toEqual(kept);
   const { Budget, ...limits } = stored.Limits as Values;
   expect(params.Limits).toEqual(limits);
+});
+
+test.each([
+  { field: "Allowed providers" as const, key: "Providers" as const },
+  { field: "Allowed models" as const, key: "Models" as const },
+])(
+  "a comma in $field requires Advanced JSON instead of splitting entries",
+  async ({ field, key }) => {
+    const stored = record({
+      Access: { ...(record().Access as Values), [key]: ["acme,west"] },
+    });
+    const form = await openForm({ workspace: stored });
+    const error = `The ${field} list cannot be displayed in Guided mode. Use Advanced JSON to edit it.`;
+    // Guided cannot show a comma entry as one entry, so the form opens in JSON.
+    expect(form.alert()).toBe(error);
+    expect(
+      form.dialog
+        .getByRole("button", { name: "Advanced JSON" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      form.dialog.queryByLabelText(`${field}, comma-separated (optional)`),
+    ).toBeNull();
+
+    form.mode("Guided");
+    expect(form.alert()).toBe(error);
+    expect(
+      form.dialog
+        .getByRole("button", { name: "Guided" })
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
+    const access = JSON.parse(
+      form.field("Access rules (JSON)").value,
+    ) as Values;
+    expect(access[key]).toEqual(["acme,west"]);
+
+    // Adding another entry in Advanced JSON keeps the comma name as one entry.
+    access[key] = [...(access[key] as string[]), "other"];
+    form.type("Access rules (JSON)", JSON.stringify(access));
+    const params = await form.submit();
+    expect((params.Access as Values)[key]).toEqual(["acme,west", "other"]);
+  },
+);
+
+test("a comma entry typed in JSON keeps Guided closed until it is representable", async () => {
+  const form = await openForm({ workspace: record() });
+  form.mode("Advanced JSON");
+  const access = { Models: ["acme,west"], Providers: null };
+  form.type("Access rules (JSON)", JSON.stringify(access));
+  form.mode("Guided");
+  expect(form.alert()).toBe(
+    "The Allowed models list cannot be displayed in Guided mode. Use Advanced JSON to edit it.",
+  );
+  expect(
+    form.dialog
+      .getByRole("button", { name: "Guided" })
+      .getAttribute("aria-pressed"),
+  ).toBe("false");
+  expect(form.field("Access rules (JSON)").value).toBe(JSON.stringify(access));
+
+  form.type("Access rules (JSON)", JSON.stringify({ Models: ["acme"] }));
+  form.mode("Guided");
+  expect(form.alert()).toBeUndefined();
+  expect(form.field("Allowed models, comma-separated (optional)").value).toBe(
+    "acme",
+  );
 });
 
 test("advanced JSON and new guard rules replace only what was edited", async () => {
