@@ -59,14 +59,15 @@ byoa run [flags] <prompt>
 
 Führt eine Gesprächsrunde aus. Die Antwort wird auf stdout ausgegeben, alles andere auf stderr. Mehrere Argumente werden durch Leerzeichen getrennt zu einem Prompt zusammengefügt. Beim Prompt `-` wird stdin bis zum Ende gelesen.
 
-| Option           | Standardwert                 | Zweck                                               |
-| ---------------- | ---------------------------- | --------------------------------------------------- |
-| `--agent`        | `codex`                      | Der Agent.                                          |
-| `--dir`          | Das aktuelle Verzeichnis     | Das Arbeitsverzeichnis. Der Pfad kann relativ sein. |
-| `--model`        | Der Standardwert des Agenten | Der Modellname des Agenten.                         |
-| `--session`      | Eine neue Sitzung            | Setzt die Sitzung mit dieser ID fort.               |
-| `--auto-approve` | Aus                          | Lässt den Agenten ohne Rückfrage handeln.           |
-| `--no-color`     | Aus                          | Deaktiviert die Farbausgabe.                        |
+| Option                           | Standardwert                 | Zweck                                                                     |
+| -------------------------------- | ---------------------------- | ------------------------------------------------------------------------- |
+| `--agent`                        | `codex`                      | Der Agent.                                                                |
+| `--dir`                          | Das aktuelle Verzeichnis     | Das Arbeitsverzeichnis. Der Pfad kann relativ sein.                       |
+| `--model`                        | Der Standardwert des Agenten | Der Modellname des Agenten.                                               |
+| `--session`                      | Eine neue Sitzung            | Setzt die Sitzung mit dieser ID fort.                                     |
+| `--auto-approve`                 | Aus                          | Lässt den Agenten ohne Rückfrage handeln.                                 |
+| `--allow-codex-persistent-rules` | Aus                          | Bietet Optionen zur dauerhaften Genehmigung von Codex-Befehlspräfixen an. |
+| `--no-color`                     | Aus                          | Deaktiviert die Farbausgabe.                                              |
 
 `byoa` fragt nur dann nach einer Berechtigung, wenn stdin und stderr Terminals sind und stdin nicht den Prompt enthält. Andernfalls lehnt es die Anfrage ab. Wenn der Agent keine Möglichkeit bietet, die Anfrage abzulehnen, bricht `byoa` die Ausführung mit einem Fehler ab.
 
@@ -80,11 +81,12 @@ byoa serve --stdio [flags]
 
 Stellt einer Anwendung das [Protokoll](/de/guide/byoa/protocol) über stdin und stdout bereit, bis stdin geschlossen wird.
 
-| Option                    | Standardwert                              | Zweck                                                                                                                                                        |
-| ------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--stdio`                 | Erforderlich                              | Verwendet stdin und stdout.                                                                                                                                  |
-| `--allow-dir <directory>` | Keiner. Es kann keine Ausführung starten. | Erlaubt Ausführungen in diesem Verzeichnis und seinen Unterverzeichnissen. Der Pfad muss absolut sein. Wiederholen Sie die Option für weitere Verzeichnisse. |
-| `--allow-auto-approve`    | Aus                                       | Erlaubt Ausführungen, bei denen der Agent ohne Rückfrage handelt.                                                                                            |
+| Option                           | Standardwert                              | Zweck                                                                                                                                                        |
+| -------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--stdio`                        | Erforderlich                              | Verwendet stdin und stdout.                                                                                                                                  |
+| `--allow-dir <directory>`        | Keiner. Es kann keine Ausführung starten. | Erlaubt Ausführungen in diesem Verzeichnis und seinen Unterverzeichnissen. Der Pfad muss absolut sein. Wiederholen Sie die Option für weitere Verzeichnisse. |
+| `--allow-auto-approve`           | Aus                                       | Erlaubt Ausführungen, bei denen der Agent ohne Rückfrage handelt.                                                                                            |
+| `--allow-codex-persistent-rules` | Aus                                       | Bietet Optionen zur dauerhaften Genehmigung von Codex-Befehlspräfixen an.                                                                                    |
 
 ## byoa version
 

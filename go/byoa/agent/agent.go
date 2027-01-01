@@ -53,6 +53,9 @@ type RunRequest struct {
 	// AutoApprove lets the agent act without a permission request. A request
 	// that the agent sends anyway is answered by Execution.
 	AutoApprove bool
+	// AllowCodexPersistentRules lets the user approve permanent Codex command
+	// prefix rules. The host sets it before the run.
+	AllowCodexPersistentRules bool
 	// SessionID continues a session. Empty starts a new one.
 	SessionID string
 	// Model is empty for the default model of the agent.

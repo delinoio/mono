@@ -97,13 +97,14 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 
 ## RunRequest
 
-| Feld          | Bedeutung                                                                                                                 |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `Prompt`      | Der Prompt.                                                                                                               |
-| `Directory`   | Ein absoluter Pfad ohne symbolische Links. Verwenden Sie für einen vom Benutzer angegebenen Pfad `filepath.EvalSymlinks`. |
-| `AutoApprove` | Der Agent handelt ohne Rückfragen.                                                                                        |
-| `SessionID`   | Setzt eine Sitzung fort. Ein leerer Wert startet eine neue Sitzung.                                                       |
-| `Model`       | Das Modell des Agenten. Ein leerer Wert wählt das Standardmodell aus.                                                     |
+| Feld                        | Bedeutung                                                                                                                 |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `Prompt`                    | Der Prompt.                                                                                                               |
+| `Directory`                 | Ein absoluter Pfad ohne symbolische Links. Verwenden Sie für einen vom Benutzer angegebenen Pfad `filepath.EvalSymlinks`. |
+| `AutoApprove`               | Der Agent handelt ohne Rückfragen.                                                                                        |
+| `AllowCodexPersistentRules` | Bietet Optionen zur dauerhaften Genehmigung von Codex-Befehlspräfixen an. Der Standardwert ist `false`.                   |
+| `SessionID`                 | Setzt eine Sitzung fort. Ein leerer Wert startet eine neue Sitzung.                                                       |
+| `Model`                     | Das Modell des Agenten. Ein leerer Wert wählt das Standardmodell aus.                                                     |
 
 **Warnung:** Die Treiber prüfen keine Richtlinien. Ihr Programm muss entscheiden, welche Verzeichnisse es zulässt. Wenn eine Sitzungs-ID oder ein Modell von außen stammt, prüfen Sie die Sitzungs-ID mit `agent.ValidSessionID` und das Modell mit `agent.ValidIdentifier`, da beide als Argumente an den Agenten übergeben werden.
 
