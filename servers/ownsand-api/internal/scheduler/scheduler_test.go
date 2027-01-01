@@ -1151,4 +1151,26 @@ func TestPlaceExcludesNonisolatingTestRuntime(t *testing.T) {
 	if outcome, reason := Evaluate(allowed, offline, now); outcome != Transient {
 		t.Fatalf("allowed offline test runtime outcome = %d (%q), want Transient", outcome, reason)
 	}
+
+	// On an Apple silicon Mac the process runtime reports macOS guest
+	// support, so a test stack that allows the test runtime can place a
+	// MACOS guest; without that capability, or without allowing test
+	// runtimes, placement stays permanently rejected.
+	mac := macDevice("a-test-mac")
+	mac.Capabilities.HypervisorChecks = []*ownsandv1.HypervisorCheck{{CheckId: "process-test-runtime", Passed: false}}
+	macRequest := Request{VCPUCount: 2, MemoryMiB: 1024, DiskGiB: 10, GuestOS: ownsandv1.GuestOs_GUEST_OS_MACOS, BaseImage: ownsandv1.BaseImage_BASE_IMAGE_MACOS, AllowTestRuntime: true}
+	if outcome, reason := Evaluate(macRequest, mac, now); outcome != Eligible {
+		t.Fatalf("macOS guest on an allowed test runtime outcome = %d (%q), want Eligible", outcome, reason)
+	}
+	notAllowed := macRequest
+	notAllowed.AllowTestRuntime = false
+	if outcome, reason := Evaluate(notAllowed, mac, now); outcome != Permanent || reason != "the device runs the nonisolating test runtime" {
+		t.Fatalf("macOS guest without allowing the test runtime outcome = %d (%q), want Permanent nonisolating test runtime", outcome, reason)
+	}
+	unsupported := mac
+	unsupported.Capabilities = proto.Clone(mac.Capabilities).(*ownsandv1.DeviceCapabilities)
+	unsupported.Capabilities.MacosGuestsSupported = false
+	if outcome, reason := Evaluate(macRequest, unsupported, now); outcome != Permanent || reason != "the device does not support macOS guests" {
+		t.Fatalf("macOS guest without macOS guest support outcome = %d (%q), want Permanent unsupported macOS guests", outcome, reason)
+	}
 }
