@@ -12,6 +12,7 @@ import {
   canAccess,
   execute,
   friendly,
+  getHost,
   supports,
   teamLabel,
   type Values,
@@ -64,6 +65,17 @@ export function AccessPage({
   const services = directory.Services ?? [];
   const bindings = directory.Bindings ?? [];
   const isOwner = directory.InstallationOwner === true;
+  const host = getHost();
+
+  // The hosted directory names the selected organization with its ID. Use the
+  // name that the host shows and repeat the ID only when it is distinct.
+  const organizationLabel = (org: { ID: string; Name?: string }) => {
+    if (org.Name && org.Name !== org.ID) return org.Name;
+    if (host?.organizationId === org.ID && host.organizationName) {
+      return host.organizationName;
+    }
+    return org.ID;
+  };
 
   const scopeNames = new Map<string, string>();
   for (const o of orgs) scopeNames.set(o.ID, o.Name || o.ID);
@@ -145,7 +157,7 @@ export function AccessPage({
   const allScopeOptions = [
     ...orgs.map((o) => ({
       id: o.ID,
-      label: t("access.org", { name: o.Name || o.ID }),
+      label: t("access.org", { name: organizationLabel(o) }),
     })),
     ...teams.map((team) => ({
       id: team.ID,
@@ -158,10 +170,13 @@ export function AccessPage({
   const manageableTeams = teams.filter((team) =>
     directory.Permissions?.[team.ID]?.includes("manage"),
   );
-  const organizationOptions = manageableOrganizations.map((org) => ({
-    value: org.ID,
-    label: `${org.Name || org.ID} · ${org.ID}`,
-  }));
+  const organizationOptions = manageableOrganizations.map((org) => {
+    const name = organizationLabel(org);
+    return {
+      value: org.ID,
+      label: name === org.ID ? org.ID : `${name} · ${org.ID}`,
+    };
+  });
   const teamOptions = manageableTeams.map((team) => ({
     value: team.ID,
     label: `${team.Name || team.ID} · ${team.ID}`,
@@ -485,13 +500,14 @@ export function AccessPage({
                 <div className="inset-list mt-md">
                   {orgs.map((org) => {
                     const grants = directory.Permissions?.[org.ID] ?? [];
+                    const name = organizationLabel(org);
                     return (
                       <div className="inset-row" key={org.ID}>
                         <div className="cell-stack">
-                          <span className="cell-strong">
-                            {org.Name || org.ID}
-                          </span>
-                          <span className="caption cell-mono">{org.ID}</span>
+                          <span className="cell-strong">{name}</span>
+                          {name !== org.ID && (
+                            <span className="caption cell-mono">{org.ID}</span>
+                          )}
                         </div>
                         <div className="row">
                           <div className="pill-list">
