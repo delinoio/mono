@@ -480,7 +480,10 @@ const definitions = {
   },
   "policy.get": {
     title: "action.policyGet",
-    fields: [["Key?", "field.virtualKeyId"]],
+    fields: [
+      ["Key?", "field.virtualKeyId"],
+      ["Customer?", "field.customerId"],
+    ],
     permission: "view",
   },
   "policy.set": {
@@ -488,6 +491,7 @@ const definitions = {
     help: "action.policySetHelp",
     fields: [
       ["Key?", "field.virtualKeyId"],
+      ["Customer?", "field.customerId"],
       [
         "Limits",
         "field.limitsJson",
