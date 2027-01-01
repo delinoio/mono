@@ -566,6 +566,76 @@ describe("billing invitation acceptance", () => {
     }
   });
 
+  for (const reopen of [true, false]) {
+    test(`${reopen ? "reopening the same invitation link keeps" : "the held acceptance keeps"} one history entry so Back returns to the billing list`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await seedFixtureSession(browser, app.baseUrl);
+      const fixture = await captureAcceptances(browser, { holdFirst: true });
+      const accept = screen.getByRole("button", "Accept invitation");
+      const label = reopen ? "reopened" : "control";
+      try {
+        await app.open("/billing");
+        await expect(screen.getByText("No billing accounts yet")).toBeVisible();
+        const listEntries = await browser.evaluate(() => history.length);
+        await app.open(`${INVITATION_PATH}#token=${FIRST_TOKEN}`);
+        await expect(accept).toBeVisible();
+        const invitationEntries = await browser.evaluate(() => history.length);
+        expect(invitationEntries).toBe(listEntries + 1);
+        await accept.click();
+        await fixture.firstStarted;
+        await expect(accept).toBeDisabled();
+
+        if (reopen) {
+          // Opening the identical invitation link again in the same tab.
+          await browser.evaluate((url) => {
+            location.href = url;
+            return null;
+          }, `${app.baseUrl}${INVITATION_PATH}#token=${FIRST_TOKEN}`);
+          await renderingTurns(browser);
+          await expect
+            .poll(() => browser.evaluate(() => location.hash))
+            .toBe("");
+        }
+        await expect(accept).toBeDisabled();
+        expect(await browser.evaluate(() => history.length)).toBe(
+          invitationEntries,
+        );
+        expect(fixture.accepted).toEqual([FIRST_TOKEN]);
+        await app.screenshot(`invitation-${label}-pending`);
+
+        fixture.releaseFirst();
+        await expect(
+          screen.getByRole("heading", ACCOUNT.name, { level: 1 }),
+        ).toBeVisible();
+        expect(await browser.evaluate(() => location.pathname)).toBe(
+          `/billing/${ACCOUNT.billingAccountId}`,
+        );
+        expect(await browser.evaluate(() => history.length)).toBe(
+          invitationEntries,
+        );
+        expect(fixture.accepted).toEqual([FIRST_TOKEN]);
+        await app.screenshot(`invitation-${label}-account`);
+
+        await browser.back();
+        await expect(
+          screen.getByRole("link", /Example account.*Viewer/),
+        ).toBeVisible();
+        expect(await browser.evaluate(() => location.pathname)).toBe(
+          "/billing",
+        );
+        expect(await browser.evaluate(() => history.length)).toBe(
+          invitationEntries,
+        );
+        await app.screenshot(`invitation-${label}-back-to-list`);
+      } finally {
+        fixture.releaseFirst();
+      }
+    });
+  }
+
   for (const eventFirst of [false, true]) {
     test(`keeps the replacement invitation when hashchange runs ${eventFirst ? "before" : "after"} the first success`, async ({
       app,
