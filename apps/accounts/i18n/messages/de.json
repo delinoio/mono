@@ -122,6 +122,8 @@
   "invitation.signIn.action": "Zum Annehmen anmelden",
   "invitation.accept": "Einladung annehmen",
   "invitation.notNow": "Nicht jetzt",
+  "invitation.pending.notice": "Wenn Sie diese Seite verlassen, wird die Anfrage nicht abgebrochen. Die Annahme läuft weiter und das Abrechnungskonto erscheint in der Liste, sobald sie abgeschlossen ist.",
+  "invitation.pending.returnToBillingAccounts": "Zurück zu den Abrechnungskonten",
   "balance.title": "Guthaben",
   "balance.loading": "Guthaben wird geladen",
   "balance.negative": "Der Saldo ist negativ. Die nächste Gutschrift gleicht zuerst den offenen Betrag aus.",

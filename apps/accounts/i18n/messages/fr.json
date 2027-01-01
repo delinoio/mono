@@ -122,6 +122,8 @@
   "invitation.signIn.action": "Se connecter pour accepter",
   "invitation.accept": "Accepter l’invitation",
   "invitation.notNow": "Pas maintenant",
+  "invitation.pending.notice": "Quitter cette page n’annule pas la demande. L’acceptation continue et le compte de facturation apparaît dans la liste une fois qu’elle est terminée.",
+  "invitation.pending.returnToBillingAccounts": "Retourner aux comptes de facturation",
   "balance.title": "Solde",
   "balance.loading": "Chargement du solde",
   "balance.negative": "Le solde est négatif. Le prochain ajout de crédit servira d’abord à rembourser la dette.",
