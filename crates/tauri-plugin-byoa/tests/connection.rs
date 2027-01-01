@@ -32,13 +32,16 @@ fn main() {
     }
     passes_lines_in_order_and_closes();
     stops_passing_lines_after_close();
-    close_waits_for_a_line_in_flight();
+    closes_from_the_emit_callback();
+    closes_while_emit_waits_for_the_close_caller();
+    concurrent_closes_share_the_gate();
+    duplicate_closes_are_ignored();
     reports_an_unexpected_exit();
     separates_owners();
     does_not_start_for_an_ended_webview();
     reports_a_missing_command();
     forwards_the_log_past_invalid_utf8();
-    println!("test result: ok. 8 passed");
+    println!("test result: ok. 11 passed");
 }
 
 fn fake_byoa(arguments: &[String]) -> ! {
@@ -141,9 +144,55 @@ fn stops_passing_lines_after_close() {
     }
 }
 
-/// A close waits until a line that the supervisor already sends to `emit`
-/// returns, and no line follows the close.
-fn close_waits_for_a_line_in_flight() {
+/// A close from inside the emit callback must not wait for that callback.
+fn closes_from_the_emit_callback() {
+    let connections = Connections::default();
+    let (events_tx, events) = mpsc::channel();
+    let closer = connections.clone();
+    let id = connections
+        .connect(owner("main"), policy, move |event| {
+            if event == line("block") {
+                closer.close_webview("main");
+            }
+            let _ = events_tx.send(event);
+        })
+        .unwrap();
+    assert_eq!(next(&events), line("serve --stdio"));
+    connections.send("main", id, "block".into()).unwrap();
+    assert_eq!(next(&events), line("block"));
+    assert_eq!(next(&events), closed(CloseReason::Closed));
+}
+
+/// Closing while an emit waits on the closer must return without waiting for
+/// the emit callback to finish.
+fn closes_while_emit_waits_for_the_close_caller() {
+    let connections = Connections::default();
+    let (events_tx, events) = mpsc::channel();
+    let (entered_tx, entered) = mpsc::channel();
+    let (release_tx, release) = mpsc::channel::<()>();
+    let id = connections
+        .connect(owner("main"), policy, move |event| {
+            if event == line("block") {
+                entered_tx.send(()).unwrap();
+                release.recv_timeout(Duration::from_secs(30)).unwrap();
+            }
+            let _ = events_tx.send(event);
+        })
+        .unwrap();
+    assert_eq!(next(&events), line("serve --stdio"));
+    connections.send("main", id, "block".into()).unwrap();
+    entered.recv_timeout(Duration::from_secs(30)).unwrap();
+    // The caller is the thread that the emit waits for. Close must return
+    // before the emit resumes.
+    connections.close_webview("main");
+    release_tx.send(()).unwrap();
+    assert_eq!(next(&events), line("block"));
+    assert_eq!(next(&events), closed(CloseReason::Closed));
+}
+
+/// Concurrent closes share the same gate and return without waiting for the
+/// emit that is in progress.
+fn concurrent_closes_share_the_gate() {
     let connections = Connections::default();
     let (events_tx, events) = mpsc::channel();
     let (entered_tx, entered) = mpsc::channel();
@@ -161,22 +210,43 @@ fn close_waits_for_a_line_in_flight() {
     connections.send("main", id, "block".into()).unwrap();
     entered.recv_timeout(Duration::from_secs(30)).unwrap();
     let (done_tx, done) = mpsc::channel();
-    let closer = {
+    let first = {
+        let connections = connections.clone();
+        let done_tx = done_tx.clone();
+        thread::spawn(move || {
+            connections.close("main", id);
+            let _ = done_tx.send(());
+        })
+    };
+    let second = {
         let connections = connections.clone();
         thread::spawn(move || {
             connections.close_webview("main");
             let _ = done_tx.send(());
         })
     };
-    assert!(
-        done.recv_timeout(Duration::from_millis(200)).is_err(),
-        "close returned while a line was in flight"
-    );
-    release_tx.send(()).unwrap();
     done.recv_timeout(Duration::from_secs(30)).unwrap();
-    closer.join().unwrap();
+    done.recv_timeout(Duration::from_secs(30)).unwrap();
+    first.join().unwrap();
+    second.join().unwrap();
+    release_tx.send(()).unwrap();
     assert_eq!(next(&events), line("block"));
     assert_eq!(next(&events), closed(CloseReason::Closed));
+}
+
+/// A second close on an open or ended connection has no effect.
+fn duplicate_closes_are_ignored() {
+    let connections = Connections::default();
+    let (id, events) = connect(&connections, "main");
+    connections.send("main", id, "one".into()).unwrap();
+    assert_eq!(next(&events), line("one"));
+    connections.close("main", id);
+    connections.close("main", id);
+    connections.close_webview("main");
+    assert_eq!(next(&events), closed(CloseReason::Closed));
+    connections.close("main", id);
+    connections.close_webview("main");
+    assert!(events.try_recv().is_err());
 }
 
 fn reports_an_unexpected_exit() {
