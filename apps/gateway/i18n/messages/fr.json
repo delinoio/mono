@@ -525,6 +525,7 @@
   "aliasForm.removeEmptyEntriesInRoute": "Supprimez les entrées vides dans les fonctionnalités de la route {number}.",
   "aliasForm.routingRulePrefersModelKeep": "La règle de routage {name} privilégie le modèle {model}. Conservez une route avec ce modèle.",
   "aliasForm.aliasName": "Nom de l’alias",
+  "aliasForm.aliasChangedWhileEditing": "Cet alias a changé après l’ouverture de l’éditeur. Fermez et rouvrez Modifier pour vérifier les paramètres actuels avant d’enregistrer.",
   "aliasForm.replacesExistingAlias": "Un alias nommé {name} existe déjà. L’association remplace toutes ses routes et tous ses paramètres par ce formulaire. Sélectionnez « Remplacer l’alias » pour confirmer, ou changez le nom.",
   "aliasForm.replaceAlias": "Remplacer l’alias",
   "aliasForm.fallback": "{number} · Repli",

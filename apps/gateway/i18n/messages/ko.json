@@ -525,6 +525,7 @@
   "aliasForm.removeEmptyEntriesInRoute": "라우트 {number}의 기능에서 빈 값을 삭제해 주세요.",
   "aliasForm.routingRulePrefersModelKeep": "라우팅 규칙 “{name}”의 우선 모델은 {model}입니다. 이 모델을 사용하는 라우트를 남겨 주세요.",
   "aliasForm.aliasName": "별칭 이름",
+  "aliasForm.aliasChangedWhileEditing": "편집기를 연 뒤 이 별칭이 변경되었습니다. 저장하기 전에 편집을 닫고 다시 열어 현재 설정을 확인해 주세요.",
   "aliasForm.replacesExistingAlias": "{name} 별칭이 이미 있습니다. 설정하면 해당 별칭의 모든 라우트와 설정이 이 양식의 내용으로 바뀝니다. 확인하려면 별칭 바꾸기를 선택하거나 이름을 변경해 주세요.",
   "aliasForm.replaceAlias": "별칭 바꾸기",
   "aliasForm.fallback": "{number} · 폴백",

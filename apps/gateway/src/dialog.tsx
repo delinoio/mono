@@ -644,8 +644,8 @@ interface Props {
   directory: Directory;
   directoryFresh: boolean;
   virtualKeys?: readonly Values[];
-  // The names of the aliases that exist, when the page lists them.
-  aliasNames?: readonly string[];
+  // The aliases that exist, when the page lists them.
+  aliases?: readonly Values[];
   permissions: string[];
   onOpen: (view: DialogView) => void;
   onClose: () => void;
@@ -664,7 +664,7 @@ export function OperationDialog({
   directory,
   directoryFresh,
   virtualKeys,
-  aliasNames,
+  aliases,
   permissions,
   onOpen,
   onClose,
@@ -939,7 +939,7 @@ export function OperationDialog({
           (view.action === "alias.set" ? (
             <AliasRouteBuilder
               initial={view.initial}
-              existingNames={aliasNames}
+              aliases={aliases}
               pending={pending}
               statusFeedback={statusFeedback}
               validationField={
