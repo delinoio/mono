@@ -383,6 +383,7 @@
   "device.capacityValue.other": "{cpus} CPUs · {memory} memory · {disk} free disk",
   "device.details.guests": "Supported guest OSes",
   "device.details.allocated": "Allocated",
+  "device.macosGuestsValue": "{occupied} of {limit} macOS guest slots occupied",
   "device.details.id": "Device ID",
   "device.limits.title": "Limits",
   "device.limits.description": "The sandboxes on this device share these limits. vCPU overcommit lets OwnSand allocate more vCPUs than the limit; memory and disk are never overcommitted.",

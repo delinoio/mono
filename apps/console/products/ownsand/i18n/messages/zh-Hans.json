@@ -370,6 +370,7 @@
   "device.capacityValue.other": "{cpus} 个 CPU · {memory} 内存 · {disk} 可用磁盘空间",
   "device.details.guests": "支持的虚拟机操作系统",
   "device.details.allocated": "已分配",
+  "device.macosGuestsValue": "{limit} 个 macOS 客户机槽位中已占用 {occupied} 个",
   "device.details.id": "设备 ID",
   "device.limits.title": "限额",
   "device.limits.description": "此设备上的沙箱共享这些限额。启用 vCPU 超分配后，OwnSand 可分配超出限额的 vCPU；内存和磁盘不允许超分配。",
