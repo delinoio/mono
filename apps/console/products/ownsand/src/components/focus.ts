@@ -240,6 +240,21 @@ export function keepRowFocus(action: HTMLElement | null) {
   };
 }
 
+/**
+ * A ref callback for a snapshot row that can disappear during a refresh.
+ * The export response can move focus within the row before the list refresh
+ * removes it. Check which row holds focus before React removes its children.
+ */
+export function focusHeadingAfterRowRemoval(row: HTMLLIElement | null) {
+  if (!row) return;
+  return () => {
+    if (!row.contains(document.activeElement)) return;
+    queueMicrotask(() => {
+      if (!row.isConnected) focusPageHeading();
+    });
+  };
+}
+
 const TABBABLE_SELECTOR = [
   "a[href]",
   "button",

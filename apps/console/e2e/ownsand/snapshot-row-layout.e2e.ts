@@ -9,6 +9,7 @@ import {
   SECOND_COLLIDING_SNAPSHOT_ID,
   SECOND_COLLIDING_TEMPLATE_ID,
   SNAPSHOT_COLLISION_FIXTURE,
+  SNAPSHOT_EXPORT_REFRESH_FIXTURE,
   TEMPLATE_COLLISION_FIXTURE,
   TEMPLATE_ROW_LAYOUT_FIXTURE,
   TEMPLATE_ROW_LAYOUT_NAMES,
@@ -295,6 +296,66 @@ describe("snapshot row layout", () => {
       await expect(row.getByRole("button", ACTION_NAMES[2])).toBeFocused();
     },
   );
+});
+
+describe("snapshot export focus", () => {
+  for (const { width, refresh } of [
+    { width: 320, refresh: "remove" },
+    { width: 1280, refresh: "remove" },
+    { width: 320, refresh: "retain" },
+    { width: 1280, refresh: "retain" },
+    { width: 320, refresh: "hold-removal" },
+  ]) {
+    test(`restores focus after an export with ${refresh} at ${width} px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 844 });
+      await app.open("/");
+      await browser.evaluate(
+        ({ key, refresh }) => {
+          sessionStorage.setItem(key, refresh);
+          return true;
+        },
+        { key: SNAPSHOT_EXPORT_REFRESH_FIXTURE, refresh },
+      );
+      await app.open("/orgs/acme/ownsand/snapshots");
+      await expect(screen.getByRole("radio", "Templates (1)")).toBeVisible();
+
+      const row = screen.getByRole("list", "Snapshots").getByRole("listitem");
+      const exportButton = row.getByRole("button", ACTION_NAMES[0]);
+      const makeTemplate = row.getByRole("button", ACTION_NAMES[1]);
+      await expect(row.getByText("Only on its device")).toBeVisible();
+      await exportButton.focus();
+      await browser.keyboard.press("Enter");
+
+      if (refresh !== "remove") {
+        await expect
+          .poll(() =>
+            browser.evaluate(
+              (key) => sessionStorage.getItem(key),
+              SNAPSHOT_EXPORT_REFRESH_FIXTURE,
+            ),
+          )
+          .toBe(refresh === "retain" ? "retained" : "held");
+        await expect(row.getByText("Exporting")).toBeVisible();
+        await expect(exportButton).toHaveCount(0);
+        await expect(makeTemplate).toBeFocused();
+        if (refresh === "retain") return;
+
+        await browser.evaluate((key) => {
+          sessionStorage.setItem(key, "released");
+          window.dispatchEvent(new Event(`${key}-release`));
+          return true;
+        }, SNAPSHOT_EXPORT_REFRESH_FIXTURE);
+      }
+
+      await expect(screen.getByText("No snapshots")).toBeVisible();
+      await expect(row).toHaveCount(0);
+      await expect(screen.getByRole("heading", "Snapshots")).toBeFocused();
+    });
+  }
 });
 
 function waitForVisibleConfirmation(browser: Browser) {
