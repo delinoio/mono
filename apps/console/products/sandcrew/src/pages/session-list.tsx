@@ -34,6 +34,10 @@ import {
 import { shortIdText } from "delino-ui/short-id";
 import { StatCard, StatGrid } from "delino-ui/stat-card";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  captureQueryFailure,
+  type QueryFailure,
+} from "../../../../src/shared/query-client.ts";
 import { SESSION_PAGE_SIZE } from "../api.ts";
 import {
   scheduledDeletionText,
@@ -100,31 +104,6 @@ function continuationTokens(context: {
     if (page.nextPageToken) tokens.add(page.nextPageToken);
   }
   return tokens;
-}
-
-/** The settled error state of a query, with the fetch metadata that marks it. */
-type QueryFailure = Pick<
-  Query["state"],
-  | "status"
-  | "error"
-  | "errorUpdatedAt"
-  | "errorUpdateCount"
-  | "fetchFailureCount"
-  | "fetchFailureReason"
-  | "fetchMeta"
->;
-
-function captureFailure(query: Query): QueryFailure {
-  const { state } = query;
-  return {
-    status: state.status,
-    error: state.error,
-    errorUpdatedAt: state.errorUpdatedAt,
-    errorUpdateCount: state.errorUpdateCount,
-    fetchFailureCount: state.fetchFailureCount,
-    fetchFailureReason: state.fetchFailureReason,
-    fetchMeta: state.fetchMeta,
-  };
 }
 
 /**
@@ -333,7 +312,7 @@ async function reconcileSessionLists(
  * refetch of the loaded pages.
  */
 async function reloadKeepingFailedContinuation(query: Query): Promise<void> {
-  const failure = captureFailure(query);
+  const failure = captureQueryFailure(query);
   query.invalidate();
   // The list is static while its failed continuation waits for its retry, so
   // QueryClient invalidation skips it. Fetch the loaded pages directly.
@@ -380,7 +359,7 @@ function patchSessionLists(
       updateSessionPages(query.state.data as SessionPages, sessionId, next)
         .found
     ) {
-      failures.push({ query, failure: captureFailure(query) });
+      failures.push({ query, failure: captureQueryFailure(query) });
     }
   }
   queryClient.setQueriesData<SessionPages>({ queryKey }, (data) => {

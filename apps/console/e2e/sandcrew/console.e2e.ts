@@ -4451,6 +4451,27 @@ describe("settings", () => {
     await app.screenshot("paginated-session-secrets");
   });
 
+  test("keeps line breaks in a session secret value", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/settings");
+    await screen.getByRole("button", "Add secret").tap();
+    await screen.getByLabel("Name").fill("MULTILINE_TOKEN");
+    await screen.getByLabel("Value").tap();
+    await browser.keyboard.type("first-fixture-line\nsecond-fixture-line");
+    await expect(screen.getByLabel("Value")).toHaveValue(
+      "first-fixture-line\nsecond-fixture-line",
+    );
+    await screen.getByRole("button", "Save secret").tap();
+    await waitForDialogExit(browser);
+    await expect(screen.getByRole("list", "Session secrets")).toContainText(
+      "MULTILINE_TOKEN",
+    );
+    await app.screenshot("multiline-session-secret-value");
+  });
+
   test("wraps a maximum-length secret name beside usable actions", async ({
     app,
     browser,

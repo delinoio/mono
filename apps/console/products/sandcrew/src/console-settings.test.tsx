@@ -937,6 +937,87 @@ describe("settings", () => {
     expect(storedText()).not.toContain("super-secret");
   });
 
+  test("keeps line breaks in a session secret value and counts them in the size limit", async () => {
+    const base = createMockTransport();
+    const submitted: { bytes: number; lines: number }[] = [];
+    const transport: Transport = {
+      ...base,
+      async unary(method, signal, timeout, header, input, contextValues) {
+        if (
+          method.name === "SetSessionSecret" &&
+          typeof input === "object" &&
+          input !== null &&
+          "value" in input &&
+          typeof input.value === "string"
+        ) {
+          const value = input.value;
+          submitted.push({
+            bytes: new TextEncoder().encode(value).byteLength,
+            lines: value.split("\n").length,
+          });
+        }
+        return base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+      },
+    };
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    const add = await screen.findByRole("button", { name: "Add secret" });
+    await waitFor(() => expect(isDisabled(add)).toBe(false));
+    await click(add);
+    let dialog = await screen.findByRole("dialog");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "MULTILINE_TOKEN",
+    );
+    const value = within(dialog).getByLabelText("Value");
+    const multiline = "first-fixture-line\nsecond-fixture-line";
+    await type(value, multiline);
+    expect((value as HTMLTextAreaElement).value).toBe(multiline);
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(submitted).toEqual([
+      {
+        bytes: new TextEncoder().encode(multiline).byteLength,
+        lines: 2,
+      },
+    ]);
+
+    // The 32 KiB limit counts the line feed as one byte.
+    await click(await screen.findByRole("button", { name: "Add secret" }));
+    dialog = await screen.findByRole("dialog");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "BOUNDARY_TOKEN",
+    );
+    const boundary = `${"a".repeat(32766)}\n${"b"}`;
+    const tooLarge = `${"a".repeat(32767)}\n${"b"}`;
+    expect(new TextEncoder().encode(boundary).byteLength).toBe(32768);
+    expect(new TextEncoder().encode(tooLarge).byteLength).toBe(32769);
+    const boundaryValue = within(dialog).getByLabelText("Value");
+    await type(boundaryValue, tooLarge);
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    expect(
+      await within(dialog).findByText("The value is larger than 32 KiB."),
+    ).toBeTruthy();
+    expect(submitted).toHaveLength(1);
+    await type(boundaryValue, boundary);
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(submitted).toEqual([
+      {
+        bytes: new TextEncoder().encode(multiline).byteLength,
+        lines: 2,
+      },
+      { bytes: 32768, lines: 2 },
+    ]);
+  });
+
   test("closes the Add secret dialog when the secret list refreshes while the vendor refresh is held", async () => {
     const base = createMockTransport();
     const vendorHeld = holdResponse();

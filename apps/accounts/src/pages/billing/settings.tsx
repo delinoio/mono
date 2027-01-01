@@ -58,6 +58,7 @@ import {
 } from "../../format.ts";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
+  type AlertSettings,
   type AutoTopUpSettings,
   CreditService,
 } from "@delino/accounts-protos/v1/credit_pb";
@@ -634,6 +635,10 @@ function AutoTopUpForm({
   );
 }
 
+interface AlertSettingsData {
+  settings: AlertSettings;
+}
+
 function AlertSection() {
   const { billingAccountId } = useBillingAccount();
   const transport = useTransport();
@@ -645,7 +650,7 @@ function AlertSection() {
   );
   const settings = useTanStackQuery({
     ...alertQuery,
-    queryFn: async (context) => {
+    queryFn: async (context): Promise<AlertSettingsData> => {
       const response = await alertQuery.queryFn(context);
       const responseSettings = response.settings;
       if (responseSettings === undefined) {
@@ -654,7 +659,7 @@ function AlertSection() {
           Code.Internal,
         );
       }
-      return { ...response, settings: responseSettings };
+      return { settings: responseSettings };
     },
     // Observe fetch completion when the threshold and timestamp stay the same.
     notifyOnChangeProps: "all",
@@ -707,7 +712,20 @@ function AlertForm({
 }) {
   const { billingAccountId, role } = useBillingAccount();
   const queryClient = useQueryClient();
-  const update = useMutation(CreditService.method.updateAlertSettings);
+  const update = useMutation(CreditService.method.updateAlertSettings, {
+    onSuccess: (response) => {
+      const savedSettings = response.settings;
+      if (savedSettings === undefined) return;
+      // The response holds the confirmed threshold. Store it before a failed
+      // follow-up read or a later revisit can keep the threshold from before
+      // the save.
+      queryClient.setQueryData<AlertSettingsData>(queryKey, (previous) =>
+        previous === undefined
+          ? previous
+          : { ...previous, settings: savedSettings },
+      );
+    },
+  });
   const i18n = useI18n();
   const currentI18n = useCurrentI18n(i18n);
   const { t } = i18n;
@@ -752,7 +770,8 @@ function AlertForm({
           billingAccountId,
           settings: { lowBalanceThresholdUsdMicros: checked.value },
         });
-        // Snapshot the latest successful read before starting confirmation.
+        // Snapshot the cache version after the confirmed save before starting
+        // confirmation.
         setSavedThreshold({
           value: saved.settings?.lowBalanceThresholdUsdMicros ?? checked.value,
           readVersion:

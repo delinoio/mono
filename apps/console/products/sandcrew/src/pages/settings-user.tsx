@@ -15,7 +15,11 @@ import {
   NotificationService,
   type PushSubscription,
 } from "@delino/sandcrew-protos/v1/notification_pb";
-import { useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  type QueryKey,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { PasswordInput } from "delino-ui/password-input";
 import {
@@ -26,7 +30,7 @@ import { ShortId, shortIdText } from "delino-ui/short-id";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { invalidateMethods, invalidateServices } from "../api.ts";
+import { allPagesKey, invalidateMethods, invalidateServices } from "../api.ts";
 import { VendorCredentialSection } from "../components/credentials.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -144,6 +148,24 @@ function focusAfterSubscriptionRemoval(
     ) ??
     stable
   )?.focus();
+}
+
+/**
+ * Applies a confirmed registration or removal to the cached subscription rows
+ * without waiting for the list refresh. `setQueryData` marks the query as a
+ * successful fetch and clears a settled refresh failure, so write the rows
+ * directly and keep the query's error and refresh state.
+ */
+function updateCachedPushSubscriptions(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  update: (subscriptions: PushSubscription[]) => PushSubscription[],
+): void {
+  const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+  const current = query?.state.data as PushSubscription[] | undefined;
+  if (query === undefined || current === undefined) return;
+  const next = update(current);
+  if (next !== current) query.setState({ data: next });
 }
 
 enum UserSettingsTab {
@@ -454,6 +476,7 @@ function SessionSecretsSection() {
           />
         )}
         <PasswordInput
+          multiline
           label={t("credentials.value")}
           toggleLabel={t("credentials.showValue")}
           value={value}
@@ -505,15 +528,44 @@ function NotificationsSection({
   );
   const support = pushSupport(env);
   const subscriptions = usePushSubscriptions();
+  const listKey = allPagesKey(
+    NotificationService.method.listPushSubscriptions,
+    {},
+    transport,
+  );
   const refresh = () => invalidateServices(queryClient, NotificationService);
   const register = useMutation(
     NotificationService.method.registerPushSubscription,
-    { onSuccess: refresh },
+    {
+      onSuccess: ({ subscription }) => {
+        if (subscription !== undefined) {
+          updateCachedPushSubscriptions(queryClient, listKey, (list) => {
+            const index = list.findIndex(
+              (item) =>
+                item.pushSubscriptionId === subscription.pushSubscriptionId,
+            );
+            if (index < 0) return [...list, subscription];
+            const next = list.slice();
+            next[index] = subscription;
+            return next;
+          });
+        }
+        return refresh();
+      },
+    },
   );
   const remove = useMutation(
     NotificationService.method.deletePushSubscription,
     {
-      onSuccess: refresh,
+      onSuccess: (_response, { pushSubscriptionId }) => {
+        updateCachedPushSubscriptions(queryClient, listKey, (list) => {
+          const next = list.filter(
+            (item) => item.pushSubscriptionId !== pushSubscriptionId,
+          );
+          return next.length === list.length ? list : next;
+        });
+        return refresh();
+      },
     },
   );
   const [error, setError] = useState<unknown>();

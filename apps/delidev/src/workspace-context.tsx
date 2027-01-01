@@ -85,7 +85,7 @@ function readSavedOrg(): string {
   }
 }
 
-export function productRoleForMember(
+function productRoleForMember(
   org: Organization | undefined,
   product: AccountsProduct,
 ): ProductRole {
