@@ -806,7 +806,9 @@ describe("account management pages", () => {
     });
 
     // Revoke authorized application.
-    fireEvent.click(screen.getByRole("button", { name: "Revoke access" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Revoke access Delino CLI" }),
+    );
     const appDialog = await screen.findByRole("alertdialog");
     fireEvent.click(
       within(appDialog).getByRole("button", { name: "Revoke access" }),
@@ -876,7 +878,7 @@ describe("account management pages", () => {
     fireEvent.click(
       within(screen.getByRole("list", { name: "Active sessions" })).getByRole(
         "button",
-        { name: "Sign out" },
+        { name: "Sign out Safari on iPhone" },
       ),
     );
     dialog = await screen.findByRole("alertdialog");
@@ -887,7 +889,9 @@ describe("account management pages", () => {
       expect(screen.queryByRole("alertdialog")).toBeNull();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Revoke access" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Revoke access Delino CLI" }),
+    );
     dialog = await screen.findByRole("alertdialog");
     expectRemainingAccessCopy(dialog.textContent ?? "");
   });
@@ -964,17 +968,14 @@ describe("account management pages", () => {
     expect(screen.getByText("Apple")).toBeTruthy();
 
     // Disconnect GitHub (Google remains, so allowed).
-    const disconnectButtons = screen.getAllByRole("button", {
-      name: "Disconnect",
-    });
-    fireEvent.click(disconnectButtons[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect GitHub" }));
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
 
     // Now Google is the sole sign-in method, so its Disconnect button becomes disabled.
     await waitFor(() => {
       const remaining = screen.getByRole("button", {
-        name: "Disconnect",
+        name: "Disconnect Google",
       }) as HTMLButtonElement;
       expect(remaining.disabled).toBe(true);
     });

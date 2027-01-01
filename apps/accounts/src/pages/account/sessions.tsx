@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { toast } from "delino-ui/toast";
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useId, useState } from "react";
 import {
   ConfirmDialog,
   Empty,
@@ -110,6 +110,7 @@ function DeviceIcon({
 }
 
 export function SessionsSection() {
+  const rowPrefix = useId();
   const client = useLogtoAccountClient();
   const queryClient = useQueryClient();
   const i18n = useI18n();
@@ -193,7 +194,9 @@ export function SessionsSection() {
                 role="list"
                 aria-label={t("account.sessions.activeList")}
               >
-                {sessions.map((session) => {
+                {sessions.map((session, index) => {
+                  const titleId = `${rowPrefix}-session-${index}-name`;
+                  const actionId = `${rowPrefix}-session-${index}-action`;
                   return (
                     <li key={session.id} className="list-row">
                       <div className="list-row-lead">
@@ -203,7 +206,7 @@ export function SessionsSection() {
                         />
                         <div className="list-main">
                           <div className="list-title-row">
-                            <span className="list-title">
+                            <span className="list-title" id={titleId}>
                               {sessionDeviceLabel(session.device, i18n)}
                             </span>
                             {session.current ? (
@@ -246,6 +249,8 @@ export function SessionsSection() {
                           </span>
                         ) : (
                           <Button
+                            id={actionId}
+                            aria-labelledby={`${actionId} ${titleId}`}
                             variant={ButtonVariant.Secondary}
                             size={ButtonSize.Small}
                             onClick={() => setRevokingSession(session)}
@@ -274,11 +279,15 @@ export function SessionsSection() {
                 role="list"
                 aria-label={t("account.sessions.appsList")}
               >
-                {authorizedApps.map((app) => {
+                {authorizedApps.map((app, index) => {
+                  const titleId = `${rowPrefix}-app-${index}-name`;
+                  const actionId = `${rowPrefix}-app-${index}-action`;
                   return (
                     <li key={app.id} className="list-row">
                       <div className="list-main">
-                        <span className="list-title">{app.name}</span>
+                        <span className="list-title" id={titleId}>
+                          {app.name}
+                        </span>
                         <MetaLine
                           parts={[
                             app.scopes,
@@ -299,6 +308,8 @@ export function SessionsSection() {
                       </div>
                       <div className="list-actions">
                         <Button
+                          id={actionId}
+                          aria-labelledby={`${actionId} ${titleId}`}
                           variant={ButtonVariant.Secondary}
                           size={ButtonSize.Small}
                           onClick={() => setRevokingApp(app)}
