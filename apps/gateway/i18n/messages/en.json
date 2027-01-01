@@ -288,6 +288,7 @@
   "providerKeys.filterProviderKeys": "Filter provider keys",
   "providerKeys.filterProviderKeysPlaceholder": "Filter provider keys…",
   "providerKeys.filterByProvider": "Filter by provider",
+  "providerKeys.providerOption": "Provider: {provider}",
   "providerKeys.credentials.one": "{count} credential",
   "providerKeys.credentials.other": "{count} credentials",
   "providerKeys.providerKeysTable": "Provider keys table",

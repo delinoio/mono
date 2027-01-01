@@ -287,6 +287,7 @@
   "providerKeys.filterProviderKeys": "Filtrer les clés de fournisseur",
   "providerKeys.filterProviderKeysPlaceholder": "Filtrer les clés de fournisseur…",
   "providerKeys.filterByProvider": "Filtrer par fournisseur",
+  "providerKeys.providerOption": "Fournisseur : {provider}",
   "providerKeys.credentials.one": "Identifiants : {count}",
   "providerKeys.credentials.other": "Identifiants : {count}",
   "providerKeys.providerKeysTable": "Tableau des clés de fournisseur",

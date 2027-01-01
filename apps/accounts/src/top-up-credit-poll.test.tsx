@@ -270,4 +270,37 @@ describe("balance refresh after an accepted manual top-up", () => {
       [],
     );
   });
+
+  test("switching billing sections does not restart the interval for an accepted top-up", async () => {
+    const api = await renderOverview();
+    const dialog = await openTopUp();
+    await submit(dialog);
+    const nav = screen.getByRole("navigation", {
+      name: "Billing account sections",
+    });
+
+    await act(async () => {
+      fireEvent.click(within(nav).getByRole("link", { name: "Settings" }));
+    });
+    await advance(SETTLE_MS);
+    await advance(SETTLE_MS);
+    expect(screen.queryByRole("region", { name: "Balance" })).toBeNull();
+    api.calls.length = 0;
+    await advance(TOP_UP_CREDIT_POLL_MS * 3);
+    expect(api.calls.filter((call) => call.method === "GetBalance")).toEqual(
+      [],
+    );
+
+    await act(async () => {
+      fireEvent.click(within(nav).getByRole("link", { name: "Overview" }));
+    });
+    await advance(SETTLE_MS);
+    await advance(SETTLE_MS);
+    expect(screen.getByRole("region", { name: "Balance" })).toBeTruthy();
+    api.calls.length = 0;
+    await advance(TOP_UP_CREDIT_POLL_MS * 3);
+    expect(api.calls.filter((call) => call.method === "GetBalance")).toEqual(
+      [],
+    );
+  });
 });

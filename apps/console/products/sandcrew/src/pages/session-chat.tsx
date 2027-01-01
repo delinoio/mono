@@ -1355,11 +1355,13 @@ function SessionOptionsDialog({
     return runSessionAction(action).catch(() => {});
   };
   // The mutations live as long as the page, so closing the dialog drops the
-  // feedback and a reopened dialog starts clean.
+  // feedback and a reopened dialog starts clean. Keep an in-flight change:
+  // resetting it would drop the pending state that keeps the controls
+  // disabled and let a reopened dialog send a second change.
   const handleOpenChange = (next: boolean) => {
     if (!next) {
-      setMode.reset();
-      setOption.reset();
+      if (!setMode.isPending) setMode.reset();
+      if (!setOption.isPending) setOption.reset();
     }
     onOpenChange(next);
   };

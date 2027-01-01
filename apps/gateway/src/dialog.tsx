@@ -165,6 +165,43 @@ function focusInvalidField(form: HTMLFormElement, error: unknown) {
   if (target instanceof HTMLElement) target.focus();
 }
 
+const focusableSelector =
+  "button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex='-1'])";
+
+function usableControls(root: HTMLElement): HTMLElement[] {
+  return Array.from(
+    root.querySelectorAll<HTMLElement>(focusableSelector),
+  ).filter(
+    (control) =>
+      control.tabIndex >= 0 &&
+      control.getAttribute("aria-hidden") !== "true" &&
+      control.closest("[inert], [hidden]") === null,
+  );
+}
+
+/**
+ * The last usable control before `reference` in DOM order, so the next Tab
+ * reaches `reference` again when it is usable.
+ */
+function lastUsableControlBefore(
+  root: HTMLElement,
+  reference: HTMLElement | null,
+): HTMLElement | null {
+  const controls = usableControls(root);
+  if (controls.length === 0) return null;
+  if (reference) {
+    const before = controls.filter(
+      (control) =>
+        control !== reference &&
+        (control.compareDocumentPosition(reference) &
+          Node.DOCUMENT_POSITION_FOLLOWING) !==
+          0,
+    );
+    if (before.length > 0) return before[before.length - 1] ?? null;
+  }
+  return controls[0] ?? null;
+}
+
 function Input({
   field: [key, label, kind = "text", preset, max],
   initial,
@@ -675,6 +712,8 @@ export function OperationDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const active = useRef<PendingOperation | null>(null);
   const noticeAlert = useRef<HTMLParagraphElement>(null);
+  const pendingStatus = useRef<HTMLParagraphElement>(null);
+  const restoreFocus = useRef<{ control: HTMLElement | null } | null>(null);
   const [notice, setNotice] = useState<string | ManagementError>("");
   const [selectedScopeParent, setSelectedScopeParent] = useState("");
   const [pendingOperation, setPendingOperation] =
@@ -807,6 +846,33 @@ export function OperationDialog({
     target.scrollIntoView?.({ block: "nearest" });
   }, [aliasDialog, notice, pendingOperation]);
 
+  // Disabling the focused submit button during a request drops focus to the
+  // document body in a browser. Keep focus on the pending status instead, then
+  // after a failure return it to the last usable control before the submit
+  // button so the next Tab reaches the submit button again.
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    if (!node?.open) return;
+    const activeElement = document.activeElement;
+    const activeUsable =
+      activeElement instanceof HTMLElement &&
+      activeElement.isConnected &&
+      activeElement !== document.body &&
+      node.contains(activeElement) &&
+      !activeElement.matches(":disabled");
+    if (pending) {
+      if (activeUsable) return;
+      pendingStatus.current?.focus({ preventScroll: true });
+      return;
+    }
+    const restore = restoreFocus.current;
+    if (!restore) return;
+    restoreFocus.current = null;
+    if (activeUsable) return;
+    const target = lastUsableControlBefore(node, restore.control) ?? node;
+    target.focus({ preventScroll: true });
+  }, [pending]);
+
   // Only **Edit** of a catalog model prefills model.set.
   const editsModel =
     "action" in view && view.action === "model.set" && Boolean(view.initial);
@@ -816,11 +882,21 @@ export function OperationDialog({
     const controller = new AbortController();
     const request = { controller, blocksDismissal: canCommit(method, params) };
     active.current = request;
+    const focused = document.activeElement;
+    restoreFocus.current = {
+      control:
+        focused instanceof HTMLElement &&
+        dialog.current?.contains(focused) &&
+        !focused.matches(":disabled")
+          ? focused
+          : null,
+    };
     setPendingOperation(request);
     setNotice("");
     try {
       const result = await execute(session, method, params, controller.signal);
       if (controller.signal.aborted) return;
+      restoreFocus.current = null;
       if (method === "session.revoke" && params.ID === session.ID)
         return onReset();
       if ("action" in view) view.onSuccess?.(params);
@@ -927,7 +1003,12 @@ export function OperationDialog({
   ) : null;
 
   const statusFeedback = pending ? (
-    <p className="notice notice-info" role="status">
+    <p
+      ref={pendingStatus}
+      className="notice notice-info"
+      role="status"
+      tabIndex={-1}
+    >
       {t("dialog.waitingForAResponse")}
     </p>
   ) : inactiveNotice || scopeParentUnavailableNotice || notice ? (
