@@ -45,6 +45,20 @@ import { shouldAutoFocus } from "../viewport.ts";
 /** The longest session label. */
 export const LABEL_LIMIT = 100;
 
+/**
+ * Whether the form takes the keyboard focus when it mounts. A runner-profile
+ * refresh can mount the form while the user holds focus in another control,
+ * such as an open organization switcher menu, and must not move the keyboard
+ * away from it. The page heading from an in-console navigation yields, so the
+ * first message still takes the focus on that visit.
+ */
+function shouldFocusFirstMessage(): boolean {
+  if (!shouldAutoFocus()) return false;
+  const active = document.activeElement;
+  if (active === null || active === document.body) return true;
+  return active.isConnected && active.matches("main h1");
+}
+
 /** Route `SESSION_NEW`: the new-session form. */
 export function SessionNewPage() {
   const { organizationId, userId } = useOrg();
@@ -346,7 +360,7 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                   error={
                     errors.message === undefined ? undefined : t(errors.message)
                   }
-                  autoFocus={shouldAutoFocus()}
+                  autoFocus={shouldFocusFirstMessage()}
                   autoResize
                   rows={4}
                 />
