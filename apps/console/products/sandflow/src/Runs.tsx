@@ -250,6 +250,9 @@ interface StartAttempt {
   error?: Error;
 }
 
+type TriggerChoice =
+  { kind: "manual" } | { kind: "event"; eventName: string } | null;
+
 // Switching workflows remounts the runs view. Keep the unresolved start
 // request per query client and workflow so returning to the workflow reuses
 // its request ID, shows its failure and blocks another start while pending.
@@ -305,15 +308,27 @@ function Start({
   const pending = start.isPending || sharedPending;
   // Keep the event name that the owner chose, not only the choice. The
   // workflow can change while this form stays mounted, and a choice must not
-  // move to another trigger. A changed or removed event resets to Manual.
-  const [chosen, setChosen] = useState<string>();
-  if (chosen !== undefined && chosen !== eventName) setChosen(undefined);
-  const event = chosen !== undefined;
+  // move to another trigger. When the chosen event changes or disappears,
+  // require an explicit new choice before starting the kept input.
+  const [choice, setChoice] = useState<TriggerChoice>({ kind: "manual" });
+  const staleEvent = choice?.kind === "event" && choice.eventName !== eventName;
+  if (staleEvent) setChoice(null);
+  const currentChoice = staleEvent ? null : choice;
+  const event = currentChoice?.kind === "event";
+  const name = event ? eventName : "";
   const [input, setInput] = useState("{}");
   const inputErrorId = useId();
   const tooLarge = exceedsJsonLimit(input);
   const valid = !tooLarge && isJson(input);
   const attempt = startAttempts.get(client)?.get(workflowId);
+  // A failed delivery belongs to its trigger. Choosing another trigger does
+  // not show the earlier failure as that new start's failure.
+  const failure =
+    currentChoice === null
+      ? attempt?.error
+      : attempt?.eventName === name
+        ? (attempt?.error ?? start.error)
+        : undefined;
   return (
     <form
       className="stack compact start-form"
@@ -322,10 +337,10 @@ function Start({
         if (
           pending ||
           client.isMutating({ mutationKey: startKey, exact: true }) > 0 ||
-          !valid
+          !valid ||
+          currentChoice === null
         )
           return;
-        const name = event ? eventName : "";
         const attempts = startAttemptsOf(client);
         // A response lost after commit must resolve to the original run.
         // Rotate only after acknowledgement or a change to the submitted
@@ -358,20 +373,28 @@ function Start({
       }}
     >
       <div className="row start">
-        {eventName && (
+        {(eventName || currentChoice === null) && (
           <label>
             {t("triggers")}
             <select
               disabled={pending}
-              value={event ? "event" : "manual"}
-              onChange={(e) =>
-                setChosen(e.target.value === "event" ? eventName : undefined)
-              }
+              value={currentChoice === null ? "" : event ? "event" : "manual"}
+              onChange={(e) => {
+                if (e.target.value === "manual") setChoice({ kind: "manual" });
+                else if (e.target.value === "event" && eventName)
+                  setChoice({ kind: "event", eventName });
+                else setChoice(null);
+              }}
             >
+              {currentChoice === null && (
+                <option value="">{t("select")}</option>
+              )}
               <option value="manual">{t("manual")}</option>
-              <option value="event">
-                {t("eventOption", { name: eventName })}
-              </option>
+              {eventName && (
+                <option value="event">
+                  {t("eventOption", { name: eventName })}
+                </option>
+              )}
             </select>
           </label>
         )}
@@ -386,7 +409,10 @@ function Start({
             aria-describedby={!valid ? inputErrorId : undefined}
           />
         </label>
-        <Button type="submit" disabled={pending || !valid}>
+        <Button
+          type="submit"
+          disabled={pending || !valid || currentChoice === null}
+        >
           {t("start")}
         </Button>
       </div>
@@ -395,7 +421,7 @@ function Start({
           {t(tooLarge ? "inputTooLarge" : "invalidJson")}
         </small>
       )}
-      <Problem error={attempt?.error ?? start.error} />
+      <Problem error={failure ?? null} />
     </form>
   );
 }
