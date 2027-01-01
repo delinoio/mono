@@ -259,6 +259,18 @@ h2 {
   margin-bottom: var(--app-gap);
 }
 
+/* The session metadata header carries the localized end reason in its action
+   slot. Bound the badge to the header and wrap its text so it stays readable
+   without widening the page at 320 px. */
+.page-header .dui-page-actions > .dui-badge {
+  flex-shrink: 0;
+  max-inline-size: 100%;
+  padding-block: 4px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .page-header-text {
   min-width: 0;
 }
@@ -389,8 +401,10 @@ h2 {
 }
 
 /* The session state badge carries the localized end reason. Bound it to the
-   row and let it wrap so a long reason stays readable instead of clipping. */
+   row and let it wrap so a long reason stays readable instead of clipping.
+   Keep its size so a long label in the same row does not break a short badge. */
 .list-row > .dui-badge {
+  flex-shrink: 0;
   max-inline-size: 100%;
   padding-block: 4px;
   line-height: 1.25;

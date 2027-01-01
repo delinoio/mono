@@ -23,7 +23,11 @@ import {
   RunnerState,
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
-import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
+import {
+  DevSessionSchema,
+  DevSessionService,
+  ListDevSessionsResponseSchema,
+} from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import {
   afterEach,
@@ -79,6 +83,7 @@ afterEach(async () => {
   await queryClient?.cancelQueries();
   queryClient?.clear();
   queryClient = undefined;
+  rs.useRealTimers();
 });
 
 /** A mock with one session of the caller and one of another member. */
@@ -137,6 +142,39 @@ function pauseMock(
           },
         ],
       },
+    ],
+  });
+}
+
+/** A Dev Sessions list page with the caller's session and another session. */
+function devSessionPage(ownState: RequestState, otherState: RequestState) {
+  const common = {
+    organizationId,
+    runnerProfileId: MOCK_IDS.devProfile,
+    runnerProfileName: "dev-profile",
+    guestOs: GuestOs.LINUX,
+    deviceState: DeviceState.ONLINE,
+    queuedAt: at,
+    startedAt: at,
+  };
+  return create(ListDevSessionsResponseSchema, {
+    devSessions: [
+      create(DevSessionSchema, {
+        ...common,
+        devSessionId: OWN,
+        ownerUserId: MOCK_USER,
+        label: "own session",
+        state: ownState,
+        pausedAt: ownState === RequestState.RUNNING ? undefined : at,
+      }),
+      create(DevSessionSchema, {
+        ...common,
+        devSessionId: OTHER,
+        ownerUserId: "another-member",
+        label: "other session",
+        state: otherState,
+        pausedAt: otherState === RequestState.RUNNING ? undefined : at,
+      }),
     ],
   });
 }
@@ -405,6 +443,112 @@ describe("dev session pause and resume", () => {
     );
     expect(calls).toBe(1);
   });
+
+  test.each([
+    {
+      action: "Pause",
+      actionMethod: "PauseDevSession",
+      before: RequestState.RUNNING,
+      otherBefore: RequestState.PAUSING,
+      otherAfter: RequestState.PAUSED,
+      completed: RequestState.PAUSED,
+      completedText: "Paused",
+      completedTime: /^Paused: /,
+      nextAction: "Resume",
+      previousAction: "Pause",
+      intermediateText: "Pausing",
+    },
+    {
+      action: "Resume",
+      actionMethod: "ResumeDevSession",
+      before: RequestState.PAUSED,
+      otherBefore: RequestState.RESUMING,
+      otherAfter: RequestState.RUNNING,
+      completed: RequestState.RUNNING,
+      completedText: "Running",
+      completedTime: undefined,
+      nextAction: "Pause",
+      previousAction: "Resume",
+      intermediateText: "Waiting to resume",
+    },
+  ])(
+    "keeps a completed $action after its late response and a failed list refresh",
+    async ({
+      action,
+      actionMethod,
+      before,
+      otherBefore,
+      otherAfter,
+      completed,
+      completedText,
+      completedTime,
+      nextAction,
+      previousAction,
+      intermediateText,
+    }) => {
+      rs.useFakeTimers({
+        toFake: ["Date", "setInterval", "clearInterval"],
+        shouldAdvanceTime: true,
+      });
+      const mock = pauseMock(before);
+      let releaseAction!: () => void;
+      const actionGate = new Promise<void>((resolve) => {
+        releaseAction = resolve;
+      });
+      let listCalls = 0;
+      const listRouter = createRouterTransport((routes) => {
+        routes.service(DevSessionService, {
+          listDevSessions() {
+            listCalls++;
+            if (listCalls === 1) return devSessionPage(before, otherBefore);
+            if (listCalls === 2) return devSessionPage(completed, otherAfter);
+            throw new ConnectError("List refresh failed.", Code.Internal);
+          },
+        });
+      });
+      const transport: Transport = {
+        ...mock,
+        unary(method, ...args) {
+          if (method.name === DevSessionService.method.listDevSessions.name) {
+            return listRouter.unary(method, ...args);
+          }
+          if (method.name === actionMethod) {
+            return actionGate.then(() => mock.unary(method, ...args));
+          }
+          return mock.unary(method, ...args);
+        },
+      };
+      await renderSessions(transport);
+      expect(listCalls).toBe(1);
+
+      await click(row(/own session/).getByRole("button", { name: action }));
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(5_000);
+      });
+      await waitFor(() => expect(listCalls).toBe(2));
+      await waitFor(() =>
+        expect(row(/own session/).getByText(completedText)).toBeTruthy(),
+      );
+
+      await act(async () => {
+        releaseAction();
+      });
+      await screen.findByRole("button", { name: "Try again" });
+      expect(listCalls).toBe(3);
+
+      const own = row(/own session/);
+      expect(own.getByText(completedText)).toBeTruthy();
+      if (completedTime !== undefined) {
+        expect(own.getByText(completedTime)).toBeTruthy();
+      }
+      const next = own.getByRole("button", {
+        name: nextAction,
+      }) as HTMLButtonElement;
+      expect(next.disabled).toBe(false);
+      expect(own.queryByText(intermediateText)).toBeNull();
+      expect(own.queryByRole("button", { name: previousAction })).toBeNull();
+    },
+  );
 
   test("shows the state after a pause on a Requests read that started earlier", async () => {
     const mock = pauseMock(RequestState.RUNNING);

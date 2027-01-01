@@ -873,6 +873,22 @@ export function createFakeApi({
       expireTime: timestampFromMs(nowMs + INVITATION_LIFETIME_MS),
     };
   };
+  // Like the production service, a member change revokes the unexpired pending
+  // invitations of a member who can no longer manage them.
+  const revokeInviterInvitations = (
+    account: FakeAccount,
+    inviterUserId: string,
+  ) => {
+    const now = timestampFromMs(api.now());
+    for (const invitation of account.invitations) {
+      if (
+        invitation.inviterUserId === inviterUserId &&
+        isPendingInvitation(invitation, now)
+      ) {
+        invitation.state = InvitationState.REVOKED;
+      }
+    }
+  };
   api.addInvitationToken = (token, accountId, role, email) => {
     const account = api.accounts.get(accountId)!;
     const invitation = createInvitationRow(accountId, email, role, OWNER);
@@ -1303,7 +1319,13 @@ export function createFakeApi({
             Code.FailedPrecondition,
           );
         }
+        if (target.role === role) {
+          return { member: target };
+        }
         target.role = role;
+        if (role !== BillingAccountRole.ADMIN) {
+          revokeInviterInvitations(account, target.userId);
+        }
         return { member: target };
       },
       async removeMember(req) {
@@ -1326,6 +1348,7 @@ export function createFakeApi({
         account.members = account.members.filter(
           (m) => m.userId !== req.userId,
         );
+        revokeInviterInvitations(account, req.userId);
         return {};
       },
       async transferOwnership(req) {
