@@ -36,6 +36,9 @@ type supervisedHelper struct {
 	done    chan struct{}
 	elapsed atomic.Int64
 	err     atomic.Value
+	// waitState is the supervisor's Wait result for the original helper
+	// child. The supervisor writes it before done closes.
+	waitState *os.ProcessState
 }
 
 func startSupervisedHelper(t *testing.T, cleanup guestCleanup) *supervisedHelper {
@@ -64,7 +67,8 @@ func startSupervisedCommand(t *testing.T, args []string, cleanup guestCleanup) *
 	go func() {
 		defer close(s.done)
 		start := time.Now()
-		err := superviseGuest(args, controlRead, replyWrite, cleanup)
+		state, err := superviseGuest(args, controlRead, replyWrite, cleanup)
+		s.waitState = state
 		s.elapsed.Store(int64(time.Since(start)))
 		if err != nil {
 			s.err.Store(err)
@@ -104,12 +108,81 @@ func (s *supervisedHelper) closeAndWait(t *testing.T, limit time.Duration) time.
 	return time.Since(start)
 }
 
-func (s *supervisedHelper) requireHelperGone(t *testing.T) {
+// helperWaitError checks the supervisor's Wait result for the original helper
+// child. The supervisor kills the helper with SIGKILL during cleanup, so the
+// result must report that signal. After the Wait the helper PID no longer
+// identifies the child, so the fixture never probes or signals it again.
+func (s *supervisedHelper) helperWaitError() error {
+	if s.waitState == nil {
+		return errors.New("the supervisor returned no helper wait result")
+	}
+	status, ok := s.waitState.Sys().(syscall.WaitStatus)
+	if !ok {
+		return fmt.Errorf("helper wait result has status %T; want syscall.WaitStatus", s.waitState.Sys())
+	}
+	if !status.Signaled() || status.Signal() != syscall.SIGKILL {
+		return fmt.Errorf("helper wait result = %v; want signal %v", s.waitState, syscall.SIGKILL)
+	}
+	return nil
+}
+
+// requireHelperKilled asserts the supervisor's Wait result for the original
+// helper child. It performs no process action based on the numeric PID.
+func (s *supervisedHelper) requireHelperKilled(t *testing.T) {
 	t.Helper()
-	// The supervisor reaped the helper, so its PID no longer exists.
-	if err := syscall.Kill(s.helperPID, 0); !errors.Is(err, syscall.ESRCH) {
-		_ = syscall.Kill(s.helperPID, syscall.SIGKILL)
-		t.Fatalf("helper %d survived the supervisor cleanup: kill(0) = %v", s.helperPID, err)
+	if err := s.helperWaitError(); err != nil {
+		t.Fatalf("helper %d: %v", s.helperPID, err)
+	}
+}
+
+// TestHelperWaitErrorRejectsUnexpectedWaitResults checks the fixture assertion
+// with synthetic wait data: a missing result and processes that exited or
+// ended by another signal must fail, while the supervisor's SIGKILL passes.
+func TestHelperWaitErrorRejectsUnexpectedWaitResults(t *testing.T) {
+	t.Parallel()
+	signalState := func(sig syscall.Signal) *os.ProcessState {
+		cmd := exec.Command("sleep", "60")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		})
+		if err := cmd.Process.Signal(sig); err != nil {
+			t.Fatal(err)
+		}
+		_ = cmd.Wait()
+		if cmd.ProcessState == nil {
+			t.Fatal("helper process has no wait state")
+		}
+		return cmd.ProcessState
+	}
+	exited := exec.Command("true")
+	if err := exited.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if exited.ProcessState == nil {
+		t.Fatal("exited process has no wait state")
+	}
+	for _, tc := range []struct {
+		name    string
+		state   *os.ProcessState
+		wantErr bool
+	}{
+		{"missing wait result", nil, true},
+		{"helper exited normally", exited.ProcessState, true},
+		{"helper ended by another signal", signalState(syscall.SIGTERM), true},
+		{"helper killed by supervisor", signalState(syscall.SIGKILL), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := &supervisedHelper{waitState: tc.state}
+			err := s.helperWaitError()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("helperWaitError() = %v; want error = %v", err, tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -164,7 +237,7 @@ func TestSuperviseGuestKillsHelperWhenCleanupStepFails(t *testing.T) {
 			if elapsed < tc.minElapsed-50*time.Millisecond {
 				t.Fatalf("cleanup ended after %v; want at least the %v budget for a step that never succeeds", elapsed, tc.minElapsed)
 			}
-			s.requireHelperGone(t)
+			s.requireHelperKilled(t)
 		})
 	}
 }
@@ -218,7 +291,7 @@ func TestSuperviseGuestKillsWorkerGroupWithUnreadableMember(t *testing.T) {
 	}
 
 	s.closeAndWait(t, budget+supervisorReapMargin)
-	s.requireHelperGone(t)
+	s.requireHelperKilled(t)
 	for name, exited := range map[string]chan struct{}{"readable": readableExited, "unreadable": unreadableExited} {
 		select {
 		case <-exited:
@@ -255,7 +328,7 @@ func TestSuperviseGuestSharesOneBudgetAcrossCleanupSteps(t *testing.T) {
 	if limit := budget + 500*time.Millisecond; elapsed > limit {
 		t.Fatalf("cleanup took %v; want at most the shared %v budget plus one probe", elapsed, budget)
 	}
-	s.requireHelperGone(t)
+	s.requireHelperKilled(t)
 }
 
 // TestReapGraceCoversSupervisorCleanup checks that the agent's reaper does not
@@ -295,7 +368,7 @@ func TestReapGraceCoversSupervisorCleanup(t *testing.T) {
 	if killed.Load() {
 		t.Fatal("the reaper killed the supervisor during its bounded cleanup")
 	}
-	s.requireHelperGone(t)
+	s.requireHelperKilled(t)
 }
 
 // workerHelperArg re-executes the test binary as a controlled guest helper
@@ -484,7 +557,7 @@ func TestSuperviseGuestKillsWorkersWhenHelperEnds(t *testing.T) {
 			case <-time.After(supervisorCleanupBudget + supervisorReapMargin):
 				t.Fatal("the supervisor did not exit within its cleanup budget")
 			}
-			s.requireHelperGone(t)
+			s.requireHelperKilled(t)
 			requireFixtureStopped(t, "exec", workers.Exec, duration)
 			requireFixtureStopped(t, "helper-group", workers.Member, duration)
 			requireFixtureStopped(t, "reparented", workers.Reparented, duration)
@@ -520,7 +593,7 @@ func TestSuperviseGuestBoundsCleanupAfterHelperExit(t *testing.T) {
 	case <-time.After(budget + supervisorReapMargin):
 		t.Fatal("the supervisor did not exit within its cleanup budget")
 	}
-	s.requireHelperGone(t)
+	s.requireHelperKilled(t)
 	requireFixtureStopped(t, "helper-group", workers.Member, duration)
 }
 
@@ -580,7 +653,7 @@ func TestSuperviseGuestKillsSessionWhenBudgetEnds(t *testing.T) { //nolint:paral
 
 			s.closeAndWait(t, supervisorReapGrace)
 
-			s.requireHelperGone(t)
+			s.requireHelperKilled(t)
 			requireFixtureStopped(t, "exec", workers.Exec, duration)
 			requireFixtureStopped(t, "helper-group", workers.Member, duration)
 			requireFixtureStopped(t, "reparented", workers.Reparented, duration)
