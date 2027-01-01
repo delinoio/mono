@@ -5769,6 +5769,49 @@ test("suppresses autoFocus on compact or coarse-pointer viewports in Editor and 
   expect(document.activeElement).not.toBe(markdownInput);
 });
 
+test("keeps the focused memory search visible when the loaded editor appears on a compact screen", async () => {
+  stubMatchMedia((query) => query.includes("max-width: 760px"));
+  const scrolled: { target: Element; options?: ScrollIntoViewOptions }[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (
+    options?: ScrollIntoViewOptions,
+  ) {
+    scrolled.push({ target: this, options });
+  };
+  let release: (() => void) | undefined;
+  let requested = false;
+  try {
+    mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+      listMemory: async () => {
+        requested = true;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return { memories: [{ revision: 1, markdown: "Loaded notes" }] };
+      },
+    });
+    const search = screen.getByLabelText(messages.search) as HTMLInputElement;
+    expect(screen.queryByLabelText("Markdown")).toBeNull();
+    await waitFor(() => expect(requested).toBe(true));
+    search.focus();
+    fireEvent.change(search, { target: { value: "first" } });
+    expect(document.activeElement).toBe(search);
+    expect(scrolled).toEqual([]);
+
+    await act(async () => release?.());
+
+    expect(await screen.findByLabelText("Markdown")).toBeTruthy();
+    expect(document.activeElement).toBe(search);
+    expect(search.value).toBe("first");
+    expect(scrolled).toContainEqual({
+      target: search,
+      options: { block: "nearest" },
+    });
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});
+
 test("associates run and memory validation messages with their invalid fields", async () => {
   const searches: string[] = [];
   mount(<Workflows organizationId="studio" />, {
