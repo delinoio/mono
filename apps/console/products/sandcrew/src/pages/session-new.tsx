@@ -12,7 +12,7 @@ import { Checkbox } from "delino-ui/checkbox";
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import { Textarea } from "delino-ui/textarea";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { MAX_CHOICE_ID_CHARACTERS, validChoiceId } from "../agent-choice-id.ts";
 import { agentChoiceLabels, agentOptionLabel } from "../agent-choice-labels.ts";
 import { invalidateServices } from "../api.ts";
@@ -46,11 +46,12 @@ import { shouldAutoFocus } from "../viewport.ts";
 export const LABEL_LIMIT = 100;
 
 /**
- * Whether the form takes the keyboard focus when it mounts. A runner-profile
- * refresh can mount the form while the user holds focus in another control,
- * such as an open organization switcher menu, and must not move the keyboard
- * away from it. The page heading from an in-console navigation yields, so the
- * first message still takes the focus on that visit.
+ * Whether the first-message field takes focus after the form opens. This runs
+ * after the shell's layout effect has moved focus to the page heading for an
+ * in-console navigation, so a cached navigation yields the heading and gets
+ * the field focus. A runner-profile refresh can open the form while the user
+ * holds focus in another control, such as an open organization switcher menu,
+ * and must not move the keyboard away from it.
  */
 function shouldFocusFirstMessage(): boolean {
   if (!shouldAutoFocus()) return false;
@@ -97,6 +98,7 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     label?: MessageKey;
   }>({});
   const [validationAttempt, setValidationAttempt] = useState(0);
+  const firstMessageRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (validationAttempt === 0) return;
     const firstInvalid = document.querySelector<HTMLElement>(
@@ -132,6 +134,16 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     explicitProfileId === undefined
       ? selectable[0]
       : selectable.find((p) => p.runnerProfileId === explicitProfileId);
+  const formOpen = selectable.length > 0;
+  // Focus after the shell's layout effect moves focus to the page heading for
+  // an in-console navigation. With cached profiles the form mounts in that
+  // same commit, so focusing during commit would still see the activated
+  // sidebar link. A background profile refresh leaves the user's focus in an
+  // open menu or another control, and the predicate keeps it there.
+  useEffect(() => {
+    if (!formOpen || !shouldFocusFirstMessage()) return;
+    firstMessageRef.current?.focus();
+  }, [formOpen]);
   const listedCredentials = credentials.data ?? [];
   const personal = credentialFor(
     listedCredentials,
@@ -337,7 +349,7 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
         organizationScoped
       >
         {() =>
-          selectable.length === 0 ? (
+          !formOpen ? (
             <NoProfileNotice
               canManage={canManageOrganization(role)}
               organizationId={organizationId}
@@ -350,6 +362,7 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
             >
               <section className="section form-card">
                 <Textarea
+                  ref={firstMessageRef}
                   label={t("newSession.firstMessage")}
                   description={t("newSession.firstMessageHelp")}
                   value={message}
@@ -360,7 +373,6 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                   error={
                     errors.message === undefined ? undefined : t(errors.message)
                   }
-                  autoFocus={shouldFocusFirstMessage()}
                   autoResize
                   rows={4}
                 />
