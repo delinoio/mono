@@ -96,6 +96,27 @@ const keyActions: { action: Action; requiresActivePrimary?: boolean }[] = [
   { action: "key.revoke" },
 ];
 
+function requiresActivePrimary(action: Action) {
+  return keyActions.some(
+    (entry) => entry.action === action && entry.requiresActivePrimary,
+  );
+}
+
+/** A key action stays available only while its own primary key is active. */
+function isActivePrimaryKey(
+  key: Values | undefined,
+  byId: ReadonlyMap<string, Values>,
+  now: number,
+) {
+  return Boolean(
+    key &&
+    !key.ParentID &&
+    virtualKeyStatus(key, byId, now) === VirtualKeyStatus.Active,
+  );
+}
+
+const noVirtualKeys: readonly Values[] = [];
+
 const confirmLabels = {
   "config.apply": "dialog.applyRevision",
   "config.rollback": "dialog.rollBack",
@@ -463,10 +484,7 @@ function RowInspector({
       ) ?? dialog.querySelector<HTMLElement>("button");
     target?.focus();
   });
-  const activePrimary =
-    key &&
-    !key.ParentID &&
-    virtualKeyStatus(key, byId, keyTime) === VirtualKeyStatus.Active;
+  const activePrimary = isActivePrimaryKey(key, byId, keyTime);
   const inspected = key ?? row;
   const safe = redactValue(inspected);
   const scalars = Object.entries(safe).filter(
@@ -661,6 +679,26 @@ export function OperationDialog({
     useState<PendingOperation | null>(null);
   const pending = pendingOperation !== null;
   const confirmation = "result" in view && view.confirmation;
+  // Row-scoped key forms keep the target key ID fixed, so the lifecycle
+  // check and the submitted request always refer to the same key.
+  const targetKeyId =
+    "action" in view && requiresActivePrimary(view.action)
+      ? String(view.initial?.KeyID ?? view.initial?.["Key?"] ?? "")
+      : "";
+  const targetKeys = targetKeyId
+    ? (virtualKeys ?? noVirtualKeys)
+    : noVirtualKeys;
+  const targetByID = virtualKeysById(targetKeys);
+  const keyTime = useVirtualKeyClock(targetKeys);
+  const targetKey = targetKeyId ? targetByID.get(targetKeyId) : undefined;
+  const targetStatus = targetKey
+    ? virtualKeyStatus(targetKey, targetByID, keyTime)
+    : undefined;
+  // The row removes these actions when its primary key becomes inactive, so an
+  // already open form must stop offering the same operation.
+  const inactivePrimary =
+    targetKey !== undefined &&
+    !isActivePrimaryKey(targetKey, targetByID, keyTime);
   const scopeParentField =
     "action" in view
       ? view.action === "team.create"
@@ -771,7 +809,7 @@ export function OperationDialog({
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || !("action" in view)) return;
+    if (pending || inactivePrimary || !("action" in view)) return;
     const op = operationFor(view.action);
     const formElement = event.currentTarget;
     try {
@@ -811,14 +849,36 @@ export function OperationDialog({
     }
   }
 
+  const inactiveNotice =
+    inactivePrimary && "action" in view ? (
+      <p className="notice notice-warning" role="alert">
+        {t("dialog.keyActionUnavailable", {
+          status:
+            targetStatus === VirtualKeyStatus.Expired
+              ? t("keys.expired")
+              : targetStatus === VirtualKeyStatus.Revoked
+                ? t("common.revoked")
+                : targetStatus === VirtualKeyStatus.ParentUnavailable
+                  ? t("keys.parentUnavailable")
+                  : t("dialog.unavailable"),
+          action: t(operations[view.action].title),
+        })}
+      </p>
+    ) : null;
+
   const statusFeedback = pending ? (
     <p className="notice notice-info" role="status">
       {t("dialog.waitingForAResponse")}
     </p>
-  ) : notice ? (
-    <p className="notice" role="alert">
-      {typeof notice === "string" ? notice : notice.message}
-    </p>
+  ) : inactiveNotice || notice ? (
+    <>
+      {inactiveNotice}
+      {notice && (
+        <p className="notice" role="alert">
+          {typeof notice === "string" ? notice : notice.message}
+        </p>
+      )}
+    </>
   ) : null;
 
   return (
@@ -957,6 +1017,7 @@ export function OperationDialog({
                     (editsModel && modelIdentity.includes(field[0])) ||
                     (view.action === "provider.delete" &&
                       field[0] === "Name") ||
+                    (field[0] === "KeyID" && Boolean(targetKeyId)) ||
                     view.locked?.includes(field[0])
                   }
                   pending={pending}
@@ -976,7 +1037,7 @@ export function OperationDialog({
                   className={
                     destructiveMethods.has(view.action) ? "danger" : "primary"
                   }
-                  disabled={pending}
+                  disabled={pending || inactivePrimary}
                 >
                   {t(operations[view.action].title)}
                 </button>

@@ -1068,6 +1068,7 @@
   "dialog.unavailable": "unavailable",
   "dialog.routeProvider": "Provider",
   "dialog.routePool": "Pool",
+  "dialog.keyActionUnavailable": "This key is now {status}. {action} is no longer available.",
   "dialog.keyVersions": "Key versions ({count})",
   "dialog.revokeVersion": "Revoke version",
   "dialog.viewRawJson": "View raw JSON",
