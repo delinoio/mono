@@ -792,6 +792,7 @@ h2[tabindex="-1"]:focus {
   color: var(--dui-color-text-muted);
   font-size: 0.8125rem;
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .detail dd {
