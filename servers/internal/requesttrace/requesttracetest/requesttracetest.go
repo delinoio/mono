@@ -101,7 +101,10 @@ func Check(t *testing.T, serviceName, procedure string, build func(trace.TracerP
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Traceparent", "00-"+traceID+"-"+parentID+"-01")
-		resp, err := http.DefaultClient.Do(req)
+		// Each test server owns its transport. Closing another httptest server
+		// closes idle connections on the default transport while a request can
+		// be in progress.
+		resp, err := srv.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
