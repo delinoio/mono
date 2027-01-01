@@ -1775,11 +1775,28 @@ write_route() {
     etag="${snapshot##*$'\n'}"
     # Each successful switch uses a unique alias, which changes the tag and
     # prevents a delayed load from bringing back a removed upstream.
-    http_status="$(proxy_admin "$proxy" yes --header "If-Match: $etag" \
-      --header 'Content-Type: application/json' \
-      --header 'Caddy-Config-Source-File: /etc/caddy/Caddyfile' \
-      --header 'Caddy-Config-Source-Adapter: caddyfile' \
-      --data-binary @- --output /dev/stderr --write-out '%{http_code}' <<< "$candidate")" || http_status=""
+    # Capture Docker's stderr, including the response body, until we have the
+    # load status. A write to closed SSH stderr could kill Docker before it
+    # reports a rejection. Append the separately captured status as a trailer.
+    local load_result load_diagnostics
+    if load_result="$(
+      exec 3>&1
+      http_status="$(proxy_admin "$proxy" yes --header "If-Match: $etag" \
+        --header 'Content-Type: application/json' \
+        --header 'Caddy-Config-Source-File: /etc/caddy/Caddyfile' \
+        --header 'Caddy-Config-Source-Adapter: caddyfile' \
+        --data-binary @- --output /dev/stderr --write-out '%{http_code}' <<< "$candidate" 2>&3 3>&-)" || http_status=""
+      printf '\nstatus:%s' "$http_status"
+    )"; then
+      http_status="${load_result##*$'\nstatus:'}"
+      load_diagnostics="${load_result%$'\nstatus:'*}"
+    else
+      http_status=""
+      load_diagnostics="$load_result"
+    fi
+    if [[ -n "$load_diagnostics" ]]; then
+      deployment_log "${load_diagnostics%$'\n'}" 2
+    fi
     case "$http_status" in
       200)
         deployment_log "Reloaded the reverse proxy with the route $origins -> $upstream:$port"

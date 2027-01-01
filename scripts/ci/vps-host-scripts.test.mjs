@@ -130,6 +130,7 @@ const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 //   STUB_PS_EXIT exit code of `docker ps` (default 0).
 //   STUB_RELOAD   0 applies the candidate, 1 rejects it, lost-applied applies
 //                 it and loses the result, lost leaves the load pending.
+//   STUB_CADDY_REJECTION_BODY is the response body of a rejected load.
 //   STUB_ADMIN    unavailable fails the verification read after a lost load;
 //                 wrong-host, wrong-port and wrong-protocol change the route
 //                 that it returns.
@@ -495,7 +496,11 @@ case "$1" in
         exit 0
       fi
       case "\${STUB_RELOAD:-0}" in
-        1) echo -n 500 ;;
+        1)
+          if [[ -n "\${STUB_CADDY_REJECTION_BODY:-}" ]]; then
+            printf '%s\\n' "$STUB_CADDY_REJECTION_BODY" >&2 || exit
+          fi
+          echo -n 500 ;;
         lost|lost-applied)
           cat > "$STUB_DIR/pending-caddy.json"
           printf '%s' "$etag" > "$STUB_DIR/pending-caddy.tag"
@@ -2726,11 +2731,13 @@ test(
         );
         const replacement = launch?.match(/--name (api-\S+)/)?.[1];
         assert.ok(replacement, calls.join("\n"));
-        assert.ok(calls.includes(`docker rm --force ${replacement}`));
+        const removal = calls.indexOf(`docker rm --force ${replacement}`);
+        assert.ok(removal >= 0);
         assert.deepEqual(
           calls.filter((call) => call.startsWith("docker start ")),
           udp ? ["docker start old1"] : [],
         );
+        if (udp) assert.ok(removal < calls.indexOf("docker start old1"));
         assert.ok(!calls.some(isProxyLoad));
         assert.equal(setup.read("caddy/sites/api.caddy"), route);
         assert.equal(setup.read("state/api.current"), `${olderImage}\n`);
@@ -2782,6 +2789,52 @@ test(
         assert.equal(calls.includes("docker rm old1"), cleanup);
         assert.equal(calls.includes(`docker image rm ${olderImage}`), cleanup);
         assert.equal(result.status, cleanup ? 0 : 141);
+      });
+    }
+  },
+);
+
+test(
+  "vps deploy recovers a rejected route with a Caddy response body when SSH output closes",
+  { skip: skipVps },
+  async (t) => {
+    for (const closed of [true, false]) {
+      await t.test(closed ? "closed output" : "open output", async (t) => {
+        const route = "api.example.com {\n  reverse_proxy api-old:8080\n}\n";
+        const rejection = '{"error":"Caddy rejected the candidate"}';
+        const setup = setupVps(t, udpArgs, {
+          old: ["old1"],
+          route,
+          state: `${olderImage}\n`,
+          previous: `${oldestImage}\n`,
+        });
+        const activePath = join(setup.dir, "active-caddy.json");
+        const active = readFileSync(activePath, "utf8");
+        const run = startVps(t, setup, udpArgs, {
+          STUB_BLOCK_ON: "exec -i *",
+          STUB_RELOAD: "1",
+          STUB_CADDY_REJECTION_BODY: rejection,
+        });
+        await waitFor(() => setup.calls().some(isProxyLoad), "the Caddy load");
+        if (closed) await run.closeOutput();
+        writeFileSync(join(setup.dir, "release-docker"), "");
+
+        const result = await run.done;
+        const calls = setup.calls();
+        const replacement = calls
+          .find((call) => call.startsWith("docker create "))
+          ?.match(/--name (api-\S+)/)?.[1];
+        assert.ok(replacement, calls.join("\n"));
+        assert.equal(result.status, 1, result.stderr);
+        if (!closed) assert.ok(result.stderr.includes(rejection));
+        assert.equal(setup.read("caddy/sites/api.caddy"), route);
+        assert.equal(readFileSync(activePath, "utf8"), active);
+        assert.equal(setup.read("state/api.current"), `${olderImage}\n`);
+        assert.equal(setup.read("state/api.previous"), `${oldestImage}\n`);
+        assert.deepEqual(calls.slice(-2), [
+          `docker rm --force ${replacement}`,
+          "docker start old1",
+        ]);
       });
     }
   },
