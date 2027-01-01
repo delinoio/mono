@@ -573,6 +573,13 @@ h2 {
     max-width: 100%;
     overflow-x: auto;
   }
+
+  /* The running balance wraps inside the row even when its prefix and
+     number have no break opportunity in a wide fallback font. */
+  .ledger-row .list-amount > .muted {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
 }
 
 .list-footer {

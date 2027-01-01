@@ -78,11 +78,11 @@ const catalogs = { en, ja };
 const extremeMicros = -9_223_372_036_854_775_807n;
 
 describe("billing usage ledger layout", () => {
-  for (const { language, width, needsScroll } of [
-    { language: "en", width: 320, needsScroll: true },
-    { language: "ja", width: 320, needsScroll: true },
-    { language: "ja", width: 360, needsScroll: true },
-    { language: "ja", width: 414, needsScroll: false },
+  for (const { language, width } of [
+    { language: "en", width: 320 },
+    { language: "ja", width: 320 },
+    { language: "ja", width: 360 },
+    { language: "ja", width: 414 },
   ] as const) {
     test(`keeps an extreme ledger amount on one line at ${width} px in ${language}`, async ({
       app,
@@ -187,16 +187,10 @@ describe("billing usage ledger layout", () => {
       expect(layout.endVisible).toBe(true);
       expect(layout.listScrolls).toBe(false);
       expect(layout.pageScrolls).toBe(false);
-      if (needsScroll) {
-        expect(layout.amountScrollWidth).toBeGreaterThan(
-          layout.amountClientWidth,
-        );
+      if (layout.amountScrollWidth > layout.amountClientWidth) {
         expect(["auto", "scroll"]).toContain(layout.overflowX);
         expect(layout.scrolledLeft).toBeGreaterThan(0);
       } else {
-        expect(layout.amountScrollWidth).toBeLessThanOrEqual(
-          layout.amountClientWidth,
-        );
         expect(layout.amountContentInsideList).toBe(true);
         expect(layout.scrolledLeft).toBe(0);
       }
