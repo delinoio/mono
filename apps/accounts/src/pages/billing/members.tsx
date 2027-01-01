@@ -1096,32 +1096,37 @@ function Invitations() {
           });
         }}
       >
-        <TextField
-          label={t("invitations.dialog.email")}
-          type="email"
-          value={email}
-          onChange={(event) => {
-            setEmail(event.target.value);
-            // The failure describes the address that was submitted, not the
-            // replacement the user is typing.
-            setInvalidEmail(undefined);
-          }}
-          error={emailCheck?.ok === false ? emailCheck.error : undefined}
-          autoFocus
-          autoComplete="off"
-        />
-        <Select
-          label={t("invitations.dialog.role")}
-          value={inviteRole}
-          onValueChange={(v) => v && setInviteRole(v)}
-        >
-          <SelectOption value={String(BillingAccountRole.VIEWER)}>
-            {t("invitations.dialog.roleViewer")}
-          </SelectOption>
-          <SelectOption value={String(BillingAccountRole.ADMIN)}>
-            {t("invitations.dialog.roleAdmin")}
-          </SelectOption>
-        </Select>
+        {(pending) => (
+          <>
+            <TextField
+              label={t("invitations.dialog.email")}
+              type="email"
+              value={email}
+              disabled={pending}
+              onChange={(event) => {
+                setEmail(event.target.value);
+                // Clear the validation error for the previous address.
+                setInvalidEmail(undefined);
+              }}
+              error={emailCheck?.ok === false ? emailCheck.error : undefined}
+              autoFocus
+              autoComplete="off"
+            />
+            <Select
+              label={t("invitations.dialog.role")}
+              value={inviteRole}
+              disabled={pending}
+              onValueChange={(v) => v && setInviteRole(v)}
+            >
+              <SelectOption value={String(BillingAccountRole.VIEWER)}>
+                {t("invitations.dialog.roleViewer")}
+              </SelectOption>
+              <SelectOption value={String(BillingAccountRole.ADMIN)}>
+                {t("invitations.dialog.roleAdmin")}
+              </SelectOption>
+            </Select>
+          </>
+        )}
       </FormDialog>
     </section>
   );
