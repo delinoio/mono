@@ -11,6 +11,9 @@ import {
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
 
+export const LAST_KNOWN_STATE_SWITCH_FIXTURE =
+  "ownsand-e2e-sandbox-last-known-state-switch";
+
 export const lastKnownStateCases = [
   {
     name: "unmapped",
@@ -25,6 +28,11 @@ export const lastKnownStateCases = [
     label: "Unreachable (last running)",
   },
   {
+    name: "deleting",
+    lastKnownState: SandboxState.DELETING,
+    label: "Unreachable (last deleting)",
+  },
+  {
     name: "unspecified",
     lastKnownState: SandboxState.UNSPECIFIED,
     label: "Unreachable (last unknown)",
@@ -33,13 +41,17 @@ export const lastKnownStateCases = [
 
 export function withLastKnownState(
   base: Transport,
-  lastKnownState: SandboxState | undefined,
+  lastKnownState: SandboxState | undefined | (() => SandboxState | undefined),
 ): Transport {
+  const read =
+    typeof lastKnownState === "function"
+      ? lastKnownState
+      : () => lastKnownState;
   const client = createClient(SandboxService, base);
   const { getSandbox, listSandboxes } = SandboxService.method;
   const update = (sandbox: Sandbox): Sandbox =>
     sandbox.sandboxId === MOCK_IDS.unreachableSandbox
-      ? { ...sandbox, lastKnownState }
+      ? { ...sandbox, lastKnownState: read() }
       : sandbox;
   const fixture = createRouterTransport((router) => {
     router.rpc(getSandbox, async (request) => {
