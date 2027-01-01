@@ -85,7 +85,7 @@ On the Models Catalog, **Compare selected** accepts at most 32 models, matching 
 
 The Models Catalog displays rates in USD per million tokens with enough decimal places to preserve the exact value. Zero rates show as zero, and missing rates show as a dash.
 
-The model form rejects a recommended replacement that equals the model ID, shows a localized error on that field, and sends no `model.set` request.
+The model form rejects a recommended replacement that equals the model ID, shows a localized error on that field, and sends no `model.set` request. When a Models Catalog refresh reports that the model of an open **Edit** form is missing, the form shows a warning, disables **Update model**, and sends no `model.set` request, because the operation could add a model; the warning asks the operator to close the form and review the change with **+ Update model**.
 
 On **Upcoming retirements**, the rows, the loading state and the error belong to the selected retirement window and to the provider filter of the Catalog tab. Read the list again on each visit to the tab and after the page data refreshes, so that it agrees with the count, and name the provider while the filter limits the list. If the refresh resets the filter to **All providers**, the first request after it omits the provider filter. **Custom window** opens with the selected retirement window and provider filter prefilled, so submitting its defaults keeps that scope. A retirement is upcoming only while its time is later than now. The list, its tab badge and the catalog warning leave out past retirements, which
 `model.list` and `model.retirements` also return, and they expire when the next retirement passes while the view stays
