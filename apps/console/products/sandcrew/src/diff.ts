@@ -104,14 +104,18 @@ function unambiguousAnchors(pairs: LinePair[]): LinePair[] {
 }
 
 /**
- * Without the LCS, compare endings only on matches that need no search: the
- * common prefix and suffix, then lines whose text occurs exactly once on each
- * side of the remaining lines, as far as they keep their order, then (for sides
- * with the same line count) lines at the same position with equal text, then
- * the lines whose text occurs on the other side, paired by their common prefix
- * and suffix, then by their longest in-order match when that remainder fits the
- * cell limit, else (for filtered sides of equal length) the pairs of an
- * alignment that skips one line on each side.
+ * Compares endings above the LCS cell limit. After the common prefix and
+ * suffix, a changed region that fits in the cell limit compares exactly by the
+ * longest alignment that keeps its endings, so a switch is reported only when
+ * every longest alignment has one. Otherwise, without the LCS, compare endings
+ * only on matches that need no search: the common prefix and suffix, then
+ * lines whose text occurs exactly once on each side of the remaining lines, as
+ * far as they keep their order, then (for sides with the same line count)
+ * lines at the same position with equal text, then the lines whose text occurs
+ * on the other side, paired by their common prefix and suffix, then by their
+ * longest in-order match when that remainder fits the cell limit, else (for
+ * filtered sides of equal length) the pairs of an alignment that skips one line
+ * on each side.
  *
  * This clears the ending of each line whose text occurs once on each side, so
  * that the later checks do not pair a reordered line again.
@@ -133,6 +137,33 @@ function overCapLineEndingsChanged(a: TextLine[], b: TextLine[]): boolean {
     if (lineEndingChanged(a[endA - 1]!, b[endB - 1]!)) return true;
     endA--;
     endB--;
+  }
+  // The changed region can be small even when the whole diff is above the cell
+  // limit. Bound the exact comparison by the same limit, and report a change
+  // only when every longest alignment switches an ending.
+  const oldCount = endA - start;
+  const newCount = endB - start;
+  if (oldCount * newCount <= MAX_DIFF_CELLS) {
+    const longest = longestLineMatch(
+      a,
+      start,
+      endA,
+      b,
+      start,
+      endB,
+      (oldLine, newLine) => oldLine.text === newLine.text,
+    );
+    const kept = longestLineMatch(
+      a,
+      start,
+      endA,
+      b,
+      start,
+      endB,
+      (oldLine, newLine) =>
+        oldLine.text === newLine.text && !lineEndingChanged(oldLine, newLine),
+    );
+    return kept < longest;
   }
   // The index of each text that occurs once in the range, else null.
   const unique = (
