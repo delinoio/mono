@@ -6,7 +6,7 @@
 
 ## Runtime and Language
 
-The Go service runs behind Caddy on the shared VPS at `https://sandflow.api.delino.io`. It serves Connect RPC, HTTP/1.1 and h2c on `ADDR` (development default `127.0.0.1:8095`), `GET /healthz` and optional Prometheus metrics on a separate `METRICS_ADDR`. The image listens on port 8080 with the deployment settings. Use Infisical folder `/servers/sandflow-api`.
+The Go service runs behind Caddy on the shared VPS at `https://sandflow.api.delino.io`. It serves Connect RPC, HTTP/1.1 and h2c on `ADDR` (development default `127.0.0.1:8095`), `GET /healthz` and optional Prometheus metrics on a separate `METRICS_ADDR`. The image listens on port 8080 with the deployment settings. An invalid `ADDR` or `METRICS_ADDR` stops startup before any other service work. Use Infisical folder `/servers/sandflow-api`.
 
 By default the API starts the sibling `sandflow-worker` executable after migrations and waits for its PostgreSQL connection before serving traffic. An unexpected worker exit stops the API. Use `-worker <path>` to select the executable. To scale the processes separately, start the API with `-api-only`, then start one or more Rust workers with the same database and execution settings. Workers have no inbound listener. Each runs one scheduler and four execution loops. A turn has a 50-second deadline within a one-minute lease. An interrupted worker leaves the lease for recovery. Only replicas enforcing membership checks can share the queue.
 
