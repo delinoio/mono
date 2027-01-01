@@ -28,6 +28,7 @@ Console runs the [in-app browser script](packages-delino-ui-foundation.md#in-app
 - An unresolved start keeps its request ID for an unchanged retry and keeps Start run disabled while it is pending, including after switching to another workflow and returning.
 - All requests use `WorkflowService` from `@delino/sandflow-protos`. The API origin defaults to `https://sandflow.api.delino.io`.
 - Assistive technology reads the workflow controls and the translation failure alert in their visible language after the Console language changes, even when the SandFlow translation cannot download.
+- The translation failure alert stays below the sticky Console controls while the workspace is scrolled, so the owner sees it where the language changed without moving the current Edit position or losing its draft.
 
 ## Storage
 
