@@ -28,7 +28,7 @@ import {
 } from "delino-ui/alert-dialog";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { useIsMutating, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import {
   DateTime,
@@ -150,12 +150,28 @@ export function Runs({
     selectionVersion.current += 1;
     select(runId);
   };
+  const client = useQueryClient();
+  const transport = useTransport();
   const list = useInfiniteQuery(
     methods.listRuns,
     { workflowId, pageToken: "" },
     { ...pagination, refetchInterval: visible ? 8000 : false },
   );
-  useResume(visible, list.refetch);
+  const cancelList = useCallback(
+    () =>
+      client.cancelQueries({
+        queryKey: createConnectQueryKey({
+          schema: methods.listRuns,
+          input: { workflowId, pageToken: "" },
+          pageParamKey: pagination.pageParamKey,
+          cardinality: "infinite",
+          transport,
+        }),
+        exact: true,
+      }),
+    [client, transport, workflowId],
+  );
+  useResume(visible, list.refetch, cancelList);
   const items = list.data?.pages.flatMap((page) => page.runs) ?? [];
   const runId = selected ?? items[0]?.runId;
   // A scheduled start must not replace a run while the owner reviews it.
@@ -411,6 +427,8 @@ export function Timeline({
 }) {
   const { t } = useI18n();
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const client = useQueryClient();
+  const transport = useTransport();
   const query = useQuery(
     methods.getRun,
     { runId },
@@ -419,9 +437,20 @@ export function Timeline({
         !visible || terminal(query.state.data?.run?.status) ? false : 2500,
     },
   );
-  useResume(visible, query.refetch);
-  const client = useQueryClient();
-  const transport = useTransport();
+  const cancelRun = useCallback(
+    () =>
+      client.cancelQueries({
+        queryKey: createConnectQueryKey({
+          schema: methods.getRun,
+          input: { runId },
+          cardinality: "finite",
+          transport,
+        }),
+        exact: true,
+      }),
+    [client, transport, runId],
+  );
+  useResume(visible, query.refetch, cancelRun);
   // Keep a pending action locked when the run unmounts during another
   // selection and mounts again before the request settles.
   const pendingKey = ["intervene", runId] as const;
