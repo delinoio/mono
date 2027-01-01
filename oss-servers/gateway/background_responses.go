@@ -24,23 +24,27 @@ func responseUsageKey(resource resources.Request, requestID string) string {
 
 // Bind the usage to the create in the same transaction that grants the handle.
 // Save final reports from creation, retrieval and cancellation before delivery.
-func (s *state) recordBackgroundResponseUsage(t *trace, d *dispatch, body []byte) error {
+// In a read transaction, report whether usage needs a write using the snapshot.
+func (s *state) recordBackgroundResponseUsage(t *trace, d *dispatch, resource resources.Request, body []byte, write bool) (bool, error) {
 	if t.Mock {
-		return nil
+		return false, nil
 	}
-	create := d.resource.CreatesDeferredResponse()
-	reports := d.resource.FinalResponseReports()
-	id := responseUsageKey(d.resource, t.ID)
+	create := resource.CreatesDeferredResponse()
+	reports := resource.FinalResponseReports()
+	id := responseUsageKey(resource, t.ID)
 	rec, exists := s.Responses[id]
 	if exists {
 		if !rec.Estimated || len(reports) == 0 || create && rec.ID != t.ID {
-			return nil
+			return false, nil
 		}
 	} else {
 		a := s.Attribution[t.ID]
 		// The resource claim also prevents a rollback from charging a read.
-		if !create || a.Price.Free || id == t.ID && len(reports) == 0 || !s.Resources.ClaimUsage(d.resource, d.candidate.ResourceAccount()) {
-			return nil
+		if !create || a.Price.Free || id == t.ID && len(reports) == 0 || !s.Resources.ClaimUsage(resource, d.candidate.ResourceAccount()) {
+			return false, nil
+		}
+		if !write {
+			return true, nil
 		}
 		if previous, ok := s.Responses[t.ID]; ok {
 			rec = previous
@@ -53,7 +57,7 @@ func (s *state) recordBackgroundResponseUsage(t *trace, d *dispatch, body []byte
 			// A unary result ends dispatch. An open stream keeps its
 			// concurrency until the attempt ends.
 			if err := s.Ledger.Uncertain(t.ID); err != nil {
-				return err
+				return false, err
 			}
 		}
 		if s.Responses == nil {
@@ -69,8 +73,11 @@ func (s *state) recordBackgroundResponseUsage(t *trace, d *dispatch, body []byte
 			}
 		}
 	}
-	s.Responses[id] = rec
-	return nil
+	changed := !exists || !rec.Estimated
+	if write && changed {
+		s.Responses[id] = rec
+	}
+	return changed, nil
 }
 
 // responseUsageReport keeps the first report that can settle the original hold.
