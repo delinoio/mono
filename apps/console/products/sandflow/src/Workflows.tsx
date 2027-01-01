@@ -175,6 +175,10 @@ export function Workflows({
   const [view, setView] = useState(View.Runs);
   // A new workflow whose row the library has not shown yet.
   const [unrevealed, setUnrevealed] = useState<string>();
+  // A create without a definite answer can have stored the workflow. Keep its
+  // warning after the owner opens a workflow and returns to New, so another
+  // create still needs confirmation.
+  const [uncertainCreate, setUncertainCreate] = useState(false);
   const newWorkflowHeading = useRef<HTMLHeadingElement>(null);
   // Counts each request for the editor of a new workflow, so that drafting in
   // an already shown editor does not scroll it again.
@@ -202,6 +206,7 @@ export function Workflows({
     newWorkflowHeading.current?.scrollIntoView({ block: "nearest" });
   }, [newWorkflowOpened]);
   function created(workflow: Workflow) {
+    setUncertainCreate(false);
     open(workflow);
     setUnrevealed(workflow.workflowId);
   }
@@ -460,6 +465,8 @@ export function Workflows({
                   // that only the owner may replace.
                   drafting={() => setCreating(true)}
                   organizationId={organizationId}
+                  uncertain={uncertainCreate}
+                  setUncertain={setUncertainCreate}
                 />
               </Card>
             </>
@@ -520,6 +527,8 @@ function Editor({
   drafting,
   organizationId,
   visible = true,
+  uncertain: retainedUncertain,
+  setUncertain: retainUncertain,
 }: {
   initial?: Workflow;
   organizationId: string;
@@ -527,6 +536,10 @@ function Editor({
   saved(workflow: Workflow): void;
   reload(): Promise<void>;
   drafting?(): void;
+  // The owner of the new-workflow editor keeps the uncertain create result,
+  // so a replacement editor still warns after this one unmounts.
+  uncertain?: boolean;
+  setUncertain?(uncertain: boolean): void;
 }) {
   const { t } = useI18n();
   const refresh = useRefresh();
@@ -610,10 +623,18 @@ function Editor({
   const saveError = useRef<HTMLDivElement>(null);
   // A create without a definite answer can have stored the workflow, so another
   // create can make a copy. Only the owner can decide that.
-  const [uncertain, setUncertain] = useState(false);
+  const [localUncertain, setLocalUncertain] = useState(false);
+  const uncertain = retainedUncertain ?? localUncertain;
+  const setUncertain = retainUncertain ?? setLocalUncertain;
   const [confirmCopy, setConfirmCopy] = useState(false);
   const save = useMutation(methods.saveWorkflow, {
-    onSuccess: refresh,
+    onSuccess: ({ workflow }) => {
+      // A successful response without the saved workflow cannot confirm the
+      // create. Refresh the list; warn even when this editor unmounted, so that
+      // another create needs the owner's confirmation.
+      if (!workflow) setUncertain(true);
+      return refresh();
+    },
     onError: (error, request) => {
       // A conflict means that the cached revision is stale. Read the newer one,
       // so that the next editor starts from it.
@@ -637,13 +658,7 @@ function Editor({
       },
       {
         onSuccess: ({ workflow }) => {
-          // A successful response without the saved workflow cannot confirm
-          // the create. The mutation refreshes the list; keep the draft and
-          // warn, so that another create needs the owner's confirmation.
-          if (!workflow) {
-            setUncertain(true);
-            return;
-          }
+          if (!workflow) return;
           revert();
           saved(workflow);
         },
