@@ -85,7 +85,7 @@ function shown() {
 
 async function revoke(name: string) {
   const row = screen.getByText(name).closest("tr")!;
-  fireEvent.click(within(row).getByRole("button", { name: "Revoke" }));
+  fireEvent.click(within(row).getByRole("button", { name: `Revoke ${name}` }));
   const dialog = screen.getByRole("dialog");
   fireEvent.click(within(dialog).getByRole("checkbox"));
   fireEvent.submit(dialog.querySelector("form")!);

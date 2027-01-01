@@ -173,6 +173,11 @@ export function Workflows({
   }
   const [creating, setCreating] = useState(false);
   const [view, setView] = useState(View.Runs);
+  const viewTabs = useRef<Partial<Record<View, HTMLButtonElement | null>>>({});
+  const latestView = useRef(view);
+  // The view tab to focus once a successful save hides the editor that owned
+  // keyboard focus.
+  const focusViewTab = useRef<View | null>(null);
   // A new workflow whose row the library has not shown yet.
   const [unrevealed, setUnrevealed] = useState<string>();
   // A create without a definite answer can have stored the workflow. Keep its
@@ -205,8 +210,18 @@ export function Workflows({
     if (!newWorkflowOpened) return;
     newWorkflowHeading.current?.scrollIntoView({ block: "nearest" });
   }, [newWorkflowOpened]);
+  // Track the committed view and move focus after a successful save hides the
+  // editor, so the next Tab starts in the visible workspace.
+  useLayoutEffect(() => {
+    latestView.current = view;
+    const target = focusViewTab.current;
+    if (!target || view !== target) return;
+    focusViewTab.current = null;
+    viewTabs.current[target]?.focus();
+  });
   function created(workflow: Workflow) {
     setUncertainCreate(false);
+    focusViewTab.current = View.Runs;
     open(workflow);
     setUnrevealed(workflow.workflowId);
   }
@@ -239,6 +254,7 @@ export function Workflows({
   // A save can finish after the owner opened another view. Stay in that view.
   function stored(workflow: Workflow) {
     select(workflow);
+    if (latestView.current === View.Edit) focusViewTab.current = View.Runs;
     setView((current) => (current === View.Edit ? View.Runs : current));
   }
   const items = list.data?.pages.flatMap((p) => p.workflows) ?? [];
@@ -417,6 +433,9 @@ export function Workflows({
                 {Object.values(View).map((item) => (
                   <button
                     key={item}
+                    ref={(node) => {
+                      viewTabs.current[item] = node;
+                    }}
                     type="button"
                     aria-pressed={view === item}
                     onClick={() => setView(item)}

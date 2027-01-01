@@ -1428,7 +1428,7 @@ test.each([
     ];
     open("#!/provider-keys");
     const row = await screen.findByRole("row", { name: /shared/ });
-    fireEvent.click(within(row).getByRole("button", { name: "Rotate" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Rotate shared" }));
     const dialog = within(screen.getByRole("dialog"));
     const provider = dialog.getByLabelText<HTMLInputElement>("Provider name");
     const name = dialog.getByLabelText<HTMLInputElement>("Name");

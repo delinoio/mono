@@ -9,6 +9,8 @@
   "common.copied": "Copied",
   "common.copyFailed": "Copy failed. Select the text and copy it.",
   "common.copyValue": "Copy {label}",
+  "common.copiedValue": "Copied {label}",
+  "common.copyFailedValue": "Copy failed for {label}. Select the text and copy it.",
   "common.tryAgain": "Try again",
   "common.showMore": "Show more",
   "common.startOver": "Start over",

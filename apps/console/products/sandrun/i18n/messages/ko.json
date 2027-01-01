@@ -9,6 +9,8 @@
   "common.copied": "복사됨",
   "common.copyFailed": "복사하지 못했습니다. 텍스트를 선택해 복사하세요.",
   "common.copyValue": "{label} 복사",
+  "common.copiedValue": "복사됨: {label}",
+  "common.copyFailedValue": "복사하지 못했습니다: {label}. 텍스트를 선택해 복사하세요.",
   "common.tryAgain": "다시 시도",
   "common.showMore": "더 보기",
   "common.startOver": "처음부터 다시 시작",

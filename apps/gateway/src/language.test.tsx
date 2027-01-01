@@ -22,6 +22,8 @@ import { Workspace } from "./workspace";
 
 const korean: Record<string, string> =
   await import("../i18n/messages/ko.json").then((module) => module.default);
+const german: Record<string, string> =
+  await import("../i18n/messages/de.json").then((module) => module.default);
 const japanese: Record<string, string> =
   await import("../i18n/messages/ja.json").then((module) => module.default);
 
@@ -45,7 +47,7 @@ async function open(requested: string[] = ["en"]) {
   );
 }
 
-function mockGateway(usageRecords: Values[] = []) {
+function mockGateway(usageRecords: Values[] = [], credentials: Values[] = []) {
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
     const { action } = JSON.parse(String(init?.body));
     const data =
@@ -60,7 +62,9 @@ function mockGateway(usageRecords: Values[] = []) {
           ? { Requests: 1234, Tokens: 5, MicroUSD: 1_500_000 }
           : action === "usage.list"
             ? usageRecords
-            : [];
+            : action === "credential.list"
+              ? credentials
+              : [];
     return Response.json({ resultJson: JSON.stringify(data) });
   });
 }
@@ -231,6 +235,61 @@ test.each([
     cleanup();
     await open(["en"]);
   },
+);
+
+test.each([
+  ["de", german, "1.001"],
+  ["ko", korean, "1,001"],
+] as const)(
+  "the Provider keys cooldown count uses the %s number format",
+  async (lang, catalog, formatted) => {
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    const credentials = Array.from({ length: 1001 }, (_, index) => ({
+      Name: `cooling-${index}`,
+      Provider: "openai",
+      Status: {
+        Mask: "********",
+        LastAttempt: "2026-01-02T00:00:00Z",
+        LastSuccess: "0001-01-01T00:00:00Z",
+        Verified: true,
+      },
+      Block: { Reason: "throttled", Until: until },
+    }));
+    mockGateway([], credentials);
+    sessionStorage.setItem("delino.gateway.session", "s");
+    window.history.replaceState(null, "", "#!/provider-keys");
+    await open(["en"]);
+    await screen.findByRole("region", { name: "Provider keys table" });
+
+    const value = (label: string) =>
+      screen.getByText(label).closest("article")!.querySelector(".value")
+        ?.textContent;
+    const caption = (label: string) =>
+      screen.getByText(label).closest("article")!.querySelector(".kpi-caption")
+        ?.textContent;
+    expect(value("Registered keys")).toBe("1,001");
+    expect(screen.getByText("1,001 credentials")).toBeTruthy();
+    expect(caption("Active credentials")).toBe("1,001 cooling down");
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
+      target: { value: lang },
+    });
+    await screen.findByText(catalog["providerKeys.registeredKeys"]);
+    expect(value(catalog["providerKeys.registeredKeys"])).toBe(formatted);
+    expect(
+      screen.getByText(
+        catalog["providerKeys.credentials.other"].replace("{count}", formatted),
+      ),
+    ).toBeTruthy();
+    expect(caption(catalog["providerKeys.activeCredentials"])).toBe(
+      catalog["providerKeys.coolingDown"].replace("{coolingCount}", formatted),
+    );
+    cleanup();
+    localStorage.clear();
+    window.history.replaceState(null, "", "/");
+    await open(["en"]);
+  },
+  15_000,
 );
 
 test("a page without a language provider is in English and has no menu", () => {

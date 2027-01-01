@@ -298,6 +298,8 @@
   "messages/providerKeys.usersCount.one": "5d29c6c6fd955729ab743c035b33f7b8bb60b1b1b16072144b09639eb2eff949",
   "messages/providerKeys.usersCount.other": "62dd1123d1ad4c8052ed43f5684c3c9bda70a25065cf64b1f7984f864c914ee1",
   "messages/providerKeys.inspect": "3d67ce59fd9f74bca9d8f9ddf9a9904a646182795009b3eea4a000529a194cfd",
+  "messages/providerKeys.rotate": "d2158553481431a5d8eb3575c79c278fc1d4dc18064d4803c01137bd66eff898",
+  "messages/providerKeys.revoke": "94939ee44b2839d2eebe1a2e9cf5f712bc35e28a31231cdf1a3e104aa8c10963",
   "messages/providerKeys.secretsAreNeverDisplayedAfter": "7e39e8bed92539f62fd2a2c4ef56edb8fb4ba330a07be226d88a7a092d4be264",
   "messages/routing.stateActive": "92340695899bd2d86223e4a007620e0d6502fc0e08809773634c7e0743764a9c",
   "messages/routing.stateCooldown": "0924a671165fef5acccb9188c5083837af59548ec6a7c5c3be29dad06cc9acb1",

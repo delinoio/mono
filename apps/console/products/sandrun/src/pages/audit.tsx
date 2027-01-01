@@ -23,7 +23,7 @@ import {
   ShortId,
 } from "../components/ui.tsx";
 import { enumLabel, formatPreciseTime, labels, memberName } from "../format.ts";
-import { useI18n } from "../i18n.ts";
+import { type MessageKey, useI18n } from "../i18n.ts";
 import { useMembers } from "../members.ts";
 import {
   matchesMobileTableLayout,
@@ -49,8 +49,10 @@ function EventTime({ ts, lang }: { ts: Timestamp | undefined; lang: string }) {
  * The full ID of an audit target with a copy action, so reading or copying it
  * needs no hover. The kind and ID in the label tell the copy buttons apart.
  */
-function TargetId({ kind, id }: { kind: string; id: string }) {
-  return <CopyValue label={`${kind} ${id}`} value={id} />;
+function TargetId({ kind, id }: { kind: MessageKey; id: string }) {
+  return (
+    <CopyValue label={(translate) => `${translate(kind)} ${id}`} value={id} />
+  );
 }
 
 /**
@@ -313,8 +315,9 @@ export function AuditPage() {
                         {t(enumLabel(labels.auditTargetKind, e.targetKind))}{" "}
                         {e.targetId !== "" ? (
                           <TargetId
-                            kind={t(
-                              enumLabel(labels.auditTargetKind, e.targetKind),
+                            kind={enumLabel(
+                              labels.auditTargetKind,
+                              e.targetKind,
                             )}
                             id={e.targetId}
                           />
@@ -374,8 +377,9 @@ export function AuditPage() {
                         {t(enumLabel(labels.auditTargetKind, e.targetKind))}{" "}
                         {e.targetId !== "" ? (
                           <TargetId
-                            kind={t(
-                              enumLabel(labels.auditTargetKind, e.targetKind),
+                            kind={enumLabel(
+                              labels.auditTargetKind,
+                              e.targetKind,
                             )}
                             id={e.targetId}
                           />

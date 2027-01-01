@@ -579,6 +579,114 @@ test("moves focus to the error after a rejected event name save", async () => {
   }
 });
 
+test.each(["wide", "compact"])(
+  "moves keyboard focus to the active Runs tab after a save hides the editor on %s",
+  async (viewport) => {
+    if (viewport === "compact")
+      stubMatchMedia((query) => query === "(max-width: 900px)");
+    let head = savedWorkflow("one", "Task");
+    let reject = true;
+    const saves: number[] = [];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [head] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({
+        runs: [{ runId: "run-one", status: Status.SUCCEEDED }],
+      }),
+      getRun: () => ({
+        run: { runId: "run-one", status: Status.SUCCEEDED },
+      }),
+      saveWorkflow: ({ workflow }) => {
+        if (!workflow) throw new Error("missing workflow");
+        saves.push(workflow.revision);
+        if (reject) {
+          reject = false;
+          throw new ConnectError("invalid workflow text", Code.InvalidArgument);
+        }
+        head = create(WorkflowSchema, {
+          ...workflow,
+          revision: workflow.revision + 1,
+        });
+        return { workflow: head };
+      },
+    });
+    await screen.findByRole("heading", { name: "Task" });
+    tab(messages.edit);
+    enter(messages.name, "Release check");
+    const submit = () => {
+      const save = screen.getByRole("button", {
+        name: messages.save,
+      }) as HTMLButtonElement;
+      save.focus();
+      expect(document.activeElement).toBe(save);
+      fireEvent.keyDown(save, { key: "Enter" });
+      fireEvent.click(save);
+    };
+    const pressTab = async () => {
+      const elements = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          [
+            "a[href]",
+            "button",
+            "input:not([type='hidden'])",
+            "select",
+            "textarea",
+            "summary",
+            "[tabindex]",
+          ].join(","),
+        ),
+      ).filter(
+        (element) =>
+          element.tabIndex >= 0 &&
+          !element.hasAttribute("disabled") &&
+          !element.closest("[hidden], [inert], [aria-hidden='true']"),
+      );
+      const active = document.activeElement;
+      const next =
+        elements.find(
+          (element) =>
+            !active ||
+            active === document.body ||
+            Boolean(
+              active.compareDocumentPosition(element) &
+              Node.DOCUMENT_POSITION_FOLLOWING,
+            ),
+        ) ?? document.body;
+      await act(async () => next.focus());
+      return next;
+    };
+
+    // A rejected save keeps the editor visible and focuses its error.
+    submit();
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("invalid workflow text");
+    const errorArea = error.closest("div[tabindex='-1']");
+    expect(errorArea).not.toBeNull();
+    expect(document.activeElement).toBe(errorArea);
+    const rejectedNext = await pressTab();
+    expect(rejectedNext.closest("form")).not.toBeNull();
+    expect(rejectedNext.closest("[hidden]")).toBeNull();
+
+    // A successful save hides the editor and focuses the active Runs tab.
+    submit();
+    await screen.findByRole("heading", { name: "Release check" });
+    const runsTab = screen.getByRole("button", { name: messages.runs });
+    await waitFor(() => expect(document.activeElement).toBe(runsTab));
+    expect(runsTab.getAttribute("aria-pressed")).toBe("true");
+    expect(runsTab.closest("[hidden]")).toBeNull();
+    expect(saves).toEqual([1, 1]);
+
+    // Tab continues in the visible workspace instead of the page body.
+    const next = await pressTab();
+    expect(next).not.toBe(document.body);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(next.closest("[hidden]")).toBeNull();
+    expect(next.closest(".main")).not.toBeNull();
+  },
+);
+
 test("requires a listed profile when the saved profile is no longer available", async () => {
   const saved: string[] = [];
   const workflow = create(WorkflowSchema, {

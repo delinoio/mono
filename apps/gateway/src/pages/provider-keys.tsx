@@ -195,8 +195,13 @@ export function ProviderKeysPage({
           caption={
             [
               coolingCount > 0 &&
-                t("providerKeys.coolingDown", { coolingCount }),
-              failedCount > 0 && t("providerKeys.failed", { failedCount }),
+                t("providerKeys.coolingDown", {
+                  coolingCount: formatNumber(coolingCount),
+                }),
+              failedCount > 0 &&
+                t("providerKeys.failed", {
+                  failedCount: formatNumber(failedCount),
+                }),
               reconnectCount > 0 &&
                 plural("providerKeys.needToReconnectCount", reconnectCount),
             ]
@@ -422,6 +427,7 @@ export function ProviderKeysPage({
                               <button
                                 type="button"
                                 className="link"
+                                aria-label={t("providerKeys.rotate", { name })}
                                 onClick={() =>
                                   open({
                                     action: "credential.set",
@@ -457,6 +463,7 @@ export function ProviderKeysPage({
                               <button
                                 type="button"
                                 className="danger-subtle small"
+                                aria-label={t("providerKeys.revoke", { name })}
                                 onClick={() =>
                                   open({
                                     action: "credential.revoke",

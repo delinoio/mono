@@ -154,7 +154,7 @@ function pressTab() {
 
 function firstRevoke() {
   const row = screen.getByText("daily").closest("tr")!;
-  return within(row).getByRole("button", { name: "Revoke" });
+  return within(row).getByRole("button", { name: "Revoke daily" });
 }
 
 function focusFirstRevokeByKeyboard() {
