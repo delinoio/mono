@@ -71,9 +71,25 @@ export function CreateOrganizationDialog({
   const [slug, setSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
   const [submittedSlug, setSubmittedSlug] = useState("");
+  // A taken response applies to the submitted URL until that URL changes, so a
+  // later failed retry keeps the warning at the field instead of clearing it.
+  const [takenSlug, setTakenSlug] = useState<string | null>(null);
+  const handledError = useRef<Error | null>(null);
   const slugTaken =
     error !== null && ConnectError.from(error).code === Code.AlreadyExists;
   const slugReserved = isReservedSlug(slug);
+
+  useEffect(() => {
+    if (error === handledError.current) return;
+    handledError.current = error;
+    if (
+      error !== null &&
+      ConnectError.from(error).code === Code.AlreadyExists &&
+      slug.trim() === submittedSlug
+    ) {
+      setTakenSlug(submittedSlug);
+    }
+  }, [error, slug, submittedSlug]);
 
   useEffect(() => {
     if (!error) return;
@@ -91,6 +107,7 @@ export function CreateOrganizationDialog({
       setNameBlank(false);
       setSlug("");
       setSlugTouched(false);
+      setTakenSlug(null);
     }
     onOpenChange(next);
   }
@@ -146,7 +163,11 @@ export function CreateOrganizationDialog({
               const nextName = event.currentTarget.value;
               setName(nextName);
               if (nextName.trim()) setNameBlank(false);
-              if (!slugTouched) setSlug(slugify(nextName));
+              if (!slugTouched) {
+                const nextSlug = slugify(nextName);
+                if (nextSlug !== slug) setTakenSlug(null);
+                setSlug(nextSlug);
+              }
             }}
           />
           <TextField
@@ -163,16 +184,15 @@ export function CreateOrganizationDialog({
             error={
               slugReserved ? (
                 t("slugReserved")
-              ) : slugTaken && slug.trim() === submittedSlug ? (
-                <span role="alert">
-                  {t("slugTaken", { slug: submittedSlug })}
-                </span>
+              ) : takenSlug !== null && slug.trim() === takenSlug ? (
+                <span role="alert">{t("slugTaken", { slug: takenSlug })}</span>
               ) : undefined
             }
             value={slug}
             disabled={pending}
             onChange={(event) => {
               setSlugTouched(true);
+              setTakenSlug(null);
               setSlug(event.currentTarget.value);
             }}
           />
