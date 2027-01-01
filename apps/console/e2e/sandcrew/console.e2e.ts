@@ -2149,6 +2149,125 @@ describe("chat view", () => {
     });
   }
 
+  for (const width of [1150, 320]) {
+    for (const blurred of [false, true]) {
+      test(`preserves the visible paragraph when a scrolled-back live session ends at ${width} px${blurred ? " with the field blurred" : ""}`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        await browser.setViewport({ width, height: 710 });
+        await openConsole({ app, screen }, "/");
+        await browser.evaluate(() => {
+          window.sessionStorage.setItem(
+            "sandcrew.mock-long-transcript",
+            "true",
+          );
+          return null;
+        });
+        await openConsole(
+          { app, screen },
+          `/orgs/acme/sandcrew/sessions/${RUNNING_SESSION}`,
+        );
+        const transcript = screen.getByRole("region", "Transcript");
+        await expect(
+          transcript.getByText("Paragraph 88", { exact: true }),
+        ).toBeVisible();
+        const composer = screen.getByRole("textbox", "Message", {
+          exact: true,
+        });
+        await composer.focus();
+        await expect(composer).toBeFocused();
+        if (blurred) {
+          await browser.evaluate(() => {
+            (document.activeElement as HTMLElement | null)?.blur();
+            return null;
+          });
+          await expect(composer).not.toBeFocused();
+        }
+        const pointer = await browser.evaluate(() => {
+          const transcript = document.querySelector(
+            'section[aria-label="Transcript"]',
+          );
+          if (!transcript) throw new Error("The transcript is missing");
+          const bounds = transcript.getBoundingClientRect();
+          return {
+            x: bounds.left + bounds.width / 2,
+            y: Math.min(window.innerHeight - 120, bounds.top + 200),
+            scrollY: window.scrollY,
+          };
+        });
+        await browser.mouse.move(pointer.x, pointer.y);
+        await browser.mouse.wheel(0, -1230);
+        await expect
+          .poll(() => browser.evaluate(() => window.scrollY))
+          .toBeLessThan(pointer.scrollY);
+        await browser.evaluate(async () => {
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+          return null;
+        });
+
+        const visibleParagraph = () =>
+          browser.evaluate(() => {
+            const transcript = document.querySelector(
+              'section[aria-label="Transcript"]',
+            );
+            if (!transcript) throw new Error("The transcript is missing");
+            const header = document.querySelector(".dui-topbar");
+            const composer = document.querySelector(".composer");
+            const top = header?.getBoundingClientRect().bottom ?? 0;
+            const bottom =
+              composer?.getBoundingClientRect().top ?? window.innerHeight;
+            const paragraph = Array.from(transcript.querySelectorAll("p")).find(
+              (candidate) => {
+                const bounds = candidate.getBoundingClientRect();
+                return bounds.top >= top && bounds.bottom <= bottom;
+              },
+            );
+            if (!paragraph) {
+              throw new Error("No paragraph is visible in the reading area");
+            }
+            const bounds = paragraph.getBoundingClientRect();
+            return { text: paragraph.textContent, top: bounds.top };
+          });
+
+        const reading = await visibleParagraph();
+        await browser.evaluate(async () => {
+          window.dispatchEvent(
+            new Event("sandcrew:append-long-transcript-paragraph"),
+          );
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+          return null;
+        });
+        await expect(
+          transcript.getByText("Paragraph 89", { exact: true }),
+        ).toBeVisible();
+        expect(await visibleParagraph()).toEqual(reading);
+
+        await browser.evaluate(async () => {
+          window.dispatchEvent(new Event("sandcrew:end-long-transcript"));
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+          return null;
+        });
+        const ended = screen.getByRole("region", "Session ended");
+        await expect(ended).toBeVisible();
+        expect(await visibleParagraph()).toEqual(reading);
+        await expect(
+          ended.getByLabel("First message of the new session"),
+        ).not.toBeFocused();
+        if (!blurred) {
+          await expect(transcript).toBeFocused();
+        }
+      });
+    }
+  }
+
   test("wraps long resource link labels inside the tool details at 320 px", async ({
     app,
     browser,
