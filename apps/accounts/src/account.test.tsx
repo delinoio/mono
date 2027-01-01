@@ -65,6 +65,33 @@ describe("account management pages", () => {
     expect(logtoAccount.openedUrls[0]).toContain("redirect=");
   });
 
+  test("Profile: trims the username with the white space of the API server", async () => {
+    const api = createFakeApi();
+    renderApp("/account", { api });
+
+    const usernameInput = (await screen.findByLabelText(
+      "Username",
+    )) as HTMLInputElement;
+
+    // U+FEFF is not white space for the API server: it stays and is rejected.
+    fireEvent.change(usernameInput, { target: { value: "\uFEFFalice\uFEFF" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(
+      await screen.findByText(/Use 3 to 32 lowercase letters/i),
+    ).toBeTruthy();
+    expect(
+      api.calls.filter(({ method }) => method === "UpdateProfile"),
+    ).toHaveLength(0);
+
+    // U+0085 is white space for the API server, but not for String.prototype.trim.
+    fireEvent.change(usernameInput, { target: { value: "\u0085alice\u0085" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => {
+      expect(api.accountProfile.username).toBe("alice");
+    });
+    expect(screen.queryByText(/Use 3 to 32 lowercase letters/i)).toBeNull();
+  });
+
   test("Profile: rejects avatars whose base64 data URI exceeds the 512 KiB API limit", async () => {
     rs.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue();
     const api = createFakeApi();
