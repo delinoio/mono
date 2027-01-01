@@ -94,7 +94,7 @@ test("Back keeps the last selection in an earlier entry", async () => {
   );
   fireEvent(window, new PopStateEvent("popstate"));
   await screen.findByRole("heading", { name: "Aliases" });
-  expect(restoreWorkspace(window)).toBe("w2");
+  expect(restoreWorkspace(window)).toEqual({ ID: "w2", lost: false });
   expect(picker().value).toBe("w2");
 });
 
@@ -121,7 +121,7 @@ test("a workspace that is gone asks for a new selection", async () => {
 
   fireEvent.change(picker(), { target: { value: "w2" } });
   await waitFor(() => expect(listed()).toBe("w2"));
-  expect(restoreWorkspace(window)).toBe("w2");
+  expect(restoreWorkspace(window)).toEqual({ ID: "w2", lost: false });
   expect(
     screen.queryByRole("option", { name: "Select a workspace" }),
   ).toBeNull();
@@ -255,4 +255,41 @@ test("choosing a workspace before the lost one returns keeps that choice", async
   );
   expect(picker().value).toBe("w");
   expect(listed()).toBe("w");
+});
+
+test("a reload after a lost selection waits for an explicit choice", async () => {
+  window.history.replaceState(null, "", "#!/providers");
+  open();
+  await waitFor(() => expect(listed()).toBe("w"));
+  fireEvent.change(picker(), { target: { value: "w2" } });
+  await waitFor(() => expect(listed()).toBe("w2"));
+
+  workspaces = [{ ID: "w", Name: "Default" }];
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText(
+    "The workspace that you selected is no longer available. Select another workspace to continue.",
+  );
+  expect(restoreWorkspace(window)).toEqual({ ID: "", lost: true });
+
+  // A reload again lists both workspaces, including the sign-in workspace.
+  workspaces = [
+    { ID: "w", Name: "Default" },
+    { ID: "w2", Name: "Alpha" },
+  ];
+  cleanup();
+  calls = [];
+  open();
+  await screen.findByText(
+    "The workspace that you selected is no longer available. Select another workspace to continue.",
+  );
+  expect(picker().value).toBe("");
+  expect(picker().options[picker().selectedIndex]?.textContent).toBe(
+    "Select a workspace",
+  );
+  expect(calls.map((call) => call.action)).toEqual(["identity.list"]);
+  expect(calls[0].workspace).toBe("");
+
+  fireEvent.change(picker(), { target: { value: "w" } });
+  await waitFor(() => expect(listed()).toBe("w"));
+  expect(restoreWorkspace(window)).toEqual({ ID: "w", lost: false });
 });

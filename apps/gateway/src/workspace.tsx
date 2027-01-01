@@ -16,6 +16,7 @@ import {
   friendly,
   getHost,
   ManagementError,
+  rememberLostWorkspace,
   rememberWorkspace,
   restoreWorkspace,
   type Directory,
@@ -228,9 +229,9 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
   // The workspace that the person last saw. Only the person moves the page to
   // another workspace after that, also when the workspace is no longer listed.
   // `null` means the listed selection disappeared and the next workspace must
-  // be an explicit choice, even if a later directory lists it again.
+  // be an explicit choice, also after a reload or history navigation.
   const [restored] = useState(() => restoreWorkspace(window));
-  const selection = useRef<string | null>(restored);
+  const selection = useRef<string | null>(restored.lost ? null : restored.ID);
   const reset = useEffectEvent(onReset);
   const hasOpenOperationDialog = useEffectEvent(() => Boolean(dialog));
   // `offeredRoute` admits only offered pages, and every host offers Overview.
@@ -286,6 +287,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
   const restoreRoute = useEffectEvent(() => {
     // An entry of history can hold an earlier selection, or none.
     if (selection.current) rememberWorkspace(window, selection.current);
+    else if (selection.current === null) rememberLostWorkspace(window);
     const next = readRoute();
     if (next.page !== page || next.tab !== tab) closeMobileNav();
     if (next.page !== page) {
@@ -330,8 +332,12 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
       let loadingUsageReport = false;
       let loaded: { directory: Directory; session: Session } | undefined;
       try {
+        const requestedWorkspace =
+          selection.current === null
+            ? ""
+            : selection.current || session.Workspace;
         const { data: directory } = await execute<Directory>(
-          { ...session, Workspace: selection.current || session.Workspace },
+          { ...session, Workspace: requestedWorkspace },
           "identity.list",
           {},
           signal,
@@ -348,10 +354,11 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
           selection.current = workspace.ID;
           rememberWorkspace(window, workspace.ID);
         } else if (selection.current) {
-          // The selected workspace left the directory. Wait for an explicit
-          // choice so a later directory cannot resume the old selection.
+          // The selected workspace left the directory. Persist the lost state
+          // so a reload or history navigation also waits for an explicit
+          // choice, even if a later directory lists the old selection again.
           selection.current = null;
-          rememberWorkspace(window, "");
+          rememberLostWorkspace(window);
         }
         const current = { ...session, Workspace: workspace?.ID ?? "" };
         if (!workspace && method !== "identity.list") {
