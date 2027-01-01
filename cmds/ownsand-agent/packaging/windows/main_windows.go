@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -139,7 +140,11 @@ func run() error {
 	}
 	err = s.runLocked(lock, remove)
 	if remove {
-		return finishRemoval(lock, err)
+		leftovers, finishErr := finishRemoval(lock, err)
+		if finishErr == nil && len(leftovers) > 0 {
+			_, _ = message(leftoverScratchMessage(leftovers), windows.MB_OK|windows.MB_ICONINFORMATION)
+		}
+		return finishErr
 	}
 	return errors.Join(err, releaseSetupLock(lock))
 }
@@ -209,32 +214,32 @@ func writeRemovalState(lock *os.File, state setupRemovalState) error {
 	return err
 }
 
-func finishRemoval(lock *os.File, setupErr error) error {
+func finishRemoval(lock *os.File, setupErr error) ([]string, error) {
 	if setupErr == nil {
 		if err := writeRemovalState(lock, removalComplete); err != nil {
-			return errors.Join(err, releaseSetupLock(lock))
+			return nil, errors.Join(err, releaseSetupLock(lock))
 		}
 		return removeLauncherDirectory(lock)
 	}
 	if !errors.Is(setupErr, errNotInstalled) {
-		return errors.Join(setupErr, releaseSetupLock(lock))
+		return nil, errors.Join(setupErr, releaseSetupLock(lock))
 	}
 	// An earlier removal may have finished service and package cleanup but
 	// failed to delete the lock. Verify the remainder while holding that lock.
 	onlyLock, err := launcherContainsOnlyLock(lock)
 	if err != nil || !onlyLock {
-		return errors.Join(setupErr, err, releaseSetupLock(lock))
+		return nil, errors.Join(setupErr, err, releaseSetupLock(lock))
 	}
 	var state [2]byte
 	n, err := lock.ReadAt(state[:], 0)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return errors.Join(setupErr, err, releaseSetupLock(lock))
+		return nil, errors.Join(setupErr, err, releaseSetupLock(lock))
 	}
-	err = removeLauncherDirectory(lock)
+	leftovers, removeErr := removeLauncherDirectory(lock)
 	if n == 1 && setupRemovalState(state[0]) == removalComplete {
-		return err
+		return leftovers, removeErr
 	}
-	return errors.Join(setupErr, err)
+	return leftovers, errors.Join(setupErr, removeErr)
 }
 
 func launcherContainsOnlyLock(lock *os.File) (bool, error) {
@@ -253,21 +258,78 @@ func launcherContainsOnlyLock(lock *os.File) (bool, error) {
 	return os.SameFile(entry, lockedFile), nil
 }
 
-func removeLauncherDirectory(lock *os.File) error {
+// setupScratchRemovalRetry bounds how long confirmed removal retries a
+// sharing violation while it removes a setup scratch directory.
+const setupScratchRemovalRetry = 10 * time.Second
+
+func removeSetupScratchDirectories(dir string, retryWait time.Duration, logger *slog.Logger) []string {
+	return packaging.RemoveSetupScratchDirectories(dir, retryWait, func(err error) bool {
+		return errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+	}, logger)
+}
+
+func leftoverScratchMessage(leftovers []string) string {
+	if len(leftovers) == 1 {
+		return fmt.Sprintf("OwnSand was removed, but setup could not delete the leftover folder %s. Delete it after you close the programs that use it.", leftovers[0])
+	}
+	return "OwnSand was removed, but setup could not delete these leftover folders:\n" + strings.Join(leftovers, "\n") + "\nDelete them after you close the programs that use them."
+}
+
+// onlySetupScratchDirectories reports whether the launcher directory holds
+// only the setup scratch directories in leftovers.
+func onlySetupScratchDirectories(dir string, leftovers []string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) == 0 {
+		return false
+	}
+	remaining := make(map[string]struct{}, len(leftovers))
+	for _, path := range leftovers {
+		remaining[filepath.Base(path)] = struct{}{}
+	}
+	for _, entry := range entries {
+		if _, ok := remaining[entry.Name()]; !ok || !entry.Type().IsDir() {
+			return false
+		}
+	}
+	return true
+}
+
+func removeLauncherDirectory(lock *os.File) ([]string, error) {
+	return removeLauncherDirectoryWithRetry(lock, setupScratchRemovalRetry)
+}
+
+func removeLauncherDirectoryWithRetry(lock *os.File, retryWait time.Duration) ([]string, error) {
+	dir := filepath.Dir(lock.Name())
 	if err := releaseSetupLock(lock); err != nil {
-		return err
+		return nil, err
 	}
 	// The lock handle does not share delete access. If another setup opens
 	// the file after release, leave its lock and directory in place.
 	if err := os.Remove(lock.Name()); errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
-		return fmt.Errorf("%w: %w", errSetupRunning, err)
+		return nil, fmt.Errorf("%w: %w", errSetupRunning, err)
 	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return nil, err
 	}
-	if err := os.Remove(filepath.Dir(lock.Name())); !errors.Is(err, fs.ErrNotExist) {
-		return err
+	removeErr := os.Remove(dir)
+	if removeErr == nil || errors.Is(removeErr, fs.ErrNotExist) {
+		return nil, nil
 	}
-	return nil
+	if !errors.Is(removeErr, fs.ErrExist) {
+		return nil, removeErr
+	}
+	// A setup scratch directory left by an interrupted or current setup can
+	// keep the launcher directory non-empty after the service is deleted.
+	// Retry a sharing violation for a bounded time and finish successfully
+	// when only scratch directories remain.
+	leftovers := removeSetupScratchDirectories(dir, retryWait, nil)
+	retryErr := os.Remove(dir)
+	if retryErr == nil || errors.Is(retryErr, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if errors.Is(retryErr, fs.ErrExist) && onlySetupScratchDirectories(dir, leftovers) {
+		return leftovers, nil
+	}
+	return nil, retryErr
 }
 
 func (s *setup) checkRemovalTarget() error {
@@ -293,6 +355,10 @@ func (s *setup) runLocked(lock *os.File, remove bool) error {
 	if s.existing != nil {
 		defer s.existing.Close()
 	}
+	// Remove the setup scratch directories that an interrupted setup left
+	// before creating a new scratch directory. A failed removal is logged and
+	// does not stop setup.
+	_ = removeSetupScratchDirectories(s.dir, 0, nil)
 	if remove && s.existing == nil {
 		return errNotInstalled
 	}
@@ -312,10 +378,9 @@ func (s *setup) runLocked(lock *os.File, remove bool) error {
 		return err
 	}
 	if remove {
-		if err := s.remove(); err != nil {
-			return err
-		}
-		return os.RemoveAll(scratch)
+		// The deferred cleanup removes this scratch directory. finishRemoval
+		// retries a sharing violation after the service is deleted.
+		return s.remove()
 	}
 	return s.install()
 }
