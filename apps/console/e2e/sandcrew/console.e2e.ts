@@ -2560,7 +2560,7 @@ describe("chat view", () => {
 
     await screen.getByRole("button", "Stop").tap();
 
-    await expect(request).toContainText("The request was cancelled.");
+    await expect(request).toContainText("The request was canceled.");
     await expect(request.getByRole("button", "Allow once")).toHaveCount(0);
     await expect(screen.getByText("Turn stopped", { exact: true })).toHaveCount(
       1,
