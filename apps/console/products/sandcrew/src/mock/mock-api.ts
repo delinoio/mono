@@ -249,6 +249,8 @@ export interface MockTransportOptions {
   sessionRefreshFixture?: () => string | null;
   /** Adds another member's ended session whose end reason is the expired paused-session retention. */
   pausedRetentionExpiredSession?: () => boolean;
+  /** Hides the caller's own sessions so the My sessions filter starts empty in browser tests. */
+  emptyMineSessions?: () => boolean;
   /** Supplies the current VAPID key for notification tests. */
   vapidPublicKey?: () => string | null;
   /**
@@ -3163,11 +3165,12 @@ export function createMockTransport(
             ],
           );
         }
+        const emptyMine = options.emptyMineSessions?.() === true;
         const list = [...sessions.values()]
           .filter((r) => r.session.organizationId === req.organizationId)
           .filter(({ session: s }) =>
             req.owner.case === "ownedByCaller"
-              ? s.ownerUserId === MOCK_USER
+              ? !emptyMine && s.ownerUserId === MOCK_USER
               : req.owner.case === "ownerUserId"
                 ? s.ownerUserId === req.owner.value
                 : true,
