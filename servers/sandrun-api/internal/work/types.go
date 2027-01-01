@@ -83,6 +83,15 @@ func (r *Request) queueDeadline() time.Time {
 	return r.QueueDeadline
 }
 
+// effectiveQueueTime is the time that orders a request in the queue: the
+// time of its resume in RESUME_QUEUED, the queue time otherwise.
+func (r *Request) effectiveQueueTime() time.Time {
+	if r.State == reqResumeQueued && r.ResumeQueueTime != nil {
+		return *r.ResumeQueueTime
+	}
+	return r.QueueTime
+}
+
 // Runner is a stored runner.
 type Runner struct {
 	ID               string
