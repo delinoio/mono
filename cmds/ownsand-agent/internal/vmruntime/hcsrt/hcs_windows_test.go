@@ -357,6 +357,25 @@ func TestHCSRunContextCanceledBeforeTheCallStartsNoOperation(t *testing.T) { //n
 	}
 }
 
+func TestHCSRunContextCanceledWhileCreatingOperationStartsNoCall(t *testing.T) { //nolint:paralleltest // Not parallel: replaces nativeOperations.
+	ctx, cancel := context.WithCancel(t.Context())
+	f := installFakeNativeOps(t, func(*fakeNativeOps, time.Duration) opWaitResult { return opWaitResult{} })
+	create := nativeOperations.create
+	nativeOperations.create = func() (uintptr, error) {
+		op, err := create()
+		cancel() // the caller gives up while the operation handle is prepared
+		return op, err
+	}
+	submitted := false
+	_, err := hcsRunContext(ctx, "HcsEnumerateComputeSystems", func(uintptr) uintptr { submitted = true; return 0 })
+	if !errors.Is(err, context.Canceled) || submitted || len(f.slices) != 0 {
+		t.Fatalf("error = %v, submitted %v, slices %v; want context.Canceled and no call or wait", err, submitted, f.slices)
+	}
+	if f.creates != 1 || f.closes != 1 || f.closed[7] != 1 {
+		t.Fatalf("creates %d, closes %d, closed[7] %d; want one operation closed once", f.creates, f.closes, f.closed[7])
+	}
+}
+
 func TestHCSRunContextCancelWhilePendingClosesTheOperationOnce(t *testing.T) { //nolint:paralleltest // Not parallel: replaces nativeOperations.
 	ctx, cancel := context.WithCancel(t.Context())
 	f := installFakeNativeOps(t, func(f *fakeNativeOps, _ time.Duration) opWaitResult {

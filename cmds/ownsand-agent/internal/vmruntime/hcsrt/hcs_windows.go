@@ -307,12 +307,12 @@ func hcsRunTimeout(name string, timeout time.Duration, call func(op uintptr) uin
 }
 
 // hcsRunContext is hcsRunWithin that observes ctx. It starts no native call
-// when ctx ended before the call. Otherwise it waits on the one operation in slices of
-// opWaitInterval and returns the context error when ctx ends between slices,
-// so a canceled caller is held for at most one slice. The operation handle is
-// closed once on every exit. The total wait keeps the hcsOperationTimeout of
-// hcsRunWithin, and the final timeout is an hcsError that keeps the last HCS
-// diagnostic document.
+// when ctx ended before the call or while the operation handle was prepared.
+// Otherwise it waits on the one operation in slices of opWaitInterval and
+// returns the context error when ctx ends between slices, so a canceled caller
+// is held for at most one slice. The operation handle is closed once on every
+// exit. The total wait keeps the hcsOperationTimeout of hcsRunWithin, and the
+// final timeout is an hcsError that keeps the last HCS diagnostic document.
 //
 // HcsCancelOperation returns E_NOTIMPL, so the operation itself keeps running
 // after the context ends; callers use it only for read-only queries.
@@ -326,6 +326,9 @@ func hcsRunContext(ctx context.Context, name string, call func(op uintptr) uintp
 		return "", err
 	}
 	defer native.close(op)
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if hr := call(op); failed(hr) {
 		return "", &hcsError{op: name, hr: uint32(hr)}
 	}
