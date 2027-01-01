@@ -1,9 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
+import { setTimeout as delay } from "node:timers/promises";
 import { create, toBinary } from "@bufbuild/protobuf";
 import {
   BillingAccountRole,
   GetBillingAccountResponseSchema,
 } from "@delino/accounts-protos/v1/billing_account_pb";
+import {
+  GetAlertSettingsResponseSchema,
+  GetAutoTopUpSettingsResponseSchema,
+  GetBalanceResponseSchema,
+  GetSubscriptionResponseSchema,
+  SubscriptionStatus,
+} from "@delino/accounts-protos/v1/credit_pb";
+import {
+  ListLinkedOrganizationsResponseSchema,
+  ListUsageSummaryResponseSchema,
+} from "@delino/accounts-protos/v1/usage_pb";
 import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { API_ORIGIN, seedFixtureSession } from "./fixture-session.ts";
@@ -14,16 +26,55 @@ const SELECTED_LINK = '.dui-sidebar a[aria-current="page"]';
 
 async function interceptAccount(browser: Browser, appOrigin: string) {
   await seedFixtureSession(browser, appOrigin);
-  const accountResponse = toBinary(
-    GetBillingAccountResponseSchema,
-    create(GetBillingAccountResponseSchema, {
-      billingAccount: {
-        billingAccountId: ACCOUNT_ID,
-        name: "Acme Robotics",
-        callerRole: BillingAccountRole.OWNER,
-      },
-    }),
-  );
+  const responses: Record<string, Uint8Array> = {
+    GetBillingAccount: toBinary(
+      GetBillingAccountResponseSchema,
+      create(GetBillingAccountResponseSchema, {
+        billingAccount: {
+          billingAccountId: ACCOUNT_ID,
+          name: "Acme Robotics",
+          callerRole: BillingAccountRole.OWNER,
+        },
+      }),
+    ),
+    GetAutoTopUpSettings: toBinary(
+      GetAutoTopUpSettingsResponseSchema,
+      create(GetAutoTopUpSettingsResponseSchema, {
+        settings: {
+          enabled: true,
+          thresholdUsdMicros: 10_000_000n,
+          amountUsdMicros: 25_000_000n,
+          monthlyCapUsdMicros: 100_000_000n,
+          consecutiveFailures: 0,
+          monthToDateUsdMicros: 0n,
+        },
+      }),
+    ),
+    GetAlertSettings: toBinary(
+      GetAlertSettingsResponseSchema,
+      create(GetAlertSettingsResponseSchema, {
+        settings: { lowBalanceThresholdUsdMicros: 10_000_000n },
+      }),
+    ),
+    GetSubscription: toBinary(
+      GetSubscriptionResponseSchema,
+      create(GetSubscriptionResponseSchema, {
+        subscription: { status: SubscriptionStatus.ACTIVE },
+      }),
+    ),
+    GetBalance: toBinary(
+      GetBalanceResponseSchema,
+      create(GetBalanceResponseSchema, { balanceUsdMicros: 50_000_000n }),
+    ),
+    ListUsageSummary: toBinary(
+      ListUsageSummaryResponseSchema,
+      create(ListUsageSummaryResponseSchema, {}),
+    ),
+    ListLinkedOrganizations: toBinary(
+      ListLinkedOrganizationsResponseSchema,
+      create(ListLinkedOrganizationsResponseSchema, {}),
+    ),
+  };
   await browser.route(`${API_ORIGIN}/**`, async (route) => {
     const headers = {
       "access-control-allow-origin": "*",
@@ -34,12 +85,11 @@ async function interceptAccount(browser: Browser, appOrigin: string) {
       await route.fulfill({ status: 204, headers });
       return;
     }
+    const method = new URL(route.request.url).pathname.split("/").pop() ?? "";
     await route.fulfill({
       contentType: "application/proto",
       headers,
-      body: route.request.url.endsWith("/GetBillingAccount")
-        ? accountResponse
-        : new Uint8Array(),
+      body: responses[method] ?? new Uint8Array(),
     });
   });
 }
@@ -100,4 +150,78 @@ describe("phone navigation strip", () => {
     await browser.reload();
     await expectSelectedLinkInView(browser, "Settings");
   });
+
+  for (const [width, label, section, heading] of [
+    [760, "Usage", "usage", "Usage"],
+    [360, "Organizations", "organizations", "Linked organizations"],
+  ] as const) {
+    test(`reveals the focused ${label} sidebar label before activation at ${width} px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await interceptAccount(browser, app.baseUrl);
+      await browser.setViewport({ width, height: 480 });
+      await app.open(`${ACCOUNT_PATH}/settings`);
+      await expect(browser.locator(SELECTED_LINK)).toContainText("Settings");
+
+      await screen.getByRole("link", { name: "Delino Accounts" }).focus();
+      const target = screen.getByRole("link", { name: label });
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        await browser.keyboard.press("Tab");
+        const focused = await browser.evaluate(() => {
+          const active = document.activeElement;
+          return active instanceof HTMLElement &&
+            active.closest(".dui-sidebar-groups")
+            ? (active.textContent?.trim() ?? "")
+            : null;
+        });
+        if (focused === label) break;
+      }
+      await expect(target).toBeFocused();
+      // Let any deferred layout adjustment settle before reading the bounds.
+      await delay(800);
+
+      const layout = await browser.evaluate(() => {
+        const active = document.activeElement;
+        const strip =
+          active instanceof HTMLElement
+            ? active.closest(".dui-sidebar-groups")
+            : null;
+        const text =
+          active instanceof HTMLElement ? active.querySelector("span") : null;
+        if (!(strip instanceof HTMLElement) || !(text instanceof HTMLElement))
+          return null;
+        const visible = strip.getBoundingClientRect();
+        const bounds = text.getBoundingClientRect();
+        return {
+          selected:
+            strip
+              .querySelector('a[aria-current="page"]')
+              ?.textContent?.trim() ?? null,
+          visibleLeft: Math.max(0, visible.left),
+          visibleRight: Math.min(window.innerWidth, visible.right),
+          textLeft: bounds.left,
+          textRight: bounds.right,
+        };
+      });
+      expect(layout).not.toBeNull();
+      expect(layout?.selected).toBe("Settings");
+      // Scroll offsets can round to a whole CSS pixel.
+      expect(layout?.textLeft).toBeGreaterThanOrEqual(
+        (layout?.visibleLeft ?? 0) - 1,
+      );
+      expect(layout?.textRight).toBeLessThanOrEqual(
+        (layout?.visibleRight ?? 0) + 1,
+      );
+
+      await browser.keyboard.press("Enter");
+      await expect(browser).toHaveURL(
+        new RegExp(`/billing/${ACCOUNT_ID}/${section}$`),
+      );
+      await expect(
+        screen.getByRole("heading", { level: 1, name: heading }),
+      ).toBeVisible();
+    });
+  }
 });
