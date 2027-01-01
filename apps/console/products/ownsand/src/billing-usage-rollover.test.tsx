@@ -13,12 +13,14 @@ import { type GetBillingUsageResponse } from "@delino/ownsand-protos/v1/billing_
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
 import { toast } from "delino-ui/toast";
+import { createQueryClient } from "./api.ts";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
 import { TEST_SETUP_MS, renderConsole } from "./test-support.tsx";
 import {
@@ -26,6 +28,7 @@ import {
   nextUtcMonthStartMs,
   rolloverTimerDelayMs,
   useUtcMonthRollover,
+  utcMonthStartMs,
 } from "./usage-rollover.ts";
 
 const WAIT = { timeout: 10_000 };
@@ -105,6 +108,13 @@ function freezeClockBeforeBoundary(boundaryMs = JANUARY_MS) {
 /** Moves the frozen clock past the boundary; the next timer then fires. */
 function crossBoundary() {
   rs.setSystemTime(JANUARY_MS + 5_000);
+}
+
+/** Shows another settings tab, which unmounts the Billing & Usage section. */
+async function showSettingsTab(name: string) {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("radio", { name }));
+  });
 }
 
 describe("the billing usage at a UTC month boundary", () => {
@@ -224,6 +234,50 @@ describe("the billing usage at a UTC month boundary", () => {
     },
     3 * WAIT.timeout + TEST_SETUP_MS,
   );
+
+  test(
+    "requests the new month when Billing & Usage is reopened while the cached response is still fresh",
+    async () => {
+      freezeClockBeforeBoundary();
+      const { transport, state } = clockTransport();
+      renderConsole(SETTINGS, {
+        transport,
+        // The console keeps usage fresh for a while, and another settings tab
+        // unmounts the billing section and ends its rollover timer.
+        queryClient: createQueryClient(),
+      });
+      const content = within(await billing());
+      await content.findByRole(
+        "table",
+        { name: "Usage in December 2026 (UTC)" },
+        WAIT,
+      );
+      expect(state.usageCalls).toBe(1);
+
+      await showSettingsTab("General & Policy");
+      await waitFor(
+        () =>
+          expect(screen.queryByRole("region", { name: "Billing" })).toBeNull(),
+        WAIT,
+      );
+      crossBoundary();
+      // The section is unmounted, so no request follows the boundary.
+      await new Promise((resolve) => setTimeout(resolve, LEAD_MS + 250));
+      expect(state.usageCalls).toBe(1);
+
+      await showSettingsTab("Billing & Usage");
+      const reopened = within(await billing());
+      await waitFor(() => expect(state.usageCalls).toBe(2), WAIT);
+      await reopened.findByRole(
+        "table",
+        { name: "Usage in January 2027 (UTC)" },
+        WAIT,
+      );
+      expect(reopened.getByText("Cost in January 2027 (UTC)")).toBeTruthy();
+      expect(reopened.queryByText("Cost in December 2026 (UTC)")).toBeNull();
+    },
+    3 * WAIT.timeout + TEST_SETUP_MS,
+  );
 });
 
 /** A component that only runs the rollover hook. */
@@ -306,6 +360,16 @@ describe("the UTC month rollover helpers", () => {
     expect(nextUtcMonthStartMs(JANUARY_MS)).toBe(Date.UTC(2027, 1, 1));
     expect(nextUtcMonthStartMs(Date.UTC(2027, 1, 28, 12))).toBe(
       Date.UTC(2027, 2, 1),
+    );
+  });
+
+  test("finds the start of the UTC month that contains an instant", () => {
+    expect(utcMonthStartMs(Date.UTC(2026, 11, 31, 23, 59, 59, 999))).toBe(
+      Date.UTC(2026, 11, 1),
+    );
+    expect(utcMonthStartMs(JANUARY_MS)).toBe(JANUARY_MS);
+    expect(utcMonthStartMs(Date.UTC(2027, 1, 28, 12))).toBe(
+      Date.UTC(2027, 1, 1),
     );
   });
 
