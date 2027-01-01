@@ -183,6 +183,28 @@ const LONG_UPLOAD_TEST_PATH =
 const LONG_THOUGHT_TOKEN = "W".repeat(256);
 
 /**
+ * Numbered Markdown lists that start at 100, 12345678 and 1. The end-to-end
+ * suite renders the same Markdown in an agent message and an expanded tool
+ * result and checks that every marker stays inside its visible bounds.
+ */
+const NUMBERED_LIST_MARKDOWN = [
+  "Start at 100:",
+  "",
+  "100. hundred",
+  "101. hundred one",
+  "",
+  "Start at 12345678:",
+  "",
+  "12345678. eight digits",
+  "12345679. next eight digits",
+  "",
+  "Start at 1:",
+  "",
+  "1. one",
+  "2. two",
+].join("\n");
+
+/**
  * A 240-character single-line unknown update payload: the end-to-end suite
  * expands the seeded update at 320 px and checks that the raw JSON scrolls
  * inside the disclosure panel.
@@ -311,6 +333,8 @@ export interface MockTransportOptions {
   watchRotationMs?: number;
   /** Seeds the caller's running session with 18 tool calls for focus tests. */
   manyToolCalls?: () => boolean;
+  /** Seeds numbered Markdown lists in an agent message and a tool result. */
+  numberedLists?: () => boolean;
   /**
    * Adds a tool call whose diffs and locations differ only in a run of
    * consecutive spaces in their paths.
@@ -1274,6 +1298,36 @@ export function createMockTransport(
         case: "inputAccepted",
         value: { inputId: "seed-stop", droppedQueuedPrompts: true },
       },
+      ...(options.numberedLists?.()
+        ? [
+            {
+              case: "agentMessageChunk" as const,
+              value: text(NUMBERED_LIST_MARKDOWN),
+            },
+            {
+              case: "toolCall" as const,
+              value: {
+                toolCallId: "tool-numbered-lists",
+                title: "Numbered lists",
+                kind: ToolKind.EXECUTE,
+                status: ToolCallStatus.COMPLETED,
+                content: [
+                  {
+                    content: {
+                      case: "block" as const,
+                      value: {
+                        block: {
+                          case: "text" as const,
+                          value: NUMBERED_LIST_MARKDOWN,
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ]
+        : []),
       { case: "turnEnded", value: { stopReason: StopReason.END_TURN } },
       { case: "sessionState", value: { state: AgentActivity.IDLE } },
       // The designated complete transcript covers every event kind of the

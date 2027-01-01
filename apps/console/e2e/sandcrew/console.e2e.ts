@@ -2115,6 +2115,116 @@ describe("chat view", () => {
     await app.screenshot("tool-resource-links-320px");
   });
 
+  for (const width of [1150, 320]) {
+    test(`keeps numbered Markdown list markers visible in messages and expanded tool output at ${width} px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 960 });
+      await openConsole({ app, screen }, "/");
+      await browser.evaluate(() => {
+        window.sessionStorage.setItem("sandcrew.mock-numbered-lists", "true");
+        return null;
+      });
+      await openConsole(
+        { app, screen },
+        `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      );
+      const tool = screen.getByRole("article", "Tool call: Numbered lists");
+      await tool.getByRole("button", "Input and output").tap();
+      await expect(
+        browser
+          .locator(
+            '[aria-label="Tool call: Numbered lists"] .disclosure-panel .markdown ol',
+          )
+          .first(),
+      ).toBeVisible();
+
+      const layout = await browser.evaluate(() => {
+        const message = Array.from(
+          document.querySelectorAll<HTMLElement>(".chat-agent .markdown"),
+        ).find((element) => element.textContent?.includes("Start at 100:"));
+        const toolResult = document.querySelector<HTMLElement>(
+          '[aria-label="Tool call: Numbered lists"] .disclosure-panel .markdown',
+        );
+        if (!message || !toolResult) {
+          throw new Error("The numbered message or tool result is missing");
+        }
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Canvas context is unavailable");
+        const markerWidth = (item: Element, text: string) => {
+          const style = getComputedStyle(item);
+          context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+          return context.measureText(text).width;
+        };
+        const clipBounds = (element: Element) => {
+          let left = 0;
+          let right = window.innerWidth;
+          for (
+            let ancestor = element.parentElement;
+            ancestor !== null;
+            ancestor = ancestor.parentElement
+          ) {
+            const style = getComputedStyle(ancestor);
+            if (style.overflowX !== "visible") {
+              const rect = ancestor.getBoundingClientRect();
+              left = Math.max(left, rect.left);
+              right = Math.min(right, rect.right);
+            }
+          }
+          return { left, right };
+        };
+        return [
+          { scope: "message", root: message },
+          { scope: "tool", root: toolResult },
+        ].map(({ scope, root }) => ({
+          scope,
+          lists: Array.from(root.querySelectorAll("ol")).map((list) => {
+            const start = Number(list.getAttribute("start") ?? "1");
+            const items = Array.from(list.children).filter(
+              (child): child is HTMLElement => child.tagName === "LI",
+            );
+            return {
+              start,
+              items: items.map((item, index) => {
+                const number = start + index;
+                const inside =
+                  getComputedStyle(list).listStylePosition === "inside";
+                const width = markerWidth(item, `${number}. `);
+                const bounds = item.getBoundingClientRect();
+                const markerLeft = inside ? bounds.left : bounds.left - width;
+                const clip = clipBounds(item);
+                return {
+                  number,
+                  markerLeft,
+                  markerRight: markerLeft + width,
+                  clipLeft: clip.left,
+                  clipRight: clip.right,
+                };
+              }),
+            };
+          }),
+        }));
+      });
+
+      expect(layout.map(({ scope }) => scope)).toEqual(["message", "tool"]);
+      for (const { lists } of layout) {
+        expect(lists.map(({ start }) => start)).toEqual([100, 12345678, 1]);
+        expect(
+          lists.flatMap(({ items }) => items.map(({ number }) => number)),
+        ).toEqual([100, 101, 12345678, 12345679, 1, 2]);
+        for (const { items } of lists) {
+          for (const item of items) {
+            expect(item.markerLeft).toBeGreaterThanOrEqual(item.clipLeft);
+            expect(item.markerRight).toBeLessThanOrEqual(item.clipRight);
+          }
+        }
+      }
+    });
+  }
+
   test("shows line ending changes and final newline edits in tool diffs", async ({
     app,
     browser,

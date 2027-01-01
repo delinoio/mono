@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   type ConnectQueryKey,
   createConnectQueryKey,
@@ -242,7 +243,7 @@ function NameSettings() {
 
 interface AutoTopUpSettingsData {
   requestedMonth: UtcMonth;
-  settings: AutoTopUpSettings | undefined;
+  settings: AutoTopUpSettings;
 }
 
 function AutoTopUpSection() {
@@ -262,7 +263,14 @@ function AutoTopUpSection() {
       // A read that finishes after midnight can still contain last month's usage.
       const requestedMonth = utcMonthOf(new Date());
       const response = await queryFn(context);
-      return { requestedMonth, settings: response.settings };
+      const responseSettings = response.settings;
+      if (responseSettings === undefined) {
+        throw new ConnectError(
+          "GetAutoTopUpSettings response is missing the settings",
+          Code.Internal,
+        );
+      }
+      return { requestedMonth, settings: responseSettings };
     },
     refetchOnMount: ({ state }) => {
       const requestedMonth = state.data?.requestedMonth;
@@ -321,12 +329,12 @@ function AutoTopUpSection() {
 }
 
 /** Compares saved settings without the read-only counters. */
-function autoTopUpSettingsKey(settings: AutoTopUpValues | undefined): string {
+function autoTopUpSettingsKey(settings: AutoTopUpValues): string {
   return [
-    settings?.enabled ?? false,
-    settings?.thresholdUsdMicros ?? 0n,
-    settings?.amountUsdMicros ?? 0n,
-    settings?.monthlyCapUsdMicros ?? 0n,
+    settings.enabled,
+    settings.thresholdUsdMicros,
+    settings.amountUsdMicros,
+    settings.monthlyCapUsdMicros,
   ].join("|");
 }
 
@@ -335,12 +343,12 @@ function amountText(micros: bigint | undefined): string {
   return micros === undefined || micros === 0n ? "" : toAmountInput(micros);
 }
 
-function autoTopUpDraft(settings: AutoTopUpValues | undefined): AutoTopUpInput {
+function autoTopUpDraft(settings: AutoTopUpValues): AutoTopUpInput {
   return {
-    enabled: settings?.enabled ?? false,
-    threshold: amountText(settings?.thresholdUsdMicros),
-    amount: amountText(settings?.amountUsdMicros),
-    monthlyCap: amountText(settings?.monthlyCapUsdMicros),
+    enabled: settings.enabled,
+    threshold: amountText(settings.thresholdUsdMicros),
+    amount: amountText(settings.amountUsdMicros),
+    monthlyCap: amountText(settings.monthlyCapUsdMicros),
   };
 }
 
@@ -357,7 +365,7 @@ function AutoTopUpForm({
   notice,
 }: {
   queryKey: QueryKey;
-  settings: AutoTopUpSettings | undefined;
+  settings: AutoTopUpSettings;
   notice?: ReactNode;
 }) {
   const { billingAccountId, role } = useBillingAccount();
@@ -585,6 +593,17 @@ function AlertSection() {
   );
   const settings = useTanStackQuery({
     ...alertQuery,
+    queryFn: async (context) => {
+      const response = await alertQuery.queryFn(context);
+      const responseSettings = response.settings;
+      if (responseSettings === undefined) {
+        throw new ConnectError(
+          "GetAlertSettings response is missing the settings",
+          Code.Internal,
+        );
+      }
+      return { ...response, settings: responseSettings };
+    },
     // Observe fetch completion when the threshold and timestamp stay the same.
     notifyOnChangeProps: "all",
   });
@@ -606,10 +625,7 @@ function AlertSection() {
     // The notice stays inside the named section, above the form; see
     // AutoTopUpSection.
     <AlertForm
-      fetchedThreshold={
-        settings.data.settings?.lowBalanceThresholdUsdMicros ??
-        DEFAULT_ALERT_THRESHOLD_USD_MICROS
-      }
+      fetchedThreshold={settings.data.settings.lowBalanceThresholdUsdMicros}
       queryKey={alertQuery.queryKey}
       readVersion={
         queryClient.getQueryState(alertQuery.queryKey)?.dataUpdateCount ?? 0

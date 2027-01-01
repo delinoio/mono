@@ -76,13 +76,22 @@ export interface Directory {
 export function teamLabel(directory: Directory, teamID = "") {
   const teams = directory.Teams ?? [];
   const team = teams.find((item) => item.ID === teamID);
-  const name = team?.Name || teamID;
-  if (!teams.some((item) => item.ID !== teamID && item.Name === name))
-    return name;
-  const organization = directory.Organizations?.find(
-    (item) => item.ID === team?.Organization,
+  if (!team) return teamID;
+  const name = team.Name || teamID;
+  const shared = teams.filter(
+    (item) => item.ID !== teamID && (item.Name || item.ID) === name,
   );
-  return `${name} · ${organization?.Name || team?.Organization || teamID}`;
+  if (shared.length === 0) return name;
+  const organizationLabel = (item: Scope) => {
+    const organization = directory.Organizations?.find(
+      (candidate) => candidate.ID === item.Organization,
+    );
+    return organization?.Name || item.Organization || item.ID;
+  };
+  const label = `${name} · ${organizationLabel(team)}`;
+  return shared.some((item) => `${name} · ${organizationLabel(item)}` === label)
+    ? `${label} · ${teamID}`
+    : label;
 }
 
 /**
