@@ -23,7 +23,7 @@ The worker trims surrounding ASCII whitespace from `LOGTO_M2M_CLIENT_SECRET`. If
 - A queue wait or an unfinished turn is pending. A failure pauses the run unless the owner explicitly configured retries. Retrying after an unknown outcome can repeat external effects. Callers must make those effects idempotent.
 - `CreateSession`, `SendMessage`, `GetSession`, `ListSessionEvents`, `CreateDevSession` and `GetDevSession` remain pending after transport errors, timeouts or the Connect codes `unavailable`, `deadline_exceeded`, `resource_exhausted` and `aborted`. The worker polls again after two seconds with the same attempt ID, request identity and saved cursor. These polls do not use the step's retry budget.
 - The worker repeats a rate-limited exec start or attach in the same mode with the same exec ID without using the early-interruption budget. Once a start stream has delivered events, subsequent polls attach. A rate-limited script upload resumes with the same write ID and the last acknowledged byte offset before starting the script.
-- Permission denials, missing resources, malformed or oversized responses, transcript gaps and unsuccessful turns fail the attempt. The client enforces its 8 MiB response message limit separately from the server's `resource_exhausted` status.
+- Permission denials, missing resources, malformed or oversized responses, transcript gaps and unsuccessful turns fail the attempt. The client enforces its own response message limit separately from the server's `resource_exhausted` status. A `ListSessionEvents` transcript page can have up to 16 MiB, because SandCrew can end a page above 8 MiB. Every other execution service response can have up to 8 MiB.
 
 ### OwnSand and SandCrew handles
 
