@@ -12,6 +12,7 @@ import { Workspace } from "./workspace";
 
 let workspaces: { ID: string; Name: string }[];
 let calls: { action: string; workspace: string }[];
+let delayIdentity: (() => Promise<void>) | undefined;
 
 beforeEach(() => {
   workspaces = [
@@ -19,8 +20,10 @@ beforeEach(() => {
     { ID: "w2", Name: "Alpha" },
   ];
   calls = [];
+  delayIdentity = undefined;
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
     const { action, workspace } = JSON.parse(String(init?.body));
+    if (action === "identity.list") await delayIdentity?.();
     calls.push({ action, workspace });
     return Response.json({
       resultJson: JSON.stringify(
@@ -122,4 +125,39 @@ test("a workspace that is gone asks for a new selection", async () => {
   expect(
     screen.queryByRole("option", { name: "Select a workspace" }),
   ).toBeNull();
+});
+test("a refresh after a lost selection keeps the picker unselected", async () => {
+  window.history.replaceState(null, "", "#!/providers");
+  open();
+  await waitFor(() => expect(listed()).toBe("w"));
+  expect(picker().value).toBe("w");
+
+  // The next directory reply no longer lists the selected workspace.
+  workspaces = [{ ID: "w2", Name: "Alpha" }];
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText(
+    "The workspace that you selected is no longer available. Select another workspace to continue.",
+  );
+  expect(picker().value).toBe("");
+
+  let release!: () => void;
+  delayIdentity = () =>
+    new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText("Loading Providers…");
+  expect(picker().value).toBe("");
+  expect(picker().options[picker().selectedIndex]?.textContent).toBe(
+    "Select a workspace",
+  );
+  release();
+
+  await waitFor(() =>
+    expect(screen.queryByText("Loading Providers…")).toBeNull(),
+  );
+  expect(picker().value).toBe("");
+  expect(picker().options[picker().selectedIndex]?.textContent).toBe(
+    "Select a workspace",
+  );
 });
