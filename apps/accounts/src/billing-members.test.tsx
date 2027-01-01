@@ -44,7 +44,10 @@ import {
   VIEWER,
 } from "./testing/fake-api.ts";
 import { holdFirstBillingAccountRead } from "./testing/first-billing-account-read.ts";
-import { deferNextCall } from "./testing/form-submit-deferral.ts";
+import {
+  deferNextCall,
+  deferNextReply,
+} from "./testing/form-submit-deferral.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
 /** A token of an earlier link that waits in `sessionStorage`. */
@@ -696,6 +699,54 @@ describe("members", () => {
         .find((row) => row.textContent?.includes("Olivia Owner"))
         ?.querySelector(".role")?.textContent,
     ).toBe("Admin");
+  });
+
+  test("replaces a pending invitation read after demoting its inviter", async () => {
+    const api = createFakeApi();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    account.invitations[0] = {
+      ...account.invitations[0]!,
+      inviterUserId: ADMIN,
+    };
+    await renderAccount(OWNER, { api });
+    const heldList = deferNextReply<{
+      invitations: { email: string }[];
+    }>(api, "ListInvitations");
+    try {
+      await openTab("Members");
+      await screen.findByRole("combobox", { name: "Role of Adam Admin" });
+      expect(
+        (await heldList.captured).invitations.map(({ email }) => email),
+      ).toEqual([OUTSIDER_EMAIL]);
+      expect(calls(api, "ListInvitations")).toHaveLength(1);
+
+      await click(screen.getByRole("combobox", { name: "Role of Adam Admin" }));
+      await click(screen.getByRole("option", { name: "Viewer" }));
+      await waitFor(() =>
+        expect(calls(api, "ListInvitations")).toHaveLength(2),
+      );
+      await waitFor(() =>
+        expect(roleSelectorDisabled("Adam Admin")).toBe(false),
+      );
+      expect(roleSelector("Adam Admin").textContent).toContain("Viewer");
+      expect(calls(api, "UpdateMemberRole")).toEqual([
+        expect.objectContaining({
+          userId: ADMIN,
+          role: BillingAccountRole.VIEWER,
+        }),
+      ]);
+      expect(await screen.findByText("No pending invitations")).toBeTruthy();
+      expect(screen.queryByText(OUTSIDER_EMAIL)).toBeNull();
+      expect(calls(api, "ListInvitations")).toHaveLength(2);
+
+      heldList.release();
+      await settle(60);
+      expect(screen.queryByText(OUTSIDER_EMAIL)).toBeNull();
+      expect(screen.getByText("No pending invitations")).toBeTruthy();
+      expect(calls(api, "ListInvitations")).toHaveLength(2);
+    } finally {
+      heldList.release();
+    }
   });
 
   test("applies a member role change before a failed member list refresh", async () => {
