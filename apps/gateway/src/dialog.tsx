@@ -298,6 +298,7 @@ function CredentialForm({
   initial,
   rotation,
   pending,
+  blocked,
   statusFeedback,
   onCancel,
   onSubmitParams,
@@ -305,6 +306,7 @@ function CredentialForm({
   initial?: Record<string, string>;
   rotation?: CredentialRotation;
   pending: boolean;
+  blocked?: boolean;
   statusFeedback: React.ReactNode;
   onCancel: () => void;
   onSubmitParams: (params: Values) => void;
@@ -314,7 +316,7 @@ function CredentialForm({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || blocked) return;
     setLocalError("");
     const form = event.currentTarget;
     try {
@@ -471,7 +473,7 @@ function CredentialForm({
         >
           {t("common.cancel")}
         </button>
-        <button className="primary" disabled={pending}>
+        <button className="primary" disabled={pending || blocked}>
           {t("credentialForm.saveProviderKey")}
         </button>
       </div>
@@ -700,6 +702,7 @@ interface Props {
   session: Session;
   directory: Directory;
   directoryFresh: boolean;
+  workspaceUnavailable?: boolean;
   virtualKeys?: readonly Values[];
   // The aliases that exist, when the page lists them.
   aliases?: readonly Values[];
@@ -723,6 +726,7 @@ export function OperationDialog({
   session,
   directory,
   directoryFresh,
+  workspaceUnavailable,
   virtualKeys,
   aliases,
   providerKeys,
@@ -911,7 +915,7 @@ export function OperationDialog({
     "action" in view && view.action === "model.set" && Boolean(view.initial);
 
   async function perform(method: Method, params: Values) {
-    if (active.current) return;
+    if (active.current || workspaceUnavailable) return;
     const controller = new AbortController();
     const request = { controller, blocksDismissal: canCommit(method, params) };
     active.current = request;
@@ -967,6 +971,7 @@ export function OperationDialog({
     event.preventDefault();
     if (
       pending ||
+      workspaceUnavailable ||
       inactivePrimary ||
       revokeTargetMissing ||
       !("action" in view)
@@ -1050,6 +1055,12 @@ export function OperationDialog({
     </p>
   ) : null;
 
+  const workspaceUnavailableNotice = workspaceUnavailable ? (
+    <p className="notice notice-warning" role="alert">
+      {t("dialog.workspaceUnavailable")}
+    </p>
+  ) : null;
+
   const statusFeedback = pending ? (
     <p
       ref={pendingStatus}
@@ -1062,11 +1073,13 @@ export function OperationDialog({
   ) : inactiveNotice ||
     scopeParentUnavailableNotice ||
     revokeUnavailableNotice ||
+    workspaceUnavailableNotice ||
     notice ? (
     <>
       {inactiveNotice}
       {scopeParentUnavailableNotice}
       {revokeUnavailableNotice}
+      {workspaceUnavailableNotice}
       {notice && (
         <p ref={noticeAlert} className="notice" role="alert" tabIndex={-1}>
           {typeof notice === "string" ? notice : notice.message}
@@ -1124,6 +1137,7 @@ export function OperationDialog({
               initial={view.initial}
               aliases={aliases}
               pending={pending}
+              blocked={workspaceUnavailable}
               statusFeedback={statusFeedback}
               validationField={
                 notice instanceof ManagementError ? notice.field : undefined
@@ -1136,6 +1150,7 @@ export function OperationDialog({
               initial={view.initial}
               rotation={view.credentialRotation}
               pending={pending}
+              blocked={workspaceUnavailable}
               statusFeedback={statusFeedback}
               onCancel={() => dialog.current?.close()}
               onSubmitParams={(params) =>
@@ -1147,6 +1162,7 @@ export function OperationDialog({
               session={session}
               initial={view.initial}
               pending={pending}
+              blocked={workspaceUnavailable}
               statusFeedback={statusFeedback}
               onCancel={() => dialog.current?.close()}
               onSubmitParams={(params) =>
@@ -1157,6 +1173,7 @@ export function OperationDialog({
             <PoolForm
               initial={view.initial}
               pending={pending}
+              blocked={workspaceUnavailable}
               statusFeedback={statusFeedback}
               onCancel={() => dialog.current?.close()}
               onSubmitParams={(params) => void perform("pool.set", params)}
@@ -1172,6 +1189,7 @@ export function OperationDialog({
               session={session}
               initial={view.initial}
               pending={pending}
+              blocked={workspaceUnavailable}
               statusFeedback={statusFeedback}
               onTargetChange={() => setNotice("")}
               onCancel={() => dialog.current?.close()}
@@ -1240,6 +1258,7 @@ export function OperationDialog({
                   }
                   disabled={
                     pending ||
+                    workspaceUnavailable ||
                     inactivePrimary ||
                     revokeTargetMissing ||
                     !scopeParentValid
@@ -1284,7 +1303,7 @@ export function OperationDialog({
                   id="confirm"
                   type="button"
                   className="primary"
-                  disabled={pending}
+                  disabled={pending || workspaceUnavailable}
                   onClick={() =>
                     perform(confirmation.method, confirmation.params)
                   }
