@@ -586,6 +586,9 @@ export function createMockTransport(): Transport {
   const pageCollidingSnapshots =
     pageSources &&
     sessionStorage.getItem(snapshotSourceContinuation) === "hold";
+  const sourcePickerTemplatesKey = "ownsand-e2e-source-picker-templates";
+  const pageSourcePickerTemplates =
+    pageSources && sessionStorage.getItem(sourcePickerTemplatesKey) !== null;
   const templateSourceStateKey = "ownsand-e2e-template-source-state";
   const refreshTemplateSource =
     sessionStorage.getItem(templateSourceStateKey) !== null;
@@ -684,16 +687,18 @@ export function createMockTransport(): Transport {
       extraMembers: Number(
         sessionStorage.getItem("ownsand-e2e-extra-members") ?? 0,
       ),
-      extraSnapshots:
-        pageSources && !pageCollidingSnapshots
+      extraSnapshots: pageSourcePickerTemplates
+        ? 1
+        : pageSources && !pageCollidingSnapshots
           ? 200
           : 2 * Number(methodName === "ListSnapshots"),
       extraSnapshotIds:
         snapshotCollision || pageCollidingSnapshots
           ? [FIRST_COLLIDING_SNAPSHOT_ID, SECOND_COLLIDING_SNAPSHOT_ID]
           : undefined,
-      extraTemplates:
-        pageSources && !pageCollidingSnapshots && !refreshTemplateSource
+      extraTemplates: pageSourcePickerTemplates
+        ? 399
+        : pageSources && !pageCollidingSnapshots && !refreshTemplateSource
           ? 200
           : 0,
       templateFixtures: templateCollision
@@ -1864,6 +1869,16 @@ export function createMockTransport(): Transport {
         ) {
           await holdRequest(snapshotSourceContinuation);
           sessionStorage.setItem(snapshotSourceContinuation, "released");
+        }
+        if (
+          pageSourcePickerTemplates &&
+          method.name === "ListTemplates" &&
+          pageToken !== "" &&
+          !signal?.aborted &&
+          sessionStorage.getItem(sourcePickerTemplatesKey) === "hold"
+        ) {
+          await holdRequest(sourcePickerTemplatesKey);
+          sessionStorage.setItem(sourcePickerTemplatesKey, "released");
         }
         if (sourceState !== null) {
           const page = response.message as unknown as ListSnapshotsResponse;
