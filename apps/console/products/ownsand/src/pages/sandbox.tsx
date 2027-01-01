@@ -69,9 +69,9 @@ import {
 import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { useReconcileRemovedDevice } from "../devices.ts";
 import { cancelUncachedList } from "../pagination.ts";
-import { Link, RouteId, routePath } from "../router.tsx";
+import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 import { LIST_SURFACES, snapshotListOptions } from "../snapshot-lists.ts";
-import { enumText } from "../text.ts";
+import { enumText, type MessageKey } from "../text.ts";
 import { LabelList, resourcesText } from "./sandboxes.tsx";
 
 /**
@@ -169,6 +169,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const transport = useTransport();
+  const { isCurrentVisit } = useRouter();
   const ids = { organizationId, sandboxId };
   const actionKey = (method: string) =>
     ["sandbox-action", method, organizationId, sandboxId] as const;
@@ -391,6 +392,32 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
       }
     }
   };
+  // A page action can finish after the user leaves this sandbox page. The
+  // notification then links the originating sandbox, so it cannot be mistaken
+  // for a change to the sandbox currently shown.
+  const notifySandboxAction = (type: "success" | "info", key: MessageKey) => {
+    const message = latestT(key);
+    if (isCurrentVisit()) {
+      if (type === "success") toast.success(message);
+      else toast.info(message);
+      return;
+    }
+    const options = {
+      description: (
+        <Link
+          to={routePath({
+            id: RouteId.Sandbox,
+            organizationId,
+            sandboxId,
+          })}
+        >
+          {latestT("sandbox.title")} <ShortId id={sandboxId} />
+        </Link>
+      ),
+    };
+    if (type === "success") toast.success(message, options);
+    else toast.info(message, options);
+  };
   async function confirmDeleteSandbox() {
     // A refresh can reach the cache before React renders it and closes the
     // confirmation. Deleting an ended sandbox changes nothing and is still a
@@ -499,11 +526,11 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                     pauseKey,
                     () => pause.mutateAsync(ids),
                     ({ sandbox }) => {
-                      if (sandbox?.state === SandboxState.PAUSED) {
-                        toast.success(latestT("sandbox.paused"));
-                      } else {
-                        toast.info(latestT("sandbox.pauseRequested"));
-                      }
+                      const paused = sandbox?.state === SandboxState.PAUSED;
+                      notifySandboxAction(
+                        paused ? "success" : "info",
+                        paused ? "sandbox.paused" : "sandbox.pauseRequested",
+                      );
                     },
                     reconcileUnconfirmed,
                   )
@@ -524,11 +551,11 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                     resumeKey,
                     () => resume.mutateAsync(ids),
                     ({ sandbox }) => {
-                      if (sandbox?.state === SandboxState.RUNNING) {
-                        toast.success(latestT("sandbox.running"));
-                      } else {
-                        toast.info(latestT("sandbox.resumeRequested"));
-                      }
+                      const running = sandbox?.state === SandboxState.RUNNING;
+                      notifySandboxAction(
+                        running ? "success" : "info",
+                        running ? "sandbox.running" : "sandbox.resumeRequested",
+                      );
                     },
                     reconcileUnconfirmed,
                   )
@@ -553,7 +580,8 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                   act(
                     snapshotKey,
                     () => snapshot.mutateAsync(ids),
-                    () => toast.success(latestT("sandbox.snapshotStarted")),
+                    () =>
+                      notifySandboxAction("success", "sandbox.snapshotStarted"),
                   )
                 }
               >
