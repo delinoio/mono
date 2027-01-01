@@ -2419,8 +2419,8 @@ describe("device limits", () => {
       });
     }
 
-    /** Picks Korean in the language menu and waits for its catalog. */
-    async function chooseKorean() {
+    /** Picks Korean in the language menu. */
+    async function pickKorean() {
       await act(async () => {
         fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
       });
@@ -2428,6 +2428,11 @@ describe("device limits", () => {
       await act(async () => {
         fireEvent.click(option);
       });
+    }
+
+    /** Picks Korean and waits for the device page catalog. */
+    async function chooseKorean() {
+      await pickKorean();
       await screen.findByRole(
         "button",
         { name: "한도 저장" },
@@ -2517,6 +2522,60 @@ describe("device limits", () => {
         expect((disk as HTMLInputElement).disabled).toBe(false);
       });
     }
+
+    test("shows the Korean confirmation after leaving the device page during the save", async () => {
+      const success = rs.spyOn(toast, "success");
+      const { transport, held } = holdingTransport(
+        (method) => method === "ReplaceDeviceLimits",
+      );
+      await renderSwitchable(transport);
+      const memory = await screen.findByLabelText("Memory limit (MiB)");
+      await settle();
+      await commit(memory, "32768");
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
+      });
+      await settle(100);
+      expect(held.ReplaceDeviceLimits).toHaveLength(1);
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Save limits",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
+
+      // Leave the device page while the save is pending, then switch the
+      // language on another page.
+      await act(async () => {
+        fireEvent.click(await screen.findByRole("link", { name: "Snapshots" }));
+      });
+      await screen.findByRole(
+        "heading",
+        { name: "Snapshots" },
+        { timeout: 10_000 },
+      );
+      await pickKorean();
+      await screen.findByRole(
+        "heading",
+        { name: "스냅샷" },
+        { timeout: 10_000 },
+      );
+      expect(held.ReplaceDeviceLimits).toHaveLength(1);
+      expect(success).not.toHaveBeenCalled();
+
+      await act(async () => {
+        held.ReplaceDeviceLimits![0]!.release();
+      });
+      await settle(100);
+
+      expect(success).toHaveBeenCalledTimes(1);
+      expect(success.mock.calls[0]?.[0]).toBe(KOREAN_SAVED);
+      expect((await screen.findAllByText(KOREAN_SAVED)).length).toBeGreaterThan(
+        0,
+      );
+      expect(screen.queryByText(ENGLISH_SAVED)).toBeNull();
+    });
   });
 
   describe("while a save is pending", () => {
