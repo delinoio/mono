@@ -138,12 +138,8 @@ export function UsagePage({
       : []),
   ]);
 
-  let totalMicroUsd = 0n;
-  let totalTokens = 0n;
   let unsettledCount = 0;
   for (const r of records) {
-    totalMicroUsd += recordCost(r);
-    totalTokens += recordTokens(r);
     if (r.Basis === UsageBasis.Unknown || r.Basis === UsageBasis.Estimated) {
       unsettledCount++;
     }
@@ -183,24 +179,46 @@ export function UsagePage({
         })
       : [];
 
+  // The summary and the breakdown rows use the same snapshot: the server
+  // groups of the applied report when they apply, otherwise the loaded
+  // records.
+  const useServerGroups = serverGroups.length > 0;
   const breakdownRows = (
-    serverGroups.length > 0 ? serverGroups : Array.from(localGroups.values())
+    useServerGroups ? serverGroups : Array.from(localGroups.values())
   ).sort((a, b) => {
     if (a.microUsd !== b.microUsd) return a.microUsd > b.microUsd ? -1 : 1;
     return b.requests - a.requests;
   });
 
   const totals = report?.totals;
-  const summarySpend =
-    typeof totals?.MicroUSD === "number"
-      ? exactInteger(totals.MicroUSD)
-      : totalMicroUsd;
-  const summaryTokens =
-    typeof totals?.Tokens === "number"
-      ? exactInteger(totals.Tokens)
-      : totalTokens;
-  const summaryRequests =
-    typeof totals?.Requests === "number" ? totals.Requests : records.length;
+  const rowTotals = {
+    requests: breakdownRows.reduce((sum, row) => sum + row.requests, 0),
+    tokens: breakdownRows.reduce((sum, row) => sum + row.tokens, 0n),
+    microUsd: breakdownRows.reduce((sum, row) => sum + row.microUsd, 0n),
+  };
+  // An empty aggregate can arrive while the ledger already holds a newer
+  // record. Fall back to the displayed rows instead of mixing snapshots.
+  const reportedSpend =
+    typeof totals?.MicroUSD === "number" ? exactInteger(totals.MicroUSD) : 0n;
+  const summarySpend = useServerGroups
+    ? reportedSpend > 0n || rowTotals.microUsd === 0n
+      ? reportedSpend
+      : rowTotals.microUsd
+    : rowTotals.microUsd;
+  const reportedTokens =
+    typeof totals?.Tokens === "number" ? exactInteger(totals.Tokens) : 0n;
+  const summaryTokens = useServerGroups
+    ? reportedTokens > 0n || rowTotals.tokens === 0n
+      ? reportedTokens
+      : rowTotals.tokens
+    : rowTotals.tokens;
+  const reportedRequests =
+    typeof totals?.Requests === "number" ? totals.Requests : 0;
+  const summaryRequests = useServerGroups
+    ? reportedRequests > 0 || rowTotals.requests === 0
+      ? reportedRequests
+      : rowTotals.requests
+    : rowTotals.requests;
 
   function applyFilters(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
