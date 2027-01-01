@@ -398,12 +398,13 @@ function InstallationDialog({
               });
             }}
           >
+            {/* `.` stops at U+2028 and U+2029; `[\s\S]` lets trim handle them. */}
             <label>
               <span>{t("common.name")}</span>
               <input
                 name="name"
                 required
-                pattern=".*\S.*"
+                pattern="[\s\S]*\S[\s\S]*"
                 onChange={(event) => {
                   const name = event.currentTarget.value.trim();
                   const tooLong =

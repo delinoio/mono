@@ -254,6 +254,37 @@ test("registration sends only a name of at most 128 UTF-8 bytes", async () => {
   expect(names).toEqual([...accepted, accepted[0]]);
 });
 
+test("registration trims a name surrounded by Unicode line separators", async () => {
+  const names: string[] = [];
+  open({
+    listInstallations: () => ({ installations: [] }),
+    registerInstallation: ({ name }) => {
+      names.push(name);
+      throw new ConnectError("rejected", Code.AlreadyExists);
+    },
+  });
+  await screen.findByText("No installations yet");
+  click("Register installation");
+  const name = screen.getByLabelText<HTMLInputElement>("Name");
+
+  for (const [index, separator] of ["\u2028", "\u2029"].entries()) {
+    fireEvent.change(name, {
+      target: { value: `${separator}qa-edge${separator}` },
+    });
+    expect(name.checkValidity()).toBe(true);
+    click("Register");
+    await waitFor(() => expect(names).toHaveLength(index + 1));
+    await screen.findByText(/already uses this name/);
+  }
+  expect(names).toEqual(["qa-edge", "qa-edge"]);
+
+  // A name of only whitespace, including line separators, stays invalid.
+  fireEvent.change(name, { target: { value: " \u2028\u2029 " } });
+  expect(name.checkValidity()).toBe(false);
+  click("Register");
+  expect(names).toEqual(["qa-edge", "qa-edge"]);
+});
+
 test("publication locks the draft until the reply and a failed draft can be edited and retried", async () => {
   const published: unknown[] = [];
   let sendReply!: () => void;
