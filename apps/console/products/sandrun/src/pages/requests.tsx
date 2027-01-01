@@ -57,7 +57,7 @@ import {
 } from "../components/ui.tsx";
 import {
   enumLabel,
-  formatSpan,
+  formatQueueWait,
   formatTime,
   labels,
   queueWaitMs,
@@ -490,9 +490,7 @@ export function RequestsPage() {
                       </div>
                       <div className="data-card-field">
                         <dt>{t("requests.column.queueWait")}</dt>
-                        <dd>
-                          {wait === undefined ? "—" : formatSpan(wait, i18n)}
-                        </dd>
+                        <dd>{formatQueueWait(wait, i18n)}</dd>
                       </div>
                       <div className="data-card-field">
                         <dt>{t("common.column.queued")}</dt>
@@ -577,9 +575,7 @@ export function RequestsPage() {
                             : "—"}
                         </td>
                         <td>{t(enumLabel(labels.priority, r.priority))}</td>
-                        <td>
-                          {wait === undefined ? "—" : formatSpan(wait, i18n)}
-                        </td>
+                        <td>{formatQueueWait(wait, i18n)}</td>
                         <td>{formatTime(r.queuedAt, lang)}</td>
                         {admin ? (
                           <td>

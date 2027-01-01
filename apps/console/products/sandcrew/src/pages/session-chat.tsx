@@ -277,7 +277,13 @@ function OwnerChat({ session }: { session: Session }) {
   ]);
   const resume = useMutation(SessionService.method.resumeSession);
   const remove = useMutation(SessionService.method.deleteSession, {
-    onSuccess: () => invalidateServices(queryClient, SessionService),
+    onSuccess: () => {
+      // Start the cache refresh without awaiting it. Invalidating the cached
+      // session starts a metadata read for the deleted ID; awaiting that read
+      // keeps the confirmation open and blocks the return to the session list
+      // until it settles.
+      void invalidateServices(queryClient, SessionService);
+    },
   });
 
   const title = sessionTitle(session, t);

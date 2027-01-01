@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { type Timestamp, timestampDate } from "@bufbuild/protobuf/wkt";
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   BillingAccountRole,
@@ -208,13 +208,26 @@ export function formatQuantity(
     : text.plural(unit, pluralOperand(quantity), { count });
 }
 
+/**
+ * The Date of a protobuf Timestamp with sub-millisecond nanoseconds truncated.
+ *
+ * Workaround: `timestampDate` from `@bufbuild/protobuf/wkt` rounds nanoseconds
+ * to the nearest millisecond, so a timestamp in the last 500 microseconds of a
+ * day shows the next day at 00:00. Truncating keeps the calendar day and time
+ * of the timestamp. Remove it when `timestampDate` truncates or the app needs
+ * sub-millisecond display.
+ */
+function timestampToDate(ts: Timestamp): Date {
+  return new Date(Number(ts.seconds) * 1000 + Math.trunc(ts.nanos / 1_000_000));
+}
+
 /** Formats a protobuf Timestamp as a date and time in the language. */
 export function formatTime(
   ts: Timestamp | undefined,
   lang = englishText.lang,
 ): string {
   if (ts === undefined) return "—";
-  return timestampDate(ts).toLocaleString(lang, {
+  return timestampToDate(ts).toLocaleString(lang, {
     dateStyle: "medium",
     timeStyle: "short",
   });
@@ -226,7 +239,7 @@ export function formatDate(
   lang = englishText.lang,
 ): string {
   if (ts === undefined) return "—";
-  return timestampDate(ts).toLocaleDateString(lang, { dateStyle: "medium" });
+  return timestampToDate(ts).toLocaleDateString(lang, { dateStyle: "medium" });
 }
 
 /**
