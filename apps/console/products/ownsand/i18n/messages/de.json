@@ -246,6 +246,8 @@
   "sandboxes.loading": "Sandboxes werden geladen",
   "sandboxes.empty.title": "Keine passenden Sandboxes",
   "sandboxes.empty.description": "Erstellen Sie eine Sandbox oder ändern Sie die Filter.",
+  "sandboxes.empty.billingRestricted": "Folgen Sie den Schritten im Abrechnungshinweis oder ändern Sie die Filter.",
+  "sandboxes.empty.filtersOnly": "Ändern Sie die Filter.",
   "sandboxes.table.label": "Sandbox-Liste",
   "sandboxes.table.sandbox": "Sandbox",
   "sandboxes.table.state": "Status",

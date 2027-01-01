@@ -257,6 +257,8 @@
   "sandboxes.loading": "Loading sandboxes",
   "sandboxes.empty.title": "No sandboxes match",
   "sandboxes.empty.description": "Create a sandbox, or change the filters.",
+  "sandboxes.empty.billingRestricted": "Follow the steps in the billing notice or change the filters.",
+  "sandboxes.empty.filtersOnly": "Change the filters.",
   "sandboxes.table.label": "Sandbox list",
   "sandboxes.table.sandbox": "Sandbox",
   "sandboxes.table.state": "State",

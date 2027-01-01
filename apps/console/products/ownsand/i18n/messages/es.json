@@ -246,6 +246,8 @@
   "sandboxes.loading": "Cargando sandboxes",
   "sandboxes.empty.title": "Ningún sandbox coincide con los filtros",
   "sandboxes.empty.description": "Cree un sandbox o cambie los filtros.",
+  "sandboxes.empty.billingRestricted": "Siga los pasos del aviso de facturación o cambie los filtros.",
+  "sandboxes.empty.filtersOnly": "Cambie los filtros.",
   "sandboxes.table.label": "Lista de sandboxes",
   "sandboxes.table.sandbox": "Sandbox",
   "sandboxes.table.state": "Estado",

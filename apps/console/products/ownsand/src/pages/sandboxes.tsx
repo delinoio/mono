@@ -14,6 +14,7 @@ import { Checkbox } from "delino-ui/checkbox";
 import { Select, SelectOption } from "delino-ui/select";
 import { StatCard, StatGrid, StatTone } from "delino-ui/stat-card";
 import { TextField } from "delino-ui/text-field";
+import { BillingPhase } from "@delino/ownsand-protos/v1/billing_pb";
 import { DeviceState, SandboxState } from "@delino/ownsand-protos/v1/common_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import {
@@ -27,7 +28,11 @@ import {
   sandboxEnded,
   sandboxSettling,
 } from "../api.ts";
-import { BILLING_SECTION_TITLE_ID } from "../components/billing.tsx";
+import {
+  BILLING_SECTION_TITLE_ID,
+  billingBlocksCreation,
+  useOrganizationBilling,
+} from "../components/billing.tsx";
 import { useShowMoreFocus } from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -76,6 +81,8 @@ export function SandboxesPage() {
   const i18n = useI18n();
   const { t, lang } = i18n;
   const queryClient = useQueryClient();
+  const billingPhase = useOrganizationBilling(organizationId)?.phase;
+  const billingAllowsCreation = billingPhase === BillingPhase.ALLOWED;
   // Kept above the routes, so returning to the list restores the filters.
   const [filters, changeFilters] = useSandboxFilters(organizationId);
   // `missing` becomes true once a complete inventory omits the selected device.
@@ -323,6 +330,11 @@ export function SandboxesPage() {
     isFetching: list.isFetching,
     refetch: list.refetch,
   };
+  const emptyDescription = billingAllowsCreation
+    ? "sandboxes.empty.description"
+    : billingBlocksCreation(billingPhase)
+      ? "sandboxes.empty.billingRestricted"
+      : "sandboxes.empty.filtersOnly";
 
   return (
     <>
@@ -470,8 +482,9 @@ export function SandboxesPage() {
               <Empty title={t("sandboxes.empty.partialTitle")} />
             ) : visibleSandboxes.length === 0 ? (
               <Empty title={t("sandboxes.empty.title")}>
-                {t("sandboxes.empty.description")}
-                {deviceList.isComplete &&
+                {t(emptyDescription)}
+                {billingAllowsCreation &&
+                deviceList.isComplete &&
                 devices.length === 0 &&
                 can(role, Permission.ManageEnrollmentTokens) ? (
                   <div className="empty-actions">
