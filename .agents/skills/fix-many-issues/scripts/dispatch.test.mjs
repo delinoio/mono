@@ -464,15 +464,15 @@ test("status ledgers from before metrics remain readable and flag missing histor
 
 test("balance providers across hosts and refills while honoring shared start limits", async (t) => {
   const { plan, record } = await setup(t);
-  const profiles = ["terra", "sonnet", "carbon"];
+  const profiles = ["sonnet", "terra", "carbon"];
   const hosts = [machine("a", 4, { profiles }), machine("b", 4, { profiles })];
   const complex = (id) => issue(id, 3, { tier: "complex" });
   const [first] = (await plan(hosts, [complex("a")])).launch;
-  assert.equal(first.profile, "terra");
+  assert.equal(first.profile, "sonnet");
   const more = await plan(hosts, [complex("b"), complex("c"), complex("d")]);
   assert.deepEqual(
     more.launch.map((j) => j.profile),
-    ["sonnet", "carbon", "terra"],
+    ["terra", "carbon", "sonnet"],
   );
   const limited = await plan(hosts, [complex("e"), complex("f")], 2, 2, {
     codex: 0,
@@ -485,7 +485,7 @@ test("balance providers across hosts and refills while honoring shared start lim
   );
   assert.deepEqual(limited.deferred, ["issue:f"]);
   await record(first, "released", { note: "No claim" });
-  assert.equal((await plan(hosts, [complex("g")])).launch[0].profile, "carbon");
+  assert.equal((await plan(hosts, [complex("g")])).launch[0].profile, "terra");
 });
 
 test("standard work shares the OMP limit across hosts", async (t) => {
@@ -615,7 +615,7 @@ test("only use the selected tier's models even when other providers are idle", a
     simple: ["deepseek"],
     standard: ["deepseek"],
     advanced: ["deepseek", "sonnet"],
-    complex: ["terra", "sonnet", "carbon"],
+    complex: ["sonnet", "sol", "terra", "carbon"],
     exceptional: ["astra", "opus", "neon"],
     "high-risk": ["sol", "opus", "neon"],
   };
@@ -1833,6 +1833,67 @@ test("a transferred repair is sent and counted on its destination", async (t) =>
     key,
     version: launch[0].version,
     result: { taskId: "dest", childThreadId: "dest" },
+  });
+  assert.equal((await main(["pr", dir, "pr"])).repairRounds, 1);
+});
+
+test("same-host transfer escalates a parked deepseek worker to an eligible stronger model", async (t) => {
+  const { send, dir, record, plan } = await setup(t);
+  const host = machine("a", 2, { profiles: ["deepseek", "sonnet", "sol"] });
+  const [job] = (await plan([host], [issue("A", 1, { tier: "standard" })]))
+    .launch;
+  assert.equal(job.profile, "deepseek");
+  const running = await record(job, "running", {
+    taskId: "ds-task",
+    threadId: "ds-thread",
+  });
+  const pr = { url: "pr", head: "sha1" };
+  const parked = await record(running, "parked", {
+    note: "Stopped after repeated defect findings",
+    stopped: true,
+    prs: [pr],
+  });
+  const { key, version } = await send("observe", {
+    key: job.key,
+    version: parked.version,
+    ...pr,
+    state: "open",
+    codex: "failed",
+  });
+  await assert.rejects(
+    record({ ...parked, version }, "transfer", {
+      note: "Advanced still allows deepseek",
+      destination: "a",
+      tier: "advanced",
+      revision: "sha1",
+      recoverable: true,
+    }),
+    /destination/,
+  );
+  await record({ ...parked, version }, "transfer", {
+    note: "Escalate after second consecutive defect repair",
+    destination: "a",
+    tier: "complex",
+    revision: "sha1",
+    recoverable: true,
+    repairUrls: ["pr"],
+  });
+  const { launch } = await send("next", {
+    machines: [host],
+    candidates: [],
+    maxStarts: 1,
+  });
+  assert.equal(launch.length, 1);
+  assert.equal(launch[0].owner, "a");
+  assert.equal(launch[0].tier, "complex");
+  assert.equal(launch[0].profile, "sonnet");
+  assert.equal(launch[0].threadId, undefined);
+  assert.equal(launch[0].handoff.threadId, "ds-thread");
+  assert.deepEqual(launch[0].repairUrls, ["pr"]);
+  await send("ack", {
+    key,
+    version: launch[0].version,
+    result: { taskId: "sonnet-task", childThreadId: "sonnet-thread" },
   });
   assert.equal((await main(["pr", dir, "pr"])).repairRounds, 1);
 });

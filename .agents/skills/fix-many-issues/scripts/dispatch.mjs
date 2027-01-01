@@ -41,7 +41,7 @@ const profilesByTier = {
   simple: ["deepseek"],
   standard: ["deepseek"],
   advanced: ["deepseek", "sonnet"],
-  complex: ["terra", "sonnet", "carbon"],
+  complex: ["sonnet", "sol", "terra", "carbon"],
   exceptional: ["astra", "opus", "neon"],
   "high-risk": ["sol", "opus", "neon"],
 };
@@ -771,12 +771,16 @@ function record(jobs, event) {
   if (state === "parked")
     check(event.stopped === true, "Confirm the worker stopped");
   if (state === "transfer") {
+    const escalated =
+      job.tier !== undefined &&
+      job.profile !== undefined &&
+      !profilesByTier[job.tier].includes(job.profile);
     check(
       text(event.destination) &&
-        event.destination !== job.owner &&
+        (event.destination !== job.owner || escalated) &&
         text(event.revision) &&
         event.recoverable === true,
-      "Supply a different destination and verified checkpoint",
+      "Supply a different destination or model escalation with a verified checkpoint",
     );
     job.destination = event.destination;
     job.revision = event.revision;

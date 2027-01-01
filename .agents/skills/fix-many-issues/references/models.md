@@ -6,7 +6,7 @@ For a new coordinator, configure the invoking thread or automation with GPT-6.2 
 
 Use only the title and labels during Linear discovery, or the confirmed failure evidence for a main CI repair. Keep priority and age separate from difficulty.
 
-First apply the [high-risk criteria](worker.md#independent-review). A credible risk sets `tier` to `high-risk` regardless of score, urgency or patch size. For example, a one-line authorization check qualifies. Otherwise score each dimension from 0 to 2. Use 1 for unknowns. Treat intermittent behavior with no known trigger as an unclear reproduction. Reserve `simple` for clearly mechanical work and use at least `standard` otherwise.
+First apply the [high-risk criteria](worker.md#independent-review). A credible risk sets `tier` to `high-risk` regardless of score, urgency or patch size. For example, a one-line authorization check qualifies. Classify by problem nature and technical risk rather than directory path alone: frontend directories can contain async concurrency or state-machine races. Keep ordinary web/console UI fixes, `already-fixed` verification and straightforward CI repairs in `simple` or `standard` (`deepseek`). Route Rust or Go concurrency and locking, streaming or metering protocol parsers, filesystem permissions or `umask` handling, and asynchronous cache, pagination or lifecycle state machines to at least `complex` (or `high-risk` when risk criteria apply) so they start on `sonnet` or `sol` instead of `deepseek`. Otherwise score each dimension from 0 to 2. Use 1 for unknowns. Treat intermittent behavior with no known trigger as an unclear reproduction. Reserve `simple` for clearly mechanical work and use at least `standard` otherwise.
 
 | Dimension | 0 | 1 | 2 |
 | --- | --- | --- | --- |
@@ -20,7 +20,7 @@ First apply the [high-risk criteria](worker.md#independent-review). A credible r
 | 0–1 | `simple` | deepseek |
 | 2–3 | `standard` | deepseek |
 | 4–5 | `advanced` | deepseek, sonnet |
-| 6–7 | `complex` | terra, sonnet, carbon |
+| 6–7 | `complex` | sonnet, sol, terra, carbon |
 | 8 | `exceptional` | astra, opus, neon |
 | Risk override | `high-risk` | sol first, then opus, then neon |
 
@@ -59,4 +59,12 @@ Before claiming or editing, the worker checks the full evidence against the tier
 
 After a claim, preserve ownership and the original thread. If new evidence reveals high risk, pause implementation and report the evidence. After confirming the worker stopped, the coordinator records `parked` with the raised `tier` and obtains an independent read-only assessment using a high-risk profile. Resume through `ready` with the findings. This assessment does not replace independent review of the final head.
 
-Retry counts are for reporting only. A failed check, review finding or interrupted task never triggers a model change or extra reviewer by itself. If blocked, report the failing step, attempted fixes and missing prerequisite. The coordinator evaluates that evidence and follows [stall recovery](dispatch.md#diagnose-stalled-work).
+Retry counts are for reporting only. Transient retries, flaky checks, interrupted tasks and mechanical base-merge or conflict-only rounds never trigger a model change or extra reviewer by themselves.
+
+However, when a `deepseek` worker (`simple`, `standard` or `advanced`) enters a **second consecutive non-conflict defect repair round** on the same PR driven by Codex blocking findings (`P0`, `P1` or `P2`) or independent review blocking findings, escalate the assignment instead of keeping `deepseek` in a repair loop:
+
+1. Confirm the `deepseek` worker stopped and verify the pushed head revision.
+2. Record `parked` with `stopped: true`, then record `transfer` with `tier` raised to `complex` (or `high-risk` if risk criteria apply), `destination` set to the same machine or another compatible machine, `revision` set to the verified pushed head, `recoverable: true`, the open `repairUrls` and a concrete root-cause `reassessment`.
+3. Let `next` launch a fresh `sonnet` or `sol` worker on the raised tier with the prior findings and reassessment.
+
+If blocked for another reason, report the failing step, attempted fixes and missing prerequisite. The coordinator evaluates that evidence and follows [stall recovery](dispatch.md#diagnose-stalled-work).
