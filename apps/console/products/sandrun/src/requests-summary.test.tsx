@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { type Transport } from "@connectrpc/connect";
-import { RequestState } from "@delino/sandrun-protos/v1/common_pb";
+import {
+  RequestState,
+  WorkloadKind,
+} from "@delino/sandrun-protos/v1/common_pb";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { QueryClient } from "@tanstack/react-query";
 import {
@@ -72,11 +75,12 @@ function renderRequests(transport: Transport) {
 }
 
 describe("requests summary cards", () => {
-  // Two Ended, one Canceled, one Failed and one Expired row must report
-  // Ended = 2 and Failed = 1, not the combined terminal groups.
-  test("counts ended and failed rows apart from canceled and expired", async () => {
+  test("counts every terminal state and follows the state filter", async () => {
     const now = Date.now();
-    const endedAt = (seconds: number) => timestampFromMs(now + seconds * 1000);
+    const at = (seconds: number) => timestampFromMs(now + seconds * 1000);
+    // The default Acme fixture adds one Ended request. The other terminal
+    // fixtures complete the page with one Canceled, one Expired and one
+    // Failed row.
     const transport = createMockTransport({
       workFixtures: [
         {
@@ -86,48 +90,40 @@ describe("requests summary cards", () => {
               requestId: "resume-queued-fixture",
               sourceKey: "Resume queued fixture",
               state: RequestState.RESUME_QUEUED,
-              queuedAt: endedAt(-300),
+              queuedAt: at(-300),
             },
             {
               requestId: "starting-fixture",
               sourceKey: "Starting fixture",
               state: RequestState.STARTING,
-              queuedAt: endedAt(-200),
-            },
-            {
-              requestId: "ended-fixture-1",
-              sourceKey: "Ended fixture 1",
-              state: RequestState.ENDED,
-              queuedAt: endedAt(-500),
-              endedAt: endedAt(-100),
-            },
-            {
-              requestId: "ended-fixture-2",
-              sourceKey: "Ended fixture 2",
-              state: RequestState.ENDED,
-              queuedAt: endedAt(-400),
-              endedAt: endedAt(-90),
+              queuedAt: at(-200),
             },
             {
               requestId: "canceled-fixture",
               sourceKey: "Canceled fixture",
+              runnerProfileId: MOCK_IDS.linuxProfile,
+              kind: WorkloadKind.GITHUB_JOB,
               state: RequestState.CANCELED,
-              queuedAt: endedAt(-600),
-              endedAt: endedAt(-80),
+              queuedAt: at(-600),
+              endedAt: at(-80),
             },
             {
               requestId: "expired-fixture",
               sourceKey: "Expired fixture",
+              runnerProfileId: MOCK_IDS.linuxProfile,
+              kind: WorkloadKind.GITHUB_JOB,
               state: RequestState.EXPIRED,
-              queuedAt: endedAt(-700),
-              endedAt: endedAt(-70),
+              queuedAt: at(-700),
+              endedAt: at(-70),
             },
             {
               requestId: "failed-fixture",
               sourceKey: "Failed fixture",
+              runnerProfileId: MOCK_IDS.linuxProfile,
+              kind: WorkloadKind.GITHUB_JOB,
               state: RequestState.FAILED,
-              queuedAt: endedAt(-800),
-              endedAt: endedAt(-60),
+              queuedAt: at(-800),
+              endedAt: at(-60),
             },
           ],
         },
@@ -136,23 +132,120 @@ describe("requests summary cards", () => {
     renderRequests(transport);
     const card = (label: string) =>
       screen.getByText(label).closest(".dui-stat-card")?.textContent;
+    const expectCards = (counts: {
+      queued: number;
+      running: number;
+      ended: number;
+      canceled: number;
+      expired: number;
+      failed: number;
+    }) =>
+      waitFor(() => {
+        expect(card("Queued requests")).toBe(`Queued requests${counts.queued}`);
+        expect(card("Running requests")).toBe(
+          `Running requests${counts.running}`,
+        );
+        expect(card("Ended requests")).toBe(`Ended requests${counts.ended}`);
+        expect(card("Canceled requests")).toBe(
+          `Canceled requests${counts.canceled}`,
+        );
+        expect(card("Expired requests")).toBe(
+          `Expired requests${counts.expired}`,
+        );
+        expect(card("Failed requests")).toBe(`Failed requests${counts.failed}`);
+      });
+    const chooseState = async (name: string) => {
+      await click(screen.getByRole("combobox", { name: "State" }));
+      await click(await screen.findByRole("option", { name }));
+    };
     await screen.findByRole("table", { name: "Requests" });
 
     // The Queued and Running cards keep their combined active groups:
     // `RESUME_QUEUED` counts as queued and `STARTING` as running.
-    await waitFor(() => {
-      expect(card("Queued requests")).toBe("Queued requests3");
-      expect(card("Running requests")).toBe("Running requests2");
+    await expectCards({
+      queued: 3,
+      running: 2,
+      ended: 0,
+      canceled: 0,
+      expired: 0,
+      failed: 0,
     });
 
     await click(screen.getByRole("checkbox", { name: "Show ended requests" }));
     await screen.findByRole("row", { name: /Expired fixture/ });
-
-    // Default Acme fixtures also add one Ended request. Canceled and
-    // Expired rows appear in no summary card.
-    await waitFor(() => {
-      expect(card("Ended requests")).toBe("Ended requests3");
-      expect(card("Failed requests")).toBe("Failed requests1");
+    await expectCards({
+      queued: 3,
+      running: 2,
+      ended: 1,
+      canceled: 1,
+      expired: 1,
+      failed: 1,
     });
+
+    // Each terminal state filter names its rows in its own summary card.
+    await chooseState("Expired");
+    await screen.findByRole("row", { name: /Expired fixture/ });
+    await expectCards({
+      queued: 0,
+      running: 0,
+      ended: 0,
+      canceled: 0,
+      expired: 1,
+      failed: 0,
+    });
+    expect(
+      screen
+        .getByRole("checkbox", { name: "Show ended requests" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(screen.queryByRole("row", { name: /Failed fixture/ })).toBeNull();
+
+    await chooseState("Failed");
+    await screen.findByRole("row", { name: /Failed fixture/ });
+    await expectCards({
+      queued: 0,
+      running: 0,
+      ended: 0,
+      canceled: 0,
+      expired: 0,
+      failed: 1,
+    });
+
+    await chooseState("Canceled");
+    await screen.findByRole("row", { name: /Canceled fixture/ });
+    await expectCards({
+      queued: 0,
+      running: 0,
+      ended: 0,
+      canceled: 1,
+      expired: 0,
+      failed: 0,
+    });
+
+    await chooseState("Ended");
+    await screen.findByRole("row", { name: /deploy/ });
+    await expectCards({
+      queued: 0,
+      running: 0,
+      ended: 1,
+      canceled: 0,
+      expired: 0,
+      failed: 0,
+    });
+
+    await chooseState("All states");
+    await expectCards({
+      queued: 3,
+      running: 2,
+      ended: 1,
+      canceled: 1,
+      expired: 1,
+      failed: 1,
+    });
+    expect(
+      screen
+        .getByRole("checkbox", { name: "Show ended requests" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
   });
 });

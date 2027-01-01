@@ -108,7 +108,7 @@ describe("work summary loaded-only labels", () => {
         "Running requests0Loaded requests only",
       );
     });
-    expect(screen.getAllByText("Loaded requests only")).toHaveLength(4);
+    expect(screen.getAllByText("Loaded requests only")).toHaveLength(6);
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Show more" }));
