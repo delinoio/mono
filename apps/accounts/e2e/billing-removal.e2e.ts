@@ -7,6 +7,10 @@ import {
   ListBillingAccountsResponseSchema,
   RemoveMemberRequestSchema,
 } from "@delino/accounts-protos/v1/billing_account_pb";
+import {
+  GetAlertSettingsResponseSchema,
+  GetAutoTopUpSettingsResponseSchema,
+} from "@delino/accounts-protos/v1/credit_pb";
 import { type Browser, type WebRoute, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { waitForDialogExit } from "./dialog-exit.ts";
@@ -176,6 +180,30 @@ async function delayRemoval(
         GetBillingAccountResponseSchema,
         create(GetBillingAccountResponseSchema, {
           billingAccount: isAccountB ? ACCOUNT_B : account,
+        }),
+      );
+    } else if (method === "GetAutoTopUpSettings") {
+      // The real server returns default settings for an account without saved
+      // settings; the settings page treats an omitted settings record as an
+      // incomplete read.
+      body = toBinary(
+        GetAutoTopUpSettingsResponseSchema,
+        create(GetAutoTopUpSettingsResponseSchema, {
+          settings: {
+            enabled: false,
+            thresholdUsdMicros: 0n,
+            amountUsdMicros: 0n,
+            monthlyCapUsdMicros: 0n,
+            consecutiveFailures: 0,
+            monthToDateUsdMicros: 0n,
+          },
+        }),
+      );
+    } else if (method === "GetAlertSettings") {
+      body = toBinary(
+        GetAlertSettingsResponseSchema,
+        create(GetAlertSettingsResponseSchema, {
+          settings: { lowBalanceThresholdUsdMicros: 10_000_000n },
         }),
       );
     }

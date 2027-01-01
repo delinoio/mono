@@ -1098,6 +1098,8 @@ export async function copyText(value: string, t: Translate): Promise<boolean> {
 /** A value to copy, such as a `runs-on` label or a webhook URL. */
 export function CopyValue({ label, value }: { label: string; value: string }) {
   const { t } = useI18n();
+  // The copy toast follows the clipboard write, so it uses the language active then.
+  const latestT = useLatestTranslate();
   return (
     <DelinoCopyValue
       className="copy-value"
@@ -1105,8 +1107,8 @@ export function CopyValue({ label, value }: { label: string; value: string }) {
       value={value}
       copyLabel={t("common.copy")}
       copyAriaLabel={t("common.copyValue", { label })}
-      copiedMessage={t("common.copied")}
-      copyFailedMessage={t("common.copyFailed")}
+      onCopied={() => toast.success(latestT("common.copied"))}
+      onCopyError={() => toast.error(latestT("common.copyFailed"))}
       size={ButtonSize.Small}
     />
   );
