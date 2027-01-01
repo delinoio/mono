@@ -416,13 +416,15 @@ export function deviceOptionLabel(
 
 /**
  * The text of each option in a Device selector, keyed by device ID. A device
- * name is not unique, so two devices can show the same text. A device label
- * also cannot match a reserved label such as an All devices option. The option
- * text of such a device ends with the full device ID in parentheses, and the
- * check repeats on the final texts, because a literal name can equal a
- * generated text (see `distinctLabels`). The comparison is exact, so labels
- * that differ only in case stay as they are. The option value stays the device
- * ID.
+ * name is not unique, so two devices can show the same rendered text. The
+ * comparison uses the rendered text: whitespace runs collapse to one space,
+ * both ends are trimmed and canonically equivalent Unicode spellings match, so
+ * names such as `QA Host` and `QA  Host` share a label. A device label also
+ * cannot match a reserved label such as an All devices option. The option text
+ * of such a device ends with the full device ID in parentheses, and the check
+ * repeats on the final texts, because a literal name can equal a generated
+ * text (see `distinctLabels`). Labels that differ in any other character,
+ * including case, stay as they are. The option value stays the device ID.
  */
 export function deviceSelectLabels(
   devices: readonly { deviceId: string; label: string }[],
@@ -431,6 +433,9 @@ export function deviceSelectLabels(
   return distinctLabels(
     devices.map(({ deviceId, label }) => ({ id: deviceId, label })),
     reservedLabels,
+    // HTML collapses each run of whitespace, trims both edges and shows
+    // canonically equivalent Unicode spellings the same way.
+    (label) => label.normalize("NFC").replace(/\s+/g, " ").trim(),
   );
 }
 

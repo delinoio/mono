@@ -68,12 +68,31 @@ describe("deviceSelectLabels", () => {
       [
         { deviceId: "id-1", label: "All devices" },
         { deviceId: "id-2", label: "studio-mac" },
+        { deviceId: "id-3", label: "All  devices" },
       ],
       ["All devices"],
     );
     expect([...labels]).toEqual([
       ["id-1", "All devices (id-1)"],
       ["id-2", "studio-mac"],
+      ["id-3", "All  devices (id-3)"],
+    ]);
+  });
+
+  test("adds IDs when rendered labels coincide at whitespace or Unicode normalization", () => {
+    const labels = deviceSelectLabels([
+      { deviceId: "id-1", label: "QA Host (Online)" },
+      { deviceId: "id-2", label: "QA  Host (Online)" },
+      { deviceId: "id-3", label: "Caf\u00e9 (Online)" },
+      { deviceId: "id-4", label: "Cafe\u0301 (Online)" },
+      { deviceId: "id-5", label: "qa host (Online)" },
+    ]);
+    expect([...labels]).toEqual([
+      ["id-1", "QA Host (Online) (id-1)"],
+      ["id-2", "QA  Host (Online) (id-2)"],
+      ["id-3", "Caf\u00e9 (Online) (id-3)"],
+      ["id-4", "Cafe\u0301 (Online) (id-4)"],
+      ["id-5", "qa host (Online)"],
     ]);
   });
 
@@ -114,6 +133,7 @@ function duplicateNameFixture(
     state?: DeviceState;
     literalName?: string;
     name?: string;
+    names?: readonly [string, string];
   } = {},
 ) {
   const mock = createMockTransport();
@@ -149,7 +169,9 @@ function duplicateNameFixture(
       const buildBox = devices.find((d) => d.deviceId === MOCK_IDS.buildBox)!;
       const duplicate = clone(DeviceSchema, buildBox);
       duplicate.deviceId = DUPLICATE_ID;
-      if (options.name !== undefined) {
+      if (options.names !== undefined) {
+        [buildBox.name, duplicate.name] = options.names;
+      } else if (options.name !== undefined) {
         buildBox.name = options.name;
         duplicate.name = options.name;
       }
@@ -409,6 +431,35 @@ describe("create sandbox device options", () => {
     });
     await settle(60);
   }
+
+  test(
+    "tell devices whose names differ only by internal spaces apart",
+    async () => {
+      const fixture = duplicateNameFixture({
+        names: ["QA Host", "QA  Host"],
+      });
+      const dialog = await openForm(fixture.transport);
+      const picker = within(dialog).getByRole("combobox", { name: "Device" });
+      const firstText = `QA Host (Online) (${MOCK_IDS.buildBox})`;
+      const secondText = `QA  Host (Online) (${DUPLICATE_ID})`;
+      const secondAccessible = `QA Host (Online) (${DUPLICATE_ID})`;
+      await openUntil(picker, secondAccessible);
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "Any device that fits",
+        firstText,
+        "studio-mac (Offline)",
+        secondText,
+      ]);
+
+      await chooseOption(secondAccessible);
+      expect(picker.textContent).toBe(secondText);
+      await create(dialog);
+      expect(fixture.createRequests.map((r) => r.placement?.deviceId)).toEqual([
+        DUPLICATE_ID,
+      ]);
+    },
+    TEST_BUDGET_MS,
+  );
 
   test(
     "tell same-named devices in one state apart and place on the chosen ID",
