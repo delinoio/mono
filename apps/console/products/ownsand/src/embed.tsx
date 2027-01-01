@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useHostLanguage } from "delino-i18n/react";
 import { HostLanguageBanner } from "delino-ui/app-shell";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 import { Console } from "./App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
+import { useInitialLanguage } from "../../../src/shared/use-initial-language.ts";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
 import type { Mount } from "./router.tsx";
 import styles from "./index.css?inline";
@@ -49,24 +50,7 @@ function Pages({ organizationPath, organizationId, origin, lang }: Props) {
 
 export default function OwnSand(props: Props) {
   const { userId, token, onSignOut, onReset } = props;
-  const currentReset = useRef(onReset);
-  currentReset.current = onReset;
-  const [initial, setInitial] =
-    useState<Awaited<ReturnType<typeof loadInitialLanguage>>>();
-  useEffect(() => {
-    let active = true;
-    void loadInitialLanguage().then(
-      (value) => {
-        if (active) setInitial(value);
-      },
-      () => {
-        if (active) currentReset.current();
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, []);
+  const initial = useInitialLanguage(loadInitialLanguage, onReset);
   return initial ? (
     <I18nProvider initial={initial}>
       <style>{styles}</style>
