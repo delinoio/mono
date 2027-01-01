@@ -171,6 +171,7 @@
   "subscription.endsOn": "Ends on {date}.",
   "subscription.renewsOn": "Renews on {date}.",
   "subscription.paidPeriodEndedOn": "The paid period ended on {date}.",
+  "subscription.paidFeaturesEnded": "Linked organizations can no longer use paid features.",
   "subscription.continueCheckout": "Continue checkout",
   "subscription.start": "Start subscription",
   "subscription.cancel": "Cancel subscription",

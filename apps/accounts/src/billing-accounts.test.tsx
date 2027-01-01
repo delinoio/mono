@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, expect, test } from "@rstest/core";
+import { describe, expect, rs, test } from "@rstest/core";
 import {
   act,
   fireEvent,
@@ -749,6 +749,7 @@ describe("billing confirmations after a role refresh", () => {
   });
 
   test("keeps cancellation open across a transient error and a role change that still permits it", async () => {
+    rs.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 24, 12) });
     const { api } = await renderAccount(OWNER);
     await click(
       await screen.findByRole("button", { name: "Cancel subscription" }),

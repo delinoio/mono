@@ -183,6 +183,13 @@ describe("billing confirmations after a role refresh", () => {
     screen,
   }) => {
     await app.open(`${FIXTURE}?owner`);
+    await browser.evaluate(() => {
+      window.billingConfirmations.moveClocks({
+        wall: Date.parse("2026-11-24T00:00:00Z") - Date.now(),
+        monotonic: 0,
+      });
+      return null;
+    });
     await screen.getByRole("button", "Cancel subscription").click();
     const dialog = screen.getByRole("alertdialog", "Cancel the subscription?");
     await expect(dialog).toBeVisible();
@@ -1030,6 +1037,13 @@ describe("cancellation confirmation after a subscription refresh", () => {
       screen,
     }) => {
       await app.open(FIXTURE);
+      await browser.evaluate(() => {
+        window.billingConfirmations.moveClocks({
+          wall: Date.parse("2026-11-24T00:00:00Z") - Date.now(),
+          monotonic: 0,
+        });
+        return null;
+      });
       await expect(screen.getByText("Your role: Admin")).toBeVisible();
       const launch = screen.getByRole("button", "Cancel subscription");
       const dialog = screen.getByRole(
@@ -1174,6 +1188,13 @@ describe("subscription Resume pending announcement", () => {
       screen,
     }) => {
       await app.open(FIXTURE);
+      await browser.evaluate(() => {
+        window.billingConfirmations.moveClocks({
+          wall: Date.parse("2026-11-24T00:00:00Z") - Date.now(),
+          monotonic: 0,
+        });
+        return null;
+      });
       await screen.getByRole("combobox", "Language").click();
       await screen.getByRole("option", language).click();
       await browser.evaluate(

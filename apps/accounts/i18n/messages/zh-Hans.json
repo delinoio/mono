@@ -149,6 +149,7 @@
   "subscription.endsOn": "将于 {date} 结束。",
   "subscription.renewsOn": "将于 {date} 续订。",
   "subscription.paidPeriodEndedOn": "已付费周期已于 {date} 结束。",
+  "subscription.paidFeaturesEnded": "关联的组织将无法再使用付费功能。",
   "subscription.continueCheckout": "继续结账",
   "subscription.start": "开通订阅",
   "subscription.cancel": "取消订阅",

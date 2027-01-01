@@ -149,6 +149,7 @@
   "subscription.endsOn": "{date}に終了します。",
   "subscription.renewsOn": "{date}に更新されます。",
   "subscription.paidPeriodEndedOn": "お支払い済みの期間は{date}に終了しました。",
+  "subscription.paidFeaturesEnded": "連携している組織は有料機能を利用できなくなります。",
   "subscription.continueCheckout": "決済手続きを再開",
   "subscription.start": "サブスクリプションを開始",
   "subscription.cancel": "サブスクリプションを解約",

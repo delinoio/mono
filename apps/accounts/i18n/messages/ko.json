@@ -149,6 +149,7 @@
   "subscription.endsOn": "{date}에 종료됩니다.",
   "subscription.renewsOn": "{date}에 갱신됩니다.",
   "subscription.paidPeriodEndedOn": "결제한 기간이 {date}에 끝났습니다.",
+  "subscription.paidFeaturesEnded": "연결된 조직에서는 더 이상 유료 기능을 사용할 수 없습니다.",
   "subscription.continueCheckout": "결제 계속하기",
   "subscription.start": "구독 시작",
   "subscription.cancel": "구독 취소",
