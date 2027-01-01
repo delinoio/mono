@@ -178,6 +178,7 @@ type field struct {
 type fragments struct {
 	fields map[string][]field
 	chat   map[string]*chatToolCalls
+	gemini map[string]*geminiCandidate
 }
 
 type chatToolCall struct {
@@ -249,7 +250,7 @@ func index(obj map[string]any, key string, fallback int) (string, error) {
 	return canonical, nil
 }
 
-func (p fragments) add(obj map[string]any, inspectTools, inspectContent bool) error {
+func (p *fragments) add(obj map[string]any, inspectTools, inspectContent bool) error {
 	// Separate parallel choices, tool calls and output items.
 	choices, _ := obj["choices"].([]any)
 	for i, v := range choices {
@@ -455,16 +456,15 @@ func (p fragments) call(group string, fn map[string]any) {
 // checked only in assembled form.
 func (p fragments) check(g *inspector) (func(), error) {
 	var undo []func()
+	for _, candidate := range p.gemini {
+		restore, err := candidate.check(g)
+		if err != nil {
+			return nil, err
+		}
+		undo = append(undo, restore)
+	}
 	for group, fields := range p.fields {
 		if strings.HasSuffix(group, placeholder) {
-			continue
-		}
-		if strings.HasPrefix(group, "gemini/") {
-			restore, err := g.checkGeminiText(fields)
-			if err != nil {
-				return nil, err
-			}
-			undo = append(undo, restore)
 			continue
 		}
 		var all strings.Builder

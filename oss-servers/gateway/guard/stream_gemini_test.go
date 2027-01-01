@@ -67,6 +67,49 @@ func TestGeminiStreamSeparateText(t *testing.T) {
 	}
 }
 
+func TestGeminiStreamMaskDropsCandidateMetadata(t *testing.T) {
+	t.Parallel()
+	const first = `{"candidates":[{"index":1,"content":{"parts":[{"text":"demo-"}]},"logprobsResult":{"chosenCandidates":[{"token":"demo-"},{"token":"code"}]},"groundingMetadata":{"groundingSupports":[{"segment":{"text":"demo-"}},{"segment":{"text":"support detail"}}]}}]}`
+	const second = `{"candidates":[{"index":1.0,"content":{"parts":[{"text":"code"}]}},{"index":2,"logprobsResult":{"chosenCandidates":[{"token":"other"}]}}]}`
+	const last = `{"candidates":[{"index":10e-1,"finishReason":"STOP","logprobs_result":{"top_candidates":[{"candidates":[{"token":"code"}]}]},"grounding_metadata":{"grounding_supports":[{"segment":{"text":"code"}}]},"citationMetadata":{"citationSources":[{"startIndex":0}]},"citation_metadata":{"citation_sources":[{"start_index":0}]}}]}`
+	const maskedFirst = `{"candidates":[{"content":{"parts":[{"text":"[REDACTED]"}]},"index":1}]}`
+	const maskedSecond = `{"candidates":[{"content":{"parts":[{"text":""}]},"index":1.0},{"index":2,"logprobsResult":{"chosenCandidates":[{"token":"other"}]}}]}`
+	const maskedLast = `{"candidates":[{"finishReason":"STOP","index":10e-1}]}`
+	for _, stream := range []struct{ name, raw, want string }{
+		{"array", "[" + first + "," + second + "," + last + "]", "[" + maskedFirst + "," + maskedSecond + "," + maskedLast + "]"},
+		{"SSE", "data: " + first + "\n\ndata: " + second + "\n\ndata: " + last + "\n\n", "data: " + maskedFirst + "\n\ndata: " + maskedSecond + "\n\ndata: " + maskedLast + "\n\n"},
+	} {
+		t.Run(stream.name, func(t *testing.T) {
+			mask := Rule{ID: "example", Pattern: "demo-code", Action: Mask}
+			out, events, err := Response([]byte(stream.raw), Policy{Rules: []Rule{mask}})
+			if err != nil || string(out) != stream.want || !slices.Equal(events, []Event{{Rule: "example", Outcome: "masked"}}) {
+				t.Fatalf("mask result = %q, %v, %v, want %q", out, events, err, stream.want)
+			}
+			miss := Rule{ID: "absent", Pattern: "unmatched", Action: Mask}
+			out, events, err = Response([]byte(stream.raw), Policy{Rules: []Rule{miss}})
+			if err != nil || len(events) != 0 || string(out) != stream.raw {
+				t.Fatalf("unmatched result = %q, %v, %v", out, events, err)
+			}
+			block := Rule{ID: "standalone", Pattern: `^support detail$`, Action: Block}
+			out, events, err = Response([]byte(stream.raw), Policy{Rules: []Rule{mask, block}})
+			if out != nil || !errors.Is(err, ErrBlocked) || !slices.Contains(events, Event{Rule: "standalone", Outcome: "blocked"}) {
+				t.Fatalf("block result = %q, %v, %v", out, events, err)
+			}
+		})
+	}
+}
+
+func TestGeminiStreamMaskDropsThoughtMetadata(t *testing.T) {
+	t.Parallel()
+	const raw = `[{"candidates":[{"content":{"parts":[{"text":"Answer."},{"text":"demo-","thought":true}]}}]},{"candidates":[{"content":{"parts":[{"text":"code","thought":true}]},"logprobsResult":{"chosenCandidates":[{"token":"demo-"},{"token":"code"}]}}]}]`
+	const want = `[{"candidates":[{"content":{"parts":[{"text":"Answer."},{"text":"[REDACTED]","thought":true}]}}]},{"candidates":[{"content":{"parts":[{"text":"","thought":true}]}}]}]`
+	policy := Policy{Rules: []Rule{{ID: "example", Pattern: "demo-code", Action: Mask}}}
+	out, events, err := Response([]byte(raw), policy)
+	if err != nil || string(out) != want || !slices.Equal(events, []Event{{Rule: "example", Outcome: "masked"}}) {
+		t.Fatalf("mask result = %q, %v, %v, want %q", out, events, err, want)
+	}
+}
+
 func TestGeminiStreamCandidateIndexes(t *testing.T) {
 	t.Parallel()
 	policy := Policy{DenyNames: []string{"unused"}}
