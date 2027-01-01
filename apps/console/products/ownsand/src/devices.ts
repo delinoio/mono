@@ -6,6 +6,7 @@ import {
   createInfiniteQueryOptions,
   useTransport,
 } from "@connectrpc/connect-query";
+import { DeviceState } from "@delino/ownsand-protos/v1/common_pb";
 import {
   type Device,
   DeviceService,
@@ -17,8 +18,9 @@ import {
   type InfiniteData,
   type QueryClient,
   useInfiniteQuery,
+  useQueryClient,
 } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo } from "react";
 import { isTerminalError, showsFullError } from "./components/ui.tsx";
 import {
   boundaryOf,
@@ -27,6 +29,38 @@ import {
   useFollowAllPages,
 } from "./pagination.ts";
 import { uniqueRows } from "../../../src/shared/pagination.ts";
+
+/**
+ * Removes a device that the console has confirmed as removed from the cached
+ * device inventory pages. The table, the Sandboxes device filter and the
+ * Create a sandbox picker share this cache, so they stop offering the device
+ * even while their next read is pending or fails. A detail or list read that
+ * does not hold the device keeps the cache as it is.
+ */
+export function removeDeviceFromInventory(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+  deviceId: string,
+): void {
+  const key = deviceListOptions(transport, organizationId).queryKey;
+  if (queryClient.getQueryData(key) === undefined) return;
+  queryClient.setQueryData<InfiniteData<ListDevicesResponse>>(key, (data) => {
+    if (data === undefined) return undefined;
+    let changed = false;
+    const pages = data.pages.map((page) => {
+      if (!page.devices.some((row) => row.deviceId === deviceId)) {
+        return page;
+      }
+      changed = true;
+      return {
+        ...page,
+        devices: page.devices.filter((row) => row.deviceId !== deviceId),
+      };
+    });
+    return changed ? { ...data, pages } : data;
+  });
+}
 
 /**
  * Applies the device that RemoveDevice confirms to the cached device detail
@@ -50,24 +84,27 @@ export function applyConfirmedDeviceRemoval(
     detailKey,
     create(GetDeviceResponseSchema, { device }),
   );
-  queryClient.setQueryData<InfiniteData<ListDevicesResponse>>(
-    deviceListOptions(transport, organizationId).queryKey,
-    (data) => {
-      if (data === undefined) return undefined;
-      let changed = false;
-      const pages = data.pages.map((page) => {
-        if (!page.devices.some((row) => row.deviceId === deviceId)) {
-          return page;
-        }
-        changed = true;
-        return {
-          ...page,
-          devices: page.devices.filter((row) => row.deviceId !== deviceId),
-        };
-      });
-      return changed ? { ...data, pages } : data;
-    },
-  );
+  removeDeviceFromInventory(queryClient, transport, organizationId, deviceId);
+}
+
+/**
+ * Applies a REMOVED tombstone that a device detail read observed to the shared
+ * device inventory before the console renders the next placement options.
+ * Another administrator's removal does not return from this console's
+ * RemoveDevice call, so the detail read is its first confirmation.
+ */
+export function useReconcileRemovedDevice(
+  organizationId: string,
+  device: Device | undefined,
+): void {
+  const queryClient = useQueryClient();
+  const transport = useTransport();
+  const removed = device?.state === DeviceState.REMOVED;
+  const deviceId = device?.deviceId;
+  useLayoutEffect(() => {
+    if (!removed || deviceId === undefined || deviceId === "") return;
+    removeDeviceFromInventory(queryClient, transport, organizationId, deviceId);
+  }, [deviceId, organizationId, queryClient, removed, transport]);
 }
 
 /**
@@ -121,10 +158,49 @@ export function useDevices(organizationId: string) {
 }
 
 /**
+ * Whether the cached device reads report `deviceId` as REMOVED, either as a
+ * detail tombstone or as an inventory row. A confirmed tombstone rules out a
+ * new placement even while a partial inventory omits the device.
+ */
+export function isDeviceRemovedInCache(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+  deviceId: string,
+): boolean {
+  const detail = queryClient.getQueryData<GetDeviceResponse>(
+    createConnectQueryKey({
+      schema: DeviceService.method.getDevice,
+      input: { organizationId, deviceId },
+      transport,
+      cardinality: "finite",
+    }),
+  );
+  if (
+    detail?.device?.deviceId === deviceId &&
+    detail.device.state === DeviceState.REMOVED
+  ) {
+    return true;
+  }
+  const state = queryClient.getQueryState<InfiniteData<ListDevicesResponse>>(
+    deviceListOptions(transport, organizationId).queryKey,
+  );
+  return (
+    state?.data?.pages.some((page) =>
+      page.devices.some(
+        (device) =>
+          device.deviceId === deviceId && device.state === DeviceState.REMOVED,
+      ),
+    ) ?? false
+  );
+}
+
+/**
  * Whether the cached device inventory shows that `deviceId` cannot take a new
  * placement now. A submit handler calls it for the live cache, because the
  * closure of the last render can miss an inventory update that landed in the
  * same batch as the user's click. The inventory blocks a placement when:
+ * - the cached detail read or an inventory row reports the device REMOVED, or
  * - the list has no data, or its last refresh failed with a terminal error
  *   (the pickers hide the rows then, see `useDevices`), or
  * - a complete read (no continuation token left) does not list the device.
@@ -137,6 +213,11 @@ export function isDeviceUnavailableInCache(
   organizationId: string,
   deviceId: string,
 ): boolean {
+  if (
+    isDeviceRemovedInCache(queryClient, transport, organizationId, deviceId)
+  ) {
+    return true;
+  }
   const state = queryClient.getQueryState<InfiniteData<ListDevicesResponse>>(
     deviceListOptions(transport, organizationId).queryKey,
   );
