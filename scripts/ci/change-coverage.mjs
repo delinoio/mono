@@ -26,6 +26,7 @@ import { createRequire } from "node:module";
 import { posix } from "node:path";
 import * as nodeUtil from "node:util";
 import { isChangesetFile } from "./deploy-plan.mjs";
+import { isTestPath } from "./test-paths.mjs";
 import {
   gatewaySourceDirs,
   readWorkspacePackages,
@@ -37,12 +38,7 @@ export const CoverageProblem = Object.freeze({
   MissingTest: "missing-test",
 });
 
-const TestPathPattern =
-  /(_test\.go|\.test\.[cm]?[jt]sx?|\.spec\.[cm]?[jt]sx?)$|(^|\/)(e2e(-api)?|testdata|__tests__|tests?)\//;
-
-export function isTestPath(path) {
-  return TestPathPattern.test(path);
-}
+export { isTestPath };
 
 export function isSourcePath(path) {
   return (
