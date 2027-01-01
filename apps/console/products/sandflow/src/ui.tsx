@@ -24,15 +24,24 @@ export function useRefresh() {
 }
 
 // A hidden view stays mounted and does not poll. Read again when it returns.
-export function useResume(visible: boolean, refetch: () => unknown) {
+// React Query reuses an unfinished initial read when the query has no data yet,
+// so cancel that read before requesting current data.
+export function useResume(
+  visible: boolean,
+  refetch: () => unknown,
+  cancel: () => unknown,
+) {
   const hidden = useRef(false);
   useEffect(() => {
     if (!visible) hidden.current = true;
     else if (hidden.current) {
       hidden.current = false;
-      void refetch();
+      void (async () => {
+        await cancel();
+        await refetch();
+      })();
     }
-  }, [visible, refetch]);
+  }, [visible, refetch, cancel]);
 }
 
 export function Problem({ error }: { error: Error | null }) {
