@@ -8,6 +8,12 @@ import { useEffect, useRef } from "react";
  */
 export const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
+/** The start of the UTC calendar month that contains the instant `nowMs`. */
+export function utcMonthStartMs(nowMs: number): number {
+  const now = new Date(nowMs);
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+}
+
 /** The start of the next UTC calendar month after the instant `nowMs`. */
 export function nextUtcMonthStartMs(nowMs: number): number {
   const now = new Date(nowMs);

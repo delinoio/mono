@@ -58,7 +58,7 @@ import { distinctLabels } from "../revocation.ts";
 import { useRouter } from "../router.tsx";
 import { can, Permission } from "../roles.ts";
 import { enumText, type Text } from "../text.ts";
-import { useUtcMonthRollover } from "../usage-rollover.ts";
+import { useUtcMonthRollover, utcMonthStartMs } from "../usage-rollover.ts";
 
 /** The usage quantity of a meter in its display unit. */
 function meterQuantity(usage: BillingMeterUsage, text: Text): string {
@@ -95,6 +95,17 @@ function utcMonthName(
     year: "numeric",
     timeZone: "UTC",
   });
+}
+
+/**
+ * The start of the UTC calendar month of a timestamp, or undefined when the
+ * timestamp is absent or outside the range of a date.
+ */
+function utcMonthStartOf(ts: Timestamp | undefined): number | undefined {
+  if (ts === undefined) return undefined;
+  const date = timestampDate(ts);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return utcMonthStartMs(date.getTime());
 }
 
 /** The label of the cost of the UTC calendar month of a timestamp. */
@@ -199,8 +210,8 @@ export function BillingSection() {
     });
   }, [queryClient, organizationId, linked]);
   const previousAccount = useRef({ organizationId, billingAccountId });
-  const rolloverRefetchPending = useRef(false);
   const { isStale, isFetching, refetch } = usage;
+  const rolloverRefetchPending = useRef(false);
   useEffect(() => {
     const previous = previousAccount.current;
     previousAccount.current = { organizationId, billingAccountId };
@@ -218,9 +229,15 @@ export function BillingSection() {
     }
   }, [organizationId, linked, billingAccountId, isStale, isFetching, refetch]);
   // The usage query has no other time trigger, so a view that stays open
-  // across the UTC month boundary would keep the previous month. A failed
-  // read keeps the previous response, which still names its own month.
+  // across the UTC month boundary would keep the previous month. The refresh
+  // is unconditional because a response without a usable month cannot compare
+  // its month with the current one. A failed read keeps the previous
+  // response, which still names its own month.
+  const handledMonth = useRef<number | null>(null);
   useUtcMonthRollover(linked === true, () => {
+    // The boundary refresh covers this month, so the reopen check does not
+    // request the same month a second time.
+    handledMonth.current = utcMonthStartMs(Date.now());
     if (isFetching) {
       // A refetch during the first request joins it, so wait for its response
       // before requesting the month that started at this boundary.
@@ -239,6 +256,34 @@ export function BillingSection() {
     rolloverRefetchPending.current = false;
     void refetch();
   }, [linked, isFetching, refetch]);
+  // The settings page unmounts this section when another tab is shown, which
+  // also ends the rollover timer. The usage cache is keyed by account, not by
+  // month, and stays fresh for a while, so a section reopened in a later UTC
+  // month than its cached response would keep the previous month. Request the
+  // current month once when the shown response names an earlier month.
+  useEffect(() => {
+    if (linked !== true) {
+      handledMonth.current = null;
+      return;
+    }
+    const currentMonth = utcMonthStartMs(Date.now());
+    if (handledMonth.current === currentMonth) return;
+    const data = usage.data;
+    // Without a response, the query shows its own pending or error state and
+    // a retry is the user's action.
+    if (data === undefined) return;
+    const shownMonth = utcMonthStartOf(data.monthStart);
+    if (shownMonth === undefined || shownMonth >= currentMonth) {
+      handledMonth.current = currentMonth;
+      return;
+    }
+    // A read that is still in flight can have started before the boundary and
+    // answer for the previous month, so wait for it to settle and decide
+    // again: a refetch during the first request joins it.
+    if (isFetching) return;
+    handledMonth.current = currentMonth;
+    void refetch();
+  }, [linked, usage.data, isFetching, refetch]);
   const usageAccountMismatch =
     Boolean(billingAccountId) &&
     usage.data !== undefined &&
