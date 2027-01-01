@@ -572,7 +572,7 @@ describe("continuation of the billing history lists", () => {
     entry.seed(accountOf(api));
     await renderAccount(OWNER, { api });
     await openTab(entry.tab);
-    await waitFor(() => expect(moreButton(entry).disabled).toBe(false));
+    await waitFor(() => expect(readOnBlocked(moreButton(entry))).toBe(false));
     expect(rowCount(entry.list)).toBe(entry.firstPage);
     expect(pageTokens(api, entry.method)).toEqual([""]);
     return api;
@@ -580,6 +580,10 @@ describe("continuation of the billing history lists", () => {
 
   const moreButton = (entry: (typeof lists)[number]) =>
     screen.getByRole("button", { name: entry.more }) as HTMLButtonElement;
+
+  /** Whether the pagination button of a list is held back. */
+  const readOnBlocked = (button: HTMLButtonElement) =>
+    button.disabled || button.getAttribute("aria-disabled") === "true";
 
   describe("usage summary totals", () => {
     const entry = usageSummary;
@@ -592,7 +596,7 @@ describe("continuation of the billing history lists", () => {
       addUsageRows(account, 201, 1_000_000n);
       await renderAccount(OWNER, { api });
       await openTab("Usage");
-      await waitFor(() => expect(moreButton(entry).disabled).toBe(false));
+      await waitFor(() => expect(readOnBlocked(moreButton(entry))).toBe(false));
       expect(rowCount(entry.list)).toBe(200);
       expect(usageTotal()).toBe("201,000 credits");
       expect(pageTokens(api, entry.method)).toEqual([""]);
@@ -631,7 +635,7 @@ describe("continuation of the billing history lists", () => {
     describe(entry.name, () => {
       test("reads on with the next token, appends the rows once and ends with an empty token", async () => {
         const api = await openList(entry);
-        expect(moreButton(entry).disabled).toBe(false);
+        expect(readOnBlocked(moreButton(entry))).toBe(false);
         await click(moreButton(entry));
         await waitFor(() => expect(rowCount(entry.list)).toBe(entry.total));
         expect(pageTokens(api, entry.method)).toEqual(["", nonemptyPageToken]);
@@ -652,7 +656,7 @@ describe("continuation of the billing history lists", () => {
           // The refresh holds the first page.
           await waitFor(() => {
             expect(pageTokens(api, entry.method)).toEqual(["", ""]);
-            expect(moreButton(entry).disabled).toBe(true);
+            expect(readOnBlocked(moreButton(entry))).toBe(true);
           });
           await click(moreButton(entry));
           expect(pageTokens(api, entry.method)).toEqual(["", ""]);
@@ -661,7 +665,9 @@ describe("continuation of the billing history lists", () => {
           release();
         }
         // The refresh finished and no request used the cached token.
-        await waitFor(() => expect(moreButton(entry).disabled).toBe(false));
+        await waitFor(() =>
+          expect(readOnBlocked(moreButton(entry))).toBe(false),
+        );
         expect(pageTokens(api, entry.method)).toEqual(["", ""]);
         expect(rowCount(entry.list)).toBe(entry.firstPage);
         await click(moreButton(entry));
@@ -679,7 +685,7 @@ describe("continuation of the billing history lists", () => {
         await refocus();
         expect(await screen.findByText(BUSY)).toBeTruthy();
         expect(rowCount(entry.list)).toBe(entry.firstPage);
-        expect(moreButton(entry).disabled).toBe(true);
+        expect(readOnBlocked(moreButton(entry))).toBe(true);
         await click(moreButton(entry));
         expect(pageTokens(api, entry.method)).toEqual(["", ""]);
 
@@ -697,14 +703,16 @@ describe("continuation of the billing history lists", () => {
           await click(retry);
           expect(pageTokens(api, entry.method)).toEqual(["", "", ""]);
           expect(rowCount(entry.list)).toBe(entry.firstPage);
-          expect(moreButton(entry).disabled).toBe(true);
+          expect(readOnBlocked(moreButton(entry))).toBe(true);
         } finally {
           api.gates.delete(entry.method);
           releaseRetry();
         }
 
         // A successful retry supplies the token again.
-        await waitFor(() => expect(moreButton(entry).disabled).toBe(false));
+        await waitFor(() =>
+          expect(readOnBlocked(moreButton(entry))).toBe(false),
+        );
         expect(screen.queryByText(BUSY)).toBeNull();
         expect(pageTokens(api, entry.method)).toEqual(["", "", ""]);
         await click(moreButton(entry));
@@ -722,7 +730,7 @@ describe("continuation of the billing history lists", () => {
         api.failNext.set(entry.method, BACKGROUND_FAILURE);
         await refocus();
         const retry = await screen.findByRole("button", { name: "Try again" });
-        expect(moreButton(entry).disabled).toBe(true);
+        expect(readOnBlocked(moreButton(entry))).toBe(true);
         // The list shrank to one page while the refresh failed.
         entry.shrink(accountOf(api));
         await click(retry);

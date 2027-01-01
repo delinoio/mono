@@ -106,6 +106,14 @@ function moreButton(more: string) {
   }) as HTMLButtonElement | null;
 }
 
+/** Whether a pagination button is held back, natively or through ARIA. */
+function readOnBlocked(button: HTMLButtonElement | null) {
+  return (
+    button !== null &&
+    (button.disabled || button.getAttribute("aria-disabled") === "true")
+  );
+}
+
 /**
  * The three lists that read on with a button. `seed` gives the account more
  * rows than one page, so that the button shows after the first page.
@@ -266,7 +274,7 @@ for (const entry of lists) {
       expect(requestsBeforeRetry).toEqual(["", expect.stringMatching(/./)]);
       const failedToken = requestsBeforeRetry[1];
       // The button still reads on, and no request starts by itself.
-      expect(moreButton(entry.more)!.disabled).toBe(false);
+      expect(readOnBlocked(moreButton(entry.more))).toBe(false);
 
       await click(within(notice).getByRole("button", { name: TRY_AGAIN }));
       await waitFor(() =>
@@ -376,7 +384,7 @@ for (const entry of lists) {
       });
       const firstPageRequests = pageTokens(api, entry.method);
       expect(firstPageRequests).toEqual([""]);
-      expect(moreButton(entry.more)!.disabled).toBe(false);
+      expect(readOnBlocked(moreButton(entry.more))).toBe(false);
 
       // Offline, a refresh of the loaded pages pauses instead of fetching, so
       // `isFetching` stays false while the refresh still holds the first
@@ -391,7 +399,7 @@ for (const entry of lists) {
             .some((query) => query.state.fetchStatus === "paused"),
         ).toBe(true),
       );
-      expect(moreButton(entry.more)!.disabled).toBe(true);
+      expect(readOnBlocked(moreButton(entry.more))).toBe(true);
       // The click of a disabled button reads nothing, and the paused refresh
       // sends no request.
       await click(moreButton(entry.more)!);
@@ -400,7 +408,9 @@ for (const entry of lists) {
       await act(async () => {
         onlineManager.setOnline(true);
       });
-      await waitFor(() => expect(moreButton(entry.more)!.disabled).toBe(false));
+      await waitFor(() =>
+        expect(readOnBlocked(moreButton(entry.more))).toBe(false),
+      );
       const afterRefresh = pageTokens(api, entry.method);
       // The resumed refresh read the first page again, then the button reads
       // on with the token that refresh returned.
