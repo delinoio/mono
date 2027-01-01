@@ -9,9 +9,13 @@ export interface Checkout {
   /**
    * Leaves the app for the checkout page at `url`. The checkout returns the user to
    * the billing account page after the payment and from its back button.
-   * `locale` is the selected app language.
+   * `locale` is the selected app language. A synchronous failure throws.
+   *
+   * Returns a promise that resolves when the browser cancels or fails the
+   * navigation and this page stays visible. The promise stays pending while
+   * the navigation is in progress and when the browser leaves the page.
    */
-  open(url: string, locale: string): void;
+  open(url: string, locale: string): Promise<void>;
 }
 
 /**
@@ -35,7 +39,38 @@ export function checkoutPage(url: string, locale: string): string {
 
 export const hostedCheckout: Checkout = {
   open(url, locale) {
-    window.location.assign(checkoutPage(url, locale));
+    const target = checkoutPage(url, locale);
+    const navigation: Navigation | undefined = window.navigation;
+    if (navigation === undefined) {
+      // Without the Navigation API, only a return to the page restores the
+      // action; a canceled navigation leaves this promise pending.
+      window.location.assign(target);
+      return new Promise<void>(() => {});
+    }
+    let resolveCanceled!: () => void;
+    const canceled = new Promise<void>((resolve) => {
+      resolveCanceled = resolve;
+    });
+    const stopListening = () => {
+      navigation.removeEventListener("navigateerror", onNavigationError);
+      window.removeEventListener("pagehide", onPageHide);
+    };
+    const onNavigationError = () => {
+      stopListening();
+      resolveCanceled();
+    };
+    const onPageHide = () => {
+      stopListening();
+    };
+    navigation.addEventListener("navigateerror", onNavigationError);
+    window.addEventListener("pagehide", onPageHide);
+    try {
+      window.location.assign(target);
+    } catch (error) {
+      stopListening();
+      throw error;
+    }
+    return canceled;
   },
 };
 

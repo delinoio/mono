@@ -30,15 +30,26 @@ export function fakeCheckout(): Checkout & {
   opened: string[];
   /** The locale of every opened checkout. */
   locales: string[];
+  /** Ends the latest launch as a canceled navigation. */
+  cancel(): void;
 } {
   const opened: string[] = [];
   const locales: string[] = [];
+  let cancelLatest: (() => void) | undefined;
   return {
     opened,
     locales,
     open(url, locale) {
       opened.push(url);
       locales.push(locale);
+      return new Promise<void>((resolve) => {
+        // Workaround: the accounts tsconfig lib is ES2023 and lacks
+        // Promise.withResolvers.
+        cancelLatest = resolve;
+      });
+    },
+    cancel() {
+      cancelLatest?.();
     },
   };
 }

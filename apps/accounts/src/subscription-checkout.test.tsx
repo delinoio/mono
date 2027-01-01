@@ -136,6 +136,34 @@ describe("subscription checkout", () => {
     });
   }
 
+  test("restores the action when the browser cancels the checkout navigation", async () => {
+    const { api } = startableApi();
+    const request = deferNextCall(api, "StartSubscription");
+    const checkout = fakeCheckout();
+    renderApp(`/billing/${ACCOUNT_ID}`, { api, checkout });
+    const button = await screen.findByRole("button", {
+      name: "Start subscription",
+    });
+    await act(async () => fireEvent.click(button));
+    await act(async () => request.release());
+    await waitFor(() => expect(checkout.opened).toEqual([CHECKOUT_URL]));
+    const continuation = await screen.findByRole("button", {
+      name: "Continue checkout",
+    });
+    expect(continuation.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => checkout.cancel());
+    await waitFor(() => {
+      expect(continuation.getAttribute("aria-disabled")).not.toBe("true");
+    });
+    await act(async () => fireEvent.click(continuation));
+    await waitFor(() => {
+      expect(checkout.opened).toEqual([CHECKOUT_URL, CHECKOUT_URL]);
+    });
+    expect(
+      api.calls.filter((call) => call.method === "StartSubscription"),
+    ).toHaveLength(2);
+  });
+
   for (const stage of ["request", "checkout"] as const) {
     test(`allows a retry when the ${stage} fails`, async () => {
       const { api } = startableApi();
@@ -149,7 +177,7 @@ describe("subscription checkout", () => {
             failOpening = false;
             throw error;
           }
-          fake.open(...args);
+          return fake.open(...args);
         },
       };
       renderApp(`/billing/${ACCOUNT_ID}`, { api, checkout });

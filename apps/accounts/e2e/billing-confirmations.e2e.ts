@@ -1625,6 +1625,60 @@ describe("subscription checkout launch", () => {
     await expect(screen.getByRole("heading", "Hosted checkout")).toBeVisible();
   });
 
+  test("restores Continue checkout when the checkout navigation is canceled", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const starts: string[] = [];
+    await browser.route("**/billing-confirmations-start?*", (route) => {
+      starts.push(route.request.url);
+      return route.fulfill({ status: 204 });
+    });
+    const firstRequested = deferred();
+    const releaseFirst = deferred();
+    let heldFirst = false;
+    await browser.route(`${FIRST_CHECKOUT}*`, async (route) => {
+      if (!heldFirst) {
+        heldFirst = true;
+        firstRequested.resolve();
+        await releaseFirst.promise;
+      }
+      await route
+        .fulfill({
+          status: 200,
+          contentType: "text/html",
+          body: "<h1>Hosted checkout</h1>",
+        })
+        .catch(() => undefined);
+    });
+    await app.open(`${FIXTURE}?checkout=hosted&start-beacon`);
+    await browser.evaluate(() => {
+      window.navigation.addEventListener(
+        "navigate",
+        () => {
+          window.setTimeout(() => window.stop(), 100);
+        },
+        { once: true },
+      );
+      return null;
+    });
+    const start = screen.getByRole("button", { name: "Start subscription" });
+    await expect(start).toBeEnabled();
+    await start.focus();
+    await browser.keyboard.press("Enter");
+    await firstRequested.promise;
+    const continuation = screen.getByRole("button", {
+      name: "Continue checkout",
+    });
+    await expect(continuation).toBeEnabled();
+    expect(starts).toHaveLength(1);
+    releaseFirst.resolve();
+    await continuation.click();
+    await expect(screen.getByRole("heading", "Hosted checkout")).toBeVisible();
+    expect(starts).toHaveLength(2);
+  });
+
   for (const [action, pending] of [
     [ptBR["subscription.start"], ""],
     [ptBR["subscription.continueCheckout"], "&pending"],

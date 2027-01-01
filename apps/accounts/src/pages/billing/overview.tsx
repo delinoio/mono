@@ -396,11 +396,12 @@ function SubscriptionCard() {
   // access, changes accounts, or unmounts. Keep the guard in the scope so
   // repeated presses are blocked before React updates the button. A
   // successful launch keeps the guard while the browser loads the checkout
-  // page, so a repeated activation cannot start another checkout. The browser
-  // shows this page again, for example from its back-forward cache, with a
-  // persisted `pageshow` event that restores the action.
+  // page, so a repeated activation cannot start another checkout. The action
+  // is restored when the browser shows this page again, for example from its
+  // back-forward cache, or when the browser cancels the navigation.
   const checkoutScope = useRef<
-    { controller: AbortController; starting: boolean } | undefined
+    | { controller: AbortController; starting: boolean; restore(): void }
+    | undefined
   >(undefined);
   useLayoutEffect(() => {
     setStartingCheckout(false);
@@ -409,12 +410,18 @@ function SubscriptionCard() {
     setStartError(undefined);
     if (!canPay) return;
     const controller = new AbortController();
-    const scope = { controller, starting: false };
+    const scope = {
+      controller,
+      starting: false,
+      restore() {
+        if (checkoutScope.current !== scope) return;
+        scope.starting = false;
+        setStartingCheckout(false);
+      },
+    };
     checkoutScope.current = scope;
     const restoreOnReturn = (event: PageTransitionEvent) => {
-      if (!event.persisted || checkoutScope.current !== scope) return;
-      scope.starting = false;
-      setStartingCheckout(false);
+      if (event.persisted) scope.restore();
     };
     window.addEventListener("pageshow", restoreOnReturn);
     return () => {
@@ -440,9 +447,10 @@ function SubscriptionCard() {
       // failed read only leaves stale data.
       void refresh().catch(() => undefined);
       if (signal.aborted) return;
-      checkout.open(res.checkoutUrl, currentI18n.current.lang);
+      const canceled = checkout.open(res.checkoutUrl, currentI18n.current.lang);
       rememberOpenedCheckout(billingAccountId);
       opened = true;
+      void canceled.then(() => scope.restore());
     } catch (error) {
       // The server already has a subscription, so the cached status that
       // offered this action is stale. Read it again, even for an abandoned
@@ -454,11 +462,9 @@ function SubscriptionCard() {
     } finally {
       // Keep the guard through the navigation to the checkout page. A failed
       // request or opening restores the action here; a successful launch
-      // stays guarded until the page shows again or a new scope starts.
-      if (!opened && checkoutScope.current === scope) {
-        scope.starting = false;
-        setStartingCheckout(false);
-      }
+      // restores it when the page shows again, the browser cancels the
+      // navigation, or a new scope starts.
+      if (!opened) scope.restore();
     }
   };
 

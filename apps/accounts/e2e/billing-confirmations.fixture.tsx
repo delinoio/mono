@@ -136,7 +136,7 @@ const checkout: Checkout | undefined =
   checkoutMode === "hosted"
     ? {
         open(url, locale) {
-          hostedCheckout.open(hostedCheckoutUrl ?? url, locale);
+          return hostedCheckout.open(hostedCheckoutUrl ?? url, locale);
         },
       }
     : {
@@ -147,6 +147,9 @@ const checkout: Checkout | undefined =
           }
           openedCheckouts.push(url);
           openedLocales.push(locale);
+          // The fake checkout stays in the app. The action returns when the
+          // browser shows the page again.
+          return new Promise<void>(() => {});
         },
       };
 // Holds every GetBalance read that starts after `holdBalanceReads()`, so a
