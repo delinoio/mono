@@ -128,12 +128,14 @@ export function SettingsPage() {
     shownTab.current = effectiveTab;
     focusPageHeading();
   }, [effectiveTab]);
+  // The copy toast follows the clipboard write, so it uses the language active then.
+  const latestT = useLatestTranslate();
   const copyOrgId = async () => {
     try {
       await navigator.clipboard.writeText(organizationId);
-      toast.success(t("secret.copied"));
+      toast.success(latestT("secret.copied"));
     } catch {
-      toast.error(t("secret.copyFailed"));
+      toast.error(latestT("secret.copyFailed"));
     }
   };
   return (
