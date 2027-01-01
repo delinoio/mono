@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
+import { create } from "@bufbuild/protobuf";
 import type { Transport } from "@connectrpc/connect";
 import {
+  createConnectQueryKey,
   createInfiniteQueryOptions,
   useTransport,
 } from "@connectrpc/connect-query";
 import {
+  type Device,
   DeviceService,
+  type GetDeviceResponse,
+  GetDeviceResponseSchema,
   type ListDevicesResponse,
 } from "@delino/ownsand-protos/v1/device_pb";
 import {
@@ -22,6 +27,48 @@ import {
   useFollowAllPages,
 } from "./pagination.ts";
 import { uniqueRows } from "../../../src/shared/pagination.ts";
+
+/**
+ * Applies the device that RemoveDevice confirms to the cached device detail
+ * and active inventory before the background refresh. A failed read then keeps
+ * the removed tombstone on the detail page and the device out of the list.
+ */
+export function applyConfirmedDeviceRemoval(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+  deviceId: string,
+  device: Device,
+): void {
+  const detailKey = createConnectQueryKey({
+    schema: DeviceService.method.getDevice,
+    input: { organizationId, deviceId },
+    transport,
+    cardinality: "finite",
+  });
+  queryClient.setQueryData<GetDeviceResponse>(
+    detailKey,
+    create(GetDeviceResponseSchema, { device }),
+  );
+  queryClient.setQueryData<InfiniteData<ListDevicesResponse>>(
+    deviceListOptions(transport, organizationId).queryKey,
+    (data) => {
+      if (data === undefined) return undefined;
+      let changed = false;
+      const pages = data.pages.map((page) => {
+        if (!page.devices.some((row) => row.deviceId === deviceId)) {
+          return page;
+        }
+        changed = true;
+        return {
+          ...page,
+          devices: page.devices.filter((row) => row.deviceId !== deviceId),
+        };
+      });
+      return changed ? { ...data, pages } : data;
+    },
+  );
+}
 
 /**
  * The query options of one organization's device inventory. The table, the
