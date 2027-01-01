@@ -45,7 +45,7 @@ import {
   MONTHLY_CAP_INPUT_EXAMPLE_USD_MICROS,
   TOP_UP_MAX_USD_MICROS,
 } from "../../forms.ts";
-import { formatCount, utcMonthOf } from "../../format.ts";
+import { type UtcMonth, formatCount, utcMonthOf } from "../../format.ts";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
   type AutoTopUpSettings,
@@ -228,6 +228,11 @@ function NameSettings() {
   );
 }
 
+interface AutoTopUpSettingsData {
+  requestedMonth: UtcMonth;
+  settings: AutoTopUpSettings | undefined;
+}
+
 function AutoTopUpSection() {
   const { billingAccountId } = useBillingAccount();
   const queryClient = useQueryClient();
@@ -241,7 +246,7 @@ function AutoTopUpSection() {
   const previousMonth = useRef(currentMonth);
   const settings = useTanStackQuery({
     queryKey,
-    queryFn: async (context) => {
+    queryFn: async (context): Promise<AutoTopUpSettingsData> => {
       // A read that finishes after midnight can still contain last month's usage.
       const requestedMonth = utcMonthOf(new Date());
       const response = await queryFn(context);
@@ -289,7 +294,7 @@ function AutoTopUpSection() {
         error={settings.isRefetchError ? settings.error : undefined}
         onRetry={() => void refetch()}
       />
-      <AutoTopUpForm settings={settings.data.settings} />
+      <AutoTopUpForm queryKey={queryKey} settings={settings.data.settings} />
     </>
   );
 }
@@ -326,13 +331,28 @@ interface AutoTopUpFormState {
 }
 
 function AutoTopUpForm({
+  queryKey,
   settings,
 }: {
+  queryKey: QueryKey;
   settings: AutoTopUpSettings | undefined;
 }) {
   const { billingAccountId, role } = useBillingAccount();
   const queryClient = useQueryClient();
-  const update = useMutation(CreditService.method.updateAutoTopUpSettings);
+  const update = useMutation(CreditService.method.updateAutoTopUpSettings, {
+    onSuccess: (response) => {
+      const savedSettings = response.settings;
+      if (savedSettings === undefined) return;
+      // The response holds the confirmed settings and read-only counters.
+      // Store them before a failed follow-up read can keep the values from
+      // before the save in a read-only view.
+      queryClient.setQueryData<AutoTopUpSettingsData>(queryKey, (previous) =>
+        previous === undefined
+          ? previous
+          : { ...previous, settings: savedSettings },
+      );
+    },
+  });
   const i18n = useI18n();
   const currentI18n = useCurrentI18n(i18n);
   const { lang, t } = i18n;

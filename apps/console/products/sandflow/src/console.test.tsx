@@ -2676,6 +2676,115 @@ test("keeps pending cancellation locked after switching to another run and back"
   fireEvent.click(within(dialog).getByRole("button", { name: messages.close }));
 });
 
+test("restores focus after Escape and a rejected cancellation of a waiting run", async () => {
+  const actions: InterveneRequest[] = [];
+  let rejectCancel: ((error: unknown) => void) | undefined;
+  mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+    listRuns: () => ({ runs: [{ runId: "run", status: Status.WAITING }] }),
+    getRun: () => ({
+      run: {
+        organizationId: "org",
+        runId: "run",
+        status: Status.WAITING,
+      },
+    }),
+    intervene: async (request) => {
+      actions.push(request);
+      await new Promise<void>((_, reject) => {
+        rejectCancel = reject;
+      });
+      return {};
+    },
+  });
+  const trigger = await screen.findByRole("button", { name: messages.cancel });
+  trigger.focus();
+  fireEvent.click(trigger);
+
+  const dialog = await screen.findByRole("alertdialog", {
+    name: messages.cancel,
+  });
+  const close = within(dialog).getByRole("button", { name: messages.close });
+  await waitFor(() => expect(document.activeElement).toBe(close));
+  await act(async () => {
+    fireEvent.keyDown(close, { key: "Escape" });
+  });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+
+  trigger.focus();
+  fireEvent.click(trigger);
+  const reopened = await screen.findByRole("alertdialog", {
+    name: messages.cancel,
+  });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(reopened).getByRole("button", { name: messages.close }),
+    ),
+  );
+  const confirm = within(reopened).getByRole("button", {
+    name: messages.cancel,
+  }) as HTMLButtonElement;
+  confirm.focus();
+  expect(document.activeElement).toBe(confirm);
+  await act(async () => {
+    fireEvent.keyDown(confirm, { key: "Enter" });
+    fireEvent.click(confirm);
+  });
+  await waitFor(() => expect(actions).toHaveLength(1));
+  await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(true));
+
+  await act(async () => {
+    rejectCancel?.(new ConnectError("cancel failed", Code.Internal));
+  });
+  const error = await screen.findByRole("alert");
+  expect(error.textContent).toContain("cancel failed");
+  const errorArea = error.closest("div[tabindex='-1']");
+  expect(errorArea).not.toBeNull();
+  expect(document.activeElement).toBe(errorArea);
+  await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
+});
+
+test("moves focus to the updated timeline when the cancel prompt becomes obsolete", async () => {
+  let completed = false;
+  const client = mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+    listRuns: () => ({
+      runs: [
+        {
+          runId: "run",
+          status: completed ? Status.SUCCEEDED : Status.WAITING,
+        },
+      ],
+    }),
+    getRun: () => ({
+      run: {
+        organizationId: "org",
+        runId: "run",
+        status: completed ? Status.SUCCEEDED : Status.WAITING,
+      },
+    }),
+  });
+  const trigger = await screen.findByRole("button", { name: messages.cancel });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const dialog = await screen.findByRole("alertdialog", {
+    name: messages.cancel,
+  });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(dialog).getByRole("button", { name: messages.close }),
+    ),
+  );
+
+  completed = true;
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(screen.queryByRole("button", { name: messages.cancel })).toBeNull();
+  const timeline = screen.getByRole("region", { name: messages.timeline });
+  await waitFor(() => expect(document.activeElement).toBe(timeline));
+});
+
 test("names retry controls for each repeated paused step", async () => {
   const actions: InterveneRequest[] = [];
   mount(<Timeline runId="run" />, {

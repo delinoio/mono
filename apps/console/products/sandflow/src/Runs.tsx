@@ -481,6 +481,9 @@ export function Timeline({
   const [confirmCancel, setConfirmCancel] = useState(false);
   const client = useQueryClient();
   const transport = useTransport();
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const timelineSection = useRef<HTMLElement>(null);
+  const timelineTitleId = useId();
   const query = useQuery(
     methods.getRun,
     { runId },
@@ -565,12 +568,18 @@ export function Timeline({
   };
   const alerts = alertOwners(run);
   return (
-    <section className="stack timeline">
+    <section
+      ref={timelineSection}
+      className="stack timeline"
+      tabIndex={-1}
+      aria-labelledby={timelineTitleId}
+    >
       <div className="row spread">
-        <h2>{t("timeline")}</h2>
+        <h2 id={timelineTitleId}>{t("timeline")}</h2>
         <State value={run.status} />
         {!terminal(run.status) && (
           <Button
+            ref={cancelButton}
             variant={ButtonVariant.Secondary}
             disabled={pending}
             onClick={() => setConfirmCancel(true)}
@@ -585,7 +594,13 @@ export function Timeline({
           if (!next) setConfirmCancel(false);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent
+          finalFocus={() => {
+            const trigger = cancelButton.current;
+            if (trigger?.isConnected && !trigger.disabled) return trigger;
+            return timelineSection.current;
+          }}
+        >
           <AlertDialogTitle>{t("cancel")}</AlertDialogTitle>
           <AlertDialogDescription>
             {t("cancelConfirm")} <code>{run.runId}</code>
