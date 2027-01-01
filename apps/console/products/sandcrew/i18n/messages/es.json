@@ -332,7 +332,7 @@
   "secrets.error.nameExists": "Este nombre ya está en uso. Use Reemplazar en ese secreto para cambiar su valor.",
   "secrets.error.valueTooLarge": "El valor supera los 32 KiB.",
   "notifications.unsupported": "Este navegador no admite notificaciones.",
-  "notifications.notGranted": "Este sitio no tiene permiso para enviar notificaciones. Permítalas en la configuración del navegador e inténtelo de nuevo.",
+  "notifications.notGranted": "Las notificaciones no se activaron porque no se concedió el permiso. Puede intentarlo de nuevo desde esta página.",
   "userSettings.description": "Gestione sus credenciales de proveedores y secretos de sesión de esta organización, así como las notificaciones del navegador. La configuración de las notificaciones se aplica a este navegador en todas las organizaciones. SandCrew no vuelve a mostrar los valores guardados.",
   "userSettings.credentialsHelp": "En sus sesiones, su credencial sustituye a la de la organización para el mismo proveedor. El código del sandbox de una sesión puede leer la credencial de esa sesión.",
   "secrets.description": "Variables de entorno que puede proporcionar a sus sesiones, como un token de GitHub. Se seleccionan en el formulario de nueva sesión.",

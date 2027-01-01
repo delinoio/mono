@@ -332,7 +332,7 @@
   "secrets.error.nameExists": "Dieser Name ist bereits vergeben. Verwenden Sie „Ersetzen“ bei diesem Secret, um den Wert zu ändern.",
   "secrets.error.valueTooLarge": "Der Wert ist größer als 32 KiB.",
   "notifications.unsupported": "Dieser Browser unterstützt keine Benachrichtigungen.",
-  "notifications.notGranted": "Benachrichtigungen sind für diese Website nicht erlaubt. Erlauben Sie sie in den Browsereinstellungen und versuchen Sie es erneut.",
+  "notifications.notGranted": "Benachrichtigungen wurden nicht aktiviert, weil die Berechtigung nicht erteilt wurde. Sie können es auf dieser Seite erneut versuchen.",
   "userSettings.description": "Verwalten Sie Ihre Anbieter-Zugangsdaten und Sitzungs-Secrets für diese Organisation sowie Ihre Browserbenachrichtigungen. Die Benachrichtigungseinstellungen gelten für diesen Browser in allen Organisationen. SandCrew zeigt gespeicherte Werte nicht erneut an.",
   "userSettings.credentialsHelp": "In Ihren Sitzungen ersetzen Ihre Zugangsdaten die der Organisation für denselben Anbieter. Code in der Sandbox einer Sitzung kann die Zugangsdaten dieser Sitzung lesen.",
   "secrets.description": "Umgebungsvariablen, die Sie Ihren Sitzungen bereitstellen können, etwa ein GitHub-Token. Sie wählen sie im Formular für neue Sitzungen aus.",

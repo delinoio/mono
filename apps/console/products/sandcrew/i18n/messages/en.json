@@ -335,7 +335,7 @@
   "secrets.error.nameExists": "This name is already in use. Use Replace on that secret to change its value.",
   "secrets.error.valueTooLarge": "The value is larger than 32 KiB.",
   "notifications.unsupported": "This browser does not support notifications.",
-  "notifications.notGranted": "Notifications are not allowed for this site. Allow them in the browser settings and try again.",
+  "notifications.notGranted": "Notifications were not turned on because permission was not granted. You can try again from this page.",
   "userSettings.description": "Manage your vendor credentials and session secrets for this organization, and your browser notifications. Notification settings apply to this browser in every organization. SandCrew never shows a saved value again.",
   "userSettings.credentialsHelp": "In your sessions, your credential replaces the organization credential for the same vendor. Code in a session's sandbox can read that session's credential.",
   "secrets.description": "Environment variables that you can pass to your sessions, such as a GitHub token. Select them in the new session form.",

@@ -332,7 +332,7 @@
   "secrets.error.nameExists": "此名称已被使用。要更改其值，请使用该机密的“替换”。",
   "secrets.error.valueTooLarge": "值超过 32 KiB。",
   "notifications.unsupported": "此浏览器不支持通知。",
-  "notifications.notGranted": "此网站未获通知权限。请在浏览器设置中允许通知后重试。",
+  "notifications.notGranted": "未授予通知权限，因此无法开启通知。您可以在此页面上重试。",
   "userSettings.description": "管理您在此组织中的供应商凭据和会话机密，以及您的浏览器通知。通知设置在所有组织中均应用于此浏览器。SandCrew 不会再次显示已保存的值。",
   "userSettings.credentialsHelp": "在您的会话中，您的凭据会替代同一供应商的组织凭据。会话沙箱中的代码可以读取该会话的凭据。",
   "secrets.description": "可提供给会话的环境变量，例如 GitHub 令牌。可在新建会话表单中选择这些变量。",

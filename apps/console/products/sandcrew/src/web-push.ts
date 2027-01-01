@@ -115,7 +115,10 @@ export function subscribeToPushSupport(
 /** Why turning on notifications did not complete. */
 export enum PushOptInFailure {
   Unsupported = "unsupported",
+  /** The browser permission prompt closed without granting permission. */
   PermissionNotGranted = "permission-not-granted",
+  /** The browser blocks notifications for the site. */
+  PermissionDenied = "permission-denied",
 }
 
 export class PushOptInError extends Error {
@@ -123,7 +126,9 @@ export class PushOptInError extends Error {
     super(
       failure === PushOptInFailure.Unsupported
         ? "This browser does not support notifications."
-        : "Notifications are not allowed for this site. Allow them in the browser settings and try again.",
+        : failure === PushOptInFailure.PermissionDenied
+          ? "Notifications are blocked for this site. Allow them in the browser settings to turn them on."
+          : "Notifications were not turned on because permission was not granted. You can try again from this page.",
     );
   }
 }
@@ -246,7 +251,11 @@ export async function subscribeToPush(
   // up. So the VAPID key loads after the answer.
   const permission = await env.notification!.requestPermission();
   if (permission !== "granted") {
-    throw new PushOptInError(PushOptInFailure.PermissionNotGranted);
+    throw new PushOptInError(
+      permission === "denied"
+        ? PushOptInFailure.PermissionDenied
+        : PushOptInFailure.PermissionNotGranted,
+    );
   }
   const vapidPublicKey = await loadVapidPublicKey();
   const registration = await env.serviceWorker!.register(SERVICE_WORKER_URL, {
