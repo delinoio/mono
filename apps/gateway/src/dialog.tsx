@@ -706,6 +706,9 @@ interface Props {
   // The provider keys that exist, when the page lists them. An open row
   // inspector resolves its Provider keys row from this list.
   providerKeys?: readonly Values[];
+  // The catalog models that exist, when the page lists them. Edit opens from
+  // this list, and model.set can also create an absent model.
+  models?: readonly Values[];
   permissions: string[];
   onOpen: (view: DialogView) => void;
   onClose: () => void;
@@ -726,6 +729,7 @@ export function OperationDialog({
   virtualKeys,
   aliases,
   providerKeys,
+  models,
   permissions,
   onOpen,
   onClose,
@@ -737,6 +741,7 @@ export function OperationDialog({
   const noticeAlert = useRef<HTMLParagraphElement>(null);
   const pendingStatus = useRef<HTMLParagraphElement>(null);
   const restoreFocus = useRef<{ control: HTMLElement | null } | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const [notice, setNotice] = useState<string | ManagementError>("");
   const [selectedScopeParent, setSelectedScopeParent] = useState("");
   const [pendingOperation, setPendingOperation] =
@@ -763,6 +768,21 @@ export function OperationDialog({
   const inactivePrimary =
     targetKey !== undefined &&
     !isActivePrimaryKey(targetKey, targetByID, keyTime);
+  // Only **Edit** of a catalog model prefills model.set.
+  const editsModel =
+    "action" in view && view.action === "model.set" && Boolean(view.initial);
+  // Edit stays bound to its catalog model. model.set also creates an absent
+  // model, so a refresh that removes the target must block the submission.
+  const editProvider = editsModel ? String(view.initial?.Provider ?? "") : "";
+  const editModelID = editsModel ? String(view.initial?.ID ?? "") : "";
+  const editTargetMissing =
+    editsModel &&
+    models !== undefined &&
+    !models.some(
+      (row) =>
+        String(row.Provider ?? "") === editProvider &&
+        String(row.ID ?? "") === editModelID,
+    );
   // Revoke opens from a listed provider key. Keep its fixed name in the
   // current list so a delayed refresh cannot leave a stale confirmation.
   const revokeName =
@@ -853,10 +873,23 @@ export function OperationDialog({
 
   useLayoutEffect(() => {
     const node = dialog.current!;
+    const focused = document.activeElement;
+    // Return keyboard focus to the control that opened the dialog. Native
+    // dialog restoration can miss a control that changed state while the
+    // dialog opened, so keep the reference and restore it here.
+    opener.current =
+      focused instanceof HTMLElement &&
+      focused !== document.body &&
+      !node.contains(focused)
+        ? focused
+        : null;
     node.showModal();
     return () => {
       active.current?.controller.abort();
       node.close();
+      const target = opener.current;
+      opener.current = null;
+      if (target?.isConnected) target.focus({ preventScroll: true });
     };
   }, []);
 
@@ -905,10 +938,6 @@ export function OperationDialog({
     const target = lastUsableControlBefore(node, restore.control) ?? node;
     target.focus({ preventScroll: true });
   }, [pending]);
-
-  // Only **Edit** of a catalog model prefills model.set.
-  const editsModel =
-    "action" in view && view.action === "model.set" && Boolean(view.initial);
 
   async function perform(method: Method, params: Values) {
     if (active.current) return;
@@ -969,6 +998,7 @@ export function OperationDialog({
       pending ||
       inactivePrimary ||
       revokeTargetMissing ||
+      editTargetMissing ||
       !("action" in view)
     )
       return;
@@ -1044,6 +1074,12 @@ export function OperationDialog({
     </p>
   ) : null;
 
+  const modelUnavailableNotice = editTargetMissing ? (
+    <p className="notice notice-warning" role="alert">
+      {t("dialog.modelUnavailable")}
+    </p>
+  ) : null;
+
   const scopeParentUnavailableNotice = scopeParentNotice ? (
     <p className="notice notice-warning" role="alert">
       {scopeParentNotice}
@@ -1062,11 +1098,13 @@ export function OperationDialog({
   ) : inactiveNotice ||
     scopeParentUnavailableNotice ||
     revokeUnavailableNotice ||
+    modelUnavailableNotice ||
     notice ? (
     <>
       {inactiveNotice}
       {scopeParentUnavailableNotice}
       {revokeUnavailableNotice}
+      {modelUnavailableNotice}
       {notice && (
         <p ref={noticeAlert} className="notice" role="alert" tabIndex={-1}>
           {typeof notice === "string" ? notice : notice.message}
@@ -1242,6 +1280,7 @@ export function OperationDialog({
                     pending ||
                     inactivePrimary ||
                     revokeTargetMissing ||
+                    editTargetMissing ||
                     !scopeParentValid
                   }
                 >

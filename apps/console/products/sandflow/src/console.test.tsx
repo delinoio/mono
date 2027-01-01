@@ -1381,6 +1381,64 @@ test("reopens the editor on the current revision after a save conflict", async (
   await waitFor(() => expect(head.source).toBe("Fresh change"));
 });
 
+test("keeps the submitted workflow for copying when an unchanged save conflicts", async () => {
+  let head = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "First",
+    source: "First goal",
+    eventName: "old",
+    mode: Mode.GOAL,
+    organizationId: "studio",
+    runnerProfileId: "linux",
+  });
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      if (workflow.revision === 1) {
+        head = create(WorkflowSchema, {
+          ...workflow,
+          revision: 2,
+          name: "Second",
+          source: "Next goal",
+          eventName: "new",
+        });
+        throw new ConnectError("workflow changed", Code.Aborted);
+      }
+      head = create(WorkflowSchema, {
+        ...workflow,
+        revision: workflow.revision + 1,
+      });
+      return { workflow: head };
+    },
+  });
+  await screen.findByRole("heading", { name: "First" });
+  tab(messages.edit);
+  tab(messages.save);
+  await screen.findByText(messages.saveConflict);
+  // The rejected submission stays for copying until the owner leaves Edit.
+  expect(field(messages.name)).toBe("First");
+  expect(field(messages.goal)).toBe("First goal");
+  expect(field(messages.eventName)).toBe("old");
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+
+  tab(messages.runs);
+  await screen.findByRole("heading", { name: "Second" });
+  tab(messages.edit);
+  expect(screen.queryByText(messages.saveConflict)).toBeNull();
+  expect(field(messages.name)).toBe("Second");
+  expect(field(messages.goal)).toBe("Next goal");
+  expect(field(messages.eventName)).toBe("new");
+});
+
 test("loads a conflicted workflow revision from the next page after a new workflow moves it there", async () => {
   let stored = Array.from({ length: 20 }, (_, index) =>
     savedWorkflow(`w${index + 1}`, `Workflow ${index + 1}`),
@@ -4241,6 +4299,107 @@ test("focuses the action error when a failed step's summary is also hidden", asy
     restoreBody();
   }
 });
+
+test("moves focus to the surviving step summary when a poll closes the focused event step", async () => {
+  rs.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    let reads = 0;
+    let actions = 0;
+    let delivered = false;
+    const run = () => ({
+      organizationId: "org",
+      runId: "run",
+      status: delivered ? Status.SUCCEEDED : Status.WAITING,
+      steps: [
+        {
+          stepId: "wait",
+          kind: Kind.EVENT,
+          name: "Wait",
+          status: delivered ? Status.SUCCEEDED : Status.WAITING,
+          payloadJson: delivered ? undefined : '{"event":"release"}',
+        },
+        {
+          stepId: "deploy",
+          kind: Kind.APPROVAL,
+          name: "Deploy",
+          status: delivered ? Status.SUCCEEDED : Status.WAITING,
+        },
+      ],
+    });
+    mount(<Timeline runId="run" />, {
+      getRun: () => {
+        reads += 1;
+        return { run: run() };
+      },
+      intervene: async () => {
+        actions += 1;
+        return {};
+      },
+    });
+    const article = await screen.findByRole("article", {
+      name: /^1 Wait Event Waiting$/,
+    });
+    const summary = article.querySelector("summary") as HTMLElement;
+    expect(summary).not.toBeNull();
+    const input = within(article).getByLabelText(messages.eventInput);
+    const restoreBody = makeBodyFocusable();
+    try {
+      input.focus();
+      expect(document.activeElement).toBe(input);
+      fireEvent.change(input, { target: { value: '{"ok":true}' } });
+      expect(reads).toBe(1);
+
+      delivered = true;
+      await act(async () => {
+        rs.advanceTimersByTime(2500);
+      });
+      await waitFor(() => expect(reads).toBe(2));
+      await waitFor(() =>
+        expect(
+          within(article).queryByLabelText(messages.eventInput),
+        ).toBeNull(),
+      );
+      expect(actions).toBe(0);
+      expect(document.activeElement).toBe(summary);
+
+      const focusable = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          [
+            "a[href]",
+            "button",
+            "input:not([type='hidden'])",
+            "select",
+            "textarea",
+            "summary",
+            "[tabindex]",
+          ].join(","),
+        ),
+      ).filter(
+        (element) =>
+          // happy-dom reports no default tabIndex for summary.
+          (element.tagName === "SUMMARY" || element.tabIndex >= 0) &&
+          !element.hasAttribute("disabled") &&
+          !element.closest("[hidden], [inert], [aria-hidden='true']"),
+      );
+      const index = focusable.indexOf(summary);
+      expect(index).toBeGreaterThanOrEqual(0);
+      const next = focusable[index + 1] ?? document.body;
+      await act(async () => next.focus());
+      expect(next).not.toBe(summary);
+      expect(next).not.toBe(document.body);
+      expect(document.activeElement).toBe(next);
+      expect(next.closest("article")).toBe(
+        screen.getByRole("article", { name: /^2 Deploy Approval Succeeded$/ }),
+      );
+    } finally {
+      restoreBody();
+    }
+  } finally {
+    cleanup();
+    rs.useRealTimers();
+  }
+});
+
 test("locks the submitted event input until its pending delivery completes", async () => {
   const actions: InterveneRequest[] = [];
   let delivered = false;
