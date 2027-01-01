@@ -3572,6 +3572,16 @@
      so every cue pairs a fill or a border with the idle state instead of
      relying on one fixed color. */
   @media (forced-colors: active) {
+    /* Button: forced colors replace the accent, neutral and danger fills with
+       Canvas, so a borderless button looks like plain text. Draw an inside
+       CanvasText outline so the control edge stays visible. An outline does
+       not change the width of an auto-sized button, and the focus-visible
+       rule (higher specificity) replaces it with the 2px focus ring. */
+    .dui-button {
+      outline: 1px solid CanvasText;
+      outline-offset: -1px;
+    }
+
     .dui-collapsible-panel[data-open] .dui-button:focus-visible {
       outline-color: ButtonText;
     }
