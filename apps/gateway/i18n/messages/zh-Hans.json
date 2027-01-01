@@ -308,6 +308,7 @@
   "providerKeys.rotate": "轮换 {name}",
   "providerKeys.revoke": "吊销 {name}",
   "providerKeys.secretsAreNeverDisplayedAfter": "机密在注册后不再显示。使用相同的密钥名称执行“轮换”，可在不更改限制的情况下替换凭据。",
+  "providerKeys.staleSnapshot": "此密钥已不在当前列表中。正在显示较早的快照。",
   "routing.stateActive": "启用中",
   "routing.stateCooldown": "冷却中",
   "routing.stateError": "错误",

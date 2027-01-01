@@ -483,12 +483,14 @@ function RowInspector({
   row,
   page,
   virtualKeys,
+  credentials,
   permissions,
   onOpen,
 }: {
   row: Values;
   page: Page;
   virtualKeys?: readonly Values[];
+  credentials?: readonly Values[];
   permissions: string[];
   onOpen: (view: DialogView) => void;
 }) {
@@ -497,6 +499,18 @@ function RowInspector({
   const keys = page === "Virtual keys" ? (virtualKeys ?? [row]) : [];
   const byId = virtualKeysById(keys);
   const key = byId.get(String(row.ID ?? ""));
+  // Provider keys have no ID. The provider and the key name identify a row, as
+  // in the Provider keys table.
+  const credential =
+    page === "Provider keys"
+      ? credentials?.find(
+          (candidate) =>
+            String(candidate.Provider ?? "") === String(row.Provider ?? "") &&
+            String(candidate.Name ?? "") === String(row.Name ?? ""),
+        )
+      : undefined;
+  const staleCredential =
+    page === "Provider keys" && credentials !== undefined && !credential;
   const keyTime = useVirtualKeyClock(keys);
   useLayoutEffect(() => {
     const rootNode = root.current;
@@ -523,7 +537,7 @@ function RowInspector({
     target?.focus();
   });
   const activePrimary = isActivePrimaryKey(key, byId, keyTime);
-  const inspected = key ?? row;
+  const inspected = key ?? credential ?? row;
   const safe = redactValue(inspected);
   const scalars = Object.entries(safe).filter(
     ([, v]) => v === null || typeof v !== "object",
@@ -540,6 +554,11 @@ function RowInspector({
           focusedControl.current = event.target;
       }}
     >
+      {staleCredential && (
+        <p className="notice notice-warning" role="status">
+          {t("providerKeys.staleSnapshot")}
+        </p>
+      )}
       {page === "Virtual keys" && (
         <div className="row">
           {keyActions
@@ -682,6 +701,8 @@ interface Props {
   directory: Directory;
   directoryFresh: boolean;
   virtualKeys?: readonly Values[];
+  // The current Provider keys rows, to resolve an open row inspector.
+  credentials?: readonly Values[];
   // The aliases that exist, when the page lists them.
   aliases?: readonly Values[];
   permissions: string[];
@@ -702,6 +723,7 @@ export function OperationDialog({
   directory,
   directoryFresh,
   virtualKeys,
+  credentials,
   aliases,
   permissions,
   onOpen,
@@ -1061,6 +1083,7 @@ export function OperationDialog({
             row={view.row}
             page={view.page}
             virtualKeys={virtualKeys}
+            credentials={credentials}
             permissions={permissions}
             onOpen={onOpen}
           />

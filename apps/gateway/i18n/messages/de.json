@@ -308,6 +308,7 @@
   "providerKeys.rotate": "{name} rotieren",
   "providerKeys.revoke": "{name} widerrufen",
   "providerKeys.secretsAreNeverDisplayedAfter": "Secrets werden nach der Registrierung nie angezeigt. Verwenden Sie „Rotieren“ mit demselben Schlüsselnamen, um Zugangsdaten zu ersetzen, ohne die Einschränkungen zu ändern.",
+  "providerKeys.staleSnapshot": "Dieser Schlüssel ist nicht mehr in der aktuellen Liste. Es wird ein früherer Snapshot angezeigt.",
   "routing.stateActive": "Aktiv",
   "routing.stateCooldown": "Abkühlphase",
   "routing.stateError": "Fehler",

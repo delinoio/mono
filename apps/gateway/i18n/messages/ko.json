@@ -308,6 +308,7 @@
   "providerKeys.rotate": "{name} 교체",
   "providerKeys.revoke": "{name} 폐기",
   "providerKeys.secretsAreNeverDisplayedAfter": "시크릿은 등록 후 다시 표시되지 않습니다. 제한을 바꾸지 않고 자격 증명을 교체하려면 같은 키 이름으로 “교체”를 사용해 주세요.",
+  "providerKeys.staleSnapshot": "이 키는 현재 목록에 더 이상 없습니다. 이전 스냅샷을 표시합니다.",
   "routing.stateActive": "활성",
   "routing.stateCooldown": "쿨다운",
   "routing.stateError": "오류",
