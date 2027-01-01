@@ -309,7 +309,7 @@ func (s *Store) refresh(ctx context.Context, l Login, unsaved savedSecret) (upda
 	previous := secret.Secret
 	secret.Secret = CloudSecret(token, previous.RefreshToken)
 	previousStorage := r.secretStorage()
-	storage, err := s.put(x, r.Login, secret.Secret, previousStorage)
+	storage, err := s.put(x, r.Login, secret.Secret, previousStorage, tokenRefresh)
 	if err != nil {
 		slog.Warn("could not save the refreshed Cloud login. Run delino-gateway cloud login --save to renew it", "path", s.Path())
 		secret.RefreshToken = ""

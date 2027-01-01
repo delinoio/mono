@@ -12,9 +12,9 @@ import (
 	"time"
 )
 
-// consoleLogsDir is the directory in the state directory that keeps the console
-// logs of the fixture VMs. It is outside the VM directory, so fixtureInventory
-// does not own its entries.
+// consoleLogsDir is the directory under OWNSAND_HV_TEST_STATE_DIR that keeps
+// the console logs of the fixture VMs. The state directories of the fixture
+// invocations are siblings of it.
 const consoleLogsDir = "console-logs"
 
 // keepConsoleLogs hard-links each console.log below vmsDir into keepDir, so

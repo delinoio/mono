@@ -63,7 +63,7 @@ func (w *watch) send(fn func() error) error {
 var errRotated = errors.New("stream rotation")
 
 // wait returns when a change is ready. It keeps the stream alive meanwhile.
-func (w *watch) wait(changed <-chan struct{}, beat <-chan time.Time, heartbeat func() error) error {
+func (w *watch) wait(changed <-chan struct{}) error {
 	for {
 		select {
 		case <-w.ctx.Done():
@@ -78,10 +78,6 @@ func (w *watch) wait(changed <-chan struct{}, beat <-chan time.Time, heartbeat f
 			}
 		case <-w.idle.C:
 			if err := w.send(w.keepalive); err != nil {
-				return err
-			}
-		case <-beat:
-			if err := heartbeat(); err != nil {
 				return err
 			}
 		case <-changed:
@@ -99,7 +95,7 @@ func rotated(err error) error {
 
 const watchPage = 1000
 
-func (s sessionAPI) WatchSession(ctx context.Context, r *connect.Request[pb.WatchSessionRequest], out *connect.ServerStream[pb.WatchSessionResponse]) error {
+func (s sessionAPI) WatchSession(ctx context.Context, r *connect.Request[pb.WatchSessionRequest], out *connect.ServerStream[pb.WatchSessionResponse]) (err error) {
 	cur, err := s.session(ctx, r.Msg.OrganizationId, r.Msg.SessionId, true)
 	if err != nil {
 		return err
@@ -124,24 +120,57 @@ func (s sessionAPI) WatchSession(ctx context.Context, r *connect.Request[pb.Watc
 	if err != nil {
 		return err
 	}
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	// A heartbeat error ends the stream with that error instead of the
+	// cancellation that wakes the stream reads.
+	defer func() {
+		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
+			err = cause
+		}
+	}()
 	// The row lock waits for a concurrent deletion of the session, and then
 	// writes nothing. Without it, the foreign key check of this insert fails,
 	// and the stream ends with internal instead of not_found.
-	heartbeat := func() error {
+	heartbeat := func(ctx context.Context) error {
 		_, err := s.DB.Pool.Exec(ctx, `INSERT INTO session_viewers(instance_id,stream_id,session_id,user_id) SELECT $1,$2,session_id,$4 FROM sessions WHERE session_id=$3 FOR KEY SHARE
  ON CONFLICT(instance_id,stream_id) DO UPDATE SET heartbeat_at=now()`, s.InstanceID, stream, id, user)
 		return err
 	}
-	if err := heartbeat(); err != nil {
+	if err := heartbeat(ctx); err != nil {
 		return err
 	}
+	// The heartbeat runs for the whole stream, also while a page loop does not
+	// reach the wait. It stops before the row is removed, so it cannot insert
+	// the row again.
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		tick := time.NewTicker(s.Watch.Heartbeat)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if err := heartbeat(ctx); err != nil {
+					if ctx.Err() == nil {
+						stop(err)
+					}
+					return
+				}
+			}
+		}
+	}()
 	defer func() {
+		stop(nil)
+		<-heartbeatDone
 		end, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_, _ = s.DB.Pool.Exec(end, "DELETE FROM session_viewers WHERE instance_id=$1 AND stream_id=$2", s.InstanceID, stream)
+		if _, err := s.DB.Pool.Exec(end, "DELETE FROM session_viewers WHERE instance_id=$1 AND stream_id=$2", s.InstanceID, stream); err != nil {
+			s.Log.WarnContext(end, "session_viewer_delete_failed", "session_id", id, "stream_id", stream)
+		}
 	}()
-	beat := time.NewTicker(s.Watch.Heartbeat)
-	defer beat.Stop()
 	w := s.newWatch(ctx, func() error {
 		return out.Send(&pb.WatchSessionResponse{Event: &pb.WatchSessionResponse_Keepalive{Keepalive: &pb.Keepalive{}}})
 	})
@@ -194,7 +223,7 @@ func (s sessionAPI) WatchSession(ctx context.Context, r *connect.Request[pb.Watc
 			// An event was stored after the page and before the session.
 			continue
 		}
-		if err := w.wait(sub.C(), beat.C, heartbeat); err != nil {
+		if err := w.wait(sub.C()); err != nil {
 			return rotated(err)
 		}
 		// The next reads start at the cursor of this stream, so they see every
@@ -242,7 +271,7 @@ func (s sessionAPI) WatchSessions(ctx context.Context, r *connect.Request[pb.Wat
 		return err
 	}
 	for {
-		if err := w.wait(sub.C(), nil, nil); err != nil {
+		if err := w.wait(sub.C()); err != nil {
 			return rotated(err)
 		}
 		changes, lost := sub.Take()

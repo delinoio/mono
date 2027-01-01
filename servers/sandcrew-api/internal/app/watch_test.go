@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -316,4 +317,133 @@ func TestWatchSessionListenerLoss(t *testing.T) {
 			}
 		})
 	}
+}
+
+// seedTranscript inserts count events with a text payload after the sequence
+// before, so a stream needs several pages to catch up.
+func (e *env) seedTranscript(id string, before, count int) {
+	e.t.Helper()
+	e.exec(`INSERT INTO transcript_tail(session_id,sequence,event,size)
+SELECT $1, s, event, octet_length(event) FROM (
+ SELECT gs::bigint AS s, convert_to(format('{"sequence":"%s","agentMessageChunk":{"content":{"text":"%s"}}}', gs, repeat('x', 2048)), 'UTF8') AS event
+ FROM generate_series($2::bigint, $3::bigint) AS gs
+) t`, id, before+1, before+count)
+}
+
+// watchStalled opens a stream whose client reads no message.
+func (e *env) watchStalled(ctx context.Context, user, id string, after uint64) {
+	e.t.Helper()
+	if _, err := e.as(user).WatchSession(ctx, connect.NewRequest(&pb.WatchSessionRequest{OrganizationId: e.org, SessionId: id, AfterSequence: after})); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// The heartbeat runs while the stream is still in the catch-up of a long
+// transcript and the client reads no message. Canceling the stream then
+// removes the viewer row for good.
+func TestWatchViewerHeartbeatDuringCatchUp(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t).setup()
+	s, _ := e.idleSession(e.manual())
+	before := e.sequence(s.SessionId)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// The stream has caught up and waits. The client reads no message.
+	e.watchStalled(ctx, alice, s.SessionId, uint64(before))
+	e.eventually("the viewer", func() bool { return e.count("session_viewers") == 1 })
+	e.seedTranscript(s.SessionId, before, 3000)
+	// The lock holds the next page read of the catch-up, so the stream enters
+	// the catch-up and stays there.
+	tx, err := e.db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(t.Context(), "LOCK TABLE transcript_tail IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	e.exec("SELECT pg_notify('sandcrew_events', json_build_object('s',$1::text,'o',$2::text,'m',true)::text)", s.SessionId, e.org)
+	e.eventually("the blocked page read", func() bool {
+		return scalar[int](e, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%FROM transcript_tail%'") > 0
+	})
+	first := scalar[time.Time](e, "SELECT heartbeat_at FROM session_viewers WHERE session_id=$1", s.SessionId)
+	e.eventually("the heartbeat during the catch-up", func() bool {
+		return scalar[time.Time](e, "SELECT heartbeat_at FROM session_viewers WHERE session_id=$1", s.SessionId).After(first)
+	})
+	cancel()
+	e.eventually("the removed viewer", func() bool { return e.count("session_viewers") == 0 })
+	_ = tx.Rollback(context.Background())
+	e.quiet("the viewer row after the stream ended", func() bool { return e.count("session_viewers") != 0 })
+}
+
+// A failed removal of the viewer row records one warning with only the
+// session ID and the stream ID.
+func TestWatchViewerDeleteFailure(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t).setup()
+	s, _ := e.idleSession(e.manual())
+	e.exec(`CREATE FUNCTION refuse_viewer_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'viewer-delete-canary'; END $$`)
+	e.exec(`CREATE TRIGGER refuse_viewer_delete BEFORE DELETE ON session_viewers FOR EACH ROW EXECUTE FUNCTION refuse_viewer_delete()`)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stream, err := e.as(alice).WatchSession(ctx, connect.NewRequest(&pb.WatchSessionRequest{OrganizationId: e.org, SessionId: s.SessionId}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for stream.Receive() {
+		}
+	}()
+	e.eventually("the viewer", func() bool { return e.count("session_viewers") == 1 })
+	streamID := scalar[string](e, "SELECT stream_id::text FROM session_viewers WHERE session_id=$1", s.SessionId)
+	cancel()
+	e.eventually("the failed removal", func() bool { return len(e.logs.records("session_viewer_delete_failed")) == 1 })
+	r := e.logs.records("session_viewer_delete_failed")[0]
+	if r["level"] != "WARN" || r["session_id"] != s.SessionId || r["stream_id"] != streamID {
+		t.Fatal(r)
+	}
+	if _, ok := r["error"]; ok {
+		t.Fatal(r)
+	}
+	if strings.Contains(e.logs.String(), "viewer-delete-canary") {
+		t.Fatal("the error text in the log")
+	}
+	e.quiet("a repeated removal warning", func() bool { return len(e.logs.records("session_viewer_delete_failed")) != 1 })
+}
+
+// A failed heartbeat ends the stream with the internal error and removes the
+// viewer row.
+func TestWatchHeartbeatFailureEndsStream(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t).setup()
+	s, _ := e.idleSession(e.manual())
+	e.exec(`CREATE FUNCTION refuse_viewer_heartbeat() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF EXISTS (SELECT 1 FROM session_viewers WHERE instance_id = NEW.instance_id AND stream_id = NEW.stream_id) THEN
+  RAISE EXCEPTION 'viewer-heartbeat-canary';
+ END IF;
+ RETURN NEW;
+END $$`)
+	e.exec(`CREATE TRIGGER refuse_viewer_heartbeat BEFORE INSERT ON session_viewers FOR EACH ROW EXECUTE FUNCTION refuse_viewer_heartbeat()`)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stream, err := e.as(alice).WatchSession(ctx, connect.NewRequest(&pb.WatchSessionRequest{OrganizationId: e.org, SessionId: s.SessionId}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	errs := make(chan error, 1)
+	go func() {
+		for stream.Receive() {
+		}
+		errs <- stream.Err()
+	}()
+	select {
+	case err := <-errs:
+		if connect.CodeOf(err) != connect.CodeInternal {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream is still open")
+	}
+	e.eventually("the removed viewer", func() bool { return e.count("session_viewers") == 0 })
 }

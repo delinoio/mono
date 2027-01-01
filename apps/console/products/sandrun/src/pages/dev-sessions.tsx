@@ -246,6 +246,12 @@ export function DevSessionsPage() {
   if (deletingId !== undefined && !deleteOpen) {
     setDeletingId(undefined);
   }
+  const deletingSession =
+    deletingId === undefined
+      ? undefined
+      : devSessionsById(usableQueryData(list)).find(
+          (session) => session.devSessionId === deletingId,
+        );
   // The delete dialog stays mounted, but its opener leaves the page when the
   // delete succeeds, so the focus needs the page heading as a fallback.
   const setDeleteOpener = useOpenerFocus(deleteOpen);
@@ -599,7 +605,21 @@ export function DevSessionsPage() {
         open={deleteOpen}
         onOpenChange={(open) => !open && setDeletingId(undefined)}
         title={t("devSessions.deleteDialog.title")}
-        description={t("devSessions.deleteDialog.description")}
+        description={
+          deletingSession === undefined ? (
+            t("devSessions.deleteDialog.description")
+          ) : (
+            <>
+              <span className="confirm-dialog-target">
+                {t("devSessions.deleteDialog.target", {
+                  devSessionId: deletingSession.devSessionId,
+                  label: deletingSession.label || "—",
+                })}
+              </span>{" "}
+              {t("devSessions.deleteDialog.description")}
+            </>
+          )
+        }
         confirmLabel={t("devSessions.deleteDialog.confirm")}
         onConfirm={async () => {
           if (
