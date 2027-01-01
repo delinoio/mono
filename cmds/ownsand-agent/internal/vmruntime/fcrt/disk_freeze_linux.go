@@ -25,8 +25,6 @@ import (
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
-var errDiskControlUnreachable = errors.New("guest disk control listener could not be reached")
-
 const diskFreezeFile = "rootfs-freeze.json"
 
 type diskFreeze struct {
@@ -85,13 +83,6 @@ func (v *vm) freezeDisk(ctx context.Context) error {
 	if v.diskFreeze.held {
 		return nil
 	}
-	if v.diskFreeze.pending {
-		// An earlier freeze was unconfirmed or the guest resumed before its
-		// thaw failed. Finish that thaw before using a new generation.
-		if err := v.thawDisk(ctx); err != nil {
-			return err
-		}
-	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -111,7 +102,7 @@ func (v *vm) freezeDisk(ctx context.Context) error {
 	if err != nil {
 		if !connected.Load() {
 			v.diskFreeze.pending = false
-			err = errors.Join(errDiskControlUnreachable, err)
+			return fmt.Errorf("reach guest disk control listener: %w", err)
 		}
 		return fmt.Errorf("freeze guest root file system: %w", err)
 	}
@@ -120,13 +111,17 @@ func (v *vm) freezeDisk(ctx context.Context) error {
 }
 
 func (v *vm) thawDisk(ctx context.Context) error {
+	return v.thawDiskAttempt(context.WithoutCancel(ctx))
+}
+
+func (v *vm) thawDiskAttempt(ctx context.Context) error {
 	if !v.diskFreeze.pending || v.hasExited() {
 		return nil
 	}
 	// A thaw may apply even when its reply is lost. Invalidate the boundary
 	// before sending it and retain the generation until we get confirmation.
 	v.diskFreeze.held = false
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	client, closeIdle := v.diskClient()
 	defer closeIdle()
@@ -136,4 +131,26 @@ func (v *vm) thawDisk(ctx context.Context) error {
 	}
 	v.diskFreeze.pending = false
 	return nil
+}
+
+func (v *vm) waitRestoredDiskThaw(ctx context.Context) error {
+	if !v.diskFreeze.pending {
+		return nil
+	}
+	const retryInterval = 100 * time.Millisecond
+	ticker := time.NewTicker(retryInterval)
+	defer ticker.Stop()
+	for {
+		err := v.thawDiskAttempt(ctx)
+		if err == nil {
+			return checkGuestExit(v.Exited())
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-v.Exited():
+			return errFirecrackerExitedDuringBoot
+		case <-ticker.C:
+		}
+	}
 }

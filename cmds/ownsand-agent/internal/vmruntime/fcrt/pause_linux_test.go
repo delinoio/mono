@@ -47,6 +47,7 @@ type recorder struct {
 	syncGate *syncGate
 	freeze   func(context.Context) error
 	thaw     func() error
+	ready    bool
 	// diskUnavailable models an image that has no listener on the freeze port.
 	diskUnavailable bool
 }
@@ -100,14 +101,14 @@ const heldObservation = 100 * time.Millisecond
 // assertQuietWhileHeld fails the test when the operation returns, or when
 // the fake API or guest records anything beyond the held `sync` exec, while
 // the gate still holds the flush result.
-func assertQuietWhileHeld(t *testing.T, rec *recorder, done <-chan error, flushEvent string) {
+func assertQuietWhileHeld(t *testing.T, rec *recorder, done <-chan error, want ...string) {
 	t.Helper()
 	select {
 	case err := <-done:
 		t.Fatalf("the operation returned %v while the guest flush result was held", err)
 	case <-time.After(heldObservation):
 	}
-	if got, want := rec.list(), []string{flushEvent}; !slices.Equal(got, want) {
+	if got := rec.list(); !slices.Equal(got, want) {
 		t.Fatalf("events while the guest flush result was held: %q, want %q", got, want)
 	}
 }
@@ -154,6 +155,14 @@ func (r *recorder) list() []string {
 type fakeGuest struct {
 	ownsandv1connect.UnimplementedGuestServiceHandler
 	rec *recorder
+}
+
+func (g *fakeGuest) CheckReady(ctx context.Context, req *connect.Request[ownsandv1.CheckReadyRequest]) (*connect.Response[ownsandv1.CheckReadyResponse], error) {
+	if !g.rec.ready {
+		return g.UnimplementedGuestServiceHandler.CheckReady(ctx, req)
+	}
+	g.rec.add("guest ready")
+	return connect.NewResponse(&ownsandv1.CheckReadyResponse{}), nil
 }
 
 type fakeGuestDisk struct {
@@ -436,7 +445,9 @@ func TestSnapshotOfRunningVMFreezesOnce(t *testing.T) {
 	r := newFlushCheckedRuntime(t)
 	gate := newSyncGate()
 	defer gate.open()
-	rec := &recorder{freeze: func(ctx context.Context) error { gate.hold(ctx); return nil }}
+	flushGate := newSyncGate()
+	defer flushGate.open()
+	rec := &recorder{syncGate: flushGate, freeze: func(ctx context.Context) error { gate.hold(ctx); return nil }}
 	const fixtureDisk = "disk"
 	snap := filepath.Join(t.TempDir(), "snap")
 	dst := filepath.Join(snap, snapDisk)
@@ -467,13 +478,16 @@ func TestSnapshotOfRunningVMFreezesOnce(t *testing.T) {
 		_, err := r.Snapshot(context.Background(), v, snap)
 		done <- err
 	}()
+	flushGate.awaitReceived(t)
+	assertQuietWhileHeld(t, rec, done, "exec sync")
+	flushGate.open()
 	gate.awaitReceived(t)
-	assertQuietWhileHeld(t, rec, done, "freeze disk")
+	assertQuietWhileHeld(t, rec, done, "exec sync", "freeze disk")
 	gate.open()
 	if err := awaitDone(t, done); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"freeze disk", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`, "thaw disk"}
+	want := []string{"exec sync", "freeze disk", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`, "thaw disk"}
 	if got := rec.list(); !slices.Equal(got, want) {
 		t.Fatalf("snapshot events %q, want %q", got, want)
 	}
@@ -1051,7 +1065,7 @@ func TestSnapshotReconcilesLostResumeReply(t *testing.T) {
 				}
 				want := []string{"exec sync", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`}
 				if !tc.memory {
-					want = []string{"freeze disk", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`, "thaw disk"}
+					want = []string{"exec sync", "freeze disk", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`, "thaw disk"}
 				}
 				if got := rec.list()[before:]; !slices.Equal(got, want) {
 					t.Errorf("follow-up capture = %q, want %q", got, want)

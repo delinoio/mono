@@ -104,18 +104,26 @@ func (r *Runtime) pauseWithDiskBoundary(ctx context.Context, v *vm, temporary bo
 		return vmruntime.SnapshotInfo{}, err
 	}
 	alreadyHeld := v.diskFreeze.held
+	if !alreadyHeld {
+		// Exec admission writes to the root file system. Confirm any prior
+		// thaw before syncing all guest file systems or starting a new freeze.
+		if err := v.thawDisk(ctx); err != nil {
+			return vmruntime.SnapshotInfo{SourceStateUncertain: true}, err
+		}
+		r.syncBeforePause(ctx, v)
+	}
 	if err := v.freezeDisk(ctx); err != nil {
-		if !temporary && ctx.Err() == nil && errors.Is(err, errDiskControlUnreachable) {
-			// Older guest images have no disk control listener. Keep
-			// explicit pause available, but leave the disk boundary unset.
-			r.logger.Warn("guest disk freeze unavailable for pause", "sandbox_id", v.id, "error", err)
-			r.syncBeforePause(ctx, v)
-			return vmruntime.SnapshotInfo{}, v.transitionState(ctx, vmStatePaused, vmStatePaused)
-		}
 		if temporary {
-			err = errors.Join(vmruntime.ErrSnapshotBoundary, err)
+			return v.rollbackDiskFreeze(ctx, errors.Join(vmruntime.ErrSnapshotBoundary, err))
 		}
-		return v.rollbackDiskFreeze(ctx, err)
+		info, err := v.rollbackDiskFreeze(ctx, err)
+		if info.SourceStateUncertain || ctx.Err() != nil || v.hasExited() {
+			return info, err
+		}
+		// Once rollback releases the agent's freeze, an explicit pause can
+		// preserve memory without a confirmed disk boundary.
+		r.logger.Warn("guest disk freeze failed before pause", "sandbox_id", v.id, "error", err)
+		return info, v.transitionState(ctx, vmStatePaused, vmStatePaused)
 	}
 	err := ctx.Err()
 	if err == nil {

@@ -298,10 +298,7 @@ func (r *Runtime) loadMemoryState(ctx context.Context, v *vm, stateDir string, l
 	if err := v.loadSnapshot(ctx, stateDir, true); err != nil {
 		return err
 	}
-	if err := v.thawDisk(ctx); err != nil {
-		return err
-	}
-	if err := r.waitGuest(ctx, v); err != nil {
+	if err := r.waitRestoredGuest(ctx, v); err != nil {
 		return err
 	}
 	clockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -317,6 +314,17 @@ func (r *Runtime) loadMemoryState(ctx context.Context, v *vm, stateDir string, l
 		r.logger.Warn("set guest clock after memory restore failed", "sandbox_id", v.id, "error", clockErr)
 	}
 	return nil
+}
+
+// waitRestoredGuest shares the readiness deadline between thaw and the guest
+// helper probe. The helper may need to write before it can report readiness.
+func (r *Runtime) waitRestoredGuest(ctx context.Context, v *vm) error {
+	ctx, cancel := context.WithTimeout(ctx, readyTimeout)
+	defer cancel()
+	if err := v.waitRestoredDiskThaw(ctx); err != nil {
+		return err
+	}
+	return r.waitGuest(ctx, v)
 }
 
 func (v *vm) loadSnapshot(ctx context.Context, dir string, invalidate bool) error {
