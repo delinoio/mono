@@ -49,14 +49,14 @@ docker run --rm ghcr.io/delinoio/mono/delino-gateway:v<version> version
 ```
 
 - 진입점은 `delino-gateway`이고 기본 명령은 `serve`입니다.
-- 이미지에서 `ADDR`를 `:8080`으로 설정하므로 컨테이너는 모든 인터페이스의 8080번 포트에서 연결을 수신합니다.
+- 이미지에서 `ADDR`을 `:8080`으로 설정하므로 컨테이너는 모든 인터페이스의 8080번 포트에서 연결을 수신합니다.
 - 프로세스는 사용자 ID 65532로 실행됩니다. 쓰기 가능한 볼륨은 필요하지 않습니다.
 
 항상 버전을 명시하세요. 버전을 변경하려면 [업그레이드 절차](/ko/guide/gateway/backup-upgrade#upgrade)를 따르세요.
 
 ## 소스 코드에서 빌드 {#build}
 
-macOS처럼 릴리스가 제공되지 않는 시스템에서는 이 절차를 따르세요. Git, Go 1.26.1 이상, Node.js 24.8.0 이상, pnpm 10.34.10가 필요합니다.
+macOS처럼 릴리스가 제공되지 않는 시스템에서는 이 절차를 따르세요. Git, Go 1.26.1 이상, Node.js 24.8.0 이상, pnpm 10.34.10이 필요합니다.
 
 ```sh
 git clone https://github.com/delinoio/mono.git

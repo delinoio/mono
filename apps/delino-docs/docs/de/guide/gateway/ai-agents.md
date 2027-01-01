@@ -98,9 +98,9 @@ Der Agent benötigt Ihre Genehmigung, bevor er Folgendes tut:
 
 Kann der Client einen Dialog anzeigen, zeigt er Ihnen die Änderung und fragt Sie. Andernfalls erhält der Agent eine Vorschau und einen Bestätigungswert. Der Wert gilt einmalig, 10 Minuten lang und nur für genau diese Änderung. Der Agent muss Ihnen zuerst die Vorschau zeigen.
 
-Um eine Richtlinie zu ändern, verwendet der Agent das Werkzeug `set_policy`. Es zeigt Ihnen die neue und die zu ersetzende Richtlinie. Das allgemeine Werkzeug `run_action` lehnt `policy.set` ab.
+Um eine Richtlinie zu ändern, ruft der Agent den Vorgang `set_policy` über `execute` auf. Dieser zeigt Ihnen die neue und die zu ersetzende Richtlinie. Der allgemeine Vorgang `run_action` lehnt `policy.set` ab.
 
-**Warnung:** Ohne Dialog kann das Gateway nicht prüfen, ob der Agent Sie gefragt hat. Nutzen Sie für Werkzeuge, die etwas ändern, die Berechtigungsabfragen Ihres Clients.
+**Warnung:** Ohne Dialog kann das Gateway nicht prüfen, ob der Agent Sie gefragt hat. Nutzen Sie für `execute` die Berechtigungsabfragen Ihres Clients.
 
 Diese Aufgaben bleiben immer bei Ihnen:
 

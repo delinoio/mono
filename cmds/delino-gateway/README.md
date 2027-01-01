@@ -173,7 +173,7 @@ delino mcp install claude-code --undo
 | `--cloud`, `--url`, `--workspace` | Select the gateway and the workspace, as for other commands. `mcp install` writes these options and `--allow` to the entry. Run it again to change them. |
 | `--no-browser`                    | Return a page's address to the agent instead of opening a browser.                                                                                       |
 
-Use `search` with `() => tools.map(t => t.name)` and `execute` with `async () => call("gateway_overview")`. Use `--service gateway` to exclude SandRun operations when a SandRun organization is configured. Remove old manual entries and register the shared server once.
+Use `search` with `() => tools.map(t => t.name)` and `execute` with `async () => call("gateway_overview")`. Use `--service gateway` to exclude OwnSand, SandCrew, SandFlow and SandRun operations when any of those services are configured. Remove old manual entries and register the shared server once.
 
 The login still limits every call. For an agent, create a [service account](../../oss-servers/gateway/OPERATIONS.md#people-service-accounts-and-keys) with only the permissions that it needs, and save its token.
 

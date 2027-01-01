@@ -38,7 +38,7 @@
 | `delino-gateway version`                                               | バージョンを出力します。                                                                                              |
 | `delino-gateway help`                                                  | コマンドの一覧を出力します。                                                                                          |
 
-コマンドの後に `-h`、`--help`、`--version` を指定すると、ヘルプまたはバージョンだけが出力され、コマンドは実行されません。
+`delino-gateway` コマンドの後に `-h`、`--help`、`--version` を指定すると、ヘルプまたはバージョンだけが出力され、コマンドは実行されません。`delino mcp` は `-h` と `--help` に対応していますが、`--version` には対応していません。
 
 `<client>` は `claude-code`、`codex`、`opencode` のいずれかです。Gateway Cloud では、`setup`、`account`、`delino mcp`、`delino mcp install` に `--cloud` を追加してください。
 
@@ -52,7 +52,7 @@
 | `--cloud`          | オフ                                                                                 | Gateway Cloud とそのログイン情報を使用します。`setup`、`account`、`delino mcp`、`delino mcp install` でのみ使用できます。                                                                                               |
 | `--dry-run`        | オフ                                                                                 | 変更内容を表示するだけで、何も書き込みません。`init`、`setup`、`delino mcp install`、`skill install` でのみ使用できます。                                                                                               |
 | `--undo`           | オフ                                                                                 | 以前の状態を復元します。`setup`、`delino mcp install`、`skill install` でのみ使用できます。                                                                                                                             |
-| `--json`           | オフ                                                                                 | 結果とエラーを JSON 形式で出力します。                                                                                                                                                                                  |
+| `--json`           | オフ                                                                                 | 結果とエラーを JSON 形式で出力します。`delino-gateway` コマンドでのみ使用できます。`delino mcp install` では `--output json` を使用し、`delino mcp` は JSON 出力に対応していません。                                    |
 | `--url <url>`      | `DELINO_GATEWAY_URL`、保存したログイン情報のサーバー、または `http://127.0.0.1:8080` | ゲートウェイのアドレス。`cloud` コマンドと `--cloud` を指定した場合のデフォルトは `https://gateway.api.delino.io` です。                                                                                                |
 | `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`、または保存したログイン情報のワークスペース               | アクションの対象となるワークスペース。`cloud` コマンドはこの変数を使用しません。                                                                                                                                        |
 
@@ -267,15 +267,16 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 - エラーの場合、`code` には [Connect](https://connectrpc.com/docs/protocol/#error-codes) のコードが、`message` にはゲートウェイのコードが含まれます。`X-Request-ID` ヘッダーにはリクエスト ID が含まれます。
 - 入力が正しくない場合、エラーの詳細には説明と `field` が含まれ、多くの場合 `hint` も含まれます。
 
-| `code`                | `message`                 | 意味                                                                               |
-| --------------------- | ------------------------- | ---------------------------------------------------------------------------------- |
-| `invalid_argument`    | `invalid_input`           | 不明なアクションまたはフィールド、あるいは許可されていない値が指定されています。   |
-| `unauthenticated`     | `authentication_required` | トークンが指定されていないか、正しくないか、期限切れです。                         |
-| `permission_denied`   | `permission_denied`       | ロールでアクションが許可されていないか、オブジェクトが別のスコープに属しています。 |
-| `already_exists`      | `conflict`                | オブジェクトがすでに存在するか、現在の状態では変更できません。                     |
-| `failed_precondition` | `preview_required`        | 確認用の値が現在の状態と一致しません。                                             |
-| `resource_exhausted`  | `request_too_large`       | リクエストがサイズの上限を超えています。何も変更されていません。                   |
-| `resource_exhausted`  | `archive_too_large`       | `backup.create` は、サイズの上限に収まるアーカイブを返せません。                   |
-| `not_found`           | `resource_unavailable`    | オブジェクトが存在しません。                                                       |
-| `unavailable`         | `provider_unavailable`    | プロバイダーのモデル一覧を読み取れませんでした。                                   |
-| `unavailable`         | `state_unavailable`       | データベースを利用できません。変更が保存された可能性があります。                   |
+| `code`                | `message`                 | 意味                                                                                                   |
+| --------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `invalid_argument`    | `invalid_input`           | 不明なアクションまたはフィールド、あるいは許可されていない値が指定されています。                       |
+| `unauthenticated`     | `authentication_required` | トークンが指定されていないか、正しくないか、期限切れです。                                             |
+| `permission_denied`   | `permission_denied`       | ロールでアクションが許可されていないか、オブジェクトが別のスコープに属しています。                     |
+| `already_exists`      | `conflict`                | オブジェクトがすでに存在するか、現在の状態では変更できません。                                         |
+| `failed_precondition` | `preview_required`        | 確認用の値が現在の状態と一致しません。                                                                 |
+| `resource_exhausted`  | `request_too_large`       | リクエストがサイズの上限を超えています。何も変更されていません。                                       |
+| `resource_exhausted`  | `archive_too_large`       | `backup.create` は、サイズの上限に収まるアーカイブを返せません。                                       |
+| `resource_exhausted`  | `rate_limited`            | パスワード、招待、または復旧の試行回数が多すぎます。`Retry-After` で指定された時間だけ待ってください。 |
+| `not_found`           | `resource_unavailable`    | オブジェクトが存在しません。                                                                           |
+| `unavailable`         | `provider_unavailable`    | プロバイダーのモデル一覧を読み取れませんでした。                                                       |
+| `unavailable`         | `state_unavailable`       | データベースを利用できません。変更が保存された可能性があります。                                       |

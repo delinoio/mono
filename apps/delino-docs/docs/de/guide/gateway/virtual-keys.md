@@ -21,16 +21,16 @@ printf '%s\n' '{
 
 Das Ergebnis enthält `KeyID`, `VersionID` und `Token`. Das Gateway speichert nur einen Hashwert des Tokens, kopieren Sie es daher jetzt. Es beginnt mit `dgv_`.
 
-| Feld        | Bezeichnung in der Konsole  | Bedeutung                                                                                              |
-| ----------- | --------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `Name`      | **Name**                    | Ein Name, an dem Menschen den Schlüssel erkennen.                                                      |
-| `Owner`     | **Dienstkonto-ID**          | Benutzer oder Dienstkonto, dem der Schlüssel gehört. Standardmäßig sind Sie das.                       |
-| `ExpiresAt` | **Ablauf**                  | Ablaufzeitpunkt des Schlüssels im Format RFC 3339. Standardmäßig läuft er nicht ab.                    |
-| `Models`    | **Modelle, kommagetrennt**  | Zulässige Modelle.                                                                                     |
-| `Providers` | **Anbieter, kommagetrennt** | Zulässige Anbieter.                                                                                    |
-| `Requests`  | **Anfrage-Obergrenze**      | Maximale Anzahl der Anfragen während der gesamten Lebensdauer des Schlüssels.                          |
-| `Tokens`    | **Token-Obergrenze**        | Maximale Anzahl der Tokens während der gesamten Lebensdauer des Schlüssels.                            |
-| `MicroUSD`  | **Budget in micro-USD**     | Maximale Kosten während der gesamten Lebensdauer des Schlüssels. 1 USD entspricht 1.000.000 Mikro-USD. |
+| Feld        | Bezeichnung in der Konsole                                  | Bedeutung                                                                                              |
+| ----------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `Name`      | **Name**                                                    | Ein Name, an dem Menschen den Schlüssel erkennen.                                                      |
+| `Owner`     | **Dienstkonto-ID**                                          | Benutzer oder Dienstkonto, dem der Schlüssel gehört. Standardmäßig sind Sie das.                       |
+| `ExpiresAt` | **Ablauf**                                                  | Ablaufzeitpunkt des Schlüssels im Format RFC 3339. Standardmäßig läuft er nicht ab.                    |
+| `Models`    | **Modelle, kommagetrennt, oder [] für keine Berechtigung**  | Zulässige Modelle.                                                                                     |
+| `Providers` | **Anbieter, kommagetrennt, oder [] für keine Berechtigung** | Zulässige Anbieter.                                                                                    |
+| `Requests`  | **Anfrage-Obergrenze**                                      | Maximale Anzahl der Anfragen während der gesamten Lebensdauer des Schlüssels.                          |
+| `Tokens`    | **Token-Obergrenze**                                        | Maximale Anzahl der Tokens während der gesamten Lebensdauer des Schlüssels.                            |
+| `MicroUSD`  | **Budget in micro-USD**                                     | Maximale Kosten während der gesamten Lebensdauer des Schlüssels. 1 USD entspricht 1.000.000 Mikro-USD. |
 
 - `Models` prüft die Modell-ID beim Anbieter, nicht den Namen des Alias. Steht der Aliasname in dieser Liste, kann der Schlüssel den Alias nicht verwenden.
 - Wenn Sie `Models` oder `Providers` weglassen, fügt der Schlüssel keine Einschränkung hinzu. Eine leere Liste lässt nichts zu.

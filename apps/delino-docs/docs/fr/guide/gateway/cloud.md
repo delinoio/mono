@@ -11,7 +11,7 @@ Vous avez besoin d’un [compte Delino](/fr/guide/accounts-billing/account).
 
 ## Utiliser la console web {#console}
 
-1. Connectez-vous à [Delino Console](https://console.delino.io). Votre organisation personnelle est créée automatiquement. Ouvrez [Gateway Cloud](https://console.delino.io/products/gateway), qui affiche la **Vue d’ensemble** de votre organisation personnelle. Pour travailler en équipe, sélectionnez d’abord son organisation dans Delino Console, puis ouvrez Gateway Cloud depuis cette organisation. L’ouverture de Gateway Cloud ne crée aucun espace de travail : un administrateur Gateway crée d’abord une équipe et un espace de travail sous **Accès**.
+1. Connectez-vous à [Delino Console](https://console.delino.io). Votre organisation personnelle est créée automatiquement. Ouvrez [Gateway Cloud](https://console.delino.io/products/gateway), qui affiche la **Vue d’ensemble** de votre organisation personnelle. Pour travailler en équipe, sélectionnez d’abord son organisation dans Delino Console, puis ouvrez Gateway Cloud depuis cette organisation. L’ouverture de Gateway Cloud ne crée aucun espace de travail : un administrateur Gateway crée d’abord une équipe sous **Accès**, ce qui crée également son espace de travail `Default`.
 2. Ajoutez un fournisseur, une clé de fournisseur et un alias. Les pages sont les mêmes que dans la console de votre propre installation, à l’exception des [fonctionnalités indisponibles dans Gateway Cloud](#differences).
 3. Créez une clé virtuelle. La page **Vue d’ensemble** affiche l’URL de base à utiliser avec les SDK.
 4. Pour utiliser plusieurs de vos propres abonnements, ouvrez **Comptes**. **Modèles** affiche les changements de tarif importants qui attendent votre décision.

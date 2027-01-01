@@ -21,16 +21,16 @@ printf '%s\n' '{
 
 The result contains `KeyID`, `VersionID` and `Token`. The gateway stores only a digest of the token, so copy it now. The token starts with `dgv_`.
 
-| Field       | Console label                  | Meaning                                                                    |
-| ----------- | ------------------------------ | -------------------------------------------------------------------------- |
-| `Name`      | **Name**                       | A name for people to read.                                                 |
-| `Owner`     | **Service account ID**         | User or service account that owns the key. By default, you.                |
-| `ExpiresAt` | **Expiration**                 | When the key expires, as an RFC 3339 time. By default, it does not expire. |
-| `Models`    | **Models, comma-separated**    | Allowed models.                                                            |
-| `Providers` | **Providers, comma-separated** | Allowed providers.                                                         |
-| `Requests`  | **Request cap**                | Maximum number of requests over the lifetime of the key.                   |
-| `Tokens`    | **Token cap**                  | Maximum number of tokens over the lifetime of the key.                     |
-| `MicroUSD`  | **Budget in micro-USD**        | Maximum cost over the lifetime of the key. USD 1 is 1000000.               |
+| Field       | Console label                                          | Meaning                                                                    |
+| ----------- | ------------------------------------------------------ | -------------------------------------------------------------------------- |
+| `Name`      | **Name**                                               | A name for people to read.                                                 |
+| `Owner`     | **Service account ID**                                 | User or service account that owns the key. By default, you.                |
+| `ExpiresAt` | **Expiration**                                         | When the key expires, as an RFC 3339 time. By default, it does not expire. |
+| `Models`    | **Models, comma-separated, or [] to grant nothing**    | Allowed models.                                                            |
+| `Providers` | **Providers, comma-separated, or [] to grant nothing** | Allowed providers.                                                         |
+| `Requests`  | **Request cap**                                        | Maximum number of requests over the lifetime of the key.                   |
+| `Tokens`    | **Token cap**                                          | Maximum number of tokens over the lifetime of the key.                     |
+| `MicroUSD`  | **Budget in micro-USD**                                | Maximum cost over the lifetime of the key. USD 1 is 1000000.               |
 
 - `Models` is compared with the model ID at the provider, not the alias name. A key with the alias name in this list cannot use the alias.
 - If you omit `Models` or `Providers`, the key adds no restriction. An empty list allows nothing.

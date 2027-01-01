@@ -98,9 +98,9 @@ El agente necesita su aprobación antes de hacer cualquiera de estas cosas:
 
 Si el cliente puede mostrar un cuadro de diálogo, le muestra a usted el cambio y le pide aprobación. Si no puede, el agente recibe una vista previa y un valor de confirmación. El valor es válido una sola vez, durante 10 minutos y únicamente para ese cambio exacto. El agente debe mostrarle antes la vista previa.
 
-Para cambiar una política, el agente usa la herramienta `set_policy`, que le muestra a usted la política nueva y la que sustituye. La herramienta general `run_action` rechaza `policy.set`.
+Para cambiar una política, el agente llama a la operación `set_policy` mediante `execute`, que le muestra a usted la política nueva y la que sustituye. La operación general `run_action` rechaza `policy.set`.
 
-**Advertencia:** Sin un cuadro de diálogo, la puerta de enlace no puede comprobar que el agente le haya preguntado a usted. Use las solicitudes de permiso de su cliente en las herramientas que cambian algo.
+**Advertencia:** Sin un cuadro de diálogo, la puerta de enlace no puede comprobar que el agente le haya preguntado a usted. Use las solicitudes de permiso de su cliente para `execute`.
 
 Estas tareas siempre le corresponden a usted:
 

@@ -21,16 +21,16 @@ printf '%s\n' '{
 
 El resultado contiene `KeyID`, `VersionID` y `Token`. La puerta de enlace solo almacena un resumen criptográfico del token, así que cópielo ahora. El token empieza por `dgv_`.
 
-| Campo       | Etiqueta de la consola               | Significado                                                                       |
-| ----------- | ------------------------------------ | --------------------------------------------------------------------------------- |
-| `Name`      | **Nombre**                           | Un nombre para reconocerla.                                                       |
-| `Owner`     | **ID de cuenta de servicio**         | Usuario o cuenta de servicio propietaria de la clave. Por defecto, usted.         |
-| `ExpiresAt` | **Caducidad**                        | Fin del periodo de validez, en formato RFC 3339. Por defecto, la clave no caduca. |
-| `Models`    | **Modelos, separados por comas**     | Modelos permitidos.                                                               |
-| `Providers` | **Proveedores, separados por comas** | Proveedores permitidos.                                                           |
-| `Requests`  | **Límite de solicitudes**            | Número máximo de solicitudes durante la vigencia de la clave.                     |
-| `Tokens`    | **Límite de tokens**                 | Número máximo de tokens durante la vigencia de la clave.                          |
-| `MicroUSD`  | **Presupuesto en micro-USD**         | Coste máximo durante la vigencia de la clave. 1 USD equivale a 1000000 micro-USD. |
+| Campo       | Etiqueta de la consola                                             | Significado                                                                       |
+| ----------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| `Name`      | **Nombre**                                                         | Un nombre para reconocerla.                                                       |
+| `Owner`     | **ID de cuenta de servicio**                                       | Usuario o cuenta de servicio propietaria de la clave. Por defecto, usted.         |
+| `ExpiresAt` | **Caducidad**                                                      | Fin del periodo de validez, en formato RFC 3339. Por defecto, la clave no caduca. |
+| `Models`    | **Modelos, separados por comas, o [] para no otorgar ninguno**     | Modelos permitidos.                                                               |
+| `Providers` | **Proveedores, separados por comas, o [] para no otorgar ninguno** | Proveedores permitidos.                                                           |
+| `Requests`  | **Límite de solicitudes**                                          | Número máximo de solicitudes durante la vigencia de la clave.                     |
+| `Tokens`    | **Límite de tokens**                                               | Número máximo de tokens durante la vigencia de la clave.                          |
+| `MicroUSD`  | **Presupuesto en micro-USD**                                       | Coste máximo durante la vigencia de la clave. 1 USD equivale a 1000000 micro-USD. |
 
 - `Models` compara el ID del modelo en el proveedor, no el nombre del alias. Una clave que tenga el nombre del alias en esta lista no puede usar el alias.
 - Si omite `Models` o `Providers`, la clave no añade ninguna restricción. Una lista vacía no permite nada.

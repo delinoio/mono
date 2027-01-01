@@ -38,7 +38,7 @@
 | `delino-gateway version`                                               | 버전을 출력합니다.                                                                                               |
 | `delino-gateway help`                                                  | 명령어 목록을 출력합니다.                                                                                        |
 
-명령어 뒤에 `-h`, `--help` 또는 `--version`을 붙이면 도움말이나 버전만 출력하고 명령어는 실행하지 않습니다.
+`delino-gateway` 명령어 뒤에 `-h`, `--help` 또는 `--version`을 붙이면 도움말이나 버전만 출력하고 명령어는 실행하지 않습니다. `delino mcp`는 `-h`와 `--help`만 지원하며 `--version`은 지원하지 않습니다.
 
 `<client>`는 `claude-code`, `codex` 또는 `opencode`입니다. Gateway Cloud에서는 `setup`, `account`, `delino mcp`, `delino mcp install`에 `--cloud`를 추가하세요.
 
@@ -52,7 +52,7 @@
 | `--cloud`          | 꺼짐                                                                         | Gateway Cloud와 해당 로그인 정보를 사용합니다. `setup`, `account`, `delino mcp`, `delino mcp install`에서만 사용할 수 있습니다.                                                                                             |
 | `--dry-run`        | 꺼짐                                                                         | 변경 내용을 표시만 하고 아무것도 쓰지 않습니다. `init`, `setup`, `delino mcp install`, `skill install`에서만 사용할 수 있습니다.                                                                                            |
 | `--undo`           | 꺼짐                                                                         | 이전 상태를 복원합니다. `setup`, `delino mcp install`, `skill install`에서만 사용할 수 있습니다.                                                                                                                            |
-| `--json`           | 꺼짐                                                                         | 결과와 오류를 JSON으로 출력합니다.                                                                                                                                                                                          |
+| `--json`           | 꺼짐                                                                         | 결과와 오류를 JSON으로 출력합니다. `delino-gateway` 명령어에서만 사용할 수 있습니다. `delino mcp install`은 `--output json`을 사용하며, `delino mcp`는 JSON 출력을 지원하지 않습니다.                                       |
 | `--url <url>`      | `DELINO_GATEWAY_URL`, 저장된 로그인 정보의 서버 또는 `http://127.0.0.1:8080` | 게이트웨이 주소입니다. `cloud` 명령어와 `--cloud`를 사용할 때의 기본값은 `https://gateway.api.delino.io`입니다.                                                                                                             |
 | `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE` 또는 저장된 로그인 정보의 워크스페이스            | 작업을 실행할 워크스페이스입니다. `cloud` 명령어는 이 변수를 사용하지 않습니다.                                                                                                                                             |
 
@@ -267,15 +267,16 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 - 오류 응답의 `code`에는 [Connect](https://connectrpc.com/docs/protocol/#error-codes) 코드가, `message`에는 게이트웨이 코드가 들어 있습니다. `X-Request-ID` 헤더에는 요청 ID가 들어 있습니다.
 - 입력이 잘못되면 오류의 세부 정보에 설명과 `field`가 포함되며 대부분 `hint`도 포함됩니다.
 
-| `code`                | `message`                 | 설명                                                                     |
-| --------------------- | ------------------------- | ------------------------------------------------------------------------ |
-| `invalid_argument`    | `invalid_input`           | 알 수 없는 작업이나 필드 또는 허용되지 않는 값입니다.                    |
-| `unauthenticated`     | `authentication_required` | 토큰이 없거나 잘못되었거나 만료되었습니다.                               |
-| `permission_denied`   | `permission_denied`       | 역할에 이 작업의 권한이 없거나 객체가 다른 범위에 속합니다.              |
-| `already_exists`      | `conflict`                | 객체가 이미 존재하거나 현재 상태에서는 변경할 수 없습니다.               |
-| `failed_precondition` | `preview_required`        | 확인 정보가 현재 상태와 일치하지 않습니다.                               |
-| `resource_exhausted`  | `request_too_large`       | 요청이 크기 제한을 넘었습니다. 아무것도 변경되지 않았습니다.             |
-| `resource_exhausted`  | `archive_too_large`       | `backup.create`가 크기 제한에 맞는 아카이브를 반환할 수 없습니다.        |
-| `not_found`           | `resource_unavailable`    | 객체가 존재하지 않습니다.                                                |
-| `unavailable`         | `provider_unavailable`    | 제공업체의 모델 목록을 읽을 수 없습니다.                                 |
-| `unavailable`         | `state_unavailable`       | 데이터베이스를 사용할 수 없습니다. 변경 사항이 저장되었을 수도 있습니다. |
+| `code`                | `message`                 | 설명                                                                              |
+| --------------------- | ------------------------- | --------------------------------------------------------------------------------- |
+| `invalid_argument`    | `invalid_input`           | 알 수 없는 작업이나 필드 또는 허용되지 않는 값입니다.                             |
+| `unauthenticated`     | `authentication_required` | 토큰이 없거나 잘못되었거나 만료되었습니다.                                        |
+| `permission_denied`   | `permission_denied`       | 역할에 이 작업의 권한이 없거나 객체가 다른 범위에 속합니다.                       |
+| `already_exists`      | `conflict`                | 객체가 이미 존재하거나 현재 상태에서는 변경할 수 없습니다.                        |
+| `failed_precondition` | `preview_required`        | 확인 정보가 현재 상태와 일치하지 않습니다.                                        |
+| `resource_exhausted`  | `request_too_large`       | 요청이 크기 제한을 넘었습니다. 아무것도 변경되지 않았습니다.                      |
+| `resource_exhausted`  | `archive_too_large`       | `backup.create`가 크기 제한에 맞는 아카이브를 반환할 수 없습니다.                 |
+| `resource_exhausted`  | `rate_limited`            | 비밀번호, 초대 또는 복구 시도 횟수가 너무 많습니다. `Retry-After`만큼 기다리세요. |
+| `not_found`           | `resource_unavailable`    | 객체가 존재하지 않습니다.                                                         |
+| `unavailable`         | `provider_unavailable`    | 제공업체의 모델 목록을 읽을 수 없습니다.                                          |
+| `unavailable`         | `state_unavailable`       | 데이터베이스를 사용할 수 없습니다. 변경 사항이 저장되었을 수도 있습니다.          |

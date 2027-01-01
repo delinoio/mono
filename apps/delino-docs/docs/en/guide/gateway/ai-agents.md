@@ -98,9 +98,9 @@ The agent needs your approval before it does any of the following:
 
 If the client can show a dialog, it shows you the change and asks for approval. If it cannot, the agent gets a preview and a confirmation value. The value works once, for 10 minutes and only for that exact change. The agent must show you the preview first.
 
-To change a policy, the agent uses the `set_policy` tool, which shows you the new policy and the one it replaces. The general `run_action` tool refuses `policy.set`.
+To change a policy, the agent calls the `set_policy` operation through `execute`, which shows you the new policy and the one it replaces. The general `run_action` operation refuses `policy.set`.
 
-**Warning:** Without a dialog, the gateway cannot check that the agent asked you. Use your client's permission prompts for the tools that change something.
+**Warning:** Without a dialog, the gateway cannot check that the agent asked you. Use your client's permission prompts for `execute`.
 
 These tasks always stay with you:
 

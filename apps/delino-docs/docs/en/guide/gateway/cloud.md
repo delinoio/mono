@@ -11,7 +11,7 @@ You need a [Delino account](/guide/accounts-billing/account).
 
 ## Use the web console {#console}
 
-1. Sign in to [Delino Console](https://console.delino.io). Delino creates your personal organization automatically. Open [Gateway Cloud](https://console.delino.io/products/gateway), which starts on **Overview** in your personal organization. To work with a team, select its organization in Delino Console first, and open Gateway Cloud there. Opening Gateway Cloud creates no workspace, so a Gateway admin first creates a team and a workspace under **Access**.
+1. Sign in to [Delino Console](https://console.delino.io). Delino creates your personal organization automatically. Open [Gateway Cloud](https://console.delino.io/products/gateway), which starts on **Overview** in your personal organization. To work with a team, select its organization in Delino Console first, and open Gateway Cloud there. Opening Gateway Cloud creates no workspace, so a Gateway admin first creates a team under **Access**, which also creates its `Default` workspace.
 2. Add a provider, a provider key and an alias. The pages are the same as in your own installation's console, except for the features that [Gateway Cloud does not have](#differences).
 3. Issue a virtual key. **Overview** shows the base URL for the SDKs.
 4. To use several of your own subscriptions, open **Accounts**. **Models** shows large price changes that are waiting for your decision.

@@ -11,7 +11,7 @@ Gateway Cloud 是 Delino Gateway 的托管预览版，提供两种模式：
 
 ## 使用 Web 控制台 {#console}
 
-1. 请登录 [Delino Console](https://console.delino.io)。系统会自动创建您的个人组织。打开 [Gateway Cloud](https://console.delino.io/products/gateway)，您会看到个人组织的**概览**页面。如需团队协作，请先在 Delino Console 中选择团队组织，再在该组织中打开 Gateway Cloud。打开 Gateway Cloud 不会创建工作区，因此需要先由 Gateway 管理员在**访问管理**中创建团队和工作区。
+1. 请登录 [Delino Console](https://console.delino.io)。系统会自动创建您的个人组织。打开 [Gateway Cloud](https://console.delino.io/products/gateway)，您会看到个人组织的**概览**页面。如需团队协作，请先在 Delino Console 中选择团队组织，再在该组织中打开 Gateway Cloud。打开 Gateway Cloud 不会创建工作区，因此需要先由 Gateway 管理员在**访问管理**中创建团队，创建团队时会自动创建其 `Default` 工作区。
 2. 添加提供商、提供商密钥和别名。各页面与您自己的安装实例的控制台相同，但不包含 [Gateway Cloud 不支持的功能](#differences)。
 3. 签发虚拟密钥。**概览** 页面会显示供各 SDK 使用的基础 URL。
 4. 要使用自己的多个订阅，请打开 **账号**。**模型** 会显示等待您决定的大幅价格变更。

@@ -38,7 +38,7 @@
 | `delino-gateway version`                                               | Prints the version.                                                                                  |
 | `delino-gateway help`                                                  | Prints the list of commands.                                                                         |
 
-`-h`, `--help` and `--version` after a command only print the help or the version, and the command does not run.
+After a `delino-gateway` command, `-h`, `--help` and `--version` only print the help or the version, and the command does not run. `delino mcp` supports `-h` and `--help`, but not `--version`.
 
 `<client>` is `claude-code`, `codex` or `opencode`. For Gateway Cloud, add `--cloud` to `setup`, `account`, `delino mcp` and `delino mcp install`.
 
@@ -52,7 +52,7 @@
 | `--cloud`          | Off                                                                        | Uses Gateway Cloud and its login. Only for `setup`, `account`, `delino mcp` and `delino mcp install`.                                                                              |
 | `--dry-run`        | Off                                                                        | Shows the changes without writing anything. Only for `init`, `setup`, `delino mcp install` and `skill install`.                                                                    |
 | `--undo`           | Off                                                                        | Restores the previous state. Only for `setup`, `delino mcp install` and `skill install`.                                                                                           |
-| `--json`           | Off                                                                        | Prints the result, and errors, as JSON.                                                                                                                                            |
+| `--json`           | Off                                                                        | Prints the result, and errors, as JSON. Only for `delino-gateway` commands; `delino mcp install` uses `--output json`, and `delino mcp` does not support JSON output.              |
 | `--url <url>`      | `DELINO_GATEWAY_URL`, the saved login's server, or `http://127.0.0.1:8080` | Address of the gateway. For `cloud` commands and with `--cloud`, the default is `https://gateway.api.delino.io`.                                                                   |
 | `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`, or the saved login's workspace                 | Workspace for the action. The `cloud` commands do not use the variable.                                                                                                            |
 
@@ -276,6 +276,7 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 | `failed_precondition` | `preview_required`        | The confirmation does not match the current state.                          |
 | `resource_exhausted`  | `request_too_large`       | The request is larger than its size limit. Nothing changed.                 |
 | `resource_exhausted`  | `archive_too_large`       | `backup.create` cannot return an archive that fits the size limits.         |
+| `resource_exhausted`  | `rate_limited`            | Too many password, invitation or recovery attempts. Wait for `Retry-After`. |
 | `not_found`           | `resource_unavailable`    | The object does not exist.                                                  |
 | `unavailable`         | `provider_unavailable`    | The provider's model list could not be read.                                |
 | `unavailable`         | `state_unavailable`       | The database is not available. The change may have been saved.              |

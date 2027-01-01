@@ -21,16 +21,16 @@ printf '%s\n' '{
 
 Le résultat contient `KeyID`, `VersionID` et `Token`. La passerelle ne conserve qu’une empreinte du jeton, copiez-le donc dès maintenant. Le jeton commence par `dgv_`.
 
-| Champ       | Libellé dans la console                    | Signification                                                                           |
-| ----------- | ------------------------------------------ | --------------------------------------------------------------------------------------- |
-| `Name`      | **Nom**                                    | Un nom pour la reconnaître.                                                             |
-| `Owner`     | **ID du compte de service**                | Utilisateur ou compte de service propriétaire de la clé. Par défaut, vous.              |
-| `ExpiresAt` | **Expiration**                             | Fin de validité, au format RFC 3339. Par défaut, la clé n’expire pas.                   |
-| `Models`    | **Modèles, séparés par des virgules**      | Modèles autorisés.                                                                      |
-| `Providers` | **Fournisseurs, séparés par des virgules** | Fournisseurs autorisés.                                                                 |
-| `Requests`  | **Plafond de requêtes**                    | Nombre maximal de requêtes sur toute la durée de vie de la clé.                         |
-| `Tokens`    | **Plafond de jetons**                      | Nombre maximal de jetons sur toute la durée de vie de la clé.                           |
-| `MicroUSD`  | **Budget en micro-USD**                    | Coût maximal sur toute la durée de vie de la clé. 1 USD équivaut à 1 000 000 micro-USD. |
+| Champ       | Libellé dans la console                                                    | Signification                                                                           |
+| ----------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `Name`      | **Nom**                                                                    | Un nom pour la reconnaître.                                                             |
+| `Owner`     | **ID du compte de service**                                                | Utilisateur ou compte de service propriétaire de la clé. Par défaut, vous.              |
+| `ExpiresAt` | **Expiration**                                                             | Fin de validité, au format RFC 3339. Par défaut, la clé n’expire pas.                   |
+| `Models`    | **Modèles, séparés par des virgules, ou [] pour n'en accorder aucun**      | Modèles autorisés.                                                                      |
+| `Providers` | **Fournisseurs, séparés par des virgules, ou [] pour n'en accorder aucun** | Fournisseurs autorisés.                                                                 |
+| `Requests`  | **Plafond de requêtes**                                                    | Nombre maximal de requêtes sur toute la durée de vie de la clé.                         |
+| `Tokens`    | **Plafond de jetons**                                                      | Nombre maximal de jetons sur toute la durée de vie de la clé.                           |
+| `MicroUSD`  | **Budget en micro-USD**                                                    | Coût maximal sur toute la durée de vie de la clé. 1 USD équivaut à 1 000 000 micro-USD. |
 
 - `Models` compare l’ID du modèle chez le fournisseur, et non le nom de l’alias. Une clé dont la liste contient le nom de l’alias ne peut pas utiliser cet alias.
 - Si vous omettez `Models` ou `Providers`, la clé n’ajoute aucune restriction. Une liste vide n’autorise rien.

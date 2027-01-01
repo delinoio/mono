@@ -11,7 +11,7 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
 
 ## 웹 콘솔 사용 {#console}
 
-1. [Delino Console](https://console.delino.io)에 로그인하세요. 개인 조직이 자동으로 생성됩니다. [Gateway Cloud](https://console.delino.io/products/gateway)를 열면 개인 조직의 **개요**가 표시됩니다. 팀에서 작업하려면 Delino Console에서 팀 조직을 먼저 선택한 다음 그 조직에서 Gateway Cloud를 여세요. Gateway Cloud를 열어도 워크스페이스는 생기지 않으므로, 먼저 Gateway 관리자가 **접근**에서 팀과 워크스페이스를 만듭니다.
+1. [Delino Console](https://console.delino.io)에 로그인하세요. 개인 조직이 자동으로 생성됩니다. [Gateway Cloud](https://console.delino.io/products/gateway)를 열면 개인 조직의 **개요**가 표시됩니다. 팀에서 작업하려면 Delino Console에서 팀 조직을 먼저 선택한 다음 그 조직에서 Gateway Cloud를 여세요. Gateway Cloud를 열어도 워크스페이스는 생기지 않으므로, 먼저 Gateway 관리자가 **접근**에서 팀을 만들면 해당 팀의 `Default` 워크스페이스가 함께 생성됩니다.
 2. 제공업체, 제공업체 키, 별칭을 추가합니다. [Gateway Cloud에서 지원하지 않는 기능](#differences)을 제외하면 자체 설치 환경의 콘솔과 같은 페이지입니다.
 3. 가상 키를 발급합니다. **개요**에 SDK용 기본 URL이 표시됩니다.
 4. 본인 구독을 여러 개 사용하려면 **계정**을 엽니다. **모델**에는 결정을 기다리는 큰 가격 변경이 표시됩니다.

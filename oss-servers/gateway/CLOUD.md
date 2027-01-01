@@ -45,7 +45,7 @@ jq -n --arg scope "$workspace" --arg expires "$(date -u -d '+30 days' +%Y-%m-%dT
   delino-gateway cloud rpc service.create --input - --json > service.json
 ```
 
-On macOS, use `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ` for the expiry. The file contains the token. Move `Token` to the agent's secret manager as `DELINO_GATEWAY_CLOUD_TOKEN` and delete the file. The token works only in its workspace, with `cloud rpc` and with the `account`, `setup` and `mcp` commands when you add `--cloud`. It cannot create teams, workspaces or other service tokens, change Hybrid installations or run inference. Find active service accounts under `Services` in `identity.list`. Revoke one with `service.revoke` and its `ID`. Keys that the account issued for itself stop when it does. Revoke keys with another `Owner` separately with `key.revoke`.
+On macOS, use `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ` for the expiry. The file contains the token. Move `Token` to the agent's secret manager as `DELINO_GATEWAY_CLOUD_TOKEN` and delete the file. The token works only in its workspace, with `delino-gateway cloud rpc`, and with `delino-gateway account`, `delino-gateway setup`, and `delino mcp` when you add `--cloud`. It cannot create teams, workspaces or other service tokens, change Hybrid installations or run inference. Find active service accounts under `Services` in `identity.list`. Revoke one with `service.revoke` and its `ID`. Keys that the account issued for itself stop when it does. Revoke keys with another `Owner` separately with `key.revoke`.
 
 An agent that has its own user account on a computer can save the token instead of using a variable. Pipe it in from your secret manager or from the file.
 
