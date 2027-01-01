@@ -31,6 +31,7 @@ import { MembersSection } from "./billing/members.tsx";
 import { OrganizationsSection } from "./billing/organizations.tsx";
 import { OverviewSection } from "./billing/overview.tsx";
 import { SettingsSection } from "./billing/settings.tsx";
+import { TopUpQueueProvider } from "./billing/top-up.tsx";
 import { UsageSection } from "./billing/usage.tsx";
 
 /**
@@ -128,10 +129,12 @@ export function BillingAccountPage({
           error={account.isRefetchError ? account.error : undefined}
           onRetry={retryAccount}
         />
-        <BillingAccountBody
-          requestedSection={section}
-          section={effectiveSection}
-        />
+        <TopUpQueueProvider key={billingAccount.billingAccountId}>
+          <BillingAccountBody
+            requestedSection={section}
+            section={effectiveSection}
+          />
+        </TopUpQueueProvider>
       </BillingAccountProvider>
     </Page>
   );
