@@ -272,6 +272,29 @@ func TestCheckOutcomes(t *testing.T) {
 	}
 }
 
+// An ended context stops the default pause before the first wait, without
+// reading new evidence.
+func TestCheckWithDefaultPauseStopsWhenTheContextEnds(t *testing.T) {
+	t.Parallel()
+	g, k := newFake(t)
+	g.answers["account.usage"] = always(object{"Accounts": []object{
+		{"Key": "a", "Providers": []string{"plain"}, "Pools": []string{}, "Status": "unknown", "Details": object{"ModelListAt": at.Add(time.Second)}},
+	}})
+	service, _ := Lookup(t.Context(), g, "plain")
+	results := []Result{k.Connect(t.Context(), service, "p", account(g, "a"))}
+	k.pause = nil // The default pause is backoff.Sleep.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	start := time.Now()
+	k.Check(ctx, results, true)
+	if elapsed := time.Since(start); elapsed >= checkPauses[0] {
+		t.Fatalf("Check waited %s with an ended context", elapsed)
+	}
+	if results[0].Status != Unverified || results[0].CheckedBy != Unchecked {
+		t.Fatalf("observed after the context ended: %+v", results[0])
+	}
+}
+
 func TestConnectFailures(t *testing.T) {
 	t.Parallel()
 	g, k := newFake(t)
