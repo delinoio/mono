@@ -2687,6 +2687,107 @@ test(
 );
 
 test(
+  "vps deploy restores service when SSH output closes before the route switch",
+  { skip: skipVps },
+  async (t) => {
+    for (const udp of [false, true]) {
+      await t.test(udp ? "UDP stop" : "HTTP health check", async (t) => {
+        const args = udp ? udpArgs : httpArgs;
+        const route = "# old route\n";
+        const setup = setupVps(t, args, {
+          old: ["old1"],
+          route,
+          state: `${olderImage}\n`,
+          previous: `${oldestImage}\n`,
+          stubs: { curl: blockingCurl },
+        });
+        const run = startVps(t, setup, args, {
+          STUB_BLOCK: udp ? "" : "1",
+          STUB_BLOCK_ON: udp ? "stop --time * old1" : "",
+        });
+        await waitFor(
+          () =>
+            setup
+              .calls()
+              .some((call) =>
+                udp
+                  ? /^docker stop --time \d+ old1$/.test(call)
+                  : call.startsWith("curl "),
+              ),
+          udp ? "the previous container stop" : "the replacement health check",
+        );
+        await run.closeOutput();
+        writeFileSync(join(setup.dir, udp ? "release-docker" : "release"), "");
+
+        const result = await run.done;
+        const calls = setup.calls();
+        const launch = calls.find((call) =>
+          call.startsWith(udp ? "docker create " : "docker run "),
+        );
+        const replacement = launch?.match(/--name (api-\S+)/)?.[1];
+        assert.ok(replacement, calls.join("\n"));
+        assert.ok(calls.includes(`docker rm --force ${replacement}`));
+        assert.deepEqual(
+          calls.filter((call) => call.startsWith("docker start ")),
+          udp ? ["docker start old1"] : [],
+        );
+        assert.ok(!calls.some(isProxyLoad));
+        assert.equal(setup.read("caddy/sites/api.caddy"), route);
+        assert.equal(setup.read("state/api.current"), `${olderImage}\n`);
+        assert.equal(setup.read("state/api.previous"), `${oldestImage}\n`);
+        assert.equal(result.status, 141);
+      });
+    }
+  },
+);
+
+test(
+  "vps deploy keeps a confirmed route when SSH output closes during or after the switch",
+  { skip: skipVps },
+  async (t) => {
+    for (const cleanup of [false, true]) {
+      await t.test(cleanup ? "container cleanup" : "Caddy load", async (t) => {
+        const setup = setupVps(t, udpArgs, {
+          old: ["old1"],
+          state: `${olderImage}\n`,
+        });
+        const run = startVps(t, setup, udpArgs, {
+          STUB_BLOCK_ON: cleanup ? "rm old1" : "exec -i *",
+        });
+        await waitFor(
+          () =>
+            setup
+              .calls()
+              .some((call) =>
+                cleanup ? call === "docker rm old1" : isProxyLoad(call),
+              ),
+          cleanup ? "the previous container removal" : "the Caddy load",
+        );
+        await run.closeOutput();
+        writeFileSync(join(setup.dir, "release-docker"), "");
+
+        const result = await run.done;
+        const calls = setup.calls();
+        const upstream = `api-${vpsDeploymentUuid.replaceAll("-", "")}:8080`;
+        assert.ok(setup.read("caddy/sites/api.caddy").includes(upstream));
+        assert.ok(
+          readFileSync(join(setup.dir, "active-caddy.json"), "utf8").includes(
+            upstream,
+          ),
+        );
+        assert.equal(setup.read("state/api.current"), `${vpsImage}\n`);
+        assert.equal(setup.read("state/api.previous"), `${olderImage}\n`);
+        assert.ok(!calls.includes("docker start old1"));
+        assert.ok(!calls.some((call) => call.startsWith("docker rm --force ")));
+        assert.equal(calls.includes("docker rm old1"), cleanup);
+        assert.equal(calls.includes(`docker image rm ${olderImage}`), cleanup);
+        assert.equal(result.status, cleanup ? 0 : 141);
+      });
+    }
+  },
+);
+
+test(
   "vps deploy does not start the old container again when a signal arrives after the route switch",
   { skip: skipVps },
   async (t) => {
@@ -5181,11 +5282,11 @@ test(
 // the output; the process and its process group are killed when the test ends,
 // so that a blocked stub does not keep the test runner alive after a failure.
 function startVps(t, setup, args, env = {}) {
-  const { child, done } = spawnProcessGroup(t, "bash", ["-s", "--", ...args], {
+  const run = spawnProcessGroup(t, "bash", ["-s", "--", ...args], {
     env: setup.spawnEnv(env),
   });
-  child.stdin.end(readFileSync(vpsDeploy, "utf8"));
-  return { child, done };
+  run.child.stdin.end(readFileSync(vpsDeploy, "utf8"));
+  return run;
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
