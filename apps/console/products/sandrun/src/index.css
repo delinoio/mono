@@ -584,8 +584,12 @@ h2 {
 .api-key-title,
 .github-installation-title,
 .github-installation-meta,
-.profile-workspace-path,
 .profile-title {
+  overflow-wrap: anywhere;
+}
+
+.profile-workspace-path {
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
