@@ -264,7 +264,8 @@ body:has(
   background: var(--gw-neutral-hover);
 }
 
-:where(#shell.gw-app-shell, .entry-shell, .signing-out-screen) button:disabled {
+:where(#shell.gw-app-shell, .entry-shell, .signing-out-screen)
+  button:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.5;
   cursor: progress;
 }
