@@ -26,7 +26,7 @@ export function RunnerProfileNotice({
       <ErrorNotice
         title={t("profiles.loadFailed")}
         error={query.error}
-        onRetry={() => void query.refetch()}
+        onRetry={() => query.refetch()}
       />
     );
   }

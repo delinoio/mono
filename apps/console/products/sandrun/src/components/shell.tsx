@@ -261,7 +261,7 @@ export function TopBar({ organizationId }: { organizationId?: string }) {
   if (organizationId !== undefined) {
     if (showsFullError(orgs)) {
       switcher = (
-        <ErrorNotice error={orgs.error} onRetry={() => void orgs.refetch()} />
+        <ErrorNotice error={orgs.error} onRetry={() => orgs.refetch()} />
       );
     } else if (orgs.data !== undefined) {
       const normalizedId = organizationId.toLowerCase();
@@ -533,7 +533,7 @@ export function OrgShell({
   let body: ReactNode;
   if (showsFullError(org)) {
     narrow = true;
-    body = <ErrorNotice error={org.error} onRetry={() => void org.refetch()} />;
+    body = <ErrorNotice error={org.error} onRetry={() => org.refetch()} />;
   } else if (organization === undefined) {
     body = <AppMainSkeleton label={t("orgShell.loading")} />;
   } else {
@@ -637,7 +637,7 @@ export function OrgShell({
       <>
         {workspace}
         {mountedReadFailed ? (
-          <ErrorNotice error={org.error} onRetry={() => void org.refetch()} />
+          <ErrorNotice error={org.error} onRetry={() => org.refetch()} />
         ) : null}
       </>
     );

@@ -337,7 +337,7 @@ export function DevSessionsPage() {
   };
   const repeatedContinuation = hasRepeatedContinuation(list.data);
   const restart = () =>
-    void queryClient.resetQueries({
+    queryClient.resetQueries({
       queryKey: listOptions.queryKey,
       exact: true,
     });

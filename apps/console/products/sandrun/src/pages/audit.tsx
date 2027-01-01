@@ -245,7 +245,7 @@ export function AuditPage() {
   // An expired page token cannot succeed on retry, so drop the loaded pages
   // and fetch the first page again with a fresh empty token.
   const restart = () =>
-    void queryClient.resetQueries({
+    queryClient.resetQueries({
       queryKey: createConnectQueryKey({
         schema: AuditService.method.listAuditEvents,
         input,
