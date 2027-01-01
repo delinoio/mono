@@ -55,6 +55,7 @@ type BuildVM struct {
 	stopWatch context.CancelFunc
 	watchDone <-chan struct{}
 	closeOnce sync.Once
+	closeErr  error
 }
 
 // CheckHost reports whether this process can create Hyper-V VMs.
@@ -201,11 +202,16 @@ func (b *BuildVM) WaitExit(ctx context.Context, timeout time.Duration) error {
 	return nil
 }
 
-// Close terminates the VM, if it still runs, and releases it. It is
-// idempotent.
-func (b *BuildVM) Close() { b.closeOnce.Do(b.close) }
+// Close terminates the VM, if it still runs, confirms its exit within the stop
+// timeout, and releases its handle. An unconfirmed stop returns an error that
+// wraps errStopUnconfirmed, so the VM may still run. It is idempotent and
+// returns the result of its first call.
+func (b *BuildVM) Close() error {
+	b.closeOnce.Do(func() { b.closeErr = b.close() })
+	return b.closeErr
+}
 
-func (b *BuildVM) close() {
+func (b *BuildVM) close() error {
 	close(b.stop)
 	// StartBuildVM always sets the watcher; test fixtures may build a BuildVM
 	// without one.
@@ -215,10 +221,14 @@ func (b *BuildVM) close() {
 	if b.watchDone != nil {
 		<-b.watchDone
 	}
+	var termErr, waitErr error
 	if !b.sys.exitConfirmed() {
-		_ = b.sys.terminate()
+		termErr = b.sys.terminate()
+		if termErr != nil {
+			b.logger.Warn("terminate image build VM failed", "hcs_id", b.sys.id, "error", termErr)
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), stopSystemTimeout)
-		_ = b.sys.waitExit(ctx)
+		waitErr = b.sys.waitExit(ctx)
 		cancel()
 	}
 	b.sys.close()
@@ -226,6 +236,14 @@ func (b *BuildVM) close() {
 	case <-b.console:
 	case <-time.After(stopTimeout):
 	}
+	if b.sys.exitConfirmed() {
+		return nil
+	}
+	b.logger.Error("image build VM exit is unconfirmed", "hcs_id", b.sys.id, "error", waitErr)
+	if termErr != nil {
+		return fmt.Errorf("%w: image build VM %s: terminate: %w; wait for exit: %w", errStopUnconfirmed, b.sys.id, termErr, waitErr)
+	}
+	return fmt.Errorf("%w: image build VM %s: %w", errStopUnconfirmed, b.sys.id, waitErr)
 }
 
 // copyConsole keeps the first 1 MiB of COM1 output across pipe redials.

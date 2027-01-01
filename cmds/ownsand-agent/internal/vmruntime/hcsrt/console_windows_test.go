@@ -216,8 +216,13 @@ func TestBuildVMRequiresConfirmedExit(t *testing.T) { //nolint:paralleltest // N
 		<-b.stop
 		close(b.console)
 	}()
-	b.Close()
-	b.Close()
+	closeErr := b.Close()
+	if !errors.Is(closeErr, errStopUnconfirmed) {
+		t.Fatalf("Close = %v, want an unconfirmed stop", closeErr)
+	}
+	if again := b.Close(); again != closeErr {
+		t.Fatalf("second Close = %v, want the first result %v", again, closeErr)
+	}
 	waitForSignal(t, b.sys.closed, "handle closed")
 	waitForSignal(t, b.console, "build console stopped")
 	requireOpenSignal(t, b.Exited(), "build VM exit")
