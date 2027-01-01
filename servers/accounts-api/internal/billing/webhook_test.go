@@ -709,17 +709,55 @@ func TestLateEventDoesNotReplaceNewCheckout(t *testing.T) {
 	oldSub := f.activate(acct)
 	f.webhook("subscription.canceled", map[string]any{"id": oldSub, "status": "canceled", "updated_at": f.clock.Now()})
 	txnID := f.checkout(acct)
-	// A late, older event of the ended subscription arrives.
-	f.webhook("subscription.canceled", map[string]any{"id": oldSub, "status": "canceled", "updated_at": f.clock.Now().Add(-time.Hour)})
-	f.webhook("subscription.updated", map[string]any{"id": oldSub, "status": "canceled", "updated_at": f.clock.Now().Add(time.Hour)})
-	sub, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
-	if sub.Status != SubscriptionPending || sub.CheckoutTransactionID != txnID {
-		t.Fatalf("subscription = %+v", sub)
+	pending, err := LoadSubscription(ctx(), f.db.Pool, acct, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending.Status != SubscriptionPending || pending.CheckoutTransactionID != txnID || pending.PaddleSubscriptionID != "" {
+		t.Fatalf("subscription after checkout = %+v", pending)
+	}
+	logs := f.captureLogs()
+	for _, event := range []struct {
+		kind   string
+		offset time.Duration
+	}{
+		{"subscription.canceled", -time.Hour},
+		{"subscription.updated", time.Hour},
+	} {
+		logs.Reset()
+		if got := f.webhookResult(event.kind, map[string]any{
+			"id": oldSub, "status": "canceled", "updated_at": f.clock.Now().Add(event.offset),
+		}); got != webhookIgnored {
+			t.Fatalf("%s result = %q, want %q", event.kind, got, webhookIgnored)
+		}
+		sub, err := LoadSubscription(ctx(), f.db.Pool, acct, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(sub, pending) {
+			t.Fatalf("subscription after %s = %+v, want %+v", event.kind, sub, pending)
+		}
+		found := false
+		for line := range strings.SplitSeq(logs.String(), "\n") {
+			if strings.Contains(line, `"msg":"billing_subscription_entity_ignored"`) &&
+				strings.Contains(line, `"billing_account_id":"`+acct+`"`) &&
+				strings.Contains(line, `"paddle_subscription_id":"`+oldSub+`"`) &&
+				strings.Contains(line, `"checkout_transaction_id":"`+txnID+`"`) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("%s logs do not correlate the ignored entity with the checkout: %s", event.kind, logs)
+		}
 	}
 	// The new subscription replaces the pending checkout.
 	newSub := f.paddle.NewID("sub")
 	f.webhook("subscription.created", map[string]any{"id": newSub, "status": "active", "transaction_id": txnID, "updated_at": f.clock.Now()})
-	sub, _ = LoadSubscription(ctx(), f.db.Pool, acct, false)
+	sub, err := LoadSubscription(ctx(), f.db.Pool, acct, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if sub.Status != SubscriptionActive || sub.PaddleSubscriptionID != newSub {
 		t.Fatalf("subscription = %+v", sub)
 	}
