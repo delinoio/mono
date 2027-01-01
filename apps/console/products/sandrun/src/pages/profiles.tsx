@@ -21,7 +21,7 @@ import {
   type RunnerProfile,
   RunnerProfileService,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   invalidateOrganizationDevSessions,
   refreshAuditEventsAfterWrite,
@@ -500,6 +500,8 @@ function ProfileDialog({
   const [values, setValues] = useState<ProfileFormValues>(initial);
   const [errors, setErrors] = useState<ProfileErrors>({});
   const warmCountDraft = useRef<NumberInputDraft>(null);
+  const workspacePathLineBreak = useRef(false);
+  const workspacePathField = useRef<HTMLDivElement>(null);
   const transport = useTransport();
   const createProfile = useMutation(
     RunnerProfileService.method.createRunnerProfile,
@@ -519,6 +521,36 @@ function ProfileDialog({
       [key]: undefined,
     }));
   };
+  const setWorkspacePath = (workspacePath: string) => {
+    workspacePathLineBreak.current = false;
+    set("workspacePath", workspacePath);
+  };
+  // A single-line input turns a line feed into a space before React receives
+  // the change, so the workspace path validator never sees the line feed.
+  // Reject the insertion and keep the text the field held before it.
+  useEffect(() => {
+    const field = workspacePathField.current;
+    if (field === null) return;
+    const rejectLineBreak = (event: Event) => {
+      const text =
+        event.type === "paste"
+          ? (event as ClipboardEvent).clipboardData?.getData("text/plain")
+          : (event as InputEvent).data;
+      if (text == null || !/[\r\n]/.test(text)) return;
+      event.preventDefault();
+      workspacePathLineBreak.current = true;
+      setErrors((e) => ({
+        ...e,
+        workspacePath: ["profiles.form.workspacePath.invalidCharacter"],
+      }));
+    };
+    field.addEventListener("beforeinput", rejectLineBreak, true);
+    field.addEventListener("paste", rejectLineBreak, true);
+    return () => {
+      field.removeEventListener("beforeinput", rejectLineBreak, true);
+      field.removeEventListener("paste", rejectLineBreak, true);
+    };
+  }, [values.workloadKind]);
   // The workspace path message was computed for the previous Guest OS, so it
   // no longer describes the draft. The draft path stays; the next save checks
   // it against the selected Guest OS.
@@ -559,10 +591,19 @@ function ProfileDialog({
         creating ? t("profiles.dialog.createSubmit") : t("common.saveChanges")
       }
       validate={() => {
+        const submitted = submittedValues();
         const found = profileErrors(
-          submittedValues(),
+          submitted,
           warmCountDraft.current?.hasFraction(),
         );
+        if (
+          workspacePathLineBreak.current &&
+          submitted.workloadKind === WorkloadKind.DEV_SESSION
+        ) {
+          found.workspacePath = [
+            "profiles.form.workspacePath.invalidCharacter",
+          ];
+        }
         if (Object.keys(found).length === 0) return true;
         setErrors(found);
         return false;
@@ -684,20 +725,22 @@ function ProfileDialog({
             </Select>
           </div>
           {values.workloadKind === WorkloadKind.DEV_SESSION ? (
-            <TextField
-              label={t("profiles.dialog.workspacePath")}
-              description={t("profiles.dialog.workspacePathDescription")}
-              value={values.workspacePath}
-              onValueChange={(v) => set("workspacePath", v)}
-              error={errorText.workspacePath}
-              required
-              autoComplete="off"
-              placeholder={
-                values.guestOs === GuestOs.WINDOWS
-                  ? "C:\\work"
-                  : "/home/dev/work"
-              }
-            />
+            <div ref={workspacePathField}>
+              <TextField
+                label={t("profiles.dialog.workspacePath")}
+                description={t("profiles.dialog.workspacePathDescription")}
+                value={values.workspacePath}
+                onValueChange={setWorkspacePath}
+                error={errorText.workspacePath}
+                required
+                autoComplete="off"
+                placeholder={
+                  values.guestOs === GuestOs.WINDOWS
+                    ? "C:\\work"
+                    : "/home/dev/work"
+                }
+              />
+            </div>
           ) : null}
           <div className="field-row">
             <Select
