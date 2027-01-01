@@ -296,6 +296,7 @@ function CredentialDialog({
       )}
       description={t("credentials.dialogDescription")}
       submitLabel={t("credentials.save")}
+      errorResetKey={selected === undefined ? undefined : String(selected)}
       onSubmit={async (opening) => {
         if (vendor === undefined || selected === undefined) return;
         let bytes: Uint8Array;
