@@ -258,6 +258,86 @@ func TestSyncRejectsUnrecordedOverwriteOfUnverifiedCreatedFileThroughAlias(t *te
 		f.requireGuestHasName(t, "a.txt", false)
 	})
 
+	t.Run("digest recorded under the other spelling proceeds", func(t *testing.T) {
+		f := newCreatedFixtureFor(t, sandrunv1.GuestOs_GUEST_OS_MACOS)
+		caseInsensitiveGuest(t)
+		f.setLocal(t, "a.txt", first)
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+
+		f.renameLocal(t, "a.txt", "A.txt", second)
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.freshClient(t), connect.CodePermissionDenied)
+		if got := f.record(t); !got.owns("a.txt", digestOf(first)) || !got.owns("A.txt", digestOf(second)) {
+			t.Fatalf("record = %v, want evidence of both versions", got)
+		}
+
+		// The local tree selects the old spelling with the digest that the
+		// record holds under the other spelling of the same guest entry.
+		f.renameLocal(t, "A.txt", "a.txt", second)
+		hideInspectHashes(t)
+		res, err := f.freshClient(t).Sync(t.Context(), f.params)
+		if err != nil || res.Uploaded != 1 {
+			t.Fatalf("sync = %+v, %v, want the recorded content to upload", res, err)
+		}
+		f.requireGuestFile(t, "a.txt", second)
+		f.requireGuestHasName(t, "A.txt", false)
+		f.requireNoRecoveryData(t)
+	})
+
+	t.Run("unrecorded digest still fails with both spellings recorded", func(t *testing.T) {
+		f := newCreatedFixtureFor(t, sandrunv1.GuestOs_GUEST_OS_MACOS)
+		caseInsensitiveGuest(t)
+		f.setLocal(t, "a.txt", first)
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+
+		f.renameLocal(t, "a.txt", "A.txt", second)
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.freshClient(t), connect.CodePermissionDenied)
+
+		f.renameLocal(t, "A.txt", "a.txt", "third version")
+		hideInspectHashes(t)
+		f.requireFailedSync(t, f.freshClient(t), connect.CodeFailedPrecondition)
+		f.requireGuestHasName(t, "A.txt", true)
+		f.requireGuestHasName(t, "a.txt", false)
+		f.requireGuestFile(t, "A.txt", second)
+		got := f.record(t)
+		if !got.owns("a.txt", digestOf(first)) || !got.owns("A.txt", digestOf(second)) {
+			t.Fatalf("record = %v, want evidence of both versions", got)
+		}
+		f.requireOnlyRecordRemains(t)
+	})
+
+	t.Run("case-sensitive guest does not borrow another spelling's digest", func(t *testing.T) {
+		f := newCreatedFixture(t)
+		f.setLocal(t, "a.txt", first)
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+		if _, err := os.Lstat(filepath.Join(f.ws, "A.txt")); err == nil {
+			t.Skip("the host filesystem is case-insensitive")
+		}
+
+		f.setLocal(t, "A.txt", second)
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.freshClient(t), connect.CodePermissionDenied)
+		if got := f.record(t); !got.owns("a.txt", digestOf(first)) || !got.owns("A.txt", digestOf(second)) {
+			t.Fatalf("record = %v, want evidence of both spellings", got)
+		}
+
+		// The local a.txt content matches the digest recorded only under A.txt.
+		f.setLocal(t, "a.txt", second)
+		hideInspectHashes(t)
+		f.requireFailedSync(t, f.freshClient(t), connect.CodeFailedPrecondition)
+		f.requireGuestFile(t, "a.txt", first)
+		f.requireGuestFile(t, "A.txt", second)
+		got := f.record(t)
+		if !got.owns("a.txt", digestOf(first)) || !got.owns("A.txt", digestOf(second)) {
+			t.Fatalf("record = %v, want evidence of both spellings", got)
+		}
+		f.requireOnlyRecordRemains(t)
+	})
+
 	t.Run("case-sensitive guest keeps the distinct entry", func(t *testing.T) {
 		f := newCreatedFixture(t)
 		f.setLocal(t, "a.txt", first)

@@ -381,8 +381,23 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 	// guest entry on a case-insensitive or normalizing volume. Hash it too, so
 	// that the sync can compare it with the retained file below.
 	retainedKeys := make(map[string]bool, len(retained))
-	for rel := range retained {
-		retainedKeys[key(rel)] = true
+	// retainedDigestsByKey collects the digests of every recorded spelling
+	// that maps to a guest path key. On a case-insensitive or normalizing
+	// guest volume, the record can hold two spellings of one guest entry with
+	// different digests, and the unverified guard below accepts a digest that
+	// any recorded spelling for that key holds.
+	retainedDigestsByKey := make(map[string]map[string]struct{}, len(retained))
+	for rel, digests := range retained {
+		k := key(rel)
+		retainedKeys[k] = true
+		set := retainedDigestsByKey[k]
+		if set == nil {
+			set = make(map[string]struct{}, len(digests))
+			retainedDigestsByKey[k] = set
+		}
+		for digest := range digests {
+			set[digest] = struct{}{}
+		}
 	}
 	for _, f := range out.candidates {
 		if retainedKeys[key(f.rel)] {
@@ -409,11 +424,12 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 			// the file.
 			//
 			// Apply overwrites the guest file with the incoming regular file.
-			// If the record does not own that digest, the sync could not
-			// record it either: the incoming file is not a candidate because
-			// the path already has evidence, so a later failure would leave
-			// content that no record covers. Fail before apply changes the
-			// guest; the retry works once the guest can hash again.
+			// If no recorded spelling for the same guest path key owns that
+			// digest, the sync could not record it either: the incoming file
+			// is not a candidate because the path already has evidence, so a
+			// later failure would leave content that no record covers. Fail
+			// before apply changes the guest; the retry works once the guest
+			// can hash again.
 			//
 			// Apply also replaces the entry through another spelling of the
 			// path, because on a case-insensitive or normalizing guest volume
@@ -425,7 +441,7 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 				if in.entry.Mode != modeFile && in.entry.Mode != modeExecutable {
 					continue
 				}
-				if !retained.owns(rel, in.entry.SHA256) {
+				if _, owned := retainedDigestsByKey[key(rel)][in.entry.SHA256]; !owned {
 					return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sandrun: cannot verify the content that an earlier failed sync created at %q because the guest cannot inspect or hash it, and the file %q would overwrite it with unrecorded content; retry after the guest can read and hash the file", rel, in.rel))
 				}
 			}
