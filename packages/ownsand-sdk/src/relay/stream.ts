@@ -38,14 +38,14 @@ export class AcceptanceDeadlineError extends DataPathError {
  * it has the stream's outcome, so the SDK logs the call as completed (`ok`)
  * and not as cancelled.
  */
-export type TerminalEvent<T> = (value: T) => boolean;
+type TerminalEvent<T> = (value: T) => boolean;
 
 /**
  * Bounds a recovery continuation by the time left in its recovery window
  * until the agent accepts the stream. Frames before `accepted` (for example a
  * relay `keepalive`) do not extend the bound.
  */
-export interface AcceptanceBound<T> {
+interface AcceptanceBound<T> {
   window: RecoveryWindow;
   /** Reports whether the response is the `accepted` event. */
   isAccepted: (value: T) => boolean;

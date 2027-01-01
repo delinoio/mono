@@ -80,7 +80,7 @@ export function resolveApiOrigin(value: string | undefined): string {
   return url.origin;
 }
 
-export interface ConnectionOptions {
+interface ConnectionOptions {
   origin: string;
   token: TokenSource;
   fetch: typeof globalThis.fetch;

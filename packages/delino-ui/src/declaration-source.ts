@@ -8,7 +8,7 @@
 import { splitDeclarations } from "./stylesheet-source.ts";
 
 /** One declaration of a rule, in source order. */
-export type Declaration = {
+type Declaration = {
   /** The property name, lowercased. Custom properties keep their case. */
   property: string;
   /** The trimmed value without the `!important` flag. */

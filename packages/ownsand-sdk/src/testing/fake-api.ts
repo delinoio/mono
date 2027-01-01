@@ -80,7 +80,7 @@ export class Hang {}
 type StreamStep =
   Message | Sleep | Disconnect | Eof | Truncate | Trickle | Hang;
 
-export interface CallRecord {
+interface CallRecord {
   /** The origin that the call went to. */
   origin: string;
   path: string;
@@ -96,14 +96,14 @@ interface CallContext {
   index: number;
 }
 
-export type UnaryHandler = (
+type UnaryHandler = (
   request: any,
   call: CallContext,
 ) =>
   | Promise<Message | Record<string, unknown>>
   | Message
   | Record<string, unknown>;
-export type StreamHandler = (
+type StreamHandler = (
   request: any,
   call: CallContext,
 ) => AsyncIterable<StreamStep> | Iterable<StreamStep>;
