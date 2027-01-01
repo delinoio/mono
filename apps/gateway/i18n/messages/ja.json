@@ -308,6 +308,7 @@
   "providerKeys.rotate": "{name}をローテーション",
   "providerKeys.revoke": "{name}を失効",
   "providerKeys.secretsAreNeverDisplayedAfter": "シークレットは登録後に表示されることはありません。制限を変えずに認証情報を差し替えるには、同じキー名で「ローテーション」を使用してください。",
+  "providerKeys.staleSnapshot": "このキーは現在の一覧にありません。以前のスナップショットを表示しています。",
   "routing.stateActive": "有効",
   "routing.stateCooldown": "クールダウン",
   "routing.stateError": "エラー",
