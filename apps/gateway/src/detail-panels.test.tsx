@@ -251,6 +251,59 @@ test("a successful Realtime upgrade shows its attempt with success styling", asy
   expect(badge.className).toBe("badge badge-success");
 });
 
+test("a newer trace updates the request row and status filters", async () => {
+  const running = request("req-1", {
+    Status: "running",
+    DurationMS: 0,
+    Unsettled: false,
+    ReconciliationEligible: false,
+    Attempts: [],
+  });
+  const failed = request("req-1", {
+    Status: "503",
+    DurationMS: 80,
+    Unsettled: false,
+    ReconciliationEligible: false,
+    Attempts: [
+      {
+        Provider: "provider-req-1",
+        Model: "m",
+        Status: 503,
+        DurationMS: 80,
+      },
+    ],
+  });
+  let listed = running;
+  const calls = mockGateway({
+    "request.list": () => [listed],
+    "request.get": () => failed,
+  });
+  await open("requests");
+
+  const row = () =>
+    screen.getByRole("button", { name: "Inspect req-1" }).closest("tr")!;
+  expect(within(row()).getByText("running")).toBeTruthy();
+  expect(within(row()).getByText("0 ms")).toBeTruthy();
+
+  select("req-1");
+  await screen.findByText("Request trace · req-1");
+  expect(within(panel()).getAllByText("503").length).toBeGreaterThan(0);
+  expect(within(panel()).getByText("Total 80 ms")).toBeTruthy();
+  expect(within(row()).getByText("503")).toBeTruthy();
+  expect(within(row()).getByText("80 ms")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+  expect(screen.getByRole("button", { name: "Inspect req-1" })).toBeTruthy();
+  expect(selectedRow()).toContain("req-1");
+  expect(screen.queryByText("No matching requests")).toBeNull();
+
+  listed = failed;
+  await refresh(calls, "request.list");
+  expect(within(row()).getByText("503")).toBeTruthy();
+  expect(within(row()).getByText("80 ms")).toBeTruthy();
+  expect(selectedRow()).toContain("req-1");
+});
+
 test("selecting a request brings its inspector into view on a compact screen", async () => {
   const rows = [request("req-a"), request("req-b")];
   mockGateway({

@@ -164,14 +164,20 @@ export function RequestsPage({
   const requestedId = initialOptions?.requestId;
   const {
     selectedId,
-    detail: trace,
+    detail: traceDetail,
     busy: traceBusy,
     error: traceError,
     load: loadTrace,
     selectWithoutFetch,
-  } = useSelectedDetail<Values>(data, requestedId ?? "", async (id) =>
-    asRecord((await execute(session, "request.get", { ID: id })).data),
+  } = useSelectedDetail<{ row: Values; data: unknown }>(
+    data,
+    requestedId ?? "",
+    async (id) => ({
+      row: asRecord((await execute(session, "request.get", { ID: id })).data),
+      data,
+    }),
   );
+  const trace = traceDetail?.row ?? null;
   const inspectorRef = useRef<HTMLElement>(null);
   const inspectorId = useId();
 
@@ -199,6 +205,16 @@ export function RequestsPage({
   const [shadowResult, setShadowResult] = useState<unknown>(null);
 
   const rows = asArray<Values>(data);
+  // A trace fetched after the current list snapshot can report a newer outcome
+  // for the same request. Reconcile that row so the table and status filters
+  // agree with the trace; an older trace never overrides a refreshed list.
+  const traceId = trace ? String(trace.ID ?? "") : "";
+  const displayRows =
+    trace && traceId && traceDetail?.data === data
+      ? rows.map((row) =>
+          String(row.ID ?? "") === traceId ? { ...row, ...trace } : row,
+        )
+      : rows;
   const canUse = canOperate("playground", permissions);
 
   const { tabs, active: tab } = pageTabs(requestedTab, [
@@ -224,7 +240,7 @@ export function RequestsPage({
   }
 
   const query = filter.trim().toLowerCase();
-  const matches = rows.filter((row) => {
+  const matches = displayRows.filter((row) => {
     const statusStr = String(row.Status ?? "").toLowerCase();
     const isFailed =
       statusStr.startsWith("4") ||
