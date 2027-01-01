@@ -266,6 +266,9 @@ func (r *Runtime) restoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 	if !fileExists(vs.Disk) {
 		return nil, fmt.Errorf("hcsrt: the disk of the paused sandbox %s is missing", v.id)
 	}
+	if err := vmruntime.CheckSavedStateFileReadable(vs.SavedState); err != nil {
+		return nil, err
+	}
 	// The VM of the pause has a confirmed exit. A system with its ID would
 	// share the disk with the restored VM, so only a confirmed stop goes on.
 	if err := r.stopOrphan(v.id); err != nil {

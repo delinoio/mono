@@ -199,6 +199,19 @@ func ReadSavedStateFile(path string) ([]byte, error) {
 	return b, nil
 }
 
+// CheckSavedStateFileReadable opens a saved state file before a native restore
+// takes ownership of it. It classifies open errors like ReadSavedStateFile.
+func CheckSavedStateFileReadable(path string) error {
+	if _, err := SavedStateFileSize(path); err != nil {
+		return err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return savedStateFileError(err)
+	}
+	return file.Close()
+}
+
 // SavedStateFileSize returns the size of a regular file of a saved state. It
 // classifies errors like ReadSavedStateFile.
 func SavedStateFileSize(path string) (int64, error) {

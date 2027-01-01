@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows"
+
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -456,6 +458,42 @@ func TestRestoreFromMemoryStateRejectsWithoutAVM(t *testing.T) { //nolint:parall
 			}
 			f.requireSteps()
 		})
+	}
+}
+
+func TestRestoreWithSharingViolation(t *testing.T) { //nolint:paralleltest // Replaces openSystemFunc.
+	for _, lockRecord := range []bool{true, false} {
+		f := newMemoryPauseFixture(t)
+		f.paused()
+		saved, _, err := readSavedState(f.stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := saved.StateFile
+		if lockRecord {
+			name = savedStateRecordFile
+		}
+		path, err := windows.UTF16PtrFromString(filepath.Join(f.stateDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lock, err := windows.CreateFile(path, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, restoreErr := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, f.ops)
+		if err := windows.CloseHandle(lock); err != nil {
+			t.Fatal(err)
+		}
+		if v != nil || !errors.Is(restoreErr, vmruntime.ErrUnreadableSavedState) || !errors.Is(restoreErr, windows.ERROR_SHARING_VIOLATION) {
+			t.Fatalf("restore with %s locked = %v, %v", name, v, restoreErr)
+		}
+		f.requireSteps()
+		f.requireTracked(false)
+		f.requireComplete(true)
+		if _, err := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, f.ops); err != nil {
+			t.Fatalf("restore with %s readable: %v", name, err)
+		}
 	}
 }
 

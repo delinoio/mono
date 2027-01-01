@@ -41,6 +41,10 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		m.mu.Unlock()
 		return nil, err
 	}
+	if sb.pauseRollbackPending {
+		m.mu.Unlock()
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "sandbox is recovering from an unrecorded pause")
+	}
 	recovered, err := m.reconcileSnapshotPauseLocked(sb)
 	if err != nil {
 		m.mu.Unlock()
@@ -328,7 +332,20 @@ func (m *Manager) undoRuntimeMove(sb *sandbox, id string, from ownsandv1.Sandbox
 // Like undoRuntimeMove, it uses a fresh bounded context.
 func (m *Manager) recoverRuntimeState(ctx context.Context, sb *sandbox) {
 	m.mu.Lock()
-	if !sb.runtimeStateUncertain || sb.vm == nil || sb.snapshotPausedVM != nil || !m.canPublishPauseResumeLocked(sb, m.now()) {
+	if !m.canPublishPauseResumeLocked(sb, m.now()) {
+		m.mu.Unlock()
+		return
+	}
+	if sb.pauseRollbackPending {
+		ctx, done := m.beginStateMoveLocked(context.WithoutCancel(ctx), sb, &sb.restoring)
+		m.mu.Unlock()
+		defer done()
+		if err := m.restoreAfterFailedPause(ctx, sb); err == nil {
+			m.logger.Info("restored the VM of an unrecorded pause", "sandbox_id", sb.rec.SandboxID)
+		}
+		return
+	}
+	if !sb.runtimeStateUncertain || sb.vm == nil || sb.snapshotPausedVM != nil {
 		m.mu.Unlock()
 		return
 	}

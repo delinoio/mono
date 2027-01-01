@@ -255,6 +255,9 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 	if err != nil {
 		return nil, err
 	}
+	if err := vmruntime.CheckSavedStateFileReadable(filepath.Join(stateDir, snapState)); err != nil {
+		return nil, err
+	}
 	v := &vm{id: spec.SandboxID, dir: spec.Dir, network: spec.NetworkMode, guestOS: spec.GuestOS,
 		vcpu: spec.Resources.GetVcpuCount(), memMiB: spec.Resources.GetMemoryMib(),
 		restore: ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE}

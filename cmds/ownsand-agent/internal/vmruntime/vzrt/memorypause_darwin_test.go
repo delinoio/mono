@@ -251,7 +251,7 @@ func TestMemoryStateRestoreFailures(t *testing.T) {
 	}
 }
 
-func TestMemoryStateRestoreKeepsUnreadableMachineID(t *testing.T) {
+func TestMemoryStateRestoreKeepsUnreadableFiles(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("requires a host that enforces file permissions")
@@ -260,20 +260,22 @@ func TestMemoryStateRestoreKeepsUnreadableMachineID(t *testing.T) {
 	if _, err := r.PauseToMemoryState(t.Context(), v, dir); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, snapMachineID)
-	if err := os.Chmod(path, 0); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); !errors.Is(err, vmruntime.ErrUnreadableSavedState) ||
-		!errors.Is(err, fs.ErrPermission) || calls.loads != 0 || calls.starts != 0 {
-		t.Fatalf("restore with unreadable machine ID = %v, loads = %d, starts = %d", err, calls.loads, calls.starts)
-	}
-	requireSavedState(t, r, dir, true)
-	if err := os.Chmod(path, 0o600); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{snapMachineID, snapState} {
+		path := filepath.Join(dir, name)
+		if err := os.Chmod(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); !errors.Is(err, vmruntime.ErrUnreadableSavedState) ||
+			!errors.Is(err, fs.ErrPermission) || calls.loads != 0 || calls.starts != 0 {
+			t.Fatalf("restore with unreadable %s = %v, loads = %d, starts = %d", name, err, calls.loads, calls.starts)
+		}
+		requireSavedState(t, r, dir, true)
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := r.RestoreFromMemoryState(t.Context(), spec, dir); err != nil {
-		t.Fatalf("restore after the machine ID is readable: %v", err)
+		t.Fatalf("restore after the saved state is readable: %v", err)
 	}
 }
 

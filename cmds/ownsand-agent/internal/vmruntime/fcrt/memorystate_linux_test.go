@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -208,6 +209,116 @@ func (f *stateFixture) requireComplete(r *Runtime, want bool) {
 	f.t.Helper()
 	if _, err := r.CheckSavedState(f.stateDir); want && err != nil || !want && !errors.Is(err, vmruntime.ErrIncompleteSavedState) {
 		f.t.Fatalf("saved state check = %v, want complete %v", err, want)
+	}
+}
+
+func TestRestoreWithUnreadableFirecrackerState(t *testing.T) { //nolint:paralleltest // The fake Firecracker inherits the fixture environment.
+	if os.Geteuid() == 0 {
+		t.Skip("requires a user without permission to read mode 0000 files")
+	}
+	f := newStateFixture(t)
+	r := f.runtime()
+	if _, err := r.PauseToMemoryState(t.Context(), f.create(r), f.stateDir); err != nil {
+		t.Fatal(err)
+	}
+	unjailed := r.testCommand
+	jail := filepath.Join(f.spec.Dir, jailDir)
+	if err := os.MkdirAll(filepath.Join(jail, "run"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Put the fake API socket in the jail so the real restore stages the
+	// snapshot files before it can send any load request.
+	r.testCommand = func(v *vm) *exec.Cmd {
+		cmd := unjailed(v)
+		v.uid = firstJailID
+		socket := filepath.Join(jailDir, v.socketName(apiSocket))
+		_ = os.Remove(filepath.Join(v.dir, socket))
+		cmd.Args[2] = socket
+		return cmd
+	}
+	for _, name := range []string{snapMemory, snapState} {
+		path := filepath.Join(f.stateDir, name)
+		if err := os.Chmod(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		vm, err := r.RestoreFromMemoryState(t.Context(), f.spec, f.stateDir)
+		if vm != nil || !errors.Is(err, vmruntime.ErrUnreadableSavedState) || !errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("restore with unreadable %s = %v, %v", name, vm, err)
+		}
+		f.requireComplete(r, true)
+		if _, err := r.lookup(f.spec.SandboxID); err == nil || f.count("PUT /snapshot/load") != 0 {
+			t.Fatal("restore left a process registered or tried to load the snapshot")
+		}
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A destination failure leaves the original error for the caller.
+	if err := os.Mkdir(filepath.Join(jail, snapMemory), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RestoreFromMemoryState(t.Context(), f.spec, f.stateDir); err == nil || errors.Is(err, vmruntime.ErrUnreadableSavedState) {
+		t.Fatalf("restore with a blocked staging destination = %v", err)
+	}
+	f.requireComplete(r, true)
+	path := filepath.Join(f.stateDir, snapMemory)
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	signalGroup, stopTimeout := r.signalGroup, r.stopTimeout
+	r.signalGroup, r.stopTimeout = func(int) error { return nil }, 50*time.Millisecond
+	_, err := r.RestoreFromMemoryState(t.Context(), f.spec, f.stateDir)
+	r.signalGroup, r.stopTimeout = signalGroup, stopTimeout
+	if !errors.Is(err, vmruntime.ErrStateUncertain) || errors.Is(err, vmruntime.ErrUnreadableSavedState) {
+		t.Fatalf("restore with an unconfirmed process stop = %v", err)
+	}
+	v, err := r.lookup(f.spec.SandboxID)
+	if err != nil {
+		t.Fatal("restore released a VM whose process could still run")
+	}
+	if err := r.stop(v); err != nil {
+		t.Fatal(err)
+	}
+	r.release(v)
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.testCommand = unjailed
+	if _, err := r.RestoreFromMemoryState(t.Context(), f.spec, f.stateDir); err != nil {
+		t.Fatalf("retry with readable state: %v", err)
+	}
+}
+
+func TestRestoreWithUnreadableFirecrackerLink(t *testing.T) { //nolint:paralleltest // The fake Firecracker inherits the fixture environment.
+	if os.Geteuid() == 0 {
+		t.Skip("requires a user without permission to read mode 0000 files")
+	}
+	f := newStateFixture(t)
+	r := f.runtime()
+	if _, err := r.PauseToMemoryState(t.Context(), f.create(r), f.stateDir); err != nil {
+		t.Fatal(err)
+	}
+	f.spec.NetworkMode = ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND
+	if _, err := vmruntime.StageSavedState(f.stateDir, vmruntime.NewSavedState(f.spec), snapMemory, snapState); err != nil {
+		t.Fatal(err)
+	}
+	if err := vmruntime.CompleteSavedState(f.stateDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.spec.Dir, linkFile), []byte("1"), 0); err != nil {
+		t.Fatal(err)
+	}
+	r.opts.Network = netpolicy.NewManager(quiet())
+	r.hasNetAdmin = func() bool { return true }
+	r.lookPath = func(name string) (string, error) { return name, nil }
+	launches := f.count("launch")
+	if vm, err := r.RestoreFromMemoryState(t.Context(), f.spec, f.stateDir); vm != nil ||
+		!errors.Is(err, vmruntime.ErrUnreadableSavedState) || !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("restore with unreadable link = %v, %v", vm, err)
+	}
+	f.requireComplete(r, true)
+	if f.count("launch") != launches {
+		t.Fatal("an unreadable link allowed the restore process to start")
 	}
 }
 
