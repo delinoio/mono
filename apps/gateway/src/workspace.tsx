@@ -822,7 +822,9 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
               </>
             ) : hasSnapshot && directory ? (
               <PageContent
-                key={`${page}-${workspace}`}
+                // Access covers every workspace, so a selected workspace change
+                // keeps the controls on the page mounted.
+                key={page === "Access" ? page : `${page}-${workspace}`}
                 page={page}
                 session={snapshot.session}
                 directory={directory}
