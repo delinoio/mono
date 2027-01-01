@@ -93,14 +93,18 @@ describe("sessions refresh focus", () => {
     });
     await screen.findByText("Firefox on Linux");
     const list = screen.getByRole("list", { name: "Active sessions" });
-    const actions = within(list).getAllByRole("button", { name: "Sign out" });
-    expect(actions).toHaveLength(2);
+    const safariAction = within(list).getByRole("button", {
+      name: "Sign out Safari on iPhone",
+    });
+    const firefoxAction = within(list).getByRole("button", {
+      name: "Sign out Firefox on Linux",
+    });
 
     await act(async () => {
-      actions[0]!.focus();
+      safariAction.focus();
     });
     await pressTab();
-    expect(document.activeElement).toBe(actions[1]);
+    expect(document.activeElement).toBe(firefoxAction);
 
     logtoAccount.sessions.sessions = logtoAccount.sessions.sessions.slice(0, 1);
     rs.setSystemTime(Date.now() + 16_000);
@@ -114,7 +118,7 @@ describe("sessions refresh focus", () => {
     );
     await settle(60);
 
-    expect(document.activeElement).toBe(actions[0]);
+    expect(document.activeElement).toBe(safariAction);
     expect(
       within(activeSessionsSection()).getByRole("status").textContent,
     ).toBe("Active sessions updated.");
@@ -133,7 +137,9 @@ describe("sessions refresh focus", () => {
       queryClient: createQueryClient(),
     });
     const list = await screen.findByRole("list", { name: "Active sessions" });
-    const button = within(list).getByRole("button", { name: "Sign out" });
+    const button = within(list).getByRole("button", {
+      name: "Sign out Safari on iPhone",
+    });
     await act(async () => {
       button.focus();
     });
@@ -174,12 +180,14 @@ describe("sessions refresh focus", () => {
     });
     await screen.findByText("Firefox on Linux");
     const list = screen.getByRole("list", { name: "Active sessions" });
-    const actions = within(list).getAllByRole("button", { name: "Sign out" });
+    const firefoxAction = within(list).getByRole("button", {
+      name: "Sign out Firefox on Linux",
+    });
     const other = screen.getByRole("button", {
       name: "Sign out other devices",
     });
     await act(async () => {
-      actions[1]!.focus();
+      firefoxAction.focus();
     });
     await act(async () => {
       other.focus();

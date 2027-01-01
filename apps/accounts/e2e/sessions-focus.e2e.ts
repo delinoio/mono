@@ -96,13 +96,21 @@ describe("sessions device list focus", () => {
       await app.open("/account/sessions");
 
       const list = screen.getByRole("list", "Active sessions");
-      const actions = list.getByRole("button", "Sign out");
-      await expect(actions).toHaveCount(2);
+      const safariAction = list.getByRole(
+        "button",
+        "Sign out Safari on iPhone",
+      );
+      const firefoxAction = list.getByRole(
+        "button",
+        "Sign out Firefox on Linux",
+      );
+      await expect(safariAction).toHaveCount(1);
+      await expect(firefoxAction).toHaveCount(1);
       await expect(screen.getByText("Safari on iPhone")).toBeVisible();
       await expect(screen.getByText("Firefox on Linux")).toBeVisible();
-      await actions.nth(0).focus();
+      await safariAction.focus();
       await browser.keyboard.press("Tab");
-      await expect(actions.nth(1)).toBeFocused();
+      await expect(firefoxAction).toBeFocused();
 
       await browser.evaluate(async () => {
         const now = Date.now;
@@ -119,7 +127,8 @@ describe("sessions device list focus", () => {
 
       await expect.poll(() => sessions.sessionReads).toBeGreaterThanOrEqual(2);
       await expect(screen.getByText("Firefox on Linux")).toHaveCount(0);
-      await expect(actions.nth(0)).toBeFocused();
+      await expect(firefoxAction).toHaveCount(0);
+      await expect(safariAction).toBeFocused();
       await expect(browser.locator('main [role="status"]')).toHaveText(
         "Active sessions updated.",
       );
