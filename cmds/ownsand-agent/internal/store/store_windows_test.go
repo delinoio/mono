@@ -3,6 +3,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -1003,6 +1004,13 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 	// gets the lock at the latest when the loop ends; the loop took 16 seconds
 	// on a loaded runner.
 	const readerWait = 2 * time.Minute
+	// A publication with the product statusWait (one second) can fail on a
+	// loaded runner before its lock retry begins, while the lock file is
+	// opened or the writer waits for the CPU: the deadline expires and the
+	// error names no lock violation. This test checks that concurrent reads
+	// keep the reports, not the one-second publication bound, so each write
+	// gets a wait that only a hung publication exceeds.
+	const writerWait = 30 * time.Second
 	dir := t.TempDir()
 	s := &Store{dir: dir}
 	reader := &Store{dir: dir}
@@ -1012,7 +1020,14 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 		Padding string `json:"padding"`
 	}
 	padding := strings.Repeat("x", 4096)
-	if err := s.SaveStatus(report{Seq: 0, Padding: padding}); err != nil {
+	write := func(seq int) error {
+		data, err := encodeJSON(report{Seq: seq, Padding: padding})
+		if err != nil {
+			return err
+		}
+		return writeStatusFileObserved(context.Background(), s.Path(StatusFile), data, writerWait, nil)
+	}
+	if err := write(0); err != nil {
 		t.Fatal(err)
 	}
 	// The reader signals firstRead after its first successful read, and the
@@ -1095,7 +1110,7 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 		t.Fatalf("the reader made no successful read within %s (reader error: %v)", firstReadWait, err)
 	}
 	for i := 1; i <= 300; i++ {
-		if err := s.SaveStatus(report{Seq: i, Padding: padding}); err != nil {
+		if err := write(i); err != nil {
 			stopReader()
 			t.Fatalf("write %d failed: %v", i, err)
 		}
