@@ -69,7 +69,7 @@ Every user query filters by the authenticated subject. No workflow may supply a 
 
 ## Logging
 
-Log RPC names, request IDs, statuses, worker failures, run IDs and workflow IDs for scheduler deferrals and skips through the shared OpenTelemetry log bridge. If metric collection fails during an internal scrape, `GET /metrics` returns HTTP 500. The service logs exposition errors at error level through the same bridge. Keep bearer tokens, prompts, outputs, memory and database connection details out of logs.
+Log RPC names, request IDs, statuses and worker failures through the shared OpenTelemetry log bridge. Include the failure stage and the selected run or workflow ID in worker failure records, and run IDs and workflow IDs in scheduler deferral and skip records. If metric collection fails during an internal scrape, `GET /metrics` returns HTTP 500. The service logs exposition errors at error level through the same bridge. Keep bearer tokens, prompts, outputs, memory and database connection details out of logs.
 
 Include the Logto user ID in RPC logs after validating a user token, including when the token lacks the required scope. For each authentication rejection, log the API resource and one reason with the RPC name and request ID. Distinguish an unavailable signing key set from an unknown signing key. Keep the unavailable reason through the retry cooldown for uncached keys. Use a separate reason when the request ends while waiting for the key set. Omit machine subjects and unvalidated identities.
 

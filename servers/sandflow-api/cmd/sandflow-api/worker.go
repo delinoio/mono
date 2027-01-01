@@ -36,7 +36,7 @@ func workerEvent(line []byte) bool {
 		return false
 	}
 	var args []any
-	for _, key := range []string{"run_id", "workflow_id", "step_id", "attempt_id", "scheduler", "status", "kind", "operation", "code"} {
+	for _, key := range []string{"run_id", "workflow_id", "step_id", "attempt_id", "scheduler", "status", "kind", "operation", "code", "stage"} {
 		if v, ok := event.Fields[key]; ok {
 			args = append(args, key, v)
 		}
