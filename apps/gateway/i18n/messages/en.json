@@ -816,6 +816,7 @@
   "requests.primary": "Primary",
   "requests.shadow": "Shadow",
   "requests.errorRate": "Error rate",
+  "requests.partialCost": "{cost} (partial)",
   "runs.agentRuns": "Agent runs",
   "runs.traceNestedAgentWorkInspect": "Trace nested agent work, inspect tool calls, and stop runs or confirm that they terminated externally.",
   "runs.startRun": "+ Start run",

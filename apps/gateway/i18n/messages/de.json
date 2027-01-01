@@ -815,6 +815,7 @@
   "requests.primary": "Primär",
   "requests.shadow": "Shadow",
   "requests.errorRate": "Fehlerrate",
+  "requests.partialCost": "{cost} (unvollständig)",
   "runs.agentRuns": "Agentenläufe",
   "runs.traceNestedAgentWorkInspect": "Verfolgen Sie verschachtelte Agentenarbeit, prüfen Sie Tool-Aufrufe und stoppen Sie Läufe oder bestätigen Sie deren externe Beendigung.",
   "runs.startRun": "+ Lauf starten",

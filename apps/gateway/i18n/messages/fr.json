@@ -815,6 +815,7 @@
   "requests.primary": "Principal",
   "requests.shadow": "Miroir",
   "requests.errorRate": "Taux d’erreur",
+  "requests.partialCost": "{cost} (partiel)",
   "runs.agentRuns": "Exécutions d’agents",
   "runs.traceNestedAgentWorkInspect": "Suivez les tâches d’agents imbriquées, examinez les appels d’outils et arrêtez des exécutions ou confirmez leur arrêt externe.",
   "runs.startRun": "+ Démarrer une exécution",

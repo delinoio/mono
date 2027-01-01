@@ -99,7 +99,16 @@ function ShadowReport({ result }: { result: unknown }) {
     },
     {
       label: t("requests.cost"),
-      value: (stats) => formatMicroUSD(stats.MicroUSD),
+      value: (stats) => {
+        const cost = formatMicroUSD(stats.MicroUSD);
+        return typeof stats.Unsettled === "number" && stats.Unsettled > 0
+          ? t("requests.partialCost", { cost })
+          : cost;
+      },
+    },
+    {
+      label: t("requests.unsettled"),
+      value: (stats) => formatNumber(stats.Unsettled),
     },
   ];
   return (

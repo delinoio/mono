@@ -815,6 +815,7 @@
   "requests.primary": "主",
   "requests.shadow": "影子",
   "requests.errorRate": "错误率",
+  "requests.partialCost": "{cost}（部分统计）",
   "runs.agentRuns": "智能体运行",
   "runs.traceNestedAgentWorkInspect": "追踪嵌套的智能体任务、查看工具调用，并停止运行或确认外部终止。",
   "runs.startRun": "+ 启动运行",

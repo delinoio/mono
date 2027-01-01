@@ -214,6 +214,49 @@ test("a shadow comparison shows error rates and costs for both groups", async ()
   expect(within(costRow!).getByText("$2.40")).toBeTruthy();
 });
 
+test("a shadow comparison marks costs with unsettled requests as partial", async () => {
+  await openShadowComparison([
+    Response.json({
+      requestId: "request-2",
+      resultJson: JSON.stringify({
+        Primary: {
+          Requests: 10,
+          Successes: 8,
+          Tokens: 1200,
+          MicroUSD: 1_500_000,
+          Unsettled: 2,
+          SuccessRate: 0.8,
+          MeanDurationMS: 120,
+        },
+        Shadow: {
+          Requests: 10,
+          Successes: 9,
+          Tokens: 1100,
+          MicroUSD: 2_400_000,
+          Unsettled: 0,
+          SuccessRate: 0.9,
+          MeanDurationMS: 90,
+        },
+      }),
+    }),
+  ]);
+
+  submitShadowComparison();
+  const costRow = (
+    await screen.findByRole("rowheader", { name: "Cost" })
+  ).closest("tr");
+  expect(costRow).not.toBeNull();
+  expect(within(costRow!).getByText("$1.50 (partial)")).toBeTruthy();
+  expect(within(costRow!).getByText("$2.40")).toBeTruthy();
+  expect(within(costRow!).queryByText("$2.40 (partial)")).toBeNull();
+  const unsettledRow = screen
+    .getByRole("rowheader", { name: "Unsettled" })
+    .closest("tr");
+  expect(unsettledRow).not.toBeNull();
+  expect(within(unsettledRow!).getByText("2")).toBeTruthy();
+  expect(within(unsettledRow!).getByText("0")).toBeTruthy();
+});
+
 test("a failed shadow comparison removes the earlier report", async () => {
   await openShadowComparison([
     shadowReport(41),
