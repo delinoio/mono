@@ -39,16 +39,21 @@ body {
   line-height: 1.5;
 }
 
-a:where(:not(.dui-button)) {
+/* Skip anchors that render a `delino-ui` Button and links inside `AppSidebar`,
+   whose colors, underlines and forced-colors Highlight/HighlightText are owned
+   by the layered `delino-ui` stylesheet. The exclusions sit in `:where()` so
+   these rules keep the specificity of the plain `a` rules and one-class link
+   rules such as `.list-link` and `.button-link` still win. */
+a:where(:not(.dui-button, .dui-sidebar a)) {
   color: var(--dui-color-accent-graphic);
   text-decoration: none;
 }
 
-a:where(:not(.dui-button)):hover {
+a:where(:not(.dui-button, .dui-sidebar a)):hover {
   text-decoration: underline;
 }
 
-a:where(:not(.dui-button)):focus-visible {
+a:where(:not(.dui-button, .dui-sidebar a)):focus-visible {
   outline: 2px solid var(--dui-color-focus-ring);
   outline-offset: 2px;
   border-radius: 4px;
@@ -438,6 +443,20 @@ h2 {
   height: 100%;
   border-radius: 999px;
   background: var(--dui-color-accent-graphic);
+}
+
+/* Forced colors replace both bar backgrounds with system colors, so the bar
+   disappears into the list surface. Outline the track and draw the remaining
+   fill with Highlight, matching the shared delino-ui Progress bar. */
+@media (forced-colors: active) {
+  .grant-bar-track {
+    box-sizing: border-box;
+    border: 1px solid CanvasText;
+  }
+
+  .grant-bar-fill {
+    background: Highlight;
+  }
 }
 
 /* Lists */
