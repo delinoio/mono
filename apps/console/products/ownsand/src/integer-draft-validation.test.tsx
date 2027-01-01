@@ -235,6 +235,41 @@ describe("sandbox create form integer drafts", () => {
   );
 
   test(
+    "keeps misplaced TTL digit separators and reports the whole units without a request",
+    async () => {
+      const { dialog, requests } = await openForm();
+      const { idle, max } = fields(dialog);
+      const idleError = "Enter the idle TTL as a whole number of minutes.";
+      const maxError = "Enter the maximum TTL as a whole number of hours.";
+
+      for (const [input, valid, draft, error] of [
+        [max, "24", "1,5", maxError],
+        [max, "24", "1,2,3", maxError],
+        [idle, "60", "1,5", idleError],
+        [idle, "60", "1,2,3", idleError],
+      ] as const) {
+        await type(input, draft);
+        await blur(input);
+        expect(input.value).toBe(draft);
+        await create(dialog);
+        expectInvalid(dialog, input, error);
+        expect(input.value).toBe(draft);
+        expect(requests).toHaveLength(0);
+
+        await type(input, valid);
+        await blur(input);
+        expectValid(dialog, input, error);
+      }
+
+      await create(dialog);
+      await waitFor(() => expect(requests).toHaveLength(1), WAIT);
+      expect(requests[0]!.idleTtl?.seconds).toBe(3_600n);
+      expect(requests[0]!.maxTtl?.seconds).toBe(86_400n);
+    },
+    10 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
     "shows no new error before the next submit",
     async () => {
       const { dialog, requests } = await openForm();

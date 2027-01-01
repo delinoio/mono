@@ -59,6 +59,7 @@ async function typeAndCommit(
     text: input.value,
     invalid: draftRef.current?.isInvalid(),
     hasFraction: draftRef.current?.hasFraction(),
+    hasMalformedGrouping: draftRef.current?.hasMalformedGrouping(),
     reported: reports.at(-1),
   };
 }
@@ -98,7 +99,12 @@ describe("NumberInput digit grouping", () => {
       for (const validateDraftBounds of [true, "max"] as const) {
         expect(
           await typeAndCommit(text, commit, { locale, validateDraftBounds }),
-        ).toMatchObject({ text, invalid: true, reported: true });
+        ).toMatchObject({
+          text,
+          invalid: true,
+          hasMalformedGrouping: true,
+          reported: true,
+        });
         cleanup();
       }
     }
@@ -133,6 +139,7 @@ describe("NumberInput digit grouping", () => {
       expect(await typeAndCommit(text, commit, { locale })).toMatchObject({
         text: shown,
         invalid: false,
+        hasMalformedGrouping: false,
         reported: false,
       });
       cleanup();
@@ -146,7 +153,12 @@ describe("NumberInput digit grouping", () => {
           validateDraftBounds: false,
           onDraftChange: undefined,
         }),
-      ).toMatchObject({ text: "123", invalid: false, hasFraction: false });
+      ).toMatchObject({
+        text: "123",
+        invalid: false,
+        hasFraction: false,
+        hasMalformedGrouping: false,
+      });
       cleanup();
     }
   });

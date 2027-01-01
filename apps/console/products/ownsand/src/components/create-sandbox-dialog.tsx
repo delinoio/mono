@@ -174,6 +174,21 @@ function fieldErrors(
   };
 }
 
+/** Reads a TTL field's value from its typed drafts and last accepted value. */
+function checkedTtl(
+  draft: NumberInputDraft | null,
+  bounds: NumberInputIntegerBoundsDraft | null,
+  value: number | null,
+): number | null {
+  const outside = bounds?.valueOutsideBounds() ?? null;
+  // An integer too large to parse reads as infinity in its sign. Its range
+  // error wins over a malformed grouping in the same draft.
+  if (outside !== null && !Number.isFinite(outside)) return outside;
+  if (draft?.hasFraction() || draft?.hasMalformedGrouping()) return Number.NaN;
+  if (outside !== null) return outside;
+  return draft?.isInvalid() ? Number.NaN : value;
+}
+
 /** Whether two reads of the form give the same checks. */
 function sameCheckedValues(a: CheckedValues, b: CheckedValues): boolean {
   // `Object.is`, because an invalid draft reads as `NaN`.
@@ -340,12 +355,16 @@ export function CreateSandboxDialog({
   // to the state. It reads the inputs, so only handlers and effects call it.
   const readCheckedValues = (): CheckedValues => ({
     ttl: {
-      idleMinutes: idleTtlDraft.current?.hasFraction()
-        ? Number.NaN
-        : (idleTtlBoundsDraft.current?.valueOutsideBounds() ?? idleMinutes),
-      maxHours: maxTtlDraft.current?.hasFraction()
-        ? Number.NaN
-        : (maxTtlBoundsDraft.current?.valueOutsideBounds() ?? maxHours),
+      idleMinutes: checkedTtl(
+        idleTtlDraft.current,
+        idleTtlBoundsDraft.current,
+        idleMinutes,
+      ),
+      maxHours: checkedTtl(
+        maxTtlDraft.current,
+        maxTtlBoundsDraft.current,
+        maxHours,
+      ),
       noMaxTtl,
     },
     resources: {
@@ -1001,6 +1020,7 @@ export function CreateSandboxDialog({
           draftRef={idleTtlDraft}
           integerBoundsDraftRef={idleTtlBoundsDraft}
           min={1}
+          validateDraftBounds="max"
           error={errors.idle}
         />
         <NumberInput
@@ -1015,6 +1035,7 @@ export function CreateSandboxDialog({
           integerBoundsDraftRef={maxTtlBoundsDraft}
           min={1}
           max={168}
+          validateDraftBounds="max"
           error={errors.max}
         />
       </div>

@@ -27,6 +27,8 @@ import { useFieldAutoFocus } from "./panel-autofocus.ts";
 export interface NumberInputDraft {
   /** Whether the text currently contains a fractional value. */
   hasFraction: () => boolean;
+  /** Whether the text has a digit group separator where the locale does not write one. */
+  hasMalformedGrouping: () => boolean;
   /** The typed value below `min` when `preserveBelowMin` is enabled. */
   valueBelowMin: () => number | null;
   /** Whether the draft has a fraction or fails enabled bounds validation. */
@@ -432,6 +434,13 @@ export function NumberInput({
     () => ({
       hasFraction: () =>
         inputRef.current !== null && checkDraft(inputRef.current, false),
+      hasMalformedGrouping: () => {
+        const input = inputRef.current;
+        return (
+          input !== null &&
+          hasMalformedGrouping(input.value, draftLocale(input, locale), format)
+        );
+      },
       valueBelowMin: () => {
         const input = inputRef.current;
         return input ? valueBelowMin(input) : null;
@@ -439,7 +448,7 @@ export function NumberInput({
       isInvalid: () =>
         inputRef.current !== null && checkDraft(inputRef.current),
     }),
-    [checkDraft, valueBelowMin],
+    [checkDraft, valueBelowMin, locale, format],
   );
   useImperativeHandle(
     integerBoundsDraftRef,
