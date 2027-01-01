@@ -286,6 +286,10 @@ func (c capacityListDevicesClient) ListDevices(ctx context.Context) ([]*ownsandv
 func TestGetCapacityDelegatedRunnerCounts(t *testing.T) {
 	t.Parallel()
 	w := newWorkWorld(t, devsession.Timing{})
+	// The workers would fail the seeded runners: their requests are missing
+	// and their sandbox IDs are empty, so the runner driver ends them.
+	// GetCapacity only reads the link and the runner table.
+	w.env.StopBackground()
 	w.fake.SetDevices(w.osOrg,
 		&ownsandv1.Device{DeviceId: "device-0", State: ownsandv1.DeviceState_DEVICE_STATE_ONLINE},
 		&ownsandv1.Device{DeviceId: "device-1", State: ownsandv1.DeviceState_DEVICE_STATE_ONLINE})
