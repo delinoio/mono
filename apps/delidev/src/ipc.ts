@@ -36,7 +36,7 @@ function isFailure(value: unknown): value is CommandFailure {
 }
 
 /** Returns the failure of any thrown value. */
-export function failureOf(error: unknown): CommandFailure {
+function failureOf(error: unknown): CommandFailure {
   if (error instanceof CommandError) return error.failure;
   return isFailure(error) ? error : { code: ErrorCode.Internal };
 }

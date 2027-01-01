@@ -5519,6 +5519,7 @@ test("does not save a memory document over 64 KiB of UTF-8", async () => {
   for (const value of ["a".repeat(65536), "é".repeat(32768)]) {
     enter("Markdown", value);
     expect(editor.getAttribute("aria-invalid")).toBe("false");
+    expect(editor.getAttribute("aria-describedby")).toBeNull();
     expect(save.disabled).toBe(false);
     expect(screen.queryByText(messages.memoryTooLarge)).toBeNull();
   }
@@ -5526,14 +5527,16 @@ test("does not save a memory document over 64 KiB of UTF-8", async () => {
   for (const value of ["a".repeat(65537), "é".repeat(32769)]) {
     enter("Markdown", value);
     expect(editor.getAttribute("aria-invalid")).toBe("true");
+    const error = screen.getByText(messages.memoryTooLarge);
+    expect(editor.getAttribute("aria-describedby")).toBe(error.id);
     expect(save.disabled).toBe(true);
-    screen.getByText(messages.memoryTooLarge);
     fireEvent.click(save);
     fireEvent.submit(save.form ?? editor);
   }
   expect(saved).toHaveLength(0);
   enter("Markdown", "Shorter");
   expect(save.disabled).toBe(false);
+  expect(editor.getAttribute("aria-describedby")).toBeNull();
   expect(screen.queryByText(messages.memoryTooLarge)).toBeNull();
   fireEvent.click(save);
   await waitFor(() => expect(saved).toHaveLength(1));
@@ -5556,7 +5559,8 @@ test("suppresses autoFocus on compact or coarse-pointer viewports in Editor and 
   expect(document.activeElement).not.toBe(markdownInput);
 });
 
-test("places inline Start and Event validation errors below the input row and describes their inputs", async () => {
+test("associates run and memory validation messages with their invalid fields", async () => {
+  const searches: string[] = [];
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({
       workflows: [{ workflowId: "one", name: "Check" }],
@@ -5570,35 +5574,51 @@ test("places inline Start and Event validation errors below the input row and de
         status: Status.WAITING,
         steps: [
           {
-            stepId: "evt",
+            stepId: "evt-1",
             kind: Kind.EVENT,
-            name: "Wait",
+            name: "Build",
+            status: Status.WAITING,
+          },
+          {
+            stepId: "evt-2",
+            kind: Kind.EVENT,
+            name: "Deploy",
             status: Status.WAITING,
           },
         ],
       },
     }),
+    listMemory: ({ query }) => {
+      searches.push(query);
+      return { memories: [{ revision: 1, markdown: "Notes" }] };
+    },
   });
 
-  await screen.findByRole("button", { name: messages.send });
+  await screen.findAllByRole("button", { name: messages.send });
   const start = screen.getByRole("textbox", { name: messages.runInput });
-  const event = screen.getByRole("textbox", {
-    name: `${messages.eventInput} 1 Wait Event Waiting`,
-  });
-  fireEvent.change(start, { target: { value: "{bad" } });
-  fireEvent.change(event, { target: { value: "{bad" } });
+  const events = [
+    screen.getByRole("textbox", {
+      name: `${messages.eventInput} 1 Build Event Waiting`,
+    }),
+    screen.getByRole("textbox", {
+      name: `${messages.eventInput} 2 Deploy Event Waiting`,
+    }),
+  ];
+  const fields = [start, ...events];
+  for (const field of fields) {
+    fireEvent.change(field, { target: { value: "{bad" } });
+  }
 
   const errors = screen.getAllByText(messages.invalidJson);
-  expect(errors).toHaveLength(2);
+  expect(errors).toHaveLength(3);
   for (const error of errors) {
     expect(error.closest(".row.start")).toBeNull();
     expect(error.classList.contains("field-error")).toBe(true);
   }
-  const fields = [start, event];
   const describedBy = fields.map((input) =>
     input.getAttribute("aria-describedby"),
   );
-  expect(new Set(describedBy).size).toBe(2);
+  expect(new Set(describedBy).size).toBe(3);
   for (const [index, input] of fields.entries()) {
     expect(input.getAttribute("aria-invalid")).toBe("true");
     const error = errors.find((item) => item.id === describedBy[index]);
@@ -5606,7 +5626,17 @@ test("places inline Start and Event validation errors below the input row and de
   }
   fireEvent.change(start, { target: { value: "{}" } });
   expect(start.getAttribute("aria-describedby")).toBeNull();
-  expect(screen.getAllByText(messages.invalidJson)).toHaveLength(1);
+  expect(screen.getAllByText(messages.invalidJson)).toHaveLength(2);
+
+  tab(messages.memory);
+  await screen.findByDisplayValue("Notes");
+  const search = screen.getByLabelText(messages.search);
+  enter(messages.search, "a".repeat(513));
+  fireEvent.click(screen.getByRole("button", { name: messages.search }));
+  const searchError = await screen.findByText(messages.searchTooLong);
+  expect(search.getAttribute("aria-invalid")).toBe("true");
+  expect(search.getAttribute("aria-describedby")).toBe(searchError.id);
+  expect(searches).toEqual([""]);
 });
 
 test("discarding a rejected memory draft clears its error and restores the saved document", async () => {
@@ -6087,16 +6117,19 @@ test("clears the over-limit memory search report when the visible query fits the
   });
   await screen.findByDisplayValue("Current notes");
   const input = screen.getByLabelText(messages.search) as HTMLInputElement;
+  expect(input.getAttribute("aria-describedby")).toBeNull();
   enter(messages.search, "a".repeat(513));
   fireEvent.click(screen.getByRole("button", { name: messages.search }));
-  await screen.findByText(messages.searchTooLong);
+  const error = await screen.findByText(messages.searchTooLong);
   expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(input.getAttribute("aria-describedby")).toBe(error.id);
   expect(queries).toEqual([""]);
 
   // Removing one character leaves a 512-byte query, which the field accepts.
   enter(messages.search, "a".repeat(512));
   expect(screen.queryByText(messages.searchTooLong)).toBeNull();
   expect(input.getAttribute("aria-invalid")).toBeNull();
+  expect(input.getAttribute("aria-describedby")).toBeNull();
   expect(queries).toEqual([""]);
 
   // The search reads only after explicit submission.

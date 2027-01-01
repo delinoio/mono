@@ -29,6 +29,7 @@ import {
 import { type MessageKey, plural, t } from "../i18n";
 import { Badge, EmptyState, KpiCard } from "../ui";
 import type { DialogView } from "../dialog";
+import { deadline, useRefreshAt } from "../refresh-at";
 import type { PageContext } from "./types";
 
 function normalizedBaseURL(value: string) {
@@ -78,13 +79,14 @@ function windowName(kind: WindowKind) {
   return t("accounts.windowName", { window: windowLabel(kind) });
 }
 
-/** The soonest recovery of an account or reset of a window with allowance. */
-function nextReset(accounts: Account[]) {
+/** The soonest future recovery of an account or reset of a window with allowance. */
+function nextReset(accounts: Account[], now: number) {
   const resets: { at: string; label: string }[] = [];
   for (const account of accounts) {
     const windows = account.Details?.Windows ?? [];
     if (account.Status === AccountStatus.Waiting && account.Until) {
       const at = account.Until;
+      if (!(Date.parse(at) > now)) continue;
       const window = windows.find(
         ({ ResetsAt }) => ResetsAt && Date.parse(ResetsAt) === Date.parse(at),
       );
@@ -95,7 +97,12 @@ function nextReset(accounts: Account[]) {
     } else if (serves(account)) {
       for (const { Kind, PercentUsed, ResetsAt } of windows) {
         // An unknown balance is not a confirmed allowance, unlike zero used.
-        if (ResetsAt && PercentUsed != null && PercentUsed < 100)
+        if (
+          ResetsAt &&
+          Date.parse(ResetsAt) > now &&
+          PercentUsed != null &&
+          PercentUsed < 100
+        )
           resets.push({
             at: ResetsAt,
             label: `${account.Key} · ${windowName(Kind)}`,
@@ -158,6 +165,7 @@ function PlanWindow({
 }) {
   const { PercentUsed: used, ResetsAt } = window;
   const estimated = used != null && window.Source === UsageSource.Estimated;
+  const expired = Boolean(ResetsAt && Date.parse(ResetsAt) <= now);
   const label = windowLabel(window.Kind);
   const left =
     used == null
@@ -172,6 +180,9 @@ function PlanWindow({
         <span className="row">
           {label}
           {estimated && <Badge>{t("accounts.estimated")}</Badge>}
+          {expired && (
+            <Badge tone={BadgeTone.Warning}>{t("common.stale")}</Badge>
+          )}
         </span>
         <span className="tabular">
           {left}
@@ -376,7 +387,11 @@ export function AccountsPage({
     failed: boolean;
   }>();
   const [editing, setEditing] = useState(false);
-  const [editError, setEditError] = useState("");
+  // `pool` is set only for the missing-pool notice, which a refresh can clear.
+  const [editError, setEditError] = useState<{
+    message: string;
+    pool?: string;
+  }>();
   // The dialog always submits to the workspace on the screen. A late answer
   // must not open the pool of a workspace that the person has left, or replace
   // a form that opened in the meantime.
@@ -408,9 +423,18 @@ export function AccountsPage({
     void execute(session, "pool.list", {}, signal).then(
       (result) => {
         if (signal.aborted) return;
-        setPoolList({
-          rows: asArray<Pool>(result.data),
-          failed: false,
+        const rows = asArray<Pool>(result.data);
+        setPoolList({ rows, failed: false });
+        // A refresh that lists the pool again makes the missing-pool notice
+        // stale, because Edit pool can open the pool now.
+        setEditError((current) => {
+          if (!current?.pool) return current;
+          const { pool } = current;
+          return rows.some(
+            (item) => item.Name === pool && item.Owner === directory.Actor,
+          )
+            ? undefined
+            : current;
         });
       },
       () => {
@@ -421,12 +445,22 @@ export function AccountsPage({
     return () => controller.abort();
   }, [data]);
 
-  const now = Date.now();
   // The response has details only for the accounts of the signed-in person.
   const own = accounts.filter((account) => account.Details);
+  // Render again when a displayed deadline passes, so the next reset advances
+  // and expired windows stay marked stale until the next refresh.
+  const now = useRefreshAt(
+    own.flatMap((account) => [
+      deadline(account.Until),
+      deadline(account.Details?.ExpiresAt),
+      ...(account.Details?.Windows ?? []).map(({ ResetsAt }) =>
+        deadline(ResetsAt),
+      ),
+    ]),
+  );
   const canConnect = canOperate("account.connect", permissions);
   const outside = accounts.filter((account) => !account.Pools?.length);
-  const reset = nextReset(own);
+  const reset = nextReset(own, now);
   const paid = usedVersusPaid(own);
 
   function presetOf(account: Account) {
@@ -487,7 +521,7 @@ export function AccountsPage({
   async function edit(name: string) {
     const { signal } = (pendingEdit.current = new AbortController());
     setEditing(true);
-    setEditError("");
+    setEditError(undefined);
     try {
       const result = await execute(session, "pool.list", {}, signal);
       if (signal.aborted) return;
@@ -503,9 +537,13 @@ export function AccountsPage({
             Names: JSON.stringify(own.map((account) => account.Key)),
           },
         });
-      else setEditError(t("accounts.thisPoolNoLongerExists"));
+      else
+        setEditError({
+          message: t("accounts.thisPoolNoLongerExists"),
+          pool: name,
+        });
     } catch (error) {
-      if (!signal.aborted) setEditError(friendly(error));
+      if (!signal.aborted) setEditError({ message: friendly(error) });
     } finally {
       setEditing(false);
     }
@@ -559,7 +597,7 @@ export function AccountsPage({
 
       {editError && (
         <p className="notice" role="alert">
-          {editError}
+          {editError.message}
         </p>
       )}
       {(poolList?.failed || services?.failed) && (

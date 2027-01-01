@@ -1933,6 +1933,24 @@
     outline: none;
   }
 
+  .dui-password-input-multiline {
+    align-items: flex-start;
+    padding-block: 4px;
+  }
+
+  .dui-password-input-multiline .dui-password-input-control {
+    height: auto;
+    min-height: 88px;
+    padding-block: 8px;
+    line-height: 1.5;
+    resize: vertical;
+  }
+
+  .dui-password-input-multiline:not([data-visible])
+    .dui-password-input-control {
+    -webkit-text-security: disc;
+  }
+
   .dui-password-input-toggle {
     display: inline-flex;
     flex: none;

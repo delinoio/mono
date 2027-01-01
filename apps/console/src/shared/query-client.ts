@@ -2,10 +2,38 @@
 import type { DescMethodUnary, DescService } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
-import { QueryClient, type QueryKey } from "@tanstack/react-query";
+import { QueryClient, type Query, type QueryKey } from "@tanstack/react-query";
 
 /** How long a cached read stays fresh in a product. */
 export const QUERY_STALE_TIME_MS = 10_000;
+
+/** The settled failure state that a query refetch or data write can clear. */
+export type QueryFailure = Pick<
+  Query["state"],
+  | "status"
+  | "error"
+  | "errorUpdatedAt"
+  | "errorUpdateCount"
+  | "fetchFailureCount"
+  | "fetchFailureReason"
+  | "fetchMeta"
+>;
+
+/** Captures the error fields needed to restore a settled query failure. */
+export function captureQueryFailure(query: {
+  state: QueryFailure;
+}): QueryFailure {
+  const { state } = query;
+  return {
+    status: state.status,
+    error: state.error,
+    errorUpdatedAt: state.errorUpdatedAt,
+    errorUpdateCount: state.errorUpdateCount,
+    fetchFailureCount: state.fetchFailureCount,
+    fetchFailureReason: state.fetchFailureReason,
+    fetchMeta: state.fetchMeta,
+  };
+}
 
 /**
  * The React Query client: retries only transient read failures. Only a mock

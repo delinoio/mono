@@ -125,6 +125,15 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
+func TestMissingGroupSubcommandListsNamesInOrder(t *testing.T) {
+	t.Parallel()
+
+	res := newRunner(t).run("org")
+	if res.code != ExitUsage || !strings.Contains(res.stderr, "delino ownsand org needs a subcommand: get, list") {
+		t.Fatalf("org without a subcommand = (%d, %q), want sorted subcommands", res.code, res.stderr)
+	}
+}
+
 func TestUsageErrorsRespectParsedColor(t *testing.T) {
 	t.Parallel()
 	const (
