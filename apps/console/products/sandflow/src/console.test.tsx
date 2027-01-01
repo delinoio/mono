@@ -2167,6 +2167,83 @@ test("labels the manual result field with catalog text alone", async () => {
   ).toBe(korean.resolveResult);
 });
 
+test("labels an owner-supplied result apart from a manual start in Korean run history", async () => {
+  const korean = JSON.parse(
+    readFileSync(new URL("../i18n/messages/ko.json", import.meta.url), "utf8"),
+  ) as typeof messages;
+  const transport = createRouterTransport((router) =>
+    router.service(WorkflowService, {
+      listRuns: () => ({
+        runs: [{ runId: "run", status: Status.SUCCEEDED }],
+      }),
+      getRun: () => ({
+        run: {
+          runId: "run",
+          status: Status.SUCCEEDED,
+          steps: [
+            {
+              stepId: "check",
+              name: "Check",
+              kind: Kind.COMMAND,
+              status: Status.SUCCEEDED,
+              attempts: [
+                { attemptId: "check-timeout", error: "timed out" },
+                { attemptId: "check-supplied", manual: true },
+              ],
+            },
+            {
+              stepId: "review",
+              name: "Review",
+              kind: Kind.AGENT,
+              status: Status.SUCCEEDED,
+              attempts: [
+                { attemptId: "review-timeout", error: "timed out" },
+                { attemptId: "review-supplied", manual: true },
+              ],
+            },
+          ],
+        },
+      }),
+    }),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  clients.add(client);
+  render(
+    <I18nProvider initial={{ lang: "ko", messages: korean }}>
+      <TransportProvider transport={transport}>
+        <QueryClientProvider client={client}>
+          <Runs
+            workflow={create(WorkflowSchema, {
+              workflowId: "workflow",
+              name: "Check",
+              eventName: "release",
+            })}
+          />
+        </QueryClientProvider>
+      </TransportProvider>
+    </I18nProvider>,
+  );
+  const start = screen.getByLabelText(korean.triggers) as HTMLSelectElement;
+  const manualOption = [...start.options].find(
+    (option) => option.textContent === korean.manual,
+  );
+  expect(manualOption).toBeTruthy();
+  expect(korean.suppliedResult).not.toBe(manualOption?.textContent);
+  for (const name of ["Check", "Review"]) {
+    const step = await screen.findByRole("article", {
+      name: new RegExp(name),
+    });
+    fireEvent.click(step.querySelector("summary")!);
+    const attempts = [...step.querySelectorAll(".attempt")];
+    expect(attempts).toHaveLength(2);
+    const label = attempts[1].querySelector("small")?.textContent ?? "";
+    expect(label).toContain(korean.suppliedResult);
+    expect(label).not.toContain(manualOption?.textContent ?? "");
+  }
+});
+
 test("reuses a delivery ID when retrying a lost start response", async () => {
   const ids: string[] = [];
   mount(<Workflows organizationId="studio" />, {
@@ -3386,7 +3463,7 @@ test("an owner can supply an agent result without inventing a session or repeati
   expect(screen.getByText(/Open conversation/).getAttribute("href")).toContain(
     "/orgs/pinned/",
   );
-  expect(screen.getByText(/Attempt 2 Manual/)).toBeTruthy();
+  expect(screen.getByText(/Attempt 2 Owner-supplied result/)).toBeTruthy();
   const textarea = screen.getByLabelText(/Result \(JSON/);
   fireEvent.change(textarea, {
     target: { value: '{"sessionId":"other","text":"reviewed"}' },
