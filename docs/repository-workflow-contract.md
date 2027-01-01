@@ -501,7 +501,7 @@ The `build` job builds amd64 and arm64 images on native runners. Both builds mus
 
 ### Lino builds
 
-The `lino` CI selection follows the platform schedule of DeliDev. Pull requests and manual comparisons select it for Lino app sources, the shared native session crate, Rust workspace manifests and lockfile, toolchain pins, packaging and license inputs (including the DeliDev modules that the Lino packaging imports) and the build workflow. A scheduled run selects all platforms. A push to main skips the repeat.
+The `lino` CI selection follows the platform schedule of DeliDev. Pull requests and manual comparisons select it for Lino app sources and the shared native session crate, other than Markdown files and tests, Rust workspace manifests and lockfile, toolchain pins, packaging and license inputs (including the DeliDev modules that the Lino packaging imports) and the build workflow. A scheduled run selects all platforms. A push to main skips the repeat.
 
 `ci-lino.yml` builds macOS for Apple silicon and Intel, Windows x64 NSIS, Linux x64 Debian, RPM and AppImage packages, the four-ABI Android App Bundle and the iOS archive with the share extension. It checks the bundled notices and requires clean mobile projects. Each job uses a fresh runner without signing secrets. CI builds use the checked-out version. Deployment calls the same workflow once per platform with the planned version and revision. Each call returns one immutable artifact ID. All five builds must succeed before `release` creates the version commit and tags. Server and static site deployment can proceed independently.
 
