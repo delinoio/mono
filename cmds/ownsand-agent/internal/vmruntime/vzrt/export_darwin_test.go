@@ -30,6 +30,17 @@ func (r *Runtime) CreateWithRestoreClockForTest(ctx context.Context, spec vmrunt
 	return r.createVM(ctx, spec, ops)
 }
 
+// StopRestoredVMForTest stops the tracked VM of sandboxID and returns after
+// the runtime confirmed its exit, so a restore-clock fixture can confirm a VM
+// exit while the clock RPC is held.
+func (r *Runtime) StopRestoredVMForTest(sandboxID string) error {
+	v, err := r.lookup(sandboxID)
+	if err != nil {
+		return err
+	}
+	return r.stopVM(v)
+}
+
 // CopyFileWithCloneForTest exposes the clone-then-stream disk copy so that
 // fixtures can prepare private disks on any volume.
 var CopyFileWithCloneForTest = copyFileWithClone
