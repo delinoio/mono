@@ -151,7 +151,8 @@
     "messages/leaveForMember": "14b5d62c8a92c475dc99a537ae463d9b6a1390eb89499140e49e89050a1de18c",
     "messages/enroll.title": "125f89d5c3089aa7093734612c917a94591ac6a6a8d12a4e238ec549747d6d75",
     "messages/enroll.hint": "6feb15b50f60421d220b72567362d37108c27362b31e79135d69731a9abdf1cb",
-    "messages/changeQueuedOffline": "6e89b56aaff948a441fca5afd136d62f00615da8a1cde60d5253271f88e7a443"
+    "messages/changeQueuedOffline": "6e89b56aaff948a441fca5afd136d62f00615da8a1cde60d5253271f88e7a443",
+    "messages/gitHubSetupSignInNotice": "11f6aa86c236d9b7131c6b04189c49d8b45d737976699741bd954657254f5dc3"
   },
   "ja": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -305,7 +306,8 @@
     "messages/leaveForMember": "14b5d62c8a92c475dc99a537ae463d9b6a1390eb89499140e49e89050a1de18c",
     "messages/enroll.title": "125f89d5c3089aa7093734612c917a94591ac6a6a8d12a4e238ec549747d6d75",
     "messages/enroll.hint": "6feb15b50f60421d220b72567362d37108c27362b31e79135d69731a9abdf1cb",
-    "messages/changeQueuedOffline": "6e89b56aaff948a441fca5afd136d62f00615da8a1cde60d5253271f88e7a443"
+    "messages/changeQueuedOffline": "6e89b56aaff948a441fca5afd136d62f00615da8a1cde60d5253271f88e7a443",
+    "messages/gitHubSetupSignInNotice": "11f6aa86c236d9b7131c6b04189c49d8b45d737976699741bd954657254f5dc3"
   },
   "zh-Hans": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -459,7 +461,8 @@
     "messages/leaveForMember": "14b5d62c8a92c475dc99a537ae463d9b6a1390eb89499140e49e89050a1de18c",
     "messages/enroll.title": "125f89d5c3089aa7093734612c917a94591ac6a6a8d12a4e238ec549747d6d75",
     "messages/enroll.hint": "6feb15b50f60421d220b72567362d37108c27362b31e79135d69731a9abdf1cb",
-    "messages/changeQueuedOffline": "6e89b56aaff948a441fca5afd136d62f00615da8a1cde60d5253271f88e7a443"
+    "messages/changeQueuedOffline": "6e89b56aaff948a441fca5afd136d62f00615da8a1cde60d5253271f88e7a443",
+    "messages/gitHubSetupSignInNotice": "11f6aa86c236d9b7131c6b04189c49d8b45d737976699741bd954657254f5dc3"
   },
   "es": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -613,7 +616,8 @@
     "messages/leaveForMember": "14b5d62c8a92c475dc99a537ae463d9b6a1390eb89499140e49e89050a1de18c",
     "messages/enroll.title": "125f89d5c3089aa7093734612c917a94591ac6a6a8d12a4e238ec549747d6d75",
     "messages/enroll.hint": "6feb15b50f60421d220b72567362d37108c27362b31e79135d69731a9abdf1cb",
-    "messages/changeQueuedOffline": "6e89b56aaff948a441fca5afd136d62f00615da8a1cde60d5253271f88e7a443"
+    "messages/changeQueuedOffline": "6e89b56aaff948a441fca5afd136d62f00615da8a1cde60d5253271f88e7a443",
+    "messages/gitHubSetupSignInNotice": "11f6aa86c236d9b7131c6b04189c49d8b45d737976699741bd954657254f5dc3"
   },
   "fr": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -767,7 +771,8 @@
     "messages/leaveForMember": "14b5d62c8a92c475dc99a537ae463d9b6a1390eb89499140e49e89050a1de18c",
     "messages/enroll.title": "125f89d5c3089aa7093734612c917a94591ac6a6a8d12a4e238ec549747d6d75",
     "messages/enroll.hint": "6feb15b50f60421d220b72567362d37108c27362b31e79135d69731a9abdf1cb",
-    "messages/changeQueuedOffline": "6e89b56aaff948a441fca5afd136d62f00615da8a1cde60d5253271f88e7a443"
+    "messages/changeQueuedOffline": "6e89b56aaff948a441fca5afd136d62f00615da8a1cde60d5253271f88e7a443",
+    "messages/gitHubSetupSignInNotice": "11f6aa86c236d9b7131c6b04189c49d8b45d737976699741bd954657254f5dc3"
   },
   "de": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -921,7 +926,8 @@
     "messages/leaveForMember": "14b5d62c8a92c475dc99a537ae463d9b6a1390eb89499140e49e89050a1de18c",
     "messages/enroll.title": "125f89d5c3089aa7093734612c917a94591ac6a6a8d12a4e238ec549747d6d75",
     "messages/enroll.hint": "6feb15b50f60421d220b72567362d37108c27362b31e79135d69731a9abdf1cb",
-    "messages/changeQueuedOffline": "6e89b56aaff948a441fca5afd136d62f00615da8a1cde60d5253271f88e7a443"
+    "messages/changeQueuedOffline": "6e89b56aaff948a441fca5afd136d62f00615da8a1cde60d5253271f88e7a443",
+    "messages/gitHubSetupSignInNotice": "11f6aa86c236d9b7131c6b04189c49d8b45d737976699741bd954657254f5dc3"
   },
   "pt-BR": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1075,6 +1081,7 @@
     "messages/leaveForMember": "14b5d62c8a92c475dc99a537ae463d9b6a1390eb89499140e49e89050a1de18c",
     "messages/enroll.title": "125f89d5c3089aa7093734612c917a94591ac6a6a8d12a4e238ec549747d6d75",
     "messages/enroll.hint": "6feb15b50f60421d220b72567362d37108c27362b31e79135d69731a9abdf1cb",
-    "messages/changeQueuedOffline": "6e89b56aaff948a441fca5afd136d62f00615da8a1cde60d5253271f88e7a443"
+    "messages/changeQueuedOffline": "6e89b56aaff948a441fca5afd136d62f00615da8a1cde60d5253271f88e7a443",
+    "messages/gitHubSetupSignInNotice": "11f6aa86c236d9b7131c6b04189c49d8b45d737976699741bd954657254f5dc3"
   }
 }
