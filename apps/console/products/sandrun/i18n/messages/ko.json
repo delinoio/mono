@@ -613,6 +613,7 @@
   "profiles.filter.allWorkloads": "전체",
   "profiles.empty.filteredTitle": "일치하는 러너 프로필이 없습니다",
   "profiles.empty.filteredDescription": "다른 워크로드 유형을 선택하거나 새 러너 프로필을 만드세요.",
+  "profiles.empty.filteredMemberDescription": "다른 워크로드 유형을 선택하거나 관리자에게 새 러너 프로필을 만들어 달라고 요청하세요.",
   "profiles.copyId": "ID 복사",
   "apiKeys.filter.label": "API 키 상태",
   "apiKeys.filter.all": "전체 키",

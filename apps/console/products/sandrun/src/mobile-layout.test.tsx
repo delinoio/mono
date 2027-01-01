@@ -216,6 +216,12 @@ describe("mobile stylesheet rules", () => {
     expect(css).toContain("@media (pointer: coarse)");
     expect(css).toContain("min-height: 44px;");
   });
+
+  test("reserves room in the tabs toolbar for segment focus outlines", () => {
+    expect(css).toMatch(
+      /\.tabs-toolbar \.dui-segmented-control \{\s*padding:\s*5px;/,
+    );
+  });
 });
 
 describe("ListPagination spacing container", () => {

@@ -613,6 +613,7 @@
   "profiles.filter.allWorkloads": "All",
   "profiles.empty.filteredTitle": "No matching runner profiles",
   "profiles.empty.filteredDescription": "Choose another workload kind or create a new runner profile.",
+  "profiles.empty.filteredMemberDescription": "Choose another workload kind or ask an admin to create a new runner profile.",
   "profiles.copyId": "Copy ID",
   "apiKeys.filter.label": "API key state",
   "apiKeys.filter.all": "All keys",

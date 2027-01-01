@@ -319,7 +319,7 @@ describe("sandbox create memory", () => {
           await expect(memory).toHaveAttribute("aria-invalid", "true");
           await expect(
             dialog.getByText(
-              "Enter a whole number of MiB from 1 to 9007199254740991.",
+              "Enter a whole number of MiB from 1 to 9,007,199,254,740,991.",
             ),
           ).toBeVisible();
           expect(await attempts(), "CreateSandbox attempts").toBe(0);
