@@ -142,7 +142,13 @@ async function runExportTracking(failFirstReadback: boolean) {
   });
   await waitFor(() => expect(state.postExportReads).toBe(1), WAIT);
   expect(
-    (await screen.findAllByText("Export started.", {}, WAIT)).length,
+    (
+      await screen.findAllByText(
+        `Export started for snapshot ${shortIdText(MOCK_IDS.snapshot)}.`,
+        {},
+        WAIT,
+      )
+    ).length,
   ).toBeGreaterThan(0);
   if (failFirstReadback) {
     await screen.findByText(/The last refresh failed/, {}, WAIT);
@@ -214,9 +220,17 @@ describe("an export of a snapshot that is already exported", () => {
         );
       });
       expect(
-        await screen.findAllByText("Export already complete.", {}, WAIT),
+        await screen.findAllByText(
+          `Export already complete for snapshot ${shortIdText(MOCK_IDS.snapshot)}.`,
+          {},
+          WAIT,
+        ),
       ).toHaveLength(1);
-      expect(screen.queryByText("Export started.")).toBeNull();
+      expect(
+        screen.queryByText(
+          `Export started for snapshot ${shortIdText(MOCK_IDS.snapshot)}.`,
+        ),
+      ).toBeNull();
       await waitFor(
         () => expect(within(row).getByText("Exported")).toBeTruthy(),
         WAIT,

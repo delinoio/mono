@@ -43,6 +43,8 @@ const WAIT = { timeout: 10_000 };
 // Page renders in happy-dom can exceed the 5-second default on a busy runner.
 rs.setConfig({ testTimeout: 30_000 });
 
+const exportFailed = (id: string, error: string) =>
+  `Export failed for snapshot ${shortIdText(id)}. ${error}`;
 const ended = () => new ConnectError("the session ended", Code.Unauthenticated);
 const unavailable = () => new ConnectError("no agent", Code.Unavailable);
 const blocked = () =>
@@ -110,6 +112,7 @@ async function snapshotsPage(extra = 0) {
   await settle(60);
   const calls = () => held.calls.ExportSnapshot ?? [];
   return {
+    ids,
     /** Starts one export on each of the first `count` rows, in order. */
     async startExports(count: number) {
       const before = calls().length;
@@ -147,13 +150,10 @@ describe("language of a delayed direct action error", () => {
     await switchToKorean(koreanMessages["snapshots.title"]);
     await page.release(0, unavailable());
 
-    expect(
-      await screen.findAllByText(
-        koreanMessages["errors.unavailable"],
-        {},
-        WAIT,
-      ),
-    ).toHaveLength(1);
+    const message = koreanMessages["snapshots.exportFailed"]
+      .replace("{id}", shortIdText(page.ids[0]!))
+      .replace("{error}", koreanMessages["errors.unavailable"]);
+    expect(await screen.findAllByText(message, {}, WAIT)).toHaveLength(1);
     expect(screen.queryByText(UNAVAILABLE)).toBeNull();
   });
 
@@ -165,13 +165,10 @@ describe("language of a delayed direct action error", () => {
     await switchToKorean(koreanMessages["members.title"]);
     await page.release(0, unavailable());
 
-    expect(
-      await screen.findAllByText(
-        koreanMessages["errors.unavailable"],
-        {},
-        WAIT,
-      ),
-    ).toHaveLength(1);
+    const message = koreanMessages["snapshots.exportFailed"]
+      .replace("{id}", shortIdText(page.ids[0]!))
+      .replace("{error}", koreanMessages["errors.unavailable"]);
+    expect(await screen.findAllByText(message, {}, WAIT)).toHaveLength(1);
     expect(screen.queryByText(UNAVAILABLE)).toBeNull();
   });
 
@@ -189,7 +186,15 @@ describe("language of a delayed direct action error", () => {
     expect(link.getAttribute("href")).toBe(ACCOUNTS_URL);
     expect(
       screen.getByText(
-        koreanMessages["errors.billingBlocked"].replace("{url}", ACCOUNTS_URL),
+        koreanMessages["snapshots.exportFailed"]
+          .replace("{id}", shortIdText(page.ids[0]!))
+          .replace(
+            "{error}",
+            koreanMessages["errors.billingBlocked"].replace(
+              "{url}",
+              ACCOUNTS_URL,
+            ),
+          ),
       ),
     ).toBeTruthy();
     expect(screen.queryByText("The billing account is blocked.")).toBeNull();
@@ -222,7 +227,9 @@ describe("sign-in notice after a newer failure that is not about sign-in", () =>
     const toasts = within(
       screen.getByRole("region", { name: "Notifications" }),
     );
-    expect(toasts.getAllByText(UNAVAILABLE)).toHaveLength(1);
+    expect(
+      toasts.getAllByText(exportFailed(page.ids[1]!, UNAVAILABLE)),
+    ).toHaveLength(1);
 
     // A current authentication failure still shows the notice.
     await page.startExports(1);
@@ -237,7 +244,11 @@ describe("sign-in notice after a newer failure that is not about sign-in", () =>
     await page.release(0, ended());
     expect(notice()).toBeNull();
     expect(
-      await screen.findAllByText(PERMISSION_DENIED, {}, WAIT),
+      await screen.findAllByText(
+        exportFailed(page.ids[1]!, PERMISSION_DENIED),
+        {},
+        WAIT,
+      ),
     ).toHaveLength(1);
   });
 

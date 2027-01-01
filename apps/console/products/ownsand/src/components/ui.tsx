@@ -75,12 +75,23 @@ export function PageHeader({
   );
 }
 
+/** The failure text template of one direct action. */
+export interface ActionFailureContext {
+  /** Catalog key with an `{error}` placeholder for the error text. */
+  key: MessageKey;
+  /** Values for the other placeholders in that text. */
+  values?: Readonly<Record<string, string | number>>;
+}
+
 /** The outcome reporters of one direct action. */
 export interface ActionAttempt {
   /** Clears the sign-in notice when no newer attempt has completed. */
   reportSuccess: () => void;
-  /** Shows the sign-in notice or an error toast for a failed action. */
-  reportActionError: (error: unknown) => void;
+  /**
+   * Shows the sign-in notice or an error toast for a failed action. The
+   * optional context identifies the failed action in the toast text.
+   */
+  reportActionError: (error: unknown, context?: ActionFailureContext) => void;
 }
 
 /**
@@ -135,7 +146,7 @@ export function useActionSignInNotice() {
     const attempt = ++attempts.last;
     return {
       reportSuccess: () => settle(visit, attempt),
-      reportActionError(error: unknown) {
+      reportActionError(error: unknown, context?: ActionFailureContext) {
         if (
           error instanceof ConnectError &&
           error.code === Code.Unauthenticated
@@ -152,8 +163,12 @@ export function useActionSignInNotice() {
           attempt,
         );
         const message = errorMessage(error, { t: latestT });
+        const text =
+          context === undefined
+            ? message
+            : latestT(context.key, { ...context.values, error: message });
         if (billingReasonOf(error) !== undefined) {
-          toast.error(message, {
+          toast.error(text, {
             action: {
               label: latestT("common.openBilling"),
               href: ACCOUNTS_URL,
@@ -161,7 +176,7 @@ export function useActionSignInNotice() {
           });
           return;
         }
-        toast.error(message);
+        toast.error(text);
       },
     };
   }

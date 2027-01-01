@@ -484,10 +484,14 @@ export function SnapshotsPage() {
                                         SnapshotExportState.EXPORTED
                                         ? "snapshots.exportAlreadyComplete"
                                         : "snapshots.exportStarted",
+                                      { id: displayId },
                                     ),
                                   );
                                 } catch (error) {
-                                  action.reportActionError(error);
+                                  action.reportActionError(error, {
+                                    key: "snapshots.exportFailed",
+                                    values: { id: displayId },
+                                  });
                                 }
                               }}
                             >

@@ -572,7 +572,9 @@ describe("snapshot write completion", () => {
             await expect(
               screen
                 .getByRole("region", "Notifications")
-                .getByText("Export already complete."),
+                .getByText(
+                  "Export already complete for snapshot 0193a000…00b1.",
+                ),
             ).toBeVisible();
           }
           await app.screenshot(`${action.method}-completed-during-refresh`);
