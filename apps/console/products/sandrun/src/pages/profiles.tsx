@@ -155,6 +155,11 @@ export function ProfilesPage() {
   const filters = useListFilters();
   const workloadFilter =
     filters.readChoice(FilterParam.Kind, KINDS) ?? ALL_WORKLOADS;
+  // Creating from a workload filter starts with that workload, so the new
+  // profile does not land hidden behind the filter.
+  const createWorkloadKind =
+    KINDS.find((kind) => String(kind) === workloadFilter) ??
+    WorkloadKind.GITHUB_JOB;
   const availableProfiles = usableQueryData(list);
   const canManageProfile = (
     profile: RunnerProfile,
@@ -444,6 +449,7 @@ export function ProfilesPage() {
       {editOpen && editing !== undefined ? (
         <ProfileDialog
           profile={editing === "new" ? undefined : editing}
+          defaultWorkloadKind={createWorkloadKind}
           canSubmitProfile={canSubmitProfile}
           onCreated={profileCreated}
           onClose={() => setEditing(undefined)}
@@ -475,11 +481,13 @@ export function ProfilesPage() {
 /** The create and edit dialog of a runner profile. */
 function ProfileDialog({
   profile,
+  defaultWorkloadKind,
   canSubmitProfile,
   onCreated,
   onClose,
 }: {
   profile: RunnerProfile | undefined;
+  defaultWorkloadKind: WorkloadKind;
   canSubmitProfile: (profile: RunnerProfile) => boolean;
   onCreated: (profile: RunnerProfile) => void;
   onClose: () => void;
@@ -490,8 +498,10 @@ function ProfileDialog({
   const queryClient = useQueryClient();
   const initial = useMemo(
     () =>
-      profile === undefined ? emptyProfileForm() : formFromProfile(profile),
-    [profile],
+      profile === undefined
+        ? { ...emptyProfileForm(), workloadKind: defaultWorkloadKind }
+        : formFromProfile(profile),
+    [profile, defaultWorkloadKind],
   );
   const [values, setValues] = useState<ProfileFormValues>(initial);
   const [errors, setErrors] = useState<ProfileErrors>({});
