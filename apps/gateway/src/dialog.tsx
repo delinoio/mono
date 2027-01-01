@@ -645,6 +645,8 @@ export function OperationDialog({
     useState<PendingOperation | null>(null);
   const pending = pendingOperation !== null;
   const confirmation = "result" in view && view.confirmation;
+  // Row-scoped key forms keep the target key ID fixed, so the lifecycle
+  // check and the submitted request always refer to the same key.
   const targetKeyId =
     "action" in view && requiresActivePrimary(view.action)
       ? String(view.initial?.KeyID ?? view.initial?.["Key?"] ?? "")
@@ -981,6 +983,7 @@ export function OperationDialog({
                     (editsModel && modelIdentity.includes(field[0])) ||
                     (view.action === "provider.delete" &&
                       field[0] === "Name") ||
+                    (field[0] === "KeyID" && Boolean(targetKeyId)) ||
                     view.locked?.includes(field[0])
                   }
                   pending={pending}

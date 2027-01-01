@@ -143,3 +143,47 @@ test("an open edit form stops offering key.update when the last version is revok
   await flush();
   expect(calls.filter((call) => call.action === "key.update")).toHaveLength(0);
 });
+
+test.each([
+  {
+    action: "key.rotate",
+    label: "Rotate ci-key (key-1)",
+    heading: "Rotate key",
+  },
+  {
+    action: "key.update",
+    label: "Edit ci-key (key-1)",
+    heading: "Change key limits",
+  },
+])(
+  "the row-scoped $heading form keeps the selected key ID and reports its expiry",
+  async ({ action, label, heading }) => {
+    const calls = await openKeys({
+      "key.list": [
+        keyRow({ ExpiresAt: deadline }),
+        keyRow({ ID: "key-2", Name: "other-key" }),
+      ],
+      [action]: () => Response.json({ code: "internal" }, { status: 500 }),
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByRole("heading", { name: heading })).toBeTruthy();
+    const keyId = dialog.getByLabelText<HTMLInputElement>(/Virtual key ID/);
+    expect(keyId.value).toBe("key-1");
+    expect(keyId.readOnly).toBe(true);
+
+    act(() => rs.advanceTimersByTime(lifetime));
+
+    const alert = dialog.getByRole("alert");
+    expect(alert.textContent).toContain("Expired");
+    expect(alert.textContent).not.toContain("key-2");
+    const submit = dialog.getByRole<HTMLButtonElement>("button", {
+      name: heading,
+    });
+    expect(submit.disabled).toBe(true);
+    fireEvent.submit(submit.closest("form")!);
+    await flush();
+    expect(calls.filter((call) => call.action === action)).toHaveLength(0);
+  },
+);
