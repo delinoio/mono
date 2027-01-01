@@ -3442,19 +3442,28 @@ test("localizes the document title for the active section", async () => {
 });
 
 test("formats the member count for the selected language", async () => {
+  const viewer = {
+    membershipId: "member-0",
+    userId: owner.userId,
+    role: OrganizationRole.MEMBER,
+  };
   const roster = Array.from({ length: 1_001 }, (_, index) =>
     index === 0
-      ? owner
+      ? viewer
       : {
           membershipId: `member-${index}`,
           userId: `user-${index}`,
           role: OrganizationRole.MEMBER,
         },
   );
+  const memberTeam = { ...team, membership: viewer };
   const reads: string[] = [];
   mount(
     "/orgs/studio/settings/members",
     {
+      listOrganizations: () => ({
+        organizations: [personal, memberTeam],
+      }),
       listOrganizationMembers: ({ pageToken }) => {
         reads.push(pageToken);
         const start = Number(pageToken || 0);
@@ -3468,23 +3477,23 @@ test("formats the member count for the selected language", async () => {
     undefined,
     { lang: "de", messages: de },
   );
-  await screen.findByRole("heading", {
-    name: "Organisationsmitglieder (1.001)",
-  });
+  const expectHeading = (expected: string) =>
+    waitFor(() =>
+      expect(document.getElementById("members-list-heading")?.textContent).toBe(
+        expected,
+      ),
+    );
+  await expectHeading("Organisationsmitglieder (1.001)");
   expect(reads).toHaveLength(6);
-  expect(screen.getByText("user-1000")).toBeTruthy();
+  expect(document.querySelectorAll(".console-member-row")).toHaveLength(1_001);
 
   fireEvent.click(screen.getByRole("combobox", { name: de.language }));
   fireEvent.click(await screen.findByRole("option", { name: "English" }));
-  await screen.findByRole("heading", {
-    name: "Organization members (1,001)",
-  });
+  await expectHeading("Organization members (1,001)");
 
   fireEvent.click(screen.getByRole("combobox", { name: messages.language }));
   fireEvent.click(await screen.findByRole("option", { name: "Deutsch" }));
-  await screen.findByRole("heading", {
-    name: "Organisationsmitglieder (1.001)",
-  });
+  await expectHeading("Organisationsmitglieder (1.001)");
 });
 
 test("sets the document title on the invitation and access-denied pages", async () => {
