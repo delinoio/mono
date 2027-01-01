@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -113,16 +114,21 @@ func runFinalOutput(ctx context.Context, serverURL, command string, stdout, stde
 
 // gatedWriteWriter forwards writes until allowed of them returned and then
 // blocks the next write until release is closed. It reports the blocked write
-// and records the returned writes and write attempts.
+// and records the returned writes and write attempts. It reads the bytes of
+// the blocked write only after release, like a write that waits on a full pipe.
 type gatedWriteWriter struct {
 	allowed int
 	blocked chan struct{}
 	release chan struct{}
+	finish  chan struct{}
 	once    sync.Once
+	openOne sync.Once
 
-	mu       sync.Mutex
-	attempts int
-	data     bytes.Buffer
+	mu          sync.Mutex
+	attempts    int
+	blockedLen  int
+	blockedData []byte
+	data        bytes.Buffer
 }
 
 func newGatedWriteWriter(t *testing.T, allowed int) *gatedWriteWriter {
@@ -131,9 +137,14 @@ func newGatedWriteWriter(t *testing.T, allowed int) *gatedWriteWriter {
 		allowed: allowed,
 		blocked: make(chan struct{}),
 		release: make(chan struct{}),
+		finish:  make(chan struct{}),
 	}
-	t.Cleanup(func() { close(g.release) })
+	t.Cleanup(g.open)
 	return g
+}
+
+func (g *gatedWriteWriter) open() {
+	g.openOne.Do(func() { close(g.release) })
 }
 
 func (g *gatedWriteWriter) Write(p []byte) (int, error) {
@@ -145,11 +156,14 @@ func (g *gatedWriteWriter) Write(p []byte) (int, error) {
 		g.mu.Unlock()
 		return n, err
 	}
+	g.blockedLen = len(p)
 	g.mu.Unlock()
 	g.once.Do(func() { close(g.blocked) })
 	<-g.release
-	// The CLI abandoned this write, so its outcome is unknown. Do not read p
-	// here: the caller may reuse the slice before release is closed.
+	g.mu.Lock()
+	g.blockedData = append(g.blockedData[:0], p...)
+	g.mu.Unlock()
+	close(g.finish)
 	return len(p), nil
 }
 
@@ -157,6 +171,27 @@ func (g *gatedWriteWriter) attemptCount() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.attempts
+}
+
+func (g *gatedWriteWriter) blockedRecordLength() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.blockedLen
+}
+
+// openAndRead opens the gate and returns the bytes that the blocked write read
+// after Write returned.
+func (g *gatedWriteWriter) openAndRead(t *testing.T) string {
+	t.Helper()
+	g.open()
+	select {
+	case <-g.finish:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the blocked write did not finish after release")
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return string(g.blockedData)
 }
 
 const (
@@ -297,6 +332,72 @@ func TestAttachEmptyFinalRecordInterruptKeepsRequestedOffsets(t *testing.T) {
 			}
 			if attempts := out.attemptCount(); attempts != 1 {
 				t.Fatalf("stdout write attempts = %d, want 1: no write after the abandoned record", attempts)
+			}
+		})
+	}
+}
+
+// TestFinalJSONAbandonedWriteKeepsRecordBytes proves that the final JSON write
+// path keeps the record bytes after cancelableWriter.Write returns while the
+// gated sink is blocked. With one processor, fmt reuses the printer buffer of
+// the abandoned write for the attach hint and the diagnostic, as it can in
+// normal execution.
+func TestFinalJSONAbandonedWriteKeepsRecordBytes(t *testing.T) { //nolint:paralleltest // Not parallel: GOMAXPROCS sets the process-wide scheduler setting.
+	previous := runtime.GOMAXPROCS(1)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
+	for _, tc := range []struct {
+		name      string
+		streamErr bool
+		wantCode  int
+	}{
+		{"exited", false, ExitOK},
+		{"stream_error", true, ExitDataPath},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			control := startFinalOutputServer(t, &finalOutputServer{
+				stdout: []byte("abc"), stderr: []byte("defg"), sendStarted: true, streamErr: tc.streamErr,
+			})
+			var controlOut, controlErr bytes.Buffer
+			if code := runFinalOutput(t.Context(), control.URL, "attach", &controlOut, &controlErr, 0, 0); code != tc.wantCode {
+				t.Fatalf("control exit = %d, stderr %q, want %d", code, controlErr.String(), tc.wantCode)
+			}
+			lines := strings.Split(strings.TrimSuffix(controlOut.String(), "\n"), "\n")
+			wantRecord := lines[len(lines)-1] + "\n"
+
+			server := startFinalOutputServer(t, &finalOutputServer{
+				stdout: []byte("abc"), stderr: []byte("defg"), sendStarted: true, streamErr: tc.streamErr,
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			out := newGatedWriteWriter(t, 2) // Attach stdout and stderr; the final record is next.
+			var stderr bytes.Buffer
+			done := make(chan int, 1)
+			go func() {
+				done <- runFinalOutput(ctx, server.URL, "attach", out, &stderr, 0, 0)
+			}()
+			select {
+			case <-out.blocked:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the command did not start the gated final record write")
+			}
+			cancel() // The one interrupt.
+			var code int
+			select {
+			case code = <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the command did not exit after one interrupt while the final record was blocked")
+			}
+			if code != ExitInterrupted {
+				t.Fatalf("exit = %d, stderr %q, want %d", code, stderr.String(), ExitInterrupted)
+			}
+			// Reuse fmt's pooled buffers at the record length, like the attach
+			// hint and the interrupt diagnostic format after the abandon.
+			reuse := strings.Repeat("z", out.blockedRecordLength())
+			for range 4 {
+				_ = fmt.Sprintf("%s", reuse)
+			}
+			if got := out.openAndRead(t); got != wantRecord {
+				t.Fatalf("abandoned final record = %q, want the original record %q", got, wantRecord)
 			}
 		})
 	}
