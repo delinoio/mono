@@ -526,6 +526,7 @@
   "aliasForm.removeEmptyEntriesInRoute": "Remove empty entries from Features in route {number}.",
   "aliasForm.routingRulePrefersModelKeep": "Routing rule {name} prefers model {model}. Keep a route with that model.",
   "aliasForm.aliasName": "Alias name",
+  "aliasForm.aliasChangedWhileEditing": "This alias changed after you opened the editor. Close and reopen Edit to review the current settings.",
   "aliasForm.replacesExistingAlias": "An alias named {name} already exists. Binding replaces all of its routes and settings with this form. Select Replace alias to confirm, or change the name.",
   "aliasForm.replaceAlias": "Replace alias",
   "aliasForm.fallback": "{number} · Fallback",

@@ -163,6 +163,35 @@ function wholeNumber(value: string): number | null | undefined {
   return Number.isSafeInteger(number) ? number : undefined;
 }
 
+function sameStoredValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (
+    left === null ||
+    right === null ||
+    typeof left !== "object" ||
+    typeof right !== "object"
+  )
+    return false;
+  if (Array.isArray(left) || Array.isArray(right))
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((value, index) => sameStoredValue(value, right[index]))
+    );
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const keys = Object.keys(leftRecord);
+  return (
+    keys.length === Object.keys(rightRecord).length &&
+    keys.every(
+      (key) =>
+        Object.hasOwn(rightRecord, key) &&
+        sameStoredValue(leftRecord[key], rightRecord[key]),
+    )
+  );
+}
+
 /**
  * The position of each draft in the order the gateway tries the routes. The
  * route chain labels and the list on Aliases use the same order.
@@ -215,7 +244,7 @@ function attemptRanks(drafts: RouteDraft[]): {
 
 export function AliasRouteBuilder({
   initial,
-  existingNames,
+  aliases,
   pending,
   statusFeedback,
   validationField,
@@ -223,8 +252,8 @@ export function AliasRouteBuilder({
   onSubmitParams,
 }: {
   initial?: Record<string, string>;
-  // The names of the aliases that exist. Unknown when the page does not list them.
-  existingNames?: readonly string[];
+  // The aliases the page lists. Unknown when the page does not list them.
+  aliases?: readonly Values[];
   pending: boolean;
   statusFeedback: React.ReactNode;
   validationField?: string;
@@ -244,6 +273,18 @@ export function AliasRouteBuilder({
   // the submission carries every setting that the form does not show.
   const [stored] = useState(() =>
     asRecord(initial?.Alias ? JSON.parse(initial.Alias) : {}),
+  );
+  const existingNames = aliases?.map((alias) => String(alias.Name ?? ""));
+  const refreshedAlias =
+    initial?.Alias && aliases
+      ? aliases.find((alias) => String(alias.Name ?? "") === initial.Name)
+      : undefined;
+  // alias.set replaces the whole alias, so a snapshot that changed in the list
+  // must not replace the newer stored settings.
+  const aliasChanged = Boolean(
+    initial?.Alias &&
+    aliases &&
+    (!refreshedAlias || !sameStoredValue(stored, refreshedAlias)),
   );
   const localOnly = Boolean(stored.LocalOnly);
   const localOnlyHelpId = useId();
@@ -328,7 +369,7 @@ export function AliasRouteBuilder({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || aliasChanged) return;
     setLocalError("");
     const trimmedName = name.trim();
     if (!trimmedName) {
@@ -732,6 +773,11 @@ export function AliasRouteBuilder({
           {t("aliasForm.addFallbackRoute")}
         </button>
       </div>
+      {aliasChanged && (
+        <p className="notice" role="alert">
+          {t("aliasForm.aliasChangedWhileEditing")}
+        </p>
+      )}
       {localError && (
         <p className="notice" role="alert">
           {localError}
@@ -752,7 +798,7 @@ export function AliasRouteBuilder({
         >
           {t("common.cancel")}
         </button>
-        <button className="primary" disabled={pending}>
+        <button className="primary" disabled={pending || aliasChanged}>
           {confirmsReplacement
             ? t("aliasForm.replaceAlias")
             : t("common.bindAlias")}

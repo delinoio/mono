@@ -525,6 +525,7 @@
   "aliasForm.removeEmptyEntriesInRoute": "Elimine las entradas vacías en Funciones de la ruta {number}.",
   "aliasForm.routingRulePrefersModelKeep": "La regla de enrutamiento {name} prefiere el modelo {model}. Mantenga una ruta con ese modelo.",
   "aliasForm.aliasName": "Nombre del alias",
+  "aliasForm.aliasChangedWhileEditing": "Este alias cambió después de abrir el editor. Cierre y vuelva a abrir Editar para revisar la configuración actual antes de guardar.",
   "aliasForm.replacesExistingAlias": "Ya existe un alias llamado {name}. Al vincularlo se sustituyen todas sus rutas y ajustes por este formulario. Seleccione «Sustituir alias» para confirmar o cambie el nombre.",
   "aliasForm.replaceAlias": "Sustituir alias",
   "aliasForm.fallback": "{number} · Respaldo",
