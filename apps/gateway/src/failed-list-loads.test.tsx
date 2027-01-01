@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { Console } from "./console";
 import { source } from "./i18n";
@@ -308,7 +309,17 @@ test("a pending preset search hides earlier matches until the new search settles
   }) as HTMLInputElement;
   fireEvent.change(input, { target: { value: "beta" } });
   searchPresets();
-  expect(screen.getByRole("button", { name: "Searching…" })).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", { name: "Find presets" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  const presetPanel = screen
+    .getByRole("heading", { name: "Provider presets" })
+    .closest("article")!;
+  expect(within(presetPanel).getByRole("status").textContent).toBe(
+    "Searching…",
+  );
   expect(screen.queryByText("Alpha")).toBeNull();
   expect(screen.queryByText("Manual")).toBeNull();
   expect(screen.queryByRole("button", { name: /^Use preset/ })).toBeNull();
