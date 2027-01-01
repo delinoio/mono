@@ -209,6 +209,15 @@ func (v Version) active(now time.Time) bool {
 }
 
 func (s *State) Authenticate(token, runID string, now time.Time) (Access, error) {
+	return s.authenticate(token, runID, now, true)
+}
+
+// CheckToken authenticates a token without recording key use.
+func (s *State) CheckToken(token, runID string, now time.Time) (Access, error) {
+	return s.authenticate(token, runID, now, false)
+}
+
+func (s *State) authenticate(token, runID string, now time.Time, recordUse bool) (Access, error) {
 	if len(token) != 47 || (!strings.HasPrefix(token, "dgv_") && !strings.HasPrefix(token, "dge_")) {
 		return Access{}, ErrDenied
 	}
@@ -227,7 +236,7 @@ func (s *State) Authenticate(token, runID string, now time.Time) (Access, error)
 			if err == nil {
 				a.Holder = v.Holder
 			}
-			if err == nil && now.After(v.LastUsed) {
+			if err == nil && recordUse && now.After(v.LastUsed) {
 				v.LastUsed = now
 			}
 			return a, err
