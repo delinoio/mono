@@ -5,6 +5,7 @@ import {
   asRecord,
   BadgeTone,
   formatCompactTokens,
+  formatMicroUSD,
   formatPerMillionUSD,
 } from "../format";
 import { attemptOrder, candidateWeight } from "../alias-route-order";
@@ -29,6 +30,113 @@ import type { PageContext } from "./types";
 function strategyLabel(row: Values): string {
   if (row.LocalOnly) return t("aliases.localOnly");
   return row.Strategy ? String(row.Strategy) : t("aliases.priorityFailover");
+}
+
+/** The displayed identity of one route candidate in a routing plan. */
+function candidateLabel(route: Values): string {
+  const target = String(route.Provider || route.Pool || "");
+  return `${target} / ${String(route.Model ?? "")}`;
+}
+
+/** Whether a simulator reply carries a routing plan. */
+function isRouteDecision(data: unknown): data is Values {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  const record = data as Values;
+  return (
+    Array.isArray(record.Routes) ||
+    typeof record.Selected === "number" ||
+    typeof record.Denial === "string"
+  );
+}
+
+/**
+ * A simulated routing decision. The status comes first so a refused request and
+ * its reason appear before the candidate routes, and the detailed plan stays
+ * available in Raw JSON below.
+ */
+function RouteDecision({ data }: { data: Values }) {
+  const routes = asArray<Values>(data.Routes);
+  const quotes = asArray<Values>(data.Quotes);
+  const denial = typeof data.Denial === "string" ? data.Denial.trim() : "";
+  const selected =
+    typeof data.Selected === "number" && Number.isInteger(data.Selected)
+      ? data.Selected
+      : -1;
+  const accepted = denial === "" && selected >= 0 && selected < routes.length;
+  const waiting = !accepted && denial === "waiting for capacity";
+  const selectedRoute = accepted ? routes[selected] : undefined;
+  return (
+    <div className="section-stack">
+      {accepted ? (
+        <div className="notice notice-info">
+          <div className="row">
+            <strong>{t("aliases.routeSelectedForExecution")}</strong>
+            {selectedRoute && (
+              <span className="mono">{candidateLabel(selectedRoute)}</span>
+            )}
+          </div>
+        </div>
+      ) : denial ? (
+        <div className={waiting ? "notice notice-warning" : "notice"}>
+          <div className="cell-stack">
+            <strong>
+              {t(
+                waiting ? "aliases.requestWouldWait" : "aliases.requestRefused",
+              )}
+            </strong>
+            <span>{t("aliases.denialReason", { reason: denial })}</span>
+          </div>
+        </div>
+      ) : (
+        <div className="notice notice-warning">
+          <strong>{t("aliases.noRouteSelected")}</strong>
+        </div>
+      )}
+      {routes.length > 0 && (
+        <div className="section-stack">
+          <h3>{t("aliases.candidateRoutes")}</h3>
+          <div
+            className="inset-list"
+            role="list"
+            aria-label={t("aliases.candidateRoutes")}
+          >
+            {routes.map((route, index) => {
+              const quote = quotes[index];
+              const unknown =
+                quote?.Known === false || Boolean(route.UnknownCost);
+              const cost = unknown
+                ? t("overview.unknown")
+                : formatMicroUSD(quote?.Expected ?? route.Cost);
+              const meta = [
+                route.Key
+                  ? t("aliases.key", { key: String(route.Key) })
+                  : route.Pool
+                    ? t("aliases.accountPool")
+                    : null,
+                t("aliases.estimatedCost", { cost }),
+              ].filter(Boolean);
+              const chosen = accepted && index === selected;
+              return (
+                <div className="inset-row" role="listitem" key={index}>
+                  <div className="cell-stack">
+                    <span className="cell-strong cell-mono">
+                      {candidateLabel(route)}
+                    </span>
+                    <span className="caption">{meta.join(" · ")}</span>
+                  </div>
+                  <Badge tone={chosen ? BadgeTone.Success : BadgeTone.Neutral}>
+                    {chosen
+                      ? t("aliases.selectedForExecution")
+                      : t("aliases.candidateRoute")}
+                  </Badge>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /* ==========================================================================
@@ -502,11 +610,15 @@ export function AliasesPage({
                   description={t("aliases.waitingForTheResult")}
                 />
               ) : simResult ? (
-                <ResultContent
-                  method={simResult.method}
-                  data={simResult.data}
-                  oneTime={false}
-                />
+                isRouteDecision(simResult.data) ? (
+                  <RouteDecision data={simResult.data} />
+                ) : (
+                  <ResultContent
+                    method={simResult.method}
+                    data={simResult.data}
+                    oneTime={false}
+                  />
+                )
               ) : (
                 <EmptyState
                   title={t("aliases.readyToSimulate")}
