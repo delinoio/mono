@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   act,
   cleanup,
@@ -8,16 +15,24 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { clone } from "@bufbuild/protobuf";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import type { Transport } from "@connectrpc/connect";
-import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+import {
+  focusManager,
+  type InfiniteData,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { DeviceState } from "@delino/ownsand-protos/v1/common_pb";
 import {
+  type Device,
+  DeviceSchema,
   DeviceService,
   type ListDevicesResponse,
 } from "@delino/ownsand-protos/v1/device_pb";
 import type { CreateSandboxRequest } from "@delino/ownsand-protos/v1/sandbox_pb";
+import { createQueryClient } from "./api.ts";
 import { deviceOptionLabel, errorMessage } from "./format.ts";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
 import {
@@ -25,6 +40,7 @@ import {
   holdingTransport,
   DEFAULT_WAIT_MS,
   TEST_SETUP_MS,
+  onFixtureTeardown,
   renderConsole,
   settle,
 } from "./test-support.tsx";
@@ -36,6 +52,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  focusManager.setFocused(undefined);
+  rs.useRealTimers();
 });
 
 describe("device option label", () => {
@@ -480,6 +498,283 @@ describe("create sandbox device select", () => {
       expect(fixture.requests[0]?.placement?.deviceId).toBe(MOCK_IDS.buildBox);
     },
     DEVICE_OPTION_WAIT_MS + 4 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+
+  test(
+    "keeps a selected device through a partial refresh and transient continuation error",
+    async () => {
+      const startMs = Date.UTC(2027, 0, 1);
+      rs.useFakeTimers({ toFake: ["Date"] });
+      rs.setSystemTime(startMs);
+
+      const mock = createMockTransport({
+        devicePlacement: {
+          [MOCK_IDS.studioMac]: { state: DeviceState.ONLINE },
+        },
+      });
+      const continuationToken = "after-host-1";
+      const seenTokens: string[] = [];
+      const requests: CreateSandboxRequest[] = [];
+      let partial = false;
+      let phase: "hold" | "fail" | "recover" = "hold";
+      let release: (() => void) | undefined;
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...rest) {
+          if (method.name === "CreateSandbox") {
+            requests.push(rest[3] as CreateSandboxRequest);
+            return mock.unary(method, ...rest);
+          }
+          if (method.name !== "ListDevices") {
+            return mock.unary(method, ...rest);
+          }
+          const input = rest[3] as { pageSize: number; pageToken: string };
+          seenTokens.push(input.pageToken);
+          if (input.pageToken !== "") {
+            if (phase === "hold") {
+              // Workaround: the console tsconfig lib lacks Promise.withResolvers.
+              // Remove this wrapper when the lib target includes ES2024.
+              await new Promise<void>((resolve) => {
+                release = resolve;
+              });
+              release = undefined;
+            }
+            if (phase === "fail") {
+              throw new ConnectError("inventory failed", Code.Internal);
+            }
+            const response = await mock.unary(
+              method,
+              rest[0],
+              rest[1],
+              rest[2],
+              { ...input, pageToken: "" } as never,
+              rest[4],
+            );
+            const message = response.message as ListDevicesResponse;
+            return {
+              ...response,
+              message: {
+                ...response.message,
+                devices: message.devices.filter(
+                  (device) => device.deviceId === MOCK_IDS.studioMac,
+                ),
+                nextPageToken: "",
+              } as typeof response.message,
+            };
+          }
+          const response = await mock.unary(method, ...rest);
+          if (!partial) return response;
+          const message = response.message as ListDevicesResponse;
+          return {
+            ...response,
+            message: {
+              ...response.message,
+              devices: message.devices.filter(
+                (device) => device.deviceId === MOCK_IDS.buildBox,
+              ),
+              nextPageToken: continuationToken,
+            } as typeof response.message,
+          };
+        },
+      };
+      onFixtureTeardown(() => {
+        phase = "fail";
+        release?.();
+      });
+
+      const dialog = await openForm(transport, createQueryClient());
+      await chooseDevice(dialog, "studio-mac (Online)");
+      const form = within(dialog);
+      const label = form.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "Labels",
+      });
+      await act(async () => {
+        fireEvent.input(label, { target: { value: "team=qa" } });
+      });
+      const device = form.getByRole("combobox", { name: "Device" });
+      expect(device.textContent).toContain("studio-mac (Online)");
+
+      // The tab return refetches the stale inventory. The first page now lists
+      // only build-box-1 and names another page that stays pending.
+      partial = true;
+      rs.setSystemTime(startMs + 11_000);
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await waitFor(
+        () => expect(seenTokens).toEqual(["", "", continuationToken]),
+        { timeout: DEFAULT_WAIT_MS },
+      );
+      await waitFor(
+        () => expect(form.getByText("Loading more devices")).toBeTruthy(),
+        { timeout: DEFAULT_WAIT_MS },
+      );
+      expect(device.textContent).toContain("studio-mac (Online)");
+      expect(device.getAttribute("aria-invalid")).not.toBe("true");
+      expect(form.queryByText(unavailable)).toBeNull();
+      const createButton = form.getByRole<HTMLButtonElement>("button", {
+        name: "Create",
+      });
+      expect(createButton.disabled).toBe(false);
+
+      // The continuation fails with a transient error and keeps the selection.
+      phase = "fail";
+      await act(async () => {
+        release?.();
+      });
+      await waitFor(
+        () =>
+          expect(
+            form.getByText("Some devices are not shown yet."),
+          ).toBeTruthy(),
+        { timeout: DEFAULT_WAIT_MS },
+      );
+      expect(device.textContent).toContain("studio-mac (Online)");
+      expect(device.getAttribute("aria-invalid")).not.toBe("true");
+      expect(form.queryByText(unavailable)).toBeNull();
+      expect(createButton.disabled).toBe(false);
+
+      // Retrying the page restores studio-mac and keeps the draft label.
+      phase = "recover";
+      await act(async () => {
+        fireEvent.click(form.getByRole("button", { name: "Try again" }));
+      });
+      await waitFor(
+        () =>
+          expect(
+            form.queryByText("Some devices are not shown yet."),
+          ).toBeNull(),
+        { timeout: DEFAULT_WAIT_MS },
+      );
+      expect(device.textContent).toContain("studio-mac (Online)");
+      await create(dialog);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.placement?.deviceId).toBe(MOCK_IDS.studioMac);
+      expect(requests[0]?.labels).toEqual({ team: "qa" });
+    },
+    DEVICE_OPTION_WAIT_MS + 8 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+
+  test(
+    "disambiguates a retained device against a refreshed same-named device",
+    async () => {
+      const startMs = Date.UTC(2027, 0, 1);
+      rs.useFakeTimers({ toFake: ["Date"] });
+      rs.setSystemTime(startMs);
+
+      const mock = createMockTransport({
+        devicePlacement: {
+          [MOCK_IDS.studioMac]: { state: DeviceState.ONLINE },
+        },
+      });
+      const rename = (device: Device): Device => {
+        const copy = clone(DeviceSchema, device);
+        copy.name = "shared-host";
+        return copy;
+      };
+      const continuationToken = "after-first-page";
+      const seenTokens: string[] = [];
+      const requests: CreateSandboxRequest[] = [];
+      let partial = false;
+      let phase: "hold" | "fail" = "hold";
+      let release: (() => void) | undefined;
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...rest) {
+          if (method.name === "CreateSandbox") {
+            requests.push(rest[3] as CreateSandboxRequest);
+            return mock.unary(method, ...rest);
+          }
+          if (method.name !== "ListDevices") {
+            return mock.unary(method, ...rest);
+          }
+          const input = rest[3] as { pageSize: number; pageToken: string };
+          seenTokens.push(input.pageToken);
+          if (input.pageToken !== "") {
+            if (phase === "hold") {
+              // Workaround: the console tsconfig lib lacks Promise.withResolvers.
+              // Remove this wrapper when the lib target includes ES2024.
+              await new Promise<void>((resolve) => {
+                release = resolve;
+              });
+              release = undefined;
+            }
+            throw new ConnectError("inventory failed", Code.Internal);
+          }
+          const response = await mock.unary(method, ...rest);
+          const message = response.message as ListDevicesResponse;
+          const listed = partial ? MOCK_IDS.studioMac : MOCK_IDS.buildBox;
+          return {
+            ...response,
+            message: {
+              ...response.message,
+              devices: message.devices
+                .filter((device) => device.deviceId === listed)
+                .map(rename),
+              nextPageToken: partial ? continuationToken : "",
+            } as typeof response.message,
+          };
+        },
+      };
+      onFixtureTeardown(() => {
+        phase = "fail";
+        release?.();
+      });
+
+      const dialog = await openForm(transport, createQueryClient());
+      await chooseDevice(dialog, "shared-host (Online)");
+      const form = within(dialog);
+      const picker = form.getByRole("combobox", { name: "Device" });
+      expect(picker.textContent).toContain("shared-host (Online)");
+
+      // A stale tab return lists only the other same-named online device.
+      partial = true;
+      rs.setSystemTime(startMs + 11_000);
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await waitFor(
+        () => expect(seenTokens).toEqual(["", "", continuationToken]),
+        { timeout: DEFAULT_WAIT_MS },
+      );
+      await waitFor(
+        () => expect(form.getByText("Loading more devices")).toBeTruthy(),
+        { timeout: DEFAULT_WAIT_MS },
+      );
+      const retainedLabel = `shared-host (Online) (${MOCK_IDS.buildBox})`;
+      const refreshedLabel = `shared-host (Online) (${MOCK_IDS.studioMac})`;
+      expect(picker.textContent).toContain(retainedLabel);
+      expect(
+        form.getByText(`${MOCK_IDS.buildBox.slice(-8)} · Online`),
+      ).toBeTruthy();
+
+      await act(async () => {
+        fireEvent.click(picker);
+      });
+      const options = await screen.findAllByRole(
+        "option",
+        {},
+        { timeout: DEFAULT_WAIT_MS },
+      );
+      expect(options.map((option) => option.textContent)).toEqual([
+        "Any device that fits",
+        refreshedLabel,
+        retainedLabel,
+      ]);
+
+      await act(async () => {
+        fireEvent.click(
+          options.find((option) => option.textContent === refreshedLabel)!,
+        );
+      });
+      expect(picker.textContent).toContain("shared-host (Online)");
+      await create(dialog);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.placement?.deviceId).toBe(MOCK_IDS.studioMac);
+    },
+    DEVICE_OPTION_WAIT_MS + 8 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
   );
 
   test(
