@@ -173,13 +173,15 @@ const listedDevSessionReads = new WeakMap<object, Map<string, number>>();
 
 const trackedDevSessionQueryClients = new WeakSet<QueryClient>();
 const devSessionListQueries = new WeakSet<object>();
+const pendingDevSessionReads = new WeakMap<object, Map<string, number>>();
 
 /**
  * Records row read times when a tracked Dev Sessions query publishes fetched
- * pages. A multi-page refetch can cancel before publication, and only the rows
- * in the published data count as read. A continuation fetch keeps the read
- * times of the retained pages and advances only the newly fetched page. A
- * manual cache write does not change the row read times.
+ * pages. Each page records its own observation time before publication, so a
+ * multi-page refetch keeps the observation time of every fetched page, an
+ * earlier page cannot take the publication time of a later page, and a canceled
+ * refetch commits nothing. A continuation fetch preserves the read times of
+ * retained pages. A manual cache write does not change the row read times.
  */
 function trackDevSessionListQuery(
   queryClient: QueryClient,
@@ -189,38 +191,33 @@ function trackDevSessionListQuery(
   if (trackedDevSessionQueryClients.has(queryClient)) return;
   trackedDevSessionQueryClients.add(queryClient);
   queryClient.getQueryCache().subscribe((event) => {
-    if (
-      event.type !== "updated" ||
-      event.action.type !== "success" ||
-      event.action.manual === true ||
-      !devSessionListQueries.has(event.query)
-    ) {
+    if (event.type !== "updated" || !devSessionListQueries.has(event.query)) {
+      return;
+    }
+    if (event.action.type === "fetch") {
+      pendingDevSessionReads.delete(event.query);
+      return;
+    }
+    if (event.action.type !== "success" || event.action.manual === true) {
       return;
     }
     const data = event.query.state.data as
       InfiniteData<ListDevSessionsResponse> | undefined;
     if (data === undefined || !Array.isArray(data.pages)) return;
-    const direction = event.query.state.fetchMeta?.fetchMore?.direction;
+    const pending = pendingDevSessionReads.get(event.query);
     const previous = listedDevSessionReads.get(event.query);
     const rowReads = new Map<string, number>();
-    for (const [index, page] of data.pages.entries()) {
-      const fetched =
-        direction === "forward"
-          ? index === data.pages.length - 1
-          : direction === "backward"
-            ? index === 0
-            : true;
+    for (const page of data.pages) {
       for (const session of page.devSessions) {
-        if (fetched) {
-          rowReads.set(session.devSessionId, event.query.state.dataUpdatedAt);
-          continue;
-        }
-        const readAt = previous?.get(session.devSessionId);
+        const readAt =
+          pending?.get(session.devSessionId) ??
+          previous?.get(session.devSessionId);
         if (readAt !== undefined) {
           rowReads.set(session.devSessionId, readAt);
         }
       }
     }
+    pendingDevSessionReads.delete(event.query);
     listedDevSessionReads.set(event.query, rowReads);
   });
 }
@@ -473,7 +470,19 @@ export function syncListedDevSessions(
       endedAt: endedSession.endedAt ?? session.endedAt,
     });
   }
-  return changed ? { ...page, devSessions } : page;
+  const result = changed ? { ...page, devSessions } : page;
+  if (sourceQuery !== undefined) {
+    const readAt = Date.now();
+    let pending = pendingDevSessionReads.get(sourceQuery);
+    if (pending === undefined) {
+      pending = new Map();
+      pendingDevSessionReads.set(sourceQuery, pending);
+    }
+    for (const session of result.devSessions) {
+      pending.set(session.devSessionId, readAt);
+    }
+  }
+  return result;
 }
 
 /**

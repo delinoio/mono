@@ -656,6 +656,100 @@ describe("dev session cache after a pause or resume response", () => {
       rs.useRealTimers();
     }
   });
+
+  test("keeps each page observation time when a multi-page refetch spans an action", async () => {
+    rs.useFakeTimers({ toFake: ["Date"] });
+    try {
+      rs.setSystemTime(1_000);
+      const queryClient = new QueryClient();
+      const everyone = seed(
+        queryClient,
+        ORG,
+        { includeEnded: false },
+        page(session("a", RequestState.PAUSED)),
+        page(session("c")),
+      );
+      const mine = seed(
+        queryClient,
+        ORG,
+        { includeEnded: false, ownedByCaller: true },
+        page(session("a", RequestState.PAUSED)),
+      );
+      await recordPagesRead(queryClient, everyone, [
+        [session("a", RequestState.PAUSED)],
+        [session("c")],
+      ]);
+      await recordRead(queryClient, mine, session("a", RequestState.PAUSED));
+
+      rs.setSystemTime(2_000);
+      let releaseSecondPage!: () => void;
+      const secondPageGate = new Promise<void>((resolve) => {
+        releaseSecondPage = resolve;
+      });
+      let signalSecondPage!: () => void;
+      const secondPageStarted = new Promise<void>((resolve) => {
+        signalSecondPage = resolve;
+      });
+      const refetch = queryClient
+        .fetchInfiniteQuery({
+          queryKey: everyone,
+          queryFn: async (context) => {
+            if (context.pageParam === "") {
+              return syncListedDevSessions(
+                queryClient,
+                transport,
+                ORG,
+                context.queryKey,
+                page(session("a", RequestState.RUNNING)),
+              );
+            }
+            signalSecondPage();
+            await secondPageGate;
+            return syncListedDevSessions(
+              queryClient,
+              transport,
+              ORG,
+              context.queryKey,
+              page(session("c")),
+            );
+          },
+          initialPageParam: "",
+          getNextPageParam: (
+            _last: ListDevSessionsResponse,
+            _all: ListDevSessionsResponse[],
+            lastParam: unknown,
+          ) => (lastParam === "" ? "2" : undefined),
+          staleTime: 0,
+          retry: false,
+        })
+        .catch(() => undefined);
+
+      await secondPageStarted;
+      rs.setSystemTime(3_000);
+      const actionStartedAt = Date.now();
+      rs.setSystemTime(4_000);
+      releaseSecondPage();
+      await refetch;
+
+      await updateCachedDevSession(
+        queryClient,
+        transport,
+        ORG,
+        session("a", RequestState.RESUME_QUEUED),
+        actionStartedAt,
+      );
+
+      expect(read(queryClient, everyone)).toEqual([
+        ["a", RequestState.RESUME_QUEUED, RequestEndReason.UNSPECIFIED],
+        ["c", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+      ]);
+      expect(read(queryClient, mine)).toEqual([
+        ["a", RequestState.RESUME_QUEUED, RequestEndReason.UNSPECIFIED],
+      ]);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
 });
 
 describe("dev session cache from list reads", () => {
