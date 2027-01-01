@@ -439,6 +439,24 @@ h2[tabindex="-1"]:focus {
   overflow: hidden;
 }
 
+/* Forced colors replace both bar backgrounds with system colors, so the bar
+   disappears into the surface. Outline the track and draw the fill with
+   Highlight, including the warning and danger tones. */
+@media (forced-colors: active) {
+  .meter-bar-track,
+  .cell-meter-track {
+    background: Canvas;
+    border: 1px solid CanvasText;
+  }
+
+  .meter-bar-fill,
+  .meter-bar-fill[data-tone="warning"],
+  .meter-bar-fill[data-tone="danger"] {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}
+
 /* Two-column detail spec cards */
 .detail-cards-grid {
   display: grid;
