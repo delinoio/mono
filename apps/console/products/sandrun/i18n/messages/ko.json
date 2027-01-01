@@ -629,6 +629,7 @@
   "devSessions.quickStart.profileHint": "{placeholder} 자리에 개발 세션 프로필을 넣거나({link}) {command}로 프로필 목록을 확인하세요.",
   "apiKeys.empty.activeLoadedTitle": "지금까지 불러온 키 중에는 활성 키가 없습니다",
   "apiKeys.empty.activeLoadedDescription": "아직 불러오지 않은 API 키가 있습니다. 아래의 ‘더 보기’로 더 불러오거나 위에서 새 키를 만드세요.",
+  "apiKeys.empty.activeLoadedFailedDescription": "아직 불러오지 않은 API 키가 있습니다. 아래에서 다음 페이지를 불러오거나 위에서 새 키를 만드세요.",
   "devSessions.quickStart.profilesLink": "러너 프로필 보기",
   "browser.open": "외부 브라우저로 열기",
   "browser.continue": "여기서 계속하기",

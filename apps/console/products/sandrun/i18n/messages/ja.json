@@ -629,6 +629,7 @@
   "devSessions.quickStart.profileHint": "{placeholder} を開発セッションプロファイルに置き換えるか（{link}）、{command} でプロファイル一覧を確認してください。",
   "apiKeys.empty.activeLoadedTitle": "これまでに読み込んだキーに有効なキーはありません",
   "apiKeys.empty.activeLoadedDescription": "API キーはほかにもあります。下の「もっと表示」で残りのキーを読み込むか、上から新しいキーを作成してください。",
+  "apiKeys.empty.activeLoadedFailedDescription": "API キーはほかにもあります。下から次のページを読み込むか、上から新しいキーを作成してください。",
   "devSessions.quickStart.profilesLink": "ランナープロファイルを見る",
   "browser.open": "ブラウザで開く",
   "browser.continue": "ここで続ける",

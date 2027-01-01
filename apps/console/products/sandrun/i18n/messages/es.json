@@ -629,6 +629,7 @@
   "devSessions.quickStart.profileHint": "Reemplace {placeholder} por un perfil de sesión de desarrollo ({link}) o consulte la lista de perfiles con {command}.",
   "apiKeys.empty.activeLoadedTitle": "No hay claves activas entre las cargadas hasta ahora",
   "apiKeys.empty.activeLoadedDescription": "Hay más claves de API. Use Mostrar más, abajo, para cargarlas, o cree una nueva clave arriba.",
+  "apiKeys.empty.activeLoadedFailedDescription": "Hay más claves de API. Cargue la página siguiente, abajo, para verlas, o cree una nueva clave arriba.",
   "devSessions.quickStart.profilesLink": "Ver perfiles de ejecutor",
   "browser.open": "Abrir en el navegador",
   "browser.continue": "Continuar aquí",

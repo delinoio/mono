@@ -629,6 +629,7 @@
   "devSessions.quickStart.profileHint": "Remplacez {placeholder} par un profil de session de développement ({link}) ou affichez la liste des profils avec {command}.",
   "apiKeys.empty.activeLoadedTitle": "Aucune clé active parmi celles chargées jusqu’ici",
   "apiKeys.empty.activeLoadedDescription": "D’autres clés API sont disponibles. Utilisez Afficher plus ci-dessous pour les charger ou créez une nouvelle clé ci-dessus.",
+  "apiKeys.empty.activeLoadedFailedDescription": "D’autres clés API sont disponibles. Chargez la page suivante ci-dessous pour les voir ou créez une nouvelle clé ci-dessus.",
   "devSessions.quickStart.profilesLink": "Voir les profils d’exécuteur",
   "browser.open": "Ouvrir dans le navigateur",
   "browser.continue": "Continuer ici",
