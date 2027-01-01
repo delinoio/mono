@@ -98,7 +98,7 @@ func start(t *testing.T, level Level, answer *mcp.ElicitResult, protocol string,
 	f.g.set("pool.list", []object{})
 	f.g.set("catalog.search", []object{{"ID": "svc", "Name": "Service", "BaseURL": "https://p.example", "RequiresKey": true, "KeyURL": "https://p.example/keys"}, {"ID": "openrouter", "Name": "OpenRouter", "BaseURL": "https://openrouter.ai/api", "RequiresKey": true}})
 	f.g.set("provider.list", []object{{"Name": "p", "BaseURL": "https://p.example"}})
-	f.g.set("config.get", object{"Policy": object{}})
+	f.g.set("config.get", object{"Policy": object{}, "Aliases": object{"coding": object{"Routes": []object{{"Pool": "plans", "Model": "m"}}}}, "Pools": object{"plans": object{"Members": []object{{"Key": "go-1"}}}}})
 	f.g.set("monitor.get", object{"Config": object{"Rules": []object{}}})
 	cfg := Config{
 		Caller: f.g, Level: level, Version: "test", Logger: slog.New(slog.NewTextHandler(f.log, nil)),
@@ -244,11 +244,11 @@ func TestApprovalByDialog(t *testing.T) {
 	// The state changes while the person reads the question.
 	var f *fixture
 	f = start(t, Manage, yes, "", nil)
-	f.g.answers["alias.list"] = func(object) (any, error) {
+	f.g.answers["config.get"] = func(object) (any, error) {
 		if len(f.asked) > 0 {
-			return []object{}, nil
+			return object{}, nil
 		}
-		return []object{{"Name": "coding", "Routes": []object{{"Key": "go-1"}}}}, nil
+		return object{"Aliases": object{"coding": object{"Routes": []object{{"Key": "go-1"}}}}}, nil
 	}
 	var g gate
 	f.decode("remove_account", object{"name": "go-1"}, &g)
@@ -284,7 +284,7 @@ func TestApprovalByConfirmation(t *testing.T) {
 	}
 	preview(object{"name": "go-1", "confirmation": policy()})
 	c := preview(object{"name": "go-1"}).Confirmation
-	f.g.set("alias.list", []object{})
+	f.g.set("config.get", object{"Policy": object{}})
 	preview(object{"name": "go-1", "confirmation": c})
 	c = preview(object{"name": "go-1"}).Confirmation
 	f.elapsed = approvalTimeout
@@ -300,104 +300,144 @@ func TestApprovalByConfirmation(t *testing.T) {
 	}
 }
 
+// settingsWith is a config.get result with the routes of each alias.
+func settingsWith(defaultAlias string, aliases map[string][]object) object {
+	named := object{}
+	for name, routes := range aliases {
+		named[name] = object{"Routes": routes}
+	}
+	return object{"DefaultAlias": defaultAlias, "Aliases": named, "Pools": object{"plans": object{"Members": []object{{"Key": "go-1"}}}}}
+}
+
+func directRoutes(keys ...string) []object {
+	routes := []object{}
+	for _, key := range keys {
+		routes = append(routes, object{"Key": key, "Model": "m"})
+	}
+	return routes
+}
+
+// removal asks for the preview of go-1 and fails if the account is removed.
+func removal(t *testing.T, f *fixture, confirmation string) gate {
+	t.Helper()
+	var g gate
+	f.decode("remove_account", object{"name": "go-1", "confirmation": confirmation}, &g)
+	if g.Status == statusDone || g.Preview == nil || len(f.g.called("credential.revoke")) != 0 {
+		t.Fatalf("%+v", g)
+	}
+	return g
+}
+
+func shown(t *testing.T, g gate, want ...string) {
+	t.Helper()
+	text := g.Preview.text()
+	for _, w := range want {
+		if !strings.Contains(text, w) {
+			t.Errorf("no %q in %q", w, text)
+		}
+	}
+}
+
+func unavailable(object) (any, error) { return nil, &connect.Problem{Code: "unavailable"} }
+
+const (
+	deletedAliases = "Aliases that are deleted, so requests for them fail: "
+	keptAliases    = "serve only while another route or pool account can: "
+)
+
 func TestRemoveAccountNamesAliasEffects(t *testing.T) {
 	t.Parallel()
-	const (
-		deleted  = "Aliases that are deleted, so requests for them fail: "
-		kept     = "serve only while another route or pool account can: "
-		byDef    = `The default alias "coding" is cleared`
-		byShadow = `The shadow alias "coding" is cleared`
-	)
-	direct := func(keys ...string) []object {
-		routes := []object{}
-		for _, key := range keys {
-			routes = append(routes, object{"Key": key, "Model": "m"})
-		}
-		return routes
-	}
-	aliases := func(coding []object) []object {
-		return []object{{"Name": "coding", "Routes": coding}, {"Name": "team", "Routes": []object{{"Pool": "plans", "Model": "m"}}}, {"Name": "unrelated", "Routes": direct("go-2")}}
+	settings := func(defaultAlias string, coding []object) object {
+		return settingsWith(defaultAlias, map[string][]object{"coding": coding, "team": {{"Pool": "plans", "Model": "m"}}, "unrelated": directRoutes("go-2")})
 	}
 	f := start(t, Manage, nil, "", nil)
 	f.g.set("credential.revoke", true)
-	f.g.set("alias.list", aliases(direct("go-1")))
-	f.g.set("config.get", object{"DefaultAlias": "coding", "ShadowAlias": "coding"})
-	remove := func(confirmation string) gate {
-		t.Helper()
-		var g gate
-		f.decode("remove_account", object{"name": "go-1", "confirmation": confirmation}, &g)
-		if g.Status == statusDone || g.Preview == nil || len(f.g.called("credential.revoke")) != 0 {
-			t.Fatalf("%+v", g)
-		}
-		return g
-	}
-	shown := func(g gate, want ...string) {
-		t.Helper()
-		text := g.Preview.text()
-		for _, w := range want {
-			if !strings.Contains(text, w) {
-				t.Errorf("no %q in %q", w, text)
-			}
-		}
-		if strings.Contains(text, "unrelated") {
-			t.Errorf("an unrelated alias in %q", text)
-		}
-	}
+	first := settings("coding", directRoutes("go-1"))
+	first["ShadowAlias"] = "coding"
+	f.g.set("config.get", first)
 
-	g := remove("")
-	shown(g, deleted+`"coding"`+"\n", byDef, byShadow, kept+`"team"`)
+	g := removal(t, f, "")
+	shown(t, g, deletedAliases+`"coding"`+"\n", `The default alias "coding" is cleared`, `The shadow alias "coding" is cleared`, keptAliases+`"team"`, `Pools: "plans"`)
+	if strings.Contains(g.Preview.text(), "unrelated") {
+		t.Errorf("an unrelated alias in %q", g.Preview.text())
+	}
 
 	// Another default alias changes what the person decided about.
-	f.g.set("config.get", object{"DefaultAlias": "team"})
-	g = remove(g.Confirmation)
+	f.g.set("config.get", settings("team", directRoutes("go-1")))
+	g = removal(t, f, g.Confirmation)
 	if g.Status != statusChanged || strings.Contains(g.Preview.text(), "is cleared") {
 		t.Fatalf("%+v", g.Preview)
 	}
 
 	// A second route keeps the alias.
-	f.g.set("alias.list", aliases(direct("go-1", "go-2")))
-	g = remove(g.Confirmation)
-	shown(g, kept+`"coding", "team"`)
-	if g.Status != statusChanged || strings.Contains(g.Preview.text(), deleted) {
+	f.g.set("config.get", settings("team", directRoutes("go-1", "go-2")))
+	g = removal(t, f, g.Confirmation)
+	shown(t, g, keptAliases+`"coding", "team"`)
+	if g.Status != statusChanged || strings.Contains(g.Preview.text(), deletedAliases) {
 		t.Fatalf("%+v", g.Preview)
 	}
 
 	// Two direct routes to the same account do not.
-	f.g.set("alias.list", aliases(direct("go-1", "go-1")))
-	shown(remove(""), deleted+`"coding"`+"\n")
-
-	// The preview says what it cannot read.
-	delete(f.g.answers, "config.get")
-	g = remove("")
-	shown(g, deleted+`"coding"`+"\n", "You cannot read the settings")
-	delete(f.g.answers, "alias.list")
-	g = remove(g.Confirmation)
-	shown(g, "You cannot list the aliases")
-	if g.Status != statusChanged {
-		t.Fatalf("%+v", g)
-	}
+	f.g.set("config.get", settings("team", directRoutes("go-1", "go-1")))
+	shown(t, removal(t, f, ""), deletedAliases+`"coding"`+"\n")
 
 	// Without an alias there is no alias line.
-	f.g.set("alias.list", []object{})
-	if text := remove("").Preview.text(); strings.Contains(strings.ToLower(text), "alias") {
+	f.g.set("config.get", object{})
+	if text := removal(t, f, "").Preview.text(); strings.Contains(strings.ToLower(text), "alias") {
 		t.Errorf("%q", text)
+	}
+}
+
+// A change can land between two reads. The facts must come from one of them.
+func TestRemoveAccountReadsOneSnapshot(t *testing.T) {
+	t.Parallel()
+	both := map[string][]object{"coding": directRoutes("go-1", "go-2")}
+	f := start(t, Manage, nil, "", nil)
+	f.g.set("credential.revoke", true)
+	// The list stays as it was before the second route of the alias went away.
+	f.g.set("alias.list", []object{{"Name": "coding", "Routes": directRoutes("go-1", "go-2")}})
+	f.g.set("config.get", settingsWith("coding", both))
+	g := removal(t, f, "")
+	shown(t, g, keptAliases+`"coding"`)
+
+	f.g.set("config.get", settingsWith("coding", map[string][]object{"coding": directRoutes("go-1")}))
+	g = removal(t, f, g.Confirmation)
+	shown(t, g, deletedAliases+`"coding"`, `The default alias "coding" is cleared`)
+	if g.Status != statusChanged {
+		t.Fatalf("%+v", g)
 	}
 }
 
 // An alias name can contain a comma.
 func TestRemoveAccountQuotesNames(t *testing.T) {
 	t.Parallel()
-	direct := []object{{"Key": "go-1"}}
-	for want, aliases := range map[string][]object{
-		`: "coding, team"`:   {{"Name": "coding, team", "Routes": direct}},
-		`: "coding", "team"`: {{"Name": "coding", "Routes": direct}, {"Name": "team", "Routes": direct}},
-	} {
+	f := start(t, Manage, nil, "", nil)
+	f.g.set("config.get", settingsWith("", map[string][]object{"coding, team": directRoutes("go-1")}))
+	shown(t, removal(t, f, ""), deletedAliases+`"coding, team"`)
+	f.g.set("config.get", settingsWith("", map[string][]object{"coding": directRoutes("go-1"), "team": directRoutes("go-1")}))
+	shown(t, removal(t, f, ""), deletedAliases+`"coding", "team"`)
+}
+
+// The preview says what it cannot read, whatever the reason.
+func TestRemoveAccountWithUnreadableFacts(t *testing.T) {
+	t.Parallel()
+	denied := func(object) (any, error) { return nil, &connect.Problem{Code: "permission_denied"} }
+	for name, fail := range map[string]func(object) (any, error){"denied": denied, "unavailable": unavailable} {
 		f := start(t, Manage, nil, "", nil)
-		f.g.set("alias.list", aliases)
-		var g gate
-		f.decode("remove_account", object{"name": "go-1"}, &g)
-		if g.Preview == nil || !strings.Contains(g.Preview.text(), want) {
-			t.Errorf("no %q in %+v", want, g.Preview)
+		f.g.set("credential.revoke", true)
+		f.g.set("alias.list", []object{{"Name": "coding", "Routes": directRoutes("go-1")}})
+		f.g.answers["config.get"] = fail
+		g := removal(t, f, "")
+		shown(t, g, deletedAliases+`"coding"`, "The settings cannot be read")
+
+		f.g.answers["alias.list"] = fail
+		g = removal(t, f, g.Confirmation)
+		shown(t, g, "The aliases cannot be read")
+		if g.Status != statusChanged {
+			t.Fatalf("%s: %+v", name, g)
+		}
+		if log := f.log.String(); !strings.Contains(log, "action=config.get") || !strings.Contains(log, "action=alias.list") {
+			t.Errorf("%s: %s", name, log)
 		}
 	}
 }

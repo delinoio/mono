@@ -151,14 +151,20 @@ func (w workspace) overview(row usageRow) Overview {
 		out.Models, out.UnpricedModels, out.ModelNames = &count, len(unpriced), names[:min(10, len(names))]
 	}
 	for name, routes := range w.aliases {
-		if slices.ContainsFunc(routes, func(r aliasRoute) bool {
-			return r.Key == row.Key || r.Pool != "" && slices.Contains(row.Pools, r.Pool)
-		}) {
+		if reaches(routes, row.Key, row.Pools) {
 			out.Aliases = append(out.Aliases, name)
 		}
 	}
 	slices.Sort(out.Aliases)
 	return out
+}
+
+// reaches reports whether a route uses the account directly or through one of
+// its pools.
+func reaches(routes []aliasRoute, key string, pools []string) bool {
+	return slices.ContainsFunc(routes, func(r aliasRoute) bool {
+		return r.Key == key || r.Pool != "" && slices.Contains(pools, r.Pool)
+	})
 }
 
 func (w workspace) find(name string) *Overview {
