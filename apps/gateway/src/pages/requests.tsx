@@ -399,6 +399,10 @@ export function RequestsPage({
                           const status = String(row.Status ?? "—");
                           const rowAttempts = asArray(row.Attempts);
                           const hadFallback = rowAttempts.length > 1;
+                          const route =
+                            row.Provider && row.Model
+                              ? `${String(row.Provider)} / ${String(row.Model)}`
+                              : String(row.Provider || row.Model || "—");
                           return (
                             <tr
                               key={id}
@@ -429,8 +433,8 @@ export function RequestsPage({
                               </td>
                               <td className="cell-mono">
                                 {row.Alias
-                                  ? `${String(row.Alias)} → ${String(row.Model || row.Provider || "—")}`
-                                  : String(row.Model || row.Provider || "—")}
+                                  ? `${String(row.Alias)} → ${route}`
+                                  : route}
                               </td>
                               <td>
                                 <div className="pill-list">
