@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, test, rs } from "@rstest/core";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -21,6 +22,7 @@ const originalClipboard = Object.getOwnPropertyDescriptor(
 
 afterEach(() => {
   cleanup();
+  rs.useRealTimers();
   window.history.replaceState(null, "", window.location.href.split("#")[0]);
   window.sessionStorage.clear();
   if (originalClipboard) {
@@ -1105,6 +1107,54 @@ test("copy controls report failure instead of success when clipboard is unavaila
     "Select and copy the token manually.",
   );
   expect(within(dialog).queryByRole("button", { name: "Copied" })).toBeNull();
+});
+
+test("starting another endpoint copy clears the previous copied result until it settles", async () => {
+  mockGateway({ "provider.list": [] });
+  let rejectPending: ((reason: Error) => void) | undefined;
+  let writeCount = 0;
+  const writeText = rs.fn(() => {
+    writeCount += 1;
+    if (writeCount === 1) return Promise.resolve();
+    // The gateway tsconfig targets ES2023, which has no Promise.withResolvers.
+    return new Promise<void>((_, reject) => {
+      rejectPending = reject;
+    });
+  });
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  fireEvent.click(button("Copy"));
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(button("Copied")).toBeTruthy();
+  expect(writeText).toHaveBeenCalledWith(location.origin + "/v1");
+
+  fireEvent.click(button("Copied"));
+  expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
+  expect(writeText).toHaveBeenCalledTimes(2);
+
+  await act(async () => {
+    rs.advanceTimersByTime(2100);
+    await Promise.resolve();
+  });
+  expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
+
+  await act(async () => {
+    rejectPending?.(new Error("denied"));
+    await Promise.resolve();
+  });
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Select and copy the endpoint manually.",
+  );
+  expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
 });
 
 test("copy controls report failure instead of success when the clipboard write rejects", async () => {
