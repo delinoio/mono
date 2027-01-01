@@ -193,7 +193,7 @@ func (s sessionAPI) DeleteSession(ctx context.Context, r *connect.Request[pb.Del
 		if err != nil {
 			return nil, err
 		}
-		cur, err = s.Sessions.CancelCreation(ctx, org, user, actor.clientID, id)
+		cur, err = s.Sessions.CancelCreation(ctx, org, user, actor.memberID, actor.clientID, id)
 		if err != nil {
 			return nil, err
 		}
