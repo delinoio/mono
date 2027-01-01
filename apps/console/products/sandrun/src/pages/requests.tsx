@@ -603,7 +603,7 @@ export function RequestsPage() {
             t("requests.cancelDialog.description")
           ) : (
             <>
-              <span className="requests-cancel-target">
+              <span className="confirm-dialog-target">
                 {t("requests.cancelDialog.target", {
                   requestId: cancelingRequest.requestId,
                   source: requestSource(cancelingRequest) || "—",

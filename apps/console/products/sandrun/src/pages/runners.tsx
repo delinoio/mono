@@ -204,6 +204,10 @@ export function RunnersPage() {
     () => (loadedData === undefined ? undefined : runnersById(loadedData)),
     [loadedData],
   );
+  const deletingRunner =
+    deletingId === undefined
+      ? undefined
+      : loadedRunners?.find((runner) => runner.runnerId === deletingId);
   const summary = useMemo(() => {
     let busy = 0;
     let warm = 0;
@@ -551,7 +555,23 @@ export function RunnersPage() {
         open={deleteOpen}
         onOpenChange={(open) => !open && setDeletingId(undefined)}
         title={t("runners.deleteDialog.title")}
-        description={t("runners.deleteDialog.description")}
+        description={
+          deletingRunner === undefined ? (
+            t("runners.deleteDialog.description")
+          ) : (
+            <>
+              <span className="confirm-dialog-target">
+                {t("runners.deleteDialog.target", {
+                  runnerId: deletingRunner.runnerId,
+                  profile:
+                    profileNames?.get(deletingRunner.runnerProfileId) ??
+                    deletingRunner.runnerProfileId,
+                })}
+              </span>{" "}
+              {t("runners.deleteDialog.description")}
+            </>
+          )
+        }
         confirmLabel={t("runners.deleteDialog.confirm")}
         onConfirm={async () => {
           if (

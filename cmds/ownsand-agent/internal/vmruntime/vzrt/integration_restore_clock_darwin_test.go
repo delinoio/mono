@@ -43,7 +43,11 @@ func (e *env) checkRestoreClock(t *testing.T, snapshotID string, guestOS ownsand
 		wait        bool
 		clockErr    error
 		stopErr     error
-		wantWarning bool
+		// exitVM confirms the VM exit while the clock RPC is held and
+		// releases the RPC afterwards.
+		exitVM       bool
+		wantWarning  bool
+		wantFallback bool
 	}{
 		{name: "parent-canceled", cancel: true, wait: true},
 		{name: "parent-canceled-as-clock-succeeds", cancel: true},
@@ -51,6 +55,7 @@ func (e *env) checkRestoreClock(t *testing.T, snapshotID string, guestOS ownsand
 		{name: "cancel-during-restored-readiness", cancelReady: true},
 		{name: "clock-error-only", clockErr: clockFailure, wantWarning: true},
 		{name: "clock-deadline-only", wait: true, wantWarning: true},
+		{name: "restored-vm-exit-during-clock", exitVM: true, clockErr: clockFailure, wantWarning: true, wantFallback: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var fallback, clockWarning atomic.Bool
@@ -88,13 +93,33 @@ func (e *env) checkRestoreClock(t *testing.T, snapshotID string, guestOS ownsand
 			defer cancel()
 			var ready atomic.Bool
 			calls := 0
-			got, err := rt.(*vzrt.Runtime).CreateWithRestoreClockForTest(ctx, spec, func(clockCtx context.Context, _ time.Time) error {
+			clockEntered := make(chan struct{})
+			releaseClock := make(chan struct{})
+			runtime := rt.(*vzrt.Runtime)
+			if tc.exitVM {
+				go func() {
+					select {
+					case <-clockEntered:
+						if err := runtime.StopRestoredVMForTest(id); err != nil {
+							t.Errorf("stop the restored VM during the clock RPC: %v", err)
+						}
+						close(releaseClock)
+					case <-t.Context().Done():
+					}
+				}()
+			}
+			got, err := runtime.CreateWithRestoreClockForTest(ctx, spec, func(clockCtx context.Context, _ time.Time) error {
 				calls++
 				if !ready.Load() {
 					t.Error("clock callback started before restored guest readiness succeeded")
 				}
 				if tc.cancel {
 					cancel()
+				}
+				if tc.exitVM {
+					close(clockEntered)
+					<-releaseClock
+					return tc.clockErr
 				}
 				if tc.wait {
 					<-clockCtx.Done()
@@ -121,16 +146,23 @@ func (e *env) checkRestoreClock(t *testing.T, snapshotID string, guestOS ownsand
 				}
 				return
 			}
-			if calls != 1 || fallback.Load() {
-				t.Fatalf("clock calls = %d, disk fallback = %t, create error = %v", calls, fallback.Load(), err)
+			if calls != 1 || fallback.Load() != tc.wantFallback {
+				t.Fatalf("clock calls = %d, disk fallback = %t (want %t), create error = %v", calls, fallback.Load(), tc.wantFallback, err)
 			}
 			if warned := clockWarning.Load(); warned != tc.wantWarning {
 				t.Fatalf("clock warning = %t, want %t", warned, tc.wantWarning)
 			}
 
 			if !tc.cancel {
-				if err != nil || got == nil || got.RestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE {
-					t.Fatalf("create = %v, %v, want MEMORY_STATE", got, err)
+				wantPath := ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE
+				if tc.wantFallback {
+					wantPath = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT
+				}
+				if err != nil || got == nil || got.RestorePath() != wantPath {
+					t.Fatalf("create = %v, %v, want %v", got, err, wantPath)
+				}
+				if ids, err := rt.Running(t.Context()); err != nil || !slices.Equal(ids, []string{id}) {
+					t.Fatalf("VM IDs after create = %v, error = %v, want [%s]", ids, err, id)
 				}
 				return
 			}

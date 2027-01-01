@@ -234,6 +234,11 @@ func (o options) logout(ctx context.Context, out, notice io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if removed.KeychainCleanupFailed {
+		if _, err := fmt.Fprintln(notice, "A previous write may have left a login entry in the OS keychain. Check the keychain and remove any leftover entries for this server."); err != nil {
+			return err
+		}
+	}
 	if !removed.Revoked {
 		text := "The server did not confirm the revocation. The login may stay valid until it expires."
 		switch {
