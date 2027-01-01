@@ -155,7 +155,7 @@ func (e *Engine) followProgram(ctx context.Context, r *Runner) {
 				}
 			}
 		}
-		if retire && e.startFailed(ctx, r, "program_exec_unavailable") == nil {
+		if retire && e.startFailed(ctx, r, programExecUnavailableCause) == nil {
 			// The initial driver may have committed the start while this
 			// attach was returning not_found. Follow the saved exec if so.
 			current, err := e.GetRunner(ctx, e.svc.DB.Pool, r.OrganizationID, r.ID)
