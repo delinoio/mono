@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
@@ -372,7 +373,7 @@ func (p *DataPlane) deliverSignalingAnswer(conn *hub.Conn, sessionID string, ans
 // agent holds the session now, so this revocation ends it. A session that is
 // still registered here gets its revocation after this answer, if it ends.
 func (p *DataPlane) revokeEndedSession(conn *hub.Conn, id string, answer *ownsandv1.SignalingAnswer) {
-	if id == "" || answer.GetError() != nil || conn.Context().Err() != nil {
+	if !uuidv7.Valid(id) || answer.GetError() != nil || conn.Context().Err() != nil {
 		return
 	}
 	p.mu.Lock()
@@ -391,7 +392,7 @@ func (p *DataPlane) revokeEndedSession(conn *hub.Conn, id string, answer *ownsan
 // removed it.
 func (p *DataPlane) revokeEndedGrant(ctx context.Context, conn *hub.Conn, ack *ownsandv1.RelayGrantAck) {
 	id := ack.GetGrantId()
-	if id == "" || ack.GetResult() != ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED {
+	if !uuidv7.Valid(id) || ack.GetResult() != ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED {
 		return
 	}
 	if g := p.Grants.Get(id); g != nil && g.DeviceID == conn.DeviceID && g.ChannelGen == conn.Generation {
@@ -450,13 +451,14 @@ func (p *DataPlane) HandleEnvelope(ctx context.Context, conn *hub.Conn, env *own
 	switch m := env.GetMessage().(type) {
 	case *ownsandv1.AgentEnvelope_RelayGrantAck:
 		a := m.RelayGrantAck
-		attrs := []any{slog.String("device_id", conn.DeviceID), slog.String("grant_id", a.GetGrantId()), slog.String("result", a.GetResult().String())}
-		if g := p.Grants.Get(a.GetGrantId()); g != nil && g.DeviceID == conn.DeviceID && g.ChannelGen == conn.Generation {
+		id := a.GetGrantId()
+		attrs := []any{slog.String("device_id", conn.DeviceID), slog.String("grant_id", relayGrantIDForLog(id)), slog.String("result", a.GetResult().String())}
+		if g := p.Grants.Get(id); g != nil && g.DeviceID == conn.DeviceID && g.ChannelGen == conn.Generation {
 			// Only an acknowledgement that matches a pending grant of this
 			// channel has a duration: from the reservation of the grant to the
 			// acknowledgement. An unknown, duplicate or foreign acknowledgement
 			// logs the result alone.
-			if elapsed, ok := p.Grants.Ack(a.GetGrantId(), a.GetResult(), a.GetReplacedGrantId()); ok {
+			if elapsed, ok := p.Grants.Ack(id, a.GetResult(), a.GetReplacedGrantId()); ok {
 				attrs = append(attrs, slog.Int64("duration_ms", elapsed.Milliseconds()))
 				// Ack settles the grant, so its outcome is published. An
 				// accepted grant that ends as a limit rejection found no slot
@@ -470,8 +472,9 @@ func (p *DataPlane) HandleEnvelope(ctx context.Context, conn *hub.Conn, env *own
 		p.S.Logger.InfoContext(ctx, "relay_grant_ack", attrs...)
 		p.revokeEndedGrant(ctx, conn, a)
 	case *ownsandv1.AgentEnvelope_RelayGrantRelease:
-		p.Grants.Release(m.RelayGrantRelease.GetGrantId(), conn.DeviceID)
-		p.S.Logger.InfoContext(ctx, "relay_grant_released", slog.String("device_id", conn.DeviceID), slog.String("grant_id", m.RelayGrantRelease.GetGrantId()))
+		id := m.RelayGrantRelease.GetGrantId()
+		p.Grants.Release(id, conn.DeviceID)
+		p.S.Logger.InfoContext(ctx, "relay_grant_released", slog.String("device_id", conn.DeviceID), slog.String("grant_id", relayGrantIDForLog(id)))
 	case *ownsandv1.AgentEnvelope_RevocationAck:
 		p.mu.Lock()
 		id := m.RevocationAck.GetRevocationId()
@@ -483,6 +486,13 @@ func (p *DataPlane) HandleEnvelope(ctx context.Context, conn *hub.Conn, env *own
 		return false
 	}
 	return true
+}
+
+func relayGrantIDForLog(id string) string {
+	if !uuidv7.Valid(id) {
+		return ""
+	}
+	return id
 }
 
 // HandleEvent implements DataPathHooks: it revokes the sessions and relay
