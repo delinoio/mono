@@ -248,6 +248,46 @@ describe("notification click routing in the router", () => {
     ]);
   });
 
+  test.each([
+    { name: "a trailing slash", suffix: "/" },
+    { name: "a query parameter", suffix: "?from=notification" },
+    { name: "a fragment", suffix: "#latest" },
+  ])(
+    "a committed tab that shows the chat with $name adds no history entry",
+    async ({ suffix }) => {
+      window.history.replaceState(null, "", SETTINGS);
+      window.history.pushState(null, "", `${CHAT}${suffix}`);
+      render(
+        <RouterProvider>
+          <Probe />
+        </RouterProvider>,
+      );
+      const before = window.history.length;
+      const { port, events } = deliver(CHAT);
+      await tick();
+      port.postMessage({ commit: true, protocol: 2 });
+      await tick();
+      port.postMessage({ go: true });
+      await tick();
+      expect(
+        window.location.pathname +
+          window.location.search +
+          window.location.hash,
+      ).toBe(`${CHAT}${suffix}`);
+      expect(window.history.length).toBe(before);
+      expect(events).toEqual([
+        { ready: true, protocol: 2 },
+        { claimed: true },
+        { committed: true },
+      ]);
+      await act(async () => {
+        window.history.back();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(window.location.pathname).toBe(SETTINGS);
+    },
+  );
+
   test("a commit without a protocol cannot navigate the tab", async () => {
     window.history.replaceState(null, "", SETTINGS);
     render(
@@ -315,6 +355,48 @@ describe("notification click routing in the router", () => {
         expect(window.location.pathname).toBe(MOUNTED_CHAT);
         expect(window.history.length).toBe(before);
         expect(events).toEqual([{ ready: true, protocol: 2 }, ...answers]);
+      },
+    );
+
+    test.each([
+      { name: "a trailing slash", suffix: "/" },
+      { name: "a query parameter", suffix: "?from=notification" },
+      { name: "a fragment", suffix: "#latest" },
+    ])(
+      "a tab that shows the chat with $name adds no history entry",
+      async ({ suffix }) => {
+        window.history.replaceState(null, "", "/orgs/acme/sandcrew/settings");
+        window.history.pushState(null, "", `${MOUNTED_CHAT}${suffix}`);
+        render(
+          <RouterProvider mount={mount}>
+            <Probe />
+          </RouterProvider>,
+        );
+        const before = window.history.length;
+        const push = rs.spyOn(window.history, "pushState");
+        const { port, events } = deliver(CHAT);
+        await tick();
+        port.postMessage({ commit: true, protocol: 2 });
+        await tick();
+        port.postMessage({ go: true });
+        await tick();
+        expect(push).not.toHaveBeenCalled();
+        expect(
+          window.location.pathname +
+            window.location.search +
+            window.location.hash,
+        ).toBe(`${MOUNTED_CHAT}${suffix}`);
+        expect(window.history.length).toBe(before);
+        expect(events).toEqual([
+          { ready: true, protocol: 2 },
+          { claimed: true },
+          { committed: true },
+        ]);
+        await act(async () => {
+          window.history.back();
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+        expect(window.location.pathname).toBe("/orgs/acme/sandcrew/settings");
       },
     );
 
