@@ -123,6 +123,7 @@ export function OverviewPage({
   directory,
   permissions,
   data,
+  dataFailed = false,
   navigate,
 }: PageContext) {
   const { state: copyState, copy } = useCopyState();
@@ -218,6 +219,19 @@ export function OverviewPage({
     if (check && isPending(check))
       return { done: false, pending: true, hint: t("models.loadingStatus") };
     const info = lastKnownStatus(step);
+    if (step.page === "Requests") {
+      if (!dataFailed) return info;
+      if (data === undefined)
+        return {
+          done: false,
+          unknown: true,
+          hint: t("overview.statusUnknown"),
+        };
+      return {
+        ...info,
+        hint: t("overview.notRefreshed", { status: info.hint }),
+      };
+    }
     if (!check || !isFailed(check)) return info;
     if (summary[check] === undefined)
       return { done: false, unknown: true, hint: t("overview.statusUnknown") };
@@ -329,9 +343,9 @@ export function OverviewPage({
     .map((step) => ({ step, info: stepStatus(step) }));
   const readyCount = stepStatuses.filter((item) => item.info.done).length;
   const unknownSteps = stepStatuses.filter((item) => item.info.unknown).length;
-  const setupFailed = stepStatuses.some(
-    ({ step }) => step.check && isFailed(step.check),
-  );
+  const setupFailed =
+    dataFailed ||
+    stepStatuses.some(({ step }) => step.check && isFailed(step.check));
   const setupPending = stepStatuses.some((item) => item.info.pending);
   const healthPending = isPending("statuses");
   const healthFailed = isFailed("statuses");
