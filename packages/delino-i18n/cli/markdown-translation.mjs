@@ -52,18 +52,26 @@ function referenceLabel(label) {
 // fenced or indented code block is no candidate. A definition cannot
 // interrupt a paragraph: a reference-like line in `continuations` (the
 // offsets of paragraph continuation lines) is prose, unless the previous
-// definition ends on the line before it. The result keeps original offsets.
-// `start` is the line start of the definition, including its container
-// markers, and `label` is normalized across the label's lines.
+// definition ends on the line before it. A definition also ends inside the
+// block that starts it: when its destination or title runs onto a line that
+// begins another block, such as an HTML block closing tag, the label line is
+// paragraph text and the following block keeps its own reading. The result
+// keeps original offsets. `start` is the line start of the definition,
+// including its container markers, and `label` is normalized across the
+// label's lines.
 function scanReferenceDefinitions(
   text,
   continuations,
   rawHtml,
   definitionStarts,
+  blocks,
 ) {
   const definitions = [];
   let covered = 0;
+  let blockIndex = 0;
   for (const offset of definitionStarts) {
+    while (blocks[blockIndex]?.end <= offset) blockIndex++;
+    const block = blocks[blockIndex];
     if (offset < covered) continue;
     // Raw HTML holds no definitions.
     if (rawHtml.some(({ start, end }) => start <= offset && offset < end))
@@ -71,6 +79,7 @@ function scanReferenceDefinitions(
     const prefix = definitionPrefixAt(text, offset);
     const definition = prefix && readReferenceDefinition(text, prefix);
     if (!definition) continue;
+    if (!block || definition.end > block.end) continue;
     if (
       continuations.has(prefix.index) &&
       !(
@@ -89,13 +98,14 @@ function scanReferenceDefinitions(
 // `text`, with the label matching of the link scan.
 const definedLabels =
   (text) =>
-  ({ continuations, rawHtml, definitionStarts }) => {
+  ({ continuations, rawHtml, definitionStarts, blocks }) => {
     const labels = new Set(
       scanReferenceDefinitions(
         text,
         continuations,
         rawHtml,
         definitionStarts,
+        blocks,
       ).map(({ label }) => label),
     );
     return (written) => labels.has(referenceLabel(written));
@@ -141,6 +151,7 @@ function markdownLinkNodes(
     continuations,
     rawHtml,
     definitionStarts,
+    blocks,
   );
   const nodes = definitions.map(({ destinationStart, destinationEnd }) => ({
     type: "definition",
