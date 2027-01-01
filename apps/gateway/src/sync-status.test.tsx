@@ -218,6 +218,33 @@ test("a failed status of an added provider shows the failure", async () => {
   expect(loading()).toBeNull();
 });
 
+test("a failed status read replaces Pending with a failure alert", async () => {
+  const catalog = openSyncStatus(["alpha"]);
+  catalog.failing.add("alpha");
+
+  await screen.findByText("alpha");
+  const alert = await row("alpha").findByRole("alert");
+  expect(alert.textContent).toMatch(/Request failed\./);
+  expect(row("alpha").getByText("Status check failed")).toBeTruthy();
+  expect(row("alpha").queryByText("Pending")).toBeNull();
+  expect(loading()).toBeNull();
+  expect(screen.getByRole("button", { name: "Refresh status" })).toBeTruthy();
+});
+
+test("a failed status during a two-provider refresh replaces Pending with a failure alert", async () => {
+  const catalog = openSyncStatus(["alpha", "beta"]);
+  await settled("alpha");
+  await settled("beta");
+
+  catalog.failing.add("alpha");
+  fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+  const alert = await row("alpha").findByRole("alert");
+  expect(alert.textContent).toMatch(/Request failed\./);
+  expect(row("alpha").getByText("Status check failed")).toBeTruthy();
+  expect(row("alpha").queryByText("Pending")).toBeNull();
+  await settled("beta");
+});
+
 test("providers that follow an empty catalog get their status", async () => {
   const catalog = openSyncStatus([]);
   await screen.findByText("No synced providers yet");
