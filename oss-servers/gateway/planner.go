@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -604,7 +605,7 @@ func (g *gateway) simulate(s *state, actor, ws, action string, raw json.RawMessa
 		c := &result.Routes[i]
 		c.Keys, c.Users, c.Models = nil, nil, nil
 	}
-	if _, _, err := guardRequest(q, d.Guards); err != nil {
+	if _, _, err := guardRequest(context.Background(), q, d.Guards); err != nil {
 		result.Denial = "guard_denied"
 		return result, nil
 	}

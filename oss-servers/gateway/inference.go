@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -303,9 +304,18 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 		reject(w, r, op.id, keys.ErrDenied)
 		return
 	}
+	var preview decision
+	var previewConfig settings
 	if err := g.db.View(admission, func(s *state) error {
-		_, err := g.authorize(s, r, time.Now().UTC())
-		return err
+		a, err := g.authorize(s, r, time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		previewConfig = s.space(a.Workspace).Config
+		// Collect guards in the existing authentication snapshot. The write
+		// transaction still plans the request and checks the current guards.
+		_, _, _ = preview.scopes(a, previewConfig, r.Header.Get("X-Delino-Gateway-Customer"))
+		return nil
 	}); err != nil {
 		reject(w, r, op.id, err)
 		return
@@ -346,6 +356,26 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 	if len(r.Header.Values("Idempotency-Key")) > 1 {
 		reject(w, r, op.id, errInvalid)
 		return
+	}
+	q := op.original
+	_, aliasKnown := previewConfig.Aliases[cmp.Or(q.Model, previewConfig.DefaultAlias)]
+	if len(preview.Guards) > 0 && len(q.Body) > 0 && aliasKnown && inspectableRequest(q) &&
+		len(r.Header.Values("X-Delino-Gateway-Customer")) <= 1 && len(r.Header.Values("X-Delino-Gateway-Priority")) <= 1 {
+		digest, err := inspectionPolicyDigest(preview.Guards)
+		if err != nil {
+			reject(w, r, op.id, err)
+			return
+		}
+		deadline := op.start.Add(time.Duration(cmp.Or(previewConfig.TimeoutSeconds, 120)) * time.Second)
+		inspectCtx, cancel := context.WithDeadline(admission, deadline)
+		err = g.inspectRequest(inspectCtx, op, &inspectionRequired{policies: preview.Guards, digest: digest})
+		cancel()
+		// A deadline from the snapshot can be stale. Admission checks the
+		// live deadline and retries inspection if it can still admit.
+		if err != nil && (!errors.Is(err, context.DeadlineExceeded) || admission.Err() != nil) {
+			reject(w, r, op.id, err)
+			return
+		}
 	}
 	var last dispatch
 	var result native.Result

@@ -74,14 +74,55 @@ type inspectionRequired struct {
 
 func (*inspectionRequired) Error() string { return "request requires content inspection" }
 
+// A single full-size inspection can use substantial memory. Share the slot
+// across installations in the process to bound the additional working set.
+var requestInspectionSlot = make(chan struct{}, 1)
+
 // guardRequest applies the content and tool policies to a request.
-func guardRequest(q native.Request, policies []guard.Policy) ([]byte, []guard.Event, error) {
+func guardRequest(ctx context.Context, q native.Request, policies []guard.Policy) ([]byte, []guard.Event, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	if q.AudioOutput {
 		if events, err := guard.AudioOutput(policies...); err != nil {
 			return nil, events, err
 		}
 	}
-	return guard.Request(q.Body, policies...)
+	return guard.RequestContext(ctx, q.Body, policies...)
+}
+
+func inspectableRequest(q native.Request) bool {
+	return q.Path != "/v1/realtime" && !strings.HasPrefix(q.ContentType, "multipart/") &&
+		!strings.HasSuffix(q.Path, "/content") && q.Path != "/v1/audio/speech"
+}
+
+func inspectionPolicyDigest(policies []guard.Policy) ([sha256.Size]byte, error) {
+	encoded, err := json.Marshal(policies)
+	return sha256.Sum256(encoded), err
+}
+
+func (g *gateway) inspectRequest(ctx context.Context, op *call, needed *inspectionRequired) error {
+	select {
+	case requestInspectionSlot <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-requestInspectionSlot }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	q := op.original
+	key := requestInspectionKey{body: sha256.Sum256(q.Body), policies: needed.digest, audioOutput: q.AudioOutput}
+	inspect := g.requestInspector
+	if inspect == nil {
+		inspect = guardRequest
+	}
+	body, events, err := inspect(ctx, q, needed.policies)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	op.inspection = &requestInspection{key: key, body: body, events: events, err: err}
+	return nil
 }
 
 func (g *gateway) authorize(s *state, r *http.Request, now time.Time) (keys.Access, error) {
@@ -113,20 +154,13 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 		if !errors.As(err, &needed) {
 			return d, err
 		}
-		if err := ctx.Err(); err != nil {
+		inspectionCtx, cancel := context.WithDeadline(ctx, op.deadline)
+		err = g.inspectRequest(inspectionCtx, op, needed)
+		cancel()
+		if err != nil {
 			return d, err
 		}
-		if op.inspection == nil {
-			bodyDigest = sha256.Sum256(op.original.Body)
-		}
-		body, events, err := guardRequest(op.original, needed.policies)
-		if g.afterRequestInspection != nil {
-			g.afterRequestInspection()
-		}
-		op.inspection = &requestInspection{
-			key:  requestInspectionKey{body: bodyDigest, policies: needed.digest, audioOutput: op.original.AudioOutput},
-			body: body, events: events, err: err,
-		}
+		bodyDigest = op.inspection.key.body
 	}
 }
 
@@ -187,15 +221,15 @@ func (g *gateway) admitOnce(ctx context.Context, r *http.Request, op *call, body
 		}
 		d.decision = dec
 		if len(dec.Guards) > 0 {
-			if q.Path == "/v1/realtime" || strings.HasPrefix(q.ContentType, "multipart/") || strings.HasSuffix(q.Path, "/content") || q.Path == "/v1/audio/speech" {
+			if !inspectableRequest(q) {
 				return errDenied
 			}
 			if len(q.Body) > 0 {
-				policies, err := json.Marshal(dec.Guards)
+				digest, err := inspectionPolicyDigest(dec.Guards)
 				if err != nil {
 					return err
 				}
-				key := requestInspectionKey{body: bodyDigest, policies: sha256.Sum256(policies), audioOutput: q.AudioOutput}
+				key := requestInspectionKey{body: bodyDigest, policies: digest, audioOutput: q.AudioOutput}
 				result := op.inspection
 				if result == nil || result.key != key {
 					// Roll back and inspect the original body without the row lock.

@@ -5,6 +5,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,7 @@ import (
 	"github.com/delinoio/mono/oss-servers/gateway/guard"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/keys"
+	"github.com/delinoio/mono/oss-servers/gateway/native"
 	"github.com/delinoio/mono/oss-servers/gateway/store"
 	"github.com/jackc/pgx/v5"
 )
@@ -266,15 +268,39 @@ func TestRevocationBeforeAdmissionRejects(t *testing.T) {
 	}
 }
 
+type inspectionTestStore struct {
+	installationStore
+	updates atomic.Int32
+}
+
+func (s *inspectionTestStore) Update(ctx context.Context, update func(*state) error) error {
+	s.updates.Add(1)
+	return s.installationStore.Update(ctx, update)
+}
+
 func TestAdmissionRequestInspection(t *testing.T) {
 	t.Parallel()
-	for _, changePolicy := range []bool{false, true} {
-		name := "reuse mask on fallback"
-		if changePolicy {
-			name = "enforce updated block rule"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		changeBefore, changeFallback bool
+		wantStatus                   int
+		wantDispatch                 int32
+		wantInspections              int
+	}{
+		{name: "reuse mask on fallback", wantStatus: http.StatusOK, wantDispatch: 2, wantInspections: 1},
+		{name: "apply a block during inspection", changeBefore: true, wantStatus: http.StatusForbidden, wantInspections: 2},
+		{name: "apply a block on fallback", changeFallback: true, wantStatus: http.StatusServiceUnavailable, wantDispatch: 1, wantInspections: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			g, person, token, _ := admissionFixture(t)
+			const mask = `{"Guard":{"Rules":[{"ID":"greeting","Pattern":"^hi$","Action":"mask"}]}}`
+			const block = `{"Guard":{"Rules":[{"ID":"greeting","Pattern":"^hi$","Action":"block"}]}}`
+			configure := func(ctx context.Context, action, input string) error {
+				return g.db.Update(ctx, func(s *state) error {
+					_, err := g.configure(s, person.Actor, person.Workspace, action, []byte(input), time.Now())
+					return err
+				})
+			}
 			var dispatched atomic.Int32
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, err := io.ReadAll(r.Body)
@@ -282,6 +308,11 @@ func TestAdmissionRequestInspection(t *testing.T) {
 					t.Error("provider did not receive masked content")
 				}
 				if dispatched.Add(1) == 1 {
+					if tc.changeFallback {
+						if err := configure(r.Context(), "policy.set", block); err != nil {
+							t.Error(err)
+						}
+					}
 					w.WriteHeader(http.StatusServiceUnavailable)
 					return
 				}
@@ -290,13 +321,6 @@ func TestAdmissionRequestInspection(t *testing.T) {
 			}))
 			defer upstream.Close()
 
-			const mask = `{"Guard":{"Rules":[{"ID":"greeting","Pattern":"^hi$","Action":"mask"}]}}`
-			configure := func(ctx context.Context, action, input string) error {
-				return g.db.Update(ctx, func(s *state) error {
-					_, err := g.configure(s, person.Actor, person.Workspace, action, []byte(input), time.Now())
-					return err
-				})
-			}
 			for _, setup := range []struct{ action, input string }{
 				{"provider.set", `{"Name":"loop","BaseURL":"` + upstream.URL + `"}`},
 				{"alias.set", `{"Name":"coding","Routes":[{"Provider":"loop","Model":"first","Context":2048,"Free":true},{"Provider":"loop","Model":"second","Context":2048,"Free":true}]}`},
@@ -309,13 +333,21 @@ func TestAdmissionRequestInspection(t *testing.T) {
 
 			inspected, resume, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			unblock := sync.OnceFunc(func() { close(resume) })
+			db := &inspectionTestStore{installationStore: g.db}
+			g.db = db
 			var inspections int
-			g.afterRequestInspection = func() {
+			g.requestInspector = func(ctx context.Context, q native.Request, policies []guard.Policy) ([]byte, []guard.Event, error) {
 				inspections++
 				if inspections == 1 {
+					if db.updates.Load() != 0 {
+						t.Error("the first inspection followed a write transaction")
+					}
+					body, events, err := guardRequest(ctx, q, policies)
 					close(inspected)
 					<-resume
+					return body, events, err
 				}
+				return guardRequest(ctx, q, policies)
 			}
 			var response *httptest.ResponseRecorder
 			go func() {
@@ -339,21 +371,18 @@ func TestAdmissionRequestInspection(t *testing.T) {
 			if err := configure(ctx, "cache.invalidate", `{}`); err != nil {
 				t.Fatalf("unrelated state change while inspection was paused: %v", err)
 			}
-			if changePolicy {
-				if err := configure(ctx, "policy.set", strings.Replace(mask, `"mask"`, `"block"`, 1)); err != nil {
+			if tc.changeBefore {
+				if err := configure(ctx, "policy.set", block); err != nil {
 					t.Fatal(err)
 				}
 			}
 			unblock()
 			<-finished
-			if !changePolicy {
-				if response.Code != http.StatusOK || dispatched.Load() != 2 || inspections != 1 {
-					t.Fatalf("status %d, dispatches %d, inspections %d", response.Code, dispatched.Load(), inspections)
-				}
-				return
-			}
-			if response.Code != http.StatusForbidden || dispatched.Load() != 0 || inspections != 2 {
+			if response.Code != tc.wantStatus || dispatched.Load() != tc.wantDispatch || inspections != tc.wantInspections {
 				t.Fatalf("status %d, dispatches %d, inspections %d", response.Code, dispatched.Load(), inspections)
+			}
+			if !tc.changeBefore {
+				return
 			}
 			if err := g.db.View(t.Context(), func(s *state) error {
 				tr := s.Requests[response.Header().Get("X-Request-ID")]
@@ -365,6 +394,41 @@ func TestAdmissionRequestInspection(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestRequestInspectionSlotCancellation(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	entered := make(chan struct{})
+	finished := make(chan error, 1)
+	var inspections atomic.Int32
+	g := &gateway{
+		requestInspector: func(ctx context.Context, _ native.Request, _ []guard.Policy) ([]byte, []guard.Event, error) {
+			if inspections.Add(1) == 1 {
+				close(entered)
+				<-ctx.Done()
+				return nil, nil, ctx.Err()
+			}
+			return nil, nil, nil
+		},
+	}
+	needed := &inspectionRequired{}
+	go func() { finished <- g.inspectRequest(ctx, &call{}, needed) }()
+	await(t, entered, "the first inspection")
+
+	waiting, stopWaiting := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer stopWaiting()
+	if err := g.inspectRequest(waiting, &call{}, needed); !errors.Is(err, context.DeadlineExceeded) || inspections.Load() != 1 {
+		t.Fatalf("waiting inspection returned %v with %d inspections", err, inspections.Load())
+	}
+	cancel()
+	if err := await(t, finished, "inspection cancellation"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("active inspection returned %v", err)
+	}
+	if err := g.inspectRequest(t.Context(), &call{}, needed); err != nil || inspections.Load() != 2 {
+		t.Fatalf("released slot returned %v with %d inspections", err, inspections.Load())
 	}
 }
 
