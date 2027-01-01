@@ -19,6 +19,17 @@ export const ACCOUNTS_HOST = new URL(ACCOUNTS_URL).host;
 /** The heading of the billing section of Settings, which billing links name. */
 export const BILLING_SECTION_TITLE_ID = "billing-title";
 
+export function useOrganizationBilling(organizationId: string) {
+  const status = useQuery(BillingService.method.getBillingStatus, {
+    organizationId,
+  });
+  return showsFullError(status) ? undefined : status.data?.billing;
+}
+
+export function billingBlocksCreation(phase: BillingPhase | undefined) {
+  return phase === BillingPhase.BLOCKED || phase === BillingPhase.SUSPENDED;
+}
+
 /** Why the organization is blocked, in plain words. */
 function reasonText(billing: OrganizationBilling, text: Text): string {
   // The threshold balance of an unpaid billing account.
@@ -54,16 +65,8 @@ export function BillingBanner({
 }) {
   const i18n = useI18n();
   const { t, lang } = i18n;
-  const status = useQuery(BillingService.method.getBillingStatus, {
-    organizationId,
-  });
-  const billing = status.data?.billing;
-  if (
-    showsFullError(status) ||
-    billing === undefined ||
-    (billing.phase !== BillingPhase.BLOCKED &&
-      billing.phase !== BillingPhase.SUSPENDED)
-  ) {
+  const billing = useOrganizationBilling(organizationId);
+  if (billing === undefined || !billingBlocksCreation(billing.phase)) {
     return null;
   }
   const suspended = billing.phase === BillingPhase.SUSPENDED;

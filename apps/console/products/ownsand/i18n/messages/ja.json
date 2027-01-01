@@ -246,6 +246,8 @@
   "sandboxes.loading": "サンドボックスを読み込み中",
   "sandboxes.empty.title": "条件に一致するサンドボックスがありません",
   "sandboxes.empty.description": "サンドボックスを作成するか、フィルターを変更してください。",
+  "sandboxes.empty.billingRestricted": "請求に関するお知らせの手順に従うか、フィルターを変更してください。",
+  "sandboxes.empty.filtersOnly": "フィルターを変更してください。",
   "sandboxes.table.label": "サンドボックス一覧",
   "sandboxes.table.sandbox": "サンドボックス",
   "sandboxes.table.state": "状態",

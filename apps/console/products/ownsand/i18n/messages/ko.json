@@ -246,6 +246,8 @@
   "sandboxes.loading": "샌드박스 불러오는 중",
   "sandboxes.empty.title": "조건에 맞는 샌드박스가 없습니다",
   "sandboxes.empty.description": "샌드박스를 만들거나 필터를 변경하세요.",
+  "sandboxes.empty.billingRestricted": "결제 안내에 나온 단계에 따르거나 필터를 변경하세요.",
+  "sandboxes.empty.filtersOnly": "필터를 변경하세요.",
   "sandboxes.table.label": "샌드박스 목록",
   "sandboxes.table.sandbox": "샌드박스",
   "sandboxes.table.state": "상태",

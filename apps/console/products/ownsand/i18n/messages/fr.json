@@ -246,6 +246,8 @@
   "sandboxes.loading": "Chargement des bacs à sable",
   "sandboxes.empty.title": "Aucun bac à sable ne correspond aux filtres",
   "sandboxes.empty.description": "Créez un bac à sable ou modifiez les filtres.",
+  "sandboxes.empty.billingRestricted": "Suivez les étapes de l’avis de facturation ou modifiez les filtres.",
+  "sandboxes.empty.filtersOnly": "Modifiez les filtres.",
   "sandboxes.table.label": "Liste des bacs à sable",
   "sandboxes.table.sandbox": "Bac à sable",
   "sandboxes.table.state": "État",

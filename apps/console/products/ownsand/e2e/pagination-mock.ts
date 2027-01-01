@@ -655,7 +655,9 @@ export function createMockTransport(): Transport {
         billingSeed === null
           ? undefined
           : {
-              [MOCK_IDS.acme]:
+              [billingSeed === "northwind-blocked"
+                ? MOCK_IDS.northwind
+                : MOCK_IDS.acme]:
                 billingSeed === "suspended"
                   ? MockBillingState.Suspended
                   : MockBillingState.BlockedUnlinked,
