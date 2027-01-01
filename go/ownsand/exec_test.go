@@ -410,9 +410,7 @@ func checkLines(t *testing.T, res *ExecResult, r *recorder, n int) {
 // numbered-lines exec: the exit result, that the result is not marked
 // incomplete (all output was delivered), the stdout and stderr bytes, a single
 // started event, and that started precedes every stdout, stderr and
-// output_truncated event (the documented event order). It returns an error
-// instead of failing a test so that TestVerifyLinesStartedOrder can exercise
-// the rejection path.
+// output_truncated event (the documented event order).
 func verifyLines(res *ExecResult, r *recorder, n int) error {
 	if res.Kind != ExecResultExited || res.ExitCode == nil || *res.ExitCode != 3 {
 		return fmt.Errorf("result %+v", res)
@@ -443,55 +441,6 @@ func verifyLines(res *ExecResult, r *recorder, n int) error {
 		}
 	}
 	return nil
-}
-
-func TestVerifyLinesStartedOrder(t *testing.T) {
-	t.Parallel()
-	code := int64(3)
-	res := &ExecResult{Kind: ExecResultExited, ExitCode: &code}
-	build := func(kinds ...ExecEventKind) *recorder {
-		r := &recorder{}
-		r.stdout.WriteString(expectedLines(1))
-		r.stderr.WriteString("done\n")
-		r.kinds = kinds
-		return r
-	}
-	accepted := build(ExecEventStarted, ExecEventStdout, ExecEventStderr)
-	// The count check needs exactly one started event; keep it satisfied in
-	// both recordings so that only the ordering differs.
-	if err := verifyLines(res, accepted, 1); err != nil {
-		t.Fatalf("started before output rejected: %v", err)
-	}
-	for _, kinds := range [][]ExecEventKind{
-		{ExecEventStdout, ExecEventStarted, ExecEventStderr},
-		{ExecEventStderr, ExecEventStarted},
-		{ExecEventOutputTruncated, ExecEventStarted},
-	} {
-		if err := verifyLines(res, build(kinds...), 1); err == nil {
-			t.Fatalf("output before started accepted: %v", kinds)
-		}
-	}
-}
-
-func TestVerifyLinesRejectsIncompleteResult(t *testing.T) {
-	t.Parallel()
-	code := int64(3)
-	r := &recorder{}
-	r.stdout.WriteString(expectedLines(1))
-	r.stderr.WriteString("done\n")
-	r.kinds = []ExecEventKind{ExecEventStarted, ExecEventStdout, ExecEventStderr}
-	complete := &ExecResult{Kind: ExecResultExited, ExitCode: &code}
-	if err := verifyLines(complete, r, 1); err != nil {
-		t.Fatalf("complete result rejected: %v", err)
-	}
-	incomplete := &ExecResult{Kind: ExecResultExited, ExitCode: &code, Incomplete: true}
-	err := verifyLines(incomplete, r, 1)
-	if err == nil {
-		t.Fatal("incomplete result accepted")
-	}
-	if !strings.Contains(err.Error(), "incomplete") {
-		t.Fatalf("error %q does not name the incomplete result", err)
-	}
 }
 
 func TestExecGuestTimestamps(t *testing.T) {

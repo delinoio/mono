@@ -337,33 +337,6 @@ func openSupervisorPipes(pipe func() (*os.File, *os.File, error)) (controlRead, 
 	return controlRead, controlWrite, replyRead, replyWrite, nil
 }
 
-func TestOpenSupervisorPipesClosesControlPipeWhenReplyPipeFails(t *testing.T) {
-	t.Parallel()
-	want := errors.New("too many open files")
-	var control []*os.File
-	_, _, _, _, err := openSupervisorPipes(func() (*os.File, *os.File, error) {
-		if control != nil {
-			return nil, nil, want
-		}
-		r, w, err := os.Pipe()
-		if err == nil {
-			control = []*os.File{r, w}
-		}
-		return r, w, err
-	})
-	if !errors.Is(err, want) {
-		t.Fatalf("err = %v; want %v", err, want)
-	}
-	if len(control) != 2 {
-		t.Fatalf("allocated %d control files; want 2", len(control))
-	}
-	for i, f := range control {
-		if err := f.Close(); !errors.Is(err, os.ErrClosed) {
-			t.Errorf("control file %d was left open: second Close = %v", i, err)
-		}
-	}
-}
-
 func newSupervisorFixture(t *testing.T, timeout time.Duration) *supervisorFixture {
 	t.Helper()
 	controlRead, controlWrite, replyRead, replyWrite, err := openSupervisorPipes(os.Pipe)

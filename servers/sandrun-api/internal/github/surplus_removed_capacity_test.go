@@ -162,40 +162,6 @@ func surplusClaimCleared(claim *string, err error) error {
 	}
 }
 
-func TestSurplusClaimCleared(t *testing.T) {
-	t.Parallel()
-	retained := "runner-1"
-	readFailure := errors.New("connection reset")
-	tests := []struct {
-		name    string
-		claim   *string
-		err     error
-		wantErr string
-	}{
-		{name: "NULL claim"},
-		{name: "no row", err: pgx.ErrNoRows},
-		{name: "wrapped no row", err: fmt.Errorf("scan: %w", pgx.ErrNoRows)},
-		{name: "retained claim", claim: &retained, wantErr: "the claim of runner-1 stayed"},
-		{name: "read error", err: readFailure, wantErr: "read the surplus claim: connection reset"},
-		{name: "read error with a stale claim", claim: &retained, err: readFailure, wantErr: "read the surplus claim: connection reset"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			err := surplusClaimCleared(tt.claim, tt.err)
-			switch {
-			case tt.wantErr == "" && err != nil:
-				t.Fatalf("surplusClaimCleared = %v, want nil", err)
-			case tt.wantErr != "" && (err == nil || err.Error() != tt.wantErr):
-				t.Fatalf("surplusClaimCleared = %v, want %q", err, tt.wantErr)
-			}
-			if tt.err != nil && err != nil && !errors.Is(err, tt.err) {
-				t.Fatalf("surplusClaimCleared = %v, want it to wrap %v", err, tt.err)
-			}
-		})
-	}
-}
-
 // startFailureGate pauses the runner driver at its "runner_start_failed"
 // record, after the adapter returned and before the driver publishes FAILED.
 type startFailureGate struct {

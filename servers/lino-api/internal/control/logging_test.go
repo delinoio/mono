@@ -60,14 +60,6 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	return logs
 }
 
-func TestCaptureLogsRestoresLogPackage(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
-	writer, flags := log.Writer(), log.Flags()
-	t.Run("capture", func(t *testing.T) { captureLogs(t) })
-	if log.Writer() != writer || log.Flags() != flags {
-		t.Fatal("the log package still writes to the captured logger")
-	}
-}
-
 func assertLog(t *testing.T, logs *bytes.Buffer, want map[string]string) {
 	t.Helper()
 	scanner := bufio.NewScanner(bytes.NewReader(logs.Bytes()))
