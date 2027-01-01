@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -27,7 +26,6 @@ import (
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/ops"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
-	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmacl"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/hcsrt"
@@ -53,11 +51,12 @@ import (
 // OWNSAND_HV_TEST_OUTBOUND=1 also runs the OUTBOUND network policy checks,
 // which need internet access. OWNSAND_HV_TEST_LAN_ADDR names the host LAN
 // address to probe (default: the first non-loopback IPv4 address).
-// OWNSAND_HV_TEST_STATE_DIR keeps the agent state in a directory instead of a
-// temporary one, and keeps the console log of each VM in its console-logs
-// directory after the VM is deleted (see keepConsoleLogs). It must not be the
-// state directory of an installed agent: the fixtures own every VM that has a
-// directory there (see fixtureInventory).
+// OWNSAND_HV_TEST_STATE_DIR is a parent directory for the fixture state: each
+// fixture invocation creates its own state directory below it and keeps the
+// console log of each VM in <parent>/console-logs after the VM is deleted
+// (see keepConsoleLogs). Each invocation uses its own HCS owner, so its
+// compute systems stay outside the inventory of an installed agent and of
+// other fixtures on the same host.
 const (
 	envKernel           = "OWNSAND_HV_TEST_KERNEL"
 	envLifecycleRootfs  = "OWNSAND_HV_TEST_ROOTFS"
@@ -75,21 +74,6 @@ func outboundEnabled() bool {
 }
 
 const orgID = "0192f4b6-7c3a-7def-8abc-0123456789ab"
-
-var retainedStateMu sync.Mutex
-
-// lockRetainedStateDir gives one fixture exclusive use of the configured
-// directory until its VM cleanup finishes. Otherwise startup reconciliation
-// could adopt and stop another fixture's VMs. Private directories need no lock.
-func lockRetainedStateDir(t *testing.T) string {
-	t.Helper()
-	dir := os.Getenv(envStateDir)
-	if dir != "" {
-		retainedStateMu.Lock()
-		t.Cleanup(retainedStateMu.Unlock)
-	}
-	return dir
-}
 
 type sink struct {
 	mu     sync.Mutex
@@ -351,39 +335,26 @@ func TestHyperVOutboundGate(t *testing.T) {
 	}
 }
 
-func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
+// newLinuxFixture opens the state, scoped runtime and manager of a Linux
+// lifecycle fixture. rootfsEnv selects the root file system variable of the
+// test. newRuntime replaces hcsrt.New in tests; the fixtures pass nil.
+func newLinuxFixture(t *testing.T, rootfsEnv string, newRuntime func(hcsrt.Options) (vmruntime.Runtime, error)) *fixtureSetup {
+	t.Helper()
 	kernel, rootfs := os.Getenv(envKernel), os.Getenv(rootfsEnv)
 	if kernel == "" || rootfs == "" {
 		t.Skipf("set %s and %s and run the test binary elevated to boot real VMs", envKernel, rootfsEnv)
 	}
-	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
-	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {
-		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	}
-	stateDir := lockRetainedStateDir(t)
-	if stateDir == "" {
-		stateDir = t.TempDir()
-	} else if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.Open(stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	vmsDir := st.Path(store.VMsDir)
-	if os.Getenv(envStateDir) != "" {
-		keepConsoleLogs(t, vmsDir, st.Path(consoleLogsDir))
-	}
-	hv, err := hcsrt.New(hcsrt.Options{Kernel: kernel, Rootfs: rootfs, VMsDir: vmsDir, Logger: logger})
-	if err != nil {
-		t.Fatal(err)
-	}
-	closeRuntimeAtCleanup(t, hv)
-	rt, err := newFixtureInventory(hv, vmsDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer logFailedVMConsoles(t, vmsDir)
+	return newFixtureSetup(t, fixtureSetupOptions{
+		Logger:     fixtureLogger(),
+		Runtime:    hcsrt.Options{Kernel: kernel, Rootfs: rootfs},
+		NewRuntime: newRuntime,
+	})
+}
+
+func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
+	setup := newLinuxFixture(t, rootfsEnv, nil)
+	kernel, rootfs := os.Getenv(envKernel), os.Getenv(rootfsEnv)
+	logger, st, vmsDir, rt, m := setup.Logger, setup.Store, setup.VMsDir, setup.Runtime, setup.Manager
 	caps := rt.Capabilities(context.Background())
 	for _, c := range caps.Checks {
 		t.Logf("check %s passed=%v: %s", c.GetCheckId(), c.GetPassed(), c.GetDetail())
@@ -391,11 +362,6 @@ func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 	if len(caps.BaseImages) != 1 || caps.BaseImages[0] != ownsandv1.BaseImage_BASE_IMAGE_LINUX || len(caps.GuestOSes) != 2 {
 		t.Fatalf("capabilities %+v", caps.Checks)
 	}
-	m, err := sandboxes.New(context.Background(), sandboxes.Options{Store: st, Runtime: rt, Logger: logger})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(m.Close)
 	d, err := ops.New(m, st, ops.Options{Logger: logger})
 	// A persistence failure can return both a dispatcher and an error.
 	if d != nil {

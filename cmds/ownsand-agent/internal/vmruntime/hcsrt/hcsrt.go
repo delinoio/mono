@@ -93,6 +93,11 @@ type Options struct {
 	WindowsImage string
 	// VMsDir holds the VM directories (<state>/vms).
 	VMsDir string
+	// Owner is the HCS owner of the compute systems of this runtime. Empty
+	// selects Owner, the owner of the device agent's sandboxes. A runtime
+	// with a distinct owner (such as an opt-in integration fixture) creates,
+	// discovers and stops only compute systems of that owner.
+	Owner string
 	// MemoryStatePause offers the memory-state pause: Capabilities reports the
 	// check memory-state-pause and PauseToMemoryState accepts a VM. The agent
 	// contract allows the check only for a runtime whose save and restore were
