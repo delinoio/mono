@@ -273,7 +273,7 @@
   "alert.refreshFailed": "Die Einstellungen für die Warnung bei niedrigem Guthaben konnten nicht aktualisiert werden. Die angezeigten Einstellungen sind möglicherweise nicht aktuell.",
   "alert.retry": "Erneut versuchen: Einstellungen für die Warnung bei niedrigem Guthaben",
   "alert.loading": "Warnung bei niedrigem Guthaben wird geladen",
-  "alert.description": "Wenn die automatische Aufladung deaktiviert ist, erhalten Inhaber und Administratoren eine E-Mail, sobald das Guthaben unter diesen Betrag fällt.",
+  "alert.description": "Wenn die automatische Aufladung deaktiviert ist, erhalten Inhaber und Administratoren eine E-Mail, sobald das Guthaben unter diesen Betrag fällt, aber nur, wenn sie „Abrechnungs- und Kontomitteilungen“ in den Präferenzen aktiviert lassen.",
   "alert.threshold": "Warnschwelle (Credits)",
   "alert.thresholdHint": "Mindestens {min}. Der Standardwert ist {default}.",
   "alert.saved": "Die Warnung wurde gespeichert.",
