@@ -26,7 +26,7 @@ import {
 } from "../../components/ui.tsx";
 import { suiteAppUrls } from "../../config.ts";
 import { formatDate, labels, serviceName } from "../../format.ts";
-import { useI18n } from "../../i18n.ts";
+import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import { useAllPages } from "../../paging.ts";
 
 function StatusBadge({ org }: { org: LinkedOrganization }) {
@@ -155,7 +155,9 @@ export function OrganizationsSection() {
 }
 
 function ProductBilling({ account }: { account: string }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const currentI18n = useCurrentI18n(i18n);
+  const { t } = i18n;
   const [slug, setSlug] = useState("");
   const client = useQueryClient();
   const failure = useActionFailure();
@@ -169,7 +171,7 @@ function ProductBilling({ account }: { account: string }) {
         onSuccess: () => {
           failure.clear();
           setSlug("");
-          toast.success(t("products.saved"));
+          toast.success(currentI18n.current.t("products.saved"));
         },
         onError: failure.report,
       },

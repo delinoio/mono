@@ -53,6 +53,14 @@ async function selectFrench() {
   );
 }
 
+async function selectKorean() {
+  await click(screen.getByRole("combobox", { name: "Language" }));
+  await click(await screen.findByRole("option", { name: "한국어" }));
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "언어" })).toBeTruthy(),
+  );
+}
+
 /** Starts a role change of the viewer and leaves its request pending. */
 async function startRoleChange(
   respond: (held: ReturnType<typeof deferNextCall>) => void,
@@ -132,5 +140,60 @@ describe("success text of a deferred role change", () => {
         ),
       ),
     ).toEqual(["Not allowed to change the role."]);
+  });
+});
+
+describe("success text of a deferred product billing update", () => {
+  test("uses the language selected while the link request is pending", async () => {
+    const api = createFakeApi();
+    api.userId = OWNER;
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    account.linked = [];
+    const held = deferNextCall(api, "SetProductBilling");
+    await renderAppWithI18n(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
+    await click(await screen.findByRole("link", { name: "Organizations" }));
+    const slug = screen.getByRole("textbox", { name: "Organization slug" });
+    await act(async () => {
+      fireEvent.input(slug, { target: { value: "studio" } });
+    });
+    await click(screen.getByRole("button", { name: "Link services" }));
+    await waitFor(() =>
+      expect(
+        api.calls.some((call) => call.method === "SetProductBilling"),
+      ).toBe(true),
+    );
+
+    await selectKorean();
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByRole("textbox", {
+            name: "조직 슬러그",
+          }) as HTMLInputElement
+        ).disabled,
+      ).toBe(true);
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "서비스 연결",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "서비스 연결 해제",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
+    });
+
+    expect(await newToastTitles(held.release)).toEqual([
+      "제품 결제 설정을 업데이트했습니다.",
+    ]);
+    expect(screen.queryByText("Product billing updated.")).toBeNull();
+    const list = await screen.findByRole("list", { name: "연결된 조직" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(4);
   });
 });
