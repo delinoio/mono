@@ -63,6 +63,16 @@ import {
 } from "./ui.tsx";
 
 const methods = WorkflowService.method;
+// A failed continuation keeps the loaded pages, so its retry requests that page
+// again. Any other failure restarts the list from the first page.
+function retryList(list: {
+  isFetchNextPageError: boolean;
+  fetchNextPage(): Promise<unknown>;
+  refetch(): Promise<unknown>;
+}) {
+  if (list.isFetchNextPageError) void list.fetchNextPage();
+  else void list.refetch();
+}
 // SaveWorkflow measures these workflow fields in UTF-8 bytes.
 const sourceByteLimit = 128 * 1024;
 const constraintsByteLimit = 16 * 1024;
@@ -302,7 +312,7 @@ export function Workflows({
                       <Button
                         variant={ButtonVariant.Secondary}
                         size={ButtonSize.Small}
-                        onClick={() => void list.refetch()}
+                        onClick={() => retryList(list)}
                       >
                         {t("retry")}
                       </Button>
@@ -451,7 +461,7 @@ export function Workflows({
                 <Button
                   variant={ButtonVariant.Secondary}
                   size={ButtonSize.Small}
-                  onClick={() => void list.refetch()}
+                  onClick={() => retryList(list)}
                 >
                   {t("retry")}
                 </Button>
@@ -1047,7 +1057,7 @@ function ProfilePicker({
       <Problem error={list.error} />
       <More list={list} />
       {list.isError && (
-        <button type="button" onClick={() => void list.refetch()}>
+        <button type="button" onClick={() => retryList(list)}>
           {t("retry")}
         </button>
       )}
