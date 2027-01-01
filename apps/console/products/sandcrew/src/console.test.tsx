@@ -2487,6 +2487,190 @@ describe("session list", () => {
       expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
       expect(state.firstPages).toBe(requestsBefore);
     });
+    /**
+     * A transport whose All sessions first page holds two rows and a next
+     * token, with a local WatchSessions stream that the test publishes to.
+     */
+    function repeatedSnapshotSessionList() {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const state = {
+        failContinuation: false,
+        failRefresh: false,
+        firstPages: 0,
+        tokens: [] as string[],
+        rows: [] as Session[],
+        delivered: 0,
+      };
+      const pending: Session[] = [];
+      let wake: (() => void) | undefined;
+      const publish = (session: Session) => {
+        pending.push(session);
+        const resolve = wake;
+        wake = undefined;
+        resolve?.();
+      };
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name !== "ListSessions") {
+            return base.unary(method, ...rest);
+          }
+          const token =
+            (rest[3] as Partial<ListSessionsRequest>).pageToken ?? "";
+          if (token) {
+            state.tokens.push(token);
+            if (state.failContinuation) {
+              throw new ConnectError("continuation failed", Code.Unavailable);
+            }
+          } else {
+            state.firstPages++;
+            if (state.failRefresh) {
+              throw new ConnectError("refresh failed", Code.Unavailable);
+            }
+          }
+          const response = await base.unary(method, ...rest);
+          if (token) return response;
+          const rows = (
+            response.message as ListSessionsResponse
+          ).sessions.slice(0, 2);
+          state.rows = rows;
+          return {
+            ...response,
+            message: {
+              ...(response.message as ListSessionsResponse),
+              sessions: rows,
+              nextPageToken: "next-page",
+            },
+          } as never;
+        },
+        async stream(method, ...rest) {
+          const response = await base.stream(method, ...rest);
+          if (method.name !== "WatchSessions") return response;
+          const signal = rest[0] as AbortSignal;
+          const wakeOnAbort = () => {
+            const resolve = wake;
+            wake = undefined;
+            resolve?.();
+          };
+          signal.addEventListener("abort", wakeOnAbort, { once: true });
+          const message = (async function* () {
+            try {
+              yield create(WatchSessionsResponseSchema, {
+                event: { case: "keepalive", value: {} },
+              });
+              for (;;) {
+                if (signal.aborted) return;
+                if (pending.length === 0) {
+                  await new Promise<void>((resolve) => {
+                    wake = resolve;
+                  });
+                  continue;
+                }
+                const session = pending.shift()!;
+                yield create(WatchSessionsResponseSchema, {
+                  event: { case: "session", value: session },
+                });
+                // The consumer pulls again only after it applies the event.
+                state.delivered++;
+              }
+            } finally {
+              signal.removeEventListener("abort", wakeOnAbort);
+            }
+          })();
+          return {
+            ...response,
+            message: message as unknown as typeof response.message,
+          };
+        },
+      };
+      return { transport, state, publish };
+    }
+
+    async function openRepeatedSnapshotList() {
+      window.localStorage.setItem("sandcrew.session-filter", "all");
+      const script = repeatedSnapshotSessionList();
+      const queryClient = testQueryClient();
+      const queryKey = createConnectQueryKey({
+        schema: SessionService.method.listSessions,
+        input: { organizationId: ACME },
+        transport: script.transport,
+        cardinality: "infinite",
+      });
+      renderConsole(`/orgs/${ACME}/sessions`, {
+        transport: script.transport,
+        queryClient,
+      });
+      const list = await screen.findByRole("list", { name: "Sessions" });
+      expect(within(list).getAllByRole("link")).toHaveLength(2);
+      // The first change stream reloads the list once; wait for that.
+      await waitFor(() => expect(script.state.firstPages).toBeGreaterThan(1));
+      const idle = () =>
+        queryClient.getQueryCache().find({ queryKey, exact: false })!.state
+          .fetchStatus === "idle";
+      await waitFor(() => expect(idle()).toBe(true));
+      return { ...script, queryClient, queryKey, idle };
+    }
+
+    test("keeps a failed Show more when a watched row snapshot repeats unchanged", async () => {
+      const { state, publish } = await openRepeatedSnapshotList();
+      const secondRow = state.rows[1]!;
+      const updated = create(SessionSchema, {
+        ...secondRow,
+        label: "Live renamed second row",
+      });
+      state.failContinuation = true;
+      await click(screen.getByRole("button", { name: "Show more" }));
+      await screen.findByRole("button", { name: "Try again" });
+      expect(state.tokens).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      const requestsBefore = state.firstPages + state.tokens.length;
+
+      publish(updated);
+      await waitFor(() =>
+        expect(listText()).toContain("Live renamed second row"),
+      );
+      await waitFor(() => expect(state.delivered).toBe(1));
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      expect(state.firstPages + state.tokens.length).toBe(requestsBefore);
+
+      publish(create(SessionSchema, { ...updated }));
+      await waitFor(() => expect(state.delivered).toBe(2));
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      expect(state.firstPages + state.tokens.length).toBe(requestsBefore);
+    });
+
+    test("keeps a failed background refresh when a watched row snapshot repeats unchanged", async () => {
+      const { state, publish, queryClient, queryKey } =
+        await openRepeatedSnapshotList();
+      const secondRow = state.rows[1]!;
+      const updated = create(SessionSchema, {
+        ...secondRow,
+        label: "Live renamed second row",
+      });
+      state.failRefresh = true;
+      await act(async () => {
+        await queryClient.refetchQueries({ queryKey });
+      });
+      await screen.findByText(/refresh failed/i);
+      const requestsBefore = state.firstPages + state.tokens.length;
+
+      publish(updated);
+      await waitFor(() =>
+        expect(listText()).toContain("Live renamed second row"),
+      );
+      await waitFor(() => expect(state.delivered).toBe(1));
+      expect(screen.getByText(/refresh failed/i)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(state.firstPages + state.tokens.length).toBe(requestsBefore);
+
+      publish(create(SessionSchema, { ...updated }));
+      await waitFor(() => expect(state.delivered).toBe(2));
+      expect(screen.getByText(/refresh failed/i)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(state.firstPages + state.tokens.length).toBe(requestsBefore);
+    });
 
     /** Fails the Show more request of an opened list and waits for the retry. */
     async function failContinuation() {
