@@ -79,7 +79,7 @@ async function open(page: string) {
 /** Confirms the row action of a work list. */
 async function confirmRowAction(
   row: RegExp,
-  action: string,
+  action: string | RegExp,
   dialogName: string,
   confirm: string,
 ) {
@@ -122,7 +122,7 @@ const WRITES = [
     submit: () =>
       confirmRowAction(
         /acme-robotics\/firmware · test \(ubuntu\)/,
-        "Cancel",
+        /^Cancel request /,
         "Cancel this request?",
         "Cancel request",
       ),
@@ -134,7 +134,7 @@ const WRITES = [
     submit: () =>
       confirmRowAction(
         /0193b000…00f2/,
-        "Delete",
+        /^Delete runner /,
         "Delete this runner?",
         "Delete runner",
       ),

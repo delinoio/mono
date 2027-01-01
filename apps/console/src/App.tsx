@@ -33,6 +33,7 @@ import {
   lazy,
   type ReactNode,
   Suspense,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -248,6 +249,7 @@ function Session({
   const [logoutFailed, setLogoutFailed] = useState(false);
   const [expired, setExpired] = useState(false);
   const [hidden, setHidden] = useState(false);
+  const expire = useCallback(() => setExpired(true), []);
   useEffect(() => {
     const idTokenKey = `logto:${settings.appId}:${PersistKey.IdToken}`;
     const identity = isAuthenticated
@@ -354,7 +356,7 @@ function Session({
           product={product}
           installation={installation}
           signOut={signOut}
-          expire={() => setExpired(true)}
+          expire={expire}
         />
       );
   }
@@ -371,7 +373,7 @@ function Session({
         origin={apiOrigin}
         audience={resource}
         token={getAccessTokenOrThrow}
-        expire={() => setExpired(true)}
+        expire={expire}
       >
         <Directory
           installationOrganization={installation?.organizationId}

@@ -1801,6 +1801,54 @@ test("shows the rename success toast in the language active when it completes", 
   expect(await screen.findByText(ko.organizationRenamed)).toBeTruthy();
 });
 
+test("shows a failed rename at the organization profile form and allows a retry", async () => {
+  let name = team.name;
+  const attempts: string[] = [];
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: () => ({ organizations: [{ ...team, name }] }),
+    listOrganizationMembers: () => ({ members: [owner] }),
+    renameOrganization: ({ name: nextName }) => {
+      attempts.push(nextName);
+      if (attempts.length === 1) {
+        throw new ConnectError("invalid_argument", Code.InvalidArgument);
+      }
+      name = nextName;
+      return {};
+    },
+  });
+
+  const field = (await screen.findByLabelText(
+    messages.name,
+  )) as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "Studio Labs" } });
+  const save = screen.getByRole<HTMLButtonElement>("button", {
+    name: messages.save,
+  });
+  fireEvent.click(save);
+
+  const profile = screen.getByRole("region", {
+    name: messages.organizationProfile,
+  });
+  await waitFor(() =>
+    expect(within(profile).getByRole("alert").textContent).toBe(
+      messages.failed,
+    ),
+  );
+  expect(attempts).toStrictEqual(["Studio Labs"]);
+  expect(screen.getAllByText(messages.failed)).toHaveLength(1);
+  expect(save.disabled).toBe(false);
+
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(attempts).toStrictEqual(["Studio Labs", "Studio Labs"]),
+  );
+  await waitFor(() =>
+    expect(within(profile).queryByText(messages.failed)).toBeNull(),
+  );
+  expect(await screen.findByText(messages.organizationRenamed)).toBeTruthy();
+  await waitFor(() => expect(field.value).toBe("Studio Labs"));
+});
+
 test("marks only Save pending during a team rename", async () => {
   let failRename!: (error: Error) => void;
   const renames: string[] = [];

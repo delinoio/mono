@@ -287,11 +287,23 @@ describe("integrations", () => {
     const queued = requests.getByRole("row").filter({
       hasText: "acme-robotics/firmware · test (ubuntu)",
     });
-    const cancel = queued.getByRole("button", "Cancel", { exact: true });
+    const cancel = queued.getByRole(
+      "button",
+      "Cancel request " + MOCK_IDS.queuedJob,
+      {
+        exact: true,
+      },
+    );
     const requestHistory = screen.getByRole("checkbox", "Show ended requests");
     const runners = screen.getByRole("table", "Runners");
     const warm = runners.getByRole("row").filter({ hasText: "0193b000…00f2" });
-    const remove = warm.getByRole("button", "Delete", { exact: true });
+    const remove = warm.getByRole(
+      "button",
+      "Delete runner " + MOCK_IDS.warmRunner,
+      {
+        exact: true,
+      },
+    );
     const runnerHistory = screen.getByRole("checkbox", "Show ended runners");
 
     await requestsLink.tap();
