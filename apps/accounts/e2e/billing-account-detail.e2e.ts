@@ -245,6 +245,40 @@ async function interceptSwitcherAccounts(
   };
 }
 
+test("keeps the language load alert when opening a billing account", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await interceptSwitcherAccounts(browser, app.baseUrl, {});
+  let japaneseRequests = 0;
+  await browser.route("**/i18n_messages_ja_json.js", async (route) => {
+    if (++japaneseRequests === 1) {
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
+  await app.open("/billing");
+  const menu = screen.getByRole("combobox", "Language");
+  const alert = browser.locator('[role="alert"].topbar-language-error');
+  await menu.click();
+  await screen.getByRole("option", "日本語").click();
+  await expect(alert).toHaveText("Could not load 日本語.");
+
+  await screen.getByRole("link", `${ACCOUNT_NAME} Owner`).click();
+  await expect(screen.getByRole("heading", ACCOUNT_NAME)).toBeVisible();
+  await expect(menu).toHaveText("English");
+  await expect(alert).toHaveText("Could not load 日本語.");
+  expect(japaneseRequests).toBe(1);
+
+  await menu.click();
+  await screen.getByRole("option", "日本語").click();
+  await expect(alert).toHaveCount(0);
+  await expect(browser.locator("html")).toHaveAttribute("lang", "ja");
+  expect(japaneseRequests).toBe(2);
+});
+
 describe("billing account switcher layout", () => {
   test("includes the visible current account name in the switcher's accessible name", async ({
     app,
