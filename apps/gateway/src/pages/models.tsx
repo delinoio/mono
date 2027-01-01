@@ -142,12 +142,21 @@ export function ModelsPage({
   // model that the catalog no longer lists. The state is reset while rendering,
   // like the provider filter below, so that no render shows the removed model.
   const listed = new Set(rows.map(keyOf));
-  if (selected.some((key) => !listed.has(key)))
-    setSelected(selected.filter((key) => listed.has(key)));
+  const retained = selected.filter((key) => listed.has(key));
+  if (retained.length !== selected.length) updateSelection(retained);
+
+  // A comparison failure belongs to its selection, so dismissing the entire
+  // selection removes its feedback.
+  function updateSelection(next: string[]) {
+    setSelected(next);
+    if (next.length === 0) setCompareError("");
+  }
 
   function toggleSelect(key: string) {
-    setSelected((prev) =>
-      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
+    updateSelection(
+      selected.includes(key)
+        ? selected.filter((item) => item !== key)
+        : [...selected, key],
     );
   }
 
@@ -294,10 +303,8 @@ export function ModelsPage({
   // Rows that a filter hides stay selected, so only the visible rows change.
   function selectMatches(checked: boolean) {
     const visible = matches.map(keyOf);
-    setSelected((prev) => {
-      const hidden = prev.filter((key) => !visible.includes(key));
-      return checked ? [...hidden, ...visible] : hidden;
-    });
+    const hidden = selected.filter((key) => !visible.includes(key));
+    updateSelection(checked ? [...hidden, ...visible] : hidden);
   }
 
   return (
@@ -430,7 +437,7 @@ export function ModelsPage({
                         <button
                           type="button"
                           className="ghost small"
-                          onClick={() => setSelected([])}
+                          onClick={() => updateSelection([])}
                         >
                           {t("models.clear")}
                         </button>
