@@ -27,6 +27,39 @@ import {
   isReadOnBlocked,
 } from "../../paging.ts";
 
+const TABBABLE_SELECTOR = [
+  "a[href]",
+  "button",
+  "input:not([type='hidden'])",
+  "select",
+  "textarea",
+  "summary",
+  "[tabindex]",
+].join(",");
+
+/** Elements in `root` that a Tab press can reach, in DOM order. */
+function tabbableElements(root: ParentNode): HTMLElement[] {
+  return Array.from(
+    root.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR),
+  ).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.hasAttribute("disabled") &&
+      !element.closest("[hidden], [inert], [aria-hidden='true']"),
+  );
+}
+
+interface PendingInvoicePage {
+  /** Number of loaded pages when the continuation started. */
+  pages: number;
+  /** The invoice list before the continuation appended rows. */
+  list: HTMLElement | null;
+  /** Last action of the previously loaded rows. */
+  anchor: HTMLElement | null;
+  /** Whether focus was inside the footer when the continuation started. */
+  focusOwned: boolean;
+}
+
 /**
  * Opens an empty tab synchronously, inside the click, so that pop-up
  * blockers allow it, and returns functions that navigate it to the invoice
@@ -97,6 +130,83 @@ export function InvoicesSection() {
   // failure of an older click must not replace or hide the result of a newer
   // click. An open pop-up still receives its link regardless of click order.
   const latestOpen = useRef(0);
+  const listRef = useRef<HTMLUListElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const pendingLoad = useRef<PendingInvoicePage | null>(null);
+
+  useLayoutEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      const pending = pendingLoad.current;
+      if (pending === null) return;
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      const footer = footerRef.current;
+      if (footer?.contains(target)) {
+        pending.focusOwned = true;
+      } else if (
+        target !== document.body &&
+        target !== document.documentElement
+      ) {
+        pending.focusOwned = false;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, []);
+
+  // The continuation appends its rows above the pagination button. After the
+  // page arrives, keep focus on the last action of the previously loaded rows
+  // so the next Tab reaches the first newly loaded invoice action. Do not move
+  // focus when the user moved to another control while the request ran.
+  useLayoutEffect(() => {
+    const pending = pendingLoad.current;
+    if (pending === null || isReadOnBlocked(invoices)) return;
+    const footer = footerRef.current;
+    const active = document.activeElement;
+    const activeInside =
+      footer !== null &&
+      active !== null &&
+      active.isConnected &&
+      footer.contains(active);
+    const activeOutside =
+      active !== null &&
+      active.isConnected &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      !activeInside;
+    const ownsFocus = !activeOutside && (pending.focusOwned || activeInside);
+    if (invoices.isFetchNextPageError) {
+      pendingLoad.current = null;
+      return;
+    }
+    if ((invoices.data?.pages.length ?? 0) <= pending.pages) return;
+    pendingLoad.current = null;
+    if (!ownsFocus) return;
+    const anchor = pending.anchor;
+    if (anchor?.isConnected && anchor.tabIndex >= 0) {
+      anchor.focus({ preventScroll: true });
+      return;
+    }
+    const list = pending.list ?? listRef.current;
+    if (list?.isConnected) {
+      tabbableElements(list)[0]?.focus({ preventScroll: true });
+    }
+  }, [invoices.data, invoices.fetchStatus, invoices.isFetchNextPageError]);
+
+  const loadNextInvoices = () => {
+    if (isReadOnBlocked(invoices)) return;
+    const list = listRef.current;
+    const focusable = list === null ? [] : tabbableElements(list);
+    const footer = footerRef.current;
+    const active = document.activeElement;
+    pendingLoad.current = {
+      pages: invoices.data?.pages.length ?? 0,
+      list,
+      anchor: focusable[focusable.length - 1] ?? null,
+      focusOwned: footer !== null && active !== null && footer.contains(active),
+    };
+    void invoices.fetchNextPage({ cancelRefetch: false });
+  };
 
   const open = async (invoice: Invoice) => {
     const initiatingView = viewSignal.current;
@@ -136,7 +246,12 @@ export function InvoicesSection() {
       ) : (
         <>
           {list.length > 0 ? (
-            <ul className="list" role="list" aria-label={t("invoices.title")}>
+            <ul
+              className="list"
+              role="list"
+              aria-label={t("invoices.title")}
+              ref={listRef}
+            >
               {list.map((invoice) => (
                 <li key={invoice.paddleTransactionId} className="list-row">
                   <div className="list-main">
@@ -188,13 +303,12 @@ export function InvoicesSection() {
             </ul>
           ) : null}
           {invoices.hasNextPage ? (
-            <div className="list-footer">
+            <div className="list-footer" ref={footerRef}>
               <Button
                 variant={ButtonVariant.Secondary}
                 disabled={isReadOnBlocked(invoices)}
-                onClick={() =>
-                  void invoices.fetchNextPage({ cancelRefetch: false })
-                }
+                focusableWhenDisabled
+                onClick={loadNextInvoices}
               >
                 {t("invoices.showOlder")}
               </Button>
