@@ -3,13 +3,17 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"connectrpc.com/connect"
 
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db/dbtest"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun/sandrunfake"
 )
 
 func (e *env) delegate(client, scope string) api4 {
@@ -236,6 +240,95 @@ func TestCancelPendingDelegatedCreation(t *testing.T) {
 	if e.count("sessions") != 0 || len(e.fake.Calls("CreateDevSession")) != 1 {
 		t.Fatal("failed recovery")
 	}
+}
+
+func TestReconcileDelegatedCancellations(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t).setup()
+	ctx := t.Context()
+	otherOrg := dbtest.ID(t)
+	e.fake.SetMember(otherOrg, carol, sandrunv1.Role_ROLE_MEMBER)
+	e.fake.SetMember(otherOrg, bob, sandrunv1.Role_ROLE_MEMBER)
+	e.fake.SetMember(otherOrg, alice, sandrunv1.Role_ROLE_MEMBER)
+
+	lino := e.delegate("lino", auth.ReadOnlyScope)
+	late := e.creation("canceled task")
+	late.PermissionMode = pb.PermissionMode_PERMISSION_MODE_READ_ONLY
+	cancelCreation := func(org, user string) {
+		t.Helper()
+		if _, err := lino.DeleteSession(ctx, actingFor(user, &pb.DeleteSessionRequest{
+			OrganizationId: org, ClientRequestId: late.ClientRequestId,
+		})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancelCreation(e.org, carol)
+	cancelCreation(otherOrg, carol)
+	cancelCreation(otherOrg, bob)
+	oldMember := scalar[string](e, `SELECT membership_id::text FROM directory_members WHERE organization_id=$1 AND user_id=$2`, otherOrg, carol)
+	// Older cancellations can exist without a directory binding.
+	e.exec(`INSERT INTO delegated_cancellations(organization_id,owner_user_id,delegate_client_id,client_request_id)
+ VALUES ($1,$2,'lino',$4), ($1,$3,'lino',$4)`, otherOrg, dave, alice, late.ClientRequestId)
+
+	instance, err := New(ctx, e.config, e.db, e.options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() {
+		t.Helper()
+		if err := instance.runner.Reconciler.Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkRows := func(org, user string, want int) {
+		t.Helper()
+		if got := scalar[int](e, `SELECT count(*) FROM delegated_cancellations WHERE organization_id=$1 AND owner_user_id=$2`, org, user); got != want {
+			t.Errorf("cancellation rows for (%s, %s) = %d, want %d", org, user, got, want)
+		}
+	}
+
+	e.fake.SetMember(otherOrg, carol, sandrunv1.Role_ROLE_UNSPECIFIED)
+	e.fake.Before("GetMembershipState", func(_ context.Context, c sandrunfake.Call) error {
+		if c.Org == otherOrg {
+			return connect.NewError(connect.CodeUnavailable, errors.New("down"))
+		}
+		return nil
+	})
+	run()
+	checkRows(otherOrg, carol, 1)
+	checkRows(otherOrg, dave, 1)
+	e.fake.Before("GetMembershipState", nil)
+
+	run()
+	checkRows(otherOrg, carol, 0)
+	checkRows(otherOrg, dave, 0)
+	checkRows(otherOrg, bob, 1)
+	checkRows(otherOrg, alice, 1)
+	checkRows(e.org, carol, 1)
+	for _, user := range []string{carol, dave} {
+		logged := false
+		for _, record := range e.logs.records("membership_reconciled") {
+			if record["organization_id"] == otherOrg && record["user_id"] == user && record["delegated_cancellations"] == float64(1) {
+				logged = true
+			}
+		}
+		if !logged {
+			t.Errorf("missing cancellation deletion count for %s", user)
+		}
+	}
+	if _, err := lino.CreateSession(ctx, actingFor(carol, late)); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatal("late request should stay canceled", err)
+	}
+	if len(e.fake.Calls("CreateDevSession")) != 0 || e.count("session_creation_intents") != 0 || e.count("sessions") != 0 {
+		t.Fatal("late request created work")
+	}
+
+	// A cancel that passed the earlier RPC check can reach the service after
+	// reconciliation. Its former membership can no longer write a row.
+	if _, err := instance.runner.Sessions.CancelCreation(ctx, otherOrg, carol, oldMember, "lino", late.ClientRequestId); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatal("former membership could cancel a creation", err)
+	}
+	checkRows(otherOrg, carol, 0)
 }
 
 func TestDelegatedPauseAndDelete(t *testing.T) {

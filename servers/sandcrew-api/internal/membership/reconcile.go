@@ -34,12 +34,15 @@ type Reconciler struct {
 // organization credentials name.
 const pairs = `SELECT organization_id,owner_user_id AS user_id FROM sessions
  UNION SELECT organization_id,owner_user_id FROM session_creation_intents
+ UNION SELECT organization_id,owner_user_id FROM delegated_cancellations
  UNION SELECT organization_id,owner_user_id FROM vendor_credentials WHERE owner_user_id IS NOT NULL
  UNION SELECT organization_id,owner_user_id FROM session_secrets
  UNION SELECT organization_id,updated_by FROM organization_settings
  UNION SELECT organization_id,updated_by_user_id FROM vendor_credentials WHERE owner_user_id IS NULL`
 
 type pair struct{ Org, User string }
+
+const deleteCancellations = "DELETE FROM delegated_cancellations WHERE organization_id=$1 AND owner_user_id=$2"
 
 // Run checks every pair once. A pair that Accounts does not answer keeps its
 // data until the next run.
@@ -108,6 +111,11 @@ func (r *Reconciler) reconcileDirectory(ctx context.Context, subject pair) (bool
 	if err != nil {
 		return false, err
 	}
+	if bound == "" && current.ID == "" {
+		if err := r.deleteUnboundCancellations(ctx, subject); err != nil {
+			return false, err
+		}
+	}
 	if bound != "" && current.ID != bound {
 		if _, err := r.DB.Pool.Exec(ctx, `UPDATE directory_members SET retiring=true WHERE membership_id=$1`, bound); err != nil {
 			return false, err
@@ -122,12 +130,37 @@ func (r *Reconciler) reconcileDirectory(ctx context.Context, subject pair) (bool
 	return current.OrganizationDeleted, nil
 }
 
+func (r *Reconciler) deleteUnboundCancellations(ctx context.Context, p pair) error {
+	var present bool
+	if err := r.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM delegated_cancellations
+ WHERE organization_id=$1 AND owner_user_id=$2)`, p.Org, p.User).Scan(&present); err != nil || !present {
+		return err
+	}
+	var count int64
+	err := r.DB.InTx(ctx, func(tx pgx.Tx) error {
+		// Keep a new binding from appearing between the check and the deletion.
+		// This path covers cancellations written before directory bindings.
+		if _, err := tx.Exec(ctx, "LOCK TABLE directory_members IN SHARE MODE"); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, deleteCancellations+` AND NOT EXISTS
+ (SELECT 1 FROM directory_members WHERE organization_id=$1 AND user_id=$2)`, p.Org, p.User)
+		count = tag.RowsAffected()
+		return err
+	})
+	if err == nil && count > 0 {
+		r.Log.InfoContext(ctx, "membership_reconciled", "organization_id", p.Org, "user_id", p.User,
+			"delegated_cancellations", count)
+	}
+	return err
+}
+
 func (r *Reconciler) deleteUser(ctx context.Context, p pair) error {
 	sessions, err := r.Sessions.DeleteAll(ctx, p.Org, p.User)
 	if err != nil {
 		return err
 	}
-	var intents, credentials, secrets int64
+	var intents, credentials, secrets, cancellations int64
 	err = r.DB.InTx(ctx, func(tx pgx.Tx) error {
 		// An ended membership does not show that SandRun deleted the dev session
 		// of an attempted creation whose reply was lost. Retire the intents so no
@@ -147,6 +180,7 @@ func (r *Reconciler) deleteUser(ctx context.Context, p pair) error {
 		for sql, count := range map[string]*int64{
 			"DELETE FROM vendor_credentials WHERE organization_id=$1 AND owner_user_id=$2": &credentials,
 			"DELETE FROM session_secrets WHERE organization_id=$1 AND owner_user_id=$2":    &secrets,
+			deleteCancellations: &cancellations,
 		} {
 			tag, err := tx.Exec(ctx, sql, p.Org, p.User)
 			if err != nil {
@@ -159,9 +193,10 @@ func (r *Reconciler) deleteUser(ctx context.Context, p pair) error {
 	if err != nil {
 		return err
 	}
-	if int64(sessions)+intents+credentials+secrets > 0 {
+	if int64(sessions)+intents+credentials+secrets+cancellations > 0 {
 		r.Log.InfoContext(ctx, "membership_reconciled", "organization_id", p.Org, "user_id", p.User,
-			"sessions", sessions, "creation_intents", intents, "vendor_credentials", credentials, "session_secrets", secrets)
+			"sessions", sessions, "creation_intents", intents, "vendor_credentials", credentials, "session_secrets", secrets,
+			"delegated_cancellations", cancellations)
 	}
 	return nil
 }
