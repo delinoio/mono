@@ -787,7 +787,7 @@ describe("billing invitation acceptance", () => {
         await app.open(`${INVITATION_PATH}#token=${FIRST_TOKEN}`);
         await screen.getByRole("button", "Accept invitation").click();
         await fixture.firstStarted;
-        await screen.getByRole("link", "Not now").click();
+        await screen.getByRole("link", "Return to billing accounts").click();
         const empty = screen.getByText("No billing accounts yet");
         await expect(empty).toBeVisible();
         expect(fixture.listReads()).toBe(1);
@@ -823,8 +823,8 @@ describe("billing invitation acceptance", () => {
   for (const succeeds of [true, false]) {
     test(
       succeeds
-        ? "replaces the first list read when acceptance succeeds after Not now"
-        : "keeps the first list read when acceptance fails after Not now",
+        ? "replaces the first list read when acceptance succeeds after returning to billing accounts"
+        : "keeps the first list read when acceptance fails after returning to billing accounts",
       async ({ app, browser, screen }) => {
         await seedFixtureSession(browser, app.baseUrl);
         await trackFixtureRequests(browser, app.baseUrl);
@@ -837,7 +837,7 @@ describe("billing invitation acceptance", () => {
           await app.open(`${INVITATION_PATH}#token=${FIRST_TOKEN}`);
           await screen.getByRole("button", "Accept invitation").click();
           await fixture.firstStarted;
-          await screen.getByRole("link", "Not now").click();
+          await screen.getByRole("link", "Return to billing accounts").click();
           await fixture.firstListStarted;
           expect(fixture.listReads()).toBe(1);
           const entry = await browser.evaluate(() => [

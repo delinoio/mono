@@ -143,6 +143,8 @@
   "invitation.signIn.action": "Sign in to accept",
   "invitation.accept": "Accept invitation",
   "invitation.notNow": "Not now",
+  "invitation.pending.notice": "Leaving this page does not cancel the request. Acceptance continues, and the billing account appears in the list when it finishes.",
+  "invitation.pending.returnToBillingAccounts": "Return to billing accounts",
   "billing.credits.one": "{count} credit",
   "billing.credits.other": "{count} credits",
   "balance.title": "Balance",

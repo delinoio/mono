@@ -122,6 +122,8 @@
   "invitation.signIn.action": "Iniciar sesión para aceptar",
   "invitation.accept": "Aceptar invitación",
   "invitation.notNow": "Ahora no",
+  "invitation.pending.notice": "Salir de esta página no cancela la solicitud. La aceptación continúa y la cuenta de facturación aparece en la lista cuando termina.",
+  "invitation.pending.returnToBillingAccounts": "Volver a las cuentas de facturación",
   "balance.title": "Saldo",
   "balance.loading": "Cargando el saldo",
   "balance.negative": "El saldo es negativo. El próximo abono se aplicará primero a la deuda.",

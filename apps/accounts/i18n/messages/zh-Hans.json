@@ -122,6 +122,8 @@
   "invitation.signIn.action": "登录并接受邀请",
   "invitation.accept": "接受邀请",
   "invitation.notNow": "暂不",
+  "invitation.pending.notice": "离开此页面不会取消请求。接受邀请会继续进行，完成后结算账户会出现在列表中。",
+  "invitation.pending.returnToBillingAccounts": "返回结算账户",
   "balance.title": "余额",
   "balance.loading": "正在加载余额",
   "balance.negative": "余额为负。下次入账的额度将优先用于抵扣欠款。",

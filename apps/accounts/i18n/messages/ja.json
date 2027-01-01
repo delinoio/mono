@@ -122,6 +122,8 @@
   "invitation.signIn.action": "ログインして承諾",
   "invitation.accept": "招待を承諾",
   "invitation.notNow": "今はしない",
+  "invitation.pending.notice": "このページを離れてもリクエストはキャンセルされません。承諾は続行され、完了すると請求先アカウントが一覧に表示されます。",
+  "invitation.pending.returnToBillingAccounts": "請求先アカウントに戻る",
   "balance.title": "残高",
   "balance.loading": "残高を読み込み中",
   "balance.negative": "残高がマイナスです。次に追加されるクレジットは、まず不足分の精算に充てられます。",
