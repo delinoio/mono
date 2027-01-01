@@ -898,6 +898,11 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
           aliases={
             page === "Aliases" ? asArray<Values>(snapshot.data) : undefined
           }
+          providerKeys={
+            page === "Provider keys"
+              ? asArray<Values>(snapshot.data)
+              : undefined
+          }
           permissions={permissions}
           onOpen={setDialog}
           onClose={() => setDialog(undefined)}

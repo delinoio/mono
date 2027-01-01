@@ -684,6 +684,8 @@ interface Props {
   virtualKeys?: readonly Values[];
   // The aliases that exist, when the page lists them.
   aliases?: readonly Values[];
+  // The provider keys that exist, when the page lists them.
+  providerKeys?: readonly Values[];
   permissions: string[];
   onOpen: (view: DialogView) => void;
   onClose: () => void;
@@ -703,6 +705,7 @@ export function OperationDialog({
   directoryFresh,
   virtualKeys,
   aliases,
+  providerKeys,
   permissions,
   onOpen,
   onClose,
@@ -740,6 +743,16 @@ export function OperationDialog({
   const inactivePrimary =
     targetKey !== undefined &&
     !isActivePrimaryKey(targetKey, targetByID, keyTime);
+  // Revoke opens from a listed provider key. Keep its fixed name in the
+  // current list so a delayed refresh cannot leave a stale confirmation.
+  const revokeName =
+    "action" in view && view.action === "credential.revoke"
+      ? String(view.initial?.Name ?? "")
+      : "";
+  const revokeTargetMissing =
+    Boolean(revokeName) &&
+    providerKeys !== undefined &&
+    !providerKeys.some((row) => String(row.Name ?? "") === revokeName);
   const scopeParentField =
     "action" in view
       ? view.action === "team.create"
@@ -932,12 +945,21 @@ export function OperationDialog({
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || inactivePrimary || !("action" in view)) return;
+    if (
+      pending ||
+      inactivePrimary ||
+      revokeTargetMissing ||
+      !("action" in view)
+    )
+      return;
     const op = operationFor(view.action);
     const formElement = event.currentTarget;
     try {
       const form = new FormData(formElement);
-      if (view.action === "provider.delete") {
+      if (
+        view.action === "provider.delete" ||
+        view.action === "credential.revoke"
+      ) {
         form.set("Name", view.initial?.Name ?? "");
       }
       const params = inputFor(
@@ -996,6 +1018,12 @@ export function OperationDialog({
       </p>
     ) : null;
 
+  const revokeUnavailableNotice = revokeTargetMissing ? (
+    <p className="notice notice-warning" role="alert">
+      {t("dialog.providerKeyUnavailable")}
+    </p>
+  ) : null;
+
   const scopeParentUnavailableNotice = scopeParentNotice ? (
     <p className="notice notice-warning" role="alert">
       {scopeParentNotice}
@@ -1011,10 +1039,14 @@ export function OperationDialog({
     >
       {t("dialog.waitingForAResponse")}
     </p>
-  ) : inactiveNotice || scopeParentUnavailableNotice || notice ? (
+  ) : inactiveNotice ||
+    scopeParentUnavailableNotice ||
+    revokeUnavailableNotice ||
+    notice ? (
     <>
       {inactiveNotice}
       {scopeParentUnavailableNotice}
+      {revokeUnavailableNotice}
       {notice && (
         <p ref={noticeAlert} className="notice" role="alert" tabIndex={-1}>
           {typeof notice === "string" ? notice : notice.message}
@@ -1162,7 +1194,8 @@ export function OperationDialog({
                   }
                   readOnly={
                     (editsModel && modelIdentity.includes(field[0])) ||
-                    (view.action === "provider.delete" &&
+                    ((view.action === "provider.delete" ||
+                      view.action === "credential.revoke") &&
                       field[0] === "Name") ||
                     (field[0] === "KeyID" && Boolean(targetKeyId)) ||
                     view.locked?.includes(field[0])
@@ -1184,7 +1217,12 @@ export function OperationDialog({
                   className={
                     destructiveMethods.has(view.action) ? "danger" : "primary"
                   }
-                  disabled={pending || inactivePrimary || !scopeParentValid}
+                  disabled={
+                    pending ||
+                    inactivePrimary ||
+                    revokeTargetMissing ||
+                    !scopeParentValid
+                  }
                 >
                   {t(operations[view.action].title)}
                 </button>
