@@ -4,16 +4,22 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
-import { BillingStatus, ServiceId } from "@delino/accounts-protos/v1/usage_pb";
+import {
+  BillingStatus,
+  ProductBillingAction,
+  ServiceId,
+} from "@delino/accounts-protos/v1/usage_pb";
 import {
   ACCOUNT_PATH,
   calls,
   changeRoleAndRefetch,
   click,
+  holdAcceptance,
   openTab,
   pageTokens,
   renderAccount,
   setupBillingTest,
+  type,
 } from "./testing/billing-harness.ts";
 import {
   ACCOUNT_ID,
@@ -45,6 +51,86 @@ describe("organizations", () => {
       screen.queryByText(/open its billing settings in OwnSand/),
     ).toBeNull();
   });
+
+  test.each([
+    { button: "Link services", action: ProductBillingAction.LINK, links: 3 },
+    { button: "Link services", action: ProductBillingAction.LINK, links: 4 },
+    {
+      button: "Unlink services",
+      action: ProductBillingAction.UNLINK,
+      links: 3,
+    },
+  ])(
+    "$button replaces a pending first organization list read ($links links)",
+    async ({ button, action, links }) => {
+      const api = createFakeApi();
+      api.userId = OWNER;
+      const account = api.accounts.get(ACCOUNT_ID)!;
+      const slug = "studio";
+      account.linked =
+        action === ProductBillingAction.LINK
+          ? []
+          : [ServiceId.OWNSAND, ServiceId.SANDRUN, ServiceId.SANDFLOW].map(
+              (service) => ({
+                service,
+                organizationId: "directory-studio",
+                organizationName: slug,
+                organizationSlug: slug,
+              }),
+            );
+
+      const first = holdAcceptance();
+      const transport = api.transport;
+      let captured = false;
+      api.transport = {
+        ...transport,
+        async unary(...args) {
+          const response = await transport.unary(...args);
+          // Model a three-service response as well as the current four services.
+          if (args[0].name === "SetProductBilling" && links === 3) {
+            account.linked = account.linked.filter(
+              (org) => org.service !== ServiceId.GATEWAY,
+            );
+          }
+          if (!captured && args[0].name === "ListLinkedOrganizations") {
+            // Deliver the pre-mutation snapshot last, even after cancellation.
+            captured = true;
+            await first.promise;
+          }
+          return response;
+        },
+      };
+      renderApp(`${ACCOUNT_PATH}/organizations`, { api });
+      await waitFor(() => expect(captured).toBe(true));
+      await type(
+        screen.getByRole("textbox", { name: "Organization slug" }),
+        slug,
+      );
+      await click(screen.getByRole("button", { name: button }));
+
+      await waitFor(() =>
+        expect(calls(api, "ListLinkedOrganizations")).toHaveLength(2),
+      );
+      expect(calls(api, "SetProductBilling")).toMatchObject([
+        { billingAccountId: ACCOUNT_ID, organizationSlug: slug, action },
+      ]);
+      const expectUpdatedList = () => {
+        if (action === ProductBillingAction.LINK) {
+          const list = screen.getByRole("list", {
+            name: "Linked organizations",
+          });
+          expect(within(list).getAllByRole("listitem")).toHaveLength(links);
+        } else {
+          expect(screen.getByText("No linked organizations")).toBeTruthy();
+        }
+      };
+      await waitFor(expectUpdatedList);
+      first.resolve();
+      await settle();
+      expectUpdatedList();
+    },
+  );
+
   test("shows organization IDs for linked organizations with duplicate names", async () => {
     const api = createFakeApi();
     const account = api.accounts.get(ACCOUNT_ID)!;

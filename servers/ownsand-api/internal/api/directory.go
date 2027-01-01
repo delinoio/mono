@@ -134,12 +134,16 @@ func (s *Service) prepareShared(ctx context.Context, req connect.AnyRequest) (co
 
 func accessError(err error) error {
 	if errors.Is(err, productaccess.ErrDenied) {
-		return errNotFound("organization")
+		return &directoryAccessError{response: errNotFound("organization"), failure: err}
 	}
 	if err != nil {
-		return errUnavailable("organization directory unavailable")
+		return directoryUnavailable(err)
 	}
 	return nil
+}
+
+func directoryUnavailable(err error) error {
+	return &directoryAccessError{response: errUnavailable("organization directory unavailable"), failure: err}
 }
 
 func (s *Service) liveGrant(ctx context.Context, user, org string) (productaccess.Grant, error) {
@@ -176,7 +180,7 @@ func (s *Service) checkKey(ctx context.Context, p auth.Principal, org string) er
 	// The organization owns this key. The creator may have left.
 	m, err := s.Directory.Membership(ctx, p.KeyCreator, org)
 	if err != nil {
-		return errUnavailable("organization directory unavailable")
+		return directoryUnavailable(err)
 	}
 	if m.OrganizationDeleted {
 		return errNotFound("organization")

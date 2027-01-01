@@ -324,6 +324,10 @@ type Timing struct {
 	// watcher notification, because other instances change sandboxes too.
 	// Tests set a long value so that only a notification can end the wait.
 	SandboxWaitPoll time.Duration
+	// DirectoryPass bounds one recheck pass of the open sessions and relay
+	// grants (10 seconds); zero means the default. When it ends, the affected
+	// data paths are revoked and the loss record names the pass deadline.
+	DirectoryPass time.Duration
 }
 
 // DefaultDeleteLookupTimeout is the default of Timing.DeleteLookupTimeout.
@@ -359,6 +363,17 @@ func (s *Service) sandboxWaitPoll() time.Duration {
 		return s.Timing.SandboxWaitPoll
 	}
 	return DefaultSandboxWaitPoll
+}
+
+// DefaultDirectoryPass is the default of Timing.DirectoryPass.
+const DefaultDirectoryPass = 10 * time.Second
+
+// directoryPass returns the bound of one data path directory recheck pass.
+func (s *Service) directoryPass() time.Duration {
+	if s.Timing.DirectoryPass > 0 {
+		return s.Timing.DirectoryPass
+	}
+	return DefaultDirectoryPass
 }
 
 // DefaultTiming returns the contract values.

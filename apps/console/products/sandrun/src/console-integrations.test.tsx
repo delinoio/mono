@@ -157,6 +157,71 @@ describe("integrations", () => {
     },
   );
 
+  test("keeps a confirmed GitHub unlink when the list refresh fails", async () => {
+    const mock = createMockTransport();
+    const unlinks: UnlinkGitHubInstallationRequest[] = [];
+    let failRefresh = false;
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (
+          method.name === GitHubService.method.unlinkGitHubInstallation.name
+        ) {
+          unlinks.push(args[3] as UnlinkGitHubInstallationRequest);
+        }
+        if (method.name !== GitHubService.method.listGitHubInstallations.name) {
+          return mock.unary(method, ...args);
+        }
+        if (failRefresh)
+          throw new ConnectError("Refresh failed", Code.Internal);
+        const response = await mock.unary(method, ...args);
+        const page = response.message as ListGitHubInstallationsResponse;
+        page.installations = page.installations.filter(
+          (item) =>
+            item.githubAccountLogin === "acme-robotics" ||
+            item.githubAccountLogin === "acme-robotics-2",
+        );
+        page.nextPageToken = "";
+        return response;
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, { transport });
+    const first = (await screen.findByText("acme-robotics · Active")).closest(
+      "li",
+    )!;
+    expect(screen.getByText("2 installations")).toBeTruthy();
+    await click(within(first).getByRole("button", { name: "Unlink" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Unlink acme-robotics?",
+    });
+    failRefresh = true;
+    await click(within(dialog).getByRole("button", { name: "Unlink" }));
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+
+    function expectRemainingInstallation() {
+      expect(screen.queryByText("acme-robotics · Active")).toBeNull();
+      expect(screen.getByText("1 installation")).toBeTruthy();
+      const row = screen.getByText("acme-robotics-2 · Active").closest("li")!;
+      expect(screen.getByRole("button", { name: "Unlink" })).toBe(
+        within(row).getByRole("button", { name: "Unlink" }),
+      );
+      expect(
+        within(row).getByRole("button", {
+          name: "Change runner group for acme-robotics-2",
+        }),
+      ).toBeTruthy();
+    }
+    expectRemainingInstallation();
+    failRefresh = false;
+    await click(retry);
+    await waitFor(() => expect(retry.isConnected).toBe(false));
+    expectRemainingInstallation();
+    expect(unlinks.map((request) => request.installationId)).toEqual([
+      MOCK_IDS.installation,
+    ]);
+  });
+
   test("names the current GitHub login in the unlink confirmation after a rename", async () => {
     const mock = createMockTransport();
     let login = "acme-robotics";

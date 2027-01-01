@@ -226,4 +226,6 @@ The fake keeps a creation time for each billing account and returns it as `creat
 
 ## Shared product billing
 
+After a successful link or unlink, refresh the linked organizations for that billing account. If the first read is still pending, start a new read and ignore the earlier response.
+
 In Organizations, show the directory slug on each shared product link. Billing account managers can use that slug to unlink OwnSand, SandRun, SandFlow and Gateway Cloud together, even without directory access. Linking requires ownership of the organization. Explain that one link lets all four products spend credits. Identify the service on each Overview row. Display job, step, inference request and SandFlow run history storage quantities in the usage summary and ledger.
