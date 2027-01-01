@@ -1036,6 +1036,64 @@ test("provider forms send only the inputs that the service accepts", async () =>
   );
 });
 
+test("a provider name conflict shows its explanation and field with the request ID", async () => {
+  setHost({ ...getHost()!, organizationId: "org-1" });
+  results["provider.list"] = [{ Name: "alpha" }];
+  results["provider.set"] = Response.json(
+    {
+      code: "already_exists",
+      details: [
+        {
+          debug: {
+            field: "/Name",
+            message: "A provider with this name already exists.",
+          },
+        },
+      ],
+    },
+    { status: 409, headers: { "X-Request-ID": "fixture-123" } },
+  );
+  open("#!/providers");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "+ Add provider" }),
+  );
+  fireEvent.change(screen.getByLabelText("Name"), {
+    target: { value: "alpha" },
+  });
+  fireEvent.change(screen.getByLabelText("Base URL"), {
+    target: { value: "https://alpha.example/v1" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "A provider with this name already exists. (/Name) Request ID fixture-123",
+  );
+
+  results["provider.set"] = Response.json(
+    {
+      code: "invalid_argument",
+      details: [
+        {
+          debug: {
+            field: "/Name",
+            message: "A provider name must not contain a slash.",
+          },
+        },
+      ],
+    },
+    { status: 400, headers: { "X-Request-ID": "fixture-123" } },
+  );
+  const submit = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Add provider",
+  });
+  await waitFor(() => expect(submit.disabled).toBe(false));
+  fireEvent.click(submit);
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toBe(
+      "A provider name must not contain a slash. (/Name) Request ID fixture-123",
+    ),
+  );
+});
+
 test("hosted provider presets require replacing loopback endpoints", async () => {
   const operations = ["/v1/chat/completions"];
   const loopbackPresets = [
