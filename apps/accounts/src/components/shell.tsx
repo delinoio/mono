@@ -490,27 +490,43 @@ function AccountsSidebar({
   const homeItem = useRef<HTMLLIElement>(null);
   // Adjust only the strip. `scrollIntoView` could also scroll the page.
   useLayoutEffect(() => {
-    const strip = homeItem.current?.closest(".dui-sidebar-groups");
-    const selected = strip?.querySelector('a[aria-current="page"]');
-    if (!strip || !selected) return;
+    const strip = homeItem.current?.closest<HTMLElement>(".dui-sidebar-groups");
+    if (!strip) return;
 
-    const revealSelected = () => {
+    const reveal = (element: Element) => {
       const visible = strip.getBoundingClientRect();
-      const item = selected.getBoundingClientRect();
+      const item = element.getBoundingClientRect();
       if (item.left < visible.left) {
         strip.scrollLeft -= visible.left - item.left;
       } else if (item.right > visible.right) {
         strip.scrollLeft += item.right - visible.right;
       }
     };
+    const revealSelected = () => {
+      const selected = strip.querySelector('a[aria-current="page"]');
+      if (selected) reveal(selected);
+    };
+    // The browser treats a partially visible link as already in view, so
+    // keyboard focus can stop on a clipped link whose label is offscreen.
+    const revealFocused = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const link = target.closest("a, button");
+      if (link) reveal(link);
+    };
 
     revealSelected();
-    if (typeof ResizeObserver === "undefined") return;
-
-    // The sidebar can collapse or narrow while the route stays the same.
-    const observer = new ResizeObserver(revealSelected);
-    observer.observe(strip);
-    return () => observer.disconnect();
+    strip.addEventListener("focusin", revealFocused);
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      // The sidebar can collapse or narrow while the route stays the same.
+      observer = new ResizeObserver(revealSelected);
+      observer.observe(strip);
+    }
+    return () => {
+      strip.removeEventListener("focusin", revealFocused);
+      observer?.disconnect();
+    };
   }, [route, billingAccount?.role, billingAccount?.section, lang]);
   return (
     <AppSidebar
