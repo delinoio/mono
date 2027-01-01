@@ -130,7 +130,7 @@ Use explicit argument arrays and `shell: false` for child processes. Document an
 
 On Windows, the Accounts, OwnSand, SandRun and SandCrew API development launchers wait for their console-attached server after Ctrl-C. The console delivers the interrupt directly to the server. The launcher returns status `130` after the server exits. Ctrl-C during the build prevents server startup.
 
-The Accounts, OwnSand, SandRun and SandCrew API development launchers resolve a relative `TMPDIR`, `TMP` or `TEMP` against the directory that invokes them. The build and the server run in the package directory and receive the absolute value, and the launcher creates and removes its build directory at that resolved location. The directory that the variable names must exist.
+The Accounts, OwnSand, SandRun and SandCrew API development launchers resolve a relative `TMPDIR`, `TMP` or `TEMP` against the directory that invokes them. The build and the server run in the package directory and receive the absolute value, and the launcher creates and removes its build directory at that resolved location. The SandFlow API development launcher resolves the same variables against the directory that invokes it; its Go build and server run in the repository root and receive the absolute value. The directory that the variable names must exist.
 
 ### Frontend development URLs
 
