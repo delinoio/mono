@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useEffectEvent, useState, type SubmitEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type SubmitEvent,
+} from "react";
 import {
   asArray,
   asRecord,
@@ -112,17 +118,32 @@ export function ProvidersPage({
     { id: "presets", label: t("providers.presetCatalog") },
   ]);
 
-  // Open the catalog lazily and retry a failed search on return with the
-  // query visible in the search field.
-  const searchOnOpen = useEffectEvent(() => {
-    if (tab !== "presets" || presetBusy) return;
-    if (presetResult !== null && "presets" in presetResult) return;
+  // Open the catalog lazily, reload it on each visit and when Refresh reloads
+  // the page data while it is visible, and keep the query visible in the
+  // search field. A reload requested during a search runs after it settles.
+  const lastView = useRef<{ tab: string; data: unknown } | null>(null);
+  const reloadPending = useRef(false);
+  const searchVisiblePresets = useEffectEvent(() => {
+    if (tab !== "presets") return;
+    if (presetBusy) {
+      reloadPending.current = true;
+      return;
+    }
+    reloadPending.current = false;
     void searchPresets(presetQuery);
   });
 
   useEffect(() => {
-    searchOnOpen();
-  }, [tab]);
+    const previous = lastView.current;
+    lastView.current = { tab, data };
+    if (previous?.tab === tab && previous.data === data) return;
+    searchVisiblePresets();
+  }, [tab, data]);
+
+  useEffect(() => {
+    if (presetBusy || !reloadPending.current) return;
+    searchVisiblePresets();
+  }, [presetBusy]);
 
   const realCount = rows.filter((p) => !p.Mock && !p.Local).length;
   const localCount = rows.filter((p) => Boolean(p.Local) && !p.Mock).length;
