@@ -622,4 +622,72 @@ describe("chat footnotes across content blocks", () => {
       article!.querySelector("pre.code-block code")?.textContent,
     ).toContain("[source]");
   });
+
+  test("ignores a footnote reference inside a multiline code span", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(
+        1n,
+        "[^note]: See [source].\n\n[source]: https://example.com/evidence",
+      ),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/code-span-source",
+          name: "code-span-source.md",
+          title: "Code span source",
+        },
+      }),
+      agentText(3n, "`example\n[^note]`. Literal [source]."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expect(article!.textContent).toContain("Literal [source].");
+    expect(article!.querySelectorAll("a[data-footnote-ref]")).toHaveLength(0);
+    expect(
+      article!.querySelector('a[href="https://example.com/evidence"]'),
+    ).toBeNull();
+    expect(article!.querySelector("code")?.textContent).toContain("[^note]");
+  });
+
+  test("keeps a local link definition after a setext heading", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(
+        1n,
+        "[^note]: See [source].\n\n[source]: https://example.com/earlier",
+      ),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/setext-link-source",
+          name: "setext-link-source.md",
+          title: "Setext link source",
+        },
+      }),
+      agentText(
+        3n,
+        "Result[^note].\n\nHeading\n=======\n[source]: https://later.example/evidence",
+      ),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expectResolvedFootnote(article!, "Result", "See");
+    const note = article!.querySelector<HTMLElement>(".footnotes li");
+    const link = within(note!).getByRole("link", { name: "source" });
+    expect(link.getAttribute("href")).toBe("https://later.example/evidence");
+    expect(
+      article!.querySelector('a[href="https://example.com/earlier"]'),
+    ).toBeNull();
+  });
 });
