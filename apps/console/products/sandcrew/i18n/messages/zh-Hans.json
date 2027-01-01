@@ -224,6 +224,7 @@
   "newSession.addCredential": "在个人设置中添加凭据",
   "newSession.runnerProfile": "运行器配置",
   "newSession.error.runnerProfile": "此运行器配置已不可用。请选择其他配置。",
+  "newSession.announce.runnerProfile": "所选运行器配置已不可用。在选择其他配置之前，“启动会话”会被禁用。",
   "newSession.loadingOptions": "正在加载智能体选项",
   "newSession.error.options": "无法加载智能体选项。",
   "newSession.error.credentials": "无法加载智能体凭据。",

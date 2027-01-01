@@ -227,6 +227,7 @@
   "newSession.addCredential": "Add a credential in your settings",
   "newSession.runnerProfile": "Runner profile",
   "newSession.error.runnerProfile": "The runner profile is no longer available. Choose another profile.",
+  "newSession.announce.runnerProfile": "The chosen runner profile is no longer available. Start session is disabled until you choose another profile.",
   "newSession.loadingOptions": "Loading agent options",
   "newSession.error.options": "Could not load agent options.",
   "newSession.error.credentials": "Could not load vendor credentials.",
