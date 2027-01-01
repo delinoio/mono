@@ -235,7 +235,7 @@ describe("runner profiles", () => {
     const form = within(
       await screen.findByRole("dialog", { name: "Create a runner profile" }),
     );
-    await type(form.getByRole("spinbutton", { name: "vCPUs" }), "2000");
+    await type(form.getByRole("textbox", { name: "vCPUs" }), "2000");
     await click(form.getByRole("button", { name: "Create profile" }));
     // One error with an example value and one with a limit.
     expect(
@@ -265,7 +265,7 @@ describe("runner profiles", () => {
       korean.getByText("vCPU 개수를 1~1,024 사이의 정수로 입력하세요."),
     ).toBeTruthy();
     expect(
-      (korean.getByRole("spinbutton", { name: "vCPU 수" }) as HTMLInputElement)
+      (korean.getByRole("textbox", { name: "vCPU 수" }) as HTMLInputElement)
         .value,
     ).toBe("2000");
     expect(
@@ -901,7 +901,7 @@ describe("runner profiles", () => {
         },
       };
       // loadInitialLanguage sets the document language. Later tests that type
-      // decimal values into number inputs expect the default one.
+      // decimal values expect the default one.
       const documentLang = document.documentElement.lang;
       const initial = await loadInitialLanguage([locale]);
       try {
@@ -1013,7 +1013,7 @@ describe("runner profiles", () => {
       },
     };
     // loadInitialLanguage sets the document language. Later tests that type
-    // decimal values into number inputs expect the default one.
+    // decimal values expect the default one.
     const documentLang = document.documentElement.lang;
     const initial = await loadInitialLanguage(["de-DE"]);
     try {

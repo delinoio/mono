@@ -690,9 +690,11 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     return transport;
   }
 
-  if (sessionStorage.getItem(PROFILE_SAVE_FIXTURE) === "enabled") {
+  const profileSaveMode = sessionStorage.getItem(PROFILE_SAVE_FIXTURE);
+  if (profileSaveMode === "enabled" || profileSaveMode === "fail-update") {
     const { transport, ...fixture } = recordProfileSaves(
       createSettingsMock(options),
+      profileSaveMode === "fail-update",
     );
     window.sandrunProfileSaveFixture = fixture;
     return transport;

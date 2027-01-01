@@ -168,7 +168,7 @@ describe("form dialogs with a pending request", () => {
       const fields = (dialog: HTMLElement) => [
         within(dialog).getByRole("textbox", { name: "Name" }),
         within(dialog).getByRole("combobox", { name: "Priority" }),
-        within(dialog).getByRole("spinbutton", { name: "vCPUs" }),
+        within(dialog).getByRole("textbox", { name: "vCPUs" }),
       ];
 
       const first = await open();
