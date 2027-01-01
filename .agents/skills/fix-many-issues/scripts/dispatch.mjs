@@ -382,6 +382,16 @@ function updateLimits(current, patch) {
   return limits;
 }
 
+function staleMachines(budgets) {
+  return budgets
+    .filter(
+      (m) =>
+        m.idleReason === "stale probe" ||
+        m.idleReason === "unknown CPU load",
+    )
+    .map((m) => m.id);
+}
+
 function issueIntake(
   jobs,
   { maxStarts, maxNewIssues = maxStarts },
@@ -418,7 +428,16 @@ function issueIntake(
         (limits.maxActiveIssues ?? Infinity) - current.activeIssues,
         Math.max(0, free - pressure),
       );
-  return { free, slots, backlog, pressure, newIssues, reasons: current.reasons };
+  const needsSample = staleMachines(budgets);
+  return {
+    free,
+    slots,
+    backlog,
+    pressure,
+    newIssues,
+    needsSample,
+    reasons: current.reasons,
+  };
 }
 
 // Bound discovery before the next page's costs, tags and tiers are known.
@@ -698,9 +717,7 @@ function plan(jobs, input, limits) {
       freeSlots - intake.pressure,
     ),
   );
-  const needsSample = budgets
-    .filter((m) => m.idleReason === "stale probe")
-    .map((m) => m.id);
+  const needsSample = staleMachines(budgets);
   return {
     launch,
     deferred,
@@ -1546,7 +1563,16 @@ function notifyRefill(results) {
       Object.hasOwn(r, "refill") ||
       ["waiting", "parked", "released", "done"].includes(r.state),
   );
-  if (latest?.refill) {
+  const stale = latest?.needsSample ?? [];
+  if (stale.length && latest?.refill) {
+    console.error(
+      `Refresh stale machine probes (${stale.join(", ")}) and refill before yielding. Reuse spare summaries or fetch up to ${latest.refill.limit} more for up to ${latest.refill.newIssues} new issues, then run next within the remaining limits.`,
+    );
+  } else if (stale.length) {
+    console.error(
+      `Refresh stale machine probes (${stale.join(", ")}) before yielding, then recheck capacity and run next.`,
+    );
+  } else if (latest?.refill) {
     console.error(
       `Refill before yielding. Reuse spare summaries or fetch up to ${latest.refill.limit} more for up to ${latest.refill.newIssues} new issues, then run next within the remaining limits.`,
     );
