@@ -85,6 +85,8 @@ export interface AllPages<Item> {
    * and `retryContinuation` resumes at the failed page.
    */
   continuationError: unknown;
+  /** The number of failed requests of this query. */
+  errorUpdateCount: number;
   refetch: () => Promise<unknown>;
   retryContinuation: () => Promise<unknown>;
 }
@@ -92,10 +94,20 @@ export interface AllPages<Item> {
 /** Optional React Query behavior overrides for `useAllPages`. */
 export interface AllPagesOptions {
   enabled?: boolean;
+  /** The request `page_size`. Defaults to `LIST_PAGE_SIZE`. */
+  pageSize?: number;
+  /**
+   * Stop after the first page that returns items. The list then reads only
+   * leading empty pages, and a nonempty last page can still have a next page.
+   * Defaults to false, which reads every page.
+   */
+  stopAfterFirstNonEmptyPage?: boolean;
   staleTime?: number;
-  refetchOnMount?: boolean | ((query: Query) => boolean);
-  refetchOnReconnect?: boolean | ((query: Query) => boolean);
-  refetchOnWindowFocus?: boolean | ((query: Query) => boolean);
+  refetchOnMount?: boolean | "always" | ((query: Query) => boolean | "always");
+  refetchOnReconnect?:
+    boolean | "always" | ((query: Query) => boolean | "always");
+  refetchOnWindowFocus?:
+    boolean | "always" | ((query: Query) => boolean | "always");
 }
 
 /**
@@ -118,9 +130,11 @@ type PageTokenInfiniteQuery = <I extends DescMessage, O extends DescMessage>(
     ) => string | undefined;
     enabled?: boolean;
     staleTime?: number;
-    refetchOnMount: boolean | ((query: Query) => boolean);
-    refetchOnReconnect: boolean | ((query: Query) => boolean);
-    refetchOnWindowFocus: boolean | ((query: Query) => boolean);
+    refetchOnMount: boolean | "always" | ((query: Query) => boolean | "always");
+    refetchOnReconnect:
+      boolean | "always" | ((query: Query) => boolean | "always");
+    refetchOnWindowFocus:
+      boolean | "always" | ((query: Query) => boolean | "always");
   },
 ) => UseInfiniteQueryResult<
   InfiniteData<MessageShape<O>, unknown>,
@@ -224,6 +238,9 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   options?: AllPagesOptions,
 ): AllPages<Item> {
   const enabled = options?.enabled ?? true;
+  const pageSize = options?.pageSize ?? LIST_PAGE_SIZE;
+  const stopAfterFirstNonEmptyPage =
+    options?.stopAfterFirstNonEmptyPage ?? false;
   const canRefetchOnLifecycle = (cached: Query) =>
     canRefetchListOnLifecycle(cached, (cachedData) => {
       const chain = cachedData as InfiniteData<MessageShape<O>> | undefined;
@@ -233,13 +250,16 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     });
   const query = (useInfiniteQuery as unknown as PageTokenInfiniteQuery)(
     schema,
-    { ...scope, pageSize: LIST_PAGE_SIZE, pageToken: "" },
+    { ...scope, pageSize, pageToken: "" },
     {
       pageParamKey: "pageToken",
       // A repeated token has no next page: the chain failed, see below.
       getNextPageParam: (last, _pages, _lastParam, usedParams) => {
-        const token = read(last).nextPageToken;
-        return token === "" || isRepeatedToken(token, usedParams)
+        const page = read(last);
+        const token = page.nextPageToken;
+        return token === "" ||
+          isRepeatedToken(token, usedParams) ||
+          (stopAfterFirstNonEmptyPage && page.items.length > 0)
           ? undefined
           : token;
       },
@@ -259,6 +279,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   const {
     data,
     dataUpdatedAt,
+    errorUpdateCount,
     hasNextPage,
     fetchStatus,
     isFetchNextPageError,
@@ -354,6 +375,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     isFetching: fetchStatus === "fetching",
     updatedAt: dataUpdatedAt,
     error: query.isLoadingError ? query.error : undefined,
+    errorUpdateCount,
     // TanStack Query reports a failed next page as `isFetchNextPageError` and
     // not as `isRefetchError` (the observer excludes it), so the two errors
     // are distinct and a failed refresh is never also the continuation error.

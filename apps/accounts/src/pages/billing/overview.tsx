@@ -19,10 +19,12 @@ import {
 } from "../../api.ts";
 import { useActionFailure } from "../../components/action-failure.tsx";
 import { useBillingAccount } from "../../components/shell.tsx";
+import { useAllPages } from "../../paging.ts";
 import {
   ConfirmDialog,
   Empty,
   ErrorNotice,
+  MorePages,
   RefetchNotice,
   Loading,
 } from "../../components/ui.tsx";
@@ -702,10 +704,17 @@ function LinkedOrganizationsPreview() {
     cardinality: "infinite",
     pageParamKey: "pageToken",
   });
-  const orgs = useQuery(
-    schema,
-    { billingAccountId, pageSize: 3, pageToken: "" },
+  const orgs = useAllPages(
+    BillingUsageService.method.listLinkedOrganizations,
+    { billingAccountId },
+    (page) => ({
+      items: page.linkedOrganizations,
+      nextPageToken: page.nextPageToken,
+    }),
+    (org) => `${org.service}/${org.organizationId}`,
     {
+      pageSize: 3,
+      stopAfterFirstNonEmptyPage: true,
       staleTime: 30_000,
       refetchOnMount: ({ state }) => {
         // The Organizations page caches its paginated reads separately. A
@@ -719,12 +728,13 @@ function LinkedOrganizationsPreview() {
   );
   const i18n = useI18n();
   const { t } = i18n;
-  const preview = orgs.data?.linkedOrganizations ?? [];
-  // The first read and a loaded empty list show no section, also when a later
-  // refetch of the empty list fails. A retry of a failed first read is pending
-  // again, but it keeps the section and its heading.
+  const preview = orgs.items;
+  // The first read and a list that ended without organizations show no
+  // section, also when a later refetch of the empty list fails. A retry of a
+  // failed first read is pending again, but it keeps the section and its
+  // heading.
   if (orgs.isPending && orgs.errorUpdateCount === 0) return null;
-  if (orgs.data !== undefined && preview.length === 0) return null;
+  if (orgs.isExhausted && preview.length === 0) return null;
   const urls = suiteAppUrls();
   return (
     <section className="section" aria-labelledby="overview-orgs-title">
@@ -741,54 +751,66 @@ function LinkedOrganizationsPreview() {
         </Link>
       </div>
       <RefetchNotice
-        error={orgs.isRefetchError ? orgs.error : undefined}
+        error={orgs.refreshError}
         onRetry={() => void orgs.refetch()}
       />
       {orgs.isPending ? (
         <Loading label={t("organizations.loading")} />
-      ) : orgs.isLoadingError ? (
+      ) : orgs.error ? (
         <ErrorNotice error={orgs.error} onRetry={() => void orgs.refetch()} />
       ) : (
-        <ul className="list" role="list" aria-label={t("organizations.title")}>
-          {preview.map((org) => {
-            const status = org.status?.status ?? BillingStatus.UNSPECIFIED;
-            return (
-              <li
-                key={`${org.service}/${org.organizationId}`}
-                className="list-row"
-              >
-                <div className="list-title-row">
-                  <span className="list-title">
-                    {org.organizationName !== ""
-                      ? org.organizationName
-                      : org.organizationId}
-                  </span>
-                  <Badge>{serviceName(org.service, i18n)}</Badge>
-                  <Badge
-                    variant={
-                      status === BillingStatus.ALLOWED
-                        ? BadgeVariant.Success
-                        : status === BillingStatus.UNSPECIFIED
-                          ? BadgeVariant.Neutral
-                          : BadgeVariant.DangerSubtle
-                    }
+        <>
+          {preview.length > 0 ? (
+            <ul
+              className="list"
+              role="list"
+              aria-label={t("organizations.title")}
+            >
+              {preview.map((org) => {
+                const status = org.status?.status ?? BillingStatus.UNSPECIFIED;
+                return (
+                  <li
+                    key={`${org.service}/${org.organizationId}`}
+                    className="list-row"
                   >
-                    {t(labels.billingStatus(status))}
-                  </Badge>
-                </div>
-                {org.service === ServiceId.OWNSAND ? (
-                  <a
-                    href={`${urls.console}/orgs/${encodeURIComponent(org.organizationId)}/ownsand/settings`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    {t("organizations.openInService", { service: "OwnSand" })} →
-                  </a>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
+                    <div className="list-title-row">
+                      <span className="list-title">
+                        {org.organizationName !== ""
+                          ? org.organizationName
+                          : org.organizationId}
+                      </span>
+                      <Badge>{serviceName(org.service, i18n)}</Badge>
+                      <Badge
+                        variant={
+                          status === BillingStatus.ALLOWED
+                            ? BadgeVariant.Success
+                            : status === BillingStatus.UNSPECIFIED
+                              ? BadgeVariant.Neutral
+                              : BadgeVariant.DangerSubtle
+                        }
+                      >
+                        {t(labels.billingStatus(status))}
+                      </Badge>
+                    </div>
+                    {org.service === ServiceId.OWNSAND ? (
+                      <a
+                        href={`${urls.console}/orgs/${encodeURIComponent(org.organizationId)}/ownsand/settings`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {t("organizations.openInService", {
+                          service: "OwnSand",
+                        })}{" "}
+                        →
+                      </a>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+          <MorePages pages={orgs} />
+        </>
       )}
     </section>
   );
