@@ -27,9 +27,17 @@ func (d *Dispatcher) ExecContextErr(execID string) (err error, kept bool) {
 }
 
 // SetPersistHookForTest installs a hook that runs inside the exec record save,
-// under the dispatcher lock, before the records are written.
+// after the dispatcher releases the snapshot lock and before the write.
 func (d *Dispatcher) SetPersistHookForTest(hook func()) {
-	d.mu.Lock()
+	d.persistMu.Lock()
 	d.persistHook = hook
-	d.mu.Unlock()
+	d.persistMu.Unlock()
+}
+
+// ExecRecordWriterRunningForTest reports whether the admission writer is
+// still running, including after it saved its last pending registration.
+func (d *Dispatcher) ExecRecordWriterRunningForTest() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.recording
 }
