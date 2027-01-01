@@ -127,6 +127,7 @@
   "forms.resources.vcpuRequired": "Saisissez au moins 1 vCPU.",
   "forms.resources.memoryRange": "Saisissez une quantité de mémoire en Mio, sous forme d’entier compris entre 1 et {max}.",
   "forms.resources.memoryRequired": "Saisissez la quantité de mémoire en Mio.",
+  "forms.resources.memoryPositive": "Saisissez une valeur de mémoire positive. L'allocation minimale est de {min} Mio.",
   "forms.resources.diskRange": "Saisissez une capacité de stockage en Gio, sous forme d’entier compris entre 1 et {max}.",
   "forms.resources.diskRequired": "Saisissez la taille du disque en Gio.",
   "forms.resources.diskMinimum": "Saisissez au moins {min} Gio, la taille de disque requise par la source sélectionnée.",

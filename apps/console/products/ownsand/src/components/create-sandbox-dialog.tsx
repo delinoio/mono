@@ -59,6 +59,7 @@ import {
 import {
   MAX_DISK_GIB,
   MAX_RESOURCE_INT64,
+  MIN_MEMORY_MIB,
   parseLabels,
   type ResourceInput,
   resourceErrors,
@@ -960,12 +961,12 @@ export function CreateSandboxDialog({
           disabled={fieldsLocked}
           onValueChange={setMemory}
           draftRef={memoryDraft}
-          min={256}
+          min={MIN_MEMORY_MIB}
           max={MAX_RESOURCE_INT64}
           preserveBelowMin="zero"
           validateDraftBounds="max"
           step={1}
-          largeStep={256}
+          largeStep={MIN_MEMORY_MIB}
           error={errors.memory}
         />
         <NumberInput

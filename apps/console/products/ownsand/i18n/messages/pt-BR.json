@@ -127,6 +127,7 @@
   "forms.resources.vcpuRequired": "Informe pelo menos 1 vCPU.",
   "forms.resources.memoryRange": "Informe um valor inteiro de memória em MiB entre 1 e {max}.",
   "forms.resources.memoryRequired": "Informe a memória em MiB.",
+  "forms.resources.memoryPositive": "Informe um valor de memória positivo. A alocação mínima é de {min} MiB.",
   "forms.resources.diskRange": "Informe um valor inteiro de espaço em disco em GiB entre 1 e {max}.",
   "forms.resources.diskRequired": "Informe o tamanho do disco em GiB.",
   "forms.resources.diskMinimum": "Informe pelo menos {min} GiB, o tamanho de disco que a origem selecionada exige.",

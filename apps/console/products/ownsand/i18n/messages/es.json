@@ -127,6 +127,7 @@
   "forms.resources.vcpuRequired": "Introduzca al menos 1 vCPU.",
   "forms.resources.memoryRange": "Introduzca una cantidad entera de MiB entre 1 y {max}.",
   "forms.resources.memoryRequired": "Introduzca la cantidad de memoria en MiB.",
+  "forms.resources.memoryPositive": "Introduzca un valor de memoria positivo. La asignación mínima es de {min} MiB.",
   "forms.resources.diskRange": "Introduzca una cantidad entera de GiB entre 1 y {max}.",
   "forms.resources.diskRequired": "Introduzca el tamaño del disco en GiB.",
   "forms.resources.diskMinimum": "Introduzca al menos {min} GiB, el tamaño de disco que necesita el origen seleccionado.",

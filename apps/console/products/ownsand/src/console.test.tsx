@@ -2831,7 +2831,9 @@ describe("sandbox create form resources", () => {
       await create(dialog);
       expect(created).toHaveLength(0);
       expect(memory.getAttribute("aria-invalid")).toBe("true");
-      expect(dialog.textContent).toContain("Enter the memory in MiB.");
+      expect(dialog.textContent).toContain(
+        "Enter a positive memory value. The minimum allocation is 256 MiB.",
+      );
       await commit(memory, "100");
       expect(memory.value).toBe("256");
       await create(dialog);
