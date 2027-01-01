@@ -90,6 +90,8 @@ export interface AllPages<Item> {
    * and `retryContinuation` resumes at the failed page.
    */
   continuationError: unknown;
+  /** The number of failed requests of this query. */
+  errorUpdateCount: number;
   refetch: () => Promise<unknown>;
   retryContinuation: () => Promise<unknown>;
 }
@@ -99,10 +101,21 @@ type ListQuery = Pick<Query, "state">;
 /** Optional React Query behavior overrides for `useAllPages`. */
 export interface AllPagesOptions {
   enabled?: boolean;
+  /** The request `page_size`. Defaults to `LIST_PAGE_SIZE`. */
+  pageSize?: number;
+  /**
+   * Stop after the first page that returns items. The list then reads only
+   * leading empty pages, and a nonempty last page can still have a next page.
+   * Defaults to false, which reads every page.
+   */
+  stopAfterFirstNonEmptyPage?: boolean;
   staleTime?: number;
-  refetchOnMount?: boolean | ((query: ListQuery) => boolean);
-  refetchOnReconnect?: boolean | ((query: ListQuery) => boolean);
-  refetchOnWindowFocus?: boolean | ((query: ListQuery) => boolean);
+  refetchOnMount?:
+    boolean | "always" | ((query: ListQuery) => boolean | "always");
+  refetchOnReconnect?:
+    boolean | "always" | ((query: ListQuery) => boolean | "always");
+  refetchOnWindowFocus?:
+    boolean | "always" | ((query: ListQuery) => boolean | "always");
 }
 
 /**
@@ -236,6 +249,9 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   options?: AllPagesOptions,
 ): AllPages<Item> {
   const enabled = options?.enabled ?? true;
+  const pageSize = options?.pageSize ?? LIST_PAGE_SIZE;
+  const stopAfterFirstNonEmptyPage =
+    options?.stopAfterFirstNonEmptyPage ?? false;
   const cache = useQueryClient().getQueryCache();
   const transport = useTransport();
   const canRefetchOnLifecycle = (cached: ListQuery) =>
@@ -250,14 +266,17 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   // options factory because its generic key constraint cannot infer that field.
   const listOptions = createInfiniteQueryOptions<DescMessage, O, "pageToken">(
     schema,
-    { ...scope, pageSize: LIST_PAGE_SIZE, pageToken: "" },
+    { ...scope, pageSize, pageToken: "" },
     {
       transport,
       pageParamKey: "pageToken",
       // A repeated token has no next page: the chain failed, see below.
       getNextPageParam: (last, _pages, _lastParam, usedParams) => {
-        const token = read(last).nextPageToken;
-        return token === "" || isRepeatedToken(token, usedParams)
+        const page = read(last);
+        const token = page.nextPageToken;
+        return token === "" ||
+          isRepeatedToken(token, usedParams) ||
+          (stopAfterFirstNonEmptyPage && page.items.length > 0)
           ? undefined
           : token;
       },
@@ -277,6 +296,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   const {
     data,
     dataUpdatedAt,
+    errorUpdateCount,
     hasNextPage,
     fetchStatus,
     isFetchNextPageError,
@@ -353,6 +373,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     isFetching: fetchStatus === "fetching",
     updatedAt: dataUpdatedAt,
     error: query.isLoadingError ? query.error : undefined,
+    errorUpdateCount,
     // TanStack Query reports a failed next page as `isFetchNextPageError` and
     // not as `isRefetchError` (the observer excludes it), so the two errors
     // are distinct and a failed refresh is never also the continuation error.
@@ -379,12 +400,14 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     retryContinuation: () => {
       if (!repeatedToken) return fetchNextPage({ cancelRefetch: false });
       if (cached !== undefined && data !== undefined) {
-        keepRecoveryPages(
-          cache,
-          cached,
-          data,
-          (page) => read(page).nextPageToken,
-        );
+        keepRecoveryPages(cache, cached, data, (page) => {
+          const listPage = read(page);
+          // A chain that stops after the first page with items ends even
+          // when that page returns a continuation token.
+          return stopAfterFirstNonEmptyPage && listPage.items.length > 0
+            ? ""
+            : listPage.nextPageToken;
+        });
       }
       return refetch({ cancelRefetch: false });
     },

@@ -2990,6 +2990,58 @@ test("an owner can supply an agent result without inventing a session or repeati
   );
 });
 
+test("rejects an agent result whose text is only server whitespace", async () => {
+  let request: InterveneRequest | undefined;
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        organizationId: "pinned",
+        status: Status.PAUSED,
+        steps: [
+          {
+            stepId: "review",
+            kind: Kind.AGENT,
+            name: "Review",
+            status: Status.PAUSED,
+          },
+        ],
+      },
+    }),
+    intervene: (r) => {
+      request = r;
+      return {};
+    },
+  });
+  fireEvent.click(
+    await screen.findByText(messages.resolve, { selector: "summary" }),
+  );
+  const button = screen.getByRole("button", { name: messages.resolve });
+  const textarea = screen.getByLabelText(/Result \(JSON/);
+  for (const text of ["", " ", "\u0085"]) {
+    fireEvent.change(textarea, {
+      target: { value: JSON.stringify({ sessionId: "", text }) },
+    });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    expect(
+      screen.getByText(messages.resolveAgentText).getAttribute("role"),
+    ).toBe("status");
+    expect(request).toBeUndefined();
+  }
+  const valueJson = '{"sessionId":"","text":"hello"}';
+  fireEvent.change(textarea, { target: { value: valueJson } });
+  expect(screen.queryByText(messages.resolveAgentText)).toBeNull();
+  expect(button.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(request).toMatchObject({
+      action: Action.RESOLVE,
+      stepId: "review",
+      valueJson,
+    }),
+  );
+});
+
 test("explains the required zero exit code for a manual command result", async () => {
   let request: InterveneRequest | undefined;
   mount(<Timeline runId="run" />, {
