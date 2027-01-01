@@ -690,4 +690,138 @@ describe("chat footnotes across content blocks", () => {
       article!.querySelector('a[href="https://example.com/earlier"]'),
     ).toBeNull();
   });
+
+  test("keeps footnote link dependencies after a multiline code span", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(
+        1n,
+        "[^note]: See `example\n    text` and [real].\n\n[real]: https://example.com/real",
+      ),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/multiline-code-source",
+          name: "multiline-code-source.md",
+          title: "Multiline code source",
+        },
+      }),
+      agentText(3n, "Result[^note]."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expectResolvedFootnote(article!, "Result", "See");
+    const note = article!.querySelector<HTMLElement>(".footnotes li");
+    const link = within(note!).getByRole("link", { name: "real" });
+    expect(link.getAttribute("href")).toBe("https://example.com/real");
+    expect(note?.textContent).not.toContain("[real]");
+    expect(note?.querySelector("code")?.textContent).toContain("example");
+    expect(note?.querySelector("code")?.textContent).toContain("text");
+  });
+
+  test("resolves a footnote after an unmatched backtick", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(1n, "Unmatched `literal Result[^note]."),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/unmatched-backtick",
+          name: "unmatched-backtick.md",
+          title: "Unmatched backtick source",
+        },
+      }),
+      agentText(3n, "[^note]: Note text."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expectResolvedFootnote(article!, "Result", "Note text.");
+    expect(article!.textContent).toContain("Unmatched `literal Result");
+  });
+
+  test("preserves distinct link destinations across imported footnotes", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(
+        1n,
+        "[^a]: See [source].\n\n[source]: https://first.example/evidence",
+      ),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/first-footnote",
+          name: "first-footnote.md",
+          title: "First footnote source",
+        },
+      }),
+      agentText(
+        3n,
+        "[^b]: See [source].\n\n[source]: https://second.example/evidence",
+      ),
+      agentBlock(4n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/second-footnote",
+          name: "second-footnote.md",
+          title: "Second footnote source",
+        },
+      }),
+      agentText(5n, "Compare A[^a] and B[^b]."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expect(article!.textContent).not.toContain("[^");
+    expect(article!.querySelectorAll("a[data-footnote-ref]")).toHaveLength(2);
+    const notes = [...article!.querySelectorAll<HTMLElement>(".footnotes li")];
+    expect(notes).toHaveLength(2);
+    const hrefs = notes
+      .map((note) =>
+        within(note).getByRole("link", { name: "source" }).getAttribute("href"),
+      )
+      .sort();
+    expect(hrefs).toEqual([
+      "https://first.example/evidence",
+      "https://second.example/evidence",
+    ]);
+  });
+
+  test("resolves a footnote in an indented paragraph continuation", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(1n, "Result\n    [^note]."),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/indented-paragraph",
+          name: "indented-paragraph.md",
+          title: "Indented paragraph source",
+        },
+      }),
+      agentText(3n, "[^note]: Note text."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expectResolvedFootnote(article!, "Result", "Note text.");
+    expect(article!.querySelector("pre")).toBeNull();
+  });
 });

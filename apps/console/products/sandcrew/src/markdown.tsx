@@ -619,20 +619,28 @@ function parseBracketLabel(
   return undefined;
 }
 
-interface InlineCodeState {
-  fence: number;
+type InlineRewrite =
+  | { type: "label"; start: number; end: number }
+  | { type: "append"; at: number };
+
+interface InlineReferenceToken {
+  kind: "link" | "footnote";
+  label: string;
+  start: number;
+  end: number;
+  rewrite?: InlineRewrite;
 }
 
 /** Finds a closing backtick run of `length` at or after `from`. */
-function findBacktickRun(line: string, from: number, length: number): number {
+function findBacktickRun(text: string, from: number, length: number): number {
   let index = from;
-  while (index < line.length) {
-    if (line[index] !== "`") {
+  while (index < text.length) {
+    if (text[index] !== "`") {
       index += 1;
       continue;
     }
     let run = 0;
-    while (line[index + run] === "`") run += 1;
+    while (text[index + run] === "`") run += 1;
     if (run === length) return index;
     index += run;
   }
@@ -640,149 +648,39 @@ function findBacktickRun(line: string, from: number, length: number): number {
 }
 
 /**
- * Returns the ranges of one line that are outside inline code spans. The
- * state carries an open span across lines until its closing run or a block
- * boundary resets it.
+ * Scans one inline Markdown block for link, image and footnote references.
+ * A backtick run without a matching closing run is literal text, so scanner
+ * continues past it instead of treating the rest of the block as code.
  */
-function codeFreeSegments(
-  line: string,
-  state: InlineCodeState,
-): { start: number; end: number }[] {
-  const segments: { start: number; end: number }[] = [];
-  let segmentStart = 0;
+function scanInlineReferences(text: string): InlineReferenceToken[] {
+  const tokens: InlineReferenceToken[] = [];
   let index = 0;
-  while (index < line.length) {
-    if (state.fence > 0) {
-      const close = findBacktickRun(line, index, state.fence);
-      if (close === -1) return segments;
-      index = close + state.fence;
-      state.fence = 0;
-      segmentStart = index;
-      continue;
-    }
-    if (line[index] === "\\") {
+  while (index < text.length) {
+    const char = text[index]!;
+    if (char === "\\") {
       index += 2;
       continue;
     }
-    if (line[index] === "`") {
+    if (char === "`") {
       let run = 0;
-      while (line[index + run] === "`") run += 1;
-      const close = findBacktickRun(line, index + run, run);
-      if (close === -1) {
-        if (segmentStart < index) {
-          segments.push({ start: segmentStart, end: index });
-        }
-        state.fence = run;
-        return segments;
-      }
-      if (segmentStart < index) {
-        segments.push({ start: segmentStart, end: index });
-      }
-      index = close + run;
-      segmentStart = index;
+      while (text[index + run] === "`") run += 1;
+      const close = findBacktickRun(text, index + run, run);
+      index = close === -1 ? index + run : close + run;
       continue;
     }
-    index += 1;
-  }
-  if (segmentStart < line.length) {
-    segments.push({ start: segmentStart, end: line.length });
-  }
-  return segments;
-}
-
-/**
- * Returns the link and image reference labels that `source` uses. A colon
- * after a shortcut reference is punctuation, not definition syntax. The
- * caller keeps only the labels that have a definition, so a shortcut bracket
- * that Markdown renders as text adds no dependency.
- */
-function referenceLabels(source: string, state: InlineCodeState): string[] {
-  const labels = new Set<string>();
-  const add = (raw: string): void => {
-    const label = raw.trim().replace(/\s+/g, " ").toLowerCase();
-    // Footnote labels cannot be link reference definitions.
-    if (label !== "" && !label.startsWith("^")) labels.add(label);
-  };
-  for (const { start, end } of codeFreeSegments(source, state)) {
-    const segment = source.slice(start, end);
-    let index = 0;
-    while (index < segment.length) {
-      const char = segment[index]!;
-      if (char === "\\") {
-        index += 2;
-        continue;
-      }
-      if (char !== "[") {
-        index += 1;
-        continue;
-      }
-      const first = parseBracketLabel(segment, index);
-      if (first === undefined) {
-        index += 1;
-        continue;
-      }
-      const nextChar = segment[first.next];
-      if (nextChar === "(") {
-        let cursor = first.next + 1;
-        let depth = 1;
-        while (cursor < segment.length && depth > 0) {
-          const current = segment[cursor]!;
-          if (current === "\\") {
-            cursor += 2;
-            continue;
-          }
-          if (current === "(") {
-            depth += 1;
-          } else if (current === ")") {
-            depth -= 1;
-          }
-          cursor += 1;
-        }
-        index = cursor;
-        continue;
-      }
-      if (nextChar === "[") {
-        const second = parseBracketLabel(segment, first.next);
-        if (second !== undefined) {
-          add(second.label.trim() === "" ? first.label : second.label);
-          index = second.next;
-          continue;
-        }
-      }
-      add(first.label);
-      index = first.next;
+    if (char !== "[") {
+      index += 1;
+      continue;
     }
-  }
-  return [...labels];
-}
-
-/** Adds the footnote labels that `line` references, ignoring code spans. */
-function addFootnoteReferences(
-  line: string,
-  labels: Set<string>,
-  state: InlineCodeState,
-): void {
-  for (const { start, end } of codeFreeSegments(line, state)) {
-    const segment = line.slice(start, end);
-    let index = 0;
-    while (index < segment.length) {
-      const char = segment[index]!;
-      if (char === "\\") {
-        index += 2;
-        continue;
-      }
-      if (char !== "[" || segment[index + 1] !== "^") {
-        index += 1;
-        continue;
-      }
+    if (text[index + 1] === "^") {
       let cursor = index + 2;
       let label = "";
       let closed = false;
-      while (cursor < segment.length) {
-        const current = segment[cursor]!;
+      while (cursor < text.length) {
+        const current = text[cursor]!;
         if (current === "\\") {
-          if (cursor + 1 >= segment.length) break;
-          label += current + segment[cursor + 1]!;
+          if (cursor + 1 >= text.length) break;
+          label += current + text[cursor + 1]!;
           cursor += 2;
           continue;
         }
@@ -791,7 +689,15 @@ function addFootnoteReferences(
           cursor += 1;
           break;
         }
-        if (current === "[" || current === " " || current === "\t") break;
+        if (
+          current === "[" ||
+          current === " " ||
+          current === "\t" ||
+          current === "\n" ||
+          current === "\r"
+        ) {
+          break;
+        }
         label += current;
         cursor += 1;
         if (label.length > 999) break;
@@ -800,14 +706,135 @@ function addFootnoteReferences(
         index += 2;
         continue;
       }
-      const isDefinition =
-        segment[cursor] === ":" &&
-        start === 0 &&
-        segment.slice(0, index).trim() === "";
-      if (label !== "" && !isDefinition) labels.add(label.toUpperCase());
+      if (label !== "") {
+        tokens.push({
+          kind: "footnote",
+          label: label.toUpperCase(),
+          start: index,
+          end: cursor,
+        });
+      }
       index = cursor;
+      continue;
+    }
+    const first = parseBracketLabel(text, index);
+    if (first === undefined) {
+      index += 1;
+      continue;
+    }
+    const nextChar = text[first.next];
+    if (nextChar === "(") {
+      let cursor = first.next + 1;
+      let depth = 1;
+      while (cursor < text.length && depth > 0) {
+        const current = text[cursor]!;
+        if (current === "\\") {
+          cursor += 2;
+          continue;
+        }
+        if (current === "(") {
+          depth += 1;
+        } else if (current === ")") {
+          depth -= 1;
+        }
+        cursor += 1;
+      }
+      index = cursor;
+      continue;
+    }
+    if (nextChar === "[") {
+      const second = parseBracketLabel(text, first.next);
+      if (second !== undefined) {
+        const raw = second.label.trim() === "" ? first.label : second.label;
+        const label = raw.trim().replace(/\s+/g, " ").toLowerCase();
+        if (label !== "" && !label.startsWith("^")) {
+          tokens.push({
+            kind: "link",
+            label,
+            start: index,
+            end: second.next,
+            rewrite: {
+              type: "label",
+              start: first.next + 1,
+              end: second.next - 1,
+            },
+          });
+        }
+        index = second.next;
+        continue;
+      }
+    }
+    const label = first.label.trim().replace(/\s+/g, " ").toLowerCase();
+    if (label !== "" && !label.startsWith("^")) {
+      tokens.push({
+        kind: "link",
+        label,
+        start: index,
+        end: first.next,
+        rewrite: { type: "append", at: first.next },
+      });
+    }
+    index = first.next;
+  }
+  return tokens;
+}
+
+/** Returns the link and footnote labels used by one inline Markdown block. */
+function inlineReferenceSets(text: string): {
+  links: Set<string>;
+  footnotes: Set<string>;
+} {
+  const links = new Set<string>();
+  const footnotes = new Set<string>();
+  for (const token of scanInlineReferences(text)) {
+    if (token.kind === "link") {
+      links.add(token.label);
+    } else {
+      footnotes.add(token.label);
     }
   }
+  return { links, footnotes };
+}
+
+/**
+ * Rewrites link and image reference labels in `source` with the labels in
+ * `replacements`, preserving the rendered text of shortcut and collapsed
+ * references.
+ */
+export function rewriteReferenceLabels(
+  source: string,
+  replacements: ReadonlyMap<string, string>,
+): string {
+  const edits: { start: number; end: number; text: string }[] = [];
+  for (const token of scanInlineReferences(source)) {
+    if (token.kind !== "link" || token.rewrite === undefined) continue;
+    const replacement = replacements.get(token.label);
+    if (replacement === undefined || replacement === token.label) continue;
+    if (token.rewrite.type === "label") {
+      edits.push({
+        start: token.rewrite.start,
+        end: token.rewrite.end,
+        text: replacement,
+      });
+      continue;
+    }
+    if (source[token.end] === ":") {
+      const lineStart = source.lastIndexOf("\n", token.start - 1) + 1;
+      if (/^ {0,3}$/.test(source.slice(lineStart, token.start))) continue;
+    }
+    edits.push({
+      start: token.rewrite.at,
+      end: token.rewrite.at,
+      text: `[${replacement}]`,
+    });
+  }
+  if (edits.length === 0) return source;
+  edits.sort((first, second) => second.start - first.start);
+  let result = source;
+  for (const edit of edits) {
+    result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
+  }
+  return result;
 }
 
 /** A top-level footnote or link reference definition from a text block. */
@@ -835,26 +862,32 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
   const definitions = new Map<string, string>();
   const footnoteUses = new Set<string>();
   const footnoteDefinitionUses = new Map<string, Set<string>>();
+  let inlineLines: string[] = [];
+  const flushInline = (): void => {
+    if (inlineLines.length === 0) return;
+    const { footnotes } = inlineReferenceSets(inlineLines.join("\n"));
+    for (const label of footnotes) footnoteUses.add(label);
+    inlineLines = [];
+  };
   const lines = text.split("\n");
   let frames: ContainerFrame[] = [];
   let fence: FenceState | undefined;
   let html: HtmlBlock | undefined;
   let paragraphOpen = false;
-  const inlineCode: InlineCodeState = { fence: 0 };
   let index = 0;
   while (index < lines.length) {
     const raw = lines[index]!;
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
     if (line.trim() === "") {
+      flushInline();
       paragraphOpen = false;
-      inlineCode.fence = 0;
       if (html !== undefined && html.blankEnds) html = undefined;
       index += 1;
       continue;
     }
     if (html !== undefined) {
+      flushInline();
       paragraphOpen = false;
-      inlineCode.fence = 0;
       if (html.close(line)) html = undefined;
       index += 1;
       continue;
@@ -862,10 +895,10 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
     const { matched, cursor: matchedCursor } = matchFrames(line, frames);
     let cursor = matchedCursor;
     if (fence !== undefined) {
+      flushInline();
       if (matched.length === fence.frames.length) {
         if (closesFence(line.slice(cursor), fence)) fence = undefined;
         paragraphOpen = false;
-        inlineCode.fence = 0;
         index += 1;
         continue;
       }
@@ -889,40 +922,50 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
     }
     frames = nextFrames;
     const content = line.slice(cursor);
-    if (/^(?: {4}|\t)/.test(content)) {
+    if (/^(?: {4}|\t)/.test(content) && !paragraphOpen) {
+      flushInline();
       paragraphOpen = false;
-      inlineCode.fence = 0;
       index += 1;
       continue;
     }
     const opening = openFence(content);
     if (opening !== undefined) {
+      flushInline();
       fence = { ...opening, frames: frames.slice() };
       paragraphOpen = false;
-      inlineCode.fence = 0;
       index += 1;
       continue;
     }
     if (frames.length === 0) {
       const openedHtml = openHtmlBlock(content);
       if (openedHtml !== undefined) {
+        flushInline();
         paragraphOpen = false;
-        inlineCode.fence = 0;
         if (!openedHtml.close(content)) html = openedHtml;
         index += 1;
         continue;
       }
       const label = footnoteDefinitionLabel(content);
       if (label !== undefined) {
+        flushInline();
         const source = [content.trimStart()];
         const references = new Set<string>();
         const definitionUses = new Set<string>();
+        let paragraphLines: string[] = [];
+        const flushFootnoteParagraph = (): void => {
+          if (paragraphLines.length === 0) return;
+          const scanned = inlineReferenceSets(paragraphLines.join("\n"));
+          for (const reference of scanned.links) references.add(reference);
+          for (const footnote of scanned.footnotes) {
+            definitionUses.add(footnote);
+          }
+          paragraphLines = [];
+        };
         const state: FootnoteBodyState = {
           fence: undefined,
           html: undefined,
           paragraph: false,
         };
-        const footnoteCode: InlineCodeState = { fence: 0 };
         const firstBody = content.slice(label.contentStart).trimStart();
         const firstOpenedHtml = openHtmlBlock(firstBody) !== undefined;
         const firstIsDefinition = linkDefinitionLabel(firstBody) !== undefined;
@@ -934,22 +977,17 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
           state.html === undefined &&
           !/^(?: {4}|\t)/.test(firstBody)
         ) {
-          for (const reference of referenceLabels(firstBody, footnoteCode)) {
-            references.add(reference);
-          }
-          addFootnoteReferences(firstBody, definitionUses, footnoteCode);
-          if (!state.paragraph) footnoteCode.fence = 0;
-        } else {
-          footnoteCode.fence = 0;
+          paragraphLines.push(firstBody);
+          if (!state.paragraph) flushFootnoteParagraph();
         }
         index += 1;
         while (index < lines.length) {
           const nextRaw = lines[index]!;
           const next = nextRaw.endsWith("\r") ? nextRaw.slice(0, -1) : nextRaw;
           if (next.trim() === "") {
+            flushFootnoteParagraph();
             source.push(next);
             index += 1;
-            footnoteCode.fence = 0;
             if (state.fence === undefined) updateFootnoteBody(state, next);
             continue;
           }
@@ -966,10 +1004,7 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
             ) {
               source.push(next);
               index += 1;
-              for (const reference of referenceLabels(next, footnoteCode)) {
-                references.add(reference);
-              }
-              addFootnoteReferences(next, definitionUses, footnoteCode);
+              paragraphLines.push(next);
               continue;
             }
             break;
@@ -992,18 +1027,16 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
             !definitionAtStart &&
             state.fence === undefined &&
             state.html === undefined &&
-            !/^(?: {4}|\t)/.test(bodyLine)
+            (!/^(?: {4}|\t)/.test(bodyLine) || wasParagraph)
           ) {
-            if (!wasParagraph) footnoteCode.fence = 0;
-            for (const reference of referenceLabels(bodyLine, footnoteCode)) {
-              references.add(reference);
-            }
-            addFootnoteReferences(bodyLine, definitionUses, footnoteCode);
-            if (!state.paragraph) footnoteCode.fence = 0;
+            if (!wasParagraph) flushFootnoteParagraph();
+            paragraphLines.push(bodyLine);
+            if (!state.paragraph) flushFootnoteParagraph();
           } else {
-            footnoteCode.fence = 0;
+            flushFootnoteParagraph();
           }
         }
+        flushFootnoteParagraph();
         while (source.length > 0 && source.at(-1)!.trim() === "") {
           source.pop();
         }
@@ -1014,11 +1047,11 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
           footnoteDefinitionUses.set(key, definitionUses);
         }
         paragraphOpen = false;
-        inlineCode.fence = 0;
         continue;
       }
       const link = linkDefinitionLabel(content);
       if (link !== undefined && !paragraphOpen) {
+        flushInline();
         const rest = content.slice(link.colon + 1);
         const source = [content.trimStart()];
         let nextIndex = index + 1;
@@ -1084,13 +1117,11 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
         const key = link.label.trim().replace(/\s+/g, " ").toLowerCase();
         if (!definitions.has(key)) definitions.set(key, source.join("\n"));
         paragraphOpen = false;
-        inlineCode.fence = 0;
         continue;
       }
     }
     const continuesParagraph: boolean = paragraphOpen;
-    if (!continuesParagraph) inlineCode.fence = 0;
-    addFootnoteReferences(content, footnoteUses, inlineCode);
+    inlineLines.push(content);
     const setextHeading: boolean =
       continuesParagraph && /^ {0,3}(?:=+|-+)[ \t]*$/.test(content);
     paragraphOpen =
@@ -1102,9 +1133,10 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
             content,
           )
         ));
-    if (!paragraphOpen) inlineCode.fence = 0;
+    if (!paragraphOpen) flushInline();
     index += 1;
   }
+  flushInline();
   return {
     footnotes,
     footnoteReferences,

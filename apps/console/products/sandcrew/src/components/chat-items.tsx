@@ -28,6 +28,7 @@ import { useI18n } from "../i18n.ts";
 import {
   type TextBlockDefinitions,
   Markdown,
+  rewriteReferenceLabels,
   safeHref,
   textBlockDefinitions,
 } from "../markdown.tsx";
@@ -239,20 +240,68 @@ function MessageBlocks({ blocks }: { blocks: readonly ContentBlock[] }) {
           }
         }
         const parts: string[] = [];
-        const importedLinks = new Map<string, string>();
-        for (const definition of importedFootnotes) {
-          parts.push(definition.source);
-          for (const label of definition.references) {
-            if (parsed.definitions.has(label) || importedLinks.has(label)) {
+        const chosenLinks = new Map<string, string>();
+        const aliasLinks = new Map<string, string>();
+        const usedLabels = new Set<string>([
+          ...allDefinitions.keys(),
+          ...parsed.definitions.keys(),
+        ]);
+        let aliasIndex = 0;
+        const nextAlias = (label: string): string => {
+          for (;;) {
+            aliasIndex += 1;
+            const candidate = `${label}-shared-${aliasIndex}`;
+            const inText = textIndices.some((blockIndex) => {
+              const block = blocks[blockIndex]!;
+              return (
+                block.block.case === "text" &&
+                block.block.value.toLowerCase().includes(candidate)
+              );
+            });
+            if (usedLabels.has(candidate) || inText) continue;
+            usedLabels.add(candidate);
+            return candidate;
+          }
+        };
+        const renameDefinition = (source: string, alias: string): string => {
+          let cursor = 1;
+          while (cursor < source.length) {
+            if (source[cursor] === "\\") {
+              cursor += 2;
               continue;
             }
+            if (source[cursor] === "]") break;
+            cursor += 1;
+          }
+          return `[${alias}${source.slice(cursor)}`;
+        };
+        for (const definition of importedFootnotes) {
+          const rewrites = new Map<string, string>();
+          for (const label of definition.references) {
+            if (parsed.definitions.has(label)) continue;
             const source =
               parsedBlocks.get(definition.blockIndex)?.definitions.get(label) ??
               allDefinitions.get(label)?.source;
-            if (source !== undefined) importedLinks.set(label, source);
+            if (source === undefined) continue;
+            const chosen = chosenLinks.get(label);
+            if (chosen === undefined) {
+              chosenLinks.set(label, source);
+              usedLabels.add(label);
+              continue;
+            }
+            if (chosen === source) continue;
+            const alias = nextAlias(label);
+            rewrites.set(label, alias);
+            aliasLinks.set(alias, renameDefinition(source, alias));
           }
+          parts.push(
+            rewrites.size === 0
+              ? definition.source
+              : rewriteReferenceLabels(definition.source, rewrites),
+          );
         }
-        for (const source of importedLinks.values()) parts.push(source);
+        for (const source of chosenLinks.values()) parts.push(source);
+        for (const source of aliasLinks.values()) parts.push(source);
         const text =
           parts.length === 0
             ? block.block.value
