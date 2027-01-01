@@ -491,6 +491,7 @@
   "templates.createDialog.name": "Nome do modelo",
   "templates.createDialog.nameRequired": "Digite um nome de modelo.",
   "templates.createDialog.nameControlCharacters": "Remova os caracteres de controle do nome.",
+  "templates.createDialog.source": "Cria um modelo a partir do snapshot {snapshot}.",
   "templates.createDialog.sourceUnavailable": "O snapshot de origem não pode mais ser usado para criar modelos.",
   "templates.deleteDialog.title": "Excluir o modelo {name}?",
   "templates.deleteDialog.titleWithId": "Excluir o modelo {name} ({template})?",
