@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
+	"github.com/delinoio/mono/cmds/internal/credstore"
 	"github.com/zalando/go-keyring"
 )
 
@@ -257,7 +258,8 @@ func TestSetupMergesAndRestores(t *testing.T) { //nolint:paralleltest // Not par
 			if result := setupRun(t, "", client, "--undo"); !result.Undone || setupRead(t, path) != tt.before {
 				t.Errorf("undo did not restore the file:\n%s", setupRead(t, path))
 			}
-			if entries, err := os.ReadDir(private); err != nil || len(entries) != 1 {
+			if entries, err := os.ReadDir(private); err != nil || len(entries) != 2 ||
+				entries[0].Name() != ".gitignore" || entries[1].Name() != credstore.LockFileName {
 				t.Errorf("undo left private files: %v, %v", entries, err)
 			}
 			if _, err := command(t, "", nil, "setup", client, "--undo"); err == nil {
@@ -859,8 +861,9 @@ func TestSetupFailureKeepsPreviousRecord(t *testing.T) {
 			}
 
 			// A failed first setup leaves nothing to undo.
+			lockFiles := map[string]string{".gitignore": "*\n", credstore.LockFileName: ""}
 			reject("coding")
-			if _, err := os.Lstat(setupPrivate(t)); !os.IsNotExist(err) {
+			if !reflect.DeepEqual(private(), lockFiles) {
 				t.Error("rejected setup wrote private files")
 			}
 			setupWrite(t, path, tt.before)
@@ -881,8 +884,8 @@ func TestSetupFailureKeepsPreviousRecord(t *testing.T) {
 				}
 			}
 			failWrite("coding")
-			if entries, _ := os.ReadDir(setupPrivate(t)); len(entries) > 1 {
-				t.Errorf("failed setup left %d private files", len(entries))
+			if !reflect.DeepEqual(private(), lockFiles) {
+				t.Error("failed setup left private files")
 			}
 			setupRun(t, setupTestKey, client, "--model", "coding")
 			want := private()
