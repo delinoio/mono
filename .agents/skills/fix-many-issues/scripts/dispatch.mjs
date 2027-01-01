@@ -24,15 +24,12 @@ import { isWorkspaceCli } from "../../../../scripts/ci/workspace-node.mjs";
 
 const resources = ["cpu", "memoryGiB", "diskGiB"];
 const providers = {
-  hydrogen: "gemini",
-  helium: "gemini",
+  deepseek: "omp",
   carbon: "gemini",
   neon: "gemini",
-  luna: "codex",
   terra: "codex",
   sol: "codex",
   astra: "codex",
-  haiku: "claude",
   sonnet: "claude",
   opus: "claude",
   // Retain these for pinned continuations until older runs have finished.
@@ -41,9 +38,9 @@ const providers = {
 };
 // Ordered from lowest to highest so a stale summary cannot undo an escalation.
 const profilesByTier = {
-  simple: ["hydrogen", "haiku", "luna"],
-  standard: ["luna", "haiku", "helium"],
-  advanced: ["luna", "sonnet", "helium"],
+  simple: ["deepseek"],
+  standard: ["deepseek"],
+  advanced: ["deepseek", "sonnet"],
   complex: ["terra", "sonnet", "carbon"],
   exceptional: ["astra", "opus", "neon"],
   "high-risk": ["sol", "opus", "neon"],
@@ -491,8 +488,7 @@ function plan(jobs, input, limits) {
     (a, b) => a.rank - b.rank || a.time - b.time || a.key.localeCompare(b.key),
   );
   function eligible(job) {
-    // A resumed thread keeps its original model, including pre-routing threads
-    // whose profile is unknown. Only a transfer starts a replacement worker.
+    // Resume only a verified profile. A transfer starts a replacement worker.
     const profiles =
       job.state === "ready" ? [job.profile] : profilesByTier[job.tier];
     const choices = [];
@@ -501,7 +497,7 @@ function plan(jobs, input, limits) {
         continue;
       for (const [index, profile] of profiles.entries()) {
         const provider = providers[profile];
-        if (profile && !machine.profiles.includes(profile)) continue;
+        if (!machine.profiles.includes(profile)) continue;
         if (providerLimits.get(provider) === 0) continue;
         choices.push({ machine, profile, provider, index });
       }
