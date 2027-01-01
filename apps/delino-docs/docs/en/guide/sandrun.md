@@ -11,6 +11,8 @@ SandRun is for teams that already own a few machines and want every machine to t
 | GitHub Actions jobs | A workflow job uses the label of a runner profile.                                |
 | Dev sessions        | A member or a coding agent creates a sandbox to build and test on another system. |
 
+SandRun dev sessions remain supported for compatibility. For new development workflows, use [OwnSand sandboxes](/guide/ownsand/sandboxes) directly, [SandCrew sessions](/guide/sandcrew) or [SandFlow workflows](/guide/sandflow).
+
 ## Concepts
 
 - An **organization** holds the members, the settings and the queue. SandRun uses the OwnSand devices in the same organization, so you do not need to share an OwnSand API key with it.

@@ -11,6 +11,8 @@ O SandRun é voltado para equipes que já têm algumas máquinas e querem usar t
 | Jobs do GitHub Actions     | Um job de um fluxo de trabalho usa o rótulo de um perfil de executor.                          |
 | Sessões de desenvolvimento | Um membro ou um agente de programação cria um sandbox para compilar e testar em outro sistema. |
 
+As sessões de desenvolvimento do SandRun continuam com suporte para compatibilidade. Para novos fluxos de trabalho de desenvolvimento, use diretamente [sandboxes do OwnSand](/pt-BR/guide/ownsand/sandboxes), [sessões do SandCrew](/pt-BR/guide/sandcrew) ou [fluxos de trabalho do SandFlow](/pt-BR/guide/sandflow).
+
 ## Conceitos
 
 - Uma **organização** reúne os membros, as configurações e a fila. O SandRun usa os dispositivos do OwnSand da mesma organização, por isso você não precisa fornecer a ele uma chave de API do OwnSand.

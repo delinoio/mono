@@ -4,7 +4,7 @@ SandCrew는 조직의 기기 중 하나에 있는 샌드박스에서 Claude Code
 
 ## 세션 사용해 보기
 
-1. 개인 작업의 경우 [SandCrew](https://console.delino.io/products/sandcrew)를 여세요. 팀 작업의 경우 먼저 [Delino 콘솔](https://console.delino.io)에서 조직을 선택하세요. 첫 세션이라면 [러너와 공급업체 자격 증명을 준비하세요](/ko/guide/sandcrew/setup).
+1. 개인 작업의 경우 [SandCrew](https://console.delino.io/products/sandcrew)를 여세요. 팀 작업의 경우 먼저 [Delino Console](https://console.delino.io)에서 조직을 선택하세요. 첫 세션이라면 [러너와 공급업체 자격 증명을 준비하세요](/ko/guide/sandcrew/setup).
 2. **새 세션**을 선택하고 에이전트를 선택한 다음 러너 프로필을 확인하세요. 팀에 표시할 세션 라벨을 입력하세요. 에이전트에서 모델이나 모드를 선택할 수 있다면 원하는 항목을 선택하세요.
 3. **세션 시크릿**은 비워 두세요. 첫 메시지로 “greeting.txt라는 파일을 만들고 Hello라고 입력한 다음 변경 사항을 보여 줘.”라고 입력해 보세요. 세션을 시작하세요.
 4. 러너가 시작될 때까지 기다리세요. 채팅에서 도구 호출과 파일 변경 사항을 검토하세요. 수정을 요청하거나 **중지**를 선택하여 현재 턴을 중단하세요.

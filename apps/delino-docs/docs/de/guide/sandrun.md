@@ -11,6 +11,8 @@ SandRun richtet sich an Teams, die bereits einige Rechner besitzen und alle für
 | GitHub Actions-Jobs   | Ein Workflow-Job verwendet das Label eines Runner-Profils.                                                          |
 | Entwicklungssitzungen | Ein Mitglied oder ein Coding-Agent erstellt eine Sandbox, um auf einem anderen System Builds und Tests auszuführen. |
 
+SandRun-Entwicklungssitzungen werden aus Kompatibilitätsgründen weiterhin unterstützt. Verwenden Sie für neue Entwicklungsworkflows direkt [OwnSand-Sandboxes](/de/guide/ownsand/sandboxes), [SandCrew-Sitzungen](/de/guide/sandcrew) oder [SandFlow-Workflows](/de/guide/sandflow).
+
 ## Konzepte
 
 - Eine **Organisation** enthält die Mitglieder, die Einstellungen und die Warteschlange. SandRun nutzt die OwnSand-Geräte derselben Organisation. Deshalb müssen Sie keinen OwnSand-API-Schlüssel an SandRun weitergeben.

@@ -11,6 +11,8 @@ SandRun은 이미 기기를 여러 대 보유하고 있고 모든 기기를 모�
 | GitHub Actions 작업 | 워크플로 작업에서 러너 프로필의 레이블을 사용합니다.                              |
 | 개발 세션           | 멤버나 코딩 에이전트가 다른 시스템에서 빌드하고 테스트하려고 샌드박스를 만듭니다. |
 
+SandRun 개발 세션은 호환성을 위해 계속 지원됩니다. 새로운 개발 워크플로에는 [OwnSand 샌드박스](/ko/guide/ownsand/sandboxes)를 직접 사용하거나 [SandCrew 세션](/ko/guide/sandcrew) 또는 [SandFlow 워크플로](/ko/guide/sandflow)를 사용하세요.
+
 ## 개념
 
 - **조직**에는 멤버, 설정, 대기열이 있습니다. SandRun은 같은 조직의 OwnSand 기기를 사용하므로 SandRun에 OwnSand API 키를 전달할 필요가 없습니다.

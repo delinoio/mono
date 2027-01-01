@@ -4,6 +4,8 @@ Delino CLI에는 Model Context Protocol(MCP) 서버가 들어 있습니다. 이 
 
 `delino mcp`는 에이전트의 로컬 프로세스로 실행되며 표준 입력과 출력을 사용합니다. 네트워크 포트를 열지 않습니다.
 
+SandRun 개발 세션은 호환성을 위해 계속 지원됩니다. 새로운 개발 워크플로에는 [OwnSand 샌드박스](/ko/guide/ownsand/sandboxes)를 직접 사용하거나 [SandCrew 세션](/ko/guide/sandcrew) 또는 [SandFlow 워크플로](/ko/guide/sandflow)를 사용하세요.
+
 기존 서버 항목을 `delino` 하나로 교체하세요. 접근 범위를 제한하려면 `--service gateway`, `--service ownsand`, `--service sandcrew`, `--service sandflow` 또는 `--service sandrun`을 사용하세요. 기본적으로 게이트웨이는 읽기 전용이며 조직을 선택하면 각 Sand 서비스가 활성화됩니다.
 
 클라이언트에는 도구 두 개가 표시됩니다. JavaScript 함수를 `code`로 전달하세요. `search`로 작업을 찾고 `execute`로 호출합니다. 스크립트마다 새 샌드박스를 사용합니다. 승인이 필요한 변경은 별도로 요청하세요.
@@ -92,8 +94,11 @@ Windows에서 에이전트가 명령어를 찾지 못하면 `delino.exe`의 전�
 | 옵션                | 효과                                                                                                                                                                              |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--org <id>`        | 선택한 Sand 서비스의 조직 ID입니다. 생략하면 각 서비스가 자체 조직 변수(`OWNSAND_ORG`, `SANDCREW_ORG`, `SANDFLOW_ORG` 또는 `SANDRUN_ORG`)를 사용한 다음 저장된 조직을 사용합니다. |
+| `--service <name>`  | 서버가 노출할 서비스를 지정한 항목(`gateway`, `ownsand`, `sandcrew`, `sandflow` 또는 `sandrun`)으로 제한합니다. 이 옵션은 여러 번 사용할 수 있습니다.                             |
 | `--pass-env <name>` | 서버의 환경 변수를 SandRun 세션에서 실행되는 각 명령에 전달합니다. 이 옵션은 여러 번 사용할 수 있습니다.                                                                          |
 | `--verbose`         | 표준 오류에 더 많은 로그를 출력합니다.                                                                                                                                            |
+
+지원되는 클라이언트에 서버를 자동으로 등록하려면 `delino mcp install claude-code`, `delino mcp install codex` 또는 `delino mcp install opencode`를 실행하세요.
 
 빌드에 필요한 시크릿은 `--pass-env`로 전달합니다(예: `--pass-env NPM_TOKEN`). 이 변수는 서버 환경에도 있어야 하므로 구성의 `env` 또는 `env_vars`에 추가하세요. 에이전트는 다른 변수를 선택할 수 없고, 도구 결과에도 값이 들어가지 않습니다. 하지만 명령이 값을 출력하면 에이전트가 그 값을 볼 수 있습니다.
 

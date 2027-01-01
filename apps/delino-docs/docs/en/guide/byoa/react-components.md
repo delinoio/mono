@@ -147,7 +147,7 @@ It shows these parts:
 - The agent's text, and its reasoning in a collapsed **Reasoning** section.
 - Each tool call with its status, its changes and its output. Paths in the working directory are relative.
 - Each open permission request, with the command or the files, the changes, the reason and the agent's options. A request disappears once it is answered.
-- In versions of the package later than 0.1.5, the working directory of a command when `byoa` reports it, with a warning when it is outside the run directory.
+- In version 0.1.6 and later, the working directory of a command when `byoa` reports it, with a warning when it is outside the run directory.
 - The status of the run, an explanation if the run failed, and **Stop** while the run is active.
 
 **Warning:** An agent's text is untrusted. It can contain content from files and web pages. If you use `renderMessage` with Markdown, do not allow raw HTML, or sanitize the result.

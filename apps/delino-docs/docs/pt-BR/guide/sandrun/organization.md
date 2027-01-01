@@ -19,8 +19,6 @@ Todos os produtos de uma organização usam a mesma lista de membros. O OwnSand 
 
 O proprietário administra todos os produtos. Em **Configurações** → **Permissões**, ele concede acesso por produto aos demais membros, inclusive aos administradores da organização.
 
-Ninguém pode ler uma credencial salva. O console mostra apenas quando ela foi definida.
-
 ## Convidar um membro
 
 Em **Configurações** → **Membros**, o proprietário ou um administrador da equipe informa o e-mail do membro e compartilha o link de convite. O destinatário deve entrar com esse e-mail principal verificado e aceitar em até 7 dias.
@@ -61,7 +59,7 @@ A página **Eventos de auditoria** mostra as alterações na organização, das 
 
 O SandRun registra as seguintes ações:
 
-- alterações nas configurações, instalações do GitHub e credenciais
+- alterações nas configurações e instalações do GitHub
 - alterações nos perfis de executor
 - solicitações canceladas e executores excluídos por usuários
 - criação e revogação de chaves de API pessoais

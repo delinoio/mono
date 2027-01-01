@@ -7,7 +7,7 @@ A run is one turn of an agent: one prompt, the agent's events and one result. Th
 A run needs an agent, a prompt and a working directory. In React, use [`useRun`](/guide/byoa/react-hooks#use-run). In a terminal, use [`byoa run`](/guide/byoa/command-line#run-a-prompt).
 
 - The agent must be installed, new enough and logged in.
-- In an application, the working directory must be an absolute path in a directory that the [policy](/guide/byoa/tauri#set-the-policy) allows. `byoa` resolves symbolic links before it compares the paths, so a link in a permitted directory does not make its target permitted. On Windows, versions of `byoa` later than 0.2.6 also resolve junctions.
+- In an application, the working directory must be an absolute path in a directory that the [policy](/guide/byoa/tauri#set-the-policy) allows. `byoa` resolves symbolic links before it compares the paths, so a link in a permitted directory does not make its target permitted. On Windows, `byoa` 0.3.0 and later also resolve junctions.
 - The prompt cannot be empty.
 - The model is optional. Without it, the agent uses its default model. The model names come from the agent. An unknown name fails with `INVALID_REQUEST`.
 

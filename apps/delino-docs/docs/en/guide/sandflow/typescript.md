@@ -18,7 +18,7 @@ export default async function workflow(input: { label: string }) {
 }
 ```
 
-Each command runs in a disposable session. Pass results explicitly instead of expecting the next command to find a file on the same disk.
+Each `command()` runs in a disposable session. Pass results explicitly instead of expecting the next command to find a file on the same disk. To keep a sandbox across steps and replay, manage it with `sand.provision` and the other `sand.*` helpers.
 
 ## Function reference
 
@@ -27,9 +27,17 @@ Each command runs in a disposable session. Pass results explicitly instead of ex
 - `approval(name, prompt)` returns `true` or `false`. Handle both results.
 - `sleep(ms)` returns `null` after the delay. Specify 0 to 365 days in whole milliseconds.
 - `waitForEvent(event)` returns the JSON that the owner supplies to the waiting step.
+- `sand.devices()` lists the organization's OwnSand devices with their state, limits, allocation, host load and admission status.
+- `sand.provision(spec)` creates a persistent OwnSand sandbox and returns `sandboxId`, `deviceId`, `guestOs` and `restorePath`.
+- `sand.exec(sandboxId, argv, options)` runs a command in that sandbox and returns `exitCode`, `stdout`, `stderr` and a truncation flag.
+- `sand.readFile(sandboxId, path)` and `sand.writeFile(sandboxId, path, content, options)` read and write UTF-8 files in that sandbox.
+- `sand.snapshot(sandboxId)`, `sand.pause(sandboxId)`, `sand.resume(sandboxId)` and `sand.release(sandboxId)` take a snapshot, pause or resume the sandbox, or release it when finished.
+- `crew.run(options)` starts a SandCrew session on a new or existing sandbox and returns `sessionId`, `text`, `sandboxId` and `deviceId`.
+- `crew.attach(sandboxId, options)` attaches a SandCrew agent to an existing sandbox and returns `sessionId`, `text`, `sandboxId` and `deviceId`.
+- `crew.send(sessionId, prompt)` sends a follow-up turn to a SandCrew session and returns `sessionId` and `text`.
 
 Every call accepts a final options object. `group` labels related steps. `parent` is the one-based number of an earlier call. `retries` allows 0 to 10 additional attempts, default 0. Use retries only when repeating the work is safe.
 
-Use `await` for every operation. Calls issued together form a batch of up to 128 operations. A run allows 1,024 operations. Step names, groups and event labels allow 256 UTF-8 bytes each. Each operation payload allows 256 KiB of JSON. Keep each script invocation within 30 seconds and 4 MiB of output, including replayed operations.
+Use `await` for every operation. Calls issued together form a batch of up to 128 operations. A run allows 4,096 operations. Step names, groups and event labels allow 256 UTF-8 bytes each. Each operation payload allows 256 KiB of JSON. Keep each script invocation within 30 seconds and 4 MiB of output, including replayed operations.
 
 During [recovery](/guide/sandflow/runs), SandFlow runs the same code against saved results. Never use the clock or random numbers to choose the next call. A different sequence pauses the run.

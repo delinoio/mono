@@ -7,7 +7,7 @@
 启动一次运行需要智能体、提示词和工作目录。在 React 中，使用 [`useRun`](/zh-Hans/guide/byoa/react-hooks#use-run)。在终端中，使用 [`byoa run`](/zh-Hans/guide/byoa/command-line#run-a-prompt)。
 
 - 智能体必须已安装、版本足够新且已登录。
-- 在应用中，工作目录必须是位于[策略](/zh-Hans/guide/byoa/tauri#set-the-policy)允许的目录内的绝对路径。`byoa` 会先解析符号链接，再比较路径。符号链接位于允许的目录内，并不意味着其目标也被允许。在 Windows 上，`byoa` 0.2.6 之后的版本还会解析目录联接（junction）。
+- 在应用中，工作目录必须是位于[策略](/zh-Hans/guide/byoa/tauri#set-the-policy)允许的目录内的绝对路径。`byoa` 会先解析符号链接，再比较路径。符号链接位于允许的目录内，并不意味着其目标也被允许。在 Windows 上，`byoa` 0.3.0 及更高版本还会解析目录联接（junction）。
 - 提示词不能为空。
 - 模型是可选的。如果未指定，智能体会使用其默认模型。模型名称由智能体提供。如果名称未知，运行会失败并返回 `INVALID_REQUEST`。
 

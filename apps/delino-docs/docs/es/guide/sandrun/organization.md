@@ -19,8 +19,6 @@ La organización comparte una lista de miembros entre productos. OwnSand gestion
 
 El propietario administra todos los productos. En **Configuración** → **Permisos**, el propietario concede acceso a cada producto a los demás miembros, incluidos los administradores de la organización.
 
-Nadie puede leer una credencial guardada. La consola solo muestra cuándo se configuró.
-
 ## Invitar a un miembro
 
 En **Configuración** → **Miembros**, el propietario o un administrador del equipo introduce el correo del miembro y comparte el enlace de invitación. El destinatario debe iniciar sesión con ese correo principal verificado y aceptar en 7 días.
@@ -61,7 +59,7 @@ De forma predeterminada, un miembro puede crear un número ilimitado de sesiones
 
 SandRun registra las siguientes acciones:
 
-- cambios en la configuración, las instalaciones de GitHub y las credenciales
+- cambios en la configuración y las instalaciones de GitHub
 - los cambios en los perfiles de ejecutor
 - las solicitudes canceladas por un usuario y los ejecutores eliminados por un usuario
 - la creación y revocación de claves de API personales

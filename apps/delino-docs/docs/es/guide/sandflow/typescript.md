@@ -18,7 +18,7 @@ export default async function workflow(input: { label: string }) {
 }
 ```
 
-Cada comando se ejecuta en una sesión desechable. Pase los resultados de forma explícita en lugar de esperar que el siguiente comando encuentre un archivo en el mismo disco.
+Cada `command()` se ejecuta en una sesión desechable. Pase los resultados de forma explícita en lugar de esperar que el siguiente comando encuentre un archivo en el mismo disco. Para mantener un sandbox entre pasos y durante la reproducción, gestiónelo con `sand.provision` y las demás funciones auxiliares de `sand.*`.
 
 ## Referencia de funciones
 
@@ -27,9 +27,17 @@ Cada comando se ejecuta en una sesión desechable. Pase los resultados de forma 
 - `approval(name, prompt)` devuelve `true` o `false`. Gestione ambos resultados.
 - `sleep(ms)` devuelve `null` una vez transcurrido el tiempo de espera. Especifique un intervalo de 0 a 365 días en milisegundos enteros.
 - `waitForEvent(event)` devuelve el JSON que el propietario proporciona al paso en espera.
+- `sand.devices()` enumera los dispositivos de OwnSand de la organización con su estado, límites, asignación, carga del host y estado de admisión.
+- `sand.provision(spec)` crea un sandbox persistente de OwnSand y devuelve `sandboxId`, `deviceId`, `guestOs` y `restorePath`.
+- `sand.exec(sandboxId, argv, options)` ejecuta un comando en ese sandbox y devuelve `exitCode`, `stdout`, `stderr` y un indicador de truncamiento.
+- `sand.readFile(sandboxId, path)` y `sand.writeFile(sandboxId, path, content, options)` leen y escriben archivos UTF-8 en ese sandbox.
+- `sand.snapshot(sandboxId)`, `sand.pause(sandboxId)`, `sand.resume(sandboxId)` y `sand.release(sandboxId)` crean una instantánea, pausan o reanudan el sandbox, o lo liberan al terminar.
+- `crew.run(options)` inicia una sesión de SandCrew en un sandbox nuevo o existente y devuelve `sessionId`, `text`, `sandboxId` y `deviceId`.
+- `crew.attach(sandboxId, options)` conecta un agente de SandCrew a un sandbox existente y devuelve `sessionId`, `text`, `sandboxId` y `deviceId`.
+- `crew.send(sessionId, prompt)` envía un turno de seguimiento a una sesión de SandCrew y devuelve `sessionId` y `text`.
 
 Todas las llamadas aceptan un objeto de opciones como último argumento. `group` etiqueta los pasos relacionados. `parent` es el número de una llamada anterior, contando a partir de 1. `retries` permite de 0 a 10 intentos adicionales, con un valor predeterminado de 0. Use los reintentos solo cuando sea seguro repetir el trabajo.
 
-Use `await` para cada operación. Las llamadas realizadas a la vez forman un lote de hasta 128 operaciones. Cada ejecución admite 1024 operaciones. Los nombres de los pasos, los grupos y las etiquetas de eventos admiten hasta 256 bytes en UTF-8 cada uno. La carga útil de cada operación admite hasta 256 KiB de JSON. No supere los 30 segundos ni los 4 MiB de salida en cada invocación del script, incluidas las operaciones reproducidas.
+Use `await` para cada operación. Las llamadas realizadas a la vez forman un lote de hasta 128 operaciones. Cada ejecución admite 4096 operaciones. Los nombres de los pasos, los grupos y las etiquetas de eventos admiten hasta 256 bytes en UTF-8 cada uno. La carga útil de cada operación admite hasta 256 KiB de JSON. No supere los 30 segundos ni los 4 MiB de salida en cada invocación del script, incluidas las operaciones reproducidas.
 
 Durante la [recuperación](/es/guide/sandflow/runs), SandFlow ejecuta el mismo código con los resultados guardados. Nunca use el reloj ni números aleatorios para elegir la siguiente llamada. Si la secuencia cambia, la ejecución se pausa.

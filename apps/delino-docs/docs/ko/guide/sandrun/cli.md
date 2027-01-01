@@ -4,7 +4,7 @@
 
 ## 설치와 업데이트
 
-[Delino CLI 릴리스](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)에서 시스템에 맞는 파일을 다운로드하세요. 이 파일에는 [OwnSand 명령](/ko/guide/ownsand/cli)도 포함되어 있습니다.
+[Delino CLI 릴리스](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)에서 시스템에 맞는 파일을 다운로드하세요. 이 파일에는 [OwnSand](/ko/guide/ownsand/cli), [SandCrew](/ko/guide/sandcrew), [SandFlow](/ko/guide/sandflow) 명령도 포함되어 있습니다.
 
 | 시스템  | 파일                                                   |
 | ------- | ------------------------------------------------------ |
@@ -111,12 +111,13 @@ API 키를 사용할 때는 키를 만든 조직을 지정하세요. 다른 조�
 
 ## 기타 명령어
 
-| 명령어                                     | 기능                                                                                                                       |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `delino mcp [--pass-env <name>]`           | [MCP 서버](/ko/guide/sandrun/mcp)를 시작합니다.                                                                            |
-| `delino sandrun org use <organization-id>` | 기본 조직을 저장합니다. API 키를 사용하면 CLI가 ID를 확인하지 않고 저장합니다.                                             |
-| `delino sandrun version`                   | 버전을 출력합니다.                                                                                                         |
-| `delino sandrun help`                      | 모든 명령어 목록을 표시합니다. 한 명령어의 플래그를 보려면 `delino sandrun session exec --help`처럼 `--help`를 사용하세요. |
+| 명령어                                              | 기능                                                                                                                       |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `delino mcp [--service <name>] [--pass-env <name>]` | [MCP 서버](/ko/guide/sandrun/mcp)를 시작합니다.                                                                            |
+| `delino mcp install claude-code\|codex\|opencode`   | 선택한 클라이언트에 Delino MCP 서버를 등록합니다.                                                                          |
+| `delino sandrun org use <organization-id>`          | 기본 조직을 저장합니다. API 키를 사용하면 CLI가 ID를 확인하지 않고 저장합니다.                                             |
+| `delino sandrun version`                            | 버전을 출력합니다.                                                                                                         |
+| `delino sandrun help`                               | 모든 명령어 목록을 표시합니다. 한 명령어의 플래그를 보려면 `delino sandrun session exec --help`처럼 `--help`를 사용하세요. |
 
 ## 환경 변수
 

@@ -4,6 +4,8 @@
 
 개발 세션은 [CLI](/ko/guide/sandrun/cli), 코딩 에이전트용 [MCP 서버](/ko/guide/sandrun/mcp) 또는 [Go SDK](/ko/guide/sandrun/go-sdk)로 사용합니다. 콘솔에서는 세션 목록을 보고 세션을 일시 중지, 재개, 삭제할 수 있지만, 명령어, 출력, 파일은 볼 수 없습니다.
 
+SandRun 개발 세션은 호환성을 위해 계속 지원됩니다. 새로운 개발 워크플로에는 [OwnSand 샌드박스](/ko/guide/ownsand/sandboxes)를 직접 사용하거나 [SandCrew 세션](/ko/guide/sandcrew) 또는 [SandFlow 워크플로](/ko/guide/sandflow)를 사용하세요.
+
 ## 시작하기 전에
 
 - 관리자가 워크로드 유형이 **개발 세션**인 러너 프로필을 만들어야 합니다. 프로필의 이미지에는 프로젝트에 필요한 도구가 있어야 합니다. [러너 프로필](/ko/guide/sandrun/profiles)과 [러너 이미지](/ko/guide/sandrun/images)를 참고하세요.

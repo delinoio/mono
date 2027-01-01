@@ -11,6 +11,8 @@ SandRun s’adresse aux équipes qui possèdent déjà quelques machines et souh
 | Tâches GitHub Actions     | Une tâche de workflow utilise l’étiquette d’un profil d’exécuteur.                                       |
 | Sessions de développement | Un membre ou un agent de programmation crée un bac à sable pour compiler et tester sur un autre système. |
 
+Les sessions de développement SandRun restent prises en charge à des fins de compatibilité. Pour les nouveaux flux de travail de développement, utilisez directement les [bacs à sable OwnSand](/fr/guide/ownsand/sandboxes), les [sessions SandCrew](/fr/guide/sandcrew) ou les [flux de travail SandFlow](/fr/guide/sandflow).
+
 ## Concepts
 
 - Une **organisation** regroupe les membres, les paramètres et la file d’attente. SandRun utilise les appareils OwnSand de la même organisation : vous n’avez donc pas à lui fournir de clé API OwnSand.

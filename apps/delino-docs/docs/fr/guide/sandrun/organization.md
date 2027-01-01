@@ -19,8 +19,6 @@ Une organisation a une liste de membres commune aux produits. OwnSand gère les 
 
 Le propriétaire administre tous les produits. Dans **Paramètres** → **Autorisations**, il accorde aux autres membres, y compris aux administrateurs de l’organisation, un accès par produit.
 
-Personne ne peut consulter un identifiant d’accès enregistré. La console indique uniquement quand il a été défini.
-
 ## Inviter un membre
 
 Dans **Paramètres** → **Membres**, le propriétaire ou un administrateur de l’équipe saisit l’adresse e-mail du membre et partage le lien d’invitation. Le destinataire doit se connecter avec cette adresse principale vérifiée et accepter sous 7 jours.
@@ -61,7 +59,7 @@ La page **Événements d’audit** affiche les modifications apportées à l’o
 
 SandRun enregistre les actions suivantes :
 
-- les modifications des paramètres, installations GitHub et identifiants
+- les modifications des paramètres et des installations GitHub
 - les modifications des profils d’exécuteur
 - les demandes annulées et les exécuteurs supprimés par un utilisateur
 - la création et la révocation de clés API personnelles

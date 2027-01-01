@@ -4,6 +4,8 @@ Una sesión de desarrollo es un sandbox para un solo usuario. Usted puede copiar
 
 Las sesiones de desarrollo se usan con la [CLI](/es/guide/sandrun/cli), el [servidor MCP](/es/guide/sandrun/mcp) para agentes de programación o el [SDK de Go](/es/guide/sandrun/go-sdk). En la consola puede ver la lista de sesiones, pausarlas, reanudarlas y eliminarlas, pero no puede ver los comandos, la salida ni los archivos.
 
+Las sesiones de desarrollo de SandRun siguen siendo compatibles. Para nuevos flujos de trabajo de desarrollo, utilice directamente [sandboxes de OwnSand](/es/guide/ownsand/sandboxes), [sesiones de SandCrew](/es/guide/sandcrew) o [flujos de trabajo de SandFlow](/es/guide/sandflow).
+
 ## Antes de empezar
 
 - Un administrador debe crear un perfil de ejecutor con el tipo de carga de trabajo **Sesión de desarrollo**. Su imagen debe contener las herramientas de su proyecto. Consulte [Perfiles de ejecutor](/es/guide/sandrun/profiles) e [Imágenes de ejecutor](/es/guide/sandrun/images).
