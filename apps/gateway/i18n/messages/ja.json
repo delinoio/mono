@@ -287,6 +287,7 @@
   "providerKeys.filterProviderKeys": "プロバイダーキーを絞り込み",
   "providerKeys.filterProviderKeysPlaceholder": "プロバイダーキーを絞り込み…",
   "providerKeys.filterByProvider": "プロバイダーで絞り込み",
+  "providerKeys.providerOption": "プロバイダー: {provider}",
   "providerKeys.credentials.one": "認証情報 {count}件",
   "providerKeys.credentials.other": "認証情報 {count}件",
   "providerKeys.providerKeysTable": "プロバイダーキーの表",

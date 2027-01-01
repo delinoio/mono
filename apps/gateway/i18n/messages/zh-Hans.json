@@ -287,6 +287,7 @@
   "providerKeys.filterProviderKeys": "筛选提供商密钥",
   "providerKeys.filterProviderKeysPlaceholder": "筛选提供商密钥…",
   "providerKeys.filterByProvider": "按提供商筛选",
+  "providerKeys.providerOption": "提供商：{provider}",
   "providerKeys.credentials.one": "{count} 个凭据",
   "providerKeys.credentials.other": "{count} 个凭据",
   "providerKeys.providerKeysTable": "提供商密钥表",

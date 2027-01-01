@@ -98,6 +98,7 @@ export function ProviderKeysPage({
   const providers = Array.from(
     new Set(rows.flatMap(supportedProviders)),
   ).sort();
+  const allProvidersLabel = t("common.allProviders");
   // A revoke can remove the last key of the selected provider. Without its
   // option, the select would show "All providers" while the table stays
   // filtered, so the filter goes away with the option.
@@ -214,12 +215,12 @@ export function ProviderKeysPage({
                   value={providerFilter}
                   onChange={(e) => setProviderFilter(e.target.value)}
                 >
-                  <option value={ALL_PROVIDERS}>
-                    {t("common.allProviders")}
-                  </option>
+                  <option value={ALL_PROVIDERS}>{allProvidersLabel}</option>
                   {providers.map((p) => (
                     <option key={p} value={p}>
-                      {p}
+                      {p === allProvidersLabel
+                        ? t("providerKeys.providerOption", { provider: p })
+                        : p}
                     </option>
                   ))}
                 </select>

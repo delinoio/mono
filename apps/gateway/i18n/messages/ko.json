@@ -287,6 +287,7 @@
   "providerKeys.filterProviderKeys": "제공업체 키 필터",
   "providerKeys.filterProviderKeysPlaceholder": "제공업체 키 필터…",
   "providerKeys.filterByProvider": "제공업체로 필터",
+  "providerKeys.providerOption": "제공업체: {provider}",
   "providerKeys.credentials.one": "자격 증명 {count}개",
   "providerKeys.credentials.other": "자격 증명 {count}개",
   "providerKeys.providerKeysTable": "제공업체 키 표",
