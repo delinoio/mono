@@ -956,6 +956,7 @@
   "access.teams": "Équipes ({count})",
   "access.noTeamsVisible": "Aucune équipe visible.",
   "access.workspace": "+ Espace de travail",
+  "access.workspaceFor": "+ Espace de travail pour {name}",
   "access.workspaces": "Espaces de travail ({count})",
   "access.noWorkspacesAssignedYetCreate": "Aucun espace de travail attribué. Créez-en un dans une équipe que vous gérez ou demandez l’accès à un administrateur d’équipe.",
   "access.serviceAccountsWithCount": "Comptes de service ({count})",

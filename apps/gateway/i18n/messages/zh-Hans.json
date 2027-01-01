@@ -956,6 +956,7 @@
   "access.teams": "团队（{count}）",
   "access.noTeamsVisible": "没有可见的团队。",
   "access.workspace": "+ 工作区",
+  "access.workspaceFor": "+ 工作区（{name}）",
   "access.workspaces": "工作区（{count}）",
   "access.noWorkspacesAssignedYetCreate": "尚未分配工作区。请在您管理的团队下创建工作区，或向团队管理员申请访问权限。",
   "access.serviceAccountsWithCount": "服务账号（{count}）",

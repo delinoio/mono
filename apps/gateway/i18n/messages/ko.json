@@ -956,6 +956,7 @@
   "access.teams": "팀({count})",
   "access.noTeamsVisible": "표시할 팀이 없습니다.",
   "access.workspace": "+ 워크스페이스",
+  "access.workspaceFor": "+ 워크스페이스 ({name})",
   "access.workspaces": "워크스페이스({count})",
   "access.noWorkspacesAssignedYetCreate": "아직 배정된 워크스페이스가 없습니다. 관리하는 팀에 워크스페이스를 만들거나 팀 관리자에게 접근 권한을 요청해 주세요.",
   "access.serviceAccountsWithCount": "서비스 계정({count})",

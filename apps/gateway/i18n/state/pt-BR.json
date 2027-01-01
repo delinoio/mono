@@ -933,6 +933,7 @@
   "messages/access.teams": "e1a181d99fb0e6bfa2f3d93c75aa007632d4cdb3c62549f8d1d17c16ef3a12a4",
   "messages/access.noTeamsVisible": "0ea09e416e8273e80d4c50c0f83acf3ec983b4b487d1fd90fce33899cd595bfd",
   "messages/access.workspace": "faf063744169cf6df140c8a3140d54ab4a23f4dfaeab3459b0efe4d66843fc0e",
+  "messages/access.workspaceFor": "16b0fe0de65f2f87d66b395240079d48317381e4528b940b3e0f9dcc4be9c6d9",
   "messages/access.workspaces": "7f5f276f324c6bcf3fe837a9fa2c3695b28c1f9fac799bfe373db27cffa4019c",
   "messages/access.noWorkspacesAssignedYetCreate": "a2ac707f108be750efa43b6a26e0057f873f73dc80d03358fb4a03ff9c5ee8c1",
   "messages/access.serviceAccountsWithCount": "af6db6ef92f5338a69c6f4790de916375bc29e2758e087822e874c4fe5b572ea",

@@ -283,7 +283,7 @@ test.each([
   },
   {
     action: "workspace.create",
-    rowButton: "+ Workspace",
+    rowButton: "+ Workspace for Default",
     parentLabel: "Team ID",
     parent: "team-1",
     newParentName: "New manageable team",
@@ -666,13 +666,9 @@ test("scope creation actions stay hidden when the host does not permit them", as
   permit(["identity.list", "usage.get"]);
   open("#!/access/scopes");
   await screen.findByRole("heading", { name: /^Workspaces/ });
-  for (const name of [
-    "+ Create team",
-    "+ Create workspace",
-    "+ Team",
-    "+ Workspace",
-  ])
+  for (const name of ["+ Create team", "+ Create workspace", "+ Team"])
     expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^\+ Workspace/ })).toBeNull();
 });
 
 test.each([
@@ -835,7 +831,9 @@ test("scope row actions keep the parent fixed and submit no child ID", async () 
     }),
   );
 
-  fireEvent.click(await screen.findByRole("button", { name: "+ Workspace" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "+ Workspace for Default" }),
+  );
   form = within(screen.getByRole("dialog", { name: "Create workspace" }));
   expect(form.queryByLabelText("ID")).toBeNull();
   expect(form.getByLabelText<HTMLInputElement>("Team ID").readOnly).toBe(true);
@@ -896,9 +894,15 @@ test("top-level scope creation offers only manageable parents", async () => {
     "team-1",
     "team-2",
   ]);
-  expect(screen.getAllByRole("button", { name: "+ Workspace" })).toHaveLength(
-    2,
-  );
+  expect(
+    screen.getByRole("button", { name: "+ Workspace for Default" }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "+ Workspace for Second team" }),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "+ Workspace for Read only team" }),
+  ).toBeNull();
   fireEvent.change(team, { target: { value: "team-2" } });
   expect(team.value).toBe("team-2");
 });
