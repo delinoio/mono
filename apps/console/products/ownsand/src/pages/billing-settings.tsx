@@ -510,7 +510,11 @@ export function BillingSection() {
       {status.error && statusUsable ? (
         <RefreshFailedNotice query={status} />
       ) : null}
-      {usage.error && !usageAccountMismatch && !showsFullError(usage) ? (
+      {statusUsable &&
+      linked &&
+      usage.error &&
+      !usageAccountMismatch &&
+      !showsFullError(usage) ? (
         <RefreshFailedNotice query={usage} />
       ) : null}
       {body}
