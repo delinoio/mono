@@ -10395,6 +10395,60 @@ describe("settings", () => {
     ]);
   });
 
+  test("keeps a local profile addition and applies another admin's removal on reconnect", async () => {
+    const base = createMockTransport();
+    const otherAdmin = createClient(OrganizationService, base);
+    const { transport, calls } = recording(base);
+    await otherAdmin.updateOrganizationSettings({
+      organizationId: ACME,
+      settings: { allowedRunnerProfileIds: [MOCK_IDS.linuxProfile] },
+      updateMask: { paths: ["allowed_runner_profile_ids"] },
+    });
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport,
+      queryClient: testQueryClient(),
+    });
+
+    const linux = await screen.findByRole("checkbox", { name: "Linux 4 vCPU" });
+    const macos = screen.getByRole("checkbox", { name: "macOS 4 vCPU" });
+    const delay = screen.getByRole("textbox", {
+      name: "Pause delay in minutes",
+    });
+    expect(linux.getAttribute("aria-checked")).toBe("true");
+    expect(macos.getAttribute("aria-checked")).toBe("false");
+    expect(delay).toHaveProperty("value", "10");
+    await click(macos);
+
+    try {
+      await act(async () => onlineManager.setOnline(false));
+      await otherAdmin.updateOrganizationSettings({
+        organizationId: ACME,
+        settings: {
+          allowedRunnerProfileIds: [],
+          pauseDelay: { seconds: 2400n },
+        },
+        updateMask: { paths: ["allowed_runner_profile_ids", "pause_delay"] },
+      });
+    } finally {
+      await act(async () => onlineManager.setOnline(true));
+    }
+
+    await waitFor(() => expect(delay).toHaveProperty("value", "40"));
+    expect(linux.getAttribute("aria-checked")).toBe("false");
+    expect(macos.getAttribute("aria-checked")).toBe("true");
+    await click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Settings saved")).toBeTruthy();
+    const updates = calls.filter(
+      (c) => c.method === "UpdateOrganizationSettings",
+    );
+    expect(updates.map((c) => c.input)).toMatchObject([
+      {
+        settings: { allowedRunnerProfileIds: [MOCK_IDS.macosProfile] },
+        updateMask: { paths: ["allowed_runner_profile_ids"] },
+      },
+    ]);
+  });
+
   test("blocks saving a changed allowed list that keeps a profile that is no longer selectable", async () => {
     const extraId = "0194c100-0000-7000-8000-000000000006";
     const base = createMockTransport({

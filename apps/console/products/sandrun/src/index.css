@@ -584,8 +584,12 @@ h2 {
 .api-key-title,
 .github-installation-title,
 .github-installation-meta,
-.profile-workspace-path,
 .profile-title {
+  overflow-wrap: anywhere;
+}
+
+.profile-workspace-path {
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
@@ -1370,7 +1374,10 @@ h2 {
     min-height: 40px;
   }
 
+  /* The field keeps a 220 px wrap basis so the Save button wraps below the
+     field before the fixed-width number input group can extend under it. */
   .inline-form > :first-child {
+    flex: 1 1 min(220px, 100%);
     min-width: 0;
   }
 }

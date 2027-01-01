@@ -262,7 +262,8 @@ describe("sandboxes page against the mock paging", () => {
       oldPage.release();
       await settle();
       expect(rows()).toHaveLength(50);
-      expect((filteredMore as HTMLButtonElement).disabled).toBe(true);
+      expect((filteredMore as HTMLButtonElement).disabled).toBe(false);
+      expect(filteredMore.getAttribute("aria-disabled")).toBe("true");
       filteredPage.release();
       await waitFor(() => expect(rows()).toHaveLength(52), WAIT);
       expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();

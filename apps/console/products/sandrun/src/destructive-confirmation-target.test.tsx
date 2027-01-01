@@ -192,7 +192,11 @@ describe("destructive confirmation targets", () => {
     });
 
     await act(async () => {
-      fireEvent.click(within(firstRow).getByRole("button", { name: "Delete" }));
+      fireEvent.click(
+        within(firstRow).getByRole("button", {
+          name: `Delete runner ${RUNNER_A}`,
+        }),
+      );
     });
     const firstDialog = await screen.findByRole("alertdialog", {
       name: "Delete this runner?",
@@ -207,7 +211,9 @@ describe("destructive confirmation targets", () => {
 
     await act(async () => {
       fireEvent.click(
-        within(secondRow).getByRole("button", { name: "Delete" }),
+        within(secondRow).getByRole("button", {
+          name: `Delete runner ${RUNNER_B}`,
+        }),
       );
     });
     const secondDialog = await screen.findByRole("alertdialog", {

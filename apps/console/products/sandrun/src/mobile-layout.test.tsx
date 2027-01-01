@@ -342,7 +342,7 @@ describe("mobile card layout for wide tables (<= 760px)", () => {
     expect(screen.queryByRole("table", { name: "Requests" })).toBeNull();
 
     const cancelButton = within(list).getAllByRole("button", {
-      name: "Cancel",
+      name: /^Cancel request /,
     })[0]!;
     expect(cancelButton.closest(".data-card-actions")).toBeTruthy();
     await act(async () => {
@@ -351,6 +351,60 @@ describe("mobile card layout for wide tables (<= 760px)", () => {
     expect(
       await screen.findByRole("alertdialog", { name: "Cancel this request?" }),
     ).toBeTruthy();
+  });
+
+  test("RequestsPage returns focus to the matching card action after crossing the mobile breakpoint", async () => {
+    const media = installMatchMedia(false);
+    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`);
+
+    const table = await screen.findByRole("table", { name: "Requests" });
+    const jobRow = within(table)
+      .getAllByRole("row")
+      .find(
+        (row) =>
+          row.textContent?.includes("acme-robotics/firmware") === true &&
+          within(row).queryByRole("button", { name: /^Cancel request / }) !==
+            null,
+      );
+    expect(jobRow).toBeDefined();
+    const tableCancel = within(jobRow as HTMLElement).getByRole("button", {
+      name: /^Cancel request /,
+    });
+    await act(async () => {
+      tableCancel.focus();
+      fireEvent.click(tableCancel);
+    });
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Cancel this request?",
+    });
+    expect(dialog.textContent).toContain(MOCK_IDS.queuedJob);
+
+    await act(async () => {
+      media.setMatches(true);
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("table", { name: "Requests" })).toBeNull(),
+    );
+    const list = screen.getByRole("list", { name: "Requests" });
+    const jobCard = within(list)
+      .getAllByRole("listitem")
+      .find(
+        (card) =>
+          card.textContent?.includes("acme-robotics/firmware") === true &&
+          within(card).queryByRole("button", { name: /^Cancel request / }) !==
+            null,
+      );
+    expect(jobCard).toBeDefined();
+    const cardCancel = within(jobCard as HTMLElement).getByRole("button", {
+      name: /^Cancel request /,
+    });
+    expect(cardCancel).not.toBe(tableCancel);
+
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+    });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(cardCancel));
   });
 
   test("RunnersPage renders cards with delete action on mobile", async () => {
@@ -362,7 +416,7 @@ describe("mobile card layout for wide tables (<= 760px)", () => {
     expect(screen.queryByRole("table", { name: "Runners" })).toBeNull();
 
     const deleteButton = within(list).getAllByRole("button", {
-      name: "Delete",
+      name: /^Delete runner /,
     })[0]!;
     expect(deleteButton.closest(".data-card-actions")).toBeTruthy();
     await act(async () => {

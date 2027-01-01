@@ -154,7 +154,9 @@ describe("runners", () => {
 
     const runners = screen.getByRole("table", "运行器", { exact: true });
     const warm = runners.getByRole("row").filter({ hasText: "0193b000…00f2" });
-    await warm.getByRole("button", "删除", { exact: true }).tap();
+    await warm
+      .getByRole("button", `删除运行器 ${MOCK_IDS.warmRunner}`, { exact: true })
+      .tap();
     const dialog = screen.getByRole("alertdialog", "删除此运行器？");
     await dialog.getByRole("button", "删除运行器").tap();
     await expect(dialog).toBeHidden();
@@ -183,7 +185,9 @@ describe("runners", () => {
     await expect(warm.getByRole("cell", "Warm")).toBeVisible();
     await expect(completed.getByRole("cell", "Work done")).toBeVisible();
 
-    await warm.getByRole("button", "Delete").tap();
+    await warm
+      .getByRole("button", `Delete runner ${MOCK_IDS.warmRunner}`)
+      .tap();
     const dialog = screen.getByRole("alertdialog", "Delete this runner?");
     await dialog.getByRole("button", "Delete runner").tap();
 
@@ -384,14 +388,14 @@ describe("keyboard scrolling in tables", () => {
       path: "/requests",
       tableName: "Requests",
       state: "Ended",
-      action: "Cancel",
+      action: /^Cancel request /,
       empty: "No requests match",
     },
     {
       path: "/runners",
       tableName: "Runners",
       state: "Deleted",
-      action: "Delete",
+      action: /^Delete runner /,
       empty: "No runners match",
     },
     {
@@ -534,9 +538,7 @@ describe("keyboard scrolling in tables", () => {
 
       const regionName = `${tableName} table`;
       const region = screen.getByRole("region", regionName, { exact: true });
-      const firstAction = region
-        .getByRole("button", action, { exact: true })
-        .first();
+      const firstAction = region.getByRole("button", action).first();
       await expect(firstAction).toBeVisible();
       await tabToTableRegion({ browser, screen }, regionName);
       const summaries = browser.locator(
@@ -686,7 +688,9 @@ describe("requests", () => {
       );
     const firstPage = Array.from({ length: 50 }, (_, i) => `request-${i + 1}`);
 
-    await expect(terminal.getByRole("button", "Cancel")).toBeVisible();
+    await expect(
+      terminal.getByRole("button", /^Cancel request /),
+    ).toBeVisible();
     await screen.getByRole("checkbox", "Show ended requests").tap();
     await showMore.tap();
 
@@ -699,18 +703,18 @@ describe("requests", () => {
     await expect(
       terminal.getByRole("cell", "2 min", { exact: true }),
     ).toBeVisible();
-    await expect(terminal.getByRole("button", "Cancel")).toBeHidden();
-    await expect(queued.getByRole("button", "Cancel")).toBeVisible();
+    await expect(terminal.getByRole("button", /^Cancel request /)).toBeHidden();
+    await expect(queued.getByRole("button", /^Cancel request /)).toBeVisible();
     expect(await sources()).toEqual(firstPage);
 
     await showMore.tap();
     await expect(table.getByText("request-51", { exact: true })).toBeVisible();
     await expect(showMore).toBeHidden();
-    await expect(queued.getByRole("button", "Cancel")).toBeVisible();
+    await expect(queued.getByRole("button", /^Cancel request /)).toBeVisible();
     await expect(
       terminal.getByRole("cell", "Expired", { exact: true }),
     ).toBeVisible();
-    await expect(terminal.getByRole("button", "Cancel")).toBeHidden();
+    await expect(terminal.getByRole("button", /^Cancel request /)).toBeHidden();
     expect(await sources()).toEqual([...firstPage, "request-51"]);
   });
 
@@ -799,7 +803,9 @@ describe("requests", () => {
     const queuedJob = table
       .getByRole("row")
       .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
-    await expect(queuedJob.getByRole("button", "Cancel")).toBeVisible();
+    await expect(
+      queuedJob.getByRole("button", /^Cancel request /),
+    ).toBeVisible();
     await expect(endedRequest).toBeVisible();
     await expect(newerEndedRequest).toBeVisible();
     const runningJob = table.getByRole("row").filter({
@@ -1096,7 +1102,10 @@ describe("request cancellation", () => {
       .getByRole("row")
       .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
     const dev = table.getByRole("row").filter({ hasText: "windows-dev" });
-    const cancel = job.getByRole("button", "Cancel", { exact: true });
+    const cancel = job.getByRole(
+      "button",
+      `Cancel request ${MOCK_IDS.queuedJob}`,
+    );
     const dialog = screen.getByRole("alertdialog", "Cancel this request?");
     const confirm = dialog.getByRole("button", "Cancel request");
     const notice = screen.getByText("The request is no longer queued.");
@@ -1123,6 +1132,40 @@ describe("request cancellation", () => {
       refreshCalls,
     };
   }
+
+  test("returns focus to the matching card action after crossing the card layout breakpoint", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1024, height: 844 });
+    await app.open("/");
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, REQUEST_CANCELLATION_FIXTURE);
+    await app.open("/orgs/acme/sandrun/requests");
+    const table = screen.getByRole("table", "Requests");
+    const job = table
+      .getByRole("row")
+      .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
+    await job.getByRole("button", /^Cancel request /).tap();
+    const dialog = screen.getByRole("alertdialog", "Cancel this request?");
+    await expect(dialog).toBeVisible();
+
+    await browser.setViewport({ width: 360, height: 844 });
+    const list = screen.getByRole("list", "Requests");
+    const jobCard = list
+      .getByRole("listitem")
+      .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
+    const cardCancel = jobCard.getByRole("button", /^Cancel request /);
+    await expect(cardCancel).toBeVisible();
+    await expect(dialog).toBeVisible();
+
+    await browser.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(cardCancel).toBeFocused();
+  });
 
   test("retires Cancel when the request leaves the queue during confirmation", async ({
     app,
@@ -1273,9 +1316,7 @@ describe("request cancellation", () => {
         job.getByRole("cell", destination, { exact: true }),
       ).toBeVisible();
       await expect(notice).toBeVisible();
-      await expect(
-        job.getByRole("button", "Cancel", { exact: true }),
-      ).toBeHidden();
+      await expect(job.getByRole("button", /^Cancel request /)).toBeHidden();
       await app.screenshot(`request-cancellation-filter-${outcome}`);
 
       await stateFilter.tap();
@@ -1357,7 +1398,7 @@ describe("request cancellation", () => {
     await browser.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await waitForDialogExit(browser);
-    await dev.getByRole("button", "Cancel", { exact: true }).tap();
+    await dev.getByRole("button", /^Cancel request /).tap();
     await expect(dialog).toBeVisible();
     await browser.evaluate(() => {
       const fixture = window.sandrunRequestCancellationFixture!;

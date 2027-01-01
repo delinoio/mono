@@ -96,7 +96,13 @@ function runnerTone(state: RunnerState): BadgeVariant {
 }
 
 function isDeletableRunnerState(state: RunnerState): boolean {
-  return !TERMINAL_RUNNER_STATES.has(state) && state !== RunnerState.DELETING;
+  return (
+    state === RunnerState.CREATING ||
+    state === RunnerState.PREPARING ||
+    state === RunnerState.WARM ||
+    state === RunnerState.WAITING_FOR_WORK ||
+    state === RunnerState.BUSY
+  );
 }
 
 /** Lists each loaded runner once, at its first position. */
@@ -433,6 +439,9 @@ export function RunnersPage() {
                     {canDelete ? (
                       <div className="data-card-actions">
                         <Button
+                          aria-label={t("runners.deleteAction", {
+                            runnerId: r.runnerId,
+                          })}
                           variant={ButtonVariant.Danger}
                           size={ButtonSize.Small}
                           onClick={() => setDeletingId(r.runnerId)}
@@ -522,6 +531,9 @@ export function RunnersPage() {
                           <td>
                             {isDeletableRunnerState(r.state) ? (
                               <Button
+                                aria-label={t("runners.deleteAction", {
+                                  runnerId: r.runnerId,
+                                })}
                                 variant={ButtonVariant.Danger}
                                 size={ButtonSize.Small}
                                 onClick={() => setDeletingId(r.runnerId)}
