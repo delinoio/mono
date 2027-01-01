@@ -65,7 +65,7 @@ Write `snapshot.json` in the run directory. Populate the following fields with c
 | Issue | `kind: "issue"`, Linear `id`, exact `team` key and `state` name, numeric `priority`, ISO `createdAt`, [model tier](models.md#classify-each-candidate) in `tier`, resource cost and required `tags` |
 | Main CI repair | `kind: "ci"`, stable `cause` shared by reruns of the same defect, [model tier](models.md#classify-each-candidate) in `tier`, resource cost and required `tags` |
 
-For example, a machine may supply `"profiles": ["deepseek"]` and a candidate `"tier": "standard"`. Apply [provider budgets](models.md#balance-throughput-and-protect-high-risk-work) across the pool. Rebuild old snapshots with the new fields. Existing threads without a recorded profile keep their original settings. Confirm their provider availability and account for their starts manually.
+For example, a machine may supply `"profiles": ["deepseek"]` and a candidate `"tier": "standard"`. Apply [provider budgets](models.md#balance-throughput-and-protect-high-risk-work) across the pool. Rebuild stale snapshots using only supported profiles. The planner defers threads with a missing or unsupported profile.
 
 Resources are numeric `cpu` (cores), `memoryGiB` and `diskGiB`. Estimate positive peak costs including build parallelism and checkout space. Machine budgets may be zero. Tags are arrays of exact strings for capabilities such as `win32`, `darwin`, `arm64` or a required toolchain. Use `[]` for portable work. Hard requirements must all match. For a preference, try the native tag first and relax it only when equivalent validation is available. Take missing platforms out of the eligible pool until they return.
 

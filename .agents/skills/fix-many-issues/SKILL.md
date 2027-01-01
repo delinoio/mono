@@ -12,7 +12,7 @@ The request authorizes publication, repairs, merge and auto-merge only for PRs c
 
 Maximize verified resolutions per hour and per unit of spend within the human’s limits. Keep correctness and all merge requirements. Check [run controls](references/dispatch.md#run-controls) before spending on another launch, including reviews. Use the available capacity of authorized machines while keeping CI and review queues moving. One coordinator selects work. Each worker owns one issue or one main CI repair on its assigned machine through verification, publication, repairs and merge. The assignment can include [multiple PRs](references/worker.md#plan-and-publish-prs). Keep them with the same worker and track every URL and head.
 
-Configure new coordinators with GPT-6.2 Sol High or Claude Sonnet 5.6 High. Follow [model selection](references/models.md) for each issue, main CI repair and review. Use DeepSeek V4.1 Flash through OMP for standard work. Prioritize quality and independent review for high-risk work. Never upgrade a model based on retry counts.
+Configure new coordinators with GPT-6.2 Sol High or Claude Sonnet 5.6 High. Follow [model selection](references/models.md) for each issue, main CI repair and review. Use DeepSeek V4.1 Flash through OMP for all simple and standard work. Prioritize quality and independent review for high-risk work. Never upgrade a model based on retry counts.
 
 ## Machine scope
 

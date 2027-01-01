@@ -488,10 +488,9 @@ test("balance providers across hosts and refills while honoring shared start lim
   assert.equal((await plan(hosts, [complex("g")])).launch[0].profile, "carbon");
 });
 
-test("standard work shares the OMP limit and never falls back to retired profiles", async (t) => {
+test("standard work shares the OMP limit across hosts", async (t) => {
   const { plan } = await setup(t);
-  const profiles = ["deepseek", "luna", "haiku", "helium"];
-  const hosts = [machine("a", 1, { profiles }), machine("b", 1, { profiles })];
+  const hosts = [machine("a", 1), machine("b", 1)];
   const { launch, deferred } = await plan(
     hosts,
     [{ kind: "ci", cause: "build", ...cost }, issue("a")],
@@ -516,15 +515,13 @@ test("high risk prefers Sol even under load and never uses a weaker worker", asy
     launch.map((j) => j.profile),
     ["sol", "sol", "opus"],
   );
-  const ordinary = [
-    machine("c", 2, { profiles: ["terra", "deepseek", "hydrogen"] }),
-  ];
+  const ordinary = [machine("c", 2, { profiles: ["terra", "deepseek"] })];
   const result = await plan(ordinary, [
     risky("c"),
     issue("d", 2, { tier: "simple" }),
   ]);
   assert.deepEqual(result.deferred, ["issue:c"]);
-  assert.equal(result.launch[0].profile, "hydrogen");
+  assert.equal(result.launch[0].profile, "deepseek");
 });
 
 test("a continuation stays pinned and a transfer uses the destination's eligible profiles", async (t) => {
@@ -575,7 +572,7 @@ test("reject invalid routing inputs before reserving work", async (t) => {
 
 test("a worker's higher risk assessment survives release and stale shortlist data", async (t) => {
   const { plan, record } = await setup(t);
-  const hosts = [machine("a", 2, { profiles: ["hydrogen", "sol"] })];
+  const hosts = [machine("a", 2, { profiles: ["deepseek", "sol"] })];
   const candidates = [issue("a", 1, { tier: "simple" })];
   const [first] = (await plan(hosts, candidates)).launch;
   const running = await record(first, "running", {
@@ -615,7 +612,7 @@ test("leave a limited provider start for a repair that requires it", async (t) =
 test("only use the selected tier's models even when other providers are idle", async (t) => {
   const { plan } = await setup(t);
   const tiers = {
-    simple: ["hydrogen", "deepseek"],
+    simple: ["deepseek"],
     standard: ["deepseek"],
     advanced: ["deepseek", "sonnet"],
     complex: ["terra", "sonnet", "carbon"],
@@ -624,9 +621,6 @@ test("only use the selected tier's models even when other providers are idle", a
   };
   const profiles = new Set([
     ...Object.values(tiers).flat(),
-    "luna",
-    "haiku",
-    "helium",
     "astra-xhigh",
     "opus-xhigh",
   ]);
@@ -665,36 +659,56 @@ test("reported retries alone never upgrade the worker on a PR wake", async (t) =
   assert.equal(resume.profile, "deepseek");
 });
 
-for (const [profile, tier] of [
-  ["astra-xhigh", "high-risk"],
-  ["luna", "standard"],
-  ["haiku", "standard"],
-  ["helium", "standard"],
-]) {
-  test(`resume an existing ${profile} thread without offering it for new work`, async (t) => {
-    const { dir, plan } = await setup(t);
-    const job = {
+test("reject disabled profiles and never resume unverified models", async (t) => {
+  const { dir, plan } = await setup(t);
+  const jobs = {};
+  for (const profile of ["luna", "haiku", "helium", "hydrogen", undefined]) {
+    if (profile) {
+      await assert.rejects(
+        plan([machine("a", 1, { profiles: ["deepseek", profile] })], []),
+        /Invalid machine model profiles/,
+      );
+    }
+    const key = `issue:${profile ?? "missing"}`;
+    jobs[key] = {
       ...cost,
-      key: "issue:old",
+      key,
       owner: "a",
       state: "ready",
       version: 4,
-      tier,
       profile,
-      threadId: "original",
-      taskId: "previous",
+      threadId: key,
     };
-    writeFileSync(join(dir, "jobs.json"), JSON.stringify({ [job.key]: job }));
-    const { launch, deferred } = await plan(
-      [machine("a", 2, { profiles: [profile] })],
-      [issue("new", 1, { tier })],
-    );
-    assert.equal(launch.length, 1);
-    assert.equal(launch[0].threadId, "original");
-    assert.equal(launch[0].profile, job.profile);
-    assert.deepEqual(deferred, ["issue:new"]);
-  });
-}
+  }
+  writeFileSync(join(dir, "jobs.json"), JSON.stringify(jobs));
+  const { launch, deferred } = await plan([machine("a", 6)], [issue("new")]);
+  assert.deepEqual(launch.map((job) => job.key), ["issue:new"]);
+  assert.deepEqual(deferred.sort(), Object.keys(jobs).sort());
+});
+
+test("an existing XHigh thread can resume without offering XHigh for new work", async (t) => {
+  const { dir, plan } = await setup(t);
+  const job = {
+    ...cost,
+    key: "issue:old",
+    owner: "a",
+    state: "ready",
+    version: 4,
+    tier: "high-risk",
+    profile: "astra-xhigh",
+    threadId: "original",
+    taskId: "previous",
+  };
+  writeFileSync(join(dir, "jobs.json"), JSON.stringify({ [job.key]: job }));
+  const { launch, deferred } = await plan(
+    [machine("a", 2, { profiles: ["astra-xhigh"] })],
+    [issue("new", 1, { tier: "high-risk" })],
+  );
+  assert.equal(launch.length, 1);
+  assert.equal(launch[0].threadId, "original");
+  assert.equal(launch[0].profile, job.profile);
+  assert.deepEqual(deferred, ["issue:new"]);
+});
 
 const receipt = {
   taskId: "task",
