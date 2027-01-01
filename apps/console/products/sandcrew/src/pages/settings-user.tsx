@@ -450,6 +450,7 @@ function SessionSecretsSection() {
           />
         )}
         <PasswordInput
+          multiline
           label={t("credentials.value")}
           toggleLabel={t("credentials.showValue")}
           value={value}

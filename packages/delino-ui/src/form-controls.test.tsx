@@ -2708,6 +2708,47 @@ describe("PasswordInput", () => {
       unmount();
     }
   });
+
+  test("keeps line breaks in a multiline field and toggles its mask", async () => {
+    const { container } = render(
+      <PasswordInput
+        label="Value"
+        description="Multiline value"
+        multiline
+        defaultValue={"first\nsecond"}
+        toggleLabel="Show value"
+      />,
+    );
+    await act(async () => {});
+
+    const textarea = screen.getByLabelText("Value") as HTMLTextAreaElement;
+    expect(textarea.tagName).toBe("TEXTAREA");
+    expect(textarea.value).toBe("first\nsecond");
+    expect(container.querySelector("input")).toBeNull();
+    expectInputReferencesDescription(
+      textarea,
+      container.querySelector(".dui-text-field-description"),
+    );
+    const root = container.querySelector(".dui-password-input-multiline");
+    expect(root?.hasAttribute("data-visible")).toBe(false);
+    const toggle = screen.getByRole("button", { name: "Show value" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => {
+      fireEvent.click(toggle);
+    });
+    expect(root?.hasAttribute("data-visible")).toBe(true);
+    expect(
+      screen
+        .getByRole("button", { name: "Show value" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Show value" }));
+    });
+    expect(root?.hasAttribute("data-visible")).toBe(false);
+  });
 });
 
 describe("SegmentedControl", () => {

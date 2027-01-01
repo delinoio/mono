@@ -10,9 +10,11 @@ import {
   PasswordInput as PasswordInputRoot,
   PasswordInputToggle,
 } from "@ui-sdk/react/password-input";
+import { Textarea as TextareaPart } from "@ui-sdk/react/textarea";
 import type * as React from "react";
+import { type MouseEvent, useState } from "react";
 import { resolveAriaLabelledBy } from "./accessible-name.ts";
-import { mergeClassName } from "./class-name.ts";
+import { joinClassNames, mergeClassName } from "./class-name.ts";
 import { useFieldAutoFocus } from "./panel-autofocus.ts";
 
 export type PasswordInputProps = Omit<
@@ -39,7 +41,39 @@ export type PasswordInputProps = Omit<
   placeholder?: string;
   /** Focuses the input when it is shown. */
   autoFocus?: boolean;
+  /**
+   * Renders a multiline field that keeps line feeds. The text is hidden
+   * with `-webkit-text-security` until the show/hide button reveals it.
+   */
+  multiline?: boolean;
+  /** The number of visible lines of a multiline field. Default 3. */
+  rows?: number;
 };
+
+/** The show/hide button icon for a field whose text is shown or hidden. */
+function PasswordInputToggleIcon({ visible }: { visible: boolean }) {
+  return visible ? (
+    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+      <path
+        d="M3 3l14 14M8.6 8.6a2 2 0 002.8 2.8M6.2 6.2C4.3 7.3 3 9 2.5 10c1.2 2.6 4 5 7.5 5 1.4 0 2.7-.4 3.8-1M9 5.1c.3 0 .7-.1 1-.1 3.5 0 6.3 2.4 7.5 5-.4.9-1 1.8-1.8 2.6"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  ) : (
+    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+      <path
+        d="M2.5 10c1.2-2.6 4-5 7.5-5s6.3 2.4 7.5 5c-1.2 2.6-4 5-7.5 5s-6.3-2.4-7.5-5z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <circle cx="10" cy="10" r="2.5" stroke="currentColor" strokeWidth="1.5" />
+    </svg>
+  );
+}
 
 /**
  * A labeled password field with a button that shows and hides the
@@ -58,6 +92,8 @@ export function PasswordInput({
   autoFocus,
   className,
   disabled,
+  multiline = false,
+  rows = 3,
   ...props
 }: PasswordInputProps) {
   // A caller `data-autofocus` would be spread onto the non-tabbable root
@@ -79,6 +115,7 @@ export function PasswordInput({
     "aria-describedby": ariaDescribedBy,
     "aria-label": ariaLabel,
     "aria-labelledby": ariaLabelledBy,
+    defaultVisible,
     ...rootProps
   } = props as typeof props & {
     "data-autofocus"?: unknown;
@@ -87,6 +124,9 @@ export function PasswordInput({
     autoFocus,
     disabled,
   );
+  const [multilineVisible, setMultilineVisible] = useState(
+    defaultVisible ?? false,
+  );
   const hasError =
     error !== undefined && error !== null && error !== false && error !== "";
   const hasDescription =
@@ -94,6 +134,28 @@ export function PasswordInput({
     description !== null &&
     description !== false &&
     description !== "";
+  // A multiline password input is a textarea whose text the browser masks
+  // with `-webkit-text-security` while hidden. The UI SDK PasswordInput
+  // control is an input, so the multiline field keeps its own visibility
+  // state with the same button contract.
+  const visible = rootProps.visible ?? multilineVisible;
+  const toggleMultiline = (event: MouseEvent<HTMLButtonElement>) => {
+    const next = !visible;
+    let canceled = false;
+    rootProps.onVisibleChange?.(next, {
+      reason: "toggle-press",
+      event: event.nativeEvent,
+      source: event.detail > 0 ? "mouse" : "keyboard",
+      cancel: () => {
+        canceled = true;
+      },
+      get canceled() {
+        return canceled;
+      },
+    });
+    if (canceled || rootProps.visible !== undefined) return;
+    setMultilineVisible(next);
+  };
 
   return (
     <Field
@@ -102,55 +164,73 @@ export function PasswordInput({
       invalid={hasError && !disabled ? true : undefined}
     >
       <FieldLabel className="dui-text-field-label">{label}</FieldLabel>
-      <PasswordInputRoot
-        className={mergeClassName("dui-password-input", className)}
-        disabled={disabled}
-        {...rootProps}
-      >
-        <PasswordInputControl
-          className="dui-password-input-control"
-          placeholder={placeholder}
-          autoFocus={forwardedAutoFocus}
-          aria-describedby={ariaDescribedBy}
-          aria-label={ariaLabel}
-          aria-labelledby={resolveAriaLabelledBy(ariaLabel, ariaLabelledBy)}
-          data-autofocus={marker}
-        />
-        <PasswordInputToggle
-          className="dui-password-input-toggle"
-          aria-label={toggleLabel}
+      {multiline ? (
+        <div
+          className={joinClassNames(
+            "dui-password-input dui-password-input-multiline",
+            typeof className === "string" ? className : undefined,
+          )}
+          data-visible={visible ? "" : undefined}
         >
-          {(state) =>
-            state.visible ? (
-              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
-                <path
-                  d="M3 3l14 14M8.6 8.6a2 2 0 002.8 2.8M6.2 6.2C4.3 7.3 3 9 2.5 10c1.2 2.6 4 5 7.5 5 1.4 0 2.7-.4 3.8-1M9 5.1c.3 0 .7-.1 1-.1 3.5 0 6.3 2.4 7.5 5-.4.9-1 1.8-1.8 2.6"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            ) : (
-              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
-                <path
-                  d="M2.5 10c1.2-2.6 4-5 7.5-5s6.3 2.4 7.5 5c-1.2 2.6-4 5-7.5 5s-6.3-2.4-7.5-5z"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinejoin="round"
-                />
-                <circle
-                  cx="10"
-                  cy="10"
-                  r="2.5"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                />
-              </svg>
-            )
-          }
-        </PasswordInputToggle>
-      </PasswordInputRoot>
+          <TextareaPart
+            className="dui-password-input-control"
+            placeholder={placeholder}
+            autoFocus={forwardedAutoFocus}
+            aria-describedby={ariaDescribedBy}
+            aria-label={ariaLabel}
+            aria-labelledby={resolveAriaLabelledBy(ariaLabel, ariaLabelledBy)}
+            data-autofocus={marker}
+            value={rootProps.value}
+            defaultValue={rootProps.defaultValue}
+            onValueChange={rootProps.onValueChange}
+            autoComplete={rootProps.autoComplete}
+            name={rootProps.name}
+            form={rootProps.form}
+            required={rootProps.required}
+            readOnly={rootProps.readOnly}
+            disabled={disabled}
+            rows={rows}
+            spellCheck={false}
+          />
+          <button
+            type="button"
+            className="dui-password-input-toggle"
+            aria-label={toggleLabel}
+            aria-pressed={visible}
+            disabled={disabled}
+            data-disabled={disabled ? "" : undefined}
+            onMouseDown={(event) => {
+              if (event.button === 0) event.preventDefault();
+            }}
+            onClick={toggleMultiline}
+          >
+            <PasswordInputToggleIcon visible={visible} />
+          </button>
+        </div>
+      ) : (
+        <PasswordInputRoot
+          className={mergeClassName("dui-password-input", className)}
+          disabled={disabled}
+          defaultVisible={defaultVisible}
+          {...rootProps}
+        >
+          <PasswordInputControl
+            className="dui-password-input-control"
+            placeholder={placeholder}
+            autoFocus={forwardedAutoFocus}
+            aria-describedby={ariaDescribedBy}
+            aria-label={ariaLabel}
+            aria-labelledby={resolveAriaLabelledBy(ariaLabel, ariaLabelledBy)}
+            data-autofocus={marker}
+          />
+          <PasswordInputToggle
+            className="dui-password-input-toggle"
+            aria-label={toggleLabel}
+          >
+            {(state) => <PasswordInputToggleIcon visible={state.visible} />}
+          </PasswordInputToggle>
+        </PasswordInputRoot>
+      )}
       {/* Workaround: the UI SDK Field predicts the description id in
           aria-describedby before the field binds on the client, so static
           markup would point at a missing element. Always render the
