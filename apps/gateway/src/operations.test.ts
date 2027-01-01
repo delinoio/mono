@@ -14,6 +14,7 @@ import {
   confirmationAction,
   display,
   execute,
+  friendly,
   inputFor,
   operations,
   presetProvider,
@@ -323,6 +324,37 @@ test("denials preserve correlation and never echo diagnostic payloads", async ()
     assert.doesNotMatch(err.message, /private content/);
     return true;
   });
+});
+
+test("unavailable failures keep the request ID without a JSON body", async () => {
+  const message =
+    "Could not verify the result. Check your connection and the current state before retrying.";
+  for (const failure of [
+    {
+      body: JSON.stringify({ code: "unavailable" }),
+      status: 503,
+      requestId: "fixture-123",
+    },
+    { body: "Service unavailable", status: 503, requestId: "fixture-123" },
+    { body: "", status: 503, requestId: "fixture-123" },
+    { body: "Internal error", status: 500, requestId: "fixture-500" },
+  ]) {
+    mockFetch(
+      async () =>
+        new Response(failure.body, {
+          status: failure.status,
+          headers: { "X-Request-ID": failure.requestId },
+        }),
+    );
+    await assert.rejects(
+      execute({}, "provider.set"),
+      (err: ManagementError) => {
+        assert.equal(err.message, `${message} Request ID ${failure.requestId}`);
+        assert.equal(friendly(err), err.message);
+        return true;
+      },
+    );
+  }
 });
 
 test("a password attempt refusal shows the localized retry message", async () => {

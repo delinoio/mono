@@ -402,6 +402,54 @@ test("a pending provider registration locks its draft until the reply arrives", 
   ).toBe("");
 });
 
+test("an unavailable provider registration keeps the request ID without a JSON body", async () => {
+  const headers = { "X-Request-ID": "fixture-123" };
+  const replies = [
+    Response.json({ code: "unavailable" }, { status: 503, headers }),
+    new Response("Service unavailable", { status: 503, headers }),
+    new Response("", { status: 503, headers }),
+  ];
+  const total = replies.length;
+  const calls = mockGateway({
+    "provider.list": [],
+    "provider.set": () => replies.shift()!,
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+  fireEvent.click(
+    within(screen.getByRole("navigation")).getByText("Providers"),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "+ Add provider" }),
+  );
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Name"), {
+    target: { value: "example" },
+  });
+  fireEvent.change(dialog.getByLabelText("Base URL"), {
+    target: { value: "https://fixture.invalid/" },
+  });
+  for (let attempt = 1; attempt <= total; attempt++) {
+    fireEvent.click(dialog.getByRole("button", { name: "Add provider" }));
+    await waitFor(() =>
+      expect(dialog.getByRole("alert").textContent).toBe(
+        "Could not verify the result. Check your connection and the current state before retrying. Request ID fixture-123",
+      ),
+    );
+    expect(calls.filter((call) => call.action === "provider.set")).toHaveLength(
+      attempt,
+    );
+    expect(dialog.getByLabelText<HTMLInputElement>("Name").value).toBe(
+      "example",
+    );
+    expect(
+      dialog.getByRole<HTMLButtonElement>("button", { name: "Add provider" })
+        .disabled,
+    ).toBe(false);
+  }
+});
+
 test("a preset opens an editable provider draft and saves only the reviewed fields", async () => {
   const paths = ["/v1/messages", "/v1/messages/count_tokens"];
   const calls = mockGateway({
