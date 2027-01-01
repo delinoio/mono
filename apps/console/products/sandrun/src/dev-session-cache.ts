@@ -164,12 +164,50 @@ function followsDevSessionAction(
 }
 
 /**
- * The time of the last authoritative list read for each row of a cached Dev
+ * The time of the last published list read for each row of a cached Dev
  * Sessions query. The query timestamp also advances when a cache write changes
  * another row, so a row needs its own read time to tell whether a list read
  * observed that row after an action started.
  */
 const listedDevSessionReads = new WeakMap<object, Map<string, number>>();
+
+const trackedDevSessionQueryClients = new WeakSet<QueryClient>();
+const devSessionListQueries = new WeakSet<object>();
+
+/**
+ * Records row read times when a tracked Dev Sessions query publishes fetched
+ * pages. A multi-page refetch can cancel before publication, and only the rows
+ * in the published data count as read. A manual cache write does not change
+ * the row read times.
+ */
+function trackDevSessionListQuery(
+  queryClient: QueryClient,
+  query: object,
+): void {
+  devSessionListQueries.add(query);
+  if (trackedDevSessionQueryClients.has(queryClient)) return;
+  trackedDevSessionQueryClients.add(queryClient);
+  queryClient.getQueryCache().subscribe((event) => {
+    if (
+      event.type !== "updated" ||
+      event.action.type !== "success" ||
+      event.action.manual === true ||
+      !devSessionListQueries.has(event.query)
+    ) {
+      return;
+    }
+    const data = event.query.state.data as
+      InfiniteData<ListDevSessionsResponse> | undefined;
+    if (data === undefined || !Array.isArray(data.pages)) return;
+    const rowReads = new Map<string, number>();
+    for (const page of data.pages) {
+      for (const session of page.devSessions) {
+        rowReads.set(session.devSessionId, event.query.state.dataUpdatedAt);
+      }
+    }
+    listedDevSessionReads.set(event.query, rowReads);
+  });
+}
 
 /**
  * Applies the dev session that a successful `PauseDevSession` or
@@ -337,9 +375,10 @@ export async function endCachedDevSession(
  * terminal or omits it in the returned page. Every owner and ended filter
  * therefore keeps a known ended session terminal or omits its row, even when
  * switching back to a cached filter or a stale read returns the old state.
- * The read records the time of its rows for freshness checks. Other rows,
- * filters and pages stay as they are, and a list that holds no matching active
- * row keeps its data, error and timestamp.
+ * The returned page can publish with the query only after every page of the
+ * read arrives, so the query tracks the row read times after publication.
+ * Other rows, filters and pages stay as they are, and a list that holds no
+ * matching active row keeps its data, error and timestamp.
  */
 export function syncListedDevSessions(
   queryClient: QueryClient,
@@ -363,6 +402,9 @@ export function syncListedDevSessions(
     .getQueryCache()
     .find({ queryKey: sourceQueryKey, exact: true });
   const sourceQueryHash = sourceQuery?.queryHash;
+  if (sourceQuery !== undefined) {
+    trackDevSessionListQuery(queryClient, sourceQuery);
+  }
   if (ended.length > 0) {
     applyEndedDevSessions(queryClient, queryKey, ended, sourceQueryHash);
   }
@@ -415,19 +457,7 @@ export function syncListedDevSessions(
       endedAt: endedSession.endedAt ?? session.endedAt,
     });
   }
-  const result = changed ? { ...page, devSessions } : page;
-  if (sourceQuery !== undefined) {
-    const readAt = Date.now();
-    let rowReads = listedDevSessionReads.get(sourceQuery);
-    if (rowReads === undefined) {
-      rowReads = new Map();
-      listedDevSessionReads.set(sourceQuery, rowReads);
-    }
-    for (const session of result.devSessions) {
-      rowReads.set(session.devSessionId, readAt);
-    }
-  }
-  return result;
+  return changed ? { ...page, devSessions } : page;
 }
 
 /**

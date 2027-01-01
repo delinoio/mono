@@ -187,18 +187,43 @@ describe("dev session cache after a pause or resume response", () => {
     });
   }
 
-  function recordRead(
+  async function recordPagesRead(
+    queryClient: QueryClient,
+    queryKey: readonly unknown[],
+    pages: readonly (readonly DevSession[])[],
+  ) {
+    await queryClient.fetchInfiniteQuery({
+      queryKey,
+      queryFn: async (context) => {
+        const index =
+          context.pageParam === "" ? 0 : Number(context.pageParam) - 1;
+        return syncListedDevSessions(
+          queryClient,
+          transport,
+          ORG,
+          context.queryKey,
+          page(...(pages[index] ?? [])),
+        );
+      },
+      initialPageParam: "",
+      getNextPageParam: (
+        _last: ListDevSessionsResponse,
+        _all: ListDevSessionsResponse[],
+        lastParam: unknown,
+      ) => {
+        const index = lastParam === "" ? 0 : Number(lastParam) - 1;
+        return index + 1 < pages.length ? String(index + 2) : undefined;
+      },
+      staleTime: 0,
+    });
+  }
+
+  async function recordRead(
     queryClient: QueryClient,
     queryKey: readonly unknown[],
     ...sessions: DevSession[]
   ) {
-    syncListedDevSessions(
-      queryClient,
-      transport,
-      ORG,
-      queryKey,
-      page(...sessions),
-    );
+    await recordPagesRead(queryClient, queryKey, [sessions]);
   }
 
   test("keeps a completed pause and its time while the list refresh fails", async () => {
@@ -209,10 +234,10 @@ describe("dev session cache after a pause or resume response", () => {
       { includeEnded: false },
       page(paused("a"), session("b")),
     );
+    const actionStartedAt = Date.now() - 1;
+    await recordRead(queryClient, active, paused("a"), session("b"));
     await failRefresh(queryClient, active, Code.Internal);
     const before = listState(queryClient, active);
-    const actionStartedAt = Date.now() - 1;
-    recordRead(queryClient, active, paused("a"), session("b"));
 
     await updateCachedDevSession(
       queryClient,
@@ -242,10 +267,10 @@ describe("dev session cache after a pause or resume response", () => {
       { includeEnded: false },
       page(session("a"), session("b", RequestState.RUNNING)),
     );
+    const actionStartedAt = Date.now() - 1;
+    await recordRead(queryClient, active, session("a"), session("b"));
     await failRefresh(queryClient, active, Code.Internal);
     const before = listState(queryClient, active);
-    const actionStartedAt = Date.now() - 1;
-    recordRead(queryClient, active, session("a"), session("b"));
 
     for (const state of [RequestState.RESUME_QUEUED, RequestState.RESUMING]) {
       await updateCachedDevSession(
@@ -287,7 +312,7 @@ describe("dev session cache after a pause or resume response", () => {
         page(session("a", cachedState)),
       );
       const actionStartedAt = Date.now() - 1;
-      recordRead(queryClient, active, session("a", cachedState));
+      await recordRead(queryClient, active, session("a", cachedState));
 
       await updateCachedDevSession(
         queryClient,
@@ -318,7 +343,7 @@ describe("dev session cache after a pause or resume response", () => {
         { includeEnded: false },
         page(session("a", cachedState)),
       );
-      recordRead(queryClient, active, session("a", cachedState));
+      await recordRead(queryClient, active, session("a", cachedState));
       const actionStartedAt = Date.now();
 
       await updateCachedDevSession(
@@ -353,7 +378,7 @@ describe("dev session cache after a pause or resume response", () => {
         { includeEnded: false },
         page(session("a", cachedState)),
       );
-      recordRead(queryClient, active, session("a", cachedState));
+      await recordRead(queryClient, active, session("a", cachedState));
       const actionStartedAt = Date.now();
 
       await updateCachedDevSession(
@@ -384,13 +409,13 @@ describe("dev session cache after a pause or resume response", () => {
       { includeEnded: false, ownedByCaller: true },
       page(session("a", RequestState.PAUSED)),
     );
-    recordRead(
+    await recordRead(
       queryClient,
       everyone,
       session("a"),
       session("b", RequestState.PAUSED),
     );
-    recordRead(queryClient, mine, session("a", RequestState.PAUSED));
+    await recordRead(queryClient, mine, session("a", RequestState.PAUSED));
     const actionStartedAt = Date.now();
 
     await updateCachedDevSession(
@@ -427,8 +452,8 @@ describe("dev session cache after a pause or resume response", () => {
         { includeEnded: false, ownedByCaller: true },
         page(session("a", RequestState.PAUSED), session("b")),
       );
-      recordRead(queryClient, everyone, session("a"), session("b"));
-      recordRead(
+      await recordRead(queryClient, everyone, session("a"), session("b"));
+      await recordRead(
         queryClient,
         mine,
         session("a", RequestState.PAUSED),
@@ -459,6 +484,99 @@ describe("dev session cache after a pause or resume response", () => {
       expect(read(queryClient, mine)).toEqual([
         ["a", RequestState.RESUME_QUEUED, RequestEndReason.UNSPECIFIED],
       ]);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  test("ignores freshness from a canceled multi-page refetch", async () => {
+    rs.useFakeTimers({ toFake: ["Date"] });
+    try {
+      rs.setSystemTime(1_000);
+      const queryClient = new QueryClient();
+      const everyone = seed(
+        queryClient,
+        ORG,
+        { includeEnded: false },
+        page(session("a")),
+        page(session("c")),
+      );
+      const mine = seed(
+        queryClient,
+        ORG,
+        { includeEnded: false, ownedByCaller: true },
+        page(session("a", RequestState.PAUSED)),
+      );
+      await recordPagesRead(queryClient, everyone, [
+        [session("a")],
+        [session("c")],
+      ]);
+      await recordRead(queryClient, mine, session("a", RequestState.PAUSED));
+      const actionStartedAt = Date.now();
+      rs.setSystemTime(2_000);
+
+      let releaseSecondPage!: () => void;
+      const secondPageGate = new Promise<void>((resolve) => {
+        releaseSecondPage = resolve;
+      });
+      let signalSecondPage!: () => void;
+      const secondPageStarted = new Promise<void>((resolve) => {
+        signalSecondPage = resolve;
+      });
+      let pageCalls = 0;
+      const refetch = queryClient
+        .fetchInfiniteQuery({
+          queryKey: everyone,
+          queryFn: async (context) => {
+            pageCalls++;
+            if (pageCalls === 1) {
+              return syncListedDevSessions(
+                queryClient,
+                transport,
+                ORG,
+                context.queryKey,
+                page(session("a", RequestState.RESUMING)),
+              );
+            }
+            signalSecondPage();
+            await secondPageGate;
+            return syncListedDevSessions(
+              queryClient,
+              transport,
+              ORG,
+              context.queryKey,
+              page(session("c")),
+            );
+          },
+          initialPageParam: "",
+          getNextPageParam: (
+            _last: ListDevSessionsResponse,
+            _all: ListDevSessionsResponse[],
+            lastParam: unknown,
+          ) => (lastParam === "" ? "2" : undefined),
+          staleTime: 0,
+          retry: false,
+        })
+        .catch(() => undefined);
+
+      await secondPageStarted;
+      expect(pageCalls).toBe(2);
+
+      await updateCachedDevSession(
+        queryClient,
+        transport,
+        ORG,
+        session("a", RequestState.RESUME_QUEUED),
+        actionStartedAt,
+      );
+
+      expect(read(queryClient, everyone)).toEqual([
+        ["a", RequestState.RESUME_QUEUED, RequestEndReason.UNSPECIFIED],
+        ["c", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+      ]);
+
+      releaseSecondPage();
+      await refetch;
     } finally {
       rs.useRealTimers();
     }
