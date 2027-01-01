@@ -1,6 +1,6 @@
 # Model selection
 
-For a new coordinator, configure the invoking thread or automation with GPT-6.2 Sol High (`sol`) or Claude Sonnet 5.6 High (`sonnet`). Either is suitable. Prefer the provider with more available capacity when both are authorized. Use standard speed. The dispatcher selects workers only. Keep the current coordinator on resume.
+The dispatcher selects workers only. Keep the current coordinator on resume.
 
 ## Classify each candidate
 
