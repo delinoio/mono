@@ -7,6 +7,7 @@ import {
   formatCompactTokens,
   formatMicroUSD,
   formatPerMillionUSD,
+  sameValue,
 } from "../format";
 import { attemptOrder, candidateWeight } from "../alias-route-order";
 import { canOperate, execute, friendly, type Values } from "../operations";
@@ -177,7 +178,15 @@ export function AliasesPage({
   // of them starts a new generation, so a reply of an earlier one is dropped.
   const simGeneration = useRef(0);
   const shownSample = useRef(sampleInput);
+  // The alias definition the shown decision or pending request belongs to.
+  // A refresh that replaces or removes it clears the decision and drops its
+  // pending reply.
+  const simAlias = useRef<{
+    name: string;
+    definition: Values | undefined;
+  } | null>(null);
   const previewRef = useRef<HTMLElement>(null);
+  const rows = asArray<Values>(data);
 
   // Disabling the submitted action drops keyboard focus to the document body
   // in a browser. Move focus to the decision preview so the pending state and
@@ -193,17 +202,35 @@ export function AliasesPage({
     if (simDraft !== null) return;
     // The untouched input of an earlier request is now another text.
     simGeneration.current += 1;
+    simAlias.current = null;
     setSimResult(null);
   }, [sampleInput, simDraft]);
 
+  useEffect(() => {
+    const shown = simAlias.current;
+    if (!shown) return;
+    if (
+      sameValue(
+        rows.find((row) => String(row.Name ?? "") === shown.name),
+        shown.definition,
+      )
+    )
+      return;
+    // The alias now has other routes or no longer exists, so the shown
+    // decision and any pending reply are against a replaced definition.
+    simAlias.current = null;
+    simGeneration.current += 1;
+    setSimResult(null);
+  }, [data]);
+
   function editSimulator(change: () => void) {
     simGeneration.current += 1;
+    simAlias.current = null;
     setSimResult(null);
     setSimError("");
     change();
   }
 
-  const rows = asArray<Values>(data);
   const canManage = canOperate("alias.set", permissions);
   const canUse = canOperate("simulate", permissions);
 
@@ -236,23 +263,34 @@ export function AliasesPage({
     // An earlier decision never stays beside a request that failed or did not
     // start.
     setSimResult(null);
+    simAlias.current = null;
     if (!simKey.trim() || !simModel.trim() || !simText.trim()) {
       setSimError(t("aliases.enterAVirtualKeyId"));
       return;
     }
+    const model = simModel.trim();
+    // The reply belongs to this alias definition, so a refresh that replaces
+    // it while the request runs drops the reply.
+    simAlias.current = {
+      name: model,
+      definition: rows.find((row) => String(row.Name ?? "") === model),
+    };
     const generation = ++simGeneration.current;
     setSimPending(method);
     setSimError("");
     try {
       const res = await execute(session, method, {
         Key: simKey.trim(),
-        Model: simModel.trim(),
+        Model: model,
         Text: simText,
       });
       if (generation === simGeneration.current)
         setSimResult({ method, data: res.data, id: res.id });
     } catch (error) {
-      if (generation === simGeneration.current) setSimError(friendly(error));
+      if (generation === simGeneration.current) {
+        simAlias.current = null;
+        setSimError(friendly(error));
+      }
     } finally {
       setSimPending(null);
     }
