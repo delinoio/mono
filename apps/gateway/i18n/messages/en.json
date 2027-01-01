@@ -1083,6 +1083,8 @@
   "dialog.routeProvider": "Provider",
   "dialog.routePool": "Pool",
   "dialog.keyActionUnavailable": "This key is now {status}. {action} is no longer available.",
+  "dialog.teamUnavailable": "The selected team is no longer available in the current directory. Close this form and open it again from a listed team.",
+  "dialog.organizationUnavailable": "The selected organization is no longer available in the current directory. Close this form and open it again from a listed organization.",
   "dialog.keyVersions": "Key versions ({count})",
   "dialog.revokeVersion": "Revoke version",
   "dialog.viewRawJson": "View raw JSON",

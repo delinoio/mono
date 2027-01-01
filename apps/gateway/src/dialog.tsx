@@ -745,6 +745,40 @@ export function OperationDialog({
     );
   }, [scopeParentChoices]);
 
+  const scopeParentValue =
+    "action" in view && scopeParentLocked && scopeParentField
+      ? String(view.initial?.[scopeParentField] ?? "")
+      : selectedScopeParent;
+  const scopeParentListed = Boolean(
+    scopeParentValue &&
+    (scopeParentField === "Organization"
+      ? directory.Organizations
+      : directory.Teams
+    )?.some(({ ID }) => ID === scopeParentValue),
+  );
+  const scopeParentAllowed = Boolean(
+    scopeParentListed &&
+    directory.Permissions?.[scopeParentValue]?.includes("manage"),
+  );
+  const scopeParentValid = !scopeParentField
+    ? true
+    : scopeParentLocked
+      ? scopeParentAllowed
+      : Boolean(
+          selectedScopeParent &&
+          scopeParentChoices?.some(
+            (choice) => choice.value === selectedScopeParent,
+          ),
+        );
+  const scopeParentNotice =
+    scopeParentField && scopeParentLocked && !scopeParentValid
+      ? t(
+          scopeParentField === "Organization"
+            ? "dialog.organizationUnavailable"
+            : "dialog.teamUnavailable",
+        )
+      : "";
+
   useLayoutEffect(() => {
     const node = dialog.current!;
     node.showModal();
@@ -835,16 +869,23 @@ export function OperationDialog({
         form,
         view.action === "model.set" ? view.initial : undefined,
       );
-      if (
-        (view.action === "team.create" || view.action === "workspace.create") &&
-        (!directoryFresh ||
+      if (view.action === "team.create" || view.action === "workspace.create") {
+        const parent = String(params.Organization ?? params.Team ?? "");
+        if (
+          !directoryFresh ||
+          !scopeParentValid ||
           !canAccess(view.action, directory) ||
-          !directory.Permissions?.[
-            String(params.Organization ?? params.Team ?? "")
-          ]?.includes("manage"))
-      ) {
-        setNotice(t("form.accessDeniedAskAWorkspace"));
-        return;
+          !directory.Permissions?.[parent]?.includes("manage") ||
+          !(
+            view.action === "team.create"
+              ? directory.Organizations
+              : directory.Teams
+          )?.some(({ ID }) => ID === parent)
+        ) {
+          if (!scopeParentNotice)
+            setNotice(t("form.accessDeniedAskAWorkspace"));
+          return;
+        }
       }
       void perform(
         op.action ?? view.action,
@@ -879,13 +920,20 @@ export function OperationDialog({
       </p>
     ) : null;
 
+  const scopeParentUnavailableNotice = scopeParentNotice ? (
+    <p className="notice notice-warning" role="alert">
+      {scopeParentNotice}
+    </p>
+  ) : null;
+
   const statusFeedback = pending ? (
     <p className="notice notice-info" role="status">
       {t("dialog.waitingForAResponse")}
     </p>
-  ) : inactiveNotice || notice ? (
+  ) : inactiveNotice || scopeParentUnavailableNotice || notice ? (
     <>
       {inactiveNotice}
+      {scopeParentUnavailableNotice}
       {notice && (
         <p ref={noticeAlert} className="notice" role="alert" tabIndex={-1}>
           {typeof notice === "string" ? notice : notice.message}
@@ -1055,7 +1103,7 @@ export function OperationDialog({
                   className={
                     destructiveMethods.has(view.action) ? "danger" : "primary"
                   }
-                  disabled={pending || inactivePrimary}
+                  disabled={pending || inactivePrimary || !scopeParentValid}
                 >
                   {t(operations[view.action].title)}
                 </button>
