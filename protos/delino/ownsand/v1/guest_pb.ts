@@ -18,7 +18,71 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file delino/ownsand/v1/guest.proto.
  */
 export const file_delino_ownsand_v1_guest: GenFile = /*@__PURE__*/
-  fileDesc("Ch1kZWxpbm8vb3duc2FuZC92MS9ndWVzdC5wcm90bxIRZGVsaW5vLm93bnNhbmQudjEiEwoRQ2hlY2tSZWFkeVJlcXVlc3QiWgoSQ2hlY2tSZWFkeVJlc3BvbnNlEiwKCGd1ZXN0X29zGAEgASgOMhouZGVsaW5vLm93bnNhbmQudjEuR3Vlc3RPcxIWCg5oZWxwZXJfdmVyc2lvbhgCIAEoCSI6Cg9TZXRDbG9ja1JlcXVlc3QSJwoDbm93GAEgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCISChBTZXRDbG9ja1Jlc3BvbnNlIjsKDFNlcnZlUmVxdWVzdBIrCgVmcmFtZRgBIAEoCzIcLmRlbGluby5vd25zYW5kLnYxLkRhdGFGcmFtZSI8Cg1TZXJ2ZVJlc3BvbnNlEisKBWZyYW1lGAEgASgLMhwuZGVsaW5vLm93bnNhbmQudjEuRGF0YUZyYW1lMo4CCgxHdWVzdFNlcnZpY2USWQoKQ2hlY2tSZWFkeRIkLmRlbGluby5vd25zYW5kLnYxLkNoZWNrUmVhZHlSZXF1ZXN0GiUuZGVsaW5vLm93bnNhbmQudjEuQ2hlY2tSZWFkeVJlc3BvbnNlElMKCFNldENsb2NrEiIuZGVsaW5vLm93bnNhbmQudjEuU2V0Q2xvY2tSZXF1ZXN0GiMuZGVsaW5vLm93bnNhbmQudjEuU2V0Q2xvY2tSZXNwb25zZRJOCgVTZXJ2ZRIfLmRlbGluby5vd25zYW5kLnYxLlNlcnZlUmVxdWVzdBogLmRlbGluby5vd25zYW5kLnYxLlNlcnZlUmVzcG9uc2UoATABQj1aO2dpdGh1Yi5jb20vZGVsaW5vaW8vbW9uby9wcm90b3MvZGVsaW5vL293bnNhbmQvdjE7b3duc2FuZHYxYgZwcm90bzM", [file_delino_ownsand_v1_common, file_delino_ownsand_v1_data_frame, file_google_protobuf_timestamp]);
+  fileDesc("Ch1kZWxpbm8vb3duc2FuZC92MS9ndWVzdC5wcm90bxIRZGVsaW5vLm93bnNhbmQudjEiMQobRnJlZXplUm9vdEZpbGVzeXN0ZW1SZXF1ZXN0EhIKCmdlbmVyYXRpb24YASABKAQiHgocRnJlZXplUm9vdEZpbGVzeXN0ZW1SZXNwb25zZSIvChlUaGF3Um9vdEZpbGVzeXN0ZW1SZXF1ZXN0EhIKCmdlbmVyYXRpb24YASABKAQiHAoaVGhhd1Jvb3RGaWxlc3lzdGVtUmVzcG9uc2UiEwoRQ2hlY2tSZWFkeVJlcXVlc3QiWgoSQ2hlY2tSZWFkeVJlc3BvbnNlEiwKCGd1ZXN0X29zGAEgASgOMhouZGVsaW5vLm93bnNhbmQudjEuR3Vlc3RPcxIWCg5oZWxwZXJfdmVyc2lvbhgCIAEoCSI6Cg9TZXRDbG9ja1JlcXVlc3QSJwoDbm93GAEgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCISChBTZXRDbG9ja1Jlc3BvbnNlIjsKDFNlcnZlUmVxdWVzdBIrCgVmcmFtZRgBIAEoCzIcLmRlbGluby5vd25zYW5kLnYxLkRhdGFGcmFtZSI8Cg1TZXJ2ZVJlc3BvbnNlEisKBWZyYW1lGAEgASgLMhwuZGVsaW5vLm93bnNhbmQudjEuRGF0YUZyYW1lMo4CCgxHdWVzdFNlcnZpY2USWQoKQ2hlY2tSZWFkeRIkLmRlbGluby5vd25zYW5kLnYxLkNoZWNrUmVhZHlSZXF1ZXN0GiUuZGVsaW5vLm93bnNhbmQudjEuQ2hlY2tSZWFkeVJlc3BvbnNlElMKCFNldENsb2NrEiIuZGVsaW5vLm93bnNhbmQudjEuU2V0Q2xvY2tSZXF1ZXN0GiMuZGVsaW5vLm93bnNhbmQudjEuU2V0Q2xvY2tSZXNwb25zZRJOCgVTZXJ2ZRIfLmRlbGluby5vd25zYW5kLnYxLlNlcnZlUmVxdWVzdBogLmRlbGluby5vd25zYW5kLnYxLlNlcnZlUmVzcG9uc2UoATABMv4BChBHdWVzdERpc2tTZXJ2aWNlEncKFEZyZWV6ZVJvb3RGaWxlc3lzdGVtEi4uZGVsaW5vLm93bnNhbmQudjEuRnJlZXplUm9vdEZpbGVzeXN0ZW1SZXF1ZXN0Gi8uZGVsaW5vLm93bnNhbmQudjEuRnJlZXplUm9vdEZpbGVzeXN0ZW1SZXNwb25zZRJxChJUaGF3Um9vdEZpbGVzeXN0ZW0SLC5kZWxpbm8ub3duc2FuZC52MS5UaGF3Um9vdEZpbGVzeXN0ZW1SZXF1ZXN0Gi0uZGVsaW5vLm93bnNhbmQudjEuVGhhd1Jvb3RGaWxlc3lzdGVtUmVzcG9uc2VCPVo7Z2l0aHViLmNvbS9kZWxpbm9pby9tb25vL3Byb3Rvcy9kZWxpbm8vb3duc2FuZC92MTtvd25zYW5kdjFiBnByb3RvMw", [file_delino_ownsand_v1_common, file_delino_ownsand_v1_data_frame, file_google_protobuf_timestamp]);
+
+/**
+ * @generated from message delino.ownsand.v1.FreezeRootFilesystemRequest
+ */
+export type FreezeRootFilesystemRequest = Message<"delino.ownsand.v1.FreezeRootFilesystemRequest"> & {
+  /**
+   * The device agent increments the generation for each freeze in this boot.
+   *
+   * @generated from field: uint64 generation = 1;
+   */
+  generation: bigint;
+};
+
+/**
+ * Describes the message delino.ownsand.v1.FreezeRootFilesystemRequest.
+ * Use `create(FreezeRootFilesystemRequestSchema)` to create a new message.
+ */
+export const FreezeRootFilesystemRequestSchema: GenMessage<FreezeRootFilesystemRequest> = /*@__PURE__*/
+  messageDesc(file_delino_ownsand_v1_guest, 0);
+
+/**
+ * @generated from message delino.ownsand.v1.FreezeRootFilesystemResponse
+ */
+export type FreezeRootFilesystemResponse = Message<"delino.ownsand.v1.FreezeRootFilesystemResponse"> & {
+};
+
+/**
+ * Describes the message delino.ownsand.v1.FreezeRootFilesystemResponse.
+ * Use `create(FreezeRootFilesystemResponseSchema)` to create a new message.
+ */
+export const FreezeRootFilesystemResponseSchema: GenMessage<FreezeRootFilesystemResponse> = /*@__PURE__*/
+  messageDesc(file_delino_ownsand_v1_guest, 1);
+
+/**
+ * @generated from message delino.ownsand.v1.ThawRootFilesystemRequest
+ */
+export type ThawRootFilesystemRequest = Message<"delino.ownsand.v1.ThawRootFilesystemRequest"> & {
+  /**
+   * The generation to release, even if its freeze has not arrived yet.
+   *
+   * @generated from field: uint64 generation = 1;
+   */
+  generation: bigint;
+};
+
+/**
+ * Describes the message delino.ownsand.v1.ThawRootFilesystemRequest.
+ * Use `create(ThawRootFilesystemRequestSchema)` to create a new message.
+ */
+export const ThawRootFilesystemRequestSchema: GenMessage<ThawRootFilesystemRequest> = /*@__PURE__*/
+  messageDesc(file_delino_ownsand_v1_guest, 2);
+
+/**
+ * @generated from message delino.ownsand.v1.ThawRootFilesystemResponse
+ */
+export type ThawRootFilesystemResponse = Message<"delino.ownsand.v1.ThawRootFilesystemResponse"> & {
+};
+
+/**
+ * Describes the message delino.ownsand.v1.ThawRootFilesystemResponse.
+ * Use `create(ThawRootFilesystemResponseSchema)` to create a new message.
+ */
+export const ThawRootFilesystemResponseSchema: GenMessage<ThawRootFilesystemResponse> = /*@__PURE__*/
+  messageDesc(file_delino_ownsand_v1_guest, 3);
 
 /**
  * @generated from message delino.ownsand.v1.CheckReadyRequest
@@ -31,7 +95,7 @@ export type CheckReadyRequest = Message<"delino.ownsand.v1.CheckReadyRequest"> &
  * Use `create(CheckReadyRequestSchema)` to create a new message.
  */
 export const CheckReadyRequestSchema: GenMessage<CheckReadyRequest> = /*@__PURE__*/
-  messageDesc(file_delino_ownsand_v1_guest, 0);
+  messageDesc(file_delino_ownsand_v1_guest, 4);
 
 /**
  * @generated from message delino.ownsand.v1.CheckReadyResponse
@@ -53,7 +117,7 @@ export type CheckReadyResponse = Message<"delino.ownsand.v1.CheckReadyResponse">
  * Use `create(CheckReadyResponseSchema)` to create a new message.
  */
 export const CheckReadyResponseSchema: GenMessage<CheckReadyResponse> = /*@__PURE__*/
-  messageDesc(file_delino_ownsand_v1_guest, 1);
+  messageDesc(file_delino_ownsand_v1_guest, 5);
 
 /**
  * @generated from message delino.ownsand.v1.SetClockRequest
@@ -70,7 +134,7 @@ export type SetClockRequest = Message<"delino.ownsand.v1.SetClockRequest"> & {
  * Use `create(SetClockRequestSchema)` to create a new message.
  */
 export const SetClockRequestSchema: GenMessage<SetClockRequest> = /*@__PURE__*/
-  messageDesc(file_delino_ownsand_v1_guest, 2);
+  messageDesc(file_delino_ownsand_v1_guest, 6);
 
 /**
  * @generated from message delino.ownsand.v1.SetClockResponse
@@ -83,7 +147,7 @@ export type SetClockResponse = Message<"delino.ownsand.v1.SetClockResponse"> & {
  * Use `create(SetClockResponseSchema)` to create a new message.
  */
 export const SetClockResponseSchema: GenMessage<SetClockResponse> = /*@__PURE__*/
-  messageDesc(file_delino_ownsand_v1_guest, 3);
+  messageDesc(file_delino_ownsand_v1_guest, 7);
 
 /**
  * @generated from message delino.ownsand.v1.ServeRequest
@@ -100,7 +164,7 @@ export type ServeRequest = Message<"delino.ownsand.v1.ServeRequest"> & {
  * Use `create(ServeRequestSchema)` to create a new message.
  */
 export const ServeRequestSchema: GenMessage<ServeRequest> = /*@__PURE__*/
-  messageDesc(file_delino_ownsand_v1_guest, 4);
+  messageDesc(file_delino_ownsand_v1_guest, 8);
 
 /**
  * @generated from message delino.ownsand.v1.ServeResponse
@@ -117,7 +181,7 @@ export type ServeResponse = Message<"delino.ownsand.v1.ServeResponse"> & {
  * Use `create(ServeResponseSchema)` to create a new message.
  */
 export const ServeResponseSchema: GenMessage<ServeResponse> = /*@__PURE__*/
-  messageDesc(file_delino_ownsand_v1_guest, 5);
+  messageDesc(file_delino_ownsand_v1_guest, 9);
 
 /**
  * GuestService runs inside each sandbox guest on the hypervisor socket. Only
@@ -163,4 +227,30 @@ export const GuestService: GenService<{
   },
 }> = /*@__PURE__*/
   serviceDesc(file_delino_ownsand_v1_guest, 0);
+
+/**
+ * GuestDiskService runs in the Linux guest init process on a separate vsock
+ * port. Its handlers can run even when the guest helper cannot write to disk.
+ *
+ * @generated from service delino.ownsand.v1.GuestDiskService
+ */
+export const GuestDiskService: GenService<{
+  /**
+   * @generated from rpc delino.ownsand.v1.GuestDiskService.FreezeRootFilesystem
+   */
+  freezeRootFilesystem: {
+    methodKind: "unary";
+    input: typeof FreezeRootFilesystemRequestSchema;
+    output: typeof FreezeRootFilesystemResponseSchema;
+  },
+  /**
+   * @generated from rpc delino.ownsand.v1.GuestDiskService.ThawRootFilesystem
+   */
+  thawRootFilesystem: {
+    methodKind: "unary";
+    input: typeof ThawRootFilesystemRequestSchema;
+    output: typeof ThawRootFilesystemResponseSchema;
+  },
+}> = /*@__PURE__*/
+  serviceDesc(file_delino_ownsand_v1_guest, 1);
 

@@ -884,18 +884,17 @@ func (h SandboxHandler) DeleteSandbox(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, err
 	}
-	rawSandboxID := req.Msg.GetSandboxId()
+	p, _, err := h.authorize(ctx, h.DB.Pool, orgID, authz.ActionUseSandboxes)
+	if err != nil {
+		return nil, h.internal(ctx, "delete sandbox", err)
+	}
+	sandboxID, err := normalizeID("sandbox_id", req.Msg.GetSandboxId())
+	if err != nil {
+		return nil, err
+	}
 	var sb *sandboxRow
-	var sandboxID string
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
-		p, _, err := h.authorize(ctx, tx, orgID, authz.ActionUseSandboxes)
-		if err != nil {
-			return err
-		}
-		sandboxID, err = normalizeID("sandbox_id", rawSandboxID)
-		if err != nil {
-			return err
-		}
+		var err error
 		sb, err = loadSandbox(ctx, tx, orgID, sandboxID, true)
 		if err != nil || isTerminal(sb.AgentState) {
 			return err

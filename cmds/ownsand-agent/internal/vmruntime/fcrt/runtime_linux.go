@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/guestdisk"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/launcher"
@@ -332,6 +333,9 @@ type vm struct {
 	mu       sync.Mutex
 	paused   bool
 	attached bool
+	// diskFreeze belongs to pause, resume and snapshot, which the manager
+	// serializes for each sandbox.
+	diskFreeze diskFreeze
 	// link is the network link of an OUTBOUND sandbox.
 	link netpolicy.Link
 	// savedDir is the directory of a memory state that is staged for a VM whose
@@ -401,6 +405,10 @@ var vsockHandshakeTimeout = 10 * time.Second
 // canceled ctx aborts the handshake promptly and closes the connection, and a
 // ctx that is done never yields a connection.
 func (v *vm) Dial(ctx context.Context) (net.Conn, error) {
+	return v.dialGuestPort(ctx, GuestPort)
+}
+
+func (v *vm) dialGuestPort(ctx context.Context, port int) (net.Conn, error) {
 	c, err := dialSocket(ctx, v.path(vsockSocket))
 	if err != nil {
 		return nil, err
@@ -425,7 +433,7 @@ func (v *vm) Dial(ctx context.Context) (net.Conn, error) {
 		}
 		return nil, err
 	}
-	if _, err := fmt.Fprintf(c, "CONNECT %d\n", GuestPort); err != nil {
+	if _, err := fmt.Fprintf(c, "CONNECT %d\n", port); err != nil {
 		return fail(err)
 	}
 	// Read the acknowledgement byte by byte, so no byte of the stream is
@@ -743,7 +751,7 @@ func (r *Runtime) coldBoot(ctx context.Context, v *vm, spec vmruntime.Spec) erro
 		}
 		v.attached, v.link = true, link
 		tap = t
-		args += " " + link.KernelIPArg()
+		args += " " + link.KernelIPArg() + " " + guestdisk.BootFlag
 	}
 	steps := []struct {
 		method, path string

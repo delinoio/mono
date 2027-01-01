@@ -255,6 +255,11 @@ export function SnapshotsPage() {
   const sourceUnavailable = sourceSnapshot
     ? sourceSnapshot.state !== SnapshotState.READY
     : snapshots.isComplete || templateFrom?.unavailable === true;
+  // The form identifies its source snapshot throughout, including while the
+  // list refreshes or the source becomes unavailable.
+  const selectedSourceLabel = templateFrom
+    ? snapshotLabel(templateFrom.snapshotId)
+    : undefined;
 
   // An open action belongs to its list. Discard it when access to that list ends.
   if (terminalSnapshotError) {
@@ -581,10 +586,26 @@ export function SnapshotsPage() {
         }}
         title={t("templates.createDialog.title")}
         description={
-          sourceUnavailable ? (
-            <span role="alert">
-              {t("templates.createDialog.sourceUnavailable")}
-            </span>
+          templateFrom !== undefined && selectedSourceLabel !== undefined ? (
+            <>
+              {i18n.rich("templates.createDialog.source", {
+                snapshot:
+                  selectedSourceLabel ===
+                  shortIdText(templateFrom.snapshotId) ? (
+                    <ShortId id={templateFrom.snapshotId} />
+                  ) : (
+                    <code className="id-full">{selectedSourceLabel}</code>
+                  ),
+              })}
+              {sourceUnavailable ? (
+                <>
+                  {" "}
+                  <span role="alert">
+                    {t("templates.createDialog.sourceUnavailable")}
+                  </span>
+                </>
+              ) : null}
+            </>
           ) : undefined
         }
         submitLabel={t("templates.createDialog.submit")}

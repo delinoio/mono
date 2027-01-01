@@ -504,6 +504,7 @@
   "templates.createDialog.name": "Template name",
   "templates.createDialog.nameRequired": "Enter a template name.",
   "templates.createDialog.nameControlCharacters": "Remove control characters from the name.",
+  "templates.createDialog.source": "Creates a template from snapshot {snapshot}.",
   "templates.createDialog.sourceUnavailable": "The source snapshot is no longer available for templates.",
   "templates.deleteDialog.title": "Delete the template {name}?",
   "templates.deleteDialog.titleWithId": "Delete the template {name} ({template})?",

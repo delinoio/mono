@@ -181,6 +181,25 @@ func TestSnapshotErrorNeverYieldsReady(t *testing.T) {
 	}
 }
 
+func TestSnapshotWithoutDurablePauseNeverYieldsReady(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+	snapID, _ := uuidv7.NewString()
+	e.rt.mu.Lock()
+	e.rt.snapshotErr = vmruntime.ErrSnapshotBoundary
+	e.rt.mu.Unlock()
+	entry, err := e.m.CreateSnapshot(t.Context(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id})
+	var ce *CommandError
+	if entry != nil || !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION ||
+		!strings.Contains(err.Error(), vmruntime.ErrSnapshotBoundary.Error()) {
+		t.Fatalf("snapshot without a durable pause = %v, %v", entry, err)
+	}
+	if e.m.HasSnapshot(snapID) || len(e.m.StateReport(2, nil).GetSnapshots()) != 0 {
+		t.Fatal("unconfirmed snapshot reached the manager or the state report")
+	}
+}
+
 func TestUnpublishedSnapshotCleanup(t *testing.T) {
 	t.Parallel()
 	for _, failure := range []string{"capture", "publication", "cancellation"} {

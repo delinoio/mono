@@ -22,6 +22,7 @@ import (
 	"github.com/delinoio/mono/servers/internal/prototime"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 )
 
 // AgentHandler serves the unary AgentService RPCs. Channel is served by the
@@ -123,97 +124,76 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 		return nil, errEnrollmentInvalid()
 	}
 	hash := auth.HashSecret(token)
+	checked, err := h.readEnrollmentToken(ctx, h.DB.Pool, hash, expected, m.GetPublicKey(), false)
+	if err != nil {
+		return nil, h.enrollmentFailure(ctx, err)
+	}
+	var issuerRole ownsandv1.Role
+	if h.Fixture == nil {
+		id := checked.identity
+		if id.member == "" {
+			return nil, h.enrollmentFailure(ctx, errEnrollmentInvalid())
+		}
+		issuerRole, err = readDirectoryMembershipRole(ctx, h.DB.Pool, id.org, id.creator, id.member, false)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, h.enrollmentFailure(ctx, errEnrollmentInvalid())
+		}
+		if err != nil {
+			return nil, h.enrollmentFailure(ctx, err)
+		}
+		if err := h.checkEnrollmentGrant(ctx, id); err != nil {
+			return nil, h.enrollmentFailure(ctx, err)
+		}
+	}
 	var resp *ownsandv1.EnrollResponse
-	err := h.DB.InTx(ctx, func(tx pgx.Tx) error {
-		// Lock order: organization, then token, the order that
-		// DeleteOrganization follows (organization row lock, then the cascade
-		// to its tokens). Step 1 resolves the organization without a lock, so
-		// the transaction never holds the token lock while it waits for the
-		// organization. Step 2 takes FOR KEY SHARE on the organization: it
-		// lets enrollments of one organization run together, and it conflicts
-		// with the FOR UPDATE of a deletion, so a deletion that already
-		// listed the devices cannot miss this device, and an enrollment that
-		// started after the deletion committed finds no organization. Step 3
-		// locks the token and reads it again; everything is validated there.
-		var preOrgID string
-		err := tx.QueryRow(ctx, "SELECT organization_id::text FROM enrollment_tokens WHERE secret_sha256 = $1", hash).Scan(&preOrgID)
-		if errors.Is(err, pgx.ErrNoRows) {
+	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
+		// Follow the lock order of organization deletion and directory
+		// cleanup. The organization lock also permits concurrent enrollments.
+		err := lockOrganizationShare(ctx, tx, checked.identity.org)
+		if connect.CodeOf(err) == connect.CodeNotFound {
 			return errEnrollmentInvalid()
 		}
 		if err != nil {
 			return err
 		}
-		var locked int
-		err = tx.QueryRow(ctx, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR KEY SHARE", preOrgID).Scan(&locked)
-		if errors.Is(err, pgx.ErrNoRows) {
-			// The organization was deleted while this call waited for the lock.
-			return errEnrollmentInvalid()
-		}
+		locked, err := h.readEnrollmentToken(ctx, tx, hash, expected, m.GetPublicKey(), true)
 		if err != nil {
 			return err
 		}
-		var tokenID, orgID, deviceID, creator, member string
-		var stored, usedKey []byte
-		var expires time.Time
-		var expiresRemainder int16
-		var used, revoked *time.Time
-		err = tx.QueryRow(ctx, `SELECT enrollment_token_id::text, organization_id::text, secret_sha256, expire_time, expire_time_ns_remainder, use_time, revoke_time,
-			COALESCE(device_id::text, ''), device_public_key,created_by_id, COALESCE(membership_id::text,'') FROM enrollment_tokens WHERE secret_sha256 = $1 FOR UPDATE`, hash).
-			Scan(&tokenID, &orgID, &stored, &expires, &expiresRemainder, &used, &revoked, &deviceID, &usedKey, &creator, &member)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!auth.HashEqual(stored, hash) || orgID != preOrgID)) {
+		if locked.identity != checked.identity {
 			return errEnrollmentInvalid()
 		}
-		if err != nil {
-			return err
-		}
-		expires = expires.Add(time.Duration(expiresRemainder))
-		now := h.now()
-		// Browser approval binds the unused token to the requesting device.
-		if used == nil && len(usedKey) != 0 && (!auth.HashEqual(usedKey, m.GetPublicKey()) || expected == "") {
-			return errEnrollmentInvalid()
-		}
-		if expected != "" && expected != orgID {
-			return errEnrollmentInvalid()
-		}
-		if revoked != nil || !now.Before(expires) {
-			return errEnrollmentInvalid()
-		}
-		setRPCOrganization(ctx, orgID)
-		// A consumed token is valid for a retry only with its recorded device
-		// and public key. Reject any other use like an expired or revoked
-		// token, before billing, so a caller that cannot use the token never
-		// sees the organization's billing state.
-		retry := used != nil && deviceID != "" && auth.HashEqual(usedKey, m.GetPublicKey())
-		if used != nil && !retry {
-			return errEnrollmentInvalid()
-		}
+		orgID, member := locked.identity.org, locked.identity.member
 		if h.Fixture == nil {
-			if h.Directory == nil {
-				return errUnavailable("organization directory unavailable")
-			}
-			grant, err := h.Directory.Check(ctx, creator, orgID)
-			if err != nil && !errors.Is(err, productaccess.ErrDenied) {
-				return errUnavailable("organization directory unavailable")
-			}
-			if err != nil || member == "" || grant.MembershipID != member || !authz.RoleAllowed(sharedRole(grant), authz.ActionManageDevices) {
+			role, err := readDirectoryMembershipRole(ctx, tx, orgID, locked.identity.creator, member, true)
+			if errors.Is(err, pgx.ErrNoRows) {
 				return errEnrollmentInvalid()
 			}
-			if !h.now().Before(expires) {
+			if err != nil {
+				return err
+			}
+			// Accounts can already grant device management to a member whose
+			// local role is stale. Reject a loss of permission during enrollment.
+			if authz.RoleAllowed(issuerRole, authz.ActionManageDevices) && !authz.RoleAllowed(role, authz.ActionManageDevices) {
 				return errEnrollmentInvalid()
 			}
+		}
+		now := h.now()
+		if !now.Before(locked.expires) {
+			return errEnrollmentInvalid()
 		}
 		// Billing enforcement for the token's organization; the token was
 		// validated above, and no record changed yet.
 		if err := h.checkBilling(ctx, tx, orgID, restrictWhenBlocked); err != nil {
 			return err
 		}
-		if retry {
+		if locked.retry {
 			// A retry with the same token and public key gets the same device,
 			// so an agent that lost the first response can continue.
-			resp = &ownsandv1.EnrollResponse{DeviceId: deviceID, OrganizationId: orgID}
+			resp = &ownsandv1.EnrollResponse{DeviceId: locked.device, OrganizationId: orgID}
 			return nil
 		}
-		deviceID = ""
+		var deviceID string
 		if expected != "" {
 			deviceID, err = recoverEnrollment(ctx, tx, orgID, m.GetPublicKey())
 			if err != nil {
@@ -221,7 +201,7 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 			}
 			// Recovery can wait behind another transaction.
 			now = h.now()
-			if !now.Before(expires) {
+			if !now.Before(locked.expires) {
 				return errEnrollmentInvalid()
 			}
 		}
@@ -245,7 +225,7 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 			}
 		}
 		if _, err := tx.Exec(ctx, "UPDATE enrollment_tokens SET use_time = $2, device_id = $3, device_public_key = $4 WHERE enrollment_token_id = $1",
-			tokenID, now, deviceID, m.GetPublicKey()); err != nil {
+			locked.identity.id, now, deviceID, m.GetPublicKey()); err != nil {
 			return err
 		}
 		if created {
@@ -261,11 +241,75 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 		return nil
 	})
 	if err != nil {
-		h.Logger.InfoContext(ctx, "agent_enroll", slog.String("result", connectcode.Name(err)))
-		return nil, h.internal(ctx, "enroll", err)
+		return nil, h.enrollmentFailure(ctx, err)
 	}
 	h.Logger.InfoContext(ctx, "agent_enroll", slog.String("result", "ok"), slog.String("device_id", resp.GetDeviceId()), slog.String("organization_id", resp.GetOrganizationId()))
 	return connect.NewResponse(resp), nil
+}
+
+type enrollmentTokenIdentity struct {
+	id, org, creator, member string
+}
+
+type enrollmentTokenState struct {
+	identity enrollmentTokenIdentity
+	expires  time.Time
+	device   string
+	retry    bool
+}
+
+func (h AgentHandler) readEnrollmentToken(ctx context.Context, q db.Querier, hash []byte, expected string, publicKey []byte, lock bool) (enrollmentTokenState, error) {
+	query := `SELECT enrollment_token_id::text, organization_id::text, secret_sha256, expire_time, expire_time_ns_remainder, use_time, revoke_time,
+		COALESCE(device_id::text,''), device_public_key, created_by_id, COALESCE(membership_id::text,'') FROM enrollment_tokens WHERE secret_sha256=$1`
+	if lock {
+		query += " FOR UPDATE"
+	}
+	var token enrollmentTokenState
+	var stored, usedKey []byte
+	var expiresRemainder int16
+	var used, revoked *time.Time
+	err := q.QueryRow(ctx, query, hash).Scan(&token.identity.id, &token.identity.org, &stored, &token.expires, &expiresRemainder,
+		&used, &revoked, &token.device, &usedKey, &token.identity.creator, &token.identity.member)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return token, errEnrollmentInvalid()
+	}
+	if err != nil {
+		return token, err
+	}
+	token.expires = token.expires.Add(time.Duration(expiresRemainder))
+	if !auth.HashEqual(stored, hash) || revoked != nil || !h.now().Before(token.expires) || (expected != "" && expected != token.identity.org) {
+		return token, errEnrollmentInvalid()
+	}
+	// Browser approval binds the unused token to the requesting device.
+	if used == nil && len(usedKey) != 0 && (!auth.HashEqual(usedKey, publicKey) || expected == "") {
+		return token, errEnrollmentInvalid()
+	}
+	setRPCOrganization(ctx, token.identity.org)
+	// A used token can only retrieve its recorded device with the same public key.
+	token.retry = used != nil && token.device != "" && auth.HashEqual(usedKey, publicKey)
+	if used != nil && !token.retry {
+		return token, errEnrollmentInvalid()
+	}
+	return token, nil
+}
+
+func (h AgentHandler) checkEnrollmentGrant(ctx context.Context, token enrollmentTokenIdentity) error {
+	if h.Directory == nil {
+		return errUnavailable("organization directory unavailable")
+	}
+	grant, err := h.Directory.Check(ctx, token.creator, token.org)
+	if err != nil && !errors.Is(err, productaccess.ErrDenied) {
+		return errUnavailable("organization directory unavailable")
+	}
+	if err != nil || grant.MembershipID != token.member || !authz.RoleAllowed(sharedRole(grant), authz.ActionManageDevices) {
+		return errEnrollmentInvalid()
+	}
+	return nil
+}
+
+func (h AgentHandler) enrollmentFailure(ctx context.Context, err error) error {
+	h.Logger.InfoContext(ctx, "agent_enroll", slog.String("result", connectcode.Name(err)))
+	return h.internal(ctx, "enroll", err)
 }
 
 // recoverEnrollment runs only after authorization with a fresh, scoped

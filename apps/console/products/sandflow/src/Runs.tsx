@@ -916,12 +916,11 @@ function Output({ json, id }: { json: string; id?: string }) {
   ) {
     return <pre id={id}>{value.text}</pre>;
   }
-  // Print the stored text, not a re-serialized value. A JavaScript number
+  // Print the stored JSON, not a re-serialized value. A JavaScript number
   // rounds an integer above 2^53, which would hide the identifier that the
-  // service stored.
-  return (
-    <pre id={id}>{typeof value === "string" ? value : formatJson(json)}</pre>
-  );
+  // service stored, and a JSON string keeps its quotes, so it stays distinct
+  // from null, booleans and numbers.
+  return <pre id={id}>{formatJson(json)}</pre>;
 }
 
 // Indents valid JSON text like JSON.stringify(value, null, 2) while it copies

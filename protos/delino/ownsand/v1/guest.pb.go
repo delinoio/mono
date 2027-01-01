@@ -24,6 +24,168 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type FreezeRootFilesystemRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The device agent increments the generation for each freeze in this boot.
+	Generation    uint64 `protobuf:"varint,1,opt,name=generation,proto3" json:"generation,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FreezeRootFilesystemRequest) Reset() {
+	*x = FreezeRootFilesystemRequest{}
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FreezeRootFilesystemRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FreezeRootFilesystemRequest) ProtoMessage() {}
+
+func (x *FreezeRootFilesystemRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FreezeRootFilesystemRequest.ProtoReflect.Descriptor instead.
+func (*FreezeRootFilesystemRequest) Descriptor() ([]byte, []int) {
+	return file_delino_ownsand_v1_guest_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *FreezeRootFilesystemRequest) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+type FreezeRootFilesystemResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FreezeRootFilesystemResponse) Reset() {
+	*x = FreezeRootFilesystemResponse{}
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FreezeRootFilesystemResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FreezeRootFilesystemResponse) ProtoMessage() {}
+
+func (x *FreezeRootFilesystemResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FreezeRootFilesystemResponse.ProtoReflect.Descriptor instead.
+func (*FreezeRootFilesystemResponse) Descriptor() ([]byte, []int) {
+	return file_delino_ownsand_v1_guest_proto_rawDescGZIP(), []int{1}
+}
+
+type ThawRootFilesystemRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The generation to release, even if its freeze has not arrived yet.
+	Generation    uint64 `protobuf:"varint,1,opt,name=generation,proto3" json:"generation,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ThawRootFilesystemRequest) Reset() {
+	*x = ThawRootFilesystemRequest{}
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ThawRootFilesystemRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ThawRootFilesystemRequest) ProtoMessage() {}
+
+func (x *ThawRootFilesystemRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ThawRootFilesystemRequest.ProtoReflect.Descriptor instead.
+func (*ThawRootFilesystemRequest) Descriptor() ([]byte, []int) {
+	return file_delino_ownsand_v1_guest_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *ThawRootFilesystemRequest) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+type ThawRootFilesystemResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ThawRootFilesystemResponse) Reset() {
+	*x = ThawRootFilesystemResponse{}
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ThawRootFilesystemResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ThawRootFilesystemResponse) ProtoMessage() {}
+
+func (x *ThawRootFilesystemResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ThawRootFilesystemResponse.ProtoReflect.Descriptor instead.
+func (*ThawRootFilesystemResponse) Descriptor() ([]byte, []int) {
+	return file_delino_ownsand_v1_guest_proto_rawDescGZIP(), []int{3}
+}
+
 type CheckReadyRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -32,7 +194,7 @@ type CheckReadyRequest struct {
 
 func (x *CheckReadyRequest) Reset() {
 	*x = CheckReadyRequest{}
-	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[0]
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -44,7 +206,7 @@ func (x *CheckReadyRequest) String() string {
 func (*CheckReadyRequest) ProtoMessage() {}
 
 func (x *CheckReadyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[0]
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -57,7 +219,7 @@ func (x *CheckReadyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckReadyRequest.ProtoReflect.Descriptor instead.
 func (*CheckReadyRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_guest_proto_rawDescGZIP(), []int{0}
+	return file_delino_ownsand_v1_guest_proto_rawDescGZIP(), []int{4}
 }
 
 type CheckReadyResponse struct {
@@ -70,7 +232,7 @@ type CheckReadyResponse struct {
 
 func (x *CheckReadyResponse) Reset() {
 	*x = CheckReadyResponse{}
-	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[1]
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -82,7 +244,7 @@ func (x *CheckReadyResponse) String() string {
 func (*CheckReadyResponse) ProtoMessage() {}
 
 func (x *CheckReadyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[1]
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -95,7 +257,7 @@ func (x *CheckReadyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckReadyResponse.ProtoReflect.Descriptor instead.
 func (*CheckReadyResponse) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_guest_proto_rawDescGZIP(), []int{1}
+	return file_delino_ownsand_v1_guest_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CheckReadyResponse) GetGuestOs() GuestOs {
@@ -121,7 +283,7 @@ type SetClockRequest struct {
 
 func (x *SetClockRequest) Reset() {
 	*x = SetClockRequest{}
-	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[2]
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -133,7 +295,7 @@ func (x *SetClockRequest) String() string {
 func (*SetClockRequest) ProtoMessage() {}
 
 func (x *SetClockRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[2]
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -146,7 +308,7 @@ func (x *SetClockRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetClockRequest.ProtoReflect.Descriptor instead.
 func (*SetClockRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_guest_proto_rawDescGZIP(), []int{2}
+	return file_delino_ownsand_v1_guest_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *SetClockRequest) GetNow() *timestamppb.Timestamp {
@@ -164,7 +326,7 @@ type SetClockResponse struct {
 
 func (x *SetClockResponse) Reset() {
 	*x = SetClockResponse{}
-	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[3]
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -176,7 +338,7 @@ func (x *SetClockResponse) String() string {
 func (*SetClockResponse) ProtoMessage() {}
 
 func (x *SetClockResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[3]
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -189,7 +351,7 @@ func (x *SetClockResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetClockResponse.ProtoReflect.Descriptor instead.
 func (*SetClockResponse) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_guest_proto_rawDescGZIP(), []int{3}
+	return file_delino_ownsand_v1_guest_proto_rawDescGZIP(), []int{7}
 }
 
 type ServeRequest struct {
@@ -201,7 +363,7 @@ type ServeRequest struct {
 
 func (x *ServeRequest) Reset() {
 	*x = ServeRequest{}
-	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[4]
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -213,7 +375,7 @@ func (x *ServeRequest) String() string {
 func (*ServeRequest) ProtoMessage() {}
 
 func (x *ServeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[4]
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -226,7 +388,7 @@ func (x *ServeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServeRequest.ProtoReflect.Descriptor instead.
 func (*ServeRequest) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_guest_proto_rawDescGZIP(), []int{4}
+	return file_delino_ownsand_v1_guest_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ServeRequest) GetFrame() *DataFrame {
@@ -245,7 +407,7 @@ type ServeResponse struct {
 
 func (x *ServeResponse) Reset() {
 	*x = ServeResponse{}
-	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[5]
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -257,7 +419,7 @@ func (x *ServeResponse) String() string {
 func (*ServeResponse) ProtoMessage() {}
 
 func (x *ServeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[5]
+	mi := &file_delino_ownsand_v1_guest_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -270,7 +432,7 @@ func (x *ServeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServeResponse.ProtoReflect.Descriptor instead.
 func (*ServeResponse) Descriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_guest_proto_rawDescGZIP(), []int{5}
+	return file_delino_ownsand_v1_guest_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ServeResponse) GetFrame() *DataFrame {
@@ -284,7 +446,17 @@ var File_delino_ownsand_v1_guest_proto protoreflect.FileDescriptor
 
 const file_delino_ownsand_v1_guest_proto_rawDesc = "" +
 	"\n" +
-	"\x1ddelino/ownsand/v1/guest.proto\x12\x11delino.ownsand.v1\x1a\x1edelino/ownsand/v1/common.proto\x1a\"delino/ownsand/v1/data_frame.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x13\n" +
+	"\x1ddelino/ownsand/v1/guest.proto\x12\x11delino.ownsand.v1\x1a\x1edelino/ownsand/v1/common.proto\x1a\"delino/ownsand/v1/data_frame.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"=\n" +
+	"\x1bFreezeRootFilesystemRequest\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x01 \x01(\x04R\n" +
+	"generation\"\x1e\n" +
+	"\x1cFreezeRootFilesystemResponse\";\n" +
+	"\x19ThawRootFilesystemRequest\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x01 \x01(\x04R\n" +
+	"generation\"\x1c\n" +
+	"\x1aThawRootFilesystemResponse\"\x13\n" +
 	"\x11CheckReadyRequest\"r\n" +
 	"\x12CheckReadyResponse\x125\n" +
 	"\bguest_os\x18\x01 \x01(\x0e2\x1a.delino.ownsand.v1.GuestOsR\aguestOs\x12%\n" +
@@ -300,7 +472,10 @@ const file_delino_ownsand_v1_guest_proto_rawDesc = "" +
 	"\n" +
 	"CheckReady\x12$.delino.ownsand.v1.CheckReadyRequest\x1a%.delino.ownsand.v1.CheckReadyResponse\x12S\n" +
 	"\bSetClock\x12\".delino.ownsand.v1.SetClockRequest\x1a#.delino.ownsand.v1.SetClockResponse\x12N\n" +
-	"\x05Serve\x12\x1f.delino.ownsand.v1.ServeRequest\x1a .delino.ownsand.v1.ServeResponse(\x010\x01B=Z;github.com/delinoio/mono/protos/delino/ownsand/v1;ownsandv1b\x06proto3"
+	"\x05Serve\x12\x1f.delino.ownsand.v1.ServeRequest\x1a .delino.ownsand.v1.ServeResponse(\x010\x012\xfe\x01\n" +
+	"\x10GuestDiskService\x12w\n" +
+	"\x14FreezeRootFilesystem\x12..delino.ownsand.v1.FreezeRootFilesystemRequest\x1a/.delino.ownsand.v1.FreezeRootFilesystemResponse\x12q\n" +
+	"\x12ThawRootFilesystem\x12,.delino.ownsand.v1.ThawRootFilesystemRequest\x1a-.delino.ownsand.v1.ThawRootFilesystemResponseB=Z;github.com/delinoio/mono/protos/delino/ownsand/v1;ownsandv1b\x06proto3"
 
 var (
 	file_delino_ownsand_v1_guest_proto_rawDescOnce sync.Once
@@ -314,34 +489,42 @@ func file_delino_ownsand_v1_guest_proto_rawDescGZIP() []byte {
 	return file_delino_ownsand_v1_guest_proto_rawDescData
 }
 
-var file_delino_ownsand_v1_guest_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_delino_ownsand_v1_guest_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_delino_ownsand_v1_guest_proto_goTypes = []any{
-	(*CheckReadyRequest)(nil),     // 0: delino.ownsand.v1.CheckReadyRequest
-	(*CheckReadyResponse)(nil),    // 1: delino.ownsand.v1.CheckReadyResponse
-	(*SetClockRequest)(nil),       // 2: delino.ownsand.v1.SetClockRequest
-	(*SetClockResponse)(nil),      // 3: delino.ownsand.v1.SetClockResponse
-	(*ServeRequest)(nil),          // 4: delino.ownsand.v1.ServeRequest
-	(*ServeResponse)(nil),         // 5: delino.ownsand.v1.ServeResponse
-	(GuestOs)(0),                  // 6: delino.ownsand.v1.GuestOs
-	(*timestamppb.Timestamp)(nil), // 7: google.protobuf.Timestamp
-	(*DataFrame)(nil),             // 8: delino.ownsand.v1.DataFrame
+	(*FreezeRootFilesystemRequest)(nil),  // 0: delino.ownsand.v1.FreezeRootFilesystemRequest
+	(*FreezeRootFilesystemResponse)(nil), // 1: delino.ownsand.v1.FreezeRootFilesystemResponse
+	(*ThawRootFilesystemRequest)(nil),    // 2: delino.ownsand.v1.ThawRootFilesystemRequest
+	(*ThawRootFilesystemResponse)(nil),   // 3: delino.ownsand.v1.ThawRootFilesystemResponse
+	(*CheckReadyRequest)(nil),            // 4: delino.ownsand.v1.CheckReadyRequest
+	(*CheckReadyResponse)(nil),           // 5: delino.ownsand.v1.CheckReadyResponse
+	(*SetClockRequest)(nil),              // 6: delino.ownsand.v1.SetClockRequest
+	(*SetClockResponse)(nil),             // 7: delino.ownsand.v1.SetClockResponse
+	(*ServeRequest)(nil),                 // 8: delino.ownsand.v1.ServeRequest
+	(*ServeResponse)(nil),                // 9: delino.ownsand.v1.ServeResponse
+	(GuestOs)(0),                         // 10: delino.ownsand.v1.GuestOs
+	(*timestamppb.Timestamp)(nil),        // 11: google.protobuf.Timestamp
+	(*DataFrame)(nil),                    // 12: delino.ownsand.v1.DataFrame
 }
 var file_delino_ownsand_v1_guest_proto_depIdxs = []int32{
-	6, // 0: delino.ownsand.v1.CheckReadyResponse.guest_os:type_name -> delino.ownsand.v1.GuestOs
-	7, // 1: delino.ownsand.v1.SetClockRequest.now:type_name -> google.protobuf.Timestamp
-	8, // 2: delino.ownsand.v1.ServeRequest.frame:type_name -> delino.ownsand.v1.DataFrame
-	8, // 3: delino.ownsand.v1.ServeResponse.frame:type_name -> delino.ownsand.v1.DataFrame
-	0, // 4: delino.ownsand.v1.GuestService.CheckReady:input_type -> delino.ownsand.v1.CheckReadyRequest
-	2, // 5: delino.ownsand.v1.GuestService.SetClock:input_type -> delino.ownsand.v1.SetClockRequest
-	4, // 6: delino.ownsand.v1.GuestService.Serve:input_type -> delino.ownsand.v1.ServeRequest
-	1, // 7: delino.ownsand.v1.GuestService.CheckReady:output_type -> delino.ownsand.v1.CheckReadyResponse
-	3, // 8: delino.ownsand.v1.GuestService.SetClock:output_type -> delino.ownsand.v1.SetClockResponse
-	5, // 9: delino.ownsand.v1.GuestService.Serve:output_type -> delino.ownsand.v1.ServeResponse
-	7, // [7:10] is the sub-list for method output_type
-	4, // [4:7] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	10, // 0: delino.ownsand.v1.CheckReadyResponse.guest_os:type_name -> delino.ownsand.v1.GuestOs
+	11, // 1: delino.ownsand.v1.SetClockRequest.now:type_name -> google.protobuf.Timestamp
+	12, // 2: delino.ownsand.v1.ServeRequest.frame:type_name -> delino.ownsand.v1.DataFrame
+	12, // 3: delino.ownsand.v1.ServeResponse.frame:type_name -> delino.ownsand.v1.DataFrame
+	4,  // 4: delino.ownsand.v1.GuestService.CheckReady:input_type -> delino.ownsand.v1.CheckReadyRequest
+	6,  // 5: delino.ownsand.v1.GuestService.SetClock:input_type -> delino.ownsand.v1.SetClockRequest
+	8,  // 6: delino.ownsand.v1.GuestService.Serve:input_type -> delino.ownsand.v1.ServeRequest
+	0,  // 7: delino.ownsand.v1.GuestDiskService.FreezeRootFilesystem:input_type -> delino.ownsand.v1.FreezeRootFilesystemRequest
+	2,  // 8: delino.ownsand.v1.GuestDiskService.ThawRootFilesystem:input_type -> delino.ownsand.v1.ThawRootFilesystemRequest
+	5,  // 9: delino.ownsand.v1.GuestService.CheckReady:output_type -> delino.ownsand.v1.CheckReadyResponse
+	7,  // 10: delino.ownsand.v1.GuestService.SetClock:output_type -> delino.ownsand.v1.SetClockResponse
+	9,  // 11: delino.ownsand.v1.GuestService.Serve:output_type -> delino.ownsand.v1.ServeResponse
+	1,  // 12: delino.ownsand.v1.GuestDiskService.FreezeRootFilesystem:output_type -> delino.ownsand.v1.FreezeRootFilesystemResponse
+	3,  // 13: delino.ownsand.v1.GuestDiskService.ThawRootFilesystem:output_type -> delino.ownsand.v1.ThawRootFilesystemResponse
+	9,  // [9:14] is the sub-list for method output_type
+	4,  // [4:9] is the sub-list for method input_type
+	4,  // [4:4] is the sub-list for extension type_name
+	4,  // [4:4] is the sub-list for extension extendee
+	0,  // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_delino_ownsand_v1_guest_proto_init() }
@@ -357,9 +540,9 @@ func file_delino_ownsand_v1_guest_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_ownsand_v1_guest_proto_rawDesc), len(file_delino_ownsand_v1_guest_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   10,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_delino_ownsand_v1_guest_proto_goTypes,
 		DependencyIndexes: file_delino_ownsand_v1_guest_proto_depIdxs,
