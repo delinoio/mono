@@ -558,25 +558,27 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
       // reads that started before the removal could still cache the removed
       // device, its ended sandboxes and its deleted local snapshots and
       // templates. Cancel those uncached reads of the submitted organization
-      // first. Cached lists keep their pages.
-      void Promise.all([
-        cancelUncachedDeviceList(
-          queryClient,
-          transport,
-          submittedOrganizationId,
-        ),
-        cancelUncachedSandboxLists(
-          queryClient,
-          transport,
-          submittedOrganizationId,
-        ),
-        cancelUncachedSnapshotLists(
-          queryClient,
-          transport,
-          submittedOrganizationId,
-          ALL_SNAPSHOT_LISTS,
-        ),
-      ]).then(refresh);
+      // first. Cancelling marks each matching query idle before its promise
+      // settles, so start the refresh in the same tick: the active device
+      // detail read must start before the confirmation navigates away and
+      // unmounts it. Cached lists keep their pages.
+      void cancelUncachedDeviceList(
+        queryClient,
+        transport,
+        submittedOrganizationId,
+      );
+      void cancelUncachedSandboxLists(
+        queryClient,
+        transport,
+        submittedOrganizationId,
+      );
+      void cancelUncachedSnapshotLists(
+        queryClient,
+        transport,
+        submittedOrganizationId,
+        ALL_SNAPSHOT_LISTS,
+      );
+      refresh();
     },
   });
   // The fields the user has edited and not saved yet. A field that is absent
