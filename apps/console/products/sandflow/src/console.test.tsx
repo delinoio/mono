@@ -4566,6 +4566,70 @@ test("discarding a rejected memory draft clears its error and restores the saved
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
 
+test("brings a rejected memory save into view and keeps focus on its error while the editor is scrolled", async () => {
+  const memories = Array.from({ length: 20 }, (_, index) => ({
+    revision: 20 - index,
+    markdown: index === 0 ? "Current notes" : `Revision ${20 - index}`,
+  }));
+  let finish: (() => void) | undefined;
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: () => ({ memories }),
+    saveMemory: async () => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      throw new ConnectError("invalid memory document", Code.InvalidArgument);
+    },
+  });
+  await screen.findByDisplayValue("Current notes");
+  expect(
+    screen.getAllByText(/^(Current notes|Revision \d+)$/, { selector: "pre" }),
+  ).toHaveLength(20);
+  enter("Markdown", "Draft to reject");
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  const scrolled: { target: Element; options?: ScrollIntoViewOptions }[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (
+    options?: ScrollIntoViewOptions,
+  ) {
+    scrolled.push({ target: this, options });
+  };
+  const previousBodyTabIndex = document.body.getAttribute("tabindex");
+  document.body.tabIndex = -1;
+  try {
+    save.focus();
+    fireEvent.click(save);
+    await waitFor(() => expect(finish).toBeDefined());
+    await waitFor(() => expect(save.disabled).toBe(true));
+    // Model the browser leaving disabled Save and dropping focus to the body.
+    document.body.focus();
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => finish?.());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("invalid memory document");
+    const errorArea = alert.closest("div[tabindex='-1']");
+    expect(errorArea).not.toBeNull();
+    expect(document.activeElement).toBe(errorArea);
+    expect(scrolled).toContainEqual({
+      target: errorArea,
+      options: { block: "nearest" },
+    });
+    expect(
+      (screen.getByLabelText("Markdown") as HTMLTextAreaElement).value,
+    ).toBe("Draft to reject");
+    expect(save.disabled).toBe(false);
+  } finally {
+    Element.prototype.scrollIntoView = original;
+    if (previousBodyTabIndex === null)
+      document.body.removeAttribute("tabindex");
+    else document.body.setAttribute("tabindex", previousBodyTabIndex);
+  }
+});
+
 test("discarding a conflicting memory draft shows the newer revision and saves against it", async () => {
   let head = { revision: 1, markdown: "revision A" };
   const revisions: number[] = [];
@@ -5212,6 +5276,80 @@ test("shows every field of a step result instead of only its compact shape", asy
   const extraAgent = screen.getByText(/"score": "A\+"/);
   expect(extraAgent.textContent).toContain('"sessionId": "s2"');
   expect(extraAgent.textContent).toContain('"text": "reviewed"');
+});
+
+test("retains a failed attempt output when the final result repeats it", async () => {
+  const output = '{"exitCode":0,"stdout":"built","stderr":""}';
+  const partial = '{"exitCode":0,"stdout":"partial","stderr":""}';
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.SUCCEEDED,
+        steps: [
+          {
+            stepId: "same",
+            kind: Kind.COMMAND,
+            name: "Same output",
+            status: Status.SUCCEEDED,
+            attempts: [
+              { attemptId: "timeout", error: "timed out", outputJson: output },
+              { attemptId: "manual", manual: true, outputJson: output },
+            ],
+            resultJson: output,
+          },
+          {
+            stepId: "different",
+            kind: Kind.COMMAND,
+            name: "Different output",
+            status: Status.SUCCEEDED,
+            attempts: [
+              {
+                attemptId: "timeout",
+                error: "timed out",
+                outputJson: partial,
+              },
+              { attemptId: "manual", manual: true, outputJson: output },
+            ],
+            resultJson: output,
+          },
+          {
+            stepId: "missing",
+            kind: Kind.COMMAND,
+            name: "Missing output",
+            status: Status.SUCCEEDED,
+            attempts: [
+              { attemptId: "timeout", error: "timed out" },
+              { attemptId: "manual", manual: true, outputJson: output },
+            ],
+            resultJson: output,
+          },
+        ],
+      },
+    }),
+  });
+  const cases = [
+    { name: /^1 Same output Command Succeeded$/, attempt: "built" },
+    { name: /^2 Different output Command Succeeded$/, attempt: "partial" },
+    { name: /^3 Missing output Command Succeeded$/, attempt: null },
+  ] as const;
+  for (const item of cases) {
+    const article = await screen.findByRole("article", { name: item.name });
+    fireEvent.click(article.querySelector("summary")!);
+    expect(article.querySelector("details")?.open).toBe(true);
+    const attempts = article.querySelectorAll(".attempt");
+    expect(attempts).toHaveLength(2);
+    const attemptOutput = attempts[0].querySelector("pre");
+    if (item.attempt === null) {
+      expect(attemptOutput).toBeNull();
+    } else {
+      expect(attemptOutput?.textContent).toContain(item.attempt);
+    }
+    expect(attempts[1].querySelector("pre")).toBeNull();
+    const results = article.querySelectorAll(".stack > pre");
+    expect(results).toHaveLength(1);
+    expect(results[0].textContent).toContain("built");
+  }
 });
 
 test("shows JSON strings differently from other scalar results", async () => {

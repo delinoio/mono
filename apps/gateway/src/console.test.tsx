@@ -1895,6 +1895,38 @@ test("moving a route keeps focus on the moved route", async () => {
   expect(document.activeElement).toBe(dialog.getAllByLabelText("Route to")[1]);
 });
 
+test("adding a fallback route moves focus into the new route", async () => {
+  const { dialog } = await openAliasDialog("Edit", {
+    ...storedAlias,
+    Rules: [],
+    Routes: ["first", "second", "third"].map((Model) => ({
+      Provider: "local",
+      Key: "",
+      Model,
+      Context: 8192,
+      Priority: 0,
+    })),
+  });
+  const add = dialog.getByRole("button", { name: "+ Add fallback route" });
+  add.focus();
+  expect(document.activeElement).toBe(add);
+  fireEvent.click(add);
+
+  const routes = dialog.getAllByRole("group");
+  expect(routes).toHaveLength(4);
+  const routeTo = within(routes[3]).getByLabelText("Route to");
+  expect(document.activeElement).toBe(routeTo);
+  // The new route precedes the Add button and the dialog footer in tab order,
+  // so Tab from the new route reaches the new form before Cancel.
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  for (const following of [add, cancel]) {
+    expect(
+      routeTo.compareDocumentPosition(following) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+  }
+});
+
 test("moving the third alias route up twice moves it to the first position", async () => {
   const { dialog } = await openAliasDialog("Edit", {
     ...storedAlias,

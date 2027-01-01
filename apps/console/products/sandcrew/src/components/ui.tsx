@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
+import { type FetchStatus } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { DetailItem } from "delino-ui/detail-list";
@@ -31,6 +32,7 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -225,9 +227,19 @@ interface BoundaryQuery<T> {
   error: unknown;
   isPending: boolean;
   isFetching: boolean;
+  /** `paused` marks a refresh that waits for the network to return. */
+  fetchStatus: FetchStatus;
   isFetchNextPageError?: boolean;
   refetch: () => unknown;
   retryNextPage?: () => void;
+}
+
+/**
+ * A refresh is in flight or paused offline. A paused refresh reports
+ * `isFetching: false`, but a continuation request would only join it.
+ */
+function isRefreshing(query: Pick<BoundaryQuery<unknown>, "fetchStatus">) {
+  return query.fetchStatus !== "idle";
 }
 
 export function showsFullError(query: BoundaryQuery<unknown>): boolean {
@@ -348,6 +360,46 @@ export function QueryBoundary<T>({
   );
 }
 
+const TABBABLE_SELECTOR = [
+  "a[href]",
+  "button",
+  "input:not([type='hidden'])",
+  "select",
+  "textarea",
+  "summary",
+  "[tabindex]",
+].join(",");
+
+/** Elements in `root` that a Tab press can reach, in DOM order. */
+function tabbableElements(root: ParentNode): HTMLElement[] {
+  return Array.from(
+    root.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR),
+  ).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.hasAttribute("disabled") &&
+      !element.closest("[hidden], [inert], [aria-hidden='true']"),
+  );
+}
+
+function loadedPageCount(data: unknown): number {
+  if (typeof data !== "object" || data === null || !("pages" in data)) {
+    return 0;
+  }
+  return Array.isArray(data.pages) ? data.pages.length : 0;
+}
+
+interface PendingPageLoad {
+  /** Number of loaded pages when the request started. */
+  pages: number;
+  /** List content before the pagination controls. */
+  list: HTMLElement | null;
+  /** Last control of that content before the request started. */
+  anchor: HTMLElement | null;
+  /** Whether focus was inside the pagination controls when the request started. */
+  focusOwned: boolean;
+}
+
 /** Retries the continuation separately from a refresh of the loaded pages. */
 export function ListPagination({
   query,
@@ -359,20 +411,106 @@ export function ListPagination({
   };
 }) {
   const { t } = useI18n();
-  if (!query.hasNextPage || showsFullError(query)) return null;
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const pendingLoad = useRef<PendingPageLoad | null>(null);
 
-  const loadMore = () => void query.fetchNextPage({ cancelRefetch: false });
-  if (query.isFetchNextPageError && !query.isFetching) {
-    return <ErrorNotice error={query.error} onRetry={loadMore} />;
+  useLayoutEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      const pending = pendingLoad.current;
+      if (pending === null) return;
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      const wrapper = wrapperRef.current;
+      if (wrapper?.contains(target)) {
+        pending.focusOwned = true;
+      } else if (
+        target !== document.body &&
+        target !== document.documentElement
+      ) {
+        pending.focusOwned = false;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, []);
+
+  useLayoutEffect(() => {
+    const pending = pendingLoad.current;
+    if (pending === null || isRefreshing(query)) return;
+    const wrapper = wrapperRef.current;
+    const active = document.activeElement;
+    const activeInside =
+      wrapper !== null &&
+      active !== null &&
+      active.isConnected &&
+      wrapper.contains(active);
+    const activeOutside =
+      active !== null &&
+      active.isConnected &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      !activeInside;
+    const ownsFocus = !activeOutside && (pending.focusOwned || activeInside);
+    if (query.isFetchNextPageError) {
+      pendingLoad.current = null;
+      if (!ownsFocus) return;
+      const retry = wrapper ? tabbableElements(wrapper)[0] : undefined;
+      retry?.focus({ preventScroll: true });
+      return;
+    }
+    if (loadedPageCount(query.data) <= pending.pages) return;
+    pendingLoad.current = null;
+    if (!ownsFocus) return;
+    const anchor = pending.anchor;
+    if (anchor?.isConnected && anchor.tabIndex >= 0) {
+      anchor.focus({ preventScroll: true });
+      return;
+    }
+    if (pending.list?.isConnected) {
+      tabbableElements(pending.list)[0]?.focus({ preventScroll: true });
+    }
+  }, [query.data, query.fetchStatus, query.isFetchNextPageError]);
+
+  if (showsFullError(query)) return null;
+
+  const busy = isRefreshing(query);
+  if (!query.hasNextPage) return null;
+
+  const loadMore = () => {
+    if (isRefreshing(query)) return;
+    const wrapper = wrapperRef.current;
+    const sibling = wrapper?.previousElementSibling;
+    const list = sibling instanceof HTMLElement ? sibling : null;
+    const focusable = list ? tabbableElements(list) : [];
+    const active = document.activeElement;
+    const focusOwned =
+      wrapper !== null && active !== null && wrapper.contains(active);
+    pendingLoad.current = {
+      pages: loadedPageCount(query.data),
+      list,
+      anchor: focusable[focusable.length - 1] ?? null,
+      focusOwned,
+    };
+    void query.fetchNextPage({ cancelRefetch: false });
+  };
+  if (query.isFetchNextPageError && !busy) {
+    return (
+      <div ref={wrapperRef}>
+        <ErrorNotice error={query.error} onRetry={loadMore} />
+      </div>
+    );
   }
   return (
-    <Button
-      variant={ButtonVariant.Secondary}
-      disabled={query.isFetching}
-      onClick={loadMore}
-    >
-      {t("common.showMore")}
-    </Button>
+    <div ref={wrapperRef}>
+      <Button
+        variant={ButtonVariant.Secondary}
+        disabled={busy}
+        focusableWhenDisabled={pendingLoad.current !== null}
+        onClick={loadMore}
+      >
+        {t("common.showMore")}
+      </Button>
+    </div>
   );
 }
 
