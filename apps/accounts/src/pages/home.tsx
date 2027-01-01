@@ -6,6 +6,7 @@ import {
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize } from "delino-ui/button";
 import { useState } from "react";
+import { sharedNameAccountIds } from "../account-names.ts";
 import { useAuth } from "../auth.tsx";
 import { Page } from "../components/shell.tsx";
 import {
@@ -94,6 +95,7 @@ function BillingAccountsPreview({ onCreate }: { onCreate: () => void }) {
   );
   const { lang, t } = useI18n();
   const visible = accounts.items.slice(0, HOME_ACCOUNT_PREVIEW_LIMIT);
+  const sharedNameIds = sharedNameAccountIds(accounts.items);
   return (
     <section className="section" aria-labelledby="home-billing-title">
       <div className="section-header">
@@ -139,6 +141,13 @@ function BillingAccountsPreview({ onCreate }: { onCreate: () => void }) {
                         <span className="muted">
                           {t("billingAccounts.created", {
                             date: formatDate(account.createTime, lang),
+                          })}
+                        </span>
+                      ) : null}
+                      {sharedNameIds.has(account.billingAccountId) ? (
+                        <span className="muted account-id">
+                          {t("billingAccounts.accountId", {
+                            id: account.billingAccountId,
                           })}
                         </span>
                       ) : null}

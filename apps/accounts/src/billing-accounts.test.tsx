@@ -580,6 +580,43 @@ describe("overview", () => {
 });
 
 describe("same-named billing accounts", () => {
+  test("distinguishes same-named accounts in the Home preview and Billing accounts list", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 2);
+    const twins = [...api.accounts.values()].filter(
+      (account) => account.id !== ACCOUNT_ID,
+    );
+    const createdAt = Date.UTC(2026, 11, 28, 12);
+    twins.forEach((account, index) => {
+      account.name = "Atlas Team";
+      account.createTime = timestampFromDate(
+        new Date(createdAt + index * 1000),
+      );
+    });
+    renderApp("/", { api });
+
+    async function expectDistinguishableLinks(listName: string) {
+      const rows = within(await screen.findByRole("list", { name: listName }));
+      expect(rows.getAllByRole("link", { name: /Atlas Team/ })).toHaveLength(2);
+      for (const { id } of twins) {
+        const link = rows.getByRole("link", {
+          name: new RegExp(`Atlas Team.*Account ID: ${id}`),
+        });
+        expect(within(link).getByText(`Account ID: ${id}`)).toBeTruthy();
+        expect(link.getAttribute("href")).toBe(`/billing/${id}`);
+      }
+      const unique = rows.getByRole("link", { name: /Acme Robotics/ });
+      expect(within(unique).queryByText(/Account ID:/)).toBeNull();
+    }
+
+    await expectDistinguishableLinks("Your billing accounts");
+    const preview = within(
+      screen.getByRole("region", { name: "Your billing accounts" }),
+    );
+    await click(preview.getByRole("link", { name: "Manage billing" }));
+    await expectDistinguishableLinks("Billing accounts");
+  });
+
   test("shows the ID of each in the list, also while a search hides one", async () => {
     const api = createFakeApi();
     addBillingAccounts(api, 2);
