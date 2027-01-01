@@ -32,7 +32,14 @@ import {
   useIsMutating,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import {
   DateTime,
@@ -529,6 +536,78 @@ function focusIfAvailable(element: HTMLElement | null) {
   element.scrollIntoView({ block: "nearest" });
   return true;
 }
+
+function holdsFocus(element: Element | null) {
+  return (
+    element !== null &&
+    element !== document.body &&
+    element !== document.documentElement &&
+    element.isConnected
+  );
+}
+
+interface FocusedStepControl {
+  control: HTMLElement;
+  stepId: string;
+}
+
+// A background poll can remove a focused step control, for example the event
+// input when another client delivers the event and the step closes. The
+// browser then leaves focus on the page body. When no other element takes
+// focus in that commit, focus the surviving step summary.
+function useRemovedStepControlFocus(
+  timeline: { current: HTMLElement | null },
+  summaries: { current: Map<string, HTMLElement> },
+) {
+  const focused = useRef<FocusedStepControl | null>(null);
+  useLayoutEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      const section = timeline.current;
+      if (!(target instanceof HTMLElement) || !section?.contains(target)) {
+        focused.current = null;
+        return;
+      }
+      const article = target.closest<HTMLElement>("article.step[data-step-id]");
+      const stepId = article?.dataset.stepId;
+      focused.current = article && stepId ? { control: target, stepId } : null;
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      focused.current = null;
+    };
+  }, [timeline]);
+  useLayoutEffect(() => {
+    const current = focused.current;
+    if (current === null) return;
+    const active = document.activeElement;
+    if (current.control.isConnected) {
+      if (active === current.control) return;
+      if (holdsFocus(active)) {
+        focused.current = null;
+        return;
+      }
+      // A pending action disables its control and drops focus to the page
+      // body before the action effect restores it. Release the record after
+      // that effect had its turn when focus really left the control.
+      queueMicrotask(() => {
+        if (
+          focused.current === current &&
+          document.activeElement !== current.control
+        )
+          focused.current = null;
+      });
+      return;
+    }
+    focused.current = null;
+    if (holdsFocus(active)) return;
+    const summary = summaries.current.get(current.stepId) ?? null;
+    if (summary?.isConnected && visibleInDisclosures(summary))
+      focusIfAvailable(summary);
+  });
+}
+
 interface Controls {
   organizationId: string;
   send: Send;
@@ -645,6 +724,7 @@ export function Timeline({
     },
     [],
   );
+  useRemovedStepControlFocus(timelineSection, stepSummaries);
   const actionFocus = useRef<{
     stepId: string;
     trigger: HTMLElement | null;
@@ -917,7 +997,11 @@ function StepItem({
   const valid = !tooLarge && isJson(input);
   const invalidInput = Boolean(input) && !valid;
   return (
-    <article className="step" aria-labelledby={summaryId}>
+    <article
+      className="step"
+      aria-labelledby={summaryId}
+      data-step-id={step.stepId}
+    >
       <details open={waiting || step.status === Status.PAUSED}>
         <summary id={summaryId} ref={registerStepSummary}>
           <span className="number">{index.toLocaleString(lang)}</span>

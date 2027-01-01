@@ -4189,6 +4189,107 @@ test("focuses the action error when a failed step's summary is also hidden", asy
     restoreBody();
   }
 });
+
+test("moves focus to the surviving step summary when a poll closes the focused event step", async () => {
+  rs.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    let reads = 0;
+    let actions = 0;
+    let delivered = false;
+    const run = () => ({
+      organizationId: "org",
+      runId: "run",
+      status: delivered ? Status.SUCCEEDED : Status.WAITING,
+      steps: [
+        {
+          stepId: "wait",
+          kind: Kind.EVENT,
+          name: "Wait",
+          status: delivered ? Status.SUCCEEDED : Status.WAITING,
+          payloadJson: delivered ? undefined : '{"event":"release"}',
+        },
+        {
+          stepId: "deploy",
+          kind: Kind.APPROVAL,
+          name: "Deploy",
+          status: delivered ? Status.SUCCEEDED : Status.WAITING,
+        },
+      ],
+    });
+    mount(<Timeline runId="run" />, {
+      getRun: () => {
+        reads += 1;
+        return { run: run() };
+      },
+      intervene: async () => {
+        actions += 1;
+        return {};
+      },
+    });
+    const article = await screen.findByRole("article", {
+      name: /^1 Wait Event Waiting$/,
+    });
+    const summary = article.querySelector("summary") as HTMLElement;
+    expect(summary).not.toBeNull();
+    const input = within(article).getByLabelText(messages.eventInput);
+    const restoreBody = makeBodyFocusable();
+    try {
+      input.focus();
+      expect(document.activeElement).toBe(input);
+      fireEvent.change(input, { target: { value: '{"ok":true}' } });
+      expect(reads).toBe(1);
+
+      delivered = true;
+      await act(async () => {
+        rs.advanceTimersByTime(2500);
+      });
+      await waitFor(() => expect(reads).toBe(2));
+      await waitFor(() =>
+        expect(
+          within(article).queryByLabelText(messages.eventInput),
+        ).toBeNull(),
+      );
+      expect(actions).toBe(0);
+      expect(document.activeElement).toBe(summary);
+
+      const focusable = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          [
+            "a[href]",
+            "button",
+            "input:not([type='hidden'])",
+            "select",
+            "textarea",
+            "summary",
+            "[tabindex]",
+          ].join(","),
+        ),
+      ).filter(
+        (element) =>
+          // happy-dom reports no default tabIndex for summary.
+          (element.tagName === "SUMMARY" || element.tabIndex >= 0) &&
+          !element.hasAttribute("disabled") &&
+          !element.closest("[hidden], [inert], [aria-hidden='true']"),
+      );
+      const index = focusable.indexOf(summary);
+      expect(index).toBeGreaterThanOrEqual(0);
+      const next = focusable[index + 1] ?? document.body;
+      await act(async () => next.focus());
+      expect(next).not.toBe(summary);
+      expect(next).not.toBe(document.body);
+      expect(document.activeElement).toBe(next);
+      expect(next.closest("article")).toBe(
+        screen.getByRole("article", { name: /^2 Deploy Approval Succeeded$/ }),
+      );
+    } finally {
+      restoreBody();
+    }
+  } finally {
+    cleanup();
+    rs.useRealTimers();
+  }
+});
+
 test("locks the submitted event input until its pending delivery completes", async () => {
   const actions: InterveneRequest[] = [];
   let delivered = false;
