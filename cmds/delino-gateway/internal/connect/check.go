@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/delinoio/mono/internal/backoff"
 	"github.com/delinoio/mono/oss-servers/gateway/plans"
 )
 
@@ -21,24 +22,13 @@ var checkPauses = []time.Duration{2 * time.Second, 3 * time.Second, 4 * time.Sec
 // See https://openrouter.ai/docs/api/api-reference/models/get-models.
 var publicIndex = []string{OpenRouterService}
 
-func sleep(ctx context.Context, d time.Duration) error {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
 // Check waits for the free checks of the saved accounts and completes the
 // results with an overview and the next steps. wait is false to read the
 // present state only.
 func (k *Connector) Check(ctx context.Context, results []Result, wait bool) {
 	pause := k.pause
 	if pause == nil {
-		pause = sleep
+		pause = backoff.Sleep
 	}
 	open := func(r Result) bool { return r.Status == Unverified }
 	if wait {

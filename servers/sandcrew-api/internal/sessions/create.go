@@ -665,8 +665,11 @@ func canceledCreation(ctx context.Context, tx pgx.Tx, org, user, client, request
 // CancelCreation prevents a delayed create from starting after cleanup. Read
 // the intent before the session because a commit replaces one with the other.
 // The normal recovery job settles an interrupted intent without a new create.
-func (s *Service) CancelCreation(ctx context.Context, org, user, client, requestID string) (*Session, error) {
+func (s *Service) CancelCreation(ctx context.Context, org, user, member, client, requestID string) (*Session, error) {
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if err := membership.Lock(ctx, tx, member); err != nil {
+			return err
+		}
 		if err := lockCreation(ctx, tx, requestID); err != nil {
 			return err
 		}
@@ -683,10 +686,11 @@ func (s *Service) CancelCreation(ctx context.Context, org, user, client, request
 	if err != nil {
 		return nil, err
 	}
-	if i != nil && i.Request.DelegateClientID == client && i.Request.PermissionMode == pb.PermissionMode_PERMISSION_MODE_READ_ONLY {
+	if i != nil && i.Request.MembershipID == member && i.Request.DelegateClientID == client && i.Request.PermissionMode == pb.PermissionMode_PERMISSION_MODE_READ_ONLY {
 		return nil, errCreating
 	}
-	found, err := s.Query(ctx, key+" AND delegate_client_id=$4 AND permission_mode=$5", org, user, requestID, client, pb.PermissionMode_PERMISSION_MODE_READ_ONLY)
+	found, err := s.Query(ctx, key+" AND delegate_client_id=$4 AND permission_mode=$5 AND runtime->>'membership_id'=$6",
+		org, user, requestID, client, pb.PermissionMode_PERMISSION_MODE_READ_ONLY, member)
 	if err != nil || len(found) == 0 {
 		return nil, err
 	}
