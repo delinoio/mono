@@ -486,6 +486,7 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 				return ops.setClock(ctx, v, now)
 			})
 		}
+		err = finishRestoreClock(err, v.Exited())
 		if err == nil && ctx.Err() == nil {
 			v.restore = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE
 			r.logger.Info("VM restored from memory state", "sandbox_id", v.id)

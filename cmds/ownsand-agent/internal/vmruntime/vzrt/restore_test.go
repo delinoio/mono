@@ -181,6 +181,32 @@ func TestLiveRestoreAllowsColdBootAfterConfirmedStop(t *testing.T) {
 	}
 }
 
+func TestFinishRestoreClock(t *testing.T) {
+	t.Parallel()
+	live := make(chan struct{})
+	exited := make(chan struct{})
+	close(exited)
+	restoreFailure := errors.New("restore failed")
+	for _, tc := range []struct {
+		name       string
+		restoreErr error
+		exited     <-chan struct{}
+		want       error
+	}{
+		{name: "live VM after clock warning", exited: live, want: nil},
+		{name: "no exit signal", exited: nil, want: nil},
+		{name: "exit during clock update", exited: exited, want: errRestoreVMExited},
+		{name: "restore error wins over exit", restoreErr: restoreFailure, exited: exited, want: restoreFailure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := finishRestoreClock(tc.restoreErr, tc.exited); !errors.Is(err, tc.want) {
+				t.Fatalf("finishRestoreClock(%v) = %v, want %v", tc.restoreErr, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestCheckRestoreMachineID(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

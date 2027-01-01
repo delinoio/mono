@@ -411,6 +411,9 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 			return nil, m.canceledSnapshotError(id, err)
 		}
 		m.logger.Error("snapshot failed", "snapshot_id", id, "sandbox_id", sandboxID, "error", err)
+		if errors.Is(err, vmruntime.ErrSnapshotBoundary) {
+			return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "%s", vmruntime.ErrSnapshotBoundary)
+		}
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "snapshot could not be taken")
 	}
 	// A runtime can return success after ctx ended, for example when it

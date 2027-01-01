@@ -12,6 +12,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { shortIdText } from "./components/ui.tsx";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
 import { snapshotListOptions } from "./snapshot-lists.ts";
 import {
@@ -50,14 +51,11 @@ function recordingTransport(mock: Transport = createMockTransport()) {
 async function openTemplateDialog(
   transport: Transport,
   queryClient: QueryClient,
+  openerName: string | RegExp = /^Make template/,
 ) {
   renderConsole(SNAPSHOTS, { transport, queryClient });
   // Find outside act: a findBy wait inside act logs act warnings.
-  const opener = await screen.findByRole(
-    "button",
-    { name: /^Make template/ },
-    WAIT,
-  );
+  const opener = await screen.findByRole("button", { name: openerName }, WAIT);
   await act(async () => {
     fireEvent.click(opener);
   });
@@ -115,6 +113,48 @@ function testQueryClient() {
 }
 
 describe("template creation submit guard", () => {
+  test(
+    "shows the selected source snapshot on open",
+    async () => {
+      const otherId = "0193a000-0000-7000-8000-0000000000b2";
+      const { transport } = recordingTransport(
+        createMockTransport({ extraSnapshotIds: [otherId] }),
+      );
+      const dialog = await openTemplateDialog(
+        transport,
+        testQueryClient(),
+        `Make template from snapshot ${shortIdText(otherId)}`,
+      );
+
+      const source = within(dialog).getByText(shortIdText(otherId));
+      expect(source.getAttribute("title")).toBe(otherId);
+      expect(
+        within(dialog).queryByText(shortIdText(MOCK_IDS.snapshot)),
+      ).toBeNull();
+    },
+    TEST_SETUP_MS + 10_000,
+  );
+
+  test(
+    "shows the full source snapshot ID when snapshot abbreviations collide",
+    async () => {
+      const sourceId = "01900000-0000-7000-8010-000000001234";
+      const otherId = "01900000-0000-7000-8011-000000001234";
+      const { transport } = recordingTransport(
+        createMockTransport({ extraSnapshotIds: [sourceId, otherId] }),
+      );
+      const dialog = await openTemplateDialog(
+        transport,
+        testQueryClient(),
+        `Make template from snapshot ${sourceId}`,
+      );
+
+      expect(within(dialog).getByText(sourceId)).toBeTruthy();
+      expect(within(dialog).queryByText(shortIdText(sourceId))).toBeNull();
+    },
+    TEST_SETUP_MS + 10_000,
+  );
+
   test(
     "a cached snapshot that is no longer READY stops the request before the dialog rerenders",
     async () => {
@@ -248,6 +288,8 @@ describe("template creation submit guard", () => {
 
       expect(requests.CreateTemplate).toBeUndefined();
       expect(within(dialog).getByText(UNAVAILABLE)).toBeTruthy();
+      const source = within(dialog).getByText(shortIdText(list.selectedId));
+      expect(source.getAttribute("title")).toBe(list.selectedId);
       expect(
         (
           within(dialog).getByRole("textbox", {

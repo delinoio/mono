@@ -10,6 +10,11 @@ import (
 	"time"
 )
 
+// errRestoreVMExited reports a VM exit confirmed after the memory-restore
+// clock update. The create stops the VM and boots the snapshot disk cold
+// while its context stays active.
+var errRestoreVMExited = errors.New("vzrt: the VM stopped during the memory-state restore clock update")
+
 // syncRestoreClock returns the create context error when it ends during the
 // clock RPC. A clock failure alone does not invalidate a memory restore. The
 // call's own timeout is a clock failure also when setClock then succeeds.
@@ -29,6 +34,23 @@ func syncRestoreClock(ctx context.Context, logger *slog.Logger, sandboxID string
 		logger.Warn("set guest clock after memory restore failed", "sandbox_id", sandboxID, "error", clockErr)
 	}
 	return nil
+}
+
+// finishRestoreClock adds a VM exit confirmed after the restore clock update
+// to the restore result. syncRestoreClock returns nil also when only the clock
+// update failed on a live VM, so the exit recheck here keeps an exited VM
+// from publishing memory-state success. A restore error that already ended
+// the restore stays the result.
+func finishRestoreClock(restoreErr error, exited <-chan struct{}) error {
+	if restoreErr != nil {
+		return restoreErr
+	}
+	select {
+	case <-exited:
+		return errRestoreVMExited
+	default:
+		return nil
+	}
 }
 
 // finishFailedRestore stops the restore attempt before either discarding it

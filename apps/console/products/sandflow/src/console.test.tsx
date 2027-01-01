@@ -1366,14 +1366,14 @@ test("keeps the selected historical run when switching views", async () => {
       },
     }),
   });
-  await screen.findByText("result of newest");
+  await screen.findByText('"result of newest"');
   fireEvent.click(screen.getByRole("button", { name: messages.more }));
   fireEvent.click(await screen.findByText("older"));
-  await screen.findByText("result of older");
+  await screen.findByText('"result of older"');
 
   tab(messages.edit);
   tab(messages.runs);
-  expect(await screen.findByText("result of older")).toBeTruthy();
+  expect(await screen.findByText('"result of older"')).toBeTruthy();
 });
 
 test("reads the memory again when the owner returns to an unchanged view", async () => {
@@ -1735,7 +1735,7 @@ test("reuses a delivery ID when retrying a lost start response", async () => {
   fireEvent.click(screen.getByRole("button", { name: messages.start }));
   await screen.findByText(/response lost/);
   fireEvent.click(screen.getByRole("button", { name: messages.start }));
-  await screen.findByText("Done");
+  await screen.findByText('"Done"');
   expect(ids[0]).toMatch(
     /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   );
@@ -1783,7 +1783,7 @@ test.each([
         return { run: { runId: "new-run", status: Status.SUCCEEDED } };
       },
     });
-    await screen.findByText("result of old-run", { selector: "pre" });
+    await screen.findByText('"result of old-run"', { selector: "pre" });
     tab(messages.memory);
     await screen.findByDisplayValue("Notes");
     tab(messages.runs);
@@ -1794,7 +1794,7 @@ test.each([
       await act(async () => {
         fireEvent.click(start);
       });
-      await screen.findByText("result of new-run", { selector: "pre" });
+      await screen.findByText('"result of new-run"', { selector: "pre" });
       await waitFor(() => expect(memoryReads).toBe(2));
       expect(start.disabled).toBe(false);
     } finally {
@@ -2793,10 +2793,10 @@ test("loads another page of runs and selects a historical result", async () => {
       },
     }),
   });
-  await screen.findByText("result of latest");
+  await screen.findByText('"result of latest"');
   fireEvent.click(screen.getByRole("button", { name: messages.more }));
   fireEvent.click(await screen.findByText("older"));
-  await screen.findByText("result of older");
+  await screen.findByText('"result of older"');
 });
 
 function splitTopLevelCommas(text: string): string[] {
@@ -2888,7 +2888,7 @@ test("uses AppSidebar and replaces the run sidebar with a Run selector on compac
     }),
   });
 
-  await screen.findByText("result of run-latest-5678");
+  await screen.findByText('"result of run-latest-5678"');
   expect(
     document.querySelector(".sandflow-root .dui-app-shell.workspace"),
   ).not.toBeNull();
@@ -2911,7 +2911,7 @@ test("uses AppSidebar and replaces the run sidebar with a Run selector on compac
   fireEvent.click(screen.getByRole("button", { name: messages.more }));
   await waitFor(() => expect(picker.options).toHaveLength(2));
   fireEvent.change(picker, { target: { value: "run-older-1234" } });
-  await screen.findByText("result of run-older-1234");
+  await screen.findByText('"result of run-older-1234"');
 });
 
 test.each([
@@ -2984,7 +2984,7 @@ test.each([
         if (!choice) throw new Error("missing choice for " + runId);
         fireEvent.click(choice);
       }
-      await screen.findByText("history of " + runId);
+      await screen.findByText('"history of ' + runId + '"');
       fireEvent.click(
         await screen.findByRole("button", { name: messages.cancel }),
       );
@@ -4548,6 +4548,85 @@ test("shows every field of a step result instead of only its compact shape", asy
   const extraAgent = screen.getByText(/"score": "A\+"/);
   expect(extraAgent.textContent).toContain('"sessionId": "s2"');
   expect(extraAgent.textContent).toContain('"text": "reviewed"');
+});
+
+test("shows JSON strings differently from other scalar results", async () => {
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.SUCCEEDED,
+        steps: [
+          {
+            stepId: "string-null",
+            kind: Kind.EVENT,
+            name: "String null",
+            status: Status.SUCCEEDED,
+            resultJson: '"null"',
+          },
+          {
+            stepId: "null",
+            kind: Kind.EVENT,
+            name: "Literal null",
+            status: Status.SUCCEEDED,
+            resultJson: "null",
+          },
+          {
+            stepId: "string-true",
+            kind: Kind.EVENT,
+            name: "String true",
+            status: Status.SUCCEEDED,
+            resultJson: '"true"',
+          },
+          {
+            stepId: "true",
+            kind: Kind.EVENT,
+            name: "Literal true",
+            status: Status.SUCCEEDED,
+            resultJson: "true",
+          },
+          {
+            stepId: "string-number",
+            kind: Kind.EVENT,
+            name: "String number",
+            status: Status.SUCCEEDED,
+            resultJson: '"1"',
+          },
+          {
+            stepId: "number",
+            kind: Kind.EVENT,
+            name: "Literal number",
+            status: Status.SUCCEEDED,
+            resultJson: "1",
+          },
+        ],
+      },
+    }),
+  });
+  const stringNull = await screen.findByRole("article", {
+    name: /^1 String null Event Succeeded$/,
+  });
+  expect(within(stringNull).getByText('"null"').tagName).toBe("PRE");
+  const literalNull = screen.getByRole("article", {
+    name: /^2 Literal null Event Succeeded$/,
+  });
+  expect(within(literalNull).getByText("null").tagName).toBe("PRE");
+  const stringTrue = screen.getByRole("article", {
+    name: /^3 String true Event Succeeded$/,
+  });
+  expect(within(stringTrue).getByText('"true"').tagName).toBe("PRE");
+  const literalTrue = screen.getByRole("article", {
+    name: /^4 Literal true Event Succeeded$/,
+  });
+  expect(within(literalTrue).getByText("true").tagName).toBe("PRE");
+  const stringNumber = screen.getByRole("article", {
+    name: /^5 String number Event Succeeded$/,
+  });
+  expect(within(stringNumber).getByText('"1"').tagName).toBe("PRE");
+  const literalNumber = screen.getByRole("article", {
+    name: /^6 Literal number Event Succeeded$/,
+  });
+  expect(within(literalNumber).getByText("1").tagName).toBe("PRE");
 });
 
 test("indents stored JSON like JSON.stringify and keeps every number token", () => {
