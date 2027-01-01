@@ -191,9 +191,13 @@ func (k *Connector) Accounts(ctx context.Context, name string) ([]Report, error)
 		}
 	}
 	if name != "" && len(out) == 0 {
-		return nil, &Problem{Code: "not_found", Message: "There is no account with this name.", Hint: "List the accounts to see their names."}
+		return nil, noAccount()
 	}
 	return out, nil
+}
+
+func noAccount() error {
+	return &Problem{Code: "not_found", Message: "There is no account with this name.", Hint: "List the accounts to see their names."}
 }
 
 // reconnectNeeded is the status of account.usage for an account that needs its

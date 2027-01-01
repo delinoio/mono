@@ -237,7 +237,7 @@ func TestApprovalByDialog(t *testing.T) {
 				t.Fatalf("%s %+v: %+v", protocol, tc.answer, g)
 			}
 		}
-		if len(f.asked) != 4 || !strings.Contains(f.asked[0], "Aliases that lose this account: coding") {
+		if len(f.asked) != 4 || !strings.Contains(f.asked[0], "serve only while another route or pool account can: coding") {
 			t.Fatalf("%q", f.asked)
 		}
 	}
@@ -297,6 +297,90 @@ func TestApprovalByConfirmation(t *testing.T) {
 	f.decode("remove_account", object{"name": "go-1", "confirmation": c}, &g)
 	if g.Status != statusChanged || len(f.g.called("credential.revoke")) != 1 {
 		t.Fatalf("used twice %+v", g)
+	}
+}
+
+func TestRemoveAccountNamesAliasEffects(t *testing.T) {
+	t.Parallel()
+	const (
+		deleted  = "Aliases that are deleted, so requests for them fail: "
+		kept     = "serve only while another route or pool account can: "
+		byDef    = "The default alias coding is cleared"
+		byShadow = "The shadow alias coding is cleared"
+	)
+	direct := func(keys ...string) []object {
+		routes := []object{}
+		for _, key := range keys {
+			routes = append(routes, object{"Key": key, "Model": "m"})
+		}
+		return routes
+	}
+	aliases := func(coding []object) []object {
+		return []object{{"Name": "coding", "Routes": coding}, {"Name": "team", "Routes": []object{{"Pool": "plans", "Model": "m"}}}, {"Name": "unrelated", "Routes": direct("go-2")}}
+	}
+	f := start(t, Manage, nil, "", nil)
+	f.g.set("credential.revoke", true)
+	f.g.set("alias.list", aliases(direct("go-1")))
+	f.g.set("config.get", object{"DefaultAlias": "coding", "ShadowAlias": "coding"})
+	remove := func(confirmation string) gate {
+		t.Helper()
+		var g gate
+		f.decode("remove_account", object{"name": "go-1", "confirmation": confirmation}, &g)
+		if g.Status == statusDone || g.Preview == nil || len(f.g.called("credential.revoke")) != 0 {
+			t.Fatalf("%+v", g)
+		}
+		return g
+	}
+	shown := func(g gate, want ...string) {
+		t.Helper()
+		text := g.Preview.text()
+		for _, w := range want {
+			if !strings.Contains(text, w) {
+				t.Errorf("no %q in %q", w, text)
+			}
+		}
+		if strings.Contains(text, "unrelated") {
+			t.Errorf("an unrelated alias in %q", text)
+		}
+	}
+
+	g := remove("")
+	shown(g, deleted+"coding\n", byDef, byShadow, kept+"team")
+
+	// Another default alias changes what the person decided about.
+	f.g.set("config.get", object{"DefaultAlias": "team"})
+	g = remove(g.Confirmation)
+	if g.Status != statusChanged || strings.Contains(g.Preview.text(), "is cleared") {
+		t.Fatalf("%+v", g.Preview)
+	}
+
+	// A second route keeps the alias.
+	f.g.set("alias.list", aliases(direct("go-1", "go-2")))
+	g = remove(g.Confirmation)
+	shown(g, kept+"coding, team")
+	if g.Status != statusChanged || strings.Contains(g.Preview.text(), deleted) {
+		t.Fatalf("%+v", g.Preview)
+	}
+
+	// Two direct routes to the same account do not.
+	f.g.set("alias.list", aliases(direct("go-1", "go-1")))
+	shown(remove(""), deleted+"coding\n")
+
+	// The preview says what it cannot read.
+	delete(f.g.answers, "config.get")
+	g = remove("")
+	shown(g, deleted+"coding\n", "You cannot read the settings")
+	delete(f.g.answers, "alias.list")
+	g = remove(g.Confirmation)
+	shown(g, "You cannot list the aliases")
+	if g.Status != statusChanged {
+		t.Fatalf("%+v", g)
+	}
+
+	// Without an alias there is no alias line.
+	f.g.set("alias.list", []object{})
+	if text := remove("").Preview.text(); strings.Contains(strings.ToLower(text), "alias") {
+		t.Errorf("%q", text)
 	}
 }
 

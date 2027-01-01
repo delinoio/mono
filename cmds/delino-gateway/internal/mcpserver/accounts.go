@@ -359,21 +359,19 @@ func (s *Server) registerAccountsManage() {
 			if in.Name == "" {
 				return nil, gated[removedAccount]{}, errors.New("name is empty. Call list_accounts to see the names")
 			}
-			reports, err := s.connector.Accounts(ctx, in.Name)
+			account, err := s.connector.Removal(ctx, in.Name)
 			if err != nil {
 				return nil, gated[removedAccount]{}, err
 			}
-			account := reports[0]
 			p := preview{Summary: "Remove the account " + account.Name + " from the gateway?", Details: []string{"Its key is deleted from the gateway.", "Pools: " + cmp.Or(strings.Join(account.Pools, ", "), "none")}}
-			if len(account.Aliases) > 0 {
-				p.Details = append(p.Details, "Aliases that lose this account: "+strings.Join(account.Aliases, ", "))
-			}
+			p.Details = append(p.Details, aliasEffects(account)...)
 			if !account.Mine {
 				p.Details = append(p.Details, "This account belongs to another person.")
 			}
 			confirmation := in.Confirmation
 			in.Confirmation = ""
-			res, out, ok, err := approve[removedAccount](ctx, s, req, in, []any{account.Providers, account.Pools, account.Aliases, account.Mine}, confirmation, p)
+			state := []any{account.Providers, account.Pools, account.Mine, account.AliasesUnknown, account.Deleted, account.Kept, account.SettingsUnknown, account.DefaultAlias, account.ShadowAlias}
+			res, out, ok, err := approve[removedAccount](ctx, s, req, in, state, confirmation, p)
 			if err != nil || !ok {
 				return res, out, err
 			}
@@ -383,6 +381,30 @@ func (s *Server) registerAccountsManage() {
 			out.Status, out.Result = statusDone, &removedAccount{in.Name, "The key is still valid at the provider. Ask the person to delete it there."}
 			return nil, out, nil
 		})
+}
+
+// aliasEffects tells the person which aliases stop working with the removal.
+func aliasEffects(r connect.Removal) []string {
+	if r.AliasesUnknown {
+		return []string{"You cannot list the aliases, so this preview does not show which aliases the removal deletes or whether it clears the default or shadow alias."}
+	}
+	var out []string
+	if len(r.Deleted) > 0 {
+		out = append(out, "Aliases that are deleted, so requests for them fail: "+strings.Join(r.Deleted, ", "))
+	}
+	if r.DefaultAlias != "" {
+		out = append(out, "The default alias "+r.DefaultAlias+" is cleared, so requests that name no model fail.")
+	}
+	if r.ShadowAlias != "" {
+		out = append(out, "The shadow alias "+r.ShadowAlias+" is cleared, so shadow sampling stops.")
+	}
+	if r.SettingsUnknown {
+		out = append(out, "You cannot read the settings, so this preview does not show whether the removal clears the default or shadow alias.")
+	}
+	if len(r.Kept) > 0 {
+		out = append(out, "Aliases that are kept but lose this account, and serve only while another route or pool account can: "+strings.Join(r.Kept, ", "))
+	}
+	return out
 }
 
 func (s *Server) await(ctx context.Context, id string, wait time.Duration) (connection, error) {
