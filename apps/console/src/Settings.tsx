@@ -427,6 +427,10 @@ export function Settings({
     : undefined;
   const invitePending = pendingChangeKind === SettingsChangeKind.Invite;
   const renamePending = pendingChangeKind === SettingsChangeKind.Rename;
+  // The rename form is far below the page banner on a long Members page, so
+  // its rejection is shown at the form instead of the top of the page.
+  const renameFailed =
+    change.isError && change.variables?.kind === SettingsChangeKind.Rename;
   const pendingSettingsChanges = {
     mutationKey: settingsMutationKey,
     exact: true,
@@ -1092,7 +1096,7 @@ export function Settings({
         </Banner>
       ) : null}
 
-      {change.isError ? (
+      {change.isError && !renameFailed ? (
         <Banner variant={BannerVariant.Danger} role="alert">
           {t("failed")}
         </Banner>
@@ -1408,6 +1412,15 @@ export function Settings({
             <h2 id="org-profile-heading" className="console-card-subheading">
               {t("organizationProfile")}
             </h2>
+            {renameFailed ? (
+              <Banner
+                variant={BannerVariant.Danger}
+                role="alert"
+                className="console-profile-error"
+              >
+                {t("failed")}
+              </Banner>
+            ) : null}
             <form
               className="console-profile-form"
               onSubmit={(event) => {
