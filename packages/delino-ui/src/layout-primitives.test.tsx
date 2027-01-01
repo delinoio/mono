@@ -771,6 +771,46 @@ describe("AppShell and suite primitives", () => {
     expect(retries).toBe(1);
   });
 
+  test("shows a loading status and ignores repeat retries until retry settles", async () => {
+    let finish: () => void = () => {};
+    // Workaround: the console tsconfig lib is ES2023, which lacks
+    // Promise.withResolvers. Remove this wrapper when the lib includes ES2024.
+    const onRetry = rs.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(
+      <HostLanguageBanner
+        message="Could not load Korean."
+        retryLabel="Retry"
+        pendingAnnouncement="Loading…"
+        onRetry={onRetry}
+      />,
+    );
+
+    const retry = screen.getByRole("button", { name: "Retry" });
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(retry.getAttribute("aria-busy")).toBe("true");
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    const status = screen.getByRole("status");
+    expect(status.getAttribute("aria-busy")).toBe("true");
+    expect(status.textContent).toContain("Loading…");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await act(async () => {
+      finish();
+    });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Could not load Korean.",
+    );
+    expect(retry.hasAttribute("aria-busy")).toBe(false);
+  });
+
   test("renders AppShellSkeleton with two-column and standalone variants", () => {
     const { container, rerender } = render(
       <AppShellSkeleton label="Loading workspace" />,
