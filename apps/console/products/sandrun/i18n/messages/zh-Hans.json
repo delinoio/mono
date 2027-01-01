@@ -426,6 +426,7 @@
   "profiles.form.wholeMilliseconds": "请输入以毫秒为单位的整数时长。",
   "profiles.form.nameInvalid": "请输入 1 至 40 个字符，仅可使用小写字母（a–z）、数字和不连续的连字符。名称必须以小写字母或数字开头和结尾，例如 {example}。",
   "profiles.form.guestOsRequired": "请选择客户机操作系统。",
+  "profiles.form.guestOsUnsupported": "不支持此客户机操作系统。请选择 Linux 或 macOS。",
   "profiles.form.guestOsWindowsUnsupported": "暂不支持 Windows 运行器配置。请选择 Linux 或 macOS。",
   "profiles.form.templateRequired": "请输入适用于此客户机操作系统的 OwnSand 模板 ID。",
   "profiles.form.templateInvalid": "请输入有效的 UUID v7 作为模板 ID。",
