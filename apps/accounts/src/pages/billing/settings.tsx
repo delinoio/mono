@@ -8,6 +8,7 @@ import {
 } from "@connectrpc/connect-query";
 import {
   type QueryKey,
+  useMutationState,
   useQuery as useTanStackQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -66,6 +67,8 @@ import { can, Permission } from "../../roles.ts";
 import { parseRoute, RouteId, routePath, useRouter } from "../../router.tsx";
 import { sameBillingAccountId } from "../../uuid.ts";
 
+const autoTopUpMutationKey = ["accounts", "updateAutoTopUpSettings"] as const;
+
 /** The settings tab: name, automatic top-up, alerts and deletion. */
 export function SettingsSection() {
   const { role } = useBillingAccount();
@@ -85,6 +88,7 @@ function SettingsForm({
   id,
   description,
   editable,
+  pending: pendingOutside = false,
   onSubmit,
   children,
 }: {
@@ -92,16 +96,18 @@ function SettingsForm({
   id: string;
   description?: ReactNode;
   editable: boolean;
+  pending?: boolean;
   onSubmit: () => Promise<unknown>;
   children: ReactNode;
 }) {
   const [error, setError] = useState<unknown>();
   const [pending, setPending] = useState(false);
+  const busy = pending || pendingOutside;
   const formRef = useRef<HTMLFormElement>(null);
   const { t } = useI18n();
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (pending) return;
+    if (busy) return;
     setPending(true);
     setError(undefined);
     try {
@@ -134,7 +140,7 @@ function SettingsForm({
         {error !== undefined ? <ErrorNotice error={error} /> : null}
         {editable ? (
           <div className="actions">
-            <Button type="submit" disabled={pending}>
+            <Button type="submit" disabled={busy}>
               {t("common.save")}
             </Button>
           </div>
@@ -341,7 +347,9 @@ function AutoTopUpForm({
 }) {
   const { billingAccountId, role } = useBillingAccount();
   const queryClient = useQueryClient();
+  const mutationKey = [...autoTopUpMutationKey, billingAccountId];
   const update = useMutation(CreditService.method.updateAutoTopUpSettings, {
+    mutationKey,
     onSuccess: (response) => {
       const savedSettings = response.settings;
       if (savedSettings === undefined) return;
@@ -359,6 +367,15 @@ function AutoTopUpForm({
   const currentI18n = useCurrentI18n(i18n);
   const { lang, t } = i18n;
   const editable = can(role, Permission.ManagePayments);
+  // The save outlives this section when the user changes sections, so its
+  // pending state is held for the billing account outside component state.
+  const pendingSaves = useMutationState({
+    filters: { mutationKey, exact: true, status: "pending" },
+    select: (mutation) => mutation.state.status,
+  });
+  const savePending =
+    pendingSaves.length > 0 ||
+    queryClient.isMutating({ mutationKey, exact: true }) > 0;
   const settingsKey = autoTopUpSettingsKey(settings);
   const [form, setForm] = useState<AutoTopUpFormState>(() => ({
     settingsKey,
@@ -410,6 +427,7 @@ function AutoTopUpForm({
       id="auto-top-up-title"
       description={t("autoTopUp.description")}
       editable={editable}
+      pending={savePending}
       onSubmit={async () => {
         const checked = checkAutoTopUp(draft);
         if (!checked.ok) {

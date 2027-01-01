@@ -454,6 +454,93 @@ describe("new-session form", () => {
     ).toBeTruthy();
   });
 
+  test("keeps an open organization switcher focused when an eligible runner profile arrives", async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) =>
+      ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }) as MediaQueryList) as typeof window.matchMedia;
+    try {
+      const base = createMockTransport({ agentStepMs: 5 });
+      let profilesAvailable = false;
+      const { transport, calls } = recording({
+        ...base,
+        async unary(method, ...rest) {
+          const response = await base.unary(method, ...rest);
+          if (
+            !profilesAvailable &&
+            isMessage(response.message, ListRunnerProfilesResponseSchema)
+          ) {
+            return {
+              ...response,
+              message: create(ListRunnerProfilesResponseSchema, {
+                profiles: [],
+                nextPageToken: "",
+              }),
+            } as never;
+          }
+          return response;
+        },
+      });
+      let now = 1_700_000_000_000;
+      using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
+      const queryClient = createQueryClient();
+      renderConsole(`/orgs/${ACME}/sessions/new`, { transport, queryClient });
+      expect(
+        await screen.findByRole("link", {
+          name: "Go to the organization settings",
+        }),
+      ).toBeTruthy();
+      const switcher = screen.getByRole("combobox", { name: "Organization" });
+      await click(switcher);
+      expect(switcher.getAttribute("aria-expanded")).toBe("true");
+      const focused = document.activeElement;
+      const menu = focused?.closest('[role="listbox"]');
+      expect(menu).not.toBeNull();
+      expect(menu?.hasAttribute("data-open")).toBe(true);
+      expect(focused).not.toBe(document.body);
+
+      profilesAvailable = true;
+      now += QUERY_STALE_TIME_MS + 1;
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      const message = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "First message",
+      });
+      await waitFor(() =>
+        expect(
+          calls.filter((call) => call.method === "ListRunnerProfiles").length,
+        ).toBeGreaterThanOrEqual(2),
+      );
+      await settle();
+      expect(
+        screen.queryByText(/There is no Claude Code credential/),
+      ).toBeNull();
+      expect(screen.getByRole("combobox", { name: "Mode" })).toBeTruthy();
+      expect(screen.getByRole("combobox", { name: "Model" })).toBeTruthy();
+
+      expect(switcher.getAttribute("aria-expanded")).toBe("true");
+      expect(document.activeElement).toBe(focused);
+      expect(document.activeElement).not.toBe(message);
+      await act(async () => {
+        fireEvent.keyDown(document.activeElement as Element, { key: "x" });
+      });
+      expect(message.value).toBe("");
+      expect(calls.some((call) => call.method === "CreateSession")).toBe(false);
+      expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions/new`);
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
   test.each([
     {
       change: "missing",

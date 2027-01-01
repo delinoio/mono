@@ -8,6 +8,12 @@
   white-space: nowrap;
 }
 
+/* Keep a failed older-usage request beside the control that retries it. */
+.installation-usage-pagination {
+  display: grid;
+  gap: 0.75rem;
+}
+
 /* Keep a name readable when the table scrolls on a narrow screen. */
 .installation-name {
   min-width: 8rem;
