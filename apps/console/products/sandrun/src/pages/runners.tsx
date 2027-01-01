@@ -14,11 +14,13 @@ import { BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Checkbox } from "delino-ui/checkbox";
 import { Select, SelectOption } from "delino-ui/select";
+import { shortIdText } from "delino-ui/short-id";
 import { StatCard, StatGrid } from "delino-ui/stat-card";
 import { RunnerState } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import {
   type ListRunnersResponse,
+  type Runner,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
 import { useMemo, useRef, useState } from "react";
@@ -111,6 +113,43 @@ function runnersById(data: InfiniteData<ListRunnersResponse> | undefined) {
     data?.pages,
     (page) => page.runners,
     (runner) => runner.runnerId,
+  );
+}
+
+/**
+ * The ID text of each row in the runner list, keyed by runner ID. The
+ * shortened ID text is unique in most lists. When two or more loaded rows
+ * shorten to the same text, each of them shows its full ID instead, so its
+ * visible and accessible row text stays distinct.
+ */
+function runnerIdLabels(
+  runners: readonly Runner[],
+): ReadonlyMap<string, string> {
+  const shortIdCounts = new Map<string, number>();
+  for (const { runnerId } of runners) {
+    const shortId = shortIdText(runnerId);
+    shortIdCounts.set(shortId, (shortIdCounts.get(shortId) ?? 0) + 1);
+  }
+  return new Map(
+    runners.map(({ runnerId }) => {
+      const shortId = shortIdText(runnerId);
+      return [runnerId, shortIdCounts.get(shortId) === 1 ? shortId : runnerId];
+    }),
+  );
+}
+
+/** Shows the full runner ID when its shortened text collides with another row. */
+function RunnerId({
+  runnerId,
+  idLabel,
+}: {
+  runnerId: string;
+  idLabel: string;
+}) {
+  return idLabel === shortIdText(runnerId) ? (
+    <ShortId id={runnerId} />
+  ) : (
+    <code className="id-full">{idLabel}</code>
   );
 }
 
@@ -357,6 +396,7 @@ export function RunnersPage() {
       <QueryBoundary query={list} loading={t("runners.loading")}>
         {(data) => {
           const runners = runnersById(data);
+          const idLabels = runnerIdLabels(runners);
           return runners.length === 0 ? (
             <SetupEmpty
               organizationId={organizationId}
@@ -369,11 +409,13 @@ export function RunnersPage() {
               {runners.map((r) => {
                 const ended = TERMINAL_RUNNER_STATES.has(r.state);
                 const canDelete = admin && isDeletableRunnerState(r.state);
+                const idLabel =
+                  idLabels.get(r.runnerId) ?? shortIdText(r.runnerId);
                 return (
                   <li key={r.runnerId} className="data-card">
                     <div className="data-card-head">
                       <span className="data-card-title">
-                        <ShortId id={r.runnerId} />
+                        <RunnerId runnerId={r.runnerId} idLabel={idLabel} />
                       </span>
                       <span className="data-card-status">
                         <StateBadge
@@ -479,10 +521,12 @@ export function RunnersPage() {
                 <tbody>
                   {runners.map((r) => {
                     const ended = TERMINAL_RUNNER_STATES.has(r.state);
+                    const idLabel =
+                      idLabels.get(r.runnerId) ?? shortIdText(r.runnerId);
                     return (
                       <tr key={r.runnerId}>
                         <td>
-                          <ShortId id={r.runnerId} />
+                          <RunnerId runnerId={r.runnerId} idLabel={idLabel} />
                         </td>
                         <td>
                           {profileNames?.get(r.runnerProfileId) ?? (

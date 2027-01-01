@@ -1125,6 +1125,13 @@ h2 {
   white-space: nowrap;
 }
 
+/* A full ID replaces the shortened ID when runner list abbreviations collide.
+   Let it wrap in narrow rows and cards instead of forcing horizontal overflow. */
+.id-full {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .short-id {
   display: inline-block;
   vertical-align: baseline;
