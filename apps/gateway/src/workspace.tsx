@@ -908,6 +908,9 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
               ? asArray<Values>(snapshot.data)
               : undefined
           }
+          models={
+            page === "Models" ? asArray<Values>(snapshot.data) : undefined
+          }
           permissions={permissions}
           onOpen={setDialog}
           onClose={() => setDialog(undefined)}

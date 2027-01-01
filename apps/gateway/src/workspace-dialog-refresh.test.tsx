@@ -77,10 +77,10 @@ test("a Models edit form stops submitting after the selected workspace disappear
 
   workspaces = [{ ID: "beta", Name: "Beta" }];
   releaseIdentity!();
-  const alert = await dialog.findByRole("alert");
-  expect(alert.textContent).toBe(
+  const alert = await dialog.findByText(
     "The selected workspace is no longer available in the current directory. Close this form and open it again from a listed workspace.",
   );
+  expect(alert.getAttribute("role")).toBe("alert");
   const submit = dialog.getByRole<HTMLButtonElement>("button", {
     name: "Update model",
   });

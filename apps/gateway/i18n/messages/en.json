@@ -1095,6 +1095,7 @@
   "dialog.organizationUnavailable": "The selected organization is no longer available in the current directory. Close this form and open it again from a listed organization.",
   "dialog.providerKeyUnavailable": "The selected provider key is no longer available in the current list. Close this form and open it again from a listed key.",
   "dialog.workspaceUnavailable": "The selected workspace is no longer available in the current directory. Close this form and open it again from a listed workspace.",
+  "dialog.modelUnavailable": "This model is no longer in the catalog. Close this form and use “+ Update model” to review the change before adding a model.",
   "dialog.keyVersions": "Key versions ({count})",
   "dialog.revokeVersion": "Revoke version",
   "dialog.viewRawJson": "View raw JSON",

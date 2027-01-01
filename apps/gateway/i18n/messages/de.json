@@ -1094,6 +1094,7 @@
   "dialog.organizationUnavailable": "Die ausgewählte Organisation ist im aktuellen Verzeichnis nicht mehr verfügbar. Schließen Sie dieses Formular und öffnen Sie es von einer aufgeführten Organisation aus erneut.",
   "dialog.providerKeyUnavailable": "Der ausgewählte Anbieterschlüssel ist in der aktuellen Liste nicht mehr verfügbar. Schließen Sie dieses Formular und öffnen Sie es von einem aufgeführten Schlüssel aus erneut.",
   "dialog.workspaceUnavailable": "Der ausgewählte Arbeitsbereich ist im aktuellen Verzeichnis nicht mehr verfügbar. Schließen Sie dieses Formular und öffnen Sie es von einem aufgeführten Arbeitsbereich aus erneut.",
+  "dialog.modelUnavailable": "Dieses Modell ist nicht mehr im Katalog. Schließen Sie dieses Formular und verwenden Sie „+ Modell aktualisieren“, um die Änderung zu prüfen, bevor Sie ein Modell hinzufügen.",
   "dialog.keyVersions": "Schlüsselversionen ({count})",
   "dialog.revokeVersion": "Version widerrufen",
   "dialog.viewRawJson": "Roh-JSON ansehen",
