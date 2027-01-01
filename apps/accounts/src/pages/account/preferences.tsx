@@ -39,6 +39,7 @@ import {
   appearanceFromValue,
   appearanceToValue,
   applyAppearance,
+  hasActiveAppearancePreview,
   previewAppearance,
   restoreSavedAppearance,
   storeSavedAppearance,
@@ -202,16 +203,17 @@ export function PreferencesSection() {
       });
       // Fields that the user changed after the request started keep their
       // draft for the next save, and the saved value does not replace them on
-      // screen. After the page is left, no draft stays on screen: leaving
-      // discarded the preview, so the saved value applies.
+      // screen. A newer Preferences visit keeps its active appearance preview
+      // until it is left; otherwise the saved appearance applies now.
       const latest = mountedRef.current ? latestDraft.current : {};
-      if (
-        latest.appearance === undefined ||
-        latest.appearance === selectedAppearance
-      ) {
-        applyAppearance(selectedAppearance);
-      } else {
+      const keepAppearancePreview = mountedRef.current
+        ? latest.appearance !== undefined &&
+          latest.appearance !== selectedAppearance
+        : hasActiveAppearancePreview();
+      if (keepAppearancePreview) {
         storeSavedAppearance(selectedAppearance);
+      } else {
+        applyAppearance(selectedAppearance);
       }
       if (
         submittedLanguage &&
