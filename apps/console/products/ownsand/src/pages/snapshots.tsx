@@ -18,11 +18,12 @@ import {
   SnapshotService,
   type Template,
 } from "@delino/ownsand-protos/v1/snapshot_pb";
-import { useState } from "react";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { keepRowFocus, useOpenerRemovalFocus } from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
+  type BoundaryQuery,
   ConfirmDialog,
   Empty,
   ErrorNotice,
@@ -45,7 +46,7 @@ import {
   MAX_DISPLAY_NAME_BYTES,
 } from "../forms.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
-import { cancelUncachedList } from "../pagination.ts";
+import { type FollowedPages, cancelUncachedList } from "../pagination.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 import {
   LIST_SURFACES,
@@ -190,6 +191,8 @@ export function SnapshotsPage() {
     null,
   );
   const openerRemovalFocus = useOpenerRemovalFocus(organizationId);
+  const snapshotListRef = useRef<HTMLUListElement>(null);
+  const templateListRef = useRef<HTMLUListElement>(null);
 
   // A null entry means more than one displayed snapshot has the abbreviation.
   const snapshotIdByAbbreviation = new Map<string, string | null>();
@@ -296,7 +299,11 @@ export function SnapshotsPage() {
                   {t("snapshots.empty.description")}
                 </Empty>
               ) : (
-                <ul className="list" aria-label={t("snapshots.list")}>
+                <ul
+                  ref={snapshotListRef}
+                  className="list"
+                  aria-label={t("snapshots.list")}
+                >
                   {snapshots.rows.map((s) => {
                     const displayId = snapshotLabel(s.snapshotId);
                     const exportable =
@@ -415,7 +422,11 @@ export function SnapshotsPage() {
               )
             }
           </QueryBoundary>
-          <ShowMore noun={ListNoun.Snapshots} list={snapshots} />
+          <ShowMore
+            noun={ListNoun.Snapshots}
+            list={snapshots}
+            listRef={snapshotListRef}
+          />
         </>
       ) : (
         <section className="section" aria-labelledby="templates-title">
@@ -430,7 +441,11 @@ export function SnapshotsPage() {
                   {t("templates.empty.description")}
                 </Empty>
               ) : (
-                <ul className="list" aria-label={t("templates.list")}>
+                <ul
+                  ref={templateListRef}
+                  className="list"
+                  aria-label={t("templates.list")}
+                >
                   {templates.rows.map((template) => {
                     const label = templateIdLabels.get(template.templateId);
                     const sourceSnapshotLabel = snapshotLabel(
@@ -508,7 +523,11 @@ export function SnapshotsPage() {
               )
             }
           </QueryBoundary>
-          <ShowMore noun={ListNoun.Templates} list={templates} />
+          <ShowMore
+            noun={ListNoun.Templates}
+            list={templates}
+            listRef={templateListRef}
+          />
         </section>
       )}
       <FormDialog
@@ -665,23 +684,135 @@ const SHOW_MORE_LABELS = {
   [ListNoun.Templates]: "templates.showMore",
 } as const satisfies Partial<Record<ListNoun, MessageKey>>;
 
+const TABBABLE_SELECTOR = [
+  "a[href]",
+  "button",
+  "input:not([type='hidden'])",
+  "select",
+  "textarea",
+  "summary",
+  "[tabindex]",
+].join(",");
+
+/** Elements in `root` that a Tab press can reach, in DOM order. */
+function tabbableElements(root: ParentNode): HTMLElement[] {
+  return Array.from(
+    root.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR),
+  ).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.hasAttribute("disabled") &&
+      !element.closest("[hidden], [inert], [aria-hidden='true']"),
+  );
+}
+
+interface PendingPageLoad {
+  /** Number of loaded rows when the request started. */
+  rows: number;
+  /** The rows list when the request started. */
+  list: HTMLElement | null;
+  /** The last tabbable control of the rows loaded before the request. */
+  anchor: HTMLElement | null;
+  /** Whether focus was in the rows or their pagination when the request started. */
+  focusOwned: boolean;
+}
+
+/** The parts of a Snapshot or Template list that Show more changes. */
+interface ShowMoreList {
+  rows: readonly unknown[];
+  boundary: BoundaryQuery<unknown>;
+  pages: FollowedPages;
+  hasNextPage: boolean;
+  isRefreshPaused: boolean;
+  fetchNextPage: (options?: { cancelRefetch?: boolean }) => unknown;
+}
+
 function ShowMore({
   noun,
   list,
+  listRef,
 }: {
   noun: keyof typeof SHOW_MORE_LABELS;
-  list: ReturnType<typeof useSnapshots> | ReturnType<typeof useTemplates>;
+  list: ShowMoreList;
+  listRef: RefObject<HTMLUListElement | null>;
 }) {
   const { t } = useI18n();
-  const { boundary, pages, hasNextPage, isRefreshPaused, fetchNextPage } = list;
+  const { boundary, pages, hasNextPage, isRefreshPaused, fetchNextPage, rows } =
+    list;
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const pendingLoad = useRef<PendingPageLoad | null>(null);
+
+  useLayoutEffect(() => {
+    const pending = pendingLoad.current;
+    if (pending === null || pages.isLoadingMore) return;
+    pendingLoad.current = null;
+    if (!pending.focusOwned) return;
+    const active = document.activeElement;
+    const wrapper = wrapperRef.current;
+    const focusStillInList =
+      active === null ||
+      active === document.body ||
+      (wrapper?.contains(active) ?? false) ||
+      (pending.list?.contains(active) ?? false);
+    if (!focusStillInList) return;
+    if (pages.loadMoreError !== null) {
+      const retry = wrapper ? tabbableElements(wrapper)[0] : undefined;
+      retry?.focus();
+      return;
+    }
+    if (rows.length > pending.rows) {
+      const anchor = pending.anchor;
+      if (anchor?.isConnected && anchor.tabIndex >= 0) {
+        anchor.focus();
+        return;
+      }
+    }
+    const fallback =
+      (wrapper ? tabbableElements(wrapper)[0] : undefined) ??
+      (pending.list?.isConnected
+        ? tabbableElements(pending.list).at(-1)
+        : undefined);
+    fallback?.focus();
+  }, [pages.isLoadingMore, pages.loadMoreError, rows.length]);
+
+  const loadMore = () => {
+    if (
+      pendingLoad.current !== null ||
+      boundary.isFetching ||
+      isRefreshPaused
+    ) {
+      return;
+    }
+    const listElement = listRef.current;
+    const wrapper = wrapperRef.current;
+    const active = document.activeElement;
+    const focusOwned =
+      active !== null &&
+      active !== document.body &&
+      ((wrapper?.contains(active) ?? false) ||
+        (listElement?.contains(active) ?? false));
+    const focusable = listElement ? tabbableElements(listElement) : [];
+    pendingLoad.current = {
+      rows: rows.length,
+      list: listElement,
+      anchor: focusable.at(-1) ?? null,
+      focusOwned,
+    };
+    void fetchNextPage({ cancelRefetch: false });
+  };
+
   if (!pages.isIncomplete || isTerminalError(boundary.error)) return null;
   // Show more would send a rejected token again, so only the restart remains.
   if (!hasNextPage || pages.isContinuationRejected) {
-    return <MorePagesNotice noun={noun} pages={pages} />;
+    return (
+      <div ref={wrapperRef}>
+        <MorePagesNotice noun={noun} pages={pages} />
+      </div>
+    );
   }
 
   return (
-    <>
+    <div ref={wrapperRef}>
       {pages.loadMoreError && !pages.isLoadingMore ? (
         <ErrorNotice
           error={pages.loadMoreError}
@@ -695,13 +826,16 @@ function ShowMore({
           // A refresh that waits for the network (`fetchStatus: "paused"`) is
           // not `isFetching`, and `fetchNextPage({ cancelRefetch: false })`
           // would join it instead of requesting the current continuation token.
-          // The button stays disabled until the query is idle.
+          // The button stays disabled until the query is idle. A continuation
+          // that this button started keeps the focus on it; the native
+          // `disabled` attribute would drop the focus to the document body.
           disabled={boundary.isFetching || isRefreshPaused}
-          onClick={() => void fetchNextPage({ cancelRefetch: false })}
+          focusableWhenDisabled={pendingLoad.current !== null}
+          onClick={loadMore}
         >
           {t("common.showMore")}
         </Button>
       </div>
-    </>
+    </div>
   );
 }
