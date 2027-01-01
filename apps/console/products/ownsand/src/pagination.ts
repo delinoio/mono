@@ -99,6 +99,39 @@ interface QueryRequestState {
 }
 
 /**
+ * Updates the cached pages of an infinite query without marking a failed
+ * request as a success.
+ *
+ * Workaround: TanStack Query's `setQueryData` clears an error and updates
+ * `dataUpdatedAt` even when the updater returns the same data
+ * (TanStack/query#12443), and replacing the pages drops a continuation
+ * rejection recorded for the previous data object. Until the cache can apply
+ * an in-place data edit that preserves the failed query state, change only
+ * `data` and carry the rejection to the new data identity with its original
+ * update time. An updater that returns the cached data leaves the query
+ * unchanged. Remove this helper when `setQueryData` preserves failed state.
+ */
+export function updateCachedPages<TData extends object>(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  update: (data: TData) => TData,
+): void {
+  const query = queryClient
+    .getQueryCache()
+    .find<TData, Error, TData>({ queryKey, exact: true });
+  const current = query?.state.data;
+  if (query === undefined || current === undefined) return;
+  const next = update(current);
+  if (next === current) return;
+  const rejection = rejections.get(current);
+  if (rejection !== undefined) {
+    rejections.delete(current);
+    rejections.set(next, rejection);
+  }
+  query.setState({ data: next });
+}
+
+/**
  * Whether the last request of the query failed on a later page.
  *
  * This is the state that `isFetchNextPageError` of the observer reports, but

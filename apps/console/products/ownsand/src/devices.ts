@@ -26,6 +26,7 @@ import {
   boundaryOf,
   FOLLOW_ALL_PAGES_OPTIONS,
   markContinuationRejections,
+  updateCachedPages,
   useFollowAllPages,
 } from "./pagination.ts";
 import { uniqueRows } from "../../../src/shared/pagination.ts";
@@ -43,23 +44,24 @@ export function removeDeviceFromInventory(
   organizationId: string,
   deviceId: string,
 ): void {
-  const key = deviceListOptions(transport, organizationId).queryKey;
-  if (queryClient.getQueryData(key) === undefined) return;
-  queryClient.setQueryData<InfiniteData<ListDevicesResponse>>(key, (data) => {
-    if (data === undefined) return undefined;
-    let changed = false;
-    const pages = data.pages.map((page) => {
-      if (!page.devices.some((row) => row.deviceId === deviceId)) {
-        return page;
-      }
-      changed = true;
-      return {
-        ...page,
-        devices: page.devices.filter((row) => row.deviceId !== deviceId),
-      };
-    });
-    return changed ? { ...data, pages } : data;
-  });
+  updateCachedPages<InfiniteData<ListDevicesResponse>>(
+    queryClient,
+    deviceListOptions(transport, organizationId).queryKey,
+    (data) => {
+      let changed = false;
+      const pages = data.pages.map((page) => {
+        if (!page.devices.some((row) => row.deviceId === deviceId)) {
+          return page;
+        }
+        changed = true;
+        return {
+          ...page,
+          devices: page.devices.filter((row) => row.deviceId !== deviceId),
+        };
+      });
+      return changed ? { ...data, pages } : data;
+    },
+  );
 }
 
 /**
