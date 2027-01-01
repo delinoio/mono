@@ -46,6 +46,7 @@ import {
   MorePagesNotice,
   QueryBoundary,
   shortIdText,
+  TextWithAccountsLink,
 } from "./ui.tsx";
 import { isDeviceUnavailableInCache, useDevices } from "../devices.ts";
 import {
@@ -1150,11 +1151,15 @@ export function CreateSandboxDialog({
               </p>
               {replayError === undefined ? null : (
                 <p>
-                  {isNoDeviceAvailable(replayError)
-                    ? t("sandboxes.createDialog.retryNoDevice", {
-                        message: replayError.rawMessage,
-                      })
-                    : errorMessage(replayError, i18n)}
+                  <TextWithAccountsLink
+                    text={
+                      isNoDeviceAvailable(replayError)
+                        ? t("sandboxes.createDialog.retryNoDevice", {
+                            message: replayError.rawMessage,
+                          })
+                        : errorMessage(replayError, i18n)
+                    }
+                  />
                 </p>
               )}
             </div>
