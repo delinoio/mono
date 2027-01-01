@@ -94,6 +94,8 @@
   "personalMembersDescription": "Your personal organization belongs only to your account. Create a team organization to collaborate with teammates.",
   "inviteSectionTitle": "Invite member",
   "emailPlaceholder": "teammate@company.com",
+  "emailRequired": "Enter an email address.",
+  "emailInvalid": "Enter an email address like name@example.com.",
   "inviteLinkExpires": "Expires {date}",
   "copyLink": "Copy link",
   "copied": "Copied",

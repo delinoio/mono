@@ -94,6 +94,8 @@
   "personalMembersDescription": "個人組織はご自身のアカウント専用です。チームと共同作業するにはチーム組織を作成してください。",
   "inviteSectionTitle": "メンバーを招待",
   "emailPlaceholder": "teammate@company.com",
+  "emailRequired": "メールアドレスを入力してください。",
+  "emailInvalid": "name@example.com のようなメールアドレスを入力してください。",
   "inviteLinkExpires": "有効期限: {date}",
   "copyLink": "リンクをコピー",
   "copied": "コピーしました",

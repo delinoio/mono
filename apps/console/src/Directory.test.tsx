@@ -2769,6 +2769,65 @@ test("explains at the email field that the inviter is already a member", async (
   await waitFor(() => expect(link()).toBeTruthy());
 });
 
+test("invites bracketed IP domains and blocks invalid invitation addresses", async () => {
+  const attempted: string[] = [];
+  mount(
+    "/orgs/studio/settings/members",
+    invitationFixture((email) => {
+      attempted.push(email);
+      // Accounts rejects these addresses with invalid_argument.
+      if (
+        email.startsWith(".") ||
+        new TextEncoder().encode(email).length > 254
+      ) {
+        throw new ConnectError("invalid email", Code.InvalidArgument);
+      }
+      return `invitation-${attempted.length}`;
+    }),
+  );
+  await screen.findByLabelText(messages.email);
+  const email = () => screen.getByLabelText(messages.email) as HTMLInputElement;
+  const invite = async (address: string, nativeRejected = false) => {
+    fireEvent.change(email(), { target: { value: address } });
+    // happy-dom's email check accepts domain literals while a browser's
+    // rejects them. Mark the field invalid natively to follow the browser.
+    if (nativeRejected) email().setCustomValidity("native email grammar");
+    fireEvent.click(
+      screen.getByRole("button", { name: messages.inviteMember }),
+    );
+  };
+  const links = () =>
+    screen.queryAllByRole("textbox", { name: messages.inviteLink });
+
+  await invite("first.last+tag@example.test");
+  await waitFor(() => expect(links()).toHaveLength(1));
+  await invite("local@[192.0.2.1]", true);
+  await waitFor(() => expect(links()).toHaveLength(2));
+  await invite("local@[2001:db8::1]", true);
+  await waitFor(() => expect(links()).toHaveLength(3));
+  expect(attempted).toStrictEqual([
+    "first.last+tag@example.test",
+    "local@[192.0.2.1]",
+    "local@[2001:db8::1]",
+  ]);
+
+  const overlong = `${"a".repeat(251)}@b.co`;
+  expect(overlong).toHaveLength(256);
+  for (const address of [overlong, ".local@example.test"]) {
+    await invite(address);
+    expect(await screen.findByText(messages.emailInvalid)).toBeTruthy();
+    expect(email().getAttribute("aria-invalid")).toBe("true");
+    expect(links()).toHaveLength(3);
+  }
+  // Neither invalid address reached the API.
+  expect(attempted).toStrictEqual([
+    "first.last+tag@example.test",
+    "local@[192.0.2.1]",
+    "local@[2001:db8::1]",
+  ]);
+  expect(screen.queryByText(messages.failed)).toBeNull();
+});
+
 test("closes a transfer confirmation whose target left the roster", async () => {
   const transfers: unknown[] = [];
   let roster = [

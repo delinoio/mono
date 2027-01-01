@@ -49,6 +49,10 @@ import {
   orgRoleKey,
   userInitials,
 } from "./Shell.tsx";
+import {
+  checkInvitationEmail,
+  trimInvitationEmail,
+} from "./shared/invitation-email.ts";
 import { useMediaQuery } from "./shared/use-media-query.ts";
 
 enum ConfirmKind {
@@ -87,6 +91,14 @@ type SettingsChange =
         | SettingsChangeKind.Confirmation;
       run: () => Promise<unknown>;
     };
+
+// The submitted invitation address that the field still shows, and the reason
+// the form rejected it. The message hides once the field no longer trims to
+// that value.
+type InviteEmailFailure = {
+  value: string;
+  reason: "required" | "invalid" | "alreadyMember";
+};
 
 function revokeInvitationId(variables: unknown) {
   const action = variables as SettingsChange | undefined;
@@ -292,9 +304,8 @@ export function Settings({
   // email field only. Remove when the UI SDK clears the state for a value that
   // the app sets.
   const [inviteFieldKey, setInviteFieldKey] = useState(0);
-  const [alreadyMemberEmail, setAlreadyMemberEmail] = useState<string | null>(
-    null,
-  );
+  const [inviteEmailFailure, setInviteEmailFailure] =
+    useState<InviteEmailFailure | null>(null);
   // Null until the owner edits the field, so that it follows a rename made
   // elsewhere and Save cannot revert that rename.
   const [orgNameDraft, setOrgNameDraft] = useState<string | null>(null);
@@ -1113,11 +1124,19 @@ export function Settings({
           </h2>
           <form
             className="console-inline-form"
+            noValidate
             onSubmit={(event) => {
               event.preventDefault();
-              const email = inviteEmail.trim();
-              if (!email) return;
-              setAlreadyMemberEmail(null);
+              const checked = checkInvitationEmail(inviteEmail);
+              if (!checked.ok) {
+                setInviteEmailFailure({
+                  value: trimInvitationEmail(inviteEmail),
+                  reason: checked.reason,
+                });
+                return;
+              }
+              const email = checked.value;
+              setInviteEmailFailure(null);
               change.mutate({
                 kind: SettingsChangeKind.Invite,
                 run: async () => {
@@ -1132,7 +1151,10 @@ export function Settings({
                     if (ConnectError.from(error).code !== Code.AlreadyExists) {
                       throw error;
                     }
-                    setAlreadyMemberEmail(email);
+                    setInviteEmailFailure({
+                      value: email,
+                      reason: "alreadyMember",
+                    });
                     return;
                   }
                   await cache.cancelQueries({ queryKey: invitationsKey });
@@ -1169,9 +1191,18 @@ export function Settings({
                 required
                 placeholder={t("emailPlaceholder")}
                 error={
-                  alreadyMemberEmail !== null &&
-                  inviteEmail.trim() === alreadyMemberEmail ? (
-                    <span role="alert">{t("inviteAlreadyMember")}</span>
+                  inviteEmailFailure !== null &&
+                  trimInvitationEmail(inviteEmail) ===
+                    inviteEmailFailure.value ? (
+                    <span role="alert">
+                      {t(
+                        inviteEmailFailure.reason === "alreadyMember"
+                          ? "inviteAlreadyMember"
+                          : inviteEmailFailure.reason === "required"
+                            ? "emailRequired"
+                            : "emailInvalid",
+                      )}
+                    </span>
                   ) : undefined
                 }
                 value={inviteEmail}

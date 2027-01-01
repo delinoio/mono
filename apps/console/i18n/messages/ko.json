@@ -94,6 +94,8 @@
   "personalMembersDescription": "개인 조직은 본인 계정 전용입니다. 팀원과 협업하려면 팀 조직을 만드세요.",
   "inviteSectionTitle": "멤버 초대",
   "emailPlaceholder": "teammate@company.com",
+  "emailRequired": "이메일 주소를 입력하세요.",
+  "emailInvalid": "name@example.com과 같은 형식으로 이메일 주소를 입력하세요.",
   "inviteLinkExpires": "만료일 {date}",
   "copyLink": "링크 복사",
   "copied": "복사됨",
