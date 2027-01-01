@@ -608,18 +608,23 @@ function Editor({
     }),
   );
   // Unsaved changes keep their base revision. Without changes, the form shows
-  // the stored workflow and follows its newer revisions. The interval keeps
-  // the owner's typed text while it differs from the canonical seconds.
-  const [edits, edit] = useState<{
-    base: Workflow;
-    draft: Workflow;
-    interval?: string;
-  }>();
+  // the stored workflow and follows its newer revisions.
+  const [edits, edit] = useState<{ base: Workflow; draft: Workflow }>();
   const base = edits?.base ?? initial ?? blank;
   const draft = edits?.draft ?? base;
+  // Keep the typed interval text separate from the draft that pins the base
+  // revision. The text belongs to one base revision, so a newer loaded
+  // revision replaces it while a restored saved value stays clean.
+  const [intervalDraft, setIntervalDraft] = useState<{
+    text: string;
+    revision: number;
+  }>();
   const intervalText =
-    edits?.interval ??
-    (draft.intervalSeconds ? String(draft.intervalSeconds) : "");
+    intervalDraft?.revision === base.revision
+      ? intervalDraft.text
+      : draft.intervalSeconds
+        ? String(draft.intervalSeconds)
+        : "";
   const intervalSeconds = parseIntervalSeconds(intervalText, lang);
   const intervalInvalid = intervalSeconds === null;
   // The source of the other authoring mode, after the owner switched modes.
@@ -628,6 +633,7 @@ function Editor({
   const revert = useCallback(() => {
     edit(undefined);
     setAlternative(undefined);
+    setIntervalDraft(undefined);
   }, []);
   const goal = draft.mode === Mode.GOAL;
   const sourceTooLong =
@@ -739,18 +745,14 @@ function Editor({
   const conflicted =
     !save.isPending && (stale || save.error?.code === Code.Aborted);
   const { reset: resetSave } = save;
-  const update = (change: Partial<Workflow>, interval = edits?.interval) => {
+  const update = (change: Partial<Workflow>) => {
     drafting?.();
     // A rejected save error describes the draft that was sent, not this edit.
     // Keep an aborted save, which reports a conflict with a newer revision.
     if (save.isError && save.error?.code !== Code.Aborted) resetSave();
     const next = { ...draft, ...change };
-    const canonical = next.intervalSeconds ? String(next.intervalSeconds) : "";
-    const typed = interval === canonical ? undefined : interval;
     edit(
-      equals(WorkflowSchema, next, base) && typed === undefined
-        ? undefined
-        : { base, draft: next, interval: typed },
+      equals(WorkflowSchema, next, base) ? undefined : { base, draft: next },
     );
   };
   // A newer revision can arrive while a save is pending or as Edit closes.
@@ -1005,7 +1007,8 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
                 onChange={(e) => {
                   const value = e.target.value;
                   const seconds = parseIntervalSeconds(value, lang);
-                  update({ intervalSeconds: seconds ?? 0 }, value);
+                  setIntervalDraft({ text: value, revision: base.revision });
+                  update({ intervalSeconds: seconds ?? 0 });
                 }}
               />
             </label>

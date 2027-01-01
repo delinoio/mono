@@ -258,6 +258,75 @@ test.each(registry.locales.map(({ lang }) => lang))(
   },
 );
 
+test("follows a newer workflow revision after the owner restores the saved interval in localized form", async () => {
+  let head = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "Check",
+    source: "Check the branch",
+    mode: Mode.GOAL,
+    organizationId: "studio",
+    runnerProfileId: "linux",
+    intervalSeconds: 60_000,
+  });
+  const saves: Workflow[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      saves.push(workflow);
+      head = create(WorkflowSchema, {
+        ...workflow,
+        revision: workflow.revision + 1,
+      });
+      return { workflow: head };
+    },
+  });
+  await screen.findByRole("heading", { name: "Check" });
+  fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+  const interval = await screen.findByLabelText(messages.interval);
+  const localized = new Intl.NumberFormat("en").format(60_000);
+  fireEvent.change(interval, { target: { value: localized } });
+  expect((interval as HTMLInputElement).value).toBe(localized);
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(false);
+
+  // Another client stores revision 2 while the restored interval is shown.
+  head = create(WorkflowSchema, {
+    ...head,
+    revision: 2,
+    name: "Renamed",
+    intervalSeconds: 3600,
+  });
+  const [client] = clients;
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await screen.findByRole("heading", { name: "Renamed" });
+  expect(screen.queryByText(messages.saveConflict)).toBeNull();
+  expect((interval as HTMLInputElement).value).toBe("3600");
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() =>
+    expect(saves).toEqual([
+      expect.objectContaining({
+        name: "Renamed",
+        intervalSeconds: 3600,
+        revision: 2,
+      }),
+    ]),
+  );
+});
+
 test.each([
   ["de", "60,000"],
   ["de", "60.00"],
