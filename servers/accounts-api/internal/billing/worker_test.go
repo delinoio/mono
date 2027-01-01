@@ -23,6 +23,7 @@ import (
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 	"github.com/delinoio/mono/servers/accounts-api/internal/metrics"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 	"github.com/delinoio/mono/servers/internal/telemetry"
 )
 
@@ -346,6 +347,83 @@ func TestRunOnceContinuesAfterDataExportLockContention(t *testing.T) {
 				assertExport(f.db.Pool.QueryRow(t.Context(), readExport, userID), userID, "failed")
 			}
 		})
+	}
+}
+
+func TestRunOnceFinishesOtherTasksBeforeWaitingOnStaleTopUp(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusBadGateway, Code: "bad_gateway"})
+	var topUpAccounts []string
+	for range 2 {
+		account := f.account()
+		topUpAccounts = append(topUpAccounts, account)
+		f.activate(account)
+		f.enableAutoTopUp(account, 10*usd, 25*usd, 100*usd)
+		f.deduct(account, usd)
+		if err := f.s.ProcessAutoTopUps(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		wantStatuses(t, account, f.topUpStatuses(account), "unknown")
+		f.clock.Advance(time.Second)
+	}
+
+	grant := f.grant(f.account(), LedgerManualTopUp, 25*usd)
+	_, orgs := f.dueLinks(1)
+	now := f.clock.Now()
+	f.clock.Advance(max(GrantExpireTime(now).Sub(now), SuspendAfter, TopUpTimeout) + time.Second)
+
+	waitCtx, cancelWait := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancelWait()
+	tx, holderPID := f.beginDedicatedLockHolder(waitCtx)
+	if err := LockAccount(waitCtx, tx, topUpAccounts[0]); err != nil {
+		t.Fatal(err)
+	}
+
+	logs := f.captureLogs()
+	pass := &manualDeadlineContext{Context: t.Context(), done: make(chan struct{})}
+	expirePass := sync.OnceFunc(func() { close(pass.done) })
+	defer expirePass()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.s.RunOnce(pass)
+	}()
+	// End the pass only after PostgreSQL confirms that the timeout task is
+	// waiting for the first stale top-up's account lock.
+	if err := f.observeAccountLockWait(waitCtx, int32(holderPID)); err != nil {
+		t.Fatal(err)
+	}
+	expirePass()
+	select {
+	case <-done:
+	case <-waitCtx.Done():
+		t.Fatal("the pass did not stop at its deadline")
+	}
+
+	if got := f.remaining(grant); got != 0 {
+		t.Errorf("expired grant still has %d micro-USD", got)
+	}
+	f.wantStatus(orgs[0], StatusSuspended, ReasonNoActiveSubscription)
+	var timeouts []workerLogRecord
+	for _, record := range readWorkerLogRecords(t, logs) {
+		if record.Message == "billing_worker_pass_timed_out" {
+			timeouts = append(timeouts, record)
+		}
+	}
+	if len(timeouts) != 1 || timeouts[0].Interrupted != "time_out_top_ups" || len(timeouts[0].Skipped) != 0 {
+		t.Errorf("pass timeouts = %+v, want time_out_top_ups interrupted and no skipped tasks", timeouts)
+	}
+	for _, account := range topUpAccounts {
+		wantStatuses(t, account, f.topUpStatuses(account), "unknown")
+	}
+
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.s.RunOnce(t.Context())
+	for _, account := range topUpAccounts {
+		wantStatuses(t, account, f.topUpStatuses(account), "failed:timed_out")
 	}
 }
 
