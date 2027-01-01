@@ -362,27 +362,32 @@ export function formatDuration(
   return parts.join(" ");
 }
 
-/**
- * Formats a protobuf Timestamp for `lang`, including the UTC offset of the
- * local time so the two occurrences of a repeated daylight-saving hour stay
- * distinct.
- */
-export function formatTime(
-  ts: Timestamp | undefined,
-  lang: string = SOURCE_LANG,
+function localizedTime(
+  date: Date,
+  lang: string,
+  timeStyle: "short" | "medium",
 ): string {
-  if (ts === undefined) return "—";
-  const date = timestampDate(ts);
-  const local = date.toLocaleString(lang, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  const local = date.toLocaleString(lang, { dateStyle: "medium", timeStyle });
   const offset = new Intl.DateTimeFormat(lang, {
     timeZoneName: "shortOffset",
   })
     .formatToParts(date)
     .find((part) => part.type === "timeZoneName")?.value;
   return offset === undefined ? local : `${local} ${offset}`;
+}
+
+/**
+ * Formats a protobuf Timestamp for `lang`, including the UTC offset of the
+ * local time so the two occurrences of a repeated daylight-saving hour stay
+ * distinct. With `seconds`, the time also shows its seconds.
+ */
+export function formatTime(
+  ts: Timestamp | undefined,
+  lang: string = SOURCE_LANG,
+  { seconds = false }: { seconds?: boolean } = {},
+): string {
+  if (ts === undefined) return "—";
+  return localizedTime(timestampDate(ts), lang, seconds ? "medium" : "short");
 }
 
 /** The maximum TTL of a sandbox. It is absent without a maximum lifetime. */
@@ -395,18 +400,70 @@ export function maxTtlText(
     : formatDuration(sandbox.maxTtl, text);
 }
 
+/** A deadline text and the instant it shows, when it shows a deadline. */
+export interface DeadlineText {
+  text: string;
+  /** The ISO 8601 instant shown by the text. Absent for no limit or ended. */
+  dateTime?: string;
+}
+
+/** The idle and maximum deadline texts of a sandbox. */
+export interface SandboxDeadlines {
+  idle: DeadlineText;
+  max: DeadlineText;
+}
+
 /**
- * The maximum deadline of a sandbox. An ended sandbox shows no deadline, and a
- * running one without a maximum lifetime has no limit.
+ * The idle and maximum deadline displays of a sandbox. An ended sandbox shows
+ * "—" for both, and a running one without a maximum lifetime shows "No limit"
+ * for the maximum deadline. When both deadlines of a running sandbox are less
+ * than one minute apart, both texts include seconds so the earlier deadline or
+ * an exact tie stays visible.
  */
-export function maxDeadlineText(
-  sandbox: { state: SandboxState; maxDeadline?: Timestamp | undefined },
+export function deadlineTexts(
+  sandbox: {
+    state: SandboxState;
+    idleDeadline?: Timestamp | undefined;
+    maxDeadline?: Timestamp | undefined;
+  },
   text: Text = sourceText,
-): string {
-  if (sandboxEnded(sandbox)) return "—";
-  return sandbox.maxDeadline === undefined
-    ? text.t("format.noLimit")
-    : formatTime(sandbox.maxDeadline, text.lang);
+): SandboxDeadlines {
+  if (sandboxEnded(sandbox)) {
+    return { idle: { text: "—" }, max: { text: "—" } };
+  }
+  const { idleDeadline, maxDeadline } = sandbox;
+  const idleMs =
+    idleDeadline === undefined
+      ? undefined
+      : timestampDate(idleDeadline).getTime();
+  const maxMs =
+    maxDeadline === undefined
+      ? undefined
+      : timestampDate(maxDeadline).getTime();
+  const seconds =
+    idleMs !== undefined &&
+    maxMs !== undefined &&
+    Math.abs(idleMs - maxMs) < 60_000;
+  const idleMinute = formatTime(idleDeadline, text.lang);
+  const maxMinute = formatTime(maxDeadline, text.lang);
+  const idle: DeadlineText = {
+    text: seconds
+      ? formatTime(idleDeadline, text.lang, { seconds: true })
+      : idleMinute,
+    ...(idleDeadline === undefined
+      ? {}
+      : { dateTime: timestampDate(idleDeadline).toISOString() }),
+  };
+  const max: DeadlineText =
+    maxDeadline === undefined
+      ? { text: text.t("format.noLimit") }
+      : {
+          text: seconds
+            ? formatTime(maxDeadline, text.lang, { seconds: true })
+            : maxMinute,
+          dateTime: timestampDate(maxDeadline).toISOString(),
+        };
+  return { idle, max };
 }
 
 /**
