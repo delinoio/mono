@@ -143,7 +143,7 @@ func TestVirtualizationLinuxBaseImageCopy(t *testing.T) {
 					if data, err := os.ReadFile(disk); err != nil || !bytes.Equal(data, contents) {
 						t.Fatalf("sandbox disk contents = %q, error = %v", data, err)
 					}
-					if err := growFile(disk, size); err != nil {
+					if err := vmruntime.GrowDiskImage(disk, size); err != nil {
 						t.Fatal(err)
 					}
 					st, err = os.Lstat(disk)
