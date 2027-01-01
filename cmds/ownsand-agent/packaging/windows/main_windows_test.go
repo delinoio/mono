@@ -7,8 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 
@@ -59,7 +61,7 @@ func TestInstallerLock(t *testing.T) {
 		t.Fatalf("acquire after release: %v", err)
 	}
 	t.Cleanup(func() { _ = next.Close() })
-	if err := removeLauncherDirectory(next); err != nil {
+	if _, err := removeLauncherDirectory(next); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
@@ -84,7 +86,7 @@ func TestRetryLauncherRemovalAfterContention(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = other.Close() })
-	if err := finishRemoval(lock, nil); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) || !errors.Is(err, errSetupRunning) {
+	if _, err := finishRemoval(lock, nil); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) || !errors.Is(err, errSetupRunning) {
 		t.Fatalf("removing while another handle is open: got %v, want setup contention", err)
 	}
 	retry, err := acquireSetupLock(dir, permissions)
@@ -92,7 +94,7 @@ func TestRetryLauncherRemovalAfterContention(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = retry.Close() })
-	if err := finishRemoval(retry, errNotInstalled); !errors.Is(err, errSetupRunning) || errors.Is(err, errNotInstalled) {
+	if _, err := finishRemoval(retry, errNotInstalled); !errors.Is(err, errSetupRunning) || errors.Is(err, errNotInstalled) {
 		t.Fatalf("retry while the other handle is open: got %v, want setup contention", err)
 	}
 	if err := other.Close(); err != nil {
@@ -103,8 +105,10 @@ func TestRetryLauncherRemovalAfterContention(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = recovered.Close() })
-	if err := finishRemoval(recovered, errNotInstalled); err != nil {
+	if leftovers, err := finishRemoval(recovered, errNotInstalled); err != nil {
 		t.Fatalf("retry after release: %v", err)
+	} else if len(leftovers) != 0 {
+		t.Fatalf("leftovers after retry: %v", leftovers)
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("launcher directory after retry: %v", err)
@@ -152,7 +156,7 @@ func TestRemovalWithoutService(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = lock.Close() })
-			if err := finishRemoval(lock, errNotInstalled); !errors.Is(err, errNotInstalled) {
+			if _, err := finishRemoval(lock, errNotInstalled); !errors.Is(err, errNotInstalled) {
 				t.Fatalf("removal: got %v, want %v", err, errNotInstalled)
 			}
 			if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
@@ -182,7 +186,7 @@ func TestRemovalWithoutService(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = retry.Close() })
-		if err := finishRemoval(retry, errNotInstalled); !errors.Is(err, errNotInstalled) {
+		if _, err := finishRemoval(retry, errNotInstalled); !errors.Is(err, errNotInstalled) {
 			t.Fatalf("removal with unrelated files: got %v, want %v", err, errNotInstalled)
 		}
 		if contents, err := os.ReadFile(path); err != nil || string(contents) != "keep" {
@@ -231,5 +235,145 @@ func TestLauncherCommand(t *testing.T) {
 		if got := isLauncherCommand(tc.args, dir); got != tc.want {
 			t.Errorf("isLauncherCommand(%q) = %v, want %v", tc.args, got, tc.want)
 		}
+	}
+}
+
+func TestRemovalRemovesStaleScratchDirectories(t *testing.T) {
+	t.Parallel()
+	permissions := setupLockTestPermissions(t)
+	dir := filepath.Join(t.TempDir(), "launcher")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	scratch := filepath.Join(dir, "setup-123")
+	if err := os.Mkdir(scratch, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scratch, "ownsand-agent.exe"), []byte("helper"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := acquireSetupLock(dir, permissions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	leftovers, err := finishRemoval(lock, nil)
+	if err != nil {
+		t.Fatalf("removal with stale scratch directory: %v", err)
+	}
+	if len(leftovers) != 0 {
+		t.Fatalf("leftovers = %v, want none", leftovers)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("launcher directory after removal: %v", err)
+	}
+}
+
+func TestRemovalKeepsUnknownLauncherEntryFailure(t *testing.T) {
+	t.Parallel()
+	permissions := setupLockTestPermissions(t)
+	dir := filepath.Join(t.TempDir(), "launcher")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	unknown := filepath.Join(dir, "unrelated.txt")
+	if err := os.WriteFile(unknown, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := acquireSetupLock(dir, permissions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	if _, err := finishRemoval(lock, nil); err == nil {
+		t.Fatal("removal with an unrelated file succeeded")
+	}
+	if contents, err := os.ReadFile(unknown); err != nil || string(contents) != "keep" {
+		t.Fatalf("unrelated file after removal: got %q, %v", contents, err)
+	}
+}
+
+func TestRemovalCleansScratchWhileHoldingSetupLock(t *testing.T) {
+	t.Parallel()
+	permissions := setupLockTestPermissions(t)
+	dir := filepath.Join(t.TempDir(), "launcher")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	scratch := filepath.Join(dir, "setup-42")
+	if err := os.Mkdir(scratch, 0700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := acquireSetupLock(dir, permissions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	cleaned := false
+	leftovers, err := removeLauncherDirectoryWithCleanup(lock, func(got string) []string {
+		cleaned = true
+		if got != dir {
+			t.Errorf("cleanup dir = %q, want %q", got, dir)
+		}
+		other, err := acquireSetupLock(dir, permissions)
+		if err == nil {
+			_ = releaseSetupLock(other)
+			t.Error("another setup acquired the lock during scratch cleanup")
+		} else if !errors.Is(err, errSetupRunning) {
+			t.Errorf("acquire setup lock during cleanup: got %v, want %v", err, errSetupRunning)
+		}
+		return removeSetupScratchDirectories(got, 0, nil)
+	})
+	if !cleaned {
+		t.Fatal("removal did not run scratch cleanup")
+	}
+	if err != nil {
+		t.Fatalf("removal while holding the lock: %v", err)
+	}
+	if len(leftovers) != 0 {
+		t.Fatalf("leftovers = %v, want none", leftovers)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("launcher directory after removal: %v", err)
+	}
+}
+
+func TestRemovalKeepsLeftoverScratchDirectoryAfterSharingViolation(t *testing.T) {
+	t.Parallel()
+	permissions := setupLockTestPermissions(t)
+	dir := filepath.Join(t.TempDir(), "launcher")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	scratch := filepath.Join(dir, "setup-77")
+	if err := os.Mkdir(scratch, 0700); err != nil {
+		t.Fatal(err)
+	}
+	helper := filepath.Join(scratch, "ownsand-agent.exe")
+	if err := os.WriteFile(helper, []byte("helper"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	held, err := os.Open(helper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = held.Close() })
+	lock, err := acquireSetupLock(dir, permissions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	leftovers, err := removeLauncherDirectoryWithRetry(lock, 50*time.Millisecond)
+	if err != nil {
+		t.Fatalf("removal with leftover scratch directory: %v", err)
+	}
+	if !slices.Equal(leftovers, []string{scratch}) {
+		t.Fatalf("leftovers = %v, want [%s]", leftovers, scratch)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("launcher directory after leftover removal: %v", err)
+	}
+	if text := leftoverScratchMessage(leftovers); !strings.Contains(text, scratch) {
+		t.Fatalf("message %q does not name the leftover directory %s", text, scratch)
 	}
 }
