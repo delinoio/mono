@@ -23,7 +23,7 @@ The SDK has no version tags. `go get` selects the newest commit of the repositor
 client, err := ownsand.New(ownsand.Options{})
 ```
 
-Without options, the client reads the API key from `OWNSAND_API_KEY` and the organization ID from `OWNSAND_ORG`. If one is missing, you get `ownsand.ErrNoCredential` or `ownsand.ErrNoOrganization`.
+Without options, the client reads the API key from `OWNSAND_API_KEY` and the organization ID from `OWNSAND_ORG`. `New` returns `ownsand.ErrNoCredential` without a credential, and calls that need an organization return `ownsand.ErrNoOrganization`.
 
 | Option           | Default                         | Meaning                                                                  |
 | ---------------- | ------------------------------- | ------------------------------------------------------------------------ |
@@ -179,6 +179,7 @@ The client also gives access to each group of API calls. The requests and respon
 | Method               | Resources                            | API key          |
 | -------------------- | ------------------------------------ | ---------------- |
 | `client.Sandboxes()` | Sandboxes                            | Yes              |
+| `client.WarmPools()` | Warm pools                           | Yes              |
 | `client.Snapshots()` | Snapshots and templates              | Yes              |
 | `client.Devices()`   | Devices and the agent version policy | Read only        |
 | `client.Billing()`   | Billing status                       | `GetStatus` only |

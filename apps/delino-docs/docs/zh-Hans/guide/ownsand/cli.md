@@ -22,7 +22,7 @@
 
 4. 运行 `delino ownsand help`。该命令会打印命令列表。
 
-同一个文件还包含 [SandRun 命令](/zh-Hans/guide/sandrun/cli)。`delino version` 会打印版本号。CLI 不会自动更新。如需更新，请安装较新版本的文件。
+同一个文件还包含 [SandRun](/zh-Hans/guide/sandrun/cli)、[SandCrew](/zh-Hans/guide/sandcrew) 和 [SandFlow](/zh-Hans/guide/sandflow) 命令。`delino version` 会打印版本号。CLI 不会自动更新。如需更新，请安装较新版本的文件。
 
 ## 登录 {#sign-in}
 
@@ -63,7 +63,17 @@ delino ownsand device list
 | `delino ownsand file read <sandbox-id> <path>`          | `--to`（默认为标准输出）                                                            |
 | `delino ownsand file write <sandbox-id> <path>`         | `--from`（默认为标准输入）、`--mode`（默认为 `0644`）                               |
 
-`sandbox list` 的 `--state` 可取值为 `creating`、`running`、`paused`、`deleting`、`deleted`、`failed` 或 `unreachable`。[命令和文件](/zh-Hans/guide/ownsand/commands-and-files)介绍了 `exec` 和 `file` 的用法。
+`sandbox list` 的 `--state` 可取值为 `queued`、`creating`、`running`、`paused`、`deleting`、`deleted`、`failed` 或 `unreachable`。[命令和文件](/zh-Hans/guide/ownsand/commands-and-files)介绍了 `exec` 和 `file` 的用法。
+
+### 预热池
+
+| 命令                                        | 选项                                                                                                                                                    |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `delino ownsand pool create`                | `--name`（必填）、`--target-count`（`0` 至 `50`，必填）及除 `--priority` 和 `--max-queue-wait` 外的[创建选项](/zh-Hans/guide/ownsand/sandboxes#options) |
+| `delino ownsand pool list`                  | `--page-size`、`--page-token`                                                                                                                           |
+| `delino ownsand pool get <warm-pool-id>`    |                                                                                                                                                         |
+| `delino ownsand pool update <warm-pool-id>` | `--target-count`、`--idle-ttl`、`--max-ttl`、`--clear-max-ttl`、`--label`、`--clear-labels`                                                             |
+| `delino ownsand pool delete <warm-pool-id>` |                                                                                                                                                         |
 
 ### 快照和模板
 

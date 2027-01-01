@@ -102,6 +102,7 @@ delino ownsand snapshot delete <snapshot-id>
 ```
 
 - No puede eliminar una instantánea mientras una plantilla la esté usando. Elimine primero la plantilla.
+- No puede eliminar una instantánea ni una plantilla mientras un grupo precalentado activo la esté usando (`an active warm pool references this source`). Elimine primero el grupo precalentado.
 - Al eliminar una plantilla, se conserva su instantánea.
 - Los sandboxes que usted creó a partir de la instantánea siguen en ejecución.
 - Si un dispositivo que tiene una copia está desconectado, eliminará la copia cuando vuelva a conectarse.

@@ -106,7 +106,7 @@ Ao remover um dispositivo, o OwnSand:
 
 - revoga as credenciais do dispositivo,
 - encerra os sandboxes do dispositivo com o motivo **Dispositivo removido**,
-- exclui os snapshots do dispositivo e os modelos que os utilizam. Os snapshots exportados são mantidos, assim como os snapshots que também têm uma cópia em outro dispositivo,
+- exclui os snapshots do dispositivo e os modelos que os utilizam. Os snapshots exportados e os snapshots copiados para outro dispositivo são mantidos,
 - instrui o agente a excluir todos os dados locais, inclusive as imagens base. Se o dispositivo estiver offline, o agente fará isso se o dispositivo se reconectar em até 1 ano.
 
 Em seguida, desinstale o agente do dispositivo. No Linux:

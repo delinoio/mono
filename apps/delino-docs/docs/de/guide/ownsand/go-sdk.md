@@ -23,7 +23,7 @@ Das SDK hat keine Versions-Tags. `go get` wählt den neuesten Commit des Reposit
 client, err := ownsand.New(ownsand.Options{})
 ```
 
-Ohne Optionen liest der Client den API-Schlüssel aus `OWNSAND_API_KEY` und die Organisations-ID aus `OWNSAND_ORG`. Fehlt einer der beiden Werte, erhalten Sie `ownsand.ErrNoCredential` oder `ownsand.ErrNoOrganization`.
+Ohne Optionen liest der Client den API-Schlüssel aus `OWNSAND_API_KEY` und die Organisations-ID aus `OWNSAND_ORG`. `New` gibt ohne Zugangsdaten `ownsand.ErrNoCredential` zurück, während Aufrufe, die eine Organisation erfordern, `ownsand.ErrNoOrganization` zurückgeben.
 
 | Option           | Standardwert                    | Bedeutung                                                                 |
 | ---------------- | ------------------------------- | ------------------------------------------------------------------------- |
@@ -179,6 +179,7 @@ Der Client bietet auch Zugriff auf die einzelnen Gruppen von API-Aufrufen. Die A
 | Methode              | Ressourcen                                    | API-Schlüssel   |
 | -------------------- | --------------------------------------------- | --------------- |
 | `client.Sandboxes()` | Sandboxes                                     | Ja              |
+| `client.WarmPools()` | Warm-Pools                                    | Ja              |
 | `client.Snapshots()` | Snapshots und Vorlagen                        | Ja              |
 | `client.Devices()`   | Geräte und Versionsrichtlinie für den Agenten | Nur Lesezugriff |
 | `client.Billing()`   | Abrechnungsstatus                             | Nur `GetStatus` |

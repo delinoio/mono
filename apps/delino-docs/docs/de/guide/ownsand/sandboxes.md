@@ -120,7 +120,6 @@ Um eine Sandbox ohne maximale Lebensdauer zu erstellen, lassen Sie in der CLI `-
 
 - Eine Inaktivitäts-TTL ist erforderlich und darf höchstens 7 Tage betragen.
 - Die CLI akzeptiert für `--max-ttl` weder einen leeren Wert noch den Wert null. So hebt eine fehlende Shell-Variable das Limit nicht auf.
-- Der Agent auf dem Gerät muss solche Sandboxes unterstützen. OwnSand wählt kein Gerät mit einem älteren Agenten aus. Wenn kein Gerät solche Sandboxes unterstützt, schlägt der Befehl mit der Meldung `the device agent does not support sandboxes without max_ttl; update the agent` fehl.
 - Eine solche Sandbox kann ein [Agentenupdate](/de/guide/ownsand/manage-devices#updates) verzögern, da der Agent ein Update nur installiert, wenn keine Sandbox vorhanden ist.
 
 Das Gerät setzt alle Zeitlimits auch dann durch, wenn es keine Verbindung zu OwnSand hat. Sie können die Zeitlimits nicht verlängern. Um Ihre Arbeit länger aufzubewahren, kopieren Sie die Dateien aus der Sandbox oder erstellen Sie einen [Snapshot](/de/guide/ownsand/snapshots-and-templates), bevor die Sandbox endet.

@@ -22,7 +22,7 @@
 
 4. `delino ownsand help` を実行します。コマンドの一覧が表示されます。
 
-同じファイルに [SandRun コマンド](/ja/guide/sandrun/cli)も含まれています。`delino version` を実行するとバージョンが表示されます。CLI は自動更新されません。更新するには、新しいバージョンのファイルをインストールしてください。
+同じファイルに [SandRun](/ja/guide/sandrun/cli)、[SandCrew](/ja/guide/sandcrew)、[SandFlow](/ja/guide/sandflow) のコマンドも含まれています。`delino version` を実行するとバージョンが表示されます。CLI は自動更新されません。更新するには、新しいバージョンのファイルをインストールしてください。
 
 ## ログイン {#sign-in}
 
@@ -63,7 +63,17 @@ delino ownsand device list
 | `delino ownsand file read <sandbox-id> <path>`          | `--to`（デフォルトは標準出力）                                                               |
 | `delino ownsand file write <sandbox-id> <path>`         | `--from`（デフォルトは標準入力）、`--mode`（デフォルトは `0644`）                            |
 
-`sandbox list` の `--state` には、`creating`、`running`、`paused`、`deleting`、`deleted`、`failed`、`unreachable` のいずれかを指定します。`exec` と `file` については、[コマンドとファイル](/ja/guide/ownsand/commands-and-files)で説明しています。
+`sandbox list` の `--state` には、`queued`、`creating`、`running`、`paused`、`deleting`、`deleted`、`failed`、`unreachable` のいずれかを指定します。`exec` と `file` については、[コマンドとファイル](/ja/guide/ownsand/commands-and-files)で説明しています。
+
+### ウォームプール
+
+| コマンド                                    | フラグ                                                                                                                                                       |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `delino ownsand pool create`                | `--name`（必須）、`--target-count`（`0`～`50`、必須）、および `--priority` と `--max-queue-wait` を除く[作成オプション](/ja/guide/ownsand/sandboxes#options) |
+| `delino ownsand pool list`                  | `--page-size`、`--page-token`                                                                                                                                |
+| `delino ownsand pool get <warm-pool-id>`    |                                                                                                                                                              |
+| `delino ownsand pool update <warm-pool-id>` | `--target-count`、`--idle-ttl`、`--max-ttl`、`--clear-max-ttl`、`--label`、`--clear-labels`                                                                  |
+| `delino ownsand pool delete <warm-pool-id>` |                                                                                                                                                              |
 
 ### スナップショットとテンプレート
 

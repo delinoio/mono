@@ -102,6 +102,7 @@ delino ownsand snapshot delete <snapshot-id>
 ```
 
 - 如果有模板正在使用某个快照，则无法删除该快照。请先删除模板。
+- 如果有活动预热池正在使用某个快照或模板，则无法删除它（`an active warm pool references this source`）。请先删除预热池。
 - 删除模板会保留其快照。
 - 从该快照创建的沙箱会继续运行。
 - 如果存有副本的设备处于离线状态，设备会在重新连接后删除该副本。

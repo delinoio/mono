@@ -120,7 +120,6 @@ To create a sandbox without a maximum lifetime, omit `--max-ttl` in the CLI, or 
 
 - An idle TTL is required, and it can be at most 7 days.
 - The CLI rejects an empty or zero `--max-ttl`, so a missing shell variable does not remove the limit.
-- The device's agent must support these sandboxes. OwnSand does not select a device with an older agent. If no device supports them, the command fails with `the device agent does not support sandboxes without max_ttl; update the agent`.
 - Such a sandbox can delay an [agent update](/guide/ownsand/manage-devices#updates), because the agent installs an update only when no sandbox exists.
 
 The device enforces all time limits, even when it has no connection to OwnSand. You cannot extend them. To keep your work longer, copy the files out or take a [snapshot](/guide/ownsand/snapshots-and-templates) before the sandbox ends.

@@ -120,7 +120,6 @@ Pour créer un bac à sable sans durée de vie maximale, omettez `--max-ttl` dan
 
 - Un TTL d’inactivité est obligatoire et ne peut pas dépasser 7 jours.
 - La CLI refuse une valeur vide ou nulle pour `--max-ttl`. Ainsi, l’absence d’une variable d’environnement du shell ne supprime pas la limite.
-- L’agent de l’appareil doit prendre en charge ces bacs à sable. OwnSand ne sélectionne pas les appareils équipés d’une version plus ancienne de l’agent. Si aucun appareil ne les prend en charge, la commande échoue avec le message `the device agent does not support sandboxes without max_ttl; update the agent`.
 - Un tel bac à sable peut retarder une [mise à jour de l’agent](/fr/guide/ownsand/manage-devices#updates), car l’agent n’installe les mises à jour que lorsqu’il n’y a plus aucun bac à sable.
 
 L’appareil fait respecter toutes les limites de durée, même lorsqu’il n’est pas connecté à OwnSand. Vous ne pouvez pas les prolonger. Pour conserver votre travail plus longtemps, copiez les fichiers hors du bac à sable ou créez un [instantané](/fr/guide/ownsand/snapshots-and-templates) avant que le bac à sable ne prenne fin.

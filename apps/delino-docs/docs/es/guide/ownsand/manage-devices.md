@@ -106,7 +106,7 @@ Al eliminar un dispositivo:
 
 - se revocan sus credenciales,
 - finalizan sus sandboxes con el motivo **Dispositivo retirado**,
-- se eliminan sus instantáneas y las plantillas que las usan. Se conservan las instantáneas exportadas y aquellas de las que otro dispositivo tiene una copia,
+- se eliminan sus instantáneas y las plantillas que las usan. Se conservan las instantáneas exportadas y las instantáneas copiadas a otro dispositivo,
 - se indica al agente que elimine todos sus datos locales, incluidas las imágenes base. Si el dispositivo está sin conexión, el agente lo hace si vuelve a conectarse en un plazo de 1 año.
 
 A continuación, desinstale el agente del dispositivo. En Linux:

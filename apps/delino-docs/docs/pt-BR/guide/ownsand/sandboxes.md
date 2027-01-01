@@ -120,7 +120,6 @@ Para criar um sandbox sem limite máximo de duração, omita `--max-ttl` na CLI 
 
 - O TTL de inatividade é obrigatório e pode ser de no máximo 7 dias.
 - A CLI rejeita um valor vazio ou igual a zero para `--max-ttl`, de modo que a ausência de uma variável do shell não remova o limite.
-- O agente do dispositivo precisa oferecer suporte a esses sandboxes. O OwnSand não seleciona um dispositivo com uma versão mais antiga do agente. Se nenhum dispositivo oferecer esse suporte, o comando falhará com a mensagem `the device agent does not support sandboxes without max_ttl; update the agent`.
 - Um sandbox desse tipo pode atrasar uma [atualização do agente](/pt-BR/guide/ownsand/manage-devices#updates), pois o agente só instala uma atualização quando não há nenhum sandbox.
 
 O dispositivo aplica todos os limites de tempo, mesmo sem conexão com o OwnSand. Você não pode estendê-los. Para preservar seu trabalho por mais tempo, copie os arquivos para fora do sandbox ou crie um [snapshot](/pt-BR/guide/ownsand/snapshots-and-templates) antes que o sandbox seja encerrado.

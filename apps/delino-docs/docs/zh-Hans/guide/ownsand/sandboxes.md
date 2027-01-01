@@ -120,7 +120,6 @@ OwnSand 从这些设备中选择负载最低的一台。对于每台设备，Own
 
 - 必须设置空闲 TTL，最长为 7 天。
 - CLI 不接受空值或值为零的 `--max-ttl`，因此不会因缺少 Shell 变量而取消限制。
-- 设备上的代理程序必须支持此类沙箱。OwnSand 不会选择使用旧版代理程序的设备。如果没有设备支持此类沙箱，命令将失败并显示 `the device agent does not support sandboxes without max_ttl; update the agent`。
 - 此类沙箱可能会延迟[代理程序更新](/zh-Hans/guide/ownsand/manage-devices#updates)，因为代理程序仅在没有任何沙箱时才会安装更新。
 
 即使设备未连接到 OwnSand，也会执行所有时间限制。您无法延长这些时限。要更长时间地保留工作成果，请在沙箱结束前将文件复制到沙箱外，或创建[快照](/zh-Hans/guide/ownsand/snapshots-and-templates)。

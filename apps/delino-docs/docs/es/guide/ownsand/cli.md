@@ -22,7 +22,7 @@ El comando `delino ownsand` permite crear y usar sandboxes desde un terminal, un
 
 4. Ejecute `delino ownsand help`. Se mostrará la lista de comandos.
 
-El mismo archivo contiene los [comandos de SandRun](/es/guide/sandrun/cli). `delino version` muestra la versión. La CLI no se actualiza automáticamente. Para actualizarla, instale el archivo más reciente.
+El mismo archivo también contiene los comandos de [SandRun](/es/guide/sandrun/cli), [SandCrew](/es/guide/sandcrew) y [SandFlow](/es/guide/sandflow). `delino version` muestra la versión. La CLI no se actualiza automáticamente. Para actualizarla, instale el archivo más reciente.
 
 ## Iniciar sesión {#sign-in}
 
@@ -63,7 +63,17 @@ Todos los comandos admiten `--help`. Use los ID completos que muestran la CLI y 
 | `delino ownsand file read <sandbox-id> <path>`          | `--to` (valor predeterminado: salida estándar)                                                                |
 | `delino ownsand file write <sandbox-id> <path>`         | `--from` (valor predeterminado: entrada estándar), `--mode` (valor predeterminado: `0644`)                    |
 
-La opción `--state` de `sandbox list` admite los valores `creating`, `running`, `paused`, `deleting`, `deleted`, `failed` o `unreachable`. En [Comandos y archivos](/es/guide/ownsand/commands-and-files) se explican `exec` y `file`.
+La opción `--state` de `sandbox list` admite los valores `queued`, `creating`, `running`, `paused`, `deleting`, `deleted`, `failed` o `unreachable`. En [Comandos y archivos](/es/guide/ownsand/commands-and-files) se explican `exec` y `file`.
+
+### Grupos precalentados
+
+| Comando                                     | Opciones                                                                                                                                                                       |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `delino ownsand pool create`                | `--name` (obligatoria), `--target-count` (de `0` a `50`, obligatoria) y [Opciones de creación](/es/guide/ownsand/sandboxes#options), excepto `--priority` y `--max-queue-wait` |
+| `delino ownsand pool list`                  | `--page-size`, `--page-token`                                                                                                                                                  |
+| `delino ownsand pool get <warm-pool-id>`    |                                                                                                                                                                                |
+| `delino ownsand pool update <warm-pool-id>` | `--target-count`, `--idle-ttl`, `--max-ttl`, `--clear-max-ttl`, `--label`, `--clear-labels`                                                                                    |
+| `delino ownsand pool delete <warm-pool-id>` |                                                                                                                                                                                |
 
 ### Instantáneas y plantillas
 

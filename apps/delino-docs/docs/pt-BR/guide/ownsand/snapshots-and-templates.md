@@ -102,6 +102,7 @@ delino ownsand snapshot delete <snapshot-id>
 ```
 
 - Você não pode excluir um snapshot enquanto um modelo o estiver usando. Exclua o modelo primeiro.
+- Você não pode excluir um snapshot ou modelo enquanto um pool pré-aquecido ativo o estiver usando (`an active warm pool references this source`). Exclua o pool pré-aquecido primeiro.
 - Quando você exclui um modelo, o snapshot dele é mantido.
 - Os sandboxes que você criou a partir do snapshot continuam em execução.
 - Se um dispositivo com uma cópia estiver offline, ele excluirá a cópia quando se conectar novamente.

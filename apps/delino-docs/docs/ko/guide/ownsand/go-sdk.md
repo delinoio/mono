@@ -1,6 +1,6 @@
 # Go SDK
 
-Go SDK를 사용하면 Go 프로그램에서 CLI와 같은 일을 할 수 있습니다. 샌드박스를 만들고, 명령을 실행하고, 파일을 복사하고, 기기와 스냅샷 정보를 조회합니다. Go SDK에는 Apache License 2.0이 적용됩니다.
+Go SDK를 사용하면 Go 프로그램에서 CLI와 같은 작업을 수행할 수 있습니다. 샌드박스를 만들고, 명령을 실행하고, 파일을 복사하고, 기기와 스냅샷 정보를 조회합니다. Go SDK에는 Apache License 2.0이 적용됩니다.
 
 소스 저장소에 TypeScript SDK도 있지만, 이 버전에서는 npm에 게시되지 않았습니다.
 
@@ -23,7 +23,7 @@ SDK에는 버전 태그가 없습니다. `go get`은 저장소의 최신 커밋�
 client, err := ownsand.New(ownsand.Options{})
 ```
 
-옵션을 지정하지 않으면 클라이언트는 `OWNSAND_API_KEY`에서 API 키를, `OWNSAND_ORG`에서 조직 ID를 읽습니다. 둘 중 하나가 없으면 `ownsand.ErrNoCredential` 또는 `ownsand.ErrNoOrganization` 오류가 발생합니다.
+옵션을 지정하지 않으면 클라이언트는 `OWNSAND_API_KEY`에서 API 키를, `OWNSAND_ORG`에서 조직 ID를 읽습니다. 자격 증명이 없으면 `New`가 `ownsand.ErrNoCredential`을 반환하며, 조직이 필요한 호출은 조직 ID가 없으면 `ownsand.ErrNoOrganization`을 반환합니다.
 
 | 옵션             | 기본값                          | 설명                                                         |
 | ---------------- | ------------------------------- | ------------------------------------------------------------ |
@@ -179,6 +179,7 @@ go run .
 | 메서드               | 리소스                     | API 키             |
 | -------------------- | -------------------------- | ------------------ |
 | `client.Sandboxes()` | 샌드박스                   | 사용 가능          |
+| `client.WarmPools()` | 웜 풀                      | 사용 가능          |
 | `client.Snapshots()` | 스냅샷 및 템플릿           | 사용 가능          |
 | `client.Devices()`   | 기기 및 에이전트 버전 정책 | 읽기 전용          |
 | `client.Billing()`   | 결제 상태                  | `GetStatus`만 가능 |

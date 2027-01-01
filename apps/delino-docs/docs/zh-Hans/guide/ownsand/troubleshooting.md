@@ -22,15 +22,15 @@
 1. 检查服务是否正在运行。请使用适用于 [Linux](/zh-Hans/guide/ownsand/linux-devices#service)、[macOS](/zh-Hans/guide/ownsand/macos-devices#service) 或 [Windows](/zh-Hans/guide/ownsand/windows-devices#service) 的命令。
 2. 查看日志末尾的内容。
 
-| 日志消息或症状                            | 原因和解决方法                                                                                                                  |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `the device is not enrolled`              | 设备缺少注册信息，或已被移除。服务会停止，退出码为 3。请注册设备，然后启动服务                                                  |
-| `open state directory failed`             | 代理程序无法使用其数据目录。请检查该目录所在的磁盘是否可用，并确保只有 root 或管理员拥有该目录                                  |
-| `sandbox runtime unavailable`             | 查看消息中的 `error` 字段。如果设置了 `OWNSAND_AGENT_RUNTIME`，请移除该设置，然后重新安装服务                                   |
-| `config: invalid OWNSAND_AGENT_LOG_LEVEL` | 使用 `debug`、`info`、`warn` 或 `error`，然后重新安装服务                                                                       |
-| 反复出现连接错误                          | 防火墙阻止了 TCP 端口 443，或代理服务器不支持端到端 HTTP/2                                                                      |
-| 设备反复连接和断开                        | 两台计算机可能具有相同的身份标识，例如在复制磁盘后。请[重置](/zh-Hans/guide/ownsand/manage-devices#reset)其中一台，然后重新注册 |
-| 设备是会进入睡眠状态的笔记本电脑或 Mac    | 关闭睡眠功能                                                                                                                    |
+| 日志消息或症状                         | 原因和解决方法                                                                                                                  |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `the device is not enrolled`           | 设备缺少注册信息，或已被移除。服务会停止，退出码为 3。请注册设备，然后启动服务                                                  |
+| `open state directory failed`          | 代理程序无法使用其数据目录。请检查该目录所在的磁盘是否可用，并确保只有 root 或管理员拥有该目录                                  |
+| `sandbox runtime unavailable`          | 查看消息中的 `error` 字段。如果设置了 `OWNSAND_AGENT_RUNTIME`，请移除该设置，然后重新安装服务                                   |
+| `invalid OWNSAND_AGENT_LOG_LEVEL`      | 使用 `debug`、`info`、`warn` 或 `error`，然后重新安装服务                                                                       |
+| 反复出现连接错误                       | 防火墙阻止了 TCP 端口 443，或代理服务器不支持端到端 HTTP/2                                                                      |
+| 设备反复连接和断开                     | 两台计算机可能具有相同的身份标识，例如在复制磁盘后。请[重置](/zh-Hans/guide/ownsand/manage-devices#reset)其中一台，然后重新注册 |
+| 设备是会进入睡眠状态的笔记本电脑或 Mac | 关闭睡眠功能                                                                                                                    |
 
 ## 设备检查 {#device-checks}
 
@@ -64,7 +64,6 @@
 | `the device has not built the base image`                                                                                                                           | 在设备上安装基础镜像                                                                                 |
 | `the device does not support the guest OS`, `the device does not support macOS guests`                                                                              | 使用[支持的设备列表](/zh-Hans/guide/ownsand)中的设备，或解决检查未通过的问题                         |
 | `the request needs more disk than a Hyper-V Linux guest supports`, `the request needs more disk than a Hyper-V Windows guest supports`                              | 请申请更小的磁盘。在 Windows 设备上，Linux 沙箱的磁盘最大为 2040 GiB                                 |
-| `the device agent does not support sandboxes without max_ttl; update the agent`                                                                                     | [更新代理程序](/zh-Hans/guide/ownsand/manage-devices#updates)，或设置最大 TTL                        |
 | `the device cannot provide outbound networking`                                                                                                                     | 解决 `outbound-network` 检查未通过的问题，或使用 `--network none`                                    |
 | `Windows guests require NONE networking`                                                                                                                            | 使用 `--network none`                                                                                |
 | `macOS guests need an Apple silicon Mac`                                                                                                                            | 使用 Mac 设备                                                                                        |
@@ -79,6 +78,7 @@
 | 原因                                                                                                                                | 解决方法                                                                        |
 | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | `the device is offline`                                                                                                             | 请参阅[设备离线](#offline)                                                      |
+| `the device paused new work`                                                                                                        | 设备已暂停接收新工作。准备好再次接收沙箱时请恢复运行                            |
 | `running sandboxes hold the vCPU capacity`，以及针对内存和磁盘的类似消息                                                            | 等待或删除沙箱。已暂停的沙箱也会占用资源容量                                    |
 | `the device does not have enough free disk space`                                                                                   | 删除快照，或释放设备上的磁盘空间                                                |
 | `the host has insufficient available memory`                                                                                        | 计算机的可用内存少于沙箱所需的内存。请关闭设备上的程序，或减少请求的内存        |
@@ -160,11 +160,11 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 ## 计费 {#billing}
 
-| 消息                       | 原因                                                                  | 影响                                                         |
-| -------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `billing account required` | 未关联结算账户                                                        | 无法创建或恢复沙箱、创建快照、模板或令牌、导出快照或添加设备 |
-| `billing blocked`          | 订阅未生效，或余额小于或等于 0                                        | 影响同上                                                     |
-| `billing suspended`        | 上述任一情况持续了 3 天，或者距上次解除不到 30 天又解除了结算账户关联 | OwnSand 还会暂停正在运行的沙箱，并拒绝命令和文件操作         |
+| 消息                       | 原因                                                                  | 影响                                                                                     |
+| -------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `billing account required` | 未关联结算账户                                                        | 无法创建或恢复沙箱、创建预热池或增加其目标数量、创建快照、模板或令牌、导出快照或添加设备 |
+| `billing blocked`          | 订阅未生效，或余额小于或等于 0                                        | 影响同上                                                                                 |
+| `billing suspended`        | 上述任一情况持续了 3 天，或者距上次解除不到 30 天又解除了结算账户关联 | OwnSand 还会暂停正在运行的沙箱，并拒绝命令和文件操作                                     |
 
 请在 [Delino Accounts](https://accounts.delino.io) 中关联组织，或续订并充值。 OwnSand 会在大约一分钟后检测到变更。随后，它会恢复由它暂停且尚未达到最大 TTL 的沙箱。读取和删除操作始终可用。在计费问题解决之前，请勿重试被拒绝的请求。
 

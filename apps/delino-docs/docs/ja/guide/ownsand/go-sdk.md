@@ -23,7 +23,7 @@ SDK にはバージョンタグがありません。`go get` はリポジトリ�
 client, err := ownsand.New(ownsand.Options{})
 ```
 
-オプションを指定しない場合、クライアントは `OWNSAND_API_KEY` から API キーを、`OWNSAND_ORG` から組織 ID を読み取ります。どちらかが設定されていない場合は、`ownsand.ErrNoCredential` または `ownsand.ErrNoOrganization` が返されます。
+オプションを指定しない場合、クライアントは `OWNSAND_API_KEY` から API キーを、`OWNSAND_ORG` から組織 ID を読み取ります。認証情報がない場合は `New` が `ownsand.ErrNoCredential` を返し、組織が必要な呼び出しで組織 ID がない場合は `ownsand.ErrNoOrganization` が返されます。
 
 | オプション       | デフォルト                      | 説明                                                                         |
 | ---------------- | ------------------------------- | ---------------------------------------------------------------------------- |
@@ -179,6 +179,7 @@ go run .
 | メソッド             | リソース                                   | API キー         |
 | -------------------- | ------------------------------------------ | ---------------- |
 | `client.Sandboxes()` | サンドボックス                             | 使用可能         |
+| `client.WarmPools()` | ウォームプール                             | 使用可能         |
 | `client.Snapshots()` | スナップショットとテンプレート             | 使用可能         |
 | `client.Devices()`   | デバイスとエージェントのバージョンポリシー | 読み取り専用     |
 | `client.Billing()`   | 請求状況                                   | `GetStatus` のみ |

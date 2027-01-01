@@ -23,7 +23,7 @@ El SDK no tiene etiquetas de versión. `go get` selecciona el commit más recien
 client, err := ownsand.New(ownsand.Options{})
 ```
 
-Si no especifica opciones, el cliente lee la clave de API de `OWNSAND_API_KEY` y el ID de la organización de `OWNSAND_ORG`. Si falta alguno de estos valores, obtendrá `ownsand.ErrNoCredential` o `ownsand.ErrNoOrganization`.
+Si no especifica opciones, el cliente lee la clave de API de `OWNSAND_API_KEY` y el ID de la organización de `OWNSAND_ORG`. `New` devuelve `ownsand.ErrNoCredential` si falta una credencial, mientras que las llamadas que requieren una organización devuelven `ownsand.ErrNoOrganization`.
 
 | Opción           | Valor predeterminado            | Descripción                                                                  |
 | ---------------- | ------------------------------- | ---------------------------------------------------------------------------- |
@@ -179,6 +179,7 @@ El cliente también permite acceder a cada grupo de llamadas a la API. Las solic
 | Método               | Recursos                                        | Clave de API     |
 | -------------------- | ----------------------------------------------- | ---------------- |
 | `client.Sandboxes()` | Sandboxes                                       | Sí               |
+| `client.WarmPools()` | Grupos precalentados                            | Sí               |
 | `client.Snapshots()` | Instantáneas y plantillas                       | Sí               |
 | `client.Devices()`   | Dispositivos y política de versiones del agente | Solo lectura     |
 | `client.Billing()`   | Estado de facturación                           | Solo `GetStatus` |

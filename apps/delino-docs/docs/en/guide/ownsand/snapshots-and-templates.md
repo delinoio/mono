@@ -102,6 +102,7 @@ delino ownsand snapshot delete <snapshot-id>
 ```
 
 - You cannot delete a snapshot while a template uses it. Delete the template first.
+- You cannot delete a snapshot or template while an active warm pool uses it (`an active warm pool references this source`). Delete the warm pool first.
 - Deleting a template keeps its snapshot.
 - Sandboxes that you created from the snapshot keep running.
 - If a device with a copy is offline, it deletes the copy when it reconnects.

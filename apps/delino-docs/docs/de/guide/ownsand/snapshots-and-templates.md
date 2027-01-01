@@ -102,6 +102,7 @@ delino ownsand snapshot delete <snapshot-id>
 ```
 
 - Sie können einen Snapshot nicht löschen, solange eine Vorlage ihn verwendet. Löschen Sie zuerst die Vorlage.
+- Sie können einen Snapshot oder eine Vorlage nicht löschen, solange ein aktiver Warm-Pool sie verwendet (`an active warm pool references this source`). Löschen Sie zuerst den Warm-Pool.
 - Beim Löschen einer Vorlage bleibt ihr Snapshot erhalten.
 - Sandboxes, die Sie aus dem Snapshot erstellt haben, laufen weiter.
 - Wenn ein Gerät mit einer Kopie offline ist, löscht es die Kopie, sobald es wieder eine Verbindung herstellt.
