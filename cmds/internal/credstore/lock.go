@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/delinoio/mono/internal/filelock"
 )
 
 // LockFileName is the name of the lock file that serializes access to the
@@ -82,8 +84,8 @@ func (s Store) LockRefresh(ctx context.Context, retryDeadline time.Time) (func()
 // tryLockFileFn is the lock attempt that lockUntil makes. It is a test seam:
 // tests wrap it to observe that a contender made a failed attempt on a held
 // lock. Production code never reassigns it, so behavior is the same as
-// calling tryLockFile directly.
-var tryLockFileFn = tryLockFile
+// calling filelock.TryLock directly.
+var tryLockFileFn = filelock.TryLock
 
 func lockFileUntil(ctx context.Context, f *os.File, retryDeadline time.Time, tryLock func(*os.File) (bool, error)) (func(), error) {
 	release := func() {

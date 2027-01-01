@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/delinoio/mono/internal/filelock"
 )
 
 // ErrStateDirInUse reports a state directory that another helper process
@@ -43,7 +45,7 @@ func lockPreparedStateDir(dir string) (*stateLock, error) {
 	if err != nil {
 		return nil, fmt.Errorf("guest: open state directory lock: %w", pathFree(err))
 	}
-	locked, err := tryLockFile(f)
+	locked, err := filelock.TryLock(f)
 	if err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("guest: lock state directory: %w", pathFree(err))

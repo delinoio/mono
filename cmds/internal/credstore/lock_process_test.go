@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/internal/filelock"
 )
 
 const (
@@ -133,7 +135,7 @@ func contenderAcquires(t *testing.T, dir string) bool {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	ok, err := tryLockFile(f)
+	ok, err := filelock.TryLock(f)
 	if err != nil {
 		t.Fatal(err)
 	}

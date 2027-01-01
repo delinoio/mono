@@ -139,24 +139,6 @@ func syncUnopenableDirectory(dir, child, opened string, openErr error) error {
 	return openErr
 }
 
-// tryLockFile takes an exclusive flock without blocking. It reports false
-// when another open file description holds the lock.
-func tryLockFile(f *os.File) (bool, error) {
-	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		switch {
-		case err == nil:
-			return true, nil
-		case errors.Is(err, syscall.EINTR):
-			continue
-		case errors.Is(err, syscall.EWOULDBLOCK):
-			return false, nil
-		default:
-			return false, err
-		}
-	}
-}
-
 func closeStateLockFile(f *os.File) {
 	// A child between fork and exec can still hold the open file
 	// description. Unlock it explicitly before closing our descriptor.

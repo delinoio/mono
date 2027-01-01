@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"github.com/delinoio/mono/internal/filelock"
 )
 
 func TestLockPermissionsAcrossProcesses(t *testing.T) {
@@ -88,10 +90,10 @@ func TestRepairLockPreservesInodeAndExclusion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ok, err := tryLockFile(f)
+		ok, err := filelock.TryLock(f)
 		_ = f.Close()
 		if err != nil || ok {
-			t.Fatalf("tryLockFile during repair at mode %04o: acquired=%v, err=%v", mode, ok, err)
+			t.Fatalf("TryLock during repair at mode %04o: acquired=%v, err=%v", mode, ok, err)
 		}
 		if !os.SameFile(original, requireFileMode(t, path, 0o600)) {
 			t.Fatal("permission repair replaced the lock")

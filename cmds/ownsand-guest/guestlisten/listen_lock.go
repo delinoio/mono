@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/delinoio/mono/internal/filelock"
 )
 
 // ErrLockTimeout reports that a contended unix socket path lock could not
@@ -35,7 +37,7 @@ const (
 // Test seams for the lock wait. Production code never changes them.
 var (
 	unixLockNow = time.Now
-	unixLockTry = tryLockFile
+	unixLockTry = filelock.TryLock
 	// unixLockSleep pauses between two attempts to take the lock.
 	unixLockSleep = time.Sleep
 	// unixLockBudget is the wait budget of one lock wait.
