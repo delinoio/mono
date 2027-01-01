@@ -26,7 +26,7 @@ import { ShortId, shortIdText } from "delino-ui/short-id";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { invalidateServices } from "../api.ts";
+import { invalidateMethods, invalidateServices } from "../api.ts";
 import { VendorCredentialSection } from "../components/credentials.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -267,7 +267,11 @@ function SessionSecretsSection() {
   const { t, lang } = useI18n();
   const queryClient = useQueryClient();
   const secrets = useSessionSecrets(organizationId);
-  const refresh = () => invalidateServices(queryClient, CredentialService);
+  // A session secret write changes only the session secret list. Refreshing
+  // the whole service would also wait for the unrelated vendor credential
+  // list before the dialog can close.
+  const refresh = () =>
+    invalidateMethods(queryClient, CredentialService.method.listSessionSecrets);
   const set = useMutation(CredentialService.method.setSessionSecret, {
     onSuccess: refresh,
   });
