@@ -996,7 +996,12 @@ export function OperationDialog({
               onSubmitParams={(params) => void perform("policy.set", params)}
             />
           ) : (
-            <form key={view.action} autoComplete="off" onSubmit={submit}>
+            <form
+              key={view.action}
+              autoComplete="off"
+              noValidate
+              onSubmit={submit}
+            >
               {editsModel ? (
                 <p className="dialog-help">{t("action.modelEditHelp")}</p>
               ) : (
