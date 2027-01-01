@@ -430,6 +430,7 @@
   "profiles.form.guestOsWindowsUnsupported": "暂不支持 Windows 运行器配置。请选择 Linux 或 macOS。",
   "profiles.form.templateRequired": "请输入适用于此客户机操作系统的 OwnSand 模板 ID。",
   "profiles.form.templateInvalid": "请输入有效的 UUID v7 作为模板 ID。",
+  "profiles.form.templateGuestOsMismatch": "继承的 {guestOs} 模板与所选客户机操作系统不匹配。请选择基础镜像，或输入所选客户机操作系统的模板 ID。",
   "profiles.form.sourceRequired": "请选择来源。",
   "profiles.form.vcpuRequired": "请输入至少 1 个 vCPU。",
   "profiles.form.vcpuRange": "请输入 1 至 {max} 之间的整数作为 vCPU 数量。",
