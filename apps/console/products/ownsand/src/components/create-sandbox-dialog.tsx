@@ -1013,11 +1013,15 @@ export function CreateSandboxDialog({
         <QueryBoundary
           query={templates.boundary}
           loading={t("templates.loading")}
+          subject={t("templates.title")}
+          retryLabel={t("sandboxes.createDialog.retryTemplates")}
         >
           {() => (
             <MorePagesNotice
               noun={ListNoun.Templates}
               pages={templates.pages}
+              subject={t("templates.title")}
+              retryLabel={t("sandboxes.createDialog.retryTemplates")}
             />
           )}
         </QueryBoundary>
@@ -1026,11 +1030,15 @@ export function CreateSandboxDialog({
         <QueryBoundary
           query={snapshots.boundary}
           loading={t("snapshots.loading")}
+          subject={t("snapshots.title")}
+          retryLabel={t("sandboxes.createDialog.retrySnapshots")}
         >
           {() => (
             <MorePagesNotice
               noun={ListNoun.Snapshots}
               pages={snapshots.pages}
+              subject={t("snapshots.title")}
+              retryLabel={t("sandboxes.createDialog.retrySnapshots")}
             />
           )}
         </QueryBoundary>
