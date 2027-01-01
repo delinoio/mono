@@ -948,7 +948,7 @@ describe("snapshot and template pagination", () => {
         sessionStorage.removeItem("ownsand-e2e-page-error");
         return true;
       });
-      await dialog.getByRole("button", "Try again").tap();
+      await dialog.getByRole("button", "Try again loading templates").tap();
       await expect(dialog.getByText(/Loading more templates/)).toBeHidden();
       await expect(notice).toBeHidden();
       expect(await sources.tokens("ListTemplates")).toEqual([
