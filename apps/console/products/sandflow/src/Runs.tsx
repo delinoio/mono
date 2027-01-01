@@ -263,6 +263,7 @@ function Start({
   if (chosen !== undefined && chosen !== eventName) setChosen(undefined);
   const event = chosen !== undefined;
   const [input, setInput] = useState("{}");
+  const inputErrorId = useId();
   const tooLarge = exceedsJsonLimit(input);
   const valid = !tooLarge && isJson(input);
   // A response lost after commit must resolve to the original run. Rotate
@@ -327,6 +328,7 @@ function Start({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             aria-invalid={!valid}
+            aria-describedby={!valid ? inputErrorId : undefined}
           />
         </label>
         <Button type="submit" disabled={start.isPending || !valid}>
@@ -334,7 +336,7 @@ function Start({
         </Button>
       </div>
       {!valid && (
-        <small className="field-error" role="status">
+        <small id={inputErrorId} className="field-error" role="status">
           {t(tooLarge ? "inputTooLarge" : "invalidJson")}
         </small>
       )}
@@ -652,10 +654,12 @@ function StepItem({
   const approveLabelId = useId();
   const rejectLabelId = useId();
   const retryLabelId = useId();
+  const inputErrorId = useId();
   const eventLabelId = useId();
   const waiting = step.status === Status.WAITING && !terminal(status);
   const tooLarge = exceedsJsonLimit(input);
   const valid = !tooLarge && isJson(input);
+  const invalidInput = Boolean(input) && !valid;
   return (
     <article className="step" aria-labelledby={summaryId}>
       <details open={waiting || step.status === Status.PAUSED}>
@@ -724,7 +728,8 @@ function StepItem({
                     readOnly={pending}
                     aria-labelledby={`${eventLabelId} ${summaryId}`}
                     value={input}
-                    aria-invalid={Boolean(input) && !valid}
+                    aria-invalid={invalidInput}
+                    aria-describedby={invalidInput ? inputErrorId : undefined}
                     onChange={(e) => {
                       if (!pending) setInput(e.target.value);
                     }}
@@ -737,8 +742,8 @@ function StepItem({
                   {t("send")}
                 </Button>
               </div>
-              {!valid && input && (
-                <small className="field-error" role="status">
+              {invalidInput && (
+                <small id={inputErrorId} className="field-error" role="status">
                   {t(tooLarge ? "eventInputTooLarge" : "invalidJson")}
                 </small>
               )}
