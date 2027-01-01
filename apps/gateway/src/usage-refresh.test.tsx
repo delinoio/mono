@@ -394,6 +394,7 @@ test("Advanced refines the displayed Usage scope and preserves its request bound
       From: new Date(from).toISOString(),
       To: new Date(until).toISOString(),
       Provider: "openai",
+      GroupBy: "model",
       Model: "openai-model",
     },
   });

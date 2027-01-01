@@ -153,7 +153,7 @@ Submit Usage filters with **Apply** or Enter from a filter input. An incomplete 
 
 The Usage filter fields do not overlap on a desktop viewport. A **From** or **Until** date and time field keeps room for its date, time and picker button, and wraps to the next row when the row is too narrow, so that each field stays independently clickable.
 
-**Advanced** prefills **From**, **Until (exclusive)** and **Provider name** from the displayed Usage report. Each field is empty when the report has no corresponding filter. Submitting a refinement keeps the same time boundaries unless the operator changes them.
+**Advanced** prefills **From**, **Until (exclusive)** and **Provider name** from the displayed Usage report, and **Group by** with the displayed breakdown dimension. Each date and provider field is empty when the report has no corresponding filter. Submitting a refinement keeps the same time boundaries, provider and grouping unless the operator changes them. The **Filter dialog** on **Usage records** prefills **From**, **Until (exclusive)** and **Provider name** from the displayed Usage report, so adding a filter does not widen the report.
 
 Send `CreateOnly: true` on both provider creation forms. The gateway checks the name in the configuration transaction so a partial form cannot replace an existing provider.
 
