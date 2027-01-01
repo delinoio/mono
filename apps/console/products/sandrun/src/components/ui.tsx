@@ -227,6 +227,7 @@ interface BoundaryQuery<T> {
   /** `paused` marks a refresh that waits for the network to return. */
   fetchStatus: FetchStatus;
   isFetchNextPageError?: boolean;
+  dataUpdatedAt?: number;
   refetch: () => unknown;
   retryNextPage?: () => void;
 }
@@ -257,7 +258,7 @@ export function RefreshFailedNotice({
   query,
   retryAriaLabel,
 }: {
-  query: BoundaryQuery<unknown>;
+  query: Pick<BoundaryQuery<unknown>, "error" | "isFetching" | "refetch">;
   retryAriaLabel?: string;
 }) {
   const { t } = useI18n();
@@ -281,6 +282,33 @@ export function RefreshFailedNotice({
   );
 }
 
+/**
+ * A failed refresh of the loaded pages. The marker follows the first cached
+ * page, which a continuation keeps until it appends a page, and records the
+ * page count and data update time at the failure. A continuation that adds
+ * pages keeps the failed refresh visible because it cannot establish whether
+ * the loaded rows still belong in the list. Only a refresh of the loaded pages
+ * clears the marker: its data update time advances without adding pages, also
+ * when structural sharing keeps the same page object.
+ */
+interface RefreshFailure {
+  error: unknown;
+  pages: number;
+  updatedAt: number;
+}
+
+const refreshFailures = new WeakMap<object, RefreshFailure>();
+
+/** The stable object of the loaded pages that a continuation keeps. */
+function refreshFailureKey(data: unknown): object | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  if ("pages" in data && Array.isArray(data.pages)) {
+    const first: unknown = data.pages[0];
+    if (typeof first === "object" && first !== null) return first;
+  }
+  return data;
+}
+
 /** Keeps loaded content mounted during a transient refresh failure. */
 export function QueryBoundary<T>({
   query,
@@ -296,6 +324,35 @@ export function QueryBoundary<T>({
   children: (data: T) => ReactNode;
 }) {
   const { t } = useI18n();
+  const failureKey = refreshFailureKey(query.data);
+  const pageCount = loadedPageCount(query.data);
+  const updatedAt = query.dataUpdatedAt ?? 0;
+  let refreshFailure: RefreshFailure | undefined;
+  if (failureKey !== undefined) {
+    refreshFailure = refreshFailures.get(failureKey);
+    if (
+      query.error != null &&
+      !query.isFetchNextPageError &&
+      query.fetchStatus === "idle" &&
+      !showsFullError(query)
+    ) {
+      refreshFailure = { error: query.error, pages: pageCount, updatedAt };
+      refreshFailures.set(failureKey, refreshFailure);
+    } else if (
+      refreshFailure !== undefined &&
+      query.error == null &&
+      query.fetchStatus === "idle" &&
+      updatedAt > refreshFailure.updatedAt
+    ) {
+      if (pageCount > refreshFailure.pages) {
+        refreshFailure = { ...refreshFailure, pages: pageCount, updatedAt };
+        refreshFailures.set(failureKey, refreshFailure);
+      } else {
+        refreshFailures.delete(failureKey);
+        refreshFailure = undefined;
+      }
+    }
+  }
   if (showsFullError(query)) {
     return (
       <ErrorNotice
@@ -318,8 +375,15 @@ export function QueryBoundary<T>({
   }
   return (
     <>
-      {query.error != null && !query.isFetchNextPageError ? (
-        <RefreshFailedNotice query={query} retryAriaLabel={retryAriaLabel} />
+      {refreshFailure !== undefined ? (
+        <RefreshFailedNotice
+          query={{
+            error: refreshFailure.error,
+            isFetching: query.isFetching,
+            refetch: query.refetch,
+          }}
+          retryAriaLabel={retryAriaLabel}
+        />
       ) : null}
       {query.isFetchNextPageError &&
       !query.isFetching &&

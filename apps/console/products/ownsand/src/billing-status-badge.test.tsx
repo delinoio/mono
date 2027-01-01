@@ -33,7 +33,7 @@ function newQueryClient() {
 
 const billing = () => screen.findByRole("region", { name: "Billing" }, WAIT);
 
-describe("the billing status badge", () => {
+describe("billing status refresh", () => {
   test(
     "disappears when a terminal status error follows a loaded status",
     async () => {
@@ -66,6 +66,63 @@ describe("the billing status badge", () => {
         WAIT,
       );
       expect(within(section).queryByText("Active")).toBeNull();
+    },
+    TEST_SETUP_MS + 10_000,
+  );
+
+  test(
+    "hides the cached billing controls when status is denied and usage refresh fails",
+    async () => {
+      const mock = createMockTransport();
+      let failStatus = false;
+      let failUsage = false;
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...rest) {
+          if (method.name === "GetBillingStatus" && failStatus) {
+            throw new ConnectError("access denied", Code.PermissionDenied);
+          }
+          if (method.name === "GetBillingUsage" && failUsage) {
+            throw new ConnectError("usage refresh failed", Code.Internal);
+          }
+          return mock.unary(method, ...rest);
+        },
+      };
+      const queryClient = newQueryClient();
+      renderConsole(SETTINGS, { transport, queryClient });
+      const section = within(await billing());
+      const refresh = () =>
+        act(async () => {
+          await invalidateServices(queryClient, BillingService);
+        });
+
+      await section.findByRole("table", {}, WAIT);
+      failUsage = true;
+      await refresh();
+      await section.findByRole("button", { name: "Try again" }, WAIT);
+      expect(section.getByRole("table")).toBeTruthy();
+
+      failStatus = true;
+      await refresh();
+      await section.findByText(
+        "You do not have permission to do this.",
+        undefined,
+        WAIT,
+      );
+      expect(section.queryByText("Active")).toBeNull();
+      expect(section.queryByRole("table")).toBeNull();
+      expect(
+        section.queryByRole("button", { name: "Unlink billing account" }),
+      ).toBeNull();
+      expect(section.queryByRole("button", { name: "Try again" })).toBeNull();
+      expect(section.getAllByRole("alert")).toHaveLength(1);
+
+      failStatus = false;
+      failUsage = false;
+      await refresh();
+      await section.findByRole("table", {}, WAIT);
+      expect(section.getByText("Active")).toBeTruthy();
+      expect(section.queryByRole("alert")).toBeNull();
     },
     TEST_SETUP_MS + 10_000,
   );

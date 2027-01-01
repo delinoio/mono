@@ -4858,6 +4858,114 @@ describe("new-session draft", () => {
       .input as { sessionSecretIds: string[] };
     expect(request.sessionSecretIds).toHaveLength(1);
   });
+
+  test("waits for a pending agent option check before it starts a restored selection", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const held = holdResponse();
+    let holdingOptions = false;
+    let interceptCreation = true;
+    const optionsResponse = (selected: boolean) =>
+      create(GetAgentOptionsResponseSchema, {
+        availableModes: [
+          create(SessionModeSchema, {
+            modeId: selected ? "view" : "default",
+            name: selected ? "View" : "Default",
+            description: selected ? "View the workspace" : "Ask before edits",
+          }),
+        ],
+        configOptions: [
+          create(ConfigOptionSchema, {
+            configOptionId: "model",
+            name: "Model",
+            category: ConfigOptionCategory.MODEL,
+            values: [
+              create(ConfigOptionValueSchema, {
+                valueId: selected ? "a" : "b",
+                name: selected ? "Option A" : "Option B",
+              }),
+            ],
+          }),
+        ],
+      });
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets") {
+          return {
+            ...(await base.unary(method, ...rest)),
+            message: create(ListSessionSecretsResponseSchema, {
+              secrets: [],
+            }),
+          } as never;
+        }
+        if (method.name === "GetAgentOptions") {
+          if (holdingOptions) await held.promise;
+          return {
+            ...(await base.unary(method, ...rest)),
+            message: optionsResponse(!holdingOptions),
+          } as never;
+        }
+        if (method.name === "CreateSession" && interceptCreation) {
+          throw new ConnectError(
+            "unexpected early start",
+            Code.FailedPrecondition,
+          );
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    let now = 1_700_000_000_000;
+    using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
+    renderConsole(newSessionPath, {
+      transport,
+      queryClient: createQueryClient(),
+    });
+    await type(await messageField(), "Build");
+    await choose(await screen.findByRole("combobox", { name: "Mode" }), "View");
+    await choose(screen.getByRole("combobox", { name: "Model" }), "Option A");
+    await click(
+      await screen.findByRole("link", { name: "Add one in your settings" }),
+    );
+    now += QUERY_STALE_TIME_MS + 1;
+    holdingOptions = true;
+    await back();
+
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.method === "GetAgentOptions"),
+      ).toHaveLength(2),
+    );
+    expect(screen.getByRole("combobox", { name: "Mode" }).textContent).toBe(
+      "View",
+    );
+    expect(screen.getByRole("combobox", { name: "Model" }).textContent).toBe(
+      "Option A",
+    );
+    expect(startButton().disabled).toBe(true);
+    await click(startButton());
+    await act(async () => {
+      fireEvent.submit(startButton().closest("form")!);
+    });
+    expect(calls.some((call) => call.method === "CreateSession")).toBe(false);
+
+    await act(async () => held.resolve());
+    await waitFor(() => expect(startButton().disabled).toBe(false));
+    expect(screen.getByRole("combobox", { name: "Mode" }).textContent).toBe(
+      "Agent default",
+    );
+    expect(screen.getByRole("combobox", { name: "Model" }).textContent).toBe(
+      "Agent default",
+    );
+
+    interceptCreation = false;
+    await click(startButton());
+    await waitFor(() =>
+      expect(calls.some((call) => call.method === "CreateSession")).toBe(true),
+    );
+    expect(
+      calls.find((call) => call.method === "CreateSession")!.input,
+    ).toEqual(expect.objectContaining({ modeId: "", configOptions: [] }));
+  });
 });
 
 describe("session creation retry identity", () => {
