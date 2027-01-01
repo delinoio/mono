@@ -959,6 +959,7 @@
   "access.teams": "Teams ({count})",
   "access.noTeamsVisible": "No teams visible.",
   "access.workspace": "+ Workspace",
+  "access.workspaceFor": "+ Workspace for {name}",
   "access.workspaces": "Workspaces ({count})",
   "access.noWorkspacesAssignedYetCreate": "No workspaces assigned yet. Create a workspace in a team you manage or request access from a team admin.",
   "access.serviceAccountsWithCount": "Service accounts ({count})",
