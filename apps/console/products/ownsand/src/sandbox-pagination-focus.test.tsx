@@ -140,20 +140,20 @@ describe("sandbox list Show more keeps keyboard position", () => {
   );
 
   test(
-    "moves focus to Try again when the final page fails",
+    "moves focus to Try again when the final page fails and keeps retries usable",
     async () => {
       const mock = createMockTransport({ extraSandboxes: 48 });
-      let failContinuation = false;
+      let failContinuation = true;
+      let continuationRequests = 0;
       const transport: Transport = {
         ...mock,
         async unary(m, ...args) {
           const request = args[3] as ListSandboxesRequest;
-          if (
-            failContinuation &&
-            m.name === "ListSandboxes" &&
-            request.pageToken !== ""
-          ) {
-            throw new ConnectError("the page failed", Code.Internal);
+          if (m.name === "ListSandboxes" && request.pageToken !== "") {
+            continuationRequests += 1;
+            if (failContinuation) {
+              throw new ConnectError("the page failed", Code.Internal);
+            }
           }
           return mock.unary(m, ...args);
         },
@@ -167,7 +167,6 @@ describe("sandbox list Show more keeps keyboard position", () => {
       await act(async () => {
         more.focus();
       });
-      failContinuation = true;
       await act(async () => {
         fireEvent.click(more);
       });
@@ -177,7 +176,32 @@ describe("sandbox list Show more keeps keyboard position", () => {
         WAIT,
       );
       await waitFor(() => expect(document.activeElement).toBe(retry), WAIT);
+      expect(continuationRequests).toBe(1);
+
+      // A second failure leaves the same error visible; the following retry
+      // must still start a request.
+      await act(async () => {
+        fireEvent.click(retry);
+      });
+      await waitFor(() => expect(continuationRequests).toBe(2), WAIT);
+
+      failContinuation = false;
+      const retryAgain = await screen.findByRole(
+        "button",
+        { name: "Try again" },
+        WAIT,
+      );
+      await act(async () => {
+        fireEvent.click(retryAgain);
+      });
+      await waitFor(() => expect(rows()).toHaveLength(51), WAIT);
+      expect(continuationRequests).toBe(3);
+      await waitFor(() => {
+        const active = document.activeElement;
+        expect(active).not.toBe(document.body);
+        expect(rows()[49]?.contains(active)).toBe(true);
+      }, WAIT);
     },
-    WAIT.timeout + 10_000,
+    2 * WAIT.timeout + 10_000,
   );
 });

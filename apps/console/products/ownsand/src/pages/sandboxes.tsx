@@ -292,16 +292,17 @@ export function SandboxesPage() {
   async function requestNextPage() {
     const pending = pendingNextPages.current;
     if (pending.has(listKey)) return;
-    if (!moreFocus.start()) return;
 
     // Supersede a background refresh. Guard the continuation before React
     // can mark the button disabled, and hold the guard for this query until
     // it settles.
+    moreFocus.start();
     pending.add(listKey);
     try {
       await list.fetchNextPage({ cancelRefetch: true });
     } finally {
       pending.delete(listKey);
+      moreFocus.finish();
     }
   }
   const boundaryQuery = {
@@ -527,7 +528,7 @@ export function SandboxesPage() {
                   <Button
                     variant={ButtonVariant.Secondary}
                     disabled={list.isFetchingNextPage}
-                    focusableWhenDisabled={moreFocus.pending}
+                    focusableWhenDisabled={list.isFetchingNextPage}
                     pendingAnnouncement={t("common.loading")}
                     onClick={requestNextPage}
                   >

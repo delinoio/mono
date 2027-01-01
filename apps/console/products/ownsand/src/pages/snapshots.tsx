@@ -784,10 +784,21 @@ function ShowMore({
     failed: pages.loadMoreError !== null,
   });
 
+  const requestPending = useRef(false);
   const loadMore = () => {
-    if (boundary.isFetching || isRefreshPaused) return;
-    if (!moreFocus.start()) return;
-    void fetchNextPage({ cancelRefetch: false });
+    if (requestPending.current || boundary.isFetching || isRefreshPaused) {
+      return;
+    }
+    requestPending.current = true;
+    moreFocus.start();
+    void (async () => {
+      try {
+        await fetchNextPage({ cancelRefetch: false });
+      } finally {
+        requestPending.current = false;
+        moreFocus.finish();
+      }
+    })();
   };
 
   if (!pages.isIncomplete || isTerminalError(boundary.error)) return null;
@@ -819,7 +830,7 @@ function ShowMore({
           // that this button started keeps the focus on it; the native
           // `disabled` attribute would drop the focus to the document body.
           disabled={boundary.isFetching || isRefreshPaused}
-          focusableWhenDisabled={moreFocus.pending}
+          focusableWhenDisabled={pages.isLoadingMore}
           onClick={loadMore}
         >
           {t("common.showMore")}

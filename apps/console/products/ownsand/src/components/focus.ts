@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 /**
  * Focus fallback for a dialog whose opener is gone. A controlled dialog has
@@ -269,13 +275,13 @@ interface PendingPageLoad {
 
 /** What Show more calls to keep the keyboard position across a page load. */
 export interface ShowMoreFocus {
-  /** Whether a continuation started through this control is still pending. */
-  pending: boolean;
+  /** Records the keyboard position before requesting another page. */
+  start(): void;
   /**
-   * Records the keyboard position before requesting another page. Returns
-   * false while a continuation that this control started is still pending.
+   * Reports that the request settled, so the focus effect runs even when the
+   * response changed none of its other dependencies.
    */
-  start(): boolean;
+  finish(): void;
 }
 
 /**
@@ -301,6 +307,7 @@ export function useShowMoreFocus({
   failed: boolean;
 }): ShowMoreFocus {
   const pendingLoad = useRef<PendingPageLoad | null>(null);
+  const [settled, setSettled] = useState(0);
 
   useLayoutEffect(() => {
     const pending = pendingLoad.current;
@@ -334,12 +341,10 @@ export function useShowMoreFocus({
         : undefined);
     if (fallback !== undefined) fallback.focus();
     else focusPageHeading();
-  }, [failed, listRef, loading, rows, wrapperRef]);
+  }, [failed, listRef, loading, rows, settled, wrapperRef]);
 
   return {
-    pending: pendingLoad.current !== null,
     start() {
-      if (pendingLoad.current !== null) return false;
       const listElement = listRef.current;
       const wrapper = wrapperRef.current;
       const active = document.activeElement;
@@ -355,7 +360,9 @@ export function useShowMoreFocus({
         anchor: focusable.at(-1) ?? null,
         focusOwned,
       };
-      return true;
+    },
+    finish() {
+      setSettled((count) => count + 1);
     },
   };
 }
