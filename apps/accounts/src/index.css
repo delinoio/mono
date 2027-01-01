@@ -509,6 +509,11 @@ h2 {
   min-width: 0;
 }
 
+.ledger-details {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .list-actions {
   display: flex;
   flex-wrap: wrap;
@@ -639,6 +644,11 @@ h2 {
 
 .org-cell-name {
   font-weight: 600;
+}
+
+.org-id {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Settings layout */
