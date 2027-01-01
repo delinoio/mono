@@ -27,6 +27,7 @@ import {
   workflowStepRunScript,
 } from "./deploy-fixtures.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
+import { plan } from "./plan.mjs";
 
 const dispatchRevisionStepName =
   "Require the deploy workflow of the dispatch revision";
@@ -51,11 +52,11 @@ function workflowRunScripts(workflow) {
   const lines = workflow.split("\n");
   const scripts = [];
   for (let index = 0; index < lines.length; index += 1) {
-    const match = /^(\s*)(?:- )?run:[ \t]*(.*)$/.exec(lines[index]);
+    const match = /^(\s*)(-\s+)?run:[ \t]*(.*)$/.exec(lines[index]);
     if (!match) continue;
-    const indent = match[1].length;
-    const value = match[2].trim();
-    if (/^[|>][+-]?\d*(?:[ \t]+#.*)?$/.test(value)) {
+    const indent = match[1].length + (match[2]?.length ?? 0);
+    const value = match[3].trim();
+    if (/^[|>](?:[+-]?\d*|\d[+-]?)(?:[ \t]+#.*)?$/.test(value)) {
       const block = [];
       index += 1;
       for (; index < lines.length; index += 1) {
@@ -67,8 +68,15 @@ function workflowRunScripts(workflow) {
         block.push(line);
       }
       scripts.push(block.join("\n"));
-    } else if (value !== "") {
-      scripts.push(value);
+    } else {
+      const scalar = [value];
+      while (index + 1 < lines.length) {
+        const next = lines[index + 1];
+        if (next.trim() !== "" && next.search(/\S/) <= indent) break;
+        index += 1;
+        scalar.push(next);
+      }
+      scripts.push(scalar.join("\n"));
     }
   }
   return scripts;
@@ -76,16 +84,19 @@ function workflowRunScripts(workflow) {
 
 function normalizeRepositoryPath(path) {
   return path
+    .trim()
+    .replaceAll("\\", "/")
     .replace(/^\.\//, "")
-    .replace(/^\$GITHUB_WORKSPACE\//, "")
-    .replace(/^\$\{GITHUB_WORKSPACE\}\//, "");
+    .replace(/^\$GITHUB_WORKSPACE\//i, "")
+    .replace(/^\$\{GITHUB_WORKSPACE\}\//i, "")
+    .replace(/^\$\{\{\s*github\.workspace\s*\}\}\//i, "");
 }
 
 function repositoryScriptReferences(workflow) {
   const references = new Set();
   for (const script of workflowRunScripts(workflow)) {
     for (const line of script.split("\n")) {
-      const command = line.trim();
+      const command = line.trim().replaceAll("\\", "/");
       if (command === "" || command.startsWith("#")) continue;
       for (const match of command.matchAll(
         /(?:^|[\s"'=(/;&|])((?:\.\/)?(?:cmds|scripts\/ci)\/[A-Za-z0-9._/-]+)/g,
@@ -104,10 +115,15 @@ function repositoryScriptReferences(workflow) {
 function workingDirectoryReferences(workflow) {
   const references = new Set();
   for (const match of workflow.matchAll(
-    /^[ \t]*(?:- )?working-directory:[ \t]*["']?([^\s"'#]+)/gm,
+    /^[ \t]*(?:-\s+)?working-directory:[ \t]*(.+?)[ \t]*(?:#.*)?$/gm,
   )) {
-    const path = normalizeRepositoryPath(match[1]);
-    if (path.startsWith("cmds/") || path.startsWith("scripts/ci/")) {
+    const path = normalizeRepositoryPath(match[1].replace(/^["']|["']$/g, ""));
+    if (
+      path === "cmds" ||
+      path.startsWith("cmds/") ||
+      path === "scripts/ci" ||
+      path.startsWith("scripts/ci/")
+    ) {
       references.add(path);
     }
   }
@@ -610,6 +626,18 @@ test("deploy.yml checks every local workflow and repository script for the dispa
       "      - run: | # note\n          cmds/ownsand-agent/scripts/block.sh",
       "cmds/ownsand-agent/scripts/block.sh",
     ],
+    [
+      "      - run: bash\n          cmds/ownsand-agent/scripts/multiline.sh",
+      "cmds/ownsand-agent/scripts/multiline.sh",
+    ],
+    [
+      "      - run: |2-\n          cmds/ownsand-agent/scripts/indent-block.sh",
+      "cmds/ownsand-agent/scripts/indent-block.sh",
+    ],
+    [
+      "      - run: .\\cmds\\ownsand-agent\\scripts\\windows.ps1",
+      "cmds/ownsand-agent/scripts/windows.ps1",
+    ],
   ]) {
     const addedScript = `${workflow}\n  extra-packaging:\n    runs-on: ubuntu-latest\n    steps:\n${line}\n`;
     assert.deepEqual(missingDispatchRevisionPaths(addedScript), [expected]);
@@ -618,6 +646,21 @@ test("deploy.yml checks every local workflow and repository script for the dispa
   const withWorkingDirectory = `${workflow}\n  extra-working-directory:\n    runs-on: ubuntu-latest\n    steps:\n      - working-directory: cmds/ownsand-agent/scripts\n        run: ./extra.sh\n`;
   assert.deepEqual(missingDispatchRevisionPaths(withWorkingDirectory), [
     "cmds/ownsand-agent/scripts",
+  ]);
+
+  const withWorkspaceWorkingDirectory =
+    workflow +
+    "\n  extra-workspace-working-directory:\n    runs-on: ubuntu-latest\n    steps:\n      - working-directory: ${{ github.workspace }}/cmds/ownsand-agent/scripts\n        run: ./extra.sh\n";
+  assert.deepEqual(
+    missingDispatchRevisionPaths(withWorkspaceWorkingDirectory),
+    ["cmds/ownsand-agent/scripts"],
+  );
+
+  const withCmdsWorkingDirectory =
+    workflow +
+    "\n  extra-cmds-working-directory:\n    runs-on: ubuntu-latest\n    steps:\n      - working-directory: cmds\n        run: foo/x.sh\n";
+  assert.deepEqual(missingDispatchRevisionPaths(withCmdsWorkingDirectory), [
+    "cmds",
   ]);
 
   const nestedWorkflow = `${workflow}\n  extra-nested:\n    uses: ./.github/workflows/outer.yml\n`;
@@ -652,6 +695,36 @@ test("the workflow contract lists the dispatch revision paths of deploy.yml", ()
     (match) => match[1],
   );
   assert.deepEqual(documented.sort(), dispatchRevisionPaths(workflow).sort());
+});
+
+test("the planner selects the deploy workflow test for each called local workflow", (t) => {
+  const workflow = readYamlFixture(".github/workflows/deploy.yml");
+  const called = [...referencedLocalWorkflows(workflow).keys()].sort();
+  assert.ok(called.length > 0, "deploy.yml calls local reusable workflows");
+  const env = isolateGitEnvironment({ ...process.env });
+  for (const path of called) {
+    const dir = scratch(t);
+    const git = (...args) =>
+      execFileSync("git", args, { cwd: dir, env, encoding: "utf8" }).trim();
+    git("init", "--quiet");
+    git("config", "user.name", "CI fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    git("config", "core.hooksPath", ".no-hooks");
+    writeFileSync(join(dir, "LICENSE"), "fixture\n");
+    git("add", ".");
+    git("commit", "--quiet", "--allow-empty", "-m", "base");
+    const base = git("rev-parse", "HEAD");
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), "fixture\n");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "change workflow");
+    const head = git("rev-parse", "HEAD");
+    const result = plan(dir, base, head);
+    assert.ok(
+      result.fixtureTests.includes("scripts/ci/deploy-workflow.test.mjs"),
+      `${path} must select scripts/ci/deploy-workflow.test.mjs`,
+    );
+  }
 });
 
 test(
