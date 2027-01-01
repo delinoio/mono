@@ -603,10 +603,15 @@ function SubscriptionCard() {
   );
 }
 
+/**
+ * Percent of the original credit that remains, with up to six decimal places.
+ * A whole percent truncates a small remaining share, such as 0.99%, to zero
+ * and draws an empty progress bar.
+ */
 function grantPercent(remaining: bigint, original: bigint): number {
   if (original <= 0n || remaining <= 0n) return 0;
   if (remaining >= original) return 100;
-  return Number((remaining * 100n) / original);
+  return Number((remaining * 100_000_000n) / original) / 1_000_000;
 }
 
 function CreditGrants() {
