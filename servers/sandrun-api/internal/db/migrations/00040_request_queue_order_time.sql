@@ -21,3 +21,33 @@ UPDATE requests SET queue_order_time = CASE
     ELSE queue_time
 END;
 ALTER TABLE requests ENABLE TRIGGER requests_touch;
+
+-- Keep queue_order_time in step with resume writes of older instances during
+-- a deployment overlap. Their resume updates change resume_queue_time without
+-- queue_order_time, and their clear of the resume fields must keep the latest
+-- resume time rather than revert to the creation queue time. New instances set
+-- queue_order_time themselves, so an explicit change wins.
+-- +goose StatementBegin
+CREATE FUNCTION request_sync_queue_order_time() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.queue_order_time IS NULL THEN
+            NEW.queue_order_time := COALESCE(NEW.resume_queue_time, NEW.queue_time);
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF NEW.queue_order_time IS NOT DISTINCT FROM OLD.queue_order_time
+        AND NEW.resume_queue_time IS DISTINCT FROM OLD.resume_queue_time THEN
+        IF NEW.resume_queue_time IS NOT NULL THEN
+            NEW.queue_order_time := NEW.resume_queue_time;
+        ELSIF OLD.resume_queue_time IS NOT NULL THEN
+            NEW.queue_order_time := OLD.resume_queue_time;
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER requests_sync_queue_order_time BEFORE INSERT OR UPDATE ON requests
+    FOR EACH ROW EXECUTE FUNCTION request_sync_queue_order_time();

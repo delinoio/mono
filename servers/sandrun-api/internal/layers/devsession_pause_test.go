@@ -483,11 +483,10 @@ func TestDevSessionResumeQueueOrder(t *testing.T) {
 	}
 }
 
-// resumeQueueOrderWorld builds a world where the paused dev session a and the
+// resumeQueuePausedWorld builds a world where the paused dev session a and the
 // queued request b of the same profile wait behind another profile that holds
-// the only sandbox, and the owner of a has asked to resume it after b was
-// created. The listed profile contains only a and b.
-func resumeQueueOrderWorld(t *testing.T) (w *workWorld, owner *testenv.Clients, profile, a, b string) {
+// the only sandbox. The listed profile contains only a and b.
+func resumeQueuePausedWorld(t *testing.T) (w *workWorld, owner *testenv.Clients, profile, a, b string) {
 	t.Helper()
 	w = newWorkWorld(t, devsession.Timing{})
 	owner = w.env.User(w.org.Member)
@@ -504,6 +503,14 @@ func resumeQueueOrderWorld(t *testing.T) (w *workWorld, owner *testenv.Clients, 
 	w.env.Clock.Advance(time.Second)
 	b = w.createSession(t, owner, profile).GetDevSessionId()
 	w.waitState(t, b, stateQueued)
+	return w, owner, profile, a, b
+}
+
+// resumeQueueOrderWorld is resumeQueuePausedWorld after the owner of a asked
+// to resume it, with a resume time later than the creation of b.
+func resumeQueueOrderWorld(t *testing.T) (w *workWorld, owner *testenv.Clients, profile, a, b string) {
+	t.Helper()
+	w, owner, profile, a, b = resumeQueuePausedWorld(t)
 	w.env.Clock.Advance(time.Second)
 	if _, err := w.resume(t, owner, a); err != nil {
 		t.Fatal(err)
@@ -626,6 +633,66 @@ func TestDevSessionListRequestsResumeTransitionPagination(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestDevSessionListRequestsOlderInstanceResumeUpdate updates the paused dev
+// session a the way an instance of the previous release does: the resume
+// changes resume_queue_time without queue_order_time, and the later start of
+// the resume clears the resume fields. The list keeps the latest resume time
+// and orders b before a in both updates.
+func TestDevSessionListRequestsOlderInstanceResumeUpdate(t *testing.T) {
+	t.Parallel()
+	w, owner, profile, a, b := resumeQueuePausedWorld(t)
+	w.env.Clock.Advance(time.Second)
+	resumeAt := w.env.Clock.Now()
+	oldUpdate := func(resume *time.Time, state sandrunv1.RequestState) {
+		t.Helper()
+		resumeTime, deadline := any(nil), any(nil)
+		if resume != nil {
+			resumeTime, deadline = *resume, resume.Add(time.Hour)
+		}
+		ct, err := w.env.DB.Pool.Exec(t.Context(), `UPDATE requests SET state = $2, resume_queue_time = $3, resume_queue_deadline = $4, update_time = $5
+			WHERE request_id = $1 AND queue_order_time IS NOT NULL`, a, int16(state), resumeTime, deadline, resumeAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := ct.RowsAffected(); n != 1 {
+			t.Fatalf("older-instance update changed %d rows, want 1", n)
+		}
+	}
+	list := func(includeEnded bool) []string {
+		t.Helper()
+		var got []string
+		token := ""
+		for page := 0; ; page++ {
+			if page > 3 {
+				t.Fatalf("IncludeEnded=%v: pagination did not end, requests %v", includeEnded, got)
+			}
+			resp, err := owner.Work.ListRequests(t.Context(), connect.NewRequest(&sandrunv1.ListRequestsRequest{
+				OrganizationId: w.org.ID, RunnerProfileId: profile, IncludeEnded: includeEnded, PageSize: 1, PageToken: token}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range resp.Msg.GetRequests() {
+				got = append(got, r.GetRequestId())
+			}
+			if token = resp.Msg.GetNextPageToken(); token == "" {
+				return got
+			}
+		}
+	}
+	oldUpdate(&resumeAt, stateResumeQueued)
+	for _, includeEnded := range []bool{false, true} {
+		if got := list(includeEnded); !slices.Equal(got, []string{b, a}) {
+			t.Fatalf("IncludeEnded=%v after the old resume: requests = %v, want %v", includeEnded, got, []string{b, a})
+		}
+	}
+	oldUpdate(nil, stateRunning)
+	for _, includeEnded := range []bool{false, true} {
+		if got := list(includeEnded); !slices.Equal(got, []string{b, a}) {
+			t.Fatalf("IncludeEnded=%v after clearing the resume fields: requests = %v, want %v", includeEnded, got, []string{b, a})
+		}
 	}
 }
 

@@ -58,26 +58,54 @@ func TestRequestQueueOrderTimeUpgrade(t *testing.T) {
 	}
 	// The previous release writes without the new column.
 	oldWrite("old-writer", 1, nil)
+	// The previous release resumes a row whose queue_order_time is already
+	// non-null, without setting queue_order_time. It then clears the resume
+	// fields when the resume starts.
+	resume3 := queueTime.Add(3 * time.Hour)
+	resumeUpdate := func(state int16, resume *time.Time) int64 {
+		t.Helper()
+		var resumeValue any
+		if resume != nil {
+			resumeValue = *resume
+		}
+		ct, err := d.Pool.Exec(ctx, `UPDATE requests SET state = $1, resume_queue_time = $2, resume_queue_deadline = $2, update_time = $3
+			WHERE source_key = 'queued' AND queue_order_time IS NOT NULL`, state, resumeValue, resume3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ct.RowsAffected()
+	}
+	if n := resumeUpdate(10, &resume3); n != 1 {
+		t.Fatalf("resume update changed %d rows, want 1", n)
+	}
+	check := func(key string, want *time.Time) {
+		t.Helper()
+		var got *time.Time
+		var seq int64
+		if err := d.Pool.QueryRow(ctx, "SELECT queue_order_time, change_seq FROM requests WHERE source_key = $1", key).Scan(&got, &seq); err != nil {
+			t.Fatal(err)
+		}
+		if (got == nil) != (want == nil) || got != nil && !got.Equal(*want) {
+			t.Errorf("%s: queue_order_time = %v, want %v", key, got, want)
+		}
+		if key == "resume-queued" && seq != beforeSeq {
+			t.Errorf("resume-queued: change_seq = %d, want %d", seq, beforeSeq)
+		}
+	}
+	check("queued", &resume3)
+	if n := resumeUpdate(3, nil); n != 1 {
+		t.Fatalf("clear resume update changed %d rows, want 1", n)
+	}
+	check("queued", &resume3)
 	for _, tc := range []struct {
 		key  string
 		want *time.Time
 	}{
-		{key: "queued", want: &queueTime},
 		{key: "resuming", want: &resume1},
 		{key: "resume-queued", want: &resume2},
 		{key: "running", want: &queueTime},
-		{key: "old-writer", want: nil},
+		{key: "old-writer", want: &queueTime},
 	} {
-		var got *time.Time
-		var seq int64
-		if err := d.Pool.QueryRow(ctx, "SELECT queue_order_time, change_seq FROM requests WHERE source_key = $1", tc.key).Scan(&got, &seq); err != nil {
-			t.Fatal(err)
-		}
-		if (got == nil) != (tc.want == nil) || got != nil && !got.Equal(*tc.want) {
-			t.Errorf("%s: queue_order_time = %v, want %v", tc.key, got, tc.want)
-		}
-		if tc.key == "resume-queued" && seq != beforeSeq {
-			t.Errorf("resume-queued: change_seq = %d, want %d", seq, beforeSeq)
-		}
+		check(tc.key, tc.want)
 	}
 }
