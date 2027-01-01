@@ -82,7 +82,7 @@ describe("subscription checkout", () => {
     [SubscriptionStatus.NONE, "Start subscription"],
     [SubscriptionStatus.PENDING, "Continue checkout"],
   ] as const) {
-    test(`guards ${label} until the checkout opens`, async () => {
+    test(`guards ${label} through the navigation to checkout and restores it on return`, async () => {
       const { api } = startableApi();
       api.accounts.get(ACCOUNT_ID)!.subscription.status = status;
       const request = deferNextCall(api, "StartSubscription");
@@ -101,10 +101,29 @@ describe("subscription checkout", () => {
 
       await act(async () => request.release());
       await waitFor(() => expect(checkout.opened).toEqual([CHECKOUT_URL]));
-      // The browser can show this page again, for example after its back
-      // button, so the action works again.
+      // The destination is still opening. Another activation must not start
+      // a second checkout request.
       const continuation = await screen.findByRole("button", {
         name: "Continue checkout",
+      });
+      expect(continuation.getAttribute("aria-disabled")).toBe("true");
+      await act(async () => fireEvent.click(continuation));
+      await settle();
+      expect(startCount()).toBe(1);
+      expect(checkout.opened).toEqual([CHECKOUT_URL]);
+
+      // A first load pageshow does not end the pending navigation.
+      await act(async () => {
+        window.dispatchEvent(new Event("pageshow"));
+      });
+      expect(continuation.getAttribute("aria-disabled")).toBe("true");
+
+      // The browser can show this page again, for example after its back
+      // button, so the action works again.
+      await act(async () => {
+        window.dispatchEvent(
+          Object.assign(new Event("pageshow"), { persisted: true }),
+        );
       });
       await waitFor(() => {
         expect(continuation.getAttribute("aria-disabled")).not.toBe("true");

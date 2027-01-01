@@ -167,9 +167,23 @@ const firstBalanceSettled = deferred<boolean>();
 const responseReady = deferred<void>();
 const releaseResponse = deferred<void>();
 let holdFirstStart = checkoutMode === "response";
+let startBeacons = 0;
 const transport: Transport = {
   ...api.transport,
   async unary(method, ...args) {
+    // The test cannot read page state while a checkout navigation is pending,
+    // so with `?start-beacon` each StartSubscription request reports itself
+    // through a network request the test intercepts.
+    if (
+      method.parent.typeName === CreditService.typeName &&
+      method.name === "StartSubscription" &&
+      params.has("start-beacon")
+    ) {
+      startBeacons += 1;
+      void fetch(`/billing-confirmations-start?${startBeacons}`).catch(
+        () => undefined,
+      );
+    }
     if (
       method.parent.typeName === CreditService.typeName &&
       method.name === "GetBalance" &&
@@ -308,6 +322,12 @@ const fixture = {
   },
   failNextCheckout() {
     failNextOpen = true;
+    return null;
+  },
+  returnFromCheckout() {
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    );
     return null;
   },
   checkoutState() {

@@ -33,6 +33,14 @@ const transferBack = {
   [OWNER]: BillingAccountRole.OWNER,
 };
 
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 describe("billing confirmations after a role refresh", () => {
   for (const scenario of [
     {
@@ -1485,13 +1493,29 @@ describe("subscription checkout launch", () => {
         window.billingConfirmations.releaseStartResponse();
         return null;
       });
-      await expect(continuation).toBeEnabled();
+      // The destination is still opening, so another activation must not
+      // start a second checkout request.
+      await expect(continuation).toBeDisabled();
       expect(await openedCheckouts()).toEqual([FIRST_CHECKOUT]);
+      await browser.evaluate(() => {
+        [...document.querySelectorAll("button")]
+          .find((button) => button.textContent?.trim() === "Continue checkout")!
+          .click();
+        return null;
+      });
+      expect(await startRequests()).toHaveLength(1);
+      expect(await openedCheckouts()).toEqual([FIRST_CHECKOUT]);
+
+      // Returning to the page restores the action.
+      await browser.evaluate(() =>
+        window.billingConfirmations.returnFromCheckout(),
+      );
+      await expect(continuation).toBeEnabled();
       await continuation.click();
       await expect
         .poll(openedCheckouts)
         .toEqual([FIRST_CHECKOUT, FIRST_CHECKOUT]);
-      await expect(continuation).toBeEnabled();
+      await expect(continuation).toBeDisabled();
       expect(await startRequests()).toHaveLength(2);
     });
   }
@@ -1529,6 +1553,10 @@ describe("subscription checkout launch", () => {
 
     await continuation.click();
     await expect(error).toHaveCount(0);
+    await expect(continuation).toBeDisabled();
+    await browser.evaluate(() =>
+      window.billingConfirmations.returnFromCheckout(),
+    );
     await expect(continuation).toBeEnabled();
     expect(
       await browser.evaluate(
@@ -1555,6 +1583,46 @@ describe("subscription checkout launch", () => {
     expect(await browser.evaluate(() => window.location.href)).toBe(
       `${FIRST_CHECKOUT}&locale=en`,
     );
+  });
+
+  test("keeps Start subscription disabled while the checkout page loads", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const starts: string[] = [];
+    await browser.route("**/billing-confirmations-start?*", (route) => {
+      starts.push(route.request.url);
+      return route.fulfill({ status: 204 });
+    });
+    const checkoutRequested = deferred();
+    const releaseCheckout = deferred();
+    await browser.route(`${FIRST_CHECKOUT}*`, async (route) => {
+      checkoutRequested.resolve();
+      await releaseCheckout.promise;
+      await route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: "<h1>Hosted checkout</h1>",
+      });
+    });
+    await app.open(`${FIXTURE}?checkout=hosted&start-beacon`);
+    const start = screen.getByRole("button", { name: "Start subscription" });
+    await expect(start).toBeEnabled();
+    try {
+      await start.focus();
+      await browser.keyboard.press("Enter");
+      await checkoutRequested.promise;
+      expect(starts).toHaveLength(1);
+      // The first destination is still loading.
+      await new Promise((resolve) => setTimeout(resolve, 750));
+      await browser.keyboard.press("Enter");
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      expect(starts).toHaveLength(1);
+    } finally {
+      releaseCheckout.resolve();
+    }
+    await expect(screen.getByRole("heading", "Hosted checkout")).toBeVisible();
   });
 
   for (const [action, pending] of [
@@ -1656,7 +1724,7 @@ describe("subscription checkout launch", () => {
     await screen.getByRole("link", "Billing accounts", { exact: true }).click();
     await screen.getByRole("link", /Account 0001.*Owner/).click();
     await start.click();
-    await expect(continuation).toBeEnabled();
+    await expect(continuation).toBeDisabled();
     // The selected account has its own checkout, so a launch that reused the
     // page of the previous account would differ from it.
     expect(SECOND_CHECKOUT).not.toBe(FIRST_CHECKOUT);
@@ -1669,8 +1737,12 @@ describe("subscription checkout launch", () => {
     await expect
       .poll(async () => (await readState()).balanceReads)
       .toBeGreaterThan(before.balanceReads);
-    await expect(continuation).toBeEnabled();
+    await expect(continuation).toBeDisabled();
     expect((await readState()).openedCheckouts).toEqual([SECOND_CHECKOUT]);
+    await browser.evaluate(() =>
+      window.billingConfirmations.returnFromCheckout(),
+    );
+    await expect(continuation).toBeEnabled();
     await app.screenshot("checkout-account-switched");
   });
 });
@@ -1720,6 +1792,10 @@ describe("subscription checkout after a role refresh", () => {
     await expect
       .poll(async () => (await readState()).openedCheckouts)
       .toEqual([FIRST_CHECKOUT]);
+    await expect(continueCheckout).toBeDisabled();
+    await browser.evaluate(() =>
+      window.billingConfirmations.returnFromCheckout(),
+    );
     await expect(continueCheckout).toBeEnabled();
     await app.screenshot("checkout-fresh-attempt-response");
   });
@@ -1731,6 +1807,11 @@ describe("subscription checkout after a role refresh", () => {
   }) => {
     await app.open(`${FIXTURE}?owner&checkout=response`);
     await screen.getByRole("button", "Start subscription").click();
+    expect(
+      await browser.evaluate(
+        () => window.billingConfirmations.checkoutState().openedCheckouts,
+      ),
+    ).toEqual([]);
     await browser.evaluate(async (roles) => {
       await window.billingConfirmations.waitForStartResponse();
       await window.billingConfirmations.setRoles(roles);
@@ -1741,12 +1822,17 @@ describe("subscription checkout after a role refresh", () => {
       window.billingConfirmations.releaseStartResponse();
       return null;
     });
-    await expect(screen.getByRole("button", "Continue checkout")).toBeEnabled();
+    const continuation = screen.getByRole("button", "Continue checkout");
+    await expect(continuation).toBeDisabled();
     expect(
       await browser.evaluate(
         () => window.billingConfirmations.checkoutState().openedCheckouts,
       ),
     ).toEqual([FIRST_CHECKOUT]);
+    await browser.evaluate(() =>
+      window.billingConfirmations.returnFromCheckout(),
+    );
+    await expect(continuation).toBeEnabled();
     await app.screenshot("checkout-permission-retained");
   });
 });
