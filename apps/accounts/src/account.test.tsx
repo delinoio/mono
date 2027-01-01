@@ -1328,6 +1328,61 @@ describe("account management pages", () => {
     },
   );
 
+  test("Preferences: keeps a language selected while loading over the delayed read", async () => {
+    const api = createFakeApi();
+    api.accountPreferences = {
+      ...api.accountPreferences,
+      language: "en",
+    };
+    let release: () => void = () => {};
+    api.gates.set(
+      "GetPreferences",
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    await renderAppWithI18n("/account/preferences", { api });
+    await waitFor(() => {
+      expect(
+        api.calls.filter((call) => call.method === "GetPreferences"),
+      ).toHaveLength(1);
+    });
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Deutsch" }));
+    await waitFor(() => {
+      expect(document.documentElement.lang).toBe("de");
+      expect(
+        JSON.parse(window.localStorage.getItem("delino.language.selection")!)
+          .lang,
+      ).toBe("de");
+      expect(
+        screen.getByRole("combobox", { name: "Sprache" }).textContent,
+      ).toContain("Deutsch");
+    });
+
+    await act(async () => {
+      release();
+    });
+    await settle();
+    await waitFor(() => {
+      expect(document.documentElement.lang).toBe("de");
+      expect(
+        JSON.parse(window.localStorage.getItem("delino.language.selection")!)
+          .lang,
+      ).toBe("de");
+      expect(
+        screen.getByRole("combobox", { name: "Sprache" }).textContent,
+      ).toContain("Deutsch");
+    });
+    expect(
+      api.calls.filter((call) => call.method === "UpdatePreferences"),
+    ).toHaveLength(0);
+    expect(
+      api.calls.filter((call) => call.method === "GetPreferences"),
+    ).toHaveLength(1);
+  });
+
   test("applies a genuine saved-language update on authenticated pages", async () => {
     const api = createFakeApi();
     api.accountPreferences.language = "en";
