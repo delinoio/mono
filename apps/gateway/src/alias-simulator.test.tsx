@@ -119,6 +119,7 @@ test("the estimate action shows the pending state without renaming Simulate rout
   const quote = new Promise<Response>((resolve) => {
     releaseQuote = resolve;
   });
+  let estimateCalls = 0;
   const results: Values = {
     "identity.list": {
       Actor: "owner",
@@ -129,7 +130,21 @@ test("the estimate action shows the pending state without renaming Simulate rout
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action } = JSON.parse(String(options?.body));
-    if (action === "estimate") return quote;
+    if (action === "estimate") {
+      estimateCalls += 1;
+      if (estimateCalls === 1) return quote;
+      return Response.json({
+        requestId: "quote-denied",
+        resultJson: JSON.stringify({
+          Denial: "no_eligible_route",
+          Selected: -1,
+          Routes: [],
+          Denied: [
+            { Provider: "p", Model: "m", Reasons: ["key_holder_denied"] },
+          ],
+        }),
+      });
+    }
     return Response.json({
       resultJson: JSON.stringify(results[action] ?? []),
     });
@@ -153,12 +168,14 @@ test("the estimate action shows the pending state without renaming Simulate rout
   const preview = screen
     .getByRole("heading", { name: "Decision preview" })
     .closest("article") as HTMLElement;
+  const status = within(preview.parentElement as HTMLElement).getByRole(
+    "status",
+  );
+  expect(preview.contains(status)).toBe(false);
   expect(
     within(preview).getByRole("heading", { name: "Estimating cost…" }),
   ).toBeTruthy();
-  expect(within(preview).getByRole("status").textContent).toBe(
-    "Estimating cost…",
-  );
+  expect(status.textContent).toBe("Estimating cost…");
   expect(preview.getAttribute("aria-busy")).toBe("true");
   expect(document.activeElement).toBe(preview);
   expect(within(preview).queryByText("Ready to simulate")).toBeNull();
@@ -171,13 +188,17 @@ test("the estimate action shows the pending state without renaming Simulate rout
   );
   expect(await screen.findByText("Request ID quote-1")).toBeTruthy();
   expect(within(preview).queryByText("Estimating cost…")).toBeNull();
-  expect(within(preview).getByRole("status").textContent).toBe(
-    "Cost estimate ready.",
-  );
+  expect(status.textContent).toBe("Cost estimate ready.");
   expect(preview.getAttribute("aria-busy")).toBe("false");
   expect(document.activeElement).toBe(preview);
   expect(screen.getByRole("button", { name: "Estimate cost" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Simulate routing" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Estimate cost" }));
+  expect(await screen.findByText("Request ID quote-denied")).toBeTruthy();
+  expect(status.textContent).toBe("No eligible route.");
+  expect(preview.getAttribute("aria-busy")).toBe("false");
+  expect(document.activeElement).toBe(preview);
 });
 
 test("the simulator announces the pending state and each decision outcome", async () => {
@@ -227,7 +248,10 @@ test("the simulator announces the pending state and each decision outcome", asyn
   }) as HTMLButtonElement;
   routing.focus();
   fireEvent.click(routing);
-  const status = within(preview).getByRole("status");
+  const status = within(preview.parentElement as HTMLElement).getByRole(
+    "status",
+  );
+  expect(preview.contains(status)).toBe(false);
   expect(status.textContent).toBe("Running…");
   expect(preview.getAttribute("aria-busy")).toBe("true");
   expect(document.activeElement).toBe(preview);

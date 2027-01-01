@@ -153,10 +153,10 @@ export function AliasesPage({
   const simStatus = simPending
     ? t(simPending === "estimate" ? "aliases.estimating" : "aliases.running")
     : simResult
-      ? simResult.method === "estimate"
-        ? t("aliases.costEstimateReady")
-        : String(asRecord(simResult.data).Denial ?? "") === "no_eligible_route"
-          ? t("aliases.noEligibleRoute")
+      ? String(asRecord(simResult.data).Denial ?? "") === "no_eligible_route"
+        ? t("aliases.noEligibleRoute")
+        : simResult.method === "estimate"
+          ? t("aliases.costEstimateReady")
           : t("aliases.routingDecisionReady")
       : "";
 
@@ -472,6 +472,11 @@ export function AliasesPage({
               </div>
             </article>
 
+            {/* The status region stays outside the busy preview article so
+                assistive technologies do not defer pending updates. */}
+            <p className="visually-hidden" role="status">
+              {simStatus}
+            </p>
             <article
               ref={previewRef}
               className="surface-card"
@@ -487,9 +492,6 @@ export function AliasesPage({
                   </Badge>
                 )}
               </div>
-              <p className="visually-hidden" role="status">
-                {simStatus}
-              </p>
               {simPending ? (
                 <EmptyState
                   title={t(
