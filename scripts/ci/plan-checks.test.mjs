@@ -21,6 +21,7 @@ import {
   e2eWorkspacePackages,
   isE2eApiInput,
   e2eExcludedApps,
+  e2eExcludedPackages,
   isSandflowWorkerTestInput,
   isE2eInput,
   isGoInput,
@@ -648,8 +649,12 @@ function assertE2eWorkspacePackages(packages, plannerPackages) {
     packages.map(({ dir, manifest }) => [dir, manifest]),
   );
   const expected = new Set();
-  // The apps, followed by each workspace package that they reach.
-  const pending = packages.filter(({ dir }) => dir.startsWith("apps/"));
+  // The browser-tested apps, followed by each workspace package that they
+  // reach.
+  const pending = packages.filter(
+    ({ dir }) =>
+      dir.startsWith("apps/") && !e2eExcludedApps.includes(`${dir}/`),
+  );
   const visited = new Set(pending.map(({ dir }) => dir));
   for (const { dir, manifest } of pending) {
     for (const targetDir of workspaceDependencyDirs(packages, dir, manifest, [
@@ -705,6 +710,60 @@ test("the apps outside the e2e selection have no suite and no dependent", () => 
         `${dir} depends on ${appDir}: remove it from e2eExcludedApps`,
       );
     }
+  }
+});
+
+test("the native-only workspace packages are the dependencies of the excluded apps alone", () => {
+  const packages = readWorkspacePackages(root);
+  const manifests = new Map(
+    packages.map(({ dir, manifest }) => [dir, manifest]),
+  );
+  const apps = packages.filter(({ dir }) => dir.startsWith("apps/"));
+  const isExcludedApp = ({ dir }) => e2eExcludedApps.includes(`${dir}/`);
+  const reached = (roots) => {
+    const targets = new Set();
+    const pending = [...roots];
+    const visited = new Set(roots.map(({ dir }) => dir));
+    for (const { dir, manifest } of pending) {
+      for (const targetDir of workspaceDependencyDirs(packages, dir, manifest, [
+        "dependencies",
+        "devDependencies",
+      ])) {
+        targets.add(targetDir);
+        if (visited.has(targetDir)) continue;
+        visited.add(targetDir);
+        pending.push({ dir: targetDir, manifest: manifests.get(targetDir) });
+      }
+    }
+    return targets;
+  };
+  const browser = reached(apps.filter((app) => !isExcludedApp(app)));
+  const nativeOnly = [...reached(apps.filter(isExcludedApp))]
+    .filter((dir) => !dir.startsWith("apps/") && !browser.has(dir))
+    .map((dir) => `${dir}/`)
+    .sort();
+  assert.deepEqual(nativeOnly, [...e2eExcludedPackages].sort());
+});
+
+test("native-only workspace package sources do not select the e2e suites", () => {
+  for (const path of [
+    "packages/byoa-tauri/src/index.ts",
+    "packages/byoa-tauri/src/package.json",
+    "protos/delino/lino/v1/lino_pb.ts",
+    "protos/delino/lino/nested/package.json",
+  ]) {
+    assert.equal(isE2eInput(path), false, path);
+  }
+  for (const path of [
+    "packages/byoa-tauri/package.json",
+    "packages/byoa-tauri/turbo.json",
+    "protos/delino/lino/package.json",
+    "protos/delino/lino/turbo.jsonc",
+    "packages/delino-ui/src/button.tsx",
+    "packages/byoa-react/src/index.ts",
+    "protos/delino/accounts/v1/credit_pb.ts",
+  ]) {
+    assert.equal(isE2eInput(path), true, path);
   }
 });
 
