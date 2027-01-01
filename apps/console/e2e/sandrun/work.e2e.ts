@@ -896,7 +896,7 @@ describe("requests", () => {
 
     await expect(
       screen.getByText(
-        "Each request is one GitHub Actions job or dev session. Active requests are sorted by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
+        "Each request is one GitHub Actions job or dev session. Active requests are sorted by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first. A request that changes while more pages load, including one that ends, keeps its loaded position until the list reloads.",
         { exact: true },
       ),
     ).toBeVisible();
