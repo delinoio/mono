@@ -3,8 +3,9 @@ import { afterEach, beforeEach, expect, test } from "@rstest/core";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { errorMessage } from "./format.ts";
+import { click } from "./testing/billing-harness.ts";
 import { ACCOUNT_ID, createFakeApi } from "./testing/fake-api.ts";
-import { renderApp, settle } from "./testing/render.tsx";
+import { renderApp } from "./testing/render.tsx";
 
 /**
  * The literal wire message of the server contract. Do not import it from
@@ -18,13 +19,6 @@ const WIRE_MESSAGE = "too many invitations; try again later";
  * `too many invitations; try again later` when the inviter or the address
  * reached its limit in 24 hours. The invitation form shows that message.
  */
-
-async function click(element: Element) {
-  await act(async () => {
-    fireEvent.click(element);
-  });
-  await settle();
-}
 
 async function type(element: Element, value: string) {
   await act(async () => {
