@@ -159,7 +159,7 @@ The Usage filter fields do not overlap on a desktop viewport. A **From** or **Un
 
 Send `CreateOnly: true` on both provider creation forms. The gateway checks the name in the configuration transaction so a partial form cannot replace an existing provider.
 
-On Providers, **Delete** shows the selected provider's name in a read-only field. **Remove this provider** confirms deletion of that provider only.
+On Providers, **Delete** shows the selected provider's name in a read-only field. **Remove this provider** confirms deletion of that provider only. When a refresh changes or removes the selected provider definition, show a warning and block the stale deletion until the operator closes the form and opens **Delete** again to review the current provider.
 
 On Agent runs, the trace of the selected run lists every tool call that `run.get` returns in `Tools`. Show the tool name, outcome, duration, time, request link and the run that reported the call. Show the rule of a call that has one and use the danger style for a blocked call. Never show tool arguments or results. A trace without tool calls has no tool section.
 

@@ -348,6 +348,7 @@ export function ProvidersPage({
                                   open({
                                     action: "provider.delete",
                                     initial: { Name: name },
+                                    provider: row,
                                   })
                                 }
                               >
