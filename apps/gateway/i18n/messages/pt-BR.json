@@ -1087,6 +1087,7 @@
   "dialog.keyActionUnavailable": "O status desta chave mudou para {status}. {action} não está mais disponível.",
   "dialog.teamUnavailable": "A equipe selecionada não está mais disponível no diretório atual. Feche este formulário e abra-o novamente a partir de uma equipe da lista.",
   "dialog.organizationUnavailable": "A organização selecionada não está mais disponível no diretório atual. Feche este formulário e abra-o novamente a partir de uma organização da lista.",
+  "dialog.providerKeyUnavailable": "A chave do provedor selecionada não está mais disponível na lista atual. Feche este formulário e abra-o novamente a partir de uma chave da lista.",
   "dialog.keyVersions": "Versões da chave ({count})",
   "dialog.revokeVersion": "Revogar versão",
   "dialog.viewRawJson": "Ver JSON bruto",
