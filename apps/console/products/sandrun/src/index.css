@@ -593,6 +593,11 @@ h2 {
   overflow-wrap: anywhere;
 }
 
+.dev-session-label {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .list-actions {
   display: flex;
   align-items: center;

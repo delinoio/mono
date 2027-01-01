@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  type ConnectQueryKey,
+  createConnectQueryKey,
   createQueryOptions,
   useMutation,
   useTransport,
@@ -717,6 +719,23 @@ function DeleteSection() {
           ) {
             navigate(routePath({ id: RouteId.Billing }));
           }
+          // Back can revisit a cached detail under any casing of the UUID.
+          // Clear those entries so a failed read cannot restore the editor.
+          queryClient.removeQueries({
+            queryKey: createConnectQueryKey({
+              schema: BillingAccountService.method.getBillingAccount,
+              cardinality: undefined,
+            }),
+            predicate: ({ queryKey }) => {
+              const { input } = (queryKey as ConnectQueryKey)[1];
+              const cachedId =
+                input === "skipped" ? undefined : input?.billingAccountId;
+              return (
+                typeof cachedId === "string" &&
+                sameBillingAccountId(cachedId, billingAccountId)
+              );
+            },
+          });
           await Promise.all([
             refreshBillingAccounts(queryClient, BillingAccountService),
             invalidateServices(queryClient, CreditService, BillingUsageService),

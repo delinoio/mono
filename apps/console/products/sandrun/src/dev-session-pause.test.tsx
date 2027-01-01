@@ -56,10 +56,20 @@ import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
 import { canPauseDevSession } from "./roles.ts";
 
 const OWN = "0193b000-0000-7000-8000-0000000000e7";
+const QUEUED = "0193b000-0000-7000-8000-0000000000e9";
 const OTHER = "0193b000-0000-7000-8000-0000000000e8";
 const RUNNER = "0193b000-0000-7000-8000-0000000000f7";
 const organizationId = MOCK_IDS.acme;
 const at = timestampFromMs(Date.UTC(2026, 11, 24, 9, 30));
+const TABBABLE_SELECTOR = [
+  "a[href]",
+  "button",
+  "input:not([type='hidden'])",
+  "select",
+  "textarea",
+  "summary",
+  "[tabindex]",
+].join(",");
 
 let queryClient: QueryClient | undefined;
 
@@ -218,6 +228,119 @@ async function refetch(client: QueryClient) {
     await client.refetchQueries({ type: "active" });
   });
 }
+
+/** A mock with the caller's Running or Paused session and an owned queued session. */
+function pauseFocusMock(state: RequestState): Transport {
+  const common = {
+    runnerProfileId: MOCK_IDS.devProfile,
+    guestOs: GuestOs.LINUX,
+    queuedAt: at,
+    startedAt: at,
+  };
+  return createMockTransport({
+    workFixtures: [
+      {
+        organizationId,
+        devSessions: [
+          {
+            ...common,
+            devSessionId: OWN,
+            ownerUserId: MOCK_USER,
+            label: "own session",
+            state,
+            pausedAt: state === RequestState.PAUSED ? at : undefined,
+            deviceState: DeviceState.ONLINE,
+          },
+          {
+            ...common,
+            devSessionId: QUEUED,
+            ownerUserId: MOCK_USER,
+            label: "queued session",
+            state: RequestState.QUEUED,
+            deviceState: DeviceState.ONLINE,
+          },
+        ],
+      },
+    ],
+  });
+}
+
+/** Holds a Pause or Resume request until the test rejects it with internal. */
+function heldAction(state: RequestState, actionMethod: string) {
+  const mock = pauseFocusMock(state);
+  // Workaround: the console tsconfig lib is ES2023, which lacks Promise.withResolvers.
+  let releaseAction!: () => void;
+  const actionGate = new Promise<void>((resolve) => {
+    releaseAction = resolve;
+  });
+  const calls = { action: 0, list: 0 };
+  const transport: Transport = {
+    ...mock,
+    async unary(method, ...args) {
+      if (method.name === "ListDevSessions") calls.list += 1;
+      if (method.name === actionMethod) {
+        calls.action += 1;
+        await actionGate;
+        throw new ConnectError(
+          "The fixture rejected the action.",
+          Code.Internal,
+        );
+      }
+      return mock.unary(method, ...args);
+    },
+  };
+  return {
+    transport,
+    calls,
+    release: () => releaseAction(),
+  };
+}
+
+async function pressEnter(element: HTMLElement) {
+  await act(async () => {
+    element.focus();
+    // A click event is what Enter on a native button produces.
+    fireEvent.keyDown(element, { key: "Enter" });
+    fireEvent.click(element);
+  });
+}
+
+async function dropFocusToBody() {
+  await act(async () => {
+    document.body.focus();
+  });
+}
+
+/** Moves focus to the next tabbable element, as Tab does in the browser. */
+async function pressTab() {
+  const elements = Array.from(
+    document.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR),
+  ).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.hasAttribute("disabled") &&
+      !element.closest("[hidden], [inert], [aria-hidden='true']"),
+  );
+  const active = document.activeElement;
+  const index = active instanceof HTMLElement ? elements.indexOf(active) : -1;
+  const next = elements[(index + 1) % elements.length] ?? document.body;
+  await act(async () => {
+    next.focus();
+  });
+}
+
+const ACTION_CASES = [
+  {
+    action: "Pause",
+    method: "PauseDevSession",
+    state: RequestState.RUNNING,
+  },
+  {
+    action: "Resume",
+    method: "ResumeDevSession",
+    state: RequestState.PAUSED,
+  },
+] as const;
 
 describe("dev session pause and resume", () => {
   test("pauses and resumes the caller's session through every state", async () => {
@@ -505,6 +628,80 @@ describe("dev session pause and resume", () => {
     );
     expect(rejected).toBe(1);
   });
+
+  test.each(ACTION_CASES)(
+    "returns focus to $action after a rejected request",
+    async ({ action, method, state }) => {
+      const fixture = heldAction(state, method);
+      await renderSessions(fixture.transport);
+      expect(row(/queued session/).getByText("Queued")).toBeTruthy();
+      const actionButton = () =>
+        row(/own session/).getByRole<HTMLButtonElement>("button", {
+          name: action,
+        });
+      const button = actionButton();
+      await pressEnter(button);
+      expect(fixture.calls.action).toBe(1);
+      expect(button.disabled).toBe(true);
+      // A browser drops the focus of a button that becomes disabled to the
+      // page body.
+      await dropFocusToBody();
+      expect(document.activeElement).toBe(document.body);
+
+      const listCalls = fixture.calls.list;
+      await act(async () => {
+        fixture.release();
+      });
+      // The rejected action refreshes the list with the unchanged state.
+      await waitFor(() => expect(fixture.calls.list).toBe(listCalls + 1));
+      await waitFor(() => {
+        expect(actionButton().disabled).toBe(false);
+        expect(document.activeElement).toBe(actionButton());
+      });
+      expect(
+        row(/own session/).getByText(
+          state === RequestState.RUNNING ? "Running" : "Paused",
+        ),
+      ).toBeTruthy();
+      await pressTab();
+      expect(document.activeElement).toBe(
+        row(/own session/).getByRole("button", { name: "Delete" }),
+      );
+    },
+  );
+
+  test.each(ACTION_CASES)(
+    "keeps a moved focus after a rejected $action request",
+    async ({ action, method, state }) => {
+      const fixture = heldAction(state, method);
+      await renderSessions(fixture.transport);
+      const button = row(/own session/).getByRole<HTMLButtonElement>("button", {
+        name: action,
+      });
+      await pressEnter(button);
+      expect(button.disabled).toBe(true);
+      await dropFocusToBody();
+      const outside = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Hide CLI & MCP quick start",
+      });
+      await act(async () => {
+        outside.focus();
+      });
+      const listCalls = fixture.calls.list;
+      await act(async () => {
+        fixture.release();
+      });
+      await waitFor(() => expect(fixture.calls.list).toBe(listCalls + 1));
+      await waitFor(() =>
+        expect(
+          row(/own session/).getByRole<HTMLButtonElement>("button", {
+            name: action,
+          }).disabled,
+        ).toBe(false),
+      );
+      expect(document.activeElement).toBe(outside);
+    },
+  );
 
   test("does not show a late pause failure on the Requests page", async () => {
     const notify = rs.spyOn(toast, "error").mockReturnValue("fixture-toast");

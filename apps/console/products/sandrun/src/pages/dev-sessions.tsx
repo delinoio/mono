@@ -20,7 +20,7 @@ import {
   type ListDevSessionsResponse,
 } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import { useId, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   refreshAuditEventsAfterWrite,
   invalidateServices,
@@ -89,6 +89,22 @@ const DELETABLE_DEV_SESSION_STATES: ReadonlySet<RequestState> = new Set([
   RequestState.RESUMING,
 ]);
 
+/**
+ * Finds the mounted Pause or Resume action of a dev session in the current
+ * layout. The table and card layouts replace each other at the mobile
+ * breakpoint, so the action that started a request can leave the page.
+ */
+function pauseResumeActionFor(
+  devSessionId: string,
+): HTMLButtonElement | undefined {
+  for (const action of document.querySelectorAll<HTMLButtonElement>(
+    "[data-pause-dev-session-id]",
+  )) {
+    if (action.dataset.pauseDevSessionId === devSessionId) return action;
+  }
+  return undefined;
+}
+
 /** Owner filter of the dev session list. */
 export enum OwnerFilter {
   Everyone = "everyone",
@@ -103,6 +119,20 @@ function devSessionsById(
     data?.pages,
     (page) => page.devSessions,
     (session) => session.devSessionId,
+  );
+}
+
+/**
+ * Renders a dev session label with its exact spaces before the shortened ID.
+ * Labels can differ only by leading, trailing or repeated spaces, so the label
+ * must keep them as written.
+ */
+function DevSessionLabel({ label }: { label: string }) {
+  if (label === "") return null;
+  return (
+    <>
+      <span className="dev-session-label">{label}</span>{" "}
+    </>
   );
 }
 
@@ -185,10 +215,42 @@ export function DevSessionsPage() {
   const pendingPauseIds = usePendingPauses(queryClient);
   const pause = useMutation(DevSessionService.method.pauseDevSession);
   const resume = useMutation(DevSessionService.method.resumeDevSession);
+  // The dev session whose Pause or Resume action sent the latest request from
+  // this page. A browser drops the focus of a button that becomes disabled, so
+  // the action gets the focus back once its request settles and it is available
+  // again, unless the user moved the focus elsewhere.
+  const pauseAttempted = useRef<string | undefined>(undefined);
+  const previousPendingPauseIds = useRef(pendingPauseIds);
+  useLayoutEffect(() => {
+    const previous = previousPendingPauseIds.current;
+    previousPendingPauseIds.current = pendingPauseIds;
+    const id = pauseAttempted.current;
+    if (id === undefined) return;
+    const key = pendingPauseKey(organizationId, id);
+    // Wait while the request keeps the action disabled.
+    if (pendingPauseIds.has(key)) return;
+    // The button never committed as disabled, so the browser dropped no focus.
+    if (!previous.has(key)) return;
+    pauseAttempted.current = undefined;
+    const active = document.activeElement;
+    if (
+      active !== null &&
+      active.isConnected &&
+      active !== document.body &&
+      active !== document.documentElement
+    ) {
+      return;
+    }
+    const action = pauseResumeActionFor(id);
+    if (action !== undefined && !action.disabled) {
+      action.focus({ preventScroll: true });
+    }
+  }, [pendingPauseIds, organizationId]);
   async function changePause(session: DevSession) {
     const id = session.devSessionId;
     const key = pendingPauseKey(organizationId, id);
     if (!beginPendingPause(queryClient, key)) return;
+    pauseAttempted.current = id;
     const result = startAction();
     const actionStartedAt = Date.now();
     let succeeded = false;
@@ -409,7 +471,7 @@ export function DevSessionsPage() {
                   <li key={s.devSessionId} className="data-card">
                     <div className="data-card-head">
                       <span className="data-card-title">
-                        {s.label !== "" ? `${s.label} ` : null}
+                        <DevSessionLabel label={s.label} />
                         <ShortId id={s.devSessionId} />
                       </span>
                       <span className="data-card-status">
@@ -467,6 +529,7 @@ export function DevSessionsPage() {
                           <Button
                             variant={ButtonVariant.Secondary}
                             size={ButtonSize.Small}
+                            data-pause-dev-session-id={s.devSessionId}
                             disabled={pendingPauseIds.has(
                               pendingPauseKey(organizationId, s.devSessionId),
                             )}
@@ -525,7 +588,7 @@ export function DevSessionsPage() {
                     return (
                       <tr key={s.devSessionId}>
                         <td>
-                          {s.label !== "" ? `${s.label} ` : null}
+                          <DevSessionLabel label={s.label} />
                           <ShortId id={s.devSessionId} />
                         </td>
                         <td>
@@ -569,6 +632,7 @@ export function DevSessionsPage() {
                                 <Button
                                   variant={ButtonVariant.Secondary}
                                   size={ButtonSize.Small}
+                                  data-pause-dev-session-id={s.devSessionId}
                                   disabled={pendingPauseIds.has(
                                     pendingPauseKey(
                                       organizationId,
