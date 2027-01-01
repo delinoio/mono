@@ -106,7 +106,9 @@ test("a failed provider refresh keeps the known setup status", async () => {
   expect(
     await screen.findByText("2 configured · 2 mock · not refreshed"),
   ).toBeTruthy();
-  expect(screen.getByRole("alert").textContent).toBe(setupAlert);
+  expect(screen.getByRole("alert").textContent).toBe(
+    `${setupAlert} Providers: Request failed. Check its status before retrying.`,
+  );
   expect(screen.getByText("1 / 6 ready").className).toBe("badge badge-warning");
 
   failing.clear();
@@ -124,7 +126,7 @@ test("a failed first load shows an unknown setup status", async () => {
   expect(screen.getByText("Health status unknown")).toBeTruthy();
   expect(screen.queryByText("No health data yet")).toBeNull();
   expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual([
-    setupAlert,
+    `${setupAlert} Providers: Request failed. Check its status before retrying.`,
     "Could not load health status. Refresh to try again.",
   ]);
 });
@@ -339,7 +341,9 @@ test("a failed first policy check is unknown while the other steps count", async
   expect(
     screen.getByRole("button", { name: "Policies Status unknown" }),
   ).toBeTruthy();
-  expect(screen.getByRole("alert").textContent).toBe(setupAlert);
+  expect(screen.getByRole("alert").textContent).toBe(
+    `${setupAlert} Policies: Request failed. Check its status before retrying.`,
+  );
 });
 
 test("a failed first usage load keeps the setup checks and marks Requests unknown", async () => {
@@ -404,7 +408,9 @@ test.each([
     failing.add("policy.get");
     refresh();
     expect(await screen.findByText(`${hint} · not refreshed`)).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toBe(setupAlert);
+    expect(screen.getByRole("alert").textContent).toBe(
+      `${setupAlert} Policies: Request failed. Check its status before retrying.`,
+    );
     expect(screen.getByText(`${count} / 6 ready`)).toBeTruthy();
   },
 );
