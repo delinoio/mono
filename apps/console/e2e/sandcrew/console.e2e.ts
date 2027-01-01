@@ -2149,7 +2149,7 @@ describe("chat view", () => {
     });
   }
 
-  for (const width of [1150, 320]) {
+  for (const width of [1150, 800, 320]) {
     for (const blurred of [false, true]) {
       test(`preserves the visible paragraph when a scrolled-back live session ends at ${width} px${blurred ? " with the field blurred" : ""}`, async ({
         app,
