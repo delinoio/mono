@@ -304,7 +304,7 @@
   "common.column.request": "Demande",
   "common.column.priority": "Priorité",
   "requests.title": "Demandes",
-  "requests.description": "Chaque demande correspond à une tâche GitHub Actions ou à une session de développement. Les demandes actives sont triées par priorité décroissante, puis de la plus ancienne à la plus récente selon leur entrée dans la file d’attente. Si les demandes terminées sont affichées, elles suivent, en commençant par celles qui se sont terminées le plus récemment.",
+  "requests.description": "Chaque demande correspond à une tâche GitHub Actions ou à une session de développement. Les demandes actives sont triées par priorité décroissante, puis de la plus ancienne à la plus récente selon leur entrée dans la file d’attente. Si les demandes terminées sont affichées, elles suivent, en commençant par celles qui se sont terminées le plus récemment. Une demande qui change pendant le chargement de pages supplémentaires, y compris lorsqu’elle se termine, conserve sa position chargée jusqu’au rechargement de la liste.",
   "requests.filter.allKinds": "Tous les types",
   "requests.filter.showEnded": "Afficher les demandes terminées",
   "requests.loading": "Chargement des demandes",

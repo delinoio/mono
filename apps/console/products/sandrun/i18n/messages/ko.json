@@ -304,7 +304,7 @@
   "common.column.request": "요청",
   "common.column.priority": "우선순위",
   "requests.title": "요청",
-  "requests.description": "요청 하나는 GitHub Actions 작업 또는 개발 세션 하나입니다. 활성 요청은 우선순위가 높은 순으로 표시되며, 우선순위가 같으면 대기열에 먼저 들어온 요청이 앞에 옵니다. 종료된 요청을 표시하면 활성 요청 뒤에 최근에 종료된 순으로 나옵니다.",
+  "requests.description": "요청 하나는 GitHub Actions 작업 또는 개발 세션 하나입니다. 활성 요청은 우선순위가 높은 순으로 표시되며, 우선순위가 같으면 대기열에 먼저 들어온 요청이 앞에 옵니다. 종료된 요청을 표시하면 활성 요청 뒤에 최근에 종료된 순으로 나옵니다. 페이지를 더 불러오는 동안 상태가 바뀐 요청은 종료된 요청도 포함하여 목록을 다시 불러올 때까지 이미 불러온 위치를 유지합니다.",
   "requests.filter.allKinds": "모든 유형",
   "requests.filter.showEnded": "종료된 요청 표시",
   "requests.loading": "요청 불러오는 중",
