@@ -39,6 +39,7 @@ import {
   SecretDialog,
   ShortId,
   isTerminalError,
+  showsFullError,
 } from "../components/ui.tsx";
 import { formatTime, labels } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
@@ -238,6 +239,10 @@ export function EnrollmentTokensPage() {
     (item) => effectiveTokenState(item, now) === EnrollmentTokenState.PENDING,
   );
   const visibleTokens = filter === TokenFilter.Active ? activeTokens : tokens;
+  const boundary = boundaryOf(list, pages);
+  // A terminal list error replaces the rows, so its discarded counts are not
+  // presented as totals of a usable list.
+  const hideCounts = showsFullError(boundary);
   const copyCommand = async () => {
     try {
       await navigator.clipboard.writeText(ENROLL_COMMAND);
@@ -305,17 +310,14 @@ export function EnrollmentTokensPage() {
           }}
         >
           <SegmentedControlItem value={TokenFilter.All}>
-            {`${t("enrollmentTokens.filter.all")} (${tokens.length})`}
+            {`${t("enrollmentTokens.filter.all")} (${hideCounts ? "—" : tokens.length})`}
           </SegmentedControlItem>
           <SegmentedControlItem value={TokenFilter.Active}>
-            {`${t("enrollmentTokens.filter.active")} (${activeTokens.length})`}
+            {`${t("enrollmentTokens.filter.active")} (${hideCounts ? "—" : activeTokens.length})`}
           </SegmentedControlItem>
         </SegmentedControl>
       </div>
-      <QueryBoundary
-        query={boundaryOf(list, pages)}
-        loading={t("enrollmentTokens.loading")}
-      >
+      <QueryBoundary query={boundary} loading={t("enrollmentTokens.loading")}>
         {() =>
           // The empty state means that the organization has no token at all,
           // not that the filter hides every row.
