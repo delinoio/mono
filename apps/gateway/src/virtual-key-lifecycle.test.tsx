@@ -314,12 +314,14 @@ test("focus stays in the open key inspector when the focused version action disa
       Versions: [{ ID: "v1", RevokedAt: new Date(now + 2650).toISOString() }],
     }),
   );
-  const revoke = screen.getByRole("button", { name: "Revoke version" });
+  const revoke = screen.getByRole("button", { name: "Revoke version v1" });
   revoke.focus();
   expect(document.activeElement).toBe(revoke);
 
   act(() => rs.advanceTimersByTime(2650));
-  expect(screen.queryByRole("button", { name: "Revoke version" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Revoke version v1" }),
+  ).toBeNull();
   expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(
     true,
   );
@@ -336,14 +338,16 @@ test("focus stays on the dialog close button when an unfocused version action di
       Versions: [{ ID: "v1", RevokedAt: new Date(now + 2650).toISOString() }],
     }),
   );
-  const revoke = screen.getByRole("button", { name: "Revoke version" });
+  const revoke = screen.getByRole("button", { name: "Revoke version v1" });
   revoke.focus();
   const close = screen.getByRole("button", { name: "Close" });
   close.focus();
   expect(document.activeElement).toBe(close);
 
   act(() => rs.advanceTimersByTime(2650));
-  expect(screen.queryByRole("button", { name: "Revoke version" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Revoke version v1" }),
+  ).toBeNull();
   expect(document.activeElement).toBe(close);
 });
 
