@@ -26,6 +26,7 @@ import (
 // Guest is one dev session with its sandbox.
 type Guest struct {
 	clientRequestID string
+	origin          string
 	f               *Fake
 	dev             *v1.DevSession
 	files           map[string][]byte
@@ -352,7 +353,7 @@ func (f *Fake) operable(ctx context.Context, name string, header map[string][]st
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	g := f.devs[dev]
-	if g == nil || g.dev.OrganizationId != org || g.dev.OwnerUserId != c.User {
+	if g == nil || g.dev.OrganizationId != org || g.dev.OwnerUserId != c.User || g.origin != c.Origin {
 		return nil, c, connect.NewError(connect.CodeNotFound, errors.New("dev session not found"))
 	}
 	if g.dev.State != v1.RequestState_REQUEST_STATE_RUNNING {
