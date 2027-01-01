@@ -362,16 +362,27 @@ export function formatDuration(
   return parts.join(" ");
 }
 
-/** Formats a protobuf Timestamp for `lang`. */
+/**
+ * Formats a protobuf Timestamp for `lang`, including the UTC offset of the
+ * local time so the two occurrences of a repeated daylight-saving hour stay
+ * distinct.
+ */
 export function formatTime(
   ts: Timestamp | undefined,
   lang: string = SOURCE_LANG,
 ): string {
   if (ts === undefined) return "—";
-  return timestampDate(ts).toLocaleString(lang, {
+  const date = timestampDate(ts);
+  const local = date.toLocaleString(lang, {
     dateStyle: "medium",
     timeStyle: "short",
   });
+  const offset = new Intl.DateTimeFormat(lang, {
+    timeZoneName: "shortOffset",
+  })
+    .formatToParts(date)
+    .find((part) => part.type === "timeZoneName")?.value;
+  return offset === undefined ? local : `${local} ${offset}`;
 }
 
 /** The maximum TTL of a sandbox. It is absent without a maximum lifetime. */

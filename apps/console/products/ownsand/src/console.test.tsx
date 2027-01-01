@@ -3035,10 +3035,15 @@ describe("sandbox create form resources", () => {
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("combobox", { name: "Source" }));
     });
-    const time = createdAt.toLocaleString("en", {
+    const offset = new Intl.DateTimeFormat("en", {
+      timeZoneName: "shortOffset",
+    })
+      .formatToParts(createdAt)
+      .find((part) => part.type === "timeZoneName")?.value;
+    const time = `${createdAt.toLocaleString("en", {
       dateStyle: "medium",
       timeStyle: "short",
-    });
+    })} ${offset}`;
     const snapshotLabel = (id: string) => `Snapshot ${id} · ${time}`;
     for (const id of [...snapshotIds.slice(0, 2), "0194993a…5678"]) {
       const name = snapshotLabel(id);
