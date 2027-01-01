@@ -137,6 +137,8 @@
   "topUp.amount": "金额（点）",
   "topUp.submittedAmount": "已提交的充值金额：{amount}。",
   "topUp.pending": "正在等待充值响应。",
+  "topUp.queued": "您当前处于离线状态。此充值请求尚未发送。连接恢复后将自动发送。关闭此对话框后，请求仍会保留在队列中。",
+  "topUp.close": "关闭",
   "topUp.unresolved": "付款结果未知。请重试此笔充值以查看结果。",
   "topUp.expired": "安全重试期限已过。请先查看发票，再进行新的充值。",
   "topUp.replayUnavailable": "此笔充值已无法重试，本次重试未发起任何扣款。请先查看发票，再进行新的充值。",

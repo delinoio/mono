@@ -162,6 +162,8 @@
   "topUp.amount": "Amount (credits)",
   "topUp.submittedAmount": "Submitted top-up: {amount}.",
   "topUp.pending": "Waiting for the top-up response.",
+  "topUp.queued": "You are offline. This top-up request has not been sent yet. It will be sent when the connection returns. Closing this dialog leaves it queued.",
+  "topUp.close": "Close",
   "topUp.unresolved": "The payment result is unknown. Retry this top-up to check its result.",
   "topUp.expired": "The safe retry period has ended. Check your invoices before making another top-up.",
   "topUp.replayUnavailable": "This top-up can no longer be retried, and the retry started no charge. Check your invoices before making another top-up.",

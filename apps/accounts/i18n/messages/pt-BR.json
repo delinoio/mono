@@ -137,6 +137,8 @@
   "topUp.amount": "Valor (créditos)",
   "topUp.submittedAmount": "Recarga enviada: {amount}.",
   "topUp.pending": "Aguardando a resposta da recarga.",
+  "topUp.queued": "Você está off-line. Esta solicitação de recarga ainda não foi enviada. Ela será enviada quando a conexão voltar. Fechar este diálogo mantém a solicitação na fila.",
+  "topUp.close": "Fechar",
   "topUp.unresolved": "O resultado do pagamento é desconhecido. Tente esta recarga novamente para verificar o resultado.",
   "topUp.expired": "O prazo para tentar novamente com segurança terminou. Confira suas faturas antes de fazer outra recarga.",
   "topUp.replayUnavailable": "Não é mais possível tentar esta recarga novamente, e a nova tentativa não iniciou nenhuma cobrança. Confira suas faturas antes de fazer outra recarga.",

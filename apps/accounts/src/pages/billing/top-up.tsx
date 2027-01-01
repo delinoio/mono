@@ -10,7 +10,11 @@ import {
   CreditService,
   TopUpReplayRejectionSchema,
 } from "@delino/accounts-protos/v1/credit_pb";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  onlineManager,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button, ButtonVariant } from "delino-ui/button";
 import {
   Dialog,
@@ -22,7 +26,13 @@ import {
 } from "delino-ui/dialog";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   cancelPendingFirstRead,
   invalidateServices,
@@ -54,6 +64,10 @@ import { uuidV7 } from "../../uuid.ts";
 const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 enum AttemptStatus {
+  /** A first submission waits for the connection before it is sent. */
+  Queued,
+  /** A retry waits for the connection before it is sent. */
+  RetryQueued,
   Pending,
   Unresolved,
   Accepted,
@@ -83,10 +97,27 @@ function replayTimeRemaining(attempt: TopUpAttempt): number {
   );
 }
 
+function queued(attempt: TopUpAttempt): boolean {
+  return (
+    attempt.status === AttemptStatus.Queued ||
+    attempt.status === AttemptStatus.RetryQueued
+  );
+}
+
 function unresolved(attempt: TopUpAttempt): boolean {
   return (
+    queued(attempt) ||
     attempt.status === AttemptStatus.Pending ||
     attempt.status === AttemptStatus.Unresolved
+  );
+}
+
+/** Subscribes to the connection state that React Query uses for requests. */
+function useOnline(): boolean {
+  return useSyncExternalStore(
+    (notify) => onlineManager.subscribe(notify),
+    () => onlineManager.isOnline(),
+    () => true,
   );
 }
 
@@ -156,9 +187,12 @@ export function TopUpActions({
    */
   onAccepted?: (billingAccountId: string) => void;
 }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
+  const currentI18n = useCurrentI18n(i18n);
   const queryClient = useQueryClient();
   const transport = useTransport();
+  const online = useOnline();
   // connect-query's mutation cannot pass call options, so call the client.
   const topUp = useMutation({
     mutationFn: ({
@@ -183,12 +217,17 @@ export function TopUpActions({
             : undefined,
         },
       ),
+    // The app queues an offline submission itself; React Query must not pause
+    // the mutation and send it later without a visible state transition.
+    networkMode: "always",
   });
   const [attempts, setAttempts] = useState<TopUpAttempt[]>([]);
   const [dialog, setDialog] = useState<{
     opening: number;
     attemptKey?: string;
   }>();
+  const dialogRef = useRef(dialog);
+  dialogRef.current = dialog;
   const opening = useRef(0);
   const recoverable = attempts.find(unresolved);
   if (!canPay && dialog !== undefined) setDialog(undefined);
@@ -205,7 +244,7 @@ export function TopUpActions({
   const send = async (attempt: TopUpAttempt, replay: boolean) => {
     const key = attempt.request.idempotencyKey;
     setAttempts((current) =>
-      replay
+      current.some((item) => item.request.idempotencyKey === key)
         ? current.map((item) =>
             item.request.idempotencyKey === key
               ? {
@@ -214,7 +253,7 @@ export function TopUpActions({
                 }
               : item,
           )
-        : [...current, attempt],
+        : [...current, { ...attempt, status: AttemptStatus.Pending }],
     );
     const finish = (status: AttemptStatus, replayUnavailable?: boolean) =>
       setAttempts((current) =>
@@ -254,6 +293,62 @@ export function TopUpActions({
       : invalidateServices(queryClient, CreditService));
   };
 
+  const queue = (attempt: TopUpAttempt, replay: boolean) => {
+    const key = attempt.request.idempotencyKey;
+    const status = replay ? AttemptStatus.RetryQueued : AttemptStatus.Queued;
+    setAttempts((current) =>
+      current.some((item) => item.request.idempotencyKey === key)
+        ? current.map((item) =>
+            item.request.idempotencyKey === key ? { ...item, status } : item,
+          )
+        : [...current, { ...attempt, status }],
+    );
+    // The open dialog now shows this attempt, so its acceptance can close it.
+    setDialog((current) =>
+      current === undefined ? current : { ...current, attemptKey: key },
+    );
+  };
+
+  const sendingQueued = useRef(new Set<string>());
+  useEffect(() => {
+    if (!online) return;
+    const next = attempts.find(queued);
+    if (next === undefined) return;
+    const key = next.request.idempotencyKey;
+    if (sendingQueued.current.has(key)) return;
+    sendingQueued.current.add(key);
+    const replay = next.status === AttemptStatus.RetryQueued;
+    void (async () => {
+      try {
+        if (replay && replayTimeRemaining(next) <= 0) {
+          setAttempts((current) =>
+            current.map((item) =>
+              item.request.idempotencyKey === key
+                ? { ...item, status: AttemptStatus.Unresolved }
+                : item,
+            ),
+          );
+          return;
+        }
+        await send(next, replay);
+        if (dialogRef.current?.attemptKey === key) {
+          setDialog(undefined);
+          const current = currentI18n.current;
+          toast.success(
+            current.t("topUp.accepted", {
+              amount: formatCredits(next.request.amountUsdMicros, current),
+            }),
+          );
+        }
+      } catch {
+        // `send` records the outcome on the attempt, which the dialog or the
+        // reopened review selection shows.
+      } finally {
+        sendingQueued.current.delete(key);
+      }
+    })();
+  }, [online, attempts, currentI18n]);
+
   if (!canPay) return null;
   return (
     <>
@@ -284,6 +379,7 @@ export function TopUpActions({
               onShow={show}
               onClose={close}
               onSend={send}
+              onQueue={queue}
             />
           ) : null}
         </DialogContent>
@@ -300,6 +396,7 @@ function TopUpForm({
   onShow,
   onClose,
   onSend,
+  onQueue,
 }: {
   initialAttemptKey?: string;
   attempts: TopUpAttempt[];
@@ -308,10 +405,16 @@ function TopUpForm({
   onShow: (attemptKey?: string) => void;
   onClose: () => void;
   onSend: (attempt: TopUpAttempt, replay: boolean) => Promise<void>;
+  onQueue: (attempt: TopUpAttempt, replay: boolean) => void;
 }) {
   const i18n = useI18n();
   const { lang, t } = i18n;
   const currentI18n = useCurrentI18n(i18n);
+  const online = useOnline();
+  const queueing = useRef(false);
+  useEffect(() => {
+    if (online) queueing.current = false;
+  }, [online]);
   const { billingAccountId } = useBillingAccount();
   const [amount, setAmount] = useState(toAmountInput(TOP_UP_MIN_USD_MICROS));
   // The rejected input, not the message text, so that the dialog translates the
@@ -322,7 +425,7 @@ function TopUpForm({
       ? undefined
       : checkTopUpAmount(invalidAmount, i18n);
   const [attemptKey, setAttemptKey] = useState(initialAttemptKey);
-  const { pending, error, submit } = useDialogSubmission(true);
+  const { pending, error, submit, clearError } = useDialogSubmission(true);
   const attempt = attempts.find(
     (item) => item.request.idempotencyKey === attemptKey,
   );
@@ -378,10 +481,20 @@ function TopUpForm({
       : attempt.status === AttemptStatus.Unresolved && !retryClosed;
   const showSubmit =
     attempt === undefined ||
-    (waitingForOutcome &&
+    (!queued(attempt) &&
+      waitingForOutcome &&
       (!retryClosed || attempt.status === AttemptStatus.Pending));
-  const send = (next: TopUpAttempt) =>
-    submit(
+  const send = (next: TopUpAttempt) => {
+    if (!online) {
+      // Queue the unsent request so closing the dialog cannot hide it.
+      if (queueing.current) return;
+      queueing.current = true;
+      clearError();
+      setAttemptKey(next.request.idempotencyKey);
+      onQueue(next, replay);
+      return;
+    }
+    return submit(
       async () => {
         setAttemptKey(next.request.idempotencyKey);
         try {
@@ -405,6 +518,7 @@ function TopUpForm({
         );
       },
     );
+  };
 
   const onSubmit = () => {
     if (pending || !canSubmit) return;
@@ -511,7 +625,11 @@ function TopUpForm({
               ))
           : null}
         <DialogActions>
-          <DialogClose>{t("common.cancel")}</DialogClose>
+          <DialogClose>
+            {attempt !== undefined && queued(attempt)
+              ? t("topUp.close")
+              : t("common.cancel")}
+          </DialogClose>
           {attempt !== undefined && active ? (
             <Button
               type="button"
@@ -543,6 +661,10 @@ function topUpStatus(
 ): string {
   const { t } = i18n;
   switch (attempt.status) {
+    case AttemptStatus.Queued:
+      return t("topUp.queued");
+    case AttemptStatus.RetryQueued:
+      return expired ? t("topUp.expired") : t("topUp.queued");
     case AttemptStatus.Pending:
       return t("topUp.pending");
     case AttemptStatus.Unresolved:

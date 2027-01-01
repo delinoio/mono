@@ -137,6 +137,8 @@
   "topUp.amount": "Importe (créditos)",
   "topUp.submittedAmount": "Recarga enviada: {amount}.",
   "topUp.pending": "Esperando la respuesta de la recarga.",
+  "topUp.queued": "Está sin conexión. Esta solicitud de recarga aún no se ha enviado. Se enviará cuando vuelva la conexión. Cerrar este diálogo mantiene la solicitud en la cola.",
+  "topUp.close": "Cerrar",
   "topUp.unresolved": "Se desconoce el resultado del pago. Reintente esta recarga para consultar el resultado.",
   "topUp.expired": "El plazo para reintentar con seguridad ha terminado. Revise sus facturas antes de hacer otra recarga.",
   "topUp.replayUnavailable": "Esta recarga ya no se puede reintentar y el reintento no ha iniciado ningún cargo. Revise sus facturas antes de hacer otra recarga.",
