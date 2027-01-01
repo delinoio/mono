@@ -824,6 +824,28 @@ describe("focus after in-console navigation", () => {
     await waitFor(() => expect(document.activeElement).toBe(message));
   });
 
+  test("keeps the first-message focus when cached profiles open the form on navigation", async () => {
+    renderConsole(`/orgs/${ACME}/sessions/new`);
+    const initial = await screen.findByRole("textbox", {
+      name: "First message",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(initial));
+
+    const sessions = await sidebarLink("Sessions");
+    act(() => sessions.focus());
+    await click(sessions);
+    await screen.findByRole("heading", { level: 1, name: "Sessions" });
+
+    const link = await sidebarLink("New session");
+    act(() => link.focus());
+    await click(link);
+
+    const message = await screen.findByRole("textbox", {
+      name: "First message",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(message));
+  });
+
   test("does not take the focus when the page loads", async () => {
     renderConsole(`/orgs/${ACME}/sessions`);
     await screen.findByRole("heading", { level: 1, name: "Sessions" });

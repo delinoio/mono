@@ -286,6 +286,16 @@ export function RouterProvider({
   const shownLocation = useRef(
     window.location.pathname + window.location.search,
   );
+  // The app scrolls to the heading itself on a route change, so a history
+  // traversal must not restore a deep scroll offset from the page it returns
+  // to. Otherwise the focused heading stays off screen above that offset.
+  useEffect(() => {
+    const previous = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
+    return () => {
+      window.history.scrollRestoration = previous;
+    };
+  }, []);
   useEffect(() => {
     const onPop = () => {
       const location = window.location.pathname + window.location.search;
@@ -294,9 +304,11 @@ export function RouterProvider({
         shownLocation.current = location;
       }
       const to = window.location.pathname;
+      const routeChanged = to !== pathname;
       onNavigate?.(parseRoute(pathname), parseRoute(to));
       setPathname(to);
       setSearch(window.location.search);
+      if (routeChanged) window.scrollTo?.(0, 0);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
