@@ -35,12 +35,14 @@ import {
 } from "./test-support.tsx";
 
 const EVENT_ID = "019b0000-0000-7000-8000-0000000000cc";
-const COPY_FAILED_EN = "Copy failed. Select the text and copy it.";
-const COPY_FAILED_KO = "복사하지 못했습니다. 텍스트를 선택해 복사하세요.";
-const COPIED_EN = "Copied";
-const COPIED_KO = "복사됨";
-const COPY_BUTTON_EN = `Copy Dev session ${MOCK_IDS.queuedDev}`;
-const COPY_BUTTON_KO = `개발 세션 ${MOCK_IDS.queuedDev} 복사`;
+const TARGET_EN = `Dev session ${MOCK_IDS.queuedDev}`;
+const TARGET_KO = `개발 세션 ${MOCK_IDS.queuedDev}`;
+const COPY_FAILED_EN = `Copy failed for ${TARGET_EN}. Select the text and copy it.`;
+const COPY_FAILED_KO = `복사하지 못했습니다: ${TARGET_KO}. 텍스트를 선택해 복사하세요.`;
+const COPIED_EN = `Copied ${TARGET_EN}`;
+const COPIED_KO = `복사됨: ${TARGET_KO}`;
+const COPY_BUTTON_EN = `Copy ${TARGET_EN}`;
+const COPY_BUTTON_KO = `${TARGET_KO} 복사`;
 
 let success: MockInstance;
 let error: MockInstance;

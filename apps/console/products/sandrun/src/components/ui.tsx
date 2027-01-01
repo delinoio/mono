@@ -1100,6 +1100,10 @@ export function CopyValue({ label, value }: { label: string; value: string }) {
   const { t } = useI18n();
   // The copy toast follows the clipboard write, so it uses the language active then.
   const latestT = useLatestTranslate();
+  const latestLabel = useRef(label);
+  useLayoutEffect(() => {
+    latestLabel.current = label;
+  }, [label]);
   return (
     <DelinoCopyValue
       className="copy-value"
@@ -1107,8 +1111,16 @@ export function CopyValue({ label, value }: { label: string; value: string }) {
       value={value}
       copyLabel={t("common.copy")}
       copyAriaLabel={t("common.copyValue", { label })}
-      onCopied={() => toast.success(latestT("common.copied"))}
-      onCopyError={() => toast.error(latestT("common.copyFailed"))}
+      onCopied={() =>
+        toast.success(
+          latestT("common.copiedValue", { label: latestLabel.current }),
+        )
+      }
+      onCopyError={() =>
+        toast.error(
+          latestT("common.copyFailedValue", { label: latestLabel.current }),
+        )
+      }
       size={ButtonSize.Small}
     />
   );

@@ -9,6 +9,8 @@
   "common.copied": "Copiado",
   "common.copyFailed": "Não foi possível copiar. Selecione o texto e copie.",
   "common.copyValue": "Copiar {label}",
+  "common.copiedValue": "Copiado: {label}",
+  "common.copyFailedValue": "Não foi possível copiar {label}. Selecione o texto e copie.",
   "common.tryAgain": "Tentar novamente",
   "common.showMore": "Mostrar mais",
   "common.startOver": "Recomeçar",
