@@ -657,6 +657,79 @@ describe("pending subscription polling", () => {
     expect(grantCount()).toBe(3);
   });
 
+  test("announces activation and the late credit without moving focus", async () => {
+    const api = createFakeApi();
+    api.userId = OWNER;
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    account.balance = 0n;
+    account.linked = [];
+    account.subscription = {
+      status: SubscriptionStatus.PENDING,
+      cancelAtPeriodEnd: false,
+    };
+    rs.useFakeTimers({
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "Date",
+      ],
+    });
+    renderApp(ACCOUNT_PATH, { api });
+    await advance(SETTLE_MS);
+    await advance(SETTLE_MS);
+
+    const card = screen.getByRole("region", { name: "Subscription" });
+    const statusTexts = () =>
+      within(card)
+        .getAllByRole("status")
+        .map((element) => element.textContent ?? "");
+    const pending =
+      "Waiting for Paddle to confirm the first payment. This page updates when the payment is confirmed. If you closed the checkout before paying, continue the checkout.";
+    expect(statusTexts()).toContain(pending);
+    expect(balanceNow()).toBe("0 credits");
+    expect(calls(api, "GetSubscription")).toHaveLength(1);
+    expect(calls(api, "GetBalance")).toHaveLength(1);
+
+    const navigation = screen.getByRole("navigation", {
+      name: "Billing account sections",
+    });
+    const focusTarget = within(navigation).getByRole("link", {
+      name: "Usage",
+    });
+    focusTarget.focus();
+    expect(document.activeElement).toBe(focusTarget);
+
+    // The second subscription read reports ACTIVE, and the refreshed balance
+    // still has no credit.
+    account.subscription = {
+      status: SubscriptionStatus.ACTIVE,
+      cancelAtPeriodEnd: false,
+      periodEnd: new Date("2026-12-01T00:00:00Z"),
+    };
+    await advance(POLL_MS);
+    await advance(SETTLE_MS);
+    expect(calls(api, "GetSubscription").length).toBeGreaterThan(1);
+    expect(calls(api, "GetBalance")).toHaveLength(2);
+    expect(balanceNow()).toBe("0 credits");
+    expect(statusTexts()).toContain("Subscription activated.");
+    expect(statusTexts().some((text) => text.includes("Balance updated"))).toBe(
+      false,
+    );
+    expect(document.activeElement).toBe(focusTarget);
+
+    // The third balance read returns the payment credit.
+    account.balance = 12_500_000n;
+    await advance(POLL_MS);
+    await advance(SETTLE_MS);
+    expect(calls(api, "GetBalance")).toHaveLength(3);
+    expect(balanceNow()).toBe("12,500 credits");
+    expect(statusTexts()).toContain("Subscription activated.");
+    expect(statusTexts()).toContain("Balance updated to 12,500 credits.");
+    expect(document.activeElement).toBe(focusTarget);
+  });
+
   test("the wait for credit ends when a payment adds none", async () => {
     const api = await renderPending(SubscriptionStatus.PENDING);
     activate(api);
@@ -789,7 +862,11 @@ describe("pending subscription polling", () => {
         ),
       ).toBeTruthy();
       expect(within(card).getByText("Waiting for payment")).toBeTruthy();
-      expect(within(card).getByRole("status").textContent).toBe(message);
+      expect(
+        within(card)
+          .getAllByRole("status")
+          .map((element) => element.textContent),
+      ).toContain(message);
       expect(
         within(card).queryByRole("button", { name: "Continue checkout" }) !==
           null,
@@ -798,7 +875,11 @@ describe("pending subscription polling", () => {
       api.calls.length = 0;
       await advance(POLL_MS);
       expect(calls(api, "GetSubscription")).toHaveLength(1);
-      expect(within(card).getByRole("status").textContent).toBe(message);
+      expect(
+        within(card)
+          .getAllByRole("status")
+          .map((element) => element.textContent),
+      ).toContain(message);
       expect(calls(api, "StartSubscription")).toEqual([]);
       cleanup();
       rs.useRealTimers();

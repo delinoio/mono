@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from "node:fs";
 import {
   Code,
   ConnectError,
@@ -756,6 +757,137 @@ describe("chat view", () => {
       const link = within(tool).getByRole("link", { name });
       link.focus();
       expect(document.activeElement).toBe(link);
+    }
+  });
+
+  test("uses the task checkbox as the marker in tight and loose task lists", async () => {
+    const taskLists = [
+      "- [x] tight done",
+      "- [ ] tight open",
+      "",
+      "Control bullet:",
+      "",
+      "- plain item",
+      "",
+      "Loose tasks:",
+      "",
+      "- [x] loose done",
+      "",
+      "- [ ] loose open",
+    ].join("\n");
+    const base = createMockTransport({ agentStepMs: 5 });
+    const session = create(SessionSchema, {
+      sessionId: MOCK_IDS.activeSession,
+      organizationId: ACME,
+      ownerUserId: MOCK_USER,
+      label: "Task list markers",
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      state: SessionState.WAITING_FOR_INPUT,
+      permissionMode: PermissionMode.ASK,
+    });
+    const events = [
+      create(TranscriptEventSchema, {
+        sequence: 1n,
+        event: {
+          case: "agentMessageChunk",
+          value: {
+            content: {
+              block: { case: "text", value: taskLists },
+            },
+          },
+        },
+      }),
+      create(TranscriptEventSchema, {
+        sequence: 2n,
+        event: {
+          case: "toolCall",
+          value: {
+            toolCallId: "tool-task-lists",
+            title: "List task markers",
+            kind: ToolKind.EXECUTE,
+            status: ToolCallStatus.COMPLETED,
+            content: [
+              {
+                content: {
+                  case: "block",
+                  value: { block: { case: "text", value: taskLists } },
+                },
+              },
+            ],
+            rawOutput: '{"result":"ok"}',
+          },
+        },
+      }),
+    ];
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "GetSession") {
+          return {
+            ...response,
+            message: { ...(response.message as object), session },
+          } as never;
+        }
+        if (method.name === "ListSessionEvents") {
+          return {
+            ...response,
+            message: create(ListSessionEventsResponseSchema, {
+              events,
+              nextSequence: 0n,
+            }),
+          } as never;
+        }
+        return response;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        // A silent watch stream that caught up and sends no further events.
+        return {
+          ...response,
+          message: (async function* () {
+            yield create(WatchSessionResponseSchema, {
+              event: { case: "caughtUp", value: {} },
+            });
+          })(),
+        } as never;
+      },
+    };
+    const style = document.createElement("style");
+    style.textContent = readFileSync(
+      new URL("./index.css", import.meta.url),
+      "utf8",
+    );
+    document.head.append(style);
+    try {
+      renderConsole(chatPath, { transport });
+      const message = await screen.findByRole("article", {
+        name: "Agent message",
+      });
+      const tool = await screen.findByRole("article", {
+        name: "Tool call: List task markers",
+      });
+      fireEvent.click(
+        within(tool).getByRole("button", { name: "Input and output" }),
+      );
+      const markers = (root: HTMLElement) =>
+        [...root.querySelectorAll("li")].map((item) => ({
+          text: item.textContent?.trim(),
+          checkboxOnly: window.getComputedStyle(item).listStyle === "none",
+        }));
+      const expected = [
+        { text: "tight done", checkboxOnly: true },
+        { text: "tight open", checkboxOnly: true },
+        { text: "plain item", checkboxOnly: false },
+        { text: "loose done", checkboxOnly: true },
+        { text: "loose open", checkboxOnly: true },
+      ];
+      expect(markers(message)).toEqual(expected);
+      expect(markers(tool)).toEqual(expected);
+    } finally {
+      style.remove();
     }
   });
 

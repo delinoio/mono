@@ -1165,7 +1165,10 @@ h2 {
   text-align: left;
 }
 
-.markdown li:has(> input[type="checkbox"]) {
+/* GFM wraps a task list checkbox in a paragraph when blank lines separate
+   the tasks of a loose list. Suppress the list bullet in both forms. */
+.markdown li:has(> input[type="checkbox"]),
+.markdown li:has(> p > input[type="checkbox"]) {
   list-style: none;
 }
 
