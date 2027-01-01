@@ -1,5 +1,12 @@
 # @delino/byoa-react
 
+## 0.1.7
+
+### Patch Changes
+
+- ae61073: Keep the options of an outstanding SandCrew permission answer disabled across chat visits until the call settles, and let `Run.PermissionOptions` receive that pending option.
+- @delino/byoa-protocol@0.1.7
+
 ## 0.1.6
 
 ### Patch Changes

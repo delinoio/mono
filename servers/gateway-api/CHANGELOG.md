@@ -1,5 +1,11 @@
 # @servers/gateway-api
 
+## 0.9.2
+
+### Patch Changes
+
+- 8029ebd: Accept configuration collection keys that differ only by case in Gateway preview, apply and rollback, and reject only identical keys in those collections.
+
 ## 0.9.1
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # byoa
 
+## 0.3.1
+
+### Patch Changes
+
+- 91ed28a: Reject Codex command approval requests that close without an answer, even when Codex lists a reject option before an allow option. The reply never asks Codex to store an execpolicy amendment.
+- 275283e: Fail the pending ACP call when a reply has a missing or unsupported `jsonrpc` version, so a malformed `session/prompt` reply ends the turn with one protocol error and queued prompts can start.
+
 ## 0.3.0
 
 ### Minor Changes

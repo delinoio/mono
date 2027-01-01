@@ -1,5 +1,17 @@
 # delino-ui
 
+## 0.0.13
+
+### Patch Changes
+
+- f3484e4: Clear the fractional draft validity of a `NumberInput` when the step controls replace an invalid draft with a valid value, so a duration corrected with the buttons or arrow keys can be saved.
+- c304386: Report an explicit selection of the current language from the shared language menu, so the next selection clears a failed catalog notice in Accounts, Console and DeliDev.
+- b252e72: Reject a space in the fractional digits of a validated `NumberInput` draft in every locale, so a SandRun dev session limit such as `1.0 0` in English or `1,0 0` in German stays visible with a field error and sends no update.
+- fce5045: Report a missing one-time secret value in the OwnSand creation dialog and disable its Copy action, so an enrollment token response with an omitted value explains how to recover instead of copying an empty string.
+- 424bbed: Discard the copy confirmation or failure of a one-time secret dialog when its clipboard operation settles after the dialog closed or another secret appeared, so a delayed copy of an earlier enrollment token does not appear over a later result.
+- 2ce3358: Let the Decrease button and ArrowDown bring a number field draft above its maximum into the allowed range, and stop Increase from lowering such a draft.
+- b442c5e: Keep the compact navigation drawer open when you load another page of workflows or retry a failed workflow list read from the sidebar. Before, the drawer closed.
+
 ## 0.0.12
 
 ### Patch Changes

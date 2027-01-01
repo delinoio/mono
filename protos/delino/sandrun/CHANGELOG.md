@@ -1,5 +1,11 @@
 # @delino/sandrun-protos
 
+## 0.4.1
+
+### Patch Changes
+
+- 0127e51: Report delegated device runner counts and show the SandRun Overview device direct runner counts from the live queue while keeping delegated runner counts.
+
 ## 0.4.0
 
 ### Minor Changes

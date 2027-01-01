@@ -1,5 +1,29 @@
 # @apps/delidev
 
+## 0.6.5
+
+### Patch Changes
+
+- c304386: Report an explicit selection of the current language from the shared language menu, so the next selection clears a failed catalog notice in Accounts, Console and DeliDev.
+- 4f1c94c: Update outdated session introduction and billing subscription help copy in DeliDev across all locales.
+- 62887a7: Use sha2 0.11 in `native-session` to align direct SHA-2 dependencies across the Rust workspace.
+- Updated dependencies [f3484e4]
+- Updated dependencies [c304386]
+- Updated dependencies [ae61073]
+- Updated dependencies [b252e72]
+- Updated dependencies [fce5045]
+- Updated dependencies [0127e51]
+- Updated dependencies [424bbed]
+- Updated dependencies [0ac4e51]
+- Updated dependencies [2ce3358]
+- Updated dependencies [b442c5e]
+  - delino-ui@0.0.13
+  - @delino/byoa-react@0.1.7
+  - @delino/sandrun-protos@0.4.1
+  - @delino/sandcrew-protos@0.1.1
+  - @delino/byoa-tauri@0.1.7
+  - @delino/byoa-protocol@0.1.7
+
 ## 0.6.4
 
 ### Patch Changes

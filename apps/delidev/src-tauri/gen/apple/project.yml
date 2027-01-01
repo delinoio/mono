@@ -59,8 +59,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.6.4
-        CFBundleVersion: "0.6.4"
+        CFBundleShortVersionString: 0.6.5
+        CFBundleVersion: "0.6.5"
     entitlements:
       path: delidev_iOS/delidev_iOS.entitlements
     scheme:

@@ -1,5 +1,11 @@
 # @delino/sandcrew-protos
 
+## 0.1.1
+
+### Patch Changes
+
+- 0ac4e51: Confirm accepted SandCrew follow-ups until the bridge starts or drops each message.
+
 ## 0.1.0
 
 ### Minor Changes

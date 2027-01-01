@@ -1,5 +1,11 @@
 # ownsand-sdk
 
+## 0.3.3
+
+### Patch Changes
+
+- 25630e7: Relay `Exec`, `AttachExec` and `ReadFile` streams of the TypeScript SDK now recover when the response body ends inside a Connect envelope, instead of ending the operation with `invalid_argument`. A status that the server sent keeps its code.
+
 ## 0.3.2
 
 ### Patch Changes
