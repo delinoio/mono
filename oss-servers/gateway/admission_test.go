@@ -11,12 +11,15 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/oss-servers/gateway/guard"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/keys"
 	"github.com/delinoio/mono/oss-servers/gateway/store"
@@ -259,6 +262,108 @@ func TestRevocationBeforeAdmissionRejects(t *testing.T) {
 				t.Fatalf("revoked credential: %d %s", w.Code, w.Header().Get("X-Delino-Gateway-Code"))
 			}
 			assertNoAdmission(t, g)
+		})
+	}
+}
+
+func TestAdmissionRequestInspection(t *testing.T) {
+	t.Parallel()
+	for _, changePolicy := range []bool{false, true} {
+		name := "reuse mask on fallback"
+		if changePolicy {
+			name = "enforce updated block rule"
+		}
+		t.Run(name, func(t *testing.T) {
+			g, person, token, _ := admissionFixture(t)
+			var dispatched atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil || !strings.Contains(string(body), `"content":"[REDACTED]"`) {
+					t.Error("provider did not receive masked content")
+				}
+				if dispatched.Add(1) == 1 {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, okBody)
+			}))
+			defer upstream.Close()
+
+			const mask = `{"Guard":{"Rules":[{"ID":"greeting","Pattern":"^hi$","Action":"mask"}]}}`
+			configure := func(ctx context.Context, action, input string) error {
+				return g.db.Update(ctx, func(s *state) error {
+					_, err := g.configure(s, person.Actor, person.Workspace, action, []byte(input), time.Now())
+					return err
+				})
+			}
+			for _, setup := range []struct{ action, input string }{
+				{"provider.set", `{"Name":"loop","BaseURL":"` + upstream.URL + `"}`},
+				{"alias.set", `{"Name":"coding","Routes":[{"Provider":"loop","Model":"first","Context":2048,"Free":true},{"Provider":"loop","Model":"second","Context":2048,"Free":true}]}`},
+				{"policy.set", mask},
+			} {
+				if err := configure(t.Context(), setup.action, setup.input); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			inspected, resume, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(resume) })
+			var inspections int
+			g.afterRequestInspection = func() {
+				inspections++
+				if inspections == 1 {
+					close(inspected)
+					<-resume
+				}
+			}
+			var response *httptest.ResponseRecorder
+			go func() {
+				defer close(finished)
+				response = completion(t.Context(), g, token)
+			}()
+			defer func() {
+				unblock()
+				<-finished
+			}()
+			select {
+			case <-inspected:
+			case <-finished:
+				t.Fatalf("request finished before inspection: %d %s", response.Code, response.Body)
+			case <-time.After(5 * time.Second):
+				t.Fatal("request did not reach inspection")
+			}
+
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			if err := configure(ctx, "cache.invalidate", `{}`); err != nil {
+				t.Fatalf("unrelated state change while inspection was paused: %v", err)
+			}
+			if changePolicy {
+				if err := configure(ctx, "policy.set", strings.Replace(mask, `"mask"`, `"block"`, 1)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			unblock()
+			<-finished
+			if !changePolicy {
+				if response.Code != http.StatusOK || dispatched.Load() != 2 || inspections != 1 {
+					t.Fatalf("status %d, dispatches %d, inspections %d", response.Code, dispatched.Load(), inspections)
+				}
+				return
+			}
+			if response.Code != http.StatusForbidden || dispatched.Load() != 0 || inspections != 2 {
+				t.Fatalf("status %d, dispatches %d, inspections %d", response.Code, dispatched.Load(), inspections)
+			}
+			if err := g.db.View(t.Context(), func(s *state) error {
+				tr := s.Requests[response.Header().Get("X-Request-ID")]
+				if tr == nil || tr.Status != "denied" || len(tr.Attempts) != 0 || !slices.Equal(tr.Events, []guard.Event{{Rule: "greeting", Outcome: "blocked"}}) {
+					t.Errorf("unexpected denial trace: %+v", tr)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }
