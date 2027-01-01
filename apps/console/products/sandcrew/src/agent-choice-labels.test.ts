@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, test } from "@rstest/core";
-import { agentChoiceLabels } from "./agent-choice-labels.ts";
+import { agentChoiceLabels, agentOptionLabel } from "./agent-choice-labels.ts";
 
 describe("agentChoiceLabels", () => {
   test("keeps unique names unchanged", () => {
@@ -84,5 +84,29 @@ describe("agentChoiceLabels", () => {
       { id: "model-a", name: "", description: "First" },
     ]);
     expect([...labels]).toEqual([["model-a", "model-a"]]);
+  });
+});
+
+describe("agentOptionLabel", () => {
+  test("keeps a non-blank name", () => {
+    expect(
+      agentOptionLabel({
+        id: "main",
+        name: "Main model",
+        description: "Main",
+      }),
+    ).toBe("Main model");
+  });
+
+  test("uses the description when the name is blank", () => {
+    expect(
+      agentOptionLabel({ id: "main", name: "  ", description: "Main model" }),
+    ).toBe("Main model");
+  });
+
+  test("uses the ID when the name and description are blank", () => {
+    expect(agentOptionLabel({ id: "main", name: "", description: "  " })).toBe(
+      "main",
+    );
   });
 });
