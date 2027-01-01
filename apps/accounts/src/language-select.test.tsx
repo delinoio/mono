@@ -12,6 +12,7 @@ import { createI18n } from "delino-i18n/react";
 import registry from "../i18n/locales.json";
 import source from "../i18n/messages/en.json";
 import { AuthContextProvider, NOT_CONFIGURED } from "./auth.tsx";
+import { LanguageSelectionProvider } from "./components/language-select.tsx";
 import { TopBar } from "./components/shell.tsx";
 import { I18nProvider } from "./i18n.ts";
 import { RouterProvider } from "./router.tsx";
@@ -48,7 +49,9 @@ function renderTopBar() {
     <I18nProvider initial={{ lang: "en", messages: source }}>
       <AuthContextProvider value={NOT_CONFIGURED}>
         <RouterProvider>
-          <TopBar />
+          <LanguageSelectionProvider>
+            <TopBar />
+          </LanguageSelectionProvider>
         </RouterProvider>
       </AuthContextProvider>
     </I18nProvider>,
