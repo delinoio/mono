@@ -738,7 +738,11 @@ export function FormDialog({
   formRef?: Ref<HTMLFormElement>;
   /** Disables the submit button, for example while there is nothing to submit. */
   submitDisabled?: boolean;
-  /** Clears a submission error when the form's current request changes. */
+  /**
+   * Clears a submission error when the form's current request changes. A
+   * failure that arrives after that change belongs to the earlier request and
+   * is not shown on the new one.
+   */
   errorResetKey?: string;
   /** A wider panel for forms with several fields per row. */
   wide?: boolean;
@@ -762,6 +766,8 @@ export function FormDialog({
   const { t } = useI18n();
   const [error, setError] = useState<unknown>();
   const [shownErrorResetKey, setShownErrorResetKey] = useState(errorResetKey);
+  const errorResetKeyRef = useRef(errorResetKey);
+  errorResetKeyRef.current = errorResetKey;
   const [pending, setPending] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
   if (shownErrorResetKey !== errorResetKey) {
@@ -787,7 +793,11 @@ export function FormDialog({
     try {
       await onSubmit(mine);
     } catch (e) {
-      if (mine.isCurrent()) setError(e);
+      // This closure holds the reset key of the submitted request. If an edit
+      // changed the key while the request ran, the failure is outdated.
+      if (mine.isCurrent() && errorResetKeyRef.current === errorResetKey) {
+        setError(e);
+      }
     } finally {
       // A request of an ended opening must not clear the pending state of
       // the request that the current opening sent.
