@@ -198,6 +198,7 @@
   "overview.ready": "{readyCount} / {count} 준비됨",
   "overview.openaiCompatibleEndpoint": "OpenAI 호환 엔드포인트",
   "overview.pointAnyOpenaiSdkTo": "가상 키와 모델 별칭으로 어떤 OpenAI SDK든 이 URL에 연결할 수 있습니다.",
+  "overview.useAnyConfiguredAliasAsModel": "구성된 어떤 별칭이든 모델로 사용할 수 있습니다",
   "overview.couldNotCopyAutomaticallySelect": "자동으로 복사하지 못했습니다. 엔드포인트를 선택해 직접 복사해 주세요.",
   "overview.workspaceHealth": "워크스페이스 상태",
   "overview.viewHealth": "상태 보기 →",

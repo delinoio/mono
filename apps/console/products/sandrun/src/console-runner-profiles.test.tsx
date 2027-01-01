@@ -1582,6 +1582,124 @@ describe("runner profiles", () => {
     expect(requests[0]!.updateMask?.paths).toEqual(["resources.vcpu_count"]);
   });
 
+  test("requires a source decision after a reopened editor sees a saved template", async () => {
+    const mock = createMockTransport();
+    const profiles = createClient(RunnerProfileService, mock);
+    const requests: UpdateRunnerProfileRequest[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const fixture = createRouterTransport((router) => {
+      router.rpc(
+        RunnerProfileService.method.updateRunnerProfile,
+        async (req) => {
+          requests.push(req);
+          await held;
+          return profiles.updateRunnerProfile(req);
+        },
+      );
+    });
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      transport: {
+        ...mock,
+        unary(method, ...args) {
+          return method.name ===
+            RunnerProfileService.method.updateRunnerProfile.name
+            ? fixture.unary(method, ...args)
+            : mock.unary(method, ...args);
+        },
+      },
+    });
+    const id = "0193a000-0000-7000-8000-0000000000ca";
+    const first = await editProfile("linux-check");
+    await selectProfileOption(first, "Source", "OwnSand template");
+    await type(within(first).getByLabelText("Template ID"), id);
+    await click(within(first).getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(requests[0]?.updateMask?.paths).toEqual(["ownsand_template_id"]),
+    );
+    await click(within(first).getByRole("button", { name: "Cancel" }));
+    const reopened = await editProfile("linux-check");
+    await selectProfileOption(reopened, "Guest OS", "macOS");
+    release();
+    await screen.findByText(new RegExp(`Template ${id}`));
+    const form = within(reopened);
+    const save = form.getByRole("button", { name: "Save changes" });
+    await click(save);
+    expect(
+      form.getByText(`This profile now uses template ${id}. Select a source.`),
+    ).toBeTruthy();
+    expect(requests).toHaveLength(1);
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      runnerProfileId: MOCK_IDS.linuxDevProfile,
+    };
+    expect((await profiles.getRunnerProfile(target)).profile?.source).toEqual({
+      case: "ownsandTemplateId",
+      value: id,
+    });
+
+    await selectProfileOption(
+      reopened,
+      "Source",
+      "OwnSand base image of the guest OS",
+    );
+    await click(save);
+    await waitFor(() => expect(reopened.isConnected).toBe(false));
+    expect(requests[1]?.updateMask?.paths).toEqual(["guest_os", "base_image"]);
+    expect(requests[1]?.requireBaseImage).toBe(false);
+    expect((await profiles.getRunnerProfile(target)).profile?.source).toEqual({
+      case: "baseImage",
+      value: GuestOs.MACOS,
+    });
+  });
+
+  test("protects an OS-only edit even before the list learns about a template", async () => {
+    const transport = createMockTransport();
+    const profiles = createClient(RunnerProfileService, transport);
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      runnerProfileId: MOCK_IDS.linuxDevProfile,
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      transport,
+      staleTime: Infinity,
+    });
+    const dialog = await editProfile("linux-check");
+    const form = within(dialog);
+    await selectProfileOption(dialog, "Guest OS", "macOS");
+    const id = "0193a000-0000-7000-8000-0000000000ca";
+    const saved = await profiles.updateRunnerProfile({
+      ...target,
+      profile: { source: { case: "ownsandTemplateId", value: id } },
+      updateMask: { paths: ["ownsand_template_id"] },
+    });
+    const save = form.getByRole("button", { name: "Save changes" });
+    await click(save);
+    await screen.findByText(new RegExp(`Template ${id}`));
+    expect((await profiles.getRunnerProfile(target)).profile).toEqual(
+      saved.profile,
+    );
+    await click(save);
+    expect(
+      form.getByText(`This profile now uses template ${id}. Select a source.`),
+    ).toBeTruthy();
+    await selectProfileOption(dialog, "Source", "OwnSand template");
+    expect(form.getByLabelText<HTMLInputElement>("Template ID").value).toBe(id);
+    await click(save);
+    expect(
+      form.getByText(/The inherited Linux template does not match/),
+    ).toBeTruthy();
+    expect((await profiles.getRunnerProfile(target)).profile).toEqual(
+      saved.profile,
+    );
+    await selectProfileOption(dialog, "Guest OS", "Linux");
+    await click(save);
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    expect((await profiles.getRunnerProfile(target)).profile).toEqual(
+      saved.profile,
+    );
+  });
+
   test("preserves a newer memory and disk save when a stale dialog edits vCPUs", async () => {
     const mock = createMockTransport();
     const profiles = createClient(RunnerProfileService, mock);

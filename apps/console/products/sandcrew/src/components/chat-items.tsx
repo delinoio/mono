@@ -196,6 +196,71 @@ function ToolCallContentView({ content }: { content: ToolCallContent }) {
   }
 }
 
+/**
+ * A key that depends only on the content of a tool call content item, so that
+ * an item keeps its element and expanded disclosure when a streamed update
+ * adds other items around it or reorders the list.
+ */
+function contentKey(content: ToolCallContent): string {
+  const c = content.content;
+  switch (c.case) {
+    case "block": {
+      const block = c.value.block;
+      switch (block.case) {
+        case "text":
+          return JSON.stringify(["text", block.value]);
+        case "resourceLink": {
+          const link = block.value;
+          return JSON.stringify([
+            "resourceLink",
+            link.uri,
+            link.name,
+            link.title,
+            link.description,
+            link.mimeType,
+            link.size?.toString() ?? null,
+          ]);
+        }
+        case "unsupported":
+          return JSON.stringify(["unsupported", block.value]);
+        case undefined:
+          return JSON.stringify(["block"]);
+      }
+    }
+    case "diff":
+      return JSON.stringify([
+        "diff",
+        c.value.path,
+        c.value.oldText ?? null,
+        c.value.newText,
+      ]);
+    case "terminal":
+      return JSON.stringify(["terminal", c.value.terminalId]);
+    case undefined:
+      return JSON.stringify([]);
+  }
+}
+
+/**
+ * Pairs each content item with its key. Identical items are interchangeable,
+ * so each later occurrence adds its count to the key to keep sibling keys
+ * unique.
+ */
+function keyedContent(
+  content: readonly ToolCallContent[],
+): { content: ToolCallContent; key: string }[] {
+  const occurrences = new Map<string, number>();
+  return content.map((item) => {
+    const base = contentKey(item);
+    const occurrence = occurrences.get(base) ?? 0;
+    occurrences.set(base, occurrence + 1);
+    return {
+      content: item,
+      key: occurrence === 0 ? base : `${base}#${occurrence}`,
+    };
+  });
+}
+
 function toolStatusTone(status: ToolCallStatus): BadgeVariant {
   if (status === ToolCallStatus.FAILED) return BadgeVariant.Danger;
   if (status === ToolCallStatus.IN_PROGRESS) return BadgeVariant.Accent;
@@ -204,8 +269,9 @@ function toolStatusTone(status: ToolCallStatus): BadgeVariant {
 
 function ToolCallView({ item }: { item: ToolCallItem }) {
   const { t } = useI18n();
-  const diffs = item.content.filter((c) => c.content.case === "diff");
-  const others = item.content.filter((c) => c.content.case !== "diff");
+  const keyed = keyedContent(item.content);
+  const diffs = keyed.filter((entry) => entry.content.content.case === "diff");
+  const others = keyed.filter((entry) => entry.content.content.case !== "diff");
   const hasDetails =
     others.length > 0 ||
     item.locations.length > 0 ||
@@ -231,8 +297,8 @@ function ToolCallView({ item }: { item: ToolCallItem }) {
           tone={toolStatusTone(item.status)}
         />
       </header>
-      {diffs.map((c, index) => (
-        <ToolCallContentView key={index} content={c} />
+      {diffs.map((entry) => (
+        <ToolCallContentView key={entry.key} content={entry.content} />
       ))}
       {hasDetails ? (
         <Disclosure label={t("chat.tool.details")}>
@@ -248,8 +314,8 @@ function ToolCallView({ item }: { item: ToolCallItem }) {
               ))}
             </ul>
           ) : null}
-          {others.map((c, index) => (
-            <ToolCallContentView key={index} content={c} />
+          {others.map((entry) => (
+            <ToolCallContentView key={entry.key} content={entry.content} />
           ))}
           <RawJson label={t("chat.tool.input")} json={item.rawInput} />
           <RawJson label={t("chat.tool.output")} json={item.rawOutput} />

@@ -678,6 +678,59 @@ test("rotation and revocation act on the selected installation", async () => {
   ).toBeTruthy();
 });
 
+test("a confirmed revocation stays revoked when the list refresh fails", async () => {
+  let failList = false;
+  let listRevoked = false;
+  let revokes = 0;
+  open({
+    listInstallations: () => {
+      if (failList) throw new ConnectError("fixture", Code.Internal);
+      return { installations: [installation({ revoked: listRevoked })] };
+    },
+    revokeInstallation: () => {
+      revokes += 1;
+      failList = true;
+      return {};
+    },
+  });
+  const before = (await screen.findByText("edge-seoul")).closest("tr")!;
+  expect(within(before).getByText("Serving")).toBeTruthy();
+  expect(within(before).getAllByRole("button")).toHaveLength(4);
+
+  click("Revoke edge-seoul");
+  fireEvent.click(screen.getByLabelText(/Permanently revoke/));
+  click("Revoke installation");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Could not verify",
+  );
+  expect(screen.getByRole("status").textContent).toContain("Stale");
+  const row = screen.getByText("edge-seoul").closest("tr")!;
+  expect(within(row).getByText("Revoked")).toBeTruthy();
+  expect(within(row).queryByText("Serving")).toBeNull();
+  expect(
+    within(row)
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label")),
+  ).toEqual(["Details edge-seoul"]);
+  expect(revokes).toBe(1);
+
+  failList = false;
+  listRevoked = true;
+  click("Refresh");
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).not.toContain("Stale"),
+  );
+  const refreshedRow = screen.getByText("edge-seoul").closest("tr")!;
+  expect(within(refreshedRow).getByText("Revoked")).toBeTruthy();
+  expect(
+    within(refreshedRow)
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label")),
+  ).toEqual(["Details edge-seoul"]);
+});
+
 test("details identify each UTC usage hour across daylight saving and calendar years", async () => {
   open({
     getInstallation: () => ({
@@ -731,6 +784,62 @@ test("details load older usage from the oldest returned hour", async () => {
   await screen.findByText("77");
   expect(bounds).toEqual([0n, 833n * 3600n]);
   expect(screen.queryByRole("button", { name: "Load older usage" })).toBeNull();
+});
+
+test("details show an older usage failure beside the pagination control and retry the oldest hour", async () => {
+  const bounds: bigint[] = [];
+  let calls = 0;
+  open({
+    getInstallation: ({ beforeUnix }) => {
+      bounds.push(beforeUnix);
+      calls += 1;
+      if (beforeUnix === 0n)
+        return {
+          installation: installation(),
+          usage: Array.from({ length: 168 }, (_, index) => ({
+            hourUnix: 1000n * 3600n - BigInt(index) * 3600n,
+            requests: 1n,
+          })),
+        };
+      if (calls === 2) throw new ConnectError("fixture", Code.Internal);
+      return {
+        installation: installation(),
+        usage: Array.from({ length: 3 }, (_, index) => ({
+          hourUnix: 832n * 3600n - BigInt(index) * 3600n,
+          requests: 77n + BigInt(index),
+        })),
+      };
+    },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Details edge-seoul" }),
+  );
+  const details = within(await screen.findByRole("dialog"));
+  const table = await details.findByRole("region", {
+    name: "Hourly usage table",
+  });
+  const rows = () => within(table).getAllByRole("row").slice(1);
+  expect(rows()).toHaveLength(168);
+
+  fireEvent.click(details.getByRole("button", { name: "Load older usage" }));
+  const alert = await details.findByRole("alert");
+  expect(alert.textContent).toContain("Could not verify");
+  expect(rows()).toHaveLength(168);
+  const controls = details.getByRole("button", {
+    name: "Load older usage",
+  }).parentElement!;
+  expect(controls.contains(alert)).toBe(true);
+  expect(
+    table.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+
+  fireEvent.click(details.getByRole("button", { name: "Load older usage" }));
+  await waitFor(() => expect(rows()).toHaveLength(171));
+  expect(bounds).toEqual([0n, 833n * 3600n, 833n * 3600n]);
+  expect(details.queryByRole("alert")).toBeNull();
+  expect(
+    details.queryByRole("button", { name: "Load older usage" }),
+  ).toBeNull();
 });
 
 test("details use a newer installation snapshot returned while loading older usage", async () => {

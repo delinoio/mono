@@ -432,6 +432,7 @@
   "profiles.form.templateInvalid": "Insira um UUID v7 válido para o ID do modelo.",
   "profiles.form.templateGuestOsMismatch": "O modelo {guestOs} herdado não corresponde ao sistema operacional convidado selecionado. Selecione uma imagem base ou insira o ID de um modelo para o sistema operacional convidado selecionado.",
   "profiles.form.sourceRequired": "Selecione uma origem.",
+  "profiles.form.sourceChanged": "Este perfil agora usa o modelo {id}. Selecione uma origem.",
   "profiles.form.vcpuRequired": "Insira pelo menos 1 vCPU.",
   "profiles.form.vcpuRange": "Insira um número inteiro de vCPUs entre 1 e {max}.",
   "profiles.form.memoryRequired": "Insira a quantidade de memória em MiB.",

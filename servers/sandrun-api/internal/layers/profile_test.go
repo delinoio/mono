@@ -881,6 +881,32 @@ func TestRunnerProfileSourceMasks(t *testing.T) {
 		})
 	}
 
+	t.Run("stale-base-image", func(t *testing.T) {
+		id := create(t).GetRunnerProfileId()
+		saved, err := update(id, template, templateMask)
+		if err != nil {
+			t.Fatal(err)
+		}
+		action := sandrunv1.AuditAction_AUDIT_ACTION_RUNNER_PROFILE_UPDATED
+		before := countAudit(t, w.env, w.org.ID, action)
+		mac := sandrunv1.GuestOs_GUEST_OS_MACOS
+		req := &sandrunv1.UpdateRunnerProfileRequest{
+			OrganizationId: w.org.ID, RunnerProfileId: id,
+			Profile:    &sandrunv1.RunnerProfile{GuestOs: mac, Source: &sandrunv1.RunnerProfile_BaseImage{BaseImage: mac}},
+			UpdateMask: descriptorMask("guest_os", "base_image"), RequireBaseImage: true,
+		}
+		_, err = admin.Profile.UpdateRunnerProfile(ctx, connect.NewRequest(req))
+		wantCode(t, "implicit base image", err, connect.CodeFailedPrecondition)
+		assertStored(t, saved)
+		if countAudit(t, w.env, w.org.ID, action) != before {
+			t.Fatal("rejected guest OS change recorded an audit event")
+		}
+		req.RequireBaseImage = false
+		if _, err := admin.Profile.UpdateRunnerProfile(ctx, connect.NewRequest(req)); err != nil {
+			t.Fatalf("explicit base image: %v", err)
+		}
+	})
+
 	t.Run("rejected", func(t *testing.T) {
 		original := create(t)
 		action := sandrunv1.AuditAction_AUDIT_ACTION_RUNNER_PROFILE_UPDATED

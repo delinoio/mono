@@ -594,9 +594,12 @@ type UpdateRunnerProfileRequest struct {
 	// `resources` replaces all resource values.
 	// `resources.vcpu_count`, `resources.memory_mib` and `resources.disk_gib`
 	// each change only the named value.
-	UpdateMask    *fieldmaskpb.FieldMask `protobuf:"bytes,4,opt,name=update_mask,json=updateMask,proto3" json:"update_mask,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	UpdateMask *fieldmaskpb.FieldMask `protobuf:"bytes,4,opt,name=update_mask,json=updateMask,proto3" json:"update_mask,omitempty"`
+	// Set this when the base image changes only because guest_os changed.
+	// If the stored source is no longer a base image, fail with failed_precondition.
+	RequireBaseImage bool `protobuf:"varint,5,opt,name=require_base_image,json=requireBaseImage,proto3" json:"require_base_image,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *UpdateRunnerProfileRequest) Reset() {
@@ -655,6 +658,13 @@ func (x *UpdateRunnerProfileRequest) GetUpdateMask() *fieldmaskpb.FieldMask {
 		return x.UpdateMask
 	}
 	return nil
+}
+
+func (x *UpdateRunnerProfileRequest) GetRequireBaseImage() bool {
+	if x != nil {
+		return x.RequireBaseImage
+	}
+	return false
 }
 
 type UpdateRunnerProfileResponse struct {
@@ -837,13 +847,14 @@ const file_delino_sandrun_v1_runner_profile_proto_rawDesc = "" +
 	"\rworkload_kind\x18\x04 \x01(\x0e2\x1f.delino.sandrun.v1.WorkloadKindR\fworkloadKind\"\x82\x01\n" +
 	"\x1aListRunnerProfilesResponse\x12<\n" +
 	"\bprofiles\x18\x01 \x03(\v2 .delino.sandrun.v1.RunnerProfileR\bprofiles\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xea\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x98\x02\n" +
 	"\x1aUpdateRunnerProfileRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12*\n" +
 	"\x11runner_profile_id\x18\x02 \x01(\tR\x0frunnerProfileId\x12:\n" +
 	"\aprofile\x18\x03 \x01(\v2 .delino.sandrun.v1.RunnerProfileR\aprofile\x12;\n" +
 	"\vupdate_mask\x18\x04 \x01(\v2\x1a.google.protobuf.FieldMaskR\n" +
-	"updateMask\"Y\n" +
+	"updateMask\x12,\n" +
+	"\x12require_base_image\x18\x05 \x01(\bR\x10requireBaseImage\"Y\n" +
 	"\x1bUpdateRunnerProfileResponse\x12:\n" +
 	"\aprofile\x18\x01 \x01(\v2 .delino.sandrun.v1.RunnerProfileR\aprofile\"q\n" +
 	"\x1aDeleteRunnerProfileRequest\x12'\n" +
