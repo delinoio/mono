@@ -127,13 +127,18 @@ function CompareCards({ method, items }: { method: string; items: Values[] }) {
     <div className="compare-grid">
       {items.map((raw, index) => {
         const item = redactValue(raw);
-        const heading = String(
-          item.Model ||
-            item.Alias ||
+        // Keep the requested alias alongside the resolved model so Playground
+        // cards stay distinct when two aliases share a model.
+        const alias = item.Alias ? String(item.Alias) : "";
+        const model = item.Model ? String(item.Model) : "";
+        const heading = alias
+          ? model
+            ? `${alias} → ${model}`
+            : alias
+          : model ||
             (item.Provider
               ? `${item.Provider} / ${item.ID}`
-              : t("result.itemNumber", { number: index + 1 })),
-        );
+              : t("result.itemNumber", { number: index + 1 }));
         const text =
           typeof item.Output === "string"
             ? item.Output

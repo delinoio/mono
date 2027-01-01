@@ -185,6 +185,7 @@ export function DevSessionsPage() {
   const list = useInfiniteQuery({
     ...listOptions,
     queryFn: async (context) => {
+      const requestStartedAt = Date.now();
       const page = await listOptions.queryFn(context);
       return syncListedDevSessions(
         queryClient,
@@ -192,6 +193,7 @@ export function DevSessionsPage() {
         organizationId,
         context.queryKey,
         page,
+        requestStartedAt,
       );
     },
     refetchOnMount: refetchUnlessContinuationFailed,
@@ -252,6 +254,7 @@ export function DevSessionsPage() {
     if (!beginPendingPause(queryClient, key)) return;
     pauseAttempted.current = id;
     const result = startAction();
+    const actionStartedAt = Date.now();
     let succeeded = false;
     try {
       const request = { organizationId, devSessionId: id };
@@ -266,6 +269,7 @@ export function DevSessionsPage() {
         transport,
         organizationId,
         response.devSession,
+        actionStartedAt,
       );
     } catch (error) {
       result.reportError(error);

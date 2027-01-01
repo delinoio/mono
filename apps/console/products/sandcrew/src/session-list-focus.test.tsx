@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "@bufbuild/protobuf";
-import type { Transport } from "@connectrpc/connect";
+import { Code, ConnectError, type Transport } from "@connectrpc/connect";
+import { createConnectQueryKey } from "@connectrpc/connect-query";
 import {
   AgentVendor,
   SessionState,
 } from "@delino/sandcrew-protos/v1/common_pb";
 import {
+  type ListSessionsRequest,
   SessionSchema,
+  SessionService,
   type ListSessionsResponse,
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { afterEach, expect, test } from "@rstest/core";
@@ -175,4 +178,121 @@ test("restores the selected session link after browser Back from metadata", asyn
   const next = document.activeElement;
   expect(next).not.toBe(document.body);
   expect(next?.getAttribute("aria-label")).toContain("Session row 43");
+});
+
+test("moves focus into the newly loaded sessions after Show more disappears", async () => {
+  const listPath = `/orgs/${MOCK_IDS.acme}/sessions`;
+  const base = createMockTransport({ agentStepMs: 5 });
+  const sessions = Array.from({ length: 53 }, (_, index) =>
+    create(SessionSchema, {
+      sessionId: `session-row-${index + 1}`,
+      organizationId: MOCK_IDS.acme,
+      ownerUserId: MOCK_OTHER_USER,
+      label: `Session row ${index + 1}`,
+      vendor: AgentVendor.CLAUDE_CODE,
+      state: SessionState.RUNNING,
+    }),
+  );
+  const firstPage = sessions.slice(0, 50);
+  const lastPage = sessions.slice(50);
+  // Workaround: the console tsconfig lib is ES2023, which lacks
+  // Promise.withResolvers. Remove this when the lib includes ES2024.
+  let releaseContinuation = () => {};
+  const held = new Promise<void>((resolve) => {
+    releaseContinuation = resolve;
+  });
+  let continuationStarted = false;
+  const pageTokens: string[] = [];
+  const transport: Transport = {
+    ...base,
+    async unary(method, ...args) {
+      if (method.name !== "ListSessions") {
+        return base.unary(method, ...args);
+      }
+      const token = (args[3] as Partial<ListSessionsRequest>).pageToken ?? "";
+      if (token !== "" && token !== "cursor-1") {
+        throw new ConnectError("Unexpected page token", Code.InvalidArgument);
+      }
+      if (token === "cursor-1") {
+        continuationStarted = true;
+        await held;
+      }
+      const response = await base.unary(method, ...args);
+      const page = response.message as ListSessionsResponse;
+      page.sessions = token === "" ? firstPage : lastPage;
+      page.nextPageToken = token === "" ? "cursor-1" : "";
+      pageTokens.push(token);
+      return response;
+    },
+  };
+  const queryKey = createConnectQueryKey({
+    schema: SessionService.method.listSessions,
+    input: { organizationId: MOCK_IDS.acme },
+    transport,
+    cardinality: "infinite",
+  });
+  writeSessionFilter(SessionFilter.All);
+  try {
+    renderConsole(listPath, transport);
+    const list = await screen.findByRole("list", { name: "Sessions" });
+    await waitFor(() =>
+      expect(within(list).getAllByRole("link")).toHaveLength(50),
+    );
+    // The first change stream reloads the list once; wait for it before paging.
+    await waitFor(() =>
+      expect(
+        pageTokens.filter((token) => token === "").length,
+      ).toBeGreaterThanOrEqual(2),
+    );
+    await waitFor(() =>
+      expect(
+        queryClient?.getQueryCache().find({ queryKey, exact: false })?.state
+          .fetchStatus,
+      ).toBe("idle"),
+    );
+
+    const showMore = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Show more",
+    });
+    await act(async () => {
+      showMore.focus();
+    });
+    expect(document.activeElement).toBe(showMore);
+
+    // Enter on a native button sends a click; happy-dom does not synthesize it.
+    await act(async () => {
+      fireEvent.keyDown(showMore, { key: "Enter" });
+      fireEvent.click(showMore);
+    });
+    await waitFor(() => expect(continuationStarted).toBe(true));
+    const loading = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Show more",
+    });
+    expect(loading.disabled).toBe(false);
+    expect(loading.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(loading);
+
+    await act(async () => {
+      releaseContinuation();
+    });
+    const rows = () =>
+      within(screen.getByRole("list", { name: "Sessions" })).getAllByRole(
+        "link",
+      );
+    await waitFor(() => expect(rows()).toHaveLength(53));
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+
+    await pressTab();
+    const firstAdded = document.activeElement;
+    expect(firstAdded).not.toBe(document.body);
+    expect(firstAdded?.getAttribute("aria-label")).toContain("Session row 51");
+
+    await pressTab();
+    const secondAdded = document.activeElement;
+    expect(secondAdded).not.toBe(document.body);
+    expect(secondAdded?.getAttribute("aria-label")).toContain("Session row 52");
+  } finally {
+    releaseContinuation();
+  }
 });

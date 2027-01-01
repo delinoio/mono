@@ -22,7 +22,11 @@ import {
   type Memory,
   type SaveMemoryResponse,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
-import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import {
+  matchQuery,
+  useQueryClient,
+  type InfiniteData,
+} from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.ts";
 import {
@@ -62,12 +66,10 @@ function withRevision(
   };
 }
 
-// Tells whether a cached listMemory result belongs to a search of the
-// workflow. Query keys omit default input values, so only a search has a query.
-function isSearchOf(key: readonly unknown[], workflowId: string): boolean {
-  const input = (key[1] as { input?: { workflowId?: string; query?: string } })
-    ?.input;
-  return input?.workflowId === workflowId && !!input.query;
+// Query keys omit default input values, so only a search has a query.
+function isMemorySearch(key: readonly unknown[]): boolean {
+  const input = (key[1] as { input?: { query?: string } })?.input;
+  return !!input?.query;
 }
 
 export function MemoryPanel({
@@ -183,17 +185,20 @@ export function MemoryPanel({
   const refresh = useRefresh();
   const save = useMutation(methods.saveMemory, {
     onSuccess: async ({ memory }, request) => {
+      // This key identifies the current history exactly and matches its searches.
+      const queryKey = createConnectQueryKey({
+        schema: methods.listMemory,
+        input: { workflowId },
+        pageParamKey: pagination.pageParamKey,
+        cardinality: "infinite",
+        transport,
+      });
+      const memoryQueries = { queryKey };
       // Show the confirmed revision even if the following read fails.
       await client.cancelQueries();
       if (memory) {
         client.setQueryData<InfiniteData<ListMemoryResponse>>(
-          createConnectQueryKey({
-            schema: methods.listMemory,
-            input: { workflowId, pageToken: "" },
-            pageParamKey: pagination.pageParamKey,
-            cardinality: "infinite",
-            transport,
-          }),
+          queryKey,
           (data) => data && withRevision(data, memory),
         );
         // A deletion removes every earlier revision. Invalidation keeps the
@@ -201,12 +206,8 @@ export function MemoryPanel({
         // again when the owner repeats that search before its read finishes.
         if (!memory.markdown)
           await client.resetQueries({
-            queryKey: createConnectQueryKey({
-              schema: methods.listMemory,
-              cardinality: "infinite",
-              transport,
-            }),
-            predicate: (query) => isSearchOf(query.queryKey, workflowId),
+            ...memoryQueries,
+            predicate: (query) => isMemorySearch(query.queryKey),
           });
         setUnreturnedRevision(undefined);
         edit(undefined);
@@ -219,7 +220,11 @@ export function MemoryPanel({
         setUnreturnedRevision(undefined);
         edit(undefined);
       }
-      await client.invalidateQueries();
+      // The workflow list and other reads can finish in the background.
+      void client.invalidateQueries({
+        predicate: (query) => !matchQuery(memoryQueries, query),
+      });
+      await client.invalidateQueries(memoryQueries);
     },
     // A conflict means the cached head is stale. Read the newer revision.
     onError: (error) => {

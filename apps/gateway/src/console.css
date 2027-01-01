@@ -2202,6 +2202,10 @@ strong.value {
   gap: 0.5rem;
 }
 
+.route-builder-card .form-grid-2 > .notice {
+  grid-column: 1 / -1;
+}
+
 /* Form Grids */
 .form-grid-2 {
   display: grid;

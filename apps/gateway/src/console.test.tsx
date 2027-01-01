@@ -2114,7 +2114,7 @@ test.each([403, 429, 500])(
     expect(
       card("bad").getByText(`Failed · ${status} · permission`),
     ).toBeTruthy();
-    expect(card("m1").queryByText(/^Failed/)).toBeNull();
-    expect(card("m1").getByText("answer")).toBeTruthy();
+    expect(card("ok → m1").queryByText(/^Failed/)).toBeNull();
+    expect(card("ok → m1").getByText("answer")).toBeTruthy();
   },
 );
