@@ -366,7 +366,7 @@ test("every tab controls the panel that shows the selected tab", async () => {
   expect(panel.textContent).toContain("Compare shadow traffic");
 });
 
-test("the selected Requests tab is brought into view on initial and restored routes", async () => {
+test("the selected and keyboard-focused Requests tabs are brought into view", async () => {
   const descriptor = Object.getOwnPropertyDescriptor(
     HTMLElement.prototype,
     "scrollIntoView",
@@ -405,6 +405,19 @@ test("the selected Requests tab is brought into view on initial and restored rou
       selected: true,
     });
     expect(scrolled.at(-1)).toBe(tab("Shadow comparison"));
+
+    act(() => tab("Request log").focus());
+    expect(scrolled.at(-1)).toBe(tab("Request log"));
+    press("End");
+    expect(document.activeElement).toBe(tab("Shadow comparison"));
+    expect(scrolled.at(-1)).toBe(tab("Shadow comparison"));
+    expect(scrollOptions.at(-1)).toEqual({
+      block: "nearest",
+      inline: "nearest",
+    });
+    press("Home");
+    expect(document.activeElement).toBe(tab("Request log"));
+    expect(scrolled.at(-1)).toBe(tab("Request log"));
   } finally {
     if (descriptor) {
       Object.defineProperty(

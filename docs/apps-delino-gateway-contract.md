@@ -28,7 +28,7 @@ The invitation and password recovery forms on the sign-in card accept a new pass
 
 Use hashbang routes for console pages and tabs, such as `#!/provider-keys` and `#!/requests/playground`. Restore the view after sign-in, reload, and browser Back or Forward navigation. When history restores a different route while the mobile navigation drawer is open, close the drawer so the restored page or tab is visible. An empty or unknown page opens Overview. An unknown or unavailable tab opens the first visible tab. Page tab lists use manual activation: Left and Right Arrow move focus between tabs and wrap, Home and End move to the first and last tab, Enter or Space selects the focused tab, and Tab leaves the list. Every tab controls the tab panel, which shows the content of the selected tab. Keep form input, record identifiers and credentials out of routes.
 
-On first render and when navigation restores a selected tab, scroll that tab into view within its tab list.
+On first render and when navigation restores a selected tab, scroll that tab into view within its tab list. When keyboard focus moves to another tab, scroll the focused tab into view as well.
 
 On Overview, the Workspace health card reports that all models are healthy only when every `status.get` row is `healthy`. A `degraded` row shows the degraded and healthy counts. Without a degraded row, a `stale` or `unknown` row shows the stale, unknown and healthy counts in a non-success tone: warning when any row is stale, otherwise neutral. An empty result shows that no probe data exists yet.
 
