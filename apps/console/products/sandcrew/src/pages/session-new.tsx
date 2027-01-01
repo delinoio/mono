@@ -183,7 +183,8 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
   // before they answer would drop the choice without a sign.
   const restoring =
     (secretIds.size > 0 && secrets.data === undefined) ||
-    (options.isPending && (modeId !== AGENT_DEFAULT || optionValues.size > 0));
+    ((options.isPending || options.isFetching) &&
+      (modeId !== AGENT_DEFAULT || optionValues.size > 0));
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
