@@ -408,87 +408,6 @@ function parseLinkDestination(
   return { afterDestination: rest.slice(index) };
 }
 
-/** Parses a Markdown bracket label starting at `open`, an opening bracket. */
-function parseBracketLabel(
-  source: string,
-  open: number,
-): { label: string; next: number } | undefined {
-  let index = open + 1;
-  let label = "";
-  while (index < source.length) {
-    const char = source[index]!;
-    if (char === "\\") {
-      if (index + 1 >= source.length) return undefined;
-      label += char + source[index + 1]!;
-      index += 2;
-      continue;
-    }
-    if (char === "[") return undefined;
-    if (char === "]") {
-      if (label.length > 999) return undefined;
-      return { label, next: index + 1 };
-    }
-    label += char;
-    index += 1;
-  }
-  return undefined;
-}
-
-/**
- * Returns the link and image reference labels that `source` uses. The caller
- * keeps only the labels that have a definition, so a shortcut bracket that
- * Markdown renders as text adds no dependency.
- */
-function referenceLabels(source: string): string[] {
-  const labels = new Set<string>();
-  const add = (raw: string): void => {
-    const label = raw.trim().replace(/\s+/g, " ").toLowerCase();
-    // Footnote labels cannot be link reference definitions.
-    if (label !== "" && !label.startsWith("^")) labels.add(label);
-  };
-  let index = 0;
-  while (index < source.length) {
-    const char = source[index]!;
-    if (char === "\\") {
-      index += 2;
-      continue;
-    }
-    if (char === "`") {
-      let run = 0;
-      while (source[index + run] === "`") run += 1;
-      const fence = "`".repeat(run);
-      const close = source.indexOf(fence, index + run);
-      index = close === -1 ? index + run : close + run;
-      continue;
-    }
-    if (char !== "[") {
-      index += 1;
-      continue;
-    }
-    const first = parseBracketLabel(source, index);
-    if (first === undefined) {
-      index += 1;
-      continue;
-    }
-    const nextChar = source[first.next];
-    if (nextChar === "(" || nextChar === ":") {
-      index = first.next + 1;
-      continue;
-    }
-    if (nextChar === "[") {
-      const second = parseBracketLabel(source, first.next);
-      if (second !== undefined) {
-        add(second.label.trim() === "" ? first.label : second.label);
-        index = second.next;
-        continue;
-      }
-    }
-    add(first.label);
-    index = first.next;
-  }
-  return [...labels];
-}
-
 /** Whether a line starts a block that ends a footnote definition's paragraph. */
 function startsBlock(line: string): boolean {
   return (
@@ -674,6 +593,103 @@ function updateFootnoteBody(state: FootnoteBodyState, line: string): void {
   state.paragraph = footnoteLineContinuesParagraph(line);
 }
 
+/** Parses a Markdown bracket label starting at `open`, an opening bracket. */
+function parseBracketLabel(
+  source: string,
+  open: number,
+): { label: string; next: number } | undefined {
+  let index = open + 1;
+  let label = "";
+  while (index < source.length) {
+    const char = source[index]!;
+    if (char === "\\") {
+      if (index + 1 >= source.length) return undefined;
+      label += char + source[index + 1]!;
+      index += 2;
+      continue;
+    }
+    if (char === "[") return undefined;
+    if (char === "]") {
+      if (label.length > 999) return undefined;
+      return { label, next: index + 1 };
+    }
+    label += char;
+    index += 1;
+  }
+  return undefined;
+}
+
+/**
+ * Returns the link and image reference labels that `source` uses. A colon
+ * after a shortcut reference is punctuation, not definition syntax. The
+ * caller keeps only the labels that have a definition, so a shortcut bracket
+ * that Markdown renders as text adds no dependency.
+ */
+function referenceLabels(source: string): string[] {
+  const labels = new Set<string>();
+  const add = (raw: string): void => {
+    const label = raw.trim().replace(/\s+/g, " ").toLowerCase();
+    // Footnote labels cannot be link reference definitions.
+    if (label !== "" && !label.startsWith("^")) labels.add(label);
+  };
+  let index = 0;
+  while (index < source.length) {
+    const char = source[index]!;
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    if (char === "`") {
+      let run = 0;
+      while (source[index + run] === "`") run += 1;
+      const fence = "`".repeat(run);
+      const close = source.indexOf(fence, index + run);
+      index = close === -1 ? index + run : close + run;
+      continue;
+    }
+    if (char !== "[") {
+      index += 1;
+      continue;
+    }
+    const first = parseBracketLabel(source, index);
+    if (first === undefined) {
+      index += 1;
+      continue;
+    }
+    const nextChar = source[first.next];
+    if (nextChar === "(") {
+      let cursor = first.next + 1;
+      let depth = 1;
+      while (cursor < source.length && depth > 0) {
+        const current = source[cursor]!;
+        if (current === "\\") {
+          cursor += 2;
+          continue;
+        }
+        if (current === "(") {
+          depth += 1;
+        } else if (current === ")") {
+          depth -= 1;
+        }
+        cursor += 1;
+      }
+      index = cursor;
+      continue;
+    }
+    if (nextChar === "[") {
+      const second = parseBracketLabel(source, first.next);
+      if (second !== undefined) {
+        add(second.label.trim() === "" ? first.label : second.label);
+        index = second.next;
+        continue;
+      }
+    }
+    add(first.label);
+    index = first.next;
+  }
+  return [...labels];
+}
+
 /** Adds the footnote labels that `line` references, ignoring code spans. */
 function addFootnoteReferences(line: string, labels: Set<string>): void {
   let index = 0;
@@ -743,8 +759,8 @@ export interface TextBlockDefinitions {
  * Returns the top-level footnote and link reference definitions of `text`.
  * A handler inserts these definitions into sibling text blocks so footnote
  * references and their link and image evidence resolve across content blocks.
- * The scan tracks Markdown containers and fenced code blocks, so a definition
- * inside a list-nested code example is never shared.
+ * The scan tracks Markdown containers, fenced code blocks and indented code,
+ * so a definition or reference inside a code example is never shared.
  */
 export function textBlockDefinitions(text: string): TextBlockDefinitions {
   const footnotes = new Map<string, string>();
@@ -825,6 +841,7 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
       const label = footnoteDefinitionLabel(content);
       if (label !== undefined) {
         const source = [content.trimStart()];
+        const references = new Set<string>();
         const definitionUses = new Set<string>();
         const state: FootnoteBodyState = {
           fence: undefined,
@@ -832,12 +849,19 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
           paragraph: false,
         };
         const firstBody = content.slice(label.contentStart).trimStart();
+        const firstOpenedHtml = openHtmlBlock(firstBody) !== undefined;
+        const firstIsDefinition = linkDefinitionLabel(firstBody) !== undefined;
         updateFootnoteBody(state, firstBody);
         if (
+          !firstOpenedHtml &&
+          !firstIsDefinition &&
           state.fence === undefined &&
           state.html === undefined &&
           !/^(?: {4}|\t)/.test(firstBody)
         ) {
+          for (const reference of referenceLabels(firstBody)) {
+            references.add(reference);
+          }
           addFootnoteReferences(firstBody, definitionUses);
         }
         index += 1;
@@ -863,20 +887,37 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
             ) {
               source.push(next);
               index += 1;
+              for (const reference of referenceLabels(next)) {
+                references.add(reference);
+              }
               addFootnoteReferences(next, definitionUses);
               continue;
             }
             break;
           }
+          const bodyLine = next.slice(stripped);
+          const wasInBlock =
+            state.fence !== undefined || state.html !== undefined;
+          const wasParagraph = state.paragraph;
+          const openedHtml = openHtmlBlock(bodyLine) !== undefined;
+          const definitionAtStart =
+            !wasInBlock &&
+            !wasParagraph &&
+            linkDefinitionLabel(bodyLine) !== undefined;
           source.push(next);
           index += 1;
-          const bodyLine = next.slice(stripped);
           updateFootnoteBody(state, bodyLine);
           if (
+            !wasInBlock &&
+            !openedHtml &&
+            !definitionAtStart &&
             state.fence === undefined &&
             state.html === undefined &&
             !/^(?: {4}|\t)/.test(bodyLine)
           ) {
+            for (const reference of referenceLabels(bodyLine)) {
+              references.add(reference);
+            }
             addFootnoteReferences(bodyLine, definitionUses);
           }
         }
@@ -885,9 +926,8 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
         }
         const key = label.label.toUpperCase();
         if (!footnotes.has(key)) {
-          const body = source.join("\n");
-          footnotes.set(key, body);
-          footnoteReferences.set(key, referenceLabels(body));
+          footnotes.set(key, source.join("\n"));
+          footnoteReferences.set(key, [...references]);
           footnoteDefinitionUses.set(key, definitionUses);
         }
         paragraphOpen = false;

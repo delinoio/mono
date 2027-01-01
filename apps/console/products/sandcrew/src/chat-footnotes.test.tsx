@@ -556,4 +556,70 @@ describe("chat footnotes across content blocks", () => {
     ).toBeNull();
     expectResolvedFootnote(article!, "Local", "Local note.");
   });
+
+  test("keeps a shortcut reference followed by a colon as a footnote dependency", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(
+        1n,
+        "[^note]: See [source]: the evidence.\n\n[source]: https://example.com/evidence",
+      ),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/shortcut-source",
+          name: "shortcut-source.md",
+          title: "Shortcut source",
+        },
+      }),
+      agentText(3n, "Result[^note]."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expectResolvedFootnote(article!, "Result", "See");
+    const note = article!.querySelector<HTMLElement>(".footnotes li");
+    expect(note?.textContent).toContain(": the evidence.");
+    const link = within(note!).getByRole("link", { name: "source" });
+    expect(link.getAttribute("href")).toBe("https://example.com/evidence");
+    expect(note?.textContent).not.toContain("[source]");
+  });
+
+  test("does not import a dependency used only in a fenced code example", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(
+        1n,
+        "[^note]: Example.\n\n    ~~~text\n    [source]\n    ~~~\n\n[source]: https://example.com/evidence",
+      ),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/code-source",
+          name: "code-source.md",
+          title: "Code source",
+        },
+      }),
+      agentText(3n, "Result[^note]. Literal [source]."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expectResolvedFootnote(article!, "Result", "Example.");
+    expect(article!.textContent).toContain("Literal [source].");
+    expect(
+      article!.querySelector('a[href="https://example.com/evidence"]'),
+    ).toBeNull();
+    expect(
+      article!.querySelector("pre.code-block code")?.textContent,
+    ).toContain("[source]");
+  });
 });
