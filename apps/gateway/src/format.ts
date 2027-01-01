@@ -223,7 +223,7 @@ export function formatRelativeTime(value: unknown, inline = false): string {
     return t(diffMs >= 0 ? "time.daysAgo" : "time.inDays", {
       count: days,
     });
-  return formatDateShort(value);
+  return formatDateShortWithYear(value);
 }
 
 export function formatDuration(ms: unknown): string {
