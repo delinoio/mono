@@ -20,6 +20,9 @@ service OrganizationService {
   rpc GetOrganizationSettings(GetOrganizationSettingsRequest) returns (GetOrganizationSettingsResponse);
   // Change the SandCrew settings with a field mask (owner and admin).
   rpc UpdateOrganizationSettings(UpdateOrganizationSettingsRequest) returns (UpdateOrganizationSettingsResponse);
+  // Add one allowed runner profile (owner and admin). If it is already
+  // allowed, return the current settings.
+  rpc AllowRunnerProfile(AllowRunnerProfileRequest) returns (AllowRunnerProfileResponse);
   // List the SandRun DEV_SESSION runner profiles with their eligibility.
   rpc ListRunnerProfiles(ListRunnerProfilesRequest) returns (ListRunnerProfilesResponse);
 }
@@ -96,6 +99,15 @@ message UpdateOrganizationSettingsRequest {
 }
 
 message UpdateOrganizationSettingsResponse {
+  OrganizationSettings settings = 1;
+}
+
+message AllowRunnerProfileRequest {
+  string organization_id = 1;
+  string runner_profile_id = 2;
+}
+
+message AllowRunnerProfileResponse {
   OrganizationSettings settings = 1;
 }
 

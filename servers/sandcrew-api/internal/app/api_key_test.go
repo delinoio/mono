@@ -56,6 +56,7 @@ func TestPersonalKeys(t *testing.T) { //nolint:paralleltest // Not parallel: rep
 	fails(t, denied, keys(first.Secret).CreateApiKey, create)
 	fails(t, denied, keys(first.Secret).RevokeApiKey, revoke)
 	fails(t, denied, client.orgs.UpdateOrganizationSettings, &pb.UpdateOrganizationSettingsRequest{})
+	fails(t, denied, client.orgs.AllowRunnerProfile, &pb.AllowRunnerProfileRequest{OrganizationId: e.org, RunnerProfileId: dbtest.ID(t)})
 	fails(t, denied, client.creds.SetVendorCredential, &pb.SetVendorCredentialRequest{})
 	fails(t, denied, client.creds.DeleteSessionSecret, &pb.DeleteSessionSecretRequest{})
 	fails(t, denied, client.push.GetWebPushConfig, &pb.GetWebPushConfigRequest{})

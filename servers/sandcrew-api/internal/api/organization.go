@@ -95,7 +95,32 @@ func (v settings) proto(org string) *pb.OrganizationSettings {
 	return p
 }
 
-const day = 24 * time.Hour
+const (
+	day         = 24 * time.Hour
+	maxProfiles = 1000
+)
+
+func lockSettings(ctx context.Context, tx pgx.Tx, org, user string) (settings, error) {
+	if err := membership.Lock(ctx, tx, from(ctx).memberID); err != nil {
+		return settings{}, err
+	}
+	// Take the write lock mode before locking the row. Organization cleanup
+	// takes SHARE ROW EXCLUSIVE on this table before it deletes the row.
+	if _, err := tx.Exec(ctx, "LOCK TABLE organization_settings IN ROW EXCLUSIVE MODE"); err != nil {
+		return settings{}, err
+	}
+	v, err := loadSettings(ctx, tx, org, " FOR UPDATE")
+	if err != nil || v.updated != nil {
+		return v, err
+	}
+	// SELECT FOR UPDATE cannot lock a missing row. Insert the default row
+	// or lock the row that a concurrent writer inserted first.
+	if _, err := tx.Exec(ctx, `INSERT INTO organization_settings(organization_id,updated_by) VALUES($1,$2)
+ ON CONFLICT(organization_id) DO UPDATE SET organization_id=excluded.organization_id`, org, user); err != nil {
+		return settings{}, err
+	}
+	return loadSettings(ctx, tx, org, " FOR UPDATE")
+}
 
 func (s organizations) GetOrganizationSettings(ctx context.Context, r *connect.Request[pb.GetOrganizationSettingsRequest]) (*connect.Response[pb.GetOrganizationSettingsResponse], error) {
 	_, org, err := s.authorize(ctx, r.Msg.OrganizationId, membership.Member)
@@ -142,7 +167,6 @@ func (s organizations) UpdateOrganizationSettings(ctx context.Context, r *connec
 		paths = append(paths, path)
 		switch path {
 		case "allowed_runner_profile_ids":
-			const maxProfiles = 1000
 			seenIDs := make(map[string]struct{})
 			for _, id := range in.GetAllowedRunnerProfileIds() {
 				id, err := canonical("allowed_runner_profile_ids", id)
@@ -199,16 +223,8 @@ func (s organizations) UpdateOrganizationSettings(ctx context.Context, r *connec
 	}
 	var v settings
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		if err := membership.Lock(ctx, tx, from(ctx).memberID); err != nil {
-			return err
-		}
-		// The insert locks the row also when it exists.
-		if _, err := tx.Exec(ctx, `INSERT INTO organization_settings(organization_id,updated_by) VALUES($1,$2)
- ON CONFLICT(organization_id) DO UPDATE SET organization_id=excluded.organization_id`, org, user); err != nil {
-			return err
-		}
 		var err error
-		if v, err = loadSettings(ctx, tx, org, " FOR UPDATE"); err != nil {
+		if v, err = lockSettings(ctx, tx, org, user); err != nil {
 			return err
 		}
 		if updateProfiles {
@@ -233,6 +249,64 @@ func (s organizations) UpdateOrganizationSettings(ctx context.Context, r *connec
 	}
 	s.Log.InfoContext(ctx, "organization_settings_updated", "organization_id", org, "user_id", user, "paths", paths)
 	return connect.NewResponse(&pb.UpdateOrganizationSettingsResponse{Settings: v.proto(org)}), nil
+}
+
+func (s organizations) AllowRunnerProfile(ctx context.Context, r *connect.Request[pb.AllowRunnerProfileRequest]) (*connect.Response[pb.AllowRunnerProfileResponse], error) {
+	user, org, err := s.authorize(ctx, r.Msg.OrganizationId, membership.Manager)
+	if err != nil {
+		return nil, err
+	}
+	id, err := canonical("runner_profile_id", r.Msg.RunnerProfileId)
+	if err != nil {
+		return nil, err
+	}
+	v, err := loadSettings(ctx, s.DB.Pool, org, "")
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(v.profiles, id) {
+		return connect.NewResponse(&pb.AllowRunnerProfileResponse{Settings: v.proto(org)}), nil
+	}
+
+	// Resolve the new profile without holding database locks. The locked
+	// list decides whether the result is needed or another caller added it.
+	resolved, err := sandrun.Profiles(ctx, s.SandRun, user, org)
+	var profileErr error
+	if err != nil {
+		profileErr = sessions.Upstream(err)
+	} else {
+		profileErr = checkProfiles(nil, []string{id}, resolved)
+	}
+	added := false
+	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		if v, err = lockSettings(ctx, tx, org, user); err != nil {
+			return err
+		}
+		if slices.Contains(v.profiles, id) {
+			return nil
+		}
+		if len(v.profiles) >= maxProfiles {
+			return invalidf("invalid allowed_runner_profile_ids: must have at most %d entries", maxProfiles)
+		}
+		if profileErr != nil {
+			return profileErr
+		}
+		if err := membership.QueueActivation(ctx, tx, from(ctx).memberID); err != nil {
+			return err
+		}
+		v.profiles = append(v.profiles, id)
+		added = true
+		return tx.QueryRow(ctx, `UPDATE organization_settings SET allowed_runner_profile_ids=$2::text[]::uuid[],
+ updated_by=$3,update_time=clock_timestamp() WHERE organization_id=$1 RETURNING update_time`, org, v.profiles, user).Scan(&v.updated)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if added {
+		s.Log.InfoContext(ctx, "organization_runner_profile_allowed", "organization_id", org, "user_id", user, "runner_profile_id", id)
+	}
+	return connect.NewResponse(&pb.AllowRunnerProfileResponse{Settings: v.proto(org)}), nil
 }
 
 // checkProfiles accepts selectable profiles and stored IDs that SandRun no

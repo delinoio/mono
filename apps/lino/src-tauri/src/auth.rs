@@ -58,7 +58,7 @@ fn resource(path: &str) -> Option<&'static str> {
         ("delino.sandcrew.v1.CredentialService", "ListVendorCredentials")
         | (
             "delino.sandcrew.v1.OrganizationService",
-            "ListRunnerProfiles" | "GetOrganizationSettings" | "UpdateOrganizationSettings",
+            "ListRunnerProfiles" | "GetOrganizationSettings" | "AllowRunnerProfile",
         ) => Some(SANDCREW),
         _ => None,
     }
@@ -415,12 +415,18 @@ mod tests {
             resource("/delino.sandrun.v1.OwnSandLinkService/GetOwnSandLink"),
             Some(SANDRUN)
         );
+        #[cfg(any(target_os = "macos", windows))]
+        assert_eq!(
+            resource("/delino.sandcrew.v1.OrganizationService/AllowRunnerProfile"),
+            Some(SANDCREW)
+        );
         #[cfg(any(mobile, target_os = "linux"))]
         for path in [
             "/delino.lino.v1.LinoService/ConfigureExecution",
             "/delino.ownsand.v1.DeviceService/GetDevice",
             "/delino.sandrun.v1.OwnSandLinkService/GetOwnSandLink",
             "/delino.sandcrew.v1.OrganizationService/ListRunnerProfiles",
+            "/delino.sandcrew.v1.OrganizationService/AllowRunnerProfile",
         ] {
             assert_eq!(resource(path), None);
         }
@@ -434,6 +440,7 @@ mod tests {
             "/delino.ownsand.v1.ApiKeyService/CreateApiKey",
             "/delino.sandrun.v1.OrganizationService/CreateOrganization",
             "/delino.sandrun.v1.OwnSandLinkService/SetOwnSandLink",
+            "/delino.sandcrew.v1.OrganizationService/UpdateOrganizationSettings",
             "//delino.lino.v1.LinoService/GetHome",
         ] {
             assert_eq!(resource(p), None)

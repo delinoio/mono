@@ -22,6 +22,7 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/productaccess"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/db"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/membership"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun"
@@ -45,6 +46,60 @@ func limitRequest[T any](msg *T, user, address string) *connect.Request[T] {
 	return req
 }
 
+func organizationTestServer(t *testing.T, database *db.DB, fake *sandrunfake.Fake, clock func() time.Time) *httptest.Server {
+	t.Helper()
+	log := slog.New(slog.DiscardHandler)
+	upstream := sandrun.New(fake.URL, limitTestTokens{}, nil, log)
+	service := &Service{
+		DB: database, Tokens: limitTestTokens{}, SandRun: upstream, Limits: server.NewLimits(clock), Log: log,
+		Directory: &membership.Directory{DB: database, Client: productaccess.New(fake.URL, fake.URL+"/token", "machine", "secret", accounts.Product_PRODUCT_SANDCREW)}, Sessions: &sessions.Service{DB: database},
+	}
+	httpServer := httptest.NewServer(service.Handler())
+	t.Cleanup(httpServer.Close)
+	return httpServer
+}
+
+func TestAllowRunnerProfileQueuesActivation(t *testing.T) {
+	t.Parallel()
+	database := dbtest.New(t)
+	fake := sandrunfake.New(t)
+	org, profile := dbtest.ID(t), dbtest.ID(t)
+	fake.SetMember(org, "alice", sandrunv1.Role_ROLE_OWNER)
+	fake.SetProfiles(org, sandrunfake.Profile(profile))
+	httpServer := organizationTestServer(t, database, fake, time.Now)
+	organizations := rpc.NewOrganizationServiceClient(httpServer.Client(), httpServer.URL)
+	ctx := t.Context()
+	allow := func(id string) error {
+		_, err := organizations.AllowRunnerProfile(ctx, limitRequest(&pb.AllowRunnerProfileRequest{OrganizationId: org, RunnerProfileId: id}, "alice", "198.51.100.1"))
+		return err
+	}
+	check := func(want bool) {
+		t.Helper()
+		var queued bool
+		err := database.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM directory_activations JOIN directory_members USING(membership_id)
+ WHERE organization_id=$1 AND user_id='alice')`, org).Scan(&queued)
+		if err != nil || queued != want {
+			t.Fatalf("activation queued = %v, want %v: %v", queued, want, err)
+		}
+	}
+	if err := allow(dbtest.ID(t)); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("unknown profile: %v", err)
+	}
+	check(false)
+	if err := allow(profile); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	// Simulate the activation worker consuming the entry before a repeat.
+	if _, err := database.Pool.Exec(ctx, "DELETE FROM directory_activations"); err != nil {
+		t.Fatal(err)
+	}
+	if err := allow(profile); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+}
+
 func TestOrganizationPassThroughLimit(t *testing.T) {
 	t.Parallel()
 	database := dbtest.New(t)
@@ -53,16 +108,9 @@ func TestOrganizationPassThroughLimit(t *testing.T) {
 	fake.SetMember(org, "alice", sandrunv1.Role_ROLE_OWNER)
 	fake.SetMember(org, "bob", sandrunv1.Role_ROLE_MEMBER)
 	fake.SetProfiles(org, sandrunfake.Profile(profile))
-	log := slog.New(slog.DiscardHandler)
-	upstream := sandrun.New(fake.URL, limitTestTokens{}, nil, log)
 	var seconds atomic.Int64
 	clock := func() time.Time { return time.Unix(seconds.Load(), 0) }
-	service := &Service{
-		DB: database, Tokens: limitTestTokens{}, SandRun: upstream, Limits: server.NewLimits(clock), Log: log,
-		Directory: &membership.Directory{DB: database, Client: productaccess.New(fake.URL, fake.URL+"/token", "machine", "secret", accounts.Product_PRODUCT_SANDCREW)}, Sessions: &sessions.Service{DB: database},
-	}
-	httpServer := httptest.NewServer(service.Handler())
-	defer httpServer.Close()
+	httpServer := organizationTestServer(t, database, fake, clock)
 	organizations := rpc.NewOrganizationServiceClient(httpServer.Client(), httpServer.URL)
 	sessionClient := rpc.NewSessionServiceClient(httpServer.Client(), httpServer.URL)
 	ctx := t.Context()
@@ -113,9 +161,16 @@ func TestOrganizationPassThroughLimit(t *testing.T) {
 	if got := len(fake.Calls("CheckProductAccess")); got != 23 {
 		t.Fatalf("Accounts grant checks: got %d, want 23", got)
 	}
+	allow := func(address string) error {
+		_, err := organizations.AllowRunnerProfile(ctx, limitRequest(&pb.AllowRunnerProfileRequest{OrganizationId: org, RunnerProfileId: profile}, "alice", address))
+		return err
+	}
+	if err := allow(secondAddress); connect.CodeOf(err) != connect.CodeResourceExhausted {
+		t.Fatalf("AllowRunnerProfile after the shared burst: got %v, want resource_exhausted", err)
+	}
 	seconds.Add(1)
-	if err := listOrganizations("alice", secondAddress); err != nil {
-		t.Fatalf("ListOrganizations after one second: %v", err)
+	if err := allow(secondAddress); err != nil {
+		t.Fatalf("AllowRunnerProfile after one second: %v", err)
 	}
 	if err := listOrganizations("alice", firstAddress); connect.CodeOf(err) != connect.CodeResourceExhausted {
 		t.Fatalf("ListOrganizations after spending the refilled token: got %v, want resource_exhausted", err)

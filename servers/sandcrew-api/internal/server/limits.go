@@ -62,7 +62,8 @@ func (l *Limits) RPC(procedure, user, org string) error {
 		}
 	case rpc.OrganizationServiceListOrganizationsProcedure,
 		rpc.OrganizationServiceListRunnerProfilesProcedure,
-		rpc.OrganizationServiceUpdateOrganizationSettingsProcedure:
+		rpc.OrganizationServiceUpdateOrganizationSettingsProcedure,
+		rpc.OrganizationServiceAllowRunnerProfileProcedure:
 		if ok, _ := l.passThrough.Allow(user, 1); !ok {
 			return exhausted()
 		}

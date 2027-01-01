@@ -662,6 +662,102 @@ func (x *UpdateOrganizationSettingsResponse) GetSettings() *OrganizationSettings
 	return nil
 }
 
+type AllowRunnerProfileRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	OrganizationId  string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
+	RunnerProfileId string                 `protobuf:"bytes,2,opt,name=runner_profile_id,json=runnerProfileId,proto3" json:"runner_profile_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *AllowRunnerProfileRequest) Reset() {
+	*x = AllowRunnerProfileRequest{}
+	mi := &file_delino_sandcrew_v1_organization_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AllowRunnerProfileRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AllowRunnerProfileRequest) ProtoMessage() {}
+
+func (x *AllowRunnerProfileRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_sandcrew_v1_organization_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AllowRunnerProfileRequest.ProtoReflect.Descriptor instead.
+func (*AllowRunnerProfileRequest) Descriptor() ([]byte, []int) {
+	return file_delino_sandcrew_v1_organization_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *AllowRunnerProfileRequest) GetOrganizationId() string {
+	if x != nil {
+		return x.OrganizationId
+	}
+	return ""
+}
+
+func (x *AllowRunnerProfileRequest) GetRunnerProfileId() string {
+	if x != nil {
+		return x.RunnerProfileId
+	}
+	return ""
+}
+
+type AllowRunnerProfileResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Settings      *OrganizationSettings  `protobuf:"bytes,1,opt,name=settings,proto3" json:"settings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AllowRunnerProfileResponse) Reset() {
+	*x = AllowRunnerProfileResponse{}
+	mi := &file_delino_sandcrew_v1_organization_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AllowRunnerProfileResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AllowRunnerProfileResponse) ProtoMessage() {}
+
+func (x *AllowRunnerProfileResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_sandcrew_v1_organization_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AllowRunnerProfileResponse.ProtoReflect.Descriptor instead.
+func (*AllowRunnerProfileResponse) Descriptor() ([]byte, []int) {
+	return file_delino_sandcrew_v1_organization_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *AllowRunnerProfileResponse) GetSettings() *OrganizationSettings {
+	if x != nil {
+		return x.Settings
+	}
+	return nil
+}
+
 type ListRunnerProfilesRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	OrganizationId string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
@@ -673,7 +769,7 @@ type ListRunnerProfilesRequest struct {
 
 func (x *ListRunnerProfilesRequest) Reset() {
 	*x = ListRunnerProfilesRequest{}
-	mi := &file_delino_sandcrew_v1_organization_proto_msgTypes[10]
+	mi := &file_delino_sandcrew_v1_organization_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -685,7 +781,7 @@ func (x *ListRunnerProfilesRequest) String() string {
 func (*ListRunnerProfilesRequest) ProtoMessage() {}
 
 func (x *ListRunnerProfilesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_organization_proto_msgTypes[10]
+	mi := &file_delino_sandcrew_v1_organization_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -698,7 +794,7 @@ func (x *ListRunnerProfilesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunnerProfilesRequest.ProtoReflect.Descriptor instead.
 func (*ListRunnerProfilesRequest) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_organization_proto_rawDescGZIP(), []int{10}
+	return file_delino_sandcrew_v1_organization_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ListRunnerProfilesRequest) GetOrganizationId() string {
@@ -732,7 +828,7 @@ type ListRunnerProfilesResponse struct {
 
 func (x *ListRunnerProfilesResponse) Reset() {
 	*x = ListRunnerProfilesResponse{}
-	mi := &file_delino_sandcrew_v1_organization_proto_msgTypes[11]
+	mi := &file_delino_sandcrew_v1_organization_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -744,7 +840,7 @@ func (x *ListRunnerProfilesResponse) String() string {
 func (*ListRunnerProfilesResponse) ProtoMessage() {}
 
 func (x *ListRunnerProfilesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandcrew_v1_organization_proto_msgTypes[11]
+	mi := &file_delino_sandcrew_v1_organization_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -757,7 +853,7 @@ func (x *ListRunnerProfilesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunnerProfilesResponse.ProtoReflect.Descriptor instead.
 func (*ListRunnerProfilesResponse) Descriptor() ([]byte, []int) {
-	return file_delino_sandcrew_v1_organization_proto_rawDescGZIP(), []int{11}
+	return file_delino_sandcrew_v1_organization_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ListRunnerProfilesResponse) GetProfiles() []*RunnerProfile {
@@ -827,6 +923,11 @@ const file_delino_sandcrew_v1_organization_proto_rawDesc = "" +
 	"\vupdate_mask\x18\x03 \x01(\v2\x1a.google.protobuf.FieldMaskR\n" +
 	"updateMask\"j\n" +
 	"\"UpdateOrganizationSettingsResponse\x12D\n" +
+	"\bsettings\x18\x01 \x01(\v2(.delino.sandcrew.v1.OrganizationSettingsR\bsettings\"p\n" +
+	"\x19AllowRunnerProfileRequest\x12'\n" +
+	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12*\n" +
+	"\x11runner_profile_id\x18\x02 \x01(\tR\x0frunnerProfileId\"b\n" +
+	"\x1aAllowRunnerProfileResponse\x12D\n" +
 	"\bsettings\x18\x01 \x01(\v2(.delino.sandcrew.v1.OrganizationSettingsR\bsettings\"\x80\x01\n" +
 	"\x19ListRunnerProfilesRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12\x1b\n" +
@@ -835,11 +936,12 @@ const file_delino_sandcrew_v1_organization_proto_rawDesc = "" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\"\x83\x01\n" +
 	"\x1aListRunnerProfilesResponse\x12=\n" +
 	"\bprofiles\x18\x01 \x03(\v2!.delino.sandcrew.v1.RunnerProfileR\bprofiles\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken2\x8f\x04\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken2\x84\x05\n" +
 	"\x13OrganizationService\x12p\n" +
 	"\x11ListOrganizations\x12,.delino.sandcrew.v1.ListOrganizationsRequest\x1a-.delino.sandcrew.v1.ListOrganizationsResponse\x12\x82\x01\n" +
 	"\x17GetOrganizationSettings\x122.delino.sandcrew.v1.GetOrganizationSettingsRequest\x1a3.delino.sandcrew.v1.GetOrganizationSettingsResponse\x12\x8b\x01\n" +
 	"\x1aUpdateOrganizationSettings\x125.delino.sandcrew.v1.UpdateOrganizationSettingsRequest\x1a6.delino.sandcrew.v1.UpdateOrganizationSettingsResponse\x12s\n" +
+	"\x12AllowRunnerProfile\x12-.delino.sandcrew.v1.AllowRunnerProfileRequest\x1a..delino.sandcrew.v1.AllowRunnerProfileResponse\x12s\n" +
 	"\x12ListRunnerProfiles\x12-.delino.sandcrew.v1.ListRunnerProfilesRequest\x1a..delino.sandcrew.v1.ListRunnerProfilesResponseB?Z=github.com/delinoio/mono/protos/delino/sandcrew/v1;sandcrewv1b\x06proto3"
 
 var (
@@ -854,7 +956,7 @@ func file_delino_sandcrew_v1_organization_proto_rawDescGZIP() []byte {
 	return file_delino_sandcrew_v1_organization_proto_rawDescData
 }
 
-var file_delino_sandcrew_v1_organization_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_delino_sandcrew_v1_organization_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_delino_sandcrew_v1_organization_proto_goTypes = []any{
 	(*Organization)(nil),                       // 0: delino.sandcrew.v1.Organization
 	(*PausedSessionRetention)(nil),             // 1: delino.sandcrew.v1.PausedSessionRetention
@@ -866,42 +968,47 @@ var file_delino_sandcrew_v1_organization_proto_goTypes = []any{
 	(*GetOrganizationSettingsResponse)(nil),    // 7: delino.sandcrew.v1.GetOrganizationSettingsResponse
 	(*UpdateOrganizationSettingsRequest)(nil),  // 8: delino.sandcrew.v1.UpdateOrganizationSettingsRequest
 	(*UpdateOrganizationSettingsResponse)(nil), // 9: delino.sandcrew.v1.UpdateOrganizationSettingsResponse
-	(*ListRunnerProfilesRequest)(nil),          // 10: delino.sandcrew.v1.ListRunnerProfilesRequest
-	(*ListRunnerProfilesResponse)(nil),         // 11: delino.sandcrew.v1.ListRunnerProfilesResponse
-	(Role)(0),                                  // 12: delino.sandcrew.v1.Role
-	(*durationpb.Duration)(nil),                // 13: google.protobuf.Duration
-	(*timestamppb.Timestamp)(nil),              // 14: google.protobuf.Timestamp
-	(GuestOs)(0),                               // 15: delino.sandcrew.v1.GuestOs
-	(ProfileIneligibility)(0),                  // 16: delino.sandcrew.v1.ProfileIneligibility
-	(*fieldmaskpb.FieldMask)(nil),              // 17: google.protobuf.FieldMask
+	(*AllowRunnerProfileRequest)(nil),          // 10: delino.sandcrew.v1.AllowRunnerProfileRequest
+	(*AllowRunnerProfileResponse)(nil),         // 11: delino.sandcrew.v1.AllowRunnerProfileResponse
+	(*ListRunnerProfilesRequest)(nil),          // 12: delino.sandcrew.v1.ListRunnerProfilesRequest
+	(*ListRunnerProfilesResponse)(nil),         // 13: delino.sandcrew.v1.ListRunnerProfilesResponse
+	(Role)(0),                                  // 14: delino.sandcrew.v1.Role
+	(*durationpb.Duration)(nil),                // 15: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil),              // 16: google.protobuf.Timestamp
+	(GuestOs)(0),                               // 17: delino.sandcrew.v1.GuestOs
+	(ProfileIneligibility)(0),                  // 18: delino.sandcrew.v1.ProfileIneligibility
+	(*fieldmaskpb.FieldMask)(nil),              // 19: google.protobuf.FieldMask
 }
 var file_delino_sandcrew_v1_organization_proto_depIdxs = []int32{
-	12, // 0: delino.sandcrew.v1.Organization.caller_role:type_name -> delino.sandcrew.v1.Role
-	13, // 1: delino.sandcrew.v1.PausedSessionRetention.duration:type_name -> google.protobuf.Duration
-	13, // 2: delino.sandcrew.v1.OrganizationSettings.pause_delay:type_name -> google.protobuf.Duration
+	14, // 0: delino.sandcrew.v1.Organization.caller_role:type_name -> delino.sandcrew.v1.Role
+	15, // 1: delino.sandcrew.v1.PausedSessionRetention.duration:type_name -> google.protobuf.Duration
+	15, // 2: delino.sandcrew.v1.OrganizationSettings.pause_delay:type_name -> google.protobuf.Duration
 	1,  // 3: delino.sandcrew.v1.OrganizationSettings.paused_session_retention:type_name -> delino.sandcrew.v1.PausedSessionRetention
-	14, // 4: delino.sandcrew.v1.OrganizationSettings.update_time:type_name -> google.protobuf.Timestamp
-	15, // 5: delino.sandcrew.v1.RunnerProfile.guest_os:type_name -> delino.sandcrew.v1.GuestOs
-	16, // 6: delino.sandcrew.v1.RunnerProfile.ineligibility:type_name -> delino.sandcrew.v1.ProfileIneligibility
+	16, // 4: delino.sandcrew.v1.OrganizationSettings.update_time:type_name -> google.protobuf.Timestamp
+	17, // 5: delino.sandcrew.v1.RunnerProfile.guest_os:type_name -> delino.sandcrew.v1.GuestOs
+	18, // 6: delino.sandcrew.v1.RunnerProfile.ineligibility:type_name -> delino.sandcrew.v1.ProfileIneligibility
 	0,  // 7: delino.sandcrew.v1.ListOrganizationsResponse.organizations:type_name -> delino.sandcrew.v1.Organization
 	2,  // 8: delino.sandcrew.v1.GetOrganizationSettingsResponse.settings:type_name -> delino.sandcrew.v1.OrganizationSettings
 	2,  // 9: delino.sandcrew.v1.UpdateOrganizationSettingsRequest.settings:type_name -> delino.sandcrew.v1.OrganizationSettings
-	17, // 10: delino.sandcrew.v1.UpdateOrganizationSettingsRequest.update_mask:type_name -> google.protobuf.FieldMask
+	19, // 10: delino.sandcrew.v1.UpdateOrganizationSettingsRequest.update_mask:type_name -> google.protobuf.FieldMask
 	2,  // 11: delino.sandcrew.v1.UpdateOrganizationSettingsResponse.settings:type_name -> delino.sandcrew.v1.OrganizationSettings
-	3,  // 12: delino.sandcrew.v1.ListRunnerProfilesResponse.profiles:type_name -> delino.sandcrew.v1.RunnerProfile
-	4,  // 13: delino.sandcrew.v1.OrganizationService.ListOrganizations:input_type -> delino.sandcrew.v1.ListOrganizationsRequest
-	6,  // 14: delino.sandcrew.v1.OrganizationService.GetOrganizationSettings:input_type -> delino.sandcrew.v1.GetOrganizationSettingsRequest
-	8,  // 15: delino.sandcrew.v1.OrganizationService.UpdateOrganizationSettings:input_type -> delino.sandcrew.v1.UpdateOrganizationSettingsRequest
-	10, // 16: delino.sandcrew.v1.OrganizationService.ListRunnerProfiles:input_type -> delino.sandcrew.v1.ListRunnerProfilesRequest
-	5,  // 17: delino.sandcrew.v1.OrganizationService.ListOrganizations:output_type -> delino.sandcrew.v1.ListOrganizationsResponse
-	7,  // 18: delino.sandcrew.v1.OrganizationService.GetOrganizationSettings:output_type -> delino.sandcrew.v1.GetOrganizationSettingsResponse
-	9,  // 19: delino.sandcrew.v1.OrganizationService.UpdateOrganizationSettings:output_type -> delino.sandcrew.v1.UpdateOrganizationSettingsResponse
-	11, // 20: delino.sandcrew.v1.OrganizationService.ListRunnerProfiles:output_type -> delino.sandcrew.v1.ListRunnerProfilesResponse
-	17, // [17:21] is the sub-list for method output_type
-	13, // [13:17] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	2,  // 12: delino.sandcrew.v1.AllowRunnerProfileResponse.settings:type_name -> delino.sandcrew.v1.OrganizationSettings
+	3,  // 13: delino.sandcrew.v1.ListRunnerProfilesResponse.profiles:type_name -> delino.sandcrew.v1.RunnerProfile
+	4,  // 14: delino.sandcrew.v1.OrganizationService.ListOrganizations:input_type -> delino.sandcrew.v1.ListOrganizationsRequest
+	6,  // 15: delino.sandcrew.v1.OrganizationService.GetOrganizationSettings:input_type -> delino.sandcrew.v1.GetOrganizationSettingsRequest
+	8,  // 16: delino.sandcrew.v1.OrganizationService.UpdateOrganizationSettings:input_type -> delino.sandcrew.v1.UpdateOrganizationSettingsRequest
+	10, // 17: delino.sandcrew.v1.OrganizationService.AllowRunnerProfile:input_type -> delino.sandcrew.v1.AllowRunnerProfileRequest
+	12, // 18: delino.sandcrew.v1.OrganizationService.ListRunnerProfiles:input_type -> delino.sandcrew.v1.ListRunnerProfilesRequest
+	5,  // 19: delino.sandcrew.v1.OrganizationService.ListOrganizations:output_type -> delino.sandcrew.v1.ListOrganizationsResponse
+	7,  // 20: delino.sandcrew.v1.OrganizationService.GetOrganizationSettings:output_type -> delino.sandcrew.v1.GetOrganizationSettingsResponse
+	9,  // 21: delino.sandcrew.v1.OrganizationService.UpdateOrganizationSettings:output_type -> delino.sandcrew.v1.UpdateOrganizationSettingsResponse
+	11, // 22: delino.sandcrew.v1.OrganizationService.AllowRunnerProfile:output_type -> delino.sandcrew.v1.AllowRunnerProfileResponse
+	13, // 23: delino.sandcrew.v1.OrganizationService.ListRunnerProfiles:output_type -> delino.sandcrew.v1.ListRunnerProfilesResponse
+	19, // [19:24] is the sub-list for method output_type
+	14, // [14:19] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_delino_sandcrew_v1_organization_proto_init() }
@@ -920,7 +1027,7 @@ func file_delino_sandcrew_v1_organization_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_sandcrew_v1_organization_proto_rawDesc), len(file_delino_sandcrew_v1_organization_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
