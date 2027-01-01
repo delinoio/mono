@@ -24,14 +24,12 @@ import (
 )
 
 const (
-	devQueued       = sandrunv1.RequestState_REQUEST_STATE_QUEUED
-	devRunning      = sandrunv1.RequestState_REQUEST_STATE_RUNNING
-	devPausing      = sandrunv1.RequestState_REQUEST_STATE_PAUSING
-	devPaused       = sandrunv1.RequestState_REQUEST_STATE_PAUSED
-	devResumeQueued = sandrunv1.RequestState_REQUEST_STATE_RESUME_QUEUED
-	devResuming     = sandrunv1.RequestState_REQUEST_STATE_RESUMING
-	devEnded        = sandrunv1.RequestState_REQUEST_STATE_ENDED
-	devFailed       = sandrunv1.RequestState_REQUEST_STATE_FAILED
+	devRunning  = sandrunv1.RequestState_REQUEST_STATE_RUNNING
+	devPausing  = sandrunv1.RequestState_REQUEST_STATE_PAUSING
+	devPaused   = sandrunv1.RequestState_REQUEST_STATE_PAUSED
+	devResuming = sandrunv1.RequestState_REQUEST_STATE_RESUMING
+	devEnded    = sandrunv1.RequestState_REQUEST_STATE_ENDED
+	devFailed   = sandrunv1.RequestState_REQUEST_STATE_FAILED
 )
 
 func (e *env) message(s *pb.Session, text string) *pb.SendMessageRequest {

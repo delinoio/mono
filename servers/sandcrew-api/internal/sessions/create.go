@@ -89,7 +89,6 @@ type creationRequest struct {
 type phase string
 
 const (
-	phasePending phase = "PENDING"
 	phaseCleanup phase = "CLEANUP"
 )
 

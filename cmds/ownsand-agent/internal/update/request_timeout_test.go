@@ -20,9 +20,8 @@ import (
 
 // Stall modes for the test server.
 const (
-	stallNone    = iota
-	stallHeaders // accept the request, never answer
-	stallBody    // send headers and part of the body, then stop
+	stallHeaders = iota // accept the request, never answer
+	stallBody           // send headers and part of the body, then stop
 )
 
 // setRequestTimeouts shortens the request limits for one test. The variables

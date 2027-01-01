@@ -32,7 +32,6 @@ func newBackend(cmd *exec.Cmd) groupBackend {
 
 // Linux reports the child state change code in si_code.
 const (
-	cldExited = 1
 	cldKilled = 2
 	cldDumped = 3
 )
