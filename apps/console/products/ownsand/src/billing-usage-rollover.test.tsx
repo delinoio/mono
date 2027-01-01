@@ -7,8 +7,13 @@ import {
   rs,
   test,
 } from "@rstest/core";
+import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
-import { type Timestamp, timestampFromMs } from "@bufbuild/protobuf/wkt";
+import {
+  TimestampSchema,
+  type Timestamp,
+  timestampFromMs,
+} from "@bufbuild/protobuf/wkt";
 import { type GetBillingUsageResponse } from "@delino/ownsand-protos/v1/billing_pb";
 import {
   act,
@@ -38,6 +43,8 @@ const SETTINGS = `/orgs/${MOCK_IDS.acme}/settings?tab=billing`;
 const JANUARY_MS = Date.UTC(2027, 0, 1);
 const DECEMBER = timestampFromMs(Date.UTC(2026, 11, 1));
 const JANUARY = timestampFromMs(JANUARY_MS);
+// Seconds beyond the range of a JavaScript date.
+const UNUSABLE = create(TimestampSchema, { seconds: 9_000_000_000_000_000n });
 
 /**
  * A transport whose GetBillingUsage reports the UTC month of the synthetic
@@ -45,7 +52,11 @@ const JANUARY = timestampFromMs(JANUARY_MS);
  * `state.failUsage` is set. The first usage cost differs by month so a test
  * can tell the responses apart.
  */
-function clockTransport(firstUsageGate?: Promise<void>) {
+function clockTransport(
+  firstUsageGate?: Promise<void>,
+  monthStart: (inJanuary: boolean) => Timestamp | undefined = (inJanuary) =>
+    inJanuary ? JANUARY : DECEMBER,
+) {
   const mock = createMockTransport();
   const state = { usageCalls: 0, failUsage: false };
   const transport: Transport = {
@@ -60,12 +71,11 @@ function clockTransport(firstUsageGate?: Promise<void>) {
       }
       const response = await mock.unary(method, ...rest);
       const message = response.message as GetBillingUsageResponse;
-      const monthStart: Timestamp = inJanuary ? JANUARY : DECEMBER;
       return {
         ...response,
         message: {
           ...message,
-          monthStart,
+          monthStart: monthStart(inJanuary),
           // January starts with no usage, so the meter rows change too.
           meterUsages: inJanuary
             ? message.meterUsages.map((u) => ({
@@ -278,6 +288,42 @@ describe("the billing usage at a UTC month boundary", () => {
     },
     3 * WAIT.timeout + TEST_SETUP_MS,
   );
+
+  for (const [name, monthStart] of [
+    ["is absent", undefined],
+    ["is outside the range of a date", UNUSABLE],
+  ] as const) {
+    test(
+      `requests usage at the boundary when the response month ${name}`,
+      async () => {
+        freezeClockBeforeBoundary();
+        const { transport, state } = clockTransport(
+          undefined,
+          () => monthStart,
+        );
+        renderConsole(SETTINGS, { transport });
+        const content = within(await billing());
+        await content.findByRole("table", { name: "Usage" }, WAIT);
+        expect(content.getByText("Cost this month")).toBeTruthy();
+        expect(state.usageCalls).toBe(1);
+
+        // The response names no month, so the mounted boundary refresh cannot
+        // compare months and must still request usage.
+        crossBoundary();
+        await waitFor(() => expect(state.usageCalls).toBe(2), WAIT);
+        // January starts with no usage, so the refreshed rows change to zero.
+        await waitFor(() => {
+          const costs = within(content.getByRole("table"))
+            .getAllByRole("row")
+            .slice(1)
+            .map((row) => within(row).getAllByRole("cell").at(-1)!.textContent);
+          expect(costs.length).toBeGreaterThan(0);
+          for (const cost of costs) expect(cost).toMatch(/^0 credits$/);
+        }, WAIT);
+      },
+      3 * WAIT.timeout + TEST_SETUP_MS,
+    );
+  }
 });
 
 /** A component that only runs the rollover hook. */
