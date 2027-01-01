@@ -323,7 +323,9 @@ export function ProfilesPage() {
                               ? t("profiles.item.template", {
                                   id: p.source.value,
                                 })
-                              : t("profiles.item.baseImage"),
+                              : p.source.case === "baseImage"
+                                ? t("profiles.item.baseImage")
+                                : t("profiles.item.sourceUnknown"),
                             t("profiles.item.vcpus", {
                               count: formatNumber(p.resources?.vcpuCount ?? 0),
                             }),
@@ -700,7 +702,14 @@ function ProfileDialog({
           <div className="field-row">
             <Select
               label={t("profiles.dialog.source")}
-              value={values.sourceKind}
+              // A saved profile with a source this console does not know shows
+              // no selected source until the administrator picks one.
+              value={
+                values.sourceKind === SourceKind.Unknown
+                  ? null
+                  : values.sourceKind
+              }
+              placeholder={t("profiles.dialog.sourcePlaceholder")}
               onValueChange={(v) => v && set("sourceKind", v as SourceKind)}
               error={errorText.sourceKind}
             >
