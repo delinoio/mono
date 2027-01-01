@@ -24,6 +24,7 @@ import {
   deletedRunnerDevSession,
   endCachedDevSession,
   syncListedDevSessions,
+  updateCachedDevSession,
 } from "./dev-session-cache.ts";
 
 const ORG = "0193b000-0000-7000-8000-000000000001";
@@ -171,6 +172,140 @@ describe("dev session cache after a work mutation", () => {
     await endCachedDevSession(queryClient, transport, ORG, undefined);
 
     expect(queryClient.getQueryData(history)).toBe(before);
+  });
+});
+
+describe("dev session cache after a pause or resume response", () => {
+  const pausedAt = timestampFromMs(2_000);
+
+  function paused(id: string) {
+    return create(DevSessionSchema, {
+      devSessionId: id,
+      state: RequestState.PAUSED,
+      pausedAt,
+    });
+  }
+
+  test("keeps a completed pause and its time while the list refresh fails", async () => {
+    const queryClient = new QueryClient();
+    const active = seed(
+      queryClient,
+      ORG,
+      { includeEnded: false },
+      page(paused("a"), session("b")),
+    );
+    await failRefresh(queryClient, active, Code.Internal);
+    const before = listState(queryClient, active);
+
+    await updateCachedDevSession(
+      queryClient,
+      transport,
+      ORG,
+      session("a", RequestState.PAUSING),
+    );
+
+    const after = listState(queryClient, active);
+    expect(after.status).toBe("error");
+    expect(after.error).toBe(before.error);
+    expect(after.data).toBe(before.data);
+    expect(after.dataUpdatedAt).toBe(before.dataUpdatedAt);
+    const cached =
+      queryClient.getQueryData<InfiniteData<ListDevSessionsResponse>>(active)
+        ?.pages[0]?.devSessions[0];
+    expect(cached?.state).toBe(RequestState.PAUSED);
+    expect(cached?.pausedAt).toEqual(pausedAt);
+  });
+
+  test("keeps a completed resume while the list refresh fails", async () => {
+    const queryClient = new QueryClient();
+    const active = seed(
+      queryClient,
+      ORG,
+      { includeEnded: false },
+      page(session("a"), session("b", RequestState.RUNNING)),
+    );
+    await failRefresh(queryClient, active, Code.Internal);
+    const before = listState(queryClient, active);
+
+    for (const state of [RequestState.RESUME_QUEUED, RequestState.RESUMING]) {
+      await updateCachedDevSession(
+        queryClient,
+        transport,
+        ORG,
+        session("a", state),
+      );
+    }
+
+    const after = listState(queryClient, active);
+    expect(after.status).toBe("error");
+    expect(after.error).toBe(before.error);
+    expect(after.data).toBe(before.data);
+    expect(after.dataUpdatedAt).toBe(before.dataUpdatedAt);
+    expect(read(queryClient, active)).toEqual([
+      ["a", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+  });
+
+  test("keeps a cached state that already passed the response state", async () => {
+    for (const [cachedState, updatedState] of [
+      [RequestState.PAUSED, RequestState.PAUSING],
+      [RequestState.RESUME_QUEUED, RequestState.PAUSING],
+      [RequestState.RESUMING, RequestState.PAUSING],
+      [RequestState.RESUME_QUEUED, RequestState.PAUSED],
+      [RequestState.RESUMING, RequestState.PAUSED],
+      [RequestState.RESUMING, RequestState.RESUME_QUEUED],
+      [RequestState.RUNNING, RequestState.RESUME_QUEUED],
+      [RequestState.RUNNING, RequestState.RESUMING],
+    ]) {
+      const queryClient = new QueryClient();
+      const active = seed(
+        queryClient,
+        ORG,
+        { includeEnded: false },
+        page(session("a", cachedState)),
+      );
+
+      await updateCachedDevSession(
+        queryClient,
+        transport,
+        ORG,
+        session("a", updatedState),
+      );
+
+      expect(read(queryClient, active)).toEqual([
+        ["a", cachedState, RequestEndReason.UNSPECIFIED],
+      ]);
+    }
+  });
+
+  test("applies a response that moves past the cached state", async () => {
+    for (const [cachedState, updatedState] of [
+      [RequestState.RUNNING, RequestState.PAUSING],
+      [RequestState.PAUSING, RequestState.PAUSED],
+      [RequestState.PAUSED, RequestState.RESUME_QUEUED],
+      [RequestState.RESUME_QUEUED, RequestState.RESUMING],
+      [RequestState.RESUMING, RequestState.RUNNING],
+    ]) {
+      const queryClient = new QueryClient();
+      const active = seed(
+        queryClient,
+        ORG,
+        { includeEnded: false },
+        page(session("a", cachedState)),
+      );
+
+      await updateCachedDevSession(
+        queryClient,
+        transport,
+        ORG,
+        session("a", updatedState),
+      );
+
+      expect(read(queryClient, active)).toEqual([
+        ["a", updatedState, RequestEndReason.UNSPECIFIED],
+      ]);
+    }
   });
 });
 
