@@ -30,6 +30,10 @@ const (
 // state.
 var ErrIncompleteSavedState = errors.New("vmruntime: no complete saved memory state")
 
+// ErrUnreadableSavedState reports an I/O error while checking or reading saved
+// memory state, or while invalidating its completion marker before restore.
+var ErrUnreadableSavedState = errors.New("vmruntime: cannot read the saved memory state")
+
 // SavedStateFile is one file of a saved memory state.
 type SavedStateFile struct {
 	Name      string `json:"name"`
@@ -143,15 +147,15 @@ func FinishSavedState(dir string) (int64, error) {
 }
 
 // ReadSavedState returns the record of the complete state in dir and the total
-// size of its files. A missing or damaged record and a missing, irregular or
-// resized file wrap ErrIncompleteSavedState.
+// size of its files. Missing or damaged state wraps ErrIncompleteSavedState.
+// Other file operation errors wrap ErrUnreadableSavedState.
 func ReadSavedState(dir string) (SavedState, int64, error) {
 	incomplete := func(err error) (SavedState, int64, error) {
 		return SavedState{}, 0, fmt.Errorf("%w: %w", ErrIncompleteSavedState, err)
 	}
-	b, err := os.ReadFile(filepath.Join(dir, savedStateRecordFile))
+	b, err := ReadSavedStateFile(filepath.Join(dir, savedStateRecordFile))
 	if err != nil {
-		return incomplete(err)
+		return SavedState{}, 0, err
 	}
 	var s SavedState
 	if err := json.Unmarshal(b, &s); err != nil {
@@ -169,16 +173,63 @@ func ReadSavedState(dir string) (SavedState, int64, error) {
 		if f.Name != filepath.Base(f.Name) || f.Name == "." || f.Name == ".." {
 			return incomplete(errors.New("the record is damaged"))
 		}
-		st, err := os.Lstat(filepath.Join(dir, f.Name))
+		size, err := SavedStateFileSize(filepath.Join(dir, f.Name))
 		if err != nil {
-			return incomplete(err)
+			return SavedState{}, 0, err
 		}
-		if !st.Mode().IsRegular() || st.Size() != f.SizeBytes {
-			return incomplete(fmt.Errorf("the state file %s has %d of %d bytes", f.Name, st.Size(), f.SizeBytes))
+		if size != f.SizeBytes {
+			return incomplete(fmt.Errorf("the state file %s has %d of %d bytes", f.Name, size, f.SizeBytes))
 		}
 		total += f.SizeBytes
 	}
 	return s, total, nil
+}
+
+// ReadSavedStateFile reads a regular file of a saved state. A missing or
+// non-regular file wraps ErrIncompleteSavedState. Other file operation errors
+// wrap ErrUnreadableSavedState.
+func ReadSavedStateFile(path string) ([]byte, error) {
+	if _, err := SavedStateFileSize(path); err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, savedStateFileError(err)
+	}
+	return b, nil
+}
+
+// CheckSavedStateFileReadable opens a saved state file before a native restore
+// takes ownership of it. It classifies open errors like ReadSavedStateFile.
+func CheckSavedStateFileReadable(path string) error {
+	if _, err := SavedStateFileSize(path); err != nil {
+		return err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return savedStateFileError(err)
+	}
+	return file.Close()
+}
+
+// SavedStateFileSize returns the size of a regular file of a saved state. It
+// classifies errors like ReadSavedStateFile.
+func SavedStateFileSize(path string) (int64, error) {
+	st, err := os.Lstat(path)
+	if err != nil {
+		return 0, savedStateFileError(err)
+	}
+	if !st.Mode().IsRegular() {
+		return 0, fmt.Errorf("%w: %s is not a regular file", ErrIncompleteSavedState, path)
+	}
+	return st.Size(), nil
+}
+
+func savedStateFileError(err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: %w", ErrIncompleteSavedState, err)
+	}
+	return fmt.Errorf("%w: %w", ErrUnreadableSavedState, err)
 }
 
 // InvalidateSavedState removes the record of dir, so that whatever is left is a

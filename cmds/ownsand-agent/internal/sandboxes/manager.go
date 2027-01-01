@@ -123,6 +123,9 @@ type sandbox struct {
 	// restoreFailed is set when the saved memory state could not be restored.
 	// Tick retries the end of the sandbox until its terminal record is saved.
 	restoreFailed bool
+	// pauseRollbackPending is true when a saved state belongs to a RUNNING
+	// record. Tick restores the VM once the runtime can read the state.
+	pauseRollbackPending bool
 	// ending is true while the agent itself stops the VM.
 	ending bool
 	// createExpiryClaimed records that Tick owns the expiry of a create. The

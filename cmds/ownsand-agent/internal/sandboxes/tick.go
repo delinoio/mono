@@ -177,7 +177,8 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 			snapshotPauses = append(snapshotPauses, sb)
 			continue
 		}
-		if sb.runtimeStateUncertain && sb.vm != nil && !sb.stateRecoveryInFlight && m.canPublishPauseResumeLocked(sb, now) {
+		if (sb.pauseRollbackPending || (sb.runtimeStateUncertain && sb.vm != nil)) &&
+			!sb.stateRecoveryInFlight && m.canPublishPauseResumeLocked(sb, now) {
 			// Admit the recovery under m.mu while the manager is open, so
 			// Close and RemoveAll can drain it through m.bg.
 			sb.stateRecoveryInFlight = true
@@ -270,8 +271,8 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 			m.bg.Done()
 			continue
 		}
-		// The recovery waits on a native pause or resume for up to 10
-		// seconds, so it runs outside the housekeeping scan: a blocked
+		// A recovery may wait on the runtime, so it runs outside the
+		// housekeeping scan. A blocked
 		// recovery of one sandbox must not delay the expiry of the others.
 		// The goroutine inherits the command lock that TryLock took, so the
 		// recovery stays serialized with the commands of the sandbox.

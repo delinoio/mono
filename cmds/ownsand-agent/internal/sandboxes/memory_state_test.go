@@ -5,8 +5,11 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -44,6 +47,8 @@ type savingRuntime struct {
 	onSnapshot func() error
 	// restoreKeepsState makes a failed restore leave the state complete.
 	restoreKeepsState bool
+	// checkStateErr injects an error before the saved state can be used.
+	checkStateErr error
 
 	saves, restores, savedSnapshots atomic.Int32
 	lastRestore                     vmruntime.Spec
@@ -81,7 +86,7 @@ func (r *savingRuntime) PauseToMemoryState(ctx context.Context, vm vmruntime.VM,
 func (r *savingRuntime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spec, dir string) (vmruntime.VM, error) {
 	r.restores.Add(1)
 	r.lastRestore = spec
-	if _, _, err := vmruntime.ReadSavedState(dir); err != nil {
+	if _, err := r.CheckSavedState(dir); err != nil {
 		return nil, err
 	}
 	if !r.restoreKeepsState {
@@ -101,9 +106,12 @@ func (r *savingRuntime) RestoreFromMemoryState(ctx context.Context, spec vmrunti
 	return v, os.RemoveAll(dir)
 }
 
-func (r *savingRuntime) HasCompleteSavedState(dir string) (int64, bool) {
+func (r *savingRuntime) CheckSavedState(dir string) (int64, error) {
+	if r.checkStateErr != nil {
+		return 0, r.checkStateErr
+	}
 	_, size, err := vmruntime.ReadSavedState(dir)
-	return size, err == nil
+	return size, err
 }
 
 func (r *savingRuntime) SnapshotFromSavedState(_ context.Context, _ vmruntime.Spec, stateDir, dst string) (vmruntime.SnapshotInfo, error) {
@@ -485,8 +493,8 @@ func TestMemoryStateRestoreRecoveryReservesDisk(t *testing.T) {
 				}
 				repair()
 			}
-			if _, complete := rt.HasCompleteSavedState(dir); !complete {
-				t.Fatal("recovery did not restore the saved memory state")
+			if _, err := rt.CheckSavedState(dir); err != nil {
+				t.Fatalf("recovery did not restore the saved memory state: %v", err)
 			}
 			e.mustPause(second)
 		})
@@ -555,8 +563,8 @@ func TestRestoreRecoveryKeepsDiskBetweenRetries(t *testing.T) {
 	e.mustPause(second)
 	close(release)
 	waitForRecovery()
-	if _, complete := rt.HasCompleteSavedState(e.memoryStateDir(first)); !complete {
-		t.Fatal("the retry did not restore the saved memory state")
+	if _, err := rt.CheckSavedState(e.memoryStateDir(first)); err != nil {
+		t.Fatalf("the retry did not restore the saved memory state: %v", err)
 	}
 	e.freeDisk.Store(need)
 	e.mustPause(third)
@@ -864,6 +872,89 @@ func TestRestartEndsPausedSandboxWithoutCompleteState(t *testing.T) {
 	}
 }
 
+func TestUnreadableSavedPauseSurvivesRestartAndResume(t *testing.T) {
+	t.Parallel()
+	e, rt := newSavingEnv(t)
+	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	e.mustPause(id)
+	before := e.m.StateEntry(id)
+	stateDir := e.memoryStateDir(id)
+	rt.checkStateErr = fmt.Errorf("%w: %w", vmruntime.ErrUnreadableSavedState, os.ErrPermission)
+	logs := &lockedBuffer{}
+	e.logger = slog.New(slog.NewTextHandler(logs, nil))
+	e.restart()
+	if log := logs.String(); !strings.Contains(log, "sandbox_id="+id) || !strings.Contains(log, os.ErrPermission.Error()) {
+		t.Fatalf("startup log = %q, want sandbox ID and read error", log)
+	}
+	requirePaused := func() {
+		t.Helper()
+		entry := e.m.StateEntry(id)
+		if entry.GetState() != statePaused || !entry.GetMemoryStateSaved() ||
+			entry.GetRevision().GetCounter() != before.GetRevision().GetCounter() {
+			t.Fatalf("entry = %v, want paused revision %v", entry, before)
+		}
+		if rt.deleteCallCount() != 0 || !rt.hasFiles(id) {
+			t.Fatal("unreadable saved state triggered runtime cleanup")
+		}
+		if _, err := os.Stat(filepath.Join(stateDir, "memory")); err != nil {
+			t.Fatalf("saved memory file was lost: %v", err)
+		}
+	}
+	requirePaused()
+	_, err := e.resumeCmd(id)
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+	requirePaused()
+	rt.checkStateErr = nil
+	if entry, err := e.resumeCmd(id); err != nil || entry.GetState() != stateRunning {
+		t.Fatalf("resume after the record is readable = %v, %v", entry, err)
+	}
+}
+
+func TestUnrecordedPauseRetriesAnUnreadableRollback(t *testing.T) {
+	t.Parallel()
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
+			t.Parallel()
+			e, rt := newSavingEnv(t)
+			id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+			before := e.m.StateEntry(id).GetRevision().GetCounter()
+			repair := breakFile(t, e.st.Path(store.AgentFile))
+			rt.checkStateErr = fmt.Errorf("%w: %w", vmruntime.ErrUnreadableSavedState, os.ErrPermission)
+			if _, err := e.pauseCmd(id); !errors.Is(err, vmruntime.ErrUnreadableSavedState) {
+				t.Fatalf("pause = %v, want unreadable state during rollback", err)
+			}
+			repair()
+			if restart {
+				e.restart()
+			}
+			waitForAttempt := func() {
+				t.Helper()
+				before := rt.restores.Load()
+				waitFor(t, func() bool {
+					if rt.restores.Load() == before {
+						e.m.Tick(t.Context(), false)
+					}
+					e.m.mu.Lock()
+					defer e.m.mu.Unlock()
+					return rt.restores.Load() > before && !e.m.sandboxes[id].stateRecoveryInFlight
+				})
+			}
+			waitForAttempt()
+			if entry := e.m.StateEntry(id); entry.GetState() != stateRunning || entry.GetRevision().GetCounter() != before ||
+				e.m.WithRunning(id, func() {}) || rt.deleteCallCount() != 0 || !rt.hasFiles(id) {
+				t.Fatalf("unreadable rollback changed the record, admitted work or deleted files: %v", entry)
+			}
+			_, err := e.resumeCmd(id)
+			requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+			rt.checkStateErr = nil
+			waitForAttempt()
+			if entry := e.m.StateEntry(id); !e.m.WithRunning(id, func() {}) || entry.GetRevision().GetCounter() != before {
+				t.Fatalf("retry did not restore the VM of the running record: %v", entry)
+			}
+		})
+	}
+}
+
 // A maximum deadline that passed while the agent was down ends the sandbox.
 func TestRestartEndsExpiredSavedPause(t *testing.T) {
 	t.Parallel()
@@ -932,26 +1023,49 @@ func TestInterruptedRestore(t *testing.T) {
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.mustPause(id)
 	rt.restoreKeepsState = true
-	stopped, cancel := context.WithCancel(context.Background())
-	rt.onRestore = func(ctx context.Context) error {
+	for _, checkErr := range []error{nil, vmruntime.ErrUnreadableSavedState} {
+		stopped, cancel := context.WithCancel(t.Context())
+		rt.onRestore = func(ctx context.Context) error {
+			rt.checkStateErr = checkErr
+			cancel()
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		_, err := e.m.Resume(stopped, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
 		cancel()
-		<-ctx.Done()
-		return ctx.Err()
+		requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_ABORTED)
+		if s, _ := e.m.State(id); s != statePaused || rt.deleteCallCount() != 0 {
+			t.Fatalf("canceled restore with saved state check %v left sandbox in %v and called Delete %d times",
+				checkErr, s, rt.deleteCallCount())
+		}
 	}
-	_, err := e.m.Resume(stopped, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
-	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_ABORTED)
-	if s, _ := e.m.State(id); s != statePaused {
-		t.Fatalf("state after the canceled restore = %v", s)
-	}
+	rt.checkStateErr = nil
 	rt.onRestore = func(ctx context.Context) error {
 		e.clk.Advance(3 * time.Hour)
 		e.m.Tick(context.Background(), false)
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	_, err = e.resumeCmd(id)
+	_, err := e.resumeCmd(id)
 	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_ABORTED)
 	e.requireEnded(id, stateDeleted, reasonMaxTTL)
+}
+
+func TestInterruptedRestoreEndsSandboxWhenVMStopIsUnconfirmed(t *testing.T) {
+	t.Parallel()
+	e, rt := newSavingEnv(t)
+	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	e.mustPause(id)
+	rt.restoreKeepsState = true
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rt.onRestore = func(context.Context) error {
+		cancel()
+		return vmruntime.ErrStateUncertain
+	}
+	_, err := e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL)
+	e.requireEnded(id, stateFailed, reasonRestoreFailed)
 }
 
 // A pause without a definite result is repeated until it has one.

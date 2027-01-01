@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -175,10 +176,10 @@ func (r *Runtime) release(v *vm) {
 	v.dirFile.Close()
 }
 
-// HasCompleteSavedState implements vmruntime.MemoryStatePauser.
-func (r *Runtime) HasCompleteSavedState(stateDir string) (int64, bool) {
+// CheckSavedState implements vmruntime.MemoryStatePauser.
+func (r *Runtime) CheckSavedState(stateDir string) (int64, error) {
 	_, size, err := vmruntime.ReadSavedState(stateDir)
-	return size, err == nil
+	return size, err
 }
 
 // RestoreFromMemoryState implements vmruntime.MemoryStatePauser. It loads the
@@ -248,7 +249,12 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 		err = fmt.Errorf("fcrt: restore the memory state of sandbox %s: %w", v.id, err)
 		if serr := r.stop(v); serr != nil {
 			r.logger.Error("failed restore left a firecracker process running", "sandbox_id", v.id, "error", serr)
-			return nil, errors.Join(err, serr)
+			stopErr := fmt.Errorf("%w: %w", vmruntime.ErrStateUncertain, serr)
+			if errors.Is(err, vmruntime.ErrUnreadableSavedState) {
+				// The sandbox can stay paused only after a confirmed stop.
+				return nil, fmt.Errorf("%v; stop the restore process: %w", err, stopErr)
+			}
+			return nil, errors.Join(err, stopErr)
 		}
 		r.release(v)
 		return nil, err
@@ -309,13 +315,28 @@ func (v *vm) loadSnapshot(ctx context.Context, dir string, invalidate bool) erro
 	if err != nil {
 		return err
 	}
-	if v.uid != 0 {
-		for _, name := range []string{snapState, snapMemory} {
+	for _, name := range []string{snapState, snapMemory} {
+		source := filepath.Join(base, name)
+		if v.uid != 0 {
 			defer os.Remove(filepath.Join(v.dir, jailDir, name))
-			if err := v.stageReadOnly(ctx, filepath.Join(base, name), name, 0o444); err != nil {
+			if err := v.stageReadOnly(ctx, source, name, 0o444); err != nil {
+				// File operations on the source carry its path. Errors from
+				// writing, truncating or changing the mode of the staged
+				// file carry its destination path.
+				var pathErr *fs.PathError
+				if invalidate && errors.As(err, &pathErr) && pathErr.Path == source && !errors.Is(err, fs.ErrNotExist) {
+					err = fmt.Errorf("%w: %w", vmruntime.ErrUnreadableSavedState, err)
+				}
 				return fmt.Errorf("fcrt: stage jail restore: %w", err)
 			}
+		} else if invalidate {
+			// The unjailed test runtime loads directly from the source.
+			if err := vmruntime.CheckSavedStateFileReadable(source); err != nil {
+				return err
+			}
 		}
+	}
+	if v.uid != 0 {
 		base = ""
 	}
 	if err := ctx.Err(); err != nil {
@@ -459,7 +480,7 @@ func (r *Runtime) SnapshotFromSavedState(ctx context.Context, spec vmruntime.Spe
 // readSavedLink returns the network link index that the VM directory dir
 // records for a paused OUTBOUND sandbox.
 func readSavedLink(dir string) (int, error) {
-	b, err := os.ReadFile(filepath.Join(dir, linkFile))
+	b, err := vmruntime.ReadSavedStateFile(filepath.Join(dir, linkFile))
 	if err != nil {
 		return 0, fmt.Errorf("fcrt: read the saved network link: %w", err)
 	}

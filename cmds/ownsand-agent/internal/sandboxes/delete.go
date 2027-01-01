@@ -166,6 +166,7 @@ func (m *Manager) commitEndStart(sb *sandbox, reason ownsandv1.SandboxEndReason)
 	// DELETING supersedes the pending write. Runtime cleanup owns the disk
 	// reservation until the sandbox files are gone.
 	sb.pauseResumeSavePending = false
+	sb.pauseRollbackPending = false
 	sb.withheld = nil
 	sb.snapshotPausedVM = nil
 	sb.vmExitPending = false

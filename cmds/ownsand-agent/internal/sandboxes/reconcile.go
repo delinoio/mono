@@ -11,9 +11,10 @@ import (
 
 // reconcile handles records whose VM is gone after an agent restart: every
 // VM is bound to the agent process, so a record in creating, running or
-// paused state has lost its VM. A paused record with a complete saved memory
-// state is the exception: it needs no VM and stays PAUSED (see
-// keepSavedPauseLocked). A passed TTL wins over LOST_ON_DEVICE. VMs
+// paused state has lost its VM. A paused record with a complete or unreadable
+// saved memory state needs no VM and stays PAUSED. A RUNNING record with
+// such a save needs its VM restored (see keepSavedStateLocked).
+// A passed TTL wins over LOST_ON_DEVICE. VMs
 // that survived (a failed binding) are stopped. The runtime also removes the
 // files of every live record before the record ends, because a lost VM
 // leaves its directory and disk on the device. If removal fails, the record
@@ -45,7 +46,7 @@ func (m *Manager) reconcile(ctx context.Context) error {
 			continue
 		}
 		id := sb.rec.SandboxID
-		if _, listed := cleaned[id]; !listed && m.keepSavedPauseLocked(sb) {
+		if _, listed := cleaned[id]; !listed && m.keepSavedStateLocked(sb) {
 			continue
 		}
 		if !cleaned[id] {

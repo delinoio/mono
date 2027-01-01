@@ -6,10 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
 
+	"golang.org/x/sys/windows"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -226,10 +230,40 @@ func (r *Runtime) unregister(v *vm) {
 	}
 }
 
-// HasCompleteSavedState implements vmruntime.MemoryStatePauser.
-func (r *Runtime) HasCompleteSavedState(stateDir string) (int64, bool) {
+// CheckSavedState implements vmruntime.MemoryStatePauser.
+func (r *Runtime) CheckSavedState(stateDir string) (int64, error) {
 	_, size, err := readSavedState(stateDir)
-	return size, err == nil
+	return size, err
+}
+
+// checkRestoreStateRead checks ordinary Win32 read access before HCS opens
+// the saved state. Unlike the Go file reader, this open has no backup intent.
+func checkRestoreStateRead(path string) error {
+	name, err := windows.UTF16PtrFromString(store.Win32StatePath(path))
+	if err != nil {
+		return err
+	}
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		pathErr := &os.PathError{Op: "open", Path: path, Err: err}
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%w: %w", vmruntime.ErrIncompleteSavedState, pathErr)
+		}
+		return fmt.Errorf("%w: %w", vmruntime.ErrUnreadableSavedState, pathErr)
+	}
+	return windows.CloseHandle(handle)
+}
+
+// isRestoreSharingViolation also recognizes HRESULT_FROM_WIN32 for a
+// sharing violation reported by HCS.
+func isRestoreSharingViolation(err error) bool {
+	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		return true
+	}
+	var hcsErr *hcsError
+	return errors.As(err, &hcsErr) && hcsErr.hr == hrSharingViolation
 }
 
 // RestoreFromMemoryState implements vmruntime.MemoryStatePauser. A failure
@@ -266,6 +300,11 @@ func (r *Runtime) restoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 	if !fileExists(vs.Disk) {
 		return nil, fmt.Errorf("hcsrt: the disk of the paused sandbox %s is missing", v.id)
 	}
+	for _, path := range []string{filepath.Join(stateDir, savedStateRecordFile), vs.SavedState} {
+		if err := checkRestoreStateRead(path); err != nil {
+			return nil, err
+		}
+	}
 	// The VM of the pause has a confirmed exit. A system with its ID would
 	// share the disk with the restored VM, so only a confirmed stop goes on.
 	if err := r.stopOrphan(v.id); err != nil {
@@ -278,26 +317,47 @@ func (r *Runtime) restoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 	}
 	for _, path := range []string{vs.Disk, vs.SavedState} {
 		if err := ops.grantVM(systemID(v.id), path); err != nil {
+			if path == vs.SavedState && isRestoreSharingViolation(err) {
+				return nil, fmt.Errorf("%w: %w", vmruntime.ErrUnreadableSavedState, err)
+			}
 			return nil, err
 		}
 	}
 	timeout := savedStateTimeout(v.memoryMiB)
+	var startAllowed bool
+	var stopErr error
 	booted, ready, err := r.launchVM(ctx, v, vs, ops, vmLaunch{
 		startTimeout: timeout,
 		readyTimeout: readyTimeout,
 		// The guest clock stood still while the sandbox was paused.
-		setClock:    true,
-		beforeStart: func() error { return invalidateSavedState(stateDir) },
-		started:     func(sys *system) error { return r.continueRestored(ctx, v, sys, ops) },
+		setClock: true,
+		beforeStart: func() error {
+			if err := invalidateSavedState(stateDir); err != nil {
+				// A reader can share reads and still block deletion. The
+				// completion marker still protects a state that fits the disk.
+				return fmt.Errorf("%w: %w", vmruntime.ErrUnreadableSavedState, err)
+			}
+			startAllowed = true
+			return nil
+		},
+		started: func(sys *system) error { return r.continueRestored(ctx, v, sys, ops) },
 	}, func() error {
-		if err := r.stopVM(v); err != nil {
-			r.logger.Error("failed restore keeps the VM registration because the stop is not confirmed", "sandbox_id", v.id, "error", err)
-			return err
+		if stopErr = r.stopVM(v); stopErr != nil {
+			r.logger.Error("failed restore keeps the VM registration because the stop is not confirmed", "sandbox_id", v.id, "error", stopErr)
+			return stopErr
 		}
 		r.unregister(v)
 		return nil
 	})
 	if err != nil {
+		switch {
+		case stopErr != nil && errors.Is(err, vmruntime.ErrUnreadableSavedState):
+			err = fmt.Errorf("%v; stop the restore system: %w: %w", err, vmruntime.ErrStateUncertain, stopErr)
+		case stopErr != nil:
+			err = errors.Join(err, fmt.Errorf("%w: %w", vmruntime.ErrStateUncertain, stopErr))
+		case !startAllowed && !errors.Is(err, vmruntime.ErrUnreadableSavedState) && isRestoreSharingViolation(err):
+			err = fmt.Errorf("%w: %w", vmruntime.ErrUnreadableSavedState, err)
+		}
 		return nil, fmt.Errorf("hcsrt: restore the memory state of sandbox %s: %w", v.id, err)
 	}
 	v.restore = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE

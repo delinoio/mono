@@ -129,8 +129,8 @@ func testMemoryStatePause(t *testing.T, kernel, rootfs string, network ownsandv1
 	}
 
 	second, pauser := newRuntime()
-	if size, ok := pauser.HasCompleteSavedState(stateDir); !ok || size == 0 {
-		t.Fatalf("HasCompleteSavedState = %d, %v", size, ok)
+	if size, err := pauser.CheckSavedState(stateDir); err != nil || size == 0 {
+		t.Fatalf("CheckSavedState = %d, %v", size, err)
 	}
 	snap, err := pauser.SnapshotFromSavedState(t.Context(), spec, stateDir, filepath.Join(t.TempDir(), "snapshot"))
 	if err != nil || snap.HasMemoryState != (network == ownsandv1.NetworkMode_NETWORK_MODE_NONE) {

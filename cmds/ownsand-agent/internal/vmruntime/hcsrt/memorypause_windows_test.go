@@ -13,6 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -63,6 +66,13 @@ func (f *memoryPauseFixture) newMemoryPauseSystem() *system {
 func newMemoryPauseFixture(t *testing.T) *memoryPauseFixture {
 	t.Helper()
 	f := &memoryPauseFixture{closeFixture: newCloseFixture(t, "sb"), stateDir: filepath.Join(t.TempDir(), "memory-state")}
+	// A successful restore starts a console worker. Stop it and close its log
+	// before TempDir removes the sandbox directory on Windows.
+	t.Cleanup(func() {
+		if err := f.r.Close(); err != nil {
+			t.Errorf("close memory pause runtime: %v", err)
+		}
+	})
 	f.spec.Resources = &ownsandv1.Resources{VcpuCount: 2, MemoryMib: 511, DiskGib: 1}
 	f.spec.NetworkMode = ownsandv1.NetworkMode_NETWORK_MODE_NONE
 	f.r.flushGuestFn = func(context.Context, *vm) error { f.step("flush"); return nil }
@@ -125,9 +135,9 @@ func (f *memoryPauseFixture) requireSteps(want ...string) {
 
 func (f *memoryPauseFixture) requireComplete(want bool) {
 	f.t.Helper()
-	size, ok := f.r.HasCompleteSavedState(f.stateDir)
-	if ok != want || want && size != int64(len("memory")) {
-		f.t.Fatalf("HasCompleteSavedState = %d, %v, want complete %v", size, ok, want)
+	size, err := f.r.CheckSavedState(f.stateDir)
+	if want && (err != nil || size != int64(len("memory"))) || !want && !errors.Is(err, vmruntime.ErrIncompleteSavedState) {
+		f.t.Fatalf("CheckSavedState = %d, %v, want complete %v", size, err, want)
 	}
 }
 
@@ -435,7 +445,7 @@ func TestRestoreFromMemoryStateRejectsWithoutAVM(t *testing.T) { //nolint:parall
 			if err := invalidateSavedState(f.stateDir); err != nil {
 				t.Fatal(err)
 			}
-		}, errIncompleteSavedState.Error()},
+		}, vmruntime.ErrIncompleteSavedState.Error()},
 		{"other resources", func(_ *testing.T, f *memoryPauseFixture) { f.spec.Resources.VcpuCount++ }, "vCPUs"},
 		{"missing disk", func(t *testing.T, f *memoryPauseFixture) {
 			if err := os.Remove(filepath.Join(f.dir, diskFile)); err != nil {
@@ -455,6 +465,85 @@ func TestRestoreFromMemoryStateRejectsWithoutAVM(t *testing.T) { //nolint:parall
 				t.Fatalf("restore = %v, %v, want %q", v, err, tc.want)
 			}
 			f.requireSteps()
+		})
+	}
+}
+
+func TestRestoreWithSharingViolation(t *testing.T) { //nolint:paralleltest // Replaces openSystemFunc.
+	for _, tc := range []struct {
+		name string
+		// A nonempty file selects the marker. Otherwise use the .vmrs file.
+		file  string
+		share uint32
+		steps []string
+	}{
+		{name: "record read blocked", file: savedStateRecordFile},
+		{name: "memory read blocked"},
+		{
+			name: "record delete blocked", file: savedStateRecordFile,
+			share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE,
+			steps: []string{"grant vhd", "grant vmrs", "create", "terminate"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMemoryPauseFixture(t)
+			f.paused()
+			saved, _, err := readSavedState(f.stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := tc.file
+			if name == "" {
+				name = saved.StateFile
+			}
+			path, err := windows.UTF16PtrFromString(store.Win32StatePath(filepath.Join(f.stateDir, name)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			lock, err := windows.CreateFile(path, windows.GENERIC_READ, tc.share, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, restoreErr := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, f.ops)
+			if err := windows.CloseHandle(lock); err != nil {
+				t.Fatal(err)
+			}
+			if v != nil || !errors.Is(restoreErr, vmruntime.ErrUnreadableSavedState) || !errors.Is(restoreErr, windows.ERROR_SHARING_VIOLATION) {
+				t.Fatalf("restore with %s locked = %v, %v", name, v, restoreErr)
+			}
+			f.requireSteps(tc.steps...)
+			f.requireTracked(false)
+			f.requireComplete(true)
+			if _, err := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, f.ops); err != nil {
+				t.Fatalf("restore after closing the lock on %s: %v", name, err)
+			}
+		})
+	}
+}
+
+func TestRestoreWithSharingViolationReportedByHCS(t *testing.T) { //nolint:paralleltest // Replaces openSystemFunc.
+	for _, start := range []bool{false, true} {
+		name := "create"
+		if start {
+			name = "start"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newMemoryPauseFixture(t)
+			f.paused()
+			ops := f.ops
+			hcsErr := &hcsError{hr: hrSharingViolation}
+			if start {
+				ops.startFn = func(*system, time.Duration) error { return hcsErr }
+			} else {
+				ops.createSystem = func(string, any) (*system, error) { return nil, hcsErr }
+			}
+			v, err := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, ops)
+			wantRetry := !start
+			if v != nil || !errors.Is(err, hcsErr) || errors.Is(err, vmruntime.ErrUnreadableSavedState) != wantRetry {
+				t.Fatalf("restore with a sharing violation in %s = %v, %v", name, v, err)
+			}
+			f.requireTracked(false)
+			f.requireComplete(!start)
 		})
 	}
 }
@@ -494,8 +583,8 @@ func TestSnapshotFromSavedState(t *testing.T) { //nolint:paralleltest // Not par
 	t.Run("partial state", func(t *testing.T) {
 		f := newMemoryPauseFixture(t)
 		dst := filepath.Join(t.TempDir(), "snapshot")
-		if _, err := f.r.SnapshotFromSavedState(t.Context(), f.spec, f.stateDir, dst); !errors.Is(err, errIncompleteSavedState) {
-			t.Fatalf("snapshot = %v, want errIncompleteSavedState", err)
+		if _, err := f.r.SnapshotFromSavedState(t.Context(), f.spec, f.stateDir, dst); !errors.Is(err, vmruntime.ErrIncompleteSavedState) {
+			t.Fatalf("snapshot = %v, want vmruntime.ErrIncompleteSavedState", err)
 		}
 		if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("the snapshot directory exists: %v", err)
@@ -591,7 +680,7 @@ func TestCreateRuntimeStateFile(t *testing.T) {
 	if st, err := os.Stat(path); err != nil || st.Size() == 0 {
 		t.Fatalf("state file = %v, %v", st, err)
 	}
-	if _, _, err := readSavedState(dir); !errors.Is(err, errIncompleteSavedState) {
-		t.Fatalf("readSavedState = %v, want errIncompleteSavedState", err)
+	if _, _, err := readSavedState(dir); !errors.Is(err, vmruntime.ErrIncompleteSavedState) {
+		t.Fatalf("readSavedState = %v, want vmruntime.ErrIncompleteSavedState", err)
 	}
 }
