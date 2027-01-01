@@ -246,3 +246,76 @@ test("Connected accounts: a confirmed disconnect returns focus to the provider r
     within(row("Google")).getByText("Google"),
   );
 });
+
+test("Connected accounts: a stale disconnect completion does not change a later dialog return focus", async () => {
+  let resolveGoogle!: () => void;
+  // Workaround: tsconfig lib is ES2023, which lacks Promise.withResolvers.
+  // Remove this wrapper when the lib includes ES2024.
+  const googleGate = new Promise<void>((resolve) => {
+    resolveGoogle = resolve;
+  });
+  const base = createFakeLogtoAccountClient({
+    connections: { otherSignInMethodCount: 1 },
+  });
+  const logtoAccount = {
+    ...base,
+    async disconnectProvider(target: string) {
+      if (target === "google") await googleGate;
+      return base.disconnectProvider(target);
+    },
+  };
+  renderApp("/account/connections", { logtoAccount });
+  const list = await screen.findByRole("list", {
+    name: "Sign-in providers",
+  });
+  const row = (name: string) => {
+    const item = within(list).getByText(name).closest("li");
+    if (!item) throw new Error(`Missing row for ${name}`);
+    return item;
+  };
+  const googleDisconnect = within(row("Google")).getByRole("button", {
+    name: "Disconnect Google",
+  }) as HTMLButtonElement;
+  const githubDisconnect = within(row("GitHub")).getByRole("button", {
+    name: "Disconnect GitHub",
+  }) as HTMLButtonElement;
+
+  // Confirm Google's disconnect, then dismiss its dialog while pending.
+  await act(async () => {
+    googleDisconnect.focus();
+    fireEvent.click(googleDisconnect);
+  });
+  let dialog = await screen.findByRole("alertdialog");
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+  });
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+  // Open GitHub's dialog while Google's request is still pending.
+  await act(async () => {
+    githubDisconnect.focus();
+    fireEvent.click(githubDisconnect);
+  });
+  dialog = await screen.findByRole("alertdialog");
+  expect(dialog.textContent).toContain("GitHub");
+
+  // Google's late completion must not replace GitHub's return target.
+  await act(async () => {
+    resolveGoogle();
+  });
+  await waitFor(() =>
+    expect(
+      within(row("Google")).getByRole("button", { name: "Connect Google" }),
+    ).toBeTruthy(),
+  );
+  await settle();
+
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(document.activeElement).toBe(githubDisconnect);
+});

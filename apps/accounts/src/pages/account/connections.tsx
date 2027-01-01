@@ -200,8 +200,10 @@ export function ConnectionsSection() {
 
   const [disconnecting, setDisconnecting] = useState<LogtoConnectedAccount>();
   const disconnectReturnTarget = useRef<string | undefined>(undefined);
+  const disconnectOpening = useRef(0);
   const openDisconnectDialog = useCallback(
     (provider: LogtoConnectedAccount) => {
+      disconnectOpening.current += 1;
       disconnectReturnTarget.current = undefined;
       setDisconnecting(provider);
     },
@@ -392,7 +394,10 @@ export function ConnectionsSection() {
       <ConfirmDialog
         open={disconnecting !== undefined}
         onOpenChange={(open) => {
-          if (!open) setDisconnecting(undefined);
+          if (!open) {
+            disconnectOpening.current += 1;
+            setDisconnecting(undefined);
+          }
         }}
         target={disconnecting?.target}
         title={t("account.connections.disconnectTitle", {
@@ -414,6 +419,7 @@ export function ConnectionsSection() {
         onConfirm={async () => {
           const provider = disconnecting;
           if (!provider) return;
+          const opening = disconnectOpening.current;
           const providerName = provider.name;
           try {
             await client.disconnectProvider(provider.target);
@@ -433,7 +439,9 @@ export function ConnectionsSection() {
           await queryClient.invalidateQueries({
             queryKey: CONNECTIONS_QUERY_KEY,
           });
-          disconnectReturnTarget.current = provider.target;
+          if (disconnectOpening.current === opening) {
+            disconnectReturnTarget.current = provider.target;
+          }
           toast.success(
             currentI18n.current.t("account.connections.disconnected", {
               provider: providerName,
