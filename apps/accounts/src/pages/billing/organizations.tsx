@@ -136,6 +136,9 @@ export function OrganizationsSection() {
                       {org.service === ServiceId.OWNSAND ? (
                         <a
                           href={`${urls.console}/orgs/${encodeURIComponent(org.organizationId)}/ownsand/settings`}
+                          aria-label={`${t("organizations.openInService", {
+                            service: "OwnSand",
+                          })} ${org.organizationId}`}
                           target="_blank"
                           rel="noopener noreferrer"
                         >

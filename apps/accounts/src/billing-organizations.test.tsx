@@ -2,6 +2,7 @@
 import { describe, expect, test } from "@rstest/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
   BillingStatus,
@@ -15,6 +16,7 @@ import {
   click,
   holdAcceptance,
   openTab,
+  pageTokens,
   renderAccount,
   setupBillingTest,
   type,
@@ -29,6 +31,7 @@ import {
   VIEWER,
 } from "./testing/fake-api.ts";
 import { deferNextCall } from "./testing/form-submit-deferral.ts";
+import { HEAVY_LIST_WAIT_MS, listRows } from "./testing/list-rows.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
 setupBillingTest();
@@ -281,9 +284,79 @@ describe("organizations", () => {
       expect(within(rows[index]!).getByText(id)).toBeTruthy();
       expect(
         within(rows[index]!)
-          .getByRole("link", { name: /Open in OwnSand/ })
+          .getByRole("link", { name: `Open in OwnSand ${id}` })
           .getAttribute("href"),
       ).toContain(`/orgs/${id}/ownsand/settings`);
+    }
+  });
+  test("names OwnSand links by organization ID across failed pages", async () => {
+    const api = createFakeApi();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    const seeded = account.linked[0]!;
+    const services = [ServiceId.SANDRUN, ServiceId.SANDFLOW, ServiceId.GATEWAY];
+    const firstPage = Array.from({ length: 200 }, (_, index) => {
+      const service = services[index % services.length]!;
+      const organizationId = `shared-${String(index + 1).padStart(4, "0")}`;
+      return {
+        ...seeded,
+        service,
+        organizationId,
+        organizationName: `Shared organization ${index + 1}`,
+        linkTime: timestampFromMs(Date.UTC(2026, 11, 1, 0, 0, 0, index)),
+        status: { ...seeded.status!, service, organizationId },
+      };
+    });
+    const linkTime = timestampFromMs(Date.UTC(2026, 11, 2));
+    const ownSand = ["org-1", "org-2"].map((organizationId) => ({
+      ...seeded,
+      organizationId,
+      organizationName: "Acme sandboxes",
+      linkTime,
+      status: { ...seeded.status!, organizationId },
+    }));
+    account.linked = [...firstPage, ...ownSand];
+    const failure = new ConnectError("unavailable", Code.Unavailable);
+    api.failNext.set("ListLinkedOrganizations", failure);
+    api.failContinuation.set("ListLinkedOrganizations", failure);
+
+    renderApp(`${ACCOUNT_PATH}/organizations`, { api });
+    const firstNotice = (
+      await screen.findByText(
+        /Delino Accounts is not available right now/,
+        {},
+        { timeout: HEAVY_LIST_WAIT_MS },
+      )
+    ).closest('[role="alert"]') as HTMLElement;
+    await click(within(firstNotice).getByRole("button", { name: "Try again" }));
+
+    const continuationNotice = (
+      await screen.findByText(
+        /Some items did not load/,
+        {},
+        { timeout: HEAVY_LIST_WAIT_MS },
+      )
+    ).closest('[role="alert"]') as HTMLElement;
+    expect(listRows("Linked organizations")).toHaveLength(200);
+    await click(
+      within(continuationNotice).getByRole("button", { name: "Try again" }),
+    );
+    await waitFor(
+      () => expect(listRows("Linked organizations")).toHaveLength(202),
+      { timeout: HEAVY_LIST_WAIT_MS },
+    );
+
+    const rows = listRows("Linked organizations").slice(-2);
+    expect(pageTokens(api, "ListLinkedOrganizations")).toHaveLength(4);
+    for (const [index, id] of ["org-1", "org-2"].entries()) {
+      const row = rows[index]!;
+      expect(within(row).getByText("Acme sandboxes")).toBeTruthy();
+      expect(within(row).getByText(id)).toBeTruthy();
+      const link = within(row).getByRole("link", {
+        name: `Open in OwnSand ${id}`,
+      });
+      expect(link.getAttribute("href")).toContain(
+        `/orgs/${id}/ownsand/settings`,
+      );
     }
   });
 
