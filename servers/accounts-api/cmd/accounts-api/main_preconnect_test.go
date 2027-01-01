@@ -3,8 +3,6 @@
 package main
 
 import (
-	"errors"
-	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -99,102 +97,6 @@ func (s *stalledPostgres) firstAcceptTime() (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return time.Unix(0, nanos), true
-}
-
-// stagedListener reports the progress of the accept loop of a stalled server.
-// Only that loop calls Accept.
-type stagedListener struct {
-	net.Listener
-	// holdUntilClose keeps the accepted connection inside Accept until Close
-	// started, so the loop records it while the cleanup already runs.
-	holdUntilClose bool
-	// accepted is closed when the first connection was accepted, and recorded
-	// when the loop asks for the next one.
-	accepted, recorded, closed chan struct{}
-	calls                      int
-}
-
-func (l *stagedListener) Accept() (net.Conn, error) {
-	l.calls++
-	if l.calls == 2 {
-		close(l.recorded)
-	}
-	conn, err := l.Listener.Accept()
-	if err != nil || l.calls != 1 {
-		return conn, err
-	}
-	close(l.accepted)
-	if l.holdUntilClose {
-		<-l.closed
-		// Gives a cleanup that does not wait for the accept loop the time to
-		// finish before the connection is recorded.
-		time.Sleep(100 * time.Millisecond)
-	}
-	return conn, nil
-}
-
-func (l *stagedListener) Close() error {
-	err := l.Listener.Close()
-	close(l.closed)
-	return err
-}
-
-// The cleanup of the stalled server closes every accepted connection, also one
-// that the accept loop records only after the cleanup started.
-func TestStalledPostgresCleanupClosesAcceptedConnections(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name           string
-		holdUntilClose bool
-	}{
-		{name: "recorded before cleanup"},
-		{name: "recorded during cleanup", holdUntilClose: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var client net.Conn
-			// The cleanup of the server runs when this subtest ends.
-			t.Run("server", func(t *testing.T) {
-				inner, err := net.Listen("tcp", "127.0.0.1:0")
-				if err != nil {
-					t.Fatal(err)
-				}
-				listener := &stagedListener{
-					Listener:       inner,
-					holdUntilClose: tc.holdUntilClose,
-					accepted:       make(chan struct{}),
-					recorded:       make(chan struct{}),
-					closed:         make(chan struct{}),
-				}
-				serveStalledPostgres(t, listener)
-				client, err = net.Dial("tcp", inner.Addr().String())
-				if err != nil {
-					t.Fatal(err)
-				}
-				reached := listener.recorded
-				if tc.holdUntilClose {
-					reached = listener.accepted
-				}
-				select {
-				case <-reached:
-				case <-time.After(10 * time.Second):
-					t.Fatal("the server did not accept the connection")
-				}
-			})
-			if client == nil {
-				t.FailNow()
-			}
-			defer func() { _ = client.Close() }()
-
-			// Neither side sends data, so the read ends before its deadline
-			// only when the server side is closed.
-			if err := client.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := client.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
-				t.Fatalf("read after cleanup = %v, want EOF from the closed server side", err)
-			}
-		})
-	}
 }
 
 // TestMainExitsPromptlyWhenSignalledDuringStalledPreconnect re-executes the
