@@ -108,5 +108,7 @@
   "resolveAgentShape": "エージェントの結果には sessionId と text のみを含める必要があります。",
   "resolveAgentSessionId": "エージェントの結果には空の sessionId が必要です。",
   "resolveAgentText": "エージェントの結果には空でない text が必要です。",
+  "resolveNewAttempt": "新しい試行があります。この結果を送信する前に試行 {attempt} を確認してください。",
+  "resolveReviewAttempt": "試行 {attempt} を確認しました",
   "close": "閉じる"
 }

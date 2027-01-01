@@ -108,5 +108,7 @@
   "resolveAgentShape": "An agent result must contain only sessionId and text.",
   "resolveAgentSessionId": "An agent result requires an empty sessionId.",
   "resolveAgentText": "An agent result requires nonempty text.",
+  "resolveNewAttempt": "A newer attempt is available. Review Attempt {attempt} before submitting this result for it.",
+  "resolveReviewAttempt": "I reviewed Attempt {attempt}",
   "close": "Close"
 }

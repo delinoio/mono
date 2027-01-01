@@ -285,6 +285,8 @@
   "chat.composer.sendAndResume": "Envoyer et reprendre",
   "chat.composer.send": "Envoyer",
   "chat.composer.accepted": "Message accepté",
+  "chat.composer.failedMessage": "Message non envoyé",
+  "chat.composer.retryFailed": "Réessayer l’envoi du message",
   "chat.ended.error": "Saisissez le premier message de la nouvelle session.",
   "chat.ended.label": "Session terminée",
   "chat.ended.title": "La session est terminée",

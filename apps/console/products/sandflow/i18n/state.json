@@ -109,6 +109,8 @@
     "messages/resolveAgentShape": "7f33c514773832ed11de28ebafca1478701107629b0f043a7511c86485a3a95f",
     "messages/resolveAgentSessionId": "4c28eda994f0502dc4face58d23101f69bc4826d951ce2af66ef48aa2ceb4c83",
     "messages/resolveAgentText": "b7192c3ba78f1266b8b7e0c9be140dad50fb53c468dcb73b330296c8bbac25b4",
+    "messages/resolveNewAttempt": "71e134f632eff9d62ab09e949c2ca3a685ec5368f85f83593d225185995903a5",
+    "messages/resolveReviewAttempt": "00a5dad446dd9be0180e881887839d317d7c7dfc9044bcad03c80d9b572f61b2",
     "messages/close": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed"
   },
   "ja": {
@@ -221,6 +223,8 @@
     "messages/resolveAgentShape": "7f33c514773832ed11de28ebafca1478701107629b0f043a7511c86485a3a95f",
     "messages/resolveAgentSessionId": "4c28eda994f0502dc4face58d23101f69bc4826d951ce2af66ef48aa2ceb4c83",
     "messages/resolveAgentText": "b7192c3ba78f1266b8b7e0c9be140dad50fb53c468dcb73b330296c8bbac25b4",
+    "messages/resolveNewAttempt": "71e134f632eff9d62ab09e949c2ca3a685ec5368f85f83593d225185995903a5",
+    "messages/resolveReviewAttempt": "00a5dad446dd9be0180e881887839d317d7c7dfc9044bcad03c80d9b572f61b2",
     "messages/close": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed"
   },
   "zh-Hans": {
@@ -333,6 +337,8 @@
     "messages/resolveAgentShape": "7f33c514773832ed11de28ebafca1478701107629b0f043a7511c86485a3a95f",
     "messages/resolveAgentSessionId": "4c28eda994f0502dc4face58d23101f69bc4826d951ce2af66ef48aa2ceb4c83",
     "messages/resolveAgentText": "b7192c3ba78f1266b8b7e0c9be140dad50fb53c468dcb73b330296c8bbac25b4",
+    "messages/resolveNewAttempt": "71e134f632eff9d62ab09e949c2ca3a685ec5368f85f83593d225185995903a5",
+    "messages/resolveReviewAttempt": "00a5dad446dd9be0180e881887839d317d7c7dfc9044bcad03c80d9b572f61b2",
     "messages/close": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed"
   },
   "es": {
@@ -445,6 +451,8 @@
     "messages/resolveAgentShape": "7f33c514773832ed11de28ebafca1478701107629b0f043a7511c86485a3a95f",
     "messages/resolveAgentSessionId": "4c28eda994f0502dc4face58d23101f69bc4826d951ce2af66ef48aa2ceb4c83",
     "messages/resolveAgentText": "b7192c3ba78f1266b8b7e0c9be140dad50fb53c468dcb73b330296c8bbac25b4",
+    "messages/resolveNewAttempt": "71e134f632eff9d62ab09e949c2ca3a685ec5368f85f83593d225185995903a5",
+    "messages/resolveReviewAttempt": "00a5dad446dd9be0180e881887839d317d7c7dfc9044bcad03c80d9b572f61b2",
     "messages/close": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed"
   },
   "fr": {
@@ -557,6 +565,8 @@
     "messages/resolveAgentShape": "7f33c514773832ed11de28ebafca1478701107629b0f043a7511c86485a3a95f",
     "messages/resolveAgentSessionId": "4c28eda994f0502dc4face58d23101f69bc4826d951ce2af66ef48aa2ceb4c83",
     "messages/resolveAgentText": "b7192c3ba78f1266b8b7e0c9be140dad50fb53c468dcb73b330296c8bbac25b4",
+    "messages/resolveNewAttempt": "71e134f632eff9d62ab09e949c2ca3a685ec5368f85f83593d225185995903a5",
+    "messages/resolveReviewAttempt": "00a5dad446dd9be0180e881887839d317d7c7dfc9044bcad03c80d9b572f61b2",
     "messages/close": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed"
   },
   "de": {
@@ -669,6 +679,8 @@
     "messages/resolveAgentShape": "7f33c514773832ed11de28ebafca1478701107629b0f043a7511c86485a3a95f",
     "messages/resolveAgentSessionId": "4c28eda994f0502dc4face58d23101f69bc4826d951ce2af66ef48aa2ceb4c83",
     "messages/resolveAgentText": "b7192c3ba78f1266b8b7e0c9be140dad50fb53c468dcb73b330296c8bbac25b4",
+    "messages/resolveNewAttempt": "71e134f632eff9d62ab09e949c2ca3a685ec5368f85f83593d225185995903a5",
+    "messages/resolveReviewAttempt": "00a5dad446dd9be0180e881887839d317d7c7dfc9044bcad03c80d9b572f61b2",
     "messages/close": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed"
   },
   "pt-BR": {
@@ -781,6 +793,8 @@
     "messages/resolveAgentShape": "7f33c514773832ed11de28ebafca1478701107629b0f043a7511c86485a3a95f",
     "messages/resolveAgentSessionId": "4c28eda994f0502dc4face58d23101f69bc4826d951ce2af66ef48aa2ceb4c83",
     "messages/resolveAgentText": "b7192c3ba78f1266b8b7e0c9be140dad50fb53c468dcb73b330296c8bbac25b4",
+    "messages/resolveNewAttempt": "71e134f632eff9d62ab09e949c2ca3a685ec5368f85f83593d225185995903a5",
+    "messages/resolveReviewAttempt": "00a5dad446dd9be0180e881887839d317d7c7dfc9044bcad03c80d9b572f61b2",
     "messages/close": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed"
   }
 }

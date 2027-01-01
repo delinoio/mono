@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { SnapshotState } from "@delino/ownsand-protos/v1/common_pb";
-import { type ListSnapshotsResponse } from "@delino/ownsand-protos/v1/snapshot_pb";
-import { type InfiniteData, QueryClient } from "@tanstack/react-query";
+import {
+  type ListSnapshotsResponse,
+  ListSnapshotsResponseSchema,
+} from "@delino/ownsand-protos/v1/snapshot_pb";
+import {
+  focusManager,
+  type InfiniteData,
+  QueryClient,
+} from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -12,6 +20,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { POLL_INTERVAL_MS } from "./api.ts";
 import { shortIdText } from "./components/ui.tsx";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
 import { snapshotListOptions } from "./snapshot-lists.ts";
@@ -33,6 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  focusManager.setFocused(undefined);
 });
 
 /** Records each request message per method name on top of the mock API. */
@@ -103,10 +113,10 @@ function createButton(dialog: HTMLElement) {
   });
 }
 
-function testQueryClient() {
+function testQueryClient(staleTime: number = Number.POSITIVE_INFINITY) {
   return new QueryClient({
     defaultOptions: {
-      queries: { retry: false, staleTime: Infinity },
+      queries: { retry: false, staleTime },
       mutations: { retry: false },
     },
   });
@@ -348,6 +358,96 @@ describe("template creation submit guard", () => {
       expect(requests.CreateTemplate).toHaveLength(1);
     },
     TEST_SETUP_MS + 10_000,
+  );
+
+  test(
+    "refreshes the snapshot inventory after not_found and blocks resubmission with the draft kept",
+    async () => {
+      const mock = createMockTransport({ templateFixtures: [] });
+      const requests: Record<string, unknown[]> = {};
+      let sourceRemoved = false;
+      const transport: Transport = {
+        ...mock,
+        async unary(method, signal, timeout, header, input, contextValues) {
+          (requests[method.name] ??= []).push(input);
+          if (method.name === "CreateTemplate") {
+            throw new ConnectError("snapshot not found", Code.NotFound);
+          }
+          const response = await mock.unary(
+            method,
+            signal,
+            timeout,
+            header,
+            input,
+            contextValues,
+          );
+          if (sourceRemoved && method.name === "ListSnapshots") {
+            const message = create(ListSnapshotsResponseSchema, {
+              snapshots: [],
+              nextPageToken: "",
+            }) as unknown as typeof response.message;
+            return { ...response, message };
+          }
+          return response;
+        },
+      };
+      // A zero stale time makes the next window-focus read the list again.
+      const dialog = await openTemplateDialog(transport, testQueryClient(0));
+      const name = within(dialog).getByRole<HTMLInputElement>("textbox", {
+        name: "Template name",
+      });
+      const listReads = () => requests.ListSnapshots?.length ?? 0;
+      expect(listReads()).toBe(1);
+
+      sourceRemoved = true;
+      await act(async () => {
+        fireEvent.click(createButton(dialog));
+      });
+      await waitFor(() => expect(listReads()).toBe(2), WAIT);
+      expect(
+        await within(dialog).findByText(UNAVAILABLE, {}, WAIT),
+      ).toBeTruthy();
+      expect(
+        within(dialog).queryByText(
+          "This item was not found, or you no longer have access to it.",
+        ),
+      ).toBeNull();
+      expect(requests.CreateTemplate).toHaveLength(1);
+      expect(createButton(dialog).disabled).toBe(true);
+      expect(name.value).toBe("  Base image  ");
+      expect(
+        screen.queryByRole("button", {
+          name: `Make template from snapshot ${shortIdText(MOCK_IDS.snapshot)}`,
+          hidden: true,
+        }),
+      ).toBeNull();
+
+      // No poll or repeated Enter sends another request.
+      await settle(POLL_INTERVAL_MS + 100);
+      await act(async () => {
+        fireEvent.submit(name.closest("form")!);
+      });
+      await settle(100);
+      expect(requests.CreateTemplate).toHaveLength(1);
+      expect(listReads()).toBe(2);
+
+      // A stale window-focus refresh reads the inventory again and keeps the
+      // source unavailable and the draft.
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await waitFor(() => expect(listReads()).toBe(3), WAIT);
+      await settle(100);
+      expect(within(dialog).getByText(UNAVAILABLE)).toBeTruthy();
+      expect(name.value).toBe("  Base image  ");
+      await act(async () => {
+        fireEvent.submit(name.closest("form")!);
+      });
+      await settle(100);
+      expect(requests.CreateTemplate).toHaveLength(1);
+    },
+    TEST_SETUP_MS + 20_000,
   );
 
   test(

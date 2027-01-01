@@ -228,9 +228,13 @@ test("v1 previews send Task and MaxTokens from the inline and row forms", async 
       return Response.json({
         requestId: `${action}-${submitted.length}`,
         resultJson: JSON.stringify({
-          Decision: input.Task === "quick" ? "short-rule" : "default-route",
           Selected: 0,
-          Routes: [{ Provider: "p", Model: "small" }],
+          Routes: [
+            {
+              Provider: "p",
+              Model: input.Task === "quick" ? "small" : "large",
+            },
+          ],
         }),
       });
     }
@@ -260,7 +264,7 @@ test("v1 previews send Task and MaxTokens from the inline and row forms", async 
       MaxTokens: 256,
     },
   });
-  expect((await screen.findAllByText(/short-rule/)).length).toBeGreaterThan(0);
+  expect((await screen.findAllByText("p / small")).length).toBeGreaterThan(0);
 
   fireEvent.click(screen.getByRole("button", { name: "Estimate cost" }));
   expect(await screen.findByText("Request ID estimate-2")).toBeTruthy();
@@ -285,9 +289,7 @@ test("v1 previews send Task and MaxTokens from the inline and row forms", async 
     action: "simulate",
     input: { Key: "vk_1", Model: "coding", Text: "quick" },
   });
-  expect((await screen.findAllByText(/default-route/)).length).toBeGreaterThan(
-    0,
-  );
+  expect((await screen.findAllByText("p / large")).length).toBeGreaterThan(0);
 
   enter("Output token cap", "1.5");
   run();

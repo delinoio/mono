@@ -40,6 +40,7 @@ import {
   DeviceService,
   GetAgentVersionPolicyResponseSchema,
   type GetDeviceResponse,
+  type ListDevicesResponse,
   type UpdateAgentVersionPolicyRequest,
 } from "@delino/ownsand-protos/v1/device_pb";
 import type {
@@ -78,6 +79,10 @@ import {
   LONG_KEY_PREFIX,
 } from "./api-key-collision-fixture.ts";
 import { revokeCollisionTransport } from "../src/mock/revoke-collision-fixture.ts";
+import {
+  DEVICE_METER_FIXTURE,
+  withEmptyVcpuMeter,
+} from "./device-meter-fixture.ts";
 import { organizationUuidTransport } from "./organization-uuid-fixture.ts";
 import {
   LAST_KNOWN_STATE_SWITCH_FIXTURE,
@@ -629,6 +634,9 @@ export function createMockTransport(): Transport {
   const pageCollidingSnapshots =
     pageSources &&
     sessionStorage.getItem(snapshotSourceContinuation) === "hold";
+  const sourcePickerTemplatesKey = "ownsand-e2e-source-picker-templates";
+  const pageSourcePickerTemplates =
+    pageSources && sessionStorage.getItem(sourcePickerTemplatesKey) !== null;
   const templateSourceStateKey = "ownsand-e2e-template-source-state";
   const refreshTemplateSource =
     sessionStorage.getItem(templateSourceStateKey) !== null;
@@ -727,16 +735,18 @@ export function createMockTransport(): Transport {
       extraMembers: Number(
         sessionStorage.getItem("ownsand-e2e-extra-members") ?? 0,
       ),
-      extraSnapshots:
-        pageSources && !pageCollidingSnapshots
+      extraSnapshots: pageSourcePickerTemplates
+        ? 1
+        : pageSources && !pageCollidingSnapshots
           ? 200
           : 2 * Number(methodName === "ListSnapshots"),
       extraSnapshotIds:
         snapshotCollision || pageCollidingSnapshots
           ? [FIRST_COLLIDING_SNAPSHOT_ID, SECOND_COLLIDING_SNAPSHOT_ID]
           : undefined,
-      extraTemplates:
-        pageSources && !pageCollidingSnapshots && !refreshTemplateSource
+      extraTemplates: pageSourcePickerTemplates
+        ? 399
+        : pageSources && !pageCollidingSnapshots && !refreshTemplateSource
           ? 200
           : 0,
       templateFixtures: templateCollision
@@ -864,6 +874,42 @@ export function createMockTransport(): Transport {
   return {
     ...base,
     async unary(method, signal, timeout, header, input, contextValues) {
+      if (
+        sessionStorage.getItem(DEVICE_METER_FIXTURE) === "empty-vcpu" &&
+        (method.name === "GetDevice" || method.name === "ListDevices")
+      ) {
+        const response = await base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+        if (method.name === "GetDevice") {
+          const { device } = response.message as GetDeviceResponse;
+          if (device?.deviceId !== MOCK_IDS.buildBox) return response;
+          return {
+            ...response,
+            message: {
+              ...response.message,
+              device: withEmptyVcpuMeter(device),
+            },
+          } as typeof response;
+        }
+        const { devices } = response.message as ListDevicesResponse;
+        return {
+          ...response,
+          message: {
+            ...response.message,
+            devices: devices.map((device) =>
+              device.deviceId === MOCK_IDS.buildBox
+                ? withEmptyVcpuMeter(device)
+                : device,
+            ),
+          },
+        } as typeof response;
+      }
       if (snapshotExportRefresh && method.name === "ExportSnapshot") {
         const response = await base.unary(
           method,
@@ -1907,6 +1953,16 @@ export function createMockTransport(): Transport {
         ) {
           await holdRequest(snapshotSourceContinuation);
           sessionStorage.setItem(snapshotSourceContinuation, "released");
+        }
+        if (
+          pageSourcePickerTemplates &&
+          method.name === "ListTemplates" &&
+          pageToken !== "" &&
+          !signal?.aborted &&
+          sessionStorage.getItem(sourcePickerTemplatesKey) === "hold"
+        ) {
+          await holdRequest(sourcePickerTemplatesKey);
+          sessionStorage.setItem(sourcePickerTemplatesKey, "released");
         }
         if (sourceState !== null) {
           const page = response.message as unknown as ListSnapshotsResponse;
