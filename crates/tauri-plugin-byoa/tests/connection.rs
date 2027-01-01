@@ -30,12 +30,13 @@ fn main() {
         return;
     }
     passes_lines_in_order_and_closes();
+    stops_passing_lines_after_close();
     reports_an_unexpected_exit();
     separates_owners();
     does_not_start_for_an_ended_webview();
     reports_a_missing_command();
     forwards_the_log_past_invalid_utf8();
-    println!("test result: ok. 6 passed");
+    println!("test result: ok. 7 passed");
 }
 
 fn fake_byoa(arguments: &[String]) -> ! {
@@ -44,6 +45,7 @@ fn fake_byoa(arguments: &[String]) -> ! {
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
         if line == "exit" {
+            writeln!(stdout, "last").unwrap();
             process::exit(3);
         }
         if line == "log" {
@@ -53,6 +55,8 @@ fn fake_byoa(arguments: &[String]) -> ! {
         }
         writeln!(stdout, "{line}").unwrap();
     }
+    // After its stdin closes, byoa can write more output before it ends.
+    writeln!(stdout, "after close").unwrap();
     process::exit(0);
 }
 
@@ -113,10 +117,29 @@ fn passes_lines_in_order_and_closes() {
     );
 }
 
+fn stops_passing_lines_after_close() {
+    type Close = fn(&Connections, u32);
+    let closers: [Close; 4] = [
+        |connections, id| connections.close("main", id),
+        |connections, _| connections.close_webview("main"),
+        |connections, _| connections.close_window("window"),
+        |connections, _| connections.close_all(),
+    ];
+    for close in closers {
+        let connections = Connections::default();
+        let (id, events) = connect(&connections, "main");
+        connections.send("main", id, "one".into()).unwrap();
+        assert_eq!(next(&events), line("one"));
+        close(&connections, id);
+        assert_eq!(next(&events), closed(CloseReason::Closed));
+    }
+}
+
 fn reports_an_unexpected_exit() {
     let connections = Connections::default();
     let (id, events) = connect(&connections, "main");
     connections.send("main", id, "exit".into()).unwrap();
+    assert_eq!(next(&events), line("last"));
     assert_eq!(next(&events), closed(CloseReason::UnexpectedExit));
     assert_eq!(
         connections.send("main", id, "late".into()),

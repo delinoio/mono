@@ -277,8 +277,9 @@ fn read_log(mut stderr: impl BufRead, mut log: impl FnMut(&str)) {
     }
 }
 
-/// Passes the lines until the process ends, and returns its exit code. A
-/// process that does not end after its connection closed is killed.
+/// Passes the lines until the process ends, and returns its exit code. After
+/// the connection closes, lines are read but not passed. A process that does
+/// not end after its connection closed is killed.
 fn supervise(
     child: &mut Child,
     closing: &AtomicBool,
@@ -291,8 +292,8 @@ fn supervise(
     let code = loop {
         match lines.recv_timeout(POLL_INTERVAL) {
             Ok(line) => {
-                pass(line);
                 if !closing.load(Ordering::Acquire) {
+                    pass(line);
                     continue;
                 }
             }
@@ -322,7 +323,9 @@ fn supervise(
     };
     let end = Instant::now() + DRAIN_TIMEOUT;
     while let Ok(line) = lines.recv_timeout(end.saturating_duration_since(Instant::now())) {
-        pass(line);
+        if !closing.load(Ordering::Acquire) {
+            pass(line);
+        }
     }
     code
 }
