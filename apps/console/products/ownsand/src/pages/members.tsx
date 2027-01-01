@@ -52,6 +52,7 @@ import {
   FOLLOW_ALL_PAGES_OPTIONS,
   boundaryOf,
   cancelUncachedList,
+  markContinuationRejections,
   useFollowAllPages,
 } from "../pagination.ts";
 import { uniqueRows } from "../../../../src/shared/pagination.ts";
@@ -377,8 +378,8 @@ function Invitations() {
   const queryClient = useQueryClient();
   const transport = useTransport();
   const refresh = () => invalidateServices(queryClient, MemberService);
-  const listOptions = (listOrganizationId: string) =>
-    createInfiniteQueryOptions(
+  const listOptions = (listOrganizationId: string) => {
+    const options = createInfiniteQueryOptions(
       MemberService.method.listInvitations,
       { organizationId: listOrganizationId, pageSize: 200, pageToken: "" },
       {
@@ -386,6 +387,14 @@ function Invitations() {
         ...FOLLOW_ALL_PAGES_OPTIONS,
       },
     );
+    return {
+      ...options,
+      queryFn: markContinuationRejections(
+        options.queryFn,
+        options.initialPageParam,
+      ),
+    };
+  };
   const options = listOptions(organizationId);
   const list = useInfiniteQuery({
     ...options,

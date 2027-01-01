@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   createConnectQueryKey,
-  useInfiniteQuery,
+  createInfiniteQueryOptions,
   useTransport,
 } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import type { Member } from "@delino/ownsand-protos/v1/member_pb";
 import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import { useMemo } from "react";
@@ -12,6 +12,7 @@ import { type BoundaryQuery, isTerminalError } from "./components/ui.tsx";
 import {
   type FollowedPages,
   FOLLOW_ALL_PAGES_OPTIONS,
+  markContinuationRejections,
   useFollowAllPages,
 } from "./pagination.ts";
 import { uniqueRows } from "../../../src/shared/pagination.ts";
@@ -49,9 +50,17 @@ export function useMembers(organizationId: string): MembersResult {
   const transport = useTransport();
   const input = { organizationId, pageSize: 200, pageToken: "" };
   const schema = MemberService.method.listMembers;
-  const query = useInfiniteQuery(schema, input, {
+  const options = createInfiniteQueryOptions(schema, input, {
     ...FOLLOW_ALL_PAGES_OPTIONS,
     transport,
+  });
+  const query = useInfiniteQuery({
+    ...options,
+    ...FOLLOW_ALL_PAGES_OPTIONS,
+    queryFn: markContinuationRejections(
+      options.queryFn,
+      options.initialPageParam,
+    ),
   });
   const pages = useFollowAllPages(query);
   const { data } = query;
