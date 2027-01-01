@@ -54,7 +54,7 @@ func TestHyperVMemoryStatePause(t *testing.T) {
 		t.Fatal(err)
 	}
 	network := ownsandv1.NetworkMode_NETWORK_MODE_NONE
-	if os.Getenv(envOutbound) != "" {
+	if outboundEnabled() {
 		network = ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND
 	}
 	spec := vmruntime.Spec{SandboxID: id, Dir: filepath.Join(vmsDir, id), GuestOS: ownsandv1.GuestOs_GUEST_OS_LINUX,

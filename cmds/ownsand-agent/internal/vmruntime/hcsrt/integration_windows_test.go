@@ -67,6 +67,13 @@ const (
 	envStateDir         = "OWNSAND_HV_TEST_STATE_DIR"
 )
 
+// outboundEnabled reports whether the OUTBOUND network policy checks are
+// opted in. Only the exact value 1 enables them, so an unset variable, 0 and
+// any other value skip them.
+func outboundEnabled() bool {
+	return os.Getenv(envOutbound) == "1"
+}
+
 const orgID = "0192f4b6-7c3a-7def-8abc-0123456789ab"
 
 var retainedStateMu sync.Mutex
@@ -315,6 +322,35 @@ func TestHyperVLinuxBaseDiskSizing(t *testing.T) {
 	testHyperVIntegration(t, envDiskSizingRootfs, true)
 }
 
+func TestHyperVOutboundGate(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		value  string
+		unset  bool
+		expect bool
+	}{
+		{name: "unset", unset: true},
+		{name: "empty", value: ""},
+		{name: "zero", value: "0"},
+		{name: "false", value: "false"},
+		{name: "whitespace", value: " "},
+		{name: "padded one", value: " 1 "},
+		{name: "one", value: "1", expect: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(envOutbound, tc.value)
+			if tc.unset {
+				if err := os.Unsetenv(envOutbound); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := outboundEnabled(); got != tc.expect {
+				t.Fatalf("outboundEnabled() with %s=%q (unset=%t) = %t, want %t", envOutbound, tc.value, tc.unset, got, tc.expect)
+			}
+		})
+	}
+}
+
 func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 	kernel, rootfs := os.Getenv(envKernel), os.Getenv(rootfsEnv)
 	if kernel == "" || rootfs == "" {
@@ -460,7 +496,7 @@ func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 	}
 	ids := []string{sb.GetSandboxId(), cold.GetSandboxId()}
 
-	if os.Getenv(envOutbound) != "" {
+	if outboundEnabled() {
 		// A host HTTP server on every interface: a probe that reaches it
 		// prints REACHED, so BLOCKED shows the policy, not a closed port.
 		ln, err := net.Listen("tcp4", "0.0.0.0:0")
