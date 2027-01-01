@@ -261,7 +261,12 @@ func parseUsage(data object, backgroundResponse bool) (Usage, bool) {
 		// minutes, so a write without a reported one has it. An OpenAI-style
 		// summary has prompt_tokens and keeps writes without a lifetime.
 		if data["prompt_tokens"] == nil {
-			u.CacheWrite1h = min(count(data.nested("cache_creation"), "ephemeral_1h_input_tokens"), created)
+			creation := data.nested("cache_creation")
+			// Read both lifetime counts so that an invalid count rejects the
+			// summary. A write without the 1-hour lifetime is a 5-minute write,
+			// whether it reports that lifetime or omits it.
+			count(creation, "ephemeral_5m_input_tokens")
+			u.CacheWrite1h = min(count(creation, "ephemeral_1h_input_tokens"), created)
 			u.CacheWrite5m = created - u.CacheWrite1h
 		}
 	}

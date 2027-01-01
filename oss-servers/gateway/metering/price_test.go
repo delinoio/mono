@@ -57,7 +57,7 @@ func TestNativeUsage(t *testing.T) {
 			t.Errorf("%s got %+v %t", body, u, ok)
 		}
 	}
-	for _, bad := range []string{`{}`, `{"usage":{"input_tokens":null}}`, `{"usage":{"cost":"no"}}`, `{"usage":{"prompt_tokens":-1}}`, `{"usage":{"input_tokens":1,"input_tokens_details":{"cached_tokens":2}}}`, `data: {"type":"message_start","message":{"usage":{"input_tokens":25,"output_tokens":1}}}`, `{"type":"message_delta","usage":{"output_tokens":1}}`, `{"usage":{"input_tokens":1,"cache_creation_input_tokens":3,"cache_creation":{"ephemeral_1h_input_tokens":-1}}}`, `{"usage":{"input_tokens":9223372036854775807,"cache_read_input_tokens":2}}`,
+	for _, bad := range []string{`{}`, `{"usage":{"input_tokens":null}}`, `{"usage":{"cost":"no"}}`, `{"usage":{"prompt_tokens":-1}}`, `{"usage":{"input_tokens":1,"input_tokens_details":{"cached_tokens":2}}}`, `data: {"type":"message_start","message":{"usage":{"input_tokens":25,"output_tokens":1}}}`, `{"type":"message_delta","usage":{"output_tokens":1}}`, `{"usage":{"input_tokens":1,"cache_creation_input_tokens":3,"cache_creation":{"ephemeral_1h_input_tokens":-1}}}`, `{"usage":{"input_tokens":1,"cache_creation_input_tokens":3,"cache_creation":{"ephemeral_5m_input_tokens":-1}}}`, `{"usage":{"input_tokens":9223372036854775807,"cache_read_input_tokens":2}}`,
 		`{"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"toolUsePromptTokenCount":100,"totalTokenCount":125}}`,
 		`{"usageMetadata":{"promptTokenCount":10,"totalTokenCount":30}}`,
 		`{"usageMetadata":{"promptTokenCount":10,"totalTokenCount":null}}`} {
