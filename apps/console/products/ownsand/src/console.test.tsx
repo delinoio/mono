@@ -1454,7 +1454,7 @@ describe("confirmation dialog requests", () => {
     await settle(60);
   }
 
-  test("two clicks before the request settles send it once and the button is disabled", async () => {
+  test("two clicks before the request settles send it once and the button shows unavailable", async () => {
     const { transport, calls } = gatedRevokeTransport();
     await renderKeys(transport);
     const dialog = await openRevokeOf("ci-runner");
@@ -1462,7 +1462,10 @@ describe("confirmation dialog requests", () => {
     await press(button);
     await press(button);
     expect(calls.length).toBe(1);
-    expect(button.disabled).toBe(true);
+    // The pending button keeps keyboard focus through aria-disabled instead
+    // of a native disabled attribute.
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
     await settleCall(calls[0]);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(calls.length).toBe(1);
