@@ -36,7 +36,7 @@
   "nav.briefing": "브리핑",
   "nav.computer": "내 컴퓨터",
   "nav.settings": "설정",
-  "chat.welcome": "무엇을 도와드리겠습니까?",
+  "chat.welcome": "어떤 도움이 필요하십니까?",
   "chat.hint": "파일을 끌어다 놓거나 링크를 붙여넣거나 무엇을 지켜봐야 할지 알려주세요.",
   "chat.prompt": "Lino에게 질문하거나 기억 저장하기",
   "chat.send": "보내기",
