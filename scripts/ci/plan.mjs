@@ -969,11 +969,44 @@ export function isSandflowWorkerTestInput(path) {
   );
 }
 
-// The DeliDev app builds. They compile the complete app for every target, so
-// only paths that change the bundles select them: the app itself, the `byoa`
-// command and plugin that it contains, the Rust workspace files and the
-// workflow. A frontend dependency change is covered by the frontend build of
-// the workspace job.
+// Tauri builds each app's frontend through its beforeBuildCommand. The
+// frontend bundler follows source exports in these workspace dependencies.
+// plan-checks.test.mjs cross-checks the package lists against the manifests.
+export const delidevFrontendPackages = [
+  "packages/byoa-react/",
+  "packages/byoa-tauri/",
+  "packages/delino-i18n/",
+  "packages/delino-ui/",
+  "protos/delino/accounts/",
+  "protos/delino/byoa/",
+  "protos/delino/ownsand/",
+  "protos/delino/sandcrew/",
+  "protos/delino/sandflow/",
+  "protos/delino/sandrun/",
+];
+
+export const linoFrontendPackages = [
+  "packages/delino-i18n/",
+  "packages/delino-ui/",
+  "protos/delino/lino/",
+  "protos/delino/ownsand/",
+  "protos/delino/sandcrew/",
+  "protos/delino/sandrun/",
+];
+
+function isNativeBuildSource(path) {
+  return !path.endsWith(".md") && !isTestPath(path);
+}
+
+function isNativeFrontendInput(path, packages) {
+  return (
+    /\.(?:[cm]?[jt]sx?|css)$/.test(path) &&
+    packages.some((prefix) => path.startsWith(prefix))
+  );
+}
+
+// The DeliDev app builds compile the complete app and bundle the Go sidecar,
+// plugin and licenses for their supported targets.
 const delidevBuildInputs = new Set([
   ".github/workflows/ci-delidev.yml",
   "Cargo.lock",
@@ -981,7 +1014,9 @@ const delidevBuildInputs = new Set([
   "go.mod",
   "go.sum",
   "rust-toolchain",
-  // The script that stages the bundles, with the module that it imports.
+  // The staging script copies these files into the bundle artifacts.
+  "LICENSE-APACHE",
+  "NOTICE",
   "scripts/ci/delidev-release.mjs",
   "scripts/ci/workspace-node.mjs",
 ]);
@@ -993,12 +1028,11 @@ export function isDelidevBuildInput(path) {
     // The Go packages and the generated protocol of the `byoa` command.
     (/^(?:go\/byoa|internal|protos\/delino\/byoa\/v1)\/.+\.go$/.test(path) &&
       !path.endsWith("_test.go")) ||
-    // Markdown documents and tests do not change the bundles.
-    (/^(?:apps\/delidev|cmds\/byoa|crates\/(?:native-session|tauri-plugin-byoa))\//.test(
-      path,
-    ) &&
-      !/\.md$/.test(path) &&
-      !isTestPath(path))
+    (isNativeBuildSource(path) &&
+      (/^(?:apps\/delidev|cmds\/byoa|crates\/(?:native-session|tauri-plugin-byoa))\//.test(
+        path,
+      ) ||
+        isNativeFrontendInput(path, delidevFrontendPackages)))
   );
 }
 
@@ -1020,11 +1054,11 @@ export function isLinoBuildInput(path) {
   return (
     linoBuildInputs.has(path) ||
     isPnpmJobInput(path) ||
-    (/^(?:apps\/lino|apps\/delidev\/license-texts|crates\/native-session)\//.test(
-      path,
-    ) &&
-      !/\.md$/.test(path) &&
-      !isTestPath(path))
+    (isNativeBuildSource(path) &&
+      (/^(?:apps\/lino|apps\/delidev\/license-texts|crates\/native-session)\//.test(
+        path,
+      ) ||
+        isNativeFrontendInput(path, linoFrontendPackages)))
   );
 }
 

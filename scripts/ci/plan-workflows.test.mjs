@@ -109,6 +109,27 @@ test("frozen installs read the shared Node and workspace inputs", async (t) => {
   }
 });
 
+test("native bundles select the workspace sources they build", async (t) => {
+  for (const [path, delidev, lino] of [
+    ["packages/delino-ui/src/button.tsx", true, true],
+    ["packages/byoa-tauri/src/index.ts", true, false],
+    ["protos/delino/lino/v1/lino_pb.ts", false, true],
+    ["protos/delino/lino/v1/lino.proto", false, false],
+    ["packages/delino-ui/src/button.test.tsx", false, false],
+    ["packages/ownsand-sdk/src/client.ts", false, false],
+    ["NOTICE", true, true],
+    ["LICENSE-APACHE", true, true],
+  ]) {
+    await t.test(path, (t) => {
+      const f = fixture(t);
+      f.write(path);
+      const selected = plan(f.cwd, f.base, f.commit());
+      assert.equal(selected.delidev, delidev);
+      assert.equal(selected.lino, lino);
+    });
+  }
+});
+
 test("CI workflow changes select only their own suites and wiring tests", (t) => {
   const f = fixture(t);
   let base = f.base;

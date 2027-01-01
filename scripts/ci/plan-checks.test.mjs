@@ -18,6 +18,7 @@ import {
 import {
   isRustInput,
   MAIN_REF,
+  delidevFrontendPackages,
   e2eWorkspacePackages,
   isE2eApiInput,
   e2eExcludedApps,
@@ -26,6 +27,7 @@ import {
   isE2eInput,
   isGoInput,
   isWorkspaceInput,
+  linoFrontendPackages,
   main,
   plan,
   planChecksGoPackages,
@@ -684,6 +686,38 @@ function assertE2eWorkspacePackages(packages, plannerPackages) {
   }
   assert.deepEqual([...plannerPackages].sort(), [...expected].sort());
 }
+
+test("each native build covers its transitive workspace frontend dependencies", () => {
+  const packages = readWorkspacePackages(root);
+  const byDir = new Map(packages.map((pkg) => [pkg.dir, pkg]));
+  for (const [app, inputs] of [
+    ["apps/delidev", delidevFrontendPackages],
+    ["apps/lino", linoFrontendPackages],
+  ]) {
+    const dirs = new Set([app]);
+    for (const dir of dirs) {
+      for (const dependency of workspaceDependencyDirs(
+        packages,
+        dir,
+        byDir.get(dir).manifest,
+        [
+          "dependencies",
+          "devDependencies",
+          "optionalDependencies",
+          "peerDependencies",
+        ],
+      )) {
+        dirs.add(dependency);
+      }
+    }
+    dirs.delete(app);
+    assert.deepEqual(
+      [...inputs].sort(),
+      [...dirs].map((dir) => `${dir}/`).sort(),
+      app,
+    );
+  }
+});
 
 test("the e2e workspace packages equal the workspace dependencies of the apps", () => {
   // The planner lists these paths so it can run without installed dependencies.
