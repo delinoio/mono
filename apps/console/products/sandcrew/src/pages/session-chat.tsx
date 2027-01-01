@@ -68,10 +68,12 @@ import {
 } from "../components/ui.tsx";
 import { useCreationRequestIds } from "../creation-request.ts";
 import {
+  errorCodeLabel,
   formatTime,
   guestOsName,
   labels,
   sessionTitle,
+  timestampMs,
   vendorName,
 } from "../format.ts";
 import { type MessageKey, type Translate, useI18n } from "../i18n.ts";
@@ -291,6 +293,42 @@ function OwnerChat({ session }: { session: Session }) {
     historyLoaded && transcript.modeSnapshotSeen
       ? transcript.currentModeId
       : (session.agent?.currentModeId ?? "");
+  // Follow the transcript end only when the visible notice changes. Using the
+  // notice element itself would rerun the scroll on every render and move
+  // focus navigation away from an in-page link target.
+  const bannerState = [
+    SessionState.PAUSED,
+    SessionState.PAUSING,
+    SessionState.RESUME_QUEUED,
+    SessionState.RESUMING,
+    SessionState.DISCONNECTED,
+    SessionState.QUEUED,
+    SessionState.STARTING,
+  ].includes(session.state)
+    ? session.state
+    : "";
+  const streamError = transcriptState.stream.error;
+  const streamNotice =
+    transcriptState.stream.status === StreamStatus.Reconnecting ||
+    transcriptState.stream.status === StreamStatus.Failed
+      ? transcriptState.stream.status
+      : "";
+  const noticeKey = [
+    bannerState,
+    session.state === SessionState.PAUSED
+      ? `${session.resumeWaitExpired ? "1" : "0"}:${
+          timestampMs(session.scheduledDeletionTime) ?? ""
+        }`
+      : "",
+    streamNotice,
+    streamNotice === StreamStatus.Failed
+      ? `${errorCodeLabel(streamError) ?? ""}:${
+          streamError instanceof Error
+            ? streamError.message
+            : String(streamError ?? "")
+        }`
+      : "",
+  ].join("|");
   const readOnlyPolicy = readOnly ? (
     <p className="chat-policy" role="note">
       {t("chat.modeChanged", {
@@ -396,6 +434,7 @@ function OwnerChat({ session }: { session: Session }) {
         loadError={transcriptState.loadError}
         onRetry={transcriptState.retryLoad}
         policy={readOnlyPolicy}
+        noticeKey={noticeKey}
         notice={
           <>
             <StateBanner
@@ -653,6 +692,7 @@ export function TranscriptView({
   acceptedOption,
   pendingOption,
   notice,
+  noticeKey,
   policy,
   ended,
 }: {
@@ -669,6 +709,11 @@ export function TranscriptView({
    * them far above the viewport.
    */
   notice?: ReactNode;
+  /**
+   * Identity of the notice content. It changes when the notice appears, updates
+   * or clears, without changing on renders that draw the same notice.
+   */
+  noticeKey?: string;
   composerRef?: RefObject<HTMLElement | null>;
   answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
   acceptedOption?: (permissionRequestId: string) => string | undefined;
@@ -732,7 +777,7 @@ export function TranscriptView({
   }, [loaded, followEnd]);
   useLayoutEffect(() => {
     followEnd();
-  }, [followEnd, loaded, transcript, notice]);
+  }, [followEnd, loaded, noticeKey, transcript]);
   return (
     // Keep the notice at the same tree position across the loading, error and
     // loaded branches so a recovery action that mounts while the transcript
