@@ -435,6 +435,13 @@ describe("follow-up acknowledgement", () => {
     await click(await screen.findByRole("button", { name: "Allow once" }));
   }
 
+  async function stopWithQueuedPrompts() {
+    await click(screen.getByRole("button", { name: "Stop" }));
+    await click(
+      await screen.findByRole("button", { name: "Stop and discard" }),
+    );
+  }
+
   test("keeps the latest acknowledgement until its turn starts when two prompts have identical text", async () => {
     const { field, transcript } = await startBlockedTurn(
       createMockTransport({ agentStepMs: 5 }),
@@ -506,7 +513,7 @@ describe("follow-up acknowledgement", () => {
     const { field, transcript } = await startBlockedTurn(createMockTransport());
     await submit(field, followUp);
     await screen.findByText("Message accepted");
-    await click(screen.getByRole("button", { name: "Stop" }));
+    await stopWithQueuedPrompts();
     await within(transcript).findByText("Turn stopped");
     expect(screen.queryByText("Message accepted")).toBeNull();
     expect(within(transcript).queryByText(followUp)).toBeNull();
@@ -605,7 +612,7 @@ describe("follow-up acknowledgement", () => {
     const { field, transcript } = await startBlockedTurn(createMockTransport());
     await submit(field, followUp);
     await screen.findByText("Message accepted");
-    await click(screen.getByRole("button", { name: "Stop" }));
+    await stopWithQueuedPrompts();
     await within(transcript).findByText("Turn stopped");
     expect(screen.queryByText("Message accepted")).toBeNull();
     expect(within(transcript).queryByText(followUp)).toBeNull();
@@ -1357,6 +1364,78 @@ describe("follow-up acknowledgement", () => {
     });
     await waitFor(() =>
       expect(screen.queryByText("Message accepted")).toBeNull(),
+    );
+  });
+
+  test("warns that Stop discards queued messages before cancelling the turn", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let cancels = 0;
+    const transport: Transport = {
+      ...base,
+      unary(method, ...rest) {
+        if (method.name === SessionService.method.cancelTurn.name) cancels += 1;
+        return base.unary(method, ...rest);
+      },
+    };
+    const { field, transcript } = await startBlockedTurn(transport);
+    await submit(field, "Queued first follow-up");
+    await screen.findByText("1 message is queued. Stop discards it.");
+    await submit(field, "Queued second follow-up");
+    await screen.findByText("2 messages are queued. Stop discards them.");
+    expect(within(transcript).queryByText("Queued first follow-up")).toBeNull();
+    expect(
+      within(transcript).queryByText("Queued second follow-up"),
+    ).toBeNull();
+
+    await click(screen.getByRole("button", { name: "Stop" }));
+    expect(cancels).toBe(0);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Stop the turn?")).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        "2 queued messages are waiting and will be discarded.",
+      ),
+    ).toBeTruthy();
+    await click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(cancels).toBe(0);
+    expect(
+      screen.getByText("2 messages are queued. Stop discards them."),
+    ).toBeTruthy();
+
+    await stopWithQueuedPrompts();
+    await within(transcript).findByText("Turn stopped");
+    expect(cancels).toBe(1);
+    expect(screen.queryByText("Message accepted")).toBeNull();
+    expect(screen.queryByText(/messages? (?:is|are) queued\./)).toBeNull();
+    expect(within(transcript).queryByText("Queued first follow-up")).toBeNull();
+    expect(
+      within(transcript).queryByText("Queued second follow-up"),
+    ).toBeNull();
+  });
+
+  test("delivers queued messages in order when the turn completes normally", async () => {
+    const { field, transcript } = await startBlockedTurn(
+      createMockTransport({ agentStepMs: 5 }),
+    );
+    await submit(field, "Delivered first follow-up");
+    await screen.findByText("1 message is queued. Stop discards it.");
+    await submit(field, "Delivered second follow-up");
+    await screen.findByText("2 messages are queued. Stop discards them.");
+    expect(
+      within(transcript).queryByText("Delivered first follow-up"),
+    ).toBeNull();
+
+    await startFollowUp();
+    await within(transcript).findByText("Delivered first follow-up");
+    await within(transcript).findByText("Delivered second follow-up");
+    const first = within(transcript).getByText("Delivered first follow-up");
+    const second = within(transcript).getByText("Delivered second follow-up");
+    expect(
+      first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByText(/messages? (?:is|are) queued\./)).toBeNull(),
     );
   });
 });

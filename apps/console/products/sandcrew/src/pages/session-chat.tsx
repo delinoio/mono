@@ -968,7 +968,7 @@ function Composer({
   runDirectAction: (action: SessionAction) => Promise<void>;
 }) {
   const { organizationId } = useOrg();
-  const { t } = useI18n();
+  const { t, plural } = useI18n();
   useComposerHeight(ref);
   const [text, setText] = useState("");
   const [error, setError] = useState<MessageKey>();
@@ -1045,6 +1045,12 @@ function Composer({
   const turn = run.running === running ? run.turn : run.turn + 1;
   if (run.running !== running) setRun({ running, turn });
   const [cancellingTurn, setCancellingTurn] = useState<number>();
+  const [confirmingStop, setConfirmingStop] = useState(false);
+  const queuedPromptCount = transcript.queuedInputIds.size;
+  const stopDiscardsQueued = running && queuedPromptCount > 0;
+  useEffect(() => {
+    if (!stopDiscardsQueued) setConfirmingStop(false);
+  }, [stopDiscardsQueued]);
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -1107,6 +1113,13 @@ function Composer({
       );
     }
   };
+  const requestStop = () => {
+    if (stopDiscardsQueued) {
+      setConfirmingStop(true);
+      return;
+    }
+    void stop();
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
       event.key === "Enter" &&
@@ -1122,61 +1135,78 @@ function Composer({
   };
 
   return (
-    <form ref={ref} className="composer" onSubmit={submit} noValidate>
-      <div>
-        <Textarea
-          label={t("chat.composer.label")}
-          description={t("chat.composer.help")}
-          value={text}
-          onValueChange={(v: string) => {
-            draftRevision.current += 1;
-            draftRef.current = v;
-            setText(v);
-            setError(undefined);
-            // A send error belongs to the failed draft; replacing it clears
-            // the notice. Do not reset a pending mutation, which would drop
-            // the request the form still waits on.
-            if (!send.isPending) send.reset();
-          }}
-          onKeyDown={onKeyDown}
-          error={error === undefined ? undefined : t(error)}
-          autoFocus={shouldAutoFocus()}
-          disabled={!historyLoaded}
-          autoResize
-          rows={2}
-        />
-        <div className="muted" role="status">
-          {showReceipt ? t("chat.composer.accepted") : null}
+    <>
+      <form ref={ref} className="composer" onSubmit={submit} noValidate>
+        <div>
+          <Textarea
+            label={t("chat.composer.label")}
+            description={t("chat.composer.help")}
+            value={text}
+            onValueChange={(v: string) => {
+              draftRevision.current += 1;
+              draftRef.current = v;
+              setText(v);
+              setError(undefined);
+              // A send error belongs to the failed draft; replacing it clears
+              // the notice. Do not reset a pending mutation, which would drop
+              // the request the form still waits on.
+              if (!send.isPending) send.reset();
+            }}
+            onKeyDown={onKeyDown}
+            error={error === undefined ? undefined : t(error)}
+            autoFocus={shouldAutoFocus()}
+            disabled={!historyLoaded}
+            autoResize
+            rows={2}
+          />
+          <div className="muted" role="status">
+            {showReceipt ? t("chat.composer.accepted") : null}
+          </div>
+          {stopDiscardsQueued ? (
+            <div className="muted" role="status">
+              {plural("chat.composer.queued", queuedPromptCount)}
+            </div>
+          ) : null}
         </div>
-      </div>
-      {send.error ? <ErrorNotice error={send.error} /> : null}
-      <div className="composer-actions">
-        {running ? (
-          <Run.CancelButton
-            status={
-              transcript.activity === AgentActivity.WAITING_FOR_PERMISSION
-                ? RunStatus.WaitingForPermission
-                : RunStatus.Running
-            }
-            render={
-              <Button
-                variant={ButtonVariant.Secondary}
-                pendingAnnouncement={t("common.loading")}
-              />
-            }
-            disabled={cancellingTurn === turn}
-            onCancel={stop}
-          >
-            {t("chat.composer.stop")}
-          </Run.CancelButton>
-        ) : null}
-        <Button type="submit" disabled={!historyLoaded || send.isPending}>
-          {session.state === SessionState.PAUSED
-            ? t("chat.composer.sendAndResume")
-            : t("chat.composer.send")}
-        </Button>
-      </div>
-    </form>
+        {send.error ? <ErrorNotice error={send.error} /> : null}
+        <div className="composer-actions">
+          {running ? (
+            <Run.CancelButton
+              status={
+                transcript.activity === AgentActivity.WAITING_FOR_PERMISSION
+                  ? RunStatus.WaitingForPermission
+                  : RunStatus.Running
+              }
+              render={
+                <Button
+                  variant={ButtonVariant.Secondary}
+                  pendingAnnouncement={t("common.loading")}
+                />
+              }
+              disabled={cancellingTurn === turn}
+              onCancel={requestStop}
+            >
+              {t("chat.composer.stop")}
+            </Run.CancelButton>
+          ) : null}
+          <Button type="submit" disabled={!historyLoaded || send.isPending}>
+            {session.state === SessionState.PAUSED
+              ? t("chat.composer.sendAndResume")
+              : t("chat.composer.send")}
+          </Button>
+        </div>
+      </form>
+      <ConfirmDialog
+        open={confirmingStop && stopDiscardsQueued}
+        onOpenChange={setConfirmingStop}
+        title={t("chat.stop.title")}
+        description={plural("chat.stop.description", queuedPromptCount)}
+        confirmLabel={t("chat.stop.confirm")}
+        onConfirm={async () => {
+          await stop();
+        }}
+      />
+    </>
   );
 }
 

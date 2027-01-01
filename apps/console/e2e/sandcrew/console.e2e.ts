@@ -3207,7 +3207,7 @@ describe("chat view", () => {
     await expect(rejectOnly).toContainText("Answer: Reject");
   });
 
-  test("drops the prompt queued behind a stopped turn", async ({
+  test("warns that Stop discards the prompts queued behind a turn", async ({
     app,
     browser,
     screen,
@@ -3235,20 +3235,46 @@ describe("chat view", () => {
     await browser.keyboard.type("Queued prompt");
     await send.tap();
     await expect(
+      screen.getByText("1 message is queued. Stop discards it.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await message.tap();
+    await browser.keyboard.type("Second queued prompt");
+    await send.tap();
+    await expect(
+      screen.getByText("2 messages are queued. Stop discards them.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
       screen.getByText("Queued prompt", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      screen.getByText("Second queued prompt", { exact: true }),
     ).toHaveCount(0);
 
     await screen.getByRole("button", "Stop").tap();
+    const dialog = screen.getByRole("alertdialog");
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByText("2 queued messages are waiting and will be discarded."),
+    ).toBeVisible();
+    await dialog.getByRole("button", "Stop and discard").tap();
     await expect(screen.getByText("Turn stopped", { exact: true })).toHaveCount(
       1,
     );
+    await waitForDialogExit(browser);
     await releaseMockAgentStep(browser);
     await expect(screen.getByRole("button", "Stop")).toHaveCount(0);
     await expect(
       screen.getByText("Queued prompt", { exact: true }),
     ).toHaveCount(0);
+    await expect(
+      screen.getByText("Second queued prompt", { exact: true }),
+    ).toHaveCount(0);
     await expect(normalEnds).toHaveCount(2);
-    await app.screenshot("stopped-turn-drops-queued-prompt");
+    await app.screenshot("stopped-turn-drops-queued-prompts");
 
     await message.tap();
     await browser.keyboard.type("Next prompt");
@@ -3258,6 +3284,11 @@ describe("chat view", () => {
     ).toHaveCount(1);
     await expect(
       screen.getByText("I read your message: Queued prompt", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      screen.getByText("I read your message: Second queued prompt", {
+        exact: true,
+      }),
     ).toHaveCount(0);
   });
 

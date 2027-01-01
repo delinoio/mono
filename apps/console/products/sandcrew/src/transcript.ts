@@ -142,6 +142,8 @@ export interface Transcript {
   settledInputIds: ReadonlySet<string>;
   /** Inbox IDs whose old receipt is hidden until a bridge reports it queued again. */
   uncertainReceiptInputIds: ReadonlySet<string>;
+  /** Inbox IDs of prompts that the current bridge process queued behind its turn. */
+  queuedInputIds: ReadonlySet<string>;
   /** The latest activity that the bridge reported. */
   activity: AgentActivity;
   currentModeId: string;
@@ -248,6 +250,7 @@ export function buildTranscript(
     items,
     settledInputIds,
     uncertainReceiptInputIds,
+    queuedInputIds: queuedPromptIds,
     activity: AgentActivity.UNSPECIFIED,
     currentModeId: "",
     availableModes: [],
