@@ -114,6 +114,7 @@
   "billingAccount.tab.settings": "Paramètres",
   "invitation.missing.title": "Invitation",
   "invitation.missing.description": "Pour accéder à cette page, utilisez le lien figurant dans l’e-mail d’invitation. Demandez à un propriétaire ou à un administrateur du compte de facturation de vous inviter à nouveau.",
+  "invitation.noLongerValid": "Cette invitation n’est plus valide. Demandez à un propriétaire ou à un administrateur du compte de facturation de vous inviter à nouveau.",
   "invitation.join.title": "Rejoindre le compte de facturation",
   "invitation.join.description": "Vous rejoindrez le compte de facturation avec le compte auquel vous êtes connecté. L’invitation n’est utilisable qu’une seule fois et uniquement avec l’adresse e-mail invitée.",
   "invitation.mayHaveJoined": "Vous avez peut-être rejoint le compte de facturation.",

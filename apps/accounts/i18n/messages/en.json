@@ -135,6 +135,7 @@
   "billingAccount.tab.settings": "Settings",
   "invitation.missing.title": "Invitation",
   "invitation.missing.description": "This page needs the link from an invitation email. Ask an owner or admin of the billing account to invite you again.",
+  "invitation.noLongerValid": "This invitation is no longer valid. Ask an owner or admin of the billing account to invite you again.",
   "invitation.join.title": "Join the billing account",
   "invitation.join.description": "You will join with the account that you are signed in to. The invitation works only once and only for the invited email address.",
   "invitation.mayHaveJoined": "You may have joined the billing account.",

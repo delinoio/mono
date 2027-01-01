@@ -114,6 +114,7 @@
   "billingAccount.tab.settings": "설정",
   "invitation.missing.title": "초대",
   "invitation.missing.description": "이 페이지를 이용하려면 초대 이메일에 있는 링크가 필요합니다. 결제 계정의 소유자나 관리자에게 다시 초대해 달라고 요청하세요.",
+  "invitation.noLongerValid": "이 초대는 더 이상 유효하지 않습니다. 결제 계정의 소유자나 관리자에게 다시 초대해 달라고 요청하세요.",
   "invitation.join.title": "결제 계정에 참여",
   "invitation.join.description": "현재 로그인한 계정으로 참여합니다. 초대는 초대받은 이메일 주소로만 한 번 사용할 수 있습니다.",
   "invitation.mayHaveJoined": "이미 결제 계정에 참여했을 수 있습니다.",

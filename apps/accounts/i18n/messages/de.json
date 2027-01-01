@@ -114,6 +114,7 @@
   "billingAccount.tab.settings": "Einstellungen",
   "invitation.missing.title": "Einladung",
   "invitation.missing.description": "Öffnen Sie diese Seite über den Link in der Einladungs-E-Mail. Bitten Sie einen Inhaber oder Administrator des Abrechnungskontos, Sie erneut einzuladen.",
+  "invitation.noLongerValid": "Diese Einladung ist nicht mehr gültig. Bitten Sie einen Inhaber oder Administrator des Abrechnungskontos, Sie erneut einzuladen.",
   "invitation.join.title": "Dem Abrechnungskonto beitreten",
   "invitation.join.description": "Sie treten mit dem Konto bei, mit dem Sie angemeldet sind. Die Einladung ist nur einmal und nur für die eingeladene E-Mail-Adresse gültig.",
   "invitation.mayHaveJoined": "Möglicherweise sind Sie dem Abrechnungskonto bereits beigetreten.",
