@@ -144,7 +144,7 @@ Delino CLI usa una clave de API para cada servicio:
 
 - **OwnSand:** En la [consola de OwnSand](https://console.delino.io/products/ownsand), abra **Claves de API**. Cree una [clave personal o de organización](/es/guide/ownsand/organizations#api-keys) y asígnela a la variable `OWNSAND_API_KEY`.
 - **SandRun:** Cree una clave personal en **Claves de API** en la [consola de SandRun](https://console.delino.io/products/sandrun) y asígnela a la variable `SANDRUN_API_KEY`. Esta clave solo funciona para las sesiones de desarrollo de SandRun y las operaciones MCP de SandRun.
-- **SandCrew y SandFlow:** Delino Console no incluye una página de **Claves de API** para estos servicios. Cree claves personales desde la CLI tras iniciar sesión como usuario de Logto con `delino login` (requiere `DELINO_LOGTO_ENDPOINT` y `DELINO_LOGTO_APP_ID` para un inquilino y una aplicación de Logto registrados; las claves de API existentes no pueden administrar claves). Seleccione una organización con `--org`, `SANDCREW_ORG` o `SANDFLOW_ORG`, ejecute `delino sandcrew api-key create --name <name>` o `delino sandflow api-key create --name <name>`, y asigne el secreto devuelto a `SANDCREW_API_KEY` o `SANDFLOW_API_KEY`. Use `api-key list` y `api-key revoke <api-key-id>` dentro del mismo grupo de comandos para administrar claves. Sin una aplicación CLI de Logto registrada, utilice SandCrew y SandFlow en [Delino Console](https://console.delino.io).
+- **SandCrew y SandFlow:** Delino Console no incluye una página de **Claves de API** para estos servicios. Cree claves personales desde la CLI tras iniciar sesión como usuario de Logto con `delino login` (requiere `DELINO_LOGTO_ENDPOINT` y `DELINO_LOGTO_APP_ID` para un inquilino y una aplicación de Logto registrados; las claves de API existentes no pueden administrar claves). Seleccione una organización con `--org`, `SANDCREW_ORG` o `SANDFLOW_ORG`, ejecute `delino sandcrew api-key create --name <name>` o `delino sandflow api-key create --name <name>`, y asigne el secreto devuelto a `SANDCREW_API_KEY` o `SANDFLOW_API_KEY`. Use `api-key list` y `api-key revoke <api-key-id>` dentro del mismo grupo de comandos para administrar claves. Como `SANDCREW_API_KEY` y `SANDFLOW_API_KEY` tienen prioridad sobre la sesión guardada de Logto, desactive temporalmente `SANDCREW_API_KEY` o `SANDFLOW_API_KEY` antes de ejecutar comandos `api-key`. Sin una aplicación CLI de Logto registrada, utilice SandCrew y SandFlow en [Delino Console](https://console.delino.io).
 
 En Bash, este comando lee la clave sin mostrarla:
 
@@ -172,7 +172,7 @@ Para actualizar Delino Gateway, lea primero la [guía de Delino Gateway](/es/gui
 
 ## Desinstalar {#uninstall}
 
-1. Revoque la clave que usaba la herramienta. Para OwnSand y SandRun, abra **Claves de API** en la consola. Para SandCrew y SandFlow, ejecute `delino sandcrew api-key revoke <api-key-id>` o `delino sandflow api-key revoke <api-key-id>` con sesión iniciada como usuario de Logto antes de eliminar el archivo ejecutable y el directorio de configuración.
+1. Revoque la clave que usaba la herramienta. Para OwnSand y SandRun, abra **Claves de API** en la consola. Para SandCrew y SandFlow, con sesión iniciada como usuario de Logto, desactive temporalmente `SANDCREW_API_KEY` o `SANDFLOW_API_KEY` y ejecute `delino sandcrew api-key revoke <api-key-id>` o `delino sandflow api-key revoke <api-key-id>` antes de eliminar el archivo ejecutable y el directorio de configuración.
 
 2. Elimine el archivo ejecutable. En Linux y macOS:
 
