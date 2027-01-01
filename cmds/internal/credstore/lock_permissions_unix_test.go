@@ -73,6 +73,33 @@ func TestHelperCredentialMutation(t *testing.T) { //nolint:paralleltest // Not p
 	}
 }
 
+func TestSaveCreatesMissingDirectoriesUnderRestrictiveUmask(t *testing.T) {
+	t.Parallel()
+	existing := filepath.Join(t.TempDir(), "existing")
+	if err := os.Mkdir(existing, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(existing, 0o751); err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(existing, "missing")
+	s := Store{Dir: filepath.Join(parent, "delino")}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperCredentialMutation$")
+	cmd.Env = append(os.Environ(), envHelperDir+"="+s.Dir, "CREDSTORE_TEST_MUTATION=save")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("save: %v\n%s", err, out)
+	}
+	requireDirMode(t, parent, 0o700)
+	requireDirMode(t, s.Dir, 0o700)
+	requireFileMode(t, filepath.Join(s.Dir, LockFileName), 0o600)
+	requireFileMode(t, s.Path(), 0o600)
+	requireDirMode(t, existing, 0o751)
+	content, err := loadNow(t, s)
+	if err != nil || string(content) != "r0" {
+		t.Fatalf("load = %q, %v", content, err)
+	}
+}
+
 func TestRepairLockPreservesInodeAndExclusion(t *testing.T) {
 	t.Parallel()
 	s := Store{Dir: t.TempDir()}
@@ -124,6 +151,20 @@ func TestLockRejectsSymlink(t *testing.T) {
 		t.Fatalf("Save with a symlink as the lock: %v", err)
 	}
 	requireFileMode(t, target, 0o400)
+}
+
+func requireDirMode(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.IsDir() {
+		t.Fatalf("%s is not a directory", path)
+	}
+	if got := info.Mode().Perm(); got != mode {
+		t.Fatalf("%s mode = %04o, want %04o", path, got, mode)
+	}
 }
 
 func requireFileMode(t *testing.T, path string, mode os.FileMode) os.FileInfo {
