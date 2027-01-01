@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -121,7 +122,10 @@ func Estimate(body []byte, maxOutput int64, p Price) Quote {
 	return Measure(body).quote(maxOutput, p)
 }
 
-const defaultBytesPerToken = 4
+const (
+	defaultBytesPerToken = 4
+	maxBytesPerToken     = 1024
+)
 
 type measurementStatus uint8
 
@@ -148,6 +152,7 @@ type Measurement struct {
 	lifetime               cacheLifetime
 	batch                  inputSize
 	items                  []inputSize
+	contextByWidth         *[maxBytesPerToken]int64
 }
 
 // RequestsLongCacheWrite reports whether a request can use the one-hour cache rate.
@@ -343,6 +348,71 @@ func (m Measurement) contextSize(width int64) inputSize {
 	return inputSize{text: m.text - m.batch.text + largest.text, ids: m.ids - m.batch.ids + largest.ids}
 }
 
+type indexedText struct {
+	index int
+	bytes int64
+}
+
+// ForQuotes prepares the batch context sizes for repeated quotes at any
+// allowed token width. Call it before taking the installation write lock.
+func (m Measurement) ForQuotes() Measurement {
+	if len(m.items) < 2 {
+		return m
+	}
+	shared := inputSize{text: m.text - m.batch.text, ids: m.ids - m.batch.ids}
+	// Within one ID count, an earlier item with at least as many text bytes
+	// always wins over a later item. Keep only successive text maxima, in
+	// input order, so that a quote can find the first tie by binary search.
+	groups := map[int64][]indexedText{}
+	for i, size := range m.items {
+		group := groups[size.ids]
+		if len(group) == 0 || size.text > group[len(group)-1].bytes {
+			groups[size.ids] = append(group, indexedText{index: i, bytes: size.text})
+		}
+	}
+	if len(groups) == 1 {
+		for ids, group := range groups {
+			// Without shared text, tied items have the same context cost.
+			// A single remaining item also suffices at every width.
+			if shared.text == 0 || len(group) == 1 {
+				m.items = []inputSize{{text: group[len(group)-1].bytes, ids: ids}}
+				return m
+			}
+		}
+	}
+	m.contextByWidth = new([maxBytesPerToken]int64)
+	for width := int64(1); width <= maxBytesPerToken; width++ {
+		largest := widestInput(groups, width)
+		context := inputSize{text: shared.text + largest.text, ids: shared.ids + largest.ids}
+		m.contextByWidth[width-1] = context.tokens(width)
+	}
+	m.items = nil
+	return m
+}
+
+// widestInput uses the first item with the highest rounded token count.
+// Items that tie before adding shared text can round differently afterward.
+func widestInput(groups map[int64][]indexedText, width int64) inputSize {
+	var largest inputSize
+	var mostTokens int64
+	var first int
+	for ids, group := range groups {
+		size := inputSize{text: group[len(group)-1].bytes, ids: ids}
+		tokens := size.tokens(width)
+		if tokens == 0 || tokens < mostTokens {
+			continue
+		}
+		i := sort.Search(len(group), func(i int) bool {
+			return (inputSize{text: group[i].bytes, ids: ids}).tokens(width) == tokens
+		})
+		if tokens > mostTokens || group[i].index < first {
+			size.text = group[i].bytes
+			largest, mostTokens, first = size, tokens, group[i].index
+		}
+	}
+	return largest
+}
+
 func invalidEstimate() Quote {
 	return Quote{
 		Usage:      Usage{Incomplete: true},
@@ -392,7 +462,9 @@ func (m Measurement) quote(maxOutput int64, p Price) Quote {
 		q.Components = append(q.Components, Component{"token_ids", m.ids, Exact, "Count supplied token IDs."})
 	}
 	q.ContextInput = q.Input
-	if len(m.items) > 0 {
+	if m.contextByWidth != nil {
+		q.ContextInput = q.Input - m.inputSize.tokens(width) + m.contextByWidth[width-1]
+	} else if len(m.items) > 0 {
 		q.ContextInput = q.Input - m.inputSize.tokens(width) + m.contextSize(width).tokens(width)
 	}
 	if q.Images > 0 {

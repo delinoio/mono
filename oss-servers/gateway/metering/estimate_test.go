@@ -4,8 +4,39 @@ package metering
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
+
+func TestPreparedMeasurementDoesNotRetainBatchItems(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct{ name, body string }{
+		{"text", `{"input":[` + strings.Repeat(`"short",`, 4096) + `"longer input"]}`},
+		{"ids", `{"input":[` + strings.Repeat(`[1,2],`, 4096) + `[1,2,3]]}`},
+		{"text tie with shared text", `{"prompt":"s","input":[` + strings.Repeat(`"abc",`, 4096) + `"abcd"]}`},
+		{"mixed sizes with shared text", `{"prompt":"s","requests":[` +
+			strings.Repeat(`{"content":"abc"},`, 4096) +
+			`{"content":"abcd"},{"content":[1,2]},{"content":[1,"abcdef"]},{"content":[1]}]}`},
+		{"mixed sizes without shared text", `{"requests":[` +
+			strings.Repeat(`{"content":[1,2]},`, 4096) + `{"content":"abcde"}]}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			m := Measure([]byte(test.body))
+			prepared := m.ForQuotes()
+			if len(prepared.items) > 1 {
+				t.Fatalf("prepared quote still scans %d items", len(prepared.items))
+			}
+			for width := int64(0); width <= maxBytesPerToken; width++ {
+				p := Price{Free: true, BytesPerToken: width}
+				got, want := prepared.Quote(2, p), m.Quote(2, p)
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("width %d: prepared quote %+v, want %+v", width, got, want)
+				}
+			}
+		})
+	}
+}
 
 func TestMeasurementPricesEachRoute(t *testing.T) {
 	t.Parallel()
@@ -20,7 +51,7 @@ func TestMeasurementPricesEachRoute(t *testing.T) {
 		"requests":[{"content":[1,2]},{"content":"abcde"}],
 		"cache_control":{"type":"ephemeral","ttl":"1h"}
 	}`)
-	measured := Measure(body)
+	measured := Measure(body).ForQuotes()
 	for _, test := range []struct {
 		name  string
 		price Price
@@ -83,7 +114,8 @@ func TestMeasurementUnavailable(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			body := []byte(test.body)
 			got := Measure(body).Quote(test.output, test.price)
-			if !reflect.DeepEqual(got, Estimate(body, test.output, test.price)) ||
+			if !reflect.DeepEqual(got, Measure(body).ForQuotes().Quote(test.output, test.price)) ||
+				!reflect.DeepEqual(got, Estimate(body, test.output, test.price)) ||
 				got.Known || !got.Incomplete || got.Input != 0 || got.Expected != 0 {
 				t.Fatalf("unexpected quote: %+v", got)
 			}

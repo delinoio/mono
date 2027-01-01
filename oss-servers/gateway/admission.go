@@ -32,8 +32,7 @@ type call struct {
 	organization    string
 	start, deadline time.Time
 	original        native.Request
-	resourceInput   resources.ParsedRequest
-	planning        *planningBody
+	input           *admissionInput
 	inspection      *requestInspection
 	tried           []routing.Candidate
 	prior           native.Result
@@ -41,6 +40,12 @@ type call struct {
 	retention       privacy.Request
 	tags            map[string]string
 }
+
+type admissionInput struct {
+	resources resources.ParsedRequest
+	planning  planningBody
+}
+
 type dispatch struct {
 	events     []guard.Event
 	access     keys.Access
@@ -155,10 +160,12 @@ func (g *gateway) authorize(s *state, r *http.Request, now time.Time, recordUse 
 var errCheckBilling = errors.New("hosted inference requires billing authorization")
 
 func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatch, error) {
-	if op.planning == nil {
+	if op.input == nil {
 		q := op.original
-		op.resourceInput = resources.ParseRequest(q.Method, q.Path, q.Query, q.Body)
-		op.planning = &planningBody{text: selectionText(q.Body), measurement: measureRequest(q.Body)}
+		op.input = &admissionInput{
+			resources: resources.ParseRequest(q.Method, q.Path, q.Query, q.Body),
+			planning:  planningBody{text: selectionText(q.Body), measurement: measureRequest(q.Body).ForQuotes()},
+		}
 	}
 	// Admission starts from the same original body on each pass. Hash it
 	// outside the transaction, and only when the call needs inspection.
@@ -213,7 +220,7 @@ func (g *gateway) admitOnce(ctx context.Context, r *http.Request, op *call, body
 		if cfg.ResourceSeconds > 0 {
 			d.grant.Expires = now.Add(time.Duration(cfg.ResourceSeconds) * time.Second)
 		}
-		d.resource, err = s.Resources.Prepare(d.grant, op.resourceInput, now)
+		d.resource, err = s.Resources.Prepare(d.grant, op.input.resources, now)
 		if err != nil {
 			return err
 		}
@@ -229,7 +236,7 @@ func (g *gateway) admitOnce(ctx context.Context, r *http.Request, op *call, body
 		}
 		d.resource.Input = cmp.Or(q.BatchInput, d.resource.Input)
 		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-		dec, err := planRequest(s, a, q, op.planning, r.Header, ip, op.id, d.resource.Account, op.tried, now)
+		dec, err := planRequest(s, a, q, &op.input.planning, r.Header, ip, op.id, d.resource.Account, op.tried, now)
 		if err != nil {
 			d.decision = dec
 			return recovering(err, dec.Plan)

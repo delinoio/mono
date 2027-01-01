@@ -210,7 +210,7 @@ Group usage by UTC settlement hour. Seal each hour for Cloud delivery once the i
 
 ## Storage
 
-Inference admission reads and measures the request body outside the installation state write lock. Queued polls and fallbacks reuse the original body facts. Admission authorizes resources against current state under the lock and applies their upstream identifiers to the body before dispatch.
+Inference admission reads and measures the request body outside the installation state write lock. For embedding batches, it also computes the context sizes for the supported route token widths outside the lock. Queued polls and fallbacks reuse the original body facts. Admission authorizes resources against current state under the lock and applies their upstream identifiers to the body before dispatch.
 
 Use `delino_gateway_state` for installation state. Refuse initialization if the previous `openproxy_state` table is visible. The new installation ID, encryption contexts and authenticated backup header require a separate installation. Follow the [transition guide](../oss-servers/gateway/OPERATIONS.md#moving-from-openproxy) before changing traffic.
 
