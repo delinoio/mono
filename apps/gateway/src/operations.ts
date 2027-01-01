@@ -480,7 +480,10 @@ const definitions = {
   },
   "policy.get": {
     title: "action.policyGet",
-    fields: [["Key?", "field.virtualKeyId"]],
+    fields: [
+      ["Key?", "field.virtualKeyId"],
+      ["Customer?", "field.customerId"],
+    ],
     permission: "view",
   },
   "policy.set": {
@@ -488,6 +491,7 @@ const definitions = {
     help: "action.policySetHelp",
     fields: [
       ["Key?", "field.virtualKeyId"],
+      ["Customer?", "field.customerId"],
       [
         "Limits",
         "field.limitsJson",
@@ -1324,7 +1328,17 @@ export async function execute<T = unknown>(
       };
     }[];
     resultJson?: string;
-  } = await response.json();
+  } = {};
+  let parsed = false;
+  try {
+    const payload: unknown = await response.json();
+    if (payload && typeof payload === "object") {
+      Object.assign(body, payload);
+      parsed = true;
+    }
+  } catch {
+    // A failure without a JSON body keeps the header request ID below.
+  }
   const id =
     response.headers.get("X-Request-ID") ||
     body.requestId ||
@@ -1341,7 +1355,7 @@ export async function execute<T = unknown>(
     if (denied && action === "identity.list") host?.onDirectoryFailure?.();
     const expired = body.code === "unauthenticated";
     const fallback: MessageKey =
-      body.code === "unavailable"
+      !parsed || body.code === "unavailable" || response.status === 503
         ? "form.couldNotVerifyTheResult"
         : "form.requestFailedCheckItsStatus";
     const rateLimited =
@@ -1370,9 +1384,16 @@ export async function execute<T = unknown>(
     }
     throw error;
   }
+  if (!parsed) {
+    throw new ManagementError("failed", "form.couldNotVerifyTheResult", id);
+  }
   const text = body.resultJson || "null";
   // policy.set replaces the whole record, so preserve 64-bit limits that the
   // form does not edit instead of rounding them through a JavaScript number.
   const exact = action === "policy.get" || action === "policy.set";
-  return { id, data: exact ? parseExactJson(text) : JSON.parse(text) };
+  try {
+    return { id, data: exact ? parseExactJson(text) : JSON.parse(text) };
+  } catch {
+    throw new ManagementError("failed", "form.couldNotVerifyTheResult", id);
+  }
 }

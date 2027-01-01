@@ -107,4 +107,30 @@ describe("line endings of reordered lines in a large diff", () => {
       expect(diffLines(oldText, allLf).lineEndingsChanged).toBe(false);
     },
   );
+
+  test.each([0, 495, 500])(
+    "reports changed endings on the only longest match of shifted repeated lines (%i prefix lines)",
+    (padding) => {
+      const prefix = Array.from(
+        { length: padding },
+        (_, i) => `unchanged ${i}\n`,
+      );
+      const oldText = [...prefix, "A\n", "A\n", "B\n", "B\n"].join("");
+      const newText = [...prefix, "B\n", "A\r\n", "A\r\n"].join("");
+      expect(diffLines(oldText, newText).lineEndingsChanged).toBe(true);
+    },
+  );
+
+  test.each([0, 495, 500])(
+    "does not report unchanged endings on the only longest match of shifted repeated lines (%i prefix lines)",
+    (padding) => {
+      const prefix = Array.from(
+        { length: padding },
+        (_, i) => `unchanged ${i}\n`,
+      );
+      const oldText = [...prefix, "A\n", "A\n", "B\n", "B\n"].join("");
+      const newText = [...prefix, "B\n", "A\n", "A\n"].join("");
+      expect(diffLines(oldText, newText).lineEndingsChanged).toBe(false);
+    },
+  );
 });

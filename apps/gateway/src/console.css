@@ -481,9 +481,14 @@ body:has(
 
 .heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 1rem;
+}
+
+.heading > .form-grid-2 {
+  min-width: min(100%, 28rem);
 }
 
 /* Brand (Unified Delino Suite Lockup) */
