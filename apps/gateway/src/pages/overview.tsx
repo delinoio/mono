@@ -540,7 +540,7 @@ export function OverviewPage({
               </p>
             )}
             <pre className="code-block">
-              {`OPENAI_BASE_URL=${endpoint}\nOPENAI_API_KEY=<your-virtual-key>\n# Use any configured alias as the model`}
+              {`OPENAI_BASE_URL=${endpoint}\nOPENAI_API_KEY=<your-virtual-key>\n# ${t("overview.useAnyConfiguredAliasAsModel")}`}
             </pre>
           </article>
 

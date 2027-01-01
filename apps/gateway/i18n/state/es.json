@@ -197,6 +197,7 @@
   "messages/overview.ready": "c748115fd5892b7e87d97d2c23d9dc4d75b550bbc2be55fd306543c0ed3f86c8",
   "messages/overview.openaiCompatibleEndpoint": "be400a6edf7532e3ab88931d354f6b864c434419b6f53c580f78f6a18498fd55",
   "messages/overview.pointAnyOpenaiSdkTo": "999dfbedf2b870ba581d8a6f95867e335ff6c6f47c785b0f9db47800a2ab760a",
+  "messages/overview.useAnyConfiguredAliasAsModel": "da17c8e4914e0bfad89ca24979e1785ac8b9a556da9e6ab0c4f20b9adae1525d",
   "messages/overview.couldNotCopyAutomaticallySelect": "861462b46081b385b6892592cc68b5a1eab3937cc2a4e87b98743aa92abc2419",
   "messages/overview.workspaceHealth": "1794f90c768a3ddd8a87a145686dc7b613693abf58318d42870cb260844737ca",
   "messages/overview.viewHealth": "7ddf16a2fa5012272eaf5cbe7356e524574fc811c09a2dd6cfa0586d0d997ce0",

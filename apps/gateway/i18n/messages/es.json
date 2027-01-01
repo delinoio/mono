@@ -198,6 +198,7 @@
   "overview.ready": "Listos: {readyCount} / {count}",
   "overview.openaiCompatibleEndpoint": "Endpoint compatible con OpenAI",
   "overview.pointAnyOpenaiSdkTo": "Apunte cualquier SDK de OpenAI a esta URL con una clave virtual y un alias de modelo.",
+  "overview.useAnyConfiguredAliasAsModel": "Use cualquier alias configurado como modelo.",
   "overview.couldNotCopyAutomaticallySelect": "No se pudo copiar automáticamente. Seleccione y copie el endpoint manualmente.",
   "overview.workspaceHealth": "Estado del espacio de trabajo",
   "overview.viewHealth": "Ver Estado →",
