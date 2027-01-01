@@ -683,6 +683,10 @@ export function ConfirmDialog({
           <Button
             variant={ButtonVariant.Danger}
             disabled={pending}
+            // Keep the focused confirmation in the keyboard order while the
+            // request runs; the button ignores presses without a native
+            // disabled attribute that would drop focus to the page body.
+            focusableWhenDisabled
             pendingAnnouncement={t("common.loading")}
             onClick={confirm}
           >
