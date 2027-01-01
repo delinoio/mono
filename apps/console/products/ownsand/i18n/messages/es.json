@@ -292,6 +292,7 @@
   "sandboxes.createDialog.unconfirmedRetry": "Es posible que se haya creado el sandbox. Reintente la solicitud original para recuperar el sandbox.",
   "sandboxes.createDialog.retryNoDevice": "Se rechazó el último reintento porque ningún dispositivo podía ejecutar el sandbox. Mensaje del servidor: {message}",
   "sandboxes.createDialog.reviewEarlier": "Revisar la solicitud anterior {requestId}",
+  "sandboxes.createDialog.backToDraft": "Volver al borrador",
   "sandboxes.createDialog.earlierUnconfirmed": "No se ha confirmado el resultado de una solicitud anterior ({source}, enviada el {time}). Es posible que se haya creado el sandbox.",
   "sandboxes.createDialog.earlierExpired": "Es posible que una solicitud anterior ({source}, enviada el {time}) haya creado un sandbox, pero el plazo para reintentarla ha terminado. Revise la lista de sandboxes antes de crear otro.",
   "devices.loading": "Cargando dispositivos",
