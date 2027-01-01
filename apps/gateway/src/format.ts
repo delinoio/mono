@@ -92,6 +92,15 @@ export function formatNumber(value: unknown): string {
   return numberFormat().format(value);
 }
 
+/** The decimal separator that the selected language displays. */
+export function decimalSeparator(): string {
+  return (
+    numberFormat()
+      .formatToParts(0.5)
+      .find((part) => part.type === "decimal")?.value ?? "."
+  );
+}
+
 /** A number with a fixed count of decimals. */
 export function formatDecimal(value: number, digits: number): string {
   return numberFormat({
