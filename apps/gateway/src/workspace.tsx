@@ -516,9 +516,9 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
     Boolean(directory) &&
     !workspace &&
     method !== "identity.list";
-  // The directory lists workspaces, but not the selected one.
-  const selectionLost =
-    Boolean(directory?.Workspaces?.length) && !loading && !workspace;
+  // The directory lists workspaces, but not the selected one. Keep the empty
+  // option during a refresh so the picker never displays the first workspace.
+  const selectionLost = Boolean(directory?.Workspaces?.length) && !workspace;
   const activity = loading
     ? t("workspace.loadingPage", { page: pageLabel(page) })
     : stale && snapshot?.updated
