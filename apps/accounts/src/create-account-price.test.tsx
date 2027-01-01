@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { click } from "./testing/billing-harness.ts";
 import { createFakeApi } from "./testing/fake-api.ts";
 import { renderAppWithI18n, settle } from "./testing/render.tsx";
 import { DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS, formatUsd } from "./money.ts";
@@ -27,13 +28,6 @@ afterEach(() => {
   window.localStorage.clear();
   document.documentElement.lang = "en";
 });
-
-async function click(element: Element) {
-  await act(async () => {
-    fireEvent.click(element);
-  });
-  await settle();
-}
 
 /** Opens the create dialog of the billing list. */
 async function openDialog(buttonName: string) {

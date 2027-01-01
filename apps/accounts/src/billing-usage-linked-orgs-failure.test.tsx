@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  screen,
-  within,
-} from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { click } from "./testing/billing-harness.ts";
 import { ACCOUNT_ID, createFakeApi } from "./testing/fake-api.ts";
-import { renderApp, settle } from "./testing/render.tsx";
+import { renderApp } from "./testing/render.tsx";
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -19,13 +14,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
 });
-
-async function click(element: Element) {
-  await act(async () => {
-    fireEvent.click(element);
-  });
-  await settle();
-}
 
 describe("usage organization name lookup failures", () => {
   test("keeps usage rows and offers a retry when linked organization names fail to load", async () => {

@@ -16,6 +16,7 @@ import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
+import { click } from "./test-support.tsx";
 
 const GLOBEX = MOCK_IDS.globex;
 const auth: Auth = {
@@ -55,13 +56,6 @@ async function settle(ms = 40) {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, ms));
   });
-}
-
-async function click(element: HTMLElement) {
-  await act(async () => {
-    fireEvent.click(element);
-  });
-  await settle();
 }
 
 /** Holds the response of one RPC until the test releases it. */

@@ -12,6 +12,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import { createQueryClient } from "./api.ts";
+import { click } from "./testing/billing-harness.ts";
 import {
   CreateResponseFault,
   createFakeApi,
@@ -26,13 +27,6 @@ import { renderApp, settle } from "./testing/render.tsx";
  * soon as the create request succeeds. The refresh of the account list runs
  * in the background and must not keep the dialog open.
  */
-
-async function click(element: Element) {
-  await act(async () => {
-    fireEvent.click(element);
-  });
-  await settle();
-}
 
 async function type(element: Element, value: string) {
   await act(async () => {
