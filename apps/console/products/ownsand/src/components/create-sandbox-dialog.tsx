@@ -170,7 +170,7 @@ interface Validation {
 /** Field errors of the checked values, in the language passed in. */
 function fieldErrors(
   values: CheckedValues,
-  text: Pick<Text, "t">,
+  text: Pick<Text, "lang" | "t">,
 ): FieldErrors {
   const labels = parseLabels(values.labelText, text);
   return {

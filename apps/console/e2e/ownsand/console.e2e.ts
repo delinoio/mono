@@ -577,7 +577,7 @@ describe("sandboxes", () => {
     await expect(dialog).toBeVisible();
     await expect(disk).toHaveAttribute("aria-invalid", "true");
     await expect(
-      dialog.getByText("Enter a whole number of GiB from 1 to 8589934591."),
+      dialog.getByText("Enter a whole number of GiB from 1 to 8,589,934,591."),
     ).toBeVisible();
     expect(await resourceWrites(browser)).toHaveLength(0);
     await app.screenshot("sandbox-create-oversized-disk");
@@ -649,7 +649,7 @@ describe("sandboxes", () => {
       "2.5",
       "3",
       3,
-      "Enter a whole number of vCPUs from 1 to 2147483647.",
+      "Enter a whole number of vCPUs from 1 to 2,147,483,647.",
     ],
     [
       "Memory (MiB)",
@@ -657,7 +657,7 @@ describe("sandboxes", () => {
       "1000.5",
       "1000",
       "1000",
-      "Enter a whole number of MiB from 1 to 9007199254740991.",
+      "Enter a whole number of MiB from 1 to 9,007,199,254,740,991.",
     ],
     [
       "Disk (GiB)",
@@ -665,7 +665,7 @@ describe("sandboxes", () => {
       "20.5",
       "21",
       "21",
-      "Enter a whole number of GiB from 1 to 8589934591.",
+      "Enter a whole number of GiB from 1 to 8,589,934,591.",
     ],
   ] as const) {
     test(`rejects fractional sandbox ${field} on Enter and after blur`, async ({

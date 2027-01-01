@@ -145,11 +145,11 @@ describe("sandbox create form integer drafts", () => {
       expectInvalid(
         dialog,
         vcpu,
-        "Enter a whole number of vCPUs from 1 to 2147483647.",
+        "Enter a whole number of vCPUs from 1 to 2,147,483,647.",
       );
       await type(vcpu, "4");
       await type(disk, "30");
-      expectValid(dialog, vcpu, "vCPUs from 1 to 2147483647.");
+      expectValid(dialog, vcpu, "vCPUs from 1 to 2,147,483,647.");
       expectValid(dialog, disk, DISK_REQUIRED);
       expect(requests).toHaveLength(0);
     },
@@ -343,11 +343,11 @@ describe("sandbox create form integer drafts", () => {
   );
 
   const FIELDS = [
-    { label: "vCPUs", max: MAX_INT32, rangeError: "from 1 to 2147483647" },
+    { label: "vCPUs", max: MAX_INT32, rangeError: "from 1 to 2,147,483,647" },
     {
       label: "Disk (GiB)",
       max: MAX_DISK_GIB,
-      rangeError: "from 1 to 8589934591",
+      rangeError: "from 1 to 8,589,934,591",
     },
   ];
 
