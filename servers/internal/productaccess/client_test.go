@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -33,6 +34,9 @@ func (directory) ListProductOrganizations(_ context.Context, req *connect.Reques
 func (directory) CheckProductAccess(_ context.Context, req *connect.Request[v1.CheckProductAccessRequest]) (*connect.Response[v1.CheckProductAccessResponse], error) {
 	if req.Header().Get("Authorization") == "Bearer test-token" && req.Msg.Product == v1.Product_PRODUCT_OWNSAND && req.Msg.UserId == "" && req.Msg.DelegatingClientId == "run" {
 		return connect.NewResponse(&v1.CheckProductAccessResponse{CreateTime: timestamppb.Now()}), nil
+	}
+	if req.Msg.OrganizationId == "broken" {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("internal detail"))
 	}
 	// accounts-api answers these machine authorization and mapping failures
 	// with permission_denied.
@@ -125,5 +129,75 @@ func TestMachineAccess(t *testing.T) {
 	server.Close()
 	if _, err := client.Check(t.Context(), "user", "team"); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("cached grant: %v", err)
+	}
+}
+
+func TestFailureCodes(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	mux.Handle(rpc.NewProductAccessServiceHandler(directory{}))
+	mux.HandleFunc("/token", func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(writer, `{"access_token":"test-token","expires_in":3600,"token_type":"Bearer"}`)
+	})
+	mux.HandleFunc("/token-failed", func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusInternalServerError)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	client := New(server.URL, server.URL+"/token", "client", "secret", v1.Product_PRODUCT_SANDFLOW)
+	for _, test := range []struct {
+		name    string
+		check   func() error
+		outcome error
+		code    Code
+		message string
+	}{
+		{
+			name:    "denied",
+			check:   func() error { _, err := client.Check(t.Context(), "user", "other"); return err },
+			outcome: ErrDenied,
+			code:    Code(connect.CodeNotFound.String()),
+			message: ErrDenied.Error(),
+		},
+		{
+			name:    "accounts internal",
+			check:   func() error { _, err := client.Check(t.Context(), "user", "broken"); return err },
+			outcome: ErrUnavailable,
+			code:    Code(connect.CodeInternal.String()),
+			message: ErrUnavailable.Error(),
+		},
+		{
+			name: "token fetch",
+			check: func() error {
+				failing := New(server.URL, server.URL+"/token-failed", "client", "secret", v1.Product_PRODUCT_SANDFLOW)
+				_, err := failing.Check(t.Context(), "user", "team")
+				return err
+			},
+			outcome: ErrUnavailable,
+			code:    CodeTokenFetch,
+			message: ErrUnavailable.Error(),
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			err := test.check()
+			if !errors.Is(err, test.outcome) {
+				t.Fatalf("errors.Is(%v, %v) = false", err, test.outcome)
+			}
+			other := ErrUnavailable
+			if test.outcome == ErrUnavailable {
+				other = ErrDenied
+			}
+			if errors.Is(err, other) {
+				t.Fatalf("%v also matches %v", err, other)
+			}
+			code, ok := CodeOf(err)
+			if !ok || code != test.code {
+				t.Fatalf("failure code = %q, %v; want %q", code, ok, test.code)
+			}
+			if err.Error() != test.message || strings.Contains(err.Error(), "internal detail") {
+				t.Fatalf("failure message = %q, want %q", err.Error(), test.message)
+			}
+		})
 	}
 }

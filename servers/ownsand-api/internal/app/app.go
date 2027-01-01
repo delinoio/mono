@@ -208,7 +208,7 @@ func build(opts Options, setup func(*api.Service)) (*App, error) {
 		opts.SnapshotPartSizeBytes = 64 << 20
 	}
 	svc := &api.Service{
-		Directory: opts.Directory, SandRunClientID: opts.SandRunClientID,
+		Directory: api.ObserveDirectory(opts.Directory, opts.Logger), SandRunClientID: opts.SandRunClientID,
 		ActForUserClientIDs:   opts.ActForUserClientIDs,
 		DB:                    opts.DB,
 		Logger:                opts.Logger,
