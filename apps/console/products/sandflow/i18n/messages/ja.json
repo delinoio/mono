@@ -23,6 +23,8 @@
   "runtime": "実行環境",
   "profile": "Linux ランナープロファイル",
   "profileRequired": "保存するには、Linux ランナープロファイルを選択してください。",
+  "profileEmpty": "Linux ランナープロファイルが見つかりません。このワークフローを保存するには、SandRun で互換性のある Linux ランナープロファイルを作成する必要があります。",
+  "profileEmptyOption": "プロファイルが見つかりません",
   "entryMissing": "モジュールは async のデフォルトエクスポート（例: export default async function）で始めてください。これがないと実行を開始できません。",
   "profileUnavailable": "この Linux ランナープロファイルは利用できなくなりました。保存するには、別の Linux ランナープロファイルを選択してください。",
   "vendor": "エージェント",

@@ -23,6 +23,8 @@
   "runtime": "Ausführungsumgebung",
   "profile": "Linux-Runner-Profil",
   "profileRequired": "Wählen Sie zum Speichern ein Linux-Runner-Profil aus.",
+  "profileEmpty": "Keine Linux-Runner-Profile gefunden. Erstellen Sie in SandRun ein kompatibles Linux-Runner-Profil, um diesen Workflow zu speichern.",
+  "profileEmptyOption": "Keine Profile gefunden",
   "entryMissing": "Beginnen Sie das Modul mit einem asynchronen Default-Export, zum Beispiel export default async function. Ohne ihn lässt sich kein Lauf starten.",
   "profileUnavailable": "Dieses Linux-Runner-Profil ist nicht mehr verfügbar. Wählen Sie zum Speichern ein anderes Linux-Runner-Profil aus.",
   "vendor": "Agent",

@@ -23,6 +23,8 @@
   "runtime": "Environnement d’exécution",
   "profile": "Profil d’exécuteur Linux",
   "profileRequired": "Sélectionnez un profil d’exécuteur Linux pour enregistrer.",
+  "profileEmpty": "Aucun profil d’exécuteur Linux trouvé. Créez un profil d’exécuteur Linux compatible dans SandRun pour enregistrer ce flux de travail.",
+  "profileEmptyOption": "Aucun profil trouvé",
   "entryMissing": "Commencez le module par un export par défaut async, par exemple export default async function. Sans lui, une exécution ne peut pas démarrer.",
   "profileUnavailable": "Ce profil d’exécuteur Linux n’est plus disponible. Sélectionnez un autre profil d’exécuteur Linux pour enregistrer.",
   "vendor": "Agent",

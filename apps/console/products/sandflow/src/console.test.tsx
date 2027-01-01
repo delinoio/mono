@@ -590,6 +590,30 @@ test("requires a listed profile when the saved profile is no longer available", 
   await waitFor(() => expect(saved).toEqual(["linux"]));
 });
 
+test("explains how to create a runner profile when none are listed", async () => {
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({ profiles: [] }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByRole("heading", { name: messages.newWorkflow });
+  const select = (await screen.findByLabelText(
+    messages.profile,
+  )) as HTMLSelectElement;
+  const message = await screen.findByText(messages.profileEmpty);
+  expect(message.textContent).toContain("SandRun");
+  expect(select.value).toBe("");
+  expect(select.options.length).toBe(1);
+  expect(select.options[0].textContent).toBe(messages.profileEmptyOption);
+  expect(select.getAttribute("aria-describedby")).toBe(message.id);
+  expect(screen.queryByText(messages.profileRequired)).toBeNull();
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  expect(save.getAttribute("aria-describedby")).toBe(message.id);
+});
+
 test.each(["more pages", "failed read"])(
   "keeps the saved profile ID while its absence is unproven (%s)",
   async (reason) => {
@@ -617,6 +641,8 @@ test.each(["more pages", "failed read"])(
     const select = screen.getByLabelText(messages.profile) as HTMLSelectElement;
     expect(select.value).toBe("later-page");
     expect(screen.queryByText(messages.profileUnavailable)).toBeNull();
+    if (reason === "failed read")
+      expect(screen.queryByText(messages.profileEmpty)).toBeNull();
     expect(
       (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
         .disabled,
