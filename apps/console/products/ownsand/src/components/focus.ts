@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useLayoutEffect, useRef } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 /**
  * Focus fallback for a dialog whose opener is gone. A controlled dialog has
@@ -231,5 +237,132 @@ export function keepRowFocus(action: HTMLElement | null) {
         row.querySelector<HTMLElement>("a[href]")
       )?.focus();
     });
+  };
+}
+
+const TABBABLE_SELECTOR = [
+  "a[href]",
+  "button",
+  "input:not([type='hidden'])",
+  "select",
+  "textarea",
+  "summary",
+  "[tabindex]",
+].join(",");
+
+/** Elements in `root` that a Tab press can reach, in DOM order. */
+function tabbableElements(root: ParentNode): HTMLElement[] {
+  return Array.from(
+    root.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR),
+  ).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.hasAttribute("disabled") &&
+      !element.closest("[hidden], [inert], [aria-hidden='true']"),
+  );
+}
+
+interface PendingPageLoad {
+  /** Number of loaded rows when the request started. */
+  rows: number;
+  /** The rows list when the request started. */
+  list: HTMLElement | null;
+  /** The last tabbable control of the rows loaded before the request. */
+  anchor: HTMLElement | null;
+  /** Whether focus was in the rows or their pagination when the request started. */
+  focusOwned: boolean;
+}
+
+/** What Show more calls to keep the keyboard position across a page load. */
+export interface ShowMoreFocus {
+  /** Records the keyboard position before requesting another page. */
+  start(): void;
+  /**
+   * Reports that the request settled, so the focus effect runs even when the
+   * response changed none of its other dependencies.
+   */
+  finish(): void;
+}
+
+/**
+ * Focus retention for a **Show more** control. While the continuation runs,
+ * the control stays focusable so a browser does not drop the focus to the page
+ * body. When the page arrives and the user's focus was in the list or its
+ * pagination, the focus moves to the last tabbable control of the previously
+ * loaded rows, so the next Tab reaches the first newly loaded row. A failed
+ * continuation moves the focus to **Try again**, and a focus that the user
+ * moved outside the list stays there.
+ */
+export function useShowMoreFocus({
+  listRef,
+  wrapperRef,
+  rows,
+  loading,
+  failed,
+}: {
+  listRef: RefObject<HTMLElement | null>;
+  wrapperRef: RefObject<HTMLElement | null>;
+  rows: number;
+  loading: boolean;
+  failed: boolean;
+}): ShowMoreFocus {
+  const pendingLoad = useRef<PendingPageLoad | null>(null);
+  const [settled, setSettled] = useState(0);
+
+  useLayoutEffect(() => {
+    const pending = pendingLoad.current;
+    if (pending === null || loading) return;
+    pendingLoad.current = null;
+    if (!pending.focusOwned) return;
+    const active = document.activeElement;
+    const wrapper = wrapperRef.current;
+    const focusStillInList =
+      active === null ||
+      active === document.body ||
+      (wrapper?.contains(active) ?? false) ||
+      (pending.list?.contains(active) ?? false);
+    if (!focusStillInList) return;
+    if (failed) {
+      const retry = wrapper ? tabbableElements(wrapper)[0] : undefined;
+      retry?.focus();
+      return;
+    }
+    if (rows > pending.rows) {
+      const anchor = pending.anchor;
+      if (anchor?.isConnected && anchor.tabIndex >= 0) {
+        anchor.focus();
+        return;
+      }
+    }
+    const fallback =
+      (wrapper ? tabbableElements(wrapper)[0] : undefined) ??
+      (pending.list?.isConnected
+        ? tabbableElements(pending.list).at(-1)
+        : undefined);
+    if (fallback !== undefined) fallback.focus();
+    else focusPageHeading();
+  }, [failed, listRef, loading, rows, settled, wrapperRef]);
+
+  return {
+    start() {
+      const listElement = listRef.current;
+      const wrapper = wrapperRef.current;
+      const active = document.activeElement;
+      const focusOwned =
+        active !== null &&
+        active !== document.body &&
+        ((wrapper?.contains(active) ?? false) ||
+          (listElement?.contains(active) ?? false));
+      const focusable = listElement ? tabbableElements(listElement) : [];
+      pendingLoad.current = {
+        rows,
+        list: listElement,
+        anchor: focusable.at(-1) ?? null,
+        focusOwned,
+      };
+    },
+    finish() {
+      setSettled((count) => count + 1);
+    },
   };
 }
