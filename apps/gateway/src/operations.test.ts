@@ -423,6 +423,12 @@ test("a located denial or conflict explains itself", async () => {
       "provider.set",
       "already_exists",
       { message: "The name exists.", field: "/Name" },
+      "The name exists. (/Name)",
+    ],
+    [
+      "provider.set",
+      "already_exists",
+      {},
       "That provider already exists. Choose a new name.",
     ],
     [
