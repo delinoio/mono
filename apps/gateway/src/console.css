@@ -25,6 +25,11 @@
   --gw-border: #e5e8eb;
   --gw-border-strong: #d1d6db;
   --gw-control-border: #8b95a1;
+  /* Compact pickers and filter controls sit on subtle fills and the canvas,
+     so their light border is Toss gray 600 to meet 3:1 on those surfaces.
+     Dark mode keeps the borders these controls had before. */
+  --gw-picker-control-border: #6b7684;
+  --gw-filter-control-border: #6b7684;
 
   --gw-accent: #1b64da;
   --gw-accent-hover: #1957c2;
@@ -78,6 +83,8 @@
     --gw-border: #2e2e38;
     --gw-border-strong: #3c3c47;
     --gw-control-border: #6b7684;
+    --gw-picker-control-border: var(--gw-border);
+    --gw-filter-control-border: var(--gw-border-strong);
 
     --gw-accent: #1b64da;
     --gw-accent-hover: #1957c2;
@@ -997,7 +1004,7 @@ header.topbar {
   min-height: 34px;
   padding: 0 2rem 0 0.75rem;
   border-radius: var(--gw-radius-control);
-  border: 1px solid var(--gw-border);
+  border: 1px solid var(--gw-picker-control-border);
   background: var(--gw-surface-subtle);
   color: var(--gw-text);
   font-size: 0.84rem;
@@ -1562,7 +1569,7 @@ strong.value {
   min-height: 38px;
   padding-left: 2.35rem;
   border-radius: 10px;
-  border-color: var(--gw-border-strong);
+  border-color: var(--gw-filter-control-border);
   background: var(--gw-surface-subtle);
   font-size: 0.875rem;
 }
@@ -2070,7 +2077,7 @@ strong.value {
   min-height: 38px;
   padding: 0 2rem 0 0.75rem;
   border-radius: 10px;
-  border-color: var(--gw-border-strong);
+  border-color: var(--gw-filter-control-border);
   background: var(--gw-surface-subtle);
   font-size: 0.875rem;
   font-weight: 500;
