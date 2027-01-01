@@ -507,9 +507,15 @@ export function RequestsPage({
                           id: String(activeRow.ID ?? ""),
                         })}
                       </h2>
-                      <strong className="tabular">
-                        {formatMicroUSD(activeRow.MicroUSD)}
-                      </strong>
+                      {Boolean(activeRow.Unsettled) ? (
+                        <Badge tone={BadgeTone.Warning}>
+                          {t("requests.unsettled")}
+                        </Badge>
+                      ) : (
+                        <strong className="tabular">
+                          {formatMicroUSD(activeRow.MicroUSD)}
+                        </strong>
+                      )}
                     </div>
                     <div className="row">
                       <Badge tone={statusTone(String(activeRow.Status ?? ""))}>
