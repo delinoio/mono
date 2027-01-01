@@ -790,6 +790,42 @@ test.each([
   },
 );
 
+test.each([
+  ["Personal Team", "personal-team"],
+  ["Settings", "settings"],
+  ["Products", "products"],
+  ["New", "new"],
+  ["Callback", "callback"],
+  ["Invite", "invite"],
+  ["API", "api"],
+  ["Assets", "assets"],
+] as const)(
+  "explains the reserved URL from %s without sending it",
+  async (name, reservedSlug) => {
+    let requests = 0;
+    mount("/orgs/studio/", {
+      createOrganization: () => {
+        requests += 1;
+        throw new ConnectError(
+          "invalid or reserved organization slug",
+          Code.InvalidArgument,
+        );
+      },
+    });
+    await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+    const dialog = await submitCreateOrganization(name);
+    const slug = within(dialog).getByLabelText(
+      messages.slug,
+    ) as HTMLInputElement;
+    expect(slug.value).toBe(reservedSlug);
+    expect(within(dialog).getByText(messages.slugReserved)).toBeTruthy();
+    expect(slug.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(slug);
+    expect(requests).toBe(0);
+  },
+);
+
 test("does not fall back to a personal product on an inaccessible route", async () => {
   mount("/orgs/studio/ownsand", {
     listOrganizations: () => ({
