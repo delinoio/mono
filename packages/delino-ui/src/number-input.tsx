@@ -33,6 +33,8 @@ export interface NumberInputDraft {
   valueBelowMin: () => number | null;
   /** Whether the draft has a fraction or fails enabled bounds validation. */
   isInvalid: () => boolean;
+  /** The value parsed from the visible text in the current locale, or `null`. */
+  parsedValue: () => number | null;
 }
 
 export interface NumberInputIntegerBoundsDraft {
@@ -447,6 +449,11 @@ export function NumberInput({
       },
       isInvalid: () =>
         inputRef.current !== null && checkDraft(inputRef.current),
+      parsedValue: () => {
+        const input = inputRef.current;
+        if (!input) return null;
+        return parseNumber(input.value, draftLocale(input, locale), format);
+      },
     }),
     [checkDraft, valueBelowMin, locale, format],
   );

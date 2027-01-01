@@ -177,8 +177,10 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 			slog.String("organization_id", c.OrganizationID), slog.String("membership_id", c.MembershipID))
 		return api.ErrNotFound("organization")
 	}
-	// Only a CREATING runner without a sandbox can disappear without a
-	// terminal state when OwnSand rejects CreateSandbox for capacity.
+	// Track sent runners that can leave the direct view without a terminal
+	// event: a CREATING runner without a sandbox whose row the dispatcher
+	// removes when OwnSand rejects CreateSandbox for capacity, and an open
+	// runner without a request that a delegated session binds.
 	removable := map[string]*sandrunv1.Runner{}
 	// send writes one application event. From the rotation deadline on it
 	// refuses to start another write, so a batch that spans the deadline stops
@@ -203,7 +205,9 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 	emit := func(batch watchBatch) error {
 		for _, row := range batch.rows {
 			if run := row.msg.GetRunner(); run != nil {
-				if run.GetState() == runCreating && run.GetOwnsandSandboxId() == "" {
+				creatingWithoutSandbox := run.GetState() == runCreating && run.GetOwnsandSandboxId() == ""
+				unrequested := run.GetRequestId() == "" && !RunnerTerminal(run.GetState())
+				if creatingWithoutSandbox || unrequested {
 					removable[run.GetRunnerId()] = run
 				} else {
 					delete(removable, run.GetRunnerId())
@@ -408,8 +412,10 @@ func (h *Handler) readWatchBatch(ctx context.Context, orgID, membershipID, check
 		for id := range removable {
 			ids = append(ids, id)
 		}
+		// A tracked runner is removed when its row is gone or no longer
+		// matches the direct view, as when a delegated session binds it.
 		rows, err := tx.Query(ctx, `SELECT id::text FROM unnest($2::uuid[]) AS candidate(id)
-			WHERE NOT EXISTS (SELECT 1 FROM runners WHERE organization_id = $1 AND runner_id = candidate.id)`, orgID, ids)
+			WHERE NOT EXISTS (SELECT 1 FROM runners WHERE organization_id = $1 AND runner_id = candidate.id AND `+directRunnerVisibility+`)`, orgID, ids)
 		if err != nil {
 			return watchBatch{}, err
 		}

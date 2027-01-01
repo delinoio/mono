@@ -343,6 +343,20 @@ func TestWriteResolvConf(t *testing.T) {
 
 const envInitSupervisorFixture = "OWNSAND_GUEST_TEST_INIT_SUPERVISOR"
 
+// writeExecutableFixture writes a file that the test then executes.
+//
+// Executing a file that any process holds open for writing fails with ETXTBSY
+// ("text file busy"). The write descriptor is close-on-exec, but a fork that
+// a parallel test makes during the write copies it into a child that keeps it
+// until its own exec. os/exec holds syscall.ForkLock for writing across each
+// fork, so holding it for reading across open, write and close keeps every
+// fork of this process out of that interval.
+func writeExecutableFixture(path string, data []byte, mode os.FileMode) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(path, data, mode)
+}
+
 // TestInitChildCommandSurvivesExecutableMove runs a copy of the test binary as
 // a fixture supervisor. The supervisor moves its own executable away and then
 // starts the init child twice, like the restart loop of runInit does.
@@ -360,7 +374,7 @@ func TestInitChildCommandSurvivesExecutableMove(t *testing.T) {
 		t.Fatalf("read the test binary: %v", err)
 	}
 	copyPath := filepath.Join(dir, "supervisor")
-	if err := os.WriteFile(copyPath, src, 0o755); err != nil {
+	if err := writeExecutableFixture(copyPath, src, 0o755); err != nil {
 		t.Fatalf("write the supervisor copy: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

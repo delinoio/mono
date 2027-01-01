@@ -868,6 +868,8 @@ test("DeliDev bundle inputs select the app builds except on a main push", (t) =>
     "crates/tauri-plugin-byoa/tests/connection.rs",
     "apps/delidev/src-tauri/tests/launch.rs",
     "apps/delidev/src-tauri/src/sand/tests/session.rs",
+    "crates/native-session/src/login/tests.rs",
+    "apps/delidev/src-tauri/src/sand/tests.rs",
     "apps/delidev/src/app.test.tsx",
     "apps/delidev/src/logo.test.ts",
     "packages/byoa-react/src/index.ts",
@@ -919,6 +921,53 @@ test("a test-only change does not select the DeliDev builds", (t) => {
   );
   t.mock.restoreAll();
   assert.match(readFileSync(output, "utf8"), /\ndelidev=false\n/);
+});
+
+test("a test-only change does not select the Lino builds", (t) => {
+  const f = fixture(t);
+  f.write("apps/lino/src-tauri/src/desktop/tests/service.rs");
+  const head = f.commit();
+  const output = join(f.cwd, "output");
+  t.mock.method(console, "log", () => {});
+  main(
+    {
+      CI_BASE: f.base,
+      CI_HEAD: head,
+      GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: join(f.cwd, "summary"),
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_REF: "refs/pull/1/merge",
+    },
+    f.cwd,
+  );
+  t.mock.restoreAll();
+  const published = readFileSync(output, "utf8");
+  assert.match(published, /\nlino=false\n/);
+  assert.match(published, /\nrust=true\n/);
+});
+
+test("a Rust test module selects only the Rust checks", (t) => {
+  const f = fixture(t);
+  f.write("crates/native-session/src/login/tests.rs");
+  const head = f.commit();
+  const output = join(f.cwd, "output");
+  t.mock.method(console, "log", () => {});
+  main(
+    {
+      CI_BASE: f.base,
+      CI_HEAD: head,
+      GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: join(f.cwd, "summary"),
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_REF: "refs/pull/1/merge",
+    },
+    f.cwd,
+  );
+  t.mock.restoreAll();
+  const published = readFileSync(output, "utf8");
+  assert.match(published, /\ndelidev=false\n/);
+  assert.match(published, /\nlino=false\n/);
+  assert.match(published, /\nrust=true\n/);
 });
 
 test("manifests, lockfiles and the policy select the license check", (t) => {

@@ -23,7 +23,13 @@ import {
   writeNamedEntry,
 } from "./fixture-named-entry.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
-import { isLinoBuildInput, main, plan } from "./plan.mjs";
+import {
+  isDelidevBuildInput,
+  isLinoBuildInput,
+  isRustInput,
+  main,
+  plan,
+} from "./plan.mjs";
 import {
   root,
   plannerEnvironment,
@@ -815,7 +821,22 @@ test("Lino builds follow the app, shared packaging and native session inputs", (
     "apps/delidev/src/App.tsx",
     "apps/lino/src/App.test.tsx",
     "apps/lino/README.md",
+    "apps/lino/src-tauri/src/desktop/tests/service.rs",
+    "apps/lino/src-tauri/src/desktop/tests/windows.rs",
+    "apps/lino/src-tauri/src/main_window/tests/mod.rs",
+    "apps/lino/src-tauri/src/share/tests/mod.rs",
+    "apps/lino/src-tauri/gen/android/buildSrc/src/test/kotlin/io/delino/lino/kotlin/BuildTaskTest.kt",
+    "crates/native-session/src/login/tests.rs",
+    "servers/sandflow-api/worker/src/tests.rs",
     "servers/lino-api/main.go",
-  ])
+  ]) {
     assert.equal(isLinoBuildInput(path), false, path);
+  }
+  for (const path of [
+    "crates/native-session/src/login/tests.rs",
+    "servers/sandflow-api/worker/src/tests.rs",
+  ]) {
+    assert.equal(isDelidevBuildInput(path), false, path);
+    assert.equal(isRustInput(path), true, path);
+  }
 });

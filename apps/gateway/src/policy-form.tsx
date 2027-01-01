@@ -5,6 +5,7 @@ import {
   execute,
   friendly,
   helpOf,
+  stringifyExactJson,
   type Session,
   type Values,
 } from "./operations";
@@ -64,7 +65,8 @@ const isList = (field: GuidedField): field is GuidedList =>
   (guidedLists as readonly string[]).includes(field);
 const objectOf = (field: GuidedField): PolicyObject =>
   isList(field) ? "Access" : "Limits";
-const prettyJson = (value: unknown) => JSON.stringify(value, null, 2);
+const prettyJson = (value: unknown) =>
+  stringifyExactJson(value, undefined, 2) ?? "";
 
 /** Checks numeric limits, including amounts inside budget windows. */
 function hasUnsafeLimit(value: unknown): boolean {
@@ -113,7 +115,9 @@ function inputText(object: Values, field: GuidedField): string {
  * appear in its number field. An unset limit shows an empty input.
  */
 function guidedLimitText(value: unknown): string | undefined {
-  if (value === undefined || value === null || value === 0) return "";
+  if (value === undefined || value === null || value === 0 || value === 0n)
+    return "";
+  if (typeof value === "bigint") return String(value);
   if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
   return String(value);
 }

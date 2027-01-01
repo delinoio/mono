@@ -221,14 +221,12 @@ func TestFinishMacOSImageAfterCancelDuringDiskCleanup(t *testing.T) {
 	const _ = uint(detachTimeout - buildDeadline - time.Second - 1)
 	const data = "disk5s1"
 	for _, tc := range []struct {
-		name         string
-		cancelIn     string // "unmount", "detach" or "provision"
-		deadline     bool
-		unmountErr   error
-		installed    bool
-		wantErr      error
-		wantUnmount  bool
-		wantBootSkip bool
+		name       string
+		cancelIn   string // "unmount", "detach" or "provision"
+		deadline   bool
+		unmountErr error
+		installed  bool
+		wantErr    error
 	}{
 		{name: "canceled in unmount, no installed image", cancelIn: "unmount", wantErr: context.Canceled},
 		{name: "canceled in detach, installed image kept", cancelIn: "detach", installed: true, wantErr: context.Canceled},

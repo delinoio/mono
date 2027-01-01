@@ -218,7 +218,7 @@ export class ActivityRegistry {
   }
 }
 
-export interface ConnectionOptions {
+interface ConnectionOptions {
   origin: string;
   credential: Credential;
   organizationId: string | undefined;

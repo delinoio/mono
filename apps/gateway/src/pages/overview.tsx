@@ -63,29 +63,56 @@ enum ServiceHealth {
   Unknown = "unknown",
 }
 
-function workspacePolicyConfigured(data: unknown): boolean {
-  // The first inherited layer is the stored workspace policy. The reply
-  // includes it even when every field has its default value.
-  const policy = asRecord(asArray(asRecord(data).Inherited)[0]);
-  const limits = asRecord(policy.Limits);
+function limitsConfigured(value: unknown): boolean {
+  const limits = asRecord(value);
+  return (
+    ["RPM", "TPM", "Concurrency", "Requests", "Tokens", "Budget"].some(
+      (field) => {
+        const limit = limits[field];
+        return (
+          (typeof limit === "number" && Number.isFinite(limit) && limit > 0) ||
+          (typeof limit === "bigint" && limit > 0n)
+        );
+      },
+    ) || asArray(limits.Windows).length > 0
+  );
+}
+
+function policyConfigured(value: unknown): boolean {
+  const policy = asRecord(value);
   const access = asRecord(policy.Access);
   const guard = asRecord(policy.Guard);
   return (
-    ["RPM", "TPM", "Concurrency", "Requests", "Tokens", "Budget"].some(
-      (field) => typeof limits[field] === "number" && limits[field] > 0,
-    ) ||
-    asArray(limits.Windows).length > 0 ||
+    limitsConfigured(policy.Limits) ||
     // An explicitly empty allowlist still restricts access.
     ["Providers", "Models", "Regions", "CIDRs"].some((field) =>
       Array.isArray(access[field]),
     ) ||
     typeof access.MaxRetentionDays === "number" ||
+    typeof access.MaxRetentionDays === "bigint" ||
     access.LocalOnly === true ||
     Array.isArray(guard.AllowNames) ||
     Array.isArray(guard.AllowTypes) ||
     ["Rules", "DenyNames", "DenyTypes"].some(
       (field) => asArray(guard[field]).length > 0,
     )
+  );
+}
+
+function workspacePolicyConfigured(data: unknown): boolean {
+  // The first inherited layer is the stored workspace policy. The reply
+  // includes it even when every field has its default value. Policies also
+  // shows the direct layer and the top-level Limits layers, so a configured
+  // limit in any of them must count as configured here.
+  const reply = asRecord(data);
+  const inherited = asArray(reply.Inherited);
+  const limits = reply.Limits;
+  return (
+    policyConfigured(inherited[0]) ||
+    policyConfigured(reply.Direct) ||
+    (Array.isArray(limits)
+      ? limits.some(limitsConfigured)
+      : limitsConfigured(limits))
   );
 }
 
@@ -123,6 +150,7 @@ export function OverviewPage({
   directory,
   permissions,
   data,
+  dataFailed = false,
   navigate,
 }: PageContext) {
   const { state: copyState, copy } = useCopyState();
@@ -218,6 +246,19 @@ export function OverviewPage({
     if (check && isPending(check))
       return { done: false, pending: true, hint: t("models.loadingStatus") };
     const info = lastKnownStatus(step);
+    if (step.page === "Requests") {
+      if (!dataFailed) return info;
+      if (data === undefined)
+        return {
+          done: false,
+          unknown: true,
+          hint: t("overview.statusUnknown"),
+        };
+      return {
+        ...info,
+        hint: t("overview.notRefreshed", { status: info.hint }),
+      };
+    }
     if (!check || !isFailed(check)) return info;
     if (summary[check] === undefined)
       return { done: false, unknown: true, hint: t("overview.statusUnknown") };
@@ -329,9 +370,9 @@ export function OverviewPage({
     .map((step) => ({ step, info: stepStatus(step) }));
   const readyCount = stepStatuses.filter((item) => item.info.done).length;
   const unknownSteps = stepStatuses.filter((item) => item.info.unknown).length;
-  const setupFailed = stepStatuses.some(
-    ({ step }) => step.check && isFailed(step.check),
-  );
+  const setupFailed =
+    dataFailed ||
+    stepStatuses.some(({ step }) => step.check && isFailed(step.check));
   const setupPending = stepStatuses.some((item) => item.info.pending);
   const healthPending = isPending("statuses");
   const healthFailed = isFailed("statuses");

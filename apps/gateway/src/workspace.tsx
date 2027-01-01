@@ -38,6 +38,9 @@ interface Snapshot {
   directory: Directory;
   session: Session;
   data?: unknown;
+  // The page data request failed; an earlier result of the same workspace
+  // remains in `data`.
+  dataFailed?: boolean;
   usageReport?: UsageReport;
   updated?: Date;
 }
@@ -302,10 +305,11 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
 
   // A directory refresh should not refocus the Installations title.
   // A Usage reply can arrive while the operator is editing the next filter.
+  const hasSnapshot = Boolean(snapshot?.updated || snapshot?.dataFailed);
   const focusOnLoad =
     page === "Usage" || page === "Installations"
       ? Boolean(snapshot?.updated)
-      : snapshot?.updated;
+      : hasSnapshot;
   useEffect(() => {
     document.getElementById("title")?.focus();
   }, [page, focusOnLoad]);
@@ -322,6 +326,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
     setProblem("");
     async function load() {
       let loadingUsageReport = false;
+      let loaded: { directory: Directory; session: Session } | undefined;
       try {
         const { data: directory } = await execute<Directory>(
           { ...session, Workspace: selection.current || session.Workspace },
@@ -349,6 +354,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
             ? { ...previous, directory }
             : { directory, session: current },
         );
+        loaded = { directory, session: current };
         const query = page === "Usage" ? usageQuery : undefined;
         loadingUsageReport = query !== undefined;
         const usageReport =
@@ -373,11 +379,33 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
         if (error instanceof ManagementError) {
           if (error.code === "unauthenticated") return reset(friendly(error));
           // A denied report can still be edited when the directory loaded.
-          if (error.code === "permission_denied" && !loadingUsageReport)
+          if (
+            error.code === "permission_denied" &&
+            !loadingUsageReport &&
+            page !== "Overview"
+          )
             setSnapshot(undefined);
         }
         setStale(true);
-        setProblem(friendly(error));
+        const overview = page === "Overview" ? loaded : undefined;
+        if (overview) {
+          // Usage totals are one Overview request. Keep the page so the
+          // independent setup checks remain available, and show the failure
+          // in the setup card until a refresh succeeds.
+          setSnapshot((previous) => {
+            const same =
+              previous?.session.Workspace === overview.session.Workspace;
+            return {
+              ...(same ? previous : {}),
+              directory: overview.directory,
+              session: overview.session,
+              data: same ? previous?.data : undefined,
+              dataFailed: true,
+            };
+          });
+        } else {
+          setProblem(friendly(error));
+        }
       } finally {
         if (!signal.aborted) setLoading(false);
       }
@@ -728,7 +756,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
             </p>
           )}
           <div id="view">
-            {loading && !snapshot?.updated ? (
+            {loading && !hasSnapshot ? (
               <>
                 <div className="page-header">
                   <div className="page-title-group">
@@ -771,7 +799,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
                   />
                 )}
               </>
-            ) : snapshot?.updated && directory ? (
+            ) : hasSnapshot && directory ? (
               <PageContent
                 key={`${page}-${workspace}`}
                 page={page}
@@ -779,6 +807,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
                 directory={directory}
                 permissions={permissions}
                 data={snapshot.data}
+                dataFailed={snapshot.dataFailed}
                 usage={
                   page === "Usage"
                     ? {

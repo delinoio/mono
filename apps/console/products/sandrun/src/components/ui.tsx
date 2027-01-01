@@ -43,7 +43,7 @@ import {
 import { isTerminalError } from "../../../../src/shared/errors.ts";
 import { useAuth } from "../auth.tsx";
 import { errorMessage } from "../format.ts";
-import { type Translate, useI18n } from "../i18n.ts";
+import { type Translate, useI18n, useLatestTranslate } from "../i18n.ts";
 import { useRouter } from "../router.tsx";
 
 const WorkspaceHiddenContext = createContext(false);
@@ -95,15 +95,11 @@ export function toastError(error: unknown, t: Translate): void {
 
 /** Tracks direct action sign-in notices for the current route visit. */
 export function useActionSignInNotice() {
-  const { t } = useI18n();
+  const t = useLatestTranslate();
   const { isCurrentVisit } = useRouter();
   // An action can fail after the language changed. The fallback message of
   // that failure must use the catalog that is current when it is reported,
   // not the one of the render that started the action.
-  const translateOnFailure = useRef(t);
-  useLayoutEffect(() => {
-    translateOnFailure.current = t;
-  }, [t]);
   const actionSequence = useRef(0);
   const [result, setResult] = useState<{
     visit: typeof isCurrentVisit;
@@ -135,7 +131,7 @@ export function useActionSignInNotice() {
         ) {
           reportResult(error);
         } else {
-          toastError(error, translateOnFailure.current);
+          toastError(error, t);
         }
       },
     };

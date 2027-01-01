@@ -1037,8 +1037,8 @@ describe("transcript", () => {
     expect(cleared.modeSnapshotSeen).toBe(true);
     expect(cleared.availableModes).toEqual([]);
     expect(cleared.currentModeId).toBe("");
-    // An unspecified permission mode in the snapshot keeps the earlier one.
-    expect(cleared.permissionMode).toBe(PermissionMode.ASK);
+    // An explicit empty mode snapshot clears the earlier permission mode.
+    expect(cleared.permissionMode).toBe(PermissionMode.UNSPECIFIED);
     const replaced = buildTranscript(
       events(
         {

@@ -200,6 +200,56 @@ describe("billing link focus", () => {
     ["phone", { width: 320, height: 568 }],
     ["desktop", { width: 1280, height: 800 }],
   ] as const) {
+    test(`keeps focus in the dialog when a refresh disables Link on a ${label} viewport`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport(viewport);
+      await browser.evaluate(() => {
+        sessionStorage.setItem("ownsand-e2e-billing-status-seed", "blocked");
+        return true;
+      });
+      await app.open(mockBillingPath);
+      await screen.getByRole("button", "Link a billing account").tap();
+      const dialog = screen.getByRole("dialog", "Link a billing account");
+      const first = dialog.getByRole("radio", "Acme Robotics billing · Owner");
+      const lab = dialog.getByRole("radio", "Research lab credits · Admin");
+      const cancel = dialog.getByRole("button", "Cancel");
+      const link = dialog.getByRole("button", "Link");
+      await expect(first).toBeFocused();
+      await expect(lab).toBeVisible();
+      await browser.keyboard.press("Space");
+      await expect(first).toHaveAttribute("aria-checked", "true");
+      await browser.keyboard.press("Tab");
+      await expect(cancel).toBeFocused();
+      await browser.keyboard.press("Tab");
+      await expect(link).toBeFocused();
+
+      await browser.evaluate(refreshBillingList, {
+        key: "remove-all",
+        value: "true",
+      });
+      await expect(first).toBeHidden();
+      await expect(lab).toBeHidden();
+      await expect(link).toHaveAttribute("disabled", "");
+      await expect(cancel).toBeFocused();
+
+      await browser.evaluate(() => {
+        sessionStorage.setItem("ownsand-e2e-billing-list-remove-first", "true");
+        return true;
+      });
+      await browser.evaluate(refreshBillingList, {
+        key: "remove-all",
+        value: "false",
+      });
+      await expect(lab).toBeFocused();
+      await expect(first).toBeHidden();
+      await expect(lab).toHaveAttribute("aria-checked", "false");
+      await browser.keyboard.press("Space");
+      await expect(lab).toHaveAttribute("aria-checked", "true");
+    });
+
     test(`brings the billing section into view on a ${label} viewport`, async ({
       app,
       browser,

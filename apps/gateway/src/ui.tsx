@@ -34,6 +34,10 @@ export function Badge({
   );
 }
 
+function scrollTabIntoView(button: Element) {
+  button.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 export interface TabItem<T extends string> {
   id: T;
   label: string;
@@ -78,10 +82,7 @@ export function SubTabs<T extends string>({
   const tabStop = tabs.some((tab) => tab.id === focused) ? focused : active;
 
   useLayoutEffect(() => {
-    selectedButton.current?.scrollIntoView({
-      block: "nearest",
-      inline: "nearest",
-    });
+    if (selectedButton.current) scrollTabIntoView(selectedButton.current);
   }, [active]);
 
   if (hideSingle && tabs.length < 2) return <>{children}</>;
@@ -116,6 +117,11 @@ export function SubTabs<T extends string>({
     }
   }
 
+  function focusTab(event: FocusEvent<HTMLButtonElement>, id: T) {
+    setFocused(id);
+    scrollTabIntoView(event.currentTarget);
+  }
+
   return (
     <>
       <div
@@ -141,7 +147,7 @@ export function SubTabs<T extends string>({
               tabIndex={tab.id === tabStop ? 0 : -1}
               className={selected ? "subtab subtab-active" : "subtab"}
               onClick={() => onChange(tab.id)}
-              onFocus={() => setFocused(tab.id)}
+              onFocus={(event) => focusTab(event, tab.id)}
               onKeyDown={(event) => moveFocus(event, index)}
             >
               <span>{tab.label}</span>

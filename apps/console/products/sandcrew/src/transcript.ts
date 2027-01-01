@@ -158,7 +158,11 @@ export interface Transcript {
    * session metadata must not supply options again.
    */
   configOptionsSeen: boolean;
-  /** Unset until the bridge reports a permission mode. */
+  /**
+   * Unset until a mode event reports a permission mode. An explicit empty
+   * mode snapshot sets UNSPECIFIED, which clears the previous selection and
+   * stops the session metadata from supplying it.
+   */
   permissionMode: PermissionMode | undefined;
   /** IDs of permission requests without a response. */
   pendingPermissionIds: string[];
@@ -463,6 +467,8 @@ export function buildTranscript(
         break;
       case "modeChanged": {
         const changed = e.value;
+        const emptyModeSnapshot =
+          changed.currentModeId === "" && changed.availableModes.length === 0;
         // The first mode event is the initial snapshot. A later event is a
         // change even when the snapshot reported an empty current mode.
         const modeChanged =
@@ -477,6 +483,10 @@ export function buildTranscript(
         result.modeSnapshotSeen = true;
         if (changed.permissionMode !== PermissionMode.UNSPECIFIED) {
           result.permissionMode = changed.permissionMode;
+        } else if (emptyModeSnapshot) {
+          // An explicit empty mode snapshot clears the previous permission
+          // selection instead of restoring the session metadata value.
+          result.permissionMode = PermissionMode.UNSPECIFIED;
         }
         if (modeChanged || permissionChanged) {
           items.push({

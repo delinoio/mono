@@ -137,11 +137,17 @@ function replayNotAvailable(error: unknown): boolean {
 export function TopUpActions({
   canPay,
   active,
+  recheckActive,
   subscriptionLoaded,
   onAccepted,
 }: {
   canPay: boolean;
   active: boolean;
+  /**
+   * Checks the effective billing standing at the time of a new charge and
+   * updates the rendered state when a recorded deadline has passed.
+   */
+  recheckActive: () => boolean;
   subscriptionLoaded: boolean;
   /**
    * Called once for each accepted charge, for a first submission and for a
@@ -188,6 +194,9 @@ export function TopUpActions({
   if (!canPay && dialog !== undefined) setDialog(undefined);
 
   const show = (attemptKey?: string) => {
+    // Only a new draft needs active standing; reviewing an unresolved attempt
+    // never starts a new charge.
+    if (attemptKey === undefined && !recheckActive()) return;
     setAttempts((current) => current.filter(unresolved));
     setDialog({ opening: ++opening.current, attemptKey });
   };
@@ -271,6 +280,7 @@ export function TopUpActions({
               initialAttemptKey={dialog.attemptKey}
               attempts={attempts}
               active={active}
+              recheckActive={recheckActive}
               onShow={show}
               onClose={close}
               onSend={send}
@@ -286,6 +296,7 @@ function TopUpForm({
   initialAttemptKey,
   attempts,
   active,
+  recheckActive,
   onShow,
   onClose,
   onSend,
@@ -293,6 +304,7 @@ function TopUpForm({
   initialAttemptKey?: string;
   attempts: TopUpAttempt[];
   active: boolean;
+  recheckActive: () => boolean;
   onShow: (attemptKey?: string) => void;
   onClose: () => void;
   onSend: (attempt: TopUpAttempt, replay: boolean) => Promise<void>;
@@ -403,6 +415,7 @@ function TopUpForm({
       }
       return send(attempt);
     }
+    if (!recheckActive()) return;
     const checked = checkTopUpAmount(amount);
     if (!checked.ok) {
       setInvalidAmount(amount);

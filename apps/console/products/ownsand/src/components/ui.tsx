@@ -32,6 +32,7 @@ import { DeviceState, SandboxState } from "@delino/ownsand-protos/v1/common_pb";
 import {
   type FormEvent,
   type ReactNode,
+  type Ref,
   useEffect,
   useRef,
   useState,
@@ -704,6 +705,7 @@ export function FormDialog({
   title,
   description,
   submitLabel,
+  formRef,
   onSubmit,
   onOpenChange,
   children,
@@ -715,6 +717,7 @@ export function FormDialog({
   title: string;
   description?: ReactNode;
   submitLabel: string;
+  formRef?: Ref<HTMLFormElement>;
   /** Disables the submit button, for example while there is nothing to submit. */
   submitDisabled?: boolean;
   /** Clears a submission error when the form's current request changes. */
@@ -791,7 +794,7 @@ export function FormDialog({
         {description ? (
           <DialogDescription>{description}</DialogDescription>
         ) : null}
-        <form className="form" onSubmit={submit} noValidate>
+        <form ref={formRef} className="form" onSubmit={submit} noValidate>
           {typeof children === "function" ? children({ pending }) : children}
           {error !== undefined ? <ErrorNotice error={error} /> : null}
           <DialogActions>

@@ -6,14 +6,14 @@ import type { Clock } from "../clock.ts";
 /** The API origin of the fake server. */
 export const FAKE_ORIGIN = "https://sandrun.test";
 
-export interface RecordedCall {
+interface RecordedCall {
   url: string;
   /** `/<service>/<method>`. */
   path: string;
   headers: Headers;
 }
 
-export interface FakeServer {
+interface FakeServer {
   /** A fetch that serves the routes in memory with the Connect protocol. */
   fetch: typeof globalThis.fetch;
   calls: RecordedCall[];

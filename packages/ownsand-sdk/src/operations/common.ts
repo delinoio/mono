@@ -136,7 +136,7 @@ export async function recoverOrThrow(
 }
 
 /** The result of waiting for a paused sandbox. */
-export type SandboxWaitResult =
+type SandboxWaitResult =
   { resumed: true } | { resumed: false; reason: SandboxEndReason };
 
 interface SandboxStatus {

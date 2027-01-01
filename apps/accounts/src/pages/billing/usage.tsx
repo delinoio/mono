@@ -32,7 +32,10 @@ import {
   type LedgerEntry,
   LedgerEntryKind,
 } from "@delino/accounts-protos/v1/credit_pb";
-import { BillingUsageService } from "@delino/accounts-protos/v1/usage_pb";
+import {
+  BillingUsageService,
+  type ServiceId,
+} from "@delino/accounts-protos/v1/usage_pb";
 import { formatCredits } from "../../money.ts";
 import {
   getNextUnusedPageParam,
@@ -70,10 +73,22 @@ function UsageSummary() {
     }),
     (org) => `${org.service}/${org.organizationId}`,
   );
-  const orgNames = new Map<string, string>();
+  // A linked organization is identified by its service and its exact
+  // organization ID: services can reuse the same ID, and IDs can differ only
+  // by letter case.
+  const orgNames = new Map<ServiceId, Map<string, string>>();
   for (const org of linkedOrgs.items) {
-    if (org.organizationName !== "") {
-      orgNames.set(org.organizationId.toLowerCase(), org.organizationName);
+    if (org.organizationName === "") {
+      continue;
+    }
+    const names = orgNames.get(org.service);
+    if (names === undefined) {
+      orgNames.set(
+        org.service,
+        new Map([[org.organizationId, org.organizationName]]),
+      );
+    } else {
+      names.set(org.organizationId, org.organizationName);
     }
   }
   const orgNamesError =
@@ -196,9 +211,9 @@ function UsageSummary() {
                 </thead>
                 <tbody>
                   {rows.map((row) => {
-                    const resolvedName = orgNames.get(
-                      row.organizationId.toLowerCase(),
-                    );
+                    const resolvedName = orgNames
+                      .get(row.service)
+                      ?.get(row.organizationId);
                     return (
                       <tr
                         key={`${row.service}/${row.organizationId}/${row.meter}`}

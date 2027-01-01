@@ -157,6 +157,34 @@ describe("subscription", () => {
     },
   );
 
+  test("disables new top-ups when a scheduled cancellation period has ended", async () => {
+    rs.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 27, 12) });
+    const api = createFakeApi();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    account.balance = 0n;
+    account.subscription = {
+      status: SubscriptionStatus.ACTIVE,
+      periodEnd: new Date(2026, 6, 7, 12),
+      cancelAtPeriodEnd: true,
+    };
+    await renderAccount(OWNER, { api });
+
+    const balanceCard = await screen.findByRole("region", { name: "Balance" });
+    const subscriptionCard = screen.getByRole("region", {
+      name: "Subscription",
+    });
+    expect(within(subscriptionCard).getByText("Active")).toBeTruthy();
+    expect(
+      within(balanceCard).getByText("Top-ups need an active subscription."),
+    ).toBeTruthy();
+    const topUp = within(balanceCard).getByRole("button", {
+      name: "Top up",
+    }) as HTMLButtonElement;
+    expect(topUp.disabled).toBe(true);
+    await click(topUp);
+    expect(calls(api, "CreateTopUp")).toEqual([]);
+  });
+
   test("a resume of a past-due subscription removes its cancellation without announcing an active subscription", async () => {
     rs.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 27, 12) });
     const api = createFakeApi();
@@ -360,6 +388,14 @@ describe("paid period boundary", () => {
       name: "Resume subscription",
     }) as HTMLButtonElement;
     expect(resume.disabled).toBe(false);
+    const balanceCard = screen.getByRole("region", { name: "Balance" });
+    const topUp = within(balanceCard).getByRole("button", {
+      name: "Top up",
+    }) as HTMLButtonElement;
+    expect(topUp.disabled).toBe(false);
+    expect(
+      within(balanceCard).queryByText("Top-ups need an active subscription."),
+    ).toBeNull();
 
     const remaining = PERIOD_END.getTime() - Date.now();
     expect(remaining).toBeGreaterThan(0);
@@ -378,7 +414,70 @@ describe("paid period boundary", () => {
     ).toBeTruthy();
     expect(within(card).queryByText("Ends on Dec 27, 2026.")).toBeNull();
     expect(resume.disabled).toBe(true);
+    expect(topUp.disabled).toBe(true);
+    expect(
+      within(balanceCard).getByText("Top-ups need an active subscription."),
+    ).toBeTruthy();
     expect(calls(api, "ResumeSubscription")).toEqual([]);
+  });
+
+  test("rechecks the paid period deadline before opening a new top-up", async () => {
+    const api = await renderBeforePeriodEnd();
+    const balanceCard = screen.getByRole("region", { name: "Balance" });
+    const topUp = within(balanceCard).getByRole("button", {
+      name: "Top up",
+    }) as HTMLButtonElement;
+    expect(topUp.disabled).toBe(false);
+
+    // The browser clock passes the deadline before the boundary timer runs.
+    rs.setSystemTime(PERIOD_END.getTime() + 1_000);
+    await act(async () => {
+      fireEvent.click(topUp);
+    });
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls(api, "CreateTopUp")).toEqual([]);
+    expect(topUp.disabled).toBe(true);
+    expect(
+      within(balanceCard).getByText("Top-ups need an active subscription."),
+    ).toBeTruthy();
+  });
+
+  test("rechecks the paid period deadline before sending a new top-up", async () => {
+    const api = await renderBeforePeriodEnd();
+    const balanceCard = screen.getByRole("region", { name: "Balance" });
+    const topUp = within(balanceCard).getByRole("button", {
+      name: "Top up",
+    }) as HTMLButtonElement;
+    expect(topUp.disabled).toBe(false);
+
+    await act(async () => {
+      fireEvent.click(topUp);
+    });
+    await advance(SETTLE_MS);
+    const dialog = screen.getByRole("dialog");
+    const submit = within(dialog).getByRole("button", {
+      name: "Top up",
+    }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(false);
+
+    // The browser clock passes the deadline before the boundary timer runs.
+    rs.setSystemTime(PERIOD_END.getTime() + 1_000);
+    await act(async () => {
+      fireEvent.click(submit);
+    });
+
+    expect(calls(api, "CreateTopUp")).toEqual([]);
+    expect(
+      (
+        within(dialog).getByRole("button", {
+          name: "Top up",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(within(dialog).getByRole("status").textContent).toBe(
+      "Top-ups need an active subscription.",
+    );
   });
 
   test("rechecks the paid period deadline before sending ResumeSubscription", async () => {

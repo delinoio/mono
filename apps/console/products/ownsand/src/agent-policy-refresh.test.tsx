@@ -9,6 +9,7 @@ import {
 import { AgentVersionPolicyMode } from "@delino/ownsand-protos/v1/common_pb";
 import {
   DeviceService,
+  type GetAgentVersionPolicyResponse,
   type UpdateAgentVersionPolicyRequest,
 } from "@delino/ownsand-protos/v1/device_pb";
 import {
@@ -61,6 +62,10 @@ function controlPlane() {
     omitPolicy: false,
     failReadback: false,
     failSaves: false,
+    // The next policy read is answered with this older snapshot, as a read
+    // that began before a save committed would be.
+    staleRead: undefined as GetAgentVersionPolicyResponse | undefined,
+    staleReads: 0,
     // While set, a save response is held after the server applied the save.
     holdSaves: undefined as Promise<void> | undefined,
     saves: [] as UpdateAgentVersionPolicyRequest[],
@@ -83,6 +88,12 @@ function controlPlane() {
       const response = await mock.unary(method, ...rest);
       if (method.name === "UpdateAgentVersionPolicy" && state.holdSaves) {
         await state.holdSaves;
+      }
+      if (method.name === readPolicy.name && state.staleRead !== undefined) {
+        const stale = state.staleRead;
+        state.staleRead = undefined;
+        state.staleReads += 1;
+        return { ...response, message: stale } as unknown as typeof response;
       }
       return response;
     },
@@ -107,6 +118,7 @@ function controlPlane() {
   return {
     render: () => renderConsole(SETTINGS, { transport, queryClient }),
     refresh,
+    server,
     serverChange,
     state,
   };
@@ -350,6 +362,54 @@ describe("agent version policy during a refresh", () => {
     2 * WAIT.timeout + TEST_SETUP_MS,
   );
 
+  test(
+    "keeps the confirmed policy when a readback returns an older revision",
+    async () => {
+      const { render, refresh, server, serverChange, state } = controlPlane();
+      await serverChange(AgentVersionPolicyMode.PIN, "1.0.0");
+      await serverChange(AgentVersionPolicyMode.PIN, "1.1.0");
+      await serverChange(AgentVersionPolicyMode.PIN, "1.2.3");
+      const previous = await server.getAgentVersionPolicy({
+        organizationId: MOCK_IDS.acme,
+      });
+      expect(previous.policy?.revision).toBe(3n);
+      expect(previous.policy?.pinnedVersion).toBe("1.2.3");
+
+      render();
+      await waitFor(() => {
+        expect(selected(PIN)).toBe("true");
+        expect(input().value).toBe("1.2.3");
+      }, WAIT);
+
+      await editVersion("5.6.7");
+      state.staleRead = previous;
+      await save();
+      await screen.findByText("Agent version policy saved.", {}, WAIT);
+
+      expect(state.saves).toHaveLength(1);
+      expect(state.saves[0]).toMatchObject({
+        mode: AgentVersionPolicyMode.PIN,
+        pinnedVersion: "5.6.7",
+      });
+      expect(state.staleReads).toBe(1);
+      const confirmed = await server.getAgentVersionPolicy({
+        organizationId: MOCK_IDS.acme,
+      });
+      expect(confirmed.policy?.revision).toBe(4n);
+      expect(selected(PIN)).toBe("true");
+      expect(input().value).toBe("5.6.7");
+      expect(input().disabled).toBe(false);
+      expect(saveButton().disabled).toBe(false);
+
+      await serverChange(AgentVersionPolicyMode.PIN, "6.0.0");
+      await refresh();
+      await waitFor(() => expect(input().value).toBe("6.0.0"), WAIT);
+    },
+    4 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  // The server never moves `update_time` back, so two commits can share it. A
+  // frozen clock gives the mock the same time for both.
   // The server never moves `update_time` back, so two commits can share it. A
   // frozen clock gives the mock the same time for both.
   test.each([

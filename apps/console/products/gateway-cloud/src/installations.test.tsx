@@ -427,6 +427,37 @@ test("publication locks the draft until the reply and a failed draft can be edit
   expect(published).toHaveLength(2);
 });
 
+test("the policy editor takes focus when it loads and keeps focus the user moved", async () => {
+  open({
+    listInstallations: () => ({ installations: [installation()] }),
+    getInstallation: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return { installation: installation(), configurationJson: '{"w":{}}' };
+    },
+  });
+  await screen.findByText("Serving");
+  click("Publish policy edge-seoul");
+  await screen.findByText("Loading the current policy…");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Close" }),
+  );
+  const editor =
+    await screen.findByLabelText<HTMLTextAreaElement>(/replaces v4/);
+  expect(document.activeElement).toBe(editor);
+  click("Close");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  click("Publish policy edge-seoul");
+  await screen.findByText("Loading the current policy…");
+  const moved = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Refresh",
+  });
+  moved.focus();
+  expect(document.activeElement).toBe(moved);
+  await screen.findByLabelText(/replaces v4/);
+  expect(document.activeElement).toBe(moved);
+});
+
 test.each([
   ["a version conflict", true],
   ["a successful publication", false],
