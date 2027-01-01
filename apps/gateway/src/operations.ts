@@ -175,6 +175,8 @@ const model: Field[] = [
   ["Key", "field.virtualKeyId"],
   ["Model", "field.modelAlias"],
   ["Text", "common.input", "area"],
+  ["Task?", "field.task"],
+  ["MaxTokens?", "field.outputTokenCap", "number"],
 ];
 const limits: Field[] = [
   ["Requests?", "field.requestCap", "number"],

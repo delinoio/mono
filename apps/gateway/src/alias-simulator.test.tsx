@@ -201,6 +201,133 @@ test("the estimate action shows the pending state without renaming Simulate rout
   expect(document.activeElement).toBe(preview);
 });
 
+test("v1 previews send Task and MaxTokens from the inline and row forms", async () => {
+  const submitted: { action: string; input: Values }[] = [];
+  const results: Values = {
+    "identity.list": {
+      Actor: "owner",
+      Workspaces: [{ ID: "w", Name: "Workspace one" }],
+      Permissions: { w: ["view", "use"] },
+    },
+    "alias.list": [
+      {
+        Name: "coding",
+        Rules: [{ Name: "quick-rule", Task: "quick", Model: "small" }],
+        Routes: [
+          { Provider: "p", Model: "large" },
+          { Provider: "p", Model: "small" },
+        ],
+      },
+    ],
+  };
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
+    const { action, inputJson } = JSON.parse(String(options?.body));
+    if (action === "simulate" || action === "estimate") {
+      const input = JSON.parse(inputJson) as Values;
+      submitted.push({ action, input });
+      return Response.json({
+        requestId: `${action}-${submitted.length}`,
+        resultJson: JSON.stringify({
+          Decision: input.Task === "quick" ? "short-rule" : "default-route",
+          Selected: 0,
+          Routes: [{ Provider: "p", Model: "small" }],
+        }),
+      });
+    }
+    return Response.json({
+      resultJson: JSON.stringify(results[action] ?? []),
+    });
+  });
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/aliases");
+  render(<Console />);
+  await screen.findByRole("list", { name: "Routes for coding" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Simulate coding" }));
+  enter("Virtual key ID", "vk_1");
+  enter("Input", "hello");
+  enter("Task", "quick");
+  enter("Output token cap", "256");
+  run();
+  expect(await screen.findByText("Request ID simulate-1")).toBeTruthy();
+  expect(submitted.at(-1)).toEqual({
+    action: "simulate",
+    input: {
+      Key: "vk_1",
+      Model: "coding",
+      Text: "hello",
+      Task: "quick",
+      MaxTokens: 256,
+    },
+  });
+  expect((await screen.findAllByText(/short-rule/)).length).toBeGreaterThan(0);
+
+  fireEvent.click(screen.getByRole("button", { name: "Estimate cost" }));
+  expect(await screen.findByText("Request ID estimate-2")).toBeTruthy();
+  expect(submitted.at(-1)).toEqual({
+    action: "estimate",
+    input: {
+      Key: "vk_1",
+      Model: "coding",
+      Text: "hello",
+      Task: "quick",
+      MaxTokens: 256,
+    },
+  });
+
+  // As a control, the prompt text alone does not set the task.
+  enter("Task", "");
+  enter("Output token cap", "");
+  enter("Input", "quick");
+  run();
+  expect(await screen.findByText("Request ID simulate-3")).toBeTruthy();
+  expect(submitted.at(-1)).toEqual({
+    action: "simulate",
+    input: { Key: "vk_1", Model: "coding", Text: "quick" },
+  });
+  expect((await screen.findAllByText(/default-route/)).length).toBeGreaterThan(
+    0,
+  );
+
+  enter("Output token cap", "1.5");
+  run();
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Enter a whole number for Output token cap.",
+  );
+  expect(submitted).toHaveLength(3);
+
+  fireEvent.click(screen.getByRole("tab", { name: /aliases/i }));
+  fireEvent.click(screen.getByRole("button", { name: "Estimate coding" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByLabelText("Task (optional)")).toBeTruthy();
+  expect(dialog.getByLabelText("Output token cap (optional)")).toBeTruthy();
+  fireEvent.change(dialog.getByLabelText("Virtual key ID"), {
+    target: { value: "vk_1" },
+  });
+  fireEvent.change(dialog.getByLabelText("Input"), {
+    target: { value: "hello" },
+  });
+  fireEvent.change(dialog.getByLabelText("Task (optional)"), {
+    target: { value: "quick" },
+  });
+  fireEvent.change(dialog.getByLabelText("Output token cap (optional)"), {
+    target: { value: "128" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Estimate cost" }));
+  await waitFor(() =>
+    expect(submitted.at(-1)).toEqual({
+      action: "estimate",
+      input: {
+        Key: "vk_1",
+        Model: "coding",
+        Text: "hello",
+        Task: "quick",
+        MaxTokens: 128,
+      },
+    }),
+  );
+});
+
 test("the simulator announces the pending state and each decision outcome", async () => {
   let settle!: (payload: unknown) => void;
   let simulateCalls = 0;

@@ -52,6 +52,8 @@ export function AliasesPage({
   const sampleInput = t("aliases.sampleInput");
   const [simKey, setSimKey] = useState(initialOptions?.keyId ?? "");
   const [simModel, setSimModel] = useState(initialOptions?.alias ?? "");
+  const [simTask, setSimTask] = useState("");
+  const [simMaxTokens, setSimMaxTokens] = useState("");
   // An untouched input follows the selected language. Once the operator edits
   // it, the draft stays as entered across language changes.
   const [simDraft, setSimDraft] = useState<string | null>(null);
@@ -65,8 +67,9 @@ export function AliasesPage({
     data: unknown;
     id?: string;
   } | null>(null);
-  // The decision belongs to the key, alias and input of its request. Each edit
-  // of them starts a new generation, so a reply of an earlier one is dropped.
+  // The decision belongs to the key, alias, task, output token cap and input of
+  // its request. Each edit of them starts a new generation, so a reply of an
+  // earlier one is dropped.
   const simGeneration = useRef(0);
   const shownSample = useRef(sampleInput);
   const previewRef = useRef<HTMLElement>(null);
@@ -132,15 +135,31 @@ export function AliasesPage({
       setSimError(t("aliases.enterAVirtualKeyId"));
       return;
     }
+    let maxTokens: number | undefined;
+    if (simMaxTokens.trim()) {
+      const value = Number(simMaxTokens.trim());
+      if (!Number.isSafeInteger(value) || value < 0) {
+        setSimError(
+          t("form.enterAWholeNumberFor", {
+            label: t("field.outputTokenCap"),
+          }),
+        );
+        return;
+      }
+      maxTokens = value;
+    }
+    const input: Values = {
+      Key: simKey.trim(),
+      Model: simModel.trim(),
+      Text: simText,
+    };
+    if (simTask.trim()) input.Task = simTask.trim();
+    if (maxTokens !== undefined) input.MaxTokens = maxTokens;
     const generation = ++simGeneration.current;
     setSimPending(method);
     setSimError("");
     try {
-      const res = await execute(session, method, {
-        Key: simKey.trim(),
-        Model: simModel.trim(),
-        Text: simText,
-      });
+      const res = await execute(session, method, input);
       if (generation === simGeneration.current)
         setSimResult({ method, data: res.data, id: res.id });
     } catch (error) {
@@ -439,6 +458,29 @@ export function AliasesPage({
                     value={simText}
                     onChange={(e) =>
                       editSimulator(() => setSimDraft(e.target.value))
+                    }
+                  />
+                </label>
+                <label>
+                  <span>{t("field.task")}</span>
+                  <input
+                    spellCheck={false}
+                    value={simTask}
+                    onChange={(e) =>
+                      editSimulator(() => setSimTask(e.target.value))
+                    }
+                  />
+                </label>
+                <label>
+                  <span>{t("field.outputTokenCap")}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    inputMode="numeric"
+                    value={simMaxTokens}
+                    onChange={(e) =>
+                      editSimulator(() => setSimMaxTokens(e.target.value))
                     }
                   />
                 </label>
