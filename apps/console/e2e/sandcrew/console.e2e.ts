@@ -1467,6 +1467,90 @@ describe("new-session form", () => {
     await expect(screen.getByText("I read your message: Build")).toBeVisible();
   });
 
+  test("keeps the unchecked secret box border above 3:1 on the inset in light and dark modes", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/settings");
+    await screen.getByRole("button", "Add secret").tap();
+    await expect(screen.getByLabel("Name")).toBeFocused();
+    await browser.keyboard.type("BUILD_TOKEN");
+    await screen.getByLabel("Value").tap();
+    await browser.keyboard.type("test-value");
+    await screen.getByRole("button", "Save secret").tap();
+    await expect(screen.getByRole("list", "Session secrets")).toContainText(
+      "BUILD_TOKEN",
+    );
+    await expect(
+      screen.getByRole("dialog", "Add a session secret"),
+    ).toBeHidden();
+    await waitForDialogExit(browser);
+
+    await screen.getByRole("link", "New session").tap();
+    const checked = screen.getByRole("checkbox", "GITHUB_TOKEN");
+    const unchecked = screen.getByRole("checkbox", "BUILD_TOKEN");
+    await expect(checked).toBeVisible();
+    await expect(unchecked).toBeVisible();
+    await checked.tap();
+    await expect(checked).toBeChecked();
+    await expect(unchecked).not.toBeChecked();
+    await browser.mouse.move(0, 0);
+
+    for (const colorScheme of ["light", "dark"] as const) {
+      await browser.emulateMedia({ colorScheme });
+      await settleTransitions(browser);
+      const measured = await browser.evaluate(() => {
+        const inset = document.querySelector<HTMLElement>(".checkbox-inset");
+        const box = inset?.querySelector<HTMLElement>(
+          ".dui-checkbox[data-unchecked]",
+        );
+        if (!inset || !box) {
+          throw new Error("Unchecked session secret checkbox not found");
+        }
+        const parseColor = (value: string): [number, number, number] => {
+          const match = /^rgba?\(([^)]+)\)$/.exec(value.trim());
+          if (!match) throw new Error(`Unexpected color ${value}`);
+          const channels = match[1]!
+            .split(/[,\s/]+/)
+            .filter(Boolean)
+            .map(Number);
+          if (
+            channels.length < 3 ||
+            channels.slice(0, 3).some((channel) => !Number.isFinite(channel))
+          ) {
+            throw new Error(`Unexpected color ${value}`);
+          }
+          return [channels[0]!, channels[1]!, channels[2]!];
+        };
+        const luminance = ([red, green, blue]: [number, number, number]) => {
+          const [r, g, b] = [red, green, blue].map((channel) => {
+            const value = channel / 255;
+            return value <= 0.03928
+              ? value / 12.92
+              : ((value + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+        };
+        const boxStyle = getComputedStyle(box);
+        const border = parseColor(boxStyle.borderTopColor);
+        const background = parseColor(getComputedStyle(inset).backgroundColor);
+        const [high, low] = [luminance(border), luminance(background)].sort(
+          (a, b) => b - a,
+        );
+        return {
+          border: boxStyle.borderTopColor,
+          background: getComputedStyle(inset).backgroundColor,
+          contrast: (high! + 0.05) / (low! + 0.05),
+        };
+      });
+      expect(
+        measured.contrast,
+        `${colorScheme}: border ${measured.border} on inset ${measured.background}`,
+      ).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   test("retries agent options and preserves the draft and selections", async ({
     app,
     browser,
