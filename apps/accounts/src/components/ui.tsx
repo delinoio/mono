@@ -534,7 +534,8 @@ export function FormDialog({
   wide?: boolean;
   onSubmit: () => Promise<FormSubmission>;
   onOpenChange: (open: boolean) => void;
-  children: ReactNode;
+  /** A render function receives the pending state for the current opening. */
+  children: ReactNode | ((pending: boolean) => ReactNode);
   /**
    * The text of a failed submission for a form that knows more about the
    * failure than the default text says. Nothing keeps the default.
@@ -565,7 +566,7 @@ export function FormDialog({
           <DialogDescription>{description}</DialogDescription>
         ) : null}
         <form className="form" onSubmit={handleSubmit} noValidate>
-          {children}
+          {typeof children === "function" ? children(pending) : children}
           {error !== undefined ? (
             <ErrorNotice error={error} message={errorText?.(error)} />
           ) : null}

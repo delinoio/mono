@@ -273,15 +273,18 @@ export function CreateBillingAccountDialog({
         });
       }}
     >
-      <TextField
-        label={t("createAccount.name")}
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-        error={error}
-        autoFocus
-        autoComplete="off"
-        placeholder={t("createAccount.namePlaceholder")}
-      />
+      {(pending) => (
+        <TextField
+          label={t("createAccount.name")}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          readOnly={pending}
+          error={error}
+          autoFocus
+          autoComplete="off"
+          placeholder={t("createAccount.namePlaceholder")}
+        />
+      )}
     </FormDialog>
   );
 }
