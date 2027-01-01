@@ -865,7 +865,8 @@ export function isLinoBuildInput(path) {
     (/^(?:apps\/lino|apps\/delidev\/license-texts|crates\/native-session)\//.test(
       path,
     ) &&
-      !/\.md$|\.test\.[cm]?[jt]sx?$/.test(path))
+      !/\.md$/.test(path) &&
+      !isTestPath(path))
   );
 }
 
