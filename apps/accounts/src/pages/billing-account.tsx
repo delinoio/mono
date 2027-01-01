@@ -2,7 +2,11 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { createQueryOptions, useTransport } from "@connectrpc/connect-query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
+import {
+  type BillingAccount,
+  BillingAccountService,
+  type GetBillingAccountResponse,
+} from "@delino/accounts-protos/v1/billing_account_pb";
 import { useEffect } from "react";
 import { billingAccountLabel } from "../account-names.ts";
 import {
@@ -55,16 +59,23 @@ export function BillingAccountPage({
   );
   const account = useQuery({
     ...accountQuery,
-    queryFn: async (context) => {
-      const response = await accountQuery.queryFn(context);
-      const { billingAccount } = response;
-      if (billingAccount === undefined) {
-        throw new ConnectError(
-          "GetBillingAccount response is missing the billing account",
-          Code.Internal,
-        );
+    queryFn: async (context): Promise<AccountRead> => {
+      try {
+        const response = await accountQuery.queryFn(context);
+        const { billingAccount } = response;
+        if (billingAccount === undefined) {
+          throw new ConnectError(
+            "GetBillingAccount response is missing the billing account",
+            Code.Internal,
+          );
+        }
+        return { ...response, billingAccount };
+      } catch (error) {
+        // A missing account is a successful read result, so it replaces the
+        // cached account and stays until a read returns an account again.
+        if (accountGone(error)) return { gone: error };
+        throw error;
       }
-      return { ...response, billingAccount };
     },
     // Observe fetch completion even when data and its timestamp stay the same.
     notifyOnChangeProps: "all",
@@ -80,15 +91,24 @@ export function BillingAccountPage({
   }
   // A failed refetch of an account that has loaded keeps the page, its active
   // section and its dialogs, and shows a retryable notice above it. Only a
-  // first-load failure, or a refetch that says the account is gone or no
-  // longer readable for the caller, replaces the page.
+  // first-load failure, or a read that says the account is gone or no longer
+  // readable for the caller, replaces the page. That recovery view stays
+  // until a successful read supplies the account again, so a failed retry
+  // does not restore the stale account.
   if (
     account.isLoadingError ||
-    (account.isRefetchError && accountGone(account.error))
+    (account.data !== undefined && "gone" in account.data)
   ) {
+    const goneError =
+      account.data !== undefined && "gone" in account.data
+        ? account.data.gone
+        : undefined;
     return (
       <Page showSidebar>
-        <ErrorNotice error={account.error} onRetry={retryAccount} />
+        <ErrorNotice
+          error={account.error ?? goneError}
+          onRetry={retryAccount}
+        />
         <Link to={routePath({ id: RouteId.Billing })}>
           {t("common.goToBillingAccounts")}
         </Link>
@@ -137,12 +157,17 @@ export function BillingAccountPage({
   );
 }
 
+/** The loaded account, or the error of a read that says it is gone. */
+type AccountRead =
+  | (GetBillingAccountResponse & { billingAccount: BillingAccount })
+  | { gone: ConnectError };
+
 /**
- * Whether a failed refetch means that the caller cannot use the account any
+ * Whether a failed read means that the caller cannot use the account any
  * more: it was deleted, or the caller was removed from it. Showing its stale
  * data would be wrong then. Any other failure is transient.
  */
-function accountGone(error: unknown): boolean {
+function accountGone(error: unknown): error is ConnectError {
   return (
     error instanceof ConnectError &&
     (error.code === Code.NotFound || error.code === Code.PermissionDenied)
