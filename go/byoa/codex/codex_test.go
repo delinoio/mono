@@ -234,6 +234,29 @@ func appServer(arguments []string) {
 				stream.Write(message{"id": 92, "method": "item/fileChange/requestApproval", "params": message{"threadId": "child", "itemId": "f"}})
 				notify("turn/completed", message{"threadId": "child", "turn": message{"id": "turn", "status": "completed"}})
 				notify("serverRequest/resolved", message{"threadId": "child", "requestId": 92})
+			case "subagent file change":
+				notify("thread/started", message{"thread": message{"id": "child", "parentThreadId": "thread"}})
+				notify("item/started", message{"threadId": "child", "turnId": "turn", "item": message{
+					"type": "fileChange", "id": "f", "status": "inProgress", "changes": []message{
+						{"path": "/child", "kind": message{"type": "update"}, "diff": "@@ -1 +1 @@\n-a\n+b\n"},
+					},
+				}})
+				stream.Write(message{"id": 95, "method": "item/fileChange/requestApproval", "params": message{"threadId": "child", "itemId": "f"}})
+			case "shared parent", "shared child":
+				notify("thread/started", message{"thread": message{"id": "child", "parentThreadId": "thread"}})
+				item("item/started", message{"type": "fileChange", "id": "f", "status": "inProgress", "changes": []message{
+					{"path": "/parent", "kind": message{"type": "update"}, "diff": "@@ -1 +1 @@\n-p\n+q\n"},
+				}})
+				notify("item/started", message{"threadId": "child", "turnId": "turn", "item": message{
+					"type": "fileChange", "id": "f", "status": "inProgress", "changes": []message{
+						{"path": "/child", "kind": message{"type": "update"}, "diff": "@@ -1 +1 @@\n-a\n+b\n"},
+					},
+				}})
+				thread := "thread"
+				if prompt == "shared child" {
+					thread = "child"
+				}
+				stream.Write(message{"id": 95, "method": "item/fileChange/requestApproval", "params": message{"threadId": thread, "itemId": "f"}})
 			case "limit":
 				done("failed", message{"codexErrorInfo": "usageLimitExceeded"})
 			case "detailed":
@@ -611,9 +634,48 @@ func TestRunWithdrawnPermission(t *testing.T) { //nolint:paralleltest // Not par
 	d := newDriver(t)
 	for _, prompt := range []string{"withdraw", "withdraw subagent"} {
 		result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: prompt}, nil)
-		if result.Err != nil || len(result.Events) != 4 || result.Events[2] != "resolved " {
+		if result.Err != nil || len(result.Events) != 4 || result.Events[2] != "resolved " ||
+			!strings.Contains(result.Events[1], `EDIT UNSPECIFIED "Edit files (byoa cannot show the changes)"`) {
 			t.Fatalf("%s: events = %q, error = %v", prompt, result.Events, result.Err)
 		}
+	}
+}
+
+// A subagent file-change approval shows the paths and diff of the item that
+// the subagent reported, and the item does not become a run event.
+func TestRunPermissionOfSubagentFileChange(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
+	result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "subagent file change"}, func(string) string { return "accept" })
+	if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+		t.Fatal(result.Outcome, result.Err)
+	}
+	result.Expect(t, "started thread new-model",
+		`permission f EDIT IN_PROGRESS "/child" paths=/child diff="@@ -1 +1 @@\n-a\n+b\n" `+
+			`[accept:ALLOW_ONCE:Allow once] [acceptForSession:ALLOW_ALWAYS:Always allow in this session] [decline:REJECT_ONCE:Reject]`,
+		"resolved accept", `message answer "{\"decision\":\"accept\"}"`)
+}
+
+// A parent item and a subagent item with the same ID each keep their own
+// paths and diff.
+func TestRunPermissionSeparatesItemsWithSameID(t *testing.T) { //nolint:paralleltest // Not parallel: newDriver changes the process environment.
+	for _, test := range []struct {
+		prompt string
+		path   string
+		diff   string
+	}{
+		{"shared parent", "/parent", `@@ -1 +1 @@\n-p\n+q\n`},
+		{"shared child", "/child", `@@ -1 +1 @@\n-a\n+b\n`},
+	} {
+		t.Run(test.prompt, func(t *testing.T) {
+			result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: test.prompt}, func(string) string { return "accept" })
+			if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+				t.Fatal(result.Outcome, result.Err)
+			}
+			result.Expect(t, "started thread new-model",
+				`tool f EDIT IN_PROGRESS "/parent" paths=/parent diff="@@ -1 +1 @@\n-p\n+q\n"`,
+				`permission f EDIT IN_PROGRESS "`+test.path+`" paths=`+test.path+` diff="`+test.diff+`" `+
+					`[accept:ALLOW_ONCE:Allow once] [acceptForSession:ALLOW_ALWAYS:Always allow in this session] [decline:REJECT_ONCE:Reject]`,
+				"resolved accept", `message answer "{\"decision\":\"accept\"}"`)
+		})
 	}
 }
 

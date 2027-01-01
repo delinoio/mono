@@ -69,6 +69,7 @@ A run with `PERMISSION_MODE_AUTO_APPROVE` works in one of two ways. Codex gets i
 - `byoa` kills an agent process that does not read its input for 30 seconds. A cancellation does not wait for this time.
 - The [process rules of the protocol](protos-byoa-contract.md#agent-processes) apply to the shared processes.
 - Codex: an approval request of a subagent belongs to the run that started the subagent. When the driver does not know the subagent, because an earlier process started it, the request belongs to the active run if there is only one. When the run that started the subagent ended, the driver rejects the request, even if another run is active.
+- Codex: an approval request for a file change of a subagent shows the paths and diffs of the item that the subagent reported for the request. The other items of a subagent stay out of the run events. When the item is unknown, the title is `Edit files (byoa cannot show the changes)`.
 - A Codex request for additional permissions shows all requested access before the agent's reason, and `byoa` grants no access without prompting if the access description exceeds 32 KiB.
 - Codex: when a command approval request closes without an answer, the reply is a reject decision, even when Codex lists an allow option after a reject option. The reply never asks for an execpolicy amendment.
 - Codex: `turn/start` must return the ID of the turn in 30 seconds, or in 10 seconds after a cancellation. Without the ID nothing can interrupt the turn, so the driver stops the process.

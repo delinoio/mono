@@ -20,11 +20,16 @@ type turn struct {
 	client    *client
 	sink      agent.Sink
 	completed chan turnResult
+	// thread is the thread of the turn. A subagent has another thread.
+	thread string
 
 	// streamed has the text IDs that arrived in parts.
 	streamed map[string]struct{}
-	// calls has the last state of each tool call.
+	// calls has the last state of each tool call of the thread.
 	calls map[string]*byoav1.ToolCall
+	// subagentCalls has the last state of each file-change item of a subagent,
+	// by thread and item ID.
+	subagentCalls map[threadItem]*byoav1.ToolCall
 
 	mu sync.Mutex
 	// withdraw closes the open permission requests by JSON-RPC ID.
@@ -58,10 +63,17 @@ func (r turnResult) code() string {
 	return ""
 }
 
-func newTurn(c *client, sink agent.Sink) *turn {
+// threadItem identifies an item of a thread.
+type threadItem struct {
+	thread string
+	id     string
+}
+
+func newTurn(c *client, sink agent.Sink, threadID string) *turn {
 	return &turn{
-		client: c, sink: sink, completed: make(chan turnResult, 16),
-		streamed: map[string]struct{}{}, calls: map[string]*byoav1.ToolCall{}, withdraw: map[string]func(){},
+		client: c, sink: sink, completed: make(chan turnResult, 16), thread: threadID,
+		streamed: map[string]struct{}{}, calls: map[string]*byoav1.ToolCall{},
+		subagentCalls: map[threadItem]*byoav1.ToolCall{}, withdraw: map[string]func(){},
 	}
 }
 
@@ -169,9 +181,35 @@ func (t *turn) item(value item, completed bool) {
 		}
 		return
 	}
-	call := toolCall(value)
+	call := callOf(value, completed)
 	if call == nil {
 		return
+	}
+	t.calls[value.ID] = call
+	t.sink.ToolCall(call)
+}
+
+// subagentItem records a file-change item of a subagent thread for the
+// approval request that this turn receives. The item is not a run event.
+func (t *turn) subagentItem(threadID string, message agent.Incoming) {
+	var params struct {
+		Item item `json:"item"`
+	}
+	if json.Unmarshal(message.Params, &params) != nil || params.Item.Type != "fileChange" {
+		return
+	}
+	call := callOf(params.Item, message.Method == "item/completed")
+	if call == nil {
+		return
+	}
+	t.subagentCalls[threadItem{thread: threadID, id: params.Item.ID}] = call
+}
+
+// callOf converts an item to a tool call with its state.
+func callOf(value item, completed bool) *byoav1.ToolCall {
+	call := toolCall(value)
+	if call == nil {
+		return nil
 	}
 	call.Status = byoav1.ToolCallStatus_TOOL_CALL_STATUS_IN_PROGRESS
 	if completed {
@@ -180,8 +218,7 @@ func (t *turn) item(value item, completed bool) {
 			call.Status = byoav1.ToolCallStatus_TOOL_CALL_STATUS_FAILED
 		}
 	}
-	t.calls[value.ID] = call
-	t.sink.ToolCall(call)
+	return call
 }
 
 // toolCall converts an item, or returns nil for an item that is not a tool
@@ -286,8 +323,9 @@ const (
 	rejectOnce  = byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE
 )
 
-// request answers a request of Codex or forwards it to the user.
-func (t *turn) request(message agent.Incoming) {
+// request answers a request of Codex or forwards it to the user. threadID is
+// the thread that sent the request.
+func (t *turn) request(message agent.Incoming, threadID string) {
 	var params struct {
 		ItemID             string            `json:"itemId"`
 		Reason             string            `json:"reason"`
@@ -301,7 +339,13 @@ func (t *turn) request(message agent.Incoming) {
 		return
 	}
 	call := &byoav1.ToolCall{}
-	if known := t.calls[params.ItemID]; known != nil {
+	var known *byoav1.ToolCall
+	if threadID == t.thread {
+		known = t.calls[params.ItemID]
+	} else {
+		known = t.subagentCalls[threadItem{thread: threadID, id: params.ItemID}]
+	}
+	if known != nil {
 		// The sink keeps the reported value, so do not change it.
 		call = proto.Clone(known).(*byoav1.ToolCall)
 	} else {
@@ -320,6 +364,9 @@ func (t *turn) request(message agent.Incoming) {
 		})
 	case "item/fileChange/requestApproval":
 		call.Kind = byoav1.ToolKind_TOOL_KIND_EDIT
+		if call.GetTitle() == "" {
+			call.Title = "Edit files (byoa cannot show the changes)"
+		}
 		t.ask(message.ID, call, params.Reason, []choice{
 			newChoice("accept", "Allow once", allowOnce, "accept"),
 			newChoice("acceptForSession", "Always allow in this session", allowAlways, "acceptForSession"),
