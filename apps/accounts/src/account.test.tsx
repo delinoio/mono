@@ -768,23 +768,32 @@ describe("account management pages", () => {
     expect(logtoAccount.openedUrls[0]).toContain("/account/security?");
   });
 
-  test("Preferences: saves appearance, language, time zone and notifications while keeping security alerts locked", async () => {
+  test("Preferences: shows only the email switches the product sends and saves them", async () => {
     const api = createFakeApi();
     await renderAppWithI18n("/account/preferences", { api });
 
-    expect(await screen.findByText("Always on")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
-    expect(document.documentElement.dataset.theme).toBe("dark");
-
+    const billingNotices = await screen.findByRole("switch", {
+      name: "Billing and account notices",
+    });
     const productUpdatesSwitch = screen.getByRole("switch", {
       name: "Product updates",
     });
+    expect(billingNotices.getAttribute("aria-checked")).toBe("true");
+    expect(productUpdatesSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByText("Security alerts")).toBeNull();
+    expect(screen.queryByText("Always on")).toBeNull();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    fireEvent.click(billingNotices);
     fireEvent.click(productUpdatesSwitch);
 
     fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
     await waitFor(() => {
       expect(api.accountPreferences.appearance).toBe(AccountAppearance.DARK);
+      expect(api.accountPreferences.billingAndAccountNoticesEnabled).toBe(
+        false,
+      );
       expect(api.accountPreferences.productUpdatesEnabled).toBe(true);
     });
 

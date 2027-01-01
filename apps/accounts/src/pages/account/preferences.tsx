@@ -11,7 +11,6 @@ import {
   type GetPreferencesResponse,
 } from "@delino/accounts-protos/v1/account_pb";
 import { useQueryClient } from "@tanstack/react-query";
-import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button } from "delino-ui/button";
 import {
   SegmentedControl,
@@ -335,32 +334,6 @@ export function PreferencesSection() {
               {t("account.preferences.notificationsDescription")}
             </p>
             <div className="preferences-switches">
-              <div className="preferences-switch-row">
-                <div className="list-main">
-                  <div className="list-title-row">
-                    <span className="list-title">
-                      {t("account.preferences.securityAlertsLabel")}
-                    </span>
-                    <Badge variant={BadgeVariant.Neutral}>
-                      {t("account.preferences.securityAlertsAlwaysOn")}
-                    </Badge>
-                  </div>
-                  <span className="muted">
-                    {t("account.preferences.securityAlertsDescription")}
-                  </span>
-                </div>
-                {/* `Switch` puts `className` on the control, not on the field
-                    that holds the label, so scope the layout with a wrapper. */}
-                <div className="switch-control-only">
-                  <Switch
-                    label={t("account.preferences.securityAlertsLabel")}
-                    aria-label={t("account.preferences.securityAlertsLabel")}
-                    checked
-                    disabled
-                  />
-                </div>
-              </div>
-
               <div className="preferences-switch-row">
                 <Switch
                   label={t("account.preferences.billingNoticesLabel")}
