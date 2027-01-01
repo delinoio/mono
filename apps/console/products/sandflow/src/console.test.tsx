@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from "node:fs";
 import { create } from "@bufbuild/protobuf";
-import { timestampFromMs } from "@bufbuild/protobuf/wkt";
+import { timestampDate, timestampFromMs } from "@bufbuild/protobuf/wkt";
 import {
   Code,
   ConnectError,
@@ -76,6 +76,10 @@ function stubMatchMedia(matcher: (query: string) => boolean) {
 function mount(
   ui: ReactNode,
   service: Partial<ServiceImpl<typeof WorkflowService>> = {},
+  locale: { lang: string; messages: typeof messages } = {
+    lang: "en",
+    messages,
+  },
 ) {
   const transport = createRouterTransport((router) =>
     router.service(WorkflowService, service),
@@ -85,7 +89,7 @@ function mount(
   });
   clients.add(client);
   render(
-    <I18nProvider initial={{ lang: "en", messages }}>
+    <I18nProvider initial={locale}>
       <TransportProvider transport={transport}>
         <QueryClientProvider client={client}>{ui}</QueryClientProvider>
       </TransportProvider>
@@ -3825,6 +3829,77 @@ test.each([
 
     await selectAndCancel(runIds[1]);
     await selectAndCancel(runIds[0]);
+  },
+);
+
+test.each([
+  ["ko", 320],
+  ["fr", 320],
+  ["en", 320],
+  ["ko", 520],
+  ["fr", 520],
+  ["en", 520],
+])(
+  "keeps the selected run suffix visible before localized status and date in %s at %dpx",
+  async (lang, width) => {
+    stubMatchMedia((query) => {
+      const limit = /^\(max-width: (\d+)px\)$/.exec(query);
+      return limit ? width <= Number(limit[1]) : false;
+    });
+    const catalog = JSON.parse(
+      readFileSync(
+        new URL(`../i18n/messages/${lang}.json`, import.meta.url),
+        "utf8",
+      ),
+    ) as typeof messages;
+    const createdAt = timestampFromMs(1_700_000_000_000);
+    const runIds = [
+      "0193a000-0000-7000-8000-000000000080",
+      "0193a000-0000-7000-8000-000000000081",
+    ] as const;
+    mount(
+      <Runs workflow={savedWorkflow("one", "Check")} />,
+      {
+        listRuns: () => ({
+          runs: runIds.map((runId) => ({
+            runId,
+            status: Status.PAUSED,
+            createdAt,
+          })),
+        }),
+        getRun: ({ runId }) => ({
+          run: {
+            organizationId: "studio",
+            runId,
+            status: Status.PAUSED,
+            createdAt,
+          },
+        }),
+      },
+      { lang, messages: catalog },
+    );
+    const picker = (await screen.findByLabelText(
+      catalog.runs,
+    )) as HTMLSelectElement;
+    await waitFor(() => expect(picker.options).toHaveLength(2));
+    const expectedDate = timestampDate(createdAt).toLocaleString(lang, {
+      dateStyle: "short",
+      timeStyle: "short",
+    });
+    for (const runId of [runIds[0], runIds[1], runIds[0]]) {
+      fireEvent.change(picker, { target: { value: runId } });
+      await screen.findByText(runId, { selector: "code" });
+      expect(picker.value).toBe(runId);
+      const option = Array.from(picker.options).find(
+        (candidate) => candidate.value === runId,
+      );
+      if (!option) throw new Error("missing selected run option");
+      const parts = (option.textContent ?? "").split(" · ");
+      expect(parts[0]).toBe(`…${runId.slice(-8)}`);
+      expect(parts[1]).toBe(catalog.paused);
+      expect(parts[2]).toBe(expectedDate);
+      expect(option.title).toBe(runId);
+    }
   },
 );
 

@@ -124,7 +124,9 @@ function formatRunOption(
   lang: string,
   t: (key: MessageKey) => string,
 ): string {
-  const parts = [t(statuses[item.status] ?? "unknown")];
+  // The closed narrow picker cuts the end of the option text, so show the
+  // distinguishing run suffix before the localized status and creation time.
+  const parts = [`…${label}`, t(statuses[item.status] ?? "unknown")];
   if (item.createdAt) {
     parts.push(
       timestampDate(item.createdAt).toLocaleString(lang, {
@@ -133,7 +135,6 @@ function formatRunOption(
       }),
     );
   }
-  parts.push(label);
   return parts.join(" · ");
 }
 
