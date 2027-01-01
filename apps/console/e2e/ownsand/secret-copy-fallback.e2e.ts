@@ -77,4 +77,55 @@ describe("one-time enrollment token copy fallback", () => {
       }),
     ).toBe(SECRET);
   });
+
+  test("keeps the whole secret visible after the viewport narrows", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const longSecret = `ose_${"a".repeat(26)}`;
+    await browser.setViewport({ width: 1280, height: 800 });
+    await app.open("/");
+    await browser.evaluate((secret) => {
+      sessionStorage.setItem(
+        "ownsand-e2e-credential-method",
+        "ListEnrollmentTokens",
+      );
+      sessionStorage.setItem("ownsand-e2e-credential-secret", secret);
+      sessionStorage.setItem("ownsand-e2e-credential-list", "release");
+      sessionStorage.setItem("ownsand-e2e-credential-create", "release");
+      return null;
+    }, longSecret);
+    await app.open("/orgs/acme/ownsand/enrollment-tokens");
+    await screen.getByRole("button", "Create token").tap();
+    const form = screen.getByRole("dialog", "Create an enrollment token");
+    await form.getByRole("button", "Create token").tap();
+    const result = screen.getByRole("dialog", "Your new enrollment token");
+    const field = result.getByRole("textbox", "Enrollment token");
+    await expect(field).toHaveValue(longSecret);
+    const wideHeight = await browser.evaluate(
+      () =>
+        (document.querySelector(".secret-value") as HTMLTextAreaElement)
+          .offsetHeight,
+    );
+
+    await browser.setViewport({ width: 320, height: 800 });
+    await expect
+      .poll(() =>
+        browser.evaluate(() => {
+          const active = document.querySelector(
+            ".secret-value",
+          ) as HTMLTextAreaElement;
+          return active.scrollHeight <= active.clientHeight + 1;
+        }),
+      )
+      .toBe(true);
+    expect(
+      await browser.evaluate(
+        () =>
+          (document.querySelector(".secret-value") as HTMLTextAreaElement)
+            .offsetHeight,
+      ),
+    ).toBeGreaterThan(wideHeight);
+  });
 });

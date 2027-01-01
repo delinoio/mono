@@ -82,10 +82,28 @@ export function SecretDialog({
     if (field === null) return;
     // Grow the read-only field to show the whole secret without its own
     // scrollbar. Layout is unavailable in tests, where scrollHeight is zero.
-    field.style.height = "auto";
-    if (field.scrollHeight > 0) {
-      field.style.height = `${field.scrollHeight}px`;
-    }
+    const resize = () => {
+      field.style.height = "auto";
+      if (field.scrollHeight > 0) {
+        field.style.height = `${field.scrollHeight}px`;
+      }
+    };
+    resize();
+    if (typeof ResizeObserver === "undefined") return;
+    // The secret can wrap onto more lines when the viewport narrows without a
+    // new secret. Recalculate on width changes only, because changing the
+    // height above also notifies the observer.
+    let lastWidth = -1;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (entry === undefined) return;
+      const width = entry.contentRect.width;
+      if (width === lastWidth) return;
+      lastWidth = width;
+      resize();
+    });
+    observer.observe(field);
+    return () => observer.disconnect();
   }, [secret]);
 
   async function copy() {

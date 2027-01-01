@@ -163,7 +163,15 @@ describe("API keys", () => {
 
     const dialog = screen.getByRole("dialog", "Your new API key");
     await expect(dialog).toContainText("shown only once");
-    await expect(dialog).toContainText("osk_");
+    const apiKeyValue = await browser.evaluate(
+      () =>
+        (
+          document.querySelector(
+            '[role="dialog"] textarea',
+          ) as HTMLTextAreaElement
+        )?.value ?? "",
+    );
+    expect(apiKeyValue).toMatch(/^osk_/);
 
     // The focus starts on Copy, so Enter copies and keeps the dialog open;
     // one Tab reaches Done.

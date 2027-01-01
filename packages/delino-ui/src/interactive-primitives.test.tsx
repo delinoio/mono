@@ -241,6 +241,63 @@ describe("Interactive shared primitives", () => {
     await waitFor(() => expect(field.tabIndex).toBe(-1));
   });
 
+  test("SecretDialog recalculates the secret field height when its width changes", () => {
+    const originalResizeObserver = globalThis.ResizeObserver;
+    const callbacks: ResizeObserverCallback[] = [];
+    class FakeResizeObserver implements ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        callbacks.push(callback);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    }
+    globalThis.ResizeObserver = FakeResizeObserver;
+    try {
+      render(
+        <SecretDialog
+          title="Your new enrollment token"
+          description="Copy this token now."
+          label="Enrollment token"
+          secret="ose_long_enrollment_token_value"
+          doneLabel="Done"
+          copyLabel="Copy"
+          copiedMessage="Copied."
+          copyFailedMessage="Copy failed."
+          onClose={rs.fn()}
+        />,
+      );
+      const field = screen.getByLabelText(
+        "Enrollment token",
+      ) as HTMLTextAreaElement;
+      let height = 40;
+      Object.defineProperty(field, "scrollHeight", {
+        configurable: true,
+        get: () => height,
+      });
+      const notify = (width: number) => {
+        const callback = callbacks[callbacks.length - 1];
+        callback?.(
+          [{ contentRect: { width } } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      };
+
+      notify(300);
+      expect(field.style.height).toBe("40px");
+      height = 80;
+      notify(300);
+      expect(field.style.height).toBe("40px");
+      notify(240);
+      expect(field.style.height).toBe("80px");
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver;
+    }
+  });
+
   test("SecretDialog disables copying when the secret has no value", async () => {
     const writes: string[] = [];
     setClipboard(async (text) => {

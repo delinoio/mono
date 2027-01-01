@@ -249,22 +249,29 @@ describe("personal API keys", () => {
     const dialog = screen.getByRole("dialog", "Your new personal API key");
     await expect(dialog).toContainText("appears only once");
     await expect(dialog).toContainText("works only for dev sessions");
-    await expect(dialog).toContainText("sandrun_");
 
     // Capture the temporary key without printing it: the assertions below
     // only report booleans and the key shape, never the value itself.
     const secret = await browser.evaluate(
-      () => document.querySelector('[role="dialog"] code')?.textContent ?? "",
+      () =>
+        (
+          document.querySelector(
+            '[role="dialog"] textarea',
+          ) as HTMLTextAreaElement | null
+        )?.value ?? "",
     );
+    expect(secret).toMatch(/^sandrun_/);
     expect(/^sandrun_[A-Za-z0-9_-]{43}$/.test(secret)).toBe(true);
 
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await waitForDialogExit(browser);
-    const stillShown = await browser.evaluate(
-      (value) => document.body.textContent?.includes(value) ?? false,
-      secret,
-    );
+    const stillShown = await browser.evaluate((value) => {
+      if (document.body.textContent?.includes(value)) return true;
+      return Array.from(document.querySelectorAll("textarea")).some((field) =>
+        field.value.includes(value),
+      );
+    }, secret);
     expect(stillShown).toBe(false);
     await expect(screen.getByText(name, { exact: false })).toBeVisible();
     // The row keeps only the abbreviated prefix of the key.
