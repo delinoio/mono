@@ -426,6 +426,7 @@
   "account.sessions.activeDescription": "Sair de uma sessão interrompe o novo acesso nesse dispositivo em todos os aplicativos web do Delino. O acesso existente pode continuar até que o token de acesso atual expire.",
   "account.sessions.activeList": "Sessões ativas",
   "account.sessions.activeEmpty": "Nenhuma sessão ativa encontrada.",
+  "account.sessions.updated": "As sessões ativas foram atualizadas.",
   "account.sessions.currentBadge": "Sessão atual",
   "account.sessions.deviceAuthBadge": "Login por dispositivo",
   "account.sessions.thisDevice": "Este dispositivo",
