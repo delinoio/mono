@@ -906,4 +906,96 @@ describe("chat footnotes across content blocks", () => {
     expect(codes).toEqual(["[source]", "[source]"]);
     expect(article!.textContent).not.toContain("source-shared");
   });
+
+  test("scans a footnote reference after a bracketed label", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(1n, "[claim][^note]."),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/bracketed-label",
+          name: "bracketed-label.md",
+          title: "Bracketed label source",
+        },
+      }),
+      agentText(3n, "[^note]: Note text."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expectResolvedFootnote(article!, "[claim]", "Note text.");
+    expect(article!.textContent).toContain("[claim]");
+  });
+
+  test("preserves a local link definition with a multiline title", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(
+        1n,
+        'Result[^note] and [local link][source].\n\n[source]: https://local.example "A title\non two lines"',
+      ),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/multiline-title",
+          name: "multiline-title.md",
+          title: "Multiline title source",
+        },
+      }),
+      agentText(
+        3n,
+        "[^note]: See [source].\n\n[source]: https://external.example/evidence",
+      ),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expectResolvedFootnote(article!, "Result", "See");
+    const note = article!.querySelector<HTMLElement>(".footnotes li");
+    expect(
+      within(note!).getByRole("link", { name: "source" }).getAttribute("href"),
+    ).toBe("https://local.example/");
+    expect(
+      within(article!)
+        .getByRole("link", { name: "local link" })
+        .getAttribute("href"),
+    ).toBe("https://local.example/");
+    expect(
+      article!.querySelector('a[href="https://external.example/evidence"]'),
+    ).toBeNull();
+  });
+
+  test("scans a rejected link definition line for footnote references", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(1n, "[source]: https://example.com not-a-title Result[^note]."),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/rejected-definition",
+          name: "rejected-definition.md",
+          title: "Rejected definition source",
+        },
+      }),
+      agentText(3n, "[^note]: Note text."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expectResolvedFootnote(article!, "Result", "Note text.");
+    expect(article!.textContent).toContain("not-a-title Result");
+  });
 });

@@ -361,9 +361,52 @@ function linkDefinitionLabel(
   return undefined;
 }
 
-/** The title-only line of a link reference definition. */
-const LINK_TITLE_LINE =
-  /^ {0,3}(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\))[ \t]*$/;
+/**
+ * Parses a link definition title that starts in `first`, possibly continuing
+ * over `following` lines. Returns the number of following lines it uses, or
+ * undefined when the text is not a valid title.
+ */
+function parseLinkTitle(
+  first: string,
+  following: readonly string[],
+): number | undefined {
+  let offset = 0;
+  while (first[offset] === " " || first[offset] === "\t") offset += 1;
+  const opener = first[offset];
+  if (opener !== '"' && opener !== "'" && opener !== "(") return undefined;
+  const closer = opener === "(" ? ")" : opener;
+  offset += 1;
+  let line = first;
+  let used = 0;
+  for (;;) {
+    while (offset < line.length) {
+      const char = line[offset]!;
+      if (char === "\\") {
+        offset += offset + 1 < line.length ? 2 : 1;
+        continue;
+      }
+      if (opener === "(" && char === "(") return undefined;
+      if (char === closer) {
+        let tail = offset + 1;
+        while (
+          tail < line.length &&
+          (line[tail] === " " || line[tail] === "\t")
+        ) {
+          tail += 1;
+        }
+        if (tail !== line.length) return undefined;
+        return used;
+      }
+      offset += 1;
+    }
+    if (used >= following.length) return undefined;
+    const next = following[used]!;
+    if (next.trim() === "") return undefined;
+    used += 1;
+    line = next;
+    offset = 0;
+  }
+}
 
 /** Parses the destination of a link definition and returns what follows it. */
 function parseLinkDestination(
@@ -831,6 +874,10 @@ function scanInlineReferences(text: string): InlineReferenceToken[] {
     if (nextChar === "[") {
       const second = parseBracketLabel(text, first.next);
       if (second !== undefined) {
+        if (second.label.startsWith("^")) {
+          index = first.next;
+          continue;
+        }
         const raw = second.label.trim() === "" ? first.label : second.label;
         const label = raw.trim().replace(/\s+/g, " ").toLowerCase();
         if (label !== "" && !label.startsWith("^")) {
@@ -1238,73 +1285,89 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
       }
       const link = linkDefinitionLabel(content);
       if (link !== undefined && !paragraphOpen) {
-        flushInline();
         const rest = content.slice(link.colon + 1);
         const source = [content.trimStart()];
         let nextIndex = index + 1;
-        let afterDestination: string;
+        let afterDestination: string | undefined;
         if (rest.trim() === "") {
           const nextRaw = lines[index + 1];
-          if (nextRaw === undefined) {
-            paragraphOpen = true;
-            index += 1;
-            continue;
-          }
-          const next = nextRaw.endsWith("\r") ? nextRaw.slice(0, -1) : nextRaw;
-          if (
-            next.trim() === "" ||
-            /^(?: {4}|\t)/.test(next) ||
-            startsBlock(next) ||
-            linkDefinitionLabel(next) !== undefined
-          ) {
-            paragraphOpen = true;
-            index += 1;
-            continue;
-          }
-          const parsed = parseLinkDestination(next);
-          if (parsed === undefined) {
-            paragraphOpen = true;
-            index += 1;
-            continue;
-          }
-          source.push(next);
-          afterDestination = parsed.afterDestination;
-          nextIndex = index + 2;
-        } else {
-          const parsed = parseLinkDestination(rest);
-          if (parsed === undefined) {
-            paragraphOpen = true;
-            index += 1;
-            continue;
-          }
-          afterDestination = parsed.afterDestination;
-        }
-        let hasTitle = false;
-        if (afterDestination !== "") {
-          if (!LINK_TITLE_LINE.test(afterDestination)) {
-            paragraphOpen = true;
-            index += 1;
-            continue;
-          }
-          hasTitle = true;
-        }
-        if (!hasTitle) {
-          const titleRaw = lines[nextIndex];
-          if (titleRaw !== undefined) {
-            const title = titleRaw.endsWith("\r")
-              ? titleRaw.slice(0, -1)
-              : titleRaw;
-            if (LINK_TITLE_LINE.test(title)) {
-              source.push(title);
-              nextIndex += 1;
+          if (nextRaw !== undefined) {
+            const next = nextRaw.endsWith("\r")
+              ? nextRaw.slice(0, -1)
+              : nextRaw;
+            if (
+              next.trim() !== "" &&
+              !/^(?: {4}|\t)/.test(next) &&
+              !startsBlock(next) &&
+              linkDefinitionLabel(next) === undefined
+            ) {
+              const parsed = parseLinkDestination(next);
+              if (parsed !== undefined) {
+                source.push(next);
+                afterDestination = parsed.afterDestination;
+                nextIndex = index + 2;
+              }
             }
           }
+        } else {
+          const parsed = parseLinkDestination(rest);
+          if (parsed !== undefined) afterDestination = parsed.afterDestination;
         }
-        index = nextIndex;
-        const key = link.label.trim().replace(/\s+/g, " ").toLowerCase();
-        if (!definitions.has(key)) definitions.set(key, source.join("\n"));
-        paragraphOpen = false;
-        continue;
+        if (afterDestination !== undefined) {
+          let valid = true;
+          if (afterDestination !== "") {
+            const titleLines: string[] = [];
+            for (let cursor = nextIndex; cursor < lines.length; cursor += 1) {
+              const rawLine = lines[cursor]!;
+              titleLines.push(
+                rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine,
+              );
+            }
+            const consumed = parseLinkTitle(afterDestination, titleLines);
+            if (consumed === undefined) {
+              valid = false;
+            } else {
+              for (let cursor = 0; cursor < consumed; cursor += 1) {
+                source.push(titleLines[cursor]!);
+              }
+              nextIndex += consumed;
+            }
+          } else {
+            const titleRaw = lines[nextIndex];
+            if (titleRaw !== undefined) {
+              const title = titleRaw.endsWith("\r")
+                ? titleRaw.slice(0, -1)
+                : titleRaw;
+              const following: string[] = [];
+              for (
+                let cursor = nextIndex + 1;
+                cursor < lines.length;
+                cursor += 1
+              ) {
+                const rawLine = lines[cursor]!;
+                following.push(
+                  rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine,
+                );
+              }
+              const consumed = parseLinkTitle(title, following);
+              if (consumed !== undefined) {
+                source.push(title);
+                for (let cursor = 0; cursor < consumed; cursor += 1) {
+                  source.push(following[cursor]!);
+                }
+                nextIndex += 1 + consumed;
+              }
+            }
+          }
+          if (valid) {
+            index = nextIndex;
+            const key = link.label.trim().replace(/\s+/g, " ").toLowerCase();
+            if (!definitions.has(key)) definitions.set(key, source.join("\n"));
+            paragraphOpen = false;
+            flushInline();
+            continue;
+          }
+        }
       }
     }
     const continuesParagraph: boolean = paragraphOpen;
