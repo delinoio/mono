@@ -315,6 +315,7 @@
   "requests.cancellationRejected": "The request is no longer queued.",
   "requests.cancellationAttemptChanged": "The selected attempt changed. The request is queued again and can be canceled.",
   "requests.cancelDialog.title": "Cancel this request?",
+  "requests.cancelDialog.target": "Request {requestId} · {source}",
   "requests.cancelDialog.description": "The request ends as Canceled and never gets a runner. A GitHub job stays queued in GitHub until GitHub cancels it.",
   "requests.cancelDialog.confirm": "Cancel request",
   "overview.title": "Overview",
