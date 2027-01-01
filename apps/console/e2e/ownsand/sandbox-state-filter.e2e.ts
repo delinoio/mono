@@ -1,6 +1,113 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, test } from "@e2e-dev/web";
-import { expect } from "e2e";
+import { type Browser, describe, test } from "@e2e-dev/web";
+import { expect, type Screen } from "e2e";
+import { waitForCompactTopBar } from "../compact-top-bar.ts";
+
+const stateFilterCases = [
+  {
+    language: "English",
+    field: "State",
+    emptyTitle: "No sandboxes match",
+    states: [
+      { label: "Creating", hasRow: false },
+      { label: "Running", hasRow: true },
+      { label: "Deleting", hasRow: false },
+    ],
+  },
+  {
+    language: "French",
+    field: "État",
+    emptyTitle: "Aucun bac à sable ne correspond aux filtres",
+    states: [
+      { label: "En cours de création", hasRow: false },
+      { label: "En cours d’exécution", hasRow: true },
+      { label: "En cours de suppression", hasRow: false },
+    ],
+  },
+] as const;
+
+type StateFilterCase = (typeof stateFilterCases)[number];
+
+/** Chooses one state in the State filter and blurs the closed picker. */
+async function chooseState(
+  browser: Browser,
+  screen: Screen,
+  field: string,
+  option: string,
+) {
+  const picker = screen.getByRole("combobox", field);
+  await picker.tap();
+  const listbox = screen.getByRole("listbox");
+  await expect(listbox).toBeVisible();
+  await listbox.getByRole("option", option, { exact: true }).tap();
+  await expect(listbox).toHaveCount(0);
+  await browser.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    return true;
+  });
+  return picker;
+}
+
+/** Measures whether the closed State filter cuts its selected label. */
+function measureStateFilter(browser: Browser, fieldLabel: string) {
+  return browser.evaluate((label) => {
+    const field = Array.from(
+      document.querySelectorAll(".filters > .dui-text-field"),
+    ).find(
+      (candidate) =>
+        candidate.querySelector(".dui-text-field-label")?.textContent === label,
+    );
+    if (!field) throw new Error(`The ${label} filter is missing`);
+    const trigger = field.querySelector<HTMLElement>(".dui-select");
+    const value = trigger?.querySelector<HTMLElement>(".dui-select-value");
+    if (!trigger || !value) {
+      throw new Error(`The ${label} filter trigger or value is missing`);
+    }
+    const range = document.createRange();
+    range.selectNodeContents(value);
+    return {
+      text: value.textContent,
+      triggerWidth: trigger.getBoundingClientRect().width,
+      valueClientWidth: value.clientWidth,
+      valueScrollWidth: value.scrollWidth,
+      valueTextWidth: range.getBoundingClientRect().width,
+      documentScrollsSideways:
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
+    };
+  }, fieldLabel);
+}
+
+/**
+ * Selects each state and checks that its closed option is not clipped, so the
+ * three selections stay distinguishable.
+ */
+async function expectStateLabelsFit(
+  browser: Browser,
+  screen: Screen,
+  { field, states, emptyTitle }: Omit<StateFilterCase, "language">,
+) {
+  for (const { label, hasRow } of states) {
+    await chooseState(browser, screen, field, label);
+    await expect(screen.getByRole("combobox", field)).toContainText(label);
+    if (hasRow) {
+      await expect(screen.getByRole("row")).toHaveCount(2);
+    } else {
+      await expect(screen.getByText(emptyTitle, { exact: true })).toBeVisible();
+    }
+    const measured = await measureStateFilter(browser, field);
+    expect(measured.text).toBe(label);
+    expect(measured.valueScrollWidth).toBeLessThanOrEqual(
+      measured.valueClientWidth,
+    );
+    expect(measured.valueTextWidth).toBeLessThanOrEqual(
+      measured.valueClientWidth + 1,
+    );
+    expect(measured.documentScrollsSideways).toBe(false);
+  }
+}
 
 describe("sandbox state filter", () => {
   test("restores the search and state filters on Back", async ({
@@ -99,5 +206,33 @@ describe("sandbox state filter", () => {
     await screen.getByRole("option", "All states").tap();
     await expect(ended).toBeEnabled();
     await expect(ended).toBeChecked();
+  });
+
+  test("keeps each French state selection distinguishable on narrow screens", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const [english, french] = stateFilterCases;
+    await browser.setViewport({ width: 320, height: 800 });
+    await app.open("/orgs/acme/ownsand/sandboxes");
+    await expect(screen.getByText("Paused")).toBeVisible();
+    await waitForCompactTopBar(browser);
+
+    await expectStateLabelsFit(browser, screen, english);
+
+    await screen.getByRole("button", "Account and language").tap();
+    await screen.getByRole("combobox", "Language").tap();
+    await screen.getByRole("option", "Français").click();
+    const account = screen.getByRole("dialog", "Compte et langue");
+    await expect(account).toBeVisible();
+    await browser.keyboard.press("Escape");
+    await expect(account).toBeHidden();
+    await expect(screen.getByRole("combobox", "État")).toBeVisible();
+
+    await expectStateLabelsFit(browser, screen, french);
+
+    await browser.setViewport({ width: 1280, height: 800 });
+    await expectStateLabelsFit(browser, screen, french);
   });
 });
