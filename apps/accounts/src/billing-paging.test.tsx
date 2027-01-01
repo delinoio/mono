@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, expect, test } from "@rstest/core";
+import { describe, expect, rs, test } from "@rstest/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { createQueryClient } from "./api.ts";
 import {
   ACCOUNT_PATH,
   BACKGROUND_FAILURE,
@@ -615,6 +616,71 @@ describe("continuation of the billing history lists", () => {
         screen.getByText("usage-org-0201").closest("tr")?.textContent,
       ).toContain("3,000 credits");
       expect(pageTokens(api, entry.method)).toEqual(["", nonemptyPageToken]);
+    });
+
+    test("keeps the latest monthly total and the loaded rows when a refresh fails on page two", async () => {
+      const now = Date.parse("2026-12-15T12:00:00Z");
+      rs.useFakeTimers({ now, toFake: ["Date"] });
+      const api = createFakeApi();
+      const account = accountOf(api);
+      account.ledger = [];
+      account.linked = [];
+      account.usage = [];
+      addUsageRows(account, 2, 1_000n);
+      // Serve one row per page so the first row determines the cursor.
+      const unary = api.transport.unary.bind(api.transport);
+      api.transport.unary = (
+        method,
+        signal,
+        timeout,
+        headers,
+        input,
+        context,
+      ) =>
+        unary(
+          method,
+          signal,
+          timeout,
+          headers,
+          method.name === entry.method ? { ...input, pageSize: 1 } : input,
+          context,
+        );
+      await renderAccount(OWNER, { api, queryClient: createQueryClient() });
+      await openTab(entry.tab);
+      await click(await screen.findByRole("button", { name: entry.more }));
+      await screen.findByText("usage-org-0002");
+      expect(usageTotal()).toBe("2 credits");
+
+      account.usage[0]!.organizationId = "usage-org-0000";
+      account.usage[0]!.amountUsdMicros = 4_000n;
+      api.failContinuation.set(
+        entry.method,
+        new ConnectError("failed", Code.Internal),
+      );
+      rs.setSystemTime(now + 12_000);
+      await refocus();
+
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      const tokens = pageTokens(api, entry.method);
+      expect(tokens).toEqual(["", nonemptyPageToken, "", nonemptyPageToken]);
+      expect(tokens[3]).not.toBe(tokens[1]);
+      expect(usageTotal()).toBe("5 credits");
+      expect(rowCount(entry.list)).toBe(2);
+      expect(screen.getByText("usage-org-0001")).toBeTruthy();
+      expect(screen.getByText("usage-org-0002")).toBeTruthy();
+
+      await click(retry);
+      await screen.findByText("usage-org-0000");
+      expect(pageTokens(api, entry.method)).toEqual([...tokens, "", tokens[3]]);
+      expect(rowCount(entry.list)).toBe(2);
+      expect(usageTotal()).toBe("5 credits");
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+
+      await click(screen.getByRole("button", { name: "Previous month" }));
+      await screen.findByText("No usage in this month");
+      expect(usageTotal()).toBe("0 credits");
+      await click(screen.getByRole("button", { name: "Next month" }));
+      expect(usageTotal()).toBe("5 credits");
     });
 
     test("uses the total of an empty continuation", async () => {
