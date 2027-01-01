@@ -3,7 +3,9 @@
 package hcsrt
 
 import (
+	"errors"
 	"fmt"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -32,6 +34,69 @@ func grantVM(id, disk string) error {
 	if failed(hr) {
 		return fmt.Errorf("grant compute system %q access to %s: %w", id, disk, &hcsError{op: "HcsGrantVmAccess", hr: uint32(hr)})
 	}
+	return nil
+}
+
+// diskACL is the security descriptor of a build VM's staging disk before
+// grantVM grants the compute system access. Restore puts the saved DACL back
+// exactly when the compute system does not exist, so a rejected attempt leaves
+// no worker entry and no changed DACL control flags behind.
+type diskACL struct {
+	path string
+	sd   *windows.SECURITY_DESCRIPTOR
+}
+
+// saveDiskACL records the security descriptor of the disk at path before
+// grantVM changes it.
+func saveDiskACL(path string) (*diskACL, error) {
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return nil, fmt.Errorf("hcsrt: read the ACL of build disk %s: %w", path, err)
+	}
+	acl, _, err := sd.DACL()
+	if err != nil && !errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND) {
+		return nil, fmt.Errorf("hcsrt: read the ACL of build disk %s: %w", path, err)
+	}
+	if acl == nil {
+		return nil, fmt.Errorf("hcsrt: read the ACL of build disk %s: unexpected NULL DACL", path)
+	}
+	return &diskACL{path: path, sd: sd}, nil
+}
+
+// restore writes the saved DACL back to the disk. SetNamedSecurityInfo adds
+// inherited entries and normalizes the DACL control flags, so it cannot restore
+// a snapshot that has no auto-inherited flag or has a different inheritance
+// state. SetKernelObjectSecurity stores the descriptor as written, but it drops
+// SE_DACL_AUTO_INHERITED unless SE_DACL_AUTO_INHERIT_REQ is set. Set that
+// request only when the snapshot had the inherited flag, so a snapshot without
+// it keeps its original control flags. Remove this workaround when
+// SetKernelObjectSecurity keeps the inherited flag without the request bit.
+func (a *diskACL) restore() error {
+	path, err := windows.UTF16PtrFromString(a.path)
+	if err != nil {
+		return err
+	}
+	handle, err := windows.CreateFile(path, windows.WRITE_DAC,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		return fmt.Errorf("hcsrt: restore the ACL of build disk %s: open the disk: %w", a.path, err)
+	}
+	defer windows.CloseHandle(handle)
+	control, _, err := a.sd.Control()
+	if err != nil {
+		return fmt.Errorf("hcsrt: read the saved ACL control flags of build disk %s: %w", a.path, err)
+	}
+	if control&windows.SE_DACL_AUTO_INHERITED != 0 {
+		if err := a.sd.SetControl(windows.SE_DACL_AUTO_INHERIT_REQ, windows.SE_DACL_AUTO_INHERIT_REQ); err != nil {
+			return fmt.Errorf("hcsrt: set the saved ACL control flags of build disk %s: %w", a.path, err)
+		}
+	}
+	if err := windows.SetKernelObjectSecurity(handle, windows.DACL_SECURITY_INFORMATION, a.sd); err != nil {
+		return fmt.Errorf("hcsrt: restore the ACL of build disk %s: %w", a.path, err)
+	}
+	runtime.KeepAlive(a.sd)
 	return nil
 }
 

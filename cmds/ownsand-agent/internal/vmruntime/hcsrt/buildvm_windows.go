@@ -68,33 +68,60 @@ func CheckHost() error {
 	return nil
 }
 
+// buildVMOps are the host calls of StartBuildVM. Tests replace them to run
+// create failures without Hyper-V or elevation.
+type buildVMOps struct {
+	checkHost    func() error
+	grantVM      func(id, disk string) error
+	createSystem func(id string, doc any) (*system, error)
+}
+
 // StartBuildVM creates and starts the image build VM.
 func StartBuildVM(opts BuildVMOptions) (*BuildVM, error) {
+	return startBuildVM(opts, buildVMOps{checkHost: CheckHost, grantVM: grantVM, createSystem: createSystem})
+}
+
+func startBuildVM(opts BuildVMOptions, ops buildVMOps) (*BuildVM, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	if err := CheckHost(); err != nil {
+	if err := ops.checkHost(); err != nil {
 		return nil, err
 	}
-	if err := grantVM(opts.ID, opts.Disk); err != nil {
+	disk, err := saveDiskACL(opts.Disk)
+	if err != nil {
 		return nil, err
+	}
+	restoreDisk := func(err error) error {
+		if restoreErr := disk.restore(); restoreErr != nil {
+			opts.Logger.Error("restore the build disk ACL failed", "hcs_id", opts.ID, "disk", opts.Disk, "error", restoreErr)
+			return errors.Join(err, restoreErr)
+		}
+		opts.Logger.Info("restored the build disk ACL after the failed build VM start", "hcs_id", opts.ID, "disk", opts.Disk)
+		return err
+	}
+	if err := ops.grantVM(opts.ID, opts.Disk); err != nil {
+		return nil, restoreDisk(err)
 	}
 	pipe := `\\.\pipe\` + opts.ID + `-com1`
 	doc := newComputeSystemDoc(vmSpec{Owner: BuildOwner, Windows: true, AllowReset: true, Disk: opts.Disk,
 		ConsolePipe: pipe, VCPUs: opts.VCPUs, MemoryMiB: opts.MemoryMiB})
-	sys, err := createSystem(opts.ID, doc)
+	sys, err := ops.createSystem(opts.ID, doc)
 	if err != nil {
 		err = fmt.Errorf("hcsrt: create image build VM %q: %w", opts.ID, err)
 		if sys != nil {
 			// The compute system may exist although its create did not
 			// finish. Stop it and confirm the stop, and report an unconfirmed
-			// stop together with the create error: the VM may still run.
+			// stop together with the create error: the VM may still run, so
+			// keep the disk grant until its stop is confirmed.
 			stopper := &Runtime{logger: opts.Logger}
 			if stopErr := stopper.stopSystem(opts.ID, sys); stopErr != nil {
-				err = errors.Join(err, fmt.Errorf("hcsrt: stop image build VM %q after the failed create: %w", opts.ID, stopErr))
+				return nil, errors.Join(err, fmt.Errorf("hcsrt: stop image build VM %q after the failed create: %w", opts.ID, stopErr))
 			}
 		}
-		return nil, err
+		// No compute system remains at the build ID. Restore the disk ACL so
+		// the rejected attempt leaves no worker SID entry on the staging disk.
+		return nil, restoreDisk(err)
 	}
 	b := &BuildVM{sys: sys, logger: opts.Logger, stop: make(chan struct{}), console: make(chan struct{})}
 	props, err := sys.properties(time.Time{})
