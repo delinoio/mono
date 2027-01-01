@@ -3,7 +3,6 @@ import {
   type Duration,
   durationMs,
   type Timestamp,
-  timestampDate,
 } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
@@ -304,9 +303,19 @@ export const WARM_RUNNER_STATES: ReadonlySet<RunnerState> = new Set([
   RunnerState.WAITING_FOR_WORK,
 ]);
 
+/**
+ * The Date at the start of the millisecond that contains `ts`. Unlike
+ * `timestampDate` from `@bufbuild/protobuf/wkt`, which rounds sub-millisecond
+ * nanoseconds to the nearest millisecond, this truncates them so an instant in
+ * the final half millisecond of a minute stays on its own date and minute.
+ */
+export function timestampToDate(ts: Timestamp): Date {
+  return new Date(Number(ts.seconds) * 1000 + Math.floor(ts.nanos / 1e6));
+}
+
 export function formatTime(ts: Timestamp | undefined, lang: string): string {
   if (ts === undefined) return "—";
-  return timestampDate(ts).toLocaleString(lang, {
+  return timestampToDate(ts).toLocaleString(lang, {
     dateStyle: "medium",
     timeStyle: "short",
   });
@@ -322,7 +331,7 @@ export function formatPreciseTime(
   lang: string,
 ): string {
   if (ts === undefined) return "—";
-  return timestampDate(ts).toLocaleString(lang, {
+  return timestampToDate(ts).toLocaleString(lang, {
     year: "numeric",
     month: "short",
     day: "numeric",
