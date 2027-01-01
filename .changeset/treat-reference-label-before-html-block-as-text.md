@@ -2,4 +2,4 @@
 "delino-i18n": patch
 ---
 
-Treat a reference label line whose destination starts another Markdown block, such as an HTML block closing tag `</div>`, as paragraph text. The tool leaves the following block unchanged and no longer checks its text as a document route.
+Treat a reference definition as ending inside the Markdown block that starts it. A label line whose destination starts another block, such as an HTML block closing tag `</div>`, stays paragraph text, and a title that begins on a later line and would cross a block boundary is dropped while the destination-only definition stays.

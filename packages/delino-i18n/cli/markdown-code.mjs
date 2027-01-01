@@ -144,15 +144,28 @@ function hasBalancedParentheses(destination) {
 const footnoteLabel = /^\^\S+$/u;
 
 // Reads one link reference definition whose prefix match is `prefix` (a
-// match of DEFINITION_PREFIX). The result keeps original offsets: `start` is
-// the line start of the definition, including its container markers, `end`
+// match of DEFINITION_PREFIX), bounded to `limit`, the end of the block that
+// starts the definition. The result keeps original offsets: `start` is the
+// line start of the definition, including its container markers, `end`
 // follows the title (or the destination) and `labelText` is normalized across
-// the label's lines. Returns undefined when the text is not a definition. A
-// GFM footnote definition (`[^label]: text`, a label that starts with `^` and
-// holds no whitespace) is not a link reference definition: its text is
-// paragraph prose, so the first word is no destination, and the inline links
-// in its text are scanned as in any paragraph.
-export function readReferenceDefinition(text, prefix) {
+// the label's lines. A label or destination on a line after the block end
+// does not form a definition; a title that crosses the block end is dropped
+// when it began on a later line, and the destination-only definition stays.
+// Returns undefined when the text is not a definition. A GFM footnote
+// definition (`[^label]: text`, a label that starts with `^` and holds no
+// whitespace) is not a link reference definition: its text is paragraph
+// prose, so the first word is no destination, and the inline links in its
+// text are scanned as in any paragraph.
+export function readReferenceDefinition(text, prefix, limit = text.length) {
+  const definition = parseReferenceDefinition(text, prefix);
+  return definition && boundReferenceDefinition(text, definition, limit);
+}
+
+// Parses one link reference definition against all of `text`.
+// `titleOnLaterLine` records whether a title began on a line after the
+// destination, so that a block boundary can drop the title and keep the
+// destination-only definition.
+function parseReferenceDefinition(text, prefix) {
   const depth = prefix[0].split(">").length - 1;
   const { label, lineBreak, gap: gapPattern } = definitionPatternsFor(depth);
   label.lastIndex = prefix.index + prefix[0].length;
@@ -181,7 +194,9 @@ export function readReferenceDefinition(text, prefix) {
   const lineEnd = /^[ \t]*(?=\r?\n|$)/u;
   const trailing =
     title && text.slice(end + gap.length + title[0].length).match(lineEnd);
+  let titleOnLaterLine = false;
   if (trailing) {
+    titleOnLaterLine = /[\r\n]/u.test(gap);
     end += gap.length + title[0].length + trailing[0].length;
   } else {
     // A destination-only definition covers the trailing spaces and tabs of
@@ -202,6 +217,29 @@ export function readReferenceDefinition(text, prefix) {
     destinationStart,
     destinationEnd,
     angle: Boolean(enclosed),
+    titleOnLaterLine,
+  };
+}
+
+const trailingHorizontalSpace = /[ \t]*/uy;
+
+// Bounds a parsed definition to `limit`. A title that began on the
+// destination line and crosses `limit` makes the line paragraph prose; a
+// title that began on a later line is dropped and the destination-only
+// definition stays.
+function boundReferenceDefinition(text, definition, limit) {
+  const { destinationStart, destinationEnd, angle } = definition;
+  const bodyStart = destinationStart - (angle ? 1 : 0);
+  const destinationBoundary = destinationEnd + (angle ? 1 : 0);
+  if (bodyStart > limit || destinationBoundary > limit) return;
+  const { titleOnLaterLine, ...bounded } = definition;
+  if (bounded.end <= limit) return bounded;
+  if (!titleOnLaterLine) return;
+  trailingHorizontalSpace.lastIndex = destinationBoundary;
+  const trailing = trailingHorizontalSpace.exec(text)[0].length;
+  return {
+    ...bounded,
+    end: Math.min(destinationBoundary + trailing, limit),
   };
 }
 
@@ -827,8 +865,8 @@ function setextText(text, block) {
 // lines. `starts` holds the offsets of the paragraph lines that can begin a
 // definition. Returns the offset of the first line after the definitions, which
 // is `end` when the whole block consists of definitions. `last` keeps the last
-// candidate that was read: a later call for a longer block resumes there
-// without reading a definition a second time.
+// candidate that was parsed without a block boundary: a later call for a
+// longer block reuses the parse and bounds it to the current block end.
 function skipReferenceDefinitions(text, start, end, starts, last = {}) {
   let position = last.position ?? start;
   while (position < end) {
@@ -837,10 +875,11 @@ function skipReferenceDefinitions(text, start, end, starts, last = {}) {
         ? definitionPrefixAt(text, position)
         : null;
       last.position = position;
-      last.definition = prefix && readReferenceDefinition(text, prefix);
+      last.parsed = prefix && parseReferenceDefinition(text, prefix);
     }
-    const { definition } = last;
-    if (!definition || definition.end > end) break;
+    const definition =
+      last.parsed && boundReferenceDefinition(text, last.parsed, end);
+    if (!definition) break;
     position = definition.end;
     // The next definition starts on the line after this one.
     const lineBreak = text.slice(position, end).match(/^\r\n|^[\r\n]/u);

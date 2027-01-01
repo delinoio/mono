@@ -32,6 +32,25 @@ test("a label line before an HTML block stays paragraph text", () => {
   }
 });
 
+test("a title that crosses a block boundary leaves the destination-only definition", () => {
+  const source = 'Intro.\n\n[a]: /guide\n"title\n# Heading\nend"\n\nSee [a].\n';
+  assert.equal(
+    localize(source),
+    'Intro.\n\n[a]: /ko/guide\n"title\n# Heading\nend"\n\nSee [a].\n',
+  );
+  validateRoutes(source, ["/guide"]);
+  assert.throws(
+    () => validateRoutes(source, []),
+    /Unknown document route in page\.md: \/guide/u,
+  );
+});
+
+test("a destination that starts an HTML block forms no destination-only definition", () => {
+  const source = "Intro.\n\n[a]:\n</p>\n\nSee [a].\n";
+  assert.equal(localize(source), source);
+  validateRoutes(source, []);
+});
+
 test("a definition whose destination continues its paragraph keeps localizing", () => {
   const source = "Intro.\n\n[a]:\n/guide\n\nSee [x](/guide).\n";
   const localized = "Intro.\n\n[a]:\n/ko/guide\n\nSee [x](/ko/guide).\n";
