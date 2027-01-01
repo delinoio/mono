@@ -79,50 +79,60 @@ struct Connection {
 
 /// Coordinates line delivery with the close of a connection.
 ///
-/// `pass` admits a line under the state lock and counts it until the line
-/// reaches `emit`. A close marks the connection closed under the same lock
-/// and waits only until each admitted line reaches `emit`; it does not wait
-/// for an `emit` callback to return. The callback can close its connection,
-/// and a channel send can wait for the thread that closes it, so waiting for
-/// the callback would deadlock.
+/// A line is admitted only while the connection is open. It stays pending
+/// until its `emit` callback begins. A close marks the connection closed
+/// under the state lock and waits only until each admitted line begins its
+/// callback; it does not wait for a callback to return. The callback can
+/// close its connection, and a channel send can wait for the thread that
+/// closes it, so waiting for the callback would deadlock.
+#[derive(Default)]
 struct Gate {
     closed: AtomicBool,
-    pending: Mutex<usize>,
+    state: Mutex<GateState>,
     ready: Condvar,
 }
 
-impl Default for Gate {
-    fn default() -> Self {
-        Self {
-            closed: AtomicBool::new(false),
-            pending: Mutex::new(0),
-            ready: Condvar::new(),
-        }
-    }
+#[derive(Default)]
+struct GateState {
+    pending: usize,
+    /// Number of threads that wait for pending lines to enter `emit`. Tests
+    /// use it to observe a close that is parked in `wait_started`.
+    #[cfg(test)]
+    waiting: usize,
 }
 
 impl Gate {
-    fn lock(&self) -> MutexGuard<'_, usize> {
-        // The counter stays valid after a panic in another thread.
-        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, GateState> {
+        // The state stays valid after a panic in another thread.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Marks the connection closed. The caller holds the connection map lock,
     /// so the supervisor cannot observe an entry removed by close as open.
     fn request_close(&self) {
-        let _pending = self.lock();
+        let _state = self.lock();
         self.closed.store(true, Ordering::Release);
     }
 
-    /// Waits until each line that was admitted before the close reaches its
-    /// `emit` callback. A line that is already in `emit` is not waited for.
+    /// Waits until each admitted line begins its `emit` callback. A line whose
+    /// callback is already running is not waited for.
     fn wait_started(&self) {
-        let mut pending = self.lock();
-        while *pending > 0 {
-            pending = self
+        let mut state = self.lock();
+        #[cfg(test)]
+        {
+            state.waiting += 1;
+            self.ready.notify_all();
+        }
+        while state.pending > 0 {
+            state = self
                 .ready
-                .wait(pending)
+                .wait(state)
                 .unwrap_or_else(PoisonError::into_inner);
+        }
+        #[cfg(test)]
+        {
+            state.waiting -= 1;
+            self.ready.notify_all();
         }
     }
 
@@ -130,29 +140,64 @@ impl Gate {
         self.closed.load(Ordering::Acquire)
     }
 
-    /// Passes one line unless the connection closed. Returns `false` when the
-    /// connection is closed. A close waits until an admitted line reaches its
-    /// `emit` callback, and does not wait for that callback to return.
-    fn pass(&self, line: String, emit: &impl Fn(Event)) -> bool {
-        let mut pending = self.lock();
+    /// Admits one line unless the connection closed. A close waits until the
+    /// returned guard enters `emit` or drops.
+    fn admit(&self) -> Option<Admitted<'_>> {
+        let mut state = self.lock();
         if self.closed.load(Ordering::Acquire) {
-            return false;
+            return None;
         }
-        *pending += 1;
-        drop(pending);
-        self.begin_emit();
-        emit(Event::Line { line });
-        true
+        state.pending += 1;
+        Some(Admitted {
+            gate: self,
+            entered: false,
+        })
     }
 
-    /// Moves an admitted line into `emit`. The callback runs without the
-    /// state lock, so it can close its connection or wait on the thread that
-    /// closes it.
-    fn begin_emit(&self) {
-        let mut pending = self.lock();
-        *pending -= 1;
-        if *pending == 0 {
-            self.ready.notify_all();
+    /// Passes one line unless the connection closed. Returns `false` when the
+    /// connection is closed. A close waits until an admitted line begins its
+    /// `emit` callback, and does not wait for that callback to return.
+    fn pass(&self, line: String, emit: &impl Fn(Event)) -> bool {
+        let Some(admitted) = self.admit() else {
+            return false;
+        };
+        admitted.enter(|| emit(Event::Line { line }));
+        true
+    }
+}
+
+/// An admitted line whose `emit` callback has not started.
+struct Admitted<'a> {
+    gate: &'a Gate,
+    entered: bool,
+}
+
+impl Admitted<'_> {
+    fn enter(mut self, emit: impl FnOnce()) {
+        // First action of callback entry: leave the pending set, wake close
+        // waiters, and invoke the callback at once. The state lock is released
+        // before the callback runs, so the callback can close its connection
+        // or wait on the thread that closes it without waiting for itself.
+        let mut state = self.gate.lock();
+        state.pending -= 1;
+        self.entered = true;
+        if state.pending == 0 {
+            self.gate.ready.notify_all();
+        }
+        drop(state);
+        emit();
+    }
+}
+
+impl Drop for Admitted<'_> {
+    fn drop(&mut self) {
+        if self.entered {
+            return;
+        }
+        let mut state = self.gate.lock();
+        state.pending -= 1;
+        if state.pending == 0 {
+            self.gate.ready.notify_all();
         }
     }
 }
@@ -478,34 +523,90 @@ mod tests {
     }
 
     #[test]
-    fn close_waits_for_an_admitted_line_to_reach_emit() {
+    fn close_waits_until_an_admitted_line_enters_emit() {
         let gate = Arc::new(Gate::default());
-        *gate.lock() = 1;
+        let admitted = gate.admit().expect("an open gate admits a line");
+        assert_eq!(gate.lock().pending, 1);
+        let (done_tx, done) = mpsc::channel();
         let closer = {
             let gate = Arc::clone(&gate);
             thread::spawn(move || {
                 gate.request_close();
                 gate.wait_started();
+                let _ = done_tx.send(());
             })
         };
-        // Wait until close has marked the gate. It can release the state lock
-        // only by waiting for the admitted line, so the close cannot finish.
-        loop {
-            let pending = gate.lock();
-            if gate.is_closed() {
-                assert_eq!(*pending, 1);
-                break;
-            }
-            drop(pending);
-            thread::yield_now();
+        // Observe the parked close. It cannot return while the admitted line
+        // is pending in the callback entry path.
+        let mut state = gate.lock();
+        while state.waiting == 0 {
+            state = gate
+                .ready
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
         }
-        assert!(!closer.is_finished());
-        let mut pending = gate.lock();
-        *pending = 0;
-        gate.ready.notify_all();
-        drop(pending);
-        closer.join().unwrap();
+        assert_eq!(state.pending, 1);
         assert!(gate.is_closed());
+        drop(state);
+        assert!(done.try_recv().is_err());
+
+        // The admitted line enters its callback. Only then can close return.
+        let (entered_tx, entered) = mpsc::channel();
+        admitted.enter(|| {
+            let _ = entered_tx.send(());
+        });
+        entered.recv_timeout(Duration::from_secs(30)).unwrap();
+        done.recv_timeout(Duration::from_secs(30)).unwrap();
+        closer.join().unwrap();
+
+        // After close returns, no new line starts its callback.
+        let ran = AtomicBool::new(false);
+        assert!(!gate.pass("late".into(), &|_| {
+            ran.store(true, Ordering::Relaxed);
+        }));
+        assert!(!ran.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn concurrent_closes_wait_until_an_admitted_line_enters_emit() {
+        let gate = Arc::new(Gate::default());
+        let admitted = gate.admit().expect("an open gate admits a line");
+        let (done_tx, done) = mpsc::channel();
+        let closers: Vec<_> = (0..2)
+            .map(|_| {
+                let gate = Arc::clone(&gate);
+                let done_tx = done_tx.clone();
+                thread::spawn(move || {
+                    gate.request_close();
+                    gate.wait_started();
+                    let _ = done_tx.send(());
+                })
+            })
+            .collect();
+        // Both closes wait for the same admitted line.
+        let mut state = gate.lock();
+        while state.waiting < 2 {
+            state = gate
+                .ready
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        assert_eq!(state.pending, 1);
+        drop(state);
+        assert!(done.try_recv().is_err());
+
+        admitted.enter(|| {});
+        for _ in 0..2 {
+            done.recv_timeout(Duration::from_secs(30)).unwrap();
+        }
+        for closer in closers {
+            closer.join().unwrap();
+        }
+        let ran = AtomicBool::new(false);
+        assert!(!gate.pass("late".into(), &|_| {
+            ran.store(true, Ordering::Relaxed);
+        }));
+        assert!(!ran.load(Ordering::Relaxed));
     }
 
     #[test]
