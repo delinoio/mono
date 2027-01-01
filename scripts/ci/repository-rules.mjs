@@ -38,6 +38,7 @@ export const RuleKind = Object.freeze({
   NonUtf8Path: "non-utf8-path",
   ClaudeInstructionFile: "claude-instruction-file",
   ClaudeSkillsLink: "claude-skills-link",
+  OmpSkillsLink: "omp-skills-link",
   TrackedDist: "tracked-dist",
   LargeFileWithoutLfs: "large-file-without-lfs",
   NestedGoModule: "nested-go-module",
@@ -362,18 +363,22 @@ function linkTarget(repo, path) {
   return null;
 }
 
-export function checkClaudeSkillsLink(repo) {
-  const path = ".claude/skills";
+const SkillsLinks = Object.freeze([
+  { path: ".claude/skills", rule: RuleKind.ClaudeSkillsLink },
+  { path: ".omp/skills", rule: RuleKind.OmpSkillsLink },
+]);
+
+export function checkSkillsLinks(repo) {
   if (!existsSync(join(repo.root, ".agents/skills"))) return [];
-  return linkTarget(repo, path) === "../.agents/skills"
-    ? []
-    : [
-        problem(
-          RuleKind.ClaudeSkillsLink,
-          path,
-          "must be a symbolic link to ../.agents/skills; edit skills only in .agents/skills/",
-        ),
-      ];
+  return SkillsLinks.filter(
+    ({ path }) => linkTarget(repo, path) !== "../.agents/skills",
+  ).map(({ path, rule }) =>
+    problem(
+      rule,
+      path,
+      "must be a symbolic link to ../.agents/skills; edit skills only in .agents/skills/",
+    ),
+  );
 }
 
 export function checkTrackedDist(repo) {
@@ -1330,7 +1335,7 @@ export function checkGooseDownSections(repo) {
 export const Rules = Object.freeze([
   checkNonUtf8Paths,
   checkClaudeInstructionFiles,
-  checkClaudeSkillsLink,
+  checkSkillsLinks,
   checkTrackedDist,
   checkLargeFiles,
   checkGoModules,
