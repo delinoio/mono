@@ -24,12 +24,14 @@ import { isTerminalError, showsFullError } from "./components/ui.tsx";
 import {
   FOLLOW_ALL_PAGES_OPTIONS,
   boundaryOf,
-  hasRepeatedContinuation,
   lastRequestFailedOnLaterPage,
   rejectedContinuationOf,
-  uniqueRows,
   useFollowAllPages,
 } from "./pagination.ts";
+import {
+  hasRepeatedContinuation,
+  uniqueRows,
+} from "../../../src/shared/pagination.ts";
 
 type ListSurface = "management" | "picker";
 type SnapshotListData = InfiniteData<ListSnapshotsResponse>;
@@ -129,7 +131,8 @@ export function useSnapshots(
         return false;
       }
       const rows = uniqueRows(
-        q.state.data?.pages.map((page) => page.snapshots) ?? [],
+        q.state.data?.pages,
+        (page) => page.snapshots,
         (snapshot) => snapshot.snapshotId,
       );
       return rows.some(snapshotSettling) ? POLL_INTERVAL_MS : false;
@@ -144,7 +147,8 @@ export function useSnapshots(
   const rows = useMemo(
     () =>
       uniqueRows(
-        data?.pages.map((page) => page.snapshots) ?? [],
+        data?.pages,
+        (page) => page.snapshots,
         (snapshot) => snapshot.snapshotId,
       ),
     [data],
@@ -209,7 +213,8 @@ export function cacheRulesOutTemplateSource(
   );
   const pages = query?.data?.pages ?? [];
   const row = uniqueRows(
-    pages.map((page) => page.snapshots),
+    pages,
+    (page) => page.snapshots,
     (snapshot) => snapshot.snapshotId,
   ).find((snapshot) => snapshot.snapshotId === snapshotId);
   if (row) return row.state !== SnapshotState.READY;
@@ -252,7 +257,8 @@ export function useTemplates(
   const rows = useMemo(
     () =>
       uniqueRows(
-        data?.pages.map((page) => page.templates) ?? [],
+        data?.pages,
+        (page) => page.templates,
         (template) => template.templateId,
       ),
     [data],

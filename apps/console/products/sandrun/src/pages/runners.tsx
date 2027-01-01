@@ -31,7 +31,7 @@ import {
   hasRepeatedContinuation,
   nextPageTokenUnlessRepeated,
   uniqueRows,
-} from "../complete-list-pagination.ts";
+} from "../../../../src/shared/pagination.ts";
 import {
   deletedRunnerDevSession,
   endCachedDevSession,
