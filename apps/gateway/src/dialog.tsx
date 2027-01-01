@@ -673,6 +673,7 @@ export function OperationDialog({
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const active = useRef<PendingOperation | null>(null);
+  const noticeAlert = useRef<HTMLParagraphElement>(null);
   const [notice, setNotice] = useState<string | ManagementError>("");
   const [selectedScopeParent, setSelectedScopeParent] = useState("");
   const [pendingOperation, setPendingOperation] =
@@ -759,6 +760,17 @@ export function OperationDialog({
     );
     (target ?? dialog.current?.querySelector("button"))?.focus();
   }, [view]);
+
+  const aliasDialog = "action" in view && view.action === "alias.set";
+  // The alias form can be taller than the dialog. Reveal a rejected server
+  // submission instead of leaving its alert below the route list.
+  useLayoutEffect(() => {
+    if (!aliasDialog || !notice || pendingOperation) return;
+    const target = noticeAlert.current;
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView?.({ block: "nearest" });
+  }, [aliasDialog, notice, pendingOperation]);
 
   // Only **Edit** of a catalog model prefills model.set.
   const editsModel =
@@ -874,7 +886,7 @@ export function OperationDialog({
     <>
       {inactiveNotice}
       {notice && (
-        <p className="notice" role="alert">
+        <p ref={noticeAlert} className="notice" role="alert" tabIndex={-1}>
           {typeof notice === "string" ? notice : notice.message}
         </p>
       )}
