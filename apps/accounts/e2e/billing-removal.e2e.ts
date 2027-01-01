@@ -93,13 +93,14 @@ async function delayRemoval(
   browser: Browser,
   appOrigin: string,
   action: (typeof actions)[number],
-  holdFirstList = false,
+  { holdFirstList = false, failDetailAfterDeletion = false } = {},
 ) {
   await seedFixtureSession(browser, appOrigin);
   await captureFixtureRequestBytes(browser, appOrigin, [action.method]);
   const started = deferred<{ error?: unknown }>();
   const completion = deferred<"success" | "failure">();
   const account = { ...ACCOUNT_A, callerRole: action.role };
+  const otherAccounts = failDetailAfterDeletion ? [] : [ACCOUNT_B];
   let removed = false;
   let listReads = 0;
   const firstListStarted = deferred<void>();
@@ -146,7 +147,9 @@ async function delayRemoval(
       body = toBinary(
         ListBillingAccountsResponseSchema,
         create(ListBillingAccountsResponseSchema, {
-          billingAccounts: removed ? [ACCOUNT_B] : [account, ACCOUNT_B],
+          billingAccounts: removed
+            ? otherAccounts
+            : [account, ...otherAccounts],
         }),
       );
       heldList = holdFirstList && listReads === 1;
@@ -160,10 +163,12 @@ async function delayRemoval(
       );
       if (removed && !isAccountB) {
         await route.fulfill({
-          status: 404,
+          status: failDetailAfterDeletion ? 500 : 404,
           contentType: "application/json",
           headers,
-          body: '{"code":"not_found"}',
+          body: JSON.stringify({
+            code: failDetailAfterDeletion ? "internal" : "not_found",
+          }),
         });
         return;
       }
@@ -192,6 +197,52 @@ async function delayRemoval(
 }
 
 describe("billing account removal navigation", () => {
+  for (const path of [PATH_A, UPPERCASE_PATH_A]) {
+    test(`Back keeps deleted account settings unavailable from ${path}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const deletion = actions[0];
+      const removal = await delayRemoval(browser, app.baseUrl, deletion, {
+        failDetailAfterDeletion: true,
+      });
+      const settingsPath = `${path}/settings`;
+      const save = screen.getByRole("button", "Save", { exact: true });
+      const name = screen.getByRole("textbox", "Billing account name");
+      const deleteButton = screen.getByRole("button", deletion.label);
+      try {
+        await app.open(settingsPath);
+        await expect(name).toBeEnabled();
+        await expect(save).toHaveCount(3);
+        await deleteButton.click();
+        const dialog = screen.getByRole("alertdialog", deletion.title);
+        await dialog.getByRole("button", deletion.label).click();
+        await removal.waitForStart();
+        removal.finish("success");
+        await expect(browser).toHaveURL(app.baseUrl + "/billing");
+        await expect(screen.getByText("No billing accounts yet")).toBeVisible();
+
+        await browser.evaluate(() => {
+          history.back();
+          return null;
+        });
+        await expect(browser).toHaveURL(app.baseUrl + settingsPath);
+        await expect(
+          screen.getByText("Something went wrong. Try again."),
+        ).toBeVisible();
+        await expect(save).toHaveCount(0);
+        await expect(name).toHaveCount(0);
+        await expect(deleteButton).toHaveCount(0);
+        await expect(
+          screen.getByRole("link", "Go to your billing accounts"),
+        ).toBeVisible();
+      } finally {
+        removal.finish("success");
+      }
+    });
+  }
+
   for (const action of actions) {
     for (const destination of [
       "account B",
@@ -365,7 +416,9 @@ describe("billing account removal navigation", () => {
       browser,
       screen,
     }) => {
-      const removal = await delayRemoval(browser, app.baseUrl, action, true);
+      const removal = await delayRemoval(browser, app.baseUrl, action, {
+        holdFirstList: true,
+      });
       const accountALink = screen.getByRole("link", new RegExp(ACCOUNT_A.name));
       const accountBLink = screen.getByRole("link", new RegExp(ACCOUNT_B.name));
       try {
