@@ -81,9 +81,14 @@ export function t(key: MessageKey, values?: FormatValues): string {
 /** Returns the text of the plural group `base` for `count`. */
 export function plural(
   base: PluralBase<MessageKey>,
-  count: number,
+  count: number | bigint,
   values?: FormatValues,
 ): string {
+  if (typeof count === "bigint")
+    return texts.plural(base, Number(count), {
+      ...values,
+      count: new Intl.NumberFormat(language()).format(count),
+    });
   return texts.plural(base, count, values);
 }
 

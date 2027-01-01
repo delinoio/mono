@@ -5,7 +5,13 @@ export function limitsConfigured(value: unknown): boolean {
   const limits = asRecord(value);
   return (
     ["RPM", "TPM", "Concurrency", "Requests", "Tokens", "Budget"].some(
-      (field) => typeof limits[field] === "number" && limits[field] > 0,
+      (field) => {
+        const limit = limits[field];
+        return (
+          (typeof limit === "number" && Number.isFinite(limit) && limit > 0) ||
+          (typeof limit === "bigint" && limit > 0n)
+        );
+      },
     ) || asArray(limits.Windows).length > 0
   );
 }
@@ -24,6 +30,7 @@ export function policyConfigured(value: unknown): boolean {
       Array.isArray(access[field]),
     ) ||
     typeof access.MaxRetentionDays === "number" ||
+    typeof access.MaxRetentionDays === "bigint" ||
     access.LocalOnly === true ||
     Array.isArray(guard.AllowNames) ||
     Array.isArray(guard.AllowTypes) ||

@@ -29,10 +29,15 @@ test("test and source paths are told apart", () => {
     "apps/sandcrew/e2e/chat.e2e.ts",
     "apps/sandcrew/e2e-api/session.ts",
     "cmds/ownsand/internal/cli/testdata/x.json",
+    "crates/native-session/src/login/tests.rs",
+    "servers/sandflow-api/worker/src/tests.rs",
+    "crates/native-session/src/login/test.rs",
   ]) {
     assert.ok(isTestPath(path), path);
+    assert.ok(!isSourcePath(path), path);
   }
   assert.ok(isSourcePath("cmds/ownsand/internal/cli/sandbox.go"));
+  assert.ok(isSourcePath("crates/native-session/src/login.rs"));
   assert.ok(!isSourcePath("apps/sandcrew/CHANGELOG.md"));
   assert.ok(!isSourcePath("apps/sandcrew/README.md"));
 });

@@ -62,11 +62,13 @@ function record(extra: Values = {}): Values {
 /** Serves `policy.get` from the stored records and records each `policy.set`. */
 async function openForm(stored: {
   workspace: Values;
+  workspaceJson?: string;
   keys?: Values;
   replacementError?: Response;
   failedReads?: Set<string>;
 }) {
   const sent: Values[] = [];
+  const rawSent: string[] = [];
   const reads: string[] = [];
   let heldRead: Promise<void> | undefined;
   const results: Values = {
@@ -89,6 +91,7 @@ async function openForm(stored: {
     let result = results[action] ?? null;
     // The gateway returns the policy that it stored.
     if (action === "policy.set") {
+      rawSent.push(inputJson);
       sent.push(input);
       if (stored.replacementError) return stored.replacementError;
       result = input;
@@ -105,6 +108,9 @@ async function openForm(stored: {
       const direct = key ? (stored.keys?.[key] as Values | undefined) : {};
       if (!direct) {
         return Response.json({ code: "permission_denied" }, { status: 403 });
+      }
+      if (!key && stored.workspaceJson !== undefined) {
+        return Response.json({ resultJson: stored.workspaceJson });
       }
       result = { Direct: direct, Inherited: [stored.workspace], Effective: {} };
     }
@@ -127,6 +133,7 @@ async function openForm(stored: {
   return {
     dialog,
     sent,
+    rawSent,
     reads,
     field,
     type(label: string, value: string) {
@@ -154,6 +161,42 @@ async function openForm(stored: {
     },
   };
 }
+
+test("a replacement keeps an exact 64-bit stored limit when editing another field", async () => {
+  const stored = record();
+  const inherited = JSON.stringify(stored).replace(
+    '"Tokens":0',
+    '"Tokens":9007199254740993',
+  );
+  const limits = JSON.stringify(stored.Limits).replace(
+    '"Tokens":0',
+    '"Tokens":9007199254740993',
+  );
+  expect(inherited).toContain('"Tokens":9007199254740993');
+  expect(limits).toContain('"Tokens":9007199254740993');
+  const workspaceJson = `{"Direct":{},"Inherited":[${inherited}],"Effective":{},"Limits":[${limits}]}`;
+  const form = await openForm({
+    workspace: stored,
+    workspaceJson,
+    replacementError: Response.json(
+      { code: "unavailable", requestId: "exact-limit-1" },
+      { status: 500 },
+    ),
+  });
+  expect(screen.getByText("Token cap").nextElementSibling!.textContent).toBe(
+    "9,007,199,254,740,993 tokens",
+  );
+  expect(form.field("Token cap (optional)").value).toBe("9007199254740993");
+  form.type("Requests / min (RPM)", "90");
+  await form.submit();
+  expect(form.reads.length).toBeGreaterThanOrEqual(3);
+  expect(form.rawSent[0]).toContain('"Tokens":9007199254740993');
+  expect(form.rawSent[0]).toContain('"RPM":90');
+  expect(form.rawSent[0]).not.toContain("9007199254740992");
+  expect((await form.dialog.findByRole("alert")).textContent).toContain(
+    "Request ID exact-limit-1",
+  );
+});
 
 test("a changed limit keeps every other stored field of a key policy", async () => {
   const stored = record({ Key: "key-a" });

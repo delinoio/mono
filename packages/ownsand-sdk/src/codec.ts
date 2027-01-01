@@ -59,7 +59,7 @@ export class FrameCodecError extends Error {
 const CONNECTION_STREAM_ID = 0n;
 
 /** A frame that breaks a framing rule of `validateFrame`. */
-export class FrameValidationError extends Error {
+class FrameValidationError extends Error {
   override name = "FrameValidationError";
 }
 

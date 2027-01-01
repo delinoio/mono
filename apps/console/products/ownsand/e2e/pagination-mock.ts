@@ -1344,10 +1344,13 @@ export function createMockTransport(): Transport {
         const removeFirst =
           sessionStorage.getItem("ownsand-e2e-billing-list-remove-first") ===
           "true";
+        const removeAll =
+          sessionStorage.getItem("ownsand-e2e-billing-list-remove-all") ===
+          "true";
         const renamed = sessionStorage.getItem(
           "ownsand-e2e-billing-list-rename-first",
         );
-        if (removeFirst || renamed !== null) {
+        if (removeAll || removeFirst || renamed !== null) {
           const response = await base.unary(
             method,
             signal,
@@ -1362,13 +1365,15 @@ export function createMockTransport(): Transport {
             ...response,
             message: {
               ...response.message,
-              billingAccounts: removeFirst
-                ? billingAccounts.slice(1)
-                : billingAccounts.map((account, index) =>
-                    index === 0 && renamed !== null
-                      ? { ...account, name: renamed }
-                      : account,
-                  ),
+              billingAccounts: removeAll
+                ? []
+                : removeFirst
+                  ? billingAccounts.slice(1)
+                  : billingAccounts.map((account, index) =>
+                      index === 0 && renamed !== null
+                        ? { ...account, name: renamed }
+                        : account,
+                    ),
             },
           };
         }

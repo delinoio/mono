@@ -7619,6 +7619,172 @@ describe("chat view", () => {
     await waitFor(() => expect(mode.textContent).toContain("Mode review"));
   });
 
+  test("clears the previous permission selection on an empty mode snapshot", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const approveGate = holdResponse();
+    const sessionGate = holdResponse();
+    const clearGate = holdResponse();
+    const target = { organizationId: ACME, sessionId: MOCK_IDS.activeSession };
+    const { session: seeded } = await createClient(
+      SessionService,
+      base,
+    ).getSession(target);
+    const running: Session = {
+      ...seeded!,
+      state: SessionState.RUNNING,
+      permissionMode: PermissionMode.ASK,
+    };
+    const autoApproved: Session = {
+      ...running,
+      permissionMode: PermissionMode.AUTO_APPROVE,
+    };
+    const modeEvent = (
+      sequence: bigint,
+      currentModeId: string,
+      modeIds: string[],
+      permissionMode?: PermissionMode,
+    ) =>
+      create(WatchSessionResponseSchema, {
+        event: {
+          case: "transcriptEvent",
+          value: {
+            sequence,
+            event: {
+              case: "modeChanged",
+              value: {
+                currentModeId,
+                availableModes: modeIds.map((id) => ({
+                  modeId: id,
+                  name: `Mode ${id}`,
+                })),
+                ...(permissionMode === undefined ? {} : { permissionMode }),
+              },
+            },
+          },
+        },
+      });
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "GetSession") {
+          return {
+            ...response,
+            message: { ...response.message, session: running },
+          } as never;
+        }
+        if (method.name === "ListSessionEvents") {
+          return {
+            ...response,
+            message: create(ListSessionEventsResponseSchema, {
+              events: [
+                create(TranscriptEventSchema, {
+                  sequence: 100n,
+                  event: {
+                    case: "modeChanged",
+                    value: {
+                      currentModeId: "default",
+                      availableModes: [{ modeId: "default", name: "Default" }],
+                      permissionMode: PermissionMode.ASK,
+                    },
+                  },
+                }),
+              ],
+              nextSequence: 0n,
+            }),
+          } as never;
+        }
+        return response;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            // The base stream stays open, so race its next message against
+            // the gates that publish the injected updates.
+            const iterator = response.message[Symbol.asyncIterator]();
+            const injected = [
+              {
+                gate: approveGate,
+                event: modeEvent(
+                  100_000n,
+                  "default",
+                  ["default"],
+                  PermissionMode.AUTO_APPROVE,
+                ),
+              },
+              {
+                gate: sessionGate,
+                event: create(WatchSessionResponseSchema, {
+                  event: { case: "session", value: autoApproved },
+                }),
+              },
+              { gate: clearGate, event: modeEvent(100_001n, "", []) },
+            ];
+            let next = iterator.next();
+            let published = 0;
+            try {
+              for (;;) {
+                const gated = injected[published];
+                const winner = await Promise.race([
+                  next,
+                  ...(gated ? [gated.gate.promise.then(() => null)] : []),
+                ]);
+                if (winner === null) {
+                  published++;
+                  yield gated!.event as never;
+                  continue;
+                }
+                if (winner.done) return;
+                next = iterator.next();
+                const { event } = winner.value as WatchSessionResponse;
+                if (event.case === "transcriptEvent") continue;
+                yield winner.value;
+              }
+            } finally {
+              await iterator.return?.();
+            }
+          })(),
+        } as never;
+      },
+    };
+    renderConsole(chatPath, { transport });
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    let dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    const permissions = () =>
+      within(dialog).getByRole("combobox", { name: "Permissions" });
+    expect(permissions().textContent).toContain("Ask before tools run");
+
+    // The running session reports AUTO_APPROVE in both the transcript and
+    // the session snapshot.
+    await act(async () => approveGate.resolve());
+    await waitFor(() =>
+      expect(permissions().textContent).toContain("Auto-approve"),
+    );
+    await act(async () => sessionGate.resolve());
+    await settle();
+    await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // An explicit empty mode snapshot clears the permission selection instead
+    // of keeping the previous or the session metadata value.
+    await act(async () => clearGate.resolve());
+    await waitFor(() =>
+      expect(screen.getByText("Claude Code · Unknown")).toBeTruthy(),
+    );
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    expect(within(dialog).queryByRole("combobox", { name: "Mode" })).toBeNull();
+    expect(permissions().textContent).toContain("Unknown");
+    expect(permissions().textContent).not.toContain("Auto-approve");
+  });
+
   test.each([
     { name: "a page read that fails", outcome: "failed" as const },
     { name: "a page read that is still pending", outcome: "pending" as const },

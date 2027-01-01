@@ -101,7 +101,7 @@ export type ExecResult = ExecResultBase &
   );
 
 /** What to run or attach to. */
-export interface ExecPlan {
+interface ExecPlan {
   execId: string;
   /** The original request; absent for an attach-only caller. */
   request: ExecRequest | undefined;

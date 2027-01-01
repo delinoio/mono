@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** A UI SDK part `className`: a string, or a function of the part's state. */
-export type PartClassName<State> =
+type PartClassName<State> =
   string | ((state: State) => string | undefined) | undefined;
 
 /**

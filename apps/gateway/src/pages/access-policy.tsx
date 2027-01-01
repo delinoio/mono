@@ -40,6 +40,32 @@ function windowOrder(period: string) {
   return index < 0 ? Number.MAX_SAFE_INTEGER : index;
 }
 
+/** A stored limit, including exact 64-bit BigInt values from policy.get. */
+type Limit = number | bigint;
+
+function limitAmount(value: unknown): Limit | undefined {
+  if (typeof value === "bigint") return value >= 0n ? value : undefined;
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0)
+    return value;
+  return undefined;
+}
+
+const positiveLimit = (value: Limit) =>
+  typeof value === "bigint" ? value > 0n : value > 0;
+
+function limitBelow(a: Limit, b: Limit): boolean {
+  if (typeof a === "number" && typeof b === "number") return a < b;
+  if (
+    (typeof a === "bigint" || Number.isInteger(a)) &&
+    (typeof b === "bigint" || Number.isInteger(b))
+  )
+    return (
+      (typeof a === "bigint" ? a : BigInt(a)) <
+      (typeof b === "bigint" ? b : BigInt(b))
+    );
+  return Number(a) < Number(b);
+}
+
 function guardSettings(policy: Values) {
   const guard = asRecord(policy.Guard);
   const settings: { label: string; entries: string[] }[] = [];
@@ -220,18 +246,23 @@ export function PoliciesPage({
   const mergedLimits: Values = { ...topLimits };
   for (const item of limitsList) {
     for (const [k, v] of Object.entries(asRecord(item))) {
-      if (typeof v === "number" && v > 0) {
-        const existing = mergedLimits[k];
-        if (typeof existing !== "number" || v < existing) {
-          mergedLimits[k] = v;
-        }
+      const value = limitAmount(v);
+      if (value === undefined || !positiveLimit(value)) continue;
+      const existing = limitAmount(mergedLimits[k]);
+      if (existing === undefined || limitBelow(value, existing)) {
+        mergedLimits[k] = value;
       }
     }
   }
   const directLimits = asRecord(direct.Limits);
   for (const [k, v] of Object.entries(directLimits)) {
-    if (typeof v === "number" && v > 0 && mergedLimits[k] == null) {
-      mergedLimits[k] = v;
+    const value = limitAmount(v);
+    if (
+      value !== undefined &&
+      positiveLimit(value) &&
+      mergedLimits[k] == null
+    ) {
+      mergedLimits[k] = value;
     }
   }
 
@@ -260,16 +291,16 @@ export function PoliciesPage({
   // The Gateway enforces each blocking calendar window of a layer next to the
   // lifetime Budget, so a workspace with only a daily cap is not unlimited.
   // A warning window blocks nothing. Show the smallest cap of each period.
-  const windowCaps = new Map<string, number>();
+  const windowCaps = new Map<string, Limit>();
   for (const layer of [...limitsList, topLimits, directLimits]) {
     for (const window of asArray<Values>(asRecord(layer).Windows)) {
       const { Period, Amount, Action } = asRecord(window);
-      if (Action !== "block" || typeof Amount !== "number" || !(Amount >= 0))
-        continue;
+      const amount = limitAmount(Amount);
+      if (Action !== "block" || amount === undefined) continue;
       const period = String(Period);
       const existing = windowCaps.get(period);
-      if (existing === undefined || Amount < existing)
-        windowCaps.set(period, Amount);
+      if (existing === undefined || limitBelow(amount, existing))
+        windowCaps.set(period, amount);
     }
   }
   const windowLabels: Record<string, string> = {
@@ -277,9 +308,15 @@ export function PoliciesPage({
     weekly: t("accounts.windowWeekly"),
     monthly: t("accounts.windowMonthly"),
   };
+  const budget = limitAmount(mergedLimits.Budget);
+  const rpm = limitAmount(mergedLimits.RPM);
+  const tpm = limitAmount(mergedLimits.TPM);
+  const concurrency = limitAmount(mergedLimits.Concurrency);
+  const tokens = limitAmount(mergedLimits.Tokens);
+  const requests = limitAmount(mergedLimits.Requests);
   const budgetParts = [
-    ...(typeof mergedLimits.Budget === "number" && mergedLimits.Budget > 0
-      ? [formatMicroUSD(mergedLimits.Budget)]
+    ...(budget !== undefined && positiveLimit(budget)
+      ? [formatMicroUSD(budget)]
       : []),
     ...[...windowCaps]
       .sort(([a], [b]) => windowOrder(a) - windowOrder(b))
@@ -291,25 +328,27 @@ export function PoliciesPage({
   const budgetDisplay =
     budgetParts.length > 0 ? budgetParts.join(" · ") : t("common.unlimited");
   const rpmDisplay =
-    typeof mergedLimits.RPM === "number" && mergedLimits.RPM > 0
-      ? formatNumber(mergedLimits.RPM)
+    rpm !== undefined && positiveLimit(rpm)
+      ? formatNumber(rpm)
       : t("common.unlimited");
   const tpmDisplay =
-    typeof mergedLimits.TPM === "number" && mergedLimits.TPM > 0
-      ? plural("policies.tokens", mergedLimits.TPM)
+    tpm !== undefined && positiveLimit(tpm)
+      ? plural("policies.tokens", tpm)
       : t("common.unlimited");
   const concurrencyDisplay =
-    typeof mergedLimits.Concurrency === "number" && mergedLimits.Concurrency > 0
-      ? formatNumber(mergedLimits.Concurrency)
+    concurrency !== undefined && positiveLimit(concurrency)
+      ? formatNumber(concurrency)
       : t("common.unlimited");
   const tokenCapDisplay =
-    typeof mergedLimits.Tokens === "number" && mergedLimits.Tokens > 0
-      ? plural("policies.tokens", mergedLimits.Tokens)
+    tokens !== undefined && positiveLimit(tokens)
+      ? plural("policies.tokens", tokens)
       : t("common.unlimited");
   const requestCapDisplay =
-    typeof mergedLimits.Requests === "number" && mergedLimits.Requests > 0
-      ? plural("policies.requests", mergedLimits.Requests)
+    requests !== undefined && positiveLimit(requests)
+      ? plural("policies.requests", requests)
       : t("common.unlimited");
+  const queueDepth = limitAmount(queue.Depth);
+  const queueWait = limitAmount(queue.MaxWaitSeconds);
 
   return (
     <>
@@ -608,18 +647,20 @@ export function PoliciesPage({
                 <div className="kv-row">
                   <dt>{t("policies.maxQueueDepth")}</dt>
                   <dd className="tabular">
-                    {typeof queue.Depth === "number" && queue.Depth > 0
-                      ? plural("policies.requests", queue.Depth)
+                    {queueDepth !== undefined && positiveLimit(queueDepth)
+                      ? plural("policies.requests", queueDepth)
                       : t("policies.default")}
                   </dd>
                 </div>
                 <div className="kv-row">
                   <dt>{t("policies.queueDeadline")}</dt>
                   <dd className="tabular">
-                    {typeof queue.MaxWaitSeconds === "number" &&
-                    queue.MaxWaitSeconds > 0
+                    {queueWait !== undefined && positiveLimit(queueWait)
                       ? t("policies.s", {
-                          maxWaitSeconds: queue.MaxWaitSeconds,
+                          maxWaitSeconds:
+                            typeof queueWait === "number"
+                              ? queueWait
+                              : formatNumber(queueWait),
                         })
                       : t("policies.default")}
                   </dd>
