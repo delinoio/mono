@@ -823,7 +823,7 @@ export function RequestsPage({
                   onClick={() =>
                     open({
                       action: "estimate",
-                      initial: { Model: pgModels, Text: pgText },
+                      initial: { "Model?": pgModels, Text: pgText },
                     })
                   }
                 >

@@ -143,8 +143,30 @@ test("mock defaults and alias order remain usable", () => {
 test("cost estimates preserve the exact input text", () => {
   const text = "  first line\n  second line\n\n";
   assert.equal(
-    form("estimate", { Key: "key", Model: "model", Text: text }).Text,
+    form("estimate", { Key: "key", "Model?": "model", Text: text }).Text,
     text,
+  );
+});
+test("previews use a native model-less body for a blank model alias", () => {
+  assert.deepEqual(
+    form("simulate", { Key: "key", "Model?": "", Text: "Hello" }),
+    {
+      Key: "key",
+      Path: "/v1/chat/completions",
+      Body: { messages: [{ role: "user", content: "Hello" }] },
+    },
+  );
+  assert.deepEqual(
+    form("estimate", { Key: "key", "Model?": "", Text: "  Hello\n" }),
+    {
+      Key: "key",
+      Path: "/v1/chat/completions",
+      Body: { messages: [{ role: "user", content: "  Hello\n" }] },
+    },
+  );
+  assert.deepEqual(
+    form("simulate", { Key: "key", "Model?": "alpha", Text: "Hello" }),
+    { Key: "key", Model: "alpha", Text: "Hello" },
   );
 });
 test("other textarea inputs keep their existing whitespace normalization", () => {

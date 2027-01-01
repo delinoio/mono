@@ -147,6 +147,24 @@ type Kind =
   | "password"
   | "url"
   | string[];
+
+/**
+ * Builds the input of a routing simulation or cost estimate. A blank model
+ * alias previews the workspace default alias through a native request body
+ * that omits the model.
+ */
+export function previewInput({ Key, Model, Text }: Values): Values {
+  const key = String(Key ?? "");
+  const text = String(Text ?? "");
+  const model = typeof Model === "string" ? Model.trim() : "";
+  if (model) return { Key: key, Model: model, Text: text };
+  return {
+    Key: key,
+    Path: "/v1/chat/completions",
+    Body: { messages: [{ role: "user", content: text }] },
+  };
+}
+
 /** A field of an operation form. `max` limits a number field to 0 through `max`. */
 export type Field = [
   key: string,
@@ -171,9 +189,9 @@ interface Operation {
 // JSON is a value, never a property path or a template.
 const name: Field = ["Name", "common.name"];
 const key: Field = ["KeyID", "field.virtualKeyId"];
-const model: Field[] = [
+const previewFields: Field[] = [
   ["Key", "field.virtualKeyId"],
-  ["Model", "field.modelAlias"],
+  ["Model?", "field.modelAlias"],
   ["Text", "common.input", "area"],
 ];
 const limits: Field[] = [
@@ -487,11 +505,18 @@ const definitions = {
   },
   simulate: {
     title: "action.simulate",
-    fields: model,
+    fields: previewFields,
     permission: "use",
     help: "action.simulateHelp",
+    build: previewInput,
   },
-  estimate: { title: "action.estimate", fields: model, permission: "use" },
+  estimate: {
+    title: "action.estimate",
+    fields: previewFields,
+    permission: "use",
+    help: "action.estimateHelp",
+    build: previewInput,
+  },
   playground: {
     title: "action.playground",
     fields: [

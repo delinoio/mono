@@ -229,6 +229,17 @@ func TestSimulationNeverDispatches(t *testing.T) {
 	if _, err := g.simulate(s, session.Actor, "w", "estimate", in, now); !errors.Is(err, errDenied) {
 		t.Fatal("cross workspace", err)
 	}
+	// A native request body without a model previews the workspace default alias.
+	s.Spaces[ws].Config.Policy.Guard.Rules = nil
+	s.Spaces[ws].Config.DefaultAlias = "coding"
+	nativeBody, _ := json.Marshal(map[string]any{
+		"Key": key.(keys.Issued).KeyID, "Path": "/v1/chat/completions",
+		"Body": map[string]any{"messages": []map[string]string{{"role": "user", "content": "default alias"}}},
+	})
+	out, err = g.simulate(s, session.Actor, ws, "estimate", nativeBody, now)
+	if err != nil || out.(routePreview).Selected != 0 {
+		t.Fatal(out, err)
+	}
 }
 
 func TestPlanSelectionRule(t *testing.T) {

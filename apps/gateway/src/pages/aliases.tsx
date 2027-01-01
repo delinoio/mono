@@ -8,7 +8,13 @@ import {
   formatPerMillionUSD,
 } from "../format";
 import { attemptOrder, candidateWeight } from "../alias-route-order";
-import { canOperate, execute, friendly, type Values } from "../operations";
+import {
+  canOperate,
+  execute,
+  friendly,
+  previewInput,
+  type Values,
+} from "../operations";
 import { plural, t } from "../i18n";
 import { ResultContent } from "../result";
 import {
@@ -45,6 +51,7 @@ export function AliasesPage({
   open,
 }: PageContext) {
   const aliasNamePrefix = useId();
+  const modelHintId = useId();
   const previewHeadingId = useId();
   const [filter, setFilter] = useState("");
 
@@ -128,7 +135,7 @@ export function AliasesPage({
     // An earlier decision never stays beside a request that failed or did not
     // start.
     setSimResult(null);
-    if (!simKey.trim() || !simModel.trim() || !simText.trim()) {
+    if (!simKey.trim() || !simText.trim()) {
       setSimError(t("aliases.enterAVirtualKeyId"));
       return;
     }
@@ -136,11 +143,11 @@ export function AliasesPage({
     setSimPending(method);
     setSimError("");
     try {
-      const res = await execute(session, method, {
-        Key: simKey.trim(),
-        Model: simModel.trim(),
-        Text: simText,
-      });
+      const res = await execute(
+        session,
+        method,
+        previewInput({ Key: simKey, Model: simModel, Text: simText }),
+      );
       if (generation === simGeneration.current)
         setSimResult({ method, data: res.data, id: res.id });
     } catch (error) {
@@ -271,7 +278,7 @@ export function AliasesPage({
                                 onClick={() =>
                                   open({
                                     action: "estimate",
-                                    initial: { Model: name },
+                                    initial: { "Model?": name },
                                   })
                                 }
                               >
@@ -422,6 +429,7 @@ export function AliasesPage({
                     list="alias-options"
                     spellCheck={false}
                     placeholder="coding-primary"
+                    aria-describedby={modelHintId}
                     value={simModel}
                     onChange={(e) =>
                       editSimulator(() => setSimModel(e.target.value))
@@ -433,6 +441,9 @@ export function AliasesPage({
                     ))}
                   </datalist>
                 </label>
+                <p id={modelHintId} className="caption">
+                  {t("aliases.modelAliasHint")}
+                </p>
                 <label>
                   <span>{t("common.input")}</span>
                   <textarea
