@@ -5,7 +5,7 @@ import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import type { QueryClient } from "@tanstack/react-query";
+import type { Query, QueryClient } from "@tanstack/react-query";
 import {
   createQueryClient,
   invalidateServices,
@@ -20,13 +20,88 @@ export const PAGE_SIZE = 50;
 /** The largest page that the control plane returns. */
 export const MAX_PAGE_SIZE = 200;
 
+/** The settled error state of an Audit query, with its fetch metadata. */
+type QueryFailure = Pick<
+  Query["state"],
+  | "status"
+  | "error"
+  | "errorUpdatedAt"
+  | "errorUpdateCount"
+  | "fetchFailureCount"
+  | "fetchFailureReason"
+  | "fetchMeta"
+>;
+
+function captureQueryFailure(query: Query): QueryFailure {
+  const { state } = query;
+  return {
+    status: state.status,
+    error: state.error,
+    errorUpdatedAt: state.errorUpdatedAt,
+    errorUpdateCount: state.errorUpdateCount,
+    fetchFailureCount: state.fetchFailureCount,
+    fetchFailureReason: state.fetchFailureReason,
+    fetchMeta: state.fetchMeta,
+  };
+}
+
+/** Whether an Audit query's last "Show more" failed and the query is idle. */
+function hasFailedAuditContinuation(query: Query): boolean {
+  return (
+    query.state.status === "error" &&
+    query.state.fetchStatus === "idle" &&
+    query.state.data !== undefined &&
+    query.state.fetchMeta?.fetchMore?.direction === "forward"
+  );
+}
+
+/** Whether the last loaded Audit page offers another page. */
+function auditHasNextPage(data: unknown): boolean {
+  const pages = (
+    data as { pages?: readonly { nextPageToken?: string }[] } | undefined
+  )?.pages;
+  return (
+    pages !== undefined &&
+    pages.length > 0 &&
+    (pages[pages.length - 1]?.nextPageToken ?? "") !== ""
+  );
+}
+
+/**
+ * Reloads the loaded Audit pages of a query whose last "Show more" failed,
+ * then puts the failure back: the reload starts at the first page, so it
+ * succeeds with the new event and without the page that failed. The retry
+ * then requests the next page token of the reloaded pages. A reload that
+ * fails keeps its own error, and a list whose reloaded last page has no next
+ * token is complete, so neither gets the old failure.
+ *
+ * Remove this when TanStack Query keeps a forward-page error through a
+ * refetch of the loaded pages.
+ */
+async function reloadAuditKeepingFailedContinuation(
+  query: Query,
+): Promise<void> {
+  const failure = captureQueryFailure(query);
+  query.invalidate();
+  await query.fetch().catch(() => undefined);
+  if (
+    query.state.status === "success" &&
+    query.state.fetchStatus === "idle" &&
+    auditHasNextPage(query.state.data)
+  ) {
+    query.setState(failure);
+  }
+}
+
 /**
  * Refreshes the Audit pages of one organization after a write that the control
  * plane records as an audit event. It first cancels a first Audit read that is
  * still pending with no cached data: invalidation reuses that fetch, which may
- * return the events from before the write and cache them as current. Audit
- * pages of other organizations and transports keep their cache and their
- * fetches.
+ * return the events from before the write and cache them as current. A query
+ * whose last "Show more" failed reloads its loaded pages from the first page
+ * and keeps its failed continuation retry, so the new event appears at the top
+ * and the retry loads the older page for the reloaded pages. Audit pages of
+ * other organizations and transports keep their cache and their fetches.
  */
 export async function refreshAuditEventsAfterWrite(
   queryClient: QueryClient,
@@ -44,7 +119,17 @@ export async function refreshAuditEventsAfterWrite(
     fetchStatus: "fetching",
     predicate: (query) => query.state.data === undefined,
   });
-  await queryClient.invalidateQueries({ queryKey });
+  const failed = queryClient
+    .getQueryCache()
+    .findAll({ queryKey })
+    .filter(hasFailedAuditContinuation);
+  await Promise.all([
+    queryClient.invalidateQueries({
+      queryKey,
+      predicate: (query) => !failed.includes(query),
+    }),
+    ...failed.map(reloadAuditKeepingFailedContinuation),
+  ]);
 }
 
 /**

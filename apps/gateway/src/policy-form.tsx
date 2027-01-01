@@ -132,6 +132,46 @@ function checkGuidedLimits(limits: unknown): void {
 }
 
 /**
+ * The text of a guided list input, or `undefined` when an entry cannot appear
+ * as one comma-separated value. An unset or empty list shows an empty input.
+ */
+function guidedListText(value: unknown): string | undefined {
+  if (value === undefined || value === null) return "";
+  if (!Array.isArray(value)) return undefined;
+  const entries: string[] = [];
+  for (const entry of value) {
+    if (
+      typeof entry !== "string" ||
+      entry === "" ||
+      entry.trim() !== entry ||
+      entry.includes(",") ||
+      /[\u0000-\u001f\u007f]/.test(entry)
+    )
+      return undefined;
+    entries.push(entry);
+  }
+  return entries.join(", ");
+}
+
+/** The localized error when Guided cannot show a list of the policy. */
+function guidedListError(access: unknown): string | undefined {
+  const record = asRecord(access);
+  for (const field of guidedLists) {
+    if (guidedListText(record[field]) === undefined)
+      return t("policyForm.listCannotBeDisplayed", {
+        field: t(policyListLabels[field]),
+      });
+  }
+  return undefined;
+}
+
+/** Rejects lists whose entries a guided comma-separated input cannot show. */
+function checkGuidedLists(access: unknown): void {
+  const error = guidedListError(access);
+  if (error) throw Error(error);
+}
+
+/**
  * Reads a nonnegative whole number without rounding. `Number` turns a tiny
  * fraction such as `1e-400` into zero, which would remove the limit.
  */
@@ -374,6 +414,13 @@ export function PolicyForm({
     readPolicy(session, target, controller.signal).then(
       (stored) => {
         if (controller.signal.aborted) return;
+        // Guided shows each list as comma-separated text, so a stored entry
+        // that the input cannot show as one entry keeps the form in JSON.
+        const listError = guidedListError(stored.Access);
+        if (!advanced && listError) {
+          setAdvanced(true);
+          setModeError(listError);
+        }
         setLoaded((current) => ({
           target: id,
           stored,
@@ -496,6 +543,7 @@ export function PolicyForm({
           if (!next) draft[object] = commitTyped(stored, draft[object]);
           const edited = editedObject(object, stored, draft[object]);
           if (!next && object === "Limits") checkGuidedLimits(edited);
+          if (!next && object === "Access") checkGuidedLists(edited);
         }
       } catch (error) {
         setModeError(inputError(error));

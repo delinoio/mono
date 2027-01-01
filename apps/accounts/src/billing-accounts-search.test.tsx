@@ -30,6 +30,27 @@ async function type(element: Element, value: string) {
 }
 
 describe("billing accounts search", () => {
+  test("ignores spaces and Unicode NEXT LINE at the edges of a query", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 1);
+    const [first, second] = api.accounts.values();
+    first!.name = "Billing QA WA";
+    second!.name = "Billing QA WB";
+
+    renderApp("/billing", { api });
+    await screen.findByRole("link", { name: /Billing QA WA/ });
+    await screen.findByRole("link", { name: /Billing QA WB/ });
+    const search = screen.getByRole("searchbox", {
+      name: "Search billing accounts",
+    });
+
+    for (const query of ["WA", "\u0085WA\u0085", " WA "]) {
+      await type(search, query);
+      expect(screen.getByRole("link", { name: /Billing QA WA/ })).toBeTruthy();
+      expect(screen.queryByRole("link", { name: /Billing QA WB/ })).toBeNull();
+    }
+  });
+
   test("waits for every page before declaring that a search has no matches", async () => {
     const api = createFakeApi();
     // The seeded account and 200 more make a one-row continuation page.

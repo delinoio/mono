@@ -649,6 +649,7 @@
   "policyForm.enterAJsonObjectFor": "「{label}」に有効なJSONオブジェクトを入力してください。",
   "policyForm.enterSafeIntegersIn": "「{label}」には {max} 以下の整数を入力してください。",
   "policyForm.limitCannotBeDisplayed": "「{field}」の値はガイド形式では表示できません。",
+  "policyForm.listCannotBeDisplayed": "「{field}」のリストはガイド形式では表示できません。編集するには詳細設定 (JSON) を使用してください。",
   "policyForm.virtualKeyIdOptionalBlank": "仮想キーID (任意。ワークスペースのポリシーの場合は空欄)",
   "policyForm.customerIdOptionalBlank": "顧客ID (任意。ワークスペースのポリシーの場合は空欄)",
   "policyForm.enterAVirtualKeyOrCustomer": "仮想キーIDと顧客IDのどちらか一方を入力してください。",

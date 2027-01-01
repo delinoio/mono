@@ -649,6 +649,7 @@
   "policyForm.enterAJsonObjectFor": "请在“{label}”中输入有效的 JSON 对象。",
   "policyForm.enterSafeIntegersIn": "请在“{label}”中输入不超过 {max} 的整数。",
   "policyForm.limitCannotBeDisplayed": "“{field}”的值无法在引导模式中显示。",
+  "policyForm.listCannotBeDisplayed": "无法在引导模式中显示“{field}”列表。请使用高级 JSON 进行编辑。",
   "policyForm.virtualKeyIdOptionalBlank": "虚拟密钥 ID（可选，留空表示工作区策略）",
   "policyForm.customerIdOptionalBlank": "客户 ID（可选，留空表示工作区策略）",
   "policyForm.enterAVirtualKeyOrCustomer": "请仅输入虚拟密钥 ID 或客户 ID，不能同时输入两者。",
