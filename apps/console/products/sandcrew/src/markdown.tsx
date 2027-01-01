@@ -5,6 +5,7 @@ import {
   useId,
   useMemo,
   type ComponentProps,
+  type ReactNode,
 } from "react";
 import ReactMarkdown, {
   type Components,
@@ -197,6 +198,9 @@ function rehypeMessageHeadings() {
 }
 
 const FootnoteLabelIdContext = createContext("");
+const EmbeddedMarkdownContext = createContext<
+  ReadonlyMap<string, ReactNode> | undefined
+>(undefined);
 
 const transformUrl: UrlTransform = (url, key, node) => {
   // Only the Markdown processor can add these markers. Raw HTML is disabled.
@@ -244,10 +248,20 @@ function FootnoteHeading({
   );
 }
 
-function CodeBlock({
-  node: _node,
-  ...props
-}: ComponentProps<"pre"> & { node?: unknown }) {
+/** The text of a fenced code block, without the trailing newline. */
+function codeBlockText(node: ExtraProps["node"]): string | undefined {
+  const code = node?.children[0];
+  if (code?.type !== "element" || code.tagName !== "code") return undefined;
+  const text = code.children[0];
+  if (code.children.length !== 1 || text?.type !== "text") return undefined;
+  return text.value.endsWith("\n") ? text.value.slice(0, -1) : text.value;
+}
+
+function CodeBlock({ node, ...props }: ComponentProps<"pre"> & ExtraProps) {
+  const embedded = useContext(EmbeddedMarkdownContext);
+  const token = embedded === undefined ? undefined : codeBlockText(node);
+  const content = token === undefined ? undefined : embedded?.get(token);
+  if (content !== undefined) return <>{content}</>;
   return <pre {...props} className="code-block" />;
 }
 
@@ -263,8 +277,18 @@ const COMPONENTS: Components = {
  * `react-markdown` and `remark-gfm`. Agent output is untrusted content:
  * raw HTML is dropped. Content-authored links and images keep only http,
  * https and mailto URLs. Generated footnote links stay within this message.
+ *
+ * A fenced code block whose only content is a key in `embedded` renders the
+ * mapped element instead. Callers insert such placeholders so that one
+ * message keeps a single Markdown document around non-text content blocks.
  */
-export function Markdown({ text }: { text: string }) {
+export function Markdown({
+  text,
+  embedded,
+}: {
+  text: string;
+  embedded?: ReadonlyMap<string, ReactNode>;
+}) {
   const footnotePrefix = `sandcrew-footnote-${useId()}-`;
   const { t } = useI18n();
   // `t` changes with the selected language, so rendered messages follow it.
@@ -287,18 +311,23 @@ export function Markdown({ text }: { text: string }) {
   );
   return (
     <div className="markdown">
-      <FootnoteLabelIdContext.Provider value={`${footnotePrefix}label`}>
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkUniqueFootnoteIdentifiers]}
-          rehypePlugins={[rehypeTaskListCheckboxLabels, rehypeMessageHeadings]}
-          remarkRehypeOptions={remarkRehypeOptions}
-          skipHtml
-          urlTransform={transformUrl}
-          components={COMPONENTS}
-        >
-          {text}
-        </ReactMarkdown>
-      </FootnoteLabelIdContext.Provider>
+      <EmbeddedMarkdownContext.Provider value={embedded}>
+        <FootnoteLabelIdContext.Provider value={`${footnotePrefix}label`}>
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm, remarkUniqueFootnoteIdentifiers]}
+            rehypePlugins={[
+              rehypeTaskListCheckboxLabels,
+              rehypeMessageHeadings,
+            ]}
+            remarkRehypeOptions={remarkRehypeOptions}
+            skipHtml
+            urlTransform={transformUrl}
+            components={COMPONENTS}
+          >
+            {text}
+          </ReactMarkdown>
+        </FootnoteLabelIdContext.Provider>
+      </EmbeddedMarkdownContext.Provider>
     </div>
   );
 }

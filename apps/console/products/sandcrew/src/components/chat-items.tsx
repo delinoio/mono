@@ -127,6 +127,46 @@ export function ContentBlockView({ block }: { block: ContentBlock }) {
   }
 }
 
+const CODE_FENCE = "```";
+
+/**
+ * Renders the content blocks of one message. Text blocks share one Markdown
+ * document so that a footnote reference or heading resolves across a
+ * non-text block such as a resource link or unsupported content. Each
+ * non-text block takes the place of a fenced code block whose token cannot
+ * occur in the message text.
+ */
+function MessageBlocks({ blocks }: { blocks: readonly ContentBlock[] }) {
+  let prefix = "sandcrew-content-block";
+  while (
+    blocks.some(
+      (block) =>
+        block.block.case === "text" && block.block.value.includes(prefix),
+    )
+  ) {
+    prefix += "-";
+  }
+  const embedded = new Map<string, ReactNode>();
+  const parts: string[] = [];
+  blocks.forEach((block, index) => {
+    if (block.block.case === "text") {
+      parts.push(block.block.value);
+      return;
+    }
+    if (block.block.case === undefined) return;
+    const token = `${prefix}-${index}`;
+    embedded.set(token, <ContentBlockView key={token} block={block} />);
+    parts.push(`${CODE_FENCE}\n${token}\n${CODE_FENCE}`);
+  });
+  if (parts.length === 0) return null;
+  const text = parts.join("\n\n");
+  return embedded.size === 0 ? (
+    <Markdown text={text} />
+  ) : (
+    <Markdown text={text} embedded={embedded} />
+  );
+}
+
 function DiffView({ diff }: { diff: Diff }) {
   const { t } = useI18n();
   const { oldText, newText } = diff;
@@ -514,9 +554,7 @@ export function ChatItemView({
           className="chat-message chat-user"
           aria-label={t("chat.userMessage")}
         >
-          {item.blocks.map((b, i) => (
-            <ContentBlockView key={i} block={b} />
-          ))}
+          <MessageBlocks blocks={item.blocks} />
         </article>
       );
     case ChatItemKind.AgentMessage:
@@ -526,18 +564,14 @@ export function ChatItemView({
           className="chat-message chat-agent"
           aria-label={t("chat.agentMessage")}
         >
-          {item.blocks.map((b, i) => (
-            <ContentBlockView key={i} block={b} />
-          ))}
+          <MessageBlocks blocks={item.blocks} />
         </article>
       );
     case ChatItemKind.AgentThought:
       return (
         <div {...chatRow} className="chat-thought">
           <Disclosure label={t("chat.thought")}>
-            {item.blocks.map((b, i) => (
-              <ContentBlockView key={i} block={b} />
-            ))}
+            <MessageBlocks blocks={item.blocks} />
           </Disclosure>
         </div>
       );
