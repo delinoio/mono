@@ -6,7 +6,8 @@ import type {
   QueryKey,
 } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
-import { type BoundaryQuery, isTerminalError } from "./components/ui.tsx";
+import type { BoundaryQuery } from "./components/ui.tsx";
+import { isTerminalError } from "../../../src/shared/errors.ts";
 import {
   hasRepeatedContinuation,
   nextPageTokenUnlessRepeated,
@@ -19,6 +20,16 @@ interface TokenPage {
 interface PagedData {
   pages: readonly TokenPage[];
   pageParams: readonly unknown[];
+}
+
+function isPagedData(data: unknown): data is PagedData {
+  if (typeof data !== "object" || data === null) return false;
+  return (
+    "pages" in data &&
+    Array.isArray(data.pages) &&
+    "pageParams" in data &&
+    Array.isArray(data.pageParams)
+  );
 }
 
 /**
@@ -95,7 +106,97 @@ interface QueryRequestState {
     data: PagedData | undefined;
     dataUpdatedAt: number;
     error: Error | null;
+    errorUpdatedAt: number;
   };
+}
+
+/** The state of a blocked query when an invalidation asked for a refresh. */
+interface SupersededContinuation {
+  status: string;
+  dataUpdatedAt: number;
+  error: Error | null;
+  errorUpdatedAt: number;
+}
+
+/**
+ * The queries whose blocked continuation was superseded by an invalidation.
+ * A failed query state is already invalidated, so `invalidateQueries` cannot
+ * distinguish the older failure from a later write. Keep the invalidation
+ * mark beside the query and drop it once the query state changes.
+ */
+const supersededContinuations = new WeakMap<object, SupersededContinuation>();
+
+/**
+ * Lets a later invalidation refresh a cached list from the first page even
+ * while its failed continuation or repeated token would suppress automatic
+ * refreshes. Call it before invalidating the queries of a service after a
+ * successful write.
+ */
+export function supersedeContinuationFailures(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+): void {
+  for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
+    if (!isPagedData(query.state.data)) continue;
+    // The cache stores untyped queries; the pagination options shape a list query.
+    const list = query as unknown as QueryRequestState;
+    if (refetchUnlessContinuationFailed(list)) continue;
+    supersededContinuations.set(query, {
+      status: query.state.status,
+      dataUpdatedAt: query.state.dataUpdatedAt,
+      error: query.state.error,
+      errorUpdatedAt: query.state.errorUpdatedAt,
+    });
+  }
+}
+
+function invalidationSupersedesContinuation(query: QueryRequestState): boolean {
+  const superseded = supersededContinuations.get(query);
+  if (superseded === undefined) return false;
+  const { state } = query;
+  if (
+    state.status === superseded.status &&
+    state.dataUpdatedAt === superseded.dataUpdatedAt &&
+    state.error === superseded.error &&
+    state.errorUpdatedAt === superseded.errorUpdatedAt
+  ) {
+    return true;
+  }
+  supersededContinuations.delete(query);
+  return false;
+}
+
+/**
+ * Updates the cached pages of an infinite query without marking a failed
+ * request as a success.
+ *
+ * Workaround: TanStack Query's `setQueryData` clears an error and updates
+ * `dataUpdatedAt` even when the updater returns the same data
+ * (TanStack/query#12443), and replacing the pages drops a continuation
+ * rejection recorded for the previous data object. Until the cache can apply
+ * an in-place data edit that preserves the failed query state, change only
+ * `data` and carry the rejection to the new data identity with its original
+ * update time. An updater that returns the cached data leaves the query
+ * unchanged. Remove this helper when `setQueryData` preserves failed state.
+ */
+export function updateCachedPages<TData extends object>(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  update: (data: TData) => TData,
+): void {
+  const query = queryClient
+    .getQueryCache()
+    .find<TData, Error, TData>({ queryKey, exact: true });
+  const current = query?.state.data;
+  if (query === undefined || current === undefined) return;
+  const next = update(current);
+  if (next === current) return;
+  const rejection = rejections.get(current);
+  if (rejection !== undefined) {
+    rejections.delete(current);
+    rejections.set(next, rejection);
+  }
+  query.setState({ data: next });
 }
 
 /**
@@ -178,6 +279,7 @@ export function refetchUnlessRetryableOrRepeated(
  * invalidated. A terminal full refresh can still retry on these triggers.
  */
 function refetchUnlessContinuationFailed(query: QueryRequestState): boolean {
+  if (invalidationSupersedesContinuation(query)) return true;
   return (
     !lastRequestFailedOnLaterPage(query) &&
     !replaySendsRejectedContinuation(query) &&
@@ -262,8 +364,8 @@ export interface PagedQuery {
   isFetching: boolean;
   isFetchingNextPage: boolean;
   isFetchNextPageError: boolean;
-  fetchNextPage: (options?: { cancelRefetch?: boolean }) => unknown;
-  refetch: (options?: { cancelRefetch?: boolean }) => unknown;
+  fetchNextPage: (options?: { cancelRefetch?: boolean }) => Promise<unknown>;
+  refetch: (options?: { cancelRefetch?: boolean }) => Promise<unknown>;
 }
 
 /** The completeness of a list that the console reads page by page. */
@@ -286,9 +388,10 @@ export interface FollowedPages {
   loadMoreError: Error | null;
   /**
    * Retries the failed page, or refreshes from the first page after a
-   * repeated or rejected token.
+   * repeated or rejected token. Returns the request so a retry control can
+   * stay pending until it settles.
    */
-  retryLoadMore: () => void;
+  retryLoadMore: () => Promise<unknown> | void;
   /** The terminal error of the last later-page request. */
   terminalLoadMoreError: Error | null;
   /** The full-list error, excluding transient later-page errors. */
@@ -386,10 +489,9 @@ export function useFollowAllPages(
   const retryLoadMore = useCallback(() => {
     if (loadMoreError === null) return;
     if (restartsFromFirstPage) {
-      void refetch({ cancelRefetch: false });
-    } else {
-      void fetchNextPage({ cancelRefetch: false });
+      return refetch({ cancelRefetch: false });
     }
+    return fetchNextPage({ cancelRefetch: false });
   }, [fetchNextPage, loadMoreError, refetch, restartsFromFirstPage]);
 
   return {

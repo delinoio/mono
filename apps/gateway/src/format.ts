@@ -92,6 +92,15 @@ export function formatNumber(value: unknown): string {
   return numberFormat().format(value);
 }
 
+/** The decimal separator that the selected language displays. */
+export function decimalSeparator(): string {
+  return (
+    numberFormat()
+      .formatToParts(0.5)
+      .find((part) => part.type === "decimal")?.value ?? "."
+  );
+}
+
 /** A number with a fixed count of decimals. */
 export function formatDecimal(value: number, digits: number): string {
   return numberFormat({
@@ -241,6 +250,24 @@ export function formatDuration(ms: unknown): string {
   return t("common.msValue", { ms: Math.round(ms) });
 }
 
+const isoDateTime =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+const perTokenRates: Record<string, true> = {
+  InputUSD: true,
+  OutputUSD: true,
+  CachedUSD: true,
+  CacheWriteUSD: true,
+};
+
+/** Fields that hold an identifier keep the value as received. */
+function isIdentifierField(key: string): boolean {
+  return (
+    key.toLowerCase() === "id" ||
+    key.toLowerCase() === "key" ||
+    /(?:ID|Id|_id|_ID)$/.test(key)
+  );
+}
+
 export function formatCell(key: string, value: unknown): string {
   if (value == null || value === "" || isZeroTime(value)) return "—";
   if (
@@ -248,9 +275,22 @@ export function formatCell(key: string, value: unknown): string {
     (typeof value === "number" || typeof value === "bigint")
   )
     return formatMicroUSD(value);
+  if (
+    perTokenRates[key] &&
+    (typeof value === "string" || typeof value === "number")
+  )
+    return formatPerMillionUSD(value);
   if (typeof value === "boolean") return t(value ? "common.yes" : "common.no");
   if (Array.isArray(value)) return String(value.length);
   if (typeof value === "object") return display(value);
+  if (typeof value === "number" || typeof value === "bigint")
+    return isIdentifierField(key) ? String(value) : formatNumber(value);
+  if (typeof value === "string" && isoDateTime.test(value))
+    return isIdentifierField(key)
+      ? value
+      : key === "RetiresAt"
+        ? formatDateShortWithYear(value)
+        : formatDateTime(value, { year: "numeric" });
   return String(value);
 }
 

@@ -49,6 +49,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { createQueryClient, invalidateServices } from "./api.ts";
 import { QUERY_STALE_TIME_MS } from "../../../src/shared/query-client.ts";
@@ -657,6 +658,65 @@ describe("new-session form", () => {
       ]);
     },
   );
+
+  test("announces a removed chosen runner while focus stays in the draft", async () => {
+    const mock = createMockTransport({ agentStepMs: 5 });
+    let hideChosen = false;
+    const { transport } = recording({
+      ...mock,
+      async unary(method, ...rest) {
+        const response = await mock.unary(method, ...rest);
+        if (
+          hideChosen &&
+          isMessage(response.message, ListRunnerProfilesResponseSchema)
+        ) {
+          response.message.profiles = response.message.profiles.filter(
+            (profile) => profile.runnerProfileId !== MOCK_IDS.macosProfile,
+          );
+        }
+        return response;
+      },
+    });
+    const queryClient = testQueryClient();
+    const refresh = () =>
+      act(() => invalidateServices(queryClient, OrganizationService));
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport, queryClient });
+    const message = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "First message",
+    });
+    const picker = screen.getByRole("combobox", { name: "Runner profile" });
+    const start = screen.getByRole("button", { name: "Start session" });
+    await type(message, "Keep this message");
+    await choose(picker, "macOS 4 vCPU");
+    const liveRegion = document.querySelector<HTMLElement>(
+      '.new-session-form [role="alert"][aria-live="assertive"]',
+    );
+    expect(liveRegion).not.toBeNull();
+    expect(liveRegion?.textContent).toBe("");
+    message.focus();
+    expect(document.activeElement).toBe(message);
+
+    hideChosen = true;
+    await refresh();
+    await waitFor(() =>
+      expect(liveRegion?.textContent).toBe(
+        "The chosen runner profile is no longer available. Start session is disabled until you choose another profile.",
+      ),
+    );
+    expect(picker.getAttribute("aria-invalid")).toBe("true");
+    expect(start).toHaveProperty("disabled", true);
+    expect(document.activeElement).toBe(message);
+    expect(message.value).toBe("Keep this message");
+
+    hideChosen = false;
+    await refresh();
+    await waitFor(() => expect(start).toHaveProperty("disabled", false));
+    expect(picker.textContent).toContain("macOS 4 vCPU");
+    expect(picker.getAttribute("aria-invalid")).toBeNull();
+    expect(liveRegion?.textContent).toBe("");
+    expect(document.activeElement).toBe(message);
+    expect(message.value).toBe("Keep this message");
+  });
 
   test("shows the owner guidance when a refresh leaves no eligible profiles", async () => {
     const transport = createMockTransport();
@@ -1315,6 +1375,71 @@ describe("new-session form", () => {
     expect(await screen.findByText("Enter the first message.")).toBeTruthy();
   });
 
+  test("announces a pending start and keeps focus on Start session after a rejected request", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const held = holdResponse();
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "CreateSession") {
+          await held.promise;
+          throw new ConnectError(
+            "first_message is empty",
+            Code.InvalidArgument,
+          );
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Fix the build",
+    );
+    const start = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Start session",
+    });
+    const form = start.closest("form")!;
+    await act(async () => {
+      start.focus();
+      fireEvent.keyDown(start, { key: "Enter" });
+      fireEvent.click(start);
+    });
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.method === "CreateSession"),
+      ).toHaveLength(1),
+    );
+
+    await settle(750);
+    expect(start.disabled).toBe(false);
+    expect(start.getAttribute("aria-disabled")).toBe("true");
+    expect(start.getAttribute("aria-busy")).toBe("true");
+    expect(start.hasAttribute("data-pending")).toBe(true);
+    expect(screen.getByRole("button", { name: "Starting session…" })).toBe(
+      start,
+    );
+    expect(within(form).getByRole("status").textContent).toBe(
+      "Starting session…",
+    );
+    expect(document.activeElement).toBe(start);
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions/new`);
+
+    await act(async () => held.resolve());
+    const alert = await within(form).findByText(/\(invalid_argument\)/);
+    expect(alert.closest('[role="alert"]')).not.toBeNull();
+    await waitFor(() => {
+      expect(start.disabled).toBe(false);
+      expect(start.getAttribute("aria-disabled")).toBeNull();
+      expect(start.getAttribute("aria-busy")).toBeNull();
+      expect(start.hasAttribute("data-pending")).toBe(false);
+      expect(screen.getByRole("button", { name: "Start session" })).toBe(start);
+      expect(within(form).getByRole("status").textContent).toBe("");
+      expect(document.activeElement).toBe(start);
+    });
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions/new`);
+  });
+
   test("rejects a pasted tab in the label before creating a session", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
@@ -1645,7 +1770,11 @@ describe("new-session draft", () => {
     });
     expect(profile.textContent).toContain("Linux 4 vCPU");
     await click(startButton());
-    expect(startButton().disabled).toBe(true);
+    const pendingStart = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Starting session…",
+    });
+    expect(pendingStart.disabled).toBe(false);
+    expect(pendingStart.getAttribute("aria-disabled")).toBe("true");
 
     await choose(profile, "Linux 4 vCPU");
     await click(

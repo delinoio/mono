@@ -17,19 +17,32 @@ import {
   strategyLabels,
   subscriptions,
 } from "./accounts";
-import { asArray } from "./format";
+import { asArray, decimalSeparator } from "./format";
 import { t } from "./i18n";
 import { execute, friendly, type Session, type Values } from "./operations";
 
 interface FormProps {
   initial?: Record<string, string>;
   pending: boolean;
+  blocked?: boolean;
   statusFeedback: ReactNode;
   onCancel: () => void;
   onSubmitParams: (params: Values) => void;
 }
 
 const maxPoolMembers = 64;
+
+/**
+ * The decimal pattern of the fee field for the selected language. A period
+ * stays valid because the placeholder shows a decimal USD amount.
+ */
+function feePattern(separator: string): string {
+  const decimal =
+    separator === "."
+      ? "\\."
+      : `(?:${separator.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}|\\.)`;
+  return `[0-9]{1,9}(?:${decimal}[0-9]{1,6})?`;
+}
 
 function names(json: string | undefined): string[] {
   return json ? JSON.parse(json) : [];
@@ -70,6 +83,7 @@ export function ConnectAccountForm({
   session,
   initial,
   pending,
+  blocked,
   statusFeedback,
   onCancel,
   onSubmitParams,
@@ -99,10 +113,11 @@ export function ConnectAccountForm({
 
   const preset = services?.find((item) => item.ID === service);
   const tiers = preset?.Plans ?? [];
+  const feeSeparator = decimalSeparator();
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || blocked) return;
     setLocalError("");
     const form = event.currentTarget;
     const value = (name: string) => {
@@ -131,7 +146,9 @@ export function ConnectAccountForm({
     };
     const plan: Values = {};
     if (value("Plan")) plan.Name = value("Plan");
-    if (value("FeeUSD")) plan.FeeUSD = value("FeeUSD");
+    const fee = value("FeeUSD");
+    if (fee)
+      plan.FeeUSD = feeSeparator === "." ? fee : fee.replace(feeSeparator, ".");
     // The gateway counts the cycles in UTC, so keep the selected calendar day.
     if (value("Renewal")) plan.CycleStart = `${value("Renewal")}T00:00:00Z`;
     if (Object.keys(plan).length) params.Plan = plan;
@@ -273,7 +290,7 @@ export function ConnectAccountForm({
                 <input
                   name="FeeUSD"
                   inputMode="decimal"
-                  pattern="[0-9]{1,9}(\.[0-9]{1,6})?"
+                  pattern={feePattern(feeSeparator)}
                   title={t("accounts.aDecimalAmountSuchAs")}
                   placeholder="13.99"
                   readOnly={pending}
@@ -310,7 +327,7 @@ export function ConnectAccountForm({
         >
           {t("common.cancel")}
         </button>
-        <button className="primary" disabled={pending}>
+        <button className="primary" disabled={pending || blocked}>
           {reconnect ? t("common.reconnect") : t("accounts.connectAccount")}
         </button>
       </div>
@@ -322,6 +339,7 @@ export function ConnectAccountForm({
 export function PoolForm({
   initial,
   pending,
+  blocked,
   statusFeedback,
   onCancel,
   onSubmitParams,
@@ -380,7 +398,7 @@ export function PoolForm({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || selectedCount > maxPoolMembers) return;
+    if (pending || blocked || selectedCount > maxPoolMembers) return;
     const Members: PoolMember[] = choices
       .filter((choice) => choice.selected)
       .map(({ Key, Tier }) => ({ Key, Tier: Number(Tier) }));
@@ -517,7 +535,7 @@ export function PoolForm({
         </button>
         <button
           className="primary"
-          disabled={pending || selectedCount > maxPoolMembers}
+          disabled={pending || blocked || selectedCount > maxPoolMembers}
         >
           {t("accounts.savePool")}
         </button>

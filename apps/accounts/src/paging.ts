@@ -100,6 +100,10 @@ type ListQuery = Pick<Query, "state">;
 
 /** Optional React Query behavior overrides for `useAllPages`. */
 export interface AllPagesOptions {
+  /**
+   * Whether the list reads by itself. A gated list that waits for its retry
+   * keeps its cached pages and retry action without reading when it enables.
+   */
   enabled?: boolean;
   /** The request `page_size`. Defaults to `LIST_PAGE_SIZE`. */
   pageSize?: number;
@@ -254,14 +258,23 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     options?.stopAfterFirstNonEmptyPage ?? false;
   const cache = useQueryClient().getQueryCache();
   const transport = useTransport();
+  const endsRepeated = (cachedData: unknown) => {
+    const chain = cachedData as InfiniteData<MessageShape<O>> | undefined;
+    return hasRepeatedToken(
+      chain && { pages: chain.pages.map(read), pageParams: chain.pageParams },
+    );
+  };
   const canRefetchOnLifecycle = (cached: ListQuery) =>
     !recoveryPages.has(cached) &&
-    canRefetchListOnLifecycle(cached, (cachedData) => {
-      const chain = cachedData as InfiniteData<MessageShape<O>> | undefined;
-      return hasRepeatedToken(
-        chain && { pages: chain.pages.map(read), pageParams: chain.pageParams },
-      );
-    });
+    canRefetchListOnLifecycle(cached, endsRepeated);
+  // A gated list that waits for its retry must not read from the first page
+  // when its caller enables it: TanStack Query refetches an observer whose
+  // `enabled` turns on while its cached chain is invalidated or stale. Keep
+  // that observer disabled while the chain waits, so the cached pages and
+  // retry action stay; the explicit retry works and enables the observer
+  // again once the chain resumes.
+  const enabledWhenReady = (cached: ListQuery) =>
+    enabled && canRefetchOnLifecycle(cached);
   // Every list request has a pageToken field. Widen the descriptor for the
   // options factory because its generic key constraint cannot infer that field.
   const listOptions = createInfiniteQueryOptions<DescMessage, O, "pageToken">(
@@ -284,7 +297,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   );
   const query = useInfiniteQuery({
     ...listOptions,
-    enabled,
+    enabled: options?.enabled === undefined ? enabled : enabledWhenReady,
     ...(options?.staleTime !== undefined
       ? { staleTime: options.staleTime }
       : {}),

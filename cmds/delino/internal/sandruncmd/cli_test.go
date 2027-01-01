@@ -137,6 +137,15 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
+func TestMissingGroupSubcommandListsNamesInOrder(t *testing.T) {
+	t.Parallel()
+
+	res := newFixture(t).run("", "org")
+	if res.code != ExitUsage || !strings.Contains(res.stderr, "delino sandrun org needs a subcommand: list, use") {
+		t.Fatalf("org without a subcommand = (%d, %q), want sorted subcommands", res.code, res.stderr)
+	}
+}
+
 func TestRootTerminatorUsageAndHelp(t *testing.T) {
 	t.Parallel()
 	const (

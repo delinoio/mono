@@ -23,6 +23,7 @@ import type {
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import { PermissionMode } from "@delino/sandcrew-protos/v1/common_pb";
 import type { TranscriptEvent } from "@delino/sandcrew-protos/v1/session_pb";
+import { agentChoiceLabel } from "./agent-choice-labels.ts";
 
 /** The kinds of chat items that the chat view renders. */
 export enum ChatItemKind {
@@ -489,13 +490,23 @@ export function buildTranscript(
           result.permissionMode = PermissionMode.UNSPECIFIED;
         }
         if (modeChanged || permissionChanged) {
+          const currentMode = changed.availableModes.find(
+            (mode) => mode.modeId === changed.currentModeId,
+          );
+          // An explicit clear has no selected mode. Every other selection
+          // names its mode by display name, or by ID when the name is empty.
+          const modeName =
+            changed.currentModeId === ""
+              ? ""
+              : agentChoiceLabel({
+                  id: changed.currentModeId,
+                  name: currentMode?.name ?? "",
+                  description: currentMode?.description ?? "",
+                });
           items.push({
             kind: ChatItemKind.ModeChanged,
             key,
-            modeName:
-              changed.availableModes.find(
-                (m) => m.modeId === changed.currentModeId,
-              )?.name ?? changed.currentModeId,
+            modeName,
             permissionMode: result.permissionMode ?? changed.permissionMode,
           });
         }

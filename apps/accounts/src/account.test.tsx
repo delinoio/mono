@@ -12,7 +12,11 @@ import {
 import { Code, ConnectError } from "@connectrpc/connect";
 import { toast } from "delino-ui/toast";
 import korean from "../i18n/messages/ko.json";
-import { SessionDeviceKind } from "./logto-account.tsx";
+import {
+  SessionBrowser,
+  SessionDeviceKind,
+  SessionOperatingSystem,
+} from "./logto-account.tsx";
 import { ACCOUNT_ID, ADMIN, createFakeApi, OWNER } from "./testing/fake-api.ts";
 import {
   createFakeLogtoAccountClient,
@@ -111,7 +115,7 @@ describe("account management pages", () => {
     });
     fireEvent.change(fileInput, { target: { files: [oversized] } });
     expect(
-      await screen.findByText("Choose an image smaller than 384 KB."),
+      await screen.findByText("Choose an image up to 383 KiB."),
     ).toBeTruthy();
 
     // Accompanying profile edits still save cleanly without the rejected avatar.
@@ -128,9 +132,7 @@ describe("account management pages", () => {
     });
     fireEvent.change(fileInput, { target: { files: [small] } });
     expect(await screen.findByRole("button", { name: "Remove" })).toBeTruthy();
-    expect(
-      screen.queryByText("Choose an image smaller than 384 KB."),
-    ).toBeNull();
+    expect(screen.queryByText("Choose an image up to 383 KiB.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => {
       expect(api.accountProfile.avatarUrl).toMatch(/^data:image\/png;base64,/);
@@ -158,13 +160,11 @@ describe("account management pages", () => {
     });
     fireEvent.change(fileInput, { target: { files: [oversized] } });
     expect(
-      await screen.findByText("Choose an image smaller than 384 KB."),
+      await screen.findByText("Choose an image up to 383 KiB."),
     ).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    expect(
-      screen.queryByText("Choose an image smaller than 384 KB."),
-    ).toBeNull();
+    expect(screen.queryByText("Choose an image up to 383 KiB.")).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
   });
 
@@ -806,7 +806,9 @@ describe("account management pages", () => {
     });
 
     // Revoke authorized application.
-    fireEvent.click(screen.getByRole("button", { name: "Revoke access" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Revoke access Delino CLI" }),
+    );
     const appDialog = await screen.findByRole("alertdialog");
     fireEvent.click(
       within(appDialog).getByRole("button", { name: "Revoke access" }),
@@ -823,7 +825,10 @@ describe("account management pages", () => {
         sessions: [
           {
             id: "sess-current",
-            device: "Chrome on macOS",
+            device: {
+              browser: SessionBrowser.Chrome,
+              os: SessionOperatingSystem.MacOS,
+            },
             kind: SessionDeviceKind.Browser,
             location: "Seoul, KR",
             ip: "203.0.113.42",
@@ -831,7 +836,10 @@ describe("account management pages", () => {
           },
           {
             id: "sess-iphone",
-            device: "Safari on iPhone",
+            device: {
+              browser: SessionBrowser.Safari,
+              os: SessionOperatingSystem.IPhone,
+            },
             kind: SessionDeviceKind.Mobile,
             location: "Seoul, KR",
             ip: "198.51.100.18",
@@ -870,7 +878,7 @@ describe("account management pages", () => {
     fireEvent.click(
       within(screen.getByRole("list", { name: "Active sessions" })).getByRole(
         "button",
-        { name: "Sign out" },
+        { name: "Sign out Safari on iPhone" },
       ),
     );
     dialog = await screen.findByRole("alertdialog");
@@ -881,7 +889,9 @@ describe("account management pages", () => {
       expect(screen.queryByRole("alertdialog")).toBeNull();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Revoke access" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Revoke access Delino CLI" }),
+    );
     dialog = await screen.findByRole("alertdialog");
     expectRemainingAccessCopy(dialog.textContent ?? "");
   });
@@ -958,17 +968,14 @@ describe("account management pages", () => {
     expect(screen.getByText("Apple")).toBeTruthy();
 
     // Disconnect GitHub (Google remains, so allowed).
-    const disconnectButtons = screen.getAllByRole("button", {
-      name: "Disconnect",
-    });
-    fireEvent.click(disconnectButtons[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect GitHub" }));
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
 
     // Now Google is the sole sign-in method, so its Disconnect button becomes disabled.
     await waitFor(() => {
       const remaining = screen.getByRole("button", {
-        name: "Disconnect",
+        name: "Disconnect Google",
       }) as HTMLButtonElement;
       expect(remaining.disabled).toBe(true);
     });
@@ -1327,6 +1334,61 @@ describe("account management pages", () => {
       });
     },
   );
+
+  test("Preferences: keeps a language selected while loading over the delayed read", async () => {
+    const api = createFakeApi();
+    api.accountPreferences = {
+      ...api.accountPreferences,
+      language: "en",
+    };
+    let release: () => void = () => {};
+    api.gates.set(
+      "GetPreferences",
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    await renderAppWithI18n("/account/preferences", { api });
+    await waitFor(() => {
+      expect(
+        api.calls.filter((call) => call.method === "GetPreferences"),
+      ).toHaveLength(1);
+    });
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Deutsch" }));
+    await waitFor(() => {
+      expect(document.documentElement.lang).toBe("de");
+      expect(
+        JSON.parse(window.localStorage.getItem("delino.language.selection")!)
+          .lang,
+      ).toBe("de");
+      expect(
+        screen.getByRole("combobox", { name: "Sprache" }).textContent,
+      ).toContain("Deutsch");
+    });
+
+    await act(async () => {
+      release();
+    });
+    await settle();
+    await waitFor(() => {
+      expect(document.documentElement.lang).toBe("de");
+      expect(
+        JSON.parse(window.localStorage.getItem("delino.language.selection")!)
+          .lang,
+      ).toBe("de");
+      expect(
+        screen.getByRole("combobox", { name: "Sprache" }).textContent,
+      ).toContain("Deutsch");
+    });
+    expect(
+      api.calls.filter((call) => call.method === "UpdatePreferences"),
+    ).toHaveLength(0);
+    expect(
+      api.calls.filter((call) => call.method === "GetPreferences"),
+    ).toHaveLength(1);
+  });
 
   test("applies a genuine saved-language update on authenticated pages", async () => {
     const api = createFakeApi();

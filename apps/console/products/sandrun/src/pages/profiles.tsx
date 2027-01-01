@@ -22,7 +22,7 @@ import {
   type RunnerProfile,
   RunnerProfileService,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   invalidateOrganizationDevSessions,
   refreshAuditEventsAfterWrite,
@@ -78,6 +78,86 @@ import { useOpenerFocus } from "../use-opener-focus.ts";
 const ALL_WORKLOADS = "all";
 
 const KINDS = [WorkloadKind.GITHUB_JOB, WorkloadKind.DEV_SESSION];
+
+/**
+ * How far to keep a segmented item inside its strip: the 4px forced-colors
+ * focus outline (a 2px ring with a 2px offset) plus 1px for subpixel rounding.
+ */
+const SEGMENT_FOCUS_REACH = 5;
+
+function WorkloadFilter({
+  value,
+  onValueChange,
+}: {
+  value: string;
+  onValueChange: (value: string | null) => void;
+}) {
+  const { t, lang } = useI18n();
+  const strip = useRef<HTMLDivElement>(null);
+
+  // A compact strip scrolls horizontally, so the selected segment can sit
+  // outside it. Reveal keyboard focus and selection changes inside the strip
+  // only, without moving the page vertically.
+  useLayoutEffect(() => {
+    const element = strip.current;
+    if (!element) return;
+    const reveal = (segment: Element | null) => {
+      if (!segment) return;
+      const view = element.getBoundingClientRect();
+      const item = segment.getBoundingClientRect();
+      const delta = Math.min(
+        item.left - SEGMENT_FOCUS_REACH - view.left,
+        Math.max(0, item.right + SEGMENT_FOCUS_REACH - view.right),
+      );
+      if (delta !== 0) element.scrollLeft += delta;
+    };
+    const revealSelected = () => {
+      const selected = element.querySelector(
+        '[role="radio"][aria-checked="true"]',
+      );
+      if (selected) reveal(selected);
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (
+        event.target instanceof Element &&
+        event.target.matches('[role="radio"]')
+      ) {
+        reveal(event.target);
+      }
+    };
+    revealSelected();
+    element.addEventListener("focusin", onFocusIn);
+    const resize =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(revealSelected);
+    resize?.observe(element);
+    return () => {
+      element.removeEventListener("focusin", onFocusIn);
+      resize?.disconnect();
+    };
+  }, [value, lang]);
+
+  return (
+    <div className="tabs-toolbar" ref={strip}>
+      <SegmentedControl
+        aria-label={t("profiles.filter.workloadLabel")}
+        value={value}
+        onValueChange={onValueChange}
+      >
+        <SegmentedControlItem value={ALL_WORKLOADS}>
+          {t("profiles.filter.allWorkloads")}
+        </SegmentedControlItem>
+        {KINDS.map((kind) => (
+          <SegmentedControlItem key={kind} value={String(kind)}>
+            {t(labels.workloadKind[kind])}
+          </SegmentedControlItem>
+        ))}
+      </SegmentedControl>
+    </div>
+  );
+}
+
 const PRIORITIES = [Priority.HIGH, Priority.NORMAL, Priority.LOW];
 const RESOURCE_FIELDS = [
   ["vcpuCount", "profiles.dialog.vcpus"],
@@ -267,31 +347,21 @@ export function ProfilesPage() {
                 );
           return (
             <>
-              <div className="tabs-toolbar">
-                <SegmentedControl
-                  aria-label={t("profiles.filter.workloadLabel")}
-                  value={workloadFilter}
-                  onValueChange={(value) => {
-                    if (!value) return;
-                    filters.write({
-                      [FilterParam.Kind]:
-                        value === ALL_WORKLOADS ? undefined : value,
-                    });
-                  }}
-                >
-                  <SegmentedControlItem value={ALL_WORKLOADS}>
-                    {t("profiles.filter.allWorkloads")}
-                  </SegmentedControlItem>
-                  {KINDS.map((kind) => (
-                    <SegmentedControlItem key={kind} value={String(kind)}>
-                      {t(labels.workloadKind[kind])}
-                    </SegmentedControlItem>
-                  ))}
-                </SegmentedControl>
-              </div>
+              <WorkloadFilter
+                value={workloadFilter}
+                onValueChange={(value) => {
+                  if (!value) return;
+                  filters.write({
+                    [FilterParam.Kind]:
+                      value === ALL_WORKLOADS ? undefined : value,
+                  });
+                }}
+              />
               {filtered.length === 0 ? (
                 <Empty title={t("profiles.empty.filteredTitle")}>
-                  {t("profiles.empty.filteredDescription")}
+                  {admin
+                    ? t("profiles.empty.filteredDescription")
+                    : t("profiles.empty.filteredMemberDescription")}
                 </Empty>
               ) : (
                 <ul
@@ -369,9 +439,11 @@ export function ProfilesPage() {
                           <span className="profile-meta-chip">
                             runs-on:{" "}
                             <CopyValue
-                              label={t("profiles.item.runsOnLabel", {
-                                name: p.name,
-                              })}
+                              label={(translate) =>
+                                translate("profiles.item.runsOnLabel", {
+                                  name: p.name,
+                                })
+                              }
                               value={p.githubLabel}
                             />
                           </span>

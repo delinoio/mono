@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AccountStatus } from "../accounts";
 import {
   asArray,
@@ -91,13 +91,43 @@ export function ProviderKeysPage({
 }: PageContext) {
   const [filter, setFilter] = useState("");
   const [providerFilter, setProviderFilter] = useState(ALL_PROVIDERS);
+  const tableScroll = useRef<HTMLDivElement>(null);
   const rows = asArray<Values>(data);
+  const hasRows = rows.length > 0;
   const now = useCredentialClock(rows);
   const canManageKeys = canOperate("credential.set", permissions);
+
+  useEffect(() => {
+    const region = tableScroll.current;
+    if (!hasRows || region === null) return;
+    if (typeof ResizeObserver === "undefined") return;
+    let lastWidth = -1;
+    // A narrower scroll viewport keeps its previous horizontal offset, so the
+    // focused action can become clipped. When the viewport width changes,
+    // bring the focused control back into view.
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (entry === undefined) return;
+      const width = entry.contentRect.width;
+      if (width === lastWidth) return;
+      lastWidth = width;
+      const focused = document.activeElement;
+      if (
+        focused instanceof HTMLElement &&
+        focused !== region &&
+        region.contains(focused)
+      ) {
+        focused.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+    observer.observe(region);
+    return () => observer.disconnect();
+  }, [hasRows]);
 
   const providers = Array.from(
     new Set(rows.flatMap(supportedProviders)),
   ).sort();
+  const allProvidersLabel = t("common.allProviders");
   // A revoke can remove the last key of the selected provider. Without its
   // option, the select would show "All providers" while the table stays
   // filtered, so the filter goes away with the option.
@@ -165,8 +195,13 @@ export function ProviderKeysPage({
           caption={
             [
               coolingCount > 0 &&
-                t("providerKeys.coolingDown", { coolingCount }),
-              failedCount > 0 && t("providerKeys.failed", { failedCount }),
+                t("providerKeys.coolingDown", {
+                  coolingCount: formatNumber(coolingCount),
+                }),
+              failedCount > 0 &&
+                t("providerKeys.failed", {
+                  failedCount: formatNumber(failedCount),
+                }),
               reconnectCount > 0 &&
                 plural("providerKeys.needToReconnectCount", reconnectCount),
             ]
@@ -214,12 +249,12 @@ export function ProviderKeysPage({
                   value={providerFilter}
                   onChange={(e) => setProviderFilter(e.target.value)}
                 >
-                  <option value={ALL_PROVIDERS}>
-                    {t("common.allProviders")}
-                  </option>
+                  <option value={ALL_PROVIDERS}>{allProvidersLabel}</option>
                   {providers.map((p) => (
                     <option key={p} value={p}>
-                      {p}
+                      {p === allProvidersLabel
+                        ? t("providerKeys.providerOption", { provider: p })
+                        : p}
                     </option>
                   ))}
                 </select>
@@ -229,7 +264,8 @@ export function ProviderKeysPage({
               </Badge>
             </div>
             <div
-              className="scroll"
+              ref={tableScroll}
+              className="scroll provider-keys-scroll"
               tabIndex={0}
               role="region"
               aria-label={t("providerKeys.providerKeysTable")}
@@ -391,6 +427,7 @@ export function ProviderKeysPage({
                               <button
                                 type="button"
                                 className="link"
+                                aria-label={t("providerKeys.rotate", { name })}
                                 onClick={() =>
                                   open({
                                     action: "credential.set",
@@ -426,6 +463,7 @@ export function ProviderKeysPage({
                               <button
                                 type="button"
                                 className="danger-subtle small"
+                                aria-label={t("providerKeys.revoke", { name })}
                                 onClick={() =>
                                   open({
                                     action: "credential.revoke",

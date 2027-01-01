@@ -3189,6 +3189,19 @@ describe("Separator", () => {
 // happy-dom computes no cascade, so these tests check the stylesheet source.
 // Browsers draw `::placeholder` with a built-in color (#757575 in Chromium)
 // that is only 3.60:1 on the dark field surface, so the package sets it.
+// happy-dom computes no cascade, so these tests check the stylesheet source.
+// A hidden multiline password field masks its text the way a password input
+// does. The property is supported by Chromium, Firefox and Safari.
+describe("Multiline password mask", () => {
+  test("masks the text of a hidden multiline password field", () => {
+    const rule = findRuleBlock(
+      css,
+      ".dui-password-input-multiline:not([data-visible]) .dui-password-input-control",
+    );
+    expect(rule).toContain("-webkit-text-security: disc");
+  });
+});
+
 describe("Field placeholder", () => {
   const fieldPlaceholderSelector = [
     ".dui-text-field-input::placeholder",

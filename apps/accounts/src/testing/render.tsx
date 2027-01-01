@@ -16,7 +16,9 @@ import {
   type LogtoSecurityState,
   type LogtoSessionsState,
   PasskeyKind,
+  SessionBrowser,
   SessionDeviceKind,
+  SessionOperatingSystem,
 } from "../logto-account.tsx";
 import { createFakeApi, type FakeApi } from "./fake-api.ts";
 
@@ -101,7 +103,10 @@ export function createFakeLogtoAccountClient(
     sessions: [
       {
         id: "sess-current",
-        device: "Chrome on macOS",
+        device: {
+          browser: SessionBrowser.Chrome,
+          os: SessionOperatingSystem.MacOS,
+        },
         kind: SessionDeviceKind.Browser,
         location: "Seoul, KR",
         ip: "203.0.113.42",
@@ -109,7 +114,10 @@ export function createFakeLogtoAccountClient(
       },
       {
         id: "sess-iphone",
-        device: "Safari on iPhone",
+        device: {
+          browser: SessionBrowser.Safari,
+          os: SessionOperatingSystem.IPhone,
+        },
         kind: SessionDeviceKind.Mobile,
         location: "Seoul, KR",
         ip: "198.51.100.18",
@@ -118,7 +126,7 @@ export function createFakeLogtoAccountClient(
       },
       {
         id: "sess-cli",
-        device: "DeliDev CLI on macOS",
+        device: { name: "DeliDev CLI on macOS" },
         kind: SessionDeviceKind.DeviceAuth,
         location: "Tokyo, JP",
         ip: "192.0.2.91",

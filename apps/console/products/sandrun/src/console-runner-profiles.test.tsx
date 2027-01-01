@@ -60,6 +60,39 @@ import {
 beforeEach(beforeEachConsoleTest);
 afterEach(afterEachConsoleTest);
 
+function profileRoleTransport({
+  role,
+  profiles,
+}: {
+  role: Role;
+  profiles: "dev-session" | "empty";
+}): Transport {
+  const mock = createMockTransport();
+  return {
+    ...mock,
+    async unary(method, ...args) {
+      const response = await mock.unary(method, ...args);
+      if (method.name === OrganizationService.method.getOrganization.name) {
+        const message = response.message as GetOrganizationResponse;
+        if (message.organization) {
+          message.organization = { ...message.organization, callerRole: role };
+        }
+      }
+      if (method.name === RunnerProfileService.method.listRunnerProfiles.name) {
+        const message = response.message as ListRunnerProfilesResponse;
+        message.profiles =
+          profiles === "empty"
+            ? []
+            : message.profiles.filter(
+                (profile) =>
+                  profile.runnerProfileId === MOCK_IDS.linuxDevProfile,
+              );
+      }
+      return response;
+    },
+  };
+}
+
 describe("runner profiles", () => {
   test("clears all work list variants only for the organization and transport that deleted the profile", async () => {
     const transport = createMockTransport();
@@ -994,6 +1027,87 @@ describe("runner profiles", () => {
     ).toBeNull();
     expect(long.textContent).toContain("idle lifetime 50 s");
     expect(long.textContent).toContain("maximum lifetime 1 h");
+  });
+
+  test("guides a member with no matching profiles to change the workload or ask an admin", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      transport: profileRoleTransport({
+        role: Role.MEMBER,
+        profiles: "dev-session",
+      }),
+    });
+    await screen.findByText("linux-check · Dev session · Linux");
+    expect(
+      screen.queryByRole("button", { name: "Create runner profile" }),
+    ).toBeNull();
+
+    await click(screen.getByRole("radio", { name: "GitHub job" }));
+
+    expect(await screen.findByText("No matching runner profiles")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Choose another workload kind or ask an admin to create a new runner profile.",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(
+        "Choose another workload kind or create a new runner profile.",
+      ),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Create runner profile" }),
+    ).toBeNull();
+
+    await click(screen.getByRole("radio", { name: "Dev session" }));
+    expect(
+      await screen.findByText("linux-check · Dev session · Linux"),
+    ).toBeTruthy();
+  });
+
+  test("asks a member with an empty profile list to contact an admin", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      transport: profileRoleTransport({ role: Role.MEMBER, profiles: "empty" }),
+    });
+
+    expect(await screen.findByText("No runner profiles")).toBeTruthy();
+    expect(
+      await screen.findByText("Ask an admin to create a runner profile."),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(
+        "Choose another workload kind or ask an admin to create a new runner profile.",
+      ),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Create runner profile" }),
+    ).toBeNull();
+  });
+
+  test("tells an admin with no matching profiles to choose a workload or create a profile", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      transport: profileRoleTransport({
+        role: Role.ADMIN,
+        profiles: "dev-session",
+      }),
+    });
+    await screen.findByText("linux-check · Dev session · Linux");
+
+    await click(screen.getByRole("radio", { name: "GitHub job" }));
+
+    expect(await screen.findByText("No matching runner profiles")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Choose another workload kind or create a new runner profile.",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(
+        "Choose another workload kind or ask an admin to create a new runner profile.",
+      ),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Create runner profile" }),
+    ).toBeTruthy();
   });
 
   test("formats profile resource counts with the selected language", async () => {

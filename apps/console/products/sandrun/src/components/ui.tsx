@@ -185,7 +185,8 @@ export function ErrorNotice({
 }: {
   title?: string;
   error: unknown;
-  onRetry?: () => void;
+  /** A returned Promise keeps the retry pending until it settles. */
+  onRetry?: () => unknown;
   /** Replaces the "Try again" label when the action is not a plain retry. */
   retryLabel?: string;
   /** Names the retried operation when several retries share a page. */
@@ -229,7 +230,7 @@ interface BoundaryQuery<T> {
   isFetchNextPageError?: boolean;
   dataUpdatedAt?: number;
   refetch: () => unknown;
-  retryNextPage?: () => void;
+  retryNextPage?: () => unknown;
 }
 
 /**
@@ -274,7 +275,7 @@ export function RefreshFailedNotice({
         variant={ButtonVariant.Secondary}
         aria-label={retryAriaLabel}
         disabled={query.isFetching}
-        onClick={() => void query.refetch()}
+        onClick={() => query.refetch()}
       >
         {t("common.tryAgain")}
       </Button>
@@ -359,7 +360,7 @@ export function QueryBoundary<T>({
         title={errorTitle}
         error={query.error}
         retryAriaLabel={retryAriaLabel}
-        onRetry={() => void query.refetch()}
+        onRetry={() => query.refetch()}
       />
     );
   }
@@ -452,7 +453,7 @@ export function ListPagination({
    * offers this action instead of retrying the same token, which can never
    * succeed. Other failures keep retrying with the same token.
    */
-  onRestart?: () => void;
+  onRestart?: () => unknown;
   /**
    * The loaded pages end with a continuation token that the chain already
    * used. The list keeps its rows and offers a restart from the first page.
@@ -524,7 +525,7 @@ export function ListPagination({
 
   const busy = isRefreshing(query);
   if (repeatedContinuation) {
-    const restart = onRestart ?? (() => void query.refetch());
+    const restart = onRestart ?? (() => query.refetch());
     return (
       <div className="list-pagination" ref={wrapperRef}>
         <div className="notice notice-error" role="alert">
@@ -559,7 +560,7 @@ export function ListPagination({
       anchor: focusable[focusable.length - 1] ?? null,
       focusOwned,
     };
-    void query.fetchNextPage({ cancelRefetch: false });
+    return query.fetchNextPage({ cancelRefetch: false });
   };
   if (query.isFetchNextPageError && !busy) {
     if (
@@ -1095,20 +1096,37 @@ export async function copyText(value: string, t: Translate): Promise<boolean> {
   }
 }
 
-/** A value to copy, such as a `runs-on` label or a webhook URL. */
-export function CopyValue({ label, value }: { label: string; value: string }) {
+/**
+ * A value to copy, such as a `runs-on` label or a webhook URL. The label is
+ * translated again when the copy settles, so a delayed notice keeps the
+ * copied target's identity in the active language.
+ */
+export function CopyValue({
+  label,
+  value,
+}: {
+  label: (t: Translate) => string;
+  value: string;
+}) {
   const { t } = useI18n();
   // The copy toast follows the clipboard write, so it uses the language active then.
   const latestT = useLatestTranslate();
+  const labelText = label(t);
   return (
     <DelinoCopyValue
       className="copy-value"
-      label={label}
+      label={labelText}
       value={value}
       copyLabel={t("common.copy")}
-      copyAriaLabel={t("common.copyValue", { label })}
-      onCopied={() => toast.success(latestT("common.copied"))}
-      onCopyError={() => toast.error(latestT("common.copyFailed"))}
+      copyAriaLabel={t("common.copyValue", { label: labelText })}
+      onCopied={() =>
+        toast.success(latestT("common.copiedValue", { label: label(latestT) }))
+      }
+      onCopyError={() =>
+        toast.error(
+          latestT("common.copyFailedValue", { label: label(latestT) }),
+        )
+      }
       size={ButtonSize.Small}
     />
   );

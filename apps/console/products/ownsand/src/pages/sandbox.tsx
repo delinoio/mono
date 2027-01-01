@@ -49,6 +49,7 @@ import {
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
+  DeadlineValue,
   ErrorNotice,
   isTerminalError,
   Loading,
@@ -60,17 +61,24 @@ import {
   useActionSignInNotice,
 } from "../components/ui.tsx";
 import {
+  deadlineTexts,
   formatDuration,
   formatTime,
   labels,
-  maxDeadlineText,
   maxTtlText,
 } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
+import { useReconcileRemovedDevice } from "../devices.ts";
 import { cancelUncachedList } from "../pagination.ts";
-import { Link, RouteId, routePath } from "../router.tsx";
+import {
+  Link,
+  mountedPath,
+  RouteId,
+  routePath,
+  useRouter,
+} from "../router.tsx";
 import { LIST_SURFACES, snapshotListOptions } from "../snapshot-lists.ts";
-import { enumText } from "../text.ts";
+import { enumText, type MessageKey } from "../text.ts";
 import { LabelList, resourcesText } from "./sandboxes.tsx";
 
 /**
@@ -168,6 +176,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const transport = useTransport();
+  const { isCurrentVisit, mount } = useRouter();
   const ids = { organizationId, sandboxId };
   const actionKey = (method: string) =>
     ["sandbox-action", method, organizationId, sandboxId] as const;
@@ -197,6 +206,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     { organizationId, deviceId: deviceId ?? "" },
     { enabled: deviceId !== undefined && deviceId !== "" },
   );
+  useReconcileRemovedDevice(organizationId, device.data?.device);
   // Only a template source needs a name; the other sources send no request.
   const templates = useQuery(
     SnapshotService.method.listTemplates,
@@ -325,6 +335,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     ? undefined
     : device.data?.device?.name;
   const ended = sandboxEnded(s);
+  const deadlines = deadlineTexts(s, i18n);
   // A sandbox that ended elsewhere has no Delete action, so an open
   // confirmation closes with it.
   if (ended && confirmDelete) {
@@ -388,6 +399,33 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
         await onUnavailable();
       }
     }
+  };
+  // A page action can finish after the user leaves this sandbox page. The
+  // notification then links the originating sandbox, so it cannot be mistaken
+  // for a change to the sandbox currently shown.
+  const notifySandboxAction = (type: "success" | "info", key: MessageKey) => {
+    const message = latestT(key);
+    if (isCurrentVisit()) {
+      if (type === "success") toast.success(message);
+      else toast.info(message);
+      return;
+    }
+    // The toast can outlive this product mount and render in another
+    // product's ToastRegion, so its content must not use this router's
+    // context. The mounted path is captured now for the plain link.
+    const href = mountedPath(
+      routePath({ id: RouteId.Sandbox, organizationId, sandboxId }),
+      mount,
+    );
+    const options = {
+      description: (
+        <a href={href}>
+          {latestT("sandbox.title")} <ShortId id={sandboxId} />
+        </a>
+      ),
+    };
+    if (type === "success") toast.success(message, options);
+    else toast.info(message, options);
   };
   async function confirmDeleteSandbox() {
     // A refresh can reach the cache before React renders it and closes the
@@ -497,11 +535,11 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                     pauseKey,
                     () => pause.mutateAsync(ids),
                     ({ sandbox }) => {
-                      if (sandbox?.state === SandboxState.PAUSED) {
-                        toast.success(latestT("sandbox.paused"));
-                      } else {
-                        toast.info(latestT("sandbox.pauseRequested"));
-                      }
+                      const paused = sandbox?.state === SandboxState.PAUSED;
+                      notifySandboxAction(
+                        paused ? "success" : "info",
+                        paused ? "sandbox.paused" : "sandbox.pauseRequested",
+                      );
                     },
                     reconcileUnconfirmed,
                   )
@@ -522,11 +560,11 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                     resumeKey,
                     () => resume.mutateAsync(ids),
                     ({ sandbox }) => {
-                      if (sandbox?.state === SandboxState.RUNNING) {
-                        toast.success(latestT("sandbox.running"));
-                      } else {
-                        toast.info(latestT("sandbox.resumeRequested"));
-                      }
+                      const running = sandbox?.state === SandboxState.RUNNING;
+                      notifySandboxAction(
+                        running ? "success" : "info",
+                        running ? "sandbox.running" : "sandbox.resumeRequested",
+                      );
                     },
                     reconcileUnconfirmed,
                   )
@@ -551,7 +589,8 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                   act(
                     snapshotKey,
                     () => snapshot.mutateAsync(ids),
-                    () => toast.success(latestT("sandbox.snapshotStarted")),
+                    () =>
+                      notifySandboxAction("success", "sandbox.snapshotStarted"),
                   )
                 }
               >
@@ -671,11 +710,15 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
             </div>
             <div className="detail-kv-row">
               <dt>{t("sandbox.details.idleDeadline")}</dt>
-              <dd>{ended ? "—" : formatTime(s.idleDeadline, lang)}</dd>
+              <dd>
+                <DeadlineValue value={deadlines.idle} />
+              </dd>
             </div>
             <div className="detail-kv-row">
               <dt>{t("sandbox.details.maxDeadline")}</dt>
-              <dd>{maxDeadlineText(s, i18n)}</dd>
+              <dd>
+                <DeadlineValue value={deadlines.max} />
+              </dd>
             </div>
           </dl>
         </section>

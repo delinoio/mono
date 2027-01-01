@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from "node:fs";
 import { create } from "@bufbuild/protobuf";
-import { timestampFromMs } from "@bufbuild/protobuf/wkt";
+import { timestampDate, timestampFromMs } from "@bufbuild/protobuf/wkt";
 import {
   Code,
   ConnectError,
@@ -22,6 +22,7 @@ import {
   type Workflow,
   type InterveneRequest,
   type SaveMemoryRequest,
+  type StartRunRequest,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
 import { afterEach, expect, rs, test } from "@rstest/core";
 import {
@@ -44,7 +45,7 @@ import SandFlow from "./embed.tsx";
 import { Workflows } from "./Workflows.tsx";
 import { MemoryPanel } from "./Memory.tsx";
 import { formatJson, Runs, Timeline } from "./Runs.tsx";
-import { I18nProvider } from "./i18n.ts";
+import { I18nProvider, useI18n } from "./i18n.ts";
 import messages from "../i18n/messages/en.json";
 import registry from "../i18n/locales.json";
 
@@ -73,9 +74,33 @@ function stubMatchMedia(matcher: (query: string) => boolean) {
     }) as MediaQueryList) as typeof window.matchMedia;
 }
 
+function messagesFor(lang: string) {
+  return lang === "en"
+    ? messages
+    : (JSON.parse(
+        readFileSync(
+          new URL(`../i18n/messages/${lang}.json`, import.meta.url),
+          "utf8",
+        ),
+      ) as typeof messages);
+}
+
+function LanguageSwitch({ to }: { to: string }) {
+  const { setLanguage } = useI18n();
+  return (
+    <button type="button" onClick={() => void setLanguage(to)}>
+      Switch language
+    </button>
+  );
+}
+
 function mount(
   ui: ReactNode,
   service: Partial<ServiceImpl<typeof WorkflowService>> = {},
+  locale: { lang: string; messages: typeof messages } = {
+    lang: "en",
+    messages,
+  },
 ) {
   const transport = createRouterTransport((router) =>
     router.service(WorkflowService, service),
@@ -85,7 +110,7 @@ function mount(
   });
   clients.add(client);
   render(
-    <I18nProvider initial={{ lang: "en", messages }}>
+    <I18nProvider initial={locale}>
       <TransportProvider transport={transport}>
         <QueryClientProvider client={client}>{ui}</QueryClientProvider>
       </TransportProvider>
@@ -113,6 +138,15 @@ test("loads profiles for the Console organization through the supplied transport
 
 function enter(name: string, value: string) {
   fireEvent.change(screen.getByLabelText(name), { target: { value } });
+}
+
+function makeBodyFocusable() {
+  const previous = document.body.getAttribute("tabindex");
+  document.body.tabIndex = -1;
+  return () => {
+    if (previous === null) document.body.removeAttribute("tabindex");
+    else document.body.setAttribute("tabindex", previous);
+  };
 }
 
 test("Console pins the organization when listing profiles and saving a workflow", async () => {
@@ -192,6 +226,291 @@ test("authors a scheduled goal with a chosen Linux profile, preserving drafts wh
     allowDelegation: false,
   });
 });
+
+test.each(registry.locales.map(({ lang }) => lang))(
+  "saves the repeat interval as displayed in %s and without grouping",
+  async (lang) => {
+    const text = messagesFor(lang);
+    const saved: number[] = [];
+    const workflow = create(WorkflowSchema, {
+      workflowId: "wf-interval",
+      name: "Nightly audit",
+      mode: Mode.GOAL,
+      organizationId: "studio",
+      source: "Check the branch",
+      runnerProfileId: "linux",
+      revision: 1,
+      intervalSeconds: 3600,
+    });
+    mount(
+      <Workflows organizationId="studio" />,
+      {
+        listWorkflows: () => ({ workflows: [workflow] }),
+        listRunnerProfiles: () => ({
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+        }),
+        listRuns: () => ({ runs: [] }),
+        saveWorkflow: ({ workflow: next }) => {
+          if (!next) throw new Error("missing workflow");
+          saved.push(next.intervalSeconds);
+          return {
+            workflow: create(WorkflowSchema, {
+              ...next,
+              workflowId: "wf-interval",
+              revision: next.revision + 1,
+            }),
+          };
+        },
+      },
+      { lang, messages: text },
+    );
+    await screen.findByRole("heading", { name: "Nightly audit" });
+    fireEvent.click(screen.getByRole("button", { name: text.edit }));
+    const displayed = new Intl.NumberFormat(lang).format(60_000);
+    const grouped = await screen.findByLabelText(text.interval);
+    fireEvent.change(grouped, { target: { value: displayed } });
+    expect((grouped as HTMLInputElement).value).toBe(displayed);
+    fireEvent.click(screen.getByRole("button", { name: text.save }));
+    await waitFor(() => expect(saved).toEqual([60_000]));
+    fireEvent.click(await screen.findByRole("button", { name: text.edit }));
+    const ungrouped = await screen.findByLabelText(text.interval);
+    fireEvent.change(ungrouped, { target: { value: "60000" } });
+    fireEvent.click(screen.getByRole("button", { name: text.save }));
+    await waitFor(() => expect(saved).toEqual([60_000, 60_000]));
+  },
+);
+
+test("follows a newer workflow revision after the owner restores the saved interval in localized form", async () => {
+  let head = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "Check",
+    source: "Check the branch",
+    mode: Mode.GOAL,
+    organizationId: "studio",
+    runnerProfileId: "linux",
+    intervalSeconds: 60_000,
+  });
+  const saves: Workflow[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      saves.push(workflow);
+      head = create(WorkflowSchema, {
+        ...workflow,
+        revision: workflow.revision + 1,
+      });
+      return { workflow: head };
+    },
+  });
+  await screen.findByRole("heading", { name: "Check" });
+  fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+  const interval = await screen.findByLabelText(messages.interval);
+  const localized = new Intl.NumberFormat("en").format(60_000);
+  fireEvent.change(interval, { target: { value: localized } });
+  expect((interval as HTMLInputElement).value).toBe(localized);
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(false);
+
+  // Another client stores revision 2 while the restored interval is shown.
+  head = create(WorkflowSchema, {
+    ...head,
+    revision: 2,
+    name: "Renamed",
+    intervalSeconds: 3600,
+  });
+  const [client] = clients;
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await screen.findByRole("heading", { name: "Renamed" });
+  expect(screen.queryByText(messages.saveConflict)).toBeNull();
+  expect((interval as HTMLInputElement).value).toBe("3600");
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() =>
+    expect(saves).toEqual([
+      expect.objectContaining({
+        name: "Renamed",
+        intervalSeconds: 3600,
+        revision: 2,
+      }),
+    ]),
+  );
+});
+
+test("keeps an accepted localized interval when the language changes", async () => {
+  const saved: number[] = [];
+  const workflow = create(WorkflowSchema, {
+    workflowId: "wf-interval",
+    name: "Nightly audit",
+    mode: Mode.GOAL,
+    organizationId: "studio",
+    source: "Check the branch",
+    runnerProfileId: "linux",
+    revision: 1,
+    intervalSeconds: 3600,
+  });
+  const de = messagesFor("de");
+  mount(
+    <>
+      <Workflows organizationId="studio" />
+      <LanguageSwitch to="en" />
+    </>,
+    {
+      listWorkflows: () => ({ workflows: [workflow] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({ runs: [] }),
+      saveWorkflow: ({ workflow: next }) => {
+        if (!next) throw new Error("missing workflow");
+        saved.push(next.intervalSeconds);
+        return {
+          workflow: create(WorkflowSchema, {
+            ...next,
+            workflowId: "wf-interval",
+            revision: next.revision + 1,
+          }),
+        };
+      },
+    },
+    { lang: "de", messages: de },
+  );
+  await screen.findByRole("heading", { name: "Nightly audit" });
+  fireEvent.click(screen.getByRole("button", { name: de.edit }));
+  const field = await screen.findByLabelText(de.interval);
+  const grouped = new Intl.NumberFormat("de").format(60_000);
+  fireEvent.change(field, { target: { value: grouped } });
+  expect((field as HTMLInputElement).value).toBe(grouped);
+
+  fireEvent.click(screen.getByRole("button", { name: "Switch language" }));
+  const localized = new Intl.NumberFormat("en").format(60_000);
+  await waitFor(() =>
+    expect(
+      (screen.getByLabelText(messages.interval) as HTMLInputElement).value,
+    ).toBe(localized),
+  );
+  const switched = screen.getByLabelText(messages.interval);
+  expect(switched.getAttribute("aria-invalid")).toBeNull();
+  expect(screen.queryByText(messages.intervalInvalid)).toBeNull();
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  expect(save.disabled).toBe(false);
+  fireEvent.click(save);
+  await waitFor(() => expect(saved).toEqual([60_000]));
+});
+
+test("keeps an invalid interval draft when the stored interval is off", async () => {
+  let head = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "Check",
+    source: "Check the branch",
+    mode: Mode.GOAL,
+    organizationId: "studio",
+    runnerProfileId: "linux",
+    intervalSeconds: 0,
+  });
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByRole("heading", { name: "Check" });
+  fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+  const field = await screen.findByLabelText(messages.interval);
+  fireEvent.change(field, { target: { value: "59" } });
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getByText(messages.intervalInvalid)).toBeTruthy();
+
+  head = create(WorkflowSchema, {
+    ...head,
+    revision: 2,
+    name: "Renamed",
+    intervalSeconds: 3600,
+  });
+  const [client] = clients;
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await screen.findByRole("heading", { name: "Renamed" });
+  expect(screen.getByText(messages.saveConflict)).toBeTruthy();
+  expect((field as HTMLInputElement).value).toBe("59");
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+});
+
+test.each([
+  ["de", "60,000"],
+  ["de", "60.00"],
+  ["es", "60,000"],
+  ["pt-BR", "60.00"],
+  ["en", "60.000"],
+  ["fr", "60,5"],
+  ["en", "59"],
+  ["en", "31536001"],
+] as const)(
+  "rejects the ambiguous or out-of-range repeat interval %j in %s",
+  async (lang, typed) => {
+    const text = messagesFor(lang);
+    const saved: number[] = [];
+    const workflow = create(WorkflowSchema, {
+      workflowId: "wf-interval",
+      name: "Nightly audit",
+      mode: Mode.GOAL,
+      organizationId: "studio",
+      source: "Check the branch",
+      runnerProfileId: "linux",
+      revision: 1,
+      intervalSeconds: 3600,
+    });
+    mount(
+      <Workflows organizationId="studio" />,
+      {
+        listWorkflows: () => ({ workflows: [workflow] }),
+        listRunnerProfiles: () => ({
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+        }),
+        listRuns: () => ({ runs: [] }),
+        saveWorkflow: ({ workflow: next }) => {
+          saved.push(next?.intervalSeconds ?? -1);
+          throw new Error("invalid interval reached SaveWorkflow");
+        },
+      },
+      { lang, messages: text },
+    );
+    await screen.findByRole("heading", { name: "Nightly audit" });
+    fireEvent.click(screen.getByRole("button", { name: text.edit }));
+    const field = await screen.findByLabelText(text.interval);
+    fireEvent.change(field, { target: { value: typed } });
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(field.getAttribute("aria-describedby")).toBeTruthy();
+    expect(screen.getByText(text.intervalInvalid)).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: text.save }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.submit(field.closest("form")!);
+    expect(saved).toEqual([]);
+  },
+);
 
 test.each([true, false])(
   "keeps a goal delegation choice of %s across mode switches and never saves it for TypeScript",
@@ -367,7 +686,9 @@ test.each([
     enter(messages.goal, "Check the branch");
     enter(messages.profile, "linux");
     enter(messages.eventName, eventName);
-    const input = screen.getByLabelText(messages.eventName) as HTMLInputElement;
+    const input = screen.getByLabelText(
+      messages.eventName,
+    ) as HTMLTextAreaElement;
     // The field keeps what the owner typed instead of truncating it.
     expect(input.value).toBe(eventName);
     fireEvent.click(screen.getByRole("button", { name: messages.save }));
@@ -407,13 +728,63 @@ test("trims surrounding spaces from an event name before saving", async () => {
   enter(messages.profile, "linux");
   enter(messages.eventName, "  release  ");
 
-  const input = screen.getByLabelText(messages.eventName) as HTMLInputElement;
+  const input = screen.getByLabelText(
+    messages.eventName,
+  ) as HTMLTextAreaElement;
   expect(input.value).toBe("  release  ");
   fireEvent.click(screen.getByRole("button", { name: messages.save }));
 
   await screen.findByText(/not saved/);
   expect(events).toEqual(["release"]);
   expect(input.value).toBe("  release  ");
+});
+
+test("preserves an embedded line break when editing a saved event name", async () => {
+  const eventNames: string[] = [];
+  const saved = {
+    ...savedWorkflow("one", "Before after"),
+    eventName: "before\nafter",
+  };
+  let reject = true;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [saved] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      eventNames.push(workflow.eventName);
+      if (reject) {
+        reject = false;
+        throw new ConnectError("invalid workflow text", Code.InvalidArgument);
+      }
+      return {
+        workflow: create(WorkflowSchema, {
+          ...workflow,
+          revision: workflow.revision + 1,
+        }),
+      };
+    },
+  });
+  await screen.findByRole("heading", { name: "Before after" });
+  tab(messages.edit);
+  const eventName = screen.getByLabelText(
+    messages.eventName,
+  ) as HTMLTextAreaElement;
+  expect(eventName.value).toBe("before\nafter");
+
+  enter(messages.interval, "120");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await screen.findByText(/invalid workflow text/);
+  expect(eventNames).toEqual(["before\nafter"]);
+
+  fireEvent.change(eventName, { target: { value: `${eventName.value}x` } });
+  expect(eventName.value).toBe("before\nafterx");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() =>
+    expect(eventNames).toEqual(["before\nafter", "before\nafterx"]),
+  );
 });
 
 test.each([
@@ -578,6 +949,114 @@ test("moves focus to the error after a rejected event name save", async () => {
     else document.body.setAttribute("tabindex", previousBodyTabIndex);
   }
 });
+
+test.each(["wide", "compact"])(
+  "moves keyboard focus to the active Runs tab after a save hides the editor on %s",
+  async (viewport) => {
+    if (viewport === "compact")
+      stubMatchMedia((query) => query === "(max-width: 900px)");
+    let head = savedWorkflow("one", "Task");
+    let reject = true;
+    const saves: number[] = [];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [head] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({
+        runs: [{ runId: "run-one", status: Status.SUCCEEDED }],
+      }),
+      getRun: () => ({
+        run: { runId: "run-one", status: Status.SUCCEEDED },
+      }),
+      saveWorkflow: ({ workflow }) => {
+        if (!workflow) throw new Error("missing workflow");
+        saves.push(workflow.revision);
+        if (reject) {
+          reject = false;
+          throw new ConnectError("invalid workflow text", Code.InvalidArgument);
+        }
+        head = create(WorkflowSchema, {
+          ...workflow,
+          revision: workflow.revision + 1,
+        });
+        return { workflow: head };
+      },
+    });
+    await screen.findByRole("heading", { name: "Task" });
+    tab(messages.edit);
+    enter(messages.name, "Release check");
+    const submit = () => {
+      const save = screen.getByRole("button", {
+        name: messages.save,
+      }) as HTMLButtonElement;
+      save.focus();
+      expect(document.activeElement).toBe(save);
+      fireEvent.keyDown(save, { key: "Enter" });
+      fireEvent.click(save);
+    };
+    const pressTab = async () => {
+      const elements = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          [
+            "a[href]",
+            "button",
+            "input:not([type='hidden'])",
+            "select",
+            "textarea",
+            "summary",
+            "[tabindex]",
+          ].join(","),
+        ),
+      ).filter(
+        (element) =>
+          element.tabIndex >= 0 &&
+          !element.hasAttribute("disabled") &&
+          !element.closest("[hidden], [inert], [aria-hidden='true']"),
+      );
+      const active = document.activeElement;
+      const next =
+        elements.find(
+          (element) =>
+            !active ||
+            active === document.body ||
+            Boolean(
+              active.compareDocumentPosition(element) &
+              Node.DOCUMENT_POSITION_FOLLOWING,
+            ),
+        ) ?? document.body;
+      await act(async () => next.focus());
+      return next;
+    };
+
+    // A rejected save keeps the editor visible and focuses its error.
+    submit();
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("invalid workflow text");
+    const errorArea = error.closest("div[tabindex='-1']");
+    expect(errorArea).not.toBeNull();
+    expect(document.activeElement).toBe(errorArea);
+    const rejectedNext = await pressTab();
+    expect(rejectedNext.closest("form")).not.toBeNull();
+    expect(rejectedNext.closest("[hidden]")).toBeNull();
+
+    // A successful save hides the editor and focuses the active Runs tab.
+    submit();
+    await screen.findByRole("heading", { name: "Release check" });
+    const runsTab = screen.getByRole("button", { name: messages.runs });
+    await waitFor(() => expect(document.activeElement).toBe(runsTab));
+    expect(runsTab.getAttribute("aria-pressed")).toBe("true");
+    expect(runsTab.closest("[hidden]")).toBeNull();
+    expect(saves).toEqual([1, 1]);
+
+    // Tab continues in the visible workspace instead of the page body.
+    const next = await pressTab();
+    expect(next).not.toBe(document.body);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(next.closest("[hidden]")).toBeNull();
+    expect(next.closest(".main")).not.toBeNull();
+  },
+);
 
 test("requires a listed profile when the saved profile is no longer available", async () => {
   const saved: string[] = [];
@@ -900,6 +1379,64 @@ test("reopens the editor on the current revision after a save conflict", async (
   tab(messages.save);
   await waitFor(() => expect(revisions).toEqual([1, 2]));
   await waitFor(() => expect(head.source).toBe("Fresh change"));
+});
+
+test("keeps the submitted workflow for copying when an unchanged save conflicts", async () => {
+  let head = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "First",
+    source: "First goal",
+    eventName: "old",
+    mode: Mode.GOAL,
+    organizationId: "studio",
+    runnerProfileId: "linux",
+  });
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      if (workflow.revision === 1) {
+        head = create(WorkflowSchema, {
+          ...workflow,
+          revision: 2,
+          name: "Second",
+          source: "Next goal",
+          eventName: "new",
+        });
+        throw new ConnectError("workflow changed", Code.Aborted);
+      }
+      head = create(WorkflowSchema, {
+        ...workflow,
+        revision: workflow.revision + 1,
+      });
+      return { workflow: head };
+    },
+  });
+  await screen.findByRole("heading", { name: "First" });
+  tab(messages.edit);
+  tab(messages.save);
+  await screen.findByText(messages.saveConflict);
+  // The rejected submission stays for copying until the owner leaves Edit.
+  expect(field(messages.name)).toBe("First");
+  expect(field(messages.goal)).toBe("First goal");
+  expect(field(messages.eventName)).toBe("old");
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+
+  tab(messages.runs);
+  await screen.findByRole("heading", { name: "Second" });
+  tab(messages.edit);
+  expect(screen.queryByText(messages.saveConflict)).toBeNull();
+  expect(field(messages.name)).toBe("Second");
+  expect(field(messages.goal)).toBe("Next goal");
+  expect(field(messages.eventName)).toBe("new");
 });
 
 test("loads a conflicted workflow revision from the next page after a new workflow moves it there", async () => {
@@ -1278,6 +1815,89 @@ test.each([undefined, Code.Internal])(
       );
     });
     await waitFor(() => expect(sent).toBe(2));
+  },
+);
+
+test.each([Code.Internal, undefined])(
+  "keeps the unknown-result warning after leaving and returning to New (%s)",
+  async (code) => {
+    const stored: Workflow[] = [savedWorkflow("existing", "Existing check")];
+    let sent = 0;
+    let release: (() => void) | undefined;
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [...stored] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({ runs: [] }),
+      saveWorkflow: async ({ workflow }) => {
+        if (!workflow) throw new Error("missing workflow");
+        sent += 1;
+        const created = create(WorkflowSchema, {
+          ...workflow,
+          workflowId: "workflow-" + sent,
+          revision: 1,
+        });
+        if (sent === 1) {
+          // Workaround: the console tsconfig lib is ES2023, which lacks
+          // Promise.withResolvers. Remove this wrapper when the lib target
+          // includes ES2024.
+          await new Promise<void>((resolve) => (release = resolve));
+          stored.unshift(created);
+          if (code === undefined) return {};
+          throw new ConnectError("response lost", code);
+        }
+        stored.unshift(created);
+        return { workflow: created };
+      },
+    });
+    await screen.findByRole("heading", { name: "Existing check" });
+    fireEvent.click(screen.getByRole("button", { name: `+ ${messages.new}` }));
+    await screen.findByRole("heading", { name: messages.newWorkflow });
+    await screen.findByText("Linux dev");
+    const fillDraft = () => {
+      enter(messages.name, "Release check");
+      enter(messages.goal, "Check the branch");
+      enter(messages.profile, "linux");
+    };
+    fillDraft();
+    const save = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: messages.save }));
+      });
+    await save();
+    await waitFor(() => expect(release).toBeDefined());
+
+    fireEvent.click(screen.getByRole("button", { name: /Existing check/ }));
+    await screen.findByRole("heading", { name: "Existing check" });
+    fireEvent.click(screen.getByRole("button", { name: `+ ${messages.new}` }));
+    await screen.findByRole("heading", { name: messages.newWorkflow });
+    fillDraft();
+
+    await act(async () => release?.());
+    await screen.findByText(messages.saveUncertain);
+    await screen.findByRole("button", { name: /Release check/ });
+
+    await save();
+    const dialog = screen.getByRole("alertdialog", { name: messages.saveCopy });
+    expect(dialog.textContent).toContain(messages.saveCopyConfirm);
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: messages.close }),
+      );
+    });
+    expect(sent).toBe(1);
+
+    await save();
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByRole("alertdialog")).getByRole("button", {
+          name: messages.saveAnyway,
+        }),
+      );
+    });
+    await waitFor(() => expect(sent).toBe(2));
+    await screen.findByRole("heading", { name: "Release check" });
   },
 );
 
@@ -1817,6 +2437,67 @@ test("tells an event delivery apart from a manual start when the event has the m
   ]);
 });
 
+test.each(["ko", "fr"])(
+  "keeps repeated internal spaces in the %s event option and start request",
+  async (lang) => {
+    const catalog = JSON.parse(
+      readFileSync(
+        new URL(`../i18n/messages/${lang}.json`, import.meta.url),
+        "utf8",
+      ),
+    ) as typeof messages;
+    const starts: StartRunRequest[] = [];
+    const workflows = [
+      {
+        workflowId: "east-one",
+        name: "Release east",
+        eventName: "release east",
+      },
+      {
+        workflowId: "east-double",
+        name: "Release east double",
+        eventName: "release  east",
+      },
+      { workflowId: "west", name: "Release west", eventName: "release west" },
+    ];
+    mount(
+      <Workflows organizationId="studio" />,
+      {
+        listWorkflows: () => ({ workflows }),
+        listRuns: () => ({ runs: [] }),
+        listRunnerProfiles: () => ({ profiles: [] }),
+        startRun: (request) => {
+          starts.push(request);
+          return {};
+        },
+      },
+      { lang, messages: catalog },
+    );
+    await screen.findByRole("heading", { name: "Release east" });
+    for (const workflow of workflows) {
+      fireEvent.click(screen.getByTitle(workflow.workflowId));
+      await screen.findByRole("heading", { name: workflow.name });
+      const select = screen.getByLabelText(
+        catalog.triggers,
+      ) as HTMLSelectElement;
+      fireEvent.change(select, { target: { value: "event" } });
+      const selected = select.options[select.selectedIndex];
+      expect(selected.textContent?.replaceAll("\u00a0", " ")).toBe(
+        catalog.eventOption.replace("{name}", workflow.eventName),
+      );
+      if (workflow.eventName.includes("  "))
+        expect(selected.textContent).toContain("\u00a0\u00a0");
+      fireEvent.click(screen.getByRole("button", { name: catalog.start }));
+      await waitFor(() =>
+        expect(starts.at(-1)?.eventName).toBe(workflow.eventName),
+      );
+    }
+    expect(starts.map((request) => request.eventName)).toEqual(
+      workflows.map((workflow) => workflow.eventName),
+    );
+  },
+);
+
 test("says that a runner profile is required until the draft has one", async () => {
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({ workflows: [] }),
@@ -1974,6 +2655,83 @@ test("labels the manual result field with catalog text alone", async () => {
   expect(
     summary.parentElement?.querySelector("label")?.firstChild?.textContent,
   ).toBe(korean.resolveResult);
+});
+
+test("labels an owner-supplied result apart from a manual start in Korean run history", async () => {
+  const korean = JSON.parse(
+    readFileSync(new URL("../i18n/messages/ko.json", import.meta.url), "utf8"),
+  ) as typeof messages;
+  const transport = createRouterTransport((router) =>
+    router.service(WorkflowService, {
+      listRuns: () => ({
+        runs: [{ runId: "run", status: Status.SUCCEEDED }],
+      }),
+      getRun: () => ({
+        run: {
+          runId: "run",
+          status: Status.SUCCEEDED,
+          steps: [
+            {
+              stepId: "check",
+              name: "Check",
+              kind: Kind.COMMAND,
+              status: Status.SUCCEEDED,
+              attempts: [
+                { attemptId: "check-timeout", error: "timed out" },
+                { attemptId: "check-supplied", manual: true },
+              ],
+            },
+            {
+              stepId: "review",
+              name: "Review",
+              kind: Kind.AGENT,
+              status: Status.SUCCEEDED,
+              attempts: [
+                { attemptId: "review-timeout", error: "timed out" },
+                { attemptId: "review-supplied", manual: true },
+              ],
+            },
+          ],
+        },
+      }),
+    }),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  clients.add(client);
+  render(
+    <I18nProvider initial={{ lang: "ko", messages: korean }}>
+      <TransportProvider transport={transport}>
+        <QueryClientProvider client={client}>
+          <Runs
+            workflow={create(WorkflowSchema, {
+              workflowId: "workflow",
+              name: "Check",
+              eventName: "release",
+            })}
+          />
+        </QueryClientProvider>
+      </TransportProvider>
+    </I18nProvider>,
+  );
+  const start = screen.getByLabelText(korean.triggers) as HTMLSelectElement;
+  const manualOption = [...start.options].find(
+    (option) => option.textContent === korean.manual,
+  );
+  expect(manualOption).toBeTruthy();
+  expect(korean.suppliedResult).not.toBe(manualOption?.textContent);
+  for (const name of ["Check", "Review"]) {
+    const step = await screen.findByRole("article", {
+      name: new RegExp(name),
+    });
+    fireEvent.click(step.querySelector("summary")!);
+    const attempts = [...step.querySelectorAll(".attempt")];
+    expect(attempts).toHaveLength(2);
+    const label = attempts[1].querySelector("small")?.textContent ?? "";
+    expect(label).toContain(korean.suppliedResult);
+    expect(label).not.toContain(manualOption?.textContent ?? "");
+  }
 });
 
 test("reuses a delivery ID when retrying a lost start response", async () => {
@@ -2987,7 +3745,7 @@ test("shows the entire proposed batch before approval and sends JSON only to the
   );
 });
 
-test("brings a failed step action into view and keeps focus on its error", async () => {
+test("returns focus to the failed step action and keeps its error alert", async () => {
   let finish: (() => void) | undefined;
   const steps = [
     ...Array.from({ length: 18 }, (_, index) => ({
@@ -3034,8 +3792,7 @@ test("brings a failed step action into view and keeps focus on its error", async
   ) {
     scrolled.push({ target: this, options });
   };
-  const previousBodyTabIndex = document.body.getAttribute("tabindex");
-  document.body.tabIndex = -1;
+  const restoreBody = makeBodyFocusable();
   try {
     send.focus();
     fireEvent.click(send);
@@ -3049,19 +3806,597 @@ test("brings a failed step action into view and keeps focus on its error", async
 
     const error = await screen.findByRole("alert");
     expect(error.textContent).toContain("event delivery failed");
-    const errorArea = error.closest("div[tabindex='-1']");
-    expect(errorArea).not.toBeNull();
-    expect(document.activeElement).toBe(errorArea);
+    await waitFor(() => expect(send.disabled).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(send));
     expect(scrolled).toContainEqual({
-      target: errorArea,
+      target: send,
       options: { block: "nearest" },
     });
-    expect(send.disabled).toBe(false);
   } finally {
     Element.prototype.scrollIntoView = original;
-    if (previousBodyTabIndex === null)
-      document.body.removeAttribute("tabindex");
-    else document.body.setAttribute("tabindex", previousBodyTabIndex);
+    restoreBody();
+  }
+});
+
+test("returns focus to the approval control after a failed intervention", async () => {
+  let rejectRequest: ((error: unknown) => void) | undefined;
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        organizationId: "org",
+        runId: "run",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "gate",
+            kind: Kind.APPROVAL,
+            name: "Gate",
+            status: Status.WAITING,
+          },
+          {
+            stepId: "deploy",
+            kind: Kind.APPROVAL,
+            name: "Deploy",
+            status: Status.WAITING,
+          },
+        ],
+      },
+    }),
+    intervene: async (request) => {
+      expect(request).toMatchObject({
+        action: Action.APPROVE,
+        stepId: "gate",
+      });
+      await new Promise<void>((_, reject) => {
+        rejectRequest = reject;
+      });
+      return {};
+    },
+  });
+  const approve = (await screen.findByRole("button", {
+    name: /^Approve 1 Gate Approval Waiting$/,
+  })) as HTMLButtonElement;
+  const reject = screen.getByRole("button", {
+    name: /^Reject 1 Gate Approval Waiting$/,
+  });
+  const restoreBody = makeBodyFocusable();
+  try {
+    approve.focus();
+    fireEvent.keyDown(approve, { key: "Enter" });
+    fireEvent.click(approve);
+    await waitFor(() => expect(approve.disabled).toBe(true));
+    await waitFor(() => expect(rejectRequest).toBeDefined());
+    // Model the browser leaving disabled Approve and dropping focus to the body.
+    document.body.focus();
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => {
+      rejectRequest?.(new ConnectError("approval failed", Code.Internal));
+    });
+
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("approval failed");
+    await waitFor(() => expect(approve.disabled).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(approve));
+    expect(document.activeElement).not.toBe(reject);
+    expect(document.activeElement).not.toBe(document.body);
+  } finally {
+    restoreBody();
+  }
+});
+
+test.each([
+  ["approval", Action.APPROVE, messages.approve],
+  ["rejection", Action.REJECT, messages.reject],
+] as const)(
+  "returns focus to the completed step summary after a successful %s",
+  async (_, action, label) => {
+    let finished: (() => void) | undefined;
+    let accepted = false;
+    const currentRun = () => ({
+      organizationId: "org",
+      runId: "run",
+      status: Status.WAITING,
+      steps: [
+        {
+          stepId: "gate",
+          kind: Kind.APPROVAL,
+          name: "Gate",
+          status: accepted ? Status.SUCCEEDED : Status.WAITING,
+        },
+        {
+          stepId: "deploy",
+          kind: Kind.APPROVAL,
+          name: "Deploy",
+          status: Status.WAITING,
+        },
+      ],
+    });
+    mount(<Timeline runId="run" />, {
+      getRun: () => ({ run: currentRun() }),
+      intervene: async (request) => {
+        expect(request).toMatchObject({ action, stepId: "gate" });
+        await new Promise<void>((resolve) => {
+          finished = resolve;
+        });
+        accepted = true;
+        return { run: currentRun() };
+      },
+    });
+    const article = await screen.findByRole("article", {
+      name: /^1 Gate Approval Waiting$/,
+    });
+    const summary = article.querySelector("summary");
+    expect(summary).not.toBeNull();
+    const trigger = within(article).getByRole("button", {
+      name: new RegExp(`^${label} 1 Gate Approval Waiting$`),
+    }) as HTMLButtonElement;
+    const restoreBody = makeBodyFocusable();
+    try {
+      trigger.focus();
+      fireEvent.keyDown(trigger, { key: "Enter" });
+      fireEvent.click(trigger);
+      await waitFor(() => expect(trigger.disabled).toBe(true));
+      await waitFor(() => expect(finished).toBeDefined());
+      document.body.focus();
+      expect(document.activeElement).toBe(document.body);
+
+      await act(async () => finished?.());
+
+      await waitFor(() =>
+        expect(within(article).queryByRole("button")).toBeNull(),
+      );
+      await waitFor(() => expect(document.activeElement).toBe(summary));
+    } finally {
+      restoreBody();
+    }
+  },
+);
+
+test("returns focus to the completed step summary after a successful event delivery", async () => {
+  let finished: (() => void) | undefined;
+  let delivered = false;
+  const currentRun = () => ({
+    organizationId: "org",
+    runId: "run",
+    status: Status.WAITING,
+    steps: [
+      {
+        stepId: "wait",
+        kind: Kind.EVENT,
+        name: "Wait",
+        status: delivered ? Status.SUCCEEDED : Status.WAITING,
+        payloadJson: delivered ? undefined : '{"event":"release"}',
+      },
+      {
+        stepId: "deploy",
+        kind: Kind.APPROVAL,
+        name: "Deploy",
+        status: Status.WAITING,
+      },
+    ],
+  });
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({ run: currentRun() }),
+    intervene: async (request) => {
+      expect(request).toMatchObject({
+        action: Action.EVENT,
+        stepId: "wait",
+        valueJson: '{"ok":true}',
+      });
+      await new Promise<void>((resolve) => {
+        finished = resolve;
+      });
+      delivered = true;
+      return { run: currentRun() };
+    },
+  });
+  const article = await screen.findByRole("article", {
+    name: /^1 Wait Event Waiting$/,
+  });
+  const summary = article.querySelector("summary");
+  expect(summary).not.toBeNull();
+  fireEvent.change(within(article).getByLabelText(messages.eventInput), {
+    target: { value: '{"ok":true}' },
+  });
+  const send = within(article).getByRole("button", {
+    name: messages.send,
+  }) as HTMLButtonElement;
+  await waitFor(() => expect(send.disabled).toBe(false));
+  const restoreBody = makeBodyFocusable();
+  try {
+    send.focus();
+    fireEvent.keyDown(send, { key: "Enter" });
+    fireEvent.click(send);
+    await waitFor(() => expect(send.disabled).toBe(true));
+    await waitFor(() => expect(finished).toBeDefined());
+    document.body.focus();
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => finished?.());
+
+    await waitFor(() =>
+      expect(
+        within(article).queryByRole("button", { name: messages.send }),
+      ).toBeNull(),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(summary));
+  } finally {
+    restoreBody();
+  }
+});
+
+test("returns focus to the completed step summary after a successful retry", async () => {
+  let finished: (() => void) | undefined;
+  let restarted = false;
+  const currentRun = () => ({
+    organizationId: "org",
+    runId: "run",
+    status: restarted ? Status.RUNNING : Status.PAUSED,
+    steps: [
+      {
+        stepId: "first",
+        kind: Kind.COMMAND,
+        name: "Check",
+        status: restarted ? Status.RUNNING : Status.PAUSED,
+      },
+      {
+        stepId: "second",
+        kind: Kind.COMMAND,
+        name: "Second",
+        status: Status.PAUSED,
+      },
+    ],
+  });
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({ run: currentRun() }),
+    intervene: async (request) => {
+      expect(request).toMatchObject({ action: Action.RETRY, stepId: "first" });
+      await new Promise<void>((resolve) => {
+        finished = resolve;
+      });
+      restarted = true;
+      return { run: currentRun() };
+    },
+  });
+  const article = await screen.findByRole("article", {
+    name: /^1 Check Command Paused$/,
+  });
+  const summary = article.querySelector("summary");
+  expect(summary).not.toBeNull();
+  const retry = within(article).getByRole("button", {
+    name: /^Retry 1 Check Command Paused$/,
+  }) as HTMLButtonElement;
+  const restoreBody = makeBodyFocusable();
+  try {
+    retry.focus();
+    fireEvent.keyDown(retry, { key: "Enter" });
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry.disabled).toBe(true));
+    await waitFor(() => expect(finished).toBeDefined());
+    document.body.focus();
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => finished?.());
+
+    await waitFor(() =>
+      expect(
+        within(article).queryByRole("button", { name: /^Retry/ }),
+      ).toBeNull(),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(summary));
+  } finally {
+    restoreBody();
+  }
+});
+
+test("focuses the visible step summary when a failed action's step details are collapsed", async () => {
+  let rejectRequest: ((error: unknown) => void) | undefined;
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        organizationId: "org",
+        runId: "run",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "gate",
+            kind: Kind.APPROVAL,
+            name: "Gate",
+            status: Status.WAITING,
+          },
+          {
+            stepId: "deploy",
+            kind: Kind.APPROVAL,
+            name: "Deploy",
+            status: Status.WAITING,
+          },
+        ],
+      },
+    }),
+    intervene: async (request) => {
+      expect(request).toMatchObject({
+        action: Action.APPROVE,
+        stepId: "gate",
+      });
+      await new Promise<void>((_, reject) => {
+        rejectRequest = reject;
+      });
+      return {};
+    },
+  });
+  const article = await screen.findByRole("article", {
+    name: /^1 Gate Approval Waiting$/,
+  });
+  const summary = article.querySelector("summary");
+  const details = article.querySelector("details");
+  expect(summary).not.toBeNull();
+  expect(details).not.toBeNull();
+  const approve = screen.getByRole("button", {
+    name: /^Approve 1 Gate Approval Waiting$/,
+  }) as HTMLButtonElement;
+  const restoreBody = makeBodyFocusable();
+  try {
+    approve.focus();
+    fireEvent.click(approve);
+    await waitFor(() => expect(approve.disabled).toBe(true));
+    await waitFor(() => expect(rejectRequest).toBeDefined());
+    // Model the browser leaving disabled Approve and dropping focus to the body.
+    document.body.focus();
+    fireEvent.click(summary!);
+    expect(details?.open).toBe(false);
+
+    await act(async () => {
+      rejectRequest?.(new ConnectError("approval failed", Code.Internal));
+    });
+
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("approval failed");
+    await waitFor(() => expect(approve.disabled).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(summary));
+    expect(document.activeElement).not.toBe(approve);
+    expect(document.activeElement).not.toBe(document.body);
+  } finally {
+    restoreBody();
+  }
+});
+
+test("focuses the visible step summary when a failed manual result disclosure is collapsed", async () => {
+  let rejectRequest: ((error: unknown) => void) | undefined;
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        organizationId: "org",
+        runId: "run",
+        status: Status.PAUSED,
+        steps: [
+          {
+            stepId: "check",
+            kind: Kind.COMMAND,
+            name: "Check",
+            status: Status.PAUSED,
+          },
+        ],
+      },
+    }),
+    intervene: async (request) => {
+      expect(request).toMatchObject({
+        action: Action.RESOLVE,
+        stepId: "check",
+      });
+      await new Promise<void>((_, reject) => {
+        rejectRequest = reject;
+      });
+      return {};
+    },
+  });
+  const article = await screen.findByRole("article", {
+    name: /^1 Check Command Paused$/,
+  });
+  const summary = article.querySelector("summary");
+  expect(summary).not.toBeNull();
+  const resolveSummary = within(article).getByText(messages.resolve, {
+    selector: "summary",
+  });
+  fireEvent.click(resolveSummary);
+  const resolveDetails = resolveSummary.closest("details");
+  expect(resolveDetails?.open).toBe(true);
+  const resolve = within(article).getByRole("button", {
+    name: messages.resolve,
+  }) as HTMLButtonElement;
+  const restoreBody = makeBodyFocusable();
+  try {
+    resolve.focus();
+    fireEvent.click(resolve);
+    await waitFor(() => expect(resolve.disabled).toBe(true));
+    await waitFor(() => expect(rejectRequest).toBeDefined());
+    document.body.focus();
+    fireEvent.click(resolveSummary);
+    expect(resolveDetails?.open).toBe(false);
+
+    await act(async () => {
+      rejectRequest?.(new ConnectError("result failed", Code.Internal));
+    });
+
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("result failed");
+    await waitFor(() => expect(resolve.disabled).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(summary));
+    expect(document.activeElement).not.toBe(resolve);
+    expect(document.activeElement).not.toBe(document.body);
+  } finally {
+    restoreBody();
+  }
+});
+
+test("focuses the action error when a failed step's summary is also hidden", async () => {
+  let rejectRequest: ((error: unknown) => void) | undefined;
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        organizationId: "org",
+        runId: "run",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "plan",
+            kind: Kind.COMMAND,
+            name: "Plan",
+            status: Status.SUCCEEDED,
+          },
+          {
+            stepId: "gate",
+            parentId: "plan",
+            kind: Kind.APPROVAL,
+            name: "Gate",
+            status: Status.WAITING,
+          },
+        ],
+      },
+    }),
+    intervene: async (request) => {
+      expect(request).toMatchObject({
+        action: Action.APPROVE,
+        stepId: "gate",
+      });
+      await new Promise<void>((_, reject) => {
+        rejectRequest = reject;
+      });
+      return {};
+    },
+  });
+  const approve = (await screen.findByRole("button", {
+    name: /^Approve 2 Gate Approval Waiting$/,
+  })) as HTMLButtonElement;
+  const childrenSummary = screen.getByText(`${messages.children} · 1`, {
+    selector: "summary",
+  });
+  const childrenDetails = childrenSummary.closest("details");
+  expect(childrenDetails).not.toBeNull();
+  const restoreBody = makeBodyFocusable();
+  try {
+    approve.focus();
+    fireEvent.click(approve);
+    await waitFor(() => expect(approve.disabled).toBe(true));
+    await waitFor(() => expect(rejectRequest).toBeDefined());
+    document.body.focus();
+    fireEvent.click(childrenSummary);
+    expect(childrenDetails?.open).toBe(false);
+
+    await act(async () => {
+      rejectRequest?.(new ConnectError("approval failed", Code.Internal));
+    });
+
+    const error = await screen.findByRole("alert");
+    expect(error.textContent).toContain("approval failed");
+    const errorArea = error.closest("div[tabindex='-1']");
+    expect(errorArea).not.toBeNull();
+    await waitFor(() => expect(approve.disabled).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(errorArea));
+    expect(document.activeElement).not.toBe(approve);
+    expect(document.activeElement).not.toBe(document.body);
+  } finally {
+    restoreBody();
+  }
+});
+
+test("moves focus to the surviving step summary when a poll closes the focused event step", async () => {
+  rs.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    let reads = 0;
+    let actions = 0;
+    let delivered = false;
+    const run = () => ({
+      organizationId: "org",
+      runId: "run",
+      status: delivered ? Status.SUCCEEDED : Status.WAITING,
+      steps: [
+        {
+          stepId: "wait",
+          kind: Kind.EVENT,
+          name: "Wait",
+          status: delivered ? Status.SUCCEEDED : Status.WAITING,
+          payloadJson: delivered ? undefined : '{"event":"release"}',
+        },
+        {
+          stepId: "deploy",
+          kind: Kind.APPROVAL,
+          name: "Deploy",
+          status: delivered ? Status.SUCCEEDED : Status.WAITING,
+        },
+      ],
+    });
+    mount(<Timeline runId="run" />, {
+      getRun: () => {
+        reads += 1;
+        return { run: run() };
+      },
+      intervene: async () => {
+        actions += 1;
+        return {};
+      },
+    });
+    const article = await screen.findByRole("article", {
+      name: /^1 Wait Event Waiting$/,
+    });
+    const summary = article.querySelector("summary") as HTMLElement;
+    expect(summary).not.toBeNull();
+    const input = within(article).getByLabelText(messages.eventInput);
+    const restoreBody = makeBodyFocusable();
+    try {
+      input.focus();
+      expect(document.activeElement).toBe(input);
+      fireEvent.change(input, { target: { value: '{"ok":true}' } });
+      expect(reads).toBe(1);
+
+      delivered = true;
+      await act(async () => {
+        rs.advanceTimersByTime(2500);
+      });
+      await waitFor(() => expect(reads).toBe(2));
+      await waitFor(() =>
+        expect(
+          within(article).queryByLabelText(messages.eventInput),
+        ).toBeNull(),
+      );
+      expect(actions).toBe(0);
+      expect(document.activeElement).toBe(summary);
+
+      const focusable = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          [
+            "a[href]",
+            "button",
+            "input:not([type='hidden'])",
+            "select",
+            "textarea",
+            "summary",
+            "[tabindex]",
+          ].join(","),
+        ),
+      ).filter(
+        (element) =>
+          // happy-dom reports no default tabIndex for summary.
+          (element.tagName === "SUMMARY" || element.tabIndex >= 0) &&
+          !element.hasAttribute("disabled") &&
+          !element.closest("[hidden], [inert], [aria-hidden='true']"),
+      );
+      const index = focusable.indexOf(summary);
+      expect(index).toBeGreaterThanOrEqual(0);
+      const next = focusable[index + 1] ?? document.body;
+      await act(async () => next.focus());
+      expect(next).not.toBe(summary);
+      expect(next).not.toBe(document.body);
+      expect(document.activeElement).toBe(next);
+      expect(next.closest("article")).toBe(
+        screen.getByRole("article", { name: /^2 Deploy Approval Succeeded$/ }),
+      );
+    } finally {
+      restoreBody();
+    }
+  } finally {
+    cleanup();
+    rs.useRealTimers();
   }
 });
 
@@ -3195,7 +4530,7 @@ test("an owner can supply an agent result without inventing a session or repeati
   expect(screen.getByText(/Open conversation/).getAttribute("href")).toContain(
     "/orgs/pinned/",
   );
-  expect(screen.getByText(/Attempt 2 Manual/)).toBeTruthy();
+  expect(screen.getByText(/Attempt 2 Owner-supplied result/)).toBeTruthy();
   const textarea = screen.getByLabelText(/Result \(JSON/);
   fireEvent.change(textarea, {
     target: { value: '{"sessionId":"other","text":"reviewed"}' },
@@ -3634,6 +4969,220 @@ test.each([
 
     await selectAndCancel(runIds[1]);
     await selectAndCancel(runIds[0]);
+  },
+);
+
+test("keeps run selection focus across the compact breakpoint only when the selector had focus", async () => {
+  let compact = false;
+  const listeners = new Set<EventListener>();
+  window.matchMedia = ((query: string) =>
+    ({
+      get matches() {
+        return query === "(max-width: 900px)" ? compact : false;
+      },
+      media: query,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener: (
+        _type: string,
+        listener: EventListenerOrEventListenerObject,
+      ) => {
+        listeners.add(listener as EventListener);
+      },
+      removeEventListener: (
+        _type: string,
+        listener: EventListenerOrEventListenerObject,
+      ) => {
+        listeners.delete(listener as EventListener);
+      },
+      dispatchEvent: () => false,
+    }) as MediaQueryList) as typeof window.matchMedia;
+  const createdAt = timestampFromMs(1_700_000_000_000);
+  const runIds = [
+    "0193a000-0000-7000-8000-000000000090",
+    "0193a000-0000-7000-8000-000000000091",
+  ] as const;
+  mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+    listRuns: () => ({
+      runs: runIds.map((runId) => ({
+        runId,
+        status: Status.SUCCEEDED,
+        createdAt,
+      })),
+      nextPageToken: "older",
+    }),
+    getRun: ({ runId }) => ({
+      run: {
+        organizationId: "studio",
+        runId,
+        status: Status.SUCCEEDED,
+        createdAt,
+        outputJson: JSON.stringify("details of " + runId),
+      },
+    }),
+  });
+  await screen.findByText('"details of ' + runIds[0] + '"');
+  const rows = Array.from(
+    document.querySelectorAll<HTMLButtonElement>(
+      ".history aside.choices button[title]",
+    ),
+  );
+  expect(rows).toHaveLength(2);
+  const secondRow = rows[1];
+  secondRow.focus();
+  expect(document.activeElement).toBe(secondRow);
+  await act(async () => {
+    // A click event is what Enter on a native button produces.
+    fireEvent.keyDown(secondRow, { key: "Enter" });
+    fireEvent.click(secondRow);
+  });
+  await screen.findByText('"details of ' + runIds[1] + '"');
+  expect(document.activeElement).toBe(secondRow);
+
+  function resize(next: boolean) {
+    compact = next;
+    act(() => {
+      for (const listener of listeners) listener(new Event("change"));
+    });
+  }
+
+  // Model browser Tab order because jsdom does not move focus on Tab.
+  function pressTab() {
+    const elements = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        [
+          "a[href]",
+          "button",
+          "input:not([type='hidden'])",
+          "select",
+          "textarea",
+          "summary",
+          "[tabindex]",
+        ].join(","),
+      ),
+    ).filter(
+      (element) =>
+        element.tabIndex >= 0 &&
+        !element.hasAttribute("disabled") &&
+        !element.closest("[hidden], [inert], [aria-hidden='true']"),
+    );
+    const active = document.activeElement;
+    const next =
+      elements.find(
+        (element) =>
+          !active ||
+          active === document.body ||
+          Boolean(
+            active.compareDocumentPosition(element) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+          ),
+      ) ?? document.body;
+    next.focus();
+    return next;
+  }
+
+  resize(true);
+  const picker = screen.getByLabelText(messages.runs) as HTMLSelectElement;
+  expect(picker.tagName).toBe("SELECT");
+  expect(picker.value).toBe(runIds[1]);
+  expect(document.activeElement).toBe(picker);
+  expect(document.querySelector(".history aside.choices")).toBeNull();
+  const afterPicker = pressTab();
+  expect(afterPicker).not.toBe(document.body);
+  expect(afterPicker.textContent).toBe(messages.more);
+  expect(document.activeElement).toBe(afterPicker);
+
+  picker.focus();
+  resize(false);
+  const selectedRow = document.querySelector<HTMLButtonElement>(
+    '.history aside.choices button[aria-current="true"]',
+  );
+  expect(selectedRow?.title).toBe(runIds[1]);
+  expect(document.activeElement).toBe(selectedRow);
+  const afterRow = pressTab();
+  expect(afterRow).not.toBe(document.body);
+  expect(afterRow.textContent).toBe(messages.more);
+
+  const input = screen.getByLabelText(messages.runInput);
+  input.focus();
+  expect(document.activeElement).toBe(input);
+  resize(true);
+  expect(document.activeElement).toBe(input);
+  expect(screen.getByLabelText(messages.runs)).not.toBe(picker);
+  resize(false);
+  expect(document.activeElement).toBe(input);
+  expect(screen.getByLabelText(messages.runInput)).toBe(input);
+});
+
+test.each([
+  ["ko", 320],
+  ["fr", 320],
+  ["en", 320],
+  ["ko", 520],
+  ["fr", 520],
+  ["en", 520],
+])(
+  "keeps the selected run suffix visible before localized status and date in %s at %dpx",
+  async (lang, width) => {
+    stubMatchMedia((query) => {
+      const limit = /^\(max-width: (\d+)px\)$/.exec(query);
+      return limit ? width <= Number(limit[1]) : false;
+    });
+    const catalog = JSON.parse(
+      readFileSync(
+        new URL(`../i18n/messages/${lang}.json`, import.meta.url),
+        "utf8",
+      ),
+    ) as typeof messages;
+    const createdAt = timestampFromMs(1_700_000_000_000);
+    const runIds = [
+      "0193a000-0000-7000-8000-000000000080",
+      "0193a000-0000-7000-8000-000000000081",
+    ] as const;
+    mount(
+      <Runs workflow={savedWorkflow("one", "Check")} />,
+      {
+        listRuns: () => ({
+          runs: runIds.map((runId) => ({
+            runId,
+            status: Status.PAUSED,
+            createdAt,
+          })),
+        }),
+        getRun: ({ runId }) => ({
+          run: {
+            organizationId: "studio",
+            runId,
+            status: Status.PAUSED,
+            createdAt,
+          },
+        }),
+      },
+      { lang, messages: catalog },
+    );
+    const picker = (await screen.findByLabelText(
+      catalog.runs,
+    )) as HTMLSelectElement;
+    await waitFor(() => expect(picker.options).toHaveLength(2));
+    const expectedDate = timestampDate(createdAt).toLocaleString(lang, {
+      dateStyle: "short",
+      timeStyle: "short",
+    });
+    for (const runId of [runIds[0], runIds[1], runIds[0]]) {
+      fireEvent.change(picker, { target: { value: runId } });
+      await screen.findByText(runId, { selector: "code" });
+      expect(picker.value).toBe(runId);
+      const option = Array.from(picker.options).find(
+        (candidate) => candidate.value === runId,
+      );
+      if (!option) throw new Error("missing selected run option");
+      const parts = (option.textContent ?? "").split(" · ");
+      expect(parts[0]).toBe(`…${runId.slice(-8)}`);
+      expect(parts[1]).toBe(catalog.paused);
+      expect(parts[2]).toBe(expectedDate);
+      expect(option.title).toBe(runId);
+    }
   },
 );
 
@@ -4534,6 +6083,7 @@ test("does not save a memory document over 64 KiB of UTF-8", async () => {
   for (const value of ["a".repeat(65536), "é".repeat(32768)]) {
     enter("Markdown", value);
     expect(editor.getAttribute("aria-invalid")).toBe("false");
+    expect(editor.getAttribute("aria-describedby")).toBeNull();
     expect(save.disabled).toBe(false);
     expect(screen.queryByText(messages.memoryTooLarge)).toBeNull();
   }
@@ -4541,14 +6091,16 @@ test("does not save a memory document over 64 KiB of UTF-8", async () => {
   for (const value of ["a".repeat(65537), "é".repeat(32769)]) {
     enter("Markdown", value);
     expect(editor.getAttribute("aria-invalid")).toBe("true");
+    const error = screen.getByText(messages.memoryTooLarge);
+    expect(editor.getAttribute("aria-describedby")).toBe(error.id);
     expect(save.disabled).toBe(true);
-    screen.getByText(messages.memoryTooLarge);
     fireEvent.click(save);
     fireEvent.submit(save.form ?? editor);
   }
   expect(saved).toHaveLength(0);
   enter("Markdown", "Shorter");
   expect(save.disabled).toBe(false);
+  expect(editor.getAttribute("aria-describedby")).toBeNull();
   expect(screen.queryByText(messages.memoryTooLarge)).toBeNull();
   fireEvent.click(save);
   await waitFor(() => expect(saved).toHaveLength(1));
@@ -4571,7 +6123,51 @@ test("suppresses autoFocus on compact or coarse-pointer viewports in Editor and 
   expect(document.activeElement).not.toBe(markdownInput);
 });
 
-test("places inline Start and Event validation errors below the input row and describes their inputs", async () => {
+test("keeps the focused memory search visible when the loaded editor appears on a compact screen", async () => {
+  stubMatchMedia((query) => query.includes("max-width: 760px"));
+  const scrolled: { target: Element; options?: ScrollIntoViewOptions }[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (
+    options?: ScrollIntoViewOptions,
+  ) {
+    scrolled.push({ target: this, options });
+  };
+  let release: (() => void) | undefined;
+  let requested = false;
+  try {
+    mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+      listMemory: async () => {
+        requested = true;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return { memories: [{ revision: 1, markdown: "Loaded notes" }] };
+      },
+    });
+    const search = screen.getByLabelText(messages.search) as HTMLInputElement;
+    expect(screen.queryByLabelText("Markdown")).toBeNull();
+    await waitFor(() => expect(requested).toBe(true));
+    search.focus();
+    fireEvent.change(search, { target: { value: "first" } });
+    expect(document.activeElement).toBe(search);
+    expect(scrolled).toEqual([]);
+
+    await act(async () => release?.());
+
+    expect(await screen.findByLabelText("Markdown")).toBeTruthy();
+    expect(document.activeElement).toBe(search);
+    expect(search.value).toBe("first");
+    expect(scrolled).toContainEqual({
+      target: search,
+      options: { block: "nearest" },
+    });
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});
+
+test("associates run and memory validation messages with their invalid fields", async () => {
+  const searches: string[] = [];
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({
       workflows: [{ workflowId: "one", name: "Check" }],
@@ -4585,35 +6181,51 @@ test("places inline Start and Event validation errors below the input row and de
         status: Status.WAITING,
         steps: [
           {
-            stepId: "evt",
+            stepId: "evt-1",
             kind: Kind.EVENT,
-            name: "Wait",
+            name: "Build",
+            status: Status.WAITING,
+          },
+          {
+            stepId: "evt-2",
+            kind: Kind.EVENT,
+            name: "Deploy",
             status: Status.WAITING,
           },
         ],
       },
     }),
+    listMemory: ({ query }) => {
+      searches.push(query);
+      return { memories: [{ revision: 1, markdown: "Notes" }] };
+    },
   });
 
-  await screen.findByRole("button", { name: messages.send });
+  await screen.findAllByRole("button", { name: messages.send });
   const start = screen.getByRole("textbox", { name: messages.runInput });
-  const event = screen.getByRole("textbox", {
-    name: `${messages.eventInput} 1 Wait Event Waiting`,
-  });
-  fireEvent.change(start, { target: { value: "{bad" } });
-  fireEvent.change(event, { target: { value: "{bad" } });
+  const events = [
+    screen.getByRole("textbox", {
+      name: `${messages.eventInput} 1 Build Event Waiting`,
+    }),
+    screen.getByRole("textbox", {
+      name: `${messages.eventInput} 2 Deploy Event Waiting`,
+    }),
+  ];
+  const fields = [start, ...events];
+  for (const field of fields) {
+    fireEvent.change(field, { target: { value: "{bad" } });
+  }
 
   const errors = screen.getAllByText(messages.invalidJson);
-  expect(errors).toHaveLength(2);
+  expect(errors).toHaveLength(3);
   for (const error of errors) {
     expect(error.closest(".row.start")).toBeNull();
     expect(error.classList.contains("field-error")).toBe(true);
   }
-  const fields = [start, event];
   const describedBy = fields.map((input) =>
     input.getAttribute("aria-describedby"),
   );
-  expect(new Set(describedBy).size).toBe(2);
+  expect(new Set(describedBy).size).toBe(3);
   for (const [index, input] of fields.entries()) {
     expect(input.getAttribute("aria-invalid")).toBe("true");
     const error = errors.find((item) => item.id === describedBy[index]);
@@ -4621,7 +6233,17 @@ test("places inline Start and Event validation errors below the input row and de
   }
   fireEvent.change(start, { target: { value: "{}" } });
   expect(start.getAttribute("aria-describedby")).toBeNull();
-  expect(screen.getAllByText(messages.invalidJson)).toHaveLength(1);
+  expect(screen.getAllByText(messages.invalidJson)).toHaveLength(2);
+
+  tab(messages.memory);
+  await screen.findByDisplayValue("Notes");
+  const search = screen.getByLabelText(messages.search);
+  enter(messages.search, "a".repeat(513));
+  fireEvent.click(screen.getByRole("button", { name: messages.search }));
+  const searchError = await screen.findByText(messages.searchTooLong);
+  expect(search.getAttribute("aria-invalid")).toBe("true");
+  expect(search.getAttribute("aria-describedby")).toBe(searchError.id);
+  expect(searches).toEqual([""]);
 });
 
 test("discarding a rejected memory draft clears its error and restores the saved document", async () => {
@@ -5102,16 +6724,19 @@ test("clears the over-limit memory search report when the visible query fits the
   });
   await screen.findByDisplayValue("Current notes");
   const input = screen.getByLabelText(messages.search) as HTMLInputElement;
+  expect(input.getAttribute("aria-describedby")).toBeNull();
   enter(messages.search, "a".repeat(513));
   fireEvent.click(screen.getByRole("button", { name: messages.search }));
-  await screen.findByText(messages.searchTooLong);
+  const error = await screen.findByText(messages.searchTooLong);
   expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(input.getAttribute("aria-describedby")).toBe(error.id);
   expect(queries).toEqual([""]);
 
   // Removing one character leaves a 512-byte query, which the field accepts.
   enter(messages.search, "a".repeat(512));
   expect(screen.queryByText(messages.searchTooLong)).toBeNull();
   expect(input.getAttribute("aria-invalid")).toBeNull();
+  expect(input.getAttribute("aria-describedby")).toBeNull();
   expect(queries).toEqual([""]);
 
   // The search reads only after explicit submission.

@@ -56,9 +56,16 @@ describe("settings responses without the settings record", () => {
     expect(
       calls(api, READ_AUTO_TOP_UP).length + calls(api, READ_ALERT).length,
     ).toBe(4);
-    expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(
-      2,
-    );
+    expect(
+      screen.getByRole("button", {
+        name: "Try again: automatic top-up settings",
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: "Try again: low-balance alert settings",
+      }),
+    ).toBeTruthy();
     expect(
       screen
         .getByRole("switch", { name: "Automatic top-up" })
@@ -100,9 +107,26 @@ describe("settings responses without the settings record", () => {
     expect(textbox("Threshold (credits)").value).toBe("35000");
     expect(textbox("Alert threshold (credits)").value).toBe("40000");
 
-    await click(screen.getAllByRole("button", { name: "Try again" })[0]!);
-    await click(screen.getAllByRole("button", { name: "Try again" })[0]!);
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    await click(
+      screen.getByRole("button", {
+        name: "Try again: automatic top-up settings",
+      }),
+    );
+    await click(
+      screen.getByRole("button", {
+        name: "Try again: low-balance alert settings",
+      }),
+    );
+    expect(
+      screen.queryByRole("button", {
+        name: "Try again: automatic top-up settings",
+      }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", {
+        name: "Try again: low-balance alert settings",
+      }),
+    ).toBeNull();
     expect(textbox("Threshold (credits)").value).toBe("35000");
     expect(textbox("Alert threshold (credits)").value).toBe("40000");
   });
@@ -115,8 +139,11 @@ describe("settings responses without the settings record", () => {
     await openTab("Settings");
 
     expect(
-      await screen.findAllByText("Something went wrong. Try again."),
-    ).toHaveLength(2);
+      await screen.findByText("Could not load automatic top-up settings."),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Could not load low-balance alert settings."),
+    ).toBeTruthy();
     expect(
       screen.queryByRole("textbox", { name: "Threshold (credits)" }),
     ).toBeNull();
@@ -124,8 +151,16 @@ describe("settings responses without the settings record", () => {
       screen.queryByRole("textbox", { name: "Alert threshold (credits)" }),
     ).toBeNull();
 
-    await click(screen.getAllByRole("button", { name: "Try again" })[0]!);
-    await click(screen.getAllByRole("button", { name: "Try again" })[0]!);
+    await click(
+      screen.getByRole("button", {
+        name: "Try again: automatic top-up settings",
+      }),
+    );
+    await click(
+      screen.getByRole("button", {
+        name: "Try again: low-balance alert settings",
+      }),
+    );
     const autoThreshold = await screen.findByRole("textbox", {
       name: "Threshold (credits)",
     });

@@ -20,7 +20,10 @@ import {
   OWNER,
   createFakeApi,
 } from "../src/testing/fake-api.ts";
-import { deferNextCall } from "../src/testing/form-submit-deferral.ts";
+import {
+  deferNextCall,
+  type FormSubmitDeferral,
+} from "../src/testing/form-submit-deferral.ts";
 
 const api = createFakeApi({
   subscriptionResponse:
@@ -73,9 +76,46 @@ const capUsageFixture = {
 
 const updateMethod = "UpdateAlertSettings";
 const readMethod = "GetAlertSettings";
-let save: ReturnType<typeof deferNextCall>;
-let confirmation: ReturnType<typeof deferNextCall>;
+let save: FormSubmitDeferral;
+let confirmation: FormSubmitDeferral;
+let heldTopUpRead: FormSubmitDeferral | undefined;
+let heldAlertRead: FormSubmitDeferral | undefined;
 const fixture = {
+  populateSettings() {
+    account.autoTopUp = {
+      ...account.autoTopUp,
+      enabled: true,
+      thresholdUsdMicros: 10_000_000n,
+      amountUsdMicros: 50_000_000n,
+      monthlyCapUsdMicros: 200_000_000n,
+    };
+    account.alertThreshold = 20_000_000n;
+    return null;
+  },
+  failSettingsReads() {
+    api.failNext.set(
+      "GetAutoTopUpSettings",
+      new ConnectError("failed", Code.Internal),
+    );
+    api.failNext.set(readMethod, new ConnectError("failed", Code.Internal));
+    return null;
+  },
+  holdSettingsRead(section: "autoTopUp" | "alert") {
+    if (section === "autoTopUp") {
+      heldTopUpRead = deferNextCall(api, "GetAutoTopUpSettings");
+    } else {
+      heldAlertRead = deferNextCall(api, readMethod);
+    }
+    return null;
+  },
+  releaseSettingsRead(section: "autoTopUp" | "alert") {
+    if (section === "autoTopUp") {
+      heldTopUpRead?.release();
+    } else {
+      heldAlertRead?.release();
+    }
+    return null;
+  },
   rejectNextNameSave() {
     api.failNext.set(
       "UpdateBillingAccount",

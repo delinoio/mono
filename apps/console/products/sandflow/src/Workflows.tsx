@@ -76,6 +76,47 @@ function retryList(list: {
 // SaveWorkflow measures these workflow fields in UTF-8 bytes.
 const sourceByteLimit = 128 * 1024;
 const constraintsByteLimit = 16 * 1024;
+const intervalSecondsMin = 60;
+const intervalSecondsMax = 365 * 24 * 60 * 60;
+const localeNumberFormats = new Map<string, Intl.NumberFormat>();
+function localeNumberFormat(lang: string): Intl.NumberFormat {
+  let format = localeNumberFormats.get(lang);
+  if (format === undefined) {
+    format = new Intl.NumberFormat(lang, { useGrouping: true });
+    localeNumberFormats.set(lang, format);
+  }
+  return format;
+}
+function groupSeparator(lang: string): string {
+  return (
+    localeNumberFormat(lang)
+      .formatToParts(1234.5)
+      .find((part) => part.type === "group")?.value ?? ""
+  );
+}
+// Parses the repeat interval in the selected language. The field accepts
+// ungrouped ASCII digits or a whole number grouped as the selected language
+// displays it. A decimal separator is rejected even with a zero fraction, so
+// "60.000" cannot mean 60 in one language and 60,000 in another.
+function parseIntervalSeconds(text: string, lang: string): number | null {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  if (!/^[0-9]+$/.test(trimmed)) {
+    const group = groupSeparator(lang);
+    if (!group) return null;
+    const separator = /\s/u.test(group)
+      ? "[ \\u00a0\\u202f]"
+      : group.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+    if (!new RegExp(`^[0-9]{1,3}(?:${separator}[0-9]{3})+$`, "u").test(trimmed))
+      return null;
+  }
+  const value = Number(trimmed.replace(/\D/gu, ""));
+  return Number.isSafeInteger(value) &&
+    value >= intervalSecondsMin &&
+    value <= intervalSecondsMax
+    ? value
+    : null;
+}
 // SaveWorkflow limits a name and an event name to 200 UTF-8 bytes, not
 // characters.
 const nameByteLimit = 200;
@@ -173,8 +214,17 @@ export function Workflows({
   }
   const [creating, setCreating] = useState(false);
   const [view, setView] = useState(View.Runs);
+  const viewTabs = useRef<Partial<Record<View, HTMLButtonElement | null>>>({});
+  const latestView = useRef(view);
+  // The view tab to focus once a successful save hides the editor that owned
+  // keyboard focus.
+  const focusViewTab = useRef<View | null>(null);
   // A new workflow whose row the library has not shown yet.
   const [unrevealed, setUnrevealed] = useState<string>();
+  // A create without a definite answer can have stored the workflow. Keep its
+  // warning after the owner opens a workflow and returns to New, so another
+  // create still needs confirmation.
+  const [uncertainCreate, setUncertainCreate] = useState(false);
   const newWorkflowHeading = useRef<HTMLHeadingElement>(null);
   // Counts each request for the editor of a new workflow, so that drafting in
   // an already shown editor does not scroll it again.
@@ -201,7 +251,18 @@ export function Workflows({
     if (!newWorkflowOpened) return;
     newWorkflowHeading.current?.scrollIntoView({ block: "nearest" });
   }, [newWorkflowOpened]);
+  // Track the committed view and move focus after a successful save hides the
+  // editor, so the next Tab starts in the visible workspace.
+  useLayoutEffect(() => {
+    latestView.current = view;
+    const target = focusViewTab.current;
+    if (!target || view !== target) return;
+    focusViewTab.current = null;
+    viewTabs.current[target]?.focus();
+  });
   function created(workflow: Workflow) {
+    setUncertainCreate(false);
+    focusViewTab.current = View.Runs;
     open(workflow);
     setUnrevealed(workflow.workflowId);
   }
@@ -234,6 +295,7 @@ export function Workflows({
   // A save can finish after the owner opened another view. Stay in that view.
   function stored(workflow: Workflow) {
     select(workflow);
+    if (latestView.current === View.Edit) focusViewTab.current = View.Runs;
     setView((current) => (current === View.Edit ? View.Runs : current));
   }
   const items = list.data?.pages.flatMap((p) => p.workflows) ?? [];
@@ -412,6 +474,9 @@ export function Workflows({
                 {Object.values(View).map((item) => (
                   <button
                     key={item}
+                    ref={(node) => {
+                      viewTabs.current[item] = node;
+                    }}
                     type="button"
                     aria-pressed={view === item}
                     onClick={() => setView(item)}
@@ -460,6 +525,8 @@ export function Workflows({
                   // that only the owner may replace.
                   drafting={() => setCreating(true)}
                   organizationId={organizationId}
+                  uncertain={uncertainCreate}
+                  setUncertain={setUncertainCreate}
                 />
               </Card>
             </>
@@ -520,6 +587,8 @@ function Editor({
   drafting,
   organizationId,
   visible = true,
+  uncertain: retainedUncertain,
+  setUncertain: retainUncertain,
 }: {
   initial?: Workflow;
   organizationId: string;
@@ -527,8 +596,12 @@ function Editor({
   saved(workflow: Workflow): void;
   reload(): Promise<void>;
   drafting?(): void;
+  // The owner of the new-workflow editor keeps the uncertain create result,
+  // so a replacement editor still warns after this one unmounts.
+  uncertain?: boolean;
+  setUncertain?(uncertain: boolean): void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const refresh = useRefresh();
   const [autoFocus] = useState(shouldAutoFocus);
   const [blank] = useState(() =>
@@ -543,12 +616,38 @@ function Editor({
   const [edits, edit] = useState<{ base: Workflow; draft: Workflow }>();
   const base = edits?.base ?? initial ?? blank;
   const draft = edits?.draft ?? base;
+  // Keep the typed interval text separate from the draft that pins the base
+  // revision. The text belongs to one base revision and one validation
+  // language, so a newer loaded revision replaces it and a language change
+  // reformats an accepted interval instead of parsing its text again.
+  const [intervalDraft, setIntervalDraft] = useState<{
+    text: string;
+    seconds: number | null;
+    lang: string;
+    revision: number;
+  }>();
+  const activeInterval =
+    intervalDraft?.revision === base.revision ? intervalDraft : undefined;
+  const intervalText = activeInterval
+    ? activeInterval.seconds === null || activeInterval.lang === lang
+      ? activeInterval.text
+      : activeInterval.seconds
+        ? localeNumberFormat(lang).format(activeInterval.seconds)
+        : ""
+    : draft.intervalSeconds
+      ? String(draft.intervalSeconds)
+      : "";
+  const intervalSeconds = activeInterval
+    ? activeInterval.seconds
+    : parseIntervalSeconds(intervalText, lang);
+  const intervalInvalid = intervalSeconds === null;
   // The source of the other authoring mode, after the owner switched modes.
   const [alternative, setAlternative] =
     useState<Pick<Workflow, "mode" | "source">>();
   const revert = useCallback(() => {
     edit(undefined);
     setAlternative(undefined);
+    setIntervalDraft(undefined);
   }, []);
   const goal = draft.mode === Mode.GOAL;
   const sourceTooLong =
@@ -576,7 +675,7 @@ function Editor({
   const [eventNameRejections, rejectEventName] = useState(0);
   const eventNameErrorId = useId();
   const eventNameField = useRef<HTMLDivElement>(null);
-  const eventNameInput = useRef<HTMLInputElement>(null);
+  const eventNameInput = useRef<HTMLTextAreaElement>(null);
   const sourceBlank = !draft.source.trim();
   const [sourceRejections, rejectSource] = useState(0);
   const sourceRequiredId = useId();
@@ -601,6 +700,7 @@ function Editor({
   const entryMissingId = useId();
   const sourceTooLongId = useId();
   const constraintsTooLongId = useId();
+  const intervalErrorId = useId();
   // Save stays disabled without a profile, so the form says why.
   const profileMissing = !draft.runnerProfileId || profileUnavailable;
   const nameField = useRef<HTMLDivElement>(null);
@@ -610,10 +710,18 @@ function Editor({
   const saveError = useRef<HTMLDivElement>(null);
   // A create without a definite answer can have stored the workflow, so another
   // create can make a copy. Only the owner can decide that.
-  const [uncertain, setUncertain] = useState(false);
+  const [localUncertain, setLocalUncertain] = useState(false);
+  const uncertain = retainedUncertain ?? localUncertain;
+  const setUncertain = retainUncertain ?? setLocalUncertain;
   const [confirmCopy, setConfirmCopy] = useState(false);
   const save = useMutation(methods.saveWorkflow, {
-    onSuccess: refresh,
+    onSuccess: ({ workflow }) => {
+      // A successful response without the saved workflow cannot confirm the
+      // create. Refresh the list; warn even when this editor unmounted, so that
+      // another create needs the owner's confirmation.
+      if (!workflow) setUncertain(true);
+      return refresh();
+    },
     onError: (error, request) => {
       // A conflict means that the cached revision is stale. Read the newer one,
       // so that the next editor starts from it.
@@ -626,10 +734,15 @@ function Editor({
   });
   function send() {
     drafting?.();
+    // A save of the unchanged form still submits the loaded revision. Pin that
+    // draft so a conflict keeps the submitted definition for copying instead of
+    // replacing it with a newer revision before the owner leaves Edit.
+    if (!edits) edit({ base, draft });
     save.mutate(
       {
         workflow: {
           ...draft,
+          intervalSeconds: intervalSeconds ?? draft.intervalSeconds,
           eventName: draft.eventName.trim(),
           constraints: goal ? draft.constraints : "",
           allowDelegation: goal && draft.allowDelegation,
@@ -637,13 +750,7 @@ function Editor({
       },
       {
         onSuccess: ({ workflow }) => {
-          // A successful response without the saved workflow cannot confirm
-          // the create. The mutation refreshes the list; keep the draft and
-          // warn, so that another create needs the owner's confirmation.
-          if (!workflow) {
-            setUncertain(true);
-            return;
-          }
+          if (!workflow) return;
           revert();
           saved(workflow);
         },
@@ -656,14 +763,20 @@ function Editor({
   const conflicted =
     !save.isPending && (stale || save.error?.code === Code.Aborted);
   const { reset: resetSave } = save;
-  const update = (change: Partial<Workflow>) => {
+  const update = (change: Partial<Workflow>, interval = intervalDraft) => {
     drafting?.();
     // A rejected save error describes the draft that was sent, not this edit.
     // Keep an aborted save, which reports a conflict with a newer revision.
     if (save.isError && save.error?.code !== Code.Aborted) resetSave();
     const next = { ...draft, ...change };
+    // An invalid interval text is an unsaved edit even when its draft value
+    // still matches an Off interval in the saved workflow.
+    const invalidInterval =
+      interval?.revision === base.revision && interval.seconds === null;
     edit(
-      equals(WorkflowSchema, next, base) ? undefined : { base, draft: next },
+      equals(WorkflowSchema, next, base) && !invalidInterval
+        ? undefined
+        : { base, draft: next },
     );
   };
   // A newer revision can arrive while a save is pending or as Edit closes.
@@ -708,7 +821,8 @@ function Editor({
           conflicted ||
           profileMissing ||
           sourceTooLong ||
-          constraintsTooLong
+          constraintsTooLong ||
+          intervalInvalid
         )
           return;
         if (nameTooLong || nameBlank) {
@@ -904,25 +1018,47 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
         <hr />
         <h2>{t("triggers")}</h2>
         <div className="columns">
-          <label>
-            {t("interval")}
-            <input
-              type="number"
-              min={60}
-              max={31536000}
-              placeholder={t("off")}
-              value={draft.intervalSeconds || ""}
-              onChange={(e) =>
-                update({ intervalSeconds: Number(e.target.value) })
-              }
-            />
-          </label>
+          <div className="stack compact">
+            <label>
+              {t("interval")}
+              <input
+                type="text"
+                inputMode="numeric"
+                placeholder={t("off")}
+                value={intervalText}
+                aria-invalid={intervalInvalid ? true : undefined}
+                aria-describedby={intervalInvalid ? intervalErrorId : undefined}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  const seconds = parseIntervalSeconds(value, lang);
+                  const next = {
+                    text: value,
+                    seconds,
+                    lang,
+                    revision: base.revision,
+                  };
+                  setIntervalDraft(next);
+                  update({ intervalSeconds: seconds ?? 0 }, next);
+                }}
+              />
+            </label>
+            {intervalInvalid && (
+              <small id={intervalErrorId} className="field-error" role="status">
+                {t("intervalInvalid")}
+              </small>
+            )}
+          </div>
           <div ref={eventNameField} className="stack compact">
             <label>
               {t("eventName")}
+              {/* A single-line input strips line breaks from its visible value,
+                  so editing a stored identifier with an embedded line break
+                  would drop that break. A one-row textarea keeps the stored
+                  value, including its line breaks, while editing. */}
               {/* No maxLength: it counts UTF-16 units and truncates silently. */}
-              <input
+              <textarea
                 ref={eventNameInput}
+                rows={1}
                 value={draft.eventName}
                 placeholder={t("off")}
                 aria-invalid={eventNameTooLong ? true : undefined}
@@ -965,7 +1101,8 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
               conflicted ||
               entryMissing ||
               sourceTooLong ||
-              constraintsTooLong
+              constraintsTooLong ||
+              intervalInvalid
             }
             aria-describedby={
               profiles.empty

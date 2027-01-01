@@ -30,6 +30,7 @@ import {
   formatCount,
   formatDate,
   formatIsoDate,
+  formatIsoDateTime,
   formatMonth,
   formatQuantity,
   formatTime,
@@ -190,6 +191,18 @@ describe("account API dates", () => {
     expect(formatIsoDate(undefined, "en")).toBe("");
     expect(formatIsoDate("", "en")).toBe("");
     expect(formatIsoDate("not a date", "en")).toBe("not a date");
+  });
+
+  test("formats a date string with its local time and keeps a value that is not a date", () => {
+    expect(formatIsoDateTime("2026-03-05T12:00:00Z", "en")).toBe(
+      "Mar 5, 2026, 12:00 PM",
+    );
+    expect(formatIsoDateTime("2026-03-05T12:00:00Z", "ko")).toBe(
+      "2026. 3. 5. 오후 12:00",
+    );
+    expect(formatIsoDateTime(undefined, "en")).toBe("");
+    expect(formatIsoDateTime("", "en")).toBe("");
+    expect(formatIsoDateTime("not a date", "en")).toBe("not a date");
   });
 });
 
@@ -617,7 +630,27 @@ describe("format", () => {
     for (const nanos of [999_000_000, 999_499_999, 999_500_000, 999_999_999]) {
       const timestamp = { ...beforeMidnight, nanos };
       expect(formatDate(timestamp)).toBe("Nov 30, 2026");
-      expect(formatTime(timestamp)).toBe("Nov 30, 2026, 11:59 PM");
+      expect(formatTime(timestamp)).toBe("Nov 30, 2026, 11:59 PM UTC");
+    }
+  });
+
+  test("shows the time zone of a formatted time", () => {
+    const zone = process.env.TZ;
+    try {
+      process.env.TZ = "America/Los_Angeles";
+      expect(
+        formatTime(timestampFromDate(new Date("2026-11-01T08:30:00Z")), "en"),
+      ).toBe("Nov 1, 2026, 1:30 AM PDT");
+      expect(
+        formatTime(timestampFromDate(new Date("2026-11-01T09:30:00Z")), "en"),
+      ).toBe("Nov 1, 2026, 1:30 AM PST");
+      process.env.TZ = "UTC";
+      expect(
+        formatTime(timestampFromDate(new Date("2026-11-01T08:30:00Z")), "en"),
+      ).toBe("Nov 1, 2026, 8:30 AM UTC");
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
     }
   });
 

@@ -355,6 +355,66 @@ describe("manual top-up recovery", () => {
     expect(await requests()).toEqual([first, first]);
   });
 
+  test("keeps an unresolved top-up reviewable while entering another amount", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(FIXTURE);
+    await screen.getByRole("button", { name: "Top up", exact: true }).click();
+    const dialog = screen.getByRole("dialog", "Top up credit");
+    const input = dialog.getByRole("textbox", "Amount (credits)");
+    const submit = dialog.getByRole("button", { name: "Top up", exact: true });
+    await input.fill("30000");
+    await browser.evaluate(() => {
+      window.billingConfirmations.failNextTopUp();
+      return null;
+    });
+    await submit.click();
+    await expect(
+      dialog.getByText(
+        "The payment result is unknown. Retry this top-up to check its result.",
+      ),
+    ).toBeVisible();
+
+    const review = dialog.getByRole("button", {
+      name: "Review 30,000 credits top-up from",
+      exact: false,
+    });
+    await dialog.getByRole("button", { name: "Make another top-up" }).click();
+    await expect(input).toHaveValue("25000");
+    await expect(review).toBeVisible();
+    await input.fill("45000");
+    await expect(review).toBeVisible();
+
+    await browser.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
+    await screen.getByRole("button", { name: "Top up", exact: true }).click();
+    await expect(
+      dialog.getByText("Submitted top-up: 30,000 credits."),
+    ).toBeVisible();
+    await dialog.getByRole("button", { name: "Make another top-up" }).click();
+    await expect(input).toHaveValue("25000");
+    await expect(review).toBeVisible();
+    await review.click();
+    await expect(
+      dialog.getByText("Submitted top-up: 30,000 credits."),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText(
+        "The payment result is unknown. Retry this top-up to check its result.",
+      ),
+    ).toBeVisible();
+
+    const requests = await browser.evaluate(() =>
+      window.billingConfirmations.topUpRequests(),
+    );
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.amount).toBe("30000000");
+    expect(requests[0]!.key).toMatch(UUID_V7);
+  });
+
   for (const dismiss of [false, true]) {
     test(`replaces a first balance read from before an accepted top-up${dismiss ? " after the dialog was dismissed" : ""}`, async ({
       app,

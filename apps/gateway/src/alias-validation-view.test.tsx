@@ -62,7 +62,7 @@ async function openEdit(save: unknown = {}) {
   window.history.replaceState(null, "", "#!/aliases");
   render(<Console />);
   await screen.findByRole("list", { name: "Routes for coding" });
-  fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Edit coding" }));
   return within(screen.getByRole("dialog"));
 }
 

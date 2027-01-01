@@ -1209,6 +1209,7 @@ h2[tabindex="-1"]:focus {
   }
 
   .filters-search,
+  .filters > .dui-text-field,
   .filters > .dui-checkbox-field,
   .filters > button,
   .filters > .dui-button {

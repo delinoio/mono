@@ -264,7 +264,8 @@ body:has(
   background: var(--gw-neutral-hover);
 }
 
-:where(#shell.gw-app-shell, .entry-shell, .signing-out-screen) button:disabled {
+:where(#shell.gw-app-shell, .entry-shell, .signing-out-screen)
+  button:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.5;
   cursor: progress;
 }
@@ -1583,6 +1584,11 @@ strong.value {
   overflow-x: auto;
 }
 
+/* Keep a focused action and its focus outline clear of the table viewport edge. */
+.provider-keys-scroll {
+  scroll-padding-inline: 0.75rem;
+}
+
 .scroll:focus-visible {
   outline: 2px solid var(--gw-focus-ring);
   outline-offset: -2px;
@@ -1800,7 +1806,8 @@ strong.value {
   background: var(--gw-surface);
   color: var(--gw-text);
   box-shadow: var(--gw-shadow-dialog);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 :where(#shell.gw-app-shell, .entry-shell, .signing-out-screen)
@@ -1837,9 +1844,9 @@ strong.value {
 
 #modal-body {
   padding: 1.25rem 1.5rem 1.5rem;
-  overflow-y: auto;
   display: grid;
   gap: 1rem;
+  flex: none;
 }
 
 .dialog-help {
@@ -2038,11 +2045,16 @@ strong.value {
   background: var(--gw-neutral);
   border: 1px solid var(--gw-border);
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
+/* Labels follow the console language, so let them wrap inside the shell's
+   nowrap button text on narrow screens. */
 .filter-pill,
 .seg-btn {
   min-height: 32px;
+  max-width: 100%;
   padding: 0 0.7rem;
   border: 0;
   border-radius: 8px;
@@ -2050,6 +2062,7 @@ strong.value {
   color: var(--gw-text-muted);
   font-size: 0.8125rem;
   font-weight: 600;
+  white-space: normal;
 }
 
 .filter-pill:hover:not(:disabled),
@@ -2924,6 +2937,19 @@ strong.value {
     box-shadow: none;
   }
   .sidebar-nav button[aria-current="page"]:focus-visible {
+    outline-color: CanvasText;
+  }
+  .filter-pill-active,
+  .filter-pill-active:hover:not(:disabled),
+  .seg-btn-active,
+  .seg-btn-active:hover:not(:disabled) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    box-shadow: none;
+  }
+  .filter-pill-active:focus-visible,
+  .seg-btn-active:focus-visible {
     outline-color: CanvasText;
   }
   .subtab-active {

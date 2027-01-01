@@ -2047,12 +2047,39 @@ describe("queue view", () => {
     expect(formatSpan(3_900_000, sourceLocalizer)).toBe("1 h 5 min");
   });
 
-  test("rounds the queue timestamp to milliseconds and clamps negative waits", () => {
+  test("preserves sub-millisecond queue timestamps and clamps negative waits", () => {
     const queuedAt = create(TimestampSchema, { nanos: 999_600_000 });
-    expect(queueWaitMs({ queuedAt }, 2000)).toBe(1000);
+    expect(queueWaitMs({ queuedAt }, 2000)).toBeCloseTo(1000.4, 6);
     expect(queueWaitMs({ queuedAt, endedAt: timestampFromMs(999) }, 2000)).toBe(
       0,
     );
+  });
+
+  test("rounds equal queue waits from the full enqueue-to-start interval", () => {
+    const baseNanos = 1_700_000_000n * 1_000_000_000n;
+    const timestampAt = (nanos: bigint) =>
+      create(TimestampSchema, {
+        seconds: nanos / 1_000_000_000n,
+        nanos: Number(nanos % 1_000_000_000n),
+      });
+    const cases = [
+      [499_600_000n, "0 s"],
+      [59_499_600_000n, "59 s"],
+      [59_500_000_000n, "1 min"],
+    ] as const;
+    for (const [durationNanos, expected] of cases) {
+      for (const offsetNanos of [0n, 800_000n]) {
+        const queuedNanos = baseNanos + offsetNanos;
+        const wait = queueWaitMs(
+          {
+            queuedAt: timestampAt(queuedNanos),
+            startedAt: timestampAt(queuedNanos + durationNanos),
+          },
+          0,
+        );
+        expect(formatQueueWait(wait, sourceLocalizer)).toBe(expected);
+      }
+    }
   });
 });
 

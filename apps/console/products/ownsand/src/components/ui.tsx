@@ -30,6 +30,7 @@ import { toast } from "delino-ui/toast";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { DeviceState, SandboxState } from "@delino/ownsand-protos/v1/common_pb";
 import {
+  type FocusEvent,
   type FormEvent,
   type ReactNode,
   type Ref,
@@ -45,7 +46,7 @@ import {
   focusPendingPageHeading,
 } from "./focus.ts";
 import { ACCOUNTS_URL, PRODUCTION_ACCOUNTS_URL } from "../config.ts";
-import { errorMessage, labels } from "../format.ts";
+import { type DeadlineText, errorMessage, labels } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
 import type { FollowedPages } from "../pagination.ts";
 import { useRouter } from "../router.tsx";
@@ -277,7 +278,7 @@ export function ErrorNotice({
   children,
 }: {
   error: unknown;
-  onRetry?: () => void;
+  onRetry?: () => void | Promise<unknown>;
   onSignIn?: () => void | Promise<void>;
   children?: ReactNode;
 }) {
@@ -464,7 +465,7 @@ export function MorePagesNotice({
   noun: ListNoun;
   pages: Pick<
     FollowedPages,
-    "isIncomplete" | "loadMoreError" | "retryLoadMore"
+    "isIncomplete" | "isLoadingMore" | "loadMoreError" | "retryLoadMore"
   >;
 }) {
   const { t } = useI18n();
@@ -473,6 +474,11 @@ export function MorePagesNotice({
     return (
       <>
         <p className="muted">{t(text.notShown)}</p>
+        {pages.isLoadingMore ? (
+          <p className="muted" role="status">
+            {t(text.loading)}
+          </p>
+        ) : null}
         <ErrorNotice
           error={pages.loadMoreError}
           onRetry={pages.retryLoadMore}
@@ -550,6 +556,15 @@ export function SandboxStateBadge({
   );
 }
 
+/** A deadline value: its visible text and, when it shows one, its instant. */
+export function DeadlineValue({ value }: { value: DeadlineText }) {
+  return value.dateTime === undefined ? (
+    <>{value.text}</>
+  ) : (
+    <time dateTime={value.dateTime}>{value.text}</time>
+  );
+}
+
 export function DeviceStateBadge({ state }: { state: DeviceState }) {
   const i18n = useI18n();
   const variant =
@@ -599,6 +614,18 @@ export function SecretDialog({
       valueClassName="secret-value"
     />
   );
+}
+
+/**
+ * Brings a focused control into view inside the scrolling dialog panel. The
+ * UI SDK focuses the initial control with `preventScroll: true`, so a tall
+ * confirmation on a short viewport would leave the focused Cancel button
+ * below the visible part of the panel.
+ */
+function revealFocusedControl(event: FocusEvent<HTMLDivElement>) {
+  if (event.target instanceof HTMLElement) {
+    event.target.scrollIntoView({ block: "center" });
+  }
 }
 
 /**
@@ -675,7 +702,7 @@ export function ConfirmDialog({
         onOpenChange(next);
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent onFocus={revealFocusedControl}>
         <AlertDialogTitle>{title}</AlertDialogTitle>
         <AlertDialogDescription>{description}</AlertDialogDescription>
         {error !== undefined ? <ErrorNotice error={error} /> : null}
@@ -720,7 +747,11 @@ export function FormDialog({
   formRef?: Ref<HTMLFormElement>;
   /** Disables the submit button, for example while there is nothing to submit. */
   submitDisabled?: boolean;
-  /** Clears a submission error when the form's current request changes. */
+  /**
+   * Clears a submission error when the form's current request changes. A
+   * failure that arrives after that change belongs to the earlier request and
+   * is not shown on the new one.
+   */
   errorResetKey?: string;
   /** A wider panel for forms with several fields per row. */
   wide?: boolean;
@@ -744,6 +775,8 @@ export function FormDialog({
   const { t } = useI18n();
   const [error, setError] = useState<unknown>();
   const [shownErrorResetKey, setShownErrorResetKey] = useState(errorResetKey);
+  const errorResetKeyRef = useRef(errorResetKey);
+  errorResetKeyRef.current = errorResetKey;
   const [pending, setPending] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
   if (shownErrorResetKey !== errorResetKey) {
@@ -769,7 +802,11 @@ export function FormDialog({
     try {
       await onSubmit(mine);
     } catch (e) {
-      if (mine.isCurrent()) setError(e);
+      // This closure holds the reset key of the submitted request. If an edit
+      // changed the key while the request ran, the failure is outdated.
+      if (mine.isCurrent() && errorResetKeyRef.current === errorResetKey) {
+        setError(e);
+      }
     } finally {
       // A request of an ended opening must not clear the pending state of
       // the request that the current opening sent.

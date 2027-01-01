@@ -35,12 +35,14 @@ import {
 } from "./test-support.tsx";
 
 const EVENT_ID = "019b0000-0000-7000-8000-0000000000cc";
-const COPY_FAILED_EN = "Copy failed. Select the text and copy it.";
-const COPY_FAILED_KO = "복사하지 못했습니다. 텍스트를 선택해 복사하세요.";
-const COPIED_EN = "Copied";
-const COPIED_KO = "복사됨";
-const COPY_BUTTON_EN = `Copy Dev session ${MOCK_IDS.queuedDev}`;
-const COPY_BUTTON_KO = `개발 세션 ${MOCK_IDS.queuedDev} 복사`;
+const TARGET_EN = `Dev session ${MOCK_IDS.queuedDev}`;
+const TARGET_KO = `개발 세션 ${MOCK_IDS.queuedDev}`;
+const COPY_FAILED_EN = `Copy failed for ${TARGET_EN}. Select the text and copy it.`;
+const COPY_FAILED_KO = `복사하지 못했습니다: ${TARGET_KO}. 텍스트를 선택해 복사하세요.`;
+const COPIED_EN = `Copied ${TARGET_EN}`;
+const COPIED_KO = `복사됨: ${TARGET_KO}`;
+const COPY_BUTTON_EN = `Copy ${TARGET_EN}`;
+const COPY_BUTTON_KO = `${TARGET_KO} 복사`;
 
 let success: MockInstance;
 let error: MockInstance;
@@ -88,14 +90,29 @@ async function renderAudit() {
   return screen.findByRole("button", { name: COPY_BUTTON_EN });
 }
 
-async function switchToKorean() {
+async function selectKoreanLanguage() {
   await act(async () => {
     fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
   });
   await act(async () => {
     fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
   });
+  await screen.findByRole("combobox", { name: "언어" });
+}
+
+async function switchToKorean() {
+  await selectKoreanLanguage();
   return screen.findByRole("button", { name: COPY_BUTTON_KO });
+}
+
+async function leaveAudit() {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("link", { name: "Overview" }));
+  });
+  await waitFor(() =>
+    expect(window.location.pathname).toBe(`/orgs/${MOCK_IDS.acme}`),
+  );
+  expect(screen.queryByRole("button", { name: COPY_BUTTON_EN })).toBeNull();
 }
 
 async function startCopy(button: HTMLElement) {
@@ -187,5 +204,55 @@ describe("Audit target ID copy feedback language", () => {
     await waitFor(() => expect(success).toHaveBeenCalledTimes(2));
     expect(success.mock.calls).toEqual([[COPIED_KO], [COPIED_KO]]);
     expect(error).not.toHaveBeenCalled();
+  });
+
+  test("shows the confirmation notice in Korean with the target after leaving Audit while a copy is pending", async () => {
+    let resolve: (() => void) | undefined;
+    rs.spyOn(window.navigator.clipboard, "writeText").mockImplementationOnce(
+      // Workaround: the console tsconfig lib is ES2023, which lacks Promise.withResolvers.
+      // Remove this wrapper when the lib target includes ES2024.
+      () =>
+        new Promise<void>((done) => {
+          resolve = done;
+        }),
+    );
+    await startCopy(await renderAudit());
+    await leaveAudit();
+
+    await selectKoreanLanguage();
+    expect(screen.queryByText(COPIED_KO)).toBeNull();
+
+    await act(async () => {
+      resolve!();
+    });
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+    expect(success).toHaveBeenLastCalledWith(COPIED_KO);
+    expect(success).not.toHaveBeenCalledWith(COPIED_EN);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  test("shows the failure notice in Korean with the target after leaving Audit while a copy is pending", async () => {
+    let reject: ((reason: Error) => void) | undefined;
+    rs.spyOn(window.navigator.clipboard, "writeText").mockImplementationOnce(
+      // Workaround: the console tsconfig lib is ES2023, which lacks Promise.withResolvers.
+      // Remove this wrapper when the lib target includes ES2024.
+      () =>
+        new Promise<void>((_resolve, fail) => {
+          reject = fail;
+        }),
+    );
+    await startCopy(await renderAudit());
+    await leaveAudit();
+
+    await selectKoreanLanguage();
+    expect(screen.queryByText(COPY_FAILED_KO)).toBeNull();
+
+    await act(async () => {
+      reject!(new DOMException("Clipboard write denied", "NotAllowedError"));
+    });
+    await waitFor(() => expect(error).toHaveBeenCalledTimes(1));
+    expect(error).toHaveBeenLastCalledWith(COPY_FAILED_KO);
+    expect(error).not.toHaveBeenCalledWith(COPY_FAILED_EN);
+    expect(success).not.toHaveBeenCalled();
   });
 });

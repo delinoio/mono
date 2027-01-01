@@ -30,6 +30,7 @@ import {
   SessionState,
 } from "@delino/sandcrew-protos/v1/common_pb";
 import {
+  GetSessionResponseSchema,
   ListSessionEventsResponseSchema,
   SessionSchema,
   SessionService,
@@ -309,6 +310,110 @@ describe("chat view", () => {
     // the stream does not replay session changes.
     await waitFor(() => expect(gets()).toBeGreaterThan(1));
   });
+
+  test.each([
+    { failure: "an empty reply", deadline: false },
+    { failure: "a deadline error", deadline: true },
+  ])(
+    "keeps the chat and draft with a metadata retry when a refresh fails with $failure",
+    async ({ deadline }) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      let caughtUp = false;
+      let failRefresh = false;
+      let refreshes = 0;
+      let watchAborted = false;
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name === "GetSession" && caughtUp) {
+            refreshes++;
+            if (failRefresh) {
+              if (deadline) {
+                throw new ConnectError(
+                  "deadline exceeded",
+                  Code.DeadlineExceeded,
+                );
+              }
+              const response = await base.unary(method, ...rest);
+              return {
+                ...response,
+                message: create(GetSessionResponseSchema),
+              } as never;
+            }
+          }
+          return base.unary(method, ...rest);
+        },
+        async stream(method, ...rest) {
+          const response = await base.stream(method, ...rest);
+          if (method.name !== "WatchSession") return response;
+          const signal = rest[0];
+          signal?.addEventListener(
+            "abort",
+            () => {
+              watchAborted = true;
+            },
+            { once: true },
+          );
+          return {
+            ...response,
+            message: (async function* () {
+              for await (const message of response.message) {
+                if (
+                  (message as WatchSessionResponse).event.case === "caughtUp"
+                ) {
+                  caughtUp = true;
+                  failRefresh = true;
+                }
+                yield message;
+              }
+            })(),
+          };
+        },
+      };
+      renderConsole(chatPath, { transport });
+      const transcript = await screen.findByRole("region", {
+        name: "Transcript",
+      });
+      const field = screen.getByRole("textbox", { name: "Message" });
+      await waitFor(() => expect(isDisabled(field)).toBe(false));
+      const draft = "Twelve chars";
+      expect(draft).toHaveLength(12);
+      await type(field, draft);
+      await waitFor(() => expect(caughtUp).toBe(true));
+      await waitFor(() => expect(refreshes).toBeGreaterThan(0));
+
+      const notice = await screen.findByText(/The last refresh failed/);
+      expect(notice.closest('[role="alert"]')).not.toBeNull();
+      // The failed refresh keeps the chat, its draft and its live stream.
+      expect(screen.getByRole("region", { name: "Transcript" })).toBe(
+        transcript,
+      );
+      expect(
+        (
+          screen.getByRole("textbox", {
+            name: "Message",
+          }) as HTMLTextAreaElement
+        ).value,
+      ).toBe(draft);
+      expect(watchAborted).toBe(false);
+
+      // The metadata retry reads the session again and clears the notice
+      // while the draft stays.
+      failRefresh = false;
+      await click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(refreshes).toBeGreaterThan(1));
+      await waitFor(() =>
+        expect(screen.queryByText(/The last refresh failed/)).toBeNull(),
+      );
+      expect(
+        (
+          screen.getByRole("textbox", {
+            name: "Message",
+          }) as HTMLTextAreaElement
+        ).value,
+      ).toBe(draft);
+    },
+  );
 
   test("shows a stopped chat stream inside the transcript, before its end", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
@@ -1997,6 +2102,201 @@ describe("chat view", () => {
       );
     },
   );
+
+  test("offers Stop for the next turn while an earlier cancellation reply is delayed", async () => {
+    const base = createMockTransport();
+    const cancelReply = holdResponse();
+    const cancels: string[] = [];
+    const sessionFields = {
+      sessionId: MOCK_IDS.activeSession,
+      organizationId: ACME,
+      ownerUserId: MOCK_USER,
+      label: "Fix the flaky upload test",
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      permissionMode: PermissionMode.ASK,
+    };
+    const initialEvents = [
+      create(TranscriptEventSchema, {
+        sequence: 1n,
+        event: {
+          case: "userMessageChunk",
+          value: {
+            content: { block: { case: "text", value: "First request" } },
+          },
+        },
+      }),
+      create(TranscriptEventSchema, {
+        sequence: 2n,
+        event: {
+          case: "sessionState",
+          value: { state: AgentActivity.WORKING },
+        },
+      }),
+    ];
+    let nextSequence = 3n;
+    let sessionState = SessionState.RUNNING;
+    const live: WatchSessionResponse[] = [];
+    const updates = new EventTarget();
+    const enqueue = (response: WatchSessionResponse) => {
+      live.push(response);
+      updates.dispatchEvent(new Event("frame"));
+    };
+    const publishEvent = (
+      event: NonNullable<
+        MessageInitShape<typeof TranscriptEventSchema>["event"]
+      >,
+    ) =>
+      enqueue(
+        create(WatchSessionResponseSchema, {
+          event: {
+            case: "transcriptEvent",
+            value: create(TranscriptEventSchema, {
+              sequence: nextSequence++,
+              event,
+            }),
+          },
+        }),
+      );
+    const publishSession = (state: SessionState) => {
+      sessionState = state;
+      enqueue(
+        create(WatchSessionResponseSchema, {
+          event: {
+            case: "session",
+            value: create(SessionSchema, { ...sessionFields, state }),
+          },
+        }),
+      );
+    };
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        getSession() {
+          return {
+            session: create(SessionSchema, {
+              ...sessionFields,
+              state: sessionState,
+            }),
+          };
+        },
+        listSessionEvents({ afterSequence }) {
+          return {
+            events: initialEvents.filter(
+              (event) => event.sequence > afterSequence,
+            ),
+          };
+        },
+        async cancelTurn({ clientMessageId }) {
+          cancels.push(clientMessageId);
+          if (cancels.length === 1) await cancelReply.promise;
+          return {};
+        },
+        async *watchSession({ afterSequence }, { signal }) {
+          for (const event of initialEvents) {
+            if (event.sequence > afterSequence) {
+              yield create(WatchSessionResponseSchema, {
+                event: { case: "transcriptEvent", value: event },
+              });
+            }
+          }
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "caughtUp", value: {} },
+          });
+          while (!signal.aborted) {
+            const next = live.shift();
+            if (next !== undefined) {
+              yield next;
+              continue;
+            }
+            await new Promise<void>((resolve) => {
+              const done = () => {
+                updates.removeEventListener("frame", done);
+                signal.removeEventListener("abort", done);
+                resolve();
+              };
+              updates.addEventListener("frame", done);
+              signal.addEventListener("abort", done, { once: true });
+            });
+          }
+        },
+      }),
+    );
+    const fixtureMethods = new Set([
+      "GetSession",
+      "ListSessionEvents",
+      "CancelTurn",
+    ]);
+    const transport: Transport = {
+      unary(method, ...args) {
+        return (fixtureMethods.has(method.name) ? fixture : base).unary(
+          method,
+          ...args,
+        );
+      },
+      stream(method, ...args) {
+        return (method.name === "WatchSession" ? fixture : base).stream(
+          method,
+          ...args,
+        );
+      },
+    };
+
+    renderConsole(chatPath, { transport });
+    const stop = await screen.findByRole("button", { name: "Stop" });
+    await click(stop);
+    await waitFor(() => expect(isDisabled(stop)).toBe(true));
+    expect(cancels).toHaveLength(1);
+
+    await act(async () => {
+      publishEvent({
+        case: "turnEnded",
+        value: { stopReason: StopReason.CANCELLED },
+      });
+      publishEvent({
+        case: "sessionState",
+        value: { state: AgentActivity.IDLE },
+      });
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull(),
+    );
+    await act(async () => publishSession(SessionState.WAITING_FOR_INPUT));
+    await settle();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+
+    await act(async () => {
+      publishEvent({
+        case: "userMessageChunk",
+        value: {
+          content: { block: { case: "text", value: "Next request" } },
+        },
+      });
+      publishEvent({
+        case: "sessionState",
+        value: { state: AgentActivity.WORKING },
+      });
+      publishSession(SessionState.RUNNING);
+    });
+    await screen.findByText("Next request");
+    await settle();
+    const nextStop = await screen.findByRole("button", { name: "Stop" });
+    // The delayed reply of the first turn must not disable the new Stop.
+    await waitFor(() => expect(isDisabled(nextStop)).toBe(false));
+
+    await click(nextStop);
+    await waitFor(() => expect(cancels).toHaveLength(2));
+    await waitFor(() =>
+      expect(isDisabled(screen.getByRole("button", { name: "Stop" }))).toBe(
+        false,
+      ),
+    );
+
+    await act(async () => cancelReply.resolve());
+    await settle();
+    expect(isDisabled(screen.getByRole("button", { name: "Stop" }))).toBe(
+      false,
+    );
+  });
 
   test("sends a message, shows the reply and stops a running turn", async () => {
     // The held turn stays running until Stop, so the Stop button cannot
@@ -4192,6 +4492,66 @@ describe("chat view", () => {
     });
     expect(within(reopened).queryByRole("alert")).toBeNull();
     expect(within(reopened).queryByText(modeError)).toBeNull();
+  });
+
+  test("keeps session option controls disabled after reopening while a change is pending", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const held = holdResponse();
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "SetSessionMode") await held.promise;
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(chatPath, { transport });
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    const mode = within(dialog).getByRole("combobox", { name: "Mode" });
+    const model = within(dialog).getByRole("combobox", { name: "Model" });
+    try {
+      await choose(mode, "Plan");
+      await waitFor(() =>
+        expect(
+          calls.filter((call) => call.method === "SetSessionMode"),
+        ).toHaveLength(1),
+      );
+      expect(isDisabled(mode)).toBe(true);
+      expect(isDisabled(model)).toBe(true);
+      await act(async () => {
+        fireEvent.keyDown(dialog, { key: "Escape" });
+      });
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("dialog", { name: "Mode and model" }),
+        ).toBeNull(),
+      );
+      await click(screen.getByRole("button", { name: "Mode and model" }));
+      const reopened = await screen.findByRole("dialog", {
+        name: "Mode and model",
+      });
+      const reopenedMode = within(reopened).getByRole("combobox", {
+        name: "Mode",
+      });
+      const reopenedModel = within(reopened).getByRole("combobox", {
+        name: "Model",
+      });
+      expect(isDisabled(reopenedMode)).toBe(true);
+      expect(isDisabled(reopenedModel)).toBe(true);
+      await click(reopenedMode);
+      expect(screen.queryByRole("option", { name: "Plan" })).toBeNull();
+      expect(
+        calls.filter((call) => call.method === "SetSessionMode"),
+      ).toHaveLength(1);
+      await act(async () => held.resolve());
+      await settle();
+      await waitFor(() => expect(isDisabled(reopenedMode)).toBe(false));
+      expect(isDisabled(reopenedModel)).toBe(false);
+    } finally {
+      held.resolve();
+    }
   });
 
   test("shows the device-offline banner", async () => {

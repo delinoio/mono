@@ -221,16 +221,28 @@ function timestampToDate(ts: Timestamp): Date {
   return new Date(Number(ts.seconds) * 1000 + Math.trunc(ts.nanos / 1_000_000));
 }
 
-/** Formats a protobuf Timestamp as a date and time in the language. */
+/**
+ * Formats a protobuf Timestamp as a date and time with the browser time zone.
+ *
+ * The short zone name or offset suffixes the time, so repeated local times
+ * during a daylight saving change stay distinguishable.
+ */
 export function formatTime(
   ts: Timestamp | undefined,
   lang = englishText.lang,
 ): string {
   if (ts === undefined) return "—";
-  return timestampToDate(ts).toLocaleString(lang, {
+  const date = timestampToDate(ts);
+  const time = date.toLocaleString(lang, {
     dateStyle: "medium",
     timeStyle: "short",
   });
+  // `dateStyle` and `timeStyle` cannot be combined with `timeZoneName`, so the
+  // zone name or offset comes from a separate formatter.
+  const zone = new Intl.DateTimeFormat(lang, { timeZoneName: "short" })
+    .formatToParts(date)
+    .find((part) => part.type === "timeZoneName")?.value;
+  return zone === undefined ? time : `${time} ${zone}`;
 }
 
 /** Formats a protobuf Timestamp as a date in the language. */
@@ -254,6 +266,24 @@ export function formatIsoDate(value: string | undefined, lang: string): string {
     month: "short",
     day: "numeric",
     year: "numeric",
+  }).format(date);
+}
+
+/**
+ * Formats a date string of the Logto Account API as the local date and short
+ * time. A missing value gives an empty string, and a value that is not a date
+ * is returned unchanged.
+ */
+export function formatIsoDateTime(
+  value: string | undefined,
+  lang: string,
+): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat(lang, {
+    dateStyle: "medium",
+    timeStyle: "short",
   }).format(date);
 }
 
@@ -316,11 +346,16 @@ export function isInvalidInvitationError(error: unknown): boolean {
 /**
  * A short, plain message for an RPC error. It never includes request data
  * or credentials, only the server's message for validation errors. A server
- * message is shown as received, untranslated.
+ * message is shown as received, untranslated. `fallback` replaces the generic
+ * sentence when the error has no more specific message.
  */
-export function errorMessage(error: unknown, text: Text = englishText): string {
+export function errorMessage(
+  error: unknown,
+  text: Text = englishText,
+  fallback?: string,
+): string {
   if (!(error instanceof ConnectError)) {
-    return text.t("errors.generic");
+    return fallback ?? text.t("errors.generic");
   }
   switch (error.code) {
     case Code.Unauthenticated:
@@ -344,6 +379,6 @@ export function errorMessage(error: unknown, text: Text = englishText): string {
     case Code.FailedPrecondition:
       return error.rawMessage || text.t("errors.invalidRequest");
     default:
-      return text.t("errors.generic");
+      return fallback ?? text.t("errors.generic");
   }
 }

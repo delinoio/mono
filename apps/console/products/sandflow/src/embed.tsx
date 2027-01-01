@@ -22,9 +22,10 @@ function Workspace({
   const language = useI18n();
   const host = useHostLanguage(language, lang);
   return (
-    <div className="sandflow-root">
+    <div className="sandflow-root" lang={language.lang}>
       {host.failed && (
         <HostLanguageBanner
+          className="sandflow-host-language"
           message={language.t("failed")}
           retryLabel={language.t("retry")}
           pendingAnnouncement={language.t("loading")}

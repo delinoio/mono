@@ -6,11 +6,16 @@ import {
   createContextValues,
 } from "@connectrpc/connect";
 import { createConnectQueryKey, useTransport } from "@connectrpc/connect-query";
+import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
   CreditService,
   TopUpReplayRejectionSchema,
 } from "@delino/accounts-protos/v1/credit_pb";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  onlineManager,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button, ButtonVariant } from "delino-ui/button";
 import {
   Dialog,
@@ -22,10 +27,24 @@ import {
 } from "delino-ui/dialog";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  billingAccountLabel,
+  sharedNameAccountIds,
+} from "../../account-names.ts";
 import {
   cancelPendingFirstRead,
-  invalidateServices,
+  invalidateBillingAccountService,
   sendAllowedKey,
   SendNotAllowedError,
 } from "../../api.ts";
@@ -44,7 +63,8 @@ import {
   toAmountInput,
   withAmountInputGuidance,
 } from "../../money.ts";
-import { uuidV7 } from "../../uuid.ts";
+import { useAllPages } from "../../paging.ts";
+import { sameBillingAccountId, uuidV7 } from "../../uuid.ts";
 
 // The server's 24-hour window starts when it records the top-up. Start the
 // client window earlier, at the first submission, and never extend it on retry.
@@ -54,6 +74,10 @@ import { uuidV7 } from "../../uuid.ts";
 const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 enum AttemptStatus {
+  /** A first submission waits for the connection before it is sent. */
+  Queued,
+  /** A retry waits for the connection before it is sent. */
+  RetryQueued,
   Pending,
   Unresolved,
   Accepted,
@@ -73,6 +97,10 @@ interface TopUpAttempt {
   status: AttemptStatus;
   /** The service has no top-up to replay, so this attempt cannot be retried. */
   replayUnavailable?: boolean;
+  /** The last failed request error, for the dialog's error notice. */
+  error?: unknown;
+  /** True when the app sends this attempt after reconnecting from offline. */
+  autoSent?: boolean;
 }
 
 /** Milliseconds until the retry window ends; zero or less once it has ended. */
@@ -83,10 +111,27 @@ function replayTimeRemaining(attempt: TopUpAttempt): number {
   );
 }
 
+function queued(attempt: TopUpAttempt): boolean {
+  return (
+    attempt.status === AttemptStatus.Queued ||
+    attempt.status === AttemptStatus.RetryQueued
+  );
+}
+
 function unresolved(attempt: TopUpAttempt): boolean {
   return (
+    queued(attempt) ||
     attempt.status === AttemptStatus.Pending ||
     attempt.status === AttemptStatus.Unresolved
+  );
+}
+
+/** Subscribes to the connection state that React Query uses for requests. */
+function useOnline(): boolean {
+  return useSyncExternalStore(
+    (notify) => onlineManager.subscribe(notify),
+    () => onlineManager.isOnline(),
+    () => true,
   );
 }
 
@@ -133,32 +178,26 @@ function replayNotAvailable(error: unknown): boolean {
   );
 }
 
-/** Retains submitted attempts for this billing overview, across dialog openings. */
-export function TopUpActions({
-  canPay,
-  active,
-  recheckActive,
-  subscriptionLoaded,
-  onAccepted,
-}: {
-  canPay: boolean;
-  active: boolean;
-  /**
-   * Checks the effective billing standing at the time of a new charge and
-   * updates the rendered state when a recorded deadline has passed.
-   */
-  recheckActive: () => boolean;
-  subscriptionLoaded: boolean;
-  /**
-   * Called once for each accepted charge, for a first submission and for a
-   * retry, with the billing account that paid. A rejected or unresolved
-   * attempt never calls it.
-   */
-  onAccepted?: (billingAccountId: string) => void;
-}) {
-  const { t } = useI18n();
+interface TopUpQueue {
+  attempts: TopUpAttempt[];
+  send: (attempt: TopUpAttempt, replay: boolean) => Promise<void>;
+  queue: (attempt: TopUpAttempt, replay: boolean) => void;
+  /** Drops accepted and rejected attempts when the dialog opens. */
+  prune: () => void;
+  /** Claims the acceptance notice of an attempt once per provider lifetime. */
+  claimAccepted: (idempotencyKey: string) => boolean;
+}
+
+const TopUpQueueContext = createContext<TopUpQueue | undefined>(undefined);
+
+/**
+ * Retains submitted top-up attempts for one billing account page and sends
+ * queued attempts after reconnect, also while another billing section is open.
+ */
+export function TopUpQueueProvider({ children }: { children?: ReactNode }) {
   const queryClient = useQueryClient();
   const transport = useTransport();
+  const online = useOnline();
   // connect-query's mutation cannot pass call options, so call the client.
   const topUp = useMutation({
     mutationFn: ({
@@ -183,8 +222,246 @@ export function TopUpActions({
             : undefined,
         },
       ),
+    // The app queues an offline submission itself; React Query must not pause
+    // the mutation and send it later without a visible state transition.
+    networkMode: "always",
   });
   const [attempts, setAttempts] = useState<TopUpAttempt[]>([]);
+  const notifiedAccepted = useRef(new Set<string>());
+  const claimAccepted = useCallback((key: string) => {
+    if (notifiedAccepted.current.has(key)) return false;
+    notifiedAccepted.current.add(key);
+    return true;
+  }, []);
+
+  const send = async (
+    attempt: TopUpAttempt,
+    replay: boolean,
+    autoSent = false,
+  ) => {
+    const key = attempt.request.idempotencyKey;
+    setAttempts((current) =>
+      current.some((item) => item.request.idempotencyKey === key)
+        ? current.map((item) =>
+            item.request.idempotencyKey === key
+              ? {
+                  ...item,
+                  status: AttemptStatus.Pending,
+                  error: undefined,
+                  replayUnavailable: undefined,
+                  autoSent,
+                }
+              : item,
+          )
+        : [
+            ...current,
+            {
+              ...attempt,
+              status: AttemptStatus.Pending,
+              error: undefined,
+              replayUnavailable: undefined,
+              autoSent,
+            },
+          ],
+    );
+    const finish = (
+      status: AttemptStatus,
+      error?: unknown,
+      replayUnavailable?: boolean,
+    ) =>
+      setAttempts((current) =>
+        current.map((item) =>
+          item.request.idempotencyKey === key
+            ? {
+                ...item,
+                status,
+                error: status === AttemptStatus.Accepted ? undefined : error,
+                replayUnavailable,
+              }
+            : item,
+        ),
+      );
+    try {
+      await topUp.mutateAsync({ attempt, replay });
+    } catch (error) {
+      finish(
+        isDefinitiveFailure(error, replay)
+          ? AttemptStatus.Rejected
+          : AttemptStatus.Unresolved,
+        error,
+        replayNotAvailable(error),
+      );
+      throw error;
+    }
+    finish(AttemptStatus.Accepted);
+    // Invalidation reuses an in-flight first balance read, and its response
+    // can predate this payment. Cancel that read for the paying account first
+    // so the invalidation starts a new request. The invalidation refreshes
+    // only the paying account, so another account's active reads, including
+    // an invoice continuation, keep their in-flight requests.
+    const cancellation = cancelPendingFirstRead(queryClient, {
+      queryKey: createConnectQueryKey({
+        schema: CreditService.method.getBalance,
+        transport,
+        input: { billingAccountId: attempt.request.billingAccountId },
+        cardinality: "finite",
+      }),
+      exact: true,
+    });
+    const billingAccountId = attempt.request.billingAccountId;
+    void (cancellation
+      ? cancellation.then(() =>
+          invalidateBillingAccountService(
+            queryClient,
+            CreditService,
+            billingAccountId,
+          ),
+        )
+      : invalidateBillingAccountService(
+          queryClient,
+          CreditService,
+          billingAccountId,
+        ));
+  };
+
+  const queue = (attempt: TopUpAttempt, replay: boolean) => {
+    const key = attempt.request.idempotencyKey;
+    const status = replay ? AttemptStatus.RetryQueued : AttemptStatus.Queued;
+    setAttempts((current) =>
+      current.some((item) => item.request.idempotencyKey === key)
+        ? current.map((item) =>
+            item.request.idempotencyKey === key
+              ? {
+                  ...item,
+                  status,
+                  error: undefined,
+                  autoSent: false,
+                }
+              : item,
+          )
+        : [
+            ...current,
+            {
+              ...attempt,
+              status,
+              error: undefined,
+              autoSent: false,
+            },
+          ],
+    );
+  };
+
+  const sendingQueued = useRef(new Set<string>());
+  useEffect(() => {
+    if (!online) return;
+    const next = attempts.find(queued);
+    if (next === undefined) return;
+    const key = next.request.idempotencyKey;
+    if (sendingQueued.current.has(key)) return;
+    sendingQueued.current.add(key);
+    const replay = next.status === AttemptStatus.RetryQueued;
+    void (async () => {
+      try {
+        if (replay && replayTimeRemaining(next) <= 0) {
+          setAttempts((current) =>
+            current.map((item) =>
+              item.request.idempotencyKey === key
+                ? { ...item, status: AttemptStatus.Unresolved }
+                : item,
+            ),
+          );
+          return;
+        }
+        await send(next, replay, true);
+      } catch {
+        // `send` stores the failed outcome and error on the attempt; the
+        // dialog or the reopened review selection shows them.
+      } finally {
+        sendingQueued.current.delete(key);
+      }
+    })();
+  }, [online, attempts]);
+
+  return (
+    <TopUpQueueContext.Provider
+      value={{
+        attempts,
+        send,
+        queue,
+        prune: () => setAttempts((current) => current.filter(unresolved)),
+        claimAccepted,
+      }}
+    >
+      {children}
+    </TopUpQueueContext.Provider>
+  );
+}
+
+function useTopUpQueue(): TopUpQueue {
+  const value = useContext(TopUpQueueContext);
+  if (value === undefined) {
+    throw new Error("useTopUpQueue needs a top-up queue provider");
+  }
+  return value;
+}
+
+/**
+ * The billing accounts that the app already loaded for the Home preview, the
+ * billing list or the switcher. Reading the cached list lets the top-up
+ * dialog compare names with the loaded accounts without a list read of its
+ * own.
+ */
+function useLoadedBillingAccounts() {
+  return useAllPages(
+    BillingAccountService.method.listBillingAccounts,
+    {},
+    (page) => ({
+      items: page.billingAccounts,
+      nextPageToken: page.nextPageToken,
+    }),
+    (account) => account.billingAccountId,
+    {
+      enabled: false,
+      refetchOnMount: false,
+      refetchOnReconnect: false,
+      refetchOnWindowFocus: false,
+    },
+  ).items;
+}
+
+/** Top-up controls and dialog for the billing overview. */
+export function TopUpActions({
+  canPay,
+  active,
+  recheckActive,
+  subscriptionLoaded,
+  onAccepted,
+}: {
+  canPay: boolean;
+  active: boolean;
+  /**
+   * Checks the effective billing standing at the time of a new charge and
+   * updates the rendered state when a recorded deadline has passed.
+   */
+  recheckActive: () => boolean;
+  subscriptionLoaded: boolean;
+  /**
+   * Called once for each accepted charge, for a first submission and for a
+   * retry, with the billing account that paid. A rejected or unresolved
+   * attempt never calls it.
+   */
+  onAccepted?: (billingAccountId: string) => void;
+}) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const currentI18n = useCurrentI18n(i18n);
+  const {
+    attempts,
+    send,
+    queue: queueAttempt,
+    prune,
+    claimAccepted,
+  } = useTopUpQueue();
   const [dialog, setDialog] = useState<{
     opening: number;
     attemptKey?: string;
@@ -197,62 +474,46 @@ export function TopUpActions({
     // Only a new draft needs active standing; reviewing an unresolved attempt
     // never starts a new charge.
     if (attemptKey === undefined && !recheckActive()) return;
-    setAttempts((current) => current.filter(unresolved));
+    prune();
     setDialog({ opening: ++opening.current, attemptKey });
   };
   const close = () => setDialog(undefined);
 
-  const send = async (attempt: TopUpAttempt, replay: boolean) => {
+  const queue = (attempt: TopUpAttempt, replay: boolean) => {
     const key = attempt.request.idempotencyKey;
-    setAttempts((current) =>
-      replay
-        ? current.map((item) =>
-            item.request.idempotencyKey === key
-              ? {
-                  ...item,
-                  status: AttemptStatus.Pending,
-                }
-              : item,
-          )
-        : [...current, attempt],
+    queueAttempt(attempt, replay);
+    // The open dialog now shows this attempt, so its acceptance can close it.
+    setDialog((current) =>
+      current === undefined ? current : { ...current, attemptKey: key },
     );
-    const finish = (status: AttemptStatus, replayUnavailable?: boolean) =>
-      setAttempts((current) =>
-        current.map((item) =>
-          item.request.idempotencyKey === key
-            ? { ...item, status, replayUnavailable }
-            : item,
-        ),
-      );
-    try {
-      await topUp.mutateAsync({ attempt, replay });
-    } catch (error) {
-      finish(
-        isDefinitiveFailure(error, replay)
-          ? AttemptStatus.Rejected
-          : AttemptStatus.Unresolved,
-        replayNotAvailable(error),
-      );
-      throw error;
-    }
-    finish(AttemptStatus.Accepted);
-    onAccepted?.(attempt.request.billingAccountId);
-    // Invalidation reuses an in-flight first balance read, and its response
-    // can predate this payment. Cancel that read for the paying account first
-    // so the invalidation starts a new request. Other accounts are unaffected.
-    const cancellation = cancelPendingFirstRead(queryClient, {
-      queryKey: createConnectQueryKey({
-        schema: CreditService.method.getBalance,
-        transport,
-        input: { billingAccountId: attempt.request.billingAccountId },
-        cardinality: "finite",
-      }),
-      exact: true,
-    });
-    void (cancellation
-      ? cancellation.then(() => invalidateServices(queryClient, CreditService))
-      : invalidateServices(queryClient, CreditService));
   };
+
+  useEffect(() => {
+    for (const attempt of attempts) {
+      if (attempt.status !== AttemptStatus.Accepted) continue;
+      if (!claimAccepted(attempt.request.idempotencyKey)) continue;
+      onAccepted?.(attempt.request.billingAccountId);
+    }
+  }, [attempts, onAccepted, claimAccepted]);
+
+  useEffect(() => {
+    const key = dialog?.attemptKey;
+    if (key === undefined) return;
+    const accepted = attempts.find(
+      (attempt) =>
+        attempt.request.idempotencyKey === key &&
+        attempt.autoSent === true &&
+        attempt.status === AttemptStatus.Accepted,
+    );
+    if (accepted === undefined) return;
+    setDialog(undefined);
+    const current = currentI18n.current;
+    toast.success(
+      current.t("topUp.accepted", {
+        amount: formatCredits(accepted.request.amountUsdMicros, current),
+      }),
+    );
+  }, [attempts, dialog, currentI18n]);
 
   if (!canPay) return null;
   return (
@@ -284,6 +545,7 @@ export function TopUpActions({
               onShow={show}
               onClose={close}
               onSend={send}
+              onQueue={queue}
             />
           ) : null}
         </DialogContent>
@@ -300,6 +562,7 @@ function TopUpForm({
   onShow,
   onClose,
   onSend,
+  onQueue,
 }: {
   initialAttemptKey?: string;
   attempts: TopUpAttempt[];
@@ -308,11 +571,28 @@ function TopUpForm({
   onShow: (attemptKey?: string) => void;
   onClose: () => void;
   onSend: (attempt: TopUpAttempt, replay: boolean) => Promise<void>;
+  onQueue: (attempt: TopUpAttempt, replay: boolean) => void;
 }) {
   const i18n = useI18n();
   const { lang, t } = i18n;
   const currentI18n = useCurrentI18n(i18n);
-  const { billingAccountId } = useBillingAccount();
+  const online = useOnline();
+  const queueing = useRef(false);
+  useEffect(() => {
+    if (online) queueing.current = false;
+  }, [online]);
+  const { billingAccountId, name } = useBillingAccount();
+  const loadedAccounts = useLoadedBillingAccounts();
+  const accountLabel = billingAccountLabel({ billingAccountId, name });
+  // Compare the current account with the accounts the app already loaded so
+  // that a namesake gets the account ID at the point of payment.
+  const nameShared = sharedNameAccountIds([
+    ...loadedAccounts.filter(
+      (account) =>
+        !sameBillingAccountId(account.billingAccountId, billingAccountId),
+    ),
+    { billingAccountId, name },
+  ]).has(billingAccountId);
   const [amount, setAmount] = useState(toAmountInput(TOP_UP_MIN_USD_MICROS));
   // The rejected input, not the message text, so that the dialog translates the
   // error with the current catalog.
@@ -322,10 +602,11 @@ function TopUpForm({
       ? undefined
       : checkTopUpAmount(invalidAmount, i18n);
   const [attemptKey, setAttemptKey] = useState(initialAttemptKey);
-  const { pending, error, submit } = useDialogSubmission(true);
+  const { pending, error, submit, clearError } = useDialogSubmission(true);
   const attempt = attempts.find(
     (item) => item.request.idempotencyKey === attemptKey,
   );
+  const shownError = error ?? attempt?.error;
   const [expired, setExpired] = useState(
     () => attempt !== undefined && replayTimeRemaining(attempt) <= 0,
   );
@@ -335,6 +616,7 @@ function TopUpForm({
   // body, outside the dialog, so move it to the status of the shown attempt.
   const statusRef = useRef<HTMLParagraphElement>(null);
   const shownAttemptKey = attempt?.request.idempotencyKey;
+  const shownAttemptStatus = attempt?.status;
   useLayoutEffect(() => {
     if (shownAttemptKey === undefined) return;
     const status = statusRef.current;
@@ -348,7 +630,7 @@ function TopUpForm({
       return;
     }
     status.focus({ preventScroll: true });
-  }, [shownAttemptKey, pending]);
+  }, [shownAttemptKey, shownAttemptStatus, pending]);
   // The effect reads the attempt through a ref so that a status change does
   // not restart the timer; only a different attempt does.
   const timedAttempt = useRef(attempt);
@@ -378,10 +660,20 @@ function TopUpForm({
       : attempt.status === AttemptStatus.Unresolved && !retryClosed;
   const showSubmit =
     attempt === undefined ||
-    (waitingForOutcome &&
+    (!queued(attempt) &&
+      waitingForOutcome &&
       (!retryClosed || attempt.status === AttemptStatus.Pending));
-  const send = (next: TopUpAttempt) =>
-    submit(
+  const send = (next: TopUpAttempt) => {
+    if (!online) {
+      // Queue the unsent request so closing the dialog cannot hide it.
+      if (queueing.current) return;
+      queueing.current = true;
+      clearError();
+      setAttemptKey(next.request.idempotencyKey);
+      onQueue(next, replay);
+      return;
+    }
+    return submit(
       async () => {
         setAttemptKey(next.request.idempotencyKey);
         try {
@@ -405,6 +697,7 @@ function TopUpForm({
         );
       },
     );
+  };
 
   const onSubmit = () => {
     if (pending || !canSubmit) return;
@@ -439,6 +732,14 @@ function TopUpForm({
 
   return (
     <>
+      <p className="top-up-account">
+        <span>{t("topUp.account", { name: accountLabel })}</span>
+        {nameShared ? (
+          <span className="muted account-id">
+            {t("billingAccounts.accountId", { id: billingAccountId })}
+          </span>
+        ) : null}
+      </p>
       <DialogDescription>
         {attempt === undefined
           ? withAmountInputGuidance(
@@ -484,34 +785,36 @@ function TopUpForm({
         ) : null}
         {/* The status already explains a retry that was not sent or that the
             service had nothing to replay for. */}
-        {error !== undefined &&
-        !notSent(error) &&
-        !replayNotAvailable(error) ? (
-          <ErrorNotice error={error} />
+        {shownError !== undefined &&
+        !notSent(shownError) &&
+        !replayNotAvailable(shownError) ? (
+          <ErrorNotice error={shownError} />
         ) : null}
-        {attempt !== undefined
-          ? attempts
-              .filter((item) => item !== attempt && unresolved(item))
-              .map(({ request, submittedAt }) => (
-                <Button
-                  key={request.idempotencyKey}
-                  type="button"
-                  variant={ButtonVariant.Secondary}
-                  onClick={() => onShow(request.idempotencyKey)}
-                >
-                  {t("topUp.review", {
-                    amount: formatCredits(request.amountUsdMicros, i18n),
-                    time: new Intl.DateTimeFormat(lang, {
-                      dateStyle: "medium",
-                      timeStyle: "medium",
-                    }).format(submittedAt),
-                    reference: attemptReference(request.idempotencyKey),
-                  })}
-                </Button>
-              ))
-          : null}
+        {attempts
+          .filter((item) => item !== attempt && unresolved(item))
+          .map(({ request, submittedAt }) => (
+            <Button
+              key={request.idempotencyKey}
+              type="button"
+              variant={ButtonVariant.Secondary}
+              onClick={() => onShow(request.idempotencyKey)}
+            >
+              {t("topUp.review", {
+                amount: formatCredits(request.amountUsdMicros, i18n),
+                time: new Intl.DateTimeFormat(lang, {
+                  dateStyle: "medium",
+                  timeStyle: "medium",
+                }).format(submittedAt),
+                reference: attemptReference(request.idempotencyKey),
+              })}
+            </Button>
+          ))}
         <DialogActions>
-          <DialogClose>{t("common.cancel")}</DialogClose>
+          <DialogClose>
+            {attempt !== undefined && queued(attempt)
+              ? t("topUp.close")
+              : t("common.cancel")}
+          </DialogClose>
           {attempt !== undefined && active ? (
             <Button
               type="button"
@@ -543,6 +846,10 @@ function topUpStatus(
 ): string {
   const { t } = i18n;
   switch (attempt.status) {
+    case AttemptStatus.Queued:
+      return t("topUp.queued");
+    case AttemptStatus.RetryQueued:
+      return expired ? t("topUp.expired") : t("topUp.queued");
     case AttemptStatus.Pending:
       return t("topUp.pending");
     case AttemptStatus.Unresolved:

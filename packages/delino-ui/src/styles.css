@@ -1829,10 +1829,13 @@
      stops sizing these parts. */
   .dui-number-input-control {
     box-sizing: border-box;
-    width: 80px;
+    /* Fallback for browsers without field-sizing: fits the 13 characters of
+       the largest signed 32-bit limit with group separators. The @supports
+       rule below sizes the control to its actual formatted value instead. */
+    width: calc(13ch + 8px);
+    min-width: 80px;
     height: auto;
     margin-inline: 0;
-    min-width: 0;
     padding: 0 4px;
     border: 0;
     background: transparent;
@@ -1842,6 +1845,17 @@
     font-variant-numeric: tabular-nums;
     text-align: center;
     outline: none;
+  }
+
+  /* Sizes the control to its formatted value so a large number keeps every
+     digit visible while short values keep the 80px minimum. Remove the
+     fallback width when field-sizing is supported by every browser the package
+     targets. */
+  @supports (field-sizing: content) {
+    .dui-number-input-control {
+      width: auto;
+      field-sizing: content;
+    }
   }
 
   .dui-number-input-button {
@@ -1917,6 +1931,24 @@
     font: inherit;
     font-size: 15px;
     outline: none;
+  }
+
+  .dui-password-input-multiline {
+    align-items: flex-start;
+    padding-block: 4px;
+  }
+
+  .dui-password-input-multiline .dui-password-input-control {
+    height: auto;
+    min-height: 88px;
+    padding-block: 8px;
+    line-height: 1.5;
+    resize: vertical;
+  }
+
+  .dui-password-input-multiline:not([data-visible])
+    .dui-password-input-control {
+    -webkit-text-security: disc;
   }
 
   .dui-password-input-toggle {
@@ -3540,6 +3572,16 @@
      so every cue pairs a fill or a border with the idle state instead of
      relying on one fixed color. */
   @media (forced-colors: active) {
+    /* Button: forced colors replace the accent, neutral and danger fills with
+       Canvas, so a borderless button looks like plain text. Draw an inside
+       CanvasText outline so the control edge stays visible. An outline does
+       not change the width of an auto-sized button, and the focus-visible
+       rule (higher specificity) replaces it with the 2px focus ring. */
+    .dui-button {
+      outline: 1px solid CanvasText;
+      outline-offset: -1px;
+    }
+
     .dui-collapsible-panel[data-open] .dui-button:focus-visible {
       outline-color: ButtonText;
     }

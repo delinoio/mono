@@ -234,11 +234,16 @@ describe("formatting for the selected language", () => {
     );
     expect(formatByteCount(1_536n, "de")).toBe("1,50 KiB");
     const time = { seconds: 0n, nanos: 0 } as Parameters<typeof formatTime>[0];
+    const offset = new Intl.DateTimeFormat("ko", {
+      timeZoneName: "shortOffset",
+    })
+      .formatToParts(new Date(0))
+      .find((part) => part.type === "timeZoneName")?.value;
     expect(formatTime(time, "ko")).toBe(
-      new Date(0).toLocaleString("ko", {
+      `${new Date(0).toLocaleString("ko", {
         dateStyle: "medium",
         timeStyle: "short",
-      }),
+      })} ${offset}`,
     );
   });
 });

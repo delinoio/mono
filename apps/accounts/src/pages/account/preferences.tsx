@@ -19,8 +19,15 @@ import {
 import { Select, SelectOption } from "delino-ui/select";
 import { Switch } from "delino-ui/switch";
 import { toast } from "delino-ui/toast";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { invalidateServices } from "../../api.ts";
+import { useLanguageSelection } from "../../components/language-select.tsx";
 import {
   ErrorNotice,
   Loading,
@@ -53,6 +60,7 @@ export function PreferencesSection() {
   const queryClient = useQueryClient();
   const i18n = useI18n();
   const currentI18n = useCurrentI18n(i18n);
+  const { applySavedLanguage } = useLanguageSelection();
   const { lang, locales, setLanguage, t } = i18n;
 
   const query = useQuery(AccountService.method.getPreferences, {});
@@ -96,11 +104,20 @@ export function PreferencesSection() {
   // another device) with the active document theme and language provider
   // whenever a new server snapshot loads, without clobbering unsaved edits.
   const lastSyncedRef = useRef<string | undefined>(undefined);
+  const initialSnapshotHandledRef = useRef(false);
+  const selectedWhileInitialReadRef = useRef(false);
+  useLayoutEffect(() => {
+    if (i18n.pendingLanguage !== null) {
+      selectedWhileInitialReadRef.current = true;
+    }
+  }, [i18n.pendingLanguage]);
   useEffect(() => {
     if (!saved) return;
     const syncKey = `${saved.language ?? ""}|${saved.appearance}|${saved.updateTime?.seconds ?? ""}:${saved.updateTime?.nanos ?? ""}`;
     if (lastSyncedRef.current === syncKey) return;
     lastSyncedRef.current = syncKey;
+    const initialSnapshot = !initialSnapshotHandledRef.current;
+    initialSnapshotHandledRef.current = true;
 
     if (
       saved.appearance !== undefined &&
@@ -116,15 +133,20 @@ export function PreferencesSection() {
     }
     if (
       draft.language === undefined &&
+      !(initialSnapshot && selectedWhileInitialReadRef.current) &&
       saved.language &&
       saved.language !== currentI18n.current.lang &&
       currentI18n.current.locales.some((item) => item.lang === saved.language)
     ) {
-      void currentI18n.current.setLanguage(saved.language).catch(() => {
-        // Keep the active catalog if the saved language chunk cannot be loaded.
-      });
+      applySavedLanguage(saved.language);
     }
-  }, [saved, draft.appearance, draft.language, currentI18n]);
+  }, [
+    saved,
+    draft.appearance,
+    draft.language,
+    currentI18n,
+    applySavedLanguage,
+  ]);
 
   // Leaving the page discards an unsaved appearance preview.
   const mountedRef = useRef(true);

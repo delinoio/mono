@@ -59,11 +59,13 @@ let token: string | undefined;
 let calls: { url: string; action: string; input: Values; init: RequestInit }[];
 let results: Values;
 let pendingIdentity: Promise<Response> | undefined;
+let pendingWorkspace: Promise<Response> | undefined;
 
 beforeEach(() => {
   token = "access-token";
   calls = [];
   pendingIdentity = undefined;
+  pendingWorkspace = undefined;
   results = { "identity.list": directory, "usage.get": { Requests: 3 } };
   const host: Host = {
     origin: "https://api.example",
@@ -82,6 +84,8 @@ beforeEach(() => {
       init: init!,
     });
     if (action === "identity.list" && pendingIdentity) return pendingIdentity;
+    if (action === "workspace.create" && pendingWorkspace)
+      return pendingWorkspace;
     const result = results[action];
     return result instanceof Response
       ? result
@@ -261,6 +265,70 @@ test.each([
   },
 );
 
+test("an open row workspace form keeps its name and disables creation after a delayed refresh removes its team", async () => {
+  results["identity.list"] = {
+    ...directory,
+    Teams: [
+      { ID: "team-alpha", Name: "Alpha", Organization: "org-1" },
+      { ID: "team-support", Name: "Support", Organization: "org-1" },
+    ],
+    Permissions: {
+      ...directory.Permissions,
+      "team-alpha": ["view", "manage", "manage_roles"],
+      "team-support": ["view", "manage", "manage_roles"],
+    },
+  };
+  open("#!/access/scopes");
+  await screen.findByRole("button", { name: "+ Workspace for Alpha" });
+
+  let release!: (response: Response) => void;
+  // Workaround: the gateway tsconfig lib is ES2023, which lacks Promise.withResolvers.
+  pendingIdentity = new Promise((resolve) => {
+    release = resolve;
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "+ Workspace for Alpha" }),
+  );
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Create workspace" }),
+  );
+  fireEvent.change(dialog.getByLabelText("Name"), {
+    target: { value: "Alpha workspace" },
+  });
+
+  release(
+    Response.json({
+      resultJson: JSON.stringify({
+        ...directory,
+        Teams: [{ ID: "team-support", Name: "Support", Organization: "org-1" }],
+        Permissions: {
+          ...directory.Permissions,
+          "team-support": ["view", "manage", "manage_roles"],
+        },
+      }),
+    }),
+  );
+  const alert = await dialog.findByRole("alert");
+  expect(alert.textContent).toBe(
+    "The selected team is no longer available in the current directory. Close this form and open it again from a listed team.",
+  );
+  expect(dialog.getByLabelText<HTMLInputElement>("Team ID").value).toBe(
+    "team-alpha",
+  );
+  expect(dialog.getByLabelText("Name")).toHaveProperty(
+    "value",
+    "Alpha workspace",
+  );
+  const create = dialog.getByRole<HTMLButtonElement>("button", {
+    name: "Create workspace",
+  });
+  expect(create.disabled).toBe(true);
+  fireEvent.click(create);
+  fireEvent.submit(dialog.getByLabelText("Name").closest("form")!);
+  expect(calls.some((call) => call.action === "workspace.create")).toBe(false);
+});
+
 test.each([
   {
     action: "team.create",
@@ -376,6 +444,81 @@ test.each([
     expect(onReset).not.toHaveBeenCalled();
   },
 );
+
+test("a failed workspace creation keeps keyboard focus inside the Access dialog", async () => {
+  results["identity.list"] = {
+    ...directory,
+    Teams: [
+      { ID: "team-alpha", Name: "Alpha", Organization: "org-1" },
+      { ID: "team-beta", Name: "Beta", Organization: "org-1" },
+    ],
+    Permissions: {
+      ...directory.Permissions,
+      "team-alpha": ["view", "manage", "manage_roles"],
+      "team-beta": ["view", "manage", "manage_roles"],
+    },
+  };
+  let release!: (response: Response) => void;
+  // Workaround: the gateway tsconfig lib is ES2023, which lacks Promise.withResolvers.
+  pendingWorkspace = new Promise((resolve) => {
+    release = resolve;
+  });
+  open("#!/access/scopes");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "+ Workspace for Alpha" }),
+  );
+  const dialogNode = screen.getByRole("dialog", { name: "Create workspace" });
+  const dialog = within(dialogNode);
+  const name = dialog.getByLabelText<HTMLInputElement>("Name");
+  await waitFor(() => expect(document.activeElement).toBe(name));
+  fireEvent.change(name, { target: { value: "Study" } });
+  const create = dialog.getByRole<HTMLButtonElement>("button", {
+    name: "Create workspace",
+  });
+  act(() => create.focus());
+  fireEvent.click(create);
+  await dialog.findByRole("status");
+
+  expect(
+    calls.find((call) => call.action === "workspace.create")?.input,
+  ).toEqual({ Name: "Study", Team: "team-alpha" });
+  expect(create.disabled).toBe(true);
+  expect(dialogNode.contains(document.activeElement)).toBe(true);
+  expect(
+    (document.activeElement as HTMLElement | null)?.matches(":disabled"),
+  ).toBe(false);
+
+  release(
+    Response.json(
+      { code: "unavailable", message: "state_unavailable" },
+      { status: 503, headers: { "X-Request-ID": "workspace-request-1" } },
+    ),
+  );
+  const alert = await dialog.findByRole("alert");
+  expect(alert.textContent).toContain("workspace-request-1");
+  expect(create.disabled).toBe(false);
+  expect(dialogNode.contains(document.activeElement)).toBe(true);
+  expect(document.activeElement).not.toBe(document.body);
+  expect(
+    (document.activeElement as HTMLElement | null)?.matches(":disabled"),
+  ).toBe(false);
+
+  const controls = Array.from(
+    document.querySelectorAll<HTMLElement>(
+      "a[href], button, input, select, textarea, summary, [tabindex]",
+    ),
+  ).filter(
+    (control) =>
+      control.tabIndex >= 0 &&
+      !control.hasAttribute("disabled") &&
+      !control.closest("[hidden], [inert], [aria-hidden='true']"),
+  );
+  const active = document.activeElement;
+  const index = active instanceof HTMLElement ? controls.indexOf(active) : -1;
+  act(() => controls[(index + 1) % controls.length]?.focus());
+  expect(dialogNode.contains(document.activeElement)).toBe(true);
+  expect(document.activeElement).toBe(create);
+});
 
 test("a shared console scopes all management calls to its organization", async () => {
   setHost({ ...getHost()!, organizationId: "studio" });
@@ -1285,7 +1428,7 @@ test.each([
     ];
     open("#!/provider-keys");
     const row = await screen.findByRole("row", { name: /shared/ });
-    fireEvent.click(within(row).getByRole("button", { name: "Rotate" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Rotate shared" }));
     const dialog = within(screen.getByRole("dialog"));
     const provider = dialog.getByLabelText<HTMLInputElement>("Provider name");
     const name = dialog.getByLabelText<HTMLInputElement>("Name");

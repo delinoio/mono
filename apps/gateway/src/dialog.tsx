@@ -165,6 +165,43 @@ function focusInvalidField(form: HTMLFormElement, error: unknown) {
   if (target instanceof HTMLElement) target.focus();
 }
 
+const focusableSelector =
+  "button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex='-1'])";
+
+function usableControls(root: HTMLElement): HTMLElement[] {
+  return Array.from(
+    root.querySelectorAll<HTMLElement>(focusableSelector),
+  ).filter(
+    (control) =>
+      control.tabIndex >= 0 &&
+      control.getAttribute("aria-hidden") !== "true" &&
+      control.closest("[inert], [hidden]") === null,
+  );
+}
+
+/**
+ * The last usable control before `reference` in DOM order, so the next Tab
+ * reaches `reference` again when it is usable.
+ */
+function lastUsableControlBefore(
+  root: HTMLElement,
+  reference: HTMLElement | null,
+): HTMLElement | null {
+  const controls = usableControls(root);
+  if (controls.length === 0) return null;
+  if (reference) {
+    const before = controls.filter(
+      (control) =>
+        control !== reference &&
+        (control.compareDocumentPosition(reference) &
+          Node.DOCUMENT_POSITION_FOLLOWING) !==
+          0,
+    );
+    if (before.length > 0) return before[before.length - 1] ?? null;
+  }
+  return controls[0] ?? null;
+}
+
 function Input({
   field: [key, label, kind = "text", preset, max],
   initial,
@@ -261,6 +298,7 @@ function CredentialForm({
   initial,
   rotation,
   pending,
+  blocked,
   statusFeedback,
   onCancel,
   onSubmitParams,
@@ -268,6 +306,7 @@ function CredentialForm({
   initial?: Record<string, string>;
   rotation?: CredentialRotation;
   pending: boolean;
+  blocked?: boolean;
   statusFeedback: React.ReactNode;
   onCancel: () => void;
   onSubmitParams: (params: Values) => void;
@@ -277,7 +316,7 @@ function CredentialForm({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || blocked) return;
     setLocalError("");
     const form = event.currentTarget;
     try {
@@ -434,7 +473,7 @@ function CredentialForm({
         >
           {t("common.cancel")}
         </button>
-        <button className="primary" disabled={pending}>
+        <button className="primary" disabled={pending || blocked}>
           {t("credentialForm.saveProviderKey")}
         </button>
       </div>
@@ -446,12 +485,14 @@ function RowInspector({
   row,
   page,
   virtualKeys,
+  providerKeys,
   permissions,
   onOpen,
 }: {
   row: Values;
   page: Page;
   virtualKeys?: readonly Values[];
+  providerKeys?: readonly Values[];
   permissions: string[];
   onOpen: (view: DialogView) => void;
 }) {
@@ -460,6 +501,18 @@ function RowInspector({
   const keys = page === "Virtual keys" ? (virtualKeys ?? [row]) : [];
   const byId = virtualKeysById(keys);
   const key = byId.get(String(row.ID ?? ""));
+  // Provider keys have no ID. The provider and the key name identify a row, as
+  // in the Provider keys table.
+  const credential =
+    page === "Provider keys"
+      ? providerKeys?.find(
+          (candidate) =>
+            String(candidate.Provider ?? "") === String(row.Provider ?? "") &&
+            String(candidate.Name ?? "") === String(row.Name ?? ""),
+        )
+      : undefined;
+  const staleCredential =
+    page === "Provider keys" && providerKeys !== undefined && !credential;
   const keyTime = useVirtualKeyClock(keys);
   useLayoutEffect(() => {
     const rootNode = root.current;
@@ -486,7 +539,7 @@ function RowInspector({
     target?.focus();
   });
   const activePrimary = isActivePrimaryKey(key, byId, keyTime);
-  const inspected = key ?? row;
+  const inspected = key ?? credential ?? row;
   const safe = redactValue(inspected);
   const scalars = Object.entries(safe).filter(
     ([, v]) => v === null || typeof v !== "object",
@@ -503,6 +556,11 @@ function RowInspector({
           focusedControl.current = event.target;
       }}
     >
+      {staleCredential && (
+        <p className="notice notice-warning" role="status">
+          {t("providerKeys.staleSnapshot")}
+        </p>
+      )}
       {page === "Virtual keys" && (
         <div className="row">
           {keyActions
@@ -644,9 +702,16 @@ interface Props {
   session: Session;
   directory: Directory;
   directoryFresh: boolean;
+  workspaceUnavailable?: boolean;
   virtualKeys?: readonly Values[];
   // The aliases that exist, when the page lists them.
   aliases?: readonly Values[];
+  // The provider keys that exist, when the page lists them. An open row
+  // inspector resolves its Provider keys row from this list.
+  providerKeys?: readonly Values[];
+  // The catalog models that exist, when the page lists them. Edit opens from
+  // this list, and model.set can also create an absent model.
+  models?: readonly Values[];
   permissions: string[];
   onOpen: (view: DialogView) => void;
   onClose: () => void;
@@ -664,8 +729,11 @@ export function OperationDialog({
   session,
   directory,
   directoryFresh,
+  workspaceUnavailable,
   virtualKeys,
   aliases,
+  providerKeys,
+  models,
   permissions,
   onOpen,
   onClose,
@@ -675,6 +743,9 @@ export function OperationDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const active = useRef<PendingOperation | null>(null);
   const noticeAlert = useRef<HTMLParagraphElement>(null);
+  const pendingStatus = useRef<HTMLParagraphElement>(null);
+  const restoreFocus = useRef<{ control: HTMLElement | null } | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const [notice, setNotice] = useState<string | ManagementError>("");
   const [selectedScopeParent, setSelectedScopeParent] = useState("");
   const [pendingOperation, setPendingOperation] =
@@ -701,6 +772,31 @@ export function OperationDialog({
   const inactivePrimary =
     targetKey !== undefined &&
     !isActivePrimaryKey(targetKey, targetByID, keyTime);
+  // Only **Edit** of a catalog model prefills model.set.
+  const editsModel =
+    "action" in view && view.action === "model.set" && Boolean(view.initial);
+  // Edit stays bound to its catalog model. model.set also creates an absent
+  // model, so a refresh that removes the target must block the submission.
+  const editProvider = editsModel ? String(view.initial?.Provider ?? "") : "";
+  const editModelID = editsModel ? String(view.initial?.ID ?? "") : "";
+  const editTargetMissing =
+    editsModel &&
+    models !== undefined &&
+    !models.some(
+      (row) =>
+        String(row.Provider ?? "") === editProvider &&
+        String(row.ID ?? "") === editModelID,
+    );
+  // Revoke opens from a listed provider key. Keep its fixed name in the
+  // current list so a delayed refresh cannot leave a stale confirmation.
+  const revokeName =
+    "action" in view && view.action === "credential.revoke"
+      ? String(view.initial?.Name ?? "")
+      : "";
+  const revokeTargetMissing =
+    Boolean(revokeName) &&
+    providerKeys !== undefined &&
+    !providerKeys.some((row) => String(row.Name ?? "") === revokeName);
   const scopeParentField =
     "action" in view
       ? view.action === "team.create"
@@ -745,12 +841,59 @@ export function OperationDialog({
     );
   }, [scopeParentChoices]);
 
+  const scopeParentValue =
+    "action" in view && scopeParentLocked && scopeParentField
+      ? String(view.initial?.[scopeParentField] ?? "")
+      : selectedScopeParent;
+  const scopeParentListed = Boolean(
+    scopeParentValue &&
+    (scopeParentField === "Organization"
+      ? directory.Organizations
+      : directory.Teams
+    )?.some(({ ID }) => ID === scopeParentValue),
+  );
+  const scopeParentAllowed = Boolean(
+    scopeParentListed &&
+    directory.Permissions?.[scopeParentValue]?.includes("manage"),
+  );
+  const scopeParentValid = !scopeParentField
+    ? true
+    : scopeParentLocked
+      ? scopeParentAllowed
+      : Boolean(
+          selectedScopeParent &&
+          scopeParentChoices?.some(
+            (choice) => choice.value === selectedScopeParent,
+          ),
+        );
+  const scopeParentNotice =
+    scopeParentField && scopeParentLocked && !scopeParentValid
+      ? t(
+          scopeParentField === "Organization"
+            ? "dialog.organizationUnavailable"
+            : "dialog.teamUnavailable",
+        )
+      : "";
+
   useLayoutEffect(() => {
     const node = dialog.current!;
+    const focused = document.activeElement;
+    // Return keyboard focus to the control that opened the dialog. Native
+    // dialog restoration can miss a control that changed state while the
+    // dialog opened, so keep the reference and restore it here.
+    opener.current =
+      focused instanceof HTMLElement &&
+      focused !== document.body &&
+      !node.contains(focused)
+        ? focused
+        : null;
     node.showModal();
     return () => {
       active.current?.controller.abort();
       node.close();
+      const target = opener.current;
+      opener.current = null;
+      if (target?.isConnected) target.focus({ preventScroll: true });
     };
   }, []);
 
@@ -773,20 +916,53 @@ export function OperationDialog({
     target.scrollIntoView?.({ block: "nearest" });
   }, [aliasDialog, notice, pendingOperation]);
 
-  // Only **Edit** of a catalog model prefills model.set.
-  const editsModel =
-    "action" in view && view.action === "model.set" && Boolean(view.initial);
+  // Disabling the focused submit button during a request drops focus to the
+  // document body in a browser. Keep focus on the pending status instead, then
+  // after a failure return it to the last usable control before the submit
+  // button so the next Tab reaches the submit button again.
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    if (!node?.open) return;
+    const activeElement = document.activeElement;
+    const activeUsable =
+      activeElement instanceof HTMLElement &&
+      activeElement.isConnected &&
+      activeElement !== document.body &&
+      node.contains(activeElement) &&
+      !activeElement.matches(":disabled");
+    if (pending) {
+      if (activeUsable) return;
+      pendingStatus.current?.focus({ preventScroll: true });
+      return;
+    }
+    const restore = restoreFocus.current;
+    if (!restore) return;
+    restoreFocus.current = null;
+    if (activeUsable) return;
+    const target = lastUsableControlBefore(node, restore.control) ?? node;
+    target.focus({ preventScroll: true });
+  }, [pending]);
 
   async function perform(method: Method, params: Values) {
-    if (active.current) return;
+    if (active.current || workspaceUnavailable) return;
     const controller = new AbortController();
     const request = { controller, blocksDismissal: canCommit(method, params) };
     active.current = request;
+    const focused = document.activeElement;
+    restoreFocus.current = {
+      control:
+        focused instanceof HTMLElement &&
+        dialog.current?.contains(focused) &&
+        !focused.matches(":disabled")
+          ? focused
+          : null,
+    };
     setPendingOperation(request);
     setNotice("");
     try {
       const result = await execute(session, method, params, controller.signal);
       if (controller.signal.aborted) return;
+      restoreFocus.current = null;
       if (method === "session.revoke" && params.ID === session.ID)
         return onReset();
       if ("action" in view) view.onSuccess?.(params);
@@ -822,12 +998,23 @@ export function OperationDialog({
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || inactivePrimary || !("action" in view)) return;
+    if (
+      pending ||
+      workspaceUnavailable ||
+      inactivePrimary ||
+      revokeTargetMissing ||
+      editTargetMissing ||
+      !("action" in view)
+    )
+      return;
     const op = operationFor(view.action);
     const formElement = event.currentTarget;
     try {
       const form = new FormData(formElement);
-      if (view.action === "provider.delete") {
+      if (
+        view.action === "provider.delete" ||
+        view.action === "credential.revoke"
+      ) {
         form.set("Name", view.initial?.Name ?? "");
       }
       const params = inputFor(
@@ -835,16 +1022,23 @@ export function OperationDialog({
         form,
         view.action === "model.set" ? view.initial : undefined,
       );
-      if (
-        (view.action === "team.create" || view.action === "workspace.create") &&
-        (!directoryFresh ||
+      if (view.action === "team.create" || view.action === "workspace.create") {
+        const parent = String(params.Organization ?? params.Team ?? "");
+        if (
+          !directoryFresh ||
+          !scopeParentValid ||
           !canAccess(view.action, directory) ||
-          !directory.Permissions?.[
-            String(params.Organization ?? params.Team ?? "")
-          ]?.includes("manage"))
-      ) {
-        setNotice(t("form.accessDeniedAskAWorkspace"));
-        return;
+          !directory.Permissions?.[parent]?.includes("manage") ||
+          !(
+            view.action === "team.create"
+              ? directory.Organizations
+              : directory.Teams
+          )?.some(({ ID }) => ID === parent)
+        ) {
+          if (!scopeParentNotice)
+            setNotice(t("form.accessDeniedAskAWorkspace"));
+          return;
+        }
       }
       void perform(
         op.action ?? view.action,
@@ -879,13 +1073,51 @@ export function OperationDialog({
       </p>
     ) : null;
 
+  const revokeUnavailableNotice = revokeTargetMissing ? (
+    <p className="notice notice-warning" role="alert">
+      {t("dialog.providerKeyUnavailable")}
+    </p>
+  ) : null;
+
+  const modelUnavailableNotice = editTargetMissing ? (
+    <p className="notice notice-warning" role="alert">
+      {t("dialog.modelUnavailable")}
+    </p>
+  ) : null;
+
+  const scopeParentUnavailableNotice = scopeParentNotice ? (
+    <p className="notice notice-warning" role="alert">
+      {scopeParentNotice}
+    </p>
+  ) : null;
+
+  const workspaceUnavailableNotice = workspaceUnavailable ? (
+    <p className="notice notice-warning" role="alert">
+      {t("dialog.workspaceUnavailable")}
+    </p>
+  ) : null;
+
   const statusFeedback = pending ? (
-    <p className="notice notice-info" role="status">
+    <p
+      ref={pendingStatus}
+      className="notice notice-info"
+      role="status"
+      tabIndex={-1}
+    >
       {t("dialog.waitingForAResponse")}
     </p>
-  ) : inactiveNotice || notice ? (
+  ) : inactiveNotice ||
+    scopeParentUnavailableNotice ||
+    revokeUnavailableNotice ||
+    workspaceUnavailableNotice ||
+    modelUnavailableNotice ||
+    notice ? (
     <>
       {inactiveNotice}
+      {scopeParentUnavailableNotice}
+      {revokeUnavailableNotice}
+      {workspaceUnavailableNotice}
+      {modelUnavailableNotice}
       {notice && (
         <p ref={noticeAlert} className="notice" role="alert" tabIndex={-1}>
           {typeof notice === "string" ? notice : notice.message}
@@ -932,6 +1164,7 @@ export function OperationDialog({
             row={view.row}
             page={view.page}
             virtualKeys={virtualKeys}
+            providerKeys={providerKeys}
             permissions={permissions}
             onOpen={onOpen}
           />
@@ -942,6 +1175,7 @@ export function OperationDialog({
               initial={view.initial}
               aliases={aliases}
               pending={pending}
+              blocked={workspaceUnavailable}
               statusFeedback={statusFeedback}
               validationField={
                 notice instanceof ManagementError ? notice.field : undefined
@@ -954,6 +1188,7 @@ export function OperationDialog({
               initial={view.initial}
               rotation={view.credentialRotation}
               pending={pending}
+              blocked={workspaceUnavailable}
               statusFeedback={statusFeedback}
               onCancel={() => dialog.current?.close()}
               onSubmitParams={(params) =>
@@ -965,6 +1200,7 @@ export function OperationDialog({
               session={session}
               initial={view.initial}
               pending={pending}
+              blocked={workspaceUnavailable}
               statusFeedback={statusFeedback}
               onCancel={() => dialog.current?.close()}
               onSubmitParams={(params) =>
@@ -975,6 +1211,7 @@ export function OperationDialog({
             <PoolForm
               initial={view.initial}
               pending={pending}
+              blocked={workspaceUnavailable}
               statusFeedback={statusFeedback}
               onCancel={() => dialog.current?.close()}
               onSubmitParams={(params) => void perform("pool.set", params)}
@@ -990,6 +1227,7 @@ export function OperationDialog({
               session={session}
               initial={view.initial}
               pending={pending}
+              blocked={workspaceUnavailable}
               statusFeedback={statusFeedback}
               onTargetChange={() => setNotice("")}
               onCancel={() => dialog.current?.close()}
@@ -1033,7 +1271,8 @@ export function OperationDialog({
                   }
                   readOnly={
                     (editsModel && modelIdentity.includes(field[0])) ||
-                    (view.action === "provider.delete" &&
+                    ((view.action === "provider.delete" ||
+                      view.action === "credential.revoke") &&
                       field[0] === "Name") ||
                     (field[0] === "KeyID" && Boolean(targetKeyId)) ||
                     view.locked?.includes(field[0])
@@ -1055,7 +1294,14 @@ export function OperationDialog({
                   className={
                     destructiveMethods.has(view.action) ? "danger" : "primary"
                   }
-                  disabled={pending || inactivePrimary}
+                  disabled={
+                    pending ||
+                    workspaceUnavailable ||
+                    inactivePrimary ||
+                    revokeTargetMissing ||
+                    editTargetMissing ||
+                    !scopeParentValid
+                  }
                 >
                   {t(operations[view.action].title)}
                 </button>
@@ -1096,7 +1342,7 @@ export function OperationDialog({
                   id="confirm"
                   type="button"
                   className="primary"
-                  disabled={pending}
+                  disabled={pending || workspaceUnavailable}
                   onClick={() =>
                     perform(confirmation.method, confirmation.params)
                   }

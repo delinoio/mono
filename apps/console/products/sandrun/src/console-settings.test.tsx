@@ -31,6 +31,7 @@ import {
 import { ApiKeyState } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
+import { PAGE_SIZE } from "./api.ts";
 import { loadInitialLanguage } from "./i18n.ts";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
 import {
@@ -957,6 +958,117 @@ describe("api keys active filter pagination", () => {
     expect(
       await screen.findByText(/later-page-active-key · Active/),
     ).toBeTruthy();
+  });
+
+  test("refers to the next page after an Active filter continuation fails", async () => {
+    const mock = createMockTransport();
+    const { apiKeys } = await createClient(ApiKeyService, mock).listApiKeys({
+      organizationId: MOCK_IDS.acme,
+    });
+    const baseKey = apiKeys[0]!;
+    const revokedKeys = Array.from({ length: PAGE_SIZE }, (_, index) => ({
+      ...baseKey,
+      organizationId: MOCK_IDS.northwind,
+      apiKeyId: `0193a000-0000-7000-8000-0000000008${String(index + 10).padStart(2, "0")}`,
+      name: `revoked-key-${index + 1}`,
+      state: ApiKeyState.REVOKED,
+    }));
+    const activeLaterKey = {
+      ...baseKey,
+      organizationId: MOCK_IDS.northwind,
+      apiKeyId: "0193a000-0000-7000-8000-000000000899",
+      name: "later-page-active-key",
+      state: ApiKeyState.ACTIVE,
+    };
+    let failContinuation = true;
+    const pageTokens: string[] = [];
+    const transport: Transport = {
+      ...mock,
+      unary: async (
+        method,
+        signal,
+        timeoutMs,
+        header,
+        input,
+        contextValues,
+      ) => {
+        if (method.name === "ListApiKeys") {
+          const req = input as { pageToken?: string };
+          pageTokens.push(req.pageToken ?? "");
+          if (req.pageToken === "page-2") {
+            if (failContinuation) {
+              failContinuation = false;
+              throw new ConnectError("List continuation failed", Code.Internal);
+            }
+            return {
+              stream: false,
+              service: ApiKeyService,
+              method,
+              header: new Headers(),
+              trailer: new Headers(),
+              message: create(ListApiKeysResponseSchema, {
+                apiKeys: [activeLaterKey],
+                nextPageToken: "",
+              }),
+            } as never;
+          }
+          return {
+            stream: false,
+            service: ApiKeyService,
+            method,
+            header: new Headers(),
+            trailer: new Headers(),
+            message: create(ListApiKeysResponseSchema, {
+              apiKeys: revokedKeys,
+              nextPageToken: "page-2",
+            }),
+          } as never;
+        }
+        return mock.unary(
+          method,
+          signal,
+          timeoutMs,
+          header,
+          input,
+          contextValues,
+        );
+      },
+    };
+
+    renderConsole(`/orgs/${MOCK_IDS.northwind}/api-keys`, { transport });
+    await screen.findByText(/revoked-key-1 · Revoked/);
+
+    const filterGroup = screen.getByRole("radiogroup", {
+      name: "API key state",
+    });
+    await click(within(filterGroup).getByRole("radio", { name: "Active" }));
+
+    expect(
+      screen.getByText("No active keys among those loaded so far"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        "More API keys are available. Use Show more below to load them, or create a new key above.",
+      ),
+    ).toBeTruthy();
+
+    await click(screen.getByRole("button", { name: "Show more" }));
+    expect(
+      await screen.findByRole("button", { name: "Try again" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        "More API keys are available. Load the next page below to see them, or create a new key above.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Show more below/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+    await click(screen.getByRole("button", { name: "Try again" }));
+    expect(
+      await screen.findByText(/later-page-active-key · Active/),
+    ).toBeTruthy();
+    expect(pageTokens).toEqual(["", "page-2", "page-2"]);
   });
 
   test("declares no active keys once all pages are loaded", async () => {

@@ -3,7 +3,9 @@ import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import {
   createLogtoAccountClient,
   LogtoAccountApiError,
+  SessionBrowser,
   SessionDeviceKind,
+  SessionOperatingSystem,
 } from "./logto-account.tsx";
 
 describe("createLogtoAccountClient", () => {
@@ -193,7 +195,10 @@ describe("createLogtoAccountClient", () => {
     expect(result.sessions).toEqual([
       {
         id: "uid-mac",
-        device: "Chrome on macOS",
+        device: {
+          browser: SessionBrowser.Chrome,
+          os: SessionOperatingSystem.MacOS,
+        },
         kind: SessionDeviceKind.Browser,
         location: "Seoul, KR",
         ip: "203.0.113.42",
@@ -202,7 +207,10 @@ describe("createLogtoAccountClient", () => {
       },
       {
         id: "uid-iphone",
-        device: "Safari on iPhone",
+        device: {
+          browser: SessionBrowser.Safari,
+          os: SessionOperatingSystem.IPhone,
+        },
         kind: SessionDeviceKind.Mobile,
         location: "JP",
         ip: "198.51.100.18",
@@ -211,7 +219,7 @@ describe("createLogtoAccountClient", () => {
       },
       {
         id: "uid-fallback",
-        device: "Web browser",
+        device: { browser: SessionBrowser.WebBrowser },
         kind: SessionDeviceKind.Browser,
         location: undefined,
         ip: undefined,
@@ -225,27 +233,10 @@ describe("createLogtoAccountClient", () => {
     `Mozilla/5.0 (${device}; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ${tokens} Mobile/15E148 Safari/604.1`;
   const androidAgent = (tokens: string) =>
     `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) ${tokens} Mobile Safari/537.36`;
+  const desktopAgent = (platform: string, override = "") =>
+    `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36${override ? ` ${override}` : ""}`;
 
-  test.each([
-    ["Chrome on Android", androidAgent("Chrome/131.0.0.0")],
-    ["Chrome on iPhone", iosAgent("iPhone", "CriOS/131.0.0.0")],
-    ["Chrome on iPad", iosAgent("iPad", "CriOS/131.0.0.0")],
-    ["Edge on Android", androidAgent("Chrome/131.0.0.0 EdgA/131.0.0.0")],
-    ["Edge on iPhone", iosAgent("iPhone", "EdgiOS/131.0.0.0 Version/17.0")],
-    [
-      "Firefox on Android",
-      "Mozilla/5.0 (Android 14; Mobile; rv:131.0) Gecko/131.0 Firefox/131.0",
-    ],
-    ["Firefox on iPhone", iosAgent("iPhone", "FxiOS/131.0")],
-    ["Opera on Android", androidAgent("Chrome/120.0.0.0 OPR/85.0.0.0")],
-    ["Opera on iPhone", iosAgent("iPhone", "OPT/4.0.0")],
-    [
-      "Samsung Internet on Android",
-      androidAgent("SamsungBrowser/25.0 Chrome/121.0.0.0"),
-    ],
-    ["Safari on iPad", iosAgent("iPad", "Version/17.5")],
-    ["Mobile browser on Android", "Dalvik/2.1.0 (Linux; U; Android 14)"],
-  ])("getSessions labels a mobile session as %s", async (device, userAgent) => {
+  async function getDecodedSessions(userAgent: string) {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const body = String(input).endsWith("/api/my-account/sessions")
         ? {
@@ -257,17 +248,145 @@ describe("createLogtoAccountClient", () => {
         headers: { "Content-Type": "application/json" },
       });
     });
-
     const client = createLogtoAccountClient(
       "https://auth.delino.test",
       async () => "account-token",
     );
-    const result = await client.getSessions();
+    return (await client.getSessions()).sessions;
+  }
 
-    expect(result.sessions).toEqual([
-      expect.objectContaining({ device, kind: SessionDeviceKind.Mobile }),
-    ]);
-  });
+  test.each([
+    {
+      browser: SessionBrowser.Chrome,
+      os: SessionOperatingSystem.Android,
+      userAgent: androidAgent("Chrome/131.0.0.0"),
+    },
+    {
+      browser: SessionBrowser.Chrome,
+      os: SessionOperatingSystem.IPhone,
+      userAgent: iosAgent("iPhone", "CriOS/131.0.0.0"),
+    },
+    {
+      browser: SessionBrowser.Chrome,
+      os: SessionOperatingSystem.IPad,
+      userAgent: iosAgent("iPad", "CriOS/131.0.0.0"),
+    },
+    {
+      browser: SessionBrowser.Edge,
+      os: SessionOperatingSystem.Android,
+      userAgent: androidAgent("Chrome/131.0.0.0 EdgA/131.0.0.0"),
+    },
+    {
+      browser: SessionBrowser.Edge,
+      os: SessionOperatingSystem.IPhone,
+      userAgent: iosAgent("iPhone", "EdgiOS/131.0.0.0 Version/17.0"),
+    },
+    {
+      browser: SessionBrowser.Firefox,
+      os: SessionOperatingSystem.Android,
+      userAgent:
+        "Mozilla/5.0 (Android 14; Mobile; rv:131.0) Gecko/131.0 Firefox/131.0",
+    },
+    {
+      browser: SessionBrowser.Firefox,
+      os: SessionOperatingSystem.IPhone,
+      userAgent: iosAgent("iPhone", "FxiOS/131.0"),
+    },
+    {
+      browser: SessionBrowser.Opera,
+      os: SessionOperatingSystem.Android,
+      userAgent: androidAgent("Chrome/120.0.0.0 OPR/85.0.0.0"),
+    },
+    {
+      browser: SessionBrowser.Opera,
+      os: SessionOperatingSystem.IPhone,
+      userAgent: iosAgent("iPhone", "OPT/4.0.0"),
+    },
+    {
+      browser: SessionBrowser.OperaMini,
+      os: SessionOperatingSystem.Android,
+      userAgent:
+        "Opera/9.80 (Android 14; Opera Mini/78.0/123.456; U; en) Presto/2.12.423 Version/12.16",
+    },
+    {
+      browser: SessionBrowser.SamsungInternet,
+      os: SessionOperatingSystem.Android,
+      userAgent: androidAgent("SamsungBrowser/25.0 Chrome/121.0.0.0"),
+    },
+    {
+      browser: SessionBrowser.Safari,
+      os: SessionOperatingSystem.IPad,
+      userAgent: iosAgent("iPad", "Version/17.5"),
+    },
+    {
+      browser: SessionBrowser.MobileBrowser,
+      os: SessionOperatingSystem.Android,
+      userAgent: "Dalvik/2.1.0 (Linux; U; Android 14)",
+    },
+  ])(
+    "getSessions classifies a mobile session as $browser on $os",
+    async ({ browser, os, userAgent }) => {
+      const sessions = await getDecodedSessions(userAgent);
+
+      expect(sessions).toEqual([
+        expect.objectContaining({
+          device: { browser, os },
+          kind: SessionDeviceKind.Mobile,
+        }),
+      ]);
+    },
+  );
+
+  test.each(
+    [
+      {
+        name: "Linux",
+        platform: "X11; Linux x86_64",
+        os: SessionOperatingSystem.Linux,
+      },
+      {
+        name: "Windows",
+        platform: "Windows NT 10.0; Win64; x64",
+        os: SessionOperatingSystem.Windows,
+      },
+      {
+        name: "macOS",
+        platform: "Macintosh; Intel Mac OS X 10_15_7",
+        os: SessionOperatingSystem.MacOS,
+      },
+    ].flatMap(({ name, platform, os }) => [
+      {
+        platform: name,
+        browser: SessionBrowser.Chrome,
+        os,
+        userAgent: desktopAgent(platform),
+      },
+      {
+        platform: name,
+        browser: SessionBrowser.Edge,
+        os,
+        userAgent: desktopAgent(platform, "Edg/131.0.0.0"),
+      },
+      {
+        platform: name,
+        browser: SessionBrowser.Opera,
+        os,
+        userAgent: desktopAgent(platform, "OPR/114.0.0.0"),
+      },
+    ]),
+  )(
+    "getSessions classifies a desktop session on $platform as $browser on $os",
+    async ({ browser, os, userAgent }) => {
+      const sessions = await getDecodedSessions(userAgent);
+
+      expect(sessions).toEqual([
+        expect.objectContaining({
+          device: { browser, os },
+          kind: SessionDeviceKind.Browser,
+        }),
+      ]);
+    },
+  );
 
   test("getSessions reads authorized application display names from grant.application.name", async () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -635,4 +754,61 @@ describe("createLogtoAccountClient", () => {
       });
     },
   );
+
+  test("getConnections labels linked accounts with available identity details", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/my-account")) {
+        return new Response(
+          JSON.stringify({
+            identities: {
+              github: { details: { name: "sampleName" } },
+              google: { details: { username: "sampleGoogle" } },
+              custom: { details: { username: "sampleCustom" } },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/my-account/mfa-verifications")) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const client = createLogtoAccountClient(
+      "https://auth.delino.test",
+      async () => "account-token",
+    );
+    const result = await client.getConnections();
+
+    expect(result).toEqual({
+      apiAvailable: true,
+      providers: [
+        {
+          target: "github",
+          name: "GitHub",
+          connected: true,
+          identityLabel: "sampleName",
+        },
+        {
+          target: "google",
+          name: "Google",
+          connected: true,
+          identityLabel: "sampleGoogle",
+        },
+        { target: "apple", name: "Apple", connected: false },
+        {
+          target: "custom",
+          name: "Custom",
+          connected: true,
+          identityLabel: "sampleCustom",
+        },
+      ],
+      otherSignInMethodCount: 0,
+    });
+  });
 });

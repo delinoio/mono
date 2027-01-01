@@ -24,6 +24,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { billingAccountLabel } from "../../account-names.ts";
 import { invalidateServices, refreshBillingAccounts } from "../../api.ts";
 import { useBillingAccount } from "../../components/shell.tsx";
 import {
@@ -49,9 +50,15 @@ import {
   MONTHLY_CAP_INPUT_EXAMPLE_USD_MICROS,
   TOP_UP_MAX_USD_MICROS,
 } from "../../forms.ts";
-import { type UtcMonth, formatCount, utcMonthOf } from "../../format.ts";
+import {
+  errorMessage,
+  type UtcMonth,
+  formatCount,
+  utcMonthOf,
+} from "../../format.ts";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
+  type AlertSettings,
   type AutoTopUpSettings,
   CreditService,
 } from "@delino/accounts-protos/v1/credit_pb";
@@ -69,6 +76,7 @@ import { parseRoute, RouteId, routePath, useRouter } from "../../router.tsx";
 import { sameBillingAccountId } from "../../uuid.ts";
 
 const autoTopUpMutationKey = ["accounts", "updateAutoTopUpSettings"] as const;
+const updateNameMutationKey = ["accounts", "updateBillingAccountName"] as const;
 
 /** The settings tab: name, automatic top-up, alerts and deletion. */
 export function SettingsSection() {
@@ -88,6 +96,7 @@ function SettingsForm({
   title,
   id,
   description,
+  notice,
   editable,
   pending: pendingOutside = false,
   onSubmit,
@@ -96,6 +105,8 @@ function SettingsForm({
   title: string;
   id: string;
   description?: ReactNode;
+  /** A retryable notice above the form, such as a failed refresh. */
+  notice?: ReactNode;
   editable: boolean;
   pending?: boolean;
   onSubmit: () => Promise<unknown>;
@@ -130,6 +141,7 @@ function SettingsForm({
     <section className="section" aria-labelledby={id}>
       <h2 id={id}>{title}</h2>
       {description ? <p className="muted">{description}</p> : null}
+      {notice}
       <form
         ref={formRef}
         className="form"
@@ -157,7 +169,13 @@ function NameSettings() {
   const { billingAccountId, name, role, queryKey, readVersion } =
     useBillingAccount();
   const queryClient = useQueryClient();
-  const update = useMutation(BillingAccountService.method.updateBillingAccount);
+  const mutationKey = [...updateNameMutationKey, billingAccountId];
+  const update = useMutation(
+    BillingAccountService.method.updateBillingAccount,
+    {
+      mutationKey,
+    },
+  );
   const i18n = useI18n();
   const currentI18n = useCurrentI18n(i18n);
   const { t } = i18n;
@@ -168,6 +186,23 @@ function NameSettings() {
   }>();
   const [saving, setSaving] = useState(false);
   const [invalidSubmission, setInvalidSubmission] = useState<string>();
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // The update outlives this section when the user leaves Settings or changes
+  // accounts, so its pending state is held for its billing account outside
+  // component state.
+  const pendingSaves = useMutationState({
+    filters: { mutationKey, exact: true, status: "pending" },
+    select: (mutation) => mutation.state.status,
+  });
+  const savePending =
+    pendingSaves.length > 0 ||
+    queryClient.isMutating({ mutationKey, exact: true }) > 0;
   const editable = can(role, Permission.ManageMembers);
   const awaitingRead =
     savedName !== undefined && readVersion <= savedName.readVersion;
@@ -188,6 +223,7 @@ function NameSettings() {
       title={t("settings.name.title")}
       id="name-title"
       editable={editable}
+      pending={savePending}
       onSubmit={async () => {
         const checked = checkAccountName(value);
         if (!checked.ok) {
@@ -196,8 +232,12 @@ function NameSettings() {
         }
         setInvalidSubmission(undefined);
         setSaving(true);
+        const accountAtSubmit = billingAccountLabel({ billingAccountId, name });
         try {
-          await update.mutateAsync({ billingAccountId, name: checked.value });
+          const saved = await update.mutateAsync({
+            billingAccountId,
+            name: checked.value,
+          });
           // Snapshot the cache after the mutation, before invalidation replaces
           // any in-flight read. A failed read does not advance the count.
           setSavedName({
@@ -212,7 +252,24 @@ function NameSettings() {
           // from before the save cannot show the old name in the switcher or
           // the billing account list.
           await refreshBillingAccounts(queryClient, BillingAccountService);
-          toast.success(currentI18n.current.t("settings.name.saved"));
+          toast.success(
+            currentI18n.current.t("settings.name.saved", {
+              account: billingAccountLabel({
+                billingAccountId,
+                name: saved.billingAccount?.name ?? checked.value,
+              }),
+            }),
+          );
+        } catch (error) {
+          if (!mounted.current) {
+            toast.error(
+              currentI18n.current.t("settings.name.saveFailed", {
+                account: accountAtSubmit,
+              }),
+              { description: errorMessage(error, currentI18n.current) },
+            );
+          }
+          throw error;
         } finally {
           setSaving(false);
         }
@@ -299,19 +356,28 @@ function AutoTopUpSection() {
     </section>
   ) : settings.isLoadingError ? (
     <section className="section" aria-label={t("autoTopUp.title")}>
-      <ErrorNotice error={settings.error} onRetry={() => void refetch()} />
+      <ErrorNotice
+        error={settings.error}
+        title={t("autoTopUp.loadFailed")}
+        retryLabel={t("autoTopUp.retry")}
+        onRetry={() => refetch()}
+      />
     </section>
   ) : (
-    // The notice and the form are siblings in a fragment in every loaded
-    // state, so that a failed refetch does not remount the form and discard
-    // its draft.
-    <>
-      <RefetchNotice
-        error={settings.isRefetchError ? settings.error : undefined}
-        onRetry={() => void refetch()}
-      />
-      <AutoTopUpForm queryKey={queryKey} settings={settings.data.settings} />
-    </>
+    // The notice stays inside the named section, above the form, so a failed
+    // refetch does not remount the form and discard its draft.
+    <AutoTopUpForm
+      queryKey={queryKey}
+      settings={settings.data.settings}
+      notice={
+        <RefetchNotice
+          error={settings.isRefetchError ? settings.error : undefined}
+          title={t("autoTopUp.refreshFailed")}
+          retryLabel={t("autoTopUp.retry")}
+          onRetry={() => refetch()}
+        />
+      }
+    />
   );
 }
 
@@ -349,9 +415,11 @@ interface AutoTopUpFormState {
 function AutoTopUpForm({
   queryKey,
   settings,
+  notice,
 }: {
   queryKey: QueryKey;
   settings: AutoTopUpSettings;
+  notice?: ReactNode;
 }) {
   const { billingAccountId, role } = useBillingAccount();
   const queryClient = useQueryClient();
@@ -434,6 +502,7 @@ function AutoTopUpForm({
       title={t("autoTopUp.title")}
       id="auto-top-up-title"
       description={t("autoTopUp.description")}
+      notice={notice}
       editable={editable}
       pending={savePending}
       onSubmit={async () => {
@@ -566,6 +635,10 @@ function AutoTopUpForm({
   );
 }
 
+interface AlertSettingsData {
+  settings: AlertSettings;
+}
+
 function AlertSection() {
   const { billingAccountId } = useBillingAccount();
   const transport = useTransport();
@@ -577,7 +650,7 @@ function AlertSection() {
   );
   const settings = useTanStackQuery({
     ...alertQuery,
-    queryFn: async (context) => {
+    queryFn: async (context): Promise<AlertSettingsData> => {
       const response = await alertQuery.queryFn(context);
       const responseSettings = response.settings;
       if (responseSettings === undefined) {
@@ -586,7 +659,7 @@ function AlertSection() {
           Code.Internal,
         );
       }
-      return { ...response, settings: responseSettings };
+      return { settings: responseSettings };
     },
     // Observe fetch completion when the threshold and timestamp stay the same.
     notifyOnChangeProps: "all",
@@ -600,24 +673,29 @@ function AlertSection() {
     <section className="section" aria-label={t("alert.title")}>
       <ErrorNotice
         error={settings.error}
-        onRetry={() => void settings.refetch()}
+        title={t("alert.loadFailed")}
+        retryLabel={t("alert.retry")}
+        onRetry={() => settings.refetch()}
       />
     </section>
   ) : (
-    // A fragment in every loaded state; see AutoTopUpSection.
-    <>
-      <RefetchNotice
-        error={settings.isRefetchError ? settings.error : undefined}
-        onRetry={() => void settings.refetch()}
-      />
-      <AlertForm
-        fetchedThreshold={settings.data.settings.lowBalanceThresholdUsdMicros}
-        queryKey={alertQuery.queryKey}
-        readVersion={
-          queryClient.getQueryState(alertQuery.queryKey)?.dataUpdateCount ?? 0
-        }
-      />
-    </>
+    // The notice stays inside the named section, above the form; see
+    // AutoTopUpSection.
+    <AlertForm
+      fetchedThreshold={settings.data.settings.lowBalanceThresholdUsdMicros}
+      queryKey={alertQuery.queryKey}
+      readVersion={
+        queryClient.getQueryState(alertQuery.queryKey)?.dataUpdateCount ?? 0
+      }
+      notice={
+        <RefetchNotice
+          error={settings.isRefetchError ? settings.error : undefined}
+          title={t("alert.refreshFailed")}
+          retryLabel={t("alert.retry")}
+          onRetry={() => settings.refetch()}
+        />
+      }
+    />
   );
 }
 
@@ -625,14 +703,29 @@ function AlertForm({
   fetchedThreshold,
   queryKey,
   readVersion,
+  notice,
 }: {
   fetchedThreshold: bigint;
   queryKey: QueryKey;
   readVersion: number;
+  notice?: ReactNode;
 }) {
   const { billingAccountId, role } = useBillingAccount();
   const queryClient = useQueryClient();
-  const update = useMutation(CreditService.method.updateAlertSettings);
+  const update = useMutation(CreditService.method.updateAlertSettings, {
+    onSuccess: (response) => {
+      const savedSettings = response.settings;
+      if (savedSettings === undefined) return;
+      // The response holds the confirmed threshold. Store it before a failed
+      // follow-up read or a later revisit can keep the threshold from before
+      // the save.
+      queryClient.setQueryData<AlertSettingsData>(queryKey, (previous) =>
+        previous === undefined
+          ? previous
+          : { ...previous, settings: savedSettings },
+      );
+    },
+  });
   const i18n = useI18n();
   const currentI18n = useCurrentI18n(i18n);
   const { t } = i18n;
@@ -664,6 +757,7 @@ function AlertForm({
       title={t("alert.title")}
       id="alert-title"
       description={t("alert.description")}
+      notice={notice}
       editable={editable}
       onSubmit={async () => {
         const checked = checkAlertThreshold(threshold);
@@ -676,7 +770,8 @@ function AlertForm({
           billingAccountId,
           settings: { lowBalanceThresholdUsdMicros: checked.value },
         });
-        // Snapshot the latest successful read before starting confirmation.
+        // Snapshot the cache version after the confirmed save before starting
+        // confirmation.
         setSavedThreshold({
           value: saved.settings?.lowBalanceThresholdUsdMicros ?? checked.value,
           readVersion:

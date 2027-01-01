@@ -660,6 +660,7 @@ export function FormDialog({
   children,
   wide = false,
   submitDisabled = false,
+  errorResetKey,
 }: {
   open: boolean;
   title: string;
@@ -667,6 +668,8 @@ export function FormDialog({
   submitLabel: string;
   /** Disables the submit button, for example while there is nothing to submit. */
   submitDisabled?: boolean;
+  /** Clears a submission error when the form's current request changes. */
+  errorResetKey?: string;
   /** A wider panel for forms with several fields per row. */
   wide?: boolean;
   /** Apply dialog follow-up only while the opening is current. Refresh data either way. */
@@ -676,8 +679,13 @@ export function FormDialog({
 }) {
   const { t } = useI18n();
   const [error, setError] = useState<unknown>();
+  const [shownErrorResetKey, setShownErrorResetKey] = useState(errorResetKey);
   const [pending, setPending] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
+  if (shownErrorResetKey !== errorResetKey) {
+    setShownErrorResetKey(errorResetKey);
+    setError(undefined);
+  }
   if (open !== wasOpen) {
     setWasOpen(open);
     setPending(false);
