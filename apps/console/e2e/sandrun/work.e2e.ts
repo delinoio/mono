@@ -6,6 +6,10 @@ import {
   AUDIT_DELEGATED_FIXTURE,
   AUDIT_SERVICE_CLIENT_ID,
 } from "../../products/sandrun/e2e/audit-delegated-fixture.ts";
+import {
+  AUDIT_LONG_LIST_FIXTURE,
+  auditLongListTargetId,
+} from "../../products/sandrun/e2e/audit-long-list-fixture.ts";
 import { AuditAction } from "@delino/sandrun-protos/v1/audit_pb";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
 import { MOCK_IDS } from "../../products/sandrun/src/mock/mock-api.ts";
@@ -299,10 +303,7 @@ describe("audit", () => {
       });
       return null;
     });
-    const copied = () =>
-      browser.evaluate(
-        () => (window as unknown as { auditCopied: string[] }).auditCopied,
-      );
+    const copied = () => browser.evaluate(() => window.auditCopied ?? []);
     const focused = () =>
       browser.evaluate(
         () => document.activeElement?.getAttribute("aria-label") ?? null,
@@ -383,6 +384,131 @@ describe("audit", () => {
       await app.screenshot(`audit-delegated-service-${layout.name}`);
     });
   }
+
+  const auditCopyLabel = (index: number) =>
+    `Copy Dev session ${auditLongListTargetId(index)}`;
+
+  async function openLongAudit(
+    app: WebFixtures["app"],
+    browser: WebFixtures["browser"],
+    width: number,
+  ) {
+    await app.open("/");
+    await browser.evaluate((key: string) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, AUDIT_LONG_LIST_FIXTURE);
+    await browser.setViewport({ width, height: 780 });
+    await app.open("/orgs/acme/sandrun/audit");
+    await browser.evaluate(() => {
+      const copied: string[] = [];
+      Object.assign(window, { auditCopied: copied });
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        configurable: true,
+        value: async (value: string) => {
+          copied.push(value);
+        },
+      });
+      return null;
+    });
+  }
+
+  function focusedAuditControl(browser: WebFixtures["browser"]) {
+    return browser.evaluate(() => {
+      const active = document.activeElement;
+      if (!(active instanceof HTMLElement)) return null;
+      const rect = active.getBoundingClientRect();
+      const region = active.closest(".table-wrap");
+      const regionRect = region?.getBoundingClientRect() ?? null;
+      return {
+        label: active.getAttribute("aria-label"),
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        regionLeft: regionRect?.left ?? null,
+        regionRight: regionRect?.right ?? null,
+      };
+    });
+  }
+
+  async function expectFocusedAuditControl(
+    browser: WebFixtures["browser"],
+    label: string,
+  ) {
+    await expect
+      .poll(async () => (await focusedAuditControl(browser))?.label ?? null)
+      .toBe(label);
+    const bounds = await focusedAuditControl(browser);
+    expect(bounds).not.toBeNull();
+    expect(bounds!.top).toBeGreaterThanOrEqual(0);
+    expect(bounds!.bottom).toBeLessThanOrEqual(bounds!.viewportHeight);
+    expect(bounds!.left).toBeGreaterThanOrEqual(0);
+    expect(bounds!.right).toBeLessThanOrEqual(bounds!.viewportWidth);
+    if (bounds!.regionLeft !== null && bounds!.regionRight !== null) {
+      expect(bounds!.left).toBeGreaterThanOrEqual(bounds!.regionLeft - 1);
+      expect(bounds!.right).toBeLessThanOrEqual(bounds!.regionRight + 1);
+    }
+  }
+
+  test("keeps the focused audit control across the card breakpoint", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    for (const [fromWidth, toWidth] of [
+      [761, 760],
+      [760, 761],
+    ] as const) {
+      await openLongAudit(app, browser, fromWidth);
+      const label34 = auditCopyLabel(33);
+      const copy34 = screen.getByRole("button", label34);
+      await copy34.focus();
+      await expect(copy34).toBeFocused();
+      await expectFocusedAuditControl(browser, label34);
+
+      await browser.setViewport({ width: toWidth, height: 780 });
+      if (toWidth <= 760) {
+        await expect(screen.getByRole("table", "Audit events")).toHaveCount(0);
+      } else {
+        await expect(screen.getByRole("list", "Audit events")).toHaveCount(0);
+      }
+      await expectFocusedAuditControl(browser, label34);
+
+      await browser.keyboard.press("Enter");
+      await expect
+        .poll(() => browser.evaluate(() => window.auditCopied ?? []))
+        .toEqual([auditLongListTargetId(33)]);
+      await browser.keyboard.press("Tab");
+      await expectFocusedAuditControl(browser, auditCopyLabel(34));
+    }
+  });
+
+  test("keeps the focused audit control when resizing within one layout", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    for (const [fromWidth, toWidth] of [
+      [761, 770],
+      [760, 755],
+    ] as const) {
+      await openLongAudit(app, browser, fromWidth);
+      const label34 = auditCopyLabel(33);
+      const copy34 = screen.getByRole("button", label34);
+      await copy34.focus();
+      await expect(copy34).toBeFocused();
+
+      await browser.setViewport({ width: toWidth, height: 780 });
+      await expectFocusedAuditControl(browser, label34);
+      await browser.keyboard.press("Enter");
+      await expect
+        .poll(() => browser.evaluate(() => window.auditCopied ?? []))
+        .toEqual([auditLongListTargetId(33)]);
+    }
+  });
 });
 
 describe("keyboard scrolling in tables", () => {

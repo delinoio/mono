@@ -574,7 +574,7 @@ describe.each(FLOWS)("$name confirmation redirect", (flow) => {
     expect(window.history.length).toBe(entries);
   });
 
-  test("a request that succeeds while a newer confirmation is open does not move the user or close it", async () => {
+  test("a request that succeeds while a newer confirmation is open does not move the user and hides removed device actions", async () => {
     let holdDeviceRefresh = false;
     const held = await start(() => holdDeviceRefresh);
     const first = await open();
@@ -582,9 +582,9 @@ describe.each(FLOWS)("$name confirmation redirect", (flow) => {
     await escape(first);
     const path = window.location.pathname;
     const entries = window.history.length;
-    const second = await open();
-    // Hold the device readback so the device stays eligible during this
-    // assertion. A readback that shows it was removed closes the dialog.
+    await open();
+    // Hold the device readback: the confirmed removal alone closes the newer
+    // confirmation and hides the management actions.
     holdDeviceRefresh = true;
     try {
       await release(held);
@@ -592,14 +592,11 @@ describe.each(FLOWS)("$name confirmation redirect", (flow) => {
       expect(window.history.length).toBe(entries);
       if (flow.pageSurvives) {
         await waitFor(() => expect(held.calls.GetDevice).toHaveLength(1));
-        expect(screen.getByRole("alertdialog")).toBe(second);
-        expect(
-          (
-            within(second).getByRole("button", {
-              name: flow.confirm,
-            }) as HTMLButtonElement
-          ).disabled,
-        ).toBe(false);
+        await waitFor(() =>
+          expect(screen.queryByRole("alertdialog")).toBeNull(),
+        );
+        expect(screen.getByText("Removed")).toBeTruthy();
+        expect(screen.queryByRole("button", { name: flow.opener })).toBeNull();
       }
     } finally {
       await act(async () => {
