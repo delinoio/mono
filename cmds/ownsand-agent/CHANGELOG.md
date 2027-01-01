@@ -1,5 +1,38 @@
 # ownsand-agent
 
+## 0.5.7
+
+### Patch Changes
+
+- a9ee783: Report an unconfirmed Hyper-V build VM stop together with the original Windows image build failure. A confirmed stop keeps only the original error.
+- a595a6a: Keep a versioned Windows launcher payload that is neither the selected nor the previous executable until it is at least 10 minutes old, so a launcher start that overlaps setup repair does not delete the new payload before setup writes the selection record.
+- 2dddd69: Report macOS guest support from the process test runtime on Apple silicon Macs. A test stack that allows the nonisolating test runtime can then place a macOS guest on such a host instead of rejecting it as unsupported.
+- 1bc50ae: Fail unfinished snapshot exports after seven days and clean up their uploaded parts. Bind upload URL requests to the attempt ID so a retry can use the same agent channel without interrupting other exports.
+- 0e0e7d4: Keep the root file system frozen through Firecracker OUTBOUND pauses and disk-only captures. Reject captures without a confirmed durable pause. Publish the compatible Linux image before releasing this agent. On existing devices, follow the [image rollout and replacement procedure](https://github.com/delinoio/mono/blob/main/docs/cmds-ownsand-linux-image.md#image-rollout-for-firecracker-disk-snapshots) before updating the agent.
+
+  Classify the guest disk control RPCs as non-billable.
+
+- 533b3fb: Restore the Windows image build staging disk ACL when HCS rejects the build VM creation, so a rejected attempt with a duplicate compute-system ID leaves no new Hyper-V worker access entry.
+- bc84a33: Read local release manifest files with the 1 MiB limit before decoding them in the release manifest tool.
+- 9f54862: Return the context error from the Hyper-V capability probe when it is canceled while the Host Compute Service operation handle is prepared, without submitting the enumeration, and release the allocated handle once.
+- 1d08e88: Close Hyper-V create admission before the agent waits for the network policy filter worker to exit, so a create admitted during shutdown fails before VM setup.
+- d9ebe61: Boot the snapshot disk cold when the restored Virtualization.framework VM of a Linux or macOS guest reaches a terminal state during the restore clock update, instead of reporting a memory-state restore for the exited VM.
+- 5861005: Scope the opt-in Hyper-V integration fixtures to a unique HCS owner and state directory per invocation so their startup reconciliation and cleanup leave the compute systems of the device agent and of other fixtures untouched.
+- 7097891: Copy the Linux base image behind a root file system symbolic link into the sandbox so disk growth never changes the reusable image.
+- cc58388: Keep the staging directory of a Windows base-image build when the build context has already ended, so the diagnostics of an earlier failed build stay for inspection.
+- 361a512: Report a Windows recovery launcher startup failure with the failed operation in the Application Event Log when `agent.log` cannot be opened, and keep the structured record in a writable service log.
+- 2cda776: Report success to the Windows service manager when a stop or shutdown request is pending as the agent exits, so the failure actions do not restart a stopped service.
+- 21ae1b7: Remove temporary files that an interrupted Windows setup write left for the service executable, the saved package state directory and the notice files during uninstall.
+- 45888a9: Report the supervisor's wait result for its helper child so tests assert cleanup from the original child's exit status instead of probing a possibly reused process ID.
+- 0877d83: Protect the Windows agent's instance lock and retry desktop pipe creation while the service stays running.
+- bdb472d: Report the Windows recovery service as running only after the launcher starts the job-bound agent process. If payload creation or launch fails, the service stays in start-pending until it ends with the service-specific failure.
+- c05971e: Keep sandbox operations responsive while the agent saves exec records. A command starts only after the agent saves its record.
+- 6c332cc: Keep paused sandboxes when the agent cannot read their saved memory state. Resume returns `unavailable` if this read fails before the runtime uses the state, so callers can retry. The agent also retries a restore that undoes an unrecorded pause if it cannot read the saved state. Hyper-V also keeps a paused sandbox when a file lock blocks removal of the saved state completion marker before guest start.
+- 0594a4e: Remove stale Windows setup scratch directories before setup creates a new scratch directory, and finish confirmed removal with a message when a leftover scratch directory cannot be deleted.
+- af68e76: Restrict the Windows guest helper's Hyper-V socket to connections from the VM host.
+
+  An agent update leaves the guest helper in existing base images, sandboxes, and snapshots in place. Rebuild the Windows base image with the updated helper using `ownsand-agent image build --os windows --guest-binary <helper-path> --iso <iso-path>`. Create replacement sandboxes from the rebuilt image and take new snapshots of those sandboxes.
+
 ## 0.5.6
 
 ### Patch Changes

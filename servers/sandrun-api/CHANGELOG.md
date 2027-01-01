@@ -1,5 +1,17 @@
 # @servers/sandrun-api
 
+## 0.7.4
+
+### Patch Changes
+
+- 40a5f81: Keep a newly saved runner profile template when a reopened editor changes the guest OS. Ask the administrator to select a source before replacing the template.
+- 9ebe616: Retire a busy GitHub runner and start sandbox cleanup when OwnSand confirms its reserved start exec is unavailable, while a job that already started keeps its request outcome.
+- 5ce4e1d: Retry shared-directory membership cleanup when a dev session starts during the request, and return unavailable when the retries run out.
+- fb6613d: Write the revoked personal API key audit events in one statement during membership cleanup and organization deletion, so the cleanup duration does not grow with the number of keys.
+- 7299ac7: Remove a sent warm runner from open queue watches when a delegated session binds it and keeps its delegated request and session out of the watch events.
+- f1b7a21: Log the step, error, organization ID and membership ID of a failed shared-directory sync.
+- 582cc6c: List `RESUME_QUEUED` requests by their resume time in `ListRequests`, so visible queue order matches dispatcher order.
+
 ## 0.7.3
 
 ### Patch Changes

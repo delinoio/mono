@@ -1,5 +1,13 @@
 # @servers/accounts-api
 
+## 0.5.1
+
+### Patch Changes
+
+- c9fc1c7: Log `product_access_denied` with the calling machine client ID and product when `ProductAccessService` denies a client or delegation, and log `product_activation_recorded` once when `RecordProductActivation` inserts a first activation.
+- cf14824: Run stale top-up timeouts after the other billing tasks so an account lock wait cannot delay grant expiry or organization suspension.
+- 1a18fe4: Log the billing account, Paddle subscription, and checkout transaction IDs when an earlier subscription's cancellation is ignored while a newer checkout is pending.
+
 ## 0.5.0
 
 ### Minor Changes

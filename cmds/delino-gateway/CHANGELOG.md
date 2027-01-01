@@ -1,5 +1,98 @@
 # delino-gateway
 
+## 0.11.2
+
+### Patch Changes
+
+- f5c3918: Keep the workspace picker unselected while it refreshes after the selected workspace is no longer available.
+- ec09ca3: Return focus to the navigation trigger when the mobile navigation drawer closes after selecting the already active Gateway page.
+- 5cd7868: Scroll the keyboard-focused Gateway console tab into view within its tab list on compact screens.
+- 0dac09d: Offer the customer target in the Gateway policy lookup and replacement forms so operators can inspect and replace an individual customer policy.
+- 73407b3: Show the gateway explanation and field for a provider name conflict in Gateway Cloud.
+- 318f976: Keep keyboard focus inside the open Gateway Cloud key inspector when a focused version action disappears as its deadline passes.
+- 5b06482: Name the version ID of each version revocation action in the virtual key inspector.
+- fafb76d: Move keyboard focus to the **Route to** control of the new route when adding an alias fallback route, so focus stays visible and the new route stays in tab order before Cancel.
+- 5773d2e: Reveal alias validation errors next to the failing control or alert when a keyboard submission is rejected.
+- 7e94667: Block the Gateway Cloud alias editor from saving its earlier snapshot after a refresh changes or removes the edited alias.
+- 8a8094d: Identify each Playground result card by its requested alias alongside the resolved model, so two aliases that resolve to the same model remain distinguishable.
+- 480171f: Show the Shadow comparison report as a side-by-side table with the request count, error rate, latency, tokens, unsettled count and formatted cost of both groups, and keep the raw reply under **Raw JSON**. Mark a cost as partial when the group has unsettled requests.
+- b7aad18: Show the chosen provider with the model in the Gateway console **Route** column so requests with the same alias and model remain distinguishable.
+- 38c42f0: Match the aliases search against the displayed strategy badge, including the default Priority failover label for an alias without a strategy.
+- d92f28a: Keep the custom retirement window within 0 to 3650 days and explain an invalid value before sending `model.retirements`.
+- 0437de6: Name each Sync status row sync action after its provider in the accessible name.
+- cefe532: Clear the previous Gateway Cloud copy result when another endpoint copy starts, so stale success feedback does not remain while the new write is pending.
+- d590175: Localize the model alias comment on the Overview endpoint card in the selected console language.
+- 9f6d888: Keep workspace picker labels distinct when a workspace or team name matches a label with an appended workspace ID.
+- e6d034d: Scroll a dialog with its long title on short screens so its action buttons and focus indicator stay visible.
+- f33386e: Add the team ID to Access workspace labels when two teams in one organization share a name.
+- 87ba57e: Disable an open workspace or team creation form and warn when a directory refresh removes its team or organization, or removes `manage` access, while keeping the typed name.
+- be680b8: Keep keyboard focus inside an operation dialog while its submission is pending and restore focus after a failure.
+- bbd492d: Show a provider whose name matches the All providers label as `Provider: <name>` in the Provider keys filter, so the collapsed filter distinguishes it from the choice that shows every provider.
+- e4c1f33: Format the Provider keys cooldown and failed counts with the selected console language's number format.
+- ec43b3b: Name the provider key in each Rotate and Revoke row action accessible name.
+- 3854efe: Keep the keyboard-focused Provider keys action visible when the table's scroll viewport narrows.
+- 70fec34: Refresh an open Provider keys inspector with the current row after the page data reloads, and mark the shown details as an earlier snapshot when the refreshed list no longer contains the key.
+- a3fde49: Disable an open provider key revoke form and warn when a list refresh removes its key.
+- 675b8ad: Refresh the untouched Aliases simulator sample input when the Console language changes.
+- e0dcf6a: Format numbers and dates in the record inspector with the selected console language while keeping identifiers and raw JSON values exact.
+- 84b1f33: Accept the subscription fee in the decimal separator displayed by the selected Gateway console language and send it as a decimal USD string.
+- c47e512: Name the alias in each alias card action and article accessible name.
+- 7b60f28: Keep the active Gateway filter pill and segmented control visible in forced-colors mode.
+- 8f522ce: Keep focus on the preset search button and announce searching and no-match results in a status region on Providers.
+- 71a7eec: Apply the pool member order from `pool.list` on Gateway Accounts without waiting for the service catalog, and show **Listed order** only after the order is known.
+- 211cd3f: Advance the Accounts next reset when a displayed deadline passes and mark expired usage windows stale until a refresh.
+- e5f7ede: Clear the Accounts missing-pool notice when a refresh lists the owned pool again.
+- 15c12fb: Focus and bring the Accounts Edit pool failure notice into view when the pool read fails or the pool is missing, so the reason no editor opened is visible from a pool far down the page.
+- edb5c16: Keep keyboard focus on the Edit pool button while the pool loads, and return focus to that button when the editor closes.
+- cf89df5: Stop an open workspace page dialog from submitting a request after a directory refresh removes the selected workspace, and show a warning until the person selects a workspace again.
+- 0a7d0e1: Disable an open model Edit form and warn when a Models Catalog refresh reports that its model is missing, so the submission cannot add a model.
+- 4a51a9e: Clear a decision error when a successful price review refresh no longer lists the proposal that caused it.
+- 30d5543: Clean up keychain entries from failed or late login writes. Retry cleanup of failed writes and replaced entries on the next save or logout. Warn if logout could not complete the cleanup.
+- f46d92b: Include the shared directory helper in the gateway release source archive so release builds include the credential store directory creation fix.
+- 79aebc2: Distinguish unpriced usage from confirmed free usage in the Usage spend breakdown. Mark a group with only `unknown` basis requests as **Unpriced**, mark a group that mixes unpriced and priced requests as partial, and mark **Total spend** partial with an unpriced request count.
+- 95250fb: Show ephemeral virtual key rows with the effective grants intersected with their parent key.
+- 13328c2: Show the hosted organization name with its identifier once in the Access organization list.
+- 353684a: Name each Access workspace creation action on a team row after its team in its accessible name.
+- 6d9d877: Exclude usage windows with an unknown remaining allowance from the Accounts Next reset card, so an unknown balance is not treated as a verified unused window.
+- e0fde02: Read and measure inference request bodies outside the installation write lock so a large body does not delay other workspaces' state updates.
+- adce78b: Meet 3:1 control border contrast for the workspace picker, language select, search field and toolbar select in the light Gateway console, keeping their dark-scheme borders unchanged.
+- 46b2d2c: Start the Custom window dialog on Models with the selected retirement window and provider filter, so its defaults keep that scope.
+- 68981c9: Treat inline WAV audio with a zero-length data chunk as having an unknown duration.
+- fb4b682: Preserve stored 64-bit policy limits exactly when the Gateway Cloud console replaces an unrelated policy field.
+- 53eb3e4: Expire upcoming model retirements in the list, tab badge and catalog warning when the retirement passes while the page stays open.
+- b2f9423: Keep a policy list entry that contains a comma intact by opening Advanced JSON instead of a Guided comma-separated input that would split it.
+- 5432b25: Show the caps of an active primary parent key as inherited limits on ephemeral virtual key rows in the Gateway console, instead of `Workspace defaults` when the parent sets a cap.
+- eafdb0c: Inspect requests outside the installation write lock so other requests and management changes can proceed during inspection. Apply the current guard policies before dispatch.
+- cf3e52c: Reject a usage summary whose five-minute cache lifetime count is invalid instead of treating its cache writes as five-minute writes.
+- f78d08d: Disable an open virtual key action form and explain the new key status when its primary key becomes inactive, so Rotate and Change key limits send no request for an expired or revoked key.
+- b243cce: Include the calendar year in long-range virtual key expiration dates so deadlines in different years remain distinguishable.
+- 952c9c9: Check public status labels of a configuration in linear time so `monitor.configure` does not scan every stored label for each publication.
+- c77c3b4: Show price review confirmations and errors in the selected console language, including when a refresh or model comparison leaves them visible.
+- bff3ff5: Count routing limits from the returned policy layers in the Overview setup readiness, so the Policies step matches the limits that Policies displays.
+- 43d2774: Preserve the failure reason and request ID of each failed Overview setup check in the setup warning while keeping the other results visible.
+- 73501b3: Keep the Overview setup checks available and mark the Requests step unknown when the workspace usage totals fail to load.
+- 349ea68: Keep the provider deletion dialog bound to the provider selected on the Providers page.
+- 20a04d8: Count each policy layer that contributes to the effective policy, including the direct policy, in the Policies Inheritance breakdown and Raw JSON summary.
+- 4dc95ae: Wrap the translated Policies workspace scope labels within narrow viewports.
+- 607fc1d: Keep the request ID in the verification error of a failed Gateway console management request when its response has no JSON body.
+- 200de2f: Prefill the Advanced Usage query with the displayed breakdown grouping, and prefill the Usage records Filter dialog with the displayed Usage report's date range and provider, so adding another filter does not widen the report.
+- 616a5e0: Name each provider preset setup action after the provider it configures in its accessible name.
+- af10523: Reload the visible provider preset catalog on each visit and when Refresh reloads Providers, with the query shown in the search field, so it shows current results and clears a failed search after recovery.
+- 38258d9: Show a successful Realtime upgrade attempt in the Gateway request trace with success styling.
+- 4eb49a9: Reject Usage filter times that do not exist in the browser time zone, such as a time skipped by a forward clock change, and show a localized error instead of sending a shifted bound.
+- 33f28f1: The approval preview of the MCP `remove_account` tool now separates the aliases that the removal deletes from those that only lose the account, and names a default or shadow alias that it clears.
+- cd851b8: Skip installation state writes for streamed response events that only need authorization and resource checks.
+- 7229a34: Show **Unsettled** in the Gateway request trace until the charge is settled. Keep the zero amount visible for settled requests with no charge.
+- a4d06d0: Show the field explanation and request IDs of both Usage read failures when both reads fail, in an order that does not depend on which reply arrives first.
+- 6689f7b: Apply response guard rules to assembled Gemini stream text in both JSON arrays and server-sent events. Keep the original response format when masking and return unchanged bytes when no rule matches.
+
+  Remove token log probabilities, grounding metadata, and citations for candidates whose text is masked.
+
+- 7bcb02a: Show the Requests total, estimated or unsettled request count, and Usage records tab count in the console's selected number format.
+- 04f2186: Serialize client setup commits and undo so a failed setup cannot remove the key, undo record or backup from a concurrent setup.
+- d0fba4e: Meter Gemini `:streamGenerateContent` responses that arrive as one JSON array from their final cumulative usage summary, keep the reservation of a priced Gemini stream without readable usage until `usage.reconcile`, and refuse Gemini `alt` and `$alt` values other than `json`, `json;enum-encoding=int` and `sse`.
+- 46cdd46: Keep requests bound to an agent run active through brief state read failures. Cancel on a confirmed denial or when a failed read reaches the five-second verification deadline.
+
 ## 0.11.1
 
 ### Patch Changes

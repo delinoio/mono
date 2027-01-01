@@ -1,5 +1,74 @@
 # @apps/gateway
 
+## 0.6.6
+
+### Patch Changes
+
+- f5c3918: Keep the workspace picker unselected while it refreshes after the selected workspace is no longer available.
+- ec09ca3: Return focus to the navigation trigger when the mobile navigation drawer closes after selecting the already active Gateway page.
+- 73407b3: Show the gateway explanation and field for a provider name conflict in Gateway Cloud.
+- 318f976: Keep keyboard focus inside the open Gateway Cloud key inspector when a focused version action disappears as its deadline passes.
+- fafb76d: Move keyboard focus to the **Route to** control of the new route when adding an alias fallback route, so focus stays visible and the new route stays in tab order before Cancel.
+- 5773d2e: Reveal alias validation errors next to the failing control or alert when a keyboard submission is rejected.
+- 7e94667: Block the Gateway Cloud alias editor from saving its earlier snapshot after a refresh changes or removes the edited alias.
+- 8a8094d: Identify each Playground result card by its requested alias alongside the resolved model, so two aliases that resolve to the same model remain distinguishable.
+- 480171f: Show the Shadow comparison report as a side-by-side table with the request count, error rate, latency, tokens, unsettled count and formatted cost of both groups, and keep the raw reply under **Raw JSON**. Mark a cost as partial when the group has unsettled requests.
+- b7aad18: Show the chosen provider with the model in the Gateway console **Route** column so requests with the same alias and model remain distinguishable.
+- 0437de6: Name each Sync status row sync action after its provider in the accessible name.
+- d590175: Localize the model alias comment on the Overview endpoint card in the selected console language.
+- 9f6d888: Keep workspace picker labels distinct when a workspace or team name matches a label with an appended workspace ID.
+- e6d034d: Scroll a dialog with its long title on short screens so its action buttons and focus indicator stay visible.
+- f33386e: Add the team ID to Access workspace labels when two teams in one organization share a name.
+- 87ba57e: Disable an open workspace or team creation form and warn when a directory refresh removes its team or organization, or removes `manage` access, while keeping the typed name.
+- be680b8: Keep keyboard focus inside an operation dialog while its submission is pending and restore focus after a failure.
+- bbd492d: Show a provider whose name matches the All providers label as `Provider: <name>` in the Provider keys filter, so the collapsed filter distinguishes it from the choice that shows every provider.
+- e4c1f33: Format the Provider keys cooldown and failed counts with the selected console language's number format.
+- ec43b3b: Name the provider key in each Rotate and Revoke row action accessible name.
+- 3854efe: Keep the keyboard-focused Provider keys action visible when the table's scroll viewport narrows.
+- 70fec34: Refresh an open Provider keys inspector with the current row after the page data reloads, and mark the shown details as an earlier snapshot when the refreshed list no longer contains the key.
+- a3fde49: Disable an open provider key revoke form and warn when a list refresh removes its key.
+- 675b8ad: Refresh the untouched Aliases simulator sample input when the Console language changes.
+- e0dcf6a: Format numbers and dates in the record inspector with the selected console language while keeping identifiers and raw JSON values exact.
+- 84b1f33: Accept the subscription fee in the decimal separator displayed by the selected Gateway console language and send it as a decimal USD string.
+- c47e512: Name the alias in each alias card action and article accessible name.
+- 71a7eec: Apply the pool member order from `pool.list` on Gateway Accounts without waiting for the service catalog, and show **Listed order** only after the order is known.
+- 211cd3f: Advance the Accounts next reset when a displayed deadline passes and mark expired usage windows stale until a refresh.
+- e5f7ede: Clear the Accounts missing-pool notice when a refresh lists the owned pool again.
+- 15c12fb: Focus and bring the Accounts Edit pool failure notice into view when the pool read fails or the pool is missing, so the reason no editor opened is visible from a pool far down the page.
+- edb5c16: Keep keyboard focus on the Edit pool button while the pool loads, and return focus to that button when the editor closes.
+- cf89df5: Stop an open workspace page dialog from submitting a request after a directory refresh removes the selected workspace, and show a warning until the person selects a workspace again.
+- 0a7d0e1: Disable an open model Edit form and warn when a Models Catalog refresh reports that its model is missing, so the submission cannot add a model.
+- 79aebc2: Distinguish unpriced usage from confirmed free usage in the Usage spend breakdown. Mark a group with only `unknown` basis requests as **Unpriced**, mark a group that mixes unpriced and priced requests as partial, and mark **Total spend** partial with an unpriced request count.
+- 13328c2: Show the hosted organization name with its identifier once in the Access organization list.
+- fb4b682: Preserve stored 64-bit policy limits exactly when the Gateway Cloud console replaces an unrelated policy field.
+- b2f9423: Keep a policy list entry that contains a comma intact by opening Advanced JSON instead of a Guided comma-separated input that would split it.
+- f78d08d: Disable an open virtual key action form and explain the new key status when its primary key becomes inactive, so Rotate and Change key limits send no request for an expired or revoked key.
+- b243cce: Include the calendar year in long-range virtual key expiration dates so deadlines in different years remain distinguishable.
+- c77c3b4: Show price review confirmations and errors in the selected console language, including when a refresh or model comparison leaves them visible.
+- bff3ff5: Count routing limits from the returned policy layers in the Overview setup readiness, so the Policies step matches the limits that Policies displays.
+- 43d2774: Preserve the failure reason and request ID of each failed Overview setup check in the setup warning while keeping the other results visible.
+- 73501b3: Keep the Overview setup checks available and mark the Requests step unknown when the workspace usage totals fail to load.
+- 349ea68: Keep the provider deletion dialog bound to the provider selected on the Providers page.
+- 20a04d8: Count each policy layer that contributes to the effective policy, including the direct policy, in the Policies Inheritance breakdown and Raw JSON summary.
+- 607fc1d: Keep the request ID in the verification error of a failed Gateway console management request when its response has no JSON body.
+- 200de2f: Prefill the Advanced Usage query with the displayed breakdown grouping, and prefill the Usage records Filter dialog with the displayed Usage report's date range and provider, so adding another filter does not widen the report.
+- 38258d9: Show a successful Realtime upgrade attempt in the Gateway request trace with success styling.
+- 4eb49a9: Reject Usage filter times that do not exist in the browser time zone, such as a time skipped by a forward clock change, and show a localized error instead of sending a shifted bound.
+- 7229a34: Show **Unsettled** in the Gateway request trace until the charge is settled. Keep the zero amount visible for settled requests with no charge.
+- a4d06d0: Show the field explanation and request IDs of both Usage read failures when both reads fail, in an order that does not depend on which reply arrives first.
+- 7bcb02a: Show the Requests total, estimated or unsettled request count, and Usage records tab count in the console's selected number format.
+- Updated dependencies [e61e86e]
+- Updated dependencies [cdc13e8]
+- Updated dependencies [7e24c2d]
+- Updated dependencies [26f0930]
+- Updated dependencies [86e8c4c]
+- Updated dependencies [98dae2e]
+- Updated dependencies [94e8349]
+- Updated dependencies [8771090]
+- Updated dependencies [3c3e621]
+  - delino-ui@0.0.14
+  - delino-i18n@0.2.1
+
 ## 0.6.5
 
 ### Patch Changes
