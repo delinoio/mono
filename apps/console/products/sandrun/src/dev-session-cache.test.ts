@@ -3,7 +3,7 @@ import { create } from "@bufbuild/protobuf";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
-import { describe, expect, test } from "@rstest/core";
+import { describe, expect, rs, test } from "@rstest/core";
 import {
   RequestEndReason,
   RequestState,
@@ -12,6 +12,7 @@ import {
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
 import {
+  type DevSession,
   DevSessionSchema,
   DevSessionService,
   type ListDevSessionsResponse,
@@ -35,7 +36,7 @@ function session(id: string, state = RequestState.RUNNING) {
   return create(DevSessionSchema, { devSessionId: id, state });
 }
 
-function page(...sessions: ReturnType<typeof session>[]) {
+function page(...sessions: DevSession[]) {
   return create(ListDevSessionsResponseSchema, { devSessions: sessions });
 }
 
@@ -186,18 +187,18 @@ describe("dev session cache after a pause or resume response", () => {
     });
   }
 
-  function actionStartedBefore(
+  function recordRead(
     queryClient: QueryClient,
     queryKey: readonly unknown[],
+    ...sessions: DevSession[]
   ) {
-    return (queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0) - 1;
-  }
-
-  function actionStartedAfter(
-    queryClient: QueryClient,
-    queryKey: readonly unknown[],
-  ) {
-    return (queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0) + 1;
+    syncListedDevSessions(
+      queryClient,
+      transport,
+      ORG,
+      queryKey,
+      page(...sessions),
+    );
   }
 
   test("keeps a completed pause and its time while the list refresh fails", async () => {
@@ -210,13 +211,15 @@ describe("dev session cache after a pause or resume response", () => {
     );
     await failRefresh(queryClient, active, Code.Internal);
     const before = listState(queryClient, active);
+    const actionStartedAt = Date.now() - 1;
+    recordRead(queryClient, active, paused("a"), session("b"));
 
     await updateCachedDevSession(
       queryClient,
       transport,
       ORG,
       session("a", RequestState.PAUSING),
-      actionStartedBefore(queryClient, active),
+      actionStartedAt,
     );
 
     const after = listState(queryClient, active);
@@ -241,6 +244,8 @@ describe("dev session cache after a pause or resume response", () => {
     );
     await failRefresh(queryClient, active, Code.Internal);
     const before = listState(queryClient, active);
+    const actionStartedAt = Date.now() - 1;
+    recordRead(queryClient, active, session("a"), session("b"));
 
     for (const state of [RequestState.RESUME_QUEUED, RequestState.RESUMING]) {
       await updateCachedDevSession(
@@ -248,7 +253,7 @@ describe("dev session cache after a pause or resume response", () => {
         transport,
         ORG,
         session("a", state),
-        actionStartedBefore(queryClient, active),
+        actionStartedAt,
       );
     }
 
@@ -281,13 +286,15 @@ describe("dev session cache after a pause or resume response", () => {
         { includeEnded: false },
         page(session("a", cachedState)),
       );
+      const actionStartedAt = Date.now() - 1;
+      recordRead(queryClient, active, session("a", cachedState));
 
       await updateCachedDevSession(
         queryClient,
         transport,
         ORG,
         session("a", updatedState),
-        actionStartedBefore(queryClient, active),
+        actionStartedAt,
       );
 
       expect(read(queryClient, active)).toEqual([
@@ -311,13 +318,15 @@ describe("dev session cache after a pause or resume response", () => {
         { includeEnded: false },
         page(session("a", cachedState)),
       );
+      recordRead(queryClient, active, session("a", cachedState));
+      const actionStartedAt = Date.now();
 
       await updateCachedDevSession(
         queryClient,
         transport,
         ORG,
         session("a", updatedState),
-        actionStartedAfter(queryClient, active),
+        actionStartedAt,
       );
 
       expect(read(queryClient, active)).toEqual([
@@ -344,13 +353,15 @@ describe("dev session cache after a pause or resume response", () => {
         { includeEnded: false },
         page(session("a", cachedState)),
       );
+      recordRead(queryClient, active, session("a", cachedState));
+      const actionStartedAt = Date.now();
 
       await updateCachedDevSession(
         queryClient,
         transport,
         ORG,
         session("a", updatedState),
-        actionStartedAfter(queryClient, active),
+        actionStartedAt,
       );
 
       expect(read(queryClient, active)).toEqual([
@@ -373,11 +384,14 @@ describe("dev session cache after a pause or resume response", () => {
       { includeEnded: false, ownedByCaller: true },
       page(session("a", RequestState.PAUSED)),
     );
-    const actionStartedAt =
-      Math.max(
-        queryClient.getQueryState(everyone)?.dataUpdatedAt ?? 0,
-        queryClient.getQueryState(mine)?.dataUpdatedAt ?? 0,
-      ) + 1;
+    recordRead(
+      queryClient,
+      everyone,
+      session("a"),
+      session("b", RequestState.PAUSED),
+    );
+    recordRead(queryClient, mine, session("a", RequestState.PAUSED));
+    const actionStartedAt = Date.now();
 
     await updateCachedDevSession(
       queryClient,
@@ -394,6 +408,60 @@ describe("dev session cache after a pause or resume response", () => {
     expect(read(queryClient, mine)).toEqual([
       ["a", RequestState.RESUME_QUEUED, RequestEndReason.UNSPECIFIED],
     ]);
+  });
+
+  test("keeps a fresh resume response after another session ends in cached lists", async () => {
+    rs.useFakeTimers({ toFake: ["Date"] });
+    try {
+      rs.setSystemTime(1_000);
+      const queryClient = new QueryClient();
+      const everyone = seed(
+        queryClient,
+        ORG,
+        { includeEnded: false },
+        page(session("a"), session("b")),
+      );
+      const mine = seed(
+        queryClient,
+        ORG,
+        { includeEnded: false, ownedByCaller: true },
+        page(session("a", RequestState.PAUSED), session("b")),
+      );
+      recordRead(queryClient, everyone, session("a"), session("b"));
+      recordRead(
+        queryClient,
+        mine,
+        session("a", RequestState.PAUSED),
+        session("b"),
+      );
+      const actionStartedAt = Date.now();
+      rs.setSystemTime(2_000);
+
+      await endCachedDevSession(queryClient, transport, ORG, {
+        devSessionId: "b",
+        state: RequestState.CANCELED,
+        endReason: RequestEndReason.CANCELED_BY_USER,
+        endedAt: timestampFromMs(1_500),
+      });
+      expect(queryClient.getQueryState(everyone)?.dataUpdatedAt).toBe(2_000);
+
+      await updateCachedDevSession(
+        queryClient,
+        transport,
+        ORG,
+        session("a", RequestState.RESUME_QUEUED),
+        actionStartedAt,
+      );
+
+      expect(read(queryClient, everyone)).toEqual([
+        ["a", RequestState.RESUME_QUEUED, RequestEndReason.UNSPECIFIED],
+      ]);
+      expect(read(queryClient, mine)).toEqual([
+        ["a", RequestState.RESUME_QUEUED, RequestEndReason.UNSPECIFIED],
+      ]);
+    } finally {
+      rs.useRealTimers();
+    }
   });
 });
 
