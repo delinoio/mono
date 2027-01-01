@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMutation, useQuery } from "@connectrpc/connect-query";
+import { Code, ConnectError } from "@connectrpc/connect";
+import {
+  createQueryOptions,
+  useMutation,
+  useTransport,
+} from "@connectrpc/connect-query";
 import { Run, RunStatus } from "@delino/byoa-react";
 import {
   AgentActivity,
@@ -15,7 +20,7 @@ import {
   type Session,
   SessionService,
 } from "@delino/sandcrew-protos/v1/session_pb";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import {
   Dialog,
@@ -108,20 +113,14 @@ enum ChatHeaderAction {
 export function SessionChatPage({ sessionId }: { sessionId: string }) {
   const { organizationId, userId } = useOrg();
   const { t } = useI18n();
-  const query = useQuery(SessionService.method.getSession, {
-    organizationId,
-    sessionId,
-  });
-  const session = query.data?.session;
+  const query = useSession(organizationId, sessionId);
   // A deleted session, or a session of another organization, shows the
   // not-found notice. The organization shell returns to the picker when the
   // organization itself is gone from the caller's list.
   return (
     <QueryBoundary query={query} loading={t("chat.loadingSession")}>
-      {() =>
-        session === undefined ? (
-          <ErrorNotice error={new Error("missing session")} />
-        ) : session.ownerUserId === userId ? (
+      {({ session }) =>
+        session.ownerUserId === userId ? (
           <OwnerChat session={session} />
         ) : (
           <MetadataView session={session} />
@@ -129,6 +128,29 @@ export function SessionChatPage({ sessionId }: { sessionId: string }) {
       }
     </QueryBoundary>
   );
+}
+
+/**
+ * Reads the session metadata. The chat needs the session message, so a reply
+ * without it fails the read and is not cached: a failed refresh then keeps
+ * the last loaded chat and its unsent input, and offers a metadata retry.
+ */
+function useSession(organizationId: string, sessionId: string) {
+  const options = createQueryOptions(
+    SessionService.method.getSession,
+    { organizationId, sessionId },
+    { transport: useTransport() },
+  );
+  return useQuery({
+    ...options,
+    async queryFn(context: Parameters<typeof options.queryFn>[0]) {
+      const { session, ...response } = await options.queryFn(context);
+      if (session === undefined) {
+        throw new ConnectError("session reply has no session", Code.Internal);
+      }
+      return { ...response, session };
+    },
+  });
 }
 
 function SessionDetails({ session }: { session: Session }) {
