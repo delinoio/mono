@@ -150,5 +150,6 @@
   "confirmationClosed": "La liste des membres ou votre rôle a changé ; la confirmation a donc été fermée. Vérifiez la page et réessayez.",
   "enroll.title": "Choisissez une organisation pour cet appareil",
   "enroll.hint": "Sélectionnez l’organisation dans laquelle inscrire votre appareil OwnSand. Vous pouvez vérifier les informations de l’appareil avant d’approuver son inscription.",
-  "changeQueuedOffline": "Vous êtes hors ligne. Cette modification est en file d’attente et sera envoyée lorsque vous vous reconnecterez. Annulez-la pour la supprimer."
+  "changeQueuedOffline": "Vous êtes hors ligne. Cette modification est en file d’attente et sera envoyée lorsque vous vous reconnecterez. Annulez-la pour la supprimer.",
+  "gitHubSetupSignInNotice": "Connectez-vous, puis relancez l’installation de GitHub depuis les intégrations de votre organisation."
 }
