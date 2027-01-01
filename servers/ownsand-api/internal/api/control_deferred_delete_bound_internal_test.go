@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -199,25 +200,119 @@ func TestDrainDeferredDeletesNotFoundDropsDelete(t *testing.T) {
 	}
 }
 
-func TestDrainDeferredDeletesLeaseLossStopsSilently(t *testing.T) {
+func TestDrainDeferredDeletesCancellationKeepsCurrentQueues(t *testing.T) {
 	t.Parallel()
-	h := newCursorHarness(t, 0)
-	_, _, gen := deferredDeleteFixture(t, h)
-	var logs bytes.Buffer
-	h.c.S.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
-	ctx, cancel := context.WithCancel(context.Background())
-	lookups := 0
-	h.c.loadDeleteTarget = func(ctx context.Context, _, _ string) (*sandboxRow, error) {
-		lookups++
-		cancel() // lease loss while the lookup runs
-		<-ctx.Done()
-		return nil, ctx.Err()
+	synctest.Test(t, func(t *testing.T) {
+		h := newCursorHarness(t, 0)
+		stalled, healthy, gen := deferredDeleteFixture(t, h)
+		third := queueDeferredSandboxDelete(t, h.c, "dev-third", "sb-third", 3)
+
+		var logs bytes.Buffer
+		h.c.S.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		lookups := 0
+		h.c.loadDeleteTarget = func(ctx context.Context, _, _ string) (*sandboxRow, error) {
+			lookups++
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			h.c.drainDeferredDeletes(ctx, nil, gen)
+		}()
+
+		synctest.Wait()
+		// Publish another queue while the worker is blocked in its first lookup.
+		published := queueDeferredSandboxDelete(t, h.c, "dev-published", "sb-published", 4)
+		cancel()
+		<-done
+
+		if lookups != 1 {
+			t.Fatalf("lookups = %d, want 1 after cancellation", lookups)
+		}
+		if logs.Len() != 0 {
+			t.Fatalf("canceled drain logged: %s", logs.String())
+		}
+		h.c.loadDeleteTarget = func(_ context.Context, _, sandboxID string) (*sandboxRow, error) {
+			return &sandboxRow{ID: sandboxID, AgentState: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, DeletePending: true}, nil
+		}
+		for _, want := range []struct {
+			conn      *hub.Conn
+			eventID   int64
+			sandboxID string
+		}{
+			{stalled, 1, "sb-stalled"},
+			{healthy, 2, "sb-healthy"},
+			{third, 3, "sb-third"},
+			{published, 4, "sb-published"},
+		} {
+			if pending := h.c.deferredDeletes[want.conn]; len(pending) != 1 || pending[0].ID != want.eventID {
+				t.Errorf("%s deferred deletes = %v, want event %d", want.conn.DeviceID, pending, want.eventID)
+			}
+		}
+
+		h.c.drainDeferredDeletes(t.Context(), nil, gen)
+		requireQueuedDelete(t, stalled, "sb-stalled")
+		requireQueuedDelete(t, healthy, "sb-healthy")
+		requireQueuedDelete(t, third, "sb-third")
+		requireQueuedDelete(t, published, "sb-published")
+		if left := len(h.c.deferredDeletes); left != 0 {
+			t.Fatalf("deferredDeletes has %d entries after recovery, want 0", left)
+		}
+	})
+}
+
+func TestDrainDeferredDeletesCancellationDoesNotRestoreObsoleteQueue(t *testing.T) {
+	t.Parallel()
+	for _, transition := range []string{"close", "replace", "new generation"} {
+		t.Run(transition, func(t *testing.T) {
+			h := newCursorHarness(t, 0)
+			h.acquire(0, nil)
+			old := queueDeferredSandboxDelete(t, h.c, "dev-1", "sb-old", 1)
+			gen := h.c.cursorGen
+			var current *hub.Conn
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			h.c.loadDeleteTarget = func(ctx context.Context, _, _ string) (*sandboxRow, error) {
+				switch transition {
+				case "close":
+					old.Close(hub.ErrChannelClosed)
+				case "replace":
+					current = queueDeferredSandboxDelete(t, h.c, old.DeviceID, "sb-new", 2)
+				case "new generation":
+					// Leave the old channel open to exercise the generation
+					// check independently of the channel check.
+					h.acquire(0, nil)
+					current = queueDeferredSandboxDelete(t, h.c, "dev-2", "sb-new", 2)
+				}
+				cancel()
+				return nil, ctx.Err()
+			}
+			h.c.drainDeferredDeletes(ctx, nil, gen)
+			if _, ok := h.c.deferredDeletes[old]; ok {
+				t.Fatal("the drain restored the obsolete queue")
+			}
+			if current != nil {
+				if pending := h.c.deferredDeletes[current]; len(pending) != 1 || pending[0].ID != 2 {
+					t.Fatalf("current channel deferred deletes = %v, want event 2", pending)
+				}
+			}
+		})
 	}
-	h.c.drainDeferredDeletes(ctx, nil, gen)
-	if lookups != 1 {
-		t.Fatalf("lookups = %d, want 1 (the batch stops after the lease loss)", lookups)
+}
+
+func queueDeferredSandboxDelete(t *testing.T, c *Control, deviceID, sandboxID string, eventID int64) *hub.Conn {
+	t.Helper()
+	conn := c.S.Hub.Register(t.Context(), deviceID, "org-1")
+	c.beginInitialReport(conn)
+	if c.readyForDelete(conn, events.Event{
+		ID: eventID, Kind: events.KindSandboxDeleteRequested,
+		OrganizationID: conn.OrganizationID, DeviceID: deviceID, SandboxID: sandboxID,
+	}) {
+		t.Fatalf("%s was ready to deliver a delete before its first report finished", deviceID)
 	}
-	if logs.Len() != 0 {
-		t.Fatalf("lease loss logged: %s", logs.String())
-	}
+	c.finishInitialReport(conn, reconcileResult{})
+	return conn
 }
