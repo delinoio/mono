@@ -78,27 +78,38 @@ export function Loading({ label }: { label?: string }) {
  */
 export function ErrorNotice({
   error,
+  title,
   message,
   onRetry,
+  retryLabel,
   onSignIn,
 }: {
   error: unknown;
+  /** Names the failed content before the error text. */
+  title?: string;
   /** Replaces the default text of the error. */
   message?: string;
   onRetry?: () => Promise<unknown> | void;
+  /** Accessible name of the retry control. */
+  retryLabel?: string;
   onSignIn?: () => Promise<void> | void;
 }) {
   const i18n = useI18n();
   const unauthenticated =
     error instanceof ConnectError && error.code === Code.Unauthenticated;
+  const detail =
+    message ?? errorMessage(error, i18n, title === undefined ? undefined : "");
+  const text =
+    title === undefined ? detail : detail === "" ? title : `${title} ${detail}`;
   return (
     <div className="notice notice-error" role="alert">
-      <p>{message ?? errorMessage(error, i18n)}</p>
+      <p>{text}</p>
       {unauthenticated ? (
         <SignInAgainButton onSignIn={onSignIn} />
       ) : onRetry ? (
         <Button
           variant={ButtonVariant.Secondary}
+          aria-label={retryLabel}
           pendingAnnouncement={i18n.t("common.loading")}
           onClick={onRetry}
         >
@@ -124,13 +135,22 @@ export function ErrorNotice({
  */
 export function RefetchNotice({
   error,
+  title,
+  retryLabel,
   onRetry,
 }: {
   error: unknown;
+  title?: string;
+  retryLabel?: string;
   onRetry: () => Promise<unknown> | void;
 }) {
   return error === undefined || error === null ? null : (
-    <ErrorNotice error={error} onRetry={onRetry} />
+    <ErrorNotice
+      error={error}
+      title={title}
+      retryLabel={retryLabel}
+      onRetry={onRetry}
+    />
   );
 }
 

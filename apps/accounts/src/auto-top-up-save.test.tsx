@@ -359,8 +359,16 @@ describe("automatic top-up save", () => {
     expect(counter("Monthly cap usage")).toBe("50,000 credits");
     expect(counter("Failed top-ups in a row")).toBe("0");
 
-    await click(screen.getByRole("button", { name: "Try again" }));
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    await click(
+      screen.getByRole("button", {
+        name: "Try again: automatic top-up settings",
+      }),
+    );
+    expect(
+      screen.queryByRole("button", {
+        name: "Try again: automatic top-up settings",
+      }),
+    ).toBeNull();
     expect(readOnlyToggle.disabled).toBe(true);
     expect(readOnlyToggle.getAttribute("aria-checked")).toBe("true");
     expect(threshold().value).toBe("30000");
