@@ -485,7 +485,8 @@ func (c *Control) finishInitialReport(conn *hub.Conn, res reconcileResult) {
 	}
 }
 
-// drainDeferredDeletes claims ready queues between cursor reads. A failed
+// drainDeferredDeletes claims each ready queue when it visits the channel,
+// so an interrupted pass leaves the unvisited queues pending. A failed
 // lookup stays pending on its original channel while the cursor and other
 // deferred deletes can advance. Each delivery needs the same admission as an
 // ordinary event: the captured lease period must still hold the confirmed
@@ -500,24 +501,32 @@ func (c *Control) drainDeferredDeletes(ctx context.Context, period *lease.Period
 		return
 	}
 	c.mu.Lock()
-	var ready map[*hub.Conn][]events.Event
+	var ready []*hub.Conn
 	if c.cursorGen == gen {
-		for conn, pending := range c.deferredDeletes {
+		for conn := range c.deferredDeletes {
 			switch {
 			case c.S.Hub.Get(conn.DeviceID) != conn:
 				delete(c.deferredDeletes, conn)
 			case conn.Reconciled():
-				if ready == nil {
-					ready = make(map[*hub.Conn][]events.Event)
-				}
-				ready[conn] = pending
-				delete(c.deferredDeletes, conn)
+				ready = append(ready, conn)
 			}
 		}
 	}
 	c.mu.Unlock()
 
-	for conn, pending := range ready {
+	for _, conn := range ready {
+		if ctx.Err() != nil {
+			return
+		}
+		c.mu.Lock()
+		if c.cursorGen != gen {
+			c.mu.Unlock()
+			return
+		}
+		pending := c.deferredDeletes[conn]
+		delete(c.deferredDeletes, conn)
+		c.mu.Unlock()
+
 		retry := pending[:0]
 		for i, e := range pending {
 			if _, admitted := c.admitEvent(period, gen); !admitted || ctx.Err() != nil {
@@ -547,13 +556,13 @@ func (c *Control) drainDeferredDeletes(ctx context.Context, period *lease.Period
 	}
 }
 
-// requeueDeferred stores pending as the deferred deletes of conn when the
-// cursor generation and the channel are still current.
+// requeueDeferred puts pending ahead of any deletes queued since the claim.
+// It keeps the deletes only while the generation and channel are current.
 func (c *Control) requeueDeferred(conn *hub.Conn, gen uint64, pending []events.Event) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.cursorGen == gen && c.S.Hub.Get(conn.DeviceID) == conn {
-		c.deferredDeletes[conn] = pending
+		c.deferredDeletes[conn] = append(pending, c.deferredDeletes[conn]...)
 	}
 }
 
