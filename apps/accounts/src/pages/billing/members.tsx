@@ -388,7 +388,21 @@ export function MembersSection() {
   const i18n = useI18n();
   const { lang, t } = i18n;
   const currentI18n = useCurrentI18n(i18n);
-  const refresh = () => invalidateServices(queryClient, BillingAccountService);
+  const refresh = () => {
+    // Invalidation reuses an in-flight first read without cached data. Cancel
+    // a pending invitation read before invalidating so a response from before
+    // a member change cannot show an invitation the server revoked.
+    const cancellation = cancelPendingFirstRead(
+      queryClient,
+      invitationListFilters(transport, billingAccountId),
+    );
+    if (cancellation === undefined) {
+      return invalidateServices(queryClient, BillingAccountService);
+    }
+    return cancellation.then(() =>
+      invalidateServices(queryClient, BillingAccountService),
+    );
+  };
   const members = useAllPages(
     BillingAccountService.method.listMembers,
     { billingAccountId },
