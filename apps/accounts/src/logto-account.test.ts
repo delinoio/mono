@@ -303,6 +303,12 @@ describe("createLogtoAccountClient", () => {
       userAgent: iosAgent("iPhone", "OPT/4.0.0"),
     },
     {
+      browser: SessionBrowser.OperaMini,
+      os: SessionOperatingSystem.Android,
+      userAgent:
+        "Opera/9.80 (Android 14; Opera Mini/78.0/123.456; U; en) Presto/2.12.423 Version/12.16",
+    },
+    {
       browser: SessionBrowser.SamsungInternet,
       os: SessionOperatingSystem.Android,
       userAgent: androidAgent("SamsungBrowser/25.0 Chrome/121.0.0.0"),
