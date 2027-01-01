@@ -125,6 +125,9 @@ export function useActionSignInNotice() {
     return {
       reportSuccess: () => reportResult(),
       reportError: (error: unknown) => {
+        // A failure from an action of an earlier visit belongs to the page
+        // that started it, so it does not show a toast on another page.
+        if (!isCurrentVisit()) return;
         if (
           error instanceof ConnectError &&
           error.code === Code.Unauthenticated

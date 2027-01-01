@@ -25,7 +25,14 @@ import {
 } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import { QueryClient } from "@tanstack/react-query";
 import {
   act,
@@ -36,6 +43,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { toast } from "delino-ui/toast";
 import { PAGE_SIZE } from "./api.ts";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
@@ -352,6 +360,49 @@ describe("dev session pause and resume", () => {
       expect(screen.queryByRole("row", { name: /own session/ })).toBeNull(),
     );
     expect(rejected).toBe(1);
+  });
+
+  test("does not show a late pause failure on the Requests page", async () => {
+    const notify = rs.spyOn(toast, "error").mockReturnValue("fixture-toast");
+    try {
+      const mock = pauseMock(RequestState.RUNNING);
+      let releasePause!: () => void;
+      const pauseGate = new Promise<void>((resolve) => {
+        releasePause = resolve;
+      });
+      let listRequests = 0;
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...args) {
+          if (method.name === "PauseDevSession") {
+            await pauseGate;
+            throw new ConnectError("Simulated failure", Code.Internal);
+          }
+          if (method.name === "ListRequests") {
+            listRequests++;
+          }
+          return mock.unary(method, ...args);
+        },
+      };
+      await renderSessions(transport);
+      await click(row(/own session/).getByRole("button", { name: "Pause" }));
+      await click(screen.getByRole("link", { name: "Requests" }));
+      const requests = await screen.findByRole("table", { name: "Requests" });
+      expect(listRequests).toBe(1);
+
+      await act(async () => {
+        releasePause();
+      });
+      // The rejected pause refreshes the work lists on the Requests page.
+      await waitFor(() => expect(listRequests).toBe(2));
+
+      expect(notify).not.toHaveBeenCalled();
+      expect(
+        within(requests).getByRole("row", { name: /0193b000…00e7/ }),
+      ).toBeTruthy();
+    } finally {
+      notify.mockRestore();
+    }
   });
 
   test.each([
