@@ -77,6 +77,7 @@
   "form.enterAWholeNumberFor": "请为“{label}”输入整数。",
   "form.removeEmptyEntriesIn": "请移除“{label}”中的空条目。",
   "form.checkTheJsonIn": "请检查“{label}”中的 JSON。",
+  "form.replacementMustBeDifferentModel": "替代模型必须是其他模型的 ID。",
   "form.couldNotVerifyTheResult": "无法确认结果。请先检查网络连接和当前状态，再重试。",
   "form.accessDeniedAskAWorkspace": "访问被拒绝。请向工作区所有者申请权限。",
   "form.authenticationFailedCheckYourDetails": "身份验证失败。请检查所填信息并重新登录。",

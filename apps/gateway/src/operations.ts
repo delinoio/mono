@@ -840,6 +840,11 @@ export function inputFor(op: Operation, form: FormData): Values {
         data[key] = value;
     }
   }
+  if (op === operations["model.set"] && data.Replacement === data.ID)
+    throw new FormInputError(
+      t("form.replacementMustBeDifferentModel"),
+      "Replacement?",
+    );
   return op.build ? op.build(data) : data;
 }
 

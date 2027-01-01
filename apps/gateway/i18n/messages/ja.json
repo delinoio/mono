@@ -77,6 +77,7 @@
   "form.enterAWholeNumberFor": "{label}には整数を入力してください。",
   "form.removeEmptyEntriesIn": "{label}の空の項目を削除してください。",
   "form.checkTheJsonIn": "{label}のJSONを確認してください。",
+  "form.replacementMustBeDifferentModel": "代替モデルは別のモデルのIDである必要があります。",
   "form.couldNotVerifyTheResult": "結果を確認できませんでした。再試行する前に、接続と現在の状態を確認してください。",
   "form.accessDeniedAskAWorkspace": "アクセスが拒否されました。ワークスペースのオーナーに権限を依頼してください。",
   "form.authenticationFailedCheckYourDetails": "認証に失敗しました。入力内容を確認して、もう一度ログインしてください。",

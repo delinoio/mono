@@ -77,6 +77,7 @@
   "form.enterAWholeNumberFor": "Informe um número inteiro em {label}.",
   "form.removeEmptyEntriesIn": "Remova as entradas vazias em {label}.",
   "form.checkTheJsonIn": "Verifique o JSON em {label}.",
+  "form.replacementMustBeDifferentModel": "O substituto deve ser o ID de um modelo diferente.",
   "form.couldNotVerifyTheResult": "Não foi possível verificar o resultado. Confira sua conexão e o estado atual antes de tentar novamente.",
   "form.accessDeniedAskAWorkspace": "Acesso negado. Peça permissão a um proprietário do espaço de trabalho.",
   "form.authenticationFailedCheckYourDetails": "Falha na autenticação. Verifique seus dados e entre novamente.",

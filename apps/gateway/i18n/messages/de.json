@@ -77,6 +77,7 @@
   "form.enterAWholeNumberFor": "Geben Sie eine ganze Zahl für {label} ein.",
   "form.removeEmptyEntriesIn": "Entfernen Sie leere Einträge in {label}.",
   "form.checkTheJsonIn": "Prüfen Sie das JSON in {label}.",
+  "form.replacementMustBeDifferentModel": "Der Ersatz muss die ID eines anderen Modells sein.",
   "form.couldNotVerifyTheResult": "Das Ergebnis konnte nicht überprüft werden. Prüfen Sie Ihre Verbindung und den aktuellen Stand, bevor Sie es erneut versuchen.",
   "form.accessDeniedAskAWorkspace": "Zugriff verweigert. Bitten Sie einen Arbeitsbereichsinhaber um die Berechtigung.",
   "form.authenticationFailedCheckYourDetails": "Authentifizierung fehlgeschlagen. Prüfen Sie Ihre Angaben und melden Sie sich erneut an.",
