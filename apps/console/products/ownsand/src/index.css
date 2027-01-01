@@ -411,12 +411,16 @@ h2[tabindex="-1"]:focus {
   transition: width 160ms ease;
 }
 
+/* State indicators use the text tokens of each tone: --dui-color-danger is
+   2.07:1 against the dark track (#3c3c47), below the 3:1 indicator contrast
+   threshold, while --dui-color-danger-text is 3.95:1 there and 4.28:1 in
+   light mode. */
 .meter-bar-fill[data-tone="warning"] {
   background: var(--dui-color-warning-text);
 }
 
 .meter-bar-fill[data-tone="danger"] {
-  background: var(--dui-color-danger);
+  background: var(--dui-color-danger-text);
 }
 
 .cell-meter {
