@@ -88,5 +88,5 @@ func (p *DataPlane) checkStreams(ctx context.Context) {
 		}
 	}
 	p.mu.Unlock()
-	p.revokeAccess(ctx, revoked, sessions)
+	p.revokeAccess(ctx, revoked, sessions, revocationTryQueue)
 }
