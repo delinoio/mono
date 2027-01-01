@@ -89,7 +89,7 @@
   "timer": "Timer",
   "script": "Skript",
   "loading": "Wird geladen…",
-  "failed": "Ein Fehler ist aufgetreten. Versuchen Sie es erneut.",
+  "failed": "Die Sprache konnte nicht geladen werden. Versuchen Sie es erneut.",
   "resolve": "Ergebnis eingeben",
   "resolveHint": "Fahren Sie mit Ihrem Ergebnis fort, ohne die Arbeit zu wiederholen. Geben Sie bei Agenten den Text ein und lassen Sie sessionId leer. Setzen Sie bei Befehlen exitCode auf 0 und geben Sie stdout und stderr als Zeichenketten an.",
   "resolveResult": "Ergebnis (JSON, ≤ 64 KiB)",

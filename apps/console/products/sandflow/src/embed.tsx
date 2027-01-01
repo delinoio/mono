@@ -27,6 +27,7 @@ function Workspace({
         <HostLanguageBanner
           message={language.t("failed")}
           retryLabel={language.t("retry")}
+          pendingAnnouncement={language.t("loading")}
           onRetry={host.retry}
         />
       )}

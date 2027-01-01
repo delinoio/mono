@@ -89,7 +89,7 @@
   "timer": "タイマー",
   "script": "スクリプト",
   "loading": "読み込み中…",
-  "failed": "エラーが発生しました。もう一度お試しください。",
+  "failed": "言語を読み込めませんでした。もう一度お試しください。",
   "resolve": "結果を入力",
   "resolveHint": "作業を繰り返さずに入力した結果で続行します。エージェントの場合はテキストを入力し、sessionId は空のままにしてください。コマンドの場合は exitCode を 0 にし、stdout と stderr を文字列で指定してください。",
   "resolveResult": "結果（JSON、≤ 64 KiB）",
