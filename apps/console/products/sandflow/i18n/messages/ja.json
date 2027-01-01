@@ -74,6 +74,7 @@
   "parallel": "並列グループ",
   "children": "サブステップ",
   "attempt": "試行",
+  "suppliedResult": "オーナーが提供した結果",
   "device": "デバイス",
   "conversation": "会話を開く",
   "result": "結果",

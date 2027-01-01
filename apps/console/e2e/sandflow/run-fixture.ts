@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MessageInitShape } from "@bufbuild/protobuf";
+import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import {
   Kind,
   Mode,
@@ -12,6 +13,11 @@ import {
 // The Console browser suite keeps the SandFlow library empty unless a test
 // selects a run chain. Other suites rely on that empty library.
 export const CHAIN_KEY = "sandflow-e2e-chain";
+export const RUN_PICKER_KEY = "sandflow-e2e-run-picker";
+export const RUN_PICKER_IDS = [
+  "0193a000-0000-7000-8000-000000000080",
+  "0193a000-0000-7000-8000-000000000081",
+] as const;
 
 export type RunChain = "two" | "deep";
 
@@ -73,4 +79,27 @@ export function fixtureFor(chain: RunChain): {
     steps: stepsFor(chain),
   };
   return { workflow, run };
+}
+
+export function runPickerFixture(): {
+  workflow: MessageInitShape<typeof WorkflowSchema>;
+  runs: MessageInitShape<typeof RunSchema>[];
+} {
+  const createdAt = timestampFromMs(1_700_000_000_000);
+  const workflow: MessageInitShape<typeof WorkflowSchema> = {
+    workflowId,
+    name: "Run picker",
+    mode: Mode.GOAL,
+    organizationId: ACME,
+  };
+  return {
+    workflow,
+    runs: RUN_PICKER_IDS.map((id) => ({
+      runId: id,
+      workflowId,
+      status: Status.PAUSED,
+      organizationId: ACME,
+      createdAt,
+    })),
+  };
 }

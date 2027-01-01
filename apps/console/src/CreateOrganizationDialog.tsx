@@ -34,6 +34,10 @@ function slugify(value: string): string {
   );
 }
 
+// The URL field's HTML pattern and submit validation share this syntax.
+const teamSlugPattern = "[a-z0-9][a-z0-9\\-]{1,61}[a-z0-9]";
+const teamSlugMatcher = new RegExp(`^(?:${teamSlugPattern})$`);
+
 // Keep in sync with validTeamSlug in servers/accounts-api/internal/api/organization.go.
 const reservedTeamSlugs: Readonly<Record<string, true>> = {
   callback: true,
@@ -78,6 +82,7 @@ export function CreateOrganizationDialog({
   );
   const [slug, setSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
+  const [slugInvalid, setSlugInvalid] = useState(false);
   const [submittedSlug, setSubmittedSlug] = useState("");
   // A taken response applies to the submitted URL until that URL changes, so a
   // later failed retry keeps the warning at the field instead of clearing it.
@@ -115,6 +120,7 @@ export function CreateOrganizationDialog({
       setNameError(null);
       setSlug("");
       setSlugTouched(false);
+      setSlugInvalid(false);
       setTakenSlug(null);
     }
     onOpenChange(next);
@@ -139,21 +145,31 @@ export function CreateOrganizationDialog({
         <form
           ref={formRef}
           className="console-dialog-form"
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
-            if (slugReserved) {
-              const field = event.currentTarget.elements.namedItem("slug");
-              (field as HTMLInputElement).focus();
-              return;
-            }
+            const form = event.currentTarget;
+            const focusField = (fieldName: string) => {
+              const field = form.elements.namedItem(fieldName);
+              if (field instanceof HTMLInputElement) field.focus();
+            };
             const invalidName = organizationNameError(name);
             if (invalidName) {
               setNameError(invalidName);
-              const field = event.currentTarget.elements.namedItem("name");
-              (field as HTMLInputElement).focus();
+              focusField("name");
               return;
             }
             setNameError(null);
+            if (slugReserved) {
+              focusField("slug");
+              return;
+            }
+            if (!teamSlugMatcher.test(slug)) {
+              setSlugInvalid(true);
+              focusField("slug");
+              return;
+            }
+            setSlugInvalid(false);
             setSubmittedSlug(slug.trim());
             onSubmit({
               name: trimOrganizationName(name),
@@ -188,6 +204,8 @@ export function CreateOrganizationDialog({
                 const nextSlug = slugify(nextName);
                 if (nextSlug !== slug) setTakenSlug(null);
                 setSlug(nextSlug);
+                if (slugInvalid)
+                  setSlugInvalid(!teamSlugMatcher.test(nextSlug));
               }
             }}
           />
@@ -197,7 +215,7 @@ export function CreateOrganizationDialog({
             required
             minLength={3}
             maxLength={63}
-            pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]"
+            pattern={teamSlugPattern}
             placeholder={t("slugPlaceholder")}
             description={t("slugDescription", {
               path: organizationPath(slug || t("slugPlaceholder")),
@@ -205,6 +223,8 @@ export function CreateOrganizationDialog({
             error={
               slugReserved ? (
                 t("slugReserved")
+              ) : slugInvalid ? (
+                t("slugInvalid")
               ) : takenSlug !== null && slug.trim() === takenSlug ? (
                 <span role="alert">{t("slugTaken", { slug: takenSlug })}</span>
               ) : undefined
@@ -212,9 +232,11 @@ export function CreateOrganizationDialog({
             value={slug}
             disabled={pending}
             onChange={(event) => {
+              const nextSlug = event.currentTarget.value;
               setSlugTouched(true);
               setTakenSlug(null);
-              setSlug(event.currentTarget.value);
+              setSlug(nextSlug);
+              if (slugInvalid) setSlugInvalid(!teamSlugMatcher.test(nextSlug));
             }}
           />
           <DialogActions>

@@ -74,6 +74,7 @@
   "parallel": "Grupo paralelo",
   "children": "Subetapas",
   "attempt": "Tentativa",
+  "suppliedResult": "Resultado fornecido pelo proprietário",
   "device": "Dispositivo",
   "conversation": "Abrir conversa",
   "result": "Resultado",

@@ -74,6 +74,7 @@
   "parallel": "Parallel group",
   "children": "Substeps",
   "attempt": "Attempt",
+  "suppliedResult": "Owner-supplied result",
   "device": "Device",
   "conversation": "Open conversation",
   "result": "Result",

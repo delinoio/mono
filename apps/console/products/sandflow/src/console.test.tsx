@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from "node:fs";
 import { create } from "@bufbuild/protobuf";
-import { timestampFromMs } from "@bufbuild/protobuf/wkt";
+import { timestampDate, timestampFromMs } from "@bufbuild/protobuf/wkt";
 import {
   Code,
   ConnectError,
@@ -96,7 +96,10 @@ function LanguageSwitch({ to }: { to: string }) {
 function mount(
   ui: ReactNode,
   service: Partial<ServiceImpl<typeof WorkflowService>> = {},
-  lang = "en",
+  locale: { lang: string; messages: typeof messages } = {
+    lang: "en",
+    messages,
+  },
 ) {
   const transport = createRouterTransport((router) =>
     router.service(WorkflowService, service),
@@ -106,7 +109,7 @@ function mount(
   });
   clients.add(client);
   render(
-    <I18nProvider initial={{ lang, messages: messagesFor(lang) }}>
+    <I18nProvider initial={locale}>
       <TransportProvider transport={transport}>
         <QueryClientProvider client={client}>{ui}</QueryClientProvider>
       </TransportProvider>
@@ -249,7 +252,7 @@ test.each(registry.locales.map(({ lang }) => lang))(
           };
         },
       },
-      lang,
+      { lang, messages: text },
     );
     await screen.findByRole("heading", { name: "Nightly audit" });
     fireEvent.click(screen.getByRole("button", { name: text.edit }));
@@ -348,6 +351,7 @@ test("keeps an accepted localized interval when the language changes", async () 
     revision: 1,
     intervalSeconds: 3600,
   });
+  const de = messagesFor("de");
   mount(
     <>
       <Workflows organizationId="studio" />
@@ -371,9 +375,8 @@ test("keeps an accepted localized interval when the language changes", async () 
         };
       },
     },
-    "de",
+    { lang: "de", messages: de },
   );
-  const de = messagesFor("de");
   await screen.findByRole("heading", { name: "Nightly audit" });
   fireEvent.click(screen.getByRole("button", { name: de.edit }));
   const field = await screen.findByLabelText(de.interval);
@@ -481,7 +484,7 @@ test.each([
           throw new Error("invalid interval reached SaveWorkflow");
         },
       },
-      lang,
+      { lang, messages: text },
     );
     await screen.findByRole("heading", { name: "Nightly audit" });
     fireEvent.click(screen.getByRole("button", { name: text.edit }));
@@ -2473,6 +2476,83 @@ test("labels the manual result field with catalog text alone", async () => {
   ).toBe(korean.resolveResult);
 });
 
+test("labels an owner-supplied result apart from a manual start in Korean run history", async () => {
+  const korean = JSON.parse(
+    readFileSync(new URL("../i18n/messages/ko.json", import.meta.url), "utf8"),
+  ) as typeof messages;
+  const transport = createRouterTransport((router) =>
+    router.service(WorkflowService, {
+      listRuns: () => ({
+        runs: [{ runId: "run", status: Status.SUCCEEDED }],
+      }),
+      getRun: () => ({
+        run: {
+          runId: "run",
+          status: Status.SUCCEEDED,
+          steps: [
+            {
+              stepId: "check",
+              name: "Check",
+              kind: Kind.COMMAND,
+              status: Status.SUCCEEDED,
+              attempts: [
+                { attemptId: "check-timeout", error: "timed out" },
+                { attemptId: "check-supplied", manual: true },
+              ],
+            },
+            {
+              stepId: "review",
+              name: "Review",
+              kind: Kind.AGENT,
+              status: Status.SUCCEEDED,
+              attempts: [
+                { attemptId: "review-timeout", error: "timed out" },
+                { attemptId: "review-supplied", manual: true },
+              ],
+            },
+          ],
+        },
+      }),
+    }),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  clients.add(client);
+  render(
+    <I18nProvider initial={{ lang: "ko", messages: korean }}>
+      <TransportProvider transport={transport}>
+        <QueryClientProvider client={client}>
+          <Runs
+            workflow={create(WorkflowSchema, {
+              workflowId: "workflow",
+              name: "Check",
+              eventName: "release",
+            })}
+          />
+        </QueryClientProvider>
+      </TransportProvider>
+    </I18nProvider>,
+  );
+  const start = screen.getByLabelText(korean.triggers) as HTMLSelectElement;
+  const manualOption = [...start.options].find(
+    (option) => option.textContent === korean.manual,
+  );
+  expect(manualOption).toBeTruthy();
+  expect(korean.suppliedResult).not.toBe(manualOption?.textContent);
+  for (const name of ["Check", "Review"]) {
+    const step = await screen.findByRole("article", {
+      name: new RegExp(name),
+    });
+    fireEvent.click(step.querySelector("summary")!);
+    const attempts = [...step.querySelectorAll(".attempt")];
+    expect(attempts).toHaveLength(2);
+    const label = attempts[1].querySelector("small")?.textContent ?? "";
+    expect(label).toContain(korean.suppliedResult);
+    expect(label).not.toContain(manualOption?.textContent ?? "");
+  }
+});
+
 test("reuses a delivery ID when retrying a lost start response", async () => {
   const ids: string[] = [];
   mount(<Workflows organizationId="studio" />, {
@@ -3692,7 +3772,7 @@ test("an owner can supply an agent result without inventing a session or repeati
   expect(screen.getByText(/Open conversation/).getAttribute("href")).toContain(
     "/orgs/pinned/",
   );
-  expect(screen.getByText(/Attempt 2 Manual/)).toBeTruthy();
+  expect(screen.getByText(/Attempt 2 Owner-supplied result/)).toBeTruthy();
   const textarea = screen.getByLabelText(/Result \(JSON/);
   fireEvent.change(textarea, {
     target: { value: '{"sessionId":"other","text":"reviewed"}' },
@@ -4131,6 +4211,77 @@ test.each([
 
     await selectAndCancel(runIds[1]);
     await selectAndCancel(runIds[0]);
+  },
+);
+
+test.each([
+  ["ko", 320],
+  ["fr", 320],
+  ["en", 320],
+  ["ko", 520],
+  ["fr", 520],
+  ["en", 520],
+])(
+  "keeps the selected run suffix visible before localized status and date in %s at %dpx",
+  async (lang, width) => {
+    stubMatchMedia((query) => {
+      const limit = /^\(max-width: (\d+)px\)$/.exec(query);
+      return limit ? width <= Number(limit[1]) : false;
+    });
+    const catalog = JSON.parse(
+      readFileSync(
+        new URL(`../i18n/messages/${lang}.json`, import.meta.url),
+        "utf8",
+      ),
+    ) as typeof messages;
+    const createdAt = timestampFromMs(1_700_000_000_000);
+    const runIds = [
+      "0193a000-0000-7000-8000-000000000080",
+      "0193a000-0000-7000-8000-000000000081",
+    ] as const;
+    mount(
+      <Runs workflow={savedWorkflow("one", "Check")} />,
+      {
+        listRuns: () => ({
+          runs: runIds.map((runId) => ({
+            runId,
+            status: Status.PAUSED,
+            createdAt,
+          })),
+        }),
+        getRun: ({ runId }) => ({
+          run: {
+            organizationId: "studio",
+            runId,
+            status: Status.PAUSED,
+            createdAt,
+          },
+        }),
+      },
+      { lang, messages: catalog },
+    );
+    const picker = (await screen.findByLabelText(
+      catalog.runs,
+    )) as HTMLSelectElement;
+    await waitFor(() => expect(picker.options).toHaveLength(2));
+    const expectedDate = timestampDate(createdAt).toLocaleString(lang, {
+      dateStyle: "short",
+      timeStyle: "short",
+    });
+    for (const runId of [runIds[0], runIds[1], runIds[0]]) {
+      fireEvent.change(picker, { target: { value: runId } });
+      await screen.findByText(runId, { selector: "code" });
+      expect(picker.value).toBe(runId);
+      const option = Array.from(picker.options).find(
+        (candidate) => candidate.value === runId,
+      );
+      if (!option) throw new Error("missing selected run option");
+      const parts = (option.textContent ?? "").split(" · ");
+      expect(parts[0]).toBe(`…${runId.slice(-8)}`);
+      expect(parts[1]).toBe(catalog.paused);
+      expect(parts[2]).toBe(expectedDate);
+      expect(option.title).toBe(runId);
+    }
   },
 );
 

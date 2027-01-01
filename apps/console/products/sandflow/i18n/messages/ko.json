@@ -74,6 +74,7 @@
   "parallel": "병렬 그룹",
   "children": "하위 단계",
   "attempt": "시도",
+  "suppliedResult": "소유자 제공 결과",
   "device": "기기",
   "conversation": "대화 열기",
   "result": "결과",

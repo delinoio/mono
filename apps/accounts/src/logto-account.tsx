@@ -341,15 +341,19 @@ function classifySessionDevice(userAgent?: string): {
         : SessionOperatingSystem.Android;
     return { device: { browser, os }, kind: SessionDeviceKind.Mobile };
   }
+  // Desktop Chromium forks carry the Chrome and Safari tokens they derive
+  // from, so check their own identifiers first.
   const browser = ua.includes("edg/")
     ? SessionBrowser.Edge
-    : ua.includes("firefox")
-      ? SessionBrowser.Firefox
-      : ua.includes("chrome")
-        ? SessionBrowser.Chrome
-        : ua.includes("safari")
-          ? SessionBrowser.Safari
-          : SessionBrowser.WebBrowser;
+    : /\b(?:opr|opera)\//.test(ua)
+      ? SessionBrowser.Opera
+      : ua.includes("firefox")
+        ? SessionBrowser.Firefox
+        : ua.includes("chrome")
+          ? SessionBrowser.Chrome
+          : ua.includes("safari")
+            ? SessionBrowser.Safari
+            : SessionBrowser.WebBrowser;
   const os = ua.includes("mac os")
     ? SessionOperatingSystem.MacOS
     : ua.includes("windows")
@@ -766,11 +770,15 @@ export function createLogtoAccountClient(
             ? `@${linked.details.rawData.login}`
             : linked.details?.username;
           const parts = [handle, linked.details?.email].filter(Boolean);
+          const identityLabel =
+            parts.length > 0
+              ? parts.join(" · ")
+              : linked.details?.name || linked.userId || undefined;
           return {
             target: preset.target,
             name: preset.name,
             connected: true,
-            identityLabel: parts.length > 0 ? parts.join(" · ") : linked.userId,
+            identityLabel,
           };
         },
       );
@@ -781,7 +789,11 @@ export function createLogtoAccountClient(
           name: target.charAt(0).toUpperCase() + target.slice(1),
           connected: true,
           identityLabel:
-            linked.details?.email || linked.details?.name || linked.userId,
+            linked.details?.email ||
+            linked.details?.name ||
+            linked.details?.username ||
+            linked.userId ||
+            undefined,
         });
       }
       return { apiAvailable: true, providers, otherSignInMethodCount };

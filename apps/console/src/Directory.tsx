@@ -519,6 +519,10 @@ export function Directory({
       change.error instanceof ConnectError &&
       change.error.code === Code.FailedPrecondition &&
       change.error.rawMessage === "verify your email before joining";
+    // Accounts reports a missing, expired, revoked or already used invitation as NotFound.
+    const invitationUnavailable =
+      change.error instanceof ConnectError &&
+      change.error.code === Code.NotFound;
     return (
       <>
         <DocumentTitle title={pageTitle(t("inviteTitle"), "Delino Console")} />
@@ -569,7 +573,9 @@ export function Directory({
                   {t(
                     needsEmailVerification
                       ? "inviteVerifyPrimaryEmail"
-                      : "failed",
+                      : invitationUnavailable
+                        ? "inviteUnavailable"
+                        : "failed",
                   )}
                 </Banner>
               ) : null}
@@ -591,27 +597,29 @@ export function Directory({
                   {t("changeQueuedOffline")}
                 </Banner>
               ) : null}
-              <Button
-                variant={ButtonVariant.Primary}
-                size={ButtonSize.Large}
-                fullWidth
-                disabled={change.isPending}
-                data-pending={change.isPending ? "" : undefined}
-                pendingAnnouncement={t("loading")}
-                onClick={() =>
-                  change.mutate(async () =>
-                    openOrganization(
-                      (
-                        await api.acceptOrganizationInvitation({
-                          invitationId: key,
-                        })
-                      ).organization,
-                    ),
-                  )
-                }
-              >
-                {t("accept")}
-              </Button>
+              {invitationUnavailable ? null : (
+                <Button
+                  variant={ButtonVariant.Primary}
+                  size={ButtonSize.Large}
+                  fullWidth
+                  disabled={change.isPending}
+                  data-pending={change.isPending ? "" : undefined}
+                  pendingAnnouncement={t("loading")}
+                  onClick={() =>
+                    change.mutate(async () =>
+                      openOrganization(
+                        (
+                          await api.acceptOrganizationInvitation({
+                            invitationId: key,
+                          })
+                        ).organization,
+                      ),
+                    )
+                  }
+                >
+                  {t("accept")}
+                </Button>
+              )}
               <a href="/" className="console-invite-back">
                 {t("backToOrganizations")}
               </a>
