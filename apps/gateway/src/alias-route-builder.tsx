@@ -326,6 +326,18 @@ export function AliasRouteBuilder({
     setRoutes((current) => current.filter((_, i) => i !== index));
   }
 
+  function addRoute() {
+    if (pending) return;
+    // The new route is inserted before the Add button, which moves it below
+    // the scrollable dialog, so focus the new route's first control instead.
+    const route = emptyRoute(nextRouteId.current++);
+    pendingFocus.current = {
+      routeId: route.id,
+      control: RouteFocusControl.Target,
+    };
+    setRoutes((current) => [...current, route]);
+  }
+
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
@@ -724,10 +736,7 @@ export function AliasRouteBuilder({
           type="button"
           className="secondary small"
           disabled={pending}
-          onClick={() => {
-            if (pending) return;
-            setRoutes((curr) => [...curr, emptyRoute(nextRouteId.current++)]);
-          }}
+          onClick={addRoute}
         >
           {t("aliasForm.addFallbackRoute")}
         </button>
