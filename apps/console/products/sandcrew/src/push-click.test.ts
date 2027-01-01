@@ -258,6 +258,43 @@ describe("openNotifiedChat", () => {
     );
   });
 
+  it("opens exactly one window when tab enumeration fails or listed tabs stay silent", async () => {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const enumerated: string[] = [];
+      const failing: ClickClients = {
+        matchAll: async () => {
+          throw new Error("enumeration denied");
+        },
+        openWindow: async (url) => {
+          enumerated.push(url);
+        },
+      };
+      await openNotifiedChat(failing, origin, `${chatA}?x=1#h`, 50);
+      expect(enumerated).toEqual([`${origin}${chatA}?x=1#h`]);
+
+      const one = fakeClient(`${origin}/a`, "silent");
+      const two = fakeClient(`${origin}/b`, "silent");
+      const { clients, opened } = fakeClients([one.client, two.client]);
+      await openNotifiedChat(clients, origin, `${chatA}?x=1#h`, 50);
+      expect(one.calls.focused + two.calls.focused).toBe(0);
+      expect(opened).toEqual([`${origin}${chatA}?x=1#h`]);
+    }
+  });
+
+  it("keeps a browser denial of openWindow observable when tab enumeration fails", async () => {
+    const clients: ClickClients = {
+      matchAll: async () => {
+        throw new Error("enumeration denied");
+      },
+      openWindow: async () => {
+        throw new Error("popup denied");
+      },
+    };
+    await expect(openNotifiedChat(clients, origin, chatA, 50)).rejects.toThrow(
+      "popup denied",
+    );
+  });
+
   it("opens a window when there is no tab and skips other origins", async () => {
     const foreign = fakeClient("https://other.example/", "ready");
     const { clients, opened } = fakeClients([foreign.client]);

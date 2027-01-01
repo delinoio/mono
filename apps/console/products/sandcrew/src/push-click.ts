@@ -194,8 +194,10 @@ function commitToTab(port: MessagePort, timeoutMs: number): Promise<boolean> {
  *
  * Only a tab that declares `OPEN_CHAT_PROTOCOL` is ready.
  * The worker closes the channel of every tab that it did not choose, so those
- * tabs never receive `commit`. When no tab succeeds, one new window opens at
- * the URL; a rejection of `openWindow` (a browser denial) is not caught.
+ * tabs never receive `commit`. When the browser cannot enumerate its windows,
+ * no tab has claimed the notification and the worker continues with an empty
+ * tab list. When no tab succeeds, one new window opens at the URL; a rejection
+ * of `openWindow` (a browser denial) is not caught.
  */
 export async function openNotifiedChat(
   clients: ClickClients,
@@ -204,10 +206,17 @@ export async function openNotifiedChat(
   timeoutMs: number = OPEN_CHAT_ACK_TIMEOUT_MS,
 ): Promise<void> {
   const url = new URL(rawUrl, origin).href;
-  const windows = await clients.matchAll({
-    type: "window",
-    includeUncontrolled: true,
-  });
+  let windows: readonly ClickWindowClient[];
+  try {
+    windows = await clients.matchAll({
+      type: "window",
+      includeUncontrolled: true,
+    });
+  } catch {
+    // A browser can refuse to enumerate windows. No tab claimed the
+    // notification, so fall through to one new window at the chat URL.
+    windows = [];
+  }
   const probes = windows
     .filter((client) => new URL(client.url).origin === origin)
     .map((client) => ({ client, probe: probeTab(client, url, timeoutMs) }));
