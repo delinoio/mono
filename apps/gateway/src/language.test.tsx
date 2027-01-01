@@ -6,13 +6,21 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import englishMessages from "../i18n/messages/en.json";
+import frenchMessages from "../i18n/messages/fr.json";
+import germanMessages from "../i18n/messages/de.json";
+import japaneseMessages from "../i18n/messages/ja.json";
+import koreanMessages from "../i18n/messages/ko.json";
 import { Console } from "./console";
 import {
   formatCompactTokens,
+  formatDateShortWithYear,
   formatDecimal,
   formatMicroUSD,
   formatNumber,
+  formatPerMillionUSD,
   formatRelativeTime,
 } from "./format";
 import { plural, registry, t } from "./i18n";
@@ -20,12 +28,11 @@ import { LanguageProvider, loadInitialLanguage } from "./language";
 import type { Values } from "./operations";
 import { Workspace } from "./workspace";
 
-const korean: Record<string, string> =
-  await import("../i18n/messages/ko.json").then((module) => module.default);
-const german: Record<string, string> =
-  await import("../i18n/messages/de.json").then((module) => module.default);
-const japanese: Record<string, string> =
-  await import("../i18n/messages/ja.json").then((module) => module.default);
+const korean: Record<string, string> = koreanMessages;
+const german: Record<string, string> = germanMessages;
+const japanese: Record<string, string> = japaneseMessages;
+const english: Record<string, string> = englishMessages;
+const french: Record<string, string> = frenchMessages;
 
 beforeEach(() => {
   localStorage.clear();
@@ -47,7 +54,11 @@ async function open(requested: string[] = ["en"]) {
   );
 }
 
-function mockGateway(usageRecords: Values[] = [], credentials: Values[] = []) {
+function mockGateway(
+  usageRecords: Values[] = [],
+  credentials: Values[] = [],
+  models: Values[] = [],
+) {
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
     const { action } = JSON.parse(String(init?.body));
     const data =
@@ -64,7 +75,9 @@ function mockGateway(usageRecords: Values[] = [], credentials: Values[] = []) {
             ? usageRecords
             : action === "credential.list"
               ? credentials
-              : [];
+              : action === "model.list"
+                ? models
+                : [];
     return Response.json({ resultJson: JSON.stringify(data) });
   });
 }
@@ -284,6 +297,101 @@ test.each([
     expect(caption(catalog["providerKeys.activeCredentials"])).toBe(
       catalog["providerKeys.coolingDown"].replace("{coolingCount}", formatted),
     );
+    cleanup();
+    localStorage.clear();
+    window.history.replaceState(null, "", "/");
+    await open(["en"]);
+  },
+  15_000,
+);
+
+test.each([
+  ["en", english, "14,999"],
+  ["de", german, "14.999"],
+  ["fr", french, "14\u202f999"],
+  ["ja", japanese, "14,999"],
+] as const)(
+  "the model inspector formats numbers and dates with the %s locale",
+  async (lang, catalog, formatted) => {
+    const retiresAt = "2027-03-01T12:34:56Z";
+    const modelId = "14999";
+    const inputUsd = "0.000003";
+    const outputUsd = "0.000015";
+    mockGateway(
+      [],
+      [],
+      [
+        {
+          Provider: "manual",
+          ID: modelId,
+          Context: 14999,
+          InputUSD: inputUsd,
+          OutputUSD: outputUsd,
+          RetiresAt: retiresAt,
+          Stale: false,
+        },
+      ],
+    );
+    sessionStorage.setItem("delino.gateway.session", "s");
+    window.history.replaceState(null, "", "#!/models");
+    await open(["en"]);
+    await screen.findByRole("region", { name: "Models table" });
+    if (lang !== "en") {
+      fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
+        target: { value: lang },
+      });
+      await screen.findByRole("region", {
+        name: catalog["models.modelsTable"],
+      });
+    }
+
+    const row = screen
+      .getByText(modelId, { selector: "tbody .cell-strong" })
+      .closest("tr")!;
+    const catalogDate = formatDateShortWithYear(retiresAt);
+    const cells = Array.from(
+      row.querySelectorAll("td"),
+      (cell) => cell.textContent,
+    );
+    expect(cells[3]).toBe(formatted);
+    expect(cells[4]).toBe(formatPerMillionUSD(inputUsd));
+    expect(cells[5]).toBe(formatPerMillionUSD(outputUsd));
+    expect(row.textContent).toContain(
+      catalog["models.retires"].replace("{retiresAt}", catalogDate),
+    );
+
+    fireEvent.click(
+      within(row).getByRole("button", {
+        name: catalog["models.inspect"]
+          .replace("{id}", modelId)
+          .replace("{provider}", "manual"),
+      }),
+    );
+    const dialogElement = screen.getByRole("dialog");
+    const dialog = within(dialogElement);
+    const field = (key: string) => {
+      const term = Array.from(dialogElement.querySelectorAll("dt")).find(
+        (item) => item.textContent === key,
+      );
+      return term?.nextElementSibling?.textContent ?? null;
+    };
+    expect(field("Context")).toBe(formatted);
+    expect(field("InputUSD")).toBe(formatPerMillionUSD(inputUsd));
+    expect(field("OutputUSD")).toBe(formatPerMillionUSD(outputUsd));
+    expect(field("ID")).toBe(modelId);
+    expect(field("RetiresAt")).toBe(catalogDate);
+    expect(dialog.queryByText(retiresAt)).toBeNull();
+    expect(
+      JSON.parse(
+        dialogElement.querySelector(".raw-details pre")?.textContent ?? "",
+      ),
+    ).toMatchObject({
+      ID: modelId,
+      Context: 14999,
+      InputUSD: inputUsd,
+      OutputUSD: outputUsd,
+      RetiresAt: retiresAt,
+    });
     cleanup();
     localStorage.clear();
     window.history.replaceState(null, "", "/");
