@@ -4,7 +4,7 @@ import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { describe, expect, test } from "@rstest/core";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { invalidateServices } from "./query-client.ts";
+import { captureQueryFailure, invalidateServices } from "./query-client.ts";
 
 const ORG = "0193b000-0000-7000-8000-000000000001";
 
@@ -38,6 +38,38 @@ function observeRequests(
   observer.subscribe(() => undefined);
   return { observer, calls: () => calls };
 }
+
+describe("captureQueryFailure", () => {
+  test("copies the error state and fetch metadata needed for restoration", () => {
+    const queryClient = new QueryClient();
+    const query = queryClient.getQueryCache().build(queryClient, {
+      queryKey: ["failed-continuation"],
+      queryFn: async () => "value",
+    });
+    const error = new Error("continuation failed");
+    const fetchMeta = { fetchMore: { direction: "forward" as const } };
+    query.setState({
+      status: "error",
+      error,
+      errorUpdatedAt: 123,
+      errorUpdateCount: 2,
+      fetchFailureCount: 2,
+      fetchFailureReason: error,
+      fetchMeta,
+    });
+
+    expect(captureQueryFailure(query)).toEqual({
+      status: "error",
+      error,
+      errorUpdatedAt: 123,
+      errorUpdateCount: 2,
+      fetchFailureCount: 2,
+      fetchFailureReason: error,
+      fetchMeta,
+    });
+    queryClient.clear();
+  });
+});
 
 describe("invalidateServices", () => {
   test("restarts a first read that started before the write", async () => {
