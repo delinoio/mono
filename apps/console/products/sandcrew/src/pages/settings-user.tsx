@@ -673,6 +673,9 @@ function NotificationsSection({
     nextId?: string;
     previousId?: string;
   } | null>(null);
+  const turnOnRef = useRef<HTMLButtonElement>(null);
+  const retryAttempted = useRef(false);
+  const pendingBefore = useRef(pending);
 
   const optInMessage =
     optIn !== undefined &&
@@ -701,6 +704,27 @@ function NotificationsSection({
   }
   const deletingName =
     deleting === undefined ? "" : pushSubscriptionName(deleting, t);
+  useLayoutEffect(() => {
+    const wasPending = pendingBefore.current;
+    pendingBefore.current = pending;
+    if (!wasPending || pending || !retryAttempted.current) return;
+    retryAttempted.current = false;
+    const active = document.activeElement;
+    const button = turnOnRef.current;
+    // A browser moves the focus of a disabled button to the page body, while
+    // happy-dom keeps it on the disabled button. Treat both as lost focus.
+    const focusLost =
+      active === null ||
+      active === document.body ||
+      active === document.documentElement ||
+      active === button;
+    if (!focusLost) return;
+    if (button !== null && !button.disabled) {
+      button.focus({ preventScroll: true });
+    } else if (optInMessage !== undefined || error !== undefined) {
+      headingRef.current?.focus({ preventScroll: true });
+    }
+  }, [pending, optInMessage, error]);
 
   const beginRemove = (subscription: PushSubscription) => {
     const list = subscriptions.data ?? [];
@@ -735,8 +759,12 @@ function NotificationsSection({
         </p>
       ) : (
         <Button
+          ref={turnOnRef}
           pendingAnnouncement={t("common.loading")}
-          onClick={turnOn}
+          onClick={() => {
+            retryAttempted.current = true;
+            return turnOn();
+          }}
           disabled={pending}
         >
           {t("notifications.turnOn")}

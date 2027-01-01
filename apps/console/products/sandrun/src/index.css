@@ -535,6 +535,13 @@ h2 {
   overflow-x: auto;
 }
 
+/* The forced-colors focus outline reaches 4px past a segmented item: a 2px
+   ring with a 2px offset. Reserve 5px so subpixel layout rounding does not
+   clip the outline or indicator at either end of the strip. */
+.tabs-toolbar .dui-segmented-control {
+  padding: 5px;
+}
+
 /* Lists & cards */
 
 .list {

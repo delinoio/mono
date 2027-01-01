@@ -113,16 +113,19 @@ export const MAX_DISK_GIB = 8589934591;
  */
 export function resourceErrors(
   input: ResourceInput,
-  text: Pick<Text, "t"> = sourceText,
+  text: Pick<Text, "lang" | "t"> = sourceText,
 ): {
   vcpu?: string;
   memory?: string;
   disk?: string;
 } {
   const errors: { vcpu?: string; memory?: string; disk?: string } = {};
+  const numberFormat = new Intl.NumberFormat(text.lang);
   const { vcpu, memory, disk } = input;
   if (vcpu !== null && (!Number.isInteger(vcpu) || vcpu > MAX_INT32)) {
-    errors.vcpu = text.t("forms.resources.vcpuRange", { max: MAX_INT32 });
+    errors.vcpu = text.t("forms.resources.vcpuRange", {
+      max: numberFormat.format(MAX_INT32),
+    });
   } else if (vcpu === null || vcpu <= 0) {
     errors.vcpu = text.t("forms.resources.vcpuRequired");
   }
@@ -131,21 +134,25 @@ export function resourceErrors(
     (!Number.isInteger(memory) || memory > MAX_RESOURCE_INT64)
   ) {
     errors.memory = text.t("forms.resources.memoryRange", {
-      max: MAX_RESOURCE_INT64,
+      max: numberFormat.format(MAX_RESOURCE_INT64),
     });
   } else if (memory === null) {
     errors.memory = text.t("forms.resources.memoryRequired");
   } else if (memory <= 0) {
     errors.memory = text.t("forms.resources.memoryPositive", {
-      min: MIN_MEMORY_MIB,
+      min: numberFormat.format(MIN_MEMORY_MIB),
     });
   }
   if (disk !== null && (!Number.isInteger(disk) || disk > MAX_DISK_GIB)) {
-    errors.disk = text.t("forms.resources.diskRange", { max: MAX_DISK_GIB });
+    errors.disk = text.t("forms.resources.diskRange", {
+      max: numberFormat.format(MAX_DISK_GIB),
+    });
   } else if (disk === null || disk <= 0) {
     errors.disk = text.t("forms.resources.diskRequired");
   } else if (input.minDisk !== undefined && disk < input.minDisk) {
-    errors.disk = text.t("forms.resources.diskMinimum", { min: input.minDisk });
+    errors.disk = text.t("forms.resources.diskMinimum", {
+      min: numberFormat.format(input.minDisk),
+    });
   }
   return errors;
 }
