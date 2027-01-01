@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { createQueryClient } from "./api.ts";
 import {
   type LogtoConnectedAccount,
@@ -127,4 +134,115 @@ test("Connected accounts: a refreshed provider action reversal moves focus to th
   expect(document.activeElement).not.toBe(originalButton);
   expect(status.textContent).toContain("Google: Connected");
   expect(status.textContent).toContain("Apple: Not connected");
+});
+
+test("Connected accounts: a background refresh announces an additional provider linked and unlinked", async () => {
+  rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+  let response = connectionsState(["github", "google"]);
+  let reads = 0;
+  const base = createFakeLogtoAccountClient({
+    connections: { otherSignInMethodCount: 0 },
+  });
+  const logtoAccount = {
+    ...base,
+    async getConnections() {
+      reads += 1;
+      return {
+        ...response,
+        providers: response.providers.map((provider) => ({ ...provider })),
+      };
+    },
+  };
+
+  renderApp("/account/connections", {
+    logtoAccount,
+    queryClient: createQueryClient(),
+  });
+  await screen.findByRole("list", { name: "Sign-in providers" });
+  const status = document.querySelector<HTMLElement>(
+    'p[role="status"][aria-live="polite"]',
+  );
+  if (!status) throw new Error("Missing connections status region");
+  expect(reads).toBe(1);
+  expect(status.textContent).toBe("");
+
+  // Linking an additional provider adds its row and announces it.
+  response = {
+    ...connectionsState(["github", "google"]),
+    providers: [
+      ...connectionsState(["github", "google"]).providers,
+      { target: "custom", name: "Custom", connected: true },
+    ],
+  };
+  rs.setSystemTime(Date.now() + 16_000);
+  await act(async () => {
+    window.dispatchEvent(new Event("visibilitychange"));
+  });
+  await waitFor(() => expect(reads).toBe(2));
+  await settle();
+
+  expect(screen.getByText("Custom")).toBeTruthy();
+  expect(status.textContent).toContain("Custom: Connected");
+
+  // Unlinking the additional provider removes its row and announces it.
+  response = connectionsState(["github", "google"]);
+  rs.setSystemTime(Date.now() + 16_000);
+  await act(async () => {
+    window.dispatchEvent(new Event("visibilitychange"));
+  });
+  await waitFor(() => expect(reads).toBe(3));
+  await settle();
+
+  expect(screen.queryByText("Custom")).toBeNull();
+  expect(status.textContent).toContain("Custom: Not connected");
+  expect(status.textContent).not.toContain("Custom: Connected");
+});
+
+test("Connected accounts: a confirmed disconnect returns focus to the provider row label", async () => {
+  const logtoAccount = createFakeLogtoAccountClient({
+    connections: { otherSignInMethodCount: 0 },
+  });
+  renderApp("/account/connections", { logtoAccount });
+  const list = await screen.findByRole("list", {
+    name: "Sign-in providers",
+  });
+  const row = (name: string) => {
+    const item = within(list).getByText(name).closest("li");
+    if (!item) throw new Error(`Missing row for ${name}`);
+    return item;
+  };
+  const disconnect = within(row("Google")).getByRole("button", {
+    name: "Disconnect",
+  }) as HTMLButtonElement;
+
+  // Cancelling returns focus to the unchanged Disconnect action.
+  await act(async () => {
+    disconnect.focus();
+    fireEvent.click(disconnect);
+  });
+  let dialog = await screen.findByRole("alertdialog");
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(document.activeElement).toBe(disconnect);
+
+  // Confirming replaces the opener with Connect, so focus moves to the row.
+  await act(async () => {
+    disconnect.focus();
+    fireEvent.click(disconnect);
+  });
+  dialog = await screen.findByRole("alertdialog");
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+  });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await settle();
+
+  expect(
+    within(row("Google")).getByRole("button", { name: "Connect" }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(
+    within(row("Google")).getByText("Google"),
+  );
 });

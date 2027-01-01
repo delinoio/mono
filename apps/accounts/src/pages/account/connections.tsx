@@ -182,6 +182,14 @@ export function ConnectionsSection() {
   });
 
   const [disconnecting, setDisconnecting] = useState<LogtoConnectedAccount>();
+  const disconnectReturnTarget = useRef<string | undefined>(undefined);
+  const openDisconnectDialog = useCallback(
+    (provider: LogtoConnectedAccount) => {
+      disconnectReturnTarget.current = undefined;
+      setDisconnecting(provider);
+    },
+    [],
+  );
 
   const openSecurityCenter = () => {
     const url = client.accountCenterUrl(AccountCenterPath.Security, {
@@ -243,8 +251,16 @@ export function ConnectionsSection() {
     const changes: ProviderSnapshot[] = [];
     for (const [target, snapshot] of current) {
       const before = previous.get(target);
-      if (before !== undefined && before.connected !== snapshot.connected) {
+      if (before === undefined) {
+        // Additional providers appear in the list only while they are linked.
+        if (snapshot.connected) changes.push(snapshot);
+      } else if (before.connected !== snapshot.connected) {
         changes.push(snapshot);
+      }
+    }
+    for (const [target, snapshot] of previous) {
+      if (!current.has(target) && snapshot.connected) {
+        changes.push({ name: snapshot.name, connected: false });
       }
     }
     if (changes.length > 0) setProviderChanges(changes);
@@ -313,7 +329,7 @@ export function ConnectionsSection() {
                   key={provider.target}
                   provider={provider}
                   blockedLastMethod={provider.connected && !canDisconnectAny}
-                  onDisconnect={setDisconnecting}
+                  onDisconnect={openDisconnectDialog}
                   onConnect={openSecurityCenter}
                   onActionDetached={trackDetachedAction}
                   registerLabel={registerProviderLabel}
@@ -363,11 +379,21 @@ export function ConnectionsSection() {
           provider: disconnecting?.name ?? "",
         })}
         confirmLabel={t("account.connections.disconnectConfirm")}
+        finalFocus={() => {
+          const target = disconnectReturnTarget.current;
+          if (target === undefined) return undefined;
+          return (
+            providerLabels.current.get(target) ??
+            providersHeading.current ??
+            undefined
+          );
+        }}
         onConfirm={async () => {
-          if (!disconnecting) return;
-          const providerName = disconnecting.name;
+          const provider = disconnecting;
+          if (!provider) return;
+          const providerName = provider.name;
           try {
-            await client.disconnectProvider(disconnecting.target);
+            await client.disconnectProvider(provider.target);
           } catch (error) {
             if (
               error instanceof LogtoAccountApiError &&
@@ -384,6 +410,7 @@ export function ConnectionsSection() {
           await queryClient.invalidateQueries({
             queryKey: CONNECTIONS_QUERY_KEY,
           });
+          disconnectReturnTarget.current = provider.target;
           toast.success(
             currentI18n.current.t("account.connections.disconnected", {
               provider: providerName,
