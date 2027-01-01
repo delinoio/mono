@@ -152,6 +152,13 @@
 .sandflow-root .workspace {
   min-height: 0;
 }
+/* Keep the translation failure under the sticky Console controls while the
+   workspace scrolls, so the owner sees it where the language changed. */
+.sandflow-root > .sandflow-host-language {
+  position: sticky;
+  top: calc(var(--topbar-height, 56px) + 16px);
+  z-index: 15;
+}
 .sandflow-root .workspace .dui-app-body {
   align-items: start;
   overflow-wrap: anywhere;
