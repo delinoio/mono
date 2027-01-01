@@ -7851,6 +7851,87 @@ test("keeps a rejected pending decision locked after a changed read on return", 
   await waitFor(() => expect(reject.disabled).toBe(false));
 });
 
+test.each(["stalled", "failing"] as const)(
+  "moves focus to the step summary while a rejected decision refresh is %s",
+  async (refresh) => {
+    const actions: InterveneRequest[] = [];
+    let reads = 0;
+    let rejectDecision: ((error: unknown) => void) | undefined;
+    const stalled = new Promise<void>(() => {
+      // The refresh stays pending while the rejected decision is inspected.
+    });
+    mount(<Timeline runId="run" />, {
+      getRun: async () => {
+        reads += 1;
+        if (reads > 1) {
+          if (refresh === "stalled") await stalled;
+          throw new ConnectError("refresh offline", Code.Unavailable);
+        }
+        return {
+          run: {
+            organizationId: "org",
+            runId: "run",
+            status: Status.WAITING,
+            steps: [
+              {
+                stepId: "gate",
+                kind: Kind.APPROVAL,
+                name: "Gate",
+                status: Status.WAITING,
+              },
+            ],
+          },
+        };
+      },
+      intervene: async (request) => {
+        actions.push(request);
+        await new Promise<void>((_, reject) => {
+          rejectDecision = reject;
+        });
+        return {};
+      },
+    });
+    const article = await screen.findByRole("article", {
+      name: /^1 Gate Approval Waiting$/,
+    });
+    const summary = article.querySelector("summary");
+    expect(summary).not.toBeNull();
+    const approve = within(article).getByRole("button", {
+      name: /^Approve 1 Gate Approval Waiting$/,
+    }) as HTMLButtonElement;
+    const reject = within(article).getByRole("button", {
+      name: /^Reject 1 Gate Approval Waiting$/,
+    }) as HTMLButtonElement;
+    const restoreBody = makeBodyFocusable();
+    try {
+      approve.focus();
+      fireEvent.click(approve);
+      await waitFor(() => expect(approve.disabled).toBe(true));
+      await waitFor(() => expect(actions).toHaveLength(1));
+      await waitFor(() => expect(rejectDecision).toBeDefined());
+      document.body.focus();
+      expect(document.activeElement).toBe(document.body);
+
+      await act(async () => {
+        rejectDecision?.(
+          new ConnectError(
+            "operation does not match the current step",
+            Code.FailedPrecondition,
+          ),
+        );
+      });
+
+      await screen.findByText(/does not match the current step/);
+      await waitFor(() => expect(reads).toBe(2));
+      expect(reject.disabled).toBe(true);
+      await waitFor(() => expect(document.activeElement).toBe(summary));
+      expect(document.activeElement).not.toBe(document.body);
+    } finally {
+      restoreBody();
+    }
+  },
+);
+
 test("requires a new trigger choice when the selected event disappears", async () => {
   let workflow = {
     ...savedWorkflow("one", "Check"),

@@ -914,14 +914,16 @@ export function Timeline({
   } | null>(null);
   const actionErrorArea = useRef<HTMLDivElement>(null);
   const revealedActionError = useRef<Error>(null);
-  const pending = action.isPending || sharedPending || decisionStale;
+  const mutationPending = action.isPending || sharedPending;
+  const pending = mutationPending || decisionStale;
   // A pending action disables its control, so the browser drops focus to the
   // body. On failure, return focus to that control; when a successful action
   // removes its controls, move focus to the completed step summary. A failed
   // cancellation without a step keeps focusing the error and scrolling it
-  // into view.
+  // into view. The stale decision lock keeps the controls disabled, but a
+  // settled action still recovers focus to an enabled fallback.
   useEffect(() => {
-    if (!visible || pending) return;
+    if (!visible || mutationPending) return;
     const target = actionFocus.current;
     if (target && (action.error || action.status === "success")) {
       const trigger = target.trigger;
@@ -956,7 +958,7 @@ export function Timeline({
     revealedActionError.current = action.error;
     actionErrorArea.current.focus({ preventScroll: true });
     actionErrorArea.current.scrollIntoView({ block: "nearest" });
-  }, [visible, pending, action.error, action.status]);
+  }, [visible, mutationPending, action.error, action.status]);
   const run = query.data?.run;
   if (!run)
     return query.isPending ? (
