@@ -100,7 +100,13 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
   });
   useLeaveOnOrganizationLoss(options.error);
   const create = useMutation(SessionService.method.createSession, {
-    onSuccess: () => invalidateServices(queryClient, SessionService),
+    onSuccess: () => {
+      // Start the cache refresh without awaiting it. Invalidating the service
+      // refetches the active agent options read; awaiting it keeps the form
+      // busy and delays the returned session or the incomplete-reply notice
+      // until that read settles.
+      void invalidateServices(queryClient, SessionService);
+    },
   });
   const requestIds = useCreationRequestIds();
   // A response can settle after the user changed the agent. Show the request
