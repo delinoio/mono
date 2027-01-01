@@ -285,6 +285,8 @@
   "chat.composer.sendAndResume": "送信して再開",
   "chat.composer.send": "送信",
   "chat.composer.accepted": "メッセージを受け付けました",
+  "chat.composer.failedMessage": "送信できなかったメッセージ",
+  "chat.composer.retryFailed": "送信できなかったメッセージを再試行",
   "chat.ended.error": "新しいセッションの最初のメッセージを入力してください。",
   "chat.ended.label": "セッション終了",
   "chat.ended.title": "セッションが終了しました",

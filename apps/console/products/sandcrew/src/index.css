@@ -1212,6 +1212,17 @@ h2 {
   max-height: 40vh;
 }
 
+.chat-failed-message {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.chat-failed-message-text {
+  white-space: pre-wrap;
+}
+
 /* A failed send adds an error notice that can make the composer taller than
    the space below the sticky top bar on a short or zoomed viewport. A pinned
    composer then covers transcript actions such as Resume again at every

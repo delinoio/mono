@@ -71,11 +71,13 @@ import {
   Loading,
   PageHeader,
   QueryBoundary,
+  SignInAction,
   useActionSignInNotice,
 } from "../components/ui.tsx";
 import { useCreationRequestIds } from "../creation-request.ts";
 import {
   errorCodeLabel,
+  errorMessageWithCode,
   formatTime,
   guestOsName,
   labels,
@@ -928,6 +930,11 @@ function useComposerHeight(ref: RefObject<HTMLElement | null>) {
   }, [ref]);
 }
 
+interface FailedMessage {
+  readonly text: string;
+  readonly error: unknown;
+}
+
 function Composer({
   ref,
   session,
@@ -959,6 +966,12 @@ function Composer({
   useComposerHeight(ref);
   const [text, setText] = useState("");
   const [error, setError] = useState<MessageKey>();
+  // Sends that failed after the draft changed while they were pending. Their
+  // text is no longer in the field, so each keeps its own recovery notice and
+  // retry action; editing the newer draft does not discard them.
+  const [failedMessages, setFailedMessages] = useState<
+    readonly FailedMessage[]
+  >([]);
   // The composer belongs to one mounted chat. Resolve against the whole
   // transcript because an input can start before its SendMessage reply.
   const [receiptInputIds, setReceiptInputIds] = useState<readonly string[]>([]);
@@ -1033,16 +1046,9 @@ function Composer({
   if (run.running !== running) setRun({ running, turn });
   const [cancellingTurn, setCancellingTurn] = useState<number>();
 
-  const submit = async (event?: FormEvent) => {
-    event?.preventDefault();
+  const deliver = async (message: string, fromDraft: boolean) => {
     if (!historyLoaded || send.isPending) return;
-    // Send the entered text unchanged so indentation and trailing whitespace
-    // reach the agent; only a message without non-whitespace is rejected.
-    const message = text;
-    if (message.trim() === "") {
-      setError("chat.composer.error");
-      return;
-    }
+    setError(undefined);
     const attempt = unconfirmed.current.get(message) ?? {
       clientMessageId: uuidV7(),
       since: snapshotSession(),
@@ -1066,16 +1072,47 @@ function Composer({
         return response;
       }, since);
       unconfirmed.current.delete(message);
+      setFailedMessages((current) =>
+        current.filter((failed) => failed.text !== message),
+      );
       // The textarea stays editable while the message sends; clear only the
       // submitted draft, and keep one the user entered after submitting it.
-      if (draftRevision.current === submittedRevision) {
+      if (fromDraft && draftRevision.current === submittedRevision) {
         draftRef.current = "";
-        onDraftSent({ text });
+        onDraftSent({ text: message });
         setText("");
       }
-    } catch {
-      // The composer shows the mutation error and keeps the text.
+    } catch (error) {
+      // The composer shows the mutation error and keeps the text. A failure
+      // that arrives after the draft changed belongs to the earlier message,
+      // which is no longer in the field: keep it recoverable on its own
+      // instead of showing the error as if it belonged to the newer draft.
+      if (!fromDraft || draftRevision.current !== submittedRevision) {
+        setFailedMessages((current) => [
+          ...current.filter((failed) => failed.text !== message),
+          { text: message, error },
+        ]);
+        // The recovery notice shows this error; keep the mutation error from
+        // also appearing as if it belonged to the newer draft.
+        send.reset();
+      } else {
+        setFailedMessages((current) =>
+          current.filter((failed) => failed.text !== message),
+        );
+      }
     }
+  };
+  const submit = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (!historyLoaded || send.isPending) return;
+    // Send the entered text unchanged so indentation and trailing whitespace
+    // reach the agent; only a message without non-whitespace is rejected.
+    const message = text;
+    if (message.trim() === "") {
+      setError("chat.composer.error");
+      return;
+    }
+    await deliver(message, true);
   };
   const stop = async () => {
     const stoppedTurn = turn;
@@ -1133,6 +1170,29 @@ function Composer({
           {showReceipt ? t("chat.composer.accepted") : null}
         </div>
       </div>
+      {failedMessages.map((failed) => (
+        <div key={failed.text} className="notice notice-error" role="alert">
+          <div className="chat-failed-message">
+            <p>{errorMessageWithCode(failed.error, t)}</p>
+            <p className="muted">{t("chat.composer.failedMessage")}</p>
+            <p className="chat-failed-message-text">{failed.text}</p>
+          </div>
+          {failed.error instanceof ConnectError &&
+          failed.error.code === Code.Unauthenticated ? (
+            <SignInAction variant={ButtonVariant.Secondary} />
+          ) : (
+            <Button
+              type="button"
+              variant={ButtonVariant.Secondary}
+              pendingAnnouncement={t("common.loading")}
+              disabled={!historyLoaded || send.isPending}
+              onClick={() => void deliver(failed.text, false)}
+            >
+              {t("chat.composer.retryFailed")}
+            </Button>
+          )}
+        </div>
+      ))}
       {send.error ? <ErrorNotice error={send.error} /> : null}
       <div className="composer-actions">
         {running ? (
