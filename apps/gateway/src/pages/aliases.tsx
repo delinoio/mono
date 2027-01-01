@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   asArray,
   BadgeTone,
@@ -46,9 +46,13 @@ export function AliasesPage({
   const [filter, setFilter] = useState("");
 
   // Inline simulator & estimator state
+  const sampleInput = t("aliases.sampleInput");
   const [simKey, setSimKey] = useState(initialOptions?.keyId ?? "");
   const [simModel, setSimModel] = useState(initialOptions?.alias ?? "");
-  const [simText, setSimText] = useState(() => t("aliases.sampleInput"));
+  // An untouched input follows the selected language. Once the operator edits
+  // it, the draft stays as entered across language changes.
+  const [simDraft, setSimDraft] = useState<string | null>(null);
+  const simText = simDraft ?? sampleInput;
   const [simPending, setSimPending] = useState<"simulate" | "estimate" | null>(
     null,
   );
@@ -61,6 +65,16 @@ export function AliasesPage({
   // The decision belongs to the key, alias and input of its request. Each edit
   // of them starts a new generation, so a reply of an earlier one is dropped.
   const simGeneration = useRef(0);
+  const shownSample = useRef(sampleInput);
+
+  useEffect(() => {
+    if (shownSample.current === sampleInput) return;
+    shownSample.current = sampleInput;
+    if (simDraft !== null) return;
+    // The untouched input of an earlier request is now another text.
+    simGeneration.current += 1;
+    setSimResult(null);
+  }, [sampleInput, simDraft]);
 
   function editSimulator(change: () => void) {
     simGeneration.current += 1;
@@ -387,7 +401,7 @@ export function AliasesPage({
                   <textarea
                     value={simText}
                     onChange={(e) =>
-                      editSimulator(() => setSimText(e.target.value))
+                      editSimulator(() => setSimDraft(e.target.value))
                     }
                   />
                 </label>
