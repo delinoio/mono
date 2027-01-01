@@ -38,6 +38,7 @@ import {
   QueryBoundary,
   SecretDialog,
   isTerminalError,
+  showsFullError,
 } from "../components/ui.tsx";
 import { formatTime, labels } from "../format.ts";
 import { isDisplayNameTooLong, MAX_DISPLAY_NAME_BYTES } from "../forms.ts";
@@ -287,6 +288,10 @@ function KeyList({
 
   const activeKeys = apiKeys.filter((k) => k.state === ApiKeyState.ACTIVE);
   const visibleKeys = filter === KeyFilter.Active ? activeKeys : apiKeys;
+  const boundary = boundaryOf(list, pages);
+  // A terminal list error replaces the rows, so its discarded counts are not
+  // presented as totals of a usable list.
+  const hideCounts = showsFullError(boundary);
 
   return (
     <>
@@ -302,17 +307,14 @@ function KeyList({
           }}
         >
           <SegmentedControlItem value={KeyFilter.All}>
-            {`${t("apiKeys.filter.all")} (${apiKeys.length})`}
+            {`${t("apiKeys.filter.all")} (${hideCounts ? "—" : apiKeys.length})`}
           </SegmentedControlItem>
           <SegmentedControlItem value={KeyFilter.Active}>
-            {`${t("apiKeys.filter.active")} (${activeKeys.length})`}
+            {`${t("apiKeys.filter.active")} (${hideCounts ? "—" : activeKeys.length})`}
           </SegmentedControlItem>
         </SegmentedControl>
       </div>
-      <QueryBoundary
-        query={boundaryOf(list, pages)}
-        loading={t("apiKeys.loading")}
-      >
+      <QueryBoundary query={boundary} loading={t("apiKeys.loading")}>
         {() =>
           // The empty state means that the organization has no key at all,
           // not that the filter hides every row.
