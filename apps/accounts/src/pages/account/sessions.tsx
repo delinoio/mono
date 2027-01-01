@@ -20,6 +20,7 @@ import {
   type LogtoAuthorizedApp,
   type LogtoSession,
   SessionDeviceKind,
+  sessionDeviceLabel,
   useLogtoAccountClient,
 } from "../../logto-account.tsx";
 import { AccountSection, RouteId, routePath } from "../../router.tsx";
@@ -198,7 +199,9 @@ export function SessionsSection() {
                         />
                         <div className="list-main">
                           <div className="list-title-row">
-                            <span className="list-title">{session.device}</span>
+                            <span className="list-title">
+                              {sessionDeviceLabel(session.device, i18n)}
+                            </span>
                             {session.current ? (
                               <Badge variant={BadgeVariant.Success}>
                                 {t("account.sessions.currentBadge")}
@@ -327,7 +330,9 @@ export function SessionsSection() {
         }}
         target={revokingSession?.id}
         title={t("account.sessions.revokeTitle", {
-          device: revokingSession?.device ?? "",
+          device: revokingSession
+            ? sessionDeviceLabel(revokingSession.device, i18n)
+            : "",
         })}
         description={t("account.sessions.revokeDescription")}
         confirmLabel={t("account.sessions.revokeConfirm")}

@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import de from "../i18n/messages/de.json";
+import en from "../i18n/messages/en.json";
+import es from "../i18n/messages/es.json";
+import fr from "../i18n/messages/fr.json";
+import ja from "../i18n/messages/ja.json";
+import ko from "../i18n/messages/ko.json";
+import ptBR from "../i18n/messages/pt-BR.json";
+import zhHans from "../i18n/messages/zh-Hans.json";
+import { createLogtoAccountClient } from "./logto-account.tsx";
+import { createFakeApi } from "./testing/fake-api.ts";
+import { renderApp } from "./testing/render.tsx";
+
+type Language = "en" | "ko" | "ja" | "zh-Hans" | "es" | "fr" | "de" | "pt-BR";
+
+const languages: readonly Language[] = [
+  "en",
+  "ko",
+  "ja",
+  "zh-Hans",
+  "es",
+  "fr",
+  "de",
+  "pt-BR",
+];
+
+const catalogs: Record<Language, Record<string, string>> = {
+  en,
+  ko,
+  ja,
+  "zh-Hans": zhHans,
+  es,
+  fr,
+  de,
+  "pt-BR": ptBR,
+};
+
+const sessions = [
+  {
+    uid: "unknown-mobile",
+    userAgent: "Dalvik/2.1.0 (Linux; U; Android 14)",
+  },
+  {
+    uid: "unknown-desktop",
+    userAgent: "Mozilla/5.0 (X11; Linux x86_64)",
+  },
+  {
+    uid: "chrome-android",
+    userAgent:
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+  },
+  {
+    uid: "chrome-linux",
+    userAgent:
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  },
+  {
+    uid: "firefox-windows",
+    userAgent:
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0",
+  },
+];
+
+beforeEach(() => {
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  rs.restoreAllMocks();
+  window.localStorage.clear();
+  document.documentElement.lang = "en";
+});
+
+test.each(languages)(
+  "Sessions: localizes generated device labels in %s",
+  async (lang) => {
+    const catalog = catalogs[lang];
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/my-account/sessions")) {
+        return new Response(
+          JSON.stringify({
+            sessions: sessions.map(({ uid, userAgent }) => ({
+              payload: { uid },
+              lastSubmission: { signInContext: { userAgent } },
+            })),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/my-account/grants")) {
+        return new Response(
+          JSON.stringify({
+            grants: [
+              {
+                id: "grant-cli",
+                application: { id: "app-cli", name: "Delino CLI" },
+                payload: {
+                  jti: "grant-cli",
+                  openid: { scope: "openid profile" },
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const api = createFakeApi();
+    api.accountPreferences = { ...api.accountPreferences, language: lang };
+    renderApp("/account/sessions", {
+      api,
+      logtoAccount: createLogtoAccountClient(
+        "https://auth.delino.test",
+        async () => "account-token",
+      ),
+      i18n: { lang, messages: catalog },
+    });
+
+    expect(
+      await screen.findByRole("heading", {
+        name: catalog["account.sessions.title"],
+      }),
+    ).toBeTruthy();
+    expect(await screen.findByText("Delino CLI")).toBeTruthy();
+    const list = await screen.findByRole("list", {
+      name: catalog["account.sessions.activeList"],
+    });
+    const on = (browser: string, os: string) =>
+      catalog["account.sessions.deviceOn"]
+        .replace("{browser}", browser)
+        .replace("{os}", os);
+    const labels = [
+      on(catalog["account.sessions.mobileBrowser"], "Android"),
+      on(catalog["account.sessions.webBrowser"], "Linux"),
+      on("Chrome", "Android"),
+      on("Chrome", "Linux"),
+      on("Firefox", "Windows"),
+    ];
+    expect(within(list).getAllByRole("listitem")).toHaveLength(labels.length);
+    for (const label of labels) {
+      expect(within(list).getByText(label)).toBeTruthy();
+    }
+
+    const signOutButtons = within(list).getAllByRole("button", {
+      name: catalog["account.sessions.signOut"],
+    });
+    fireEvent.click(signOutButtons[signOutButtons.length - 1]);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain(
+      catalog["account.sessions.revokeTitle"].replace("{device}", labels[4]),
+    );
+  },
+);
