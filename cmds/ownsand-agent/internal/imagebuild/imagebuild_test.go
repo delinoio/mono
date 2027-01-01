@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -169,4 +170,73 @@ func TestBuildUnsupportedDoesNotCreateImagesDir(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An already canceled prepared build returns the context error before it takes
+// the destination lock or starts the builder, so the staging directory of an
+// earlier failed build keeps its diagnostics. A live context starts the build.
+func TestPreparedBuildCanceledKeepsStagedDiagnostics(t *testing.T) {
+	t.Parallel()
+	imagesDir := t.TempDir()
+	dir, err := images.Dir(imagesDir, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := images.BuildDir(dir)
+	diagnostic := filepath.Join(build, "console.log")
+	const stagedDiagnostics = "earlier failed build"
+	stageDiagnostics := func(t *testing.T) {
+		t.Helper()
+		if err := os.MkdirAll(build, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(diagnostic, []byte(stagedDiagnostics), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The fake builder resets staging first, as the Windows builder does.
+	preparedBuild := func(started *int) *PreparedBuild {
+		return &PreparedBuild{
+			imageDir: images.WindowsDir,
+			build: func(_ context.Context, dir string, _ Options) error {
+				(*started)++
+				staging := images.BuildDir(dir)
+				if err := os.RemoveAll(staging); err != nil {
+					return err
+				}
+				return os.MkdirAll(staging, 0o700)
+			},
+		}
+	}
+
+	t.Run("canceled context keeps staged diagnostics", func(t *testing.T) {
+		stageDiagnostics(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		started := 0
+		err := preparedBuild(&started).Build(ctx, imagesDir, lockTestLogger())
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Build = %v, want context.Canceled", err)
+		}
+		if started != 0 {
+			t.Errorf("the prepared build started %d times after cancellation", started)
+		}
+		if got, err := os.ReadFile(diagnostic); err != nil || string(got) != stagedDiagnostics {
+			t.Fatalf("staged diagnostics = %q, %v; want %q", got, err, stagedDiagnostics)
+		}
+	})
+
+	t.Run("live context starts and resets staging", func(t *testing.T) {
+		stageDiagnostics(t)
+		started := 0
+		if err := preparedBuild(&started).Build(context.Background(), imagesDir, lockTestLogger()); err != nil {
+			t.Fatalf("Build = %v, want nil", err)
+		}
+		if started != 1 {
+			t.Fatalf("the prepared build started %d times, want 1", started)
+		}
+		if _, err := os.Lstat(diagnostic); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("live build staging still holds the earlier diagnostics: %v", err)
+		}
+	})
 }
