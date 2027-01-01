@@ -27,7 +27,14 @@ import {
   useQueryClient,
   type InfiniteData,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useI18n } from "./i18n.ts";
 import {
   DateTime,
@@ -145,10 +152,20 @@ export function MemoryPanel({
   const panel = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
+  const searchForm = useRef<HTMLFormElement>(null);
   const errorArea = useRef<HTMLDivElement>(null);
   const revealedSaveError = useRef<Error>(null);
   const revealedDeletion = useRef<SaveMemoryResponse>(null);
   const latest = current.data?.pages[0]?.memories[0];
+  const hasEditor = current.data !== undefined;
+  // The loaded editor inserts above the revision history and can move a focused
+  // search control below the viewport, including where autoFocus is suppressed.
+  useLayoutEffect(() => {
+    if (!visible || !hasEditor) return;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && searchForm.current?.contains(focused))
+      focused.scrollIntoView({ block: "nearest" });
+  }, [visible, hasEditor]);
   const history =
     revisions.data?.pages
       .flatMap((p) => p.memories)
@@ -447,6 +464,7 @@ export function MemoryPanel({
       <hr />
       <h2>{t("history")}</h2>
       <form
+        ref={searchForm}
         className="row"
         onSubmit={(e) => {
           e.preventDefault();

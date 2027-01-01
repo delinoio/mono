@@ -46,7 +46,7 @@ import {
   focusPendingPageHeading,
 } from "./focus.ts";
 import { ACCOUNTS_URL, PRODUCTION_ACCOUNTS_URL } from "../config.ts";
-import { errorMessage, labels } from "../format.ts";
+import { type DeadlineText, errorMessage, labels } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
 import type { FollowedPages } from "../pagination.ts";
 import { useRouter } from "../router.tsx";
@@ -553,6 +553,15 @@ export function SandboxStateBadge({
       : enumText(i18n, labels.sandboxState, state);
   return (
     <Badge variant={SANDBOX_BADGE[state] ?? BadgeVariant.Neutral}>{text}</Badge>
+  );
+}
+
+/** A deadline value: its visible text and, when it shows one, its instant. */
+export function DeadlineValue({ value }: { value: DeadlineText }) {
+  return value.dateTime === undefined ? (
+    <>{value.text}</>
+  ) : (
+    <time dateTime={value.dateTime}>{value.text}</time>
   );
 }
 

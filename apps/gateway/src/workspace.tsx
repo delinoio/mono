@@ -536,6 +536,10 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
 
   const directory = snapshot?.directory;
   const workspace = snapshot?.session.Workspace ?? "";
+  // Access and host installations stay available without a workspace. Any
+  // other page needs the selected workspace, so its dialogs must not submit
+  // while the directory has no workspace for them.
+  const workspaceUnavailable = method !== "identity.list" && !workspace;
   const permissions = directory?.Permissions?.[workspace] ?? [];
   const labels = directory && workspaceLabels(directory);
   const noWorkspace =
@@ -892,6 +896,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
           directoryFresh={
             Boolean(snapshot.updated) && !loading && !stale && !problem
           }
+          workspaceUnavailable={workspaceUnavailable}
           virtualKeys={
             page === "Virtual keys" ? asArray(snapshot.data) : undefined
           }
