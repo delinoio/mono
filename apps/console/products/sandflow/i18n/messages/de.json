@@ -108,5 +108,7 @@
   "resolveAgentShape": "Ein Agent-Ergebnis darf nur sessionId und text enthalten.",
   "resolveAgentSessionId": "Ein Agent-Ergebnis erfordert eine leere sessionId.",
   "resolveAgentText": "Ein Agent-Ergebnis erfordert einen nicht leeren text.",
+  "resolveNewAttempt": "Ein neuerer Versuch ist verfügbar. Prüfen Sie Versuch {attempt}, bevor Sie dieses Ergebnis dafür einreichen.",
+  "resolveReviewAttempt": "Ich habe Versuch {attempt} geprüft",
   "close": "Schließen"
 }
