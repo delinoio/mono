@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -22,15 +21,11 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/durationpb"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/ops"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
-	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmacl"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
-	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/hcsrt"
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -53,36 +48,19 @@ import (
 // OWNSAND_HV_TEST_OUTBOUND=1 also runs the OUTBOUND network policy checks,
 // which need internet access. OWNSAND_HV_TEST_LAN_ADDR names the host LAN
 // address to probe (default: the first non-loopback IPv4 address).
-// OWNSAND_HV_TEST_STATE_DIR keeps the agent state in a directory instead of a
-// temporary one, and keeps the console log of each VM in its console-logs
-// directory after the VM is deleted (see keepConsoleLogs). It must not be the
-// state directory of an installed agent: the fixtures own every VM that has a
-// directory there (see fixtureInventory).
+// OWNSAND_HV_TEST_STATE_DIR names a parent directory for the fixture state and
+// kept console logs. Each fixture invocation creates its own state directory
+// under it and uses its own HCS owner, so it never shares records, VM
+// directories or VM ownership with an installed agent or another fixture.
 const (
 	envKernel           = "OWNSAND_HV_TEST_KERNEL"
 	envLifecycleRootfs  = "OWNSAND_HV_TEST_ROOTFS"
 	envDiskSizingRootfs = "OWNSAND_HV_TEST_DISK_SIZING_ROOTFS"
 	envOutbound         = "OWNSAND_HV_TEST_OUTBOUND"
 	envLANAddr          = "OWNSAND_HV_TEST_LAN_ADDR"
-	envStateDir         = "OWNSAND_HV_TEST_STATE_DIR"
 )
 
 const orgID = "0192f4b6-7c3a-7def-8abc-0123456789ab"
-
-var retainedStateMu sync.Mutex
-
-// lockRetainedStateDir gives one fixture exclusive use of the configured
-// directory until its VM cleanup finishes. Otherwise startup reconciliation
-// could adopt and stop another fixture's VMs. Private directories need no lock.
-func lockRetainedStateDir(t *testing.T) string {
-	t.Helper()
-	dir := os.Getenv(envStateDir)
-	if dir != "" {
-		retainedStateMu.Lock()
-		t.Cleanup(retainedStateMu.Unlock)
-	}
-	return dir
-}
 
 type sink struct {
 	mu     sync.Mutex
@@ -112,28 +90,6 @@ func (e *env) create(snapshotID string, memMiB int64, network ownsandv1.NetworkM
 		e.t.Fatalf("create: sandbox %v", entry)
 	}
 	return entry
-}
-
-func createCommand(snapshotID string, memMiB, diskGiB int64, network ownsandv1.NetworkMode) *ownsandv1.CreateSandboxCommand {
-	id, _ := uuidv7.NewString()
-	now := time.Now()
-	cmd := &ownsandv1.CreateSandboxCommand{
-		SandboxId:            id,
-		Source:               &ownsandv1.CreateSandboxCommand_BaseImage{BaseImage: ownsandv1.BaseImage_BASE_IMAGE_LINUX},
-		Resources:            &ownsandv1.Resources{VcpuCount: 2, MemoryMib: memMiB, DiskGib: diskGiB},
-		NetworkMode:          network,
-		GuestOs:              ownsandv1.GuestOs_GUEST_OS_LINUX,
-		IdleTtl:              durationpb.New(time.Hour),
-		MaxTtl:               durationpb.New(time.Hour),
-		CreateTime:           timestamppb.New(now),
-		MaxDeadline:          timestamppb.New(now.Add(time.Hour)),
-		Limits:               &ownsandv1.DeviceLimits{VcpuCount: 8, MemoryMib: 8192, DiskGib: 16, VcpuOvercommitPercent: 100},
-		MemoryRestoreAllowed: true,
-	}
-	if snapshotID != "" {
-		cmd.Source = &ownsandv1.CreateSandboxCommand_SnapshotId{SnapshotId: snapshotID}
-	}
-	return cmd
 }
 
 // exec runs cmd in the guest under the default 60-second bound and fails the
@@ -260,17 +216,8 @@ func hostLANAddress() (addr, reason string) {
 	return pickHostLANAddress(os.Getenv(envLANAddr), addrs, err)
 }
 
-// consoleTail returns the last 4096 bytes of a console log, for diagnostics.
-func consoleTail(b []byte) []byte {
-	return b[max(len(b)-4096, 0):]
-}
-
-// consoleMarkerWait bounds the wait for a marker in console.log, and
-// consoleLogPoll is the pause between two looks at the console logs.
-const (
-	consoleMarkerWait = 30 * time.Second
-	consoleLogPoll    = 100 * time.Millisecond
-)
+// consoleMarkerWait bounds the wait for a marker in console.log.
+const consoleMarkerWait = 30 * time.Second
 
 // waitForConsoleMarker reads the console log at path until it contains marker
 // or ctx ends. The runtime copies the COM1 output on its own goroutine, so the
@@ -289,22 +236,6 @@ func waitForConsoleMarker(ctx context.Context, path, marker string) error {
 	}
 }
 
-// logFailedVMConsoles logs the end of each VM console after a test failure.
-// Defer it so it runs before the resource cleanups, even if setup calls Fatal.
-func logFailedVMConsoles(t *testing.T, vmsDir string) {
-	if !t.Failed() {
-		return
-	}
-	logs, _ := filepath.Glob(filepath.Join(vmsDir, "*", "console.log"))
-	for _, p := range logs {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		t.Logf("%s:\n%s", p, consoleTail(b))
-	}
-}
-
 func TestHyperVIntegration(t *testing.T) {
 	t.Parallel()
 	testHyperVIntegration(t, envLifecycleRootfs, false)
@@ -320,56 +251,9 @@ func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 	if kernel == "" || rootfs == "" {
 		t.Skipf("set %s and %s and run the test binary elevated to boot real VMs", envKernel, rootfsEnv)
 	}
-	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
-	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {
-		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	}
-	stateDir := lockRetainedStateDir(t)
-	if stateDir == "" {
-		stateDir = t.TempDir()
-	} else if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.Open(stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	vmsDir := st.Path(store.VMsDir)
-	if os.Getenv(envStateDir) != "" {
-		keepConsoleLogs(t, vmsDir, st.Path(consoleLogsDir))
-	}
-	hv, err := hcsrt.New(hcsrt.Options{Kernel: kernel, Rootfs: rootfs, VMsDir: vmsDir, Logger: logger})
-	if err != nil {
-		t.Fatal(err)
-	}
-	closeRuntimeAtCleanup(t, hv)
-	rt, err := newFixtureInventory(hv, vmsDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer logFailedVMConsoles(t, vmsDir)
-	caps := rt.Capabilities(context.Background())
-	for _, c := range caps.Checks {
-		t.Logf("check %s passed=%v: %s", c.GetCheckId(), c.GetPassed(), c.GetDetail())
-	}
-	if len(caps.BaseImages) != 1 || caps.BaseImages[0] != ownsandv1.BaseImage_BASE_IMAGE_LINUX || len(caps.GuestOSes) != 2 {
-		t.Fatalf("capabilities %+v", caps.Checks)
-	}
-	m, err := sandboxes.New(context.Background(), sandboxes.Options{Store: st, Runtime: rt, Logger: logger})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(m.Close)
-	d, err := ops.New(m, st, ops.Options{Logger: logger})
-	// A persistence failure can return both a dispatcher and an error.
-	if d != nil {
-		t.Cleanup(d.Close)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.SetExecTracker(d)
-	e := &env{t: t, m: m, d: d}
+	fx := startLinuxHyperVFixture(t, kernel, rootfs, fixtureSetup{})
+	vmsDir, rt, m := fx.vmsDir, fx.rt, fx.m
+	e := &env{t: t, m: fx.m, d: fx.d}
 	if diskSizing {
 		e.checkBaseDiskSizing(rt, rootfs, vmsDir)
 		return

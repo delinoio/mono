@@ -12,9 +12,9 @@ import (
 	"time"
 )
 
-// consoleLogsDir is the directory in the state directory that keeps the console
-// logs of the fixture VMs. It is outside the VM directory, so fixtureInventory
-// does not own its entries.
+// consoleLogsDir is the diagnostic directory of the configured fixture state
+// parent that keeps the console logs of the fixture VMs. It is outside every
+// fixture state directory, so startup reconciliation never covers its entries.
 const consoleLogsDir = "console-logs"
 
 // keepConsoleLogs hard-links each console.log below vmsDir into keepDir, so

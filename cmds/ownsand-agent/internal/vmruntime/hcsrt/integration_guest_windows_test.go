@@ -6,8 +6,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,10 +17,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
-	"github.com/delinoio/mono/cmds/ownsand-agent/internal/ops"
-	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
-	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
-	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/hcsrt"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -35,8 +29,7 @@ import (
 //	$env:OWNSAND_HV_TEST_WINDOWS_IMAGE = "<state>\images\windows"
 //	.\hcsrt.test.exe -test.v -test.run TestHyperVWindowsIntegration -test.timeout 60m
 //
-// OWNSAND_HV_TEST_STATE_DIR keeps the agent state and the console logs, as for
-// the Linux test.
+// OWNSAND_HV_TEST_STATE_DIR names the diagnostic parent, as for the Linux test.
 const envWindowsImage = "OWNSAND_HV_TEST_WINDOWS_IMAGE"
 
 // windowsCommand builds a create command whose disk request is diskGiB. The
@@ -84,21 +77,8 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	}
 	diskGiB := disk.RequestGiB
 	t.Logf("positive creates request %d GiB; C: must reach %d GiB", diskGiB, disk.PartitionThresholdGiB)
-	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
-	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {
-		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	}
-	stateDir := lockRetainedStateDir(t)
-	if stateDir == "" {
-		stateDir = t.TempDir()
-	} else if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.Open(stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	vmsDir := st.Path(store.VMsDir)
+	fx := startWindowsHyperVFixture(t, imageDir, fixtureSetup{})
+	vmsDir, rt, m := fx.vmsDir, fx.rt, fx.m
 	imageMetadata, err := os.ReadFile(filepath.Join(imageDir, images.MetadataFile))
 	if err != nil {
 		t.Fatal(err)
@@ -113,45 +93,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 			t.Fatalf("sandbox %s metadata differs from the source image", sandboxID)
 		}
 	}
-	if os.Getenv(envStateDir) != "" {
-		keepConsoleLogs(t, vmsDir, st.Path(consoleLogsDir))
-	}
-	hv, err := hcsrt.New(hcsrt.Options{WindowsImage: imageDir, VMsDir: vmsDir, Logger: logger})
-	if err != nil {
-		t.Fatal(err)
-	}
-	closeRuntimeAtCleanup(t, hv)
-	rt, err := newFixtureInventory(hv, vmsDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer logFailedVMConsoles(t, vmsDir)
-	caps := rt.Capabilities(context.Background())
-	windowsCheck := false
-	for _, c := range caps.Checks {
-		t.Logf("check %s passed=%v: %s", c.GetCheckId(), c.GetPassed(), c.GetDetail())
-		if c.GetCheckId() == "windows-base-image" && c.GetPassed() {
-			windowsCheck = true
-		}
-	}
-	if !windowsCheck || len(caps.BaseImages) != 1 || caps.BaseImages[0] != ownsandv1.BaseImage_BASE_IMAGE_WINDOWS {
-		t.Fatalf("capabilities %v %v", caps.BaseImages, caps.Checks)
-	}
-	m, err := sandboxes.New(context.Background(), sandboxes.Options{Store: st, Runtime: rt, Logger: logger})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(m.Close)
-	d, err := ops.New(m, st, ops.Options{Logger: logger})
-	// A persistence failure can return both a dispatcher and an error.
-	if d != nil {
-		t.Cleanup(d.Close)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.SetExecTracker(d)
-	e := &env{t: t, m: m, d: d}
+	e := &env{t: t, m: fx.m, d: fx.d}
 	vcpus, mem := max(meta.MinimumCPUCount, 2), max(meta.MinimumMemoryMiB, 4096)
 	create := func(snapshotID string, network ownsandv1.NetworkMode) (*ownsandv1.SandboxStateEntry, error) {
 		id, _ := uuidv7.NewString()

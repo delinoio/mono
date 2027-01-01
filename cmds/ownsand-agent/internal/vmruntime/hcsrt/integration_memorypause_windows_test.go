@@ -24,26 +24,27 @@ import (
 // elevated process, OWNSAND_HV_TEST_KERNEL and OWNSAND_HV_TEST_ROOTFS. With
 // OWNSAND_HV_TEST_OUTBOUND=1 the sandbox has a network, and a guest request to
 // http://example.com must succeed before and after the restore. The test does
-// not cover a host reboot. OWNSAND_HV_TEST_STATE_DIR keeps the agent state and
-// the console logs, as for the Linux lifecycle test.
+// not cover a host reboot. OWNSAND_HV_TEST_STATE_DIR names the diagnostic
+// parent, as for the Linux lifecycle test.
 func TestHyperVMemoryStatePause(t *testing.T) {
 	t.Parallel()
 	kernel, rootfs := os.Getenv(envKernel), os.Getenv(envLifecycleRootfs)
 	if kernel == "" || rootfs == "" {
 		t.Skipf("set %s and %s to run the Hyper-V memory-state pause test", envKernel, envLifecycleRootfs)
 	}
-	vmsDir := t.TempDir()
-	if dir := lockRetainedStateDir(t); dir != "" {
-		st, err := store.Open(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		vmsDir = st.Path(store.VMsDir)
-		keepConsoleLogs(t, vmsDir, st.Path(consoleLogsDir))
+	owner := fixtureOwner(t)
+	agentStateDir, logDir := fixtureStateDir(t, owner)
+	st, err := store.Open(agentStateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vmsDir := st.Path(store.VMsDir)
+	if logDir != "" {
+		keepConsoleLogs(t, vmsDir, logDir)
 	}
 	defer logFailedVMConsoles(t, vmsDir)
 	newRuntime := func() (vmruntime.Runtime, vmruntime.MemoryStatePauser) {
-		rt, err := hcsrt.New(hcsrt.Options{Kernel: kernel, Rootfs: rootfs, VMsDir: vmsDir, MemoryStatePause: true, Logger: slog.Default()})
+		rt, err := hcsrt.New(hcsrt.Options{Kernel: kernel, Rootfs: rootfs, VMsDir: vmsDir, Owner: owner, MemoryStatePause: true, Logger: slog.Default()})
 		if err != nil {
 			t.Fatal(err)
 		}

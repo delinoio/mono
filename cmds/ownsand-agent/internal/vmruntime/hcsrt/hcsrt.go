@@ -100,5 +100,10 @@ type Options struct {
 	// TestHyperVMemoryStatePause passed there. A saved state restores
 	// regardless of it.
 	MemoryStatePause bool
-	Logger           *slog.Logger
+	// Owner is the HCS owner of the compute systems that this runtime creates,
+	// lists and deletes. Empty selects Owner. An opt-in fixture sets its own
+	// owner so its VMs stay outside the regular agent's reconciliation and
+	// other fixtures' scopes.
+	Owner  string
+	Logger *slog.Logger
 }
