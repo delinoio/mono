@@ -88,6 +88,43 @@ export function credentialFor(
 }
 
 /**
+ * Tails of the pending vendor credential writes by organization, scope, owner
+ * and vendor. A dismissed dialog keeps its save in flight, while a reopened
+ * dialog may submit a newer save for the same credential. The newer save
+ * waits for the older one so the control plane cannot apply the older
+ * replacement after the newer one and undo it.
+ */
+const credentialWriteTails = new Map<string, Promise<void>>();
+
+function credentialWriteKey(
+  organizationId: string,
+  scope: CredentialScope,
+  vendor: AgentVendor,
+  userId: string | undefined,
+): string {
+  const owner = scope === CredentialScope.USER ? (userId ?? "") : "";
+  return `${organizationId}\u0000${scope}\u0000${vendor}\u0000${owner}`;
+}
+
+function serializeCredentialWrite<T>(
+  key: string,
+  write: () => Promise<T>,
+): Promise<T> {
+  const previous = credentialWriteTails.get(key) ?? Promise.resolve();
+  const result = previous.then(write);
+  const tail = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  credentialWriteTails.set(key, tail);
+  void tail.then(() => {
+    if (credentialWriteTails.get(key) === tail)
+      credentialWriteTails.delete(key);
+  });
+  return result;
+}
+
+/**
  * The vendor credentials of one scope: the user's own credentials or the
  * organization credentials. Values are write-only: the section shows only
  * the kind and the times.
@@ -248,7 +285,7 @@ function CredentialDialog({
   onClose: () => void;
   onSaved: () => unknown;
 }) {
-  const { organizationId } = useOrg();
+  const { organizationId, userId } = useOrg();
   const { t } = useI18n();
   const set = useMutation(CredentialService.method.setVendorCredential, {
     onSuccess: onSaved,
@@ -320,13 +357,17 @@ function CredentialDialog({
           }
           bytes = new TextEncoder().encode(trimmed);
         }
-        await set.mutateAsync({
-          organizationId,
-          scope,
-          vendor,
-          kind: selected,
-          value: bytes,
-        });
+        await serializeCredentialWrite(
+          credentialWriteKey(organizationId, scope, vendor, userId),
+          () =>
+            set.mutateAsync({
+              organizationId,
+              scope,
+              vendor,
+              kind: selected,
+              value: bytes,
+            }),
+        );
         // The value never stays in the form after it is saved. A dismissal
         // already cleared it, and a later opening keeps its own draft.
         if (opening.isCurrent()) {
