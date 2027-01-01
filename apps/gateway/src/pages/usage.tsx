@@ -69,18 +69,23 @@ enum UsageBasis {
   Estimated = "estimated",
 }
 
+// Ledger amounts are 64-bit integers. Keep them as BigInt while summing so that
+// small additions survive after the total leaves the safe integer range.
+function exactInteger(value: unknown): bigint {
+  return typeof value === "number" && Number.isInteger(value)
+    ? BigInt(value)
+    : 0n;
+}
+
 function recordCost(r: Values) {
-  return typeof r.MicroUSD === "number" ? r.MicroUSD : 0;
+  return exactInteger(r.MicroUSD);
 }
 
 // A record nests its counts under Usage. Input and Output already include the
 // Cached and Reasoning subsets, so their sum matches usage.get.
 function recordTokens(r: Values) {
   const usage = asRecord(r.Usage);
-  return (
-    (typeof usage.Input === "number" ? usage.Input : 0) +
-    (typeof usage.Output === "number" ? usage.Output : 0)
-  );
+  return exactInteger(usage.Input) + exactInteger(usage.Output);
 }
 
 export function UsagePage({
@@ -133,8 +138,8 @@ export function UsagePage({
       : []),
   ]);
 
-  let totalMicroUsd = 0;
-  let totalTokens = 0;
+  let totalMicroUsd = 0n;
+  let totalTokens = 0n;
   let unsettledCount = 0;
   for (const r of records) {
     totalMicroUsd += recordCost(r);
@@ -148,7 +153,7 @@ export function UsagePage({
   // one that produced the server totals.
   const localGroups = new Map<
     string,
-    { key: string; requests: number; tokens: number; microUsd: number }
+    { key: string; requests: number; tokens: bigint; microUsd: bigint }
   >();
   for (const r of records) {
     const value = r[usageDimensions[groupBy]];
@@ -156,8 +161,8 @@ export function UsagePage({
     const cur = localGroups.get(dimKey) ?? {
       key: dimKey,
       requests: 0,
-      tokens: 0,
-      microUsd: 0,
+      tokens: 0n,
+      microUsd: 0n,
     };
     cur.requests += 1;
     cur.tokens += recordTokens(r);
@@ -172,21 +177,28 @@ export function UsagePage({
           return {
             key: k,
             requests: typeof item.Requests === "number" ? item.Requests : 0,
-            tokens: typeof item.Tokens === "number" ? item.Tokens : 0,
-            microUsd: typeof item.MicroUSD === "number" ? item.MicroUSD : 0,
+            tokens: exactInteger(item.Tokens),
+            microUsd: exactInteger(item.MicroUSD),
           };
         })
       : [];
 
   const breakdownRows = (
     serverGroups.length > 0 ? serverGroups : Array.from(localGroups.values())
-  ).sort((a, b) => b.microUsd - a.microUsd || b.requests - a.requests);
+  ).sort((a, b) => {
+    if (a.microUsd !== b.microUsd) return a.microUsd > b.microUsd ? -1 : 1;
+    return b.requests - a.requests;
+  });
 
   const totals = report?.totals;
   const summarySpend =
-    typeof totals?.MicroUSD === "number" ? totals.MicroUSD : totalMicroUsd;
+    typeof totals?.MicroUSD === "number"
+      ? exactInteger(totals.MicroUSD)
+      : totalMicroUsd;
   const summaryTokens =
-    typeof totals?.Tokens === "number" ? totals.Tokens : totalTokens;
+    typeof totals?.Tokens === "number"
+      ? exactInteger(totals.Tokens)
+      : totalTokens;
   const summaryRequests =
     typeof totals?.Requests === "number" ? totals.Requests : records.length;
 
@@ -440,8 +452,12 @@ export function UsagePage({
                             ? t("usage.groupNotRecorded")
                             : row.key;
                         const pct =
-                          summarySpend > 0
-                            ? Math.min(100, (row.microUsd / summarySpend) * 100)
+                          summarySpend > 0n
+                            ? Math.min(
+                                100,
+                                (Number(row.microUsd) / Number(summarySpend)) *
+                                  100,
+                              )
                             : 0;
                         return (
                           <tr key={row.key}>

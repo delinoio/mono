@@ -60,6 +60,17 @@ export function isZeroTime(value: unknown): boolean {
 }
 
 export function formatMicroUSD(value: unknown): string {
+  if (typeof value === "bigint") {
+    const negative = value < 0n;
+    const micros = negative ? -value : value;
+    const whole = micros / 1_000_000n;
+    const fraction = (micros % 1_000_000n)
+      .toString()
+      .padStart(6, "0")
+      .replace(/0+$/, "")
+      .padEnd(2, "0");
+    return formatExactUSD(`${negative ? "-" : ""}${whole}`, fraction);
+  }
   if (typeof value !== "number" || Number.isNaN(value)) return "—";
   return formatUSD(value / 1_000_000, {
     minimumFractionDigits: 2,
@@ -68,6 +79,7 @@ export function formatMicroUSD(value: unknown): string {
 }
 
 export function formatNumber(value: unknown): string {
+  if (typeof value === "bigint") return numberFormat().format(value);
   if (typeof value !== "number" || Number.isNaN(value)) return "—";
   return numberFormat().format(value);
 }
