@@ -295,7 +295,7 @@ test.each([
           Guard: { AllowNames: null, DenyNames: [], Rules: [] },
         },
       ],
-      Direct: { Limits: { RPM: 30 } },
+      Direct: { Limits: { RPM: 0, Concurrency: 0 } },
     },
   },
 ])("Overview shows incomplete setup with $description", async ({ reply }) => {
@@ -306,6 +306,28 @@ test.each([
   });
   expect(await screen.findByText("5 / 6 ready")).toBeTruthy();
   expect(screen.getByText("Set routing limits")).toBeTruthy();
+});
+
+test("Overview counts routing limits that Policies displays", async () => {
+  openOverview(new Set(), {
+    "provider.list": [{ Name: "openai" }],
+    ...configured,
+    "usage.get": { Requests: 42 },
+    "policy.get": {
+      Direct: { Limits: { RPM: 60, Concurrency: 7 } },
+    },
+  });
+  expect(await screen.findByText("6 / 6 ready")).toBeTruthy();
+  expect(screen.getByText("Effective policy active")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Policies" }));
+  expect(await screen.findByText("Effective limits")).toBeTruthy();
+  expect(screen.getByText("60")).toBeTruthy();
+  expect(screen.getByText("7")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+  expect(await screen.findByText("6 / 6 ready")).toBeTruthy();
+  expect(screen.getByText("Effective policy active")).toBeTruthy();
 });
 
 test("a failed first policy check is unknown while the other steps count", async () => {
