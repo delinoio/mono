@@ -52,8 +52,13 @@ func usageFields(root object) object {
 }
 
 // Parse reads a native usage summary, including the final summary in a
-// Responses stream. It deliberately never infers usage from response text.
+// Responses stream and the final cumulative summary in a Gemini stream JSON
+// array. It deliberately never infers usage from response text.
 func Parse(body []byte) (Usage, bool) {
+	body = bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(body), []byte("data:")))
+	if len(body) > 0 && body[0] == '[' {
+		return parseGeminiStream(body)
+	}
 	root := usageObject(body)
 	// Anthropic starts with provisional counts. Only a merged summary
 	// can account for subsequent cumulative output deltas.
@@ -71,6 +76,89 @@ func Parse(body []byte) (Usage, bool) {
 		return Usage{}, false
 	}
 	return parseUsage(data, false)
+}
+
+// GeminiStreamComplete reports whether one Gemini response event carries a
+// finish or block reason. Google encodes an enum as its name or, with
+// enum-encoding=int, as a number.
+func GeminiStreamComplete(event []byte) bool {
+	var root object
+	if json.Unmarshal(event, &root) != nil {
+		return false
+	}
+	return geminiStreamComplete(root)
+}
+
+// GeminiStreamArrayComplete reports whether a Gemini stream response is one
+// JSON array whose last element carries a finish or block reason and that has
+// no error element.
+func GeminiStreamArrayComplete(body []byte) bool {
+	var events []object
+	if json.Unmarshal(body, &events) != nil {
+		return false
+	}
+	return geminiArrayComplete(events)
+}
+
+// parseGeminiStream reads the final usage summary of a stream that Google
+// returns as one JSON array. The stream is complete only when its last element
+// carries a finish or block reason and no element is an error.
+func parseGeminiStream(body []byte) (Usage, bool) {
+	var events []object
+	if json.Unmarshal(body, &events) != nil || !geminiArrayComplete(events) {
+		return Usage{}, false
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i]["usageMetadata"] == nil && events[i]["usage"] == nil {
+			continue
+		}
+		return parseUsage(usageFields(events[i]), false)
+	}
+	return Usage{}, false
+}
+
+func geminiArrayComplete(events []object) bool {
+	if len(events) == 0 {
+		return false
+	}
+	for _, event := range events {
+		if raw := event["error"]; raw != nil && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return false
+		}
+	}
+	return geminiStreamComplete(events[len(events)-1])
+}
+
+func geminiStreamComplete(event object) bool {
+	var feedback object
+	if json.Unmarshal(event["promptFeedback"], &feedback) == nil && geminiEnum(feedback["blockReason"]) {
+		return true
+	}
+	var candidates []object
+	if json.Unmarshal(event["candidates"], &candidates) != nil || len(candidates) == 0 {
+		return false
+	}
+	for _, candidate := range candidates {
+		if !geminiEnum(candidate["finishReason"]) {
+			return false
+		}
+	}
+	return true
+}
+
+// geminiEnum accepts a non-empty named enum or a positive numeric enum value.
+// Zero, FINISH_REASON_UNSPECIFIED and BLOCK_REASON_UNSPECIFIED name the
+// unspecified enum value, not a terminal reason.
+func geminiEnum(raw json.RawMessage) bool {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return false
+	}
+	var name string
+	if json.Unmarshal(raw, &name) == nil {
+		return name != "" && name != "FINISH_REASON_UNSPECIFIED" && name != "BLOCK_REASON_UNSPECIFIED"
+	}
+	var value int64
+	return json.Unmarshal(raw, &value) == nil && value > 0
 }
 
 func parseUsage(data object, backgroundResponse bool) (Usage, bool) {
@@ -99,6 +187,16 @@ func parseUsage(data object, backgroundResponse bool) (Usage, bool) {
 		AudioMS: count(data, "audio_ms"),
 		VideoMS: count(data, "video_ms"),
 	}
+	// cachedContentTokenCount is a subset of promptTokenCount, which excludes
+	// the separate toolUsePromptTokenCount that also adds to input.
+	promptTokens := u.Input
+	if data["toolUsePromptTokenCount"] != nil {
+		toolUsePrompt := count(data, "toolUsePromptTokenCount")
+		if toolUsePrompt > math.MaxInt64-u.Input {
+			return Usage{}, false
+		}
+		u.Input += toolUsePrompt
+	}
 	if raw := data["cost"]; raw != nil && !bytes.Equal(raw, []byte("null")) {
 		var n json.Number
 		if json.Unmarshal(raw, &n) != nil || n == "" {
@@ -121,6 +219,9 @@ func parseUsage(data object, backgroundResponse bool) (Usage, bool) {
 	u.CacheWrite = min(count(inputDetails, "cache_write_tokens", "cache_creation_input_tokens"), max(0, u.Input-u.Cached))
 	if data["cachedContentTokenCount"] != nil {
 		u.Cached = count(data, "cachedContentTokenCount")
+		if u.Cached > promptTokens {
+			return Usage{}, false
+		}
 	}
 	if backgroundResponse {
 		output, reasoning := responseOutputCounts(data)
@@ -166,6 +267,12 @@ func parseUsage(data object, backgroundResponse bool) (Usage, bool) {
 	}
 	if invalid || !u.valid() {
 		return Usage{}, false
+	}
+	if raw := data["totalTokenCount"]; raw != nil {
+		var total *int64
+		if json.Unmarshal(raw, &total) != nil || total == nil || *total < 0 || *total != u.Tokens() {
+			return Usage{}, false
+		}
 	}
 	return u, true
 }
