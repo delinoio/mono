@@ -69,5 +69,6 @@ export function browserTransport() {
     runnerProfileName: () => mockSetting("sandcrew.mock-runner-profile-name"),
     manyToolCalls: () =>
       mockSetting("sandcrew.mock-many-tool-calls") === "true",
+    spacedPaths: () => mockSetting("sandcrew.mock-spaced-paths") === "true",
   });
 }
