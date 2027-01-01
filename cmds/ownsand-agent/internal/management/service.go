@@ -123,8 +123,10 @@ func Start(ctx context.Context, cfg config.Config, st *store.Store, logger *slog
 	if s.owner == "" {
 		return nil, errors.New("empty desktop management grant")
 	}
-	listener, err := listen(ctx, s.owner, info, logger)
+	run, stop := context.WithCancel(ctx)
+	listener, err := listen(run, s.owner, info, logger)
 	if err != nil {
+		stop()
 		return nil, err
 	}
 	s.listener = listener
@@ -132,15 +134,15 @@ func Start(ctx context.Context, cfg config.Config, st *store.Store, logger *slog
 	// a token just to learn that Hyper-V or virtualization is unavailable.
 	rt, err := runtimes.New(cfg, st, logger)
 	if err != nil {
+		stop()
 		listener.Close()
 		return nil, err
 	}
-	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
+	probe, cancel := context.WithTimeout(run, 10*time.Second)
 	caps := rt.Capabilities(probe)
 	cancel()
 	rt.Close()
 	s.supported = slices.Contains(caps.GuestOSes, ownsandv1.GuestOs_GUEST_OS_LINUX)
-	run, stop := context.WithCancel(ctx)
 	s.cancel = stop
 	s.workers.Go(func() { s.serve(run) })
 	return s, nil

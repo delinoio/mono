@@ -40,14 +40,18 @@ func pipeSecurity(owner string) (string, error) {
 	return "O:SYD:P(A;;GA;;;SY)(A;;0x0012019b;;;" + sid.String() + ")", nil
 }
 
+// Tests replace this binder to exercise service startup with an isolated pipe.
+var openDesktopPipe = winio.ListenPipe
+
 func listen(ctx context.Context, owner string, _ os.FileInfo, logger *slog.Logger) (net.Listener, error) {
 	sd, err := pipeSecurity(owner)
 	if err != nil {
 		return nil, err
 	}
 	cfg := &winio.PipeConfig{SecurityDescriptor: sd, InputBufferSize: 8192, OutputBufferSize: 8192}
+	open := openDesktopPipe
 	return newDesktopPipeListener(ctx, desktopPipe, logger, func() (net.Listener, error) {
-		return winio.ListenPipe(desktopPipe, cfg)
+		return open(desktopPipe, cfg)
 	}), nil
 }
 

@@ -32,14 +32,19 @@ func newDesktopPipeListener(ctx context.Context, path string, logger *slog.Logge
 
 func (l *desktopPipeListener) Accept() (net.Conn, error) {
 	retry := backoff.Backoff{Min: time.Second, Max: 30 * time.Second}
+	var retrying bool
 	for l.ctx.Err() == nil {
 		listener, err := l.bind()
 		if l.ctx.Err() != nil {
 			break
 		}
 		if err == nil {
+			if retrying {
+				l.logger.Info("desktop_listener_recovered", "pipe", l.path.String())
+			}
 			return listener.Accept()
 		}
+		retrying = true
 		delay := retry.Next()
 		l.logger.Warn("desktop_listener_unavailable", "pipe", l.path.String(), "error", err, "retry_after", delay)
 		if backoff.Sleep(l.ctx, delay) != nil {
