@@ -126,17 +126,117 @@ export function deletedRunnerDevSession(runner?: {
 }
 
 /**
+ * Whether the cached state already passed the state that an action response
+ * reports. A pause response reports `PAUSING` and a resume response reports
+ * `RESUME_QUEUED` or `RESUMING`. The list polls every five seconds while a
+ * session shows one of those states, so a poll can observe the completed
+ * state before the action response arrives. A response must not roll the
+ * completed state back to the state in between, but only a list read that
+ * finished after the action started can show that later state. A cached filter
+ * from an earlier pause or resume cycle can hold a later-looking state that
+ * belongs to the previous cycle.
+ */
+function followsDevSessionAction(
+  cached: RequestState,
+  updated: RequestState,
+): boolean {
+  switch (updated) {
+    case RequestState.PAUSING:
+      return (
+        cached === RequestState.PAUSED ||
+        cached === RequestState.RESUME_QUEUED ||
+        cached === RequestState.RESUMING
+      );
+    case RequestState.PAUSED:
+      return (
+        cached === RequestState.RESUME_QUEUED ||
+        cached === RequestState.RESUMING
+      );
+    case RequestState.RESUME_QUEUED:
+      return (
+        cached === RequestState.RESUMING || cached === RequestState.RUNNING
+      );
+    case RequestState.RESUMING:
+      return cached === RequestState.RUNNING;
+    default:
+      return false;
+  }
+}
+
+/**
+ * The time of the last published list read for each row of a cached Dev
+ * Sessions query. The query timestamp also advances when a cache write changes
+ * another row, so a row needs its own read time to tell whether a list read
+ * observed that row after an action started.
+ */
+const listedDevSessionReads = new WeakMap<object, Map<string, number>>();
+
+const trackedDevSessionQueryClients = new WeakSet<QueryClient>();
+const devSessionListQueries = new WeakSet<object>();
+const pendingDevSessionReads = new WeakMap<object, Map<string, number>>();
+
+/**
+ * Records row read times when a tracked Dev Sessions query publishes fetched
+ * pages. Each page records the time its request started before publication, so
+ * a delayed response cannot make an earlier-cycle observation look newer than
+ * an action, a multi-page refetch keeps the observation time of every fetched
+ * page, and a canceled refetch commits nothing. A continuation fetch preserves
+ * the read times of retained pages. A manual cache write does not change the
+ * row read times.
+ */
+function trackDevSessionListQuery(
+  queryClient: QueryClient,
+  query: object,
+): void {
+  devSessionListQueries.add(query);
+  if (trackedDevSessionQueryClients.has(queryClient)) return;
+  trackedDevSessionQueryClients.add(queryClient);
+  queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || !devSessionListQueries.has(event.query)) {
+      return;
+    }
+    if (event.action.type === "fetch") {
+      pendingDevSessionReads.delete(event.query);
+      return;
+    }
+    if (event.action.type !== "success" || event.action.manual === true) {
+      return;
+    }
+    const data = event.query.state.data as
+      InfiniteData<ListDevSessionsResponse> | undefined;
+    if (data === undefined || !Array.isArray(data.pages)) return;
+    const pending = pendingDevSessionReads.get(event.query);
+    const previous = listedDevSessionReads.get(event.query);
+    const rowReads = new Map<string, number>();
+    for (const page of data.pages) {
+      for (const session of page.devSessions) {
+        const readAt =
+          pending?.get(session.devSessionId) ??
+          previous?.get(session.devSessionId);
+        if (readAt !== undefined) {
+          rowReads.set(session.devSessionId, readAt);
+        }
+      }
+    }
+    pendingDevSessionReads.delete(event.query);
+    listedDevSessionReads.set(event.query, rowReads);
+  });
+}
+
+/**
  * Applies the dev session that a successful `PauseDevSession` or
  * `ResumeDevSession` returned to the cached Dev Sessions lists of an
  * organization, before the lists refetch, so the row shows the new state and its
- * next action at once. A row that ended meanwhile stays as it is. Other rows,
- * filters and pages do not change.
+ * next action at once. A row that ended meanwhile, or whose own list read
+ * finished after the action started and already shows the state after the
+ * returned state, stays as it is. Other rows, filters and pages do not change.
  */
 export async function updateCachedDevSession(
   queryClient: QueryClient,
   transport: Transport,
   organizationId: string,
   updated: DevSession | undefined,
+  actionStartedAt: number,
 ): Promise<void> {
   if (updated === undefined) return;
   const queryKey = createConnectQueryKey({
@@ -147,10 +247,16 @@ export async function updateCachedDevSession(
   });
   // See endCachedDevSession for the canceled reads and the skipped writes.
   await queryClient.cancelQueries({ queryKey, fetchStatus: "fetching" });
-  const match = (session: DevSession) =>
-    session.devSessionId === updated.devSessionId &&
-    !TERMINAL_REQUEST_STATES.has(session.state);
   for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
+    const rowReadAt =
+      listedDevSessionReads.get(query)?.get(updated.devSessionId) ?? 0;
+    const readAfterAction = rowReadAt > actionStartedAt;
+    const match = (session: DevSession) =>
+      session.devSessionId === updated.devSessionId &&
+      !TERMINAL_REQUEST_STATES.has(session.state) &&
+      !(
+        readAfterAction && followsDevSessionAction(session.state, updated.state)
+      );
     queryClient.setQueryData<InfiniteData<ListDevSessionsResponse>>(
       query.queryKey,
       (data) =>
@@ -283,8 +389,12 @@ export async function endCachedDevSession(
  * terminal or omits it in the returned page. Every owner and ended filter
  * therefore keeps a known ended session terminal or omits its row, even when
  * switching back to a cached filter or a stale read returns the old state.
- * Other rows, filters and pages stay as they are, and a list that holds no
- * matching active row keeps its data, error and timestamp.
+ * The returned page can publish with the query only after every page of the
+ * read arrives, so the query tracks the row read times after publication. The
+ * request start time bounds the observation, because a delayed response can
+ * still carry a state from before an action. Other rows, filters and pages stay
+ * as they are, and a list that holds no matching active row keeps its data,
+ * error and timestamp.
  */
 export function syncListedDevSessions(
   queryClient: QueryClient,
@@ -292,6 +402,7 @@ export function syncListedDevSessions(
   organizationId: string,
   sourceQueryKey: readonly unknown[],
   page: ListDevSessionsResponse,
+  requestStartedAt: number,
 ): ListDevSessionsResponse {
   const queryKey = devSessionListQueryKey(transport, organizationId);
   const ended: EndedDevSession[] = [];
@@ -304,9 +415,13 @@ export function syncListedDevSessions(
       endedAt: session.endedAt,
     });
   }
-  const sourceQueryHash = queryClient
+  const sourceQuery = queryClient
     .getQueryCache()
-    .find({ queryKey: sourceQueryKey, exact: true })?.queryHash;
+    .find({ queryKey: sourceQueryKey, exact: true });
+  const sourceQueryHash = sourceQuery?.queryHash;
+  if (sourceQuery !== undefined) {
+    trackDevSessionListQuery(queryClient, sourceQuery);
+  }
   if (ended.length > 0) {
     applyEndedDevSessions(queryClient, queryKey, ended, sourceQueryHash);
   }
@@ -359,7 +474,18 @@ export function syncListedDevSessions(
       endedAt: endedSession.endedAt ?? session.endedAt,
     });
   }
-  return changed ? { ...page, devSessions } : page;
+  const result = changed ? { ...page, devSessions } : page;
+  if (sourceQuery !== undefined) {
+    let pending = pendingDevSessionReads.get(sourceQuery);
+    if (pending === undefined) {
+      pending = new Map();
+      pendingDevSessionReads.set(sourceQuery, pending);
+    }
+    for (const session of result.devSessions) {
+      pending.set(session.devSessionId, requestStartedAt);
+    }
+  }
+  return result;
 }
 
 /**
