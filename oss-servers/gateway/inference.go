@@ -183,21 +183,12 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 		g.shadow(r, op.original, d.access, d.cfg)
 	}
 	if d.access.RunID != "" {
-		go func() {
-			ticker := time.NewTicker(250 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					if g.db.View(ctx, func(s *state) error { _, err := g.authorize(s, r, time.Now()); return err }) != nil {
-						cancel()
-						return
-					}
-				}
-			}
-		}()
+		go pollRunAuthorization(ctx, cancel, op.id, time.Now(), func(ctx context.Context) error {
+			return g.db.View(ctx, func(s *state) error {
+				_, err := g.authorize(s, r, time.Now())
+				return err
+			})
+		})
 	}
 	filter := func(b []byte, events []guard.Event, err error) ([]byte, error) {
 		if len(events) == 0 && !d.resource.Bound() {
@@ -234,6 +225,46 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 	}
 	guardResponse(&d.target, op.id, d.request, d.decision.Guards, filter)
 	return native.Dispatch(ctx, w, r, d.request, d.target)
+}
+
+func pollRunAuthorization(ctx context.Context, cancel context.CancelFunc, requestID string, dispatchedAt time.Time, check func(context.Context) error) {
+	const verificationGrace = 5 * time.Second
+	deadline := dispatchedAt.Add(verificationGrace)
+	failing := false
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		// A stalled read must also respect the verification deadline.
+		checkCtx, stopCheck := context.WithDeadline(ctx, deadline)
+		err := check(checkCtx)
+		stopCheck()
+		if ctx.Err() != nil {
+			return
+		}
+		switch {
+		case err == nil:
+			deadline = time.Now().Add(verificationGrace)
+			failing = false
+		case errors.Is(err, keys.ErrDenied), errors.Is(err, errDenied):
+			cancel()
+			return
+		default:
+			if !failing {
+				slog.WarnContext(ctx, "run authorization unavailable", "request_id", requestID, "outcome", "read_failed")
+				failing = true
+			}
+			if !time.Now().Before(deadline) {
+				slog.WarnContext(ctx, "run authorization unavailable", "request_id", requestID, "outcome", "cancelled")
+				cancel()
+				return
+			}
+		}
+	}
 }
 
 // guardResponse selects the guard mode from the framing that the provider
