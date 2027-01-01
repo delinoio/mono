@@ -221,16 +221,28 @@ function timestampToDate(ts: Timestamp): Date {
   return new Date(Number(ts.seconds) * 1000 + Math.trunc(ts.nanos / 1_000_000));
 }
 
-/** Formats a protobuf Timestamp as a date and time in the language. */
+/**
+ * Formats a protobuf Timestamp as a date and time with the browser time zone.
+ *
+ * The short zone name or offset suffixes the time, so repeated local times
+ * during a daylight saving change stay distinguishable.
+ */
 export function formatTime(
   ts: Timestamp | undefined,
   lang = englishText.lang,
 ): string {
   if (ts === undefined) return "—";
-  return timestampToDate(ts).toLocaleString(lang, {
+  const date = timestampToDate(ts);
+  const time = date.toLocaleString(lang, {
     dateStyle: "medium",
     timeStyle: "short",
   });
+  // `dateStyle` and `timeStyle` cannot be combined with `timeZoneName`, so the
+  // zone name or offset comes from a separate formatter.
+  const zone = new Intl.DateTimeFormat(lang, { timeZoneName: "short" })
+    .formatToParts(date)
+    .find((part) => part.type === "timeZoneName")?.value;
+  return zone === undefined ? time : `${time} ${zone}`;
 }
 
 /** Formats a protobuf Timestamp as a date in the language. */
