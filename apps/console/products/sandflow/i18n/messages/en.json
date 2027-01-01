@@ -89,7 +89,7 @@
   "timer": "Timer",
   "script": "Script",
   "loading": "Loading…",
-  "failed": "Something went wrong. Please try again.",
+  "failed": "The language could not be loaded. Try again.",
   "resolve": "Enter result",
   "resolveHint": "Continue with your result without repeating the work. For agents, enter the text and leave sessionId empty. For commands, set exitCode to 0 and provide string stdout and stderr.",
   "resolveResult": "Result (JSON, ≤ 64 KiB)",

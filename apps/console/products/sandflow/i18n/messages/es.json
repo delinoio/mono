@@ -89,7 +89,7 @@
   "timer": "Temporizador",
   "script": "Script",
   "loading": "Cargando…",
-  "failed": "Se ha producido un error. Inténtelo de nuevo.",
+  "failed": "No se pudo cargar el idioma. Inténtelo de nuevo.",
   "resolve": "Proporcionar resultado",
   "resolveHint": "Continúe con su resultado sin repetir el trabajo. Para agentes, introduzca el texto y deje sessionId vacío. Para comandos, establezca exitCode en 0 y proporcione stdout y stderr como cadenas.",
   "resolveResult": "Resultado (JSON, ≤ 64 KiB)",

@@ -89,7 +89,7 @@
   "timer": "타이머",
   "script": "스크립트",
   "loading": "불러오는 중…",
-  "failed": "오류가 발생했습니다. 다시 시도하세요.",
+  "failed": "언어를 불러오지 못했습니다. 다시 시도하세요.",
   "resolve": "결과 직접 입력",
   "resolveHint": "작업을 반복하지 않고 입력한 결과로 계속합니다. 에이전트의 경우 텍스트를 입력하고 sessionId는 비워 두세요. 명령의 경우 exitCode를 0으로 설정하고 stdout과 stderr를 문자열로 입력하세요.",
   "resolveResult": "결과(JSON, ≤ 64 KiB)",

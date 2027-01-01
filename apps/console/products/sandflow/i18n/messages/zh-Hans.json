@@ -89,7 +89,7 @@
   "timer": "计时器",
   "script": "脚本",
   "loading": "正在加载…",
-  "failed": "出了点问题。请重试。",
+  "failed": "无法加载所选语言。请重试。",
   "resolve": "提供结果",
   "resolveHint": "使用您提供的结果继续，不会重复执行工作。对于智能体，请输入文本并将 sessionId 留空。对于命令，请将 exitCode 设为 0，并以字符串形式提供 stdout 和 stderr。",
   "resolveResult": "结果 (JSON, ≤ 64 KiB)",

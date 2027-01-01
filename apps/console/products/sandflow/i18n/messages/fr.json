@@ -89,7 +89,7 @@
   "timer": "Minuteur",
   "script": "Script",
   "loading": "Chargement…",
-  "failed": "Une erreur est survenue. Réessayez.",
+  "failed": "Impossible de charger la langue. Réessayez.",
   "resolve": "Fournir le résultat",
   "resolveHint": "Continuez avec votre résultat sans répéter le travail. Pour les agents, saisissez le texte et laissez sessionId vide. Pour les commandes, définissez exitCode sur 0 et fournissez stdout et stderr sous forme de chaînes.",
   "resolveResult": "Résultat (JSON, ≤ 64 Kio)",
