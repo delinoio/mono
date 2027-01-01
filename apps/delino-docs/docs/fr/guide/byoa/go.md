@@ -13,10 +13,10 @@ Un programme Go peut exécuter les agents directement, sans la commande `byoa`. 
 
 ## Installation
 
-Le module ne possède aucune étiquette de version exploitable par Go. Utilisez le commit d’une version publiée. Voici celui de `byoa@0.3.0` :
+Le module ne possède aucune étiquette de version exploitable par Go. Utilisez le commit d’une version publiée. Voici celui de `byoa@0.3.1` :
 
 ```sh
-go get github.com/delinoio/mono/go/byoa/claude@f47a754bd2b1e132e4176856b0690074a22e1ef8
+go get github.com/delinoio/mono/go/byoa/claude@5a2de01c982eb4f2d8c6cbc979834ef1732f72e8
 ```
 
 Vous devez disposer de Go 1.26.1 ou d’une version ultérieure. Les paquets peuvent changer sans préavis dans un commit ultérieur. Consultez donc les modifications avant de les mettre à jour.
