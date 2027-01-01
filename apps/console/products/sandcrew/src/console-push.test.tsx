@@ -48,6 +48,8 @@ import {
   ACME,
   auth,
   click,
+  holdResponse,
+  isDisabled,
   queryClients,
   recording,
   settle,
@@ -202,6 +204,101 @@ describe("web push opt-in", () => {
     });
     expect(requests[2]?.input).toEqual(requests[1]?.input);
     expect(removals).toBe(1);
+  });
+
+  test("keeps a pending opt-in across settings category changes", async () => {
+    window.history.replaceState(null, "", `/orgs/${ACME}/settings`);
+    const base = createMockTransport({ agentStepMs: 5 });
+    const heldConfig = holdResponse();
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "GetWebPushConfig") await heldConfig.promise;
+        return base.unary(method, ...rest);
+      },
+    });
+    let permissionRequests = 0;
+    let workerRegistrations = 0;
+    let subscribeAttempts = 0;
+    const env: PushEnvironment = {
+      hasPushManager: true,
+      notification: {
+        permission: "default",
+        requestPermission: async () => {
+          permissionRequests++;
+          return "granted";
+        },
+      },
+      serviceWorker: {
+        register: async () => {
+          workerRegistrations++;
+          return {
+            active: {},
+            pushManager: {
+              getSubscription: async () => null,
+              subscribe: async () => {
+                subscribeAttempts++;
+                return {
+                  endpoint: "https://push.example.com/send/pending",
+                  getKey: (name: PushEncryptionKeyName) =>
+                    new Uint8Array([name === "auth" ? 1 : 2]).buffer,
+                };
+              },
+            },
+          } as unknown as ServiceWorkerRegistration;
+        },
+      },
+    };
+    const configCalls = () =>
+      calls.filter((call) => call.method === "GetWebPushConfig");
+    const registrations = () =>
+      calls.filter((call) => call.method === "RegisterPushSubscription");
+
+    renderSettings(env, transport);
+    await click(
+      await screen.findByRole("button", {
+        name: "Turn on notifications on this browser",
+      }),
+    );
+    await waitFor(() => expect(configCalls()).toHaveLength(1));
+
+    const tabs = screen.getByRole("radiogroup", {
+      name: "Settings category",
+    });
+    await click(within(tabs).getByRole("radio", { name: "Session secrets" }));
+    expect(screen.queryByRole("heading", { name: "Notifications" })).toBeNull();
+    await click(within(tabs).getByRole("radio", { name: "Notifications" }));
+    const returned = await screen.findByRole("button", {
+      name: "Turn on notifications on this browser",
+    });
+    expect(isDisabled(returned)).toBe(true);
+    await click(returned);
+    await settle();
+    expect(permissionRequests).toBe(1);
+    expect(configCalls()).toHaveLength(1);
+    expect(workerRegistrations).toBe(0);
+    expect(subscribeAttempts).toBe(0);
+    expect(registrations()).toHaveLength(0);
+
+    try {
+      await act(async () => heldConfig.resolve());
+      await settle();
+      const list = await screen.findByRole("list", {
+        name: "Notification subscriptions",
+      });
+      expect(within(list).getByText(/https:\/\/push.example.com/)).toBeTruthy();
+      expect(registrations()[0]?.input).toMatchObject({
+        endpoint: "https://push.example.com/send/pending",
+      });
+      await waitFor(() => expect(isDisabled(returned)).toBe(false));
+      expect(permissionRequests).toBe(1);
+      expect(configCalls()).toHaveLength(1);
+      expect(workerRegistrations).toBe(1);
+      expect(subscribeAttempts).toBe(1);
+      expect(registrations()).toHaveLength(1);
+    } finally {
+      heldConfig.resolve();
+    }
   });
 
   test("asks for permission only after the click and lists the subscription", async () => {

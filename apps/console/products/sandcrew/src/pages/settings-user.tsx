@@ -165,6 +165,81 @@ function readUserSettingsTab(search: string): UserSettingsTab {
   return UserSettingsTab.All;
 }
 
+/** State of the most recent failed Web Push opt-in on this page. */
+interface PushOptInFailureState {
+  failure: PushOptInFailure;
+  permission: NotificationPermission | undefined;
+}
+
+/**
+ * Runs the Web Push opt-in for the settings page. The state lives on the page
+ * rather than the Notifications category so that switching categories keeps
+ * an opt-in pending and blocks a second permission and subscription flow.
+ */
+function usePushOptIn(
+  env: PushEnvironment,
+  permission: NotificationPermission | undefined,
+) {
+  const transport = useTransport();
+  const queryClient = useQueryClient();
+  const latestT = useLatestTranslate();
+  const register = useMutation(
+    NotificationService.method.registerPushSubscription,
+    { onSuccess: () => invalidateServices(queryClient, NotificationService) },
+  );
+  const [error, setError] = useState<unknown>();
+  const [optIn, setOptIn] = useState<PushOptInFailureState>();
+  const [pending, setPending] = useState(false);
+  const inFlight = useRef<Promise<void> | undefined>(undefined);
+
+  // A permission change makes a previous opt-in warning obsolete. Clear it
+  // during this render so the warning and the button or blocked notice
+  // change together.
+  if (optIn !== undefined && optIn.permission !== permission) {
+    setOptIn(undefined);
+  }
+
+  const turnOn = (): Promise<void> => {
+    if (inFlight.current !== undefined) return inFlight.current;
+    setPending(true);
+    setError(undefined);
+    setOptIn(undefined);
+    const flow = (async () => {
+      try {
+        const keys = await subscribeToPush(async () => {
+          const config = await callUnaryMethod(
+            transport,
+            NotificationService.method.getWebPushConfig,
+            {},
+          );
+          return config.vapidPublicKey;
+        }, env);
+        await register.mutateAsync({
+          ...keys,
+          label: browserLabel(navigator.userAgent).slice(0, 100),
+        });
+        toast.success(latestT("notifications.turnedOn"));
+      } catch (e) {
+        if (e instanceof PushOptInError) {
+          setOptIn({
+            failure: e.failure,
+            permission: env.notification?.permission,
+          });
+        } else {
+          setError(e);
+        }
+      } finally {
+        setPending(false);
+        inFlight.current = undefined;
+      }
+    })();
+    inFlight.current = flow;
+    return flow;
+  };
+
+  return { pending, optIn, error, turnOn };
+}
+
 /** Route `SETTINGS_USER`. */
 export function UserSettingsPage({
   pushEnvironment,
@@ -176,6 +251,16 @@ export function UserSettingsPage({
   const { search, navigate } = useRouter();
   const tab = readUserSettingsTab(search);
   const categoryStrip = useRef<HTMLDivElement>(null);
+  const [env] = useState(() => pushEnvironment ?? browserPushEnvironment());
+  // Re-read the permission when the user changes it in the browser settings
+  // while this page is open. The raw permission is part of the snapshot so
+  // that a change between "default" and "granted" also re-renders the page,
+  // because both values keep push support available.
+  const permission = useSyncExternalStore(
+    (onChange) => subscribeToPushSupport(env, onChange),
+    () => env.notification?.permission,
+  );
+  const pushOptIn = usePushOptIn(env, permission);
 
   // A compact strip scrolls and hides its scrollbar, so a deep link can open
   // with the selected category outside it. Run again after a language change,
@@ -256,7 +341,14 @@ export function UserSettingsPage({
         <SessionSecretsSection />
       ) : null}
       {tab === UserSettingsTab.All || tab === UserSettingsTab.Notifications ? (
-        <NotificationsSection pushEnvironment={pushEnvironment} />
+        <NotificationsSection
+          env={env}
+          permission={permission}
+          pending={pushOptIn.pending}
+          optIn={pushOptIn.optIn}
+          error={pushOptIn.error}
+          turnOn={pushOptIn.turnOn}
+        />
       ) : null}
     </>
   );
@@ -482,42 +574,31 @@ function SessionSecretsSection() {
 }
 
 function NotificationsSection({
-  pushEnvironment,
+  env,
+  permission,
+  pending,
+  optIn,
+  error,
+  turnOn,
 }: {
-  pushEnvironment?: PushEnvironment;
+  env: PushEnvironment;
+  permission: NotificationPermission | undefined;
+  pending: boolean;
+  optIn: PushOptInFailureState | undefined;
+  error: unknown;
+  turnOn: () => Promise<void>;
 }) {
-  const transport = useTransport();
   const { t, lang } = useI18n();
-  const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
-  const [env] = useState(() => pushEnvironment ?? browserPushEnvironment());
-  // Re-read the permission when the user changes it in the browser settings
-  // while this page is open. The raw permission is part of the snapshot so
-  // that a change between "default" and "granted" also re-renders the page,
-  // because both values keep push support available.
-  const permission = useSyncExternalStore(
-    (onChange) => subscribeToPushSupport(env, onChange),
-    () => env.notification?.permission,
-  );
   const support = pushSupport(env);
   const subscriptions = usePushSubscriptions();
   const refresh = () => invalidateServices(queryClient, NotificationService);
-  const register = useMutation(
-    NotificationService.method.registerPushSubscription,
-    { onSuccess: refresh },
-  );
   const remove = useMutation(
     NotificationService.method.deletePushSubscription,
     {
       onSuccess: refresh,
     },
   );
-  const [error, setError] = useState<unknown>();
-  const [optIn, setOptIn] = useState<{
-    failure: PushOptInFailure;
-    permission: NotificationPermission | undefined;
-  }>();
-  const [pending, setPending] = useState(false);
   const [deletingId, setDeletingId] = useState<string>();
   const sectionRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -530,12 +611,6 @@ function NotificationsSection({
     previousId?: string;
   } | null>(null);
 
-  // A permission change makes a previous opt-in warning obsolete. Clear it
-  // during this render so the warning and the button or blocked notice
-  // change together.
-  if (optIn !== undefined && optIn.permission !== permission) {
-    setOptIn(undefined);
-  }
   const optInMessage =
     optIn !== undefined &&
     optIn.permission === permission &&
@@ -563,39 +638,6 @@ function NotificationsSection({
   }
   const deletingName =
     deleting === undefined ? "" : pushSubscriptionName(deleting, t);
-
-  const turnOn = async () => {
-    if (pending) return;
-    setPending(true);
-    setError(undefined);
-    setOptIn(undefined);
-    try {
-      const keys = await subscribeToPush(async () => {
-        const config = await callUnaryMethod(
-          transport,
-          NotificationService.method.getWebPushConfig,
-          {},
-        );
-        return config.vapidPublicKey;
-      }, env);
-      await register.mutateAsync({
-        ...keys,
-        label: browserLabel(navigator.userAgent).slice(0, 100),
-      });
-      toast.success(latestT("notifications.turnedOn"));
-    } catch (e) {
-      if (e instanceof PushOptInError) {
-        setOptIn({
-          failure: e.failure,
-          permission: env.notification?.permission,
-        });
-      } else {
-        setError(e);
-      }
-    } finally {
-      setPending(false);
-    }
-  };
 
   const beginRemove = (subscription: PushSubscription) => {
     const list = subscriptions.data ?? [];
