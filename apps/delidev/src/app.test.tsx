@@ -2197,13 +2197,22 @@ test("counts changed lines accurately in the session Changed files inspector", a
     }),
   });
 
-  renderApp(backend, "#/sessions/s-diff");
+  const { container } = renderApp(backend, "#/sessions/s-diff");
   const inspector = await screen.findByRole("complementary", {
     name: "Context",
   });
   expect(await within(inspector).findByText("src/example.ts")).toBeTruthy();
   expect(within(inspector).getByText("+1")).toBeTruthy();
   expect(within(inspector).getByText("−1")).toBeTruthy();
+  const [tool] = Array.from(
+    container.querySelectorAll<HTMLElement>(".chat-tool"),
+  );
+  expect(tool).toBeTruthy();
+  expect(within(tool!).getByText("Edit file")).toBeTruthy();
+  fireEvent.click(
+    within(tool!).getByRole("button", { name: "src/example.ts" }),
+  );
+  expect(tool!.querySelector(".diff-added")?.textContent).toBe("+ a\nc\n");
 });
 
 function diffContent(oldText: string, newText: string) {
@@ -2292,6 +2301,202 @@ test("keeps the single tool call diff totals", () => {
   expect(summarizeDiffs([toolCall("c1", diff)])).toEqual([
     { path: "a.go", added: 1, removed: 1 },
   ]);
+});
+
+function transcriptDiff(oldText: string, newText: string) {
+  return { diff: { path: "a.go", oldText, newText } };
+}
+
+type TranscriptEventFixture = { sequence: string } & Record<string, unknown>;
+
+function renderTranscript(events: TranscriptEventFixture[]) {
+  const session = {
+    sessionId: "s-transcript",
+    label: "Transcript check",
+    state: "SESSION_STATE_RUNNING",
+  };
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [session] }),
+    GetSession: () => ({ session }),
+    ListSessionEvents: ({ afterSequence }) => ({
+      events: events.filter(
+        (event) => BigInt(event.sequence) > BigInt(String(afterSequence ?? 0)),
+      ),
+    }),
+  });
+  return renderApp(backend, "#/sessions/s-transcript");
+}
+
+function chatToolRows(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(".chat-tool"));
+}
+
+test("shows a repeated tool call diff once in the transcript", async () => {
+  const diff = transcriptDiff("a\n", "b\n");
+  const { container } = renderTranscript([
+    { sequence: "1", toolCall: { toolCallId: "c1", content: [diff] } },
+    {
+      sequence: "2",
+      toolCallUpdate: { toolCallId: "c1", content: { items: [diff] } },
+    },
+  ]);
+
+  await screen.findByRole("heading", { name: "Transcript check" });
+  await waitFor(() => expect(chatToolRows(container)).toHaveLength(1));
+  const [tool] = chatToolRows(container);
+  expect(tool!.querySelectorAll(".chat-diff-disclosure")).toHaveLength(1);
+  expect(within(tool!).getByRole("button", { name: "a.go" })).toBeTruthy();
+});
+
+test("replaces an earlier transcript diff with the latest update content", async () => {
+  const { container } = renderTranscript([
+    {
+      sequence: "1",
+      toolCall: { toolCallId: "c1", content: [transcriptDiff("a\n", "b\n")] },
+    },
+    {
+      sequence: "2",
+      toolCallUpdate: {
+        toolCallId: "c1",
+        content: { items: [transcriptDiff("a\n", "c\nd\n")] },
+      },
+    },
+  ]);
+
+  await screen.findByRole("heading", { name: "Transcript check" });
+  await waitFor(() => expect(chatToolRows(container)).toHaveLength(1));
+  const [tool] = chatToolRows(container);
+  expect(tool!.querySelectorAll(".chat-diff-disclosure")).toHaveLength(1);
+  fireEvent.click(within(tool!).getByRole("button", { name: "a.go" }));
+  expect(tool!.querySelector(".diff-added")?.textContent).toBe("+ c\nd\n");
+  expect(tool!.textContent).not.toContain("b\n");
+});
+
+test("clears a transcript tool call diff when an update replaces content with an empty list", async () => {
+  const { container } = renderTranscript([
+    {
+      sequence: "1",
+      toolCall: { toolCallId: "c1", content: [transcriptDiff("a\n", "b\n")] },
+    },
+    {
+      sequence: "2",
+      toolCallUpdate: { toolCallId: "c1", content: { items: [] } },
+    },
+  ]);
+
+  await screen.findByRole("heading", { name: "Transcript check" });
+  expect(await screen.findByText(source["chat.transcript.empty"])).toBeTruthy();
+  expect(chatToolRows(container)).toHaveLength(0);
+});
+
+test("keeps a transcript tool call diff when an update omits content", async () => {
+  const { container } = renderTranscript([
+    {
+      sequence: "1",
+      toolCall: { toolCallId: "c1", content: [transcriptDiff("a\n", "b\n")] },
+    },
+    {
+      sequence: "2",
+      toolCallUpdate: {
+        toolCallId: "c1",
+        status: "TOOL_CALL_STATUS_COMPLETED",
+      },
+    },
+  ]);
+
+  await screen.findByRole("heading", { name: "Transcript check" });
+  await waitFor(() => expect(chatToolRows(container)).toHaveLength(1));
+  const [tool] = chatToolRows(container);
+  expect(tool!.querySelectorAll(".chat-diff-disclosure")).toHaveLength(1);
+  fireEvent.click(within(tool!).getByRole("button", { name: "a.go" }));
+  expect(tool!.querySelector(".diff-added")?.textContent).toBe("+ b\n");
+});
+
+test("shows a tool call's latest title once in the transcript", async () => {
+  const { container } = renderTranscript([
+    { sequence: "1", toolCall: { toolCallId: "c1", title: "Edit a.go" } },
+    {
+      sequence: "2",
+      toolCallUpdate: { toolCallId: "c1", title: "Edit a.go (done)" },
+    },
+  ]);
+
+  await screen.findByRole("heading", { name: "Transcript check" });
+  await waitFor(() => expect(chatToolRows(container)).toHaveLength(1));
+  const [tool] = chatToolRows(container);
+  expect(tool!.querySelector(".chat-tool-title")?.textContent).toBe(
+    "Edit a.go (done)",
+  );
+  expect(screen.queryByText("Edit a.go")).toBeNull();
+});
+
+test("shows separate transcript diffs for tool calls on the same path", async () => {
+  const diff = transcriptDiff("a\n", "b\n");
+  const { container } = renderTranscript([
+    { sequence: "1", toolCall: { toolCallId: "c1", content: [diff] } },
+    { sequence: "2", toolCall: { toolCallId: "c2", content: [diff] } },
+  ]);
+
+  await screen.findByRole("heading", { name: "Transcript check" });
+  await waitFor(() => expect(chatToolRows(container)).toHaveLength(2));
+  for (const tool of chatToolRows(container)) {
+    expect(tool.querySelectorAll(".chat-diff-disclosure")).toHaveLength(1);
+    expect(within(tool).getByRole("button", { name: "a.go" })).toBeTruthy();
+  }
+});
+
+test("keeps transcript messages, tool calls, and permissions in event order", async () => {
+  const { container } = renderTranscript([
+    {
+      sequence: "1",
+      agentMessageChunk: { content: { text: "Before" } },
+    },
+    {
+      sequence: "2",
+      toolCall: {
+        toolCallId: "c1",
+        title: "Edit a.go",
+        content: [transcriptDiff("a\n", "b\n")],
+      },
+    },
+    {
+      sequence: "3",
+      permissionRequest: {
+        permissionRequestId: "p1",
+        toolCallId: "c1",
+        options: [
+          {
+            optionId: "allow",
+            name: "Allow once",
+            kind: "PERMISSION_OPTION_KIND_ALLOW_ONCE",
+          },
+        ],
+      },
+    },
+    {
+      sequence: "4",
+      agentMessageChunk: { content: { text: "After" } },
+    },
+  ]);
+
+  await screen.findByRole("heading", { name: "Transcript check" });
+  await waitFor(() =>
+    expect(container.querySelectorAll(".chat-stream > li")).toHaveLength(4),
+  );
+  const rows = Array.from(
+    container.querySelectorAll<HTMLElement>(".chat-stream > li"),
+  );
+  expect(rows.map((row) => row.className)).toEqual([
+    "chat-message chat-agent",
+    "chat-tool",
+    "chat-permission chat-permission-pending",
+    "chat-message chat-agent",
+  ]);
+  expect(rows[0]!.textContent).toContain("Before");
+  expect(rows[1]!.querySelector(".chat-tool-title")?.textContent).toBe(
+    "Edit a.go",
+  );
+  expect(rows[3]!.textContent).toContain("After");
 });
 
 test("invites organization members and creates session secrets in Workspace Admin", async () => {
