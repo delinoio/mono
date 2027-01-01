@@ -70,6 +70,7 @@
   "slugPlaceholder": "studio",
   "slugReserved": "この URL は予約されています。別の URL を指定してください。",
   "nameBlank": "組織名を空にすることはできません。",
+  "nameTooLong": "組織名は{max}文字以内で入力してください。",
   "slugTaken": "URL「{slug}」はすでに使用されています。別の URL を指定してください。",
   "createdOn": "作成日: {date}",
   "activeProducts": "有効な製品",

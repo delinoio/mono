@@ -70,6 +70,7 @@
   "slugPlaceholder": "studio",
   "slugReserved": "Cette URL est réservée. Choisissez une autre URL.",
   "nameBlank": "Le nom de l’organisation ne peut pas être vide.",
+  "nameTooLong": "Le nom de l’organisation ne peut pas dépasser {max} caractères.",
   "slugTaken": "L’URL « {slug} » est déjà utilisée. Choisissez une autre URL.",
   "createdOn": "Créée le {date}",
   "activeProducts": "Produits actifs",

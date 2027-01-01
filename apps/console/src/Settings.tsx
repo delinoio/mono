@@ -53,6 +53,12 @@ import {
   checkInvitationEmail,
   trimInvitationEmail,
 } from "./shared/invitation-email.ts";
+import {
+  MAX_ORGANIZATION_NAME_CODE_POINTS,
+  OrganizationNameError,
+  organizationNameError,
+  trimOrganizationName,
+} from "./shared/organization-name.ts";
 import { useMediaQuery } from "./shared/use-media-query.ts";
 
 enum ConfirmKind {
@@ -310,9 +316,9 @@ export function Settings({
   // elsewhere and Save cannot revert that rename.
   const [orgNameDraft, setOrgNameDraft] = useState<string | null>(null);
   const orgName = orgNameDraft ?? org.name;
-  const orgNameChanged =
-    orgNameDraft !== null && orgNameDraft.trim() !== org.name;
-  const orgNameBlank = !orgName.trim();
+  const orgNameTrimmed = trimOrganizationName(orgName);
+  const orgNameChanged = orgNameDraft !== null && orgNameTrimmed !== org.name;
+  const orgNameError = organizationNameError(orgName);
   const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(
     null,
   );
@@ -1441,7 +1447,7 @@ export function Settings({
               className="console-profile-form"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (orgNameBlank) {
+                if (orgNameError) {
                   const field = event.currentTarget.elements.namedItem("name");
                   (field as HTMLInputElement).focus();
                   return;
@@ -1453,7 +1459,7 @@ export function Settings({
                     run: () =>
                       api.renameOrganization({
                         organizationId,
-                        name: orgName.trim(),
+                        name: orgNameTrimmed,
                       }),
                   },
                   {
@@ -1472,7 +1478,15 @@ export function Settings({
                   // Not `required`: the browser would report an empty name in
                   // its own language and leave a name of spaces unexplained.
                   aria-required="true"
-                  error={orgNameBlank ? t("nameBlank") : undefined}
+                  error={
+                    orgNameError === OrganizationNameError.Blank
+                      ? t("nameBlank")
+                      : orgNameError === OrganizationNameError.TooLong
+                        ? t("nameTooLong", {
+                            max: MAX_ORGANIZATION_NAME_CODE_POINTS,
+                          })
+                        : undefined
+                  }
                   value={orgName}
                   disabled={change.isPending}
                   onChange={(event) =>
