@@ -1095,30 +1095,35 @@ export async function copyText(value: string, t: Translate): Promise<boolean> {
   }
 }
 
-/** A value to copy, such as a `runs-on` label or a webhook URL. */
-export function CopyValue({ label, value }: { label: string; value: string }) {
+/**
+ * A value to copy, such as a `runs-on` label or a webhook URL. The label is
+ * translated again when the copy settles, so a delayed notice keeps the
+ * copied target's identity in the active language.
+ */
+export function CopyValue({
+  label,
+  value,
+}: {
+  label: (t: Translate) => string;
+  value: string;
+}) {
   const { t } = useI18n();
   // The copy toast follows the clipboard write, so it uses the language active then.
   const latestT = useLatestTranslate();
-  const latestLabel = useRef(label);
-  useLayoutEffect(() => {
-    latestLabel.current = label;
-  }, [label]);
+  const labelText = label(t);
   return (
     <DelinoCopyValue
       className="copy-value"
-      label={label}
+      label={labelText}
       value={value}
       copyLabel={t("common.copy")}
-      copyAriaLabel={t("common.copyValue", { label })}
+      copyAriaLabel={t("common.copyValue", { label: labelText })}
       onCopied={() =>
-        toast.success(
-          latestT("common.copiedValue", { label: latestLabel.current }),
-        )
+        toast.success(latestT("common.copiedValue", { label: label(latestT) }))
       }
       onCopyError={() =>
         toast.error(
-          latestT("common.copyFailedValue", { label: latestLabel.current }),
+          latestT("common.copyFailedValue", { label: label(latestT) }),
         )
       }
       size={ButtonSize.Small}

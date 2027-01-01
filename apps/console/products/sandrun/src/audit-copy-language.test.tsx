@@ -90,14 +90,29 @@ async function renderAudit() {
   return screen.findByRole("button", { name: COPY_BUTTON_EN });
 }
 
-async function switchToKorean() {
+async function selectKoreanLanguage() {
   await act(async () => {
     fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
   });
   await act(async () => {
     fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
   });
+  await screen.findByRole("combobox", { name: "언어" });
+}
+
+async function switchToKorean() {
+  await selectKoreanLanguage();
   return screen.findByRole("button", { name: COPY_BUTTON_KO });
+}
+
+async function leaveAudit() {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("link", { name: "Overview" }));
+  });
+  await waitFor(() =>
+    expect(window.location.pathname).toBe(`/orgs/${MOCK_IDS.acme}`),
+  );
+  expect(screen.queryByRole("button", { name: COPY_BUTTON_EN })).toBeNull();
 }
 
 async function startCopy(button: HTMLElement) {
@@ -189,5 +204,55 @@ describe("Audit target ID copy feedback language", () => {
     await waitFor(() => expect(success).toHaveBeenCalledTimes(2));
     expect(success.mock.calls).toEqual([[COPIED_KO], [COPIED_KO]]);
     expect(error).not.toHaveBeenCalled();
+  });
+
+  test("shows the confirmation notice in Korean with the target after leaving Audit while a copy is pending", async () => {
+    let resolve: (() => void) | undefined;
+    rs.spyOn(window.navigator.clipboard, "writeText").mockImplementationOnce(
+      // Workaround: the console tsconfig lib is ES2023, which lacks Promise.withResolvers.
+      // Remove this wrapper when the lib target includes ES2024.
+      () =>
+        new Promise<void>((done) => {
+          resolve = done;
+        }),
+    );
+    await startCopy(await renderAudit());
+    await leaveAudit();
+
+    await selectKoreanLanguage();
+    expect(screen.queryByText(COPIED_KO)).toBeNull();
+
+    await act(async () => {
+      resolve!();
+    });
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+    expect(success).toHaveBeenLastCalledWith(COPIED_KO);
+    expect(success).not.toHaveBeenCalledWith(COPIED_EN);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  test("shows the failure notice in Korean with the target after leaving Audit while a copy is pending", async () => {
+    let reject: ((reason: Error) => void) | undefined;
+    rs.spyOn(window.navigator.clipboard, "writeText").mockImplementationOnce(
+      // Workaround: the console tsconfig lib is ES2023, which lacks Promise.withResolvers.
+      // Remove this wrapper when the lib target includes ES2024.
+      () =>
+        new Promise<void>((_resolve, fail) => {
+          reject = fail;
+        }),
+    );
+    await startCopy(await renderAudit());
+    await leaveAudit();
+
+    await selectKoreanLanguage();
+    expect(screen.queryByText(COPY_FAILED_KO)).toBeNull();
+
+    await act(async () => {
+      reject!(new DOMException("Clipboard write denied", "NotAllowedError"));
+    });
+    await waitFor(() => expect(error).toHaveBeenCalledTimes(1));
+    expect(error).toHaveBeenLastCalledWith(COPY_FAILED_KO);
+    expect(error).not.toHaveBeenCalledWith(COPY_FAILED_EN);
+    expect(success).not.toHaveBeenCalled();
   });
 });
