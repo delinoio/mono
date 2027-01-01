@@ -568,7 +568,7 @@ func TestGuardResponseFraming(t *testing.T) {
 			}
 			step := tc.step
 			target := native.Target{Mock: &step}
-			guardResponse(&target, "request", q, []guard.Policy{tc.policy}, func(b []byte, _ []guard.Event, err error) ([]byte, error) { return b, err })
+			guardResponse(&target, "request", q, []guard.Policy{tc.policy}, func(_ native.Framing, b []byte, _ []guard.Event, err error) ([]byte, error) { return b, err })
 			w := httptest.NewRecorder()
 			res := native.Dispatch(t.Context(), w, r, q, target)
 			if res.Status != tc.status {
@@ -605,7 +605,7 @@ func TestGuardRejectsJSONLabeledAsEventStream(t *testing.T) {
 	}
 	target := native.Target{BaseURL: upstream.URL, Client: upstream.Client()}
 	policies := []guard.Policy{{DenyNames: []string{"test_tool"}}}
-	guardResponse(&target, "request", q, policies, func(b []byte, _ []guard.Event, err error) ([]byte, error) { return b, err })
+	guardResponse(&target, "request", q, policies, func(_ native.Framing, b []byte, _ []guard.Event, err error) ([]byte, error) { return b, err })
 	w := httptest.NewRecorder()
 	res := native.Dispatch(t.Context(), w, r, q, target)
 	if res.Status != http.StatusForbidden || res.Code != "policy_denied" || res.Committed || w.Body.Len() != 0 {

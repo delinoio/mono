@@ -226,6 +226,8 @@ A file or batch list page with no visible items can still have more results. Ret
 
 The store locks one encrypted row per installation with `SELECT FOR UPDATE`. Schema version 1 stores a JSON snapshot encrypted with AES-GCM. All workers share the same installation key. This serializes writes and makes transaction cost proportional to retained state. Rehearse load with realistic retention before choosing capacity. Schema changes require compatibility and rollback tests. Preserve pending reservations and idempotency claims across restarts.
 
+A streamed response event that changes no state and produces no guard event writes nothing. Recheck authorization and resource grants before release. Commit resource changes, deferred usage and guard events before forwarding their bytes. Admission and dispatch record key use for the stream.
+
 Before serving or starting workers, refuse an incomplete snapshot. Each session preference needs a route, account, model and time. Each unhealthy model needs a trial time. Each credential block needs a reason and a deadline. A stored quota counter needs its reset time. At ingestion, continue to assign a bounded reset when the provider omits one. Each owned account needs its registration time. Each held delivery needs its hold time. Reject duplicate public labels and undeclared monitoring dimensions or metrics. Do not rewrite the snapshot on failure.
 
 When `WebhookURL` is empty, remove pending and held Hybrid webhook reports in the first transaction of each flush, before claiming deliveries or counting held items for a new status report. Preserve pending and held Cloud usage and status events. With a configured URL, retain held webhook reports for replay.
