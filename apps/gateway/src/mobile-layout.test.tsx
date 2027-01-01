@@ -369,6 +369,37 @@ test("browser Back closes the mobile drawer before showing the restored Usage ta
   ).toBe("true");
 });
 
+test("reselecting the active page in the mobile drawer restores focus to the trigger", async () => {
+  mockMatchMedia(true);
+  window.history.replaceState(null, "", "#!/access");
+  render(
+    <Workspace
+      session={{ ID: "local" }}
+      onReset={rs.fn()}
+      onSignOut={rs.fn()}
+    />,
+  );
+
+  await screen.findByRole("heading", { name: "Access" });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(document.getElementById("title")),
+  );
+  const topbar = screen.getByRole("banner");
+  const trigger = within(topbar).getByRole("button", {
+    name: "Delino Gateway console",
+  });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const drawer = screen.getByRole("dialog", { name: "Workspace" });
+  fireEvent.click(within(drawer).getByRole("button", { name: "Access" }));
+
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Workspace" })).toBeNull(),
+  );
+  expect(window.location.hash).toBe("#!/access");
+  expect(document.activeElement).toBe(trigger);
+});
+
 test("widening the viewport from an open embedded drawer focuses the active desktop navigation item", async () => {
   const media = mockMatchMedia(true);
   setHost(makeHost({ organizationId: "org-1" }));
