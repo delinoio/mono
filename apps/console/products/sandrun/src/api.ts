@@ -1,50 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { DescMethodUnary, DescService } from "@bufbuild/protobuf";
+import type { DescMethodUnary } from "@bufbuild/protobuf";
 import type { Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import type { QueryClient } from "@tanstack/react-query";
-
-export {
+import {
   createQueryClient,
+  invalidateServices,
   QUERY_STALE_TIME_MS,
 } from "../../../src/shared/query-client.ts";
+
+export { createQueryClient, invalidateServices, QUERY_STALE_TIME_MS };
 
 /** Page size of the console's lists. */
 export const PAGE_SIZE = 50;
 
 /** The largest page that the control plane returns. */
 export const MAX_PAGE_SIZE = 200;
-
-/**
- * Invalidates every cached query of the given services. It first cancels the
- * reads that are still pending with no cached data: invalidation reuses such a
- * fetch, so a first read that started before the write could return the state
- * from before it and cache that state as current. The invalidation then starts
- * a new read for each active query. Reads that already hold data are untouched
- * here because invalidation already cancels and restarts them.
- */
-export async function invalidateServices(
-  queryClient: QueryClient,
-  ...services: DescService[]
-): Promise<void> {
-  await Promise.all(
-    services.map(async (schema) => {
-      const queryKey = createConnectQueryKey({
-        schema,
-        cardinality: undefined,
-      });
-      await queryClient.cancelQueries({
-        queryKey,
-        fetchStatus: "fetching",
-        predicate: (query) => query.state.data === undefined,
-      });
-      await queryClient.invalidateQueries({ queryKey });
-    }),
-  );
-}
 
 /**
  * Refreshes the Audit pages of one organization after a write that the control

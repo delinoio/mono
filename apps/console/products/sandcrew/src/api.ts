@@ -2,7 +2,6 @@
 import type {
   DescMessage,
   DescMethodUnary,
-  DescService,
   MessageInitShape,
   MessageShape,
 } from "@bufbuild/protobuf";
@@ -13,13 +12,15 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import {
-  QueryClient,
   type QueryKey,
   useQuery,
   type UseQueryResult,
 } from "@tanstack/react-query";
 
-export { createQueryClient } from "../../../src/shared/query-client.ts";
+export {
+  createQueryClient,
+  invalidateServices,
+} from "../../../src/shared/query-client.ts";
 export { uuidV7 } from "../../../src/shared/uuid.ts";
 
 /** The largest page that the control plane returns. */
@@ -27,34 +28,6 @@ export const MAX_PAGE_SIZE = 200;
 
 /** The page size of the session list. */
 export const SESSION_PAGE_SIZE = 50;
-
-/**
- * Invalidates every cached query of the given services. A query that is
- * loading its first result is restarted: Query reuses a fetch that has no data
- * yet, so the plain invalidation would keep a read that began before the
- * change that prompted it, and that read can lack the change.
- */
-export async function invalidateServices(
-  queryClient: QueryClient,
-  ...services: DescService[]
-): Promise<void> {
-  const queryKeys = services.map((schema) =>
-    createConnectQueryKey({ schema, cardinality: undefined }),
-  );
-  await Promise.all(
-    queryKeys.map((queryKey) =>
-      queryClient.cancelQueries({
-        queryKey,
-        predicate: (query) =>
-          query.state.data === undefined &&
-          query.state.fetchStatus === "fetching",
-      }),
-    ),
-  );
-  await Promise.all(
-    queryKeys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-  );
-}
 
 /** A page of a list response: its items and the continuation token. */
 export interface Page<T> {
