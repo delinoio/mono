@@ -127,6 +127,7 @@
   "forms.resources.vcpuRequired": "Geben Sie mindestens 1 vCPU ein.",
   "forms.resources.memoryRange": "Geben Sie für den Arbeitsspeicher eine ganze Zahl zwischen 1 und {max} MiB ein.",
   "forms.resources.memoryRequired": "Geben Sie den Arbeitsspeicher in MiB an.",
+  "forms.resources.memoryPositive": "Geben Sie einen positiven Speicherwert ein. Die minimale Zuweisung beträgt {min} MiB.",
   "forms.resources.diskRange": "Geben Sie für den Speicherplatz eine ganze Zahl zwischen 1 und {max} GiB ein.",
   "forms.resources.diskRequired": "Geben Sie die Datenträgergröße in GiB ein.",
   "forms.resources.diskMinimum": "Geben Sie mindestens {min} GiB ein, die Datenträgergröße, die die ausgewählte Quelle benötigt.",

@@ -947,6 +947,57 @@ test("top-level creation preselects the only manageable parent", async () => {
   ).toEqual(["", "team-1"]);
 });
 
+test("hosted Access organization row shows the host organization name and its identifier", async () => {
+  const org = "0193a000-0000-7000-8000-000000000010";
+  results["identity.list"] = {
+    ...directory,
+    Organizations: [{ ID: org, Name: org }],
+    Permissions: {
+      ...directory.Permissions,
+      [org]: ["view", "manage", "manage_roles"],
+    },
+  };
+  setHost({
+    ...getHost()!,
+    organizationId: org,
+    organizationName: "Acme Robotics",
+  });
+  open("#!/access/scopes");
+  const heading = await screen.findByRole("heading", {
+    name: "Organizations (1)",
+  });
+  const row = heading
+    .closest("article")!
+    .querySelector<HTMLElement>(".inset-row")!;
+  expect(within(row).getByText("Acme Robotics").className).toContain(
+    "cell-strong",
+  );
+  expect(within(row).getAllByText(org)).toHaveLength(1);
+  expect(within(row).getByText(org).className).toContain("cell-mono");
+});
+
+test("hosted Access organization row shows one copy of an identifier without a host name", async () => {
+  const org = "0193a000-0000-7000-8000-000000000010";
+  results["identity.list"] = {
+    ...directory,
+    Organizations: [{ ID: org, Name: org }],
+    Permissions: {
+      ...directory.Permissions,
+      [org]: ["view", "manage", "manage_roles"],
+    },
+  };
+  setHost({ ...getHost()!, organizationId: org });
+  open("#!/access/scopes");
+  const heading = await screen.findByRole("heading", {
+    name: "Organizations (1)",
+  });
+  const row = heading
+    .closest("article")!
+    .querySelector<HTMLElement>(".inset-row")!;
+  expect(within(row).getByText(org).className).toContain("cell-strong");
+  expect(within(row).getAllByText(org)).toHaveLength(1);
+});
+
 test("Usage has no statement tab without the billing actions", async () => {
   open("#!/usage/billing");
   await screen.findByRole("tab", { name: "Breakdown" });
@@ -1006,13 +1057,13 @@ test("hosted provider presets require replacing loopback endpoints", async () =>
       "This local endpoint is unavailable in Gateway Cloud. Use a supported public HTTPS endpoint.",
     ),
   ).toHaveLength(4);
-  expect(screen.queryByRole("button", { name: "Use preset" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Use preset/ })).toBeNull();
   expect(
-    screen.getAllByRole("button", { name: "Set up manually" }),
+    screen.getAllByRole("button", { name: /^Set up manually for / }),
   ).toHaveLength(4);
 
   fireEvent.click(
-    screen.getAllByRole("button", { name: "Set up manually" })[0]!,
+    screen.getByRole("button", { name: "Set up manually for LiteLLM" }),
   );
   expect((screen.getByLabelText("Base URL") as HTMLInputElement).value).toBe(
     "",

@@ -127,6 +127,7 @@
   "forms.resources.vcpuRequired": "vCPU 数は 1 以上を入力してください。",
   "forms.resources.memoryRange": "メモリ容量を MiB 単位で 1 から {max} までの整数で入力してください。",
   "forms.resources.memoryRequired": "メモリ容量を MiB 単位で入力してください。",
+  "forms.resources.memoryPositive": "メモリ容量は正の値で入力してください。最小割り当ては {min} MiB です。",
   "forms.resources.diskRange": "ディスク容量を GiB 単位で 1 から {max} までの整数で入力してください。",
   "forms.resources.diskRequired": "ディスク容量を GiB 単位で入力してください。",
   "forms.resources.diskMinimum": "選択したソースに必要なディスク容量である {min} GiB 以上を入力してください。",

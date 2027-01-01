@@ -553,7 +553,10 @@ describe("formatting and form rules", () => {
     expect(
       resourceErrors({ vcpu: 2147483647, memory: 9007199254740991, disk: 1 }),
     ).toEqual({});
-    // Empty and non-positive values keep their messages.
+    // Empty fields keep their required messages, and a nonpositive memory
+    // names the positive minimum allocation.
+    const memoryPositive =
+      "Enter a positive memory value. The minimum allocation is 256 MiB.";
     expect(resourceErrors({ vcpu: null, memory: null, disk: null })).toEqual({
       vcpu: "Enter at least 1 vCPU.",
       memory: "Enter the memory in MiB.",
@@ -561,9 +564,14 @@ describe("formatting and form rules", () => {
     });
     expect(resourceErrors({ vcpu: 0, memory: -1, disk: 0 })).toEqual({
       vcpu: "Enter at least 1 vCPU.",
-      memory: "Enter the memory in MiB.",
+      memory: memoryPositive,
       disk: "Enter the disk size in GiB.",
     });
+    for (const memory of [0, -1]) {
+      expect(resourceErrors({ vcpu: 1, memory, disk: 1 }).memory).toBe(
+        memoryPositive,
+      );
+    }
     expect(resourceErrors({ vcpu: 2147483648, memory: 1, disk: 1 }).vcpu).toBe(
       "Enter a whole number of vCPUs from 1 to 2147483647.",
     );

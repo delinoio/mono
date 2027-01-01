@@ -96,6 +96,12 @@ export interface ResourceInput {
 export const MAX_RESOURCE_INT64 = Number.MAX_SAFE_INTEGER;
 
 /**
+ * The smallest memory allocation that the create form sends. A positive
+ * value below it normalizes to this allocation.
+ */
+export const MIN_MEMORY_MIB = 256;
+
+/**
  * The control plane's disk limit keeps the size in bytes within an `int64`.
  * See `go/ownsand/validate` and `docs/protos-ownsand-api-contract.md`.
  */
@@ -127,8 +133,12 @@ export function resourceErrors(
     errors.memory = text.t("forms.resources.memoryRange", {
       max: MAX_RESOURCE_INT64,
     });
-  } else if (memory === null || memory <= 0) {
+  } else if (memory === null) {
     errors.memory = text.t("forms.resources.memoryRequired");
+  } else if (memory <= 0) {
+    errors.memory = text.t("forms.resources.memoryPositive", {
+      min: MIN_MEMORY_MIB,
+    });
   }
   if (disk !== null && (!Number.isInteger(disk) || disk > MAX_DISK_GIB)) {
     errors.disk = text.t("forms.resources.diskRange", { max: MAX_DISK_GIB });
