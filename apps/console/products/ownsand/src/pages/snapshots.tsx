@@ -606,27 +606,31 @@ export function SnapshotsPage() {
           setTemplateNameError(undefined);
         }}
       >
-        <TextField
-          label={t("templates.createDialog.name")}
-          value={templateName}
-          onValueChange={(value) => {
-            setTemplateName(value);
-            setTemplateNameError(undefined);
-          }}
-          error={
-            templateNameError === DisplayNameError.Required
-              ? t("templates.createDialog.nameRequired")
-              : templateNameError === DisplayNameError.TooLong
-                ? t("organizations.createDialog.nameTooLong", {
-                    max: MAX_DISPLAY_NAME_BYTES,
-                  })
-                : templateNameError === DisplayNameError.ControlCharacters
-                  ? t("templates.createDialog.nameControlCharacters")
-                  : undefined
-          }
-          autoFocus
-          required
-        />
+        {({ pending }) => (
+          <TextField
+            label={t("templates.createDialog.name")}
+            value={templateName}
+            disabled={pending}
+            onValueChange={(value) => {
+              if (pending) return;
+              setTemplateName(value);
+              setTemplateNameError(undefined);
+            }}
+            error={
+              templateNameError === DisplayNameError.Required
+                ? t("templates.createDialog.nameRequired")
+                : templateNameError === DisplayNameError.TooLong
+                  ? t("organizations.createDialog.nameTooLong", {
+                      max: MAX_DISPLAY_NAME_BYTES,
+                    })
+                  : templateNameError === DisplayNameError.ControlCharacters
+                    ? t("templates.createDialog.nameControlCharacters")
+                    : undefined
+            }
+            autoFocus
+            required
+          />
+        )}
       </FormDialog>
       <ConfirmDialog
         open={deletingSnapshot !== undefined}
