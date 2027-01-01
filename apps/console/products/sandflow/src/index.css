@@ -144,6 +144,27 @@
   overflow-wrap: normal;
   word-break: normal;
 }
+/* Keep each stream of a command result in its own labelled block so a line
+   that equals a stream label cannot be read as the boundary. */
+.sandflow-root .command-output {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.sandflow-root .output-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.sandflow-root .output-stream-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dui-color-text-muted);
+}
 .sandflow-root .code {
   white-space: pre;
   overflow-x: auto;

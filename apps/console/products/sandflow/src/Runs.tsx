@@ -1287,13 +1287,11 @@ function Output({ json, id }: { json: string; id?: string }) {
     Number.isSafeInteger(value.exitCode)
   ) {
     return (
-      <pre id={id}>
+      <div className="command-output" id={id}>
         <code>exitCode {value.exitCode}</code>
-        {"\nstdout\n"}
-        {value.stdout}
-        {"\nstderr\n"}
-        {value.stderr}
-      </pre>
+        <OutputStream label="stdout" content={value.stdout} />
+        <OutputStream label="stderr" content={value.stderr} />
+      </div>
     );
   }
   if (
@@ -1310,6 +1308,24 @@ function Output({ json, id }: { json: string; id?: string }) {
   // service stored, and a JSON string keeps its quotes, so it stays distinct
   // from null, booleans and numbers.
   return <pre id={id}>{formatJson(json)}</pre>;
+}
+
+function OutputStream({
+  label,
+  content,
+}: {
+  label: "stdout" | "stderr";
+  content: string;
+}) {
+  const labelId = useId();
+  return (
+    <div className="output-stream" role="group" aria-labelledby={labelId}>
+      <span className="output-stream-label" id={labelId}>
+        {label}
+      </span>
+      <pre>{content}</pre>
+    </div>
+  );
 }
 
 // Indents valid JSON text like JSON.stringify(value, null, 2) while it copies

@@ -3157,7 +3157,20 @@ test("retries only the paused instance of a repeated step, retaining its attempt
   expect(screen.getAllByText("Check")).toHaveLength(2);
   expect(screen.getByText("host")).toBeTruthy();
   expect(screen.getByText(/500 ms/)).toBeTruthy();
-  expect(screen.getByText(/started/).textContent).toContain("stderr");
+  const attemptOutput = screen
+    .getByText(/started/)
+    .closest<HTMLElement>(".command-output");
+  expect(attemptOutput).not.toBeNull();
+  expect(
+    within(attemptOutput!)
+      .getByRole("group", { name: "stdout" })
+      .querySelector("pre")?.textContent,
+  ).toBe("started");
+  expect(
+    within(attemptOutput!)
+      .getByRole("group", { name: "stderr" })
+      .querySelector("pre")?.textContent,
+  ).toBe("error");
   expect(screen.getByText(/Open conversation/).getAttribute("href")).toBe(
     "/orgs/org/sandcrew/sessions/session",
   );
@@ -7087,7 +7100,9 @@ test("shows every field of a step result instead of only its compact shape", asy
     }),
   });
   // An exact shape keeps its compact view.
-  const exactCommand = (await screen.findByText(/exitCode 0/)).closest("pre");
+  const exactCommand = (await screen.findByText(/exitCode 0/)).closest(
+    ".command-output",
+  );
   expect(exactCommand?.textContent).toContain("built");
   expect(screen.getByText("all good").tagName).toBe("PRE");
   // Any other key switches to the complete JSON, so no field is hidden.
@@ -7102,6 +7117,66 @@ test("shows every field of a step result instead of only its compact shape", asy
   const extraAgent = screen.getByText(/"score": "A\+"/);
   expect(extraAgent.textContent).toContain('"sessionId": "s2"');
   expect(extraAgent.textContent).toContain('"text": "reviewed"');
+});
+
+test("keeps command stdout and stderr separate when output prints a stream label", async () => {
+  mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+    listRuns: () => ({
+      runs: [{ runId: "run", status: Status.SUCCEEDED }],
+    }),
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.SUCCEEDED,
+        steps: [
+          {
+            stepId: "stdout-skip",
+            kind: Kind.COMMAND,
+            name: "Stdout skip",
+            status: Status.SUCCEEDED,
+            resultJson: JSON.stringify({
+              exitCode: 0,
+              stdout: "build\nstderr\nskip",
+              stderr: "warning",
+            }),
+          },
+          {
+            stepId: "stderr-skip",
+            kind: Kind.COMMAND,
+            name: "Stderr skip",
+            status: Status.SUCCEEDED,
+            resultJson: JSON.stringify({
+              exitCode: 0,
+              stdout: "build",
+              stderr: "skip\nstderr\nwarning",
+            }),
+          },
+        ],
+      },
+    }),
+  });
+  const readOutput = async (name: RegExp) => {
+    const article = await screen.findByRole("article", { name });
+    fireEvent.click(article.querySelector("summary")!);
+    const output = article.querySelector<HTMLElement>(".command-output");
+    expect(output).not.toBeNull();
+    const stdout = within(output!).getByRole("group", { name: "stdout" });
+    const stderr = within(output!).getByRole("group", { name: "stderr" });
+    return {
+      stdout: stdout.querySelector("pre")?.textContent,
+      stderr: stderr.querySelector("pre")?.textContent,
+    };
+  };
+  const first = await readOutput(/^1 Stdout skip Command Succeeded$/);
+  const second = await readOutput(/^2 Stderr skip Command Succeeded$/);
+  expect(first).toEqual({
+    stdout: "build\nstderr\nskip",
+    stderr: "warning",
+  });
+  expect(second).toEqual({
+    stdout: "build",
+    stderr: "skip\nstderr\nwarning",
+  });
 });
 
 test("retains a failed attempt output when the final result repeats it", async () => {
@@ -7172,7 +7247,7 @@ test("retains a failed attempt output when the final result repeats it", async (
       expect(attemptOutput?.textContent).toContain(item.attempt);
     }
     expect(attempts[1].querySelector("pre")).toBeNull();
-    const results = article.querySelectorAll(".stack > pre");
+    const results = article.querySelectorAll(".stack > .command-output");
     expect(results).toHaveLength(1);
     expect(results[0].textContent).toContain("built");
   }
