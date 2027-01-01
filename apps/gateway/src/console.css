@@ -2938,6 +2938,19 @@ strong.value {
   .sidebar-nav button[aria-current="page"]:focus-visible {
     outline-color: CanvasText;
   }
+  .filter-pill-active,
+  .filter-pill-active:hover:not(:disabled),
+  .seg-btn-active,
+  .seg-btn-active:hover:not(:disabled) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    box-shadow: none;
+  }
+  .filter-pill-active:focus-visible,
+  .seg-btn-active:focus-visible {
+    outline-color: CanvasText;
+  }
   .subtab-active {
     border-bottom-color: Highlight;
     color: Highlight;
