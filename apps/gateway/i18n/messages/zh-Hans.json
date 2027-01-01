@@ -198,6 +198,7 @@
   "overview.ready": "{readyCount} / {count} 已就绪",
   "overview.openaiCompatibleEndpoint": "OpenAI 兼容端点",
   "overview.pointAnyOpenaiSdkTo": "将任意 OpenAI SDK 指向此 URL，并使用虚拟密钥和模型别名。",
+  "overview.useAnyConfiguredAliasAsModel": "可使用任意已配置的别名作为模型",
   "overview.couldNotCopyAutomaticallySelect": "无法自动复制。请手动选中并复制端点。",
   "overview.workspaceHealth": "工作区健康状态",
   "overview.viewHealth": "查看健康状态 →",

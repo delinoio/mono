@@ -335,6 +335,11 @@ export interface MockTransportOptions {
   manyToolCalls?: () => boolean;
   /** Seeds numbered Markdown lists in an agent message and a tool result. */
   numberedLists?: () => boolean;
+  /**
+   * Adds a tool call whose diffs and locations differ only in a run of
+   * consecutive spaces in their paths.
+   */
+  spacedPaths?: () => boolean;
 }
 
 interface OrgState {
@@ -1197,6 +1202,29 @@ export function createMockTransport(
           ],
         },
       },
+      ...(options.spacedPaths?.()
+        ? [
+            {
+              case: "toolCall" as const,
+              value: {
+                toolCallId: "tool-spaced-paths",
+                title: "Edit spaced paths",
+                kind: ToolKind.EDIT,
+                status: ToolCallStatus.COMPLETED,
+                content: ["report a.md", "report  a.md"].map((path) => ({
+                  content: {
+                    case: "diff" as const,
+                    value: { path, oldText: "before\n", newText: "after\n" },
+                  },
+                })),
+                locations: [
+                  { path: "report a.md", line: 7 },
+                  { path: "report  a.md", line: 7 },
+                ],
+              },
+            },
+          ]
+        : []),
       {
         case: "toolCall",
         value: {

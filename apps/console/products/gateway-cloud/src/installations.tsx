@@ -10,6 +10,7 @@ import {
   formatRelativeTime,
   useCopyState,
 } from "@apps/gateway/embed";
+import { clone } from "@bufbuild/protobuf";
 import { createClient } from "@connectrpc/connect";
 import {
   useInfiniteQuery,
@@ -20,6 +21,7 @@ import {
   CloudService,
   type Installation,
   type InstallationCredentials,
+  InstallationSchema,
 } from "@delino/gateway-protos/v1/cloud_pb";
 import {
   type ReactNode,
@@ -85,6 +87,12 @@ function formatInstallationDate(seconds: bigint, t: Translate): string {
   return date ? formatDateTime(date) : t("cloud.unsupportedDate");
 }
 
+function markRevoked(installation: Installation): Installation {
+  const confirmed = clone(InstallationSchema, installation);
+  confirmed.revoked = true;
+  return confirmed;
+}
+
 /** The state that the last report supports. A report can be out of date. */
 export function installationState(
   { revoked, status, reportedUnix }: Installation,
@@ -138,6 +146,10 @@ export function InstallationsPage({
   const { data, dataUpdatedAt, error, fetchStatus, refetch } = useQuery(
     CloudService.method.listInstallations,
   );
+  // Revocation is confirmed by the write, so keep it when the list read fails.
+  const [confirmedRevoked, setConfirmedRevoked] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   // One-time credentials stay until the user dismisses them. A reply that
   // arrives while another dialog is open waits for its turn.
   const [dialogs, setDialogs] = useState<{
@@ -148,6 +160,12 @@ export function InstallationsPage({
   function refresh() {
     refreshDirectory();
     void refetch({ cancelRefetch: false });
+  }
+  function recordRevocation(installationId: string) {
+    setConfirmedRevoked((ids) =>
+      ids.has(installationId) ? ids : new Set(ids).add(installationId),
+    );
+    void refetch();
   }
   function showDialog(state: DialogState) {
     const entry: DialogEntry = { key: ++nextDialogKey.current, state };
@@ -175,7 +193,16 @@ export function InstallationsPage({
     );
   }
 
-  const installations = data?.installations ?? [];
+  const installations = useMemo(
+    () =>
+      (data?.installations ?? []).map((installation) =>
+        confirmedRevoked.has(installation.installationId) &&
+        !installation.revoked
+          ? markRevoked(installation)
+          : installation,
+      ),
+    [data?.installations, confirmedRevoked],
+  );
   const currentDialog = dialogs.current;
   const currentState = currentDialog?.state;
   const dialogState =
@@ -305,6 +332,7 @@ export function InstallationsPage({
           }
           onClose={() => closeDialog(currentDialog.key)}
           onChanged={() => void refetch()}
+          onRevoked={recordRevocation}
         />
       )}
     </>
@@ -398,12 +426,14 @@ function InstallationDialog({
   onShowCredentials,
   onClose,
   onChanged,
+  onRevoked,
 }: {
   state: DialogState;
   apiOrigin: string;
   onShowCredentials: (credentials: InstallationCredentials) => void;
   onClose: () => void;
   onChanged: () => void;
+  onRevoked: (installationId: string) => void;
 }) {
   const { t } = useI18n();
   const client = createClient(CloudService, useTransport());
@@ -493,10 +523,9 @@ function InstallationDialog({
             help={t("cloud.revokeHelp")}
             onCancel={close}
             onSubmit={async () => {
-              await client.revokeInstallation({
-                installationId: state.installation.installationId,
-              });
-              onChanged();
+              const installationId = state.installation.installationId;
+              await client.revokeInstallation({ installationId });
+              onRevoked(installationId);
               close();
             }}
           >
@@ -808,6 +837,7 @@ function Details({ installation }: { installation: Installation }) {
     isPending,
     isRefetching,
     isFetchingNextPage,
+    isFetchNextPageError,
     fetchNextPage,
   } = useInfiniteQuery(
     CloudService.method.getInstallation,
@@ -868,7 +898,7 @@ function Details({ installation }: { installation: Installation }) {
   ];
   return (
     <div className="section-stack">
-      {error && (
+      {error && !isFetchNextPageError && (
         <p className="notice" role="alert">
           {errorMessage(error, t)}
         </p>
@@ -925,15 +955,22 @@ function Details({ installation }: { installation: Installation }) {
             </div>
           )}
           {hasNextPage && (
-            <button
-              type="button"
-              disabled={isFetchingNextPage}
-              onClick={() => void fetchNextPage()}
-            >
-              {isFetchingNextPage
-                ? t("usage.loading")
-                : t("cloud.loadOlderUsage")}
-            </button>
+            <div className="installation-usage-pagination">
+              {isFetchNextPageError && !isFetchingNextPage && (
+                <p className="notice" role="alert">
+                  {errorMessage(error, t)}
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={isFetchingNextPage}
+                onClick={() => void fetchNextPage()}
+              >
+                {isFetchingNextPage
+                  ? t("usage.loading")
+                  : t("cloud.loadOlderUsage")}
+              </button>
+            </div>
           )}
           {latest.configurationJson !== "" && (
             <details className="raw-details">

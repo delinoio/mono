@@ -2204,6 +2204,11 @@ export function createMockTransport(
           );
         if (input === undefined)
           throw new ConnectError("profile is required", Code.InvalidArgument);
+        if (req.requireBaseImage && p.source.case !== "baseImage")
+          throw new ConnectError(
+            "the profile no longer uses a base image. Review the source before changing the guest OS.",
+            Code.FailedPrecondition,
+          );
         // Mirrors applyUpdate of sandrun-api: the guest OS that the update
         // would leave is checked before the mask is applied.
         checkGuestOs(paths.includes("guest_os") ? input.guestOs : p.guestOs);

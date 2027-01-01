@@ -3978,6 +3978,91 @@ describe("chat view", () => {
     await app.screenshot("chat-plan-320px");
   });
 
+  test("preserves consecutive spaces in diff paths and tool locations", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.emulateMedia({ reducedMotion: "reduce" });
+    await openConsole({ app, screen }, "/");
+    await browser.evaluate(() => {
+      window.sessionStorage.setItem("sandcrew.mock-spaced-paths", "true");
+      return null;
+    });
+    await openConsole(
+      { app, screen },
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+    );
+
+    const tool = screen.getByRole("article", "Tool call: Edit spaced paths");
+    await tool.getByRole("button", "Input and output").tap();
+
+    for (const width of [1150, 320]) {
+      await browser.setViewport({ width, height: 960 });
+      const layout = await browser.evaluate(async () => {
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+        const article = document.querySelector(
+          '[aria-label="Tool call: Edit spaced paths"]',
+        );
+        if (!article) throw new Error("The spaced-path tool is not rendered");
+        const inspect = (element: Element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const selection = window.getSelection();
+          selection?.removeAllRanges();
+          selection?.addRange(range);
+          const selected = selection?.toString() ?? "";
+          selection?.removeAllRanges();
+          return {
+            innerText: (element as HTMLElement).innerText,
+            selected,
+            width: element.getBoundingClientRect().width,
+            whiteSpace: getComputedStyle(element).whiteSpace,
+          };
+        };
+        return {
+          captions: Array.from(
+            article.querySelectorAll(".diff figcaption code"),
+            inspect,
+          ),
+          locations: Array.from(
+            article.querySelectorAll(".chat-tool-locations code"),
+            inspect,
+          ),
+          viewportWidth: window.innerWidth,
+          pageOverflow:
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
+        };
+      });
+
+      expect(layout.viewportWidth).toBe(width);
+      expect(layout.pageOverflow).toBe(0);
+      const expected = ["report a.md", "report  a.md"];
+      expect(layout.captions.map((item) => item.innerText)).toEqual(expected);
+      expect(layout.captions.map((item) => item.selected)).toEqual(expected);
+      expect(layout.locations.map((item) => item.innerText)).toEqual([
+        "report a.md:7",
+        "report  a.md:7",
+      ]);
+      expect(layout.locations.map((item) => item.selected)).toEqual([
+        "report a.md:7",
+        "report  a.md:7",
+      ]);
+      for (const item of [...layout.captions, ...layout.locations]) {
+        expect(item.whiteSpace).toBe("pre-wrap");
+      }
+      expect(layout.captions[1]!.width).toBeGreaterThan(
+        layout.captions[0]!.width,
+      );
+      expect(layout.locations[1]!.width).toBeGreaterThan(
+        layout.locations[0]!.width,
+      );
+    }
+  });
+
   test("wraps a long word in an expanded thought at 320 px", async ({
     app,
     browser,

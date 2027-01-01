@@ -4,22 +4,23 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { type Directory, workspaceLabels } from "./operations";
 import { Workspace } from "./workspace";
 
-const directory: Directory = {
-  Actor: "alice",
-  Organizations: [{ ID: "org-1", Name: "Default" }],
-  Teams: [
-    { ID: "team-1", Name: "Default", Organization: "org-1" },
-    { ID: "team-2", Name: "Lab", Organization: "org-1" },
-  ],
-  Workspaces: [
-    { ID: "w1", Name: "Default", Team: "team-1" },
-    { ID: "w2", Name: "Default", Team: "team-2" },
-    { ID: "w3", Name: "Staging", Team: "team-1" },
-  ],
-  Permissions: { w1: ["view"], w2: ["view"], w3: ["view"] },
-};
+let directory: Directory;
 
 beforeEach(() => {
+  directory = {
+    Actor: "alice",
+    Organizations: [{ ID: "org-1", Name: "Default" }],
+    Teams: [
+      { ID: "team-1", Name: "Default", Organization: "org-1" },
+      { ID: "team-2", Name: "Lab", Organization: "org-1" },
+    ],
+    Workspaces: [
+      { ID: "w1", Name: "Default", Team: "team-1" },
+      { ID: "w2", Name: "Default", Team: "team-2" },
+      { ID: "w3", Name: "Staging", Team: "team-1" },
+    ],
+    Permissions: { w1: ["view"], w2: ["view"], w3: ["view"] },
+  };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
     const { action } = JSON.parse(String(init?.body));
     return Response.json({
@@ -34,19 +35,28 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
-test("the picker and the Workspaces list name the team of each workspace", async () => {
+const optionLabels = () =>
+  within(screen.getByRole("combobox", { name: "Workspace" }))
+    .getAllByRole("option")
+    .map((option) => option.textContent);
+
+const open = async () => {
   window.history.replaceState(null, "", "#!/access/scopes");
   render(
     <Workspace session={{ ID: "s" }} onReset={rs.fn()} onSignOut={rs.fn()} />,
   );
+  await screen.findByRole("heading", { name: /^Workspaces/ });
+};
 
-  const heading = await screen.findByRole("heading", { name: /^Workspaces/ });
-  const picker = screen.getByRole("combobox", { name: "Workspace" });
-  expect(
-    within(picker)
-      .getAllByRole("option")
-      .map((option) => option.textContent),
-  ).toEqual(["Default · Default", "Default · Lab", "Staging"]);
+test("the picker and the Workspaces list name the team of each workspace", async () => {
+  await open();
+
+  const heading = screen.getByRole("heading", { name: /^Workspaces/ });
+  expect(optionLabels()).toEqual([
+    "Default · Default",
+    "Default · Lab",
+    "Staging",
+  ]);
   const list = within(heading.closest("article")!);
   expect(list.getAllByText("Team · Default")).toHaveLength(2);
   expect(list.getByText("Team · Lab")).toBeTruthy();
@@ -77,5 +87,47 @@ test("workspace labels stay distinct when team names repeat or are hidden", () =
     "Default · hidden",
     "Twin · Default · Acme · w4",
     "Twin · Default · Acme · w5",
+  ]);
+});
+
+test("the picker keeps a literal workspace name distinct from an appended ID", async () => {
+  directory = {
+    Actor: "alice",
+    Teams: [{ ID: "team-r", Name: "Research", Organization: "org-1" }],
+    Workspaces: [
+      { ID: "ws2", Name: "Default", Team: "team-r" },
+      { ID: "ws3", Name: "Default", Team: "team-r" },
+      { ID: "ws4", Name: "Default · Research · ws2", Team: "team-r" },
+    ],
+    Permissions: { ws2: ["view"], ws3: ["view"], ws4: ["view"] },
+  };
+  await open();
+  expect(optionLabels()).toEqual([
+    "Default · Research · ws2",
+    "Default · Research · ws3",
+    "Default · Research · ws2 · ws4",
+  ]);
+});
+
+test("the picker keeps a team name distinct from an appended ID", async () => {
+  directory = {
+    Actor: "alice",
+    Organizations: [{ ID: "org-1", Name: "Default" }],
+    Teams: [
+      { ID: "team-r", Name: "Research", Organization: "org-1" },
+      { ID: "team-rid", Name: "Research · ws2", Organization: "org-1" },
+    ],
+    Workspaces: [
+      { ID: "ws2", Name: "Default", Team: "team-r" },
+      { ID: "ws3", Name: "Default", Team: "team-r" },
+      { ID: "ws4", Name: "Default", Team: "team-rid" },
+    ],
+    Permissions: { ws2: ["view"], ws3: ["view"], ws4: ["view"] },
+  };
+  await open();
+  expect(optionLabels()).toEqual([
+    "Default · Research · ws2",
+    "Default · Research · ws3",
+    "Default · Research · ws2 · ws4",
   ]);
 });

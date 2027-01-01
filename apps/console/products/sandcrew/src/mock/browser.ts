@@ -70,5 +70,6 @@ export function browserTransport() {
     manyToolCalls: () =>
       mockSetting("sandcrew.mock-many-tool-calls") === "true",
     numberedLists: () => mockSetting("sandcrew.mock-numbered-lists") === "true",
+    spacedPaths: () => mockSetting("sandcrew.mock-spaced-paths") === "true",
   });
 }

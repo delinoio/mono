@@ -198,6 +198,7 @@
   "overview.ready": "Prêts : {readyCount} / {count}",
   "overview.openaiCompatibleEndpoint": "Point de terminaison compatible OpenAI",
   "overview.pointAnyOpenaiSdkTo": "Pointez n’importe quel SDK OpenAI vers cette URL avec une clé virtuelle et un alias de modèle.",
+  "overview.useAnyConfiguredAliasAsModel": "Utilisez n’importe quel alias configuré comme modèle.",
   "overview.couldNotCopyAutomaticallySelect": "Copie automatique impossible. Sélectionnez et copiez le point de terminaison manuellement.",
   "overview.workspaceHealth": "Santé de l’espace de travail",
   "overview.viewHealth": "Voir la santé →",
