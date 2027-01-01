@@ -1210,7 +1210,13 @@ function EndedPanel({
   const restart = useMutation(
     SessionService.method.restartSessionFromTranscript,
     {
-      onSuccess: () => invalidateServices(queryClient, SessionService),
+      onSuccess: () => {
+        // Start the cache refresh without awaiting it. Invalidating the service
+        // refetches the active reads of the old session; awaiting them keeps
+        // the restart pending and delays the returned session or the
+        // incomplete-reply notice until those reads settle.
+        void invalidateServices(queryClient, SessionService);
+      },
     },
   );
   const requestIds = useCreationRequestIds();
