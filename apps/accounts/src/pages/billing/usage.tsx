@@ -3,7 +3,7 @@ import { useInfiniteQuery } from "@connectrpc/connect-query";
 import { Badge } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { DataTable, DataTableRegion } from "delino-ui/data-table";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { LIST_PAGE_SIZE } from "../../api.ts";
 import { useBillingAccount } from "../../components/shell.tsx";
 import { useCurrentUtcMonth } from "../../current-utc-month.ts";
@@ -60,6 +60,7 @@ function UsageSummary() {
   // The upper limit of the picker follows the clock; the selected month does not.
   const now = useCurrentUtcMonth();
   const [month, setMonth] = useState<UtcMonth>(now);
+  const previousMonthRef = useRef<HTMLButtonElement>(null);
   const linkedOrgs = useAllPages(
     BillingUsageService.method.listLinkedOrganizations,
     { billingAccountId },
@@ -107,7 +108,12 @@ function UsageSummary() {
             <Button
               variant={ButtonVariant.Secondary}
               size={ButtonSize.Small}
-              onClick={() => setMonth(now)}
+              onClick={() => {
+                setMonth(now);
+                // The button unmounts when the month becomes current, so keep
+                // the keyboard focus on the next control in the picker.
+                previousMonthRef.current?.focus();
+              }}
             >
               {t("usage.currentMonth")}
             </Button>
@@ -116,6 +122,7 @@ function UsageSummary() {
             variant={ButtonVariant.Secondary}
             size={ButtonSize.Small}
             aria-label={t("usage.previousMonth")}
+            ref={previousMonthRef}
             disabled={month.year <= 2000 && month.month <= 1}
             onClick={() => setMonth(addMonths(month, -1))}
           >
