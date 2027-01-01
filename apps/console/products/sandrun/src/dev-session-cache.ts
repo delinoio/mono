@@ -177,8 +177,9 @@ const devSessionListQueries = new WeakSet<object>();
 /**
  * Records row read times when a tracked Dev Sessions query publishes fetched
  * pages. A multi-page refetch can cancel before publication, and only the rows
- * in the published data count as read. A manual cache write does not change
- * the row read times.
+ * in the published data count as read. A continuation fetch keeps the read
+ * times of the retained pages and advances only the newly fetched page. A
+ * manual cache write does not change the row read times.
  */
 function trackDevSessionListQuery(
   queryClient: QueryClient,
@@ -199,10 +200,25 @@ function trackDevSessionListQuery(
     const data = event.query.state.data as
       InfiniteData<ListDevSessionsResponse> | undefined;
     if (data === undefined || !Array.isArray(data.pages)) return;
+    const direction = event.query.state.fetchMeta?.fetchMore?.direction;
+    const previous = listedDevSessionReads.get(event.query);
     const rowReads = new Map<string, number>();
-    for (const page of data.pages) {
+    for (const [index, page] of data.pages.entries()) {
+      const fetched =
+        direction === "forward"
+          ? index === data.pages.length - 1
+          : direction === "backward"
+            ? index === 0
+            : true;
       for (const session of page.devSessions) {
-        rowReads.set(session.devSessionId, event.query.state.dataUpdatedAt);
+        if (fetched) {
+          rowReads.set(session.devSessionId, event.query.state.dataUpdatedAt);
+          continue;
+        }
+        const readAt = previous?.get(session.devSessionId);
+        if (readAt !== undefined) {
+          rowReads.set(session.devSessionId, readAt);
+        }
       }
     }
     listedDevSessionReads.set(event.query, rowReads);

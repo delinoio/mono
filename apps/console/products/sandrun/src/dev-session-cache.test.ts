@@ -18,7 +18,11 @@ import {
   type ListDevSessionsResponse,
   ListDevSessionsResponseSchema,
 } from "@delino/sandrun-protos/v1/dev_session_pb";
-import { QueryClient, type InfiniteData } from "@tanstack/react-query";
+import {
+  InfiniteQueryObserver,
+  QueryClient,
+  type InfiniteData,
+} from "@tanstack/react-query";
 import {
   cachedDevSessionEnded,
   canceledDevSession,
@@ -577,6 +581,77 @@ describe("dev session cache after a pause or resume response", () => {
 
       releaseSecondPage();
       await refetch;
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  test("keeps retained page freshness when a continuation fetch loads", async () => {
+    rs.useFakeTimers({ toFake: ["Date"] });
+    try {
+      rs.setSystemTime(1_000);
+      const queryClient = new QueryClient();
+      const everyone = seed(
+        queryClient,
+        ORG,
+        { includeEnded: false },
+        page(session("a")),
+      );
+      const mine = seed(
+        queryClient,
+        ORG,
+        { includeEnded: false, ownedByCaller: true },
+        page(session("a", RequestState.PAUSED)),
+      );
+      await recordRead(queryClient, everyone, session("a"));
+      await recordRead(queryClient, mine, session("a", RequestState.PAUSED));
+      const actionStartedAt = Date.now();
+      rs.setSystemTime(2_000);
+
+      const observer = new InfiniteQueryObserver<
+        ListDevSessionsResponse,
+        Error
+      >(queryClient, {
+        queryKey: everyone,
+        queryFn: async (context) => {
+          const pageIndex =
+            context.pageParam === "" ? 0 : Number(context.pageParam) - 1;
+          const pages = [[session("a")], [session("c")]];
+          return syncListedDevSessions(
+            queryClient,
+            transport,
+            ORG,
+            context.queryKey,
+            page(...(pages[pageIndex] ?? [])),
+          );
+        },
+        initialPageParam: "",
+        getNextPageParam: (
+          _last: ListDevSessionsResponse,
+          _all: ListDevSessionsResponse[],
+          lastParam: unknown,
+        ) => (lastParam === "" ? "2" : undefined),
+        staleTime: Infinity,
+      });
+      const unsubscribe = observer.subscribe(() => undefined);
+      await observer.fetchNextPage();
+      unsubscribe();
+
+      await updateCachedDevSession(
+        queryClient,
+        transport,
+        ORG,
+        session("a", RequestState.RESUME_QUEUED),
+        actionStartedAt,
+      );
+
+      expect(read(queryClient, everyone)).toEqual([
+        ["a", RequestState.RESUME_QUEUED, RequestEndReason.UNSPECIFIED],
+        ["c", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+      ]);
+      expect(read(queryClient, mine)).toEqual([
+        ["a", RequestState.RESUME_QUEUED, RequestEndReason.UNSPECIFIED],
+      ]);
     } finally {
       rs.useRealTimers();
     }
