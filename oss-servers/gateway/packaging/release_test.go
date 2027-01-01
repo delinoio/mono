@@ -37,6 +37,23 @@ func TestSourcesCoverCommandImports(t *testing.T) {
 	}
 }
 
+// TestSourcesCoverSharedBackoff checks that the release archive includes the
+// shared backoff sleep helper that the gateway connect checks compile into the
+// command.
+func TestSourcesCoverSharedBackoff(t *testing.T) {
+	t.Parallel()
+	if !slices.Contains(sources, "internal/backoff") {
+		t.Fatal("the release archive has no internal/backoff source for the gateway connect checks")
+	}
+	out, err := command("", "amd64", "go", "list", "-mod=readonly", "-tags=timetzdata", "-deps", "github.com/delinoio/mono/cmds/delino-gateway")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(strings.Fields(string(out)), "github.com/delinoio/mono/internal/backoff") {
+		t.Fatal("the gateway command no longer imports internal/backoff; update TestSourcesCoverSharedBackoff")
+	}
+}
+
 // TestSourcesCoverSharedFileLock checks that the release archive includes the
 // shared file lock helper that the credential store compiles into the gateway.
 func TestSourcesCoverSharedFileLock(t *testing.T) {
