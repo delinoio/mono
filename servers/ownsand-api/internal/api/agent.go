@@ -153,7 +153,7 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 		}
 		orgID, member := locked.identity.org, locked.identity.member
 		if h.Fixture == nil {
-			err := lockDirectoryMembership(ctx, tx, orgID, locked.identity.creator, member)
+			_, err := lockDirectoryMembership(ctx, tx, orgID, locked.identity.creator, member)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errEnrollmentInvalid()
 			}

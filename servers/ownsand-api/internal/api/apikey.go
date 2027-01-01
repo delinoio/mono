@@ -87,11 +87,8 @@ func (h APIKeyHandler) CreateApiKey(ctx context.Context, req *connect.Request[ow
 		if err := lockOrganizationShare(ctx, tx, orgID); err != nil {
 			return err
 		}
-		if err := h.lockIssuer(ctx, tx, orgID, p.ID); err != nil {
+		if err := h.lockIssuer(ctx, tx, orgID, p.ID, action, issuerErr); err != nil {
 			return err
-		}
-		if issuerErr != nil {
-			return issuerErr
 		}
 		secret, err := auth.NewSecret(auth.SecretAPIKey)
 		if err != nil {

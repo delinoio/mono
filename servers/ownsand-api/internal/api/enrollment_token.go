@@ -99,11 +99,8 @@ func (h DeviceHandler) issueEnrollmentToken(ctx context.Context, msg *ownsandv1.
 		if err := lockOrganizationShare(ctx, tx, orgID); err != nil {
 			return err
 		}
-		if err := h.lockIssuer(ctx, tx, orgID, p.ID); err != nil {
+		if err := h.lockIssuer(ctx, tx, orgID, p.ID, authz.ActionManageDevices, issuerErr); err != nil {
 			return err
-		}
-		if issuerErr != nil {
-			return issuerErr
 		}
 		var secret auth.Secret
 		var publicKey []byte

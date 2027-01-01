@@ -24,6 +24,23 @@ type grantProjection struct {
 	role                          pb.Role
 }
 
+func (p grantProjection) matches(g productaccess.Grant) bool {
+	return p.member == g.MembershipID && p.role == sharedRole(g) && p.name == g.Name
+}
+
+// A concurrent projection can create the organization, apply the same rename
+// or update another member. Refresh the grant before writing in those cases.
+// A changed owner or caller membership can invalidate the original request.
+func (p grantProjection) canRetry(before grantProjection, live productaccess.Grant) bool {
+	if p.revision == "" || p.member != before.member || p.role != before.role {
+		return false
+	}
+	if before.revision == "" {
+		return p.name == live.Name && (!live.Owner || p.owner == "")
+	}
+	return p.owner == before.owner && (p.name == before.name || p.name == live.Name)
+}
+
 func readGrantProjection(ctx context.Context, q db.Querier, org, user string) (grantProjection, error) {
 	var p grantProjection
 	err := q.QueryRow(ctx, `SELECT o.xmin::text, o.name, COALESCE(owner.membership_id::text,''),
@@ -38,32 +55,45 @@ func readGrantProjection(ctx context.Context, q db.Querier, org, user string) (g
 	return p, err
 }
 
+var errRetryGrantProjection = errors.New("concurrent organization projection")
+
 // syncGrant maintains local foreign keys and initializes billing. A stored
 // role never authorizes a request. Only changes take the organization lock.
 func (s *Service) syncGrant(ctx context.Context, user string, g productaccess.Grant) (bool, error) {
 	org := g.OrganizationID
-	before, err := readGrantProjection(ctx, s.DB.Pool, org, user)
-	if err != nil || (before.member == g.MembershipID && before.role == sharedRole(g) && before.name == g.Name) {
-		return false, err
+	const maxProjectionAttempts = 4
+	for range maxProjectionAttempts {
+		before, err := readGrantProjection(ctx, s.DB.Pool, org, user)
+		if err != nil || before.matches(g) {
+			return false, err
+		}
+		live, err := s.liveGrant(ctx, user, org)
+		if err != nil {
+			return false, err
+		}
+		if g.MembershipID != live.MembershipID || sharedRole(g) != sharedRole(live) {
+			return false, errUnavailable("organization access changed")
+		}
+		created, err := s.applyGrantProjection(ctx, user, before, live)
+		if !errors.Is(err, errRetryGrantProjection) {
+			return created, err
+		}
 	}
-	live, err := s.liveGrant(ctx, user, org)
-	if err != nil {
-		return false, err
-	}
-	if g.MembershipID != live.MembershipID || sharedRole(g) != sharedRole(live) {
-		return false, errUnavailable("organization access changed")
-	}
-	var created bool
-	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
+	return false, errUnavailable("organization access changed")
+}
+
+func (s *Service) applyGrantProjection(ctx context.Context, user string, before grantProjection, live productaccess.Grant) (bool, error) {
+	org := live.OrganizationID
+	var created, changed bool
+	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if before.revision == "" {
-			tag, err := tx.Exec(ctx, `INSERT INTO organizations(organization_id,name,create_time) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, org, live.Name, g.Created)
+			tag, err := tx.Exec(ctx, `INSERT INTO organizations(organization_id,name,create_time) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, org, live.Name, live.Created)
 			if err != nil {
 				return err
 			}
-			if tag.RowsAffected() == 0 {
-				return errUnavailable("organization access changed")
-			}
-			created = true
+			created = tag.RowsAffected() == 1
+		}
+		if created {
 			if err := billing.InsertStatus(ctx, tx, org, s.now()); err != nil {
 				return err
 			}
@@ -82,7 +112,13 @@ func (s *Service) syncGrant(ctx context.Context, user string, g productaccess.Gr
 			if err != nil {
 				return err
 			}
+			if current.matches(live) {
+				return nil
+			}
 			if current != before {
+				if current.canRetry(before, live) {
+					return errRetryGrantProjection
+				}
 				return errUnavailable("organization access changed")
 			}
 			// Advance xmin on every projection write. A concurrent sync can
@@ -91,17 +127,18 @@ func (s *Service) syncGrant(ctx context.Context, user string, g productaccess.Gr
 				return err
 			}
 		}
-		if err := s.demoteOwner(ctx, tx, org, user, g.MembershipID, g.Owner); err != nil {
+		if err := s.demoteOwner(ctx, tx, org, user, live.MembershipID, live.Owner); err != nil {
 			return err
 		}
-		if err := s.removeFormerMember(ctx, tx, org, user, g.MembershipID); err != nil {
+		if err := s.removeFormerMember(ctx, tx, org, user, live.MembershipID); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO memberships(organization_id,user_id,membership_id,role,join_time) VALUES($1,$2,$3,$4,now())
-			ON CONFLICT(organization_id,user_id) DO UPDATE SET role=excluded.role`, org, user, g.MembershipID, sharedRole(g))
+			ON CONFLICT(organization_id,user_id) DO UPDATE SET role=excluded.role`, org, user, live.MembershipID, sharedRole(live))
+		changed = err == nil
 		return err
 	})
-	if err == nil {
+	if err == nil && changed {
 		s.notify()
 	}
 	return created, err

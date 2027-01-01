@@ -200,20 +200,30 @@ func (s *Service) checkIssuer(ctx context.Context, org, user string, action auth
 
 // Hold the organization lock before checking the issuer's local membership.
 // Cleanup either observes the committed credential or removes the membership first.
-func (s *Service) lockIssuer(ctx context.Context, tx pgx.Tx, org, user string) error {
+func (s *Service) lockIssuer(ctx context.Context, tx pgx.Tx, org, user string, action authz.Action, liveErr error) error {
 	if s.Fixture != nil {
 		return nil
 	}
-	err := lockDirectoryMembership(ctx, tx, org, user, sharedGrant(ctx).MembershipID)
+	role, err := lockDirectoryMembership(ctx, tx, org, user, sharedGrant(ctx).MembershipID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNotFound("organization")
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if liveErr != nil {
+		return liveErr
+	}
+	if !authz.RoleAllowed(role, action) {
+		return errPermission("credential issuer changed")
+	}
+	return nil
 }
 
-func lockDirectoryMembership(ctx context.Context, tx pgx.Tx, org, user, member string) error {
-	var locked int
-	return tx.QueryRow(ctx, `SELECT 1 FROM memberships WHERE organization_id=$1 AND user_id=$2 AND membership_id=$3 FOR SHARE`, org, user, member).Scan(&locked)
+func lockDirectoryMembership(ctx context.Context, tx pgx.Tx, org, user, member string) (pb.Role, error) {
+	var role pb.Role
+	err := tx.QueryRow(ctx, `SELECT role FROM memberships WHERE organization_id=$1 AND user_id=$2 AND membership_id=$3 FOR SHARE`, org, user, member).Scan(&role)
+	return role, err
 }
 
 func (s *Service) authorizeShared(ctx context.Context, q db.Querier, p auth.Principal, org string, action authz.Action, snapshot *auth.MembershipSnapshot) (auth.Principal, pb.Role, error) {
