@@ -9,6 +9,7 @@ import {
   AlertDialogActions,
   AlertDialogClose,
   AlertDialogContent,
+  type AlertDialogContentProps,
   AlertDialogDescription,
   AlertDialogTitle,
 } from "delino-ui/alert-dialog";
@@ -459,6 +460,7 @@ export function ConfirmDialog({
   onConfirm,
   onOpenChange,
   target,
+  finalFocus,
 }: {
   open: boolean;
   title: string;
@@ -472,6 +474,11 @@ export function ConfirmDialog({
    * until its request settles.
    */
   target?: string;
+  /**
+   * Where focus goes when the confirmation closes. Undefined keeps the
+   * default of returning focus to the opener when it remains in the page.
+   */
+  finalFocus?: AlertDialogContentProps["finalFocus"];
 }) {
   const { error, pending, clearError, submit } = useDialogSubmission(open, {
     keepPendingOnClose: true,
@@ -486,7 +493,7 @@ export function ConfirmDialog({
         onOpenChange(next);
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent finalFocus={finalFocus}>
         <AlertDialogTitle>{title}</AlertDialogTitle>
         <AlertDialogDescription>{description}</AlertDialogDescription>
         {error !== undefined ? <ErrorNotice error={error} /> : null}

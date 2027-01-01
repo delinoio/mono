@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { toast } from "delino-ui/toast";
-import { useId, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   ConfirmDialog,
   ErrorNotice,
@@ -21,6 +21,22 @@ import {
 import { AccountSection, RouteId, routePath } from "../../router.tsx";
 
 const CONNECTIONS_QUERY_KEY = ["logto-account", "connections"] as const;
+
+interface ProviderSnapshot {
+  name: string;
+  connected: boolean;
+}
+
+function providerSnapshots(
+  providers: readonly LogtoConnectedAccount[],
+): Map<string, ProviderSnapshot> {
+  return new Map(
+    providers.map((provider) => [
+      provider.target,
+      { name: provider.name, connected: provider.connected },
+    ]),
+  );
+}
 
 function ProviderIcon({ target }: { target: string }) {
   return (
@@ -49,6 +65,122 @@ function ProviderIcon({ target }: { target: string }) {
   );
 }
 
+function ProviderRow({
+  provider,
+  titleId,
+  actionId,
+  blockedLastMethod,
+  onDisconnect,
+  onConnect,
+  onActionDetached,
+  registerLabel,
+}: {
+  provider: LogtoConnectedAccount;
+  titleId: string;
+  actionId: string;
+  blockedLastMethod: boolean;
+  onDisconnect: (provider: LogtoConnectedAccount) => void;
+  onConnect: () => void;
+  onActionDetached: (target: string) => void;
+  registerLabel: (target: string, label: HTMLSpanElement | null) => void;
+}) {
+  const { t } = useI18n();
+  // The action wrapper is keyed by the action. When a refresh flips it, the
+  // focused old wrapper detaches and reports which row held the focus.
+  const trackAction = useCallback(
+    (actions: HTMLDivElement | null) => {
+      if (!actions) return;
+      return () => {
+        const active = actions.ownerDocument.activeElement;
+        if (active !== null && actions.contains(active)) {
+          onActionDetached(provider.target);
+        }
+      };
+    },
+    [onActionDetached, provider.target],
+  );
+  const trackLabel = useCallback(
+    (label: HTMLSpanElement | null) => {
+      registerLabel(provider.target, label);
+    },
+    [registerLabel, provider.target],
+  );
+
+  return (
+    <li className="list-row">
+      <div className="list-row-lead">
+        <ProviderIcon target={provider.target} />
+        <div className="list-main">
+          <div className="list-title-row">
+            <span
+              className="list-title"
+              id={titleId}
+              tabIndex={-1}
+              ref={trackLabel}
+            >
+              {provider.name}
+            </span>
+            <Badge
+              variant={
+                provider.connected ? BadgeVariant.Success : BadgeVariant.Neutral
+              }
+            >
+              {provider.connected
+                ? t("account.connections.connected")
+                : t("account.connections.notConnected")}
+            </Badge>
+          </div>
+          {provider.connected ? (
+            provider.identityLabel ? (
+              <span className="muted">{provider.identityLabel}</span>
+            ) : null
+          ) : (
+            <span className="muted">
+              {t("account.connections.connectHint", {
+                provider: provider.name,
+              })}
+            </span>
+          )}
+          {blockedLastMethod ? (
+            <span className="muted">
+              {t("account.connections.lastMethodGuard", {
+                provider: provider.name,
+              })}
+            </span>
+          ) : null}
+        </div>
+      </div>
+      <div
+        className="list-actions"
+        key={provider.connected ? "disconnect" : "connect"}
+        ref={trackAction}
+      >
+        {provider.connected ? (
+          <Button
+            id={actionId}
+            aria-labelledby={`${actionId} ${titleId}`}
+            variant={ButtonVariant.Secondary}
+            size={ButtonSize.Small}
+            disabled={blockedLastMethod}
+            onClick={() => onDisconnect(provider)}
+          >
+            {t("account.connections.disconnect")}
+          </Button>
+        ) : (
+          <Button
+            id={actionId}
+            aria-labelledby={`${actionId} ${titleId}`}
+            size={ButtonSize.Small}
+            onClick={onConnect}
+          >
+            {t("account.connections.connect")}
+          </Button>
+        )}
+      </div>
+    </li>
+  );
+}
+
 export function ConnectionsSection() {
   const rowPrefix = useId();
   const client = useLogtoAccountClient();
@@ -67,6 +199,16 @@ export function ConnectionsSection() {
   });
 
   const [disconnecting, setDisconnecting] = useState<LogtoConnectedAccount>();
+  const disconnectReturnTarget = useRef<string | undefined>(undefined);
+  const disconnectOpening = useRef(0);
+  const openDisconnectDialog = useCallback(
+    (provider: LogtoConnectedAccount) => {
+      disconnectOpening.current += 1;
+      disconnectReturnTarget.current = undefined;
+      setDisconnecting(provider);
+    },
+    [],
+  );
 
   const openSecurityCenter = () => {
     const url = client.accountCenterUrl(AccountCenterPath.Security, {
@@ -81,6 +223,67 @@ export function ConnectionsSection() {
   const connectedCount = providers.filter((p) => p.connected).length;
   const totalMethods = connectedCount + (data?.otherSignInMethodCount ?? 0);
   const canDisconnectAny = totalMethods > 1;
+
+  const providersHeading = useRef<HTMLHeadingElement>(null);
+  const providerLabels = useRef(new Map<string, HTMLSpanElement>());
+  const detachedAction = useRef<string | undefined>(undefined);
+  const previousProviders = useRef<Map<string, ProviderSnapshot> | undefined>(
+    undefined,
+  );
+  const [providerChanges, setProviderChanges] = useState<
+    readonly ProviderSnapshot[]
+  >([]);
+  const registerProviderLabel = useCallback(
+    (target: string, label: HTMLSpanElement | null) => {
+      if (label) {
+        providerLabels.current.set(target, label);
+      } else {
+        providerLabels.current.delete(target);
+      }
+    },
+    [],
+  );
+  const trackDetachedAction = useCallback((target: string) => {
+    detachedAction.current = target;
+  }, []);
+
+  // A refreshed action reverses the control under the user's focus. Move the
+  // focus to the stable provider label, and announce changed provider states
+  // so a background refresh cannot silently turn the next press into the
+  // opposite action.
+  useLayoutEffect(() => {
+    const target = detachedAction.current;
+    detachedAction.current = undefined;
+    if (target !== undefined) {
+      const label = providerLabels.current.get(target);
+      if (label) {
+        label.focus({ preventScroll: true });
+      } else if (document.activeElement === document.body) {
+        providersHeading.current?.focus({ preventScroll: true });
+      }
+    }
+    if (data === undefined || !data.apiAvailable) return;
+    const current = providerSnapshots(data.providers);
+    const previous = previousProviders.current;
+    previousProviders.current = current;
+    if (previous === undefined) return;
+    const changes: ProviderSnapshot[] = [];
+    for (const [target, snapshot] of current) {
+      const before = previous.get(target);
+      if (before === undefined) {
+        // Additional providers appear in the list only while they are linked.
+        if (snapshot.connected) changes.push(snapshot);
+      } else if (before.connected !== snapshot.connected) {
+        changes.push(snapshot);
+      }
+    }
+    for (const [target, snapshot] of previous) {
+      if (!current.has(target) && snapshot.connected) {
+        changes.push({ name: snapshot.name, connected: false });
+      }
+    }
+    if (changes.length > 0) setProviderChanges(changes);
+  }, [data]);
 
   return (
     <>
@@ -113,11 +316,27 @@ export function ConnectionsSection() {
             className="section"
             aria-labelledby="connections-providers-title"
           >
-            <h2 id="connections-providers-title">
+            <h2
+              id="connections-providers-title"
+              tabIndex={-1}
+              ref={providersHeading}
+            >
               {t("account.connections.providersTitle")}
             </h2>
             <p className="muted">
               {t("account.connections.providersDescription")}
+            </p>
+            <p className="visually-hidden" role="status" aria-live="polite">
+              {providerChanges
+                .map(
+                  (change) =>
+                    `${change.name}: ${
+                      change.connected
+                        ? t("account.connections.connected")
+                        : t("account.connections.notConnected")
+                    }`,
+                )
+                .join("; ")}
             </p>
             <ul
               className="list"
@@ -127,75 +346,18 @@ export function ConnectionsSection() {
               {providers.map((provider, index) => {
                 const titleId = `${rowPrefix}-provider-${index}-name`;
                 const actionId = `${rowPrefix}-provider-${index}-action`;
-                const blockedLastMethod =
-                  provider.connected && !canDisconnectAny;
                 return (
-                  <li key={provider.target} className="list-row">
-                    <div className="list-row-lead">
-                      <ProviderIcon target={provider.target} />
-                      <div className="list-main">
-                        <div className="list-title-row">
-                          <span className="list-title" id={titleId}>
-                            {provider.name}
-                          </span>
-                          <Badge
-                            variant={
-                              provider.connected
-                                ? BadgeVariant.Success
-                                : BadgeVariant.Neutral
-                            }
-                          >
-                            {provider.connected
-                              ? t("account.connections.connected")
-                              : t("account.connections.notConnected")}
-                          </Badge>
-                        </div>
-                        {provider.connected ? (
-                          provider.identityLabel ? (
-                            <span className="muted">
-                              {provider.identityLabel}
-                            </span>
-                          ) : null
-                        ) : (
-                          <span className="muted">
-                            {t("account.connections.connectHint", {
-                              provider: provider.name,
-                            })}
-                          </span>
-                        )}
-                        {blockedLastMethod ? (
-                          <span className="muted">
-                            {t("account.connections.lastMethodGuard", {
-                              provider: provider.name,
-                            })}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="list-actions">
-                      {provider.connected ? (
-                        <Button
-                          id={actionId}
-                          aria-labelledby={`${actionId} ${titleId}`}
-                          variant={ButtonVariant.Secondary}
-                          size={ButtonSize.Small}
-                          disabled={blockedLastMethod}
-                          onClick={() => setDisconnecting(provider)}
-                        >
-                          {t("account.connections.disconnect")}
-                        </Button>
-                      ) : (
-                        <Button
-                          id={actionId}
-                          aria-labelledby={`${actionId} ${titleId}`}
-                          size={ButtonSize.Small}
-                          onClick={openSecurityCenter}
-                        >
-                          {t("account.connections.connect")}
-                        </Button>
-                      )}
-                    </div>
-                  </li>
+                  <ProviderRow
+                    key={provider.target}
+                    provider={provider}
+                    titleId={titleId}
+                    actionId={actionId}
+                    blockedLastMethod={provider.connected && !canDisconnectAny}
+                    onDisconnect={openDisconnectDialog}
+                    onConnect={openSecurityCenter}
+                    onActionDetached={trackDetachedAction}
+                    registerLabel={registerProviderLabel}
+                  />
                 );
               })}
             </ul>
@@ -232,7 +394,10 @@ export function ConnectionsSection() {
       <ConfirmDialog
         open={disconnecting !== undefined}
         onOpenChange={(open) => {
-          if (!open) setDisconnecting(undefined);
+          if (!open) {
+            disconnectOpening.current += 1;
+            setDisconnecting(undefined);
+          }
         }}
         target={disconnecting?.target}
         title={t("account.connections.disconnectTitle", {
@@ -242,11 +407,22 @@ export function ConnectionsSection() {
           provider: disconnecting?.name ?? "",
         })}
         confirmLabel={t("account.connections.disconnectConfirm")}
+        finalFocus={() => {
+          const target = disconnectReturnTarget.current;
+          if (target === undefined) return undefined;
+          return (
+            providerLabels.current.get(target) ??
+            providersHeading.current ??
+            undefined
+          );
+        }}
         onConfirm={async () => {
-          if (!disconnecting) return;
-          const providerName = disconnecting.name;
+          const provider = disconnecting;
+          if (!provider) return;
+          const opening = disconnectOpening.current;
+          const providerName = provider.name;
           try {
-            await client.disconnectProvider(disconnecting.target);
+            await client.disconnectProvider(provider.target);
           } catch (error) {
             if (
               error instanceof LogtoAccountApiError &&
@@ -263,6 +439,9 @@ export function ConnectionsSection() {
           await queryClient.invalidateQueries({
             queryKey: CONNECTIONS_QUERY_KEY,
           });
+          if (disconnectOpening.current === opening) {
+            disconnectReturnTarget.current = provider.target;
+          }
           toast.success(
             currentI18n.current.t("account.connections.disconnected", {
               provider: providerName,
