@@ -226,16 +226,16 @@ func (s *Service) applyPaddleSubscription(ctx context.Context, tx pgx.Tx, observ
 		return false, nil
 	}
 	if pending && !completesCheckout {
-		if status == SubscriptionCanceled {
-			return false, nil
-		}
-		if current.CheckoutTransactionID != "" && (knownEarlier || entity.TransactionID != "") {
+		if current.CheckoutTransactionID != "" && (knownEarlier || (entity.TransactionID != "" && status != SubscriptionCanceled)) {
 			// A late event for an earlier subscription or a different
 			// checkout must leave the pending checkout open.
 			s.logger.InfoContext(ctx, "billing_subscription_entity_ignored",
 				slog.String("billing_account_id", acct.ID),
 				slog.String("paddle_subscription_id", entity.ID),
 				slog.String("checkout_transaction_id", current.CheckoutTransactionID))
+			return false, nil
+		}
+		if status == SubscriptionCanceled {
 			return false, nil
 		}
 	}
