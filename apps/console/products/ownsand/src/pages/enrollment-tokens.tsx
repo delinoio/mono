@@ -41,7 +41,7 @@ import {
   isTerminalError,
   showsFullError,
 } from "../components/ui.tsx";
-import { formatTime, labels } from "../format.ts";
+import { formatCount, formatTime, labels } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
 import {
   FOLLOW_ALL_PAGES_OPTIONS,
@@ -320,10 +320,10 @@ export function EnrollmentTokensPage() {
           }}
         >
           <SegmentedControlItem value={TokenFilter.All}>
-            {`${t("enrollmentTokens.filter.all")} (${hideCounts ? "—" : tokens.length})`}
+            {`${t("enrollmentTokens.filter.all")} (${hideCounts ? "—" : formatCount(BigInt(tokens.length), lang)})`}
           </SegmentedControlItem>
           <SegmentedControlItem value={TokenFilter.Active}>
-            {`${t("enrollmentTokens.filter.active")} (${hideCounts ? "—" : activeTokens.length})`}
+            {`${t("enrollmentTokens.filter.active")} (${hideCounts ? "—" : formatCount(BigInt(activeTokens.length), lang)})`}
           </SegmentedControlItem>
         </SegmentedControl>
       </div>
