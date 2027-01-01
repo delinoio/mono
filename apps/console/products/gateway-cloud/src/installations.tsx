@@ -65,6 +65,11 @@ type DialogState =
     }
   | { kind: DialogKind.Credentials; credentials: InstallationCredentials };
 
+type DialogEntry = {
+  key: number;
+  state: DialogState;
+};
+
 function fromUnix(seconds: bigint): string | undefined {
   return seconds === 0n ||
     seconds < -MAX_DATE_SECONDS ||
@@ -132,24 +137,57 @@ export function InstallationsPage({
   const { data, dataUpdatedAt, error, fetchStatus, refetch } = useQuery(
     CloudService.method.listInstallations,
   );
-  const [dialog, setDialog] = useState<DialogState>();
+  // One-time credentials stay until the user dismisses them. A reply that
+  // arrives while another dialog is open waits for its turn.
+  const [dialogs, setDialogs] = useState<{
+    current?: DialogEntry;
+    waiting: DialogEntry[];
+  }>({ waiting: [] });
+  const nextDialogKey = useRef(0);
   function refresh() {
     refreshDirectory();
     void refetch({ cancelRefetch: false });
   }
+  function showDialog(state: DialogState) {
+    const entry: DialogEntry = { key: ++nextDialogKey.current, state };
+    setDialogs(({ waiting }) => ({ current: entry, waiting }));
+  }
+  function closeDialog(key: number) {
+    setDialogs(({ current, waiting }) => {
+      if (current?.key !== key) return { current, waiting };
+      const [next, ...rest] = waiting;
+      return { current: next, waiting: rest };
+    });
+  }
+  function showCredentials(
+    sourceKey: number,
+    credentials: InstallationCredentials,
+  ) {
+    const entry: DialogEntry = {
+      key: ++nextDialogKey.current,
+      state: { kind: DialogKind.Credentials, credentials },
+    };
+    setDialogs(({ current, waiting }) =>
+      !current || current.key === sourceKey
+        ? { current: entry, waiting }
+        : { current, waiting: [...waiting, entry] },
+    );
+  }
 
   const installations = data?.installations ?? [];
-  const openDialog =
-    dialog?.kind === DialogKind.Details
+  const currentDialog = dialogs.current;
+  const currentState = currentDialog?.state;
+  const dialogState =
+    currentState?.kind === DialogKind.Details
       ? {
-          ...dialog,
+          ...currentState,
           installation:
             installations.find(
               ({ installationId }) =>
-                installationId === dialog.installation.installationId,
-            ) ?? dialog.installation,
+                installationId === currentState.installation.installationId,
+            ) ?? currentState.installation,
         }
-      : dialog;
+      : currentState;
   useLeaseExpiry(installations);
   const refreshing = fetchStatus !== "idle";
   const stale = Boolean(error && data);
@@ -206,7 +244,7 @@ export function InstallationsPage({
           <button
             type="button"
             className="primary"
-            onClick={() => setDialog({ kind: DialogKind.Register })}
+            onClick={() => showDialog({ kind: DialogKind.Register })}
           >
             {t("cloud.registerInstallation")}
           </button>
@@ -246,7 +284,7 @@ export function InstallationsPage({
                     <InstallationRow
                       key={installation.installationId}
                       installation={installation}
-                      onOpen={setDialog}
+                      onOpen={showDialog}
                     />
                   ))}
                 </tbody>
@@ -255,14 +293,16 @@ export function InstallationsPage({
           </article>
         )
       )}
-      {openDialog && (
+      {currentDialog && dialogState && (
         <InstallationDialog
           // Remount for each step so that no input or secret carries over.
-          key={openDialog.kind}
-          state={openDialog}
+          key={currentDialog.key}
+          state={dialogState}
           apiOrigin={apiOrigin}
-          onOpen={setDialog}
-          onClose={() => setDialog(undefined)}
+          onShowCredentials={(credentials) =>
+            showCredentials(currentDialog.key, credentials)
+          }
+          onClose={() => closeDialog(currentDialog.key)}
           onChanged={() => void refetch()}
         />
       )}
@@ -354,13 +394,13 @@ function dialogTitle(state: DialogState, t: Translate): string {
 function InstallationDialog({
   state,
   apiOrigin,
-  onOpen,
+  onShowCredentials,
   onClose,
   onChanged,
 }: {
   state: DialogState;
   apiOrigin: string;
-  onOpen: (dialog: DialogState) => void;
+  onShowCredentials: (credentials: InstallationCredentials) => void;
   onClose: () => void;
   onChanged: () => void;
 }) {
@@ -392,10 +432,7 @@ function InstallationDialog({
                 name: checkName(String(form.get("name"))),
               });
               onChanged();
-              onOpen({
-                kind: DialogKind.Credentials,
-                credentials: credentials!,
-              });
+              onShowCredentials(credentials!);
             }}
           >
             <label>
@@ -430,10 +467,7 @@ function InstallationDialog({
                 installationId: state.installation.installationId,
               });
               onChanged();
-              onOpen({
-                kind: DialogKind.Credentials,
-                credentials: credentials!,
-              });
+              onShowCredentials(credentials!);
             }}
           >
             <Confirm>{t("cloud.rotateConfirm")}</Confirm>
