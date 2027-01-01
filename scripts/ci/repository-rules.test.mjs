@@ -60,7 +60,7 @@ const baseFiles = {
   "skills-lock.json": '{"version":1,"skills":{}}\n',
 };
 
-function fixture(t, files = {}, { claudeLink = true } = {}) {
+function fixture(t, files = {}, { claudeLink = true, ompLink = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), "repository-rules-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const merged = { ...baseFiles, ...files };
@@ -69,10 +69,8 @@ function fixture(t, files = {}, { claudeLink = true } = {}) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), content);
   }
-  if (claudeLink) {
-    mkdirSync(join(root, ".claude"), { recursive: true });
-    symlinkSync("../.agents/skills", join(root, ".claude/skills"));
-  }
+  if (claudeLink) symlinkSkills(root, ".claude/skills");
+  if (ompLink) symlinkSkills(root, ".omp/skills");
   execFileSync("git", ["init", "-q"], { cwd: root, env: gitEnv });
   execFileSync("git", ["add", "-A"], { cwd: root, env: gitEnv });
   return root;
@@ -97,51 +95,64 @@ test("the repository passes every rule", () => {
   );
 });
 
-test("CLAUDE.md files and a missing .claude/skills link are rejected", (t) => {
+function symlinkSkills(root, path) {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  symlinkSync("../.agents/skills", join(root, path));
+}
+
+test("CLAUDE.md files and missing skills links are rejected", (t) => {
   const root = fixture(
     t,
     { "apps/demo/CLAUDE.md": "x\n", "CLAUDE.local.md": "x\n" },
-    { claudeLink: false },
+    { claudeLink: false, ompLink: false },
   );
   assert.deepEqual(rulesOf(root).sort(), [
     `${RuleKind.ClaudeInstructionFile} CLAUDE.local.md`,
     `${RuleKind.ClaudeInstructionFile} apps/demo/CLAUDE.md`,
     `${RuleKind.ClaudeSkillsLink} .claude/skills`,
+    `${RuleKind.OmpSkillsLink} .omp/skills`,
   ]);
 });
 
-// Writes `.claude/skills` as a checkout without symlink support does: a regular
+// Writes a skills link as a checkout without symlink support does: a regular
 // file that holds `target`, recorded in the index with `mode`.
-function writeSkillsFile(root, target, mode) {
+function writeSkillsFile(root, path, target, mode) {
   const git = (...args) =>
     execFileSync("git", args, { cwd: root, env: gitEnv, encoding: "utf8" });
-  mkdirSync(join(root, ".claude"), { recursive: true });
-  writeFileSync(join(root, ".claude/skills"), target);
-  const oid = git("hash-object", "-w", ".claude/skills").trim();
-  git("update-index", "--add", "--cacheinfo", `${mode},${oid},.claude/skills`);
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), target);
+  const oid = git("hash-object", "-w", path).trim();
+  git("update-index", "--add", "--cacheinfo", `${mode},${oid},${path}`);
 }
 
-test("a .claude/skills placeholder needs the symbolic link index mode and target", (t) => {
-  const rejected = [`${RuleKind.ClaudeSkillsLink} .claude/skills`];
-  for (const [target, mode, expected] of [
-    ["../.agents/skills", "120000", []],
-    ["../.agents/skills", "100644", rejected],
-    ["../.agents/other", "120000", rejected],
-  ]) {
-    const root = fixture(t, {}, { claudeLink: false });
-    writeSkillsFile(root, target, mode);
-    assert.deepEqual(rulesOf(root), expected, `${mode} ${target}`);
-  }
-});
+for (const { path, rule, option } of [
+  {
+    path: ".claude/skills",
+    rule: RuleKind.ClaudeSkillsLink,
+    option: "claudeLink",
+  },
+  { path: ".omp/skills", rule: RuleKind.OmpSkillsLink, option: "ompLink" },
+]) {
+  test(`a ${path} placeholder needs the symbolic link index mode and target`, (t) => {
+    const rejected = [`${rule} ${path}`];
+    for (const [target, mode, expected] of [
+      ["../.agents/skills", "120000", []],
+      ["../.agents/skills", "100644", rejected],
+      ["../.agents/other", "120000", rejected],
+    ]) {
+      const root = fixture(t, {}, { [option]: false });
+      writeSkillsFile(root, path, target, mode);
+      assert.deepEqual(rulesOf(root), expected, `${mode} ${target}`);
+    }
+  });
 
-test("a .claude/skills symbolic link to another directory is rejected", (t) => {
-  const root = fixture(t, {}, { claudeLink: false });
-  mkdirSync(join(root, ".claude"), { recursive: true });
-  symlinkSync("../docs", join(root, ".claude/skills"), "dir");
-  assert.deepEqual(rulesOf(root), [
-    `${RuleKind.ClaudeSkillsLink} .claude/skills`,
-  ]);
-});
+  test(`a ${path} symbolic link to another directory is rejected`, (t) => {
+    const root = fixture(t, {}, { [option]: false });
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    symlinkSync("../docs", join(root, path), "dir");
+    assert.deepEqual(rulesOf(root), [`${rule} ${path}`]);
+  });
+}
 
 test("tracked dist output, nested Go modules and secret files are rejected", (t) => {
   const root = fixture(t, {
