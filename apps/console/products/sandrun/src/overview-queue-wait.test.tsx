@@ -31,6 +31,13 @@ import {
 } from "./test-support.tsx";
 import { MOBILE_TABLE_QUERY } from "./use-media-query.ts";
 
+function timestampAt(nanos: bigint) {
+  return {
+    seconds: nanos / 1_000_000_000n,
+    nanos: Number(nanos % 1_000_000_000n),
+  };
+}
+
 beforeEach(beforeEachConsoleTest);
 afterEach(async () => {
   await afterEachConsoleTest();
@@ -177,6 +184,45 @@ describe("queue wait on Overview and Requests", () => {
       renderConsole(`/orgs/${MOCK_IDS.acme}/requests`, { transport });
       const requestsWaits = await readRequestsWaits(mobile);
       expect(requestsWaits).toEqual(overviewWaits);
+    },
+  );
+
+  test.each([false, true])(
+    "shows equal queue waits for equal intervals at different sub-millisecond alignments (mobile cards: %s)",
+    async (mobile) => {
+      if (mobile) installMatchMedia(true);
+      const now = 1_700_000_000_000;
+      rstest.spyOn(Date, "now").mockReturnValue(now);
+      const baseNanos = BigInt(now) * 1_000_000n;
+      const pairs = [
+        { secondOffset: 0, durationNanos: 499_600_000n },
+        { secondOffset: 1, durationNanos: 59_499_600_000n },
+        { secondOffset: 2, durationNanos: 59_500_000_000n },
+      ];
+      let sequence = 0;
+      const requests = pairs.flatMap(({ secondOffset, durationNanos }) =>
+        [0n, 800_000n].map((offsetNanos) => {
+          sequence += 1;
+          const queuedNanos =
+            baseNanos + BigInt(secondOffset) * 1_000_000_000n + offsetNanos;
+          return create(RequestSchema, {
+            requestId: `0193b000-0000-7000-8000-00000000${sequence.toString(16).padStart(4, "0")}`,
+            organizationId: MOCK_IDS.acme,
+            sourceKey: `wait-${sequence}`,
+            runnerProfileId: MOCK_IDS.linuxProfile,
+            kind: WorkloadKind.GITHUB_JOB,
+            state: RequestState.RUNNING,
+            priority: Priority.NORMAL,
+            queuedAt: timestampAt(queuedNanos),
+            startedAt: timestampAt(queuedNanos + durationNanos),
+          });
+        }),
+      );
+      const transport = queueTransport(requests);
+
+      renderConsole(`/orgs/${MOCK_IDS.acme}/requests`, { transport });
+      const waits = await readRequestsWaits(mobile);
+      expect(waits).toEqual(["0 s", "0 s", "59 s", "59 s", "1 min", "1 min"]);
     },
   );
 });

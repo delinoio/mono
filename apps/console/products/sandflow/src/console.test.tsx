@@ -5090,6 +5090,149 @@ test.each([
   },
 );
 
+test("keeps run selection focus across the compact breakpoint only when the selector had focus", async () => {
+  let compact = false;
+  const listeners = new Set<EventListener>();
+  window.matchMedia = ((query: string) =>
+    ({
+      get matches() {
+        return query === "(max-width: 900px)" ? compact : false;
+      },
+      media: query,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener: (
+        _type: string,
+        listener: EventListenerOrEventListenerObject,
+      ) => {
+        listeners.add(listener as EventListener);
+      },
+      removeEventListener: (
+        _type: string,
+        listener: EventListenerOrEventListenerObject,
+      ) => {
+        listeners.delete(listener as EventListener);
+      },
+      dispatchEvent: () => false,
+    }) as MediaQueryList) as typeof window.matchMedia;
+  const createdAt = timestampFromMs(1_700_000_000_000);
+  const runIds = [
+    "0193a000-0000-7000-8000-000000000090",
+    "0193a000-0000-7000-8000-000000000091",
+  ] as const;
+  mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+    listRuns: () => ({
+      runs: runIds.map((runId) => ({
+        runId,
+        status: Status.SUCCEEDED,
+        createdAt,
+      })),
+      nextPageToken: "older",
+    }),
+    getRun: ({ runId }) => ({
+      run: {
+        organizationId: "studio",
+        runId,
+        status: Status.SUCCEEDED,
+        createdAt,
+        outputJson: JSON.stringify("details of " + runId),
+      },
+    }),
+  });
+  await screen.findByText('"details of ' + runIds[0] + '"');
+  const rows = Array.from(
+    document.querySelectorAll<HTMLButtonElement>(
+      ".history aside.choices button[title]",
+    ),
+  );
+  expect(rows).toHaveLength(2);
+  const secondRow = rows[1];
+  secondRow.focus();
+  expect(document.activeElement).toBe(secondRow);
+  await act(async () => {
+    // A click event is what Enter on a native button produces.
+    fireEvent.keyDown(secondRow, { key: "Enter" });
+    fireEvent.click(secondRow);
+  });
+  await screen.findByText('"details of ' + runIds[1] + '"');
+  expect(document.activeElement).toBe(secondRow);
+
+  function resize(next: boolean) {
+    compact = next;
+    act(() => {
+      for (const listener of listeners) listener(new Event("change"));
+    });
+  }
+
+  // Model browser Tab order because jsdom does not move focus on Tab.
+  function pressTab() {
+    const elements = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        [
+          "a[href]",
+          "button",
+          "input:not([type='hidden'])",
+          "select",
+          "textarea",
+          "summary",
+          "[tabindex]",
+        ].join(","),
+      ),
+    ).filter(
+      (element) =>
+        element.tabIndex >= 0 &&
+        !element.hasAttribute("disabled") &&
+        !element.closest("[hidden], [inert], [aria-hidden='true']"),
+    );
+    const active = document.activeElement;
+    const next =
+      elements.find(
+        (element) =>
+          !active ||
+          active === document.body ||
+          Boolean(
+            active.compareDocumentPosition(element) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+          ),
+      ) ?? document.body;
+    next.focus();
+    return next;
+  }
+
+  resize(true);
+  const picker = screen.getByLabelText(messages.runs) as HTMLSelectElement;
+  expect(picker.tagName).toBe("SELECT");
+  expect(picker.value).toBe(runIds[1]);
+  expect(document.activeElement).toBe(picker);
+  expect(document.querySelector(".history aside.choices")).toBeNull();
+  const afterPicker = pressTab();
+  expect(afterPicker).not.toBe(document.body);
+  expect(afterPicker.textContent).toBe(messages.more);
+  expect(document.activeElement).toBe(afterPicker);
+
+  picker.focus();
+  resize(false);
+  const selectedRow = document.querySelector<HTMLButtonElement>(
+    '.history aside.choices button[aria-current="true"]',
+  );
+  expect(selectedRow?.title).toBe(runIds[1]);
+  expect(document.activeElement).toBe(selectedRow);
+  const afterRow = pressTab();
+  expect(afterRow).not.toBe(document.body);
+  expect(afterRow.textContent).toBe(messages.more);
+
+  const input = screen.getByLabelText(messages.runInput);
+  input.focus();
+  expect(document.activeElement).toBe(input);
+  resize(true);
+  expect(document.activeElement).toBe(input);
+  expect(screen.getByLabelText(messages.runs)).not.toBe(picker);
+  resize(false);
+  expect(document.activeElement).toBe(input);
+  expect(screen.getByLabelText(messages.runInput)).toBe(input);
+});
+
 test.each([
   ["ko", 320],
   ["fr", 320],

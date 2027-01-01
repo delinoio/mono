@@ -9,8 +9,8 @@ import { useI18n } from "./i18n.ts";
 
 export { shouldAutoFocus } from "../../../src/shared/use-media-query.ts";
 
-export function useCompactViewport(): boolean {
-  return useMediaQuery("(max-width: 900px)");
+export function useCompactViewport(onMediaChange?: () => void): boolean {
+  return useMediaQuery("(max-width: 900px)", onMediaChange);
 }
 
 export function useRefresh() {
