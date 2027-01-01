@@ -190,6 +190,7 @@ export function DevSessionsPage() {
     const key = pendingPauseKey(organizationId, id);
     if (!beginPendingPause(queryClient, key)) return;
     const result = startAction();
+    const actionStartedAt = Date.now();
     let succeeded = false;
     try {
       const request = { organizationId, devSessionId: id };
@@ -204,6 +205,7 @@ export function DevSessionsPage() {
         transport,
         organizationId,
         response.devSession,
+        actionStartedAt,
       );
     } catch (error) {
       result.reportError(error);

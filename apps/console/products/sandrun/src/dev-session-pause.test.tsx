@@ -364,7 +364,7 @@ describe("dev session pause and resume", () => {
       intermediateText,
     }) => {
       rs.useFakeTimers({
-        toFake: ["setInterval", "clearInterval"],
+        toFake: ["Date", "setInterval", "clearInterval"],
         shouldAdvanceTime: true,
       });
       const mock = pauseMock(before);

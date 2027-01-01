@@ -186,6 +186,20 @@ describe("dev session cache after a pause or resume response", () => {
     });
   }
 
+  function actionStartedBefore(
+    queryClient: QueryClient,
+    queryKey: readonly unknown[],
+  ) {
+    return (queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0) - 1;
+  }
+
+  function actionStartedAfter(
+    queryClient: QueryClient,
+    queryKey: readonly unknown[],
+  ) {
+    return (queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0) + 1;
+  }
+
   test("keeps a completed pause and its time while the list refresh fails", async () => {
     const queryClient = new QueryClient();
     const active = seed(
@@ -202,6 +216,7 @@ describe("dev session cache after a pause or resume response", () => {
       transport,
       ORG,
       session("a", RequestState.PAUSING),
+      actionStartedBefore(queryClient, active),
     );
 
     const after = listState(queryClient, active);
@@ -233,6 +248,7 @@ describe("dev session cache after a pause or resume response", () => {
         transport,
         ORG,
         session("a", state),
+        actionStartedBefore(queryClient, active),
       );
     }
 
@@ -271,6 +287,7 @@ describe("dev session cache after a pause or resume response", () => {
         transport,
         ORG,
         session("a", updatedState),
+        actionStartedBefore(queryClient, active),
       );
 
       expect(read(queryClient, active)).toEqual([
@@ -300,12 +317,83 @@ describe("dev session cache after a pause or resume response", () => {
         transport,
         ORG,
         session("a", updatedState),
+        actionStartedAfter(queryClient, active),
       );
 
       expect(read(queryClient, active)).toEqual([
         ["a", updatedState, RequestEndReason.UNSPECIFIED],
       ]);
     }
+  });
+
+  test("applies a fresh response over a cached state from an earlier transition cycle", async () => {
+    for (const [cachedState, updatedState] of [
+      [RequestState.RUNNING, RequestState.RESUME_QUEUED],
+      [RequestState.RUNNING, RequestState.RESUMING],
+      [RequestState.PAUSED, RequestState.PAUSING],
+      [RequestState.RESUME_QUEUED, RequestState.PAUSING],
+      [RequestState.RESUMING, RequestState.PAUSING],
+      [RequestState.RESUME_QUEUED, RequestState.PAUSED],
+      [RequestState.RESUMING, RequestState.PAUSED],
+      [RequestState.RESUMING, RequestState.RESUME_QUEUED],
+    ]) {
+      const queryClient = new QueryClient();
+      const active = seed(
+        queryClient,
+        ORG,
+        { includeEnded: false },
+        page(session("a", cachedState)),
+      );
+
+      await updateCachedDevSession(
+        queryClient,
+        transport,
+        ORG,
+        session("a", updatedState),
+        actionStartedAfter(queryClient, active),
+      );
+
+      expect(read(queryClient, active)).toEqual([
+        ["a", updatedState, RequestEndReason.UNSPECIFIED],
+      ]);
+    }
+  });
+
+  test("applies a resume response to a stale filter that still shows Running", async () => {
+    const queryClient = new QueryClient();
+    const everyone = seed(
+      queryClient,
+      ORG,
+      { includeEnded: false },
+      page(session("a"), session("b", RequestState.PAUSED)),
+    );
+    const mine = seed(
+      queryClient,
+      ORG,
+      { includeEnded: false, ownedByCaller: true },
+      page(session("a", RequestState.PAUSED)),
+    );
+    const actionStartedAt =
+      Math.max(
+        queryClient.getQueryState(everyone)?.dataUpdatedAt ?? 0,
+        queryClient.getQueryState(mine)?.dataUpdatedAt ?? 0,
+      ) + 1;
+
+    await updateCachedDevSession(
+      queryClient,
+      transport,
+      ORG,
+      session("a", RequestState.RESUME_QUEUED),
+      actionStartedAt,
+    );
+
+    expect(read(queryClient, everyone)).toEqual([
+      ["a", RequestState.RESUME_QUEUED, RequestEndReason.UNSPECIFIED],
+      ["b", RequestState.PAUSED, RequestEndReason.UNSPECIFIED],
+    ]);
+    expect(read(queryClient, mine)).toEqual([
+      ["a", RequestState.RESUME_QUEUED, RequestEndReason.UNSPECIFIED],
+    ]);
   });
 });
 

@@ -131,7 +131,10 @@ export function deletedRunnerDevSession(runner?: {
  * `RESUME_QUEUED` or `RESUMING`. The list polls every five seconds while a
  * session shows one of those states, so a poll can observe the completed
  * state before the action response arrives. A response must not roll the
- * completed state back to the state in between.
+ * completed state back to the state in between, but only a list read that
+ * finished after the action started can show that later state. A cached filter
+ * from an earlier pause or resume cycle can hold a later-looking state that
+ * belongs to the previous cycle.
  */
 function followsDevSessionAction(
   cached: RequestState,
@@ -164,15 +167,16 @@ function followsDevSessionAction(
  * Applies the dev session that a successful `PauseDevSession` or
  * `ResumeDevSession` returned to the cached Dev Sessions lists of an
  * organization, before the lists refetch, so the row shows the new state and its
- * next action at once. A row that ended meanwhile, or that a newer list read
- * already shows after the returned state, stays as it is. Other rows, filters
- * and pages do not change.
+ * next action at once. A row that ended meanwhile, or that a list read which
+ * finished after the action started already shows after the returned state,
+ * stays as it is. Other rows, filters and pages do not change.
  */
 export async function updateCachedDevSession(
   queryClient: QueryClient,
   transport: Transport,
   organizationId: string,
   updated: DevSession | undefined,
+  actionStartedAt: number,
 ): Promise<void> {
   if (updated === undefined) return;
   const queryKey = createConnectQueryKey({
@@ -183,11 +187,14 @@ export async function updateCachedDevSession(
   });
   // See endCachedDevSession for the canceled reads and the skipped writes.
   await queryClient.cancelQueries({ queryKey, fetchStatus: "fetching" });
-  const match = (session: DevSession) =>
-    session.devSessionId === updated.devSessionId &&
-    !TERMINAL_REQUEST_STATES.has(session.state) &&
-    !followsDevSessionAction(session.state, updated.state);
   for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
+    const readAfterAction = query.state.dataUpdatedAt > actionStartedAt;
+    const match = (session: DevSession) =>
+      session.devSessionId === updated.devSessionId &&
+      !TERMINAL_REQUEST_STATES.has(session.state) &&
+      !(
+        readAfterAction && followsDevSessionAction(session.state, updated.state)
+      );
     queryClient.setQueryData<InfiniteData<ListDevSessionsResponse>>(
       query.queryKey,
       (data) =>
