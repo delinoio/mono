@@ -136,3 +136,88 @@ test("Preferences: a refresh replaces edits reverted to the saved values", async
 test("Preferences: a refresh replaces untouched preferences when saving notifications", async () => {
   await saveBillingNoticesAfterRefresh(false);
 });
+
+test("Preferences: keeps an edit made while a save is pending over a refresh", async () => {
+  rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+  const api = preferencesApi();
+  let release: () => void = () => {};
+  api.gates.set(
+    "UpdatePreferences",
+    new Promise<void>((resolve) => {
+      release = resolve;
+    }),
+  );
+  await renderAppWithI18n("/account/preferences", {
+    api,
+    queryClient: createQueryClient(),
+  });
+
+  const productUpdates = await screen.findByRole("switch", {
+    name: "Product updates",
+  });
+  expect(productUpdates.getAttribute("aria-checked")).toBe("false");
+
+  // Enable product updates and submit the save.
+  fireEvent.click(productUpdates);
+  expect(productUpdates.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+  await waitFor(() => {
+    expect(
+      api.calls.filter((call) => call.method === "UpdatePreferences"),
+    ).toHaveLength(1);
+  });
+
+  // Disable it again before the request settles.
+  fireEvent.click(productUpdates);
+  expect(productUpdates.getAttribute("aria-checked")).toBe("false");
+
+  // Another session changes an unrelated preference, and a foreground refresh
+  // returns the pre-save product updates value before the save settles.
+  api.accountPreferences = {
+    ...api.accountPreferences,
+    timeZone: "Asia/Seoul",
+  };
+  const reads = api.calls.filter(
+    (call) => call.method === "GetPreferences",
+  ).length;
+  await refreshAfterStaleWindow();
+  await waitFor(() => {
+    expect(
+      api.calls.filter((call) => call.method === "GetPreferences").length,
+    ).toBeGreaterThan(reads);
+  });
+  await settle();
+  expect(
+    screen.getByRole("combobox", { name: "Time zone" }).textContent,
+  ).toContain("Asia/Seoul");
+  expect(productUpdates.getAttribute("aria-checked")).toBe("false");
+
+  // The save resolves with product updates enabled, but the newer off edit
+  // stays on screen for the next save.
+  await act(async () => {
+    release();
+  });
+  await waitFor(() => {
+    expect(api.accountPreferences.productUpdatesEnabled).toBe(true);
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Save preferences",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+  });
+  await settle();
+  expect(productUpdates.getAttribute("aria-checked")).toBe("false");
+
+  api.gates.delete("UpdatePreferences");
+  fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+  await waitFor(() => {
+    expect(api.accountPreferences.productUpdatesEnabled).toBe(false);
+  });
+  const updates = api.calls.filter(
+    (call) => call.method === "UpdatePreferences",
+  );
+  expect(updates).toHaveLength(2);
+  expect(updates[1]?.request).toMatchObject({ productUpdatesEnabled: false });
+});

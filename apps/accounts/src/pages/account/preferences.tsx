@@ -175,13 +175,15 @@ export function PreferencesSection() {
     }
   }, [i18n.pendingLanguage]);
   // A server snapshot confirms the draft fields whose values match it, so a
-  // later refresh can replace them instead of keeping the stale draft.
+  // later refresh can replace them instead of keeping the stale draft. While
+  // a save is pending, a refreshed snapshot can still hold the pre-save value,
+  // so it must not discard a newer edit that matches that value.
   useEffect(() => {
-    if (!saved) return;
+    if (!saved || saving) return;
     setDraft((current) =>
       pruneMatchingSavedFields(current, savedPreferences(saved)),
     );
-  }, [saved]);
+  }, [saved, saving]);
 
   useEffect(() => {
     if (!saved) return;
