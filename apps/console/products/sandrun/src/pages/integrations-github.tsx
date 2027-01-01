@@ -79,9 +79,34 @@ export function GitHubSection({
   const list = useInfiniteQuery(listOptions);
   const installUrl = useMutation(GitHubService.method.createGitHubInstallUrl);
   const unlink = useMutation(GitHubService.method.unlinkGitHubInstallation, {
-    onMutate: () => transport,
-    onSuccess: async (_response, { organizationId }, issuingTransport) => {
+    onMutate: () => ({ transport, queryKey: listOptions.queryKey }),
+    onSuccess: async (
+      _response,
+      { organizationId, installationId },
+      { transport: issuingTransport, queryKey },
+    ) => {
       if (!organizationId) return refresh();
+      // Cancel older reads before editing the cache. Cancellation can restore
+      // the pages that still contain the unlinked installation.
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      const query = queryClient
+        .getQueryCache()
+        .find<InfiniteData<ListGitHubInstallationsResponse>>({ queryKey });
+      if (query?.state.data) {
+        const { data } = query.state;
+        // Keep any list error until a successful read clears it.
+        query.setState({
+          data: {
+            ...data,
+            pages: data.pages.map((page) => ({
+              ...page,
+              installations: page.installations.filter(
+                (item) => item.installationId !== installationId,
+              ),
+            })),
+          },
+        });
+      }
       await Promise.all([
         refresh(),
         resetOrganizationInfiniteList(
