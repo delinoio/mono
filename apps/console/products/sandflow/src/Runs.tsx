@@ -32,7 +32,14 @@ import {
   useIsMutating,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import {
   DateTime,
@@ -154,7 +161,42 @@ export function Runs({
   visible?: boolean;
 }) {
   const { t, lang } = useI18n();
-  const compact = useCompactViewport();
+  const pickerControl = useRef<HTMLSelectElement>(null);
+  const historyControl = useRef<HTMLElement>(null);
+  const selectorFocus = useRef<"picker" | "history" | null>(null);
+  // The breakpoint replaces the history list and compact picker, so read the
+  // active control before React removes it and restore the equivalent control
+  // after the layout switch. Focus in any other control stays untouched.
+  const compact = useCompactViewport(() => {
+    const active = document.activeElement;
+    if (active === pickerControl.current) {
+      selectorFocus.current = "history";
+    } else if (
+      active instanceof HTMLButtonElement &&
+      active.hasAttribute("title") &&
+      active.parentElement === historyControl.current
+    ) {
+      selectorFocus.current = "picker";
+    } else {
+      selectorFocus.current = null;
+    }
+  });
+  const previousCompact = useRef(compact);
+  useLayoutEffect(() => {
+    if (previousCompact.current === compact) return;
+    previousCompact.current = compact;
+    const target = selectorFocus.current;
+    selectorFocus.current = null;
+    const control =
+      target === "picker"
+        ? pickerControl.current
+        : target === "history"
+          ? (historyControl.current?.querySelector<HTMLButtonElement>(
+              'button[aria-current="true"]',
+            ) ?? null)
+          : null;
+    control?.focus({ preventScroll: true });
+  }, [compact]);
   const { workflowId, eventName } = workflow;
   const [selected, select] = useState<string>();
   // A delayed start keeps a run that the owner selected after it began.
@@ -210,6 +252,7 @@ export function Runs({
             <label className="grow">
               {t("runs")}
               <select
+                ref={pickerControl}
                 value={runId ?? ""}
                 onChange={(e) => choose(e.target.value)}
               >
@@ -236,7 +279,7 @@ export function Runs({
       <Problem error={list.error} />
       <div className={compact ? "history compact" : "history"}>
         {!compact && (
-          <aside className="choices">
+          <aside className="choices" ref={historyControl}>
             {items.map((item) => (
               <button
                 key={item.runId}
