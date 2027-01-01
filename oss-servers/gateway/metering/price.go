@@ -44,7 +44,7 @@ func (p Price) Validate() error {
 	if p.ExpectedOutput < 0 {
 		return schema.New(ErrInvalid, "/ExpectedOutput", "This number must not be negative.", "")
 	}
-	if p.BytesPerToken < 0 || p.BytesPerToken > 1024 {
+	if p.BytesPerToken < 0 || p.BytesPerToken > maxBytesPerToken {
 		return schema.New(ErrInvalid, "/BytesPerToken", "This number must be from 0 to 1024.", "")
 	}
 	check := func(path, value string) error {

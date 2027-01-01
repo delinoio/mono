@@ -11,9 +11,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -89,6 +91,8 @@ type Request struct {
 	background     bool
 	binary         bool
 	subresource    bool
+	referenceData  map[string]any
+	upstreamIDs    []string
 }
 
 func newID(k Kind, now time.Time) string {
@@ -216,7 +220,7 @@ func inertField(obj map[string]any, parent, name string) bool {
 // schemas and tool call arguments are inert data and must survive
 // forwarding unchanged.
 func walkRefs(v any, visit func(Kind, string) (string, error)) error {
-	return walkRefsIn(v, "", nil, visit)
+	return walkResponsesRefs(v, nil, visit)
 }
 
 // walkResponsesRefs is walkRefs for a provider result of the Responses API.
@@ -225,11 +229,13 @@ func walkRefs(v any, visit func(Kind, string) (string, error)) error {
 // nothing and stays unchanged. A container file citation also names a file in
 // that container, which containerFile rewrites.
 func walkResponsesRefs(v any, containerFile func(string) (string, error), visit func(Kind, string) (string, error)) error {
-	return walkRefsIn(v, "", containerFile, visit)
+	return walkRefsIn(v, "", containerFile, func(k Kind, id string) (any, error) {
+		return visit(k, id)
+	})
 }
 
 // walkRefsIn treats v as a provider Responses result if containerFile is set.
-func walkRefsIn(v any, parent string, containerFile func(string) (string, error), visit func(Kind, string) (string, error)) error {
+func walkRefsIn(v any, parent string, containerFile func(string) (string, error), visit func(Kind, string) (any, error)) error {
 	switch obj := v.(type) {
 	case map[string]any:
 		if obj["type"] == "item_reference" {
@@ -368,21 +374,88 @@ func ValidateBatchReferences(body []byte) error {
 	})
 }
 
-// Prepare authorizes each path, pagination cursor and nested reference.
+type referenceIndex int
+
+type bodyReference struct {
+	kind Kind
+	id   string
+}
+
+// ParsedRequest contains request facts and reference sites. It can be reused
+// across admission passes. Its body and decoded data must stay immutable.
+type ParsedRequest struct {
+	method, path, query string
+	kind                Kind
+	body                []byte
+	data                map[string]any
+	inputFile           string
+	background          bool
+	refs                []bodyReference
+	err, walkErr        error
+}
+
+func requestKind(path string) Kind {
+	if path == "/api/v1/videos/models" || path == "/v1/responses/input_tokens" {
+		return ""
+	}
+	for _, k := range []Kind{File, Batch, Video, Response} {
+		if path == string(k) || strings.HasPrefix(path, string(k)+"/") {
+			return k
+		}
+	}
+	return ""
+}
+
+// ParseRequest collects the request facts without accessing installation
+// state. Prepare reports its errors after checking the grant and path.
+func ParseRequest(method, path, query string, body []byte) ParsedRequest {
+	p := ParsedRequest{method: method, path: path, query: query, kind: requestKind(path), body: body}
+	if p.kind == File || !bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
+		return p
+	}
+	data, err := decode(body)
+	if err != nil {
+		p.err = err
+		return p
+	}
+	if p.kind == Video && data["callback_url"] != nil {
+		p.err = ErrInvalid
+		return p
+	}
+	if path == string(Batch) {
+		if data["input_file_id"] == nil {
+			p.err = ErrInvalid
+			return p
+		}
+		p.inputFile, _ = data["input_file_id"].(string)
+	}
+	if path == string(Response) || path == "/v1/responses/input_tokens" {
+		if p.err = authorizeResponses(data); p.err != nil {
+			return p
+		}
+		p.background, _ = data["background"].(bool)
+	}
+	p.walkErr = walkRefsIn(data, "", nil, func(k Kind, id string) (any, error) {
+		index := referenceIndex(len(p.refs))
+		p.refs = append(p.refs, bodyReference{kind: k, id: id})
+		return index, nil
+	})
+	if len(p.refs) > 0 {
+		p.data = data
+	}
+	return p
+}
+
+// Prepare authorizes each path, pagination cursor and recorded body reference.
 // The returned Account, when present, is a required routing constraint.
-func (s *State) Prepare(g Grant, method, path, query string, body []byte, now time.Time) (Request, error) {
+func (s *State) Prepare(g Grant, p ParsedRequest, now time.Time) (Request, error) {
 	if !g.valid(now) {
 		return Request{}, ErrUnavailable
 	}
-	q := Request{Path: path, Query: query, Body: body, method: method, workspace: g.Workspace, key: g.Key}
-	for _, k := range []Kind{File, Batch, Video, Response} {
-		if path != string(k) && !strings.HasPrefix(path, string(k)+"/") {
-			continue
-		}
-		if path == "/api/v1/videos/models" || path == "/v1/responses/input_tokens" {
-			break
-		}
-		q.kind, q.Managed = k, true
+	path, query, method := p.path, p.query, p.method
+	q := Request{Path: path, Query: query, Body: p.body, method: method, workspace: g.Workspace, key: g.Key, kind: p.kind}
+	if k := q.kind; k != "" {
+		q.Managed = true
 		if path != string(k) {
 			id, sub, _ := strings.Cut(strings.TrimPrefix(path, string(k)+"/"), "/")
 			upstream, err := s.resolve(g, &q, k, id, now)
@@ -434,48 +507,81 @@ func (s *State) Prepare(g Grant, method, path, query string, body []byte, now ti
 				}
 			}
 		}
-		break
 	}
-	if len(body) == 0 || q.kind == File || !bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
-		return q, nil
+	if p.err != nil {
+		return Request{}, p.err
 	}
-	data, err := decode(body)
-	if err != nil {
-		return Request{}, err
-	}
-	if q.kind == Video && data["callback_url"] != nil {
-		return Request{}, ErrInvalid
-	}
-	if q.kind == Batch && q.id == "" {
-		if data["input_file_id"] == nil {
-			return Request{}, ErrInvalid
+	q.background = p.background
+	q.referenceData = p.data
+	q.upstreamIDs = make([]string, 0, len(p.refs))
+	for _, ref := range p.refs {
+		if ref.kind == Video && s.Records[ref.id].Status != Completed {
+			return Request{}, ErrUnavailable
 		}
-		// walkRefs below authorizes this reference. A caller cannot use the
-		// facts of a file without it.
-		file, _ := data["input_file_id"].(string)
-		q.Input = s.Records[file].Input
-	}
-	if path == string(Response) || path == "/v1/responses/input_tokens" {
-		if err := authorizeResponses(data); err != nil {
+		upstream, err := s.resolve(g, &q, ref.kind, ref.id, now)
+		if err != nil {
 			return Request{}, err
 		}
-		q.background, _ = data["background"].(bool)
+		q.upstreamIDs = append(q.upstreamIDs, upstream)
 	}
-	if err := walkRefs(data, func(k Kind, id string) (string, error) {
-		if k == Video && s.Records[id].Status != Completed {
-			return "", ErrUnavailable
-		}
-		return s.resolve(g, &q, k, id, now)
-	}); err != nil {
-		return Request{}, err
+	// Earlier references can fail authorization before the walk reaches
+	// a malformed field, for example in a file_ids array.
+	if p.walkErr != nil {
+		return Request{}, p.walkErr
 	}
-	if len(q.refs) > 0 {
-		q.Body, err = json.Marshal(data)
-		if err != nil {
-			return Request{}, ErrInvalid
-		}
+	if p.inputFile != "" {
+		q.Input = s.Records[p.inputFile].Input
 	}
 	return q, nil
+}
+
+// UpstreamBody applies the resolved identifiers after the transaction.
+func (q Request) UpstreamBody() ([]byte, error) {
+	if len(q.upstreamIDs) == 0 {
+		return q.Body, nil
+	}
+	data, _ := replaceReferences(q.referenceData, q.upstreamIDs)
+	body, err := json.Marshal(data)
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	return body, nil
+}
+
+// Copy only containers that hold a replacement. Other parts of the decoded
+// body can be shared with later attempts because marshaling only reads them.
+func replaceReferences(v any, ids []string) (any, bool) {
+	switch v := v.(type) {
+	case referenceIndex:
+		return ids[v], true
+	case map[string]any:
+		var cloned map[string]any
+		for name, child := range v {
+			if replacement, changed := replaceReferences(child, ids); changed {
+				if cloned == nil {
+					cloned = maps.Clone(v)
+				}
+				cloned[name] = replacement
+			}
+		}
+		if cloned != nil {
+			return cloned, true
+		}
+	case []any:
+		var cloned []any
+		for i, child := range v {
+			if replacement, changed := replaceReferences(child, ids); changed {
+				if cloned == nil {
+					cloned = slices.Clone(v)
+				}
+				cloned[i] = replacement
+			}
+		}
+		if cloned != nil {
+			return cloned, true
+		}
+	}
+	return v, false
 }
 
 // CreatesBatch reports whether q starts a batch.

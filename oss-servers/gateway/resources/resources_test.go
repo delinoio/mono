@@ -17,9 +17,79 @@ var now = time.Unix(1800000000, 0)
 var alice = Grant{Workspace: "a", Key: "k", BaseURL: "https://proxy.test", Expires: now.Add(time.Hour)}
 var bob = Grant{Workspace: "b", Key: "k"}
 
+func TestPrepareAllocationsDoNotDependOnBodySize(t *testing.T) { //nolint:paralleltest // AllocsPerRun requires serial execution.
+	var s State
+	allocs := func(ids int) float64 {
+		body := []byte(`{"model":"m","input":[` + strings.Repeat("1,", ids) + `1]}`)
+		parsed := ParseRequest(http.MethodPost, "/v1/embeddings", "", body)
+		return testing.AllocsPerRun(10, func() {
+			if _, err := s.Prepare(alice, parsed, now); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	if small, large := allocs(1), allocs(16_384); large > small {
+		t.Fatalf("Prepare allocations grow with token IDs: small %.0f, large %.0f", small, large)
+	}
+}
+
+func TestPreparedBodyRechecksReferences(t *testing.T) {
+	t.Parallel()
+	s := State{Records: map[string]Record{
+		"file_local": {Kind: File, Workspace: alice.Workspace, Key: alice.Key, Account: "a", Upstream: "file_first"},
+		"resp_local": {Kind: Response, Workspace: alice.Workspace, Key: alice.Key, Account: "a", Upstream: "resp_first"},
+	}}
+	parsed := ParseRequest(http.MethodPost, "/v1/responses", "", []byte(`{"previous_response_id":"resp_local","input":[{"file_id":"file_local","file_ids":["file_local"]}]}`))
+	first, err := s.Prepare(alice, parsed, now)
+	if err != nil || first.Account != "a" {
+		t.Fatalf("first admission account %q: %v", first.Account, err)
+	}
+	body, err := first.UpstreamBody()
+	if err != nil || string(body) != `{"input":[{"file_id":"file_first","file_ids":["file_first"]}],"previous_response_id":"resp_first"}` {
+		t.Fatalf("first body %s: %v", body, err)
+	}
+	if _, err := s.Prepare(bob, parsed, now); err != ErrUnavailable {
+		t.Fatalf("foreign admission: %v", err)
+	}
+	file := s.Records["file_local"]
+	file.Upstream = "file_second"
+	s.Records["file_local"] = file
+	next, err := s.Prepare(alice, parsed, now)
+	if err != nil || next.Account != first.Account {
+		t.Fatalf("next admission account %q: %v", next.Account, err)
+	}
+	body, err = next.UpstreamBody()
+	if err != nil || string(body) != `{"input":[{"file_id":"file_second","file_ids":["file_second"]}],"previous_response_id":"resp_first"}` {
+		t.Fatalf("next body %s: %v", body, err)
+	}
+}
+
+func TestPreparedBodyPreservesReferenceErrorOrder(t *testing.T) {
+	t.Parallel()
+	parsed := ParseRequest(http.MethodPost, "/v1/embeddings", "", []byte(`{"file_ids":["file_local",42]}`))
+	var s State
+	if _, err := s.Prepare(alice, parsed, now); err != ErrUnavailable {
+		t.Fatalf("unavailable reference before malformed entry: %v", err)
+	}
+	s.Records = map[string]Record{
+		"file_local": {Kind: File, Workspace: alice.Workspace, Key: alice.Key, Account: "a", Upstream: "file_raw"},
+	}
+	if _, err := s.Prepare(alice, parsed, now); err != ErrInvalid {
+		t.Fatalf("authorized reference before malformed entry: %v", err)
+	}
+}
+
+func prepareRequest(s *State, g Grant, method, path, query string, body []byte, at time.Time) (Request, error) {
+	q, err := s.Prepare(g, ParseRequest(method, path, query, body), at)
+	if err == nil {
+		q.Body, err = q.UpstreamBody()
+	}
+	return q, err
+}
+
 func prepare(t *testing.T, s *State, g Grant, method, path, body string) Request {
 	t.Helper()
-	q, err := s.Prepare(g, method, path, "", []byte(body), now)
+	q, err := prepareRequest(s, g, method, path, "", []byte(body), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,14 +132,14 @@ func TestFileIsolation(t *testing.T) {
 		t.Fatal(visible)
 	}
 	for _, bad := range []string{foreign, "file-A", "file-B", "unknown"} {
-		if _, err := s.Prepare(alice, "GET", "/v1/files/"+bad+"/content", "", nil, now); err != ErrUnavailable {
+		if _, err := prepareRequest(&s, alice, "GET", "/v1/files/"+bad+"/content", "", nil, now); err != ErrUnavailable {
 			t.Fatal(bad, err)
 		}
-		if _, err := s.Prepare(alice, "GET", "/v1/files", "after="+bad, nil, now); err != ErrUnavailable {
+		if _, err := prepareRequest(&s, alice, "GET", "/v1/files", "after="+bad, nil, now); err != ErrUnavailable {
 			t.Fatal(bad, err)
 		}
 	}
-	cursor, err := s.Prepare(alice, "GET", "/v1/files", "after="+id+"&limit=1", nil, now)
+	cursor, err := prepareRequest(&s, alice, "GET", "/v1/files", "after="+id+"&limit=1", nil, now)
 	if err != nil || cursor.Account != "shared" || cursor.Query != "after=file-A&limit=1" {
 		t.Fatal(cursor, err)
 	}
@@ -89,7 +159,7 @@ func TestFileIsolation(t *testing.T) {
 	if _, _, err := s.Response(alice, &content, "shared", b, now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
-	if _, err := s.Prepare(alice, "GET", "/v1/files/"+id, "", nil, now); err != ErrUnavailable {
+	if _, err := prepareRequest(&s, alice, "GET", "/v1/files/"+id, "", nil, now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 }
@@ -99,7 +169,7 @@ func TestBatchLinks(t *testing.T) {
 	var s State
 	file := create(t, &s, alice, File, "a", "raw")
 	input := fmt.Sprintf(`{"input_file_id":%q,"metadata":{"file_id":"label"}}`, file)
-	if _, err := s.Prepare(bob, "POST", "/v1/batches", "", []byte(input), now); err != ErrUnavailable {
+	if _, err := prepareRequest(&s, bob, "POST", "/v1/batches", "", []byte(input), now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 	submit := prepare(t, &s, alice, "POST", "/v1/batches", input)
@@ -111,7 +181,7 @@ func TestBatchLinks(t *testing.T) {
 	if row["input_file_id"] != file {
 		t.Fatal(row)
 	}
-	if _, err := s.Prepare(bob, "POST", "/v1/batches/"+id+"/cancel", "", nil, now); err != ErrUnavailable {
+	if _, err := prepareRequest(&s, bob, "POST", "/v1/batches/"+id+"/cancel", "", nil, now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 	q := prepare(t, &s, alice, "POST", "/v1/batches/"+id+"/cancel", "")
@@ -122,7 +192,7 @@ func TestBatchLinks(t *testing.T) {
 	for _, name := range []string{"output_file_id", "error_file_id"} {
 		id := row[name].(string)
 		path := "/v1/files/" + id + "/content"
-		if _, err := s.Prepare(bob, "GET", path, "", nil, now); err != ErrUnavailable {
+		if _, err := prepareRequest(&s, bob, "GET", path, "", nil, now); err != ErrUnavailable {
 			t.Fatal(err)
 		}
 		if q := prepare(t, &s, alice, "GET", path, ""); q.Account != "a" {
@@ -145,7 +215,7 @@ func TestBatchCompletionDeadline(t *testing.T) {
 	path := "/v1/batches/" + row["id"].(string)
 	after := deadline.Add(time.Second)
 	s.Purge(after)
-	read, err := s.Prepare(alice, "GET", path, "", nil, after)
+	read, err := prepareRequest(&s, alice, "GET", path, "", nil, after)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +231,7 @@ func TestBatchCompletionDeadline(t *testing.T) {
 	// A later grant without its own deadline cannot extend the stored cap.
 	g := alice
 	g.Expires = time.Time{}
-	if _, err := s.Prepare(g, "GET", path, "", nil, alice.Expires); err != ErrUnavailable {
+	if _, err := prepareRequest(&s, g, "GET", path, "", nil, alice.Expires); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 }
@@ -196,7 +266,7 @@ func TestResponsesReplayAndCrossAccount(t *testing.T) {
 	}
 	follow := fmt.Sprintf(`{"previous_response_id":%q,"seed":9007199254740993}`, id)
 	for _, g := range []Grant{bob, {Workspace: "a", Key: "other"}} {
-		if _, err := s.Prepare(g, "POST", "/v1/responses", "", []byte(follow), now); err != ErrUnavailable {
+		if _, err := prepareRequest(&s, g, "POST", "/v1/responses", "", []byte(follow), now); err != ErrUnavailable {
 			t.Fatal(err)
 		}
 	}
@@ -206,7 +276,7 @@ func TestResponsesReplayAndCrossAccount(t *testing.T) {
 	}
 	other := create(t, &restored, alice, File, "other", "foreign")
 	input := fmt.Sprintf(`{"previous_response_id":%q,"input":[{"content":[{"file_id":%q}]}]}`, id, other)
-	if _, err := restored.Prepare(alice, "POST", "/v1/responses", "", []byte(input), now); err != ErrUnavailable {
+	if _, err := prepareRequest(&restored, alice, "POST", "/v1/responses", "", []byte(input), now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 }
@@ -382,7 +452,7 @@ func TestVideo(t *testing.T) {
 	if err != nil || !c.Requested || !c.Unsupported || c.Confirmed {
 		t.Fatal(c, err)
 	}
-	if _, err := s.Prepare(alice, "GET", path+"/content", "", nil, now); err != ErrUnavailable {
+	if _, err := prepareRequest(&s, alice, "GET", path+"/content", "", nil, now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 	poll := prepare(t, &s, alice, "GET", path, "")
@@ -395,10 +465,10 @@ func TestVideo(t *testing.T) {
 	if _, _, err := s.Response(alice, &content, "a", nil, now.Add(20*time.Second)); err != ErrUnavailable {
 		t.Fatal(err)
 	}
-	if _, err := s.Prepare(bob, "GET", path+"/content", "", nil, now); err != ErrUnavailable {
+	if _, err := prepareRequest(&s, bob, "GET", path+"/content", "", nil, now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
-	if _, err := s.Prepare(alice, "GET", path, "", nil, now.Add(20*time.Second)); err != ErrUnavailable {
+	if _, err := prepareRequest(&s, alice, "GET", path, "", nil, now.Add(20*time.Second)); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 	s.Purge(now.Add(21 * time.Second))
@@ -415,7 +485,7 @@ func TestNoExpiryExtension(t *testing.T) {
 	g.Expires = time.Time{}
 	read := prepare(t, &s, g, "GET", "/v1/files/"+file, "")
 	result(t, &s, g, read, "a", `{"id":"raw","expires_at":1900000000}`)
-	if _, err := s.Prepare(g, "GET", "/v1/files/"+file, "", nil, alice.Expires); err != ErrUnavailable {
+	if _, err := prepareRequest(&s, g, "GET", "/v1/files/"+file, "", nil, alice.Expires); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 }
@@ -455,7 +525,7 @@ func TestMissingSubresourceKeepsParent(t *testing.T) {
 			if tc.kind == Response || tc.kind == File {
 				deletion := prepare(t, &s, alice, http.MethodDelete, parent, "")
 				result(t, &s, alice, deletion, account, `{"id":"upstream-id","deleted":true}`)
-				if _, err := s.Prepare(alice, http.MethodGet, parent, "", nil, now); err != ErrUnavailable {
+				if _, err := prepareRequest(&s, alice, http.MethodGet, parent, "", nil, now); err != ErrUnavailable {
 					t.Fatalf("parent lookup after successful DELETE: %v", err)
 				}
 			}
@@ -473,7 +543,7 @@ func TestMissingDirectResourceRetiresMapping(t *testing.T) {
 				path := string(File) + "/" + id
 				q := prepare(t, &s, alice, method, path, "")
 				s.Unavailable(q, "shared", status)
-				if _, err := s.Prepare(alice, http.MethodGet, path, "", nil, now); err != ErrUnavailable {
+				if _, err := prepareRequest(&s, alice, http.MethodGet, path, "", nil, now); err != ErrUnavailable {
 					t.Fatalf("parent lookup after %s %d: %v", method, status, err)
 				}
 			})
@@ -513,7 +583,7 @@ func TestUnsupportedReferences(t *testing.T) {
 		`{"input":[{"content":[{"file_id":"file-x"}]}]}`,
 		`{"tools":[{"container":{"file_ids":["file-x"]}}]}`,
 	} {
-		if _, err := s.Prepare(alice, "POST", "/v1/responses", "", []byte(raw), now); err != ErrUnavailable {
+		if _, err := prepareRequest(&s, alice, "POST", "/v1/responses", "", []byte(raw), now); err != ErrUnavailable {
 			t.Fatal(err)
 		}
 	}
@@ -540,7 +610,7 @@ func TestResponsesInputItemReferences(t *testing.T) {
 				{"metadata", `{"metadata":{"input":[{"id":"msg_x"}]}}`, nil},
 			} {
 				t.Run(test.name, func(t *testing.T) {
-					q, err := s.Prepare(alice, http.MethodPost, path, "", []byte(test.body), now)
+					q, err := prepareRequest(&s, alice, http.MethodPost, path, "", []byte(test.body), now)
 					if err != test.want {
 						t.Fatalf("Prepare error = %v, want %v", err, test.want)
 					}
@@ -569,7 +639,7 @@ func TestUnmappedResponsesConversationAndContainer(t *testing.T) {
 			`{"tools":[{"type":"shell","environment":{"type":"container_reference","container_id":"cntr_x"}}]}`,
 			`{"previous_response_id":"resp_x"}`,
 		} {
-			if _, err := s.Prepare(alice, "POST", path, "", []byte(raw), now); err != ErrUnavailable {
+			if _, err := prepareRequest(&s, alice, "POST", path, "", []byte(raw), now); err != ErrUnavailable {
 				t.Fatal(path, raw, err)
 			}
 		}
@@ -580,7 +650,7 @@ func TestUnmappedResponsesConversationAndContainer(t *testing.T) {
 			`{"input":[{"type":"function_call","call_id":"c","name":"f","arguments":"{\"conversation\":\"x\",\"container\":\"y\"}"}]}`,
 			`{"tools":[{"type":"function","name":"f","parameters":{"type":"object","properties":{"conversation":{"type":"string"},"container":{"type":"string"}}}}]}`,
 		} {
-			q, err := s.Prepare(alice, "POST", path, "", []byte(raw), now)
+			q, err := prepareRequest(&s, alice, "POST", path, "", []byte(raw), now)
 			if err != nil || string(q.Body) != raw {
 				t.Fatal(path, raw, string(q.Body), err)
 			}
@@ -653,7 +723,7 @@ func TestResponsesReleasesProviderContainer(t *testing.T) {
 	// A client still cannot name a container or a container file, also when it
 	// replays a provider output item.
 	for _, item := range items {
-		if _, err := s.Prepare(alice, "POST", "/v1/responses", "", []byte(`{"input":[`+item+`]}`), now); err != ErrUnavailable {
+		if _, err := prepareRequest(&s, alice, "POST", "/v1/responses", "", []byte(`{"input":[`+item+`]}`), now); err != ErrUnavailable {
 			t.Fatal(item, err)
 		}
 	}
@@ -705,7 +775,7 @@ func TestVideoContinuationAndCancellation(t *testing.T) {
 	var s State
 	id := create(t, &s, alice, Video, "a", "job")
 	body := fmt.Sprintf(`{"previous_job_id":%q}`, id)
-	if _, err := s.Prepare(alice, "POST", string(Video), "", []byte(body), now); err != ErrUnavailable {
+	if _, err := prepareRequest(&s, alice, "POST", string(Video), "", []byte(body), now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 	poll := prepare(t, &s, alice, "GET", string(Video)+"/"+id, "")
@@ -740,7 +810,7 @@ func TestFilteredPageContinuation(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = restored
-	next, err := s.Prepare(alice, "GET", "/v1/files", "after="+cursor, nil, now)
+	next, err := prepareRequest(&s, alice, "GET", "/v1/files", "after="+cursor, nil, now)
 	if err != nil || next.Account != "shared" || next.Query != "after=private" {
 		t.Fatal(next, err)
 	}
@@ -753,7 +823,7 @@ func TestFilteredPageContinuation(t *testing.T) {
 	}{
 		{alice, "/v1/files/" + cursor, ""}, {alice, "/v1/batches", "after=" + cursor}, {bob, "/v1/files", "after=" + cursor}, {Grant{Workspace: "a", Key: "other"}, "/v1/files", "after=" + cursor},
 	} {
-		if _, err := s.Prepare(tc.g, "GET", tc.path, tc.query, nil, now); err != ErrUnavailable {
+		if _, err := prepareRequest(&s, tc.g, "GET", tc.path, tc.query, nil, now); err != ErrUnavailable {
 			t.Fatal(tc, err)
 		}
 	}
@@ -796,7 +866,7 @@ func TestToolArgumentsStayInert(t *testing.T) {
 		{"/v1beta/models/gemini:generateContent", `{"tools":[{"functionDeclarations":[{"name":"lookup","parametersJsonSchema":{"type":"object","properties":{"file_id":{"type":"string"}}},"response":{"type":"object","properties":{"batch_id":{"type":"string"}}}}]}],"generationConfig":{"responseSchema":{"type":"object","properties":{"file_id":{"type":"string"}}}}}`},
 		{"/v1beta/models/gemini:generateContent", `{"tools":[{"function_declarations":[{"name":"lookup","parameters_json_schema":{"properties":{"file_id":{"type":"string"}}},"response_json_schema":{"properties":{"file_id":{"type":"string"}}}}]}],"generation_config":{"response_schema":{"properties":{"file_id":{"type":"string"}}},"response_json_schema":{"properties":{"file_id":{"type":"string"}}}}}`},
 	} {
-		q, err := s.Prepare(alice, "POST", tc.path, "", []byte(tc.body), now)
+		q, err := prepareRequest(&s, alice, "POST", tc.path, "", []byte(tc.body), now)
 		if err != nil || string(q.Body) != tc.body || q.Account != "" {
 			t.Fatal(tc.body, string(q.Body), err)
 		}
@@ -810,7 +880,7 @@ func TestToolArgumentsStayInert(t *testing.T) {
 	}
 	foreign := create(t, &s, bob, File, "a", "other")
 	body = fmt.Sprintf(`{"contents":[{"parts":[{"functionCall":{"name":"f","args":{}}},{"file_id":%q}]}]}`, foreign)
-	if _, err := s.Prepare(alice, "POST", "/v1beta/models/gemini:generateContent", "", []byte(body), now); err != ErrUnavailable {
+	if _, err := prepareRequest(&s, alice, "POST", "/v1beta/models/gemini:generateContent", "", []byte(body), now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 }
@@ -823,7 +893,7 @@ func TestRevalidateBeforeDispatch(t *testing.T) {
 	cursor := result(t, &s, alice, page, "a", `{"data":[{"id":"hidden"}],"has_more":true,"last_id":"hidden"}`)["last_id"].(string)
 	path := prepare(t, &s, alice, "GET", "/v1/files/"+file, "")
 	ref := prepare(t, &s, alice, "POST", "/v1/chat/completions", fmt.Sprintf(`{"messages":[{"role":"user","content":[{"type":"file","file":{"file_id":%q}}]}]}`, file))
-	next, err := s.Prepare(alice, "GET", "/v1/files", "after="+cursor, nil, now)
+	next, err := prepareRequest(&s, alice, "GET", "/v1/files", "after="+cursor, nil, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -966,11 +1036,11 @@ func BenchmarkResponse(b *testing.B) {
 		grant(Batch, batch)
 		rows = append(rows, fmt.Sprintf(`{"id":%q,"input_file_id":"input"}`, batch))
 	}
-	list, err := s.Prepare(alice, "GET", "/v1/batches", "", nil, now)
+	list, err := prepareRequest(&s, alice, "GET", "/v1/batches", "", nil, now)
 	if err != nil {
 		b.Fatal(err)
 	}
-	post, err := s.Prepare(alice, "POST", "/v1/responses", "", []byte(`{"stream":true}`), now)
+	post, err := prepareRequest(&s, alice, "POST", "/v1/responses", "", []byte(`{"stream":true}`), now)
 	if err != nil {
 		b.Fatal(err)
 	}

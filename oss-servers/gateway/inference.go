@@ -174,6 +174,11 @@ func (g *gateway) prepare(ctx context.Context, r *http.Request, op *call, d *dis
 func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.Request, op *call, d *dispatch) native.Result {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	body, err := d.resource.UpstreamBody()
+	if err != nil {
+		return native.Result{Code: "invalid_request", Status: http.StatusBadRequest}
+	}
+	d.request.Body = body
 	if err := g.prepare(ctx, r, op, d); err != nil {
 		// A concurrent dispatch can take the last quota after admission. The
 		// provider received nothing, so another route can still serve this.

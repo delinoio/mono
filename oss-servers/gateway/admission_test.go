@@ -23,6 +23,7 @@ import (
 	"github.com/delinoio/mono/oss-servers/gateway/guard"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/keys"
+	"github.com/delinoio/mono/oss-servers/gateway/ledger"
 	"github.com/delinoio/mono/oss-servers/gateway/native"
 	"github.com/delinoio/mono/oss-servers/gateway/store"
 	"github.com/jackc/pgx/v5"
@@ -395,6 +396,76 @@ func TestAdmissionRequestInspection(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestQueuedEmbeddingAdmissionReusesInputForFallback(t *testing.T) {
+	t.Parallel()
+	g, person, token, _ := admissionFixture(t)
+	ctx := t.Context()
+	if err := g.db.Update(ctx, func(s *state) error {
+		cfg := &s.space(person.Workspace).Config
+		cfg.Queue = ledger.QueuePolicy{Enabled: true, Depth: 4, MaxWaitSeconds: 60}
+		cfg.Policy.Limits.Concurrency = 1
+		_, err := g.configure(s, person.Actor, person.Workspace, "alias.set", []byte(`{
+			"Name":"coding","Routes":[
+				{"Provider":"mock","Model":"first","Context":2048,"BytesPerToken":1},
+				{"Provider":"mock","Model":"second","Context":2048,"BytesPerToken":4,"Priority":1}
+			]
+		}`), time.Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"model":"coding","input":[` + strings.Repeat(`"a",`, 4096) + `"longest input"]}`)
+	r := httptest.NewRequest(http.MethodPost, "/v1/embeddings", nil)
+	r.Header.Set("Authorization", "Bearer "+token)
+	q, err := native.Parse(r, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocker := &call{id: newID(), start: time.Now(), original: q}
+	if d, err := g.admit(ctx, r, blocker); err != nil || d.queued {
+		t.Fatalf("hold the workspace slot: queued %t, error %v", d.queued, err)
+	}
+	op := &call{id: newID(), start: time.Now(), original: q}
+	d, err := g.admit(ctx, r, op)
+	if err != nil || !d.queued || op.input == nil {
+		t.Fatalf("first queued admission: queued %t, error %v", d.queued, err)
+	}
+	input := op.input
+	checkQuotes := func(d dispatch, want ...int64) {
+		t.Helper()
+		var got []int64
+		for _, quote := range d.decision.Quotes {
+			got = append(got, quote.ContextInput)
+		}
+		if op.input != input || !slices.Equal(got, want) {
+			t.Fatalf("admission reused input: %t, context sizes %v, want %v", op.input == input, got, want)
+		}
+	}
+	checkQuotes(d, 13, 4)
+	d, err = g.admit(ctx, r, op)
+	if err != nil || !d.queued {
+		t.Fatalf("queue poll: queued %t, error %v", d.queued, err)
+	}
+	checkQuotes(d, 13, 4)
+	if err := g.db.Update(ctx, func(s *state) error {
+		return s.Ledger.Settle(blocker.id, 0, 0, time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d, err = g.admit(ctx, r, op)
+	if err != nil || d.queued || d.candidate.Model != "first" {
+		t.Fatalf("dequeued admission: model %q, queued %t, error %v", d.candidate.Model, d.queued, err)
+	}
+	checkQuotes(d, 13, 4)
+	op.prior = native.Result{Status: http.StatusServiceUnavailable, Retryable: true}
+	op.exclude(d.candidate, op.prior)
+	d, err = g.admit(ctx, r, op)
+	if err != nil || d.queued || d.candidate.Model != "second" {
+		t.Fatalf("fallback admission: model %q, queued %t, error %v", d.candidate.Model, d.queued, err)
+	}
+	checkQuotes(d, 4)
 }
 
 func TestRequestInspectionSlotCancellation(t *testing.T) {
