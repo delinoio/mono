@@ -61,46 +61,51 @@ async function enter(field: HTMLInputElement, value: string) {
   await act(async () => field.blur());
 }
 
+function renderSettings() {
+  window.history.replaceState(
+    null,
+    "",
+    `/orgs/${MOCK_IDS.acme}/settings/organization`,
+  );
+  const base = createMockTransport({ agentStepMs: 5 });
+  const delays: (bigint | undefined)[] = [];
+  const update = OrganizationService.method.updateOrganizationSettings;
+  render(
+    <AuthContextProvider value={auth}>
+      <I18nProvider initial={{ lang: "en", messages: source }}>
+        <Console
+          config={{
+            apiOrigin: "https://api.test",
+            authMode: AuthMode.Mock,
+            logto: undefined,
+          }}
+          transport={{
+            ...base,
+            unary(method, ...args) {
+              if (method.name === update.name) {
+                const input = args[3] as {
+                  settings?: { pauseDelay?: { seconds?: bigint } };
+                };
+                delays.push(input.settings?.pauseDelay?.seconds);
+              }
+              return base.unary(method, ...args);
+            },
+          }}
+          queryClient={
+            new QueryClient({
+              defaultOptions: { queries: { retry: false } },
+            })
+          }
+        />
+      </I18nProvider>
+    </AuthContextProvider>,
+  );
+  return delays;
+}
+
 describe("organization settings durations", () => {
   test("reads a delay in the language selected on the open page", async () => {
-    window.history.replaceState(
-      null,
-      "",
-      `/orgs/${MOCK_IDS.acme}/settings/organization`,
-    );
-    const base = createMockTransport({ agentStepMs: 5 });
-    const delays: (bigint | undefined)[] = [];
-    const update = OrganizationService.method.updateOrganizationSettings;
-    render(
-      <AuthContextProvider value={auth}>
-        <I18nProvider initial={{ lang: "en", messages: source }}>
-          <Console
-            config={{
-              apiOrigin: "https://api.test",
-              authMode: AuthMode.Mock,
-              logto: undefined,
-            }}
-            transport={{
-              ...base,
-              unary(method, ...args) {
-                if (method.name === update.name) {
-                  const input = args[3] as {
-                    settings?: { pauseDelay?: { seconds?: bigint } };
-                  };
-                  delays.push(input.settings?.pauseDelay?.seconds);
-                }
-                return base.unary(method, ...args);
-              },
-            }}
-            queryClient={
-              new QueryClient({
-                defaultOptions: { queries: { retry: false } },
-              })
-            }
-          />
-        </I18nProvider>
-      </AuthContextProvider>,
-    );
+    const delays = renderSettings();
     await screen.findByRole("textbox", { name: "Pause delay in minutes" });
 
     await selectLanguage("Language", "Deutsch");
@@ -125,5 +130,36 @@ describe("organization settings durations", () => {
     await waitFor(() => expect(english.value).toBe("1,200"));
     await enter(english, "1,300");
     expect(english.value).toBe("1,300");
+  });
+
+  test("revalidates an invalid pause delay when the language changes", async () => {
+    const delays = renderSettings();
+    const english = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Pause delay in minutes",
+    });
+    const error = "Enter a whole number of minutes from 1 to 1,440.";
+    await enter(english, "1.200");
+    expect(english.value).toBe("1.200");
+    expect(english.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText(error)).toBeTruthy();
+
+    await selectLanguage("Language", "Deutsch");
+    const german = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Zeit bis zur Pause in Minuten",
+    });
+    expect(german.value).toBe("1.200");
+    await act(async () => german.focus());
+    await act(async () => german.blur());
+    expect(german.getAttribute("aria-invalid")).toBeNull();
+    expect(
+      screen.queryByText(
+        "Geben Sie eine ganze Zahl von Minuten zwischen 1 und 1.440 ein.",
+      ),
+    ).toBeNull();
+
+    await click(
+      screen.getByRole("button", { name: "Einstellungen speichern" }),
+    );
+    expect(delays).toEqual([72_000n]);
   });
 });

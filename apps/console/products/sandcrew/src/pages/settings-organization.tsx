@@ -24,7 +24,7 @@ import { Checkbox } from "delino-ui/checkbox";
 import { NumberInput, type NumberInputDraft } from "delino-ui/number-input";
 import { Select, SelectOption } from "delino-ui/select";
 import { toast } from "delino-ui/toast";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { VendorCredentialSection } from "../components/credentials.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -331,6 +331,8 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
   const profiles = useRunnerProfiles(organizationId);
   const pauseDelayInput = useRef<NumberInputDraft>(null);
   const retentionDaysInput = useRef<NumberInputDraft>(null);
+  const editedDurations = useRef<Partial<Record<DurationField, boolean>>>({});
+  const previousLang = useRef(lang);
   const [form, setForm] = useState(() => {
     const saved = draftFromSettings(settings);
     return {
@@ -376,6 +378,23 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
         : { ...current, [field]: undefined },
     );
   };
+  // A language switch changes how the retained text is parsed while the text
+  // stays as typed. Revalidate a typed draft under the selected language so
+  // the previous language's invalid state does not remain on the field.
+  useEffect(() => {
+    if (previousLang.current === lang) return;
+    previousLang.current = lang;
+    for (const [field, ref] of [
+      ["pauseDelay", pauseDelayInput],
+      ["retentionDays", retentionDaysInput],
+    ] as const) {
+      if (!editedDurations.current[field] || ref.current === null) continue;
+      const invalid = ref.current.isInvalid();
+      if (invalid !== invalidDurations[field]) {
+        setDurationDraftInvalid(field, invalid);
+      }
+    }
+  }, [lang]);
   const showDurationError = (field: DurationField) => {
     const error = validation[field];
     if (error !== undefined)
@@ -498,11 +517,13 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
             locale={lang}
             draftRef={pauseDelayInput}
             validateDraftBounds
-            onDraftChange={(invalid) =>
-              setDurationDraftInvalid("pauseDelay", invalid)
-            }
+            onDraftChange={(invalid) => {
+              editedDurations.current.pauseDelay = true;
+              setDurationDraftInvalid("pauseDelay", invalid);
+            }}
             onBlur={() => showDurationError("pauseDelay")}
             onValueChange={(v: number | null) => {
+              editedDurations.current.pauseDelay = true;
               setDraft((d) => ({ ...d, pauseDelayMinutes: v }));
               setErrors((e) => ({ ...e, pauseDelay: undefined }));
             }}
@@ -554,11 +575,13 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
             locale={lang}
             draftRef={retentionDaysInput}
             validateDraftBounds
-            onDraftChange={(invalid) =>
-              setDurationDraftInvalid("retentionDays", invalid)
-            }
+            onDraftChange={(invalid) => {
+              editedDurations.current.retentionDays = true;
+              setDurationDraftInvalid("retentionDays", invalid);
+            }}
             onBlur={() => showDurationError("retentionDays")}
             onValueChange={(v: number | null) => {
+              editedDurations.current.retentionDays = true;
               setDraft((d) => ({ ...d, retentionDays: v }));
               setErrors((e) => ({ ...e, retentionDays: undefined }));
             }}
