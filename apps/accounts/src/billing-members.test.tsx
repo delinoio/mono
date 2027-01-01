@@ -383,6 +383,44 @@ describe("members", () => {
     ).toContain("a.b@example.test");
   });
 
+  test("rejects pasted quotation marks around invitation addresses", async () => {
+    const { api } = await renderAccount();
+    await openTab("Members");
+    await screen.findByRole("list", { name: "Pending invitations" });
+    await click(screen.getByRole("button", { name: "Invite by email" }));
+    const dialog = screen.getByRole("dialog", { name: "Invite by email" });
+    const email = within(dialog).getByRole("textbox", { name: "Email" });
+    const send = within(dialog).getByRole("button", {
+      name: "Send invitation",
+    });
+    const error = "Enter an email address like name@example.com.";
+    api.failNext.set(
+      "CreateInvitation",
+      new ConnectError("invalid invitation address", Code.InvalidArgument),
+    );
+
+    for (const address of [
+      "‹name@example.test›",
+      "«name@example.test»",
+      "“name@example.test”",
+      "＜name@example.test＞",
+    ]) {
+      await type(email, address);
+      await click(send);
+      expect(calls(api, "CreateInvitation")).toHaveLength(0);
+      expect(within(dialog).getByText(error)).toBeTruthy();
+      expect(email.getAttribute("aria-invalid")).toBe("true");
+    }
+
+    const address = "用户@例子.测试";
+    await type(email, address);
+    await click(send);
+    expect(calls(api, "CreateInvitation")).toEqual([
+      expect.objectContaining({ email: address }),
+    ]);
+    expect(within(dialog).queryByText(error)).toBeNull();
+  });
+
   test("clears the email error when the address is corrected without submitting", async () => {
     const { api } = await renderAccount();
     await openTab("Members");
