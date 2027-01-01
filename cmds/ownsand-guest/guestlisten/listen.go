@@ -10,7 +10,7 @@
 // A listener spec is a URL-like string:
 //
 //	vsock://:1024       vsock port 1024; a Linux guest admits only the host
-//	hvsock://<service>  Hyper-V socket service GUID (Windows guests)
+//	hvsock://<service>  Hyper-V socket service GUID; a Windows guest admits only the host
 //	unix:///path/sock   unix domain socket
 //	tcp://127.0.0.1:0   TCP, for tests only
 package guestlisten
