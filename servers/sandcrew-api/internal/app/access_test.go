@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
@@ -61,6 +62,10 @@ func TestDirectoryAdmission(t *testing.T) {
 			_, err := c.orgs.UpdateOrganizationSettings(ctx, connect.NewRequest(&pb.UpdateOrganizationSettingsRequest{OrganizationId: org, UpdateMask: mask("allowed_runner_profile_ids")}))
 			return err
 		}),
+		unary("AllowRunnerProfile", func(c api4, ctx context.Context) error {
+			_, err := c.orgs.AllowRunnerProfile(ctx, connect.NewRequest(&pb.AllowRunnerProfileRequest{OrganizationId: org, RunnerProfileId: e.profile}))
+			return err
+		}),
 		unary("ListRunnerProfiles", func(c api4, ctx context.Context) error {
 			_, err := c.orgs.ListRunnerProfiles(ctx, connect.NewRequest(&pb.ListRunnerProfilesRequest{OrganizationId: org}))
 			return err
@@ -99,7 +104,7 @@ func TestDirectoryAdmission(t *testing.T) {
 			return s.Err()
 		}),
 	}
-	secrets, creds := e.count("session_secrets"), e.count("vendor_credentials")
+	secrets, creds, settings := e.count("session_secrets"), e.count("vendor_credentials"), e.count("organization_settings")
 	for _, c := range calls {
 		for _, mode := range []string{"not_found", "unavailable", "unauthenticated"} {
 			t.Run(c.name+"/"+mode, func(t *testing.T) {
@@ -129,7 +134,8 @@ func TestDirectoryAdmission(t *testing.T) {
 			})
 		}
 	}
-	if e.count("session_secrets") != secrets || e.count("vendor_credentials") != creds || e.count("sessions") != 0 || e.count("session_creation_intents") != 0 {
+	if e.count("session_secrets") != secrets || e.count("vendor_credentials") != creds || e.count("sessions") != 0 ||
+		e.count("session_creation_intents") != 0 || e.count("organization_settings") != settings {
 		t.Fatal("a rejected call changed data")
 	}
 	// A fresh grant is required even after a successful call or a denial.
@@ -145,6 +151,13 @@ func TestDirectoryAdmission(t *testing.T) {
 	}
 	if !slices.Equal(names, []string{"CheckProductAccess carol", "ListDevSessionProfiles carol", "CheckProductAccess carol", "CheckProductAccess dave", "CheckProductAccess dave"}) {
 		t.Fatal(names)
+	}
+	next := dbtest.ID(t)
+	e.fake.SetProfiles(org, sandrunfake.Profile(e.profile), sandrunfake.Profile(next))
+	before = len(e.fake.Calls())
+	call(t, e.as(alice).orgs.AllowRunnerProfile, &pb.AllowRunnerProfileRequest{OrganizationId: org, RunnerProfileId: next})
+	if got := e.fake.Calls()[before:]; len(got) != 2 || got[0].RPC != "CheckProductAccess" || got[1].RPC != "ListDevSessionProfiles" {
+		t.Fatal(got)
 	}
 	fails(t, connect.CodeInvalidArgument, c.orgs.GetOrganizationSettings, &pb.GetOrganizationSettingsRequest{OrganizationId: "x"})
 }
@@ -281,8 +294,90 @@ func TestAllowRunnerProfileConcurrentFirstWrites(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	first, second := dbtest.ID(t), dbtest.ID(t)
-	e.fake.SetProfiles(e.org, sandrunfake.Profile(first), sandrunfake.Profile(second))
-	entered, release := make(chan struct{}, 3), make(chan struct{})
+	add := overlapProfileAdds(t, e, first, second, first)
+	add()
+	v := call(t, e.as(alice).orgs.GetOrganizationSettings, &pb.GetOrganizationSettingsRequest{OrganizationId: e.org}).Settings
+	want := []string{first, second}
+	slices.Sort(want)
+	if !slices.Equal(slices.Sorted(slices.Values(v.AllowedRunnerProfileIds)), want) ||
+		v.PauseDelay.AsDuration() != 10*time.Minute || v.PausedSessionRetention.GetDuration().AsDuration() != 30*24*time.Hour {
+		t.Fatal(v)
+	}
+}
+
+func TestAllowRunnerProfileConcurrentExistingSettings(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.settings(&pb.OrganizationSettings{AllowedRunnerProfileIds: []string{e.profile}}, "allowed_runner_profile_ids")
+	concurrent := dbtest.ID(t)
+	ids := []string{dbtest.ID(t), dbtest.ID(t)}
+	// Leave room in the app's pool to observe all three blocked requests,
+	// even when the pool has its minimum of four default connections.
+	admin, err := pgx.ConnectConfig(t.Context(), e.db.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = admin.Close(context.Background()) }()
+	tx, err := admin.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	// Keep the previous list visible while the add requests begin. A request
+	// that skips the row lock can read that list and then block on its write.
+	if _, err := tx.Exec(t.Context(), `UPDATE organization_settings SET allowed_runner_profile_ids=ARRAY[$2::uuid,$3::uuid]
+ WHERE organization_id=$1`, e.org, e.profile, concurrent); err != nil {
+		t.Fatal(err)
+	}
+	finish := overlapProfileAdds(t, e, ids...)
+	manager := e.as(bob).orgs
+	const pause = 42 * time.Minute
+	update := make(chan error, 1)
+	go func() {
+		_, err := manager.UpdateOrganizationSettings(t.Context(), connect.NewRequest(&pb.UpdateOrganizationSettingsRequest{
+			OrganizationId: e.org,
+			Settings:       &pb.OrganizationSettings{PauseDelay: durationpb.New(pause)},
+			UpdateMask:     mask("pause_delay"),
+		}))
+		update <- err
+	}()
+	e.eventually("the settings writers are blocked by the settings transaction", func() bool {
+		return scalar[int](e, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()
+ AND wait_event_type='Lock' AND (query LIKE '%organization_settings%' OR query LIKE 'INSERT INTO directory_activations%')`) == len(ids)+1
+	})
+	if got := scalar[int](e, `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING(pid)
+ WHERE a.datname=current_database() AND a.wait_event_type='Lock' AND l.relation='organization_settings'::regclass
+ AND l.mode='RowExclusiveLock' AND l.granted`); got != len(ids)+1 {
+		t.Fatalf("%d blocked writers already hold the table write lock, want %d", got, len(ids)+1)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	finish()
+	if err := <-update; err != nil {
+		t.Fatal(err)
+	}
+	v := call(t, e.as(alice).orgs.GetOrganizationSettings, &pb.GetOrganizationSettingsRequest{OrganizationId: e.org}).Settings
+	want := append(ids, e.profile, concurrent)
+	slices.Sort(want)
+	if !slices.Equal(slices.Sorted(slices.Values(v.AllowedRunnerProfileIds)), want) {
+		t.Fatalf("stored profiles %v, want %v", v.AllowedRunnerProfileIds, want)
+	}
+	if v.PauseDelay.AsDuration() != pause {
+		t.Fatalf("pause delay %v, want %v", v.PauseDelay.AsDuration(), pause)
+	}
+}
+
+// overlapProfileAdds releases the requests only after all SandRun lookups have
+// started. The returned function waits for the released requests to finish.
+func overlapProfileAdds(t *testing.T, e *env, ids ...string) func() {
+	t.Helper()
+	profiles := make([]*sandrunv1.DevSessionProfile, 0, len(ids))
+	for _, id := range slices.Compact(slices.Sorted(slices.Values(ids))) {
+		profiles = append(profiles, sandrunfake.Profile(id))
+	}
+	e.fake.SetProfiles(e.org, profiles...)
+	entered, release := make(chan struct{}, len(ids)), make(chan struct{})
 	e.fake.Before("ListDevSessionProfiles", func(ctx context.Context, _ sandrunfake.Call) error {
 		entered <- struct{}{}
 		select {
@@ -292,11 +387,11 @@ func TestAllowRunnerProfileConcurrentFirstWrites(t *testing.T) {
 			return ctx.Err()
 		}
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	results := make(chan error, 3)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	t.Cleanup(cancel)
+	results := make(chan error, len(ids))
 	manager := e.as(alice).orgs
-	for _, id := range []string{first, second, first} {
+	for _, id := range ids {
 		go func() {
 			res, err := manager.AllowRunnerProfile(ctx, connect.NewRequest(&pb.AllowRunnerProfileRequest{OrganizationId: e.org, RunnerProfileId: id}))
 			if err == nil && !slices.Contains(res.Msg.Settings.AllowedRunnerProfileIds, id) {
@@ -305,7 +400,7 @@ func TestAllowRunnerProfileConcurrentFirstWrites(t *testing.T) {
 			results <- err
 		}()
 	}
-	for range 3 {
+	for range ids {
 		select {
 		case <-entered:
 		case <-ctx.Done():
@@ -313,17 +408,13 @@ func TestAllowRunnerProfileConcurrentFirstWrites(t *testing.T) {
 		}
 	}
 	close(release)
-	for range 3 {
-		if err := <-results; err != nil {
-			t.Fatal(err)
+	return func() {
+		t.Helper()
+		for range ids {
+			if err := <-results; err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	v := call(t, manager.GetOrganizationSettings, &pb.GetOrganizationSettingsRequest{OrganizationId: e.org}).Settings
-	want := []string{first, second}
-	slices.Sort(want)
-	if !slices.Equal(slices.Sorted(slices.Values(v.AllowedRunnerProfileIds)), want) ||
-		v.PauseDelay.AsDuration() != 10*time.Minute || v.PausedSessionRetention.GetDuration().AsDuration() != 30*24*time.Hour {
-		t.Fatal(v)
 	}
 }
 

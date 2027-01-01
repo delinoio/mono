@@ -104,6 +104,11 @@ func lockSettings(ctx context.Context, tx pgx.Tx, org, user string) (settings, e
 	if err := membership.Lock(ctx, tx, from(ctx).memberID); err != nil {
 		return settings{}, err
 	}
+	// Take the write lock mode before locking the row. Organization cleanup
+	// takes SHARE ROW EXCLUSIVE on this table before it deletes the row.
+	if _, err := tx.Exec(ctx, "LOCK TABLE organization_settings IN ROW EXCLUSIVE MODE"); err != nil {
+		return settings{}, err
+	}
 	v, err := loadSettings(ctx, tx, org, " FOR UPDATE")
 	if err != nil || v.updated != nil {
 		return v, err
