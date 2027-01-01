@@ -132,6 +132,7 @@
   "balance.topUp": "充值",
   "balance.topUpNeedsSubscription": "只有订阅处于有效状态时才能充值。",
   "topUp.title": "充值额度",
+  "topUp.account": "结算账户：{name}",
   "topUp.description": "使用订阅的付款方式购买 {min} 至 {max}。Paddle 确认付款后，您就能看到额度。 每 1 USD（税前）可购买 1,000 点额度。",
   "topUp.submit": "充值",
   "topUp.amount": "金额（点）",

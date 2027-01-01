@@ -157,6 +157,7 @@
   "balance.topUpNeedsSubscription": "Top-ups need an active subscription.",
   "topUp.payment": "Payment before tax: {price}.",
   "topUp.title": "Top up credit",
+  "topUp.account": "Billing account: {name}",
   "topUp.description": "Buy {min} to {max} with the subscription's payment method. 1,000 credits cost 1 USD before tax. The credit appears when Paddle confirms the payment.",
   "topUp.submit": "Top up",
   "topUp.amount": "Amount (credits)",

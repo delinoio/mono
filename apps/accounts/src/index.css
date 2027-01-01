@@ -137,6 +137,20 @@ h2 {
   overflow-wrap: anywhere;
 }
 
+/* The top-up dialog names the account it charges, with the ID on its own
+   line when a namesake could make the name ambiguous. */
+.top-up-account {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.top-up-account .account-id {
+  font-size: 0.875rem;
+}
+
 .topbar-links {
   display: flex;
   flex-wrap: wrap;

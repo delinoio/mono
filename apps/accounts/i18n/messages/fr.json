@@ -132,6 +132,7 @@
   "balance.topUp": "Recharger",
   "balance.topUpNeedsSubscription": "Les recharges nécessitent un abonnement actif.",
   "topUp.title": "Recharger le crédit",
+  "topUp.account": "Compte de facturation : {name}",
   "topUp.description": "Achetez entre {min} et {max} avec le moyen de paiement de l’abonnement. Les crédits apparaissent dès que Paddle confirme le paiement. 1 USD hors taxes correspond à 1 000 crédits.",
   "topUp.submit": "Recharger",
   "topUp.amount": "Montant (crédits)",
