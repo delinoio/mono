@@ -69,7 +69,13 @@ import {
 import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { useReconcileRemovedDevice } from "../devices.ts";
 import { cancelUncachedList } from "../pagination.ts";
-import { Link, RouteId, routePath, useRouter } from "../router.tsx";
+import {
+  Link,
+  mountedPath,
+  RouteId,
+  routePath,
+  useRouter,
+} from "../router.tsx";
 import { LIST_SURFACES, snapshotListOptions } from "../snapshot-lists.ts";
 import { enumText, type MessageKey } from "../text.ts";
 import { LabelList, resourcesText } from "./sandboxes.tsx";
@@ -169,7 +175,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const transport = useTransport();
-  const { isCurrentVisit } = useRouter();
+  const { isCurrentVisit, mount } = useRouter();
   const ids = { organizationId, sandboxId };
   const actionKey = (method: string) =>
     ["sandbox-action", method, organizationId, sandboxId] as const;
@@ -402,17 +408,18 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
       else toast.info(message);
       return;
     }
+    // The toast can outlive this product mount and render in another
+    // product's ToastRegion, so its content must not use this router's
+    // context. The mounted path is captured now for the plain link.
+    const href = mountedPath(
+      routePath({ id: RouteId.Sandbox, organizationId, sandboxId }),
+      mount,
+    );
     const options = {
       description: (
-        <Link
-          to={routePath({
-            id: RouteId.Sandbox,
-            organizationId,
-            sandboxId,
-          })}
-        >
+        <a href={href}>
           {latestT("sandbox.title")} <ShortId id={sandboxId} />
-        </Link>
+        </a>
       ),
     };
     if (type === "success") toast.success(message, options);

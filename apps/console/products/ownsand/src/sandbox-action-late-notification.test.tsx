@@ -6,11 +6,12 @@ import {
   act,
   cleanup,
   fireEvent,
+  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { toast } from "delino-ui/toast";
+import { toast, ToastRegion } from "delino-ui/toast";
 import { shortIdText } from "./components/ui.tsx";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
 import {
@@ -23,6 +24,12 @@ import {
 const WAIT = { timeout: 10_000 };
 const LIST_PATH = `/orgs/${MOCK_IDS.acme}/sandboxes`;
 const FIRST_SANDBOX = MOCK_IDS.runningSandbox;
+const MOUNT = {
+  organizationPath: "/orgs/studio",
+  organizationId: MOCK_IDS.acme,
+};
+const MOUNTED_LIST_PATH = `${MOUNT.organizationPath}/ownsand`;
+const MOUNTED_ORIGIN_PATH = `${MOUNTED_LIST_PATH}/sandboxes/${FIRST_SANDBOX}`;
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -127,6 +134,105 @@ test(
     ).closest("tr");
     expect(within(firstRow!).getByText("Paused")).toBeTruthy();
     expect(within(secondRow!).getByText("Running")).toBeTruthy();
+  },
+  TEST_SETUP_MS + 5 * WAIT.timeout,
+);
+
+test(
+  "a pending Pause completion renders in the destination product toast region after a product switch",
+  async () => {
+    const held = holdingTransport(["PauseSandbox"]);
+    renderConsole(MOUNTED_ORIGIN_PATH, {
+      transport: held.transport,
+      mount: MOUNT,
+    });
+    const pause = await screen.findByRole("button", { name: "Pause" }, WAIT);
+    await act(async () => {
+      fireEvent.click(pause);
+    });
+    await waitFor(() => expect(held.calls.PauseSandbox).toHaveLength(1), WAIT);
+
+    // A product switch unmounts OwnSand and mounts another product's toast
+    // region, which has no OwnSand router context.
+    cleanup();
+    window.history.pushState(null, "", `${MOUNT.organizationPath}/sandcrew`);
+    render(<ToastRegion aria-label="Notifications" />);
+    expect(document.querySelector(".dui-toast")).toBeNull();
+
+    await act(async () => {
+      held.calls.PauseSandbox![0]!.settle();
+    });
+    const notice = await waitFor(() => {
+      const element = document.querySelector<HTMLElement>(
+        '.dui-toast[data-type="success"]',
+      );
+      expect(element?.textContent).toContain("Sandbox paused.");
+      return element!;
+    }, WAIT);
+    expect(notice.textContent).toContain(shortIdText(FIRST_SANDBOX));
+    const originLink = within(notice).getByRole("link", {
+      name: `Sandbox ${shortIdText(FIRST_SANDBOX)}`,
+    });
+    expect(originLink.getAttribute("href")).toBe(MOUNTED_ORIGIN_PATH);
+  },
+  TEST_SETUP_MS + 5 * WAIT.timeout,
+);
+
+test(
+  "a visible late notification survives a product switch",
+  async () => {
+    const held = holdingTransport(["PauseSandbox"]);
+    renderConsole(MOUNTED_LIST_PATH, {
+      transport: held.transport,
+      mount: MOUNT,
+    });
+    await act(async () => {
+      fireEvent.click(
+        await screen.findByRole(
+          "link",
+          { name: shortIdText(FIRST_SANDBOX) },
+          WAIT,
+        ),
+      );
+    });
+    const pause = await screen.findByRole("button", { name: "Pause" }, WAIT);
+    await act(async () => {
+      fireEvent.click(pause);
+    });
+    await waitFor(() => expect(held.calls.PauseSandbox).toHaveLength(1), WAIT);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("link", { name: "Go to sandboxes" }));
+    });
+    await act(async () => {
+      held.calls.PauseSandbox![0]!.settle();
+    });
+    const notice = await waitFor(() => {
+      const element = document.querySelector<HTMLElement>(
+        '.dui-toast[data-type="success"]',
+      );
+      expect(element?.textContent).toContain("Sandbox paused.");
+      return element!;
+    }, WAIT);
+    const visibleLink = within(notice).getByRole("link", {
+      name: `Sandbox ${shortIdText(FIRST_SANDBOX)}`,
+    });
+    expect(visibleLink.getAttribute("href")).toBe(MOUNTED_ORIGIN_PATH);
+
+    cleanup();
+    window.history.pushState(null, "", `${MOUNT.organizationPath}/sandcrew`);
+    render(<ToastRegion aria-label="Notifications" />);
+    const switched = await waitFor(() => {
+      const element = document.querySelector<HTMLElement>(
+        '.dui-toast[data-type="success"]',
+      );
+      expect(element?.textContent).toContain("Sandbox paused.");
+      return element!;
+    }, WAIT);
+    const originLink = within(switched).getByRole("link", {
+      name: `Sandbox ${shortIdText(FIRST_SANDBOX)}`,
+    });
+    expect(originLink.getAttribute("href")).toBe(MOUNTED_ORIGIN_PATH);
   },
   TEST_SETUP_MS + 5 * WAIT.timeout,
 );
