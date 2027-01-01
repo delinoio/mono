@@ -65,6 +65,14 @@ function activeSessionsSection() {
     .closest("section")!;
 }
 
+function sessionsStatus() {
+  const status = document.querySelector<HTMLElement>(
+    'main p[role="status"][aria-live="polite"]',
+  );
+  if (!status) throw new Error("Missing sessions status region");
+  return status;
+}
+
 beforeEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();
@@ -119,9 +127,7 @@ describe("sessions refresh focus", () => {
     await settle(60);
 
     expect(document.activeElement).toBe(safariAction);
-    expect(
-      within(activeSessionsSection()).getByRole("status").textContent,
-    ).toBe("Active sessions updated.");
+    expect(sessionsStatus().textContent).toBe("Active sessions updated.");
   });
 
   test("moves focus to the list heading when the last device row disappears", async () => {
@@ -158,9 +164,7 @@ describe("sessions refresh focus", () => {
     });
     expect(document.activeElement).toBe(heading);
     expect(heading.tabIndex).toBe(-1);
-    expect(
-      within(activeSessionsSection()).getByRole("status").textContent,
-    ).toBe("Active sessions updated.");
+    expect(sessionsStatus().textContent).toBe("Active sessions updated.");
   });
 
   test("leaves focus on another control when a refresh removes a row", async () => {
