@@ -1290,13 +1290,67 @@ test("explains the required email verification and lets the user retry the invit
   expect(screen.queryByText(guidance)).toBeNull();
 });
 
+test("explains an unavailable invitation and stops offering acceptance", async () => {
+  const acceptInvitation = rs
+    .fn()
+    .mockRejectedValue(new ConnectError("invitation not found", Code.NotFound));
+  mount(`/invite/${invitationId}`, {
+    acceptOrganizationInvitation: acceptInvitation,
+  });
+
+  const accept = await screen.findByRole("button", { name: messages.accept });
+  expect(acceptInvitation).not.toHaveBeenCalled();
+
+  const guidance =
+    "This invitation is unavailable. It may have expired or already been used. Return to your organizations or ask for a new invitation.";
+  fireEvent.click(accept);
+  await waitFor(() =>
+    expect(
+      screen.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toContain(guidance),
+  );
+  expect(acceptInvitation).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("button", { name: messages.accept })).toBeNull();
+  expect(
+    screen
+      .getByRole("link", { name: messages.backToOrganizations })
+      .getAttribute("href"),
+  ).toBe("/");
+});
+
 test.each([
-  ["invitation not found", Code.NotFound],
-  ["account deletion is in progress", Code.FailedPrecondition],
-])("shows a general invitation error for %s", async (message, code) => {
+  ["internal failure", Code.Internal],
+  ["unavailable service", Code.Unavailable],
+])("keeps a %s invitation retryable", async (message, code) => {
+  using replace = rs
+    .spyOn(window.location, "replace")
+    .mockImplementation(() => {});
+  const acceptInvitation = rs
+    .fn()
+    .mockRejectedValueOnce(new ConnectError(message, code))
+    .mockResolvedValueOnce({ organization: team });
+  mount(`/invite/${invitationId}`, {
+    acceptOrganizationInvitation: acceptInvitation,
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: messages.accept }));
+  expect(
+    (await screen.findByText(messages.failed)).closest('[role="alert"]'),
+  ).toBeTruthy();
+  const retry = screen.getByRole("button", { name: messages.accept });
+  expect((retry as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.click(retry);
+  await waitFor(() => expect(replace).toHaveBeenCalledWith("/orgs/studio/"));
+  expect(acceptInvitation).toHaveBeenCalledTimes(2);
+});
+
+test("shows a general invitation error while account deletion is in progress", async () => {
   mount(`/invite/${invitationId}`, {
     acceptOrganizationInvitation: () => {
-      throw new ConnectError(message, code);
+      throw new ConnectError(
+        "account deletion is in progress",
+        Code.FailedPrecondition,
+      );
     },
   });
 
@@ -1304,6 +1358,7 @@ test.each([
   expect(
     (await screen.findByText(messages.failed)).closest('[role="alert"]'),
   ).toBeTruthy();
+  expect(screen.getByRole("button", { name: messages.accept })).toBeTruthy();
 });
 
 test("renders billing settings handoff linking to Delino Accounts", async () => {
