@@ -73,6 +73,7 @@
   "parallel": "Groupe parallèle",
   "children": "Sous-étapes",
   "attempt": "Tentative",
+  "suppliedResult": "Résultat fourni par le propriétaire",
   "device": "Appareil",
   "conversation": "Ouvrir la conversation",
   "result": "Résultat",

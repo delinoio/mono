@@ -73,6 +73,7 @@
   "parallel": "并行组",
   "children": "子步骤",
   "attempt": "尝试",
+  "suppliedResult": "所有者提供的结果",
   "device": "设备",
   "conversation": "打开对话",
   "result": "结果",
