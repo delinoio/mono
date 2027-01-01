@@ -37,7 +37,8 @@ function Pages({ lang, onSignOut, onReset }: Props) {
             language: failedLabel ?? lang,
           })}
           retryLabel={language.t("accounts.retry")}
-          onRetry={() => void host.retry()}
+          pendingAnnouncement={language.t("usage.loading")}
+          onRetry={host.retry}
         />
       )}
       <Workspace session={session} onReset={onReset} onSignOut={onSignOut} />

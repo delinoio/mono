@@ -17,7 +17,7 @@ import {
   strategyLabels,
   subscriptions,
 } from "./accounts";
-import { asArray } from "./format";
+import { asArray, decimalSeparator } from "./format";
 import { t } from "./i18n";
 import { execute, friendly, type Session, type Values } from "./operations";
 
@@ -30,6 +30,18 @@ interface FormProps {
 }
 
 const maxPoolMembers = 64;
+
+/**
+ * The decimal pattern of the fee field for the selected language. A period
+ * stays valid because the placeholder shows a decimal USD amount.
+ */
+function feePattern(separator: string): string {
+  const decimal =
+    separator === "."
+      ? "\\."
+      : `(?:${separator.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}|\\.)`;
+  return `[0-9]{1,9}(?:${decimal}[0-9]{1,6})?`;
+}
 
 function names(json: string | undefined): string[] {
   return json ? JSON.parse(json) : [];
@@ -99,6 +111,7 @@ export function ConnectAccountForm({
 
   const preset = services?.find((item) => item.ID === service);
   const tiers = preset?.Plans ?? [];
+  const feeSeparator = decimalSeparator();
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -131,7 +144,9 @@ export function ConnectAccountForm({
     };
     const plan: Values = {};
     if (value("Plan")) plan.Name = value("Plan");
-    if (value("FeeUSD")) plan.FeeUSD = value("FeeUSD");
+    const fee = value("FeeUSD");
+    if (fee)
+      plan.FeeUSD = feeSeparator === "." ? fee : fee.replace(feeSeparator, ".");
     // The gateway counts the cycles in UTC, so keep the selected calendar day.
     if (value("Renewal")) plan.CycleStart = `${value("Renewal")}T00:00:00Z`;
     if (Object.keys(plan).length) params.Plan = plan;
@@ -273,7 +288,7 @@ export function ConnectAccountForm({
                 <input
                   name="FeeUSD"
                   inputMode="decimal"
-                  pattern="[0-9]{1,9}(\.[0-9]{1,6})?"
+                  pattern={feePattern(feeSeparator)}
                   title={t("accounts.aDecimalAmountSuchAs")}
                   placeholder="13.99"
                   readOnly={pending}

@@ -141,6 +141,7 @@
   "signedInAs": "当前登录账号",
   "inviteConsent": "接受后，您的账户将成为该组织的成员。您随时可以在设置中退出团队组织。",
   "inviteVerifyPrimaryEmail": "请验证您的主邮箱地址，然后重新尝试接受邀请。",
+  "inviteUnavailable": "此邀请不可用。它可能已过期或已被使用。请返回您的组织列表或请求新的邀请。",
   "signInTitle": "登录 Delino Console",
   "signInSubtitle": "在一处访问您的组织以及 OwnSand、SandRun、SandCrew、SandFlow 和 Gateway Cloud。",
   "sessionEnded": "您的会话已结束。请重新登录以继续。",
