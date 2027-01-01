@@ -1066,6 +1066,7 @@
   "dialog.unavailable": "no disponible",
   "dialog.routeProvider": "Proveedor",
   "dialog.routePool": "Grupo",
+  "dialog.keyActionUnavailable": "El estado de esta clave cambió a {status}. {action} ya no está disponible.",
   "dialog.keyVersions": "Versiones de clave ({count})",
   "dialog.revokeVersion": "Revocar versión",
   "dialog.viewRawJson": "Ver JSON sin formato",

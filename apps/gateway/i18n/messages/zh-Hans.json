@@ -1066,6 +1066,7 @@
   "dialog.unavailable": "不可用",
   "dialog.routeProvider": "提供商",
   "dialog.routePool": "账号池",
+  "dialog.keyActionUnavailable": "此密钥的状态已变为 {status}。{action} 已不可用。",
   "dialog.keyVersions": "密钥版本（{count}）",
   "dialog.revokeVersion": "吊销版本",
   "dialog.viewRawJson": "查看原始 JSON",

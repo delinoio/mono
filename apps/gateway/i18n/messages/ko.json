@@ -1066,6 +1066,7 @@
   "dialog.unavailable": "없음",
   "dialog.routeProvider": "제공업체",
   "dialog.routePool": "풀",
+  "dialog.keyActionUnavailable": "이 키의 상태가 변경되었습니다: {status}. {action} 작업은 더 이상 사용할 수 없습니다.",
   "dialog.keyVersions": "키 버전({count})",
   "dialog.revokeVersion": "버전 폐기",
   "dialog.viewRawJson": "원본 JSON 보기",
