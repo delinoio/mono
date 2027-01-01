@@ -780,7 +780,14 @@ export function ModelsPage({
                             {t(kind)}
                           </Badge>
                         </div>
-                        <span className="caption">
+                        <span
+                          className="caption"
+                          role={
+                            entry?.kind === SyncStatusKind.LookupFailed
+                              ? "alert"
+                              : undefined
+                          }
+                        >
                           {entry?.kind === SyncStatusKind.LookupFailed
                             ? friendly(entry.error)
                             : entry?.kind === SyncStatusKind.Pending
