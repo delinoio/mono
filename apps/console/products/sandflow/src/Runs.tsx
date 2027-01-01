@@ -161,7 +161,42 @@ export function Runs({
   visible?: boolean;
 }) {
   const { t, plural, lang } = useI18n();
-  const compact = useCompactViewport();
+  const pickerControl = useRef<HTMLSelectElement>(null);
+  const historyControl = useRef<HTMLElement>(null);
+  const selectorFocus = useRef<"picker" | "history" | null>(null);
+  // The breakpoint replaces the history list and compact picker, so read the
+  // active control before React removes it and restore the equivalent control
+  // after the layout switch. Focus in any other control stays untouched.
+  const compact = useCompactViewport(() => {
+    const active = document.activeElement;
+    if (active === pickerControl.current) {
+      selectorFocus.current = "history";
+    } else if (
+      active instanceof HTMLButtonElement &&
+      active.hasAttribute("title") &&
+      active.parentElement === historyControl.current
+    ) {
+      selectorFocus.current = "picker";
+    } else {
+      selectorFocus.current = null;
+    }
+  });
+  const previousCompact = useRef(compact);
+  useLayoutEffect(() => {
+    if (previousCompact.current === compact) return;
+    previousCompact.current = compact;
+    const target = selectorFocus.current;
+    selectorFocus.current = null;
+    const control =
+      target === "picker"
+        ? pickerControl.current
+        : target === "history"
+          ? (historyControl.current?.querySelector<HTMLButtonElement>(
+              'button[aria-current="true"]',
+            ) ?? null)
+          : null;
+    control?.focus({ preventScroll: true });
+  }, [compact]);
   const { workflowId, eventName } = workflow;
   const [selected, select] = useState<string>();
   // A delayed start keeps a run that the owner selected after it began.
@@ -170,7 +205,6 @@ export function Runs({
     selectionVersion.current += 1;
     select(runId);
   };
-  const picker = useRef<HTMLSelectElement>(null);
   const pickerStatusId = useId();
   const [availableRuns, setAvailableRuns] = useState<number | null>(null);
   const moreStart = useRef<number | null>(null);
@@ -220,7 +254,7 @@ export function Runs({
     if (!list.hasNextPage) {
       const active = document.activeElement;
       if (!active || active === document.body || !active.isConnected)
-        focusIfAvailable(picker.current);
+        focusIfAvailable(pickerControl.current);
     }
   }, [compact, items.length, list.hasNextPage, list.isFetchingNextPage]);
   return (
@@ -237,7 +271,7 @@ export function Runs({
             <label className="grow">
               {t("runs")}
               <select
-                ref={picker}
+                ref={pickerControl}
                 aria-busy={loadingMore || undefined}
                 aria-describedby={pickerStatusId}
                 value={runId ?? ""}
@@ -284,7 +318,7 @@ export function Runs({
       <Problem error={list.error} />
       <div className={compact ? "history compact" : "history"}>
         {!compact && (
-          <aside className="choices">
+          <aside className="choices" ref={historyControl}>
             {items.map((item) => (
               <button
                 key={item.runId}

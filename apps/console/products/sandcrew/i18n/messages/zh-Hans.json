@@ -241,6 +241,7 @@
   "newSession.noSecrets": "您没有会话机密。",
   "newSession.addSecret": "在个人设置中添加机密",
   "newSession.start": "启动会话",
+  "newSession.starting": "正在启动会话…",
   "newSession.noProfile.title": "没有可用的运行器配置",
   "newSession.noProfile.manager": "请在组织设置中允许 SandCrew 会话使用某个运行器配置。",
   "newSession.noProfile.goToSettings": "前往组织设置",
