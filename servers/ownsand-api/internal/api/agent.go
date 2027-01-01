@@ -128,8 +128,20 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 	if err != nil {
 		return nil, h.enrollmentFailure(ctx, err)
 	}
+	var issuerRole ownsandv1.Role
 	if h.Fixture == nil {
-		if err := h.checkEnrollmentGrant(ctx, checked.identity); err != nil {
+		id := checked.identity
+		if id.member == "" {
+			return nil, h.enrollmentFailure(ctx, errEnrollmentInvalid())
+		}
+		issuerRole, err = readDirectoryMembershipRole(ctx, h.DB.Pool, id.org, id.creator, id.member, false)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, h.enrollmentFailure(ctx, errEnrollmentInvalid())
+		}
+		if err != nil {
+			return nil, h.enrollmentFailure(ctx, err)
+		}
+		if err := h.checkEnrollmentGrant(ctx, id); err != nil {
 			return nil, h.enrollmentFailure(ctx, err)
 		}
 	}
@@ -153,14 +165,16 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 		}
 		orgID, member := locked.identity.org, locked.identity.member
 		if h.Fixture == nil {
-			role, err := lockDirectoryMembership(ctx, tx, orgID, locked.identity.creator, member)
+			role, err := readDirectoryMembershipRole(ctx, tx, orgID, locked.identity.creator, member, true)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errEnrollmentInvalid()
 			}
 			if err != nil {
 				return err
 			}
-			if !authz.RoleAllowed(role, authz.ActionManageDevices) {
+			// Accounts can already grant device management to a member whose
+			// local role is stale. Reject a loss of permission during enrollment.
+			if authz.RoleAllowed(issuerRole, authz.ActionManageDevices) && !authz.RoleAllowed(role, authz.ActionManageDevices) {
 				return errEnrollmentInvalid()
 			}
 		}
@@ -280,9 +294,6 @@ func (h AgentHandler) readEnrollmentToken(ctx context.Context, q db.Querier, has
 }
 
 func (h AgentHandler) checkEnrollmentGrant(ctx context.Context, token enrollmentTokenIdentity) error {
-	if token.member == "" {
-		return errEnrollmentInvalid()
-	}
 	if h.Directory == nil {
 		return errUnavailable("organization directory unavailable")
 	}

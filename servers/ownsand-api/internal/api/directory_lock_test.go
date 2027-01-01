@@ -23,13 +23,17 @@ import (
 
 type blockingGrantDirectory struct {
 	*testDirectory
-	blockAfter atomic.Int32
-	entered    chan struct{}
-	release    chan struct{}
+	ownerTransferred atomic.Bool
+	blockAfter       atomic.Int32
+	entered          chan struct{}
+	release          chan struct{}
 }
 
 func (d *blockingGrantDirectory) Check(ctx context.Context, user, org string) (productaccess.Grant, error) {
 	grant, err := d.testDirectory.Check(ctx, user, org)
+	if err == nil && d.ownerTransferred.Load() {
+		grant.Owner = user == "bob"
+	}
 	if waitErr := d.wait(ctx); waitErr != nil {
 		return productaccess.Grant{}, waitErr
 	}
@@ -324,21 +328,41 @@ func TestSharedDirectoryCredentialWaitDuringMembershipRemoval(t *testing.T) {
 	}
 }
 
-func TestSharedDirectoryKeyIssuerRoleChangesDuringGrantCheck(t *testing.T) {
+func TestSharedDirectoryIssuerRoleChangesDuringGrantCheck(t *testing.T) {
 	t.Parallel()
-	env, d := directoryLockEnv(t)
-	get := func(ctx context.Context) error {
-		_, err := env.User("alice").APIKey.CreateApiKey(ctx, connect.NewRequest(&pb.CreateApiKeyRequest{OrganizationId: d.org, Name: "key"}))
-		return err
-	}
-	checkDirectoryWait(t, env, d, 2, get, func(ctx context.Context) {
-		if _, err := env.DB.Pool.Exec(ctx, "UPDATE memberships SET role=$2 WHERE membership_id=$1", d.owner, pb.Role_ROLE_MEMBER); err != nil {
-			t.Fatal(err)
-		}
-	}, connect.CodePermissionDenied)
-	var count int
-	if err := env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM api_keys").Scan(&count); err != nil || count != 0 {
-		t.Fatalf("key created after issuer demotion: count=%d, err=%v", count, err)
+	for _, kind := range []string{"key", "token"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			env, d := directoryLockEnv(t)
+			owner := env.User("alice")
+			var issue func(context.Context) error
+			var countSQL string
+			switch kind {
+			case "key":
+				countSQL = "SELECT count(*) FROM api_keys"
+				issue = func(ctx context.Context) error {
+					_, err := owner.APIKey.CreateApiKey(ctx, connect.NewRequest(&pb.CreateApiKeyRequest{OrganizationId: d.org, Name: "key"}))
+					return err
+				}
+			case "token":
+				countSQL = "SELECT count(*) FROM enrollment_tokens"
+				issue = func(ctx context.Context) error {
+					_, err := owner.Device.CreateEnrollmentToken(ctx, connect.NewRequest(&pb.CreateEnrollmentTokenRequest{
+						OrganizationId: d.org, Ttl: durationpb.New(time.Hour),
+					}))
+					return err
+				}
+			}
+			checkDirectoryWait(t, env, d, 2, issue, func(ctx context.Context) {
+				if _, err := env.DB.Pool.Exec(ctx, "UPDATE memberships SET role=$2 WHERE membership_id=$1", d.owner, pb.Role_ROLE_MEMBER); err != nil {
+					t.Fatal(err)
+				}
+			}, connect.CodePermissionDenied)
+			var count int
+			if err := env.DB.Pool.QueryRow(t.Context(), countSQL).Scan(&count); err != nil || count != 0 {
+				t.Fatalf("%s created after issuer demotion: count=%d, err=%v", kind, count, err)
+			}
+		})
 	}
 }
 
@@ -438,5 +462,38 @@ func TestSharedDirectoryEnrollmentRechecksAccess(t *testing.T) {
 				t.Fatalf("rejected enrollment changed state: devices=%d token used=%t err=%v", devices, tokenUsed, err)
 			}
 		})
+	}
+}
+
+func TestSharedDirectoryEnrollmentWithStaleIssuerRole(t *testing.T) {
+	t.Parallel()
+	env, d := directoryLockEnv(t)
+	ctx := t.Context()
+	token, err := env.User("alice").Device.CreateEnrollmentToken(ctx, connect.NewRequest(&pb.CreateEnrollmentTokenRequest{
+		OrganizationId: d.org, Ttl: durationpb.New(time.Hour),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Bob projects the transfer. Alice still has a live product admin grant.
+	d.ownerTransferred.Store(true)
+	if _, err := env.User("bob").Organization.GetOrganization(ctx, connect.NewRequest(&pb.GetOrganizationRequest{OrganizationId: d.org})); err != nil {
+		t.Fatal(err)
+	}
+	var role pb.Role
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT role FROM memberships WHERE membership_id=$1", d.owner).Scan(&role); err != nil || role != pb.Role_ROLE_MEMBER {
+		t.Fatalf("expected stale member role: got %v, err=%v", role, err)
+	}
+
+	res, err := env.Clients("").Agent.Enroll(ctx, connect.NewRequest(&pb.EnrollRequest{
+		EnrollmentToken: token.Msg.GetEnrollmentToken(), PublicKey: make([]byte, ed25519.PublicKeySize),
+		Name: "host", HostOs: pb.HostOs_HOST_OS_LINUX, Arch: pb.Arch_ARCH_AMD64, AgentVersion: "1.0.0",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Msg.GetDeviceId() == "" || res.Msg.GetOrganizationId() != d.org {
+		t.Fatalf("unexpected enrollment response: %v", res.Msg)
 	}
 }

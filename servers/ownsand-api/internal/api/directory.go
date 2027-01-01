@@ -204,7 +204,7 @@ func (s *Service) lockIssuer(ctx context.Context, tx pgx.Tx, org, user string, a
 	if s.Fixture != nil {
 		return nil
 	}
-	role, err := lockDirectoryMembership(ctx, tx, org, user, sharedGrant(ctx).MembershipID)
+	role, err := readDirectoryMembershipRole(ctx, tx, org, user, sharedGrant(ctx).MembershipID, true)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNotFound("organization")
 	}
@@ -220,9 +220,13 @@ func (s *Service) lockIssuer(ctx context.Context, tx pgx.Tx, org, user string, a
 	return nil
 }
 
-func lockDirectoryMembership(ctx context.Context, tx pgx.Tx, org, user, member string) (pb.Role, error) {
+func readDirectoryMembershipRole(ctx context.Context, q db.Querier, org, user, member string, lock bool) (pb.Role, error) {
+	query := `SELECT role FROM memberships WHERE organization_id=$1 AND user_id=$2 AND membership_id=$3`
+	if lock {
+		query += " FOR SHARE"
+	}
 	var role pb.Role
-	err := tx.QueryRow(ctx, `SELECT role FROM memberships WHERE organization_id=$1 AND user_id=$2 AND membership_id=$3 FOR SHARE`, org, user, member).Scan(&role)
+	err := q.QueryRow(ctx, query, org, user, member).Scan(&role)
 	return role, err
 }
 
