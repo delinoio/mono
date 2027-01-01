@@ -62,6 +62,7 @@ var wantClasses = map[string]map[string]RPCClass{
 	},
 	"RelayAgentService": {"Connect": RPCClassNotBilled},
 	"GuestService":      {"CheckReady": RPCClassNotBilled, "SetClock": RPCClassNotBilled, "Serve": RPCClassNotBilled},
+	"GuestDiskService":  {"FreezeRootFilesystem": RPCClassNotBilled, "ThawRootFilesystem": RPCClassNotBilled},
 	"BillingService": {
 		"GetBillingStatus": RPCClassNotBilled, "GetBillingUsage": RPCClassNotBilled, "ListLinkableBillingAccounts": RPCClassNotBilled,
 		"LinkBillingAccount": RPCClassNotBilled, "UnlinkBillingAccount": RPCClassNotBilled,

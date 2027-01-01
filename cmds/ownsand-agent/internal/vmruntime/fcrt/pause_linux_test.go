@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -21,6 +22,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/guestdisk"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -43,6 +45,10 @@ type recorder struct {
 	// syncGate, when set, holds the result of every guest `sync` exec until
 	// the test releases it.
 	syncGate *syncGate
+	freeze   func(context.Context) error
+	thaw     func() error
+	// diskUnavailable models an image that has no listener on the freeze port.
+	diskUnavailable bool
 }
 
 // syncGate holds the result of the guest flush so a test can observe the
@@ -94,14 +100,14 @@ const heldObservation = 100 * time.Millisecond
 // assertQuietWhileHeld fails the test when the operation returns, or when
 // the fake API or guest records anything beyond the held `sync` exec, while
 // the gate still holds the flush result.
-func assertQuietWhileHeld(t *testing.T, rec *recorder, done <-chan error) {
+func assertQuietWhileHeld(t *testing.T, rec *recorder, done <-chan error, flushEvent string) {
 	t.Helper()
 	select {
 	case err := <-done:
 		t.Fatalf("the operation returned %v while the guest flush result was held", err)
 	case <-time.After(heldObservation):
 	}
-	if got, want := rec.list(), []string{"exec sync"}; !slices.Equal(got, want) {
+	if got, want := rec.list(), []string{flushEvent}; !slices.Equal(got, want) {
 		t.Fatalf("events while the guest flush result was held: %q, want %q", got, want)
 	}
 }
@@ -150,6 +156,30 @@ type fakeGuest struct {
 	rec *recorder
 }
 
+type fakeGuestDisk struct {
+	rec *recorder
+}
+
+func (g *fakeGuestDisk) FreezeRootFilesystem(ctx context.Context, _ *connect.Request[ownsandv1.FreezeRootFilesystemRequest]) (*connect.Response[ownsandv1.FreezeRootFilesystemResponse], error) {
+	g.rec.add("freeze disk")
+	if g.rec.freeze != nil {
+		if err := g.rec.freeze(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return connect.NewResponse(&ownsandv1.FreezeRootFilesystemResponse{}), nil
+}
+
+func (g *fakeGuestDisk) ThawRootFilesystem(context.Context, *connect.Request[ownsandv1.ThawRootFilesystemRequest]) (*connect.Response[ownsandv1.ThawRootFilesystemResponse], error) {
+	g.rec.add("thaw disk")
+	if g.rec.thaw != nil {
+		if err := g.rec.thaw(); err != nil {
+			return nil, err
+		}
+	}
+	return connect.NewResponse(&ownsandv1.ThawRootFilesystemResponse{}), nil
+}
+
 func (g *fakeGuest) Serve(ctx context.Context, s *connect.BidiStream[ownsandv1.ServeRequest, ownsandv1.ServeResponse]) error {
 	for {
 		req, err := s.Receive()
@@ -191,7 +221,8 @@ const fixtureHandshakeTimeout = 5 * time.Second
 // Close.
 type vsockListener struct {
 	net.Listener
-	timeout time.Duration
+	timeout          time.Duration
+	refuseDiskSocket bool
 
 	mu      sync.Mutex
 	closed  bool
@@ -252,6 +283,7 @@ func (l *vsockListener) handshake(c net.Conn) error {
 	}
 	// Read the CONNECT line byte by byte so no stream byte is lost.
 	var b [1]byte
+	var line []byte
 	for {
 		if _, err := c.Read(b[:]); err != nil {
 			return err
@@ -259,6 +291,10 @@ func (l *vsockListener) handshake(c net.Conn) error {
 		if b[0] == '\n' {
 			break
 		}
+		line = append(line, b[0])
+	}
+	if l.refuseDiskSocket && string(line) == fmt.Sprintf("CONNECT %d", guestdisk.Port) {
+		return errors.New("fixture disk listener is unavailable")
 	}
 	if _, err := c.Write([]byte("OK 1\n")); err != nil {
 		return err
@@ -298,10 +334,13 @@ func startFakeVM(t *testing.T, r *Runtime, id string, rec *recorder) *vm {
 	}
 	mux := http.NewServeMux()
 	mux.Handle(ownsandv1connect.NewGuestServiceHandler(&fakeGuest{rec: rec}))
+	mux.Handle(ownsandv1connect.NewGuestDiskServiceHandler(&fakeGuestDisk{rec: rec}))
 	var protocols http.Protocols
+	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
 	guest := &http.Server{Handler: mux, Protocols: &protocols}
 	vl := newVsockListener(gl)
+	vl.refuseDiskSocket = rec.diskUnavailable
 	go guest.Serve(vl)
 	t.Cleanup(func() {
 		guest.Close()
@@ -344,11 +383,26 @@ func startFakeVM(t *testing.T, r *Runtime, id string, rec *recorder) *vm {
 	return v
 }
 
-// Pause flushes the guest page cache before it freezes the vCPUs, so a
-// disk-only snapshot of the paused sandbox holds the writes completed
-// before the pause; Snapshot of the paused VM does not resume it. The fake
-// guest holds the flush result, so Firecracker must not see the pause before
-// the flush completes.
+func TestOutboundSnapshotRejectsUnconfirmedPause(t *testing.T) {
+	t.Parallel()
+	r := newFlushCheckedRuntime(t)
+	v := startFakeVM(t, r, "unconfirmed-pause", &recorder{})
+	v.network = ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND
+	v.paused = true
+	if err := os.WriteFile(filepath.Join(v.dir, diskFile), []byte("stale disk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "snapshot")
+	if _, err := r.Snapshot(t.Context(), v, dir); !errors.Is(err, vmruntime.ErrSnapshotBoundary) {
+		t.Fatalf("disk-only snapshot without a confirmed pause boundary: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, snapDisk)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("disk artifact exists after rejecting the pause: %v", err)
+	}
+}
+
+// The pause of a memory-backed guest keeps the existing best-effort sync.
+// Firecracker must not see the pause before that sync returns.
 func TestPauseFlushesGuestBeforeFreezing(t *testing.T) {
 	t.Parallel()
 	r := newFlushCheckedRuntime(t)
@@ -360,7 +414,7 @@ func TestPauseFlushesGuestBeforeFreezing(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- r.Pause(ctx, v) }()
 	gate.awaitReceived(t)
-	assertQuietWhileHeld(t, rec, done)
+	assertQuietWhileHeld(t, rec, done, "exec sync")
 	gate.open()
 	if err := awaitDone(t, done); err != nil {
 		t.Fatal(err)
@@ -369,37 +423,20 @@ func TestPauseFlushesGuestBeforeFreezing(t *testing.T) {
 	if got := rec.list(); !slices.Equal(got, want) {
 		t.Fatalf("pause events %q, want %q", got, want)
 	}
-
-	// A disk-only (OUTBOUND) snapshot of the paused VM copies the disk
-	// without another flush, pause or resume.
-	v.network = ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND
-	if err := os.WriteFile(filepath.Join(v.dir, diskFile), []byte("disk"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	snap := filepath.Join(t.TempDir(), "snap")
-	if _, err := r.Snapshot(ctx, v, snap); err != nil {
-		t.Fatal(err)
-	}
-	if got := rec.list(); !slices.Equal(got, want) {
-		t.Fatalf("snapshot of a paused VM changed its state: %q, want %q", got, want)
-	}
-	if b, err := os.ReadFile(filepath.Join(snap, snapDisk)); err != nil || string(b) != "disk" {
-		t.Fatalf("snapshot disk %q %v", b, err)
-	}
 }
 
-// A snapshot of a running VM flushes, pauses, copies and resumes it. The
-// fake guest holds the flush result, so Firecracker must not see the pause
-// before the flush completes. The fake API also observes the destination disk
+// A disk-only snapshot freezes the root file system, pauses, copies, resumes
+// and thaws it. Firecracker must wait for the freeze reply before pausing.
+// The fake API also observes the destination disk
 // when it handles the pause and the resume: the copy must not exist before
 // the pause is acknowledged and must be complete before the resume is
 // acknowledged, so a copy that moves after the resume fails this test.
-func TestSnapshotOfRunningVMFlushesOnce(t *testing.T) {
+func TestSnapshotOfRunningVMFreezesOnce(t *testing.T) {
 	t.Parallel()
 	r := newFlushCheckedRuntime(t)
 	gate := newSyncGate()
 	defer gate.open()
-	rec := &recorder{syncGate: gate}
+	rec := &recorder{freeze: func(ctx context.Context) error { gate.hold(ctx); return nil }}
 	const fixtureDisk = "disk"
 	snap := filepath.Join(t.TempDir(), "snap")
 	dst := filepath.Join(snap, snapDisk)
@@ -431,12 +468,12 @@ func TestSnapshotOfRunningVMFlushesOnce(t *testing.T) {
 		done <- err
 	}()
 	gate.awaitReceived(t)
-	assertQuietWhileHeld(t, rec, done)
+	assertQuietWhileHeld(t, rec, done, "freeze disk")
 	gate.open()
 	if err := awaitDone(t, done); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"exec sync", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`}
+	want := []string{"freeze disk", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`, "thaw disk"}
 	if got := rec.list(); !slices.Equal(got, want) {
 		t.Fatalf("snapshot events %q, want %q", got, want)
 	}
@@ -871,7 +908,7 @@ func TestSnapshotRecoversFromLostPauseReply(t *testing.T) {
 			if paused.Load() != (tc.apiState == vmStatePaused) {
 				t.Errorf("API paused = %v, want state %s", paused.Load(), tc.apiState)
 			}
-			if logged := log.count(slog.LevelError, "recovery after lost snapshot pause reply failed") > 0; logged != tc.wantFailureLog {
+			if logged := log.count(slog.LevelError, "recovery after a failed pause did not confirm a resume") > 0; logged != tc.wantFailureLog {
 				t.Errorf("recovery failure logged = %v, want %v", logged, tc.wantFailureLog)
 			}
 			if tc.wantPaused || tc.wantUncertain {
@@ -1013,6 +1050,9 @@ func TestSnapshotReconcilesLostResumeReply(t *testing.T) {
 					t.Fatal(err)
 				}
 				want := []string{"exec sync", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`}
+				if !tc.memory {
+					want = []string{"freeze disk", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`, "thaw disk"}
+				}
 				if got := rec.list()[before:]; !slices.Equal(got, want) {
 					t.Errorf("follow-up capture = %q, want %q", got, want)
 				}

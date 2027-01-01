@@ -95,6 +95,11 @@ func runInit(args []string) int {
 	if pnp, err := os.ReadFile("/proc/net/pnp"); err == nil {
 		writeResolvConf(pnp, os.WriteFile, os.Stderr)
 	}
+	if cmdline, err := os.ReadFile("/proc/cmdline"); err == nil {
+		if err := startGuestDiskServer(string(cmdline)); err != nil {
+			slog.Error("guest disk control listener failed", "error", err)
+		}
+	}
 	if os.Getenv("PATH") == "" {
 		os.Setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
 	}

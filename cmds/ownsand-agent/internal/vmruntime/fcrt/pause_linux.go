@@ -57,12 +57,18 @@ func (v *vm) transitionState(ctx context.Context, requested, target vmAPIState) 
 	return err
 }
 
-// Pause flushes the guest page cache and then stops the vCPUs and keeps the
-// memory. The flush makes a later disk copy of the paused VM (Snapshot of
-// an already paused sandbox) hold every write completed before the pause.
+// Pause stops the vCPUs and keeps guest memory. OUTBOUND guests establish a
+// disk boundary before pausing so they can also be captured without memory.
 func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	v, err := r.lookup(m.SandboxID())
 	if err != nil {
+		return err
+	}
+	if v.network == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
+		info, err := r.pauseWithDiskBoundary(ctx, v, false)
+		if info.SourceStateUncertain || info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+			return errors.Join(err, vmruntime.ErrStateUncertain)
+		}
 		return err
 	}
 	r.syncBeforePause(ctx, v)
@@ -75,19 +81,79 @@ func (r *Runtime) syncBeforePause(ctx context.Context, v *vm) {
 	}
 }
 
-// Resume continues the vCPUs.
+// Resume continues the vCPUs and releases any guest disk freeze.
 func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	v, err := r.lookup(m.SandboxID())
 	if err != nil {
 		return err
 	}
-	return v.transitionState(ctx, vmStateResumed, vmStateRunning)
+	return v.resume(ctx)
 }
 
-// recoverSnapshotPause reconciles a pause for which Firecracker did not
-// return an acknowledgement. Each request gets only part of the recovery
+func (v *vm) resume(ctx context.Context) error {
+	if err := v.transitionState(ctx, vmStateResumed, vmStateRunning); err != nil {
+		return err
+	}
+	return v.thawDisk(ctx)
+}
+
+// pauseWithDiskBoundary uses the same guest freeze for an explicit pause and
+// a temporary snapshot pause. Only a confirmed freeze can authorize capture.
+func (r *Runtime) pauseWithDiskBoundary(ctx context.Context, v *vm, temporary bool) (vmruntime.SnapshotInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return vmruntime.SnapshotInfo{}, err
+	}
+	alreadyHeld := v.diskFreeze.held
+	if err := v.freezeDisk(ctx); err != nil {
+		if !temporary && ctx.Err() == nil && errors.Is(err, errDiskControlUnreachable) {
+			// Older guest images have no disk control listener. Keep
+			// explicit pause available, but leave the disk boundary unset.
+			r.logger.Warn("guest disk freeze unavailable for pause", "sandbox_id", v.id, "error", err)
+			r.syncBeforePause(ctx, v)
+			return vmruntime.SnapshotInfo{}, v.transitionState(ctx, vmStatePaused, vmStatePaused)
+		}
+		if temporary {
+			err = errors.Join(vmruntime.ErrSnapshotBoundary, err)
+		}
+		return v.rollbackDiskFreeze(ctx, err)
+	}
+	err := ctx.Err()
+	if err == nil {
+		// Once the pause starts, finish it within the API client timeout.
+		// Cancellation cannot hide a successful pause that needs rollback.
+		if temporary {
+			err = v.setState(context.WithoutCancel(ctx), vmStatePaused)
+		} else {
+			err = v.transitionState(context.WithoutCancel(ctx), vmStatePaused, vmStatePaused)
+		}
+	}
+	pauseApplied := err == nil
+	if pauseApplied {
+		err = ctx.Err()
+	}
+	if pauseApplied && (temporary || err == nil) {
+		return vmruntime.SnapshotInfo{}, nil
+	}
+	if _, ambiguous := errors.AsType[*url.Error](err); ambiguous || alreadyHeld || pauseApplied {
+		info := r.recoverFailedPause(ctx, v)
+		if info.SourceStateUncertain || info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+			return info, err
+		}
+	}
+	return v.rollbackDiskFreeze(ctx, err)
+}
+
+func (v *vm) rollbackDiskFreeze(ctx context.Context, err error) (vmruntime.SnapshotInfo, error) {
+	if thawErr := v.thawDisk(ctx); thawErr != nil {
+		return vmruntime.SnapshotInfo{SourceStateUncertain: true}, errors.Join(err, thawErr)
+	}
+	return vmruntime.SnapshotInfo{}, err
+}
+
+// recoverFailedPause reconciles an unacknowledged or canceled pause.
+// Each request gets only part of the recovery
 // budget so a stalled read leaves time to resume and verify the result.
-func (r *Runtime) recoverSnapshotPause(ctx context.Context, v *vm) vmruntime.SnapshotInfo {
+func (r *Runtime) recoverFailedPause(ctx context.Context, v *vm) vmruntime.SnapshotInfo {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotPauseRecoveryTimeout)
 	defer cancel()
 	readState := func() (vmAPIState, error) {
@@ -101,6 +167,7 @@ func (r *Runtime) recoverSnapshotPause(ctx context.Context, v *vm) vmruntime.Sna
 	}
 	state, initialErr := readState()
 	if state == vmStateRunning || v.hasExited() {
+		v.setPaused(false)
 		return vmruntime.SnapshotInfo{}
 	}
 
@@ -112,9 +179,10 @@ func (r *Runtime) recoverSnapshotPause(ctx context.Context, v *vm) vmruntime.Sna
 	}
 	state, stateErr := readState()
 	if state == vmStateRunning || v.hasExited() {
+		v.setPaused(false)
 		return vmruntime.SnapshotInfo{}
 	}
-	r.logger.Error("recovery after lost snapshot pause reply failed", "sandbox_id", v.id,
+	r.logger.Error("recovery after a failed pause did not confirm a resume", "sandbox_id", v.id,
 		"initial_state_error", initialErr, "resume_error", resumeErr, "state", state, "state_error", stateErr)
 	if state == vmStatePaused {
 		v.setPaused(true)
@@ -132,31 +200,36 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (inf
 	if err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return vmruntime.SnapshotInfo{}, err
-	}
+	diskBoundary := v.network == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND
 	v.mu.Lock()
 	wasPaused := v.paused
 	v.mu.Unlock()
-	// An already paused VM was flushed before it paused.
+	if wasPaused && diskBoundary && !v.diskFreeze.held {
+		return vmruntime.SnapshotInfo{}, vmruntime.ErrSnapshotBoundary
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return vmruntime.SnapshotInfo{}, err
+	}
 	if !wasPaused {
-		r.syncBeforePause(ctx, v)
-		if err := ctx.Err(); err != nil {
-			return vmruntime.SnapshotInfo{}, err
-		}
-		// Firecracker can pause the VM before it replies. Let the request
-		// finish within the API client timeout so cancellation cannot hide
-		// a successful pause that we need to undo.
-		if err := v.setState(context.WithoutCancel(ctx), vmStatePaused); err != nil {
-			// Client.Do returns a URL error when the request fails to get
-			// an HTTP response. Firecracker may already have paused the VM.
-			if _, uncertain := errors.AsType[*url.Error](err); uncertain {
-				return r.recoverSnapshotPause(ctx, v), err
+		if diskBoundary {
+			if info, err := r.pauseWithDiskBoundary(ctx, v, true); err != nil {
+				return info, err
 			}
-			return vmruntime.SnapshotInfo{}, err
+		} else {
+			r.syncBeforePause(ctx, v)
+			if err := ctx.Err(); err != nil {
+				return vmruntime.SnapshotInfo{}, err
+			}
+			// Let an in-flight pause finish so cancellation cannot hide it.
+			if err := v.setState(context.WithoutCancel(ctx), vmStatePaused); err != nil {
+				if _, uncertain := errors.AsType[*url.Error](err); uncertain {
+					return r.recoverFailedPause(ctx, v), err
+				}
+				return vmruntime.SnapshotInfo{}, err
+			}
 		}
 		defer func() {
-			rerr := v.transitionState(context.WithoutCancel(ctx), vmStateResumed, vmStateRunning)
+			rerr := v.resume(context.WithoutCancel(ctx))
 			if rerr == nil {
 				return
 			}
@@ -166,7 +239,11 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (inf
 			// The exit watcher records terminal state for an exited source.
 			info = vmruntime.SnapshotInfo{}
 			if !v.hasExited() {
-				info.SourceState = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+				v.mu.Lock()
+				if v.paused {
+					info.SourceState = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+				}
+				v.mu.Unlock()
 				info.SourceStateUncertain = errors.Is(rerr, vmruntime.ErrStateUncertain)
 			}
 			if err == nil {
