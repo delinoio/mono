@@ -9,6 +9,7 @@ import {
   cleanup,
   fireEvent,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
@@ -99,7 +100,9 @@ function managementList(transport: Transport, queryClient: QueryClient) {
 }
 
 function createButton(dialog: HTMLElement) {
-  return within(dialog).getByRole("button", { name: "Create template" });
+  return within(dialog).getByRole<HTMLButtonElement>("button", {
+    name: "Create template",
+  });
 }
 
 function testQueryClient() {
@@ -186,6 +189,45 @@ describe("template creation submit guard", () => {
         snapshotId: selectedId,
         name: "Base image",
       });
+    },
+    TEST_SETUP_MS + 10_000,
+  );
+
+  test(
+    "the template name field is disabled while the creation request is pending",
+    async () => {
+      const held = holdingTransport(["CreateTemplate"]);
+      onFixtureTeardown(held.releaseAll);
+      const queryClient = testQueryClient();
+      const dialog = await openTemplateDialog(held.transport, queryClient);
+      const name = within(dialog).getByRole("textbox", {
+        name: "Template name",
+      }) as HTMLInputElement;
+
+      await act(async () => {
+        fireEvent.click(createButton(dialog));
+      });
+      await waitFor(() => expect(held.calls.CreateTemplate).toHaveLength(1));
+      expect(held.calls.CreateTemplate![0]!.input).toMatchObject({
+        name: "Base image",
+      });
+      expect(name.disabled).toBe(true);
+      expect(createButton(dialog).disabled).toBe(true);
+
+      // An edit made while the request runs does not change the submitted name.
+      await act(async () => {
+        fireEvent.input(name, { target: { value: "New draft" } });
+      });
+      expect(name.value).toBe("  Base image  ");
+
+      await act(async () => {
+        held.calls.CreateTemplate![0]!.settle();
+      });
+      await settle(100);
+      expect(held.calls.CreateTemplate).toHaveLength(1);
+      expect(
+        screen.queryByRole("dialog", { name: "Make a template" }),
+      ).toBeNull();
     },
     TEST_SETUP_MS + 10_000,
   );
