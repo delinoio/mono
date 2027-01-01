@@ -341,15 +341,19 @@ function classifySessionDevice(userAgent?: string): {
         : SessionOperatingSystem.Android;
     return { device: { browser, os }, kind: SessionDeviceKind.Mobile };
   }
+  // Desktop Chromium forks carry the Chrome and Safari tokens they derive
+  // from, so check their own identifiers first.
   const browser = ua.includes("edg/")
     ? SessionBrowser.Edge
-    : ua.includes("firefox")
-      ? SessionBrowser.Firefox
-      : ua.includes("chrome")
-        ? SessionBrowser.Chrome
-        : ua.includes("safari")
-          ? SessionBrowser.Safari
-          : SessionBrowser.WebBrowser;
+    : /\b(?:opr|opera)\//.test(ua)
+      ? SessionBrowser.Opera
+      : ua.includes("firefox")
+        ? SessionBrowser.Firefox
+        : ua.includes("chrome")
+          ? SessionBrowser.Chrome
+          : ua.includes("safari")
+            ? SessionBrowser.Safari
+            : SessionBrowser.WebBrowser;
   const os = ua.includes("mac os")
     ? SessionOperatingSystem.MacOS
     : ua.includes("windows")
