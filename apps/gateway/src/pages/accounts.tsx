@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type Account,
   AccountStatus,
@@ -396,7 +396,17 @@ export function AccountsPage({
   // must not open the pool of a workspace that the person has left, or replace
   // a form that opened in the meantime.
   const pendingEdit = useRef<AbortController>(undefined);
+  const editAlert = useRef<HTMLParagraphElement>(null);
   useEffect(() => () => pendingEdit.current?.abort(), []);
+  // The accounts can push the notice far above the activated Edit pool button.
+  // Focus and reveal it so the person sees why no editor opened.
+  useLayoutEffect(() => {
+    if (!editError) return;
+    const target = editAlert.current;
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView?.({ block: "nearest" });
+  }, [editError]);
   function show(view: DialogView) {
     pendingEdit.current?.abort();
     open(view);
@@ -596,7 +606,7 @@ export function AccountsPage({
       </div>
 
       {editError && (
-        <p className="notice" role="alert">
+        <p ref={editAlert} className="notice" role="alert" tabIndex={-1}>
           {editError.message}
         </p>
       )}
