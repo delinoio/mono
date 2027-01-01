@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -462,38 +463,81 @@ func TestRestoreFromMemoryStateRejectsWithoutAVM(t *testing.T) { //nolint:parall
 }
 
 func TestRestoreWithSharingViolation(t *testing.T) { //nolint:paralleltest // Replaces openSystemFunc.
-	for _, lockRecord := range []bool{true, false} {
-		f := newMemoryPauseFixture(t)
-		f.paused()
-		saved, _, err := readSavedState(f.stateDir)
-		if err != nil {
-			t.Fatal(err)
+	for _, tc := range []struct {
+		name string
+		// A nonempty file selects the marker. Otherwise use the .vmrs file.
+		file  string
+		share uint32
+		steps []string
+	}{
+		{name: "record read blocked", file: savedStateRecordFile},
+		{name: "memory read blocked"},
+		{
+			name: "record delete blocked", file: savedStateRecordFile,
+			share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE,
+			steps: []string{"grant vhd", "grant vmrs", "create", "terminate"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMemoryPauseFixture(t)
+			f.paused()
+			saved, _, err := readSavedState(f.stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := tc.file
+			if name == "" {
+				name = saved.StateFile
+			}
+			path, err := windows.UTF16PtrFromString(store.Win32StatePath(filepath.Join(f.stateDir, name)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			lock, err := windows.CreateFile(path, windows.GENERIC_READ, tc.share, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, restoreErr := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, f.ops)
+			if err := windows.CloseHandle(lock); err != nil {
+				t.Fatal(err)
+			}
+			if v != nil || !errors.Is(restoreErr, vmruntime.ErrUnreadableSavedState) || !errors.Is(restoreErr, windows.ERROR_SHARING_VIOLATION) {
+				t.Fatalf("restore with %s locked = %v, %v", name, v, restoreErr)
+			}
+			f.requireSteps(tc.steps...)
+			f.requireTracked(false)
+			f.requireComplete(true)
+			if _, err := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, f.ops); err != nil {
+				t.Fatalf("restore after closing the lock on %s: %v", name, err)
+			}
+		})
+	}
+}
+
+func TestRestoreWithSharingViolationReportedByHCS(t *testing.T) { //nolint:paralleltest // Replaces openSystemFunc.
+	for _, start := range []bool{false, true} {
+		name := "create"
+		if start {
+			name = "start"
 		}
-		name := saved.StateFile
-		if lockRecord {
-			name = savedStateRecordFile
-		}
-		path, err := windows.UTF16PtrFromString(filepath.Join(f.stateDir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		lock, err := windows.CreateFile(path, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		v, restoreErr := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, f.ops)
-		if err := windows.CloseHandle(lock); err != nil {
-			t.Fatal(err)
-		}
-		if v != nil || !errors.Is(restoreErr, vmruntime.ErrUnreadableSavedState) || !errors.Is(restoreErr, windows.ERROR_SHARING_VIOLATION) {
-			t.Fatalf("restore with %s locked = %v, %v", name, v, restoreErr)
-		}
-		f.requireSteps()
-		f.requireTracked(false)
-		f.requireComplete(true)
-		if _, err := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, f.ops); err != nil {
-			t.Fatalf("restore with %s readable: %v", name, err)
-		}
+		t.Run(name, func(t *testing.T) {
+			f := newMemoryPauseFixture(t)
+			f.paused()
+			ops := f.ops
+			hcsErr := &hcsError{hr: hrSharingViolation}
+			if start {
+				ops.startFn = func(*system, time.Duration) error { return hcsErr }
+			} else {
+				ops.createSystem = func(string, any) (*system, error) { return nil, hcsErr }
+			}
+			v, err := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, ops)
+			wantRetry := !start
+			if v != nil || !errors.Is(err, hcsErr) || errors.Is(err, vmruntime.ErrUnreadableSavedState) != wantRetry {
+				t.Fatalf("restore with a sharing violation in %s = %v, %v", name, v, err)
+			}
+			f.requireTracked(false)
+			f.requireComplete(!start)
+		})
 	}
 }
 

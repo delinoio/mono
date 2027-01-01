@@ -30,8 +30,8 @@ const (
 // state.
 var ErrIncompleteSavedState = errors.New("vmruntime: no complete saved memory state")
 
-// ErrUnreadableSavedState reports an I/O error while checking or reading a
-// saved memory state whose completeness could not be determined.
+// ErrUnreadableSavedState reports an I/O error while checking or reading saved
+// memory state, or while invalidating its completion marker before restore.
 var ErrUnreadableSavedState = errors.New("vmruntime: cannot read the saved memory state")
 
 // SavedStateFile is one file of a saved memory state.

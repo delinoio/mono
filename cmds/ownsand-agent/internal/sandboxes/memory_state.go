@@ -331,7 +331,7 @@ func (m *Manager) restoreAfterFailedPause(ctx context.Context, sb *sandbox) erro
 	m.mu.Unlock()
 	if err != nil {
 		if retry {
-			m.logger.Warn("could not read the memory state of an unrecorded pause; retrying on a later tick", "sandbox_id", rec.SandboxID, "error", err)
+			m.logger.Warn("could not access the memory state of an unrecorded pause; retrying on a later tick", "sandbox_id", rec.SandboxID, "error", err)
 			return err
 		}
 		if ending {
@@ -430,7 +430,7 @@ func (m *Manager) restoreMemoryState(ctx context.Context, sb *sandbox) (*ownsand
 	return updated, nil
 }
 
-// failRestore keeps the sandbox PAUSED when the runtime could not read the
+// failRestore keeps the sandbox PAUSED when the runtime could not access the
 // saved state before using it, or when a canceled restore left state that may
 // still be complete.
 func (m *Manager) failRestore(ctx context.Context, sb *sandbox, dir string, restoreErr error) (*ownsandv1.SandboxStateEntry, error) {
@@ -443,8 +443,8 @@ func (m *Manager) failRestore(ctx context.Context, sb *sandbox, dir string, rest
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox restore was interrupted")
 	}
 	if errors.Is(restoreErr, vmruntime.ErrUnreadableSavedState) {
-		m.logger.Warn("sandbox restore could not read the saved memory state", "sandbox_id", id, "error", restoreErr)
-		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "the saved memory state of the sandbox could not be read")
+		m.logger.Warn("sandbox restore could not access the saved memory state", "sandbox_id", id, "error", restoreErr)
+		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "the saved memory state of the sandbox could not be accessed")
 	}
 	if ctx.Err() != nil && !errors.Is(restoreErr, vmruntime.ErrStateUncertain) {
 		_, checkErr := m.pauser.CheckSavedState(dir)

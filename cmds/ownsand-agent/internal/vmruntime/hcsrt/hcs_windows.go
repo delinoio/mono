@@ -58,6 +58,7 @@ const (
 	hrSystemAlreadyStopped    = 0x80370110 // HCS_E_SYSTEM_ALREADY_STOPPED
 	hrVmcomputeNotFound       = 0xc037010e
 	hrVmcomputeAlreadyStopped = 0xc0370110
+	hrSharingViolation        = 0x80070020 // HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION)
 	// hrOperationTimeout is HCS_E_OPERATION_TIMEOUT, which
 	// HcsWaitForOperationResult returns when the operation did not finish in
 	// the wait time (HCS HRESULT reference of Microsoft Learn).
