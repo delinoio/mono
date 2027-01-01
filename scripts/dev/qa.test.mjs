@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempDisposableSync,
   readFileSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,9 +13,14 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { createReport, summarize } from "./qa/report.mjs";
-import { parseBashArgs, planScenarios, runScenarios } from "./qa/run.mjs";
+import {
+  parseBashArgs,
+  planScenarios,
+  runScenarios,
+  setApiBinaryModes,
+} from "./qa/run.mjs";
 
-import { configure, usageServiceClients } from "./qa/stack.mjs";
+import { configure, products, usageServiceClients } from "./qa/stack.mjs";
 
 test("QA grants reporting only to the clients that own each meter", () => {
   const roles = ["ownsand", "sandrun", "sandflow", "gateway"];
@@ -49,6 +55,37 @@ test("The QA certificate names its curve so that Caddy can load it", () => {
       .export({ type: "spki", format: "der" })
       .includes(Buffer.from("06082a8648ce3d030107", "hex")),
   );
+});
+
+test("The QA certificate and key keep container-readable and host-private modes under a restrictive umask", () => {
+  using dir = mkdtempDisposableSync(resolve(tmpdir(), "qa-certificate-modes-"));
+  const previous = process.umask(0o077);
+  try {
+    configure(dir.path, 1);
+  } finally {
+    process.umask(previous);
+  }
+  assert.equal(statSync(resolve(dir.path, "tls/cert.pem")).mode & 0o777, 0o644);
+  assert.equal(statSync(resolve(dir.path, "tls/key.pem")).mode & 0o777, 0o600);
+});
+
+test("The QA API binaries are executable by the container user under a restrictive umask", () => {
+  using dir = mkdtempDisposableSync(resolve(tmpdir(), "qa-binaries-"));
+  const services = ["accounts", ...products];
+  const previous = process.umask(0o077);
+  try {
+    mkdirSync(resolve(dir.path, "bin"));
+    for (const name of services)
+      writeFileSync(resolve(dir.path, "bin", `${name}-api`), "");
+    setApiBinaryModes(dir.path, services);
+  } finally {
+    process.umask(previous);
+  }
+  for (const name of services)
+    assert.equal(
+      statSync(resolve(dir.path, "bin", `${name}-api`)).mode & 0o777,
+      0o755,
+    );
 });
 
 const journey = { area: "console", scenario: "journey" };

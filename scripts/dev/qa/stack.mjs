@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomBytes, X509Certificate, createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 
 export const root = resolve(import.meta.dirname, "../../..");
@@ -207,6 +207,12 @@ export function configure(dir, port) {
     ],
     { cwd: dir },
   );
+  // The containers run as uid 65534 and read the certificate through a bind
+  // mount, which keeps the host inode mode. Set modes explicitly so that a
+  // restrictive caller umask does not hide the public certificate, while the
+  // private key stays readable only by its owner.
+  chmodSync(resolve(dir, "tls/cert.pem"), 0o644);
+  chmodSync(resolve(dir, "tls/key.pem"), 0o600);
   const cert = new X509Certificate(readFileSync(resolve(dir, "tls/cert.pem")));
   const pin = createHash("sha256")
     .update(cert.publicKey.export({ type: "spki", format: "der" }))
