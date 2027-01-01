@@ -153,7 +153,7 @@ export function Runs({
   workflow: Workflow;
   visible?: boolean;
 }) {
-  const { t, lang } = useI18n();
+  const { t, plural, lang } = useI18n();
   const compact = useCompactViewport();
   const { workflowId, eventName } = workflow;
   const [selected, select] = useState<string>();
@@ -163,6 +163,10 @@ export function Runs({
     selectionVersion.current += 1;
     select(runId);
   };
+  const picker = useRef<HTMLSelectElement>(null);
+  const pickerStatusId = useId();
+  const [availableRuns, setAvailableRuns] = useState<number | null>(null);
+  const moreStart = useRef<number | null>(null);
   const client = useQueryClient();
   const transport = useTransport();
   const list = useInfiniteQuery(
@@ -196,6 +200,22 @@ export function Runs({
   ]);
   const label = (id: string) => labels.get(id) ?? id.slice(-8);
   const showPicker = compact && (items.length > 0 || Boolean(runId));
+  const loadingMore = compact && list.isFetchingNextPage;
+  // Loading a later run page from the compact picker appends options while the
+  // picker stays closed. Announce the result, and after the last page removes
+  // Load more, return focus to the picker if the removed button took it.
+  useEffect(() => {
+    const before = moreStart.current;
+    if (!compact || before === null || list.isFetchingNextPage) return;
+    moreStart.current = null;
+    if (items.length <= before && list.hasNextPage) return;
+    setAvailableRuns(items.length);
+    if (!list.hasNextPage) {
+      const active = document.activeElement;
+      if (!active || active === document.body || !active.isConnected)
+        focusIfAvailable(picker.current);
+    }
+  }, [compact, items.length, list.hasNextPage, list.isFetchingNextPage]);
   return (
     <div className="stack">
       <div className={showPicker ? "runs-controls" : undefined}>
@@ -210,6 +230,9 @@ export function Runs({
             <label className="grow">
               {t("runs")}
               <select
+                ref={picker}
+                aria-busy={loadingMore || undefined}
+                aria-describedby={pickerStatusId}
                 value={runId ?? ""}
                 onChange={(e) => choose(e.target.value)}
               >
@@ -229,7 +252,25 @@ export function Runs({
                 ))}
               </select>
             </label>
-            <More list={list} />
+            <More
+              list={list}
+              onMore={() => {
+                moreStart.current = items.length;
+              }}
+            />
+            <p
+              id={pickerStatusId}
+              className="dui-sr-only"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {loadingMore
+                ? t("loadingMoreRuns")
+                : availableRuns !== null
+                  ? plural("runsAvailable", availableRuns)
+                  : null}
+            </p>
           </div>
         )}
       </div>
