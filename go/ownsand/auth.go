@@ -270,6 +270,12 @@ func (c *Client) redact(err error, secret string) error {
 	if err == nil || secret == "" {
 		return err
 	}
+	var proxyErr cleartextProxyError
+	if errors.As(err, &proxyErr) {
+		// Keep the local marker and use only its message. The HTTP client can
+		// wrap the transport error with the request URL.
+		return connect.NewError(connect.CodeFailedPrecondition, cleartextProxyError(redaction.ScrubSecret(proxyErr.Error(), secret)))
+	}
 	var ce *connect.Error
 	isConnect := errors.As(err, &ce)
 	if isConnect {
