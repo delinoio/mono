@@ -372,14 +372,29 @@ func (s *Service) revokeAPIKeysTx(ctx context.Context, tx pgx.Tx, orgID, userID 
 		return nil, err
 	}
 	ids := make([]string, 0, len(keys))
-	for _, k := range keys {
-		if err := s.WriteAudit(ctx, tx, AuditEvent{
-			OrganizationID: orgID, Action: sandrunv1.AuditAction_AUDIT_ACTION_API_KEY_REVOKED, Actor: actor,
-			TargetKind: sandrunv1.AuditTargetKind_AUDIT_TARGET_KIND_API_KEY, TargetID: k.id, SubjectUserID: k.user,
-		}); err != nil {
-			return nil, err
-		}
+	if len(keys) == 0 {
+		return ids, nil
+	}
+	eventIDs := make([]string, len(keys))
+	targetIDs := make([]string, len(keys))
+	subjectUserIDs := make([]string, len(keys))
+	for i, k := range keys {
+		eventIDs[i] = NewID()
+		targetIDs[i] = k.id
+		subjectUserIDs[i] = k.user
 		ids = append(ids, k.id)
+	}
+	var actorKey any
+	if actor.APIKeyID != "" {
+		actorKey = actor.APIKeyID
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO audit_events (audit_event_id, organization_id, action, actor_user_id, actor_api_key_id, target_kind, target_id, subject_user_id, rpc_id, create_time, actor_client_id)
+		SELECT event_id, $1::uuid, $2::smallint, $3, $4::uuid, $5::smallint, target_id, subject_user_id, $6, $7::timestamptz, NULLIF($8, '')
+		FROM unnest($9::uuid[], $10::text[], $11::text[]) AS revoked(event_id, target_id, subject_user_id)`,
+		orgID, int16(sandrunv1.AuditAction_AUDIT_ACTION_API_KEY_REVOKED), actor.UserID, actorKey,
+		int16(sandrunv1.AuditTargetKind_AUDIT_TARGET_KIND_API_KEY), RPCID(ctx), s.NowUTC(), actor.ClientID,
+		eventIDs, targetIDs, subjectUserIDs); err != nil {
+		return nil, err
 	}
 	return ids, nil
 }
