@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,10 +15,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/sandrun"
@@ -100,7 +103,7 @@ func TestWorkerRejectsRejoinedMembership(t *testing.T) {
 	}
 	for {
 		var blocked bool
-		if err := store.Pool.QueryRow(ctx, `SELECT next_trigger>now() AND (SELECT count(*) FROM runs)=1 AND EXISTS (SELECT 1 FROM runs WHERE lease_id IS NOT NULL) FROM workflows`).Scan(&blocked); err != nil {
+		if err := store.Pool.QueryRow(ctx, `SELECT next_trigger>now() AND (SELECT count(*) FROM runs)=1 AND EXISTS (SELECT 1 FROM runs WHERE due_at>now() AND lease_id IS NULL AND lease_until IS NULL) FROM workflows`).Scan(&blocked); err != nil {
 			t.Fatal(err)
 		}
 		if blocked {
@@ -108,10 +111,149 @@ func TestWorkerRejectsRejoinedMembership(t *testing.T) {
 		}
 		select {
 		case <-deadline:
-			t.Fatal("expected a deferred timer and a fenced claim")
+			t.Fatal("expected a deferred timer and run")
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+}
+
+func TestWorkerDefersBlockedWork(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("SANDFLOW_TEST_WORKER") == "" {
+		t.Skip("set SANDFLOW_TEST_WORKER to the built worker")
+	}
+	ctx := t.Context()
+	store := database(t)
+	const blockedRuns, blockedTimers = 300, 100
+	blockedOrg, readyOrg := id(t), id(t)
+	blockedMember, readyMember := id(t), id(t)
+	var blockedWorkflow, readyWorkflow, blockedRun, readyRun string
+	if err := store.InTx(ctx, func(tx pgx.Tx) error {
+		seed := func(owner, org, member string, due time.Time, timers, runs int) (string, string, error) {
+			var workflowID, runID string
+			for timer := range timers {
+				w := validDefinition(t)
+				w.OrganizationId, w.WorkflowId = org, id(t)
+				definition, err := proto.Marshal(w)
+				if err != nil {
+					return "", "", err
+				}
+				if _, err := tx.Exec(ctx, "INSERT INTO workflows(workflow_id,owner_id,definition,next_trigger,membership_id) VALUES($1,$2,$3,$4,$5)", w.WorkflowId, owner, definition, due, member); err != nil {
+					return "", "", err
+				}
+				if timer != 0 {
+					continue
+				}
+				workflowID = w.WorkflowId
+				for range runs {
+					r, err := start(ctx, tx, w, id(t), "", "", due)
+					if err != nil {
+						return "", "", err
+					}
+					runID = r.RunId
+				}
+			}
+			return workflowID, runID, nil
+		}
+		now := time.Now()
+		var err error
+		blockedWorkflow, blockedRun, err = seed("blocked-owner", blockedOrg, blockedMember, now.Add(-2*time.Hour), blockedTimers, blockedRuns)
+		if err != nil {
+			return err
+		}
+		readyWorkflow, readyRun, err = seed("ready-owner", readyOrg, readyMember, now.Add(-time.Hour), 1, 1)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stored := func() (state, summary [][]byte) {
+		t.Helper()
+		if err := store.Pool.QueryRow(ctx, `SELECT array_agg(state ORDER BY run_id), array_agg(summary ORDER BY run_id)
+			FROM runs WHERE workflow_id=$1`, blockedWorkflow).Scan(&state, &summary); err != nil {
+			t.Fatal(err)
+		}
+		return state, summary
+	}
+	stateBefore, summaryBefore := stored()
+
+	var restored atomic.Bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("/token", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"access_token":"machine","token_type":"Bearer","expires_in":3600}`)
+	})
+	path := accountsv1connect.ProductAccessServiceCheckProductAccessProcedure
+	mux.Handle(path, connect.NewUnaryHandler(path, func(_ context.Context, req *connect.Request[accounts.CheckProductAccessRequest]) (*connect.Response[accounts.CheckProductAccessResponse], error) {
+		var member string
+		switch {
+		case req.Msg.OrganizationId == blockedOrg && req.Msg.UserId == "blocked-owner":
+			member = blockedMember
+		case req.Msg.OrganizationId == readyOrg && req.Msg.UserId == "ready-owner":
+			member = readyMember
+		default:
+			t.Error("unexpected membership check")
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("unknown membership"))
+		}
+		return connect.NewResponse(&accounts.CheckProductAccessResponse{MembershipId: member, Role: accounts.ProductRole_PRODUCT_ROLE_MEMBER}), nil
+	}))
+	path = accountsv1connect.UsageServiceGetOrganizationBillingProcedure
+	mux.Handle(path, connect.NewUnaryHandler(path, func(_ context.Context, req *connect.Request[accounts.GetOrganizationBillingRequest]) (*connect.Response[accounts.GetOrganizationBillingResponse], error) {
+		status := accounts.BillingStatus_BILLING_STATUS_ALLOWED
+		if req.Msg.OrganizationId == blockedOrg && !restored.Load() {
+			status = accounts.BillingStatus_BILLING_STATUS_BLOCKED
+		}
+		return connect.NewResponse(&accounts.GetOrganizationBillingResponse{Status: &accounts.OrganizationBillingStatus{
+			OrganizationId: req.Msg.OrganizationId, Service: req.Msg.Service, Status: status,
+		}}), nil
+	}))
+	path = sandcrewv1connect.SessionServiceCreateSessionProcedure
+	mux.Handle(path, connect.NewUnaryHandler(path, func(_ context.Context, req *connect.Request[crew.CreateSessionRequest]) (*connect.Response[crew.CreateSessionResponse], error) {
+		if req.Msg.OrganizationId == blockedOrg && !restored.Load() {
+			t.Error("dispatched a blocked run")
+		}
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("fixture stops the manager on dispatch"))
+	}))
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	stop := startWorkerProcess(t, ctx, store, server.URL, io.Discard)
+	defer stop()
+
+	waitFor := func(description, query string, args ...any) {
+		t.Helper()
+		deadline := time.NewTimer(10 * time.Second)
+		defer deadline.Stop()
+		for {
+			var done bool
+			if err := store.Pool.QueryRow(ctx, query, args...).Scan(&done); err != nil {
+				t.Fatal(err)
+			}
+			if done {
+				return
+			}
+			select {
+			case <-deadline.C:
+				t.Fatal(description)
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}
+	waitFor("ready work did not advance past the blocked queue", `SELECT
+		(SELECT due_at IS NULL FROM runs WHERE run_id=$1)
+		AND (SELECT count(*)=2 FROM runs WHERE workflow_id=$2)`, readyRun, readyWorkflow)
+	waitFor("blocked work was not deferred", `SELECT
+		(SELECT count(*)=$1 FROM runs WHERE workflow_id=$2 AND due_at>now() AND lease_id IS NULL AND lease_until IS NULL)
+		AND (SELECT count(*)=$3 FROM workflows WHERE owner_id='blocked-owner' AND next_trigger>now())
+		AND (SELECT count(*)=$1 FROM runs JOIN workflows USING (workflow_id) WHERE owner_id='blocked-owner')`,
+		blockedRuns, blockedWorkflow, blockedTimers)
+	stateAfter, summaryAfter := stored()
+	if !slices.EqualFunc(stateBefore, stateAfter, bytes.Equal) || !slices.EqualFunc(summaryBefore, summaryAfter, bytes.Equal) {
+		t.Fatal("deferral changed blocked run state or summaries")
+	}
+	restored.Store(true)
+	// Let the deferred run become due without waiting a minute.
+	if _, err := store.Pool.Exec(ctx, `UPDATE runs SET due_at=now() WHERE run_id=$1`, blockedRun); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("run did not advance after billing access was restored", `SELECT due_at IS NULL FROM runs WHERE run_id=$1`, blockedRun)
 }
 
 type fixture struct {
