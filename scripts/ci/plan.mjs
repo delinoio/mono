@@ -83,6 +83,7 @@ const workspaceNodeTest = "scripts/ci/workspace-node.test.mjs";
 // The planner tests compare the hand-written input lists of this module with
 // the files that they mirror, so a change to one of those files runs them.
 const plannerTest = "scripts/ci/plan.test.mjs";
+const checksTest = "scripts/ci/plan-checks.test.mjs";
 const launcherTests = [plannerTest, workspaceNodeTest];
 const fixtureTestInputs = new Map([
   [
@@ -119,7 +120,7 @@ const fixtureTestInputs = new Map([
     ],
   ],
   // The Go test command of the SandFlow worker job.
-  [".github/workflows/ci-rust.yml", [plannerTest]],
+  [".github/workflows/ci-rust.yml", [checksTest]],
   // The release tests copy the root license files into their fixtures, and the
   // dependency license test reads the reference Apache text.
   [
@@ -134,7 +135,7 @@ const fixtureTestInputs = new Map([
   // repository root.
   ["cmds/ownsand-agent/LICENSE", ["scripts/ci/release-binaries.test.mjs"]],
   // The schemas that the SandFlow worker compiles.
-  ["servers/sandflow-api/worker/build.rs", [plannerTest]],
+  ["servers/sandflow-api/worker/build.rs", [checksTest]],
   // The modules that the Gateway dependency test imports, directly and through
   // the repository rules. The Node.js version guard test also runs the rules.
   ["oss-servers/gateway/packaging/dependencies.test.mjs", [plannerTest]],
@@ -238,7 +239,7 @@ function planFixtures(paths, existingSkillTests = new Set()) {
     for (const test of fixtureTestInputs.get(path) ?? []) tests.add(test);
     if (nativeVersionInput.test(path))
       tests.add("scripts/ci/native-version.test.mjs");
-    if (imageScriptTest.test(path)) tests.add(plannerTest);
+    if (imageScriptTest.test(path)) tests.add(checksTest);
     if (existingSkillTests.has(path)) tests.add(path);
     if (realApiSuiteInput.test(path) || envLoaderInput.test(path))
       tests.add("scripts/ci/turbo-env.test.mjs");
@@ -309,7 +310,7 @@ const e2eInputs = new Set([
 // and transitive, in a browser. A change inside one of these packages changes
 // the app behavior without touching an `apps/<app>/` path. Keep this list equal
 // to the directories of the workspace dependencies of the apps and of those
-// dependencies; plan.test.mjs cross-checks it against the package manifests,
+// dependencies; plan-checks.test.mjs cross-checks it against the package manifests,
 // because the planner runs without installing dependencies and cannot derive it
 // itself.
 // `packages/ownsand-sdk/` is not an app dependency and stays out.
@@ -347,7 +348,7 @@ const rspressE2eSupport = "scripts/dev/rspress-e2e/";
 
 // The native Tauri apps have no browser suite, and no workspace package
 // depends on them, so their sources cannot change a browser test job.
-// plan.test.mjs fails when one of them gains a `test:e2e*` script or a
+// plan-checks.test.mjs fails when one of them gains a `test:e2e*` script or a
 // workspace dependent. Their manifests and Turbo configurations stay inputs:
 // every browser job installs the workspace and loads its task graph.
 export const e2eExcludedApps = ["apps/delidev/", "apps/lino/"];
@@ -670,7 +671,7 @@ const devLauncherModules = "servers/internal/devlauncher/";
 // `TestExecUnconfirmedDiagnosticMatchesContract` in
 // `cmds/delino/internal/ownsandcmd` reads a diagnostic that the OwnSand CLI
 // contract quotes. Every other document under `docs/` stays unselected, and
-// plan.test.mjs fails when a Go test names a document that does not select the
+// plan-events.test.mjs fails when a Go test names a document that does not select the
 // Go checks. `dockerfile_test.go` in `servers/ownsand-api/internal/config`
 // reads the Dockerfile of the service. `install_darwin_test.go` in
 // `cmds/ownsand-agent/packaging` runs the macOS `postinstall` script. The
@@ -781,7 +782,7 @@ export function isRustInput(path) {
   return (
     rustInputs.has(path) ||
     // The SandFlow worker builds its RPC types from these schemas and from
-    // the schemas that they import; plan.test.mjs reads the list in
+    // the schemas that they import; plan-checks.test.mjs reads the list in
     // `worker/build.rs`. It compiles only some of the Accounts schemas.
     /^protos\/delino\/(ownsand|sandflow|sandrun|sandcrew)\/v1\/.*\.proto$/.test(
       path,
