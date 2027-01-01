@@ -27,7 +27,11 @@ import {
   AlertDialogTitle,
 } from "delino-ui/alert-dialog";
 import { Button, ButtonVariant } from "delino-ui/button";
-import { useIsMutating, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useIsMutating,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import {
@@ -239,6 +243,27 @@ export function Runs({
   );
 }
 
+interface StartAttempt {
+  input: string;
+  eventName: string;
+  id: string;
+  error?: Error;
+}
+
+// Switching workflows remounts the runs view. Keep the unresolved start
+// request per query client and workflow so returning to the workflow reuses
+// its request ID, shows its failure and blocks another start while pending.
+const startAttempts = new WeakMap<QueryClient, Map<string, StartAttempt>>();
+
+function startAttemptsOf(client: QueryClient) {
+  let attempts = startAttempts.get(client);
+  if (!attempts) {
+    attempts = new Map();
+    startAttempts.set(client, attempts);
+  }
+  return attempts;
+}
+
 function Start({
   workflowId,
   eventName,
@@ -252,13 +277,32 @@ function Start({
 }) {
   const { t } = useI18n();
   const refresh = useRefresh();
+  const client = useQueryClient();
+  const startKey = ["startRun", workflowId] as const;
+  // Another mount can hold the pending start after a workflow switch, so the
+  // shared mutation cache carries the lock.
+  const sharedPending =
+    useIsMutating({ mutationKey: startKey, exact: true }) > 0;
   // The confirmed run is selected from the response. A hidden view's refresh
   // must not hold the start pending.
   const start = useMutation(methods.startRun, {
-    onSuccess: () => {
+    mutationKey: startKey,
+    onSuccess: (_response, variables) => {
+      const id = variables.workflowId ?? workflowId;
+      const attempts = startAttemptsOf(client);
+      const attempt = attempts.get(id);
+      if (attempt && attempt.id === variables.requestId) attempts.delete(id);
       void refresh();
     },
+    onError: (error, variables) => {
+      const id = variables.workflowId ?? workflowId;
+      const attempts = startAttemptsOf(client);
+      const attempt = attempts.get(id);
+      if (attempt && attempt.id === variables.requestId)
+        attempts.set(id, { ...attempt, error });
+    },
   });
+  const pending = start.isPending || sharedPending;
   // Keep the event name that the owner chose, not only the choice. The
   // workflow can change while this form stays mounted, and a choice must not
   // move to another trigger. A changed or removed event resets to Manual.
@@ -269,32 +313,40 @@ function Start({
   const inputErrorId = useId();
   const tooLarge = exceedsJsonLimit(input);
   const valid = !tooLarge && isJson(input);
-  // A response lost after commit must resolve to the original run. Rotate
-  // only after acknowledgement or a change to the submitted parameters.
-  const last = useRef<{ input: string; eventName: string; id: string } | null>(
-    null,
-  );
+  const attempt = startAttempts.get(client)?.get(workflowId);
   return (
     <form
       className="stack compact start-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (start.isPending || !valid) return;
+        if (
+          pending ||
+          client.isMutating({ mutationKey: startKey, exact: true }) > 0 ||
+          !valid
+        )
+          return;
         const name = event ? eventName : "";
-        if (last.current?.input !== input || last.current.eventName !== name)
-          last.current = { input, eventName: name, id: requestId() };
+        const attempts = startAttemptsOf(client);
+        // A response lost after commit must resolve to the original run.
+        // Rotate only after acknowledgement or a change to the submitted
+        // parameters.
+        const previous = attempts.get(workflowId);
+        const id =
+          previous?.input === input && previous.eventName === name
+            ? previous.id
+            : requestId();
+        attempts.set(workflowId, { input, eventName: name, id });
         const startedSelection = selectionVersion.current;
         start.mutate(
           {
             workflowId,
             inputJson: input,
             eventName: name,
-            requestId: last.current.id,
+            requestId: id,
           },
           {
             onSuccess: ({ run }) => {
               if (run) {
-                last.current = null;
                 // A delayed start must not replace a run that the owner
                 // selected after it began.
                 if (selectionVersion.current === startedSelection)
@@ -310,7 +362,7 @@ function Start({
           <label>
             {t("triggers")}
             <select
-              disabled={start.isPending}
+              disabled={pending}
               value={event ? "event" : "manual"}
               onChange={(e) =>
                 setChosen(e.target.value === "event" ? eventName : undefined)
@@ -327,14 +379,14 @@ function Start({
           {t("runInput")}
           <input
             className="code"
-            disabled={start.isPending}
+            disabled={pending}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             aria-invalid={!valid}
             aria-describedby={!valid ? inputErrorId : undefined}
           />
         </label>
-        <Button type="submit" disabled={start.isPending || !valid}>
+        <Button type="submit" disabled={pending || !valid}>
           {t("start")}
         </Button>
       </div>
@@ -343,7 +395,7 @@ function Start({
           {t(tooLarge ? "inputTooLarge" : "invalidJson")}
         </small>
       )}
-      <Problem error={start.error} />
+      <Problem error={attempt?.error ?? start.error} />
     </form>
   );
 }
