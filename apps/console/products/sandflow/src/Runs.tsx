@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
+import { Code } from "@connectrpc/connect";
 import {
   createConnectQueryKey,
   useInfiniteQuery,
@@ -37,8 +38,10 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import {
@@ -543,6 +546,78 @@ function Start({
   );
 }
 
+interface StaleRun {
+  data: GetRunResponse | undefined;
+  count: number;
+}
+
+interface StaleRuns {
+  markers: Map<string, StaleRun>;
+  listeners: Set<() => void>;
+}
+
+// A rejected step decision leaves the cached run stale. Keep the read marker
+// per query client and run so returning to the run keeps its action controls
+// locked until a newer read arrives. Markers are a small external store so a
+// successful read can clear the lock even when the cached data object stays
+// the same.
+const staleRuns = new WeakMap<QueryClient, StaleRuns>();
+
+function staleRunsOf(client: QueryClient) {
+  let runs = staleRuns.get(client);
+  if (!runs) {
+    runs = { markers: new Map(), listeners: new Set() };
+    staleRuns.set(client, runs);
+  }
+  return runs;
+}
+
+function publishStaleRuns(runs: StaleRuns) {
+  for (const listener of [...runs.listeners]) listener();
+}
+
+function markStaleRun(client: QueryClient, runId: string, marker: StaleRun) {
+  const runs = staleRunsOf(client);
+  runs.markers.set(runId, marker);
+  publishStaleRuns(runs);
+}
+
+function clearStaleRun(client: QueryClient, runId: string, marker: StaleRun) {
+  const runs = staleRuns.get(client);
+  if (!runs || runs.markers.get(runId) !== marker) return;
+  runs.markers.delete(runId);
+  publishStaleRuns(runs);
+}
+
+function runReadIsFresh(
+  state:
+    { data: GetRunResponse | undefined; dataUpdateCount: number } | undefined,
+  marker: StaleRun,
+) {
+  return (
+    state !== undefined &&
+    (state.data !== marker.data || state.dataUpdateCount > marker.count)
+  );
+}
+
+function useStaleRun(client: QueryClient, runId: string) {
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const runs = staleRunsOf(client);
+      runs.listeners.add(listener);
+      return () => {
+        runs.listeners.delete(listener);
+      };
+    },
+    [client],
+  );
+  const snapshot = useCallback(
+    () => staleRuns.get(client)?.markers.get(runId),
+    [client, runId],
+  );
+  return useSyncExternalStore(subscribe, snapshot);
+}
+
 function requestId() {
   const ms = Date.now().toString(16).padStart(12, "0");
   const random = crypto.randomUUID();
@@ -723,18 +798,19 @@ export function Timeline({
         !visible || terminal(query.state.data?.run?.status) ? false : 2500,
     },
   );
-  const cancelRun = useCallback(
+  const runKey = useMemo(
     () =>
-      client.cancelQueries({
-        queryKey: createConnectQueryKey({
-          schema: methods.getRun,
-          input: { runId },
-          cardinality: "finite",
-          transport,
-        }),
-        exact: true,
+      createConnectQueryKey({
+        schema: methods.getRun,
+        input: { runId },
+        cardinality: "finite",
+        transport,
       }),
-    [client, transport, runId],
+    [runId, transport],
+  );
+  const cancelRun = useCallback(
+    () => client.cancelQueries({ queryKey: runKey, exact: true }),
+    [client, runKey],
   );
   useResume(visible, query.refetch, cancelRun);
   // The selected list entry can report that the run ended before its detail
@@ -780,17 +856,49 @@ export function Timeline({
       await client.cancelQueries();
       if (run)
         client.setQueryData<GetRunResponse>(
-          createConnectQueryKey({
-            schema: methods.getRun,
-            input: { runId },
-            cardinality: "finite",
-            transport,
-          }),
+          runKey,
           (data) => data && { ...data, run },
         );
       await client.invalidateQueries();
     },
+    onError: (error) => {
+      if (error.code !== Code.FailedPrecondition) return;
+      // A step-state conflict means the cached run is stale. Read the run
+      // again, and keep the action controls locked until that read succeeds.
+      const state = client.getQueryState(runKey);
+      markStaleRun(client, runId, {
+        data: state?.data,
+        count: state?.dataUpdateCount ?? 0,
+      });
+      void (async () => {
+        await client.cancelQueries({ queryKey: runKey, exact: true });
+        await client.invalidateQueries({
+          queryKey: runKey,
+          exact: true,
+          refetchType: "all",
+        });
+      })();
+    },
   });
+  const staleMarker = useStaleRun(client, runId);
+  const decisionStale =
+    staleMarker !== undefined &&
+    !runReadIsFresh(client.getQueryState(runKey), staleMarker);
+  useEffect(() => {
+    if (staleMarker === undefined) return;
+    if (!decisionStale) {
+      clearStaleRun(client, runId, staleMarker);
+      return;
+    }
+    // The query observer keeps unchanged data references, so watch the query
+    // cache for a successful read that releases the stale lock.
+    const check = () => {
+      if (runReadIsFresh(client.getQueryState(runKey), staleMarker))
+        clearStaleRun(client, runId, staleMarker);
+    };
+    check();
+    return client.getQueryCache().subscribe(check);
+  }, [client, runId, runKey, decisionStale, staleMarker]);
   const stepSummaries = useRef(new Map<string, HTMLElement>());
   const registerSummary = useCallback(
     (stepId: string, summary: HTMLElement | null) => {
@@ -806,14 +914,16 @@ export function Timeline({
   } | null>(null);
   const actionErrorArea = useRef<HTMLDivElement>(null);
   const revealedActionError = useRef<Error>(null);
-  const pending = action.isPending || sharedPending;
+  const mutationPending = action.isPending || sharedPending;
+  const pending = mutationPending || decisionStale;
   // A pending action disables its control, so the browser drops focus to the
   // body. On failure, return focus to that control; when a successful action
   // removes its controls, move focus to the completed step summary. A failed
   // cancellation without a step keeps focusing the error and scrolling it
-  // into view.
+  // into view. The stale decision lock keeps the controls disabled, but a
+  // settled action still recovers focus to an enabled fallback.
   useEffect(() => {
-    if (!visible || pending) return;
+    if (!visible || mutationPending) return;
     const target = actionFocus.current;
     if (target && (action.error || action.status === "success")) {
       const trigger = target.trigger;
@@ -848,7 +958,7 @@ export function Timeline({
     revealedActionError.current = action.error;
     actionErrorArea.current.focus({ preventScroll: true });
     actionErrorArea.current.scrollIntoView({ block: "nearest" });
-  }, [visible, pending, action.error, action.status]);
+  }, [visible, mutationPending, action.error, action.status]);
   const run = query.data?.run;
   if (!run)
     return query.isPending ? (
@@ -859,6 +969,7 @@ export function Timeline({
   const stale = summaryEnded && !terminal(run.status);
   const send: Send = (actionType, stepId, valueJson, trigger) => {
     if (
+      !pending &&
       !stale &&
       client.isMutating({ mutationKey: pendingKey, exact: true }) === 0
     ) {
