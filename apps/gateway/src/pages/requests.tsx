@@ -7,6 +7,7 @@ import {
   formatDuration,
   formatMicroUSD,
   formatNumber,
+  formatPercent,
   redactValue,
   statusTone,
 } from "../format";
@@ -52,6 +53,98 @@ function repeatedAliases(aliases: string[]): string[] {
 /** A comparable form of the set of aliases in a Playground list. */
 function aliasSet(value: string): string {
   return [...new Set(playgroundAliases(value))].sort().join(",");
+}
+
+/** The error rate of one Shadow comparison group. */
+function shadowErrorRate(stats: Values): number | undefined {
+  if (stats.Requests === 0) return undefined;
+  if (
+    typeof stats.SuccessRate === "number" &&
+    Number.isFinite(stats.SuccessRate)
+  )
+    return 1 - stats.SuccessRate;
+  if (
+    typeof stats.Requests === "number" &&
+    stats.Requests > 0 &&
+    typeof stats.Successes === "number" &&
+    Number.isFinite(stats.Successes)
+  )
+    return (stats.Requests - stats.Successes) / stats.Requests;
+  return undefined;
+}
+
+function ShadowReport({ result }: { result: unknown }) {
+  const report = asRecord(result);
+  const primary = asRecord(report.Primary);
+  const shadow = asRecord(report.Shadow);
+  const rows: {
+    label: string;
+    value: (stats: Values) => string;
+  }[] = [
+    {
+      label: t("common.requests"),
+      value: (stats) => formatNumber(stats.Requests),
+    },
+    {
+      label: t("requests.errorRate"),
+      value: (stats) => formatPercent(shadowErrorRate(stats)),
+    },
+    {
+      label: t("requests.latency"),
+      value: (stats) => formatDuration(stats.MeanDurationMS),
+    },
+    {
+      label: t("common.tokens"),
+      value: (stats) => formatNumber(stats.Tokens),
+    },
+    {
+      label: t("requests.cost"),
+      value: (stats) => {
+        const cost = formatMicroUSD(stats.MicroUSD);
+        return typeof stats.Unsettled === "number" && stats.Unsettled > 0
+          ? t("requests.partialCost", { cost })
+          : cost;
+      },
+    },
+    {
+      label: t("requests.unsettled"),
+      value: (stats) => formatNumber(stats.Unsettled),
+    },
+  ];
+  return (
+    <div className="mt-md">
+      <div
+        className="scroll"
+        tabIndex={0}
+        role="region"
+        aria-label={t("requests.shadowComparison")}
+      >
+        <table>
+          <thead>
+            <tr>
+              <th scope="col" />
+              <th scope="col" className="cell-numeric">
+                {t("requests.primary")}
+              </th>
+              <th scope="col" className="cell-numeric">
+                {t("requests.shadow")}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.label}>
+                <th scope="row">{row.label}</th>
+                <td className="cell-numeric">{row.value(primary)}</td>
+                <td className="cell-numeric">{row.value(shadow)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <RawJsonDetails value={redactValue(result)} />
+    </div>
+  );
 }
 
 export function RequestsPage({
@@ -827,13 +920,7 @@ export function RequestsPage({
                 {shadowError}
               </p>
             )}
-            {shadowResult !== null && (
-              <div className="mt-md">
-                <pre className="code-block">
-                  {JSON.stringify(redactValue(shadowResult), null, 2)}
-                </pre>
-              </div>
-            )}
+            {shadowResult !== null && <ShadowReport result={shadowResult} />}
           </article>
         )}
       </SubTabs>

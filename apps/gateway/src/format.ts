@@ -100,6 +100,15 @@ export function formatDecimal(value: number, digits: number): string {
   }).format(value);
 }
 
+/** Formats a fractional rate as a percentage. */
+export function formatPercent(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  return numberFormat({
+    style: "percent",
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
 export function formatCompactTokens(value: unknown): string {
   if (typeof value === "bigint") {
     if (value <= 0n) return "—";
