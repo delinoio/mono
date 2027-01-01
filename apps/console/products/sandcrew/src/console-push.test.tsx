@@ -346,6 +346,105 @@ describe("web push opt-in", () => {
     ).toBeTruthy();
   });
 
+  test("keeps a confirmed registration and removal when the list refresh fails", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let failList = false;
+    const listTransport: Transport = {
+      ...base,
+      async unary(method, ...args) {
+        if (method.name === "ListPushSubscriptions" && failList) {
+          throw new ConnectError(
+            "The notification service is unavailable.",
+            Code.Unavailable,
+          );
+        }
+        return base.unary(method, ...args);
+      },
+    };
+    const { transport, calls } = recording(listTransport);
+    renderSettings(
+      {
+        hasPushManager: true,
+        notification: {
+          permission: "granted",
+          requestPermission: async () => "granted",
+        },
+        serviceWorker: {
+          register: async () =>
+            ({
+              active: {},
+              pushManager: {
+                getSubscription: async () => null,
+                subscribe: async () => ({
+                  endpoint: "https://push.example.com/send/abc",
+                  getKey: () => new Uint8Array([1, 2, 3]).buffer,
+                }),
+              },
+            }) as unknown as ServiceWorkerRegistration,
+        },
+      },
+      transport,
+    );
+
+    expect(
+      await screen.findByText("No browser gets notifications"),
+    ).toBeTruthy();
+    failList = true;
+    await click(
+      screen.getByRole("button", {
+        name: "Turn on notifications on this browser",
+      }),
+    );
+    expect(await screen.findByText(/The last refresh failed/)).toBeTruthy();
+    expect(
+      within(
+        await screen.findByRole("list", {
+          name: "Notification subscriptions",
+        }),
+      ).getAllByRole("listitem"),
+    ).toHaveLength(1);
+    expect(
+      screen.getByRole("button", { name: /^Turn off notifications for / }),
+    ).toHaveProperty("disabled", false);
+    expect(screen.queryByText("No browser gets notifications")).toBeNull();
+
+    failList = false;
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull(),
+    );
+    const list = await screen.findByRole("list", {
+      name: "Notification subscriptions",
+    });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+
+    await click(
+      within(list).getByRole("button", {
+        name: /^Turn off notifications for /,
+      }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    failList = true;
+    await click(within(dialog).getByRole("button", { name: "Turn off" }));
+    expect(await screen.findByText(/The last refresh failed/)).toBeTruthy();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByText("https://push.example.com")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /^Turn off notifications for / }),
+    ).toBeNull();
+    expect(screen.getByText("No browser gets notifications")).toBeTruthy();
+
+    failList = false;
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull(),
+    );
+    expect(screen.getByText("No browser gets notifications")).toBeTruthy();
+    expect(
+      calls.filter((call) => call.method === "DeletePushSubscription"),
+    ).toHaveLength(1);
+  });
+
   test("names an unlabeled subscription without claiming it is this browser", async () => {
     const transport = createMockTransport({ agentStepMs: 5 });
     const registered = await createClient(
