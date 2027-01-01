@@ -120,17 +120,57 @@ export function requestStateTone(state: RequestState): BadgeVariant {
   return BadgeVariant.Neutral;
 }
 
+/** The GitHub repository and job name of a request, when present. */
+function githubJobLabel(r: Request): string | undefined {
+  if (r.githubJob === undefined) return undefined;
+  return `${r.githubJob.repositoryFullName} · ${r.githubJob.jobName}`;
+}
+
+/** The GitHub job ID of a request, or its source key when the job ID is unset. */
+function githubJobReference(r: Request): string {
+  const jobId = r.githubJob?.githubJobId;
+  if (jobId !== undefined && jobId !== 0n) return jobId.toString();
+  return r.sourceKey;
+}
+
 /** The source of a request, for display. */
 export function requestSource(r: Request): string {
-  if (r.githubJob !== undefined) {
-    return `${r.githubJob.repositoryFullName} · ${r.githubJob.jobName}`;
-  }
+  const label = githubJobLabel(r);
+  if (label !== undefined) return label;
   if (r.kind === WorkloadKind.DEV_SESSION) {
     // The API omits source_key for dev sessions. Show the owner, or the
     // session ID when the owner is missing.
     return r.ownerUserId || r.requestId;
   }
   return r.sourceKey;
+}
+
+/**
+ * The displayed source of each request, keyed by request ID. Two or more
+ * loaded GitHub jobs can share a repository and job name; each then shows its
+ * job reference too, so the rows stay distinguishable.
+ */
+function requestSources(
+  requests: Iterable<Request>,
+): ReadonlyMap<string, string> {
+  const list = Array.from(requests);
+  const labelCounts = new Map<string, number>();
+  for (const r of list) {
+    const label = githubJobLabel(r);
+    if (label !== undefined) {
+      labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+    }
+  }
+  const sources = new Map<string, string>();
+  for (const r of list) {
+    const label = githubJobLabel(r);
+    const source =
+      label !== undefined && (labelCounts.get(label) ?? 0) > 1
+        ? [label, githubJobReference(r)].filter(Boolean).join(" · ")
+        : requestSource(r);
+    sources.set(r.requestId, source);
+  }
+  return sources;
 }
 
 function requestsById(data: InfiniteData<ListRequestsResponse> | undefined) {
@@ -268,6 +308,7 @@ export function RequestsPage() {
     });
   };
   const requests = requestsById(usableQueryData(list));
+  const sources = requestSources(requests.values());
   const formatNumber = useMemo(
     () => new Intl.NumberFormat(lang).format,
     [lang],
@@ -470,7 +511,7 @@ export function RequestsPage() {
                     <dl className="data-card-fields">
                       <div className="data-card-field data-card-field-wide">
                         <dt>{t("requests.column.source")}</dt>
-                        <dd>{requestSource(r) || "—"}</dd>
+                        <dd>{sources.get(r.requestId) || "—"}</dd>
                       </div>
                       <div className="data-card-field">
                         <dt>{t("common.column.kind")}</dt>
@@ -562,7 +603,9 @@ export function RequestsPage() {
                             <ShortId id={r.runnerProfileId} />
                           )}
                         </td>
-                        <td className="wrap">{requestSource(r) || "—"}</td>
+                        <td className="wrap">
+                          {sources.get(r.requestId) || "—"}
+                        </td>
                         <td>
                           <StateBadge
                             text={t(enumLabel(labels.requestState, r.state))}
@@ -617,7 +660,7 @@ export function RequestsPage() {
               <span className="confirm-dialog-target">
                 {t("requests.cancelDialog.target", {
                   requestId: cancelingRequest.requestId,
-                  source: requestSource(cancelingRequest) || "—",
+                  source: sources.get(cancelingRequest.requestId) || "—",
                 })}
               </span>{" "}
               {t("requests.cancelDialog.description")}
