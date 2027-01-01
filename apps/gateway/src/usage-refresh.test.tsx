@@ -654,3 +654,61 @@ test("a delayed reply keeps edits unapplied and refresh uses the submitted scope
   await waitFor(() => expect(rows()).toEqual([["paid", "unknown"]]));
   expect(screen.queryByText(unapplied)).toBeNull();
 });
+
+test.each([
+  ["usage.list", "usage.get"],
+  ["usage.get", "usage.list"],
+] as const)(
+  "both failed Usage reads keep the field explanation and request IDs when %s fails first",
+  async (first, second) => {
+    const fixture = openUsage([record("r1", "openai")]);
+    await screen.findByRole("region", { name: "Usage records table" });
+    fixture.reads.length = 0;
+    const failures: string[] = [];
+    fixture.beforeRead(async (action) => {
+      if (action !== "usage.get" && action !== "usage.list") return;
+      if (action === second) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+      failures.push(action);
+      if (action === "usage.get") {
+        return Response.json(
+          {
+            code: "invalid_argument",
+            requestId: "qa-report-400",
+            details: [
+              {
+                debug: {
+                  message: "The end must be after the start.",
+                  field: "/To",
+                },
+              },
+            ],
+          },
+          { status: 400 },
+        );
+      }
+      return Response.json(
+        { code: "unavailable", requestId: "qa-list-503" },
+        { status: 503 },
+      );
+    });
+
+    setPeriod("2026-11-01T00:00", "2026-11-02T00:00");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    const alert = await screen.findByRole("alert", undefined, {
+      timeout: 2000,
+    });
+    expect(alert.textContent).toBe(
+      "The end must be after the start. (/To) Request ID qa-report-400 · " +
+        "Could not verify the result. Check your connection and the current state before retrying. " +
+        "Request ID qa-list-503",
+    );
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(fixture.reads.map(({ action }) => action).sort()).toEqual([
+      "usage.get",
+      "usage.list",
+    ]);
+    expect(failures).toEqual([first, second]);
+  },
+);
