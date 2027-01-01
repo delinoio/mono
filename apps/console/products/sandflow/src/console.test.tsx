@@ -1542,6 +1542,117 @@ test("reads the memory again when the owner returns to an unchanged view", async
   await screen.findByDisplayValue("After the run");
 });
 
+test("reads the runs again when the owner returns while the first list read is pending", async () => {
+  let runs = [{ runId: "run-first", status: Status.SUCCEEDED }];
+  let reads = 0;
+  let memoryReads = 0;
+  let release = () => {};
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),
+    listMemory: () => {
+      memoryReads += 1;
+      return { memories: [] };
+    },
+    getRun: ({ runId }) => ({
+      run: {
+        runId,
+        status: Status.SUCCEEDED,
+        outputJson: JSON.stringify("result of " + runId),
+      },
+    }),
+    listRuns: async () => {
+      const page = { runs: [...runs] };
+      reads += 1;
+      if (reads === 1)
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return page;
+    },
+  });
+  try {
+    await screen.findByRole("heading", { name: "First" });
+    await waitFor(() => expect(reads).toBe(1));
+    tab(messages.memory);
+    await waitFor(() => expect(memoryReads).toBe(1));
+    runs = [
+      { runId: "run-second", status: Status.SUCCEEDED },
+      { runId: "run-first", status: Status.SUCCEEDED },
+    ];
+    tab(messages.runs);
+    await waitFor(() => expect(reads).toBe(2));
+    const choices = () =>
+      document.querySelector("aside.choices") as HTMLElement;
+    await waitFor(() =>
+      expect(within(choices()).getAllByRole("button")).toHaveLength(2),
+    );
+    await act(async () => release());
+    await waitFor(() =>
+      expect(within(choices()).getAllByRole("button")).toHaveLength(2),
+    );
+  } finally {
+    release();
+  }
+});
+
+test("reads the selected run again when the owner returns while the first run read is pending", async () => {
+  let status = Status.WAITING;
+  let reads = 0;
+  let memoryReads = 0;
+  let release = () => {};
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),
+    listMemory: () => {
+      memoryReads += 1;
+      return { memories: [] };
+    },
+    listRuns: () => ({ runs: [{ runId: "run-first", status }] }),
+    getRun: async ({ runId }) => {
+      const readStatus = status;
+      reads += 1;
+      if (reads === 1)
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return {
+        run: {
+          runId,
+          status: readStatus,
+          outputJson:
+            readStatus === Status.SUCCEEDED
+              ? JSON.stringify("result of " + runId)
+              : "",
+        },
+      };
+    },
+  });
+  try {
+    await screen.findByRole("heading", { name: "First" });
+    await waitFor(() => expect(reads).toBe(1));
+    tab(messages.memory);
+    await waitFor(() => expect(memoryReads).toBe(1));
+    status = Status.SUCCEEDED;
+    tab(messages.runs);
+    await waitFor(() => expect(reads).toBe(2));
+    const timeline = () =>
+      screen
+        .getByRole("heading", { name: messages.timeline })
+        .closest("section") as HTMLElement;
+    await waitFor(() =>
+      expect(within(timeline()).getByText(messages.succeeded)).toBeTruthy(),
+    );
+    expect(within(timeline()).queryByText(messages.waiting)).toBeNull();
+    await act(async () => release());
+    await waitFor(() =>
+      expect(within(timeline()).getByText(messages.succeeded)).toBeTruthy(),
+    );
+    expect(within(timeline()).queryByText(messages.waiting)).toBeNull();
+    expect(reads).toBe(2);
+  } finally {
+    release();
+  }
+});
+
 test("refreshes an active memory search when the owner returns", async () => {
   const revisions = [{ revision: 1, markdown: "alpha before" }];
   const queries: string[] = [];

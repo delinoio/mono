@@ -230,10 +230,7 @@ function focusLaterHeading(): () => void {
     const heading = document.querySelector<HTMLElement>(PAGE_HEADING);
     if (heading === null) return;
     stop();
-    // A focused element that left the page leaves the focus on the body.
-    if (document.activeElement === document.body) {
-      heading.focus({ preventScroll: true });
-    }
+    heading.focus({ preventScroll: true });
   });
   observer.observe(document.body, { childList: true, subtree: true });
   // Workaround: the billing account switcher closes its menu after the

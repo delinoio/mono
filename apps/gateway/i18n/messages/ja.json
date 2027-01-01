@@ -1067,6 +1067,7 @@
   "dialog.unavailable": "利用不可",
   "dialog.routeProvider": "プロバイダー",
   "dialog.routePool": "プール",
+  "dialog.keyActionUnavailable": "このキーの状態が {status} に変わりました。{action} は利用できなくなりました。",
   "dialog.keyVersions": "キーのバージョン ({count})",
   "dialog.revokeVersion": "バージョンを失効",
   "dialog.viewRawJson": "生のJSONを表示",
