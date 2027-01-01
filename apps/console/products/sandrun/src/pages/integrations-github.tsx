@@ -26,6 +26,7 @@ import { useCallback, useRef, useState } from "react";
 import {
   invalidateServices,
   MAX_PAGE_SIZE,
+  refreshAuditEventsAfterWrite,
   resetOrganizationInfiniteList,
 } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
@@ -109,6 +110,11 @@ export function GitHubSection({
       }
       await Promise.all([
         refresh(),
+        refreshAuditEventsAfterWrite(
+          queryClient,
+          issuingTransport,
+          organizationId,
+        ),
         resetOrganizationInfiniteList(
           queryClient,
           WorkService.method.listRequests,
@@ -360,7 +366,25 @@ function RunnerGroupDialog({
     { transport },
   );
   const update = useMutation(GitHubService.method.updateGitHubInstallation, {
-    onSuccess: () => invalidateServices(queryClient, GitHubService),
+    onMutate: () => transport,
+    onSuccess: async (
+      _response,
+      { organizationId: submittedOrganizationId },
+      issuingTransport,
+    ) => {
+      if (submittedOrganizationId === undefined) {
+        await invalidateServices(queryClient, GitHubService);
+        return;
+      }
+      await Promise.all([
+        invalidateServices(queryClient, GitHubService),
+        refreshAuditEventsAfterWrite(
+          queryClient,
+          issuingTransport,
+          submittedOrganizationId,
+        ),
+      ]);
+    },
     onError: (error) => {
       // The server rejects a group that no longer exists in the GitHub
       // organization as invalid_argument. The cached group list is then stale
