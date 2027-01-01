@@ -2820,6 +2820,80 @@ test("closes a transfer confirmation whose target left the roster", async () => 
   expect(screen.queryByText(messages.confirmationClosed)).toBeNull();
 });
 
+test.each(["remove", "transfer"] as const)(
+  "retires a %s confirmation when reconnect returns the target with a new membership ID",
+  async (kind) => {
+    const requests: Array<{
+      organizationId?: string;
+      membershipId?: string;
+    }> = [];
+    let roster = [
+      owner,
+      {
+        userId: "alice",
+        membershipId: "alice-old",
+        role: OrganizationRole.MEMBER,
+      },
+    ];
+    let reads = 0;
+    const record = (request: {
+      organizationId?: string;
+      membershipId?: string;
+    }) => {
+      requests.push(request);
+      return {};
+    };
+    mount("/orgs/studio/settings/members", {
+      listOrganizationMembers: () => {
+        reads += 1;
+        return { members: roster };
+      },
+      ...(kind === "remove"
+        ? { removeOrganizationMember: record }
+        : { transferOrganizationOwnership: record }),
+    });
+    await screen.findByText("alice");
+    expect(reads).toBe(1);
+
+    const action =
+      kind === "remove" ? "Remove alice" : "Transfer ownership to alice";
+    const title =
+      kind === "remove" ? "Remove alice?" : "Transfer ownership to alice?";
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByRole("heading", { name: title })).toBeTruthy();
+
+    // Alice leaves and rejoins under a new membership ID before reconnect.
+    roster = [
+      owner,
+      {
+        userId: "alice",
+        membershipId: "alice-new",
+        role: OrganizationRole.MEMBER,
+      },
+    ];
+    await act(async () => onlineManager.setOnline(false));
+    await act(async () => onlineManager.setOnline(true));
+
+    await waitFor(() => expect(reads).toBe(2));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getByText(messages.confirmationClosed)).toBeTruthy();
+    expect(requests).toStrictEqual([]);
+
+    // A fresh decision targets the new membership.
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    const freshDialog = within(await screen.findByRole("alertdialog"));
+    fireEvent.click(
+      freshDialog.getByRole("button", {
+        name: kind === "remove" ? messages.remove : messages.transfer,
+      }),
+    );
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]!.organizationId).toBe("shared");
+    expect(requests[0]!.membershipId).toBe("alice-new");
+  },
+);
+
 test("closes a delete confirmation after the viewer stops owning the organization", async () => {
   const deleted: unknown[] = [];
   let viewer: typeof owner = owner;
