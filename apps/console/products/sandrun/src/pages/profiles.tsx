@@ -57,7 +57,7 @@ import {
   type ProfileFormValues,
   profileFromForm,
   profileUpdateMask,
-  readDurationText,
+  readNumberText,
   recheckedTtlErrors,
   SourceKind,
 } from "../forms.ts";
@@ -735,17 +735,21 @@ function ProfileDialog({
               <TextField
                 key={field}
                 label={t(label)}
-                type="number"
+                // A text field: a number input follows the browser locale, not
+                // the console language, and can drop a decimal comma.
                 inputMode="decimal"
-                step="any"
+                autoComplete="off"
                 defaultValue={String(initial[field] ?? "")}
                 required
-                onChange={(event) =>
+                onChange={(event) => {
+                  const draft = readNumberText(event.currentTarget.value, lang);
                   set(
                     field,
-                    parseProfileResourceDraft(event.currentTarget.value),
-                  )
-                }
+                    draft === undefined
+                      ? Number.NaN
+                      : parseProfileResourceDraft(draft),
+                  );
+                }}
                 error={errorText[field]}
               />
             ))}
@@ -767,10 +771,7 @@ function ProfileDialog({
                 onChange={(event) => {
                   // Text that is no number is not an empty field, which has a
                   // meaning for the maximum TTL of a dev session profile.
-                  const draft = readDurationText(
-                    event.currentTarget.value,
-                    lang,
-                  );
+                  const draft = readNumberText(event.currentTarget.value, lang);
                   const next =
                     draft === undefined
                       ? Number.NaN
