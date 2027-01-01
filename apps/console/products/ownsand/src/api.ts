@@ -23,6 +23,7 @@ import { GetDeviceResponseSchema } from "@delino/ownsand-protos/v1/device_pb";
 import { GetOrganizationResponseSchema } from "@delino/ownsand-protos/v1/organization_pb";
 import { GetSandboxResponseSchema } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { createAccessTokenInterceptor } from "delino-auth/connect";
+import { supersedeContinuationFailures } from "./pagination.ts";
 
 export { createQueryClient } from "../../../src/shared/query-client.ts";
 
@@ -163,11 +164,14 @@ export function invalidateServices(
   ...services: DescService[]
 ): Promise<void> {
   return Promise.all(
-    services.map((schema) =>
-      queryClient.invalidateQueries({
-        queryKey: createConnectQueryKey({ schema, cardinality: undefined }),
-      }),
-    ),
+    services.map((schema) => {
+      const queryKey = createConnectQueryKey({
+        schema,
+        cardinality: undefined,
+      });
+      supersedeContinuationFailures(queryClient, queryKey);
+      return queryClient.invalidateQueries({ queryKey });
+    }),
   ).then(() => undefined);
 }
 
