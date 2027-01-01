@@ -85,7 +85,7 @@ function shown() {
 
 async function revoke(name: string) {
   const row = screen.getByText(name).closest("tr")!;
-  fireEvent.click(within(row).getByRole("button", { name: "Revoke" }));
+  fireEvent.click(within(row).getByRole("button", { name: `Revoke ${name}` }));
   const dialog = screen.getByRole("dialog");
   fireEvent.click(within(dialog).getByRole("checkbox"));
   fireEvent.submit(dialog.querySelector("form")!);
@@ -118,6 +118,41 @@ test("the filter can select a provider named all", async () => {
 
   filterBy("");
   expect(shown()).toEqual(["all-only", "y-only"]);
+});
+
+test("the All providers choice is distinct from a provider named All providers", async () => {
+  await openKeys([
+    key("all-only", "all"),
+    key("all-providers-only", "All providers"),
+    key("east-only", "East"),
+  ]);
+  const select = providerSelect();
+  const options = Array.from(select.options);
+  expect(options.map((option) => option.textContent)).toEqual([
+    "All providers",
+    "Provider: All providers",
+    "East",
+    "all",
+  ]);
+  const allProvidersChoice = options.find((option) => option.value === "")!;
+  const namedProviderChoice = options.find(
+    (option) => option.textContent === "Provider: All providers",
+  )!;
+  expect(shown()).toEqual(["all-only", "all-providers-only", "east-only"]);
+
+  filterBy(namedProviderChoice.value);
+  expect(select.value).toBe("All providers");
+  expect(select.options[select.selectedIndex].textContent).toBe(
+    "Provider: All providers",
+  );
+  expect(shown()).toEqual(["all-providers-only"]);
+
+  filterBy(allProvidersChoice.value);
+  expect(select.value).toBe("");
+  expect(select.options[select.selectedIndex].textContent).toBe(
+    "All providers",
+  );
+  expect(shown()).toEqual(["all-only", "all-providers-only", "east-only"]);
 });
 
 test("revoking the only key leaves the empty state", async () => {

@@ -369,9 +369,11 @@ export function ProfilesPage() {
                           <span className="profile-meta-chip">
                             runs-on:{" "}
                             <CopyValue
-                              label={t("profiles.item.runsOnLabel", {
-                                name: p.name,
-                              })}
+                              label={(translate) =>
+                                translate("profiles.item.runsOnLabel", {
+                                  name: p.name,
+                                })
+                              }
                               value={p.githubLabel}
                             />
                           </span>

@@ -98,6 +98,7 @@ export function ProviderKeysPage({
   const providers = Array.from(
     new Set(rows.flatMap(supportedProviders)),
   ).sort();
+  const allProvidersLabel = t("common.allProviders");
   // A revoke can remove the last key of the selected provider. Without its
   // option, the select would show "All providers" while the table stays
   // filtered, so the filter goes away with the option.
@@ -165,8 +166,13 @@ export function ProviderKeysPage({
           caption={
             [
               coolingCount > 0 &&
-                t("providerKeys.coolingDown", { coolingCount }),
-              failedCount > 0 && t("providerKeys.failed", { failedCount }),
+                t("providerKeys.coolingDown", {
+                  coolingCount: formatNumber(coolingCount),
+                }),
+              failedCount > 0 &&
+                t("providerKeys.failed", {
+                  failedCount: formatNumber(failedCount),
+                }),
               reconnectCount > 0 &&
                 plural("providerKeys.needToReconnectCount", reconnectCount),
             ]
@@ -214,12 +220,12 @@ export function ProviderKeysPage({
                   value={providerFilter}
                   onChange={(e) => setProviderFilter(e.target.value)}
                 >
-                  <option value={ALL_PROVIDERS}>
-                    {t("common.allProviders")}
-                  </option>
+                  <option value={ALL_PROVIDERS}>{allProvidersLabel}</option>
                   {providers.map((p) => (
                     <option key={p} value={p}>
-                      {p}
+                      {p === allProvidersLabel
+                        ? t("providerKeys.providerOption", { provider: p })
+                        : p}
                     </option>
                   ))}
                 </select>
@@ -391,6 +397,7 @@ export function ProviderKeysPage({
                               <button
                                 type="button"
                                 className="link"
+                                aria-label={t("providerKeys.rotate", { name })}
                                 onClick={() =>
                                   open({
                                     action: "credential.set",
@@ -426,6 +433,7 @@ export function ProviderKeysPage({
                               <button
                                 type="button"
                                 className="danger-subtle small"
+                                aria-label={t("providerKeys.revoke", { name })}
                                 onClick={() =>
                                   open({
                                     action: "credential.revoke",

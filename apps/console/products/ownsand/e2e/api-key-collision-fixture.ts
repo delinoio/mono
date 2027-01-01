@@ -16,17 +16,23 @@ export const FIRST_KEY_ID = "0194993a-5800-7000-8000-000000000002";
 export const SECOND_KEY_ID = "0194993a-5800-7000-8000-000000000003";
 export const KEY_PREFIX = "osk_12ab";
 export const OTHER_KEY_PREFIX = "osk_34cd";
+/** The longest API key display name, in UTF-8 bytes. */
+export const LONG_KEY_NAME = "k".repeat(100);
+/** A 100-character key prefix, like a long key name tall enough to scroll. */
+export const LONG_KEY_PREFIX = `osk_${"p".repeat(96)}`;
 
 /** Serve fixed keys and track exactly which key the console revokes. */
 export function apiKeyCollisionTransport(
   base: Transport,
   {
+    firstPrefix = KEY_PREFIX,
     secondPrefix = KEY_PREFIX,
     firstName = "ci-key",
     secondName = "ci-key",
     beforeContinuation,
     onRevoke,
   }: {
+    firstPrefix?: string;
     secondPrefix?: string;
     firstName?: string;
     secondName?: string;
@@ -44,7 +50,7 @@ export function apiKeyCollisionTransport(
       ...metadata,
       apiKeyId: FIRST_KEY_ID,
       name: firstName,
-      keyPrefix: KEY_PREFIX,
+      keyPrefix: firstPrefix,
     },
     {
       ...metadata,

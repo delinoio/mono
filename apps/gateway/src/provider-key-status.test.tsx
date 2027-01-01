@@ -218,17 +218,21 @@ test("a key manager can rotate shared keys and their own account", async () => {
   ]);
   const row = (name: string) => within(screen.getByText(name).closest("tr")!);
   const otherOwner = row("theirs");
-  expect(otherOwner.queryByRole("button", { name: "Rotate" })).toBeNull();
+  expect(
+    otherOwner.queryByRole("button", { name: "Rotate theirs" }),
+  ).toBeNull();
   expect(
     otherOwner.getByRole("button", { name: "Inspect theirs" }),
   ).toBeTruthy();
-  expect(otherOwner.getByRole("button", { name: "Revoke" })).toBeTruthy();
+  expect(
+    otherOwner.getByRole("button", { name: "Revoke theirs" }),
+  ).toBeTruthy();
 
   for (const [name, count] of [
     ["mine", 1],
     ["shared", 0],
   ] as const) {
-    fireEvent.click(row(name).getByRole("button", { name: "Rotate" }));
+    fireEvent.click(row(name).getByRole("button", { name: `Rotate ${name}` }));
     expect(screen.queryAllByLabelText(/^This is my own account/)).toHaveLength(
       count,
     );

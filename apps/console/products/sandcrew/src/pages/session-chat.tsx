@@ -1003,6 +1003,13 @@ function Composer({
     isTurnRunning(transcript) &&
     (session.state === SessionState.RUNNING ||
       session.state === SessionState.WAITING_FOR_INPUT);
+  // Each run has its own Stop action. A cancellation whose reply is delayed
+  // belongs to the turn that requested it, so it must not disable Stop after
+  // the transcript confirms that turn ended and a new turn starts.
+  const [run, setRun] = useState({ running: false, turn: 0 });
+  const turn = run.running === running ? run.turn : run.turn + 1;
+  if (run.running !== running) setRun({ running, turn });
+  const [cancellingTurn, setCancellingTurn] = useState<number>();
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -1046,6 +1053,23 @@ function Composer({
       }
     } catch {
       // The composer shows the mutation error and keeps the text.
+    }
+  };
+  const stop = async () => {
+    const stoppedTurn = turn;
+    setCancellingTurn(stoppedTurn);
+    try {
+      await runDirectAction(() =>
+        cancel.mutateAsync({
+          organizationId,
+          sessionId: session.sessionId,
+          clientMessageId: uuidV7(),
+        }),
+      );
+    } finally {
+      setCancellingTurn((current) =>
+        current === stoppedTurn ? undefined : current,
+      );
     }
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1102,16 +1126,8 @@ function Composer({
                 pendingAnnouncement={t("common.loading")}
               />
             }
-            disabled={cancel.isPending}
-            onCancel={() =>
-              runDirectAction(() =>
-                cancel.mutateAsync({
-                  organizationId,
-                  sessionId: session.sessionId,
-                  clientMessageId: uuidV7(),
-                }),
-              )
-            }
+            disabled={cancellingTurn === turn}
+            onCancel={stop}
           >
             {t("chat.composer.stop")}
           </Run.CancelButton>
@@ -1339,11 +1355,13 @@ function SessionOptionsDialog({
     return runSessionAction(action).catch(() => {});
   };
   // The mutations live as long as the page, so closing the dialog drops the
-  // feedback and a reopened dialog starts clean.
+  // feedback and a reopened dialog starts clean. Keep an in-flight change:
+  // resetting it would drop the pending state that keeps the controls
+  // disabled and let a reopened dialog send a second change.
   const handleOpenChange = (next: boolean) => {
     if (!next) {
-      setMode.reset();
-      setOption.reset();
+      if (!setMode.isPending) setMode.reset();
+      if (!setOption.isPending) setOption.reset();
     }
     onOpenChange(next);
   };

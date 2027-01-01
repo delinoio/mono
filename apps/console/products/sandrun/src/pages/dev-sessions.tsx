@@ -337,7 +337,7 @@ export function DevSessionsPage() {
   };
   const repeatedContinuation = hasRepeatedContinuation(list.data);
   const restart = () =>
-    void queryClient.resetQueries({
+    queryClient.resetQueries({
       queryKey: listOptions.queryKey,
       exact: true,
     });
@@ -382,7 +382,9 @@ export function DevSessionsPage() {
                   {t("devSessions.quickStart.cliLabel")}
                 </span>
                 <CopyValue
-                  label={t("devSessions.quickStart.cliLabel")}
+                  label={(translate) =>
+                    translate("devSessions.quickStart.cliLabel")
+                  }
                   value={createSessionCommand}
                 />
               </div>
@@ -391,7 +393,9 @@ export function DevSessionsPage() {
                   {t("devSessions.quickStart.mcpLabel")}
                 </span>
                 <CopyValue
-                  label={t("devSessions.quickStart.mcpLabel")}
+                  label={(translate) =>
+                    translate("devSessions.quickStart.mcpLabel")
+                  }
                   value={`delino mcp --org ${organizationId}`}
                 />
               </div>

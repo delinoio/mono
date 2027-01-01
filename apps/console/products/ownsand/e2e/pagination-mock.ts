@@ -72,7 +72,11 @@ import {
 } from "../src/mock/mock-api.ts";
 import { createApiTransport } from "../src/api.ts";
 import { MAX_INT64 } from "../src/forms.ts";
-import { apiKeyCollisionTransport } from "./api-key-collision-fixture.ts";
+import {
+  apiKeyCollisionTransport,
+  LONG_KEY_NAME,
+  LONG_KEY_PREFIX,
+} from "./api-key-collision-fixture.ts";
 import { revokeCollisionTransport } from "../src/mock/revoke-collision-fixture.ts";
 import { organizationUuidTransport } from "./organization-uuid-fixture.ts";
 import {
@@ -730,13 +734,27 @@ export function createMockTransport(): Transport {
         : undefined,
     }),
   );
-  if (sessionStorage.getItem("ownsand-e2e-api-key-collision") === "true") {
+  const apiKeyCollision = sessionStorage.getItem(
+    "ownsand-e2e-api-key-collision",
+  );
+  if (apiKeyCollision === "true" || apiKeyCollision === "long") {
     const continuation = "ownsand-e2e-api-key-continuation";
     const hold = sessionStorage.getItem(continuation) === "hold";
     // Names that differ only by interior whitespace look the same in the UI.
     const spaced =
       sessionStorage.getItem("ownsand-e2e-api-key-names") === "whitespace";
+    // A 100-character name and prefix wrap the confirmation title and metadata
+    // so tall that its actions start below the visible panel.
+    const long = apiKeyCollision === "long";
     return apiKeyCollisionTransport(mock, {
+      ...(long
+        ? {
+            firstName: LONG_KEY_NAME,
+            secondName: LONG_KEY_NAME,
+            firstPrefix: LONG_KEY_PREFIX,
+            secondPrefix: LONG_KEY_PREFIX,
+          }
+        : {}),
       ...(spaced ? { firstName: "Build Corp", secondName: "Build  Corp" } : {}),
       beforeContinuation: hold
         ? async () => {

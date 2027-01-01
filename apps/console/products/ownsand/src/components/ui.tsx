@@ -30,6 +30,7 @@ import { toast } from "delino-ui/toast";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { DeviceState, SandboxState } from "@delino/ownsand-protos/v1/common_pb";
 import {
+  type FocusEvent,
   type FormEvent,
   type ReactNode,
   type Ref,
@@ -277,7 +278,7 @@ export function ErrorNotice({
   children,
 }: {
   error: unknown;
-  onRetry?: () => void;
+  onRetry?: () => void | Promise<unknown>;
   onSignIn?: () => void | Promise<void>;
   children?: ReactNode;
 }) {
@@ -464,7 +465,7 @@ export function MorePagesNotice({
   noun: ListNoun;
   pages: Pick<
     FollowedPages,
-    "isIncomplete" | "loadMoreError" | "retryLoadMore"
+    "isIncomplete" | "isLoadingMore" | "loadMoreError" | "retryLoadMore"
   >;
 }) {
   const { t } = useI18n();
@@ -473,6 +474,11 @@ export function MorePagesNotice({
     return (
       <>
         <p className="muted">{t(text.notShown)}</p>
+        {pages.isLoadingMore ? (
+          <p className="muted" role="status">
+            {t(text.loading)}
+          </p>
+        ) : null}
         <ErrorNotice
           error={pages.loadMoreError}
           onRetry={pages.retryLoadMore}
@@ -602,6 +608,18 @@ export function SecretDialog({
 }
 
 /**
+ * Brings a focused control into view inside the scrolling dialog panel. The
+ * UI SDK focuses the initial control with `preventScroll: true`, so a tall
+ * confirmation on a short viewport would leave the focused Cancel button
+ * below the visible part of the panel.
+ */
+function revealFocusedControl(event: FocusEvent<HTMLDivElement>) {
+  if (event.target instanceof HTMLElement) {
+    event.target.scrollIntoView({ block: "center" });
+  }
+}
+
+/**
  * An explicit confirmation step for a destructive action. The cancel
  * button comes first and gets the focus; Escape closes the dialog.
  *
@@ -675,7 +693,7 @@ export function ConfirmDialog({
         onOpenChange(next);
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent onFocus={revealFocusedControl}>
         <AlertDialogTitle>{title}</AlertDialogTitle>
         <AlertDialogDescription>{description}</AlertDialogDescription>
         {error !== undefined ? <ErrorNotice error={error} /> : null}

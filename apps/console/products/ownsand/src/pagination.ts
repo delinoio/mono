@@ -295,8 +295,8 @@ export interface PagedQuery {
   isFetching: boolean;
   isFetchingNextPage: boolean;
   isFetchNextPageError: boolean;
-  fetchNextPage: (options?: { cancelRefetch?: boolean }) => unknown;
-  refetch: (options?: { cancelRefetch?: boolean }) => unknown;
+  fetchNextPage: (options?: { cancelRefetch?: boolean }) => Promise<unknown>;
+  refetch: (options?: { cancelRefetch?: boolean }) => Promise<unknown>;
 }
 
 /** The completeness of a list that the console reads page by page. */
@@ -319,9 +319,10 @@ export interface FollowedPages {
   loadMoreError: Error | null;
   /**
    * Retries the failed page, or refreshes from the first page after a
-   * repeated or rejected token.
+   * repeated or rejected token. Returns the request so a retry control can
+   * stay pending until it settles.
    */
-  retryLoadMore: () => void;
+  retryLoadMore: () => Promise<unknown> | void;
   /** The terminal error of the last later-page request. */
   terminalLoadMoreError: Error | null;
   /** The full-list error, excluding transient later-page errors. */
@@ -419,10 +420,9 @@ export function useFollowAllPages(
   const retryLoadMore = useCallback(() => {
     if (loadMoreError === null) return;
     if (restartsFromFirstPage) {
-      void refetch({ cancelRefetch: false });
-    } else {
-      void fetchNextPage({ cancelRefetch: false });
+      return refetch({ cancelRefetch: false });
     }
+    return fetchNextPage({ cancelRefetch: false });
   }, [fetchNextPage, loadMoreError, refetch, restartsFromFirstPage]);
 
   return {

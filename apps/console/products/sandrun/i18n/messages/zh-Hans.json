@@ -9,6 +9,8 @@
   "common.copied": "已复制",
   "common.copyFailed": "复制失败。请选择文本并手动复制。",
   "common.copyValue": "复制{label}",
+  "common.copiedValue": "已复制：{label}",
+  "common.copyFailedValue": "复制 {label} 失败。请选择文本并手动复制。",
   "common.tryAgain": "重试",
   "common.showMore": "显示更多",
   "common.startOver": "重新开始",

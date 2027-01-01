@@ -137,6 +137,8 @@
   "topUp.amount": "Montant (crédits)",
   "topUp.submittedAmount": "Recharge envoyée : {amount}.",
   "topUp.pending": "En attente de la réponse à la demande de recharge.",
+  "topUp.queued": "Vous êtes hors ligne. Cette demande de recharge n’a pas encore été envoyée. Elle sera envoyée lorsque la connexion reviendra. Fermer cette boîte de dialogue laisse la demande dans la file d’attente.",
+  "topUp.close": "Fermer",
   "topUp.unresolved": "Le résultat du paiement est inconnu. Réessayez cette recharge pour vérifier son résultat.",
   "topUp.expired": "Le délai pour réessayer en toute sécurité est écoulé. Vérifiez vos factures avant de faire une autre recharge.",
   "topUp.replayUnavailable": "Cette recharge ne peut plus être réessayée et la nouvelle tentative n’a lancé aucun paiement. Vérifiez vos factures avant de faire une autre recharge.",
