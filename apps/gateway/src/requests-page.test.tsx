@@ -154,6 +154,44 @@ test("editing the end of a completed shadow comparison clears its report", async
   expect(screen.queryByText(/"Requests": 17/)).toBeNull();
 });
 
+test("a shadow comparison shows error rates and costs for both groups", async () => {
+  await openShadowComparison([
+    Response.json({
+      requestId: "request-2",
+      resultJson: JSON.stringify({
+        Primary: {
+          Requests: 10,
+          Successes: 8,
+          Tokens: 1200,
+          MicroUSD: 1_500_000,
+          SuccessRate: 0.8,
+          MeanDurationMS: 120,
+        },
+        Shadow: {
+          Requests: 10,
+          Successes: 9,
+          Tokens: 1100,
+          MicroUSD: 2_400_000,
+          SuccessRate: 0.9,
+          MeanDurationMS: 90,
+        },
+      }),
+    }),
+  ]);
+
+  submitShadowComparison();
+  const errorRow = (
+    await screen.findByRole("rowheader", { name: "Error rate" })
+  ).closest("tr");
+  expect(errorRow).not.toBeNull();
+  expect(within(errorRow!).getByText("20%")).toBeTruthy();
+  expect(within(errorRow!).getByText("10%")).toBeTruthy();
+  const costRow = screen.getByRole("rowheader", { name: "Cost" }).closest("tr");
+  expect(costRow).not.toBeNull();
+  expect(within(costRow!).getByText("$1.50")).toBeTruthy();
+  expect(within(costRow!).getByText("$2.40")).toBeTruthy();
+});
+
 test("a failed shadow comparison removes the earlier report", async () => {
   await openShadowComparison([
     shadowReport(41),
