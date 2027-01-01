@@ -489,27 +489,25 @@ function TopUpForm({
         !replayNotAvailable(error) ? (
           <ErrorNotice error={error} />
         ) : null}
-        {attempt !== undefined
-          ? attempts
-              .filter((item) => item !== attempt && unresolved(item))
-              .map(({ request, submittedAt }) => (
-                <Button
-                  key={request.idempotencyKey}
-                  type="button"
-                  variant={ButtonVariant.Secondary}
-                  onClick={() => onShow(request.idempotencyKey)}
-                >
-                  {t("topUp.review", {
-                    amount: formatCredits(request.amountUsdMicros, i18n),
-                    time: new Intl.DateTimeFormat(lang, {
-                      dateStyle: "medium",
-                      timeStyle: "medium",
-                    }).format(submittedAt),
-                    reference: attemptReference(request.idempotencyKey),
-                  })}
-                </Button>
-              ))
-          : null}
+        {attempts
+          .filter((item) => item !== attempt && unresolved(item))
+          .map(({ request, submittedAt }) => (
+            <Button
+              key={request.idempotencyKey}
+              type="button"
+              variant={ButtonVariant.Secondary}
+              onClick={() => onShow(request.idempotencyKey)}
+            >
+              {t("topUp.review", {
+                amount: formatCredits(request.amountUsdMicros, i18n),
+                time: new Intl.DateTimeFormat(lang, {
+                  dateStyle: "medium",
+                  timeStyle: "medium",
+                }).format(submittedAt),
+                reference: attemptReference(request.idempotencyKey),
+              })}
+            </Button>
+          ))}
         <DialogActions>
           <DialogClose>{t("common.cancel")}</DialogClose>
           {attempt !== undefined && active ? (
