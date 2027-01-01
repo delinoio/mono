@@ -28,6 +28,7 @@ import {
   sandboxSettling,
 } from "../api.ts";
 import { BILLING_SECTION_TITLE_ID } from "../components/billing.tsx";
+import { useShowMoreFocus } from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   Empty,
@@ -200,20 +201,6 @@ export function SandboxesPage() {
   }, [listData, listKey, listSucceeded, queryClient]);
 
   const pendingNextPages = useRef(new Set<string>());
-
-  async function requestNextPage() {
-    const pending = pendingNextPages.current;
-    if (pending.has(listKey)) return;
-
-    // Supersede a background refresh. Guard the continuation before React
-    // can disable the button, and hold the guard for this query until it settles.
-    pending.add(listKey);
-    try {
-      await list.fetchNextPage({ cancelRefetch: true });
-    } finally {
-      pending.delete(listKey);
-    }
-  }
   // A continuation response can repeat rows from an earlier page, for example
   // when it repeats the page and its token. Count and list each row once.
   const sandboxes = uniqueRows(
@@ -297,6 +284,35 @@ export function SandboxesPage() {
   // missing match says nothing about the rest of the list.
   const searchPartial =
     normalizedSearch !== "" && (list.hasNextPage || repeatedContinuation);
+  const listRef = useRef<HTMLTableElement>(null);
+  const paginationRef = useRef<HTMLDivElement>(null);
+  const moreFocus = useShowMoreFocus({
+    listRef,
+    wrapperRef: paginationRef,
+    rows: visibleSandboxes.length,
+    loading: list.isFetchingNextPage,
+    failed:
+      rejectionShown ||
+      repeatedShown ||
+      (nextPageFailed && !list.isFetchingNextPage),
+  });
+
+  async function requestNextPage() {
+    const pending = pendingNextPages.current;
+    if (pending.has(listKey)) return;
+
+    // Supersede a background refresh. Guard the continuation before React
+    // can mark the button disabled, and hold the guard for this query until
+    // it settles.
+    moreFocus.start();
+    pending.add(listKey);
+    try {
+      await list.fetchNextPage({ cancelRefetch: true });
+    } finally {
+      pending.delete(listKey);
+      moreFocus.finish();
+    }
+  }
   const boundaryQuery = {
     data: list.data,
     error:
@@ -473,7 +489,7 @@ export function SandboxesPage() {
               </Empty>
             ) : (
               <TableRegion label={t("sandboxes.table.label")}>
-                <table className="table table-responsive-cards">
+                <table ref={listRef} className="table table-responsive-cards">
                   <thead>
                     <tr>
                       <th scope="col">{t("sandboxes.table.sandbox")}</th>
@@ -501,31 +517,34 @@ export function SandboxesPage() {
                 </table>
               </TableRegion>
             )}
-            {rejectionShown ? (
-              <ErrorNotice
-                error={rejectedContinuationError}
-                onRetry={restartRejectedList}
-              />
-            ) : repeatedShown ? (
-              <ErrorNotice
-                error={repeatedContinuationError}
-                onRetry={restartRejectedList}
-              />
-            ) : nextPageFailed && !list.isFetchingNextPage ? (
-              <ErrorNotice error={list.error} onRetry={requestNextPage} />
-            ) : null}
-            {list.hasNextPage && !rejectionShown ? (
-              <div className="pagination-actions">
-                <Button
-                  variant={ButtonVariant.Secondary}
-                  disabled={list.isFetchingNextPage}
-                  pendingAnnouncement={t("common.loading")}
-                  onClick={requestNextPage}
-                >
-                  {t("common.showMore")}
-                </Button>
-              </div>
-            ) : null}
+            <div ref={paginationRef}>
+              {rejectionShown ? (
+                <ErrorNotice
+                  error={rejectedContinuationError}
+                  onRetry={restartRejectedList}
+                />
+              ) : repeatedShown ? (
+                <ErrorNotice
+                  error={repeatedContinuationError}
+                  onRetry={restartRejectedList}
+                />
+              ) : nextPageFailed && !list.isFetchingNextPage ? (
+                <ErrorNotice error={list.error} onRetry={requestNextPage} />
+              ) : null}
+              {list.hasNextPage && !rejectionShown ? (
+                <div className="pagination-actions">
+                  <Button
+                    variant={ButtonVariant.Secondary}
+                    disabled={list.isFetchingNextPage}
+                    focusableWhenDisabled={list.isFetchingNextPage}
+                    pendingAnnouncement={t("common.loading")}
+                    onClick={requestNextPage}
+                  >
+                    {t("common.showMore")}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
           </>
         )}
       </QueryBoundary>

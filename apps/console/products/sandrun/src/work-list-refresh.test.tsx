@@ -115,7 +115,7 @@ describe("confirmed work mutations with a failed list refresh", () => {
       screen.getByText("Busy runners").closest(".dui-stat-card")?.textContent;
     expect(busy()).toBe("Busy runners1");
 
-    await click(within(row).getByRole("button", { name: "Delete" }));
+    await click(within(row).getByRole("button", { name: /^Delete runner / }));
     const dialog = await screen.findByRole("alertdialog", {
       name: "Delete this runner?",
     });
@@ -124,7 +124,9 @@ describe("confirmed work mutations with a failed list refresh", () => {
     await waitFor(() => {
       const updated = within(screen.getByRole("row", { name: /00f1/ }));
       expect(updated.getByText("Deleting")).toBeTruthy();
-      expect(updated.queryByRole("button", { name: "Delete" })).toBeNull();
+      expect(
+        updated.queryByRole("button", { name: /^Delete runner / }),
+      ).toBeNull();
     });
     expect(busy()).toBe("Busy runners0");
     expect(await screen.findByText(/The last refresh failed/)).toBeTruthy();
@@ -139,7 +141,7 @@ describe("confirmed work mutations with a failed list refresh", () => {
         ?.textContent;
     const before = queued();
 
-    await click(within(row).getByRole("button", { name: "Cancel" }));
+    await click(within(row).getByRole("button", { name: /^Cancel request / }));
     const dialog = await screen.findByRole("alertdialog", {
       name: "Cancel this request?",
     });
@@ -148,7 +150,9 @@ describe("confirmed work mutations with a failed list refresh", () => {
     await waitFor(() => {
       const updated = within(screen.getByRole("row", { name }));
       expect(updated.getByText("Canceled")).toBeTruthy();
-      expect(updated.queryByRole("button", { name: "Cancel" })).toBeNull();
+      expect(
+        updated.queryByRole("button", { name: /^Cancel request / }),
+      ).toBeNull();
     });
     expect(before).toBe("Queued requests2");
     expect(queued()).toBe("Queued requests1");

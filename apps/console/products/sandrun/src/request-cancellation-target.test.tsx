@@ -118,7 +118,11 @@ describe("request cancellation confirmation target", () => {
     const secondRow = within(table).getByRole("row", { name: /Job 2/ });
 
     await act(async () => {
-      fireEvent.click(within(firstRow).getByRole("button", { name: "Cancel" }));
+      fireEvent.click(
+        within(firstRow).getByRole("button", {
+          name: `Cancel request ${REQUEST_A}`,
+        }),
+      );
     });
     const firstDialog = await screen.findByRole("alertdialog", {
       name: "Cancel this request?",
@@ -134,7 +138,9 @@ describe("request cancellation confirmation target", () => {
 
     await act(async () => {
       fireEvent.click(
-        within(secondRow).getByRole("button", { name: "Cancel" }),
+        within(secondRow).getByRole("button", {
+          name: `Cancel request ${REQUEST_B}`,
+        }),
       );
     });
     const secondDialog = await screen.findByRole("alertdialog", {

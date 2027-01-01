@@ -95,7 +95,9 @@ async function settle() {
 async function openDeleteDialog() {
   const row = await screen.findByRole("row", { name: /00f1/ });
   await act(async () => {
-    fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+    fireEvent.click(
+      within(row).getByRole("button", { name: /^Delete runner / }),
+    );
   });
   const dialog = await screen.findByRole("alertdialog", {
     name: "Delete this runner?",

@@ -510,6 +510,9 @@ export function RequestsPage() {
                     {canCancel ? (
                       <div className="data-card-actions">
                         <Button
+                          aria-label={t("requests.cancelAction", {
+                            requestId: r.requestId,
+                          })}
                           variant={ButtonVariant.Danger}
                           size={ButtonSize.Small}
                           data-cancel-request-id={r.requestId}
@@ -583,6 +586,9 @@ export function RequestsPage() {
                             {r.state === RequestState.QUEUED &&
                             !isCancellationRejected(r) ? (
                               <Button
+                                aria-label={t("requests.cancelAction", {
+                                  requestId: r.requestId,
+                                })}
                                 variant={ButtonVariant.Danger}
                                 size={ButtonSize.Small}
                                 data-cancel-request-id={r.requestId}

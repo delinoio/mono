@@ -18,9 +18,13 @@ import {
   SnapshotService,
   type Template,
 } from "@delino/ownsand-protos/v1/snapshot_pb";
-import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
-import { keepRowFocus, useOpenerRemovalFocus } from "../components/focus.ts";
+import {
+  keepRowFocus,
+  useOpenerRemovalFocus,
+  useShowMoreFocus,
+} from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   type BoundaryQuery,
@@ -755,39 +759,6 @@ const SHOW_MORE_LABELS = {
   [ListNoun.Templates]: "templates.showMore",
 } as const satisfies Partial<Record<ListNoun, MessageKey>>;
 
-const TABBABLE_SELECTOR = [
-  "a[href]",
-  "button",
-  "input:not([type='hidden'])",
-  "select",
-  "textarea",
-  "summary",
-  "[tabindex]",
-].join(",");
-
-/** Elements in `root` that a Tab press can reach, in DOM order. */
-function tabbableElements(root: ParentNode): HTMLElement[] {
-  return Array.from(
-    root.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR),
-  ).filter(
-    (element) =>
-      element.tabIndex >= 0 &&
-      !element.hasAttribute("disabled") &&
-      !element.closest("[hidden], [inert], [aria-hidden='true']"),
-  );
-}
-
-interface PendingPageLoad {
-  /** Number of loaded rows when the request started. */
-  rows: number;
-  /** The rows list when the request started. */
-  list: HTMLElement | null;
-  /** The last tabbable control of the rows loaded before the request. */
-  anchor: HTMLElement | null;
-  /** Whether focus was in the rows or their pagination when the request started. */
-  focusOwned: boolean;
-}
-
 /** The parts of a Snapshot or Template list that Show more changes. */
 interface ShowMoreList {
   rows: readonly unknown[];
@@ -811,65 +782,29 @@ function ShowMore({
   const { boundary, pages, hasNextPage, isRefreshPaused, fetchNextPage, rows } =
     list;
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const pendingLoad = useRef<PendingPageLoad | null>(null);
+  const moreFocus = useShowMoreFocus({
+    listRef,
+    wrapperRef,
+    rows: rows.length,
+    loading: pages.isLoadingMore,
+    failed: pages.loadMoreError !== null,
+  });
 
-  useLayoutEffect(() => {
-    const pending = pendingLoad.current;
-    if (pending === null || pages.isLoadingMore) return;
-    pendingLoad.current = null;
-    if (!pending.focusOwned) return;
-    const active = document.activeElement;
-    const wrapper = wrapperRef.current;
-    const focusStillInList =
-      active === null ||
-      active === document.body ||
-      (wrapper?.contains(active) ?? false) ||
-      (pending.list?.contains(active) ?? false);
-    if (!focusStillInList) return;
-    if (pages.loadMoreError !== null) {
-      const retry = wrapper ? tabbableElements(wrapper)[0] : undefined;
-      retry?.focus();
-      return;
-    }
-    if (rows.length > pending.rows) {
-      const anchor = pending.anchor;
-      if (anchor?.isConnected && anchor.tabIndex >= 0) {
-        anchor.focus();
-        return;
-      }
-    }
-    const fallback =
-      (wrapper ? tabbableElements(wrapper)[0] : undefined) ??
-      (pending.list?.isConnected
-        ? tabbableElements(pending.list).at(-1)
-        : undefined);
-    fallback?.focus();
-  }, [pages.isLoadingMore, pages.loadMoreError, rows.length]);
-
+  const requestPending = useRef(false);
   const loadMore = () => {
-    if (
-      pendingLoad.current !== null ||
-      boundary.isFetching ||
-      isRefreshPaused
-    ) {
+    if (requestPending.current || boundary.isFetching || isRefreshPaused) {
       return;
     }
-    const listElement = listRef.current;
-    const wrapper = wrapperRef.current;
-    const active = document.activeElement;
-    const focusOwned =
-      active !== null &&
-      active !== document.body &&
-      ((wrapper?.contains(active) ?? false) ||
-        (listElement?.contains(active) ?? false));
-    const focusable = listElement ? tabbableElements(listElement) : [];
-    pendingLoad.current = {
-      rows: rows.length,
-      list: listElement,
-      anchor: focusable.at(-1) ?? null,
-      focusOwned,
-    };
-    void fetchNextPage({ cancelRefetch: false });
+    requestPending.current = true;
+    moreFocus.start();
+    void (async () => {
+      try {
+        await fetchNextPage({ cancelRefetch: false });
+      } finally {
+        requestPending.current = false;
+        moreFocus.finish();
+      }
+    })();
   };
 
   if (!pages.isIncomplete || isTerminalError(boundary.error)) return null;
@@ -901,7 +836,7 @@ function ShowMore({
           // that this button started keeps the focus on it; the native
           // `disabled` attribute would drop the focus to the document body.
           disabled={boundary.isFetching || isRefreshPaused}
-          focusableWhenDisabled={pendingLoad.current !== null}
+          focusableWhenDisabled={pages.isLoadingMore}
           onClick={loadMore}
         >
           {t("common.showMore")}
