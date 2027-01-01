@@ -328,7 +328,7 @@ func (d *Driver) Run(ctx context.Context, request agent.RunRequest, sink agent.S
 	defer c.unsubscribe(ctx, threadID)
 	sink.Started(threadID, model)
 
-	t := newTurn(c, sink)
+	t := newTurn(c, sink, request.AllowCodexPersistentRules)
 	c.mu.Lock()
 	c.turns[threadID] = t
 	c.started[threadID] = struct{}{}

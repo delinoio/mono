@@ -510,6 +510,8 @@ The database is PlanetScale Postgres, according to the repository defaults. File
 
 - Organization link changes log `billing_organization_linked` with `actor_user_id` and `billing_organization_unlinked` with `client_id` at INFO after the transaction commits. Both records include `billing_account_id`, `service` and `organization_id`. A rename or an idempotent retry that leaves the link as it is emits neither record.
 
+- `ProductAccessService` logs a `product_access_denied` warning with `client_id` and the validated `product` when it denies a machine client or a delegation. After the transaction commits, `RecordProductActivation` logs a `product_activation_recorded` info record with `client_id`, `product`, `organization_id` and `membership_id` only when it inserts the activation row; a retry that leaves the row unchanged emits no activation record. These records omit the request user ID, the delegating client ID from the request, tokens and secrets.
+
 ## Build and Test
 
 Run from the repository root:

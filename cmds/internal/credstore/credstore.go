@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/internal/atomicfile"
+	"github.com/delinoio/mono/internal/fsutil"
 )
 
 // FileName is the name of the credential file.
@@ -118,7 +119,7 @@ func (s Store) lockDir() (func(), error) {
 }
 
 func (s Store) prepareDir() error {
-	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+	if err := fsutil.MkdirAllWithOwnerAccess(s.Dir, 0o700); err != nil {
 		return fmt.Errorf("credstore: create directory: %w", err)
 	}
 	return restrictDir(s.Dir)

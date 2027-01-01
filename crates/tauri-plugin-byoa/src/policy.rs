@@ -36,6 +36,7 @@ pub struct Policy {
     pub(crate) command: Option<PathBuf>,
     directories: Vec<PathBuf>,
     auto_approve: bool,
+    allow_codex_persistent_rules: bool,
     agents: Vec<(Agent, PathBuf)>,
 }
 
@@ -68,6 +69,15 @@ impl Policy {
         self
     }
 
+    /// Lets users approve permanent command prefix rules for all Codex sessions
+    /// and projects. Requires a `byoa` release that supports
+    /// `--allow-codex-persistent-rules`.
+    #[must_use]
+    pub fn allow_codex_persistent_rules(mut self) -> Self {
+        self.allow_codex_persistent_rules = true;
+        self
+    }
+
     /// Uses this executable for an agent and searches no other.
     #[must_use]
     pub fn agent_path(mut self, agent: Agent, path: impl AsRef<Path>) -> Self {
@@ -83,6 +93,9 @@ impl Policy {
         }
         if self.auto_approve {
             arguments.push("--allow-auto-approve".into());
+        }
+        if self.allow_codex_persistent_rules {
+            arguments.push("--allow-codex-persistent-rules".into());
         }
         for (agent, path) in &self.agents {
             let mut value = OsString::from(agent.name());
@@ -120,6 +133,14 @@ mod tests {
                 "--agent-path",
                 "claude-code=/bin/claude",
             ]
+        );
+    }
+
+    #[test]
+    fn persistent_codex_rules_require_opt_in() {
+        assert_eq!(
+            Policy::new().allow_codex_persistent_rules().arguments(),
+            ["serve", "--stdio", "--allow-codex-persistent-rules"]
         );
     }
 }

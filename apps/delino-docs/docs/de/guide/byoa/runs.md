@@ -50,6 +50,8 @@ Für die Antwort gibt es kein Zeitlimit. Eine unbeantwortete Anfrage bleibt bis 
 
 Berechtigungsanfragen bieten keinen vollständigen Schutz. [Jeder Agent führt bestimmte Aktionen ohne Rückfrage aus](/de/guide/byoa/agents#permissions).
 
+BYOA bietet Optionen zur dauerhaften Genehmigung von Codex-Befehlspräfixen nur an, wenn die Hostanwendung sie aktiviert. Eine dauerhafte Regel gilt für alle Codex-Sitzungen und -Projekte, auch für Befehle mit zusätzlichen Argumenten. Codex speichert die Regel, wenn der Benutzer die Option auswählt. Die Beschriftung zeigt das vollständige Befehlspräfix an. BYOA blendet die Option aus, wenn die Beschriftung länger als 1024 Byte ist. Genehmigungen für die aktuelle Sitzung können weiterhin angezeigt werden. Bestehende Codex-Regeln gelten weiterhin.
+
 ## Automatische Genehmigung {#automatic-approval}
 
 In einer Anwendung müssen beide Seiten die automatische Genehmigung zulassen:

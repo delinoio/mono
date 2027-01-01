@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/delinoio/mono/oss-servers/gateway/metering"
 )
 
 // A Step is one ordered Mock attempt. Chunks contain raw SSE events.
@@ -563,26 +565,7 @@ func streamComplete(operation string, payload []byte) bool {
 		return event.Type == "response.completed" || event.Type == "response.incomplete"
 	}
 	if strings.HasSuffix(operation, ":streamGenerateContent") {
-		var event struct {
-			Candidates []struct {
-				FinishReason string `json:"finishReason"`
-			} `json:"candidates"`
-			Feedback struct {
-				BlockReason string `json:"blockReason"`
-			} `json:"promptFeedback"`
-		}
-		if json.Unmarshal(payload, &event) != nil {
-			return false
-		}
-		if event.Feedback.BlockReason != "" {
-			return true
-		}
-		for _, c := range event.Candidates {
-			if c.FinishReason == "" {
-				return false
-			}
-		}
-		return len(event.Candidates) > 0
+		return metering.GeminiStreamComplete(payload)
 	}
 	return true
 }

@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
+
 	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
 	pb "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/internal/productaccess"
@@ -53,6 +56,169 @@ func (directory *runDirectory) Membership(context.Context, string, string) (prod
 }
 func (directory *runDirectory) Activate(context.Context, string, string) error {
 	return directory.activateErr
+}
+
+// membershipEndRetry makes the first failures InTx hook calls ask for a
+// transaction retry.
+type membershipEndRetry struct {
+	inTx, afterCommit atomic.Int32
+	failures          atomic.Int32
+}
+
+func (h *membershipEndRetry) option() testenv.Option {
+	return testenv.WithExtension(func(r *app.Registry) error {
+		r.OnMembershipEnd(api.MembershipEndHook{
+			Name: "retry-membership-end",
+			InTx: func(context.Context, pgx.Tx, api.MembershipEnd) error {
+				h.inTx.Add(1)
+				if h.failures.Add(-1) >= 0 {
+					return api.ErrRetryMembershipEnd
+				}
+				return nil
+			},
+			AfterCommit: func(context.Context, api.MembershipEnd) { h.afterCommit.Add(1) },
+		})
+		return nil
+	})
+}
+
+// TestSharedDirectoryRetriesMembershipEnd rejoins a projected member when a
+// membership end hook asks for a retry once. The cleanup succeeds in the same
+// request and runs the after-commit hook once.
+func TestSharedDirectoryRetriesMembershipEnd(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	org := api.NewID()
+	directory := &runDirectory{grant: productaccess.Grant{
+		OrganizationID: org, MembershipID: api.NewID(), Name: "Studio", Created: time.Now(),
+		Role: accounts.ProductRole_PRODUCT_ROLE_MEMBER,
+	}}
+	var hook membershipEndRetry
+	hook.failures.Store(1)
+	env := testenv.New(t, func(options *app.Options) { options.Directory = directory }, hook.option())
+	env.StopBackground()
+	client := env.User("viewer").Organization
+	request := connect.NewRequest(&pb.GetOrganizationRequest{OrganizationId: org})
+	if _, err := client.GetOrganization(ctx, request); err != nil {
+		t.Fatalf("initial projection: %v", err)
+	}
+	keyID, _ := env.NewAPIKey(org, "viewer")
+	directory.grant.MembershipID = api.NewID()
+	response, err := client.GetOrganization(ctx, request)
+	if err != nil || response.Msg.Organization.CallerRole != pb.Role_ROLE_MEMBER {
+		t.Fatalf("rejoin: %v %v", response, err)
+	}
+	if got := hook.inTx.Load(); got != 2 {
+		t.Fatalf("membership end attempts = %d, want 2", got)
+	}
+	if got := hook.afterCommit.Load(); got != 1 {
+		t.Fatalf("membership end callbacks = %d, want 1", got)
+	}
+	var revoked bool
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT revoke_time IS NOT NULL FROM api_keys WHERE api_key_id=$1", keyID).Scan(&revoked); err != nil || !revoked {
+		t.Fatalf("old key survived membership: %v %v", revoked, err)
+	}
+}
+
+// TestSharedDirectoryMembershipEndRetryExhausted returns unavailable when the
+// membership end hook always asks for a retry, without changing the old
+// membership projection or its keys.
+func TestSharedDirectoryMembershipEndRetryExhausted(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	org := api.NewID()
+	oldMember := api.NewID()
+	directory := &runDirectory{grant: productaccess.Grant{
+		OrganizationID: org, MembershipID: oldMember, Name: "Studio", Created: time.Now(),
+		Role: accounts.ProductRole_PRODUCT_ROLE_MEMBER,
+	}}
+	var hook membershipEndRetry
+	hook.failures.Store(100)
+	env := testenv.New(t, func(options *app.Options) { options.Directory = directory }, hook.option())
+	env.StopBackground()
+	client := env.User("viewer").Organization
+	request := connect.NewRequest(&pb.GetOrganizationRequest{OrganizationId: org})
+	if _, err := client.GetOrganization(ctx, request); err != nil {
+		t.Fatalf("initial projection: %v", err)
+	}
+	keyID, _ := env.NewAPIKey(org, "viewer")
+	directory.grant.MembershipID = api.NewID()
+	if _, err := client.GetOrganization(ctx, request); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("rejoin with exhausted retries: %v", err)
+	}
+	if got := hook.inTx.Load(); got != 3 {
+		t.Fatalf("membership end attempts = %d, want 3", got)
+	}
+	if got := hook.afterCommit.Load(); got != 0 {
+		t.Fatalf("membership end callbacks = %d, want 0", got)
+	}
+	var stored string
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT membership_id::text FROM memberships WHERE organization_id=$1 AND user_id=$2", org, "viewer").Scan(&stored); err != nil || stored != oldMember {
+		t.Fatalf("stored membership = %q, want %q (%v)", stored, oldMember, err)
+	}
+	var active bool
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT revoke_time IS NULL FROM api_keys WHERE api_key_id=$1", keyID).Scan(&active); err != nil || !active {
+		t.Fatalf("old key changed after rollback: %v %v", active, err)
+	}
+}
+
+// TestDirectoryWorkerRetriesMembershipRemoval removes a membership in the
+// first worker pass when a membership end hook asks for a retry once.
+func TestDirectoryWorkerRetriesMembershipRemoval(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	directory := &sharedDirectory{
+		org:        api.NewID(),
+		membership: map[string]string{"member": api.NewID()},
+		removed:    map[string]bool{},
+	}
+	var hook membershipEndRetry
+	hook.failures.Store(1)
+	env := testenv.New(t, func(options *app.Options) { options.Directory = directory }, hook.option())
+	env.StopBackground()
+	orgID := directory.org
+	keyID, _ := env.NewAPIKey(orgID, "member")
+	result, err := env.DB.Pool.Exec(ctx, "UPDATE memberships SET check_after = now() - interval '1 minute' WHERE organization_id = $1 AND user_id = $2", orgID, "member")
+	if err != nil || result.RowsAffected() != 1 {
+		t.Fatalf("schedule membership check: %v rows=%d", err, result.RowsAffected())
+	}
+	directory.removed["member"] = true
+	workerCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- env.App.Service.DirectoryWorker(workerCtx) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var remaining int
+		if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM memberships WHERE organization_id = $1 AND user_id = $2", orgID, "member").Scan(&remaining); err != nil {
+			t.Fatal(err)
+		}
+		if remaining == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("directory worker did not remove the membership")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("directory worker: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("directory worker did not stop")
+	}
+	if got := hook.inTx.Load(); got != 2 {
+		t.Fatalf("membership end attempts = %d, want 2", got)
+	}
+	if got := hook.afterCommit.Load(); got != 1 {
+		t.Fatalf("membership end callbacks = %d, want 1", got)
+	}
+	var revoked bool
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT revoke_time IS NOT NULL FROM api_keys WHERE api_key_id=$1", keyID).Scan(&revoked); err != nil || !revoked {
+		t.Fatalf("key survived membership removal: %v %v", revoked, err)
+	}
 }
 
 func TestSharedRunDirectory(t *testing.T) {
