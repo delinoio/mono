@@ -600,3 +600,31 @@ test("reconciliation preserves zero amounts and requires confirmation", () => {
     Tokens: 0,
   });
 });
+
+test("policy lookup and replacement offer the customer target", () => {
+  assert.deepEqual(form("policy.get", { "Customer?": " customer-a " }), {
+    Customer: "customer-a",
+  });
+  assert.deepEqual(
+    form("policy.get", {
+      "Key?": "key-a",
+      "Customer?": "customer-a",
+    }),
+    { Key: "key-a", Customer: "customer-a" },
+  );
+  assert.deepEqual(
+    form("policy.set", {
+      "Customer?": " customer-a ",
+      Limits: "{}",
+      Access: "{}",
+      Guard: "{}",
+      Confirm: "on",
+    }),
+    {
+      Customer: "customer-a",
+      Limits: {},
+      Access: {},
+      Guard: {},
+    },
+  );
+});
