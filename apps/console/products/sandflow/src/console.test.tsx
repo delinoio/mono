@@ -8,7 +8,10 @@ import {
   createRouterTransport,
   type ServiceImpl,
 } from "@connectrpc/connect";
-import { TransportProvider } from "@connectrpc/connect-query";
+import {
+  createConnectQueryKey,
+  TransportProvider,
+} from "@connectrpc/connect-query";
 import {
   Action,
   Kind,
@@ -4792,6 +4795,70 @@ test("reports a failed background memory read without claiming an unsaved draft 
   ).toBe(false);
   expect(screen.getByRole("button", { name: messages.discard })).toBeTruthy();
   expect(saves).toEqual(["Saved edit"]);
+});
+
+test("unlocks memory editing after its history refresh while the workflow list is still loading", async () => {
+  const memories = [{ revision: 1, markdown: "Original notes" }];
+  let workflowReads = 0;
+  let memoryReads = 0;
+  let releaseWorkflows = () => {};
+  let releaseHistory = () => {};
+  const heldWorkflows = new Promise<void>((resolve) => {
+    releaseWorkflows = resolve;
+  });
+  const heldHistory = new Promise<void>((resolve) => {
+    releaseHistory = resolve;
+  });
+  const client = mount(<Workflows organizationId="studio" />, {
+    listWorkflows: async () => {
+      if (++workflowReads > 1) await heldWorkflows;
+      return { workflows: [savedWorkflow("one", "First")] };
+    },
+    listRuns: () => ({ runs: [] }),
+    listMemory: async () => {
+      if (++memoryReads > 1) await heldHistory;
+      return { memories };
+    },
+    saveMemory: ({ revision, markdown }) => {
+      const memory = { revision: revision + 1, markdown };
+      memories.unshift(memory);
+      return { memory };
+    },
+  });
+  await screen.findByRole("heading", { name: "First" });
+  tab(messages.memory);
+  const editor = (await screen.findByDisplayValue(
+    "Original notes",
+  )) as HTMLTextAreaElement;
+  const deleteButton = screen.getByRole("button", {
+    name: messages.delete,
+  }) as HTMLButtonElement;
+  const workflowList = {
+    queryKey: createConnectQueryKey({
+      schema: WorkflowService.method.listWorkflows,
+      cardinality: "infinite",
+    }),
+  };
+
+  try {
+    enter("Markdown", "Updated notes");
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    await waitFor(() => expect(workflowReads).toBe(2));
+    await waitFor(() => expect(memoryReads).toBe(2));
+    expect(editor.disabled).toBe(true);
+    expect(deleteButton.disabled).toBe(true);
+
+    await act(async () => releaseHistory());
+    await screen.findByText("Updated notes", { selector: "pre" });
+    await waitFor(() => expect(editor.disabled).toBe(false));
+    expect(deleteButton.disabled).toBe(false);
+    expect(client.isFetching(workflowList)).toBe(1);
+    await act(async () => releaseWorkflows());
+    await waitFor(() => expect(client.isFetching(workflowList)).toBe(0));
+  } finally {
+    releaseHistory();
+    releaseWorkflows();
+  }
 });
 
 test("offers an in-panel retry when the initial memory read leaves the editor unavailable", async () => {
