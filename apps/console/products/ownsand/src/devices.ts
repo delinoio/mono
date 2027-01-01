@@ -66,7 +66,11 @@ export function useDevices(organizationId: string) {
   );
   const isComplete =
     query.isSuccess && query.fetchStatus === "idle" && !pages.isIncomplete;
-  return { devices, boundary, pages, isComplete };
+  // Only a complete read, an absent inventory or a terminal read error can
+  // establish that an unlisted device is gone. A pending, partial or
+  // transiently failed read can still list it.
+  const absenceEstablished = data === undefined || !pages.isIncomplete;
+  return { devices, boundary, pages, isComplete, absenceEstablished };
 }
 
 /**

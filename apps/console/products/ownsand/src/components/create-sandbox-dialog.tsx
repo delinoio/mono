@@ -23,6 +23,7 @@ import { Select, SelectOption } from "delino-ui/select";
 import { Textarea } from "delino-ui/textarea";
 import {
   BaseImage,
+  type DeviceState,
   GuestOs,
   NetworkMode,
   SnapshotState,
@@ -513,23 +514,51 @@ export function CreateSandboxDialog({
       ),
     [devices, i18n],
   );
+  // Remember each listed device's option text and state, so a pending or
+  // partial inventory refresh that omits the selected device keeps its option
+  // until a complete or terminal read establishes its absence.
+  const knownDevices = useRef(
+    new Map<string, { label: string; state: DeviceState }>(),
+  );
+  useEffect(() => {
+    for (const item of devices) {
+      const label = deviceOptionLabels.get(item.deviceId);
+      if (label !== undefined) {
+        knownDevices.current.set(item.deviceId, {
+          label,
+          state: item.state,
+        });
+      }
+    }
+  }, [devices, deviceOptionLabels]);
   const selectedDevice = devices.find((item) => item.deviceId === shown.device);
+  const deviceUnavailable =
+    shown.device !== ALL && !selectedDevice && deviceList.absenceEstablished;
+  const retainedDevice =
+    shown.device !== ALL && !selectedDevice && !deviceUnavailable
+      ? knownDevices.current.get(shown.device)
+      : undefined;
   const selectedDeviceLabel = selectedDevice
     ? deviceOptionLabels.get(selectedDevice.deviceId)
-    : undefined;
+    : retainedDevice?.label;
+  const selectedDeviceState = selectedDevice?.state ?? retainedDevice?.state;
   const liveDeviceSelectionSummary =
-    selectedDevice &&
-    selectedDeviceLabel?.endsWith(` (${selectedDevice.deviceId})`)
-      ? `${selectedDevice.deviceId.slice(-8)} · ${enumText(
+    selectedDeviceState !== undefined &&
+    selectedDeviceLabel?.endsWith(` (${shown.device})`)
+      ? `${shown.device.slice(-8)} · ${enumText(
           i18n,
           labels.deviceState,
-          selectedDevice.state,
+          selectedDeviceState,
         )}`
       : undefined;
   const deviceSelectionSummary = attempt
     ? attempt.deviceSelectionSummary
     : liveDeviceSelectionSummary;
-  const deviceUnavailable = shown.device !== ALL && !selectedDevice;
+  const unlistedDeviceLabel =
+    shown.device !== ALL && !selectedDevice
+      ? (attempt?.deviceLabel ?? retainedDevice?.label)
+      : undefined;
+  const selectedDeviceId = shown.device === ALL ? undefined : shown.device;
   const retryAttempt =
     attempt?.status === CreateStatus.Unconfirmed ? attempt : undefined;
   const expired = attempt?.status === CreateStatus.Expired;
@@ -678,12 +707,12 @@ export function CreateSandboxDialog({
           // The render above can predate an inventory update that landed in
           // the same batch as this click, so check the live cache too.
           if (
-            selectedDevice &&
+            selectedDeviceId !== undefined &&
             isDeviceUnavailableInCache(
               queryClient,
               transport,
               organizationId,
-              selectedDevice.deviceId,
+              selectedDeviceId,
             )
           ) {
             return;
@@ -716,7 +745,7 @@ export function CreateSandboxDialog({
             maxHours,
             noMaxTtl,
             network: networkFor(source),
-            device: selectedDevice ? selectedDevice.deviceId : ALL,
+            device: selectedDeviceId ?? ALL,
             labelText,
           };
           submission = {
@@ -727,9 +756,7 @@ export function CreateSandboxDialog({
             wallDeadline: Date.now() + CREATE_RESERVATION_MS,
             monotonicDeadline: performance.now() + CREATE_RESERVATION_MS,
             sourceLabel: selectedSource.label,
-            deviceLabel: selectedDevice
-              ? deviceOptionLabels.get(selectedDevice.deviceId)
-              : undefined,
+            deviceLabel: selectedDeviceLabel,
             deviceSelectionSummary: liveDeviceSelectionSummary,
             request: {
               organizationId,
@@ -745,8 +772,8 @@ export function CreateSandboxDialog({
               maxTtl: noMaxTtl
                 ? undefined
                 : { seconds: BigInt(Math.round(maxHours! * 3600)) },
-              placement: selectedDevice
-                ? { deviceId: selectedDevice.deviceId }
+              placement: selectedDeviceId
+                ? { deviceId: selectedDeviceId }
                 : undefined,
               network: { mode: Number(networkFor(source)) as NetworkMode },
               labels: parsed.labels,
@@ -1119,9 +1146,9 @@ export function CreateSandboxDialog({
                 : deviceOptionLabels.get(d.deviceId)}
             </SelectOption>
           ))}
-          {!selectedDevice && attempt?.deviceLabel ? (
+          {unlistedDeviceLabel ? (
             <SelectOption value={shown.device}>
-              {attempt.deviceLabel}
+              {unlistedDeviceLabel}
             </SelectOption>
           ) : null}
         </Select>
