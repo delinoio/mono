@@ -1242,25 +1242,69 @@ export function restoreSession(
 }
 
 const workspaceStateKey = "delinoGatewayWorkspace";
+const workspaceLostKey = "delinoGatewayWorkspaceLost";
 
 /**
  * Keeps the selected workspace in the current history entry, so that a reload
  * and Back or Forward restore it. The ID stays out of the route and out of tab
- * storage, and other state of the entry stays.
+ * storage, and other state of the entry stays. An empty ID clears the selection
+ * and the lost-selection state.
  */
 export function rememberWorkspace(
   browser: Pick<Window, "history">,
   ID: string,
 ) {
   const state = browser.history.state;
-  if ((state?.[workspaceStateKey] ?? "") === ID) return;
-  browser.history.replaceState({ ...state, [workspaceStateKey]: ID }, "");
+  if (
+    (state?.[workspaceStateKey] ?? "") === ID &&
+    state?.[workspaceLostKey] !== true
+  )
+    return;
+  const next: Record<string, unknown> = {
+    ...state,
+    [workspaceStateKey]: ID,
+  };
+  delete next[workspaceLostKey];
+  browser.history.replaceState(next, "");
 }
 
-/** The workspace that the current history entry keeps, or an empty string. */
-export function restoreWorkspace(browser: Pick<Window, "history">): string {
-  const ID = browser.history.state?.[workspaceStateKey];
-  return typeof ID === "string" ? ID : "";
+/**
+ * Keeps the lost-selection state in the current history entry. A reload or
+ * history navigation then waits for an explicit choice instead of selecting the
+ * sign-in workspace or the first listed one.
+ */
+export function rememberLostWorkspace(browser: Pick<Window, "history">) {
+  const state = browser.history.state;
+  if (
+    state?.[workspaceLostKey] === true &&
+    state?.[workspaceStateKey] === undefined
+  )
+    return;
+  const next: Record<string, unknown> = {
+    ...state,
+    [workspaceLostKey]: true,
+  };
+  delete next[workspaceStateKey];
+  browser.history.replaceState(next, "");
+}
+
+export interface RestoredWorkspace {
+  /** The selected workspace ID, or an empty string when none is stored. */
+  ID: string;
+  /** The selected workspace disappeared and the person must choose again. */
+  lost: boolean;
+}
+
+/** The workspace selection state that the current history entry keeps. */
+export function restoreWorkspace(
+  browser: Pick<Window, "history">,
+): RestoredWorkspace {
+  const state = browser.history.state;
+  const ID = state?.[workspaceStateKey];
+  return {
+    ID: typeof ID === "string" ? ID : "",
+    lost: state?.[workspaceLostKey] === true,
+  };
 }
 
 export interface Result<T = unknown> {
