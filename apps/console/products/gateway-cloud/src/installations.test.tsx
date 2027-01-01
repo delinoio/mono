@@ -273,6 +273,50 @@ test("registration explains a used name and the installation limit", async () =>
   expect(name.value).toBe("edge-seoul");
 });
 
+test("registration after closing the pending form explains the conflict and keeps the input", async () => {
+  const sent: string[] = [];
+  let reject!: (error: unknown) => void;
+  open({
+    listInstallations: () => ({ installations: [installation()] }),
+    registerInstallation: ({ name }) => {
+      sent.push(name);
+      return new Promise<never>((_, fail) => {
+        reject = fail;
+      });
+    },
+  });
+  await screen.findByText("Serving");
+  click("Register installation");
+  const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+  const input = within(dialog).getByLabelText<HTMLInputElement>("Name");
+  const submitted = `  ${"a".repeat(128)}  `;
+  fireEvent.change(input, { target: { value: submitted } });
+  click("Register");
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toBe("a".repeat(128));
+
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  // happy-dom does not run the browser's Escape default action.
+  dialog.close();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  await act(async () =>
+    reject(new ConnectError("rejected", Code.AlreadyExists)),
+  );
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "already uses this name",
+  );
+
+  click("Register installation");
+  const reopened = screen.getByRole("dialog");
+  expect(within(reopened).getByLabelText<HTMLInputElement>("Name").value).toBe(
+    submitted,
+  );
+  expect((await within(reopened).findByRole("alert")).textContent).toContain(
+    "already uses this name",
+  );
+});
+
 test("registration sends only a name of at most 128 UTF-8 bytes", async () => {
   const names: string[] = [];
   open({

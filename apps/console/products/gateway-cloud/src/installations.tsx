@@ -57,7 +57,7 @@ enum DialogKind {
 }
 
 type DialogState =
-  | { kind: DialogKind.Register }
+  | { kind: DialogKind.Register; failed?: RegistrationFailure }
   | {
       kind:
         | DialogKind.Details
@@ -71,6 +71,13 @@ type DialogState =
 type DialogEntry = {
   key: number;
   state: DialogState;
+};
+
+type RegistrationFailure = {
+  /** The input of the rejected form, kept for correction. */
+  input: string;
+  /** The rejection, kept instead of its text to follow language changes. */
+  error: unknown;
 };
 
 function fromUnix(seconds: bigint): string | undefined {
@@ -156,6 +163,10 @@ export function InstallationsPage({
     current?: DialogEntry;
     waiting: DialogEntry[];
   }>({ waiting: [] });
+  // A rejection of a registration whose form was closed stays visible on the
+  // page and returns with the submitted input when the form opens again.
+  const [failedRegistration, setFailedRegistration] =
+    useState<RegistrationFailure>();
   const nextDialogKey = useRef(0);
   function refresh() {
     refreshDirectory();
@@ -190,6 +201,15 @@ export function InstallationsPage({
       !current || current.key === sourceKey
         ? { current: entry, waiting }
         : { current, waiting: [...waiting, entry] },
+    );
+  }
+  function openRegistration() {
+    const failed = failedRegistration;
+    if (failed) setFailedRegistration(undefined);
+    showDialog(
+      failed
+        ? { kind: DialogKind.Register, failed }
+        : { kind: DialogKind.Register },
     );
   }
 
@@ -269,11 +289,7 @@ export function InstallationsPage({
           >
             {t("workspace.refresh")}
           </button>
-          <button
-            type="button"
-            className="primary"
-            onClick={() => showDialog({ kind: DialogKind.Register })}
-          >
+          <button type="button" className="primary" onClick={openRegistration}>
             {t("cloud.registerInstallation")}
           </button>
         </div>
@@ -281,6 +297,11 @@ export function InstallationsPage({
       {error && (
         <p className="notice" role="alert">
           {errorMessage(error, t)}
+        </p>
+      )}
+      {failedRegistration && (
+        <p className="notice" role="alert">
+          {problemText(failedRegistration.error, t)}
         </p>
       )}
       {data && installations.length === 0 ? (
@@ -333,6 +354,7 @@ export function InstallationsPage({
           onClose={() => closeDialog(currentDialog.key)}
           onChanged={() => void refetch()}
           onRevoked={recordRevocation}
+          onRegisterFailure={setFailedRegistration}
         />
       )}
     </>
@@ -427,6 +449,7 @@ function InstallationDialog({
   onClose,
   onChanged,
   onRevoked,
+  onRegisterFailure,
 }: {
   state: DialogState;
   apiOrigin: string;
@@ -434,6 +457,7 @@ function InstallationDialog({
   onClose: () => void;
   onChanged: () => void;
   onRevoked: (installationId: string) => void;
+  onRegisterFailure: (failure: RegistrationFailure) => void;
 }) {
   const { t } = useI18n();
   const client = createClient(CloudService, useTransport());
@@ -465,15 +489,24 @@ function InstallationDialog({
           <DialogForm
             submit={t("cloud.register")}
             help={t("cloud.registerHelp")}
+            initialProblem={state.failed?.error}
             onCancel={close}
             // The API returns the credentials once, so show them also when the
             // user closed this dialog before the reply.
             onSubmit={async (form) => {
-              const { credentials } = await client.registerInstallation({
-                name: checkName(String(form.get("name"))),
-              });
-              onChanged();
-              onShowCredentials(credentials!);
+              const input = String(form.get("name"));
+              try {
+                const { credentials } = await client.registerInstallation({
+                  name: checkName(input),
+                });
+                onChanged();
+                onShowCredentials(credentials!);
+              } catch (error) {
+                // A closed form cannot show its rejection. Hand the reply to
+                // the page so reopening keeps the input and the explanation.
+                if (!dialog.current?.open) onRegisterFailure({ input, error });
+                throw error;
+              }
             }}
           >
             {/* `.` stops at U+2028 and U+2029; `[\s\S]` lets trim handle them. */}
@@ -481,6 +514,7 @@ function InstallationDialog({
               <span>{t("common.name")}</span>
               <input
                 name="name"
+                defaultValue={state.failed?.input}
                 required
                 pattern="[\s\S]*\S[\s\S]*"
                 onChange={(event) => {
@@ -612,6 +646,7 @@ function DialogForm({
   danger = false,
   help,
   disabled = false,
+  initialProblem,
   onSubmit,
   onCancel,
   children,
@@ -620,6 +655,7 @@ function DialogForm({
   danger?: boolean;
   help: string;
   disabled?: boolean;
+  initialProblem?: unknown;
   onSubmit: (form: FormData) => Promise<void>;
   onCancel: () => void;
   children: ReactNode | ((pending: boolean) => ReactNode);
@@ -627,7 +663,7 @@ function DialogForm({
   const { t } = useI18n();
   const [pending, setPending] = useState(false);
   // Keep the error, not its text, so that the text follows the language menu.
-  const [problem, setProblem] = useState<unknown>();
+  const [problem, setProblem] = useState<unknown>(initialProblem);
   async function handle(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
@@ -652,9 +688,7 @@ function DialogForm({
       ) : (
         problem !== undefined && (
           <p className="notice" role="alert">
-            {problem instanceof FormError
-              ? t(problem.key)
-              : errorMessage(problem, t)}
+            {problemText(problem, t)}
           </p>
         )
       )}
@@ -684,6 +718,12 @@ export class FormError extends Error {
     super(key);
     this.key = key;
   }
+}
+
+function problemText(problem: unknown, t: Translate): string {
+  return problem instanceof FormError
+    ? t(problem.key)
+    : errorMessage(problem, t);
 }
 
 /** Returns the trimmed name. The API limits its UTF-8 bytes, not characters. */
