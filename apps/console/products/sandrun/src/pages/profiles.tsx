@@ -291,7 +291,9 @@ export function ProfilesPage() {
               </div>
               {filtered.length === 0 ? (
                 <Empty title={t("profiles.empty.filteredTitle")}>
-                  {t("profiles.empty.filteredDescription")}
+                  {admin
+                    ? t("profiles.empty.filteredDescription")
+                    : t("profiles.empty.filteredMemberDescription")}
                 </Empty>
               ) : (
                 <ul

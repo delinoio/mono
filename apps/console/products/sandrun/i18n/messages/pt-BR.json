@@ -613,6 +613,7 @@
   "profiles.filter.allWorkloads": "Todos",
   "profiles.empty.filteredTitle": "Nenhum perfil de executor correspondente",
   "profiles.empty.filteredDescription": "Escolha outro tipo de carga de trabalho ou crie um novo perfil de executor.",
+  "profiles.empty.filteredMemberDescription": "Escolha outro tipo de carga de trabalho ou peça a um administrador para criar um novo perfil de executor.",
   "profiles.copyId": "Copiar ID",
   "apiKeys.filter.label": "Estado da chave de API",
   "apiKeys.filter.all": "Todas as chaves",
