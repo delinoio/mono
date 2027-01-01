@@ -479,6 +479,7 @@
   "snapshots.rowDetails": "{os} · {size} · do sandbox {sandbox} · {time}",
   "snapshots.rowDetailsWithMemory": "{os} · {size} · com estado da memória · do sandbox {sandbox} · {time}",
   "snapshots.export": "Exportar",
+  "snapshots.exportAlreadyComplete": "A exportação já foi concluída.",
   "snapshots.exportNamed": "Exportar snapshot {id}",
   "snapshots.exportStarted": "Exportação iniciada.",
   "snapshots.makeTemplate": "Criar modelo",

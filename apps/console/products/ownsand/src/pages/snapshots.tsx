@@ -412,13 +412,19 @@ export function SnapshotsPage() {
                               onClick={async () => {
                                 const action = startAction();
                                 try {
-                                  await exportSnapshot.mutateAsync({
-                                    organizationId,
-                                    snapshotId: s.snapshotId,
-                                  });
+                                  const { snapshot } =
+                                    await exportSnapshot.mutateAsync({
+                                      organizationId,
+                                      snapshotId: s.snapshotId,
+                                    });
                                   action.reportSuccess();
                                   toast.success(
-                                    latestT("snapshots.exportStarted"),
+                                    latestT(
+                                      snapshot?.exportState ===
+                                        SnapshotExportState.EXPORTED
+                                        ? "snapshots.exportAlreadyComplete"
+                                        : "snapshots.exportStarted",
+                                    ),
                                   );
                                 } catch (error) {
                                   action.reportActionError(error);
