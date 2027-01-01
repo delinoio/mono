@@ -490,6 +490,7 @@
   "templates.createDialog.name": "Vorlagenname",
   "templates.createDialog.nameRequired": "Geben Sie einen Vorlagennamen ein.",
   "templates.createDialog.nameControlCharacters": "Entfernen Sie Steuerzeichen aus dem Namen.",
+  "templates.createDialog.source": "Erstellt eine Vorlage aus dem Snapshot {snapshot}.",
   "templates.createDialog.sourceUnavailable": "Der Quell-Snapshot kann nicht mehr für Vorlagen verwendet werden.",
   "templates.deleteDialog.title": "Vorlage {name} löschen?",
   "templates.deleteDialog.titleWithId": "Vorlage {name} ({template}) löschen?",

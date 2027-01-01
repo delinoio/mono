@@ -490,6 +490,7 @@
   "templates.createDialog.name": "テンプレート名",
   "templates.createDialog.nameRequired": "テンプレート名を入力してください。",
   "templates.createDialog.nameControlCharacters": "名前から制御文字を削除してください。",
+  "templates.createDialog.source": "スナップショット {snapshot} からテンプレートを作成します。",
   "templates.createDialog.sourceUnavailable": "元のスナップショットはテンプレートに使用できなくなりました。",
   "templates.deleteDialog.title": "テンプレート {name} を削除しますか？",
   "templates.deleteDialog.titleWithId": "テンプレート {name} ({template}) を削除しますか？",

@@ -490,6 +490,7 @@
   "templates.createDialog.name": "模板名称",
   "templates.createDialog.nameRequired": "请输入模板名称。",
   "templates.createDialog.nameControlCharacters": "请从名称中删除控制字符。",
+  "templates.createDialog.source": "从快照 {snapshot} 创建模板。",
   "templates.createDialog.sourceUnavailable": "此源快照已无法用于创建模板。",
   "templates.deleteDialog.title": "要删除模板 {name} 吗？",
   "templates.deleteDialog.titleWithId": "要删除模板 {name}（{template}）吗？",
