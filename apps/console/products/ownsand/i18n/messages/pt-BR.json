@@ -370,6 +370,7 @@
   "device.capacityValue.other": "{cpus} CPUs · {memory} de memória · {disk} de espaço livre em disco",
   "device.details.guests": "Sistemas operacionais convidados compatíveis",
   "device.details.allocated": "Alocado",
+  "device.macosGuestsValue": "{occupied} de {limit} vagas de convidado macOS ocupadas",
   "device.details.id": "ID do dispositivo",
   "device.limits.title": "Limites",
   "device.limits.description": "Os sandboxes deste dispositivo compartilham estes limites. A sobrealocação de vCPUs permite que o OwnSand aloque mais vCPUs do que o limite. A memória e o disco nunca são sobrealocados.",
