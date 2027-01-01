@@ -25,7 +25,7 @@ import type { ReactNode } from "react";
 import { diffLines, DiffLineKind } from "../diff.ts";
 import { labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
-import { footnoteDefinitions, Markdown, safeHref } from "../markdown.tsx";
+import { Markdown, safeHref, textBlockDefinitions } from "../markdown.tsx";
 import {
   type ChatItem,
   ChatItemKind,
@@ -131,36 +131,46 @@ export function ContentBlockView({ block }: { block: ContentBlock }) {
  * Renders the content blocks of one message. Each text block keeps its own
  * Markdown document, so a non-text block renders independently and a
  * preceding unclosed code fence cannot consume it. A text block that contains
- * footnote syntax receives the definitions from the other text blocks of the
- * message, so footnote references resolve across resource links and
- * unsupported content.
+ * footnote syntax receives the parsed definitions from the other text blocks
+ * of the message, together with the link and image definitions that those
+ * footnotes reference, so footnote references and their evidence resolve
+ * across resource links and unsupported content.
  */
 function MessageBlocks({ blocks }: { blocks: readonly ContentBlock[] }) {
-  const definitions = new Map<string, { blockIndex: number; source: string }>();
   const textIndices: number[] = [];
   blocks.forEach((block, index) => {
     if (block.block.case === "text") textIndices.push(index);
   });
-  if (
+  const shareDefinitions =
     textIndices.length > 1 &&
     textIndices.some((index) => {
       const block = blocks[index]!;
       return block.block.case === "text" && block.block.value.includes("[^");
-    })
-  ) {
-    blocks.forEach((block, blockIndex) => {
-      if (block.block.case !== "text") return;
-      if (!block.block.value.includes("[^")) return;
-      for (const [identifier, source] of footnoteDefinitions(
-        block.block.value,
-      )) {
-        if (!definitions.has(identifier)) {
-          definitions.set(identifier, { blockIndex, source });
+    });
+  const footnotes = new Map<string, { blockIndex: number; source: string }>();
+  const linkDefinitions = new Map<
+    string,
+    { blockIndex: number; source: string }
+  >();
+  if (shareDefinitions) {
+    for (const blockIndex of textIndices) {
+      const block = blocks[blockIndex]!;
+      if (block.block.case !== "text") continue;
+      const parsed = textBlockDefinitions(block.block.value);
+      for (const [identifier, source] of parsed.footnotes) {
+        if (!footnotes.has(identifier)) {
+          footnotes.set(identifier, { blockIndex, source });
         }
       }
-    });
+      for (const [identifier, source] of parsed.definitions) {
+        if (!linkDefinitions.has(identifier)) {
+          linkDefinitions.set(identifier, { blockIndex, source });
+        }
+      }
+    }
   }
-  const shared = [...definitions.values()];
+  const sharedFootnotes = [...footnotes.values()];
+  const sharedLinks = [...linkDefinitions.values()];
   return (
     <>
       {blocks.map((block, index) => {
@@ -168,16 +178,20 @@ function MessageBlocks({ blocks }: { blocks: readonly ContentBlock[] }) {
         if (block.block.case !== "text") {
           return <ContentBlockView key={index} block={block} />;
         }
-        if (shared.length === 0 || !block.block.value.includes("[^")) {
+        if (sharedFootnotes.length === 0 || !block.block.value.includes("[^")) {
           return <Markdown key={index} text={block.block.value} />;
         }
-        const external = shared
-          .filter((definition) => definition.blockIndex !== index)
-          .map((definition) => definition.source);
+        const parts: string[] = [];
+        for (const definition of sharedFootnotes) {
+          if (definition.blockIndex !== index) parts.push(definition.source);
+        }
+        for (const definition of sharedLinks) {
+          if (definition.blockIndex !== index) parts.push(definition.source);
+        }
         const text =
-          external.length === 0
+          parts.length === 0
             ? block.block.value
-            : `${external.join("\n\n")}\n\n${block.block.value}`;
+            : `${parts.join("\n\n")}\n\n${block.block.value}`;
         return <Markdown key={index} text={text} />;
       })}
     </>

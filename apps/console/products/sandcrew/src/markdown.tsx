@@ -207,6 +207,14 @@ interface HtmlBlock {
   blankEnds: boolean;
 }
 
+interface FenceState extends Fence {
+  frames: readonly ContainerFrame[];
+}
+
+type ContainerFrame =
+  | { readonly type: "quote" }
+  | { readonly type: "list"; readonly indent: number };
+
 // Block-level HTML tags from CommonMark's HTML block type 6.
 const HTML_BLOCK_TAGS = new Set(
   "address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td tfoot th thead title tr track ul".split(
@@ -315,6 +323,87 @@ function footnoteDefinitionLabel(line: string): string | undefined {
   return undefined;
 }
 
+/** Returns the label of a link reference definition line, after `]:`. */
+function linkDefinitionLabel(
+  line: string,
+): { label: string; colon: number } | undefined {
+  let index = 0;
+  while (index < 3 && line[index] === " ") index += 1;
+  if (line[index] !== "[" || line[index + 1] === "^") return undefined;
+  index += 1;
+  let label = "";
+  let data = false;
+  while (index < line.length) {
+    const char = line[index]!;
+    if (char === "]") {
+      if (!data || label.trim() === "" || line[index + 1] !== ":") {
+        return undefined;
+      }
+      return { label, colon: index + 1 };
+    }
+    if (char === "[") return undefined;
+    if (char === "\\") {
+      if (index + 1 >= line.length) return undefined;
+      label += char + line[index + 1]!;
+      index += 2;
+      data = true;
+      continue;
+    }
+    label += char;
+    index += 1;
+    data = true;
+    if (label.length > 999) return undefined;
+  }
+  return undefined;
+}
+
+/** The title-only line of a link reference definition. */
+const LINK_TITLE_LINE =
+  /^ {0,3}(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\))[ \t]*$/;
+
+/** Parses the destination of a link definition and returns what follows it. */
+function parseLinkDestination(
+  rest: string,
+): { afterDestination: string } | undefined {
+  let index = 0;
+  while (rest[index] === " " || rest[index] === "\t") index += 1;
+  if (index >= rest.length) return undefined;
+  if (rest[index] === "<") {
+    index += 1;
+    while (index < rest.length && rest[index] !== ">") {
+      if (rest[index] === "\\" && index + 1 < rest.length) {
+        index += 2;
+      } else if (rest[index] === "<") {
+        return undefined;
+      } else {
+        index += 1;
+      }
+    }
+    if (rest[index] !== ">") return undefined;
+    index += 1;
+  } else {
+    const start = index;
+    let depth = 0;
+    while (index < rest.length && !/\s/.test(rest[index]!)) {
+      const char = rest[index]!;
+      if (char === "\\" && index + 1 < rest.length) {
+        index += 2;
+        continue;
+      }
+      if (char === "(") {
+        depth += 1;
+      } else if (char === ")") {
+        if (depth === 0) return undefined;
+        depth -= 1;
+      }
+      index += 1;
+    }
+    if (index === start || depth !== 0) return undefined;
+  }
+  while (rest[index] === " " || rest[index] === "\t") index += 1;
+  return { afterDestination: rest.slice(index) };
+}
+
 /** Whether a line starts a block that ends a footnote definition's paragraph. */
 function startsBlock(line: string): boolean {
   return (
@@ -328,74 +417,287 @@ function startsBlock(line: string): boolean {
   );
 }
 
+/** Consumes a block quote marker at `cursor`, with up to three spaces. */
+function quotePrefix(line: string, cursor: number): number | undefined {
+  let index = cursor;
+  let spaces = 0;
+  while (index < line.length && line[index] === " " && spaces < 3) {
+    index += 1;
+    spaces += 1;
+  }
+  if (line[index] !== ">") return undefined;
+  index += 1;
+  if (line[index] === " " || line[index] === "\t") index += 1;
+  return index;
+}
+
+/** Consumes `columns` columns of indentation at `cursor`. */
+function consumeIndent(
+  line: string,
+  cursor: number,
+  columns: number,
+): number | undefined {
+  let index = cursor;
+  let width = 0;
+  while (width < columns && index < line.length) {
+    const char = line[index]!;
+    if (char === " ") {
+      width += 1;
+    } else if (char === "\t") {
+      width += 4 - (width % 4);
+    } else {
+      return undefined;
+    }
+    index += 1;
+  }
+  return width >= columns ? index : undefined;
+}
+
+/** Consumes a list item marker at `cursor` and returns its content frame. */
+function listPrefix(
+  line: string,
+  cursor: number,
+): { frame: ContainerFrame; next: number } | undefined {
+  let index = cursor;
+  let leading = 0;
+  while (index < line.length && line[index] === " " && leading < 3) {
+    index += 1;
+    leading += 1;
+  }
+  const marker = /^(?:[-+*]|\d{1,9}[.)])/.exec(line.slice(index));
+  if (marker === null) return undefined;
+  const markerLength = marker[0].length;
+  const afterMarker = index + markerLength;
+  const nextChar = line[afterMarker];
+  if (nextChar !== undefined && nextChar !== " " && nextChar !== "\t") {
+    return undefined;
+  }
+  let end = afterMarker;
+  let columns = 0;
+  while (end < line.length && (line[end] === " " || line[end] === "\t")) {
+    columns +=
+      line[end] === "\t" ? 4 - ((leading + markerLength + columns) % 4) : 1;
+    end += 1;
+  }
+  let consumed = columns;
+  if (columns === 0) {
+    consumed = 1;
+  } else if (columns > 4) {
+    consumed = 1;
+    end = afterMarker + 1;
+  }
+  return {
+    frame: { type: "list", indent: leading + markerLength + consumed },
+    next: end,
+  };
+}
+
+/** Removes `frames` from the start of `line` and returns the content offset. */
+function matchFrames(
+  line: string,
+  frames: readonly ContainerFrame[],
+): { matched: ContainerFrame[]; cursor: number } {
+  let cursor = 0;
+  const matched: ContainerFrame[] = [];
+  for (const frame of frames) {
+    const next =
+      frame.type === "quote"
+        ? quotePrefix(line, cursor)
+        : consumeIndent(line, cursor, frame.indent);
+    if (next === undefined) break;
+    cursor = next;
+    matched.push(frame);
+  }
+  return { matched, cursor };
+}
+
+/** A top-level footnote or link reference definition from a text block. */
+export interface TextBlockDefinitions {
+  footnotes: Map<string, string>;
+  definitions: Map<string, string>;
+}
+
 /**
- * Returns the Markdown source of each top-level footnote definition in
- * `text`, keyed by its case-insensitive label. A text block of a message
- * reuses these definitions to resolve references in its sibling blocks.
- * Lines inside fenced code blocks and HTML blocks are ignored.
+ * Returns the top-level footnote and link reference definitions of `text`.
+ * A handler inserts these definitions into sibling text blocks so footnote
+ * references and their link and image evidence resolve across content blocks.
+ * The scan tracks Markdown containers and fenced code blocks, so a definition
+ * inside a list-nested code example is never shared.
  */
-export function footnoteDefinitions(text: string): Map<string, string> {
+export function textBlockDefinitions(text: string): TextBlockDefinitions {
+  const footnotes = new Map<string, string>();
   const definitions = new Map<string, string>();
   const lines = text.split("\n");
-  let fence: Fence | undefined;
+  let frames: ContainerFrame[] = [];
+  let fence: FenceState | undefined;
   let html: HtmlBlock | undefined;
+  let paragraphOpen = false;
   let index = 0;
   while (index < lines.length) {
     const raw = lines[index]!;
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-    if (fence !== undefined) {
-      if (closesFence(line, fence)) fence = undefined;
+    if (line.trim() === "") {
+      paragraphOpen = false;
+      if (html !== undefined && html.blankEnds) html = undefined;
       index += 1;
       continue;
     }
     if (html !== undefined) {
-      if (html.close(line) || (html.blankEnds && line.trim() === "")) {
-        html = undefined;
-      }
+      paragraphOpen = false;
+      if (html.close(line)) html = undefined;
       index += 1;
       continue;
     }
-    const openedFence = openFence(line);
-    if (openedFence !== undefined) {
-      fence = openedFence;
-      index += 1;
-      continue;
-    }
-    const openedHtml = openHtmlBlock(line);
-    if (openedHtml !== undefined) {
-      if (!openedHtml.close(line)) html = openedHtml;
-      index += 1;
-      continue;
-    }
-    const label = footnoteDefinitionLabel(line);
-    if (label === undefined) {
-      index += 1;
-      continue;
-    }
-    const source = [line];
-    index += 1;
-    while (index < lines.length) {
-      const nextRaw = lines[index]!;
-      const next = nextRaw.endsWith("\r") ? nextRaw.slice(0, -1) : nextRaw;
-      if (next.trim() === "" || /^(?: {4}|\t)/.test(next)) {
-        source.push(next);
+    const { matched, cursor: matchedCursor } = matchFrames(line, frames);
+    let cursor = matchedCursor;
+    if (fence !== undefined) {
+      if (matched.length === fence.frames.length) {
+        if (closesFence(line.slice(cursor), fence)) fence = undefined;
+        paragraphOpen = false;
         index += 1;
         continue;
       }
-      // A blank line before an unindented line ends the definition. Otherwise
-      // a lazy paragraph continuation line stays in the definition unless it
-      // starts a new block.
-      if (source.at(-1)!.trim() === "" || startsBlock(next)) {
-        break;
-      }
-      source.push(next);
-      index += 1;
+      fence = undefined;
     }
-    while (source.length > 0 && source.at(-1)!.trim() === "") source.pop();
-    const key = label.toUpperCase();
-    if (!definitions.has(key)) definitions.set(key, source.join("\n"));
+    const nextFrames = matched.slice();
+    for (;;) {
+      const quote = quotePrefix(line, cursor);
+      if (quote !== undefined) {
+        nextFrames.push({ type: "quote" });
+        cursor = quote;
+        continue;
+      }
+      const list = listPrefix(line, cursor);
+      if (list !== undefined) {
+        nextFrames.push(list.frame);
+        cursor = list.next;
+        continue;
+      }
+      break;
+    }
+    frames = nextFrames;
+    const content = line.slice(cursor);
+    if (/^(?: {4}|\t)/.test(content)) {
+      paragraphOpen = false;
+      index += 1;
+      continue;
+    }
+    const opening = openFence(content);
+    if (opening !== undefined) {
+      fence = { ...opening, frames: frames.slice() };
+      paragraphOpen = false;
+      index += 1;
+      continue;
+    }
+    if (frames.length === 0) {
+      const openedHtml = openHtmlBlock(content);
+      if (openedHtml !== undefined) {
+        paragraphOpen = false;
+        if (!openedHtml.close(content)) html = openedHtml;
+        index += 1;
+        continue;
+      }
+      const label = footnoteDefinitionLabel(content);
+      if (label !== undefined) {
+        const source = [content.trimStart()];
+        index += 1;
+        while (index < lines.length) {
+          const nextRaw = lines[index]!;
+          const next = nextRaw.endsWith("\r") ? nextRaw.slice(0, -1) : nextRaw;
+          if (next.trim() === "" || /^(?: {4}|\t)/.test(next)) {
+            source.push(next);
+            index += 1;
+            continue;
+          }
+          // A blank line before an unindented line ends the definition.
+          // Otherwise a lazy paragraph continuation line stays in the
+          // definition unless it starts a new block.
+          if (source.at(-1)!.trim() === "" || startsBlock(next)) {
+            break;
+          }
+          source.push(next);
+          index += 1;
+        }
+        while (source.length > 0 && source.at(-1)!.trim() === "") {
+          source.pop();
+        }
+        const key = label.toUpperCase();
+        if (!footnotes.has(key)) footnotes.set(key, source.join("\n"));
+        paragraphOpen = false;
+        continue;
+      }
+      const link = linkDefinitionLabel(content);
+      if (link !== undefined && !paragraphOpen) {
+        const rest = content.slice(link.colon + 1);
+        const source = [content.trimStart()];
+        let nextIndex = index + 1;
+        let afterDestination: string;
+        if (rest.trim() === "") {
+          const nextRaw = lines[index + 1];
+          if (nextRaw === undefined) {
+            paragraphOpen = true;
+            index += 1;
+            continue;
+          }
+          const next = nextRaw.endsWith("\r") ? nextRaw.slice(0, -1) : nextRaw;
+          if (
+            next.trim() === "" ||
+            /^(?: {4}|\t)/.test(next) ||
+            startsBlock(next) ||
+            linkDefinitionLabel(next) !== undefined
+          ) {
+            paragraphOpen = true;
+            index += 1;
+            continue;
+          }
+          const parsed = parseLinkDestination(next);
+          if (parsed === undefined) {
+            paragraphOpen = true;
+            index += 1;
+            continue;
+          }
+          source.push(next);
+          afterDestination = parsed.afterDestination;
+          nextIndex = index + 2;
+        } else {
+          const parsed = parseLinkDestination(rest);
+          if (parsed === undefined) {
+            paragraphOpen = true;
+            index += 1;
+            continue;
+          }
+          afterDestination = parsed.afterDestination;
+        }
+        if (afterDestination === "") {
+          const titleRaw = lines[nextIndex];
+          if (titleRaw !== undefined) {
+            const title = titleRaw.endsWith("\r")
+              ? titleRaw.slice(0, -1)
+              : titleRaw;
+            if (LINK_TITLE_LINE.test(title)) {
+              source.push(title);
+              nextIndex += 1;
+            }
+          }
+        }
+        index = nextIndex;
+        const key = link.label.trim().replace(/\s+/g, " ").toLowerCase();
+        if (!definitions.has(key)) definitions.set(key, source.join("\n"));
+        paragraphOpen = false;
+        continue;
+      }
+    }
+    paragraphOpen =
+      frames.length > 0 ||
+      !(
+        /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ||
+        /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(
+          content,
+        )
+      );
+    index += 1;
   }
-  return definitions;
+  return { footnotes, definitions };
 }
 
 const FootnoteLabelIdContext = createContext("");

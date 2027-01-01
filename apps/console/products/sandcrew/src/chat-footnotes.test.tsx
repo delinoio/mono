@@ -295,4 +295,82 @@ describe("chat footnotes across content blocks", () => {
     ).toBeTruthy();
     expectResolvedFootnote(article!, "Before fence", "Later note.");
   });
+
+  test("ignores a fenced definition example nested in a list", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(
+        1n,
+        "- ```markdown\n  [^note]: Example only.\n  ```\n- Second item",
+      ),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/list-source",
+          name: "list-source.md",
+          title: "List source",
+        },
+      }),
+      agentText(3n, "Real[^note].\n\n[^note]: Real note."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expect(article!.textContent).toContain("Second item");
+    expect(
+      article!.querySelector("pre.code-block code")?.textContent,
+    ).toContain("[^note]: Example only.");
+    const references = [
+      ...article!.querySelectorAll<HTMLAnchorElement>("a[data-footnote-ref]"),
+    ];
+    expect(references).toHaveLength(1);
+    const notes = [...article!.querySelectorAll<HTMLElement>(".footnotes li")];
+    expect(notes).toHaveLength(1);
+    expect(references[0]?.getAttribute("href")).toBe(`#${notes[0]?.id}`);
+    expect(notes[0]?.textContent).toContain("Real note.");
+    expect(notes[0]?.textContent).not.toContain("Example only.");
+    expect(
+      within(article!).getByRole("link", { name: "List source" }),
+    ).toBeTruthy();
+  });
+
+  test("carries link and image definitions used by a shared footnote", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(
+        1n,
+        "[^note]: See [the source][source] and ![evidence][image].\n\n[source]: https://example.com/evidence\n[image]: https://example.com/evidence.png",
+      ),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/evidence-source",
+          name: "evidence.md",
+          title: "Evidence source",
+        },
+      }),
+      agentText(3n, "Result[^note]."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expectResolvedFootnote(article!, "Result", "See");
+    const note = article!.querySelector<HTMLElement>(".footnotes li");
+    expect(note).toBeTruthy();
+    const link = within(note!).getByRole("link", { name: "the source" });
+    expect(link.getAttribute("href")).toBe("https://example.com/evidence");
+    const image = note!.querySelector("img");
+    expect(image?.getAttribute("src")).toBe("https://example.com/evidence.png");
+    expect(image?.getAttribute("alt")).toBe("evidence");
+    expect(note!.textContent).not.toContain("[the source][source]");
+    expect(note!.textContent).not.toContain("![evidence][image]");
+  });
 });
