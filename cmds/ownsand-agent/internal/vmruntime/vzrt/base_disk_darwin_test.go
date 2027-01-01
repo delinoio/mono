@@ -111,7 +111,7 @@ func baseDiskCommand(t *testing.T, tc baseDiskCase, cpu int32, memoryMiB, diskGi
 // copyEnlargedDisk copies src to dst and enlarges only dst to size bytes. The
 // copy falls back to a stream when src and dst are on different volumes.
 func copyEnlargedDisk(ctx context.Context, src, dst string, size int64, cloneFile func(string, string, int) error) error {
-	if err := vzrt.CopyFileWithCloneForTest(ctx, src, dst, cloneFile); err != nil {
+	if err := vzrt.CopyFileWithCloneForTest(ctx, src, dst, cloneFile, unix.CLONE_NOFOLLOW); err != nil {
 		return err
 	}
 	return os.Truncate(dst, size)
