@@ -5134,6 +5134,250 @@ describe("chat view", () => {
     },
   );
 
+  describe("reopening a chat with a pending submission", () => {
+    const activePath = `/orgs/${ACME}/sessions/${MOCK_IDS.activeSession}`;
+    const endedPath = `/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`;
+
+    function compactViewport() {
+      const original = window.matchMedia;
+      window.matchMedia = ((query: string) =>
+        ({
+          matches: query.includes("max-width: 760px"),
+          media: query,
+          onchange: null,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          addListener: () => {},
+          removeListener: () => {},
+          dispatchEvent: () => false,
+        }) as MediaQueryList) as typeof window.matchMedia;
+      return () => {
+        window.matchMedia = original;
+      };
+    }
+
+    async function leaveAndReturn() {
+      await click(screen.getByRole("link", { name: "Back to the sessions" }));
+      await waitFor(() =>
+        expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`),
+      );
+      await act(async () => {
+        window.history.back();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+
+    test.each([
+      ["untouched", false],
+      ["edited", true],
+    ])(
+      "recovers a held SendMessage rejection in a reopened %s chat",
+      async (_, edited) => {
+        const restoreViewport = compactViewport();
+        const base = createMockTransport({ agentStepMs: 5 });
+        const held = holdResponse();
+        const sent: { clientMessageId: string; text: string }[] = [];
+        let holdFirst = true;
+        const { transport } = recording({
+          ...base,
+          async unary(method, signal, timeout, header, input, contextValues) {
+            if (method.name === "SendMessage") {
+              sent.push(input as { clientMessageId: string; text: string });
+              if (holdFirst) {
+                holdFirst = false;
+                await held.promise;
+                throw new ConnectError(
+                  "Message rejected",
+                  Code.InvalidArgument,
+                );
+              }
+            }
+            return base.unary(
+              method,
+              signal,
+              timeout,
+              header,
+              input,
+              contextValues,
+            );
+          },
+        });
+        try {
+          renderConsole(activePath, { transport });
+          const field = await screen.findByRole<HTMLTextAreaElement>(
+            "textbox",
+            { name: "Message" },
+          );
+          await waitFor(() => expect(field.disabled).toBe(false));
+          await type(field, "Explain the fix");
+          await click(screen.getByRole("button", { name: "Send" }));
+          await waitFor(() => expect(sent).toHaveLength(1));
+
+          await leaveAndReturn();
+          await waitFor(() =>
+            expect(window.location.pathname).toBe(activePath),
+          );
+          const reopened = await screen.findByRole<HTMLTextAreaElement>(
+            "textbox",
+            { name: "Message" },
+          );
+          await waitFor(() => expect(reopened.disabled).toBe(false));
+          expect(reopened.value).toBe("Explain the fix");
+          expect(
+            screen.getByRole<HTMLButtonElement>("button", { name: "Send" })
+              .disabled,
+          ).toBe(true);
+
+          if (edited) {
+            await type(reopened, "And add a test");
+            expect(reopened.value).toBe("And add a test");
+          }
+          await act(async () =>
+            held.reject(
+              new ConnectError("Message rejected", Code.InvalidArgument),
+            ),
+          );
+          await settle();
+          await waitFor(() =>
+            expect(
+              screen.getByText("Message rejected (invalid_argument)"),
+            ).toBeTruthy(),
+          );
+          expect(window.location.pathname).toBe(activePath);
+
+          if (edited) {
+            expect(reopened.value).toBe("And add a test");
+            expect(screen.getByText("Failed message")).toBeTruthy();
+            expect(screen.getByText("Explain the fix")).toBeTruthy();
+            await click(
+              screen.getByRole("button", { name: "Retry failed message" }),
+            );
+            await waitFor(() => expect(sent).toHaveLength(2));
+            expect(sent[1]).toMatchObject({
+              clientMessageId: sent[0]!.clientMessageId,
+              text: "Explain the fix",
+            });
+            await waitFor(() =>
+              expect(screen.queryByText("Failed message")).toBeNull(),
+            );
+            expect(reopened.value).toBe("And add a test");
+          } else {
+            expect(reopened.value).toBe("Explain the fix");
+            expect(screen.queryByText("Failed message")).toBeNull();
+            expect(
+              screen.getByRole<HTMLButtonElement>("button", { name: "Send" })
+                .disabled,
+            ).toBe(false);
+          }
+        } finally {
+          restoreViewport();
+        }
+      },
+    );
+
+    test("recovers a held restart rejection in a reopened ended chat", async () => {
+      const restoreViewport = compactViewport();
+      const base = createMockTransport({ agentStepMs: 5 });
+      const held = holdResponse();
+      const restarted: {
+        clientRequestId: string;
+        firstMessage: string;
+      }[] = [];
+      let holdFirst = true;
+      const { transport } = recording({
+        ...base,
+        async unary(method, signal, timeout, header, input, contextValues) {
+          if (method.name === "RestartSessionFromTranscript") {
+            restarted.push(
+              input as { clientRequestId: string; firstMessage: string },
+            );
+            if (holdFirst) {
+              holdFirst = false;
+              await held.promise;
+              throw new ConnectError("Restart rejected", Code.InvalidArgument);
+            }
+          }
+          return base.unary(
+            method,
+            signal,
+            timeout,
+            header,
+            input,
+            contextValues,
+          );
+        },
+      });
+      try {
+        renderConsole(endedPath, { transport });
+        const ended = await screen.findByRole("region", {
+          name: "Session ended",
+        });
+        const field = within(ended).getByRole<HTMLTextAreaElement>("textbox", {
+          name: "First message of the new session",
+        });
+        await type(field, "Continue");
+        await click(
+          within(ended).getByRole("button", {
+            name: "Start new session from transcript",
+          }),
+        );
+        await waitFor(() => expect(restarted).toHaveLength(1));
+        expect(field.readOnly).toBe(true);
+
+        await leaveAndReturn();
+        await waitFor(() => expect(window.location.pathname).toBe(endedPath));
+        const reopenedEnded = await screen.findByRole("region", {
+          name: "Session ended",
+        });
+        const reopened = within(reopenedEnded).getByRole<HTMLTextAreaElement>(
+          "textbox",
+          { name: "First message of the new session" },
+        );
+        expect(reopened.value).toBe("Continue");
+        expect(reopened.readOnly).toBe(true);
+        expect(
+          within(reopenedEnded).getByRole<HTMLButtonElement>("button", {
+            name: "Start new session from transcript",
+          }).disabled,
+        ).toBe(true);
+        await type(reopened, "Another message");
+        expect(reopened.value).toBe("Continue");
+
+        await act(async () =>
+          held.reject(
+            new ConnectError("Restart rejected", Code.InvalidArgument),
+          ),
+        );
+        await settle();
+        await waitFor(() =>
+          expect(
+            screen.getByText("Restart rejected (invalid_argument)"),
+          ).toBeTruthy(),
+        );
+        expect(window.location.pathname).toBe(endedPath);
+        expect(reopened.value).toBe("Continue");
+        expect(reopened.readOnly).toBe(false);
+        const restart = within(reopenedEnded).getByRole<HTMLButtonElement>(
+          "button",
+          { name: "Start new session from transcript" },
+        );
+        expect(restart.disabled).toBe(false);
+
+        await click(restart);
+        await waitFor(() => expect(restarted).toHaveLength(2));
+        expect(restarted[1]).toMatchObject({
+          clientRequestId: restarted[0]!.clientRequestId,
+          firstMessage: "Continue",
+        });
+        await waitFor(() =>
+          expect(window.location.pathname).not.toBe(endedPath),
+        );
+      } finally {
+        restoreViewport();
+      }
+    });
+  });
+
   test("explains an agent installation failure", async () => {
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.installFailedSession}`);
     expect(

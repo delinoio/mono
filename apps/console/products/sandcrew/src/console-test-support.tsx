@@ -19,6 +19,7 @@ import {
 import { Console, OrgPage } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { OrgContextProvider, OrgShell } from "./components/shell.tsx";
+import { ChatSubmissionProvider } from "./chat-submission.tsx";
 import { AuthMode } from "./config.ts";
 import {
   createMockTransport,
@@ -184,19 +185,21 @@ export function renderMountedPages(
       <TransportProvider transport={transport}>
         <QueryClientProvider client={testQueryClient()}>
           <NewSessionDraftProvider>
-            <RouterProvider mount={mount}>
-              <OrgContextProvider
-                value={{
-                  organizationId: mount.organizationId,
-                  organization,
-                  role: Role.OWNER,
-                  userId: MOCK_USER,
-                  leaveOnNotFound: () => false,
-                }}
-              >
-                <Page />
-              </OrgContextProvider>
-            </RouterProvider>
+            <ChatSubmissionProvider>
+              <RouterProvider mount={mount}>
+                <OrgContextProvider
+                  value={{
+                    organizationId: mount.organizationId,
+                    organization,
+                    role: Role.OWNER,
+                    userId: MOCK_USER,
+                    leaveOnNotFound: () => false,
+                  }}
+                >
+                  <Page />
+                </OrgContextProvider>
+              </RouterProvider>
+            </ChatSubmissionProvider>
           </NewSessionDraftProvider>
         </QueryClientProvider>
       </TransportProvider>
@@ -222,11 +225,13 @@ export function renderMountedOrganization(
       <TransportProvider transport={transport}>
         <QueryClientProvider client={testQueryClient()}>
           <NewSessionDraftProvider>
-            <RouterProvider mount={mount}>
-              <OrgShell organizationId={mount.organizationId}>
-                <Page />
-              </OrgShell>
-            </RouterProvider>
+            <ChatSubmissionProvider>
+              <RouterProvider mount={mount}>
+                <OrgShell organizationId={mount.organizationId}>
+                  <Page />
+                </OrgShell>
+              </RouterProvider>
+            </ChatSubmissionProvider>
           </NewSessionDraftProvider>
         </QueryClientProvider>
       </TransportProvider>

@@ -53,6 +53,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useAnswerRetryStore } from "../answer-retry.tsx";
+import { useChatSubmissionStore } from "../chat-submission.tsx";
 import { validChoiceId } from "../agent-choice-id.ts";
 import { agentChoiceLabels } from "../agent-choice-labels.ts";
 import { invalidateServices, uuidV7 } from "../api.ts";
@@ -74,7 +75,6 @@ import {
   SignInAction,
   useActionSignInNotice,
 } from "../components/ui.tsx";
-import { useCreationRequestIds } from "../creation-request.ts";
 import {
   errorCodeLabel,
   errorMessageWithCode,
@@ -216,6 +216,7 @@ function OwnerChat({ session }: { session: Session }) {
   const { navigate, isCurrentVisit } = useRouter();
   const { t } = useI18n();
   const queryClient = useQueryClient();
+  const chatStore = useChatSubmissionStore();
   const { sessionId } = session;
   const transcriptState = useSessionTranscript(organizationId, sessionId, true);
   const transcript = useMemo(
@@ -246,10 +247,6 @@ function OwnerChat({ session }: { session: Session }) {
   // Whether the transcript follows its end, shared so an ending session keeps
   // the reading position of a user who scrolled back in the composer.
   const followingRef = useRef(true);
-  // The unsent text of the composer. The composer unmounts when the session
-  // ends, and the restart field of the ended panel starts from this text, so
-  // the draft stays available to copy or to start the new session with.
-  const composerDraft = useRef("");
   // The last message that the composer sent, which can succeed after the
   // session ended and the composer unmounted. The ended panel drops a draft
   // that it took from the composer when that draft turns out to be sent.
@@ -571,7 +568,7 @@ function OwnerChat({ session }: { session: Session }) {
           ref={endedPanelRef}
           session={session}
           transcript={transcript}
-          initialText={composerDraft.current}
+          initialText={chatStore.composerText(organizationId, sessionId)}
           sentDraft={sentDraft}
           autoFocus={restartFocus.current === true}
         />
@@ -582,7 +579,6 @@ function OwnerChat({ session }: { session: Session }) {
           transcript={transcript}
           historyLoaded={transcriptState.loaded}
           snapshotSession={transcriptState.snapshotSession}
-          draftRef={composerDraft}
           onDraftSent={setSentDraft}
           runSessionAction={runSessionAction}
           runDirectAction={runDirectAction}
@@ -943,18 +939,12 @@ function useComposerHeight(ref: RefObject<HTMLElement | null>) {
   }, [ref]);
 }
 
-interface FailedMessage {
-  readonly text: string;
-  readonly error: unknown;
-}
-
 function Composer({
   ref,
   session,
   transcript,
   historyLoaded,
   snapshotSession,
-  draftRef,
   onDraftSent,
   runSessionAction,
   runDirectAction,
@@ -964,8 +954,6 @@ function Composer({
   transcript: Transcript;
   historyLoaded: boolean;
   snapshotSession: () => SessionSnapshot;
-  /** Receives the text of the field, for the ended panel to start from. */
-  draftRef: RefObject<string>;
   /** Receives the text of a sent draft, also after the composer unmounted. */
   onDraftSent: (sent: { text: string }) => void;
   runSessionAction: (
@@ -976,15 +964,21 @@ function Composer({
 }) {
   const { organizationId } = useOrg();
   const { t } = useI18n();
+  const store = useChatSubmissionStore();
+  useSyncExternalStore(store.subscribe, store.getVersion);
   useComposerHeight(ref);
-  const [text, setText] = useState("");
-  const [error, setError] = useState<MessageKey>();
+  const text = store.composerText(organizationId, session.sessionId);
+  const sending =
+    store.composerPending(organizationId, session.sessionId) !== undefined;
   // Sends that failed after the draft changed while they were pending. Their
   // text is no longer in the field, so each keeps its own recovery notice and
   // retry action; editing the newer draft does not discard them.
-  const [failedMessages, setFailedMessages] = useState<
-    readonly FailedMessage[]
-  >([]);
+  const failedMessages = store.composerFailedMessages(
+    organizationId,
+    session.sessionId,
+  );
+  const sendError = store.composerError(organizationId, session.sessionId);
+  const [error, setError] = useState<MessageKey>();
   // The composer belongs to one mounted chat. Resolve against the whole
   // transcript because an input can start before its SendMessage reply.
   const [receiptInputIds, setReceiptInputIds] = useState<readonly string[]>([]);
@@ -1021,26 +1015,6 @@ function Composer({
     }
     ref.current?.querySelector("textarea")?.focus();
   }, [historyLoaded, ref]);
-  // The IDs of the sends that did not succeed, keyed by message text. The API
-  // stores a message before the resume that can fail, so a message stays
-  // pending after its send fails, even when another message is sent next. A
-  // retry of the same text reuses its ID, so the API deduplicates a message
-  // whose response was lost; an interleaved send of another text must not
-  // make this retry start a duplicate. The entry also keeps the session
-  // snapshot of the first attempt: the API answers a retry with the stored
-  // first result, which a session update in between has superseded.
-  const unconfirmed = useRef(
-    new Map<
-      string,
-      {
-        clientMessageId: string;
-        since: SessionSnapshot;
-      }
-    >(),
-  );
-  // Counts the user's edits of the field. A send that succeeds compares it to
-  // the count at submission, because a new draft can repeat the sent text.
-  const draftRevision = useRef(0);
   const send = useMutation(SessionService.method.sendMessage);
   const cancel = useMutation(SessionService.method.cancelTurn);
   // A turn that waits for a permission answer is still running: the
@@ -1060,64 +1034,55 @@ function Composer({
   const [cancellingTurn, setCancellingTurn] = useState<number>();
 
   const deliver = async (message: string, fromDraft: boolean) => {
-    if (!historyLoaded || send.isPending) return;
+    if (!historyLoaded) return;
+    const submission = store.beginComposerSend(
+      organizationId,
+      session.sessionId,
+      message,
+      fromDraft,
+      snapshotSession,
+    );
+    if (submission === undefined) return;
     setError(undefined);
-    const attempt = unconfirmed.current.get(message) ?? {
-      clientMessageId: uuidV7(),
-      since: snapshotSession(),
-    };
-    const { clientMessageId, since } = attempt;
-    unconfirmed.current.set(message, attempt);
-    const submittedRevision = draftRevision.current;
     try {
       await runSessionAction(async () => {
         const response = await send.mutateAsync({
           organizationId,
           sessionId: session.sessionId,
-          clientMessageId,
+          clientMessageId: submission.clientMessageId,
           text: message,
         });
         if (response.inputId) {
           setReceiptInputIds((current) => [...current, response.inputId]);
         } else {
-          setLegacyReceipt(clientMessageId);
+          setLegacyReceipt(submission.clientMessageId);
         }
         return response;
-      }, since);
-      unconfirmed.current.delete(message);
-      setFailedMessages((current) =>
-        current.filter((failed) => failed.text !== message),
+      }, submission.since);
+      const cleared = store.finishComposerSend(
+        organizationId,
+        session.sessionId,
+        submission,
       );
       // The textarea stays editable while the message sends; clear only the
       // submitted draft, and keep one the user entered after submitting it.
-      if (fromDraft && draftRevision.current === submittedRevision) {
-        draftRef.current = "";
+      if (cleared) {
         onDraftSent({ text: message });
-        setText("");
       }
     } catch (error) {
-      // The composer shows the mutation error and keeps the text. A failure
-      // that arrives after the draft changed belongs to the earlier message,
-      // which is no longer in the field: keep it recoverable on its own
-      // instead of showing the error as if it belonged to the newer draft.
-      if (!fromDraft || draftRevision.current !== submittedRevision) {
-        setFailedMessages((current) => [
-          ...current.filter((failed) => failed.text !== message),
-          { text: message, error },
-        ]);
-        // The recovery notice shows this error; keep the mutation error from
-        // also appearing as if it belonged to the newer draft.
-        send.reset();
-      } else {
-        setFailedMessages((current) =>
-          current.filter((failed) => failed.text !== message),
-        );
-      }
+      // The store keeps a failure whose draft is no longer in the field as a
+      // recovery notice, so it does not overwrite a newer draft.
+      store.failComposerSend(
+        organizationId,
+        session.sessionId,
+        submission,
+        error,
+      );
     }
   };
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (!historyLoaded || send.isPending) return;
+    if (!historyLoaded || sending) return;
     // Send the entered text unchanged so indentation and trailing whitespace
     // reach the agent; only a message without non-whitespace is rejected.
     const message = text;
@@ -1166,14 +1131,8 @@ function Composer({
           description={t("chat.composer.help")}
           value={text}
           onValueChange={(v: string) => {
-            draftRevision.current += 1;
-            draftRef.current = v;
-            setText(v);
+            store.editComposer(organizationId, session.sessionId, v);
             setError(undefined);
-            // A send error belongs to the failed draft; replacing it clears
-            // the notice. Do not reset a pending mutation, which would drop
-            // the request the form still waits on.
-            if (!send.isPending) send.reset();
           }}
           onKeyDown={onKeyDown}
           error={error === undefined ? undefined : t(error)}
@@ -1201,7 +1160,7 @@ function Composer({
               type="button"
               variant={ButtonVariant.Secondary}
               pendingAnnouncement={t("common.loading")}
-              disabled={!historyLoaded || send.isPending}
+              disabled={!historyLoaded || sending}
               onClick={() => void deliver(failed.text, false)}
             >
               {t("chat.composer.retryFailed")}
@@ -1209,7 +1168,7 @@ function Composer({
           )}
         </div>
       ))}
-      {send.error ? <ErrorNotice error={send.error} /> : null}
+      {sendError !== undefined ? <ErrorNotice error={sendError} /> : null}
       <div className="composer-actions">
         {running ? (
           <Run.CancelButton
@@ -1230,7 +1189,7 @@ function Composer({
             {t("chat.composer.stop")}
           </Run.CancelButton>
         ) : null}
-        <Button type="submit" disabled={!historyLoaded || send.isPending}>
+        <Button type="submit" disabled={!historyLoaded || sending}>
           {session.state === SessionState.PAUSED
             ? t("chat.composer.sendAndResume")
             : t("chat.composer.send")}
@@ -1265,7 +1224,19 @@ function EndedPanel({
   const { navigate, isCurrentVisit } = useRouter();
   const { t } = useI18n();
   const queryClient = useQueryClient();
-  const [text, setText] = useState(initialText);
+  const store = useChatSubmissionStore();
+  useSyncExternalStore(store.subscribe, store.getVersion);
+  const [initial] = useState(initialText);
+  useEffect(() => {
+    store.initializeRestart(organizationId, session.sessionId, initial);
+  }, [store, organizationId, session.sessionId, initial]);
+  const text = store.restartText(organizationId, session.sessionId, initial);
+  const pending = store.restartPending(organizationId, session.sessionId);
+  const requestError = store.restartError(organizationId, session.sessionId);
+  const incompleteReply = store.restartIncomplete(
+    organizationId,
+    session.sessionId,
+  );
   const [error, setError] = useState<MessageKey>();
   // Whether the user changed the field since the panel mounted. Equal text
   // does not prove that the field is untouched: the user can clear the field
@@ -1278,11 +1249,12 @@ function EndedPanel({
   useEffect(() => {
     if (sentDraft === undefined || sentDraft === sentAtMount.current) return;
     if (edited.current) return;
-    setText((current) => (current === sentDraft.text ? "" : current));
-  }, [sentDraft]);
-  // A reply without a session id is not a request error, so the mutation
-  // has no error to show for it.
-  const [incompleteReply, setIncompleteReply] = useState(false);
+    store.clearRestartTextIfMatches(
+      organizationId,
+      session.sessionId,
+      sentDraft.text,
+    );
+  }, [store, organizationId, session.sessionId, sentDraft]);
   const restart = useMutation(
     SessionService.method.restartSessionFromTranscript,
     {
@@ -1295,14 +1267,15 @@ function EndedPanel({
       },
     },
   );
-  const requestIds = useCreationRequestIds();
   const installFailed =
     session.endReason === SessionEndReason.START_FAILED &&
     transcript.agentInstallFailed;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (restart.isPending) return;
+    if (store.restartPending(organizationId, session.sessionId) !== undefined) {
+      return;
+    }
     // Keep the entered text unchanged so indentation and trailing whitespace
     // reach the agent; only a message without non-whitespace is rejected.
     const message = text;
@@ -1310,7 +1283,6 @@ function EndedPanel({
       setError("chat.ended.error");
       return;
     }
-    setIncompleteReply(false);
     // The user can leave the chat while the new session starts; the redirect
     // then must not pull them away from the page they went to.
     const stillHere = isCurrentVisit;
@@ -1319,21 +1291,37 @@ function EndedPanel({
       sessionId: session.sessionId,
       firstMessage: message,
     };
+    const submission = {
+      message,
+      clientRequestId: store.restartRequestId(
+        organizationId,
+        session.sessionId,
+        request,
+      ),
+    };
+    if (!store.beginRestart(organizationId, session.sessionId, submission)) {
+      return;
+    }
     try {
       const res = await restart.mutateAsync({
         ...request,
-        clientRequestId: requestIds.idFor(request),
+        clientRequestId: submission.clientRequestId,
       });
-      if (!stillHere()) return;
       const sessionId = res.session?.sessionId;
       if (sessionId === undefined || sessionId === "") {
         // Keep the form and its draft; the user can try again.
-        setIncompleteReply(true);
+        store.failRestartIncomplete(
+          organizationId,
+          session.sessionId,
+          submission,
+        );
         return;
       }
+      store.completeRestart(organizationId, session.sessionId, submission);
+      if (!stillHere()) return;
       navigate(sessionPath(organizationId, sessionId));
-    } catch {
-      // The form shows the mutation error.
+    } catch (error) {
+      store.failRestart(organizationId, session.sessionId, submission, error);
     }
   };
 
@@ -1353,21 +1341,24 @@ function EndedPanel({
           description={t("chat.ended.firstMessageHelp")}
           value={text}
           onValueChange={(v: string) => {
+            if (pending !== undefined) return;
             edited.current = true;
-            setText(v);
+            store.editRestart(organizationId, session.sessionId, v);
             setError(undefined);
           }}
           error={error === undefined ? undefined : t(error)}
           // The pending restart carries the submitted text, and a successful
           // reply leaves this page for the new session. Lock the field so no
           // edit is accepted and then lost; a failed restart unlocks it.
-          readOnly={restart.isPending}
+          readOnly={pending !== undefined}
           rows={3}
         />
-        {restart.error ? <ErrorNotice error={restart.error} /> : null}
+        {requestError !== undefined ? (
+          <ErrorNotice error={requestError} />
+        ) : null}
         {incompleteReply ? <IncompleteSessionReplyNotice /> : null}
         <div className="form-actions">
-          <Button type="submit" disabled={restart.isPending}>
+          <Button type="submit" disabled={pending !== undefined}>
             {t("chat.ended.restart")}
           </Button>
         </div>

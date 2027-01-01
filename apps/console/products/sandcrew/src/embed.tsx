@@ -4,6 +4,7 @@ import { AppShellSkeleton, HostLanguageBanner } from "delino-ui/app-shell";
 import { ToastRegion } from "delino-ui/toast";
 import { useMemo } from "react";
 import { AnswerRetryProvider } from "./answer-retry.tsx";
+import { ChatSubmissionProvider } from "./chat-submission.tsx";
 import { OrgPage } from "./App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "./auth.tsx";
 import { OrgShell } from "./components/shell.tsx";
@@ -109,9 +110,11 @@ export default function SandCrew(props: Props) {
           >
             <AnswerRetryProvider>
               <NewSessionDraftProvider>
-                <RouterProvider mount={mount}>
-                  <Pages {...props} />
-                </RouterProvider>
+                <ChatSubmissionProvider>
+                  <RouterProvider mount={mount}>
+                    <Pages {...props} />
+                  </RouterProvider>
+                </ChatSubmissionProvider>
               </NewSessionDraftProvider>
             </AnswerRetryProvider>
           </AuthContextProvider>
