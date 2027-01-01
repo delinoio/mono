@@ -25,6 +25,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
+	"github.com/delinoio/mono/cmds/internal/credstore"
 	"github.com/delinoio/mono/internal/atomicfile"
 )
 
@@ -212,6 +213,24 @@ func (f setupFiles) ignoreSelf() error {
 		return err
 	}
 	return replaceFile(filepath.Join(f.directory, ".gitignore"), []byte("*\n"), 0o600)
+}
+
+func (f setupFiles) withLock(change func() error) error {
+	locked := false
+	err := (credstore.Store{Dir: f.directory}).WithLock(func() error {
+		locked = true
+		// Git must ignore the persistent lock file even if the change fails.
+		if _, err := os.Lstat(filepath.Join(f.directory, ".gitignore")); errors.Is(err, fs.ErrNotExist) {
+			if err := f.ignoreSelf(); err != nil {
+				return fmt.Errorf("could not ignore the setup directory %s: %w", f.directory, err)
+			}
+		}
+		return change()
+	})
+	if err != nil && !locked {
+		return fmt.Errorf("could not lock the setup directory %s: %w", f.directory, err)
+	}
+	return err
 }
 
 func (f setupFiles) store(name string, data []byte) error {
@@ -608,10 +627,18 @@ func planConfig(spec clientSpec, files setupFiles, command, config, base string,
 	return p, edit.finish()
 }
 
-// commit writes the backup, the undo record, the optional key and then the
-// configuration that needs them. It returns the path of the backup. An error
-// leaves the previous files.
-func (p *configPlan) commit(key string) (string, error) {
+func (p *configPlan) commit(key string) (backup string, err error) {
+	err = p.files.withLock(func() error {
+		backup, err = p.commitLocked(key)
+		return err
+	})
+	return backup, err
+}
+
+// commitLocked checks the plan and writes the backup, the undo record, the
+// optional key and then the configuration. The caller holds the lock until
+// the write or rollback finishes.
+func (p *configPlan) commitLocked(key string) (string, error) {
 	files := p.files
 	// The configuration did not change, so it still needs the previous key,
 	// and only the previous record can undo it.
@@ -819,7 +846,20 @@ func issueSetupKey(ctx context.Context, client setupClient, connection login.Con
 	return setupCredential{value: issued.Token, id: issued.KeyID, workspace: request.workspace}, nil
 }
 
-func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, error) {
+func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (result setupResult, err error) {
+	if dryRun {
+		return restoreSetup(spec, files, true)
+	}
+	err = files.withLock(func() error {
+		result, err = restoreSetup(spec, files, false)
+		return err
+	})
+	return result, err
+}
+
+// restoreSetup reads the undo record and restores the previous settings. The
+// caller holds the lock for an undo that writes files.
+func restoreSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, error) {
 	var result setupResult
 	state, err := files.load()
 	if err != nil {
