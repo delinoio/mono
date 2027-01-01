@@ -17,6 +17,7 @@ const MACOS_PROFILE = "0194c100-0000-7000-8000-000000000002";
 const UNKNOWN_ORG = "0194c000-0000-7000-8000-0000000000ff";
 const ACTIVE_SESSION = "0194c200-0000-7000-8000-000000000001";
 const PAUSED_SESSION = "0194c200-0000-7000-8000-000000000002";
+const PAUSED_EMPTY_SESSION = "0194c200-0000-7000-8000-00000000000f";
 const ENDED_SESSION = "0194c200-0000-7000-8000-000000000003";
 const OTHER_SESSION = "0194c200-0000-7000-8000-000000000005";
 const OTHER_LONG_LABEL_SESSION = "0194c200-0000-7000-8000-000000000007";
@@ -3140,6 +3141,89 @@ describe("chat view", () => {
       screen.getByText("I read your message: Queued prompt", { exact: true }),
     ).toHaveCount(0);
   });
+
+  for (const [width, height] of [
+    [320, 256],
+    [375, 280],
+    [740, 320],
+    [800, 340],
+  ] as const) {
+    test(`keeps Resume again reachable after a failed send at ${width}x${height}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height });
+      await openConsole({ app, screen }, "/");
+      await browser.evaluate(() => {
+        sessionStorage.setItem("sandcrew.mock-paused-empty-session", "true");
+        sessionStorage.setItem(
+          "sandcrew.mock-send-message-error",
+          "failed_precondition",
+        );
+        return null;
+      });
+      await openConsole(
+        { app, screen },
+        `/orgs/acme/sandcrew/sessions/${PAUSED_EMPTY_SESSION}`,
+      );
+      const resumeAgain = screen.getByRole("button", { name: "Resume again" });
+      await expect(resumeAgain).toBeVisible();
+      const composer = screen.getByRole("textbox", "Message", { exact: true });
+      await composer.fill("Retry the resume");
+      await composer.press("Control+Enter");
+      await expect(browser.locator(".composer .notice")).toContainText(
+        "The session cannot be resumed right now. Try again in a moment. (failed_precondition)",
+      );
+
+      const hitTest = (disableSticky: boolean) =>
+        browser.evaluate((disable) => {
+          const button = Array.from(
+            document.querySelectorAll<HTMLButtonElement>("button"),
+          ).find(
+            (candidate) => candidate.textContent?.trim() === "Resume again",
+          );
+          const form = document.querySelector<HTMLElement>(".composer");
+          if (!button || !form) return { offsets: 0, full: 0 };
+          const previous = form.style.position;
+          if (disable) form.style.position = "static";
+          const restore = window.scrollY;
+          const max = Math.max(
+            0,
+            document.documentElement.scrollHeight -
+              document.documentElement.clientHeight,
+          );
+          let offsets = 0;
+          let full = 0;
+          for (let y = 0; y <= max; y += 1) {
+            window.scrollTo(0, y);
+            const rect = button.getBoundingClientRect();
+            const x = rect.left + rect.width / 2;
+            const points = [
+              [x, rect.top + 1],
+              [x, rect.top + rect.height / 2],
+              [x, rect.bottom - 1],
+            ] as const;
+            const hits = points.filter(([px, py]) => {
+              const element = document.elementFromPoint(px, py);
+              return element !== null && button.contains(element);
+            });
+            if (hits.length > 0) offsets += 1;
+            if (hits.length === points.length) full += 1;
+          }
+          window.scrollTo(0, restore);
+          if (disable) form.style.position = previous;
+          return { offsets, full };
+        }, disableSticky);
+
+      const fixed = await hitTest(false);
+      expect(fixed.full).toBeGreaterThan(0);
+      // With sticky positioning disabled locally, the same page can expose
+      // the button by scrolling.
+      const control = await hitTest(true);
+      expect(control.full).toBeGreaterThan(0);
+    });
+  }
 
   test("resumes a paused session whose resume waited too long", async ({
     app,
