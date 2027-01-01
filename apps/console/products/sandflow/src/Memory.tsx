@@ -20,6 +20,7 @@ import {
   WorkflowService,
   type ListMemoryResponse,
   type Memory,
+  type SaveMemoryResponse,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
 import {
   matchQuery,
@@ -139,8 +140,12 @@ export function MemoryPanel({
   // previous document cannot replace text that the server saved.
   const [unreturnedRevision, setUnreturnedRevision] = useState<number>();
   const revisionUnavailable = unreturnedRevision !== undefined;
+  const panel = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
   const errorArea = useRef<HTMLDivElement>(null);
   const revealedSaveError = useRef<Error>(null);
+  const revealedDeletion = useRef<SaveMemoryResponse>(null);
   const latest = current.data?.pages[0]?.memories[0];
   const history =
     revisions.data?.pages
@@ -250,6 +255,21 @@ export function MemoryPanel({
     errorArea.current.focus({ preventScroll: true });
     errorArea.current.scrollIntoView({ block: "nearest" });
   }, [visible, save.error]);
+  // A confirmed deletion disables the editor and removes the Delete control
+  // once it succeeds, so the dialog cannot restore focus to its opener. When a
+  // deletion succeeds, focus the editor so the next Tab continues through the
+  // memory controls instead of skipping them.
+  useEffect(() => {
+    if (
+      !visible ||
+      !save.isSuccess ||
+      save.variables?.markdown !== "" ||
+      revealedDeletion.current === save.data
+    )
+      return;
+    revealedDeletion.current = save.data;
+    editor.current?.focus();
+  }, [visible, save.isSuccess, save.data, save.variables]);
   function submit(markdown: string, baseRevision = revision) {
     if (!save.isPending)
       save.mutate({ workflowId, revision: baseRevision, markdown });
@@ -284,7 +304,7 @@ export function MemoryPanel({
   const notice = save.error ?? current.error;
   const unrefreshedNotice = readFailed || revisionUnavailable || unrefreshed;
   return (
-    <div className="stack">
+    <div ref={panel} className="stack" tabIndex={-1}>
       <small>
         {mode === Mode.TYPESCRIPT ? t("typescriptMemoryHint") : t("memoryHint")}
       </small>
@@ -329,6 +349,7 @@ export function MemoryPanel({
           <label>
             Markdown
             <textarea
+              ref={editor}
               autoFocus={autoFocus}
               rows={9}
               aria-invalid={tooLarge}
@@ -368,6 +389,7 @@ export function MemoryPanel({
             )}
             {latest?.markdown && (
               <Button
+                ref={deleteButton}
                 variant={ButtonVariant.Danger}
                 disabled={save.isPending || stale || revisionUnavailable}
                 onClick={() => setConfirmDelete(latest.revision)}
@@ -382,7 +404,13 @@ export function MemoryPanel({
               if (!next) setConfirmDelete(undefined);
             }}
           >
-            <AlertDialogContent>
+            <AlertDialogContent
+              finalFocus={() => {
+                const trigger = deleteButton.current;
+                if (trigger?.isConnected && !trigger.disabled) return trigger;
+                return panel.current;
+              }}
+            >
               <AlertDialogTitle>{t("delete")}</AlertDialogTitle>
               <AlertDialogDescription>
                 {t("deleteConfirm")}

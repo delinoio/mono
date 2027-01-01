@@ -4098,6 +4098,77 @@ test("confirms memory deletion with AlertDialog instead of window.confirm", asyn
   expect(confirmCalled).toBe(false);
 });
 
+test("restores a useful keyboard focus target after confirming memory deletion", async () => {
+  const saved: SaveMemoryRequest[] = [];
+  let head = { revision: 1, markdown: "Notes" };
+  let rejectNext = true;
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: () => ({ memories: head.markdown ? [head] : [] }),
+    saveMemory: (request) => {
+      saved.push(request);
+      if (rejectNext) {
+        rejectNext = false;
+        throw new ConnectError("invalid memory document", Code.InvalidArgument);
+      }
+      head = { revision: 2, markdown: request.markdown };
+      return { memory: head };
+    },
+  });
+  await screen.findByDisplayValue("Notes");
+  const remove = screen.getByRole("button", { name: messages.delete });
+  const openWithEnter = async () => {
+    remove.focus();
+    expect(document.activeElement).toBe(remove);
+    await act(async () => {
+      fireEvent.keyDown(remove, { key: "Enter" });
+      fireEvent.click(remove);
+    });
+    return screen.findByRole("alertdialog", { name: messages.delete });
+  };
+  const confirmWithKeyboard = async () => {
+    const dialog = await openWithEnter();
+    const close = within(dialog).getByRole("button", { name: messages.close });
+    await waitFor(() => expect(document.activeElement).toBe(close));
+    const confirm = within(dialog).getByRole("button", {
+      name: messages.delete,
+    });
+    await act(async () => {
+      fireEvent.keyDown(close, { key: "Tab" });
+      confirm.focus();
+      expect(document.activeElement).toBe(confirm);
+      fireEvent.keyDown(confirm, { key: "Enter" });
+      fireEvent.click(confirm);
+    });
+  };
+
+  // Escape closes the prompt without a request and restores Delete memory.
+  const escaped = await openWithEnter();
+  const close = within(escaped).getByRole("button", { name: messages.close });
+  await waitFor(() => expect(document.activeElement).toBe(close));
+  await act(async () => {
+    fireEvent.keyDown(close, { key: "Escape" });
+  });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(remove));
+  expect(saved).toHaveLength(0);
+
+  // A rejected deletion keeps the document and focuses its error.
+  await confirmWithKeyboard();
+  await waitFor(() => expect(saved).toHaveLength(1));
+  const error = await screen.findByText(/invalid memory document/);
+  const errorArea = error.closest("div[tabindex='-1']");
+  expect(errorArea).not.toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(errorArea));
+
+  // A successful deletion removes Delete memory and focuses the editor.
+  await confirmWithKeyboard();
+  await waitFor(() => expect(saved).toHaveLength(2));
+  const editor = screen.getByLabelText("Markdown");
+  await waitFor(() => expect((editor as HTMLTextAreaElement).value).toBe(""));
+  expect(screen.queryByRole("button", { name: messages.delete })).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(editor));
+});
+
 test("drops the cached results of earlier searches when the memory is deleted", async () => {
   let head = { revision: 2, markdown: "Current notes" };
   let deleted = false;
