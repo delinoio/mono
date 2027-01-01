@@ -10,6 +10,7 @@ import { GuestOs } from "@delino/sandcrew-protos/v1/common_pb";
 import {
   CredentialService,
   ListSessionSecretsResponseSchema,
+  ListVendorCredentialsResponseSchema,
   SessionSecretSchema,
 } from "@delino/sandcrew-protos/v1/credential_pb";
 import {
@@ -934,6 +935,72 @@ describe("settings", () => {
     ).toHaveLength(1);
     expect(document.body.textContent).not.toContain("super-secret");
     expect(storedText()).not.toContain("super-secret");
+  });
+
+  test("closes the Add secret dialog when the secret list refreshes while the vendor refresh is held", async () => {
+    const base = createMockTransport();
+    const vendorHeld = holdResponse();
+    let holdVendor = false;
+    let savedName: string | undefined;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets") {
+          const response = await base.unary(method, ...rest);
+          return {
+            ...response,
+            message: create(ListSessionSecretsResponseSchema, {
+              secrets:
+                savedName === undefined
+                  ? []
+                  : [
+                      create(SessionSecretSchema, {
+                        sessionSecretId: "added-secret",
+                        name: savedName,
+                        valueSetAt: create(TimestampSchema, { seconds: 1n }),
+                      }),
+                    ],
+            }),
+          } as never;
+        }
+        if (method.name === "ListVendorCredentials") {
+          const response = await base.unary(method, ...rest);
+          if (holdVendor) await vendorHeld.promise;
+          return {
+            ...response,
+            message: create(ListVendorCredentialsResponseSchema, {
+              credentials: [],
+            }),
+          } as never;
+        }
+        if (method.name === "SetSessionSecret") {
+          const input = rest[3] as { name?: string };
+          const response = await base.unary(method, ...rest);
+          savedName = input.name;
+          holdVendor = true;
+          return response;
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    // Both credential lists are empty on the All settings tab.
+    await screen.findByRole("button", {
+      name: "Set the Claude Code credential",
+    });
+    expect(await screen.findByText("No session secrets")).toBeTruthy();
+    const add = screen.getByRole("button", { name: "Add secret" });
+    await waitFor(() => expect(isDisabled(add)).toBe(false));
+    await click(add);
+    const dialog = await screen.findByRole("dialog");
+    const name = "NPM_TOKEN";
+    await type(within(dialog).getByRole("textbox", { name: "Name" }), name);
+    await type(within(dialog).getByLabelText("Value"), "inert-value");
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText(name);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => vendorHeld.resolve());
   });
 
   test.each([100, 99])(

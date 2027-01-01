@@ -50,7 +50,9 @@ describe("billing accounts", () => {
       .getByRole("form", "Name", { exact: true })
       .getByRole("button", "Save")
       .click();
-    await expect(screen.getByRole("listitem", "Name saved.")).toBeVisible();
+    await expect(
+      screen.getByRole("listitem", "Name saved for Northwind."),
+    ).toBeVisible();
     await app.open(`/billing/${accountId.toUpperCase()}`);
     await expect(
       screen.getByRole("heading", "Northwind", { level: 1 }),
