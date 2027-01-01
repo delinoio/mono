@@ -1431,13 +1431,22 @@ test("formatting, tooling and pending changesets run in separate jobs", () => {
 
 // Pull requests compare the merge commit with its merge parent, so a depth-2
 // fetch has every commit that the planner, formatter, protos and repeat jobs
-// read. Other events keep the full history.
-test("pull request checkouts fetch the merge commit and its parents", () => {
+// read. The scheduled planner only compares HEAD with itself.
+test("CI checkouts fetch the commits needed for each comparison", () => {
   const jobs = validationJobs();
-  const conditional =
-    "fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}";
-  for (const name of ["changes", "format", "protos"]) {
-    assert.ok(jobs.get(name).includes(conditional), name);
+  const pullRequestDepth = "github.event_name == 'pull_request' && 2 || 0";
+  assert.ok(
+    jobs
+      .get("changes")
+      .includes(
+        `fetch-depth: \${{ github.event_name == 'schedule' && 1 || ${pullRequestDepth} }}`,
+      ),
+  );
+  for (const name of ["format", "protos"]) {
+    assert.ok(
+      jobs.get(name).includes(`fetch-depth: \${{ ${pullRequestDepth} }}`),
+      name,
+    );
   }
   assert.match(jobs.get("flaky-test"), /^ {10}fetch-depth: 2$/m);
   assert.match(jobs.get("changesets"), /^ {10}fetch-depth: 0$/m);

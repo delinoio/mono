@@ -3,6 +3,8 @@
 package db
 
 import (
+	"context"
+	"errors"
 	"io/fs"
 	"testing"
 	"time"
@@ -15,6 +17,21 @@ import (
 	v1 "github.com/delinoio/mono/protos/delino/sandflow/v1"
 	"github.com/delinoio/mono/servers/internal/dbfixture"
 )
+
+func TestOpenCanceledPingReturnsNoDB(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	d, err := Open(ctx, "postgres://user:password@127.0.0.1:5432/database")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Open error = %v, want context.Canceled", err)
+	}
+	if d != nil {
+		d.Close()
+		t.Fatal("Open returned a database after its ping failed")
+	}
+}
 
 func TestMigrateRunFinishTimes(t *testing.T) {
 	t.Parallel()

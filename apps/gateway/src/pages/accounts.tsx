@@ -29,6 +29,7 @@ import {
 import { type MessageKey, plural, t } from "../i18n";
 import { Badge, EmptyState, KpiCard } from "../ui";
 import type { DialogView } from "../dialog";
+import { deadline, useRefreshAt } from "../refresh-at";
 import type { PageContext } from "./types";
 
 function normalizedBaseURL(value: string) {
@@ -78,13 +79,14 @@ function windowName(kind: WindowKind) {
   return t("accounts.windowName", { window: windowLabel(kind) });
 }
 
-/** The soonest recovery of an account or reset of a window with allowance. */
-function nextReset(accounts: Account[]) {
+/** The soonest future recovery of an account or reset of a window with allowance. */
+function nextReset(accounts: Account[], now: number) {
   const resets: { at: string; label: string }[] = [];
   for (const account of accounts) {
     const windows = account.Details?.Windows ?? [];
     if (account.Status === AccountStatus.Waiting && account.Until) {
       const at = account.Until;
+      if (!(Date.parse(at) > now)) continue;
       const window = windows.find(
         ({ ResetsAt }) => ResetsAt && Date.parse(ResetsAt) === Date.parse(at),
       );
@@ -95,7 +97,12 @@ function nextReset(accounts: Account[]) {
     } else if (serves(account)) {
       for (const { Kind, PercentUsed, ResetsAt } of windows) {
         // An unknown balance is not a confirmed allowance, unlike zero used.
-        if (ResetsAt && PercentUsed != null && PercentUsed < 100)
+        if (
+          ResetsAt &&
+          Date.parse(ResetsAt) > now &&
+          PercentUsed != null &&
+          PercentUsed < 100
+        )
           resets.push({
             at: ResetsAt,
             label: `${account.Key} · ${windowName(Kind)}`,
@@ -158,6 +165,7 @@ function PlanWindow({
 }) {
   const { PercentUsed: used, ResetsAt } = window;
   const estimated = used != null && window.Source === UsageSource.Estimated;
+  const expired = Boolean(ResetsAt && Date.parse(ResetsAt) <= now);
   const label = windowLabel(window.Kind);
   const left =
     used == null
@@ -172,6 +180,9 @@ function PlanWindow({
         <span className="row">
           {label}
           {estimated && <Badge>{t("accounts.estimated")}</Badge>}
+          {expired && (
+            <Badge tone={BadgeTone.Warning}>{t("common.stale")}</Badge>
+          )}
         </span>
         <span className="tabular">
           {left}
@@ -421,12 +432,22 @@ export function AccountsPage({
     return () => controller.abort();
   }, [data]);
 
-  const now = Date.now();
   // The response has details only for the accounts of the signed-in person.
   const own = accounts.filter((account) => account.Details);
+  // Render again when a displayed deadline passes, so the next reset advances
+  // and expired windows stay marked stale until the next refresh.
+  const now = useRefreshAt(
+    own.flatMap((account) => [
+      deadline(account.Until),
+      deadline(account.Details?.ExpiresAt),
+      ...(account.Details?.Windows ?? []).map(({ ResetsAt }) =>
+        deadline(ResetsAt),
+      ),
+    ]),
+  );
   const canConnect = canOperate("account.connect", permissions);
   const outside = accounts.filter((account) => !account.Pools?.length);
-  const reset = nextReset(own);
+  const reset = nextReset(own, now);
   const paid = usedVersusPaid(own);
 
   function presetOf(account: Account) {
