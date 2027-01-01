@@ -568,6 +568,20 @@ export function CreateSandboxDialog({
     return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, [attempts, organizationId, store]);
 
+  // Expired requests whose expiry notice this opening showed. Closing the
+  // dialog discards only those, so a notice hidden behind a locked view stays
+  // saved until a later opening shows it.
+  const shownExpiry = useRef(new Set<string>());
+  useEffect(() => {
+    if (!open) return;
+    const shown = shownExpiry.current;
+    for (const item of earlier) {
+      if (hasLapsed(item)) shown.add(item.key);
+    }
+    // The locked view of an expired request shows the same expiry notice.
+    if (attempt?.status === CreateStatus.Expired) shown.add(attempt.key);
+  }, [open, earlier, attempt]);
+
   // Reviewing removes the focused button, so the focus moves to the
   // explanation of the locked view instead of leaving the dialog.
   const explanation = useRef<HTMLDivElement>(null);
@@ -610,8 +624,10 @@ export function CreateSandboxDialog({
     setShownKey(undefined);
     setReviewedKey(undefined);
     setValidation(undefined);
+    const shown = shownExpiry.current;
+    shownExpiry.current = new Set();
     for (const item of store.list(organizationId)) {
-      if (hasLapsed(item) && !item.replaying) {
+      if (hasLapsed(item) && !item.replaying && shown.has(item.key)) {
         store.remove(organizationId, item.key);
       }
     }

@@ -568,6 +568,72 @@ describe("create sandbox recovery after dismissal", () => {
     });
   }
 
+  test("shows the expiry notice of a request hidden behind a later locked result", async () => {
+    const api = holdCreateReplies();
+    const wallStart = Date.now();
+    const wall = rs.spyOn(Date, "now").mockReturnValue(wallStart);
+    const monotonic = rs.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      renderConsole(SANDBOXES, { transport: api.transport });
+
+      // The first request stays in flight after the dialog is dismissed.
+      let dialog = await openForm();
+      await typeLabels(dialog, "team=first");
+      await click(dialog, "Create");
+      await settle();
+      await cancel(dialog);
+
+      // A minute later the second request opens its locked view.
+      wall.mockReturnValue(wallStart + 60_000);
+      monotonic.mockReturnValue(60_000);
+      dialog = await openForm();
+      await typeLabels(dialog, "team=second");
+      await click(dialog, "Create");
+      await settle();
+      await end(api.replies[1], lost());
+      await end(api.replies[0], lost());
+
+      // Only the first request's retry window ends while the second locked
+      // view stays open.
+      wall.mockReturnValue(wallStart + RESERVATION_MS);
+      monotonic.mockReturnValue(RESERVATION_MS);
+      await cancel(dialog);
+
+      const firstId = api.requests[0]!.idempotencyKey;
+      const secondId = api.requests[1]!.idempotencyKey;
+      dialog = await openForm();
+      const expiredNotice = dialog.getByText(EARLIER_EXPIRED);
+      expect(expiredNotice.textContent).toContain(
+        "Check the sandbox list before creating another sandbox.",
+      );
+      expect(
+        dialog.getByText(`Labels: team=first. Request ID: ${firstId}.`),
+      ).toBeTruthy();
+      expect(
+        dialog.queryByRole("button", {
+          name: `Review earlier request ${firstId}`,
+        }),
+      ).toBeNull();
+      expect(
+        dialog.getByRole("button", {
+          name: `Review earlier request ${secondId}`,
+        }),
+      ).toBeTruthy();
+
+      // The expiry notice shows once, and the later request stays reviewable.
+      await cancel(dialog);
+      dialog = await openForm();
+      expect(dialog.queryByText(EARLIER_EXPIRED)).toBeNull();
+      await click(dialog, `Review earlier request ${secondId}`);
+      expect(dialog.getByLabelText<HTMLTextAreaElement>("Labels").value).toBe(
+        "team=second",
+      );
+    } finally {
+      wall.mockRestore();
+      monotonic.mockRestore();
+    }
+  });
+
   test("ends the retry when the deadline passes in the reviewed request", async () => {
     const api = holdCreateReplies();
     const start = Date.now();
