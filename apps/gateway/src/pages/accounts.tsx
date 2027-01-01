@@ -386,7 +386,7 @@ export function AccountsPage({
     presets: Preset[];
     failed: boolean;
   }>();
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<string>();
   // `pool` is set only for the missing-pool notice, which a refresh can clear.
   const [editError, setEditError] = useState<{
     message: string;
@@ -529,8 +529,11 @@ export function AccountsPage({
 
   // `pool.set` replaces the complete pool, so start from its current settings.
   async function edit(name: string) {
-    const { signal } = (pendingEdit.current = new AbortController());
-    setEditing(true);
+    if (pendingEdit.current) return;
+    const controller = new AbortController();
+    pendingEdit.current = controller;
+    const { signal } = controller;
+    setEditing(name);
     setEditError(undefined);
     try {
       const result = await execute(session, "pool.list", {}, signal);
@@ -555,7 +558,10 @@ export function AccountsPage({
     } catch (error) {
       if (!signal.aborted) setEditError({ message: friendly(error) });
     } finally {
-      setEditing(false);
+      if (pendingEdit.current === controller) {
+        pendingEdit.current = undefined;
+        setEditing(undefined);
+      }
     }
   }
 
@@ -677,7 +683,8 @@ export function AccountsPage({
                       <button
                         type="button"
                         aria-label={t("accounts.editPool", { name: Name })}
-                        disabled={editing}
+                        aria-disabled={editing === Name}
+                        disabled={editing !== undefined && editing !== Name}
                         onClick={() => void edit(Name)}
                       >
                         {t("accounts.editPoolValue")}
