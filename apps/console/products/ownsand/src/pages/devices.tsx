@@ -27,7 +27,7 @@ import {
 } from "@delino/ownsand-protos/v1/device_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
-import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -66,7 +66,7 @@ import {
   DeviceLimitField,
   deviceLimitsInput,
 } from "../forms.ts";
-import { useI18n } from "../i18n.ts";
+import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 import { enumText, type Text } from "../text.ts";
@@ -563,15 +563,13 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   // renders the disabled button, and after a remount during the save.
   const saving = useRef(false);
   // `save` closes over the translator of the render that started it, and a
-  // save outlives a language change: the provider commits the new translator
-  // once the selected catalog has loaded, while the mutation or its readback
-  // is still pending. The confirmation reads the latest translator through
-  // this ref, so it is in the active language. Read the ref only when the
-  // toast is created; a handler that needs the render's own text keeps `t`.
-  const latestT = useRef(t);
-  useLayoutEffect(() => {
-    latestT.current = t;
-  });
+  // save outlives a language change and this page: the provider commits the
+  // new translator once the selected catalog has loaded, while the mutation
+  // or its readback is still pending and also after the device page unmounts.
+  // The confirmation reads the translator that the provider holds through the
+  // stable `t`, so it is in the language active when the save completes. A
+  // handler that needs the render's own text keeps `t`.
+  const latestT = useLatestTranslate();
   const pending = update.isPending || pendingSave;
   // A form that became read-only (the role lost the permission or the device
   // was removed) shows the saved limits, never an unsaved edit. Discard the
@@ -677,7 +675,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
         overcommit:
           current.overcommit === overcommit ? undefined : current.overcommit,
       }));
-      toast.success(latestT.current("device.limitsSaved"));
+      toast.success(latestT("device.limitsSaved"));
     } catch (error) {
       // The draft stays as the user left it and the form is usable again.
       action.reportActionError(error);
