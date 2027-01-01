@@ -41,6 +41,7 @@ import {
   runRecovery,
   runRelease,
   runReleaseAfterChange,
+  runReleaseWithLostPushResult,
   runReleaseWithMovingMain,
   updateLockfile,
   writeManifest,
@@ -755,6 +756,50 @@ test(
     const result = runRelease(work, sha, [{ name: "a", version: "0.0.1" }]);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(remoteGit(remote, "cat-file", "-t", "a@0.0.1"), "tag");
+  },
+);
+
+function assertLandedReleaseReported(result, remote, sha, movedTip = null) {
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /the version commit and tags are on the remote/);
+  assert.match(
+    result.stdout,
+    /Rerun the failed job of this run; do not start a new deployment\./,
+  );
+  assert.doesNotMatch(result.stdout + result.stderr, /not pushed/);
+  assert.equal(remoteGit(remote, "cat-file", "-t", "a@0.0.1"), "tag");
+  assert.equal(remoteGit(remote, "rev-parse", "a@0.0.1^{commit}^"), sha);
+  assert.equal(remoteGit(remote, "rev-parse", "main^"), movedTip ?? sha);
+}
+
+test(
+  "release reports a landed push when the push result is lost",
+  { skip },
+  (t) => {
+    const { remote, result, sha } = runReleaseWithLostPushResult(t);
+    assertLandedReleaseReported(result, remote, sha);
+  },
+);
+
+test(
+  "release reports a landed push on the last allowed attempt",
+  { skip },
+  (t) => {
+    const { remote, result, sha } = runReleaseWithLostPushResult(t, {
+      DEPLOY_RELEASE_MAX_ATTEMPTS: "1",
+    });
+    assertLandedReleaseReported(result, remote, sha);
+  },
+);
+
+test(
+  "release reports a landed replayed push after main moved",
+  { skip },
+  (t) => {
+    const { movedTip, pushes, remote, result, sha } =
+      runReleaseWithLostPushResult(t, { movedBefore: true });
+    assert.equal(pushes, 2);
+    assertLandedReleaseReported(result, remote, sha, movedTip);
   },
 );
 
