@@ -338,6 +338,49 @@ func TestSyncRejectsUnrecordedOverwriteOfUnverifiedCreatedFileThroughAlias(t *te
 		f.requireOnlyRecordRemains(t)
 	})
 
+	t.Run("case-sensitive macOS volume keeps recovery ownership of the overwritten spelling", func(t *testing.T) {
+		f := newCreatedFixtureFor(t, sandrunv1.GuestOs_GUEST_OS_MACOS)
+		if err := os.WriteFile(filepath.Join(f.ws, "a.txt"), []byte(first), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(f.ws, "A.txt")); err == nil {
+			t.Skip("the host filesystem is case-insensitive")
+		}
+		if err := os.WriteFile(filepath.Join(f.ws, "A.txt"), []byte(second), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		record := createdRecord{}
+		record.add("a.txt", digestOf(first))
+		record.add("A.txt", digestOf(second))
+		if err := os.WriteFile(f.ws+createdFilesSuffix, record.encode(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// The local tree selects a.txt with the digest recorded only under
+		// the distinct A.txt while the guest cannot hash either spelling.
+		f.setLocal(t, "a.txt", second)
+		restore := hideInspectHashes(t)
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.freshClient(t), connect.CodePermissionDenied)
+		f.requireGuestFile(t, "a.txt", second)
+		f.requireGuestFile(t, "A.txt", second)
+		got := f.record(t)
+		if !got.owns("a.txt", digestOf(second)) {
+			t.Fatalf("record = %v, want the overwritten a.txt to own %q", got, second)
+		}
+
+		// Once the guest hashes again, recovery removes the file that the
+		// failed sync wrote.
+		restore()
+		f.removeLocal(t, "a.txt")
+		res, err := f.freshClient(t).Sync(t.Context(), f.params)
+		if err != nil || res.Deleted != 1 {
+			t.Fatalf("recovery = %+v, %v, want one deletion", res, err)
+		}
+		f.requireGuestHasName(t, "a.txt", false)
+		f.requireGuestHasName(t, "A.txt", false)
+	})
+
 	t.Run("case-sensitive guest keeps the distinct entry", func(t *testing.T) {
 		f := newCreatedFixture(t)
 		f.setLocal(t, "a.txt", first)

@@ -413,6 +413,7 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 	// pending list names them as stale: the guest holds content that the
 	// record does not own, or the sync cannot verify it.
 	kept := map[string]bool{}
+	var overwritten []localFile
 	for _, rel := range slices.Sorted(maps.Keys(retained)) {
 		got := results[rel]
 		f, isSelected := selected[rel]
@@ -444,6 +445,7 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 				if _, owned := retainedDigestsByKey[key(rel)][in.entry.SHA256]; !owned {
 					return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sandrun: cannot verify the content that an earlier failed sync created at %q because the guest cannot inspect or hash it, and the file %q would overwrite it with unrecorded content; retry after the guest can read and hash the file", rel, in.rel))
 				}
+				overwritten = append(overwritten, in)
 			}
 			out.record[rel] = retained[rel]
 			out.unresolved[rel] = retained[rel]
@@ -481,6 +483,14 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 			out.record[rel] = retained[rel]
 			out.recovered = append(out.recovered, rel)
 		}
+	}
+	// Persist the incoming digests under the spellings apply writes, after
+	// every retained path got its entry. On a case-sensitive macOS volume the
+	// guest path key still folds case, so a digest recorded under another
+	// spelling does not prove that both spellings name one entry; a later
+	// failed publication must still own the content that apply wrote.
+	for _, in := range overwritten {
+		out.record.add(in.rel, in.entry.SHA256)
 	}
 	sort.Strings(out.recovered)
 	if len(kept) > 0 && len(plan.stale) > 0 {
