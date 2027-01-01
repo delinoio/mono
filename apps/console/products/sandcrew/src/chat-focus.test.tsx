@@ -9,6 +9,7 @@ import {
   StopReason,
   ToolCallStatus,
   ToolKind,
+  type ToolCallContentSchema,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   AgentVendor,
@@ -24,7 +25,13 @@ import {
   type WatchSessionResponse,
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
 import { sessionPath } from "./router.tsx";
 import {
@@ -45,12 +52,53 @@ function transcriptEvent(
   return create(TranscriptEventSchema, { sequence, event });
 }
 
+const focusEvents: FixtureEvent[] = [
+  {
+    case: "sessionState",
+    value: { state: AgentActivity.WORKING },
+  },
+  {
+    case: "toolCall",
+    value: {
+      toolCallId: "tool-output",
+      title: "Check output",
+      kind: ToolKind.EXECUTE,
+      status: ToolCallStatus.COMPLETED,
+      rawOutput: '{"result":"ok"}',
+    },
+  },
+  {
+    case: "permissionRequest",
+    value: {
+      permissionRequestId: "perm-focus",
+      toolCallId: "tool-output",
+      options: [
+        {
+          optionId: "allow",
+          name: "Allow once",
+          kind: PermissionOptionKind.ALLOW_ONCE,
+        },
+        {
+          optionId: "reject",
+          name: "Reject",
+          kind: PermissionOptionKind.REJECT_ONCE,
+        },
+      ],
+    },
+  },
+  {
+    case: "sessionState",
+    value: { state: AgentActivity.WAITING_FOR_PERMISSION },
+  },
+];
+
 /**
- * A waiting owner session whose stored transcript holds a tool output, a
- * pending permission request and waiting activity. The test delivers later
- * transcript events over the mocked WatchSession stream.
+ * A waiting owner session whose stored transcript holds the given events, by
+ * default a tool output, a pending permission request and waiting activity.
+ * The test delivers later transcript events over the mocked WatchSession
+ * stream.
  */
-function focusTransport() {
+function focusTransport(initialEvents: FixtureEvent[] = focusEvents) {
   const base = createMockTransport({ agentStepMs: 5 });
   const sessionId = MOCK_IDS.activeSession;
   const session = create(SessionSchema, {
@@ -63,46 +111,10 @@ function focusTransport() {
     state: SessionState.WAITING_FOR_INPUT,
     permissionMode: PermissionMode.ASK,
   });
-  const events = [
-    transcriptEvent(1n, {
-      case: "sessionState",
-      value: { state: AgentActivity.WORKING },
-    }),
-    transcriptEvent(2n, {
-      case: "toolCall",
-      value: {
-        toolCallId: "tool-output",
-        title: "Check output",
-        kind: ToolKind.EXECUTE,
-        status: ToolCallStatus.COMPLETED,
-        rawOutput: '{"result":"ok"}',
-      },
-    }),
-    transcriptEvent(3n, {
-      case: "permissionRequest",
-      value: {
-        permissionRequestId: "perm-focus",
-        toolCallId: "tool-output",
-        options: [
-          {
-            optionId: "allow",
-            name: "Allow once",
-            kind: PermissionOptionKind.ALLOW_ONCE,
-          },
-          {
-            optionId: "reject",
-            name: "Reject",
-            kind: PermissionOptionKind.REJECT_ONCE,
-          },
-        ],
-      },
-    }),
-    transcriptEvent(4n, {
-      case: "sessionState",
-      value: { state: AgentActivity.WAITING_FOR_PERMISSION },
-    }),
-  ];
-  let nextSequence = 5n;
+  const events = initialEvents.map((event, index) =>
+    transcriptEvent(BigInt(index + 1), event),
+  );
+  let nextSequence = BigInt(events.length + 1);
   const pending: WatchSessionResponse[] = [];
   let wake: (() => void) | undefined;
   const deliver = (event: FixtureEvent) => {
@@ -168,6 +180,57 @@ function focusTransport() {
     },
   };
   return { transport, sessionId, deliver };
+}
+
+type ToolContentInit = MessageInitShape<typeof ToolCallContentSchema>;
+
+const RESOURCE_TOOL_ID = "tool-resources";
+
+function resourceLink(title: string): ToolContentInit {
+  return {
+    content: {
+      case: "block",
+      value: {
+        block: {
+          case: "resourceLink",
+          value: {
+            uri: `https://example.com/${title.toLowerCase()}`,
+            name: title,
+            title,
+          },
+        },
+      },
+    },
+  };
+}
+
+function unsupported(raw: string): ToolContentInit {
+  return {
+    content: {
+      case: "block",
+      value: { block: { case: "unsupported", value: raw } },
+    },
+  };
+}
+
+function resourceToolCall(content: ToolContentInit[]): FixtureEvent {
+  return {
+    case: "toolCall",
+    value: {
+      toolCallId: RESOURCE_TOOL_ID,
+      title: "Fetch resources",
+      kind: ToolKind.EXECUTE,
+      status: ToolCallStatus.IN_PROGRESS,
+      content,
+    },
+  };
+}
+
+function resourceToolUpdate(content: ToolContentInit[]): FixtureEvent {
+  return {
+    case: "toolCallUpdate",
+    value: { toolCallId: RESOURCE_TOOL_ID, content: { items: content } },
+  };
 }
 
 describe("focus after a streamed update removes the active chat control", () => {
@@ -261,5 +324,132 @@ describe("focus after a streamed update removes the active chat control", () => 
     );
     expect(tool.isConnected).toBe(true);
     expect(document.activeElement).toBe(tool);
+  });
+});
+
+describe("tool content identity after a streamed update reorders it", () => {
+  const linkNames = (tool: HTMLElement) =>
+    within(tool)
+      .getAllByRole("link")
+      .map((link) => link.textContent);
+
+  test("keeps focus on a resource link when a tool update reorders its content", async () => {
+    const alpha = resourceLink("Alpha");
+    const beta = resourceLink("Beta");
+    const gamma = resourceLink("Gamma");
+    const { transport, sessionId, deliver } = focusTransport([
+      resourceToolCall([alpha, beta]),
+    ]);
+    renderConsole(sessionPath(MOCK_IDS.acme, sessionId), { transport });
+    const tool = await screen.findByRole("article", {
+      name: "Tool call: Fetch resources",
+    });
+    fireEvent.click(
+      within(tool).getByRole("button", { name: "Input and output" }),
+    );
+    const betaLink = within(tool).getByRole("link", { name: "Beta" });
+    await act(async () => {
+      betaLink.focus();
+    });
+    expect(document.activeElement).toBe(betaLink);
+
+    await act(async () => {
+      deliver({
+        case: "toolCallUpdate",
+        value: { toolCallId: RESOURCE_TOOL_ID, title: "Fetch renamed" },
+      });
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("article", { name: "Tool call: Fetch renamed" }),
+      ).toBe(tool),
+    );
+    expect(document.activeElement).toBe(betaLink);
+
+    await act(async () => {
+      deliver(resourceToolUpdate([gamma, alpha, beta]));
+    });
+    await waitFor(() =>
+      expect(linkNames(tool)).toEqual(["Gamma", "Alpha", "Beta"]),
+    );
+    expect(within(tool).getByRole("link", { name: "Beta" })).toBe(betaLink);
+    expect(document.activeElement).toBe(betaLink);
+
+    await act(async () => {
+      deliver(resourceToolUpdate([gamma, beta, alpha]));
+    });
+    await waitFor(() =>
+      expect(linkNames(tool)).toEqual(["Gamma", "Beta", "Alpha"]),
+    );
+    expect(within(tool).getByRole("link", { name: "Beta" })).toBe(betaLink);
+    expect(document.activeElement).toBe(betaLink);
+  });
+
+  test("keeps focus on a resource link when a swap moves its element", async () => {
+    const alpha = resourceLink("Alpha");
+    const beta = resourceLink("Beta");
+    const { transport, sessionId, deliver } = focusTransport([
+      resourceToolCall([alpha, beta]),
+    ]);
+    renderConsole(sessionPath(MOCK_IDS.acme, sessionId), { transport });
+    const tool = await screen.findByRole("article", {
+      name: "Tool call: Fetch resources",
+    });
+    fireEvent.click(
+      within(tool).getByRole("button", { name: "Input and output" }),
+    );
+    const alphaLink = within(tool).getByRole("link", { name: "Alpha" });
+    await act(async () => {
+      alphaLink.focus();
+    });
+    expect(document.activeElement).toBe(alphaLink);
+
+    await act(async () => {
+      deliver(resourceToolUpdate([beta, alpha]));
+    });
+    await waitFor(() => expect(linkNames(tool)).toEqual(["Beta", "Alpha"]));
+    expect(within(tool).getByRole("link", { name: "Alpha" })).toBe(alphaLink);
+    expect(document.activeElement).toBe(alphaLink);
+  });
+
+  test("keeps an expanded unsupported-content disclosure with its content", async () => {
+    const a = unsupported('{"block":"a"}');
+    const b = unsupported('{"block":"b"}');
+    const c = unsupported('{"block":"c"}');
+    const { transport, sessionId, deliver } = focusTransport([
+      resourceToolCall([a, b]),
+    ]);
+    renderConsole(sessionPath(MOCK_IDS.acme, sessionId), { transport });
+    const tool = await screen.findByRole("article", {
+      name: "Tool call: Fetch resources",
+    });
+    fireEvent.click(
+      within(tool).getByRole("button", { name: "Input and output" }),
+    );
+    const disclosures = () =>
+      within(tool).getAllByRole("button", {
+        name: "Content that the console cannot show",
+      });
+    const expanded = () =>
+      disclosures().map((button) => button.getAttribute("aria-expanded"));
+    expect(expanded()).toEqual(["false", "false"]);
+    fireEvent.click(disclosures()[0]!);
+    expect(expanded()).toEqual(["true", "false"]);
+    expect(within(tool).getByText('{"block":"a"}')).toBeTruthy();
+
+    await act(async () => {
+      deliver(resourceToolUpdate([c, a, b]));
+    });
+    await waitFor(() => expect(disclosures()).toHaveLength(3));
+    expect(expanded()).toEqual(["false", "true", "false"]);
+    expect(within(tool).queryByText('{"block":"c"}')).toBeNull();
+    expect(within(tool).getByText('{"block":"a"}')).toBeTruthy();
+
+    await act(async () => {
+      deliver(resourceToolUpdate([c, b, a]));
+    });
+    await waitFor(() => expect(disclosures()).toHaveLength(3));
+    expect(expanded()).toEqual(["false", "false", "true"]);
+    expect(within(tool).getByText('{"block":"a"}')).toBeTruthy();
   });
 });
