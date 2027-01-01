@@ -769,9 +769,16 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
           </div>
           <span className="meter-card-sub">
             {d.capabilities
-              ? t("device.meter.hostCpus", {
-                  cpus: formatPlainNumber(d.capabilities.logicalCpuCount, lang),
-                })
+              ? i18n.plural(
+                  "device.meter.hostCpus",
+                  d.capabilities.logicalCpuCount,
+                  {
+                    cpus: formatPlainNumber(
+                      d.capabilities.logicalCpuCount,
+                      lang,
+                    ),
+                  },
+                )
               : "—"}
           </span>
         </div>
@@ -829,11 +836,15 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
         </Detail>
         <Detail term={t("device.details.capacity")}>
           {d.capabilities
-            ? t("device.capacityValue", {
-                cpus: formatPlainNumber(d.capabilities.logicalCpuCount, lang),
-                memory: formatMib(d.capabilities.memoryMib, lang),
-                disk: formatBytes(d.capabilities.freeDiskBytes, lang),
-              })
+            ? i18n.plural(
+                "device.capacityValue",
+                d.capabilities.logicalCpuCount,
+                {
+                  cpus: formatPlainNumber(d.capabilities.logicalCpuCount, lang),
+                  memory: formatMib(d.capabilities.memoryMib, lang),
+                  disk: formatBytes(d.capabilities.freeDiskBytes, lang),
+                },
+              )
             : "—"}
         </Detail>
         <Detail term={t("device.details.guests")}>{guestList}</Detail>
