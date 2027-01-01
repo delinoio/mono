@@ -30,6 +30,8 @@ Use hashbang routes for console pages and tabs, such as `#!/provider-keys` and `
 
 On first render and when navigation restores a selected tab, scroll that tab into view within its tab list. When keyboard focus moves to another tab, scroll the focused tab into view as well.
 
+Keep the selected filter pill or segmented control visibly pressed in forced-colors mode, including when focus moves elsewhere.
+
 On Overview, the Workspace health card reports that all models are healthy only when every `status.get` row is `healthy`. A `degraded` row shows the degraded and healthy counts. Without a degraded row, a `stale` or `unknown` row shows the stale, unknown and healthy counts in a non-success tone: warning when any row is stale, otherwise neutral. An empty result shows that no probe data exists yet.
 
 Each Overview refresh loads the available setup and Workspace health checks once for the selected workspace. A pending Overview request never reads as incomplete setup or as an empty result. On initial load and on refresh, each check shows a loading state in its setup step or the Workspace health card until its request settles. While a setup step loads, the readiness badge shows the loading state instead of a count. Each request updates only its own step or card when it settles. A reply for a previous workspace selection does not update the current view. The **Provider keys** step counts only the keys that Provider keys shows as `Active`, so a key in `Error`, `Cooldown` or `Reconnect needed` does not complete the step. The **Aliases** step counts every route in the `Routes` of each `alias.list` row, so an alias with a primary and fallback route counts as two model routes and an alias without routes leaves the step incomplete.
