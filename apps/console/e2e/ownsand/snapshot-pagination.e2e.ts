@@ -548,8 +548,14 @@ describe("snapshot write completion", () => {
         await submit.tap();
         await expect.poll(() => sources.value(write)).toBe("held");
         await sources.release(write, "denied");
+        const denied =
+          action.method === "ExportSnapshot"
+            ? `Export failed for snapshot 0193a000…00b1. ${permissionError}`
+            : permissionError;
         await expect(
-          (dialog ?? screen).getByText(permissionError),
+          (dialog ?? screen.getByRole("region", "Notifications")).getByText(
+            denied,
+          ),
         ).toBeVisible();
         await expect(submit).toBeEnabled();
         for (const read of reads) {
@@ -572,7 +578,9 @@ describe("snapshot write completion", () => {
             await expect(
               screen
                 .getByRole("region", "Notifications")
-                .getByText("Export already complete."),
+                .getByText(
+                  "Export already complete for snapshot 0193a000…00b1.",
+                ),
             ).toBeVisible();
           }
           await app.screenshot(`${action.method}-completed-during-refresh`);

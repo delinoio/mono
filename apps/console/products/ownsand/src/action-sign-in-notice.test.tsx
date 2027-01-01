@@ -95,7 +95,13 @@ describe("sign-in notice after a direct action", () => {
     await settleCall(page.exportCalls(), 1);
     await waitFor(() => expect(screen.queryByText(SESSION_ENDED)).toBeNull());
     expect(
-      (await screen.findAllByText("Export already complete.", {}, WAIT)).length,
+      (
+        await screen.findAllByText(
+          `Export already complete for snapshot ${shortIdText(page.ids[0]!)}.`,
+          {},
+          WAIT,
+        )
+      ).length,
     ).toBeGreaterThan(0);
     expect(page.exportCalls()).toHaveLength(2);
   });

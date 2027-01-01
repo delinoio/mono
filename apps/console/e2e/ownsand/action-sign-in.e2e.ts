@@ -2,7 +2,8 @@
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-const EXPORT = "Export snapshot 0193a000…00b1";
+const SNAPSHOT = "0193a000…00b1";
+const EXPORT = `Export snapshot ${SNAPSHOT}`;
 const SIGN_IN = "Sign in with Delino";
 const SESSION_ENDED = "Your session ended. Sign in again.";
 
@@ -133,16 +134,18 @@ describe("sign-in after a direct action fails", () => {
   });
 
   for (const { failure, message } of [
-    { failure: "", message: "Export already complete." },
+    {
+      failure: "",
+      message: `Export already complete for snapshot ${SNAPSHOT}.`,
+    },
     {
       failure: "permission",
-      message: "You do not have permission to do this.",
+      message: `Export failed for snapshot ${SNAPSHOT}. You do not have permission to do this.`,
     },
     {
       // The console text for the billing reason, not the server message.
       failure: "billing",
-      message:
-        "The linked billing account has no active subscription or no balance. Manage billing at https://accounts.delino.io.",
+      message: `Export failed for snapshot ${SNAPSHOT}. The linked billing account has no active subscription or no balance. Manage billing at https://accounts.delino.io.`,
     },
   ]) {
     test(`an export keeps its usual feedback (${failure || "success"})`, async ({
