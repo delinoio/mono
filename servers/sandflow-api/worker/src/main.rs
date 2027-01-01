@@ -51,10 +51,93 @@ fn setting(value: Option<String>, fallback: &str) -> String {
         .to_owned()
 }
 
-async fn advance(pool: &PgPool, clients: &rpc::Clients, turn_deadline: Instant) -> Result<bool> {
-    let Some(mut claim) = store::claim(pool).await? else {
+#[derive(Clone, Copy, Default)]
+enum Stage {
+    #[default]
+    Select,
+    Decode,
+    Authorize,
+    Prepare,
+    Commit,
+    Timeout,
+}
+
+impl Stage {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Select => "select",
+            Self::Decode => "decode",
+            Self::Authorize => "authorize",
+            Self::Prepare => "prepare",
+            Self::Commit => "commit",
+            Self::Timeout => "timeout",
+        }
+    }
+}
+
+// Tracks which operation the current turn is performing and the selected row
+// so a failure record still identifies the row and stage after a timeout.
+#[derive(Default)]
+struct Turn {
+    stage: Stage,
+    run_id: Option<String>,
+    workflow_id: Option<String>,
+    failed: bool,
+}
+
+enum Ended {
+    Returned(Result<bool>),
+    Elapsed,
+}
+
+fn log_failure(scheduler: bool, turn: &Turn) {
+    let stage = turn.stage.as_str();
+    match (turn.run_id.as_deref(), turn.workflow_id.as_deref()) {
+        (Some(run_id), Some(workflow_id)) => {
+            tracing::warn!(
+                scheduler,
+                stage,
+                run_id,
+                workflow_id,
+                "sandflow_worker_failed"
+            )
+        }
+        (Some(run_id), None) => tracing::warn!(scheduler, stage, run_id, "sandflow_worker_failed"),
+        (None, Some(workflow_id)) => {
+            tracing::warn!(scheduler, stage, workflow_id, "sandflow_worker_failed")
+        }
+        (None, None) => tracing::warn!(scheduler, stage, "sandflow_worker_failed"),
+    }
+}
+
+fn finish(scheduler: bool, turn: &mut Turn, end: Ended) -> bool {
+    match end {
+        Ended::Returned(Ok(true)) => {
+            if turn.failed {
+                log_failure(scheduler, turn);
+            }
+            return true;
+        }
+        Ended::Returned(Ok(false)) => {}
+        Ended::Returned(Err(_)) => log_failure(scheduler, turn),
+        Ended::Elapsed => {
+            turn.stage = Stage::Timeout;
+            log_failure(scheduler, turn);
+        }
+    }
+    false
+}
+
+async fn advance(
+    pool: &PgPool,
+    clients: &rpc::Clients,
+    turn_deadline: Instant,
+    turn: &mut Turn,
+) -> Result<bool> {
+    let Some(mut claim) = store::claim(pool, turn).await? else {
         return Ok(false);
     };
+    turn.stage = Stage::Authorize;
     if clients
         .authorize(
             &claim.owner,
@@ -65,9 +148,13 @@ async fn advance(pool: &PgPool, clients: &rpc::Clients, turn_deadline: Instant) 
         .await
         .is_err()
     {
+        turn.stage = Stage::Commit;
         claim.defer(pool).await?;
+        turn.stage = Stage::Authorize;
+        turn.failed = true;
         return Ok(true);
     }
+    turn.stage = Stage::Prepare;
     let due = claim.execution.run.prepare(Utc::now())?;
     let owner = &claim.owner;
     let e = &claim.execution;
@@ -115,6 +202,7 @@ async fn advance(pool: &PgPool, clients: &rpc::Clients, turn_deadline: Instant) 
         }
     }
     claim.execution.run.schedule(Utc::now());
+    turn.stage = Stage::Commit;
     claim.commit(pool, completed).await?;
     Ok(true)
 }
@@ -122,17 +210,22 @@ async fn advance(pool: &PgPool, clients: &rpc::Clients, turn_deadline: Instant) 
 async fn worker(pool: PgPool, clients: Arc<rpc::Clients>, scheduler: bool) {
     loop {
         let deadline = Instant::now() + Duration::from_secs(50);
-        let turn = async {
-            if scheduler {
-                store::trigger(&pool, &clients, deadline).await
-            } else {
-                advance(&pool, &clients, deadline).await
+        let mut turn = Turn::default();
+        let end = {
+            let work = async {
+                if scheduler {
+                    store::trigger(&pool, &clients, deadline, &mut turn).await
+                } else {
+                    advance(&pool, &clients, deadline, &mut turn).await
+                }
+            };
+            match timeout_at(deadline, work).await {
+                Ok(result) => Ended::Returned(result),
+                Err(_) => Ended::Elapsed,
             }
         };
-        match timeout_at(deadline, turn).await {
-            Ok(Ok(true)) => continue,
-            Ok(Ok(false)) => {}
-            _ => tracing::warn!(scheduler, "sandflow_worker_failed"),
+        if finish(scheduler, &mut turn, end) {
+            continue;
         }
         sleep(Duration::from_secs(1)).await;
     }
@@ -169,4 +262,122 @@ async fn main() -> std::process::ExitCode {
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::Write,
+        sync::{Arc, Mutex},
+    };
+
+    use serde_json::Value;
+    use tracing_subscriber::fmt::MakeWriter;
+
+    use super::*;
+
+    #[derive(Clone, Default)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+
+    struct Writer<'a>(std::sync::MutexGuard<'a, Vec<u8>>);
+
+    impl Write for Writer<'_> {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> MakeWriter<'a> for Capture {
+        type Writer = Writer<'a>;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            Writer(self.0.lock().unwrap())
+        }
+    }
+
+    fn failure(event: &Value) -> &Value {
+        assert_eq!(event["level"], "WARN");
+        &event["fields"]
+    }
+
+    #[test]
+    fn failure_log_records_stage_and_identifiers() {
+        let capture = Capture::default();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .with_writer(capture.clone())
+            .finish();
+        let mut turn = Turn {
+            stage: Stage::Authorize,
+            run_id: Some("run".into()),
+            ..Turn::default()
+        };
+        tracing::subscriber::with_default(subscriber, || {
+            assert!(!finish(
+                false,
+                &mut turn,
+                Ended::Returned(Err("upstream private".into()))
+            ));
+        });
+        let bytes = capture.0.lock().unwrap().clone();
+        let event: Value = serde_json::from_slice(&bytes).unwrap();
+        let fields = failure(&event);
+        assert_eq!(fields["message"], "sandflow_worker_failed");
+        assert_eq!(fields["stage"], "authorize");
+        assert_eq!(fields["run_id"], "run");
+        assert_eq!(fields["scheduler"], false);
+        assert!(!String::from_utf8_lossy(&bytes).contains("private"));
+    }
+
+    #[test]
+    fn timeout_log_is_distinct_and_keeps_identifiers() {
+        let capture = Capture::default();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .with_writer(capture.clone())
+            .finish();
+        let mut turn = Turn {
+            stage: Stage::Prepare,
+            workflow_id: Some("workflow".into()),
+            ..Turn::default()
+        };
+        tracing::subscriber::with_default(subscriber, || {
+            assert!(!finish(true, &mut turn, Ended::Elapsed));
+        });
+        let bytes = capture.0.lock().unwrap().clone();
+        let event: Value = serde_json::from_slice(&bytes).unwrap();
+        let fields = failure(&event);
+        assert_eq!(fields["message"], "sandflow_worker_failed");
+        assert_eq!(fields["stage"], "timeout");
+        assert_eq!(fields["workflow_id"], "workflow");
+        assert_eq!(fields["scheduler"], true);
+    }
+
+    #[test]
+    fn deferred_authorization_failure_logs_and_continues() {
+        let capture = Capture::default();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .with_writer(capture.clone())
+            .finish();
+        let mut turn = Turn {
+            stage: Stage::Authorize,
+            run_id: Some("run".into()),
+            failed: true,
+            ..Turn::default()
+        };
+        tracing::subscriber::with_default(subscriber, || {
+            assert!(finish(false, &mut turn, Ended::Returned(Ok(true))));
+        });
+        let bytes = capture.0.lock().unwrap().clone();
+        let event: Value = serde_json::from_slice(&bytes).unwrap();
+        let fields = failure(&event);
+        assert_eq!(fields["stage"], "authorize");
+        assert_eq!(fields["run_id"], "run");
+    }
 }

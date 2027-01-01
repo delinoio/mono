@@ -27,6 +27,7 @@ func TestWorkerEvents(t *testing.T) { //nolint:paralleltest // Not parallel: rep
 		workerEvent([]byte(`{"fields":{"message":"sandflow_schedule_skipped","workflow_id":"workflow"}}`)) ||
 		workerEvent([]byte(`{"level":"WARN","fields":{"message":"sandflow_attempt_pending","attempt_id":"attempt","operation":"ListSessionEvents","code":"resource_exhausted","error":"private"}}`)) ||
 		workerEvent([]byte(`{"level":"WARN","fields":{"message":"sandflow_workflow_undecodable","workflow_id":"workflow","definition":"private"}}`)) ||
+		workerEvent([]byte(`{"level":"WARN","fields":{"message":"sandflow_worker_failed","workflow_id":"workflow","scheduler":true,"stage":"authorize","detail":"private"}}`)) ||
 		!workerEvent([]byte(`{"fields":{"message":"sandflow_worker_started"}}`)) {
 		t.Fatal("incorrect worker readiness")
 	}
@@ -44,6 +45,12 @@ func TestWorkerEvents(t *testing.T) { //nolint:paralleltest // Not parallel: rep
 	}
 	if !strings.Contains(out.String(), `"msg":"sandflow_schedule_skipped","workflow_id":"workflow"`) {
 		t.Fatal("missing schedule skip event")
+	}
+	if !strings.Contains(out.String(), `"msg":"sandflow_worker_failed","workflow_id":"workflow","scheduler":true,"stage":"authorize"`) {
+		t.Fatal("missing worker failure stage field")
+	}
+	if strings.Contains(out.String(), `"detail"`) {
+		t.Fatal("forwarded unknown worker failure field")
 	}
 }
 

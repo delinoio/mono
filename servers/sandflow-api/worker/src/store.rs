@@ -7,7 +7,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::{Result, flow, rpc};
+use crate::{Result, Stage, Turn, flow, rpc};
 
 fn timestamp(t: Time) -> prost_types::Timestamp {
     prost_types::Timestamp {
@@ -52,8 +52,10 @@ pub async fn trigger(
     pool: &PgPool,
     clients: &rpc::Clients,
     turn_deadline: Instant,
+    turn: &mut Turn,
 ) -> Result<bool> {
     type Timer = (Uuid, Vec<u8>, Time, String, Uuid);
+    turn.stage = Stage::Select;
     let row: Option<Timer> = sqlx::query_as(
         "SELECT workflow_id,definition,next_trigger,owner_id,membership_id FROM workflows WHERE \
          next_trigger<=now()
@@ -64,9 +66,12 @@ pub async fn trigger(
     let Some((id, raw, due, owner, member)) = row else {
         return Ok(false);
     };
+    turn.workflow_id = Some(id.to_string());
+    turn.stage = Stage::Decode;
     let w = match flow::Workflow::decode(raw.as_slice()) {
         Ok(w) => w,
         Err(_) => {
+            turn.stage = Stage::Commit;
             sqlx::query(
                 "UPDATE workflows SET next_trigger=now()+interval '1 minute' WHERE workflow_id=$1 \
                  AND next_trigger=$2 AND definition=$3",
@@ -80,13 +85,16 @@ pub async fn trigger(
             return Ok(true);
         }
     };
+    turn.stage = Stage::Authorize;
     if let Err(error) = clients
         .authorize(&owner, &w.organization_id, member, turn_deadline)
         .await
     {
         if Instant::now() >= turn_deadline {
+            turn.stage = Stage::Timeout;
             return Err(error.into());
         }
+        turn.stage = Stage::Commit;
         let deferred = sqlx::query(
             "UPDATE workflows SET next_trigger=now()+interval '1 minute' WHERE workflow_id=$1 AND \
              next_trigger=$2 AND definition=$3 AND owner_id=$4 AND membership_id=$5",
@@ -101,8 +109,11 @@ pub async fn trigger(
         if deferred.rows_affected() == 1 {
             tracing::warn!(workflow_id=%id, scheduler=true, "sandflow_access_deferred");
         }
+        turn.stage = Stage::Authorize;
+        turn.failed = true;
         return Ok(true);
     }
+    turn.stage = Stage::Prepare;
     let mut tx = pool.begin().await?;
     let now: Option<Time> = sqlx::query_scalar(
         "SELECT now() FROM workflows WHERE workflow_id=$1 AND next_trigger=$2 AND definition=$3 \
@@ -131,6 +142,7 @@ pub async fn trigger(
     .execute(&mut *tx)
     .await?;
     if skipped.rows_affected() == 1 {
+        turn.stage = Stage::Commit;
         tx.commit().await?;
         tracing::info!(workflow_id=%id, "sandflow_schedule_skipped");
         return Ok(true);
@@ -154,6 +166,7 @@ pub async fn trigger(
         vendor: w.vendor,
         memory_revision: rev.try_into()?,
     };
+    turn.stage = Stage::Commit;
     sqlx::query("INSERT INTO runs(run_id,workflow_id,state,summary,due_at) VALUES($1,$2,$3,$4,$5)")
         .bind(Uuid::parse_str(&e.run.id)?)
         .bind(id)
@@ -180,7 +193,8 @@ pub struct Claim {
     workflow: Uuid,
 }
 
-pub async fn claim(pool: &PgPool) -> Result<Option<Claim>> {
+pub async fn claim(pool: &PgPool, turn: &mut Turn) -> Result<Option<Claim>> {
+    turn.stage = Stage::Select;
     let lease = Uuid::now_v7();
     type PendingRun = (Uuid, Uuid, String, Vec<u8>, Uuid);
     let row: Option<PendingRun> = sqlx::query_as(
@@ -199,6 +213,8 @@ pub async fn claim(pool: &PgPool) -> Result<Option<Claim>> {
     let Some((id, workflow, owner, raw, membership)) = row else {
         return Ok(None);
     };
+    turn.run_id = Some(id.to_string());
+    turn.stage = Stage::Decode;
     let execution: Execution = serde_json::from_slice(&raw)?;
     if id.to_string() != execution.run.id || workflow.to_string() != execution.run.workflow_id {
         return Err("invalid run identity".into());
