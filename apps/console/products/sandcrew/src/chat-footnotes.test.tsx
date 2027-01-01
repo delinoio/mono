@@ -373,4 +373,93 @@ describe("chat footnotes across content blocks", () => {
     expect(note!.textContent).not.toContain("[the source][source]");
     expect(note!.textContent).not.toContain("![evidence][image]");
   });
+
+  test("keeps a destination block's link definitions and imports only needed footnote dependencies", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(
+        1n,
+        "[^shared]: Shared note with [shared link][shared-source].\n\n[source]: https://first.example/source\n[shared-source]: https://first.example/shared\n[extra]: https://first.example/extra",
+      ),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/definition-source",
+          name: "definition-source.md",
+          title: "Definition source",
+        },
+      }),
+      agentText(
+        3n,
+        "Local[^local] and shared[^shared]. Literal [extra].\n\n[^local]: Local note with [local link][source].\n\n[source]: https://later.example/source",
+      ),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expect(article!.textContent).toContain("Literal [extra].");
+    expect(article!.textContent).not.toContain("[^");
+    const references = article!.querySelectorAll("a[data-footnote-ref]");
+    expect(references).toHaveLength(2);
+    const notes = [...article!.querySelectorAll<HTMLElement>(".footnotes li")];
+    expect(notes).toHaveLength(2);
+    const sharedNote = notes.find((note) =>
+      note.textContent?.includes("Shared note"),
+    );
+    const localNote = notes.find((note) =>
+      note.textContent?.includes("Local note"),
+    );
+    expect(sharedNote).toBeTruthy();
+    expect(localNote).toBeTruthy();
+    expect(
+      within(sharedNote!)
+        .getByRole("link", { name: "shared link" })
+        .getAttribute("href"),
+    ).toBe("https://first.example/shared");
+    expect(
+      within(localNote!)
+        .getByRole("link", { name: "local link" })
+        .getAttribute("href"),
+    ).toBe("https://later.example/source");
+    expect(
+      article!.querySelector('a[href="https://first.example/extra"]'),
+    ).toBeNull();
+  });
+
+  test("does not duplicate text after a fenced code block inside a shared footnote", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(
+        1n,
+        "[^note]: Before fence.\n    ```markdown\n    const example = 1;\n    ```\nOutside paragraph.",
+      ),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/fence-source",
+          name: "fence-source.md",
+          title: "Fence source",
+        },
+      }),
+      agentText(3n, "Result[^note]."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    const occurrences =
+      article!.textContent?.match(/Outside paragraph\./g) ?? [];
+    expect(occurrences).toHaveLength(1);
+    expectResolvedFootnote(article!, "Result", "Before fence.");
+    const note = article!.querySelector<HTMLElement>(".footnotes li");
+    expect(note?.textContent).not.toContain("Outside paragraph.");
+    expect(note?.textContent).toContain("const example = 1;");
+  });
 });

@@ -294,8 +294,10 @@ function openHtmlBlock(line: string): HtmlBlock | undefined {
   return undefined;
 }
 
-/** Returns the label of a top-level GFM footnote definition line. */
-function footnoteDefinitionLabel(line: string): string | undefined {
+/** Returns the label and content offset of a top-level GFM footnote definition line. */
+function footnoteDefinitionLabel(
+  line: string,
+): { label: string; contentStart: number } | undefined {
   let index = 0;
   while (index < 3 && line[index] === " ") index += 1;
   if (line[index] !== "[" || line[index + 1] !== "^") return undefined;
@@ -305,7 +307,9 @@ function footnoteDefinitionLabel(line: string): string | undefined {
   while (index < line.length) {
     const char = line[index]!;
     if (char === "]") {
-      return data && line[index + 1] === ":" ? label : undefined;
+      return data && line[index + 1] === ":"
+        ? { label, contentStart: index + 2 }
+        : undefined;
     }
     if (char === "[" || char === " " || char === "\t") return undefined;
     if (char === "\\") {
@@ -402,6 +406,87 @@ function parseLinkDestination(
   }
   while (rest[index] === " " || rest[index] === "\t") index += 1;
   return { afterDestination: rest.slice(index) };
+}
+
+/** Parses a Markdown bracket label starting at `open`, an opening bracket. */
+function parseBracketLabel(
+  source: string,
+  open: number,
+): { label: string; next: number } | undefined {
+  let index = open + 1;
+  let label = "";
+  while (index < source.length) {
+    const char = source[index]!;
+    if (char === "\\") {
+      if (index + 1 >= source.length) return undefined;
+      label += char + source[index + 1]!;
+      index += 2;
+      continue;
+    }
+    if (char === "[") return undefined;
+    if (char === "]") {
+      if (label.length > 999) return undefined;
+      return { label, next: index + 1 };
+    }
+    label += char;
+    index += 1;
+  }
+  return undefined;
+}
+
+/**
+ * Returns the link and image reference labels that `source` uses. The caller
+ * keeps only the labels that have a definition, so a shortcut bracket that
+ * Markdown renders as text adds no dependency.
+ */
+function referenceLabels(source: string): string[] {
+  const labels = new Set<string>();
+  const add = (raw: string): void => {
+    const label = raw.trim().replace(/\s+/g, " ").toLowerCase();
+    // Footnote labels cannot be link reference definitions.
+    if (label !== "" && !label.startsWith("^")) labels.add(label);
+  };
+  let index = 0;
+  while (index < source.length) {
+    const char = source[index]!;
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    if (char === "`") {
+      let run = 0;
+      while (source[index + run] === "`") run += 1;
+      const fence = "`".repeat(run);
+      const close = source.indexOf(fence, index + run);
+      index = close === -1 ? index + run : close + run;
+      continue;
+    }
+    if (char !== "[") {
+      index += 1;
+      continue;
+    }
+    const first = parseBracketLabel(source, index);
+    if (first === undefined) {
+      index += 1;
+      continue;
+    }
+    const nextChar = source[first.next];
+    if (nextChar === "(" || nextChar === ":") {
+      index = first.next + 1;
+      continue;
+    }
+    if (nextChar === "[") {
+      const second = parseBracketLabel(source, first.next);
+      if (second !== undefined) {
+        add(second.label.trim() === "" ? first.label : second.label);
+        index = second.next;
+        continue;
+      }
+    }
+    add(first.label);
+    index = first.next;
+  }
+  return [...labels];
 }
 
 /** Whether a line starts a block that ends a footnote definition's paragraph. */
@@ -511,9 +596,85 @@ function matchFrames(
   return { matched, cursor };
 }
 
+/** Whether a line inside a footnote opens a paragraph for lazy continuation. */
+function footnoteLineContinuesParagraph(line: string): boolean {
+  if (/^(?: {4}|\t)/.test(line)) return false;
+  let cursor = 0;
+  for (;;) {
+    const quote = quotePrefix(line, cursor);
+    if (quote !== undefined) {
+      cursor = quote;
+      continue;
+    }
+    const list = listPrefix(line, cursor);
+    if (list !== undefined) {
+      cursor = list.next;
+      continue;
+    }
+    break;
+  }
+  const remaining = line.slice(cursor).trimStart();
+  if (remaining === "") return false;
+  if (
+    /^#{1,6}(?:[ \t]|$)/.test(remaining) ||
+    /^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(remaining) ||
+    openFence(remaining) !== undefined ||
+    openHtmlBlock(remaining) !== undefined
+  ) {
+    return false;
+  }
+  return true;
+}
+
+interface FootnoteBodyState {
+  fence: Fence | undefined;
+  html: HtmlBlock | undefined;
+  paragraph: boolean;
+}
+
+/** Updates the block state of a footnote body with one content line. */
+function updateFootnoteBody(state: FootnoteBodyState, line: string): void {
+  if (state.fence !== undefined) {
+    if (closesFence(line, state.fence)) {
+      state.fence = undefined;
+      state.paragraph = false;
+    }
+    return;
+  }
+  if (state.html !== undefined) {
+    if (
+      state.html.close(line) ||
+      (state.html.blankEnds && line.trim() === "")
+    ) {
+      state.html = undefined;
+    }
+    state.paragraph = false;
+    return;
+  }
+  if (line.trim() === "") {
+    state.paragraph = false;
+    return;
+  }
+  const opening = openFence(line);
+  if (opening !== undefined) {
+    state.fence = opening;
+    state.paragraph = false;
+    return;
+  }
+  const openedHtml = openHtmlBlock(line);
+  if (openedHtml !== undefined) {
+    if (!openedHtml.close(line)) state.html = openedHtml;
+    state.paragraph = false;
+    return;
+  }
+  state.paragraph = footnoteLineContinuesParagraph(line);
+}
+
 /** A top-level footnote or link reference definition from a text block. */
 export interface TextBlockDefinitions {
   footnotes: Map<string, string>;
+  /** Link and image reference labels used by each footnote. */
+  footnoteReferences: Map<string, readonly string[]>;
   definitions: Map<string, string>;
 }
 
@@ -526,6 +687,7 @@ export interface TextBlockDefinitions {
  */
 export function textBlockDefinitions(text: string): TextBlockDefinitions {
   const footnotes = new Map<string, string>();
+  const footnoteReferences = new Map<string, readonly string[]>();
   const definitions = new Map<string, string>();
   const lines = text.split("\n");
   let frames: ContainerFrame[] = [];
@@ -600,29 +762,55 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
       const label = footnoteDefinitionLabel(content);
       if (label !== undefined) {
         const source = [content.trimStart()];
+        const state: FootnoteBodyState = {
+          fence: undefined,
+          html: undefined,
+          paragraph: false,
+        };
+        updateFootnoteBody(
+          state,
+          content.slice(label.contentStart).trimStart(),
+        );
         index += 1;
         while (index < lines.length) {
           const nextRaw = lines[index]!;
           const next = nextRaw.endsWith("\r") ? nextRaw.slice(0, -1) : nextRaw;
-          if (next.trim() === "" || /^(?: {4}|\t)/.test(next)) {
+          if (next.trim() === "") {
             source.push(next);
             index += 1;
+            if (state.fence === undefined) updateFootnoteBody(state, next);
             continue;
           }
-          // A blank line before an unindented line ends the definition.
-          // Otherwise a lazy paragraph continuation line stays in the
-          // definition unless it starts a new block.
-          if (source.at(-1)!.trim() === "" || startsBlock(next)) {
+          const stripped = consumeIndent(next, 0, 4);
+          if (stripped === undefined) {
+            // Lazy continuation only continues an open paragraph that is not
+            // inside a fenced code or HTML block. A paragraph after a fenced
+            // code block starts outside the footnote.
+            if (
+              state.fence === undefined &&
+              state.html === undefined &&
+              state.paragraph &&
+              !startsBlock(next)
+            ) {
+              source.push(next);
+              index += 1;
+              continue;
+            }
             break;
           }
           source.push(next);
           index += 1;
+          updateFootnoteBody(state, next.slice(stripped));
         }
         while (source.length > 0 && source.at(-1)!.trim() === "") {
           source.pop();
         }
-        const key = label.toUpperCase();
-        if (!footnotes.has(key)) footnotes.set(key, source.join("\n"));
+        const key = label.label.toUpperCase();
+        if (!footnotes.has(key)) {
+          const body = source.join("\n");
+          footnotes.set(key, body);
+          footnoteReferences.set(key, referenceLabels(body));
+        }
         paragraphOpen = false;
         continue;
       }
@@ -697,7 +885,7 @@ export function textBlockDefinitions(text: string): TextBlockDefinitions {
       );
     index += 1;
   }
-  return { footnotes, definitions };
+  return { footnotes, footnoteReferences, definitions };
 }
 
 const FootnoteLabelIdContext = createContext("");
