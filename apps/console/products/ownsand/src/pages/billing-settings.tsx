@@ -607,7 +607,7 @@ function LinkBillingDialog({
   const [selected, setSelected] = useState<string | null>(null);
   // A flag, not the translated text, so a visible error follows the language.
   const [selectionMissing, setSelectionMissing] = useState(false);
-  const listRef = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const didFocusFirst = useRef(false);
   const focusedRadio = useRef<HTMLElement | null>(null);
   const focusedDialogFallback = useRef<HTMLElement | null>(null);
@@ -645,31 +645,41 @@ function LinkBillingDialog({
       focusedDialogFallback.current = null;
       return;
     }
-    const options = listRef.current;
-    if (!list?.length || options === null) {
-      const previous = focusedRadio.current;
-      if (previous !== null && !previous.isConnected) {
-        const { activeElement, body } = previous.ownerDocument;
-        const dialog =
-          previous.ownerDocument.querySelector<HTMLElement>('[role="dialog"]');
-        if (activeElement === body) {
-          const fallback = dialog?.querySelector<HTMLElement>(
-            "button:not(:disabled)",
-          );
-          if (fallback) {
-            focusedDialogFallback.current = fallback;
-            fallback.focus();
-          }
-        } else if (dialog?.contains(activeElement)) {
-          focusedDialogFallback.current = activeElement as HTMLElement;
+    const form = formRef.current;
+    if (form === null) return;
+    const { activeElement, body } = form.ownerDocument;
+    const previous = focusedRadio.current;
+    const radioRemoved = previous !== null && !previous.isConnected;
+    if (!list?.length) {
+      if (!didFocusFirst.current) return;
+      const disabledSubmit = form.querySelector(
+        'button[type="submit"]:disabled',
+      );
+      // Disabling the focused submit button can leave focus on the body.
+      if (
+        activeElement === body ||
+        (disabledSubmit !== null && activeElement === disabledSubmit)
+      ) {
+        const fallback = form.querySelector<HTMLButtonElement>(
+          "button:not(:disabled)",
+        );
+        if (fallback) {
+          focusedDialogFallback.current = fallback;
+          fallback.focus();
         }
+      } else if (
+        radioRemoved &&
+        activeElement instanceof HTMLElement &&
+        form.contains(activeElement)
+      ) {
+        focusedDialogFallback.current = activeElement;
       }
       return;
     }
 
     // The first response can arrive after the dialog has set its initial focus.
     if (!didFocusFirst.current) {
-      const first = options.querySelector<HTMLElement>('[role="radio"]');
+      const first = form.querySelector<HTMLElement>('[role="radio"]');
       if (first) {
         didFocusFirst.current = true;
         first.focus();
@@ -677,19 +687,15 @@ function LinkBillingDialog({
       return;
     }
 
-    const previous = focusedRadio.current;
-    if (previous === null || previous.isConnected) return;
-    focusedRadio.current = null;
-    const { activeElement, body } = options.ownerDocument;
-    if (
-      activeElement === body ||
-      activeElement === focusedDialogFallback.current
-    ) {
-      focusedDialogFallback.current = null;
+    const previousFallback = focusedDialogFallback.current;
+    focusedDialogFallback.current = null;
+    if (!radioRemoved && previousFallback === null) return;
+    if (radioRemoved) focusedRadio.current = null;
+    if (activeElement === body || activeElement === previousFallback) {
       const fallback =
-        options.querySelector<HTMLElement>(
+        form.querySelector<HTMLElement>(
           '[role="radio"][aria-checked="true"]',
-        ) ?? options.querySelector<HTMLElement>('[role="radio"]');
+        ) ?? form.querySelector<HTMLElement>('[role="radio"]');
       fallback?.focus();
     }
   }, [open, list]);
@@ -733,7 +739,6 @@ function LinkBillingDialog({
     }));
     content = (
       <div
-        ref={listRef}
         onFocus={(event) => {
           focusedRadio.current =
             event.target.closest<HTMLElement>('[role="radio"]');
@@ -791,6 +796,7 @@ function LinkBillingDialog({
       title={t("billingBanner.linkAccount")}
       description={t("billing.linkDialog.description", { name })}
       submitLabel={t("billing.linkDialog.submit")}
+      formRef={formRef}
       submitDisabled={!open || list === undefined || list.length === 0}
       onSubmit={async (opening) => {
         if (!open || !canSubmit()) return;
