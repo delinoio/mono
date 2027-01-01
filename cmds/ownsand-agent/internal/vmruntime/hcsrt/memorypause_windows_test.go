@@ -66,6 +66,13 @@ func (f *memoryPauseFixture) newMemoryPauseSystem() *system {
 func newMemoryPauseFixture(t *testing.T) *memoryPauseFixture {
 	t.Helper()
 	f := &memoryPauseFixture{closeFixture: newCloseFixture(t, "sb"), stateDir: filepath.Join(t.TempDir(), "memory-state")}
+	// A successful restore starts a console worker. Stop it and close its log
+	// before TempDir removes the sandbox directory on Windows.
+	t.Cleanup(func() {
+		if err := f.r.Close(); err != nil {
+			t.Errorf("close memory pause runtime: %v", err)
+		}
+	})
 	f.spec.Resources = &ownsandv1.Resources{VcpuCount: 2, MemoryMib: 511, DiskGib: 1}
 	f.spec.NetworkMode = ownsandv1.NetworkMode_NETWORK_MODE_NONE
 	f.r.flushGuestFn = func(context.Context, *vm) error { f.step("flush"); return nil }
