@@ -50,8 +50,8 @@ func TestBuildVMDuplicateIDKeepsExistingVM(t *testing.T) {
 	other := opts
 	other.Disk = newDisk()
 	other.Dir = filepath.Dir(other.Disk)
-	firstDiskBefore := diskDACL(t, opts.Disk)
-	otherDiskBefore := diskDACL(t, other.Disk)
+	firstDiskBefore := diskSDDL(t, opts.Disk)
+	otherDiskBefore := diskSDDL(t, other.Disk)
 
 	first, err := StartBuildVM(opts)
 	if err != nil {
@@ -63,7 +63,7 @@ func TestBuildVMDuplicateIDKeepsExistingVM(t *testing.T) {
 		t.Fatalf("pause original VM: %v", err)
 	}
 	// A successful build VM start grants its own staging disk to its worker.
-	firstDisk := diskDACL(t, opts.Disk)
+	firstDisk := diskSDDL(t, opts.Disk)
 	if firstDisk == firstDiskBefore {
 		t.Errorf("successful build VM start did not change its staging disk ACL: %s", firstDisk)
 	}
@@ -83,11 +83,11 @@ func TestBuildVMDuplicateIDKeepsExistingVM(t *testing.T) {
 			createErr.hr != uint32(windows.ERROR_VMCOMPUTE_SYSTEM_ALREADY_EXISTS)) {
 		t.Errorf("start with duplicate ID: %v, want HCS create collision", err)
 	}
-	if got := diskDACL(t, other.Disk); got != otherDiskBefore {
-		t.Errorf("rejected build VM changed its own staging disk ACL:\n got  %s\n want %s", got, otherDiskBefore)
+	if got := diskSDDL(t, other.Disk); got != otherDiskBefore {
+		t.Errorf("rejected build VM changed its own staging disk security descriptor:\n got  %s\n want %s", got, otherDiskBefore)
 	}
-	if got := diskDACL(t, opts.Disk); got != firstDisk {
-		t.Errorf("rejected build VM changed the existing VM's disk ACL:\n got  %s\n want %s", got, firstDisk)
+	if got := diskSDDL(t, opts.Disk); got != firstDisk {
+		t.Errorf("rejected build VM changed the existing VM's disk security descriptor:\n got  %s\n want %s", got, firstDisk)
 	}
 	if err := first.sys.resume(time.Time{}); err != nil {
 		t.Fatalf("resume original VM after the create error: %v", err)
