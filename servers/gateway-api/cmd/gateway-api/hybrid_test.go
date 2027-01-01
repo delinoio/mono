@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,7 +62,9 @@ func TestHybridLifecycle(t *testing.T) {
 	}
 	first, second := replica(), replica()
 	cloud := gatewayv1connect.NewCloudServiceClient(first.Client(), first.URL, connect.WithProtoJSON())
-	registered, err := cloud.RegisterInstallation(ctx, authorized(owner, &v1.RegisterInstallationRequest{Name: "edge"}))
+	registration := authorized(owner, &v1.RegisterInstallationRequest{Name: "edge"})
+	registration.Header().Set("Delino-Organization-Id", strings.ToUpper(testOrg))
+	registered, err := cloud.RegisterInstallation(ctx, registration)
 	if err != nil {
 		t.Fatal(err)
 	}

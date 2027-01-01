@@ -46,6 +46,30 @@ func (directory testDirectory) Check(_ context.Context, user, org string) (produ
 
 func (testDirectory) Activate(context.Context, string, string) error { return nil }
 
+func TestSelectedRejectsInvalidOrganizationHeader(t *testing.T) {
+	t.Parallel()
+	var api server
+	for _, tc := range []struct {
+		name string
+		ids  []string
+	}{
+		{name: "missing"},
+		{name: "repeated", ids: []string{testOrg, testOrg}},
+		{name: "invalid", ids: []string{"not-a-uuid"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			header := make(http.Header)
+			for _, id := range tc.ids {
+				header.Add(productaccess.OrganizationHeader, id)
+			}
+			if _, err := api.selected(t.Context(), "alice", header); connect.CodeOf(err) != connect.CodePermissionDenied {
+				t.Fatalf("selected returned %v, want permission_denied", err)
+			}
+		})
+	}
+}
+
 func TestDirectoryWorkspaces(t *testing.T) {
 	t.Parallel()
 	const org = "01977670-155b-7000-a000-000000000001"
@@ -104,19 +128,22 @@ func TestDirectoryWorkspaces(t *testing.T) {
 	}
 	call("alice", "", "", "identity.list", "{}", connect.CodePermissionDenied)
 	call("alice", other, "", "identity.list", "{}", connect.CodePermissionDenied)
-	var result identity.Directory
-	if err := json.Unmarshal([]byte(call("alice", org, "", "identity.list", "{}", 0)), &result); err != nil || len(result.Workspaces) != 0 || len(result.Organizations) != 1 || result.Organizations[0].ID != org {
-		t.Fatal("unexpected initial directory", err)
+	for _, organization := range []string{strings.ToUpper(org), org} {
+		var result identity.Directory
+		if err := json.Unmarshal([]byte(call("alice", organization, "", "identity.list", "{}", 0)), &result); err != nil || len(result.Workspaces) != 0 || len(result.Organizations) != 1 || result.Organizations[0].ID != org {
+			t.Fatalf("identity.list with %q returned organizations %v and workspaces %v, error %v", organization, result.Organizations, result.Workspaces, err)
+		}
 	}
 	input := `{"Organization":"` + org + `","Name":"Studio"}`
 	call("bob", org, "", "team.create", input, connect.CodePermissionDenied)
 	deliver(0, true)
-	call("alice", org, "", "team.create", input, 0)
+	call("alice", strings.ToUpper(org), "", "team.create", input, 0)
 	deliver(1, false)
 	deliver(1, true)
 	deliver(0, true)
-	if err := json.Unmarshal([]byte(call("bob", org, "", "identity.list", "{}", 0)), &result); err != nil || len(result.Workspaces) != 1 {
-		t.Fatal("workspace not shared", err)
+	var result identity.Directory
+	if err := json.Unmarshal([]byte(call("bob", org, "", "identity.list", "{}", 0)), &result); err != nil || len(result.Teams) != 1 || result.Teams[0].Name != "Studio" || result.Teams[0].Organization != org || len(result.Workspaces) != 1 {
+		t.Fatalf("identity.list returned teams %v and workspaces %v, error %v", result.Teams, result.Workspaces, err)
 	}
 	workspace := result.Workspaces[0].ID
 	call("bob", org, workspace, "usage.get", "{}", 0)
