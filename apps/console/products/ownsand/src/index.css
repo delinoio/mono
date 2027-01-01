@@ -240,10 +240,13 @@ h2[tabindex="-1"]:focus {
   overflow-wrap: anywhere;
 }
 
+/* A localized description can contain an unbroken word wider than the
+   compact viewport. Wrap it so the text never widens the document. */
 .page-header p {
   margin: 6px 0 0;
   max-width: 64ch;
   font-size: 0.9375rem;
+  overflow-wrap: anywhere;
 }
 
 .section {

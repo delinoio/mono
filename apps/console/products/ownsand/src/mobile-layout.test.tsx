@@ -96,6 +96,10 @@ describe("mobile layout CSS rules", () => {
     );
   });
 
+  test("wraps the page header description inside compact viewports", () => {
+    expect(css).toMatch(/\.page-header p \{[^}]*overflow-wrap:\s*anywhere;/);
+  });
+
   test("stacks the filter selects across the narrow grid so their selected labels fit", () => {
     expect(css).toMatch(
       /@media\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.filters-search,\s*\.filters\s*>\s*\.dui-text-field,\s*\.filters\s*>\s*\.dui-checkbox-field,\s*\.filters\s*>\s*button,\s*\.filters\s*>\s*\.dui-button\s*\{\s*grid-column:\s*1\s*\/\s*-1;/,
