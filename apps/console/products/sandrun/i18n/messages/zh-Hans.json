@@ -586,6 +586,8 @@
   "requests.kpi.queued": "排队中的请求",
   "requests.kpi.running": "运行中的请求",
   "requests.kpi.ended": "已结束的请求",
+  "requests.kpi.canceled": "已取消的请求",
+  "requests.kpi.expired": "已过期的请求",
   "requests.kpi.failed": "失败的请求",
   "requests.kpi.loadedOnly": "仅统计已加载请求",
   "runners.kpi.busy": "忙碌运行器",

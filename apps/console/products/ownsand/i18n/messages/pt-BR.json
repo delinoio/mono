@@ -492,6 +492,8 @@
   "snapshots.showMore": "Mostrar mais snapshots",
   "snapshots.deleteDialog.title": "Excluir o snapshot {id}?",
   "snapshots.deleteDialog.description": "Exclua primeiro os modelos desse snapshot. Os sandboxes criados a partir dele continuam em execução.",
+  "snapshots.deleteDialog.descriptionExporting": "Exclua primeiro os modelos desse snapshot. Excluir este snapshot cancela sua exportação em andamento. Os sandboxes criados a partir dele continuam em execução.",
+  "snapshots.deleteDialog.descriptionExported": "Exclua primeiro os modelos desse snapshot. Excluir este snapshot também remove sua cópia exportada do armazenamento remoto. Os sandboxes criados a partir dele continuam em execução.",
   "snapshots.deleteDialog.confirm": "Excluir snapshot",
   "templates.title": "Modelos",
   "templates.empty.title": "Nenhum modelo",

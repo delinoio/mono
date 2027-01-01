@@ -15,6 +15,7 @@ import {
 // selects a run chain. Other suites rely on that empty library.
 export const CHAIN_KEY = "sandflow-e2e-chain";
 export const RUN_PICKER_KEY = "sandflow-e2e-run-picker";
+export const RUN_PAGED_KEY = "sandflow-e2e-run-paged";
 export const RUN_PICKER_IDS = [
   "0193a000-0000-7000-8000-000000000080",
   "0193a000-0000-7000-8000-000000000081",
@@ -124,6 +125,40 @@ export function runPickerFixture(): {
       organizationId: ACME,
       createdAt,
     })),
+  };
+}
+
+export function runPagedFixture(): {
+  workflow: MessageInitShape<typeof WorkflowSchema>;
+  pages: MessageInitShape<typeof RunSchema>[][];
+} {
+  const workflow: MessageInitShape<typeof WorkflowSchema> = {
+    workflowId: "0193a000-0000-7000-8000-000000001002",
+    name: "Paged runs",
+    mode: Mode.GOAL,
+    organizationId: ACME,
+  };
+  const run = (index: number): MessageInitShape<typeof RunSchema> => ({
+    runId: `0193a000-0000-7000-8000-${String(index + 1).padStart(12, "0")}`,
+    workflowId: workflow.workflowId,
+    status: Status.SUCCEEDED,
+    organizationId: ACME,
+    createdAt: timestampFromMs(1_700_000_000_000 + index * 1000),
+    steps: [
+      {
+        stepId: "build",
+        name: "Build",
+        kind: Kind.COMMAND,
+        status: Status.SUCCEEDED,
+      },
+    ],
+  });
+  return {
+    workflow,
+    pages: [
+      Array.from({ length: 20 }, (_, index) => run(index)),
+      Array.from({ length: 3 }, (_, index) => run(20 + index)),
+    ],
   };
 }
 

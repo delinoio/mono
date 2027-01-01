@@ -586,6 +586,8 @@
   "requests.kpi.queued": "Demandes en file d’attente",
   "requests.kpi.running": "Demandes en cours",
   "requests.kpi.ended": "Demandes terminées",
+  "requests.kpi.canceled": "Demandes annulées",
+  "requests.kpi.expired": "Demandes expirées",
   "requests.kpi.failed": "Demandes échouées",
   "requests.kpi.loadedOnly": "Demandes chargées uniquement",
   "runners.kpi.busy": "Exécuteurs occupés",

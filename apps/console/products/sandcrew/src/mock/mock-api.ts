@@ -341,6 +341,11 @@ export interface MockTransportOptions {
   watchRotationMs?: number;
   /** Seeds the caller's running session with 18 tool calls for focus tests. */
   manyToolCalls?: () => boolean;
+  /**
+   * Seeds the caller's running session with 88 paragraphs and lets browser
+   * tests append one paragraph and end the session with window events.
+   */
+  longTranscript?: () => boolean;
   /** Seeds numbered Markdown lists in an agent message and a tool result. */
   numberedLists?: () => boolean;
   /**
@@ -390,6 +395,9 @@ enum HeldSnapshot {
 
 /** Fired on the window each time the console cancels a held snapshot. */
 const SNAPSHOT_CANCELED_EVENT = "sandcrew:session-snapshot-canceled";
+const LONG_TRANSCRIPT_APPEND_EVENT =
+  "sandcrew:append-long-transcript-paragraph";
+const LONG_TRANSCRIPT_END_EVENT = "sandcrew:end-long-transcript";
 
 /** Counts canceled held snapshot requests so a browser test can wait for one. */
 function recordCanceledSnapshot(kind: HeldSnapshot) {
@@ -545,6 +553,7 @@ export function createMockTransport(
   options: MockTransportOptions = {},
 ): Transport {
   const stepMs = options.agentStepMs ?? 400;
+  const longTranscript = options.longTranscript?.() === true;
   let failSessionList = options.failFirstSessionList ?? false;
   let usedSessionRefreshFixture = false;
   let addedPausedRetentionExpiredSession = false;
@@ -1710,6 +1719,12 @@ export function createMockTransport(
         case: "agentMessageChunk",
         value: text("I am profiling the index build first."),
       },
+      ...(longTranscript
+        ? Array.from({ length: 88 }, (_, index) => ({
+            case: "agentMessageChunk" as const,
+            value: text(`\n\nParagraph ${index + 1}`),
+          }))
+        : []),
       ...(options.manyToolCalls?.()
         ? Array.from({ length: 18 }, (_, index) => ({
             case: "toolCall" as const,
@@ -3683,6 +3698,27 @@ export function createMockTransport(
         };
         listeners.add(push);
         closers.add(queue.close);
+        const longTranscriptWatch =
+          longTranscript && req.sessionId === MOCK_IDS.runningSession;
+        const appendLongParagraph = () => {
+          append(record, {
+            case: "agentMessageChunk",
+            value: text("\n\nParagraph 89"),
+          });
+        };
+        const endLongTranscript = () => {
+          setState(record, SessionState.ENDED, {
+            endReason: SessionEndReason.AGENT_EXITED,
+            endedAt: timestampFromMs(now()),
+          });
+        };
+        if (longTranscriptWatch) {
+          window.addEventListener(
+            LONG_TRANSCRIPT_APPEND_EVENT,
+            appendLongParagraph,
+          );
+          window.addEventListener(LONG_TRANSCRIPT_END_EVENT, endLongTranscript);
+        }
         try {
           // Capture replay before the first yield. The queue receives later
           // updates while the client reads the stored events.
@@ -3709,6 +3745,16 @@ export function createMockTransport(
           }
           yield* queue.drain();
         } finally {
+          if (longTranscriptWatch) {
+            window.removeEventListener(
+              LONG_TRANSCRIPT_APPEND_EVENT,
+              appendLongParagraph,
+            );
+            window.removeEventListener(
+              LONG_TRANSCRIPT_END_EVENT,
+              endLongTranscript,
+            );
+          }
           queue.release();
           listeners.delete(push);
           if (listeners.size === 0) transcriptListeners.delete(req.sessionId);

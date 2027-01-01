@@ -586,6 +586,8 @@
   "requests.kpi.queued": "대기 중 요청",
   "requests.kpi.running": "실행 중 요청",
   "requests.kpi.ended": "종료된 요청",
+  "requests.kpi.canceled": "취소된 요청",
+  "requests.kpi.expired": "만료된 요청",
   "requests.kpi.failed": "실패한 요청",
   "requests.kpi.loadedOnly": "불러온 요청 기준",
   "runners.kpi.busy": "작업 중인 러너",

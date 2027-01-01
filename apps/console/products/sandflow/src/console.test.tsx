@@ -4819,6 +4819,69 @@ test("scopes all SandFlow CSS under .sandflow-root and scrolls code horizontally
   );
 });
 
+test("returns focus to the compact run picker and announces the run count after the last page", async () => {
+  stubMatchMedia((query) => query.includes("max-width: 900px"));
+  const firstPage = Array.from({ length: 20 }, (_, i) => ({
+    runId: `run-first-0000000${String(i + 1).padStart(2, "0")}`,
+    status: Status.SUCCEEDED,
+    createdAt: timestampFromMs(1_700_000_000_000 + i * 1000),
+  }));
+  const finalPage = Array.from({ length: 3 }, (_, i) => ({
+    runId: `run-last-0000000${String(i + 21).padStart(2, "0")}`,
+    status: Status.SUCCEEDED,
+    createdAt: timestampFromMs(1_700_000_020_000 + i * 1000),
+  }));
+  let release: (() => void) | undefined;
+  // Workaround: the console tsconfig lib is ES2023, which lacks
+  // Promise.withResolvers. Remove this wrapper when the lib target
+  // includes ES2024.
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "Check")] }),
+    listRuns: async ({ pageToken }) => {
+      if (pageToken === "older") {
+        await held;
+        return { runs: finalPage };
+      }
+      return { runs: firstPage, nextPageToken: "older" };
+    },
+    getRun: ({ runId }) => ({
+      run: {
+        runId,
+        status: Status.SUCCEEDED,
+        outputJson: JSON.stringify("result of " + runId),
+      },
+    }),
+  });
+  await screen.findByText('"result of run-first-000000001"');
+  const picker = screen.getByLabelText(messages.runs) as HTMLSelectElement;
+  expect(picker.options).toHaveLength(20);
+  const more = screen.getByRole("button", { name: messages.more });
+  more.focus();
+  expect(document.activeElement).toBe(more);
+  fireEvent.keyDown(more, { key: "Enter" });
+  fireEvent.click(more);
+  await waitFor(() => expect(more.getAttribute("aria-busy")).toBe("true"));
+  await waitFor(() => expect(release).toBeDefined());
+  expect(document.activeElement).toBe(more);
+  expect(more.getAttribute("aria-disabled")).toBe("true");
+  expect(picker.getAttribute("aria-busy")).toBe("true");
+  expect(screen.getByRole("status").textContent).toBe(messages.loadingMoreRuns);
+
+  await act(async () => release?.());
+  await waitFor(() => expect(picker.options).toHaveLength(23));
+  expect(screen.queryByRole("button", { name: messages.more })).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(picker));
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe(
+    messages["runsAvailable.other"].replace("{count}", "23"),
+  );
+  expect(picker.getAttribute("aria-busy")).toBeNull();
+  expect(picker.getAttribute("aria-describedby")).toBe(status.id);
+});
+
 test("uses AppSidebar and replaces the run sidebar with a Run selector on compact viewports", async () => {
   stubMatchMedia((query) => query.includes("max-width: 900px"));
   mount(<Workflows organizationId="studio" />, {

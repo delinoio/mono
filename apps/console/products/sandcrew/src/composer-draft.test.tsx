@@ -31,6 +31,7 @@ import { QueryClient } from "@tanstack/react-query";
 import {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -379,6 +380,109 @@ describe("composer draft while a send is pending", () => {
     await waitFor(() =>
       expect(screen.queryByText("Failed message")).toBeNull(),
     );
+  });
+});
+
+describe("composer send shortcut", () => {
+  type ShortcutReply = "rejected" | "accepted" | "held";
+
+  async function renderShortcutChat(reply: ShortcutReply) {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const requests: { clientMessageId: string; text: string }[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const transport: Transport = {
+      ...base,
+      async unary(method, signal, timeout, header, input, contextValues) {
+        if (method.name === SessionService.method.sendMessage.name) {
+          requests.push(input as { clientMessageId: string; text: string });
+          if (reply === "rejected") {
+            throw new ConnectError("Message rejected", Code.InvalidArgument);
+          }
+          if (reply === "held") await held;
+        }
+        return base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+      },
+    };
+    const field = await renderChat(transport);
+    await type(field, "Explain the fix");
+    return { field, requests, release };
+  }
+
+  async function pressShortcut(field: HTMLTextAreaElement, repeat = false) {
+    const event = createEvent.keyDown(field, {
+      key: "Enter",
+      ctrlKey: true,
+      repeat,
+    });
+    await act(async () => {
+      fireEvent(field, event);
+    });
+    return event.defaultPrevented;
+  }
+
+  async function repeatShortcut(field: HTMLTextAreaElement) {
+    let prevented = true;
+    for (let index = 0; index < 3; index += 1) {
+      prevented = (await pressShortcut(field, true)) && prevented;
+    }
+    await settle();
+    return prevented;
+  }
+
+  test("retries nothing when a rejected send stays during key repeat", async () => {
+    const { field, requests } = await renderShortcutChat("rejected");
+    await pressShortcut(field);
+    await settle();
+    expect(
+      screen.getByText("Message rejected (invalid_argument)"),
+    ).toBeTruthy();
+
+    expect(await repeatShortcut(field)).toBe(true);
+
+    expect(requests).toHaveLength(1);
+    expect(field.value).toBe("Explain the fix");
+    expect(
+      screen.getByText("Message rejected (invalid_argument)"),
+    ).toBeTruthy();
+  });
+
+  test("does not validate a cleared composer during key repeat after success", async () => {
+    const { field, requests } = await renderShortcutChat("accepted");
+    await pressShortcut(field);
+    await settle();
+    expect(field.value).toBe("");
+
+    expect(await repeatShortcut(field)).toBe(true);
+
+    expect(requests).toHaveLength(1);
+    expect(field.value).toBe("");
+    expect(screen.queryByText("Enter a message.")).toBeNull();
+  });
+
+  test("sends once when the reply arrives after the shortcut keys release", async () => {
+    const { field, requests, release } = await renderShortcutChat("held");
+    await pressShortcut(field);
+    expect(await repeatShortcut(field)).toBe(true);
+
+    await act(async () => {
+      fireEvent.keyUp(field, { key: "Enter", ctrlKey: true });
+      release();
+    });
+    await settle();
+
+    expect(requests).toHaveLength(1);
+    expect(field.value).toBe("");
+    expect(screen.queryByText("Enter a message.")).toBeNull();
   });
 });
 
