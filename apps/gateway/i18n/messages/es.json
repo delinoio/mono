@@ -716,6 +716,8 @@
   "usage.completeFrom": "Introduzca la fecha y la hora de inicio completas o deje el campo vacío.",
   "usage.completeUntil": "Introduzca la fecha y la hora de fin completas o deje el campo vacío.",
   "usage.untilAfterFrom": "La fecha y la hora de fin deben ser posteriores a las de inicio.",
+  "usage.nonexistentFrom": "La hora de inicio no existe en esta fecha en su zona horaria local. Elija otra hora.",
+  "usage.nonexistentUntil": "La hora de fin no existe en esta fecha en su zona horaria local. Elija otra hora.",
   "usage.filtersUnapplied": "Los cambios en los filtros aún no se han aplicado a estos resultados.",
   "usage.advanced": "Avanzado",
   "usage.totalSpend": "Gasto total",
