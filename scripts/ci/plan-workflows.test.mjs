@@ -130,6 +130,53 @@ test("native bundles select the workspace sources they build", async (t) => {
   }
 });
 
+test("changes to CI orchestration select the full validation in GitHub Actions", async (t) => {
+  for (const [path, event] of [
+    [".github/workflows/CI.yml", "pull_request"],
+    ["scripts/ci/plan.mjs", "pull_request"],
+    ["scripts/ci/comparison.mjs", "workflow_dispatch"],
+    [".nvmrc", "pull_request"],
+  ]) {
+    await t.test(path, (t) => {
+      const f = fixture(t);
+      f.write(path);
+      const log = t.mock.method(console, "log", () => {});
+      main(
+        {
+          CI_BASE: f.base,
+          CI_HEAD: f.commit(),
+          GITHUB_OUTPUT: `${f.cwd}/outputs`,
+          GITHUB_STEP_SUMMARY: `${f.cwd}/summary`,
+          GITHUB_EVENT_NAME: event,
+          GITHUB_REF:
+            event === "pull_request" ? "refs/pull/1/merge" : "refs/heads/main",
+        },
+        f.cwd,
+      );
+      const selected = JSON.parse(log.mock.calls[0].arguments[0]);
+      for (const job of [
+        "format",
+        "fixtures",
+        "changesets",
+        "go",
+        "goPlatforms",
+        "rust",
+        "rustPlatforms",
+        "e2e",
+        "e2eApi",
+        "workspace",
+        "workflows",
+        "delidev",
+        "lino",
+        "licenses",
+      ])
+        assert.equal(selected[job], true, job);
+      assert.deepEqual(selected.fixtureTests, []);
+      assert.equal(selected.flakyTest, false);
+    });
+  }
+});
+
 test("CI workflow changes select only their own suites and wiring tests", (t) => {
   const f = fixture(t);
   let base = f.base;

@@ -1062,6 +1062,30 @@ export function isLinoBuildInput(path) {
   );
 }
 
+// The caller and all local modules loaded by the comparison and planner steps
+// determine which revisions and jobs CI validates.
+const ciPlannerModules = [
+  "scripts/ci/comparison.mjs",
+  "scripts/ci/empty-comparison.mjs",
+  "scripts/ci/flaky-test.mjs",
+  "scripts/ci/format-changed.mjs",
+  "scripts/ci/git-paths.mjs",
+  "scripts/ci/plan.mjs",
+  "scripts/ci/test-paths.mjs",
+  "scripts/ci/workspace-node.mjs",
+  "scripts/ci/workspace-packages.mjs",
+];
+
+const ciOrchestrationInputs = new Set([
+  ".github/workflows/CI.yml",
+  ".nvmrc",
+  ...ciPlannerModules,
+]);
+
+export function isCiOrchestrationInput(path) {
+  return ciOrchestrationInputs.has(path);
+}
+
 // The dependency license check: the manifests and lockfiles that select the
 // dependencies of the npm workspace, the root Go module and the Cargo workspace,
 // the toolchain files of its workflow, and the check with its policy, its
@@ -1077,15 +1101,7 @@ const licenseInputs = new Set([
   "rust-toolchain",
   // The check imports `scripts/dev/check-changed.mjs`, which loads the planner.
   "scripts/dev/check-changed.mjs",
-  "scripts/ci/comparison.mjs",
-  "scripts/ci/empty-comparison.mjs",
-  "scripts/ci/flaky-test.mjs",
-  "scripts/ci/format-changed.mjs",
-  "scripts/ci/git-paths.mjs",
-  "scripts/ci/plan.mjs",
-  "scripts/ci/test-paths.mjs",
-  "scripts/ci/workspace-node.mjs",
-  "scripts/ci/workspace-packages.mjs",
+  ...ciPlannerModules,
 ]);
 
 export function isLicenseInput(path) {
@@ -1121,7 +1137,12 @@ function assertAncestorComparison(root, base, head) {
 // `includeUntracked` is for `pnpm check:changed`, whose head is a snapshot
 // commit that contains the untracked files of the working tree: the format
 // selection then treats them as present although the index lacks them.
-export function plan(cwd, base, head, { includeUntracked = false } = {}) {
+export function plan(
+  cwd,
+  base,
+  head,
+  { includeUntracked = false, validateCiOrchestration = false } = {},
+) {
   // Reuse the formatter's revision validation and literal-path selection. The
   // planner runs without installed dependencies and cannot evaluate the Rstack
   // exclusions. A formattable path with a non-UTF-8 name or a missing or
@@ -1139,7 +1160,8 @@ export function plan(cwd, base, head, { includeUntracked = false } = {}) {
       includeUntracked,
     ).length > 0;
   // The formatter selection above validated both revisions.
-  assertAncestorComparison(repositoryRoot(cwd), base, head);
+  const root = repositoryRoot(cwd);
+  assertAncestorComparison(root, base, head);
   const paths = execFileSync(
     "git",
     ["diff", "--name-only", "--no-renames", "-z", base, head, "--"],
@@ -1150,15 +1172,19 @@ export function plan(cwd, base, head, { includeUntracked = false } = {}) {
     // the selectors below match. Match the formatter's buffer limit so large
     // comparisons do not hit ENOBUFS.
     {
-      cwd: repositoryRoot(cwd),
+      cwd: root,
       encoding: "utf8",
       maxBuffer: 32 * 1024 * 1024,
     },
   ).split("\0");
-  const format = changedFormatting || paths.some(isPnpmJobInput);
+  // Exercise the callers and jobs together when CI wiring or the planner
+  // changes. Local check:changed continues to run the diff-based checks.
+  const fullValidation =
+    validateCiOrchestration && paths.some(isCiOrchestrationInput);
+  const selects = (input) => fullValidation || paths.some(input);
+  const format = changedFormatting || selects(isPnpmJobInput);
   // A deleted or renamed skill test has no file at head, and `node --test`
   // fails on a path that does not exist.
-  const root = repositoryRoot(cwd);
   const existingSkillTests = new Set(
     paths.filter(
       (path) => skillScriptTest.test(path) && revisionHasPath(root, head, path),
@@ -1168,14 +1194,12 @@ export function plan(cwd, base, head, { includeUntracked = false } = {}) {
   // checkout declare. `deploy-plan.mjs --check` verifies them in the changesets
   // job, so a change, deletion or rename of one must run it. The diff lists
   // both sides of a rename (`--no-renames`).
-  const releaseInputs = declaredReleaseInputs(repositoryRoot(cwd));
+  const releaseInputs = declaredReleaseInputs(root);
   // Directories that a release symlink needs to resolve a later `..`. Deleting
   // the last tracked file of one removes the directory from a clean checkout
   // and the diff lists only that file, so match descendants on a slash boundary.
-  const releaseDirectories = [
-    ...declaredReleaseDirectories(repositoryRoot(cwd)),
-  ];
-  const changesets = paths.some(
+  const releaseDirectories = [...declaredReleaseDirectories(root)];
+  const changesets = selects(
     (path) =>
       changesetInputs.has(path) ||
       path.startsWith(".changeset/") ||
@@ -1185,29 +1209,23 @@ export function plan(cwd, base, head, { includeUntracked = false } = {}) {
         (directory) => path === directory || path.startsWith(`${directory}/`),
       ),
   );
-  const go = paths.some(isGoInput);
-  const rust = paths.some(isRustInput);
-  const sandflowWorker = paths.some(isSandflowWorkerTestInput);
-  const e2e = paths.some(isE2eInput);
-  const e2eApi = paths.some(isE2eApiInput);
-  const workspace = paths.some(isWorkspaceInput);
-  const workflows = paths.some(isWorkflowInput);
-  const delidev = paths.some(isDelidevBuildInput);
-  const licenses = paths.some(isLicenseInput);
+  const fixtures = fullValidation
+    ? { fixtures: true, fixtureTests: [] }
+    : planFixtures(paths, existingSkillTests, root);
   return {
     format,
-    ...planFixtures(paths, existingSkillTests, root),
+    ...fixtures,
     changesets,
-    go,
-    rust,
-    sandflowWorker,
-    e2e,
-    e2eApi,
-    workspace,
-    workflows,
-    delidev,
-    lino: paths.some(isLinoBuildInput),
-    licenses,
+    go: selects(isGoInput),
+    rust: selects(isRustInput),
+    sandflowWorker: paths.some(isSandflowWorkerTestInput),
+    e2e: selects(isE2eInput),
+    e2eApi: selects(isE2eApiInput),
+    workspace: selects(isWorkspaceInput),
+    workflows: selects(isWorkflowInput),
+    delidev: selects(isDelidevBuildInput),
+    lino: selects(isLinoBuildInput),
+    licenses: selects(isLicenseInput),
   };
 }
 
@@ -1258,7 +1276,9 @@ export function main(env = process.env, cwd) {
       );
     }
   }
-  const diffPlan = plan(cwd ?? repositoryRoot(), env.CI_BASE, env.CI_HEAD);
+  const diffPlan = plan(cwd ?? repositoryRoot(), env.CI_BASE, env.CI_HEAD, {
+    validateCiOrchestration: true,
+  });
   // A main push compares only its own changes (its predecessor may have
   // failed or been rewritten), so validate the whole head, including all
   // tooling and releases.
