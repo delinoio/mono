@@ -63,6 +63,32 @@ func TestCommandStoreExpiry(t *testing.T) {
 	}
 }
 
+func TestCommandStoreReleasesOnlyMatchingExpiredExport(t *testing.T) {
+	t.Parallel()
+	conn := hub.New().Register(t.Context(), "device", "org")
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	info := commandInfo{kind: cmdExportSnapshot, deviceID: conn.DeviceID, channelID: conn.ID, generation: conn.Generation, orgID: "org", snapshotID: "snapshot"}
+	var s commandStore
+	s.add("expired", info, conn, now)
+	s.add("other", info, conn, now)
+	nonExport := info
+	nonExport.kind = cmdCreateSnapshot
+	s.add("create", nonExport, conn, now)
+
+	s.removeExpiredExport("expired", "org", "snapshot", "different-channel")
+	s.removeExpiredExport("expired", "org", "different-snapshot", conn.ID)
+	s.removeExpiredExport("expired", "different-org", "snapshot", conn.ID)
+	s.removeExpiredExport("create", "org", "snapshot", conn.ID)
+	if got := s.len(); got != 3 {
+		t.Fatalf("mismatched expiry left %d commands, want all 3", got)
+	}
+	s.removeExpiredExport("expired", "org", "snapshot", conn.ID)
+	s.removeExpiredExport("expired", "org", "snapshot", conn.ID)
+	if _, outcome := s.take("expired", conn.DeviceID, now, time.Minute); outcome != takeUnknown || s.len() != 2 {
+		t.Fatalf("expired command outcome = %v, pending commands = %d", outcome, s.len())
+	}
+}
+
 // TestCommandStoreTakeChecksDevice checks that a result from the wrong device
 // leaves the live record in place and that the expected device consumes it
 // exactly once.
