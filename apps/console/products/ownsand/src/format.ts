@@ -400,6 +400,22 @@ export function maxTtlText(
     : formatDuration(sandbox.maxTtl, text);
 }
 
+/**
+ * Formats a protobuf Timestamp as an ISO 8601 UTC instant with the exact
+ * nanoseconds. `timestampDate` rounds nanos to milliseconds, so the calendar
+ * base comes from whole `seconds` and the fraction comes from `nanos`.
+ */
+function timestampIso(ts: Timestamp): string {
+  const base = new Date(Number(ts.seconds) * 1000).toISOString().slice(0, 19);
+  const fraction =
+    ts.nanos % 1_000_000 === 0
+      ? Math.trunc(ts.nanos / 1_000_000)
+          .toString()
+          .padStart(3, "0")
+      : ts.nanos.toString().padStart(9, "0");
+  return `${base}.${fraction}Z`;
+}
+
 /** A deadline text and the instant it shows, when it shows a deadline. */
 export interface DeadlineText {
   text: string;
@@ -432,18 +448,21 @@ export function deadlineTexts(
     return { idle: { text: "—" }, max: { text: "—" } };
   }
   const { idleDeadline, maxDeadline } = sandbox;
-  const idleMs =
+  const idleNanos =
     idleDeadline === undefined
       ? undefined
-      : timestampDate(idleDeadline).getTime();
-  const maxMs =
+      : BigInt(idleDeadline.seconds) * 1_000_000_000n +
+        BigInt(idleDeadline.nanos);
+  const maxNanos =
     maxDeadline === undefined
       ? undefined
-      : timestampDate(maxDeadline).getTime();
+      : BigInt(maxDeadline.seconds) * 1_000_000_000n +
+        BigInt(maxDeadline.nanos);
   const seconds =
-    idleMs !== undefined &&
-    maxMs !== undefined &&
-    Math.abs(idleMs - maxMs) < 60_000;
+    idleNanos !== undefined &&
+    maxNanos !== undefined &&
+    (idleNanos >= maxNanos ? idleNanos - maxNanos : maxNanos - idleNanos) <
+      60_000_000_000n;
   const idleMinute = formatTime(idleDeadline, text.lang);
   const maxMinute = formatTime(maxDeadline, text.lang);
   const idle: DeadlineText = {
@@ -452,7 +471,7 @@ export function deadlineTexts(
       : idleMinute,
     ...(idleDeadline === undefined
       ? {}
-      : { dateTime: timestampDate(idleDeadline).toISOString() }),
+      : { dateTime: timestampIso(idleDeadline) }),
   };
   const max: DeadlineText =
     maxDeadline === undefined
@@ -461,7 +480,7 @@ export function deadlineTexts(
           text: seconds
             ? formatTime(maxDeadline, text.lang, { seconds: true })
             : maxMinute,
-          dateTime: timestampDate(maxDeadline).toISOString(),
+          dateTime: timestampIso(maxDeadline),
         };
   return { idle, max };
 }

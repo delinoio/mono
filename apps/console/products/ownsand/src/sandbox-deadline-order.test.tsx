@@ -2,7 +2,7 @@
 // The idle and maximum deadlines of a running sandbox within one minute must
 // show which deadline expires first, including an exact tie.
 import { clone } from "@bufbuild/protobuf";
-import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { type Timestamp, timestampFromDate } from "@bufbuild/protobuf/wkt";
 import type { Transport } from "@connectrpc/connect";
 import { SandboxState } from "@delino/ownsand-protos/v1/common_pb";
 import type { ListDevicesResponse } from "@delino/ownsand-protos/v1/device_pb";
@@ -21,28 +21,63 @@ import { TEST_SETUP_MS, renderConsole } from "./test-support.tsx";
 const WAIT = { timeout: 10_000 };
 const MESSAGES = { en: enMessages, de: deMessages };
 
-const ROWS = [
+interface Instant {
+  /** The UTC instant to whole seconds. */
+  iso: string;
+  /** Sub-second nanoseconds added to the whole-second instant. */
+  nanos?: number;
+  /** The exact machine-readable instant when it is not the millisecond form. */
+  dateTime?: string;
+}
+
+const ROWS: readonly [string, Instant, Instant][] = [
   [
     "0193a000-0000-7000-8000-000000000f01",
-    "2027-01-15T17:00:03Z",
-    "2027-01-15T17:00:58Z",
+    { iso: "2027-01-15T17:00:03Z" },
+    { iso: "2027-01-15T17:00:58Z" },
   ],
   [
     "0193a000-0000-7000-8000-000000000f02",
-    "2027-01-15T17:00:58Z",
-    "2027-01-15T17:00:03Z",
+    { iso: "2027-01-15T17:00:58Z" },
+    { iso: "2027-01-15T17:00:03Z" },
   ],
   [
     "0193a000-0000-7000-8000-000000000f03",
-    "2027-01-15T17:00:30Z",
-    "2027-01-15T17:00:30Z",
+    { iso: "2027-01-15T17:00:30Z" },
+    { iso: "2027-01-15T17:00:30Z" },
   ],
   [
     "0193a000-0000-7000-8000-000000000f04",
-    "2027-01-15T17:00:58Z",
-    "2027-01-15T17:01:03Z",
+    { iso: "2027-01-15T17:00:58Z" },
+    { iso: "2027-01-15T17:01:03Z" },
   ],
-] as const;
+  [
+    "0193a000-0000-7000-8000-000000000f05",
+    {
+      iso: "2027-01-15T17:00:03Z",
+      nanos: 123_456_789,
+      dateTime: "2027-01-15T17:00:03.123456789Z",
+    },
+    {
+      iso: "2027-01-15T17:00:03Z",
+      nanos: 123_456_790,
+      dateTime: "2027-01-15T17:00:03.123456790Z",
+    },
+  ],
+  [
+    "0193a000-0000-7000-8000-000000000f06",
+    {
+      iso: "2027-01-15T17:00:03Z",
+      nanos: 123_456_789,
+      dateTime: "2027-01-15T17:00:03.123456789Z",
+    },
+    {
+      iso: "2027-01-15T17:00:58Z",
+      nanos: 123_456_790,
+      dateTime: "2027-01-15T17:00:58.123456790Z",
+    },
+  ],
+];
 
 const originalTz = process.env.TZ;
 
@@ -63,6 +98,13 @@ afterEach(() => {
   window.localStorage.clear();
   document.documentElement.lang = "en";
 });
+
+/** Build a protobuf Timestamp with whole seconds and explicit nanos. */
+function deadlineTimestamp(instant: Instant): Timestamp {
+  const timestamp = timestampFromDate(new Date(instant.iso));
+  timestamp.nanos = instant.nanos ?? 0;
+  return timestamp;
+}
 
 /** The localized deadline text for `iso` in the browser timezone. */
 function expectedTime(
@@ -119,8 +161,8 @@ function deadlineTransport(): Transport {
               sandbox.sandboxId = sandboxId;
               sandbox.deviceId = MOCK_IDS.buildBox;
               sandbox.state = SandboxState.RUNNING;
-              sandbox.idleDeadline = timestampFromDate(new Date(idle));
-              sandbox.maxDeadline = timestampFromDate(new Date(max));
+              sandbox.idleDeadline = deadlineTimestamp(idle);
+              sandbox.maxDeadline = deadlineTimestamp(max);
               sandbox.labels = {};
               return sandbox;
             }),
@@ -162,8 +204,8 @@ for (const lang of ["en", "de"] as const) {
         const cells = within(row).getAllByRole("cell");
         const idleCell = cells[4]!;
         const maxCell = cells[5]!;
-        const idleText = expectedTime(lang, idle, true);
-        const maxText = expectedTime(lang, max, true);
+        const idleText = expectedTime(lang, idle.iso, true);
+        const maxText = expectedTime(lang, max.iso, true);
         expect(idleCell.textContent).toBe(idleText);
         expect(maxCell.textContent).toBe(maxText);
         expect(within(row).getAllByRole("cell", { name: idleText })).toContain(
@@ -183,14 +225,16 @@ for (const lang of ["en", "de"] as const) {
         expect(idleTime?.textContent).toBe(idleText);
         expect(maxTime?.textContent).toBe(maxText);
         expect(idleTime?.getAttribute("dateTime")).toBe(
-          new Date(idle).toISOString(),
+          idle.dateTime ?? new Date(idle.iso).toISOString(),
         );
         expect(maxTime?.getAttribute("dateTime")).toBe(
-          new Date(max).toISOString(),
+          max.dateTime ?? new Date(max.iso).toISOString(),
         );
       }
       // Row 1: idle expires first. Row 2: maximum expires first. Row 3: tie.
       // Row 4: the deadlines cross a minute boundary and still stay distinct.
+      // Row 5: sub-millisecond instants differ only in machine-readable
+      // metadata. Row 6: the same nanosecond instants keep a visible order.
       expect(rows[0]!.querySelectorAll("time")[0]!.textContent).not.toBe(
         rows[0]!.querySelectorAll("time")[1]!.textContent,
       );
@@ -202,6 +246,22 @@ for (const lang of ["en", "de"] as const) {
       );
       expect(rows[3]!.querySelectorAll("time")[0]!.textContent).not.toBe(
         rows[3]!.querySelectorAll("time")[1]!.textContent,
+      );
+      expect(rows[4]!.querySelectorAll("time")[0]!.textContent).toBe(
+        rows[4]!.querySelectorAll("time")[1]!.textContent,
+      );
+      expect(rows[5]!.querySelectorAll("time")[0]!.textContent).not.toBe(
+        rows[5]!.querySelectorAll("time")[1]!.textContent,
+      );
+      const subMillisecond = rows[4]!.querySelectorAll("time");
+      expect(subMillisecond[0]!.getAttribute("dateTime")).toBe(
+        "2027-01-15T17:00:03.123456789Z",
+      );
+      expect(subMillisecond[1]!.getAttribute("dateTime")).toBe(
+        "2027-01-15T17:00:03.123456790Z",
+      );
+      expect(subMillisecond[0]!.getAttribute("dateTime")).not.toBe(
+        subMillisecond[1]!.getAttribute("dateTime"),
       );
     },
     3 * WAIT.timeout + TEST_SETUP_MS,
