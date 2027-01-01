@@ -370,6 +370,20 @@ export function Settings({
       const combobox = control.querySelector<HTMLElement>('[role="combobox"]');
       if (!combobox) return;
       combobox.focus({ preventScroll: true });
+      const region = combobox.closest<HTMLElement>(
+        ".console-permissions-region",
+      );
+      if (region) {
+        const view = region.getBoundingClientRect();
+        const item = combobox.getBoundingClientRect();
+        // Reveal the restored selector in the horizontal matrix scroller
+        // without changing the page's vertical anchor.
+        const horizontalDelta = Math.min(
+          item.left - view.left,
+          Math.max(0, item.right - view.right),
+        );
+        if (horizontalDelta !== 0) region.scrollLeft += horizontalDelta;
+      }
       const delta = combobox.getBoundingClientRect().top - target.viewportTop;
       if (delta !== 0) window.scrollBy(0, delta);
       permissionControlFocus.current = {

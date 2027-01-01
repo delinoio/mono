@@ -139,4 +139,58 @@ describe("Organization permissions", () => {
       ).toBeLessThanOrEqual(1);
     }
   });
+
+  test("reveals the focused permission control when cards become the matrix", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/orgs/acme/");
+    await browser.evaluate(() => {
+      sessionStorage.setItem("console.memberCount", "15");
+      return null;
+    });
+    await browser.setViewport({ width: 390, height: 720 });
+    await app.open(path);
+    const cardControl = screen.getByRole("combobox", {
+      name: "mock-user-10, Gateway Cloud",
+    });
+    await cardControl.focus();
+    await expect(cardControl).toBeFocused();
+    const beforeMatrix = await cardControl.boundingBox();
+    expect(beforeMatrix).not.toBeNull();
+
+    await browser.setViewport({ width: 790, height: 720 });
+    await expect(screen.getByRole("table")).toHaveCount(1);
+    const matrixControl = screen.getByRole("combobox", {
+      name: "mock-user-10, Gateway Cloud",
+    });
+    await expect(matrixControl).toBeFocused();
+    const layout = await browser.evaluate(() => {
+      const region = document.querySelector<HTMLElement>(
+        ".console-permissions-region",
+      );
+      const active = document.activeElement;
+      if (!region || !(active instanceof HTMLElement)) {
+        throw new Error("Missing permission matrix or focused control");
+      }
+      const view = region.getBoundingClientRect();
+      const item = active.getBoundingClientRect();
+      return {
+        scrollLeft: region.scrollLeft,
+        regionLeft: view.left,
+        regionRight: view.right,
+        itemLeft: item.left,
+        itemRight: item.right,
+        itemTop: item.top,
+      };
+    });
+    expect(layout.scrollLeft).toBeGreaterThan(0);
+    expect(layout.itemLeft).toBeGreaterThanOrEqual(layout.regionLeft - 1);
+    expect(layout.itemRight).toBeLessThanOrEqual(layout.regionRight + 1);
+    expect(
+      Math.abs(layout.itemTop - beforeMatrix!.y),
+      `390px to 790px keeps the focused selector in the viewport (${beforeMatrix!.y} -> ${layout.itemTop})`,
+    ).toBeLessThanOrEqual(1);
+  });
 });
