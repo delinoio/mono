@@ -518,7 +518,7 @@ function NotificationsSection({
     permission: NotificationPermission | undefined;
   }>();
   const [pending, setPending] = useState(false);
-  const [deleting, setDeleting] = useState<PushSubscription>();
+  const [deletingId, setDeletingId] = useState<string>();
   const sectionRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const removalNeighbors = useRef<{
@@ -542,6 +542,25 @@ function NotificationsSection({
     optInFailureApplies(optIn.failure, support, permission)
       ? PUSH_OPT_IN_MESSAGES[optIn.failure]
       : undefined;
+  // Follow the latest list entry for the selected registration so the prompt
+  // shows its current label and details.
+  const deleting =
+    deletingId === undefined || subscriptions.data === undefined
+      ? undefined
+      : subscriptions.data.find(
+          (subscription) => subscription.pushSubscriptionId === deletingId,
+        );
+  // A successful list refresh can remove the selected registration, for
+  // example after another tab turns it off. Close the prompt during this
+  // render so it cannot confirm a deletion for a registration that is gone.
+  if (
+    deletingId !== undefined &&
+    subscriptions.data !== undefined &&
+    deleting === undefined
+  ) {
+    focusOnClose.current = removalNeighbors.current;
+    setDeletingId(undefined);
+  }
   const deletingName =
     deleting === undefined ? "" : pushSubscriptionName(deleting, t);
 
@@ -588,7 +607,7 @@ function NotificationsSection({
       previousId: index <= 0 ? undefined : list[index - 1]?.pushSubscriptionId,
     };
     focusOnClose.current = null;
-    setDeleting(subscription);
+    setDeletingId(subscription.pushSubscriptionId);
   };
 
   return (
@@ -672,7 +691,7 @@ function NotificationsSection({
       </QueryBoundary>
       <ConfirmDialog
         open={deleting !== undefined}
-        onOpenChange={(open) => !open && setDeleting(undefined)}
+        onOpenChange={(open) => !open && setDeletingId(undefined)}
         title={t("notifications.turnOffTitle", {
           browser: deletingName,
         })}
@@ -701,8 +720,9 @@ function NotificationsSection({
         }
         confirmLabel={t("notifications.turnOff")}
         onConfirm={async (opening) => {
+          if (deleting === undefined) return;
           await remove.mutateAsync({
-            pushSubscriptionId: deleting!.pushSubscriptionId,
+            pushSubscriptionId: deleting.pushSubscriptionId,
           });
           if (opening.isCurrent()) {
             focusOnClose.current = removalNeighbors.current;
