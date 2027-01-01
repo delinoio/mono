@@ -342,6 +342,48 @@ test("a failed first policy check is unknown while the other steps count", async
   expect(screen.getByRole("alert").textContent).toBe(setupAlert);
 });
 
+test("a failed first usage load keeps the setup checks and marks Requests unknown", async () => {
+  const failing = new Set(["usage.get"]);
+  openOverview(failing, {
+    ...configured,
+    "usage.get": { Requests: 42 },
+  });
+  expect(await screen.findByText("4 / 6 ready · 1 unknown")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Requests Status unknown" }),
+  ).toBeTruthy();
+  expect(screen.getByText("2 configured · 2 mock")).toBeTruthy();
+  expect(screen.getByText("1 active credential")).toBeTruthy();
+  expect(screen.getByText("1 model route")).toBeTruthy();
+  expect(screen.getByText("1 active key")).toBeTruthy();
+  expect(screen.getByText("1 model healthy")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toBe(setupAlert);
+
+  failing.delete("usage.get");
+  refresh();
+  expect(await screen.findByText("5 / 6 ready")).toBeTruthy();
+  expect(screen.getByText("42 recorded")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+test("a failed usage refresh keeps the known Requests status", async () => {
+  const failing = new Set<string>();
+  openOverview(failing, {
+    ...configured,
+    "usage.get": { Requests: 42 },
+  });
+  expect(await screen.findByText("5 / 6 ready")).toBeTruthy();
+  expect(screen.getByText("42 recorded")).toBeTruthy();
+
+  failing.add("usage.get");
+  refresh();
+  expect(await screen.findByText("42 recorded · not refreshed")).toBeTruthy();
+  expect((await screen.findByText("5 / 6 ready")).className).toBe(
+    "badge badge-warning",
+  );
+  expect(screen.getByRole("alert").textContent).toBe(setupAlert);
+});
+
 test.each([
   {
     policy: { Limits: { RPM: 60 } },

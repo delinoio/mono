@@ -18,6 +18,8 @@ export interface PageContext {
   directory: Directory;
   permissions: string[];
   data: unknown;
+  // The page data request failed; an earlier result may remain in `data`.
+  dataFailed?: boolean;
   usage?: {
     report?: UsageReport;
     loading: boolean;
