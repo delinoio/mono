@@ -177,7 +177,7 @@ func (p Payloads) PruneStaging() error {
 	var result error
 	for _, entry := range entries {
 		if entry.Type().IsRegular() && stagingPayloadName.MatchString(entry.Name()) {
-			result = errors.Join(result, p.removeAbandonedStaging(entry))
+			result = errors.Join(result, p.removeAged(entry))
 		}
 	}
 	return result
@@ -185,9 +185,12 @@ func (p Payloads) PruneStaging() error {
 
 // Prune keeps the selected executable and its predecessor. Both are kept
 // even when startup fails. Files outside the launcher's versioned names stay.
-// It also removes temporary files that an interrupted atomic write left next
-// to the executables or the selection record, once they are older than
-// stagingFileMinAge.
+// A versioned executable that is neither the selected nor the previous
+// executable stays until it is at least stagingFileMinAge old, because setup
+// writes the versioned executables before the selection record and another
+// start can prune between those writes. It also removes temporary files that
+// an interrupted atomic write left next to the executables or the selection
+// record, once they are older than stagingFileMinAge.
 func (p Payloads) Prune(selected Payload) error {
 	entries, err := os.ReadDir(p.Dir)
 	if err != nil {
@@ -199,23 +202,24 @@ func (p Payloads) Prune(selected Payload) error {
 			continue
 		}
 		if stagingPayloadName.MatchString(entry.Name()) || stagingSelectionName.MatchString(entry.Name()) {
-			result = errors.Join(result, p.removeAbandonedStaging(entry))
+			result = errors.Join(result, p.removeAged(entry))
 			continue
 		}
 		match := oldPayloadName.FindStringSubmatch(entry.Name())
 		if match == nil || match[1] == selected.Digest || match[1] == selected.previous {
 			continue
 		}
-		result = errors.Join(result, os.Remove(filepath.Join(p.Dir, entry.Name())))
+		result = errors.Join(result, p.removeAged(entry))
 	}
 	return result
 }
 
-// removeAbandonedStaging removes a staging file unless it is recent. The
-// launcher prunes before it starts the payload, so no updater of this launch
-// writes yet. The age guard still protects a staging file that another process
-// writes during the scan.
-func (p Payloads) removeAbandonedStaging(entry fs.DirEntry) error {
+// removeAged removes a file unless it is recent. The launcher prunes before it
+// starts the payload, so no updater of this launch writes yet. The age guard
+// still protects a file that another process writes during the scan: a staging
+// file, or a versioned executable that setup writes before the selection
+// record.
+func (p Payloads) removeAged(entry fs.DirEntry) error {
 	info, err := entry.Info()
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -232,8 +236,8 @@ func (p Payloads) removeAbandonedStaging(entry fs.DirEntry) error {
 	return nil
 }
 
-// stagingFileMinAge is how long a temporary file must stay unmodified before
-// Prune treats it as abandoned.
+// stagingFileMinAge is how long a temporary file or an unselected versioned
+// executable must stay unmodified before Prune treats it as abandoned.
 const stagingFileMinAge = 10 * time.Minute
 
 var oldPayloadName = regexp.MustCompile(`^(?:payload|run)-([a-f0-9]{64})\.exe(?:\.(?:old|new))?$`)

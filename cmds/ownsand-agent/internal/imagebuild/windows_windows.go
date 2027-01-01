@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -165,34 +166,10 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 	if err != nil {
 		return err
 	}
-	defer vm.Close()
-	helperVersion, err := vm.WaitReady(ctx, windowsSetupTimeout, setupProgress)
+	helperVersion, ready, err := provisionAndShutdownWindowsVM(ctx, logger, vm, applied)
 	if err != nil {
 		return err
 	}
-	ready := time.Now()
-	logger.Info("Windows setup finished; the guest helper answers", "helper_version", helperVersion,
-		"first_boot_ms", ready.Sub(applied).Milliseconds())
-	for _, c := range provisionCommands {
-		if err := runGuest(ctx, vm, c); err != nil {
-			return err
-		}
-	}
-	// The helper answers before SetupComplete.cmd ends. Confirm that the setup
-	// script and both answer files are gone before the shutdown; an
-	// unconfirmed cleanup stops the build before it writes metadata.
-	runInGuest := func(ctx context.Context, command []string) (int64, error) {
-		return runGuestCode(ctx, vm, command)
-	}
-	if err := cleanupSetupFiles(ctx, logger, runInGuest, windowsSetupCleanupTargets, provisionTimeout, setupCleanupPoll); err != nil {
-		return err
-	}
-	logger.Info("shutting the guest down")
-	code, execErr := runGuestCode(ctx, vm, shutdownCommand)
-	if err := waitForWindowsShutdown(ctx, logger, code, execErr, vm.WaitExit); err != nil {
-		return err
-	}
-	vm.Close()
 	size, err := hcsrt.VHDXSize(disk)
 	if err != nil {
 		return err
@@ -249,7 +226,7 @@ type buildVMStarter func(hcsrt.BuildVMOptions) (*hcsrt.BuildVM, error)
 // host VM that the caller then has to tear down. It checks the context again
 // after the boot log, because the log write is synchronous and the context can
 // end while it runs; start takes no context. Once start has begun, the
-// caller's deferred Close releases the VM.
+// caller releases the VM with Close.
 func startFirstBootVM(ctx context.Context, logger *slog.Logger, opts hcsrt.BuildVMOptions, start buildVMStarter) (*hcsrt.BuildVM, error) {
 	if err := ctx.Err(); err != nil {
 		logger.Info("the build was canceled; skipping the first boot", "error", err)
@@ -261,6 +238,62 @@ func startFirstBootVM(ctx context.Context, logger *slog.Logger, opts hcsrt.Build
 		return nil, err
 	}
 	return start(opts)
+}
+
+// windowsBuildVM is the started first-boot VM that the Windows build
+// provisions and stops: *hcsrt.BuildVM in production and a fake in tests.
+type windowsBuildVM interface {
+	WaitReady(ctx context.Context, timeout, progress time.Duration) (string, error)
+	Dial(ctx context.Context) (net.Conn, error)
+	WaitExit(ctx context.Context, timeout time.Duration) error
+	Close() error
+}
+
+// provisionAndShutdownWindowsVM waits for the guest helper to answer, runs the
+// provisioning commands and the setup-file cleanup, shuts the guest down,
+// confirms the exit, and releases the build VM. A failure after the VM started
+// attempts termination and bounded exit confirmation. If that stop is
+// unconfirmed, its error is joined to the original build error and the staging
+// directory stays for inspection; a confirmed stop keeps only the original
+// error.
+func provisionAndShutdownWindowsVM(ctx context.Context, logger *slog.Logger, vm windowsBuildVM, applied time.Time) (helperVersion string, ready time.Time, err error) {
+	defer func() {
+		if closeErr := vm.Close(); closeErr != nil {
+			logger.Error("the Windows build VM stop is unconfirmed; the staging directory is kept for inspection", "error", closeErr)
+			if err == nil {
+				err = closeErr
+			} else {
+				err = errors.Join(err, closeErr)
+			}
+		}
+	}()
+	helperVersion, err = vm.WaitReady(ctx, windowsSetupTimeout, setupProgress)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	ready = time.Now()
+	logger.Info("Windows setup finished; the guest helper answers", "helper_version", helperVersion,
+		"first_boot_ms", ready.Sub(applied).Milliseconds())
+	for _, c := range provisionCommands {
+		if err := runGuest(ctx, vm, c); err != nil {
+			return "", time.Time{}, err
+		}
+	}
+	// The helper answers before SetupComplete.cmd ends. Confirm that the setup
+	// script and both answer files are gone before the shutdown; an
+	// unconfirmed cleanup stops the build before it writes metadata.
+	runInGuest := func(ctx context.Context, command []string) (int64, error) {
+		return runGuestCode(ctx, vm, command)
+	}
+	if err := cleanupSetupFiles(ctx, logger, runInGuest, windowsSetupCleanupTargets, provisionTimeout, setupCleanupPoll); err != nil {
+		return "", time.Time{}, err
+	}
+	logger.Info("shutting the guest down")
+	code, execErr := runGuestCode(ctx, vm, shutdownCommand)
+	if err := waitForWindowsShutdown(ctx, logger, code, execErr, vm.WaitExit); err != nil {
+		return "", time.Time{}, err
+	}
+	return helperVersion, ready, nil
 }
 
 // applyImage attaches the new disk, partitions it, applies the image,
@@ -451,7 +484,7 @@ func checkImageBuildEntry(handle windows.Handle, directory bool) error {
 }
 
 // runGuest runs a provisioning command and requires exit code 0.
-func runGuest(ctx context.Context, vm *hcsrt.BuildVM, command []string) error {
+func runGuest(ctx context.Context, vm windowsBuildVM, command []string) error {
 	code, err := runGuestCode(ctx, vm, command)
 	if err != nil {
 		return fmt.Errorf("imagebuild: guest command %s: %w", filepath.Base(command[0]), err)
@@ -470,7 +503,7 @@ var errProvisionTimer = errors.New("guest command timer expired")
 // a fake in tests.
 type guestRunner func(ctx context.Context, sandboxID string, dial guestclient.Dialer, command []string) (int64, error)
 
-func runGuestCode(ctx context.Context, vm *hcsrt.BuildVM, command []string) (int64, error) {
+func runGuestCode(ctx context.Context, vm windowsBuildVM, command []string) (int64, error) {
 	return runGuestCodeWith(ctx, guestsync.Run, vm.Dial, command)
 }
 

@@ -586,6 +586,7 @@ function Editor({
     !profiles.options.some(([id]) => id === draft.runnerProfileId),
   );
   const profileUnavailableId = useId();
+  const profileEmptyId = useId();
   // A TypeScript module without the async default export cannot start a run,
   // so the editor flags it before Save presents the workflow as runnable.
   const entryMissing =
@@ -853,6 +854,7 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
             value={draft.runnerProfileId}
             unavailable={profileUnavailable}
             unavailableId={profileUnavailableId}
+            emptyId={profileEmptyId}
             onChange={(runnerProfileId) => update({ runnerProfileId })}
           />
           <label>
@@ -936,7 +938,7 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
         </div>
       )}
       <div className="stack compact">
-        {!draft.runnerProfileId && (
+        {!draft.runnerProfileId && !profiles.empty && (
           <small id={profileRequiredId}>{t("profileRequired")}</small>
         )}
         <div>
@@ -951,11 +953,13 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
               constraintsTooLong
             }
             aria-describedby={
-              profileUnavailable
-                ? profileUnavailableId
-                : profileMissing
-                  ? profileRequiredId
-                  : undefined
+              profiles.empty
+                ? profileEmptyId
+                : profileUnavailable
+                  ? profileUnavailableId
+                  : profileMissing
+                    ? profileRequiredId
+                    : undefined
             }
           >
             {t("save")}
@@ -1010,20 +1014,23 @@ function useProfiles(organizationId: string) {
     list.data?.pages.flatMap((page) =>
       page.profiles.map((p) => [p.runnerProfileId, p.name]),
     ) ?? [];
-  return { list, options };
+  const empty = list.isSuccess && !list.hasNextPage && options.length === 0;
+  return { list, options, empty };
 }
 
 function ProfilePicker({
-  profiles: { list, options },
+  profiles: { list, options, empty },
   value,
   unavailable,
   unavailableId,
+  emptyId,
   onChange,
 }: {
   profiles: ReturnType<typeof useProfiles>;
   value: string;
   unavailable: boolean;
   unavailableId: string;
+  emptyId: string;
   onChange(id: string): void;
 }) {
   const { t } = useI18n();
@@ -1035,10 +1042,20 @@ function ProfilePicker({
           value={unavailable ? "" : value}
           required
           aria-invalid={unavailable ? true : undefined}
-          aria-describedby={unavailable ? unavailableId : undefined}
+          aria-describedby={
+            empty ? emptyId : unavailable ? unavailableId : undefined
+          }
           onChange={(e) => onChange(e.target.value)}
         >
-          <option value="">{t(list.isLoading ? "loading" : "select")}</option>
+          <option value="">
+            {t(
+              empty
+                ? "profileEmptyOption"
+                : list.isLoading
+                  ? "loading"
+                  : "select",
+            )}
+          </option>
           {value && !unavailable && !options.some(([id]) => id === value) && (
             <option value={value}>{value}</option>
           )}
@@ -1049,9 +1066,14 @@ function ProfilePicker({
           ))}
         </select>
       </label>
-      {unavailable && (
+      {unavailable && !empty && (
         <small id={unavailableId} className="field-error" role="status">
           {t("profileUnavailable")}
+        </small>
+      )}
+      {empty && (
+        <small id={emptyId} role="status">
+          {t("profileEmpty")}
         </small>
       )}
       <Problem error={list.error} />

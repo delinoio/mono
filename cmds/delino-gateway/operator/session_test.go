@@ -5,6 +5,7 @@ package operator
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -247,6 +248,33 @@ func TestSavedCloudServiceToken(t *testing.T) { //nolint:paralleltest // Not par
 	out, notice, err := invoke(t, "", "cloud", "logout", "--url", s.URL, "--json")
 	if err != nil || !strings.Contains(out, `"Revoked":false`) || !strings.Contains(notice, "service.revoke") {
 		t.Fatalf("logout gave %s %s %v", out, notice, err)
+	}
+}
+
+func TestLogoutWithAbandonedKeychainEntry(t *testing.T) { //nolint:paralleltest // Not parallel: uses the process-wide keychain.
+	for _, name := range []string{"missing", "unavailable"} {
+		t.Run(name, func(t *testing.T) {
+			s := newSavedServer(t)
+			keyring.MockInitWithError(errors.New("keychain unavailable"))
+			out, notice, err := invoke(t, "private-password\n", "login", "me@example.org", "--save", "--url", s.URL, "--json")
+			if err != nil || decodeAccount(t, out).Storage != login.File || !strings.Contains(notice, "without encryption") {
+				t.Fatalf("login gave %s %s %v", out, notice, err)
+			}
+			if name == "missing" {
+				keyring.MockInit()
+			}
+			out, notice, err = invoke(t, "", "logout", "--json")
+			warned := strings.Contains(notice, "leftover entries")
+			if err != nil || !strings.Contains(out, `"Revoked":true`) || warned != (name == "unavailable") {
+				t.Fatalf("logout gave %s %s %v", out, notice, err)
+			}
+			if s.revoked.Load() != 1 {
+				t.Fatal("logout did not revoke the file-backed session")
+			}
+			if _, _, err := invoke(t, "", "logout"); !errors.Is(err, login.ErrNotSaved) {
+				t.Fatalf("logout did not remove the file-backed session: %v", err)
+			}
+		})
 	}
 }
 

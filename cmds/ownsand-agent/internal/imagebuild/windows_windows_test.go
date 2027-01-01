@@ -792,3 +792,78 @@ func TestResetWindowsBuildDir(t *testing.T) {
 		}
 	})
 }
+
+type fakeWindowsBuildVM struct {
+	helperVersion string
+	dialErr       error
+	waitExitErr   error
+	closeErr      error
+	closeCalls    int
+}
+
+func (f *fakeWindowsBuildVM) WaitReady(context.Context, time.Duration, time.Duration) (string, error) {
+	return f.helperVersion, nil
+}
+
+func (f *fakeWindowsBuildVM) Dial(context.Context) (net.Conn, error) {
+	return nil, f.dialErr
+}
+
+func (f *fakeWindowsBuildVM) WaitExit(context.Context, time.Duration) error {
+	return f.waitExitErr
+}
+
+func (f *fakeWindowsBuildVM) Close() error {
+	f.closeCalls++
+	return f.closeErr
+}
+
+func TestProvisionAndShutdownWindowsVMReportsCleanupFailure(t *testing.T) {
+	t.Parallel()
+	provisionErr := errors.New("guest helper unreachable")
+	terminateStopErr := errors.New("hcsrt: the exit of the compute system is not confirmed: image build VM test: terminate: access denied; wait for exit: context deadline exceeded")
+	exitConfirmStopErr := errors.New("hcsrt: the exit of the compute system is not confirmed: image build VM test: context deadline exceeded")
+	for _, tc := range []struct {
+		name     string
+		closeErr error
+	}{
+		{name: "terminate failure", closeErr: terminateStopErr},
+		{name: "exit confirmation failure", closeErr: exitConfirmStopErr},
+		{name: "confirmed stop"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logs, nil))
+			vm := &fakeWindowsBuildVM{helperVersion: "1.2.3", dialErr: provisionErr, closeErr: tc.closeErr}
+			_, _, err := provisionAndShutdownWindowsVM(context.Background(), logger, vm, time.Now())
+			if err == nil {
+				t.Fatal("provisionAndShutdownWindowsVM = nil, want the provisioning failure")
+			}
+			if !strings.Contains(err.Error(), "guest command reg.exe") {
+				t.Errorf("error = %q, want the provisioning failure", err)
+			}
+			if vm.closeCalls != 1 {
+				t.Errorf("Close calls = %d, want 1", vm.closeCalls)
+			}
+			if tc.closeErr != nil {
+				if !errors.Is(err, tc.closeErr) || !strings.Contains(err.Error(), "not confirmed") {
+					t.Errorf("error = %q, want both the provisioning failure and the unconfirmed stop", err)
+				}
+				if strings.Contains(err.Error(), "stopped") {
+					t.Errorf("error = %q, must not claim the VM stopped", err)
+				}
+				if !strings.Contains(logs.String(), "stop is unconfirmed") {
+					t.Errorf("logs = %q, want the unconfirmed stop logged", logs.String())
+				}
+			} else {
+				if errors.Is(err, terminateStopErr) || errors.Is(err, exitConfirmStopErr) || strings.Contains(err.Error(), "not confirmed") {
+					t.Errorf("error = %q, want only the provisioning failure", err)
+				}
+				if strings.Contains(logs.String(), "unconfirmed") {
+					t.Errorf("logs = %q, want no unconfirmed stop", logs.String())
+				}
+			}
+		})
+	}
+}

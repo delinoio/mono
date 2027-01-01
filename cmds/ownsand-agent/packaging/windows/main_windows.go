@@ -461,7 +461,7 @@ func (s *setup) checkVersion(st *store.Store) error {
 }
 
 func (s *setup) install() (err error) {
-	saved := filepath.Join(s.dir, "package-state-dir")
+	saved := filepath.Join(s.dir, service.PackageStateDirName)
 	if s.existing == nil {
 		// Recreate a missing service with the same enrollment, including
 		// a custom state directory from an adopted CLI installation.
@@ -591,21 +591,9 @@ func (s *setup) remove() (err error) {
 	if err := s.existing.Delete(); err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(s.dir)
-	if err != nil {
-		return err
+	noticeNames := make([]string, 0, len(notices))
+	for name := range notices {
+		noticeNames = append(noticeNames, name)
 	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if name == service.InstallerLockName {
-			continue
-		}
-		// The private launcher directory holds only service payloads and setup files.
-		if entry.Type().IsRegular() && (name == "package-state-dir" || service.IsServiceFile(name) || notices[name] != nil) {
-			if err := os.Remove(filepath.Join(s.dir, name)); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return service.RemoveSetupFiles(s.dir, noticeNames)
 }

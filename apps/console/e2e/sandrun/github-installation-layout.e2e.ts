@@ -7,6 +7,7 @@ import { waitForDialogExit } from "../../products/sandrun/e2e/dialog-exit.ts";
 import {
   GITHUB_INSTALLATION_LAYOUT_FIXTURE,
   LONG_GITHUB_LOGIN,
+  LONG_RUNNER_GROUP_NAME,
 } from "../../products/sandrun/e2e/github-installation-layout-fixture.ts";
 
 const TITLE = `${LONG_GITHUB_LOGIN} · Active`;
@@ -29,13 +30,17 @@ describe("GitHub installation rows", () => {
         ).find((title) => title.textContent === titleText);
         const column = title?.closest(".list-main");
         const row = title?.closest("li");
-        if (!list || !title?.firstChild || !column || !row) {
+        const meta = column?.querySelector(".github-installation-meta");
+        if (!list || !title?.firstChild || !column || !row || !meta) {
           throw new Error("Missing GitHub installation row");
         }
 
         const range = document.createRange();
         range.selectNodeContents(title);
         const fragments = Array.from(range.getClientRects());
+        const metaRange = document.createRange();
+        metaRange.selectNodeContents(meta);
+        const metaFragments = Array.from(metaRange.getClientRects());
         const actions = Array.from(row.querySelectorAll("button"), (button) =>
           button.getBoundingClientRect(),
         );
@@ -74,6 +79,15 @@ describe("GitHub installation rows", () => {
                 rect.top >= action.bottom,
             ),
           ),
+          metaText: meta.textContent ?? "",
+          metaLines: new Set(metaFragments.map((rect) => rect.top)).size,
+          metaFits: metaFragments.every(
+            (rect) =>
+              rect.width > 0 &&
+              rect.height > 0 &&
+              inside(rect, listBox) &&
+              inside(rect, columnBox),
+          ),
           documentFits:
             document.documentElement.scrollWidth ===
             document.documentElement.clientWidth,
@@ -105,6 +119,8 @@ describe("GitHub installation rows", () => {
     ).toBeVisible();
     const wide = await measure();
     expect(wide.titleFits, "wide: title fits").toBe(true);
+    expect(wide.metaText).toContain(`Runner group: ${LONG_RUNNER_GROUP_NAME}`);
+    expect(wide.metaFits, "wide: runner group fits").toBe(true);
     expect(wide.actionCount).toBe(2);
     expect(wide.actionsFit, "wide: actions fit").toBe(true);
     expect(wide.clearsActions, "wide: title clears actions").toBe(true);
@@ -140,6 +156,8 @@ describe("GitHub installation rows", () => {
     const narrow = await measure();
     expect(narrow.titleLines, "narrow: login wraps").toBeGreaterThan(1);
     expect(narrow.titleFits, "narrow: title fits").toBe(true);
+    expect(narrow.metaLines, "narrow: runner group wraps").toBeGreaterThan(1);
+    expect(narrow.metaFits, "narrow: runner group fits").toBe(true);
     expect(narrow.actionCount).toBe(2);
     expect(narrow.actionsFit, "narrow: actions fit").toBe(true);
     expect(narrow.actionsIntact, "narrow: action labels stay whole").toBe(true);
@@ -194,6 +212,8 @@ describe("GitHub installation rows", () => {
     const member = await measure();
     expect(member.titleLines, "member: login wraps").toBeGreaterThan(1);
     expect(member.titleFits, "member: title fits").toBe(true);
+    expect(member.metaLines, "member: runner group wraps").toBeGreaterThan(1);
+    expect(member.metaFits, "member: runner group fits").toBe(true);
     expect(member.actionCount).toBe(0);
     expect(member.documentFits, "member: document fits").toBe(true);
   });

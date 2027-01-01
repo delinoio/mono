@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -249,5 +250,69 @@ func TestStartBuildVMRejectedCreateKeepsCollisionWhenRestoreFails(t *testing.T) 
 	}
 	if !strings.Contains(err.Error(), "restore the ACL") {
 		t.Errorf("startBuildVM error = %v, want the restore failure joined to the collision", err)
+	}
+}
+
+func TestBuildVMCloseReportsUnconfirmedStop(t *testing.T) { //nolint:paralleltest // Not parallel: replaces stopSystemTimeout.
+	shortStopTimeout(t)
+	for _, tc := range []struct {
+		name         string
+		terminateErr error
+	}{
+		{name: "terminate failure", terminateErr: errors.New("terminate access denied")},
+		{name: "exit confirmation failure"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newTestBuildVM()
+			close(b.console)
+			registerFakeCallback(t, b.sys)
+			b.sys.terminateFn = func() error { return tc.terminateErr }
+			b.sys.verifyExitFn = func(string, time.Time) (bool, error) {
+				return false, errors.New("status unavailable")
+			}
+			notifySystem(b.sys, hcsEventServiceDisconnect)
+			err := b.Close()
+			if !errors.Is(err, errStopUnconfirmed) {
+				t.Fatalf("Close = %v, want errStopUnconfirmed", err)
+			}
+			if !strings.Contains(err.Error(), "not confirmed") || strings.Contains(err.Error(), "stopped") {
+				t.Errorf("Close error = %q, want an unconfirmed stop without a stopped claim", err)
+			}
+			if !strings.Contains(err.Error(), "status unavailable") {
+				t.Errorf("Close error = %q, want the exit wait failure retained", err)
+			}
+			if tc.terminateErr != nil {
+				if !errors.Is(err, tc.terminateErr) || !strings.Contains(err.Error(), "terminate") {
+					t.Errorf("Close error = %q, want the terminate failure retained", err)
+				}
+			}
+			waitForSignal(t, b.sys.closed, "handle closed")
+			if again := b.Close(); again != err {
+				t.Fatalf("second Close = %v, want the first result %v", again, err)
+			}
+		})
+	}
+}
+
+func TestBuildVMCloseConfirmsExit(t *testing.T) {
+	t.Parallel()
+	b := newTestBuildVM()
+	close(b.console)
+	registerFakeCallback(t, b.sys)
+	terminated := false
+	b.sys.terminateFn = func() error {
+		terminated = true
+		b.sys.markExited()
+		return nil
+	}
+	if err := b.Close(); err != nil {
+		t.Fatalf("Close = %v, want nil", err)
+	}
+	if !terminated {
+		t.Fatal("Close did not terminate the running VM")
+	}
+	waitForSignal(t, b.sys.closed, "handle closed")
+	if err := b.Close(); err != nil {
+		t.Fatalf("second Close = %v, want nil", err)
 	}
 }
