@@ -487,7 +487,7 @@ func (h *resumeHold) sendResult(id string, res *ownsandv1.AgentCommandResult) {
 }
 
 // TestCallerPauseCancelsSelectedResume selects the resume
-// targets of a confirmed recovery, keeps every slot of the pass busy so the
+// targets of a confirmed recovery, keeps every slot of the organization busy so the
 // target waits between its selection and its dispatch, and lets a caller
 // adopt the pause through the instance with the channel. The selected recovery must
 // then send no resume, while the billing-only paused control sandbox
@@ -497,9 +497,9 @@ func TestCallerPauseCancelsSelectedResume(t *testing.T) {
 	f := newMarkerFixtureWith(t, func(o *app.Options) {
 		// Leave time for command capture, lock observation, and the caller pause.
 		o.Timing.CommandWait = 4 * fixtureLockTimeout
-		// The ordering semaphore reserves half the worker pool for other
-		// work. Keep the inherited pool for the observer and peer.
-		pool := newSandboxOrderTestPool(t, o.DB.Pool.Config(), 2*(billingEnforceOrgSlots+1))
+		// The shared pool gives half its connections to ordering. Size that
+		// half so the organization can use its full billing allowance.
+		pool := newSandboxOrderTestPool(t, o.DB.Pool.Config(), 4*billingEnforceOrgSlots)
 		t.Cleanup(pool.Close)
 		o.DB = &db.DB{Pool: pool}
 	})
@@ -534,7 +534,9 @@ func TestCallerPauseCancelsSelectedResume(t *testing.T) {
 		expectSandboxOrderLocks(t, f.env, hogs, 0)
 	})
 	defer finishPass()
-	testenv.Eventually(t, "every slot of the pass holds an unanswered resume", func() bool { return hold.heldCount() == billingEnforceOrgSlots })
+	testenv.Eventually(t, "every billing slot of the organization holds an unanswered resume", func() bool {
+		return hold.heldCount() == billingEnforceOrgSlots
+	})
 	expectSandboxOrderLocks(t, f.env, hogs, billingEnforceOrgSlots)
 
 	// The peer cannot confirm the pause. The caller adopts it through the
