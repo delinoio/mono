@@ -100,13 +100,35 @@ describe("deviceSelectLabels", () => {
       "build-box-1 (Offline)",
     ]);
   });
+
+  test("adds the full ID when displayed whitespace collapses labels together", () => {
+    const labels = deviceSelectLabels([
+      { deviceId: "id-1", label: "Atlas Team (Online)" },
+      { deviceId: "id-2", label: "Atlas  Team (Online)" },
+      { deviceId: "id-3", label: "studio-mac (Online)" },
+    ]);
+    expect([...labels]).toEqual([
+      ["id-1", "Atlas Team (Online) (id-1)"],
+      ["id-2", "Atlas  Team (Online) (id-2)"],
+      ["id-3", "studio-mac (Online)"],
+    ]);
+  });
+
+  test("separates a label from a reserved label whose whitespace collapses", () => {
+    const labels = deviceSelectLabels(
+      [{ deviceId: "id-1", label: "All  devices" }],
+      ["All devices"],
+    );
+    expect([...labels]).toEqual([["id-1", "All  devices (id-1)"]]);
+  });
 });
 
 /**
  * A control plane that lists a second device named like the seeded build box.
  * With `splitPages`, the second device is on a later page that the test
  * releases with `releaseLaterPage`. `state` is the state of the second device.
- * `literalName` adds a third device with that name.
+ * `literalName` adds a third device with that name. `secondName` gives the
+ * second device its own name instead of the one in `name`.
  */
 function duplicateNameFixture(
   options: {
@@ -114,6 +136,7 @@ function duplicateNameFixture(
     state?: DeviceState;
     literalName?: string;
     name?: string;
+    secondName?: string;
   } = {},
 ) {
   const mock = createMockTransport();
@@ -152,6 +175,9 @@ function duplicateNameFixture(
       if (options.name !== undefined) {
         buildBox.name = options.name;
         duplicate.name = options.name;
+      }
+      if (options.secondName !== undefined) {
+        duplicate.name = options.secondName;
       }
       duplicate.state = options.state ?? buildBox.state;
       const firstPage = devices.filter((d) => d.deviceId !== DUPLICATE_ID);
@@ -380,7 +406,11 @@ describe("sandbox filter device options", () => {
 });
 
 describe("create sandbox device options", () => {
-  async function openForm(transport: Transport, language = "en") {
+  async function openForm(
+    transport: Transport,
+    language = "en",
+    queryClient?: QueryClient,
+  ) {
     const initial = await loadInitialLanguage([language]);
     const labels =
       language === "ja"
@@ -390,6 +420,7 @@ describe("create sandbox device options", () => {
           : { create: "Create sandbox", dialog: "Create a sandbox" };
     renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
       transport,
+      queryClient,
       wrap: (console) => (
         <I18nProvider initial={initial}>{console}</I18nProvider>
       ),
@@ -426,6 +457,51 @@ describe("create sandbox device options", () => {
 
       await chooseOption(`build-box-1 (Online) (${DUPLICATE_ID})`);
       expect(picker.textContent).toContain(DUPLICATE_ID);
+      await create(dialog);
+      expect(fixture.createRequests.map((r) => r.placement?.deviceId)).toEqual([
+        DUPLICATE_ID,
+      ]);
+    },
+    TEST_BUDGET_MS,
+  );
+
+  test(
+    "tell apart device names whose displayed whitespace collapses",
+    async () => {
+      const fixture = duplicateNameFixture({
+        name: "Atlas Team",
+        secondName: "Atlas  Team",
+      });
+      const queryClient = new QueryClient({
+        defaultOptions: {
+          queries: { retry: false },
+          mutations: { retry: false },
+        },
+      });
+      const dialog = await openForm(fixture.transport, "en", queryClient);
+      const picker = within(dialog).getByRole("combobox", { name: "Device" });
+      const first = `Atlas Team (Online) (${MOCK_IDS.buildBox})`;
+      const second = `Atlas  Team (Online) (${DUPLICATE_ID})`;
+      // The accessible name collapses the space run, as the rendered text does.
+      const secondName = `Atlas Team (Online) (${DUPLICATE_ID})`;
+      await openUntil(picker, secondName);
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "Any device that fits",
+        first,
+        "studio-mac (Offline)",
+        second,
+      ]);
+
+      await chooseOption(secondName);
+      expect(picker.textContent).toBe(second);
+      const summary = `${DUPLICATE_ID.slice(-8)} · Online`;
+      expect(within(dialog).getByText(summary)).toBeTruthy();
+
+      await act(() => queryClient.refetchQueries());
+      await settle(60);
+      expect(picker.textContent).toBe(second);
+      expect(within(dialog).getByText(summary)).toBeTruthy();
+
       await create(dialog);
       expect(fixture.createRequests.map((r) => r.placement?.deviceId)).toEqual([
         DUPLICATE_ID,

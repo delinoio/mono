@@ -32,10 +32,15 @@ export interface LabeledRow {
  * rows of one shared label always separate. The repeat count is bounded by
  * the number of rows and reserved labels as a guard, because every repeat
  * moves at least one row to a longer label.
+ *
+ * `labelKey` maps a label to the text used for comparison, so callers can
+ * compare the text that the screen shows while they keep the original label
+ * for display. It defaults to the label itself.
  */
 export function distinctLabels(
   rows: readonly LabeledRow[],
   reservedLabels: readonly string[] = [],
+  labelKey: (label: string) => string = (label) => label,
 ): Map<string, string> {
   let labels = rows.map(({ label }) => label);
   for (
@@ -43,10 +48,10 @@ export function distinctLabels(
     round <= rows.length + reservedLabels.length;
     round += 1
   ) {
-    const shared = repeatedLabels([...labels, ...reservedLabels]);
+    const shared = repeatedLabels([...labels, ...reservedLabels].map(labelKey));
     if (shared.size === 0) break;
     labels = labels.map((label, index) =>
-      shared.has(label) ? `${label} (${rows[index]!.id})` : label,
+      shared.has(labelKey(label)) ? `${label} (${rows[index]!.id})` : label,
     );
   }
   return new Map(rows.map(({ id }, index) => [id, labels[index]!]));

@@ -31,6 +31,7 @@ import {
   SnapshotState,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { ACCOUNTS_URL } from "./config.ts";
+import { renderedText } from "./rendered-text.ts";
 import { distinctLabels } from "./revocation.ts";
 import {
   enumText,
@@ -416,13 +417,15 @@ export function deviceOptionLabel(
 
 /**
  * The text of each option in a Device selector, keyed by device ID. A device
- * name is not unique, so two devices can show the same text. A device label
- * also cannot match a reserved label such as an All devices option. The option
- * text of such a device ends with the full device ID in parentheses, and the
- * check repeats on the final texts, because a literal name can equal a
- * generated text (see `distinctLabels`). The comparison is exact, so labels
- * that differ only in case stay as they are. The option value stays the device
- * ID.
+ * name is not unique, so two devices can show the same text. The browser
+ * collapses whitespace runs in rendered text and shows canonically equivalent
+ * spellings the same way, so "Atlas Team" and "Atlas  Team" are two devices
+ * with one visible name. A device label also cannot match a reserved label such
+ * as an All devices option. The option text of such a device ends with the full
+ * device ID in parentheses, and the check repeats on the final texts, because a
+ * literal name can equal a generated text (see `distinctLabels`). The comparison
+ * uses the rendered text (`renderedText`), so labels that differ only in case
+ * stay as they are. The option value stays the device ID.
  */
 export function deviceSelectLabels(
   devices: readonly { deviceId: string; label: string }[],
@@ -431,6 +434,7 @@ export function deviceSelectLabels(
   return distinctLabels(
     devices.map(({ deviceId, label }) => ({ id: deviceId, label })),
     reservedLabels,
+    renderedText,
   );
 }
 
