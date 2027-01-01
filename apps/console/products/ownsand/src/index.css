@@ -1008,6 +1008,16 @@ h2[tabindex="-1"]:focus {
   overflow-wrap: anywhere;
 }
 
+/* A localized last-known status badge can be wider than the narrow header.
+   Bound it to the header and wrap its text so it never widens the page. */
+.header-meta-row .dui-badge {
+  max-inline-size: 100%;
+  padding-block: 4px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .pagination-actions {
   margin-top: 16px;
 }

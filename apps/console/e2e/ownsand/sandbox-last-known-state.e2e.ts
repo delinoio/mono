@@ -2,7 +2,10 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-import { lastKnownStateCases } from "../../products/ownsand/e2e/sandbox-last-known-state-fixture.ts";
+import {
+  LAST_KNOWN_STATE_SWITCH_FIXTURE,
+  lastKnownStateCases,
+} from "../../products/ownsand/e2e/sandbox-last-known-state-fixture.ts";
 
 describe("sandbox last-known state", () => {
   for (const { name, label } of lastKnownStateCases) {
@@ -137,5 +140,103 @@ describe("sandbox last-known state", () => {
     expect(fr650.badgeInCard).toBe(true);
     expect(fr650.badgeInCell).toBe(true);
     expect(fr650.overlapsTitle).toBe(false);
+  });
+
+  test("keeps the French last-known deletion badge inside the sandbox detail header at narrow widths", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await browser.evaluate(() => {
+      sessionStorage.setItem("ownsand-e2e-sandbox-last-known-state", "running");
+      return true;
+    });
+    await app.open(
+      "/orgs/acme/ownsand/sandboxes/0193a000-0000-7000-8000-0000000000a4",
+    );
+    await expect(
+      screen.getByRole("heading", "Sandbox", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      screen.getByText("Unreachable (last running)", { exact: true }),
+    ).toBeVisible();
+
+    await browser.setViewport({ width: 320, height: 800 });
+    await screen.getByRole("button", "Account and language").tap();
+    const menu = screen.getByRole("combobox", "Language");
+    await menu.click();
+    await screen.getByRole("option", "Français").click();
+    const runningStatus = "Injoignable (dernier état : en cours d’exécution)";
+    const deletingStatus =
+      "Injoignable (dernier état : en cours de suppression)";
+    await expect(
+      screen.getByText(runningStatus, { exact: true }),
+    ).toBeVisible();
+
+    const measureHeader = async (expectedStatus: string) =>
+      browser.evaluate(async (statusText) => {
+        await document.fonts.ready;
+        const header = document.querySelector(".dui-page-header");
+        const badge = Array.from(
+          document.querySelectorAll(".dui-page-header .dui-badge"),
+        ).find((el) => el.textContent === statusText);
+        if (!header || !badge) {
+          throw new Error(
+            `The sandbox detail header or "${statusText}" badge is missing`,
+          );
+        }
+        const headerRect = header.getBoundingClientRect();
+        const badgeRect = badge.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(badge);
+        const fragments = Array.from(range.getClientRects());
+        const inHeader = (left: number, right: number) =>
+          left >= headerRect.left - 0.5 && right <= headerRect.right + 0.5;
+        return {
+          viewportWidth: window.innerWidth,
+          clientWidth: document.documentElement.clientWidth,
+          scrollWidth: document.documentElement.scrollWidth,
+          badgeRight: badgeRect.right,
+          badgeInHeader:
+            inHeader(badgeRect.left, badgeRect.right) &&
+            fragments.every(({ left, right }) => inHeader(left, right)),
+        };
+      }, expectedStatus);
+
+    const runningMetrics = await measureHeader(runningStatus);
+    expect(runningMetrics.viewportWidth).toBe(320);
+    expect(runningMetrics.scrollWidth).toBeLessThanOrEqual(
+      runningMetrics.clientWidth,
+    );
+    expect(runningMetrics.badgeRight).toBeLessThanOrEqual(
+      runningMetrics.clientWidth + 0.5,
+    );
+
+    await browser.evaluate(async (key) => {
+      sessionStorage.setItem(key, "deleting");
+      const now = Date.now;
+      // Make the cached detail stale for the normal tab-return refresh.
+      Date.now = () => now() + 11_000;
+      try {
+        window.dispatchEvent(new Event("visibilitychange"));
+        await Promise.resolve();
+      } finally {
+        Date.now = now;
+      }
+      return true;
+    }, LAST_KNOWN_STATE_SWITCH_FIXTURE);
+    await expect(
+      screen.getByText(deletingStatus, { exact: true }),
+    ).toBeVisible();
+
+    for (const width of [320, 328, 375, 320]) {
+      await browser.setViewport({ width, height: 800 });
+      const metrics = await measureHeader(deletingStatus);
+      expect(metrics.viewportWidth).toBe(width);
+      expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
+      expect(metrics.badgeInHeader).toBe(true);
+      expect(metrics.badgeRight).toBeLessThanOrEqual(metrics.clientWidth + 0.5);
+    }
   });
 });

@@ -75,6 +75,7 @@ import { apiKeyCollisionTransport } from "./api-key-collision-fixture.ts";
 import { revokeCollisionTransport } from "../src/mock/revoke-collision-fixture.ts";
 import { organizationUuidTransport } from "./organization-uuid-fixture.ts";
 import {
+  LAST_KNOWN_STATE_SWITCH_FIXTURE,
   lastKnownStateCases,
   withLastKnownState,
 } from "./sandbox-last-known-state-fixture.ts";
@@ -764,8 +765,13 @@ export function createMockTransport(): Transport {
   const lastKnownStateCase = lastKnownStateCases.find(
     ({ name }) => name === lastKnownState,
   );
+  const readLastKnownState = () =>
+    lastKnownStateCases.find(
+      ({ name }) =>
+        name === sessionStorage.getItem(LAST_KNOWN_STATE_SWITCH_FIXTURE),
+    )?.lastKnownState ?? lastKnownStateCase?.lastKnownState;
   const base = lastKnownStateCase
-    ? withLastKnownState(organizationMock, lastKnownStateCase.lastKnownState)
+    ? withLastKnownState(organizationMock, readLastKnownState)
     : organizationMock;
   if (billingSeed === "suspended") {
     // The console hides Pause for an already paused sandbox. Simulate a

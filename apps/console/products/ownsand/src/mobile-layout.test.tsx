@@ -89,6 +89,12 @@ describe("mobile layout CSS rules", () => {
     );
     expect(css).toMatch(/\.pagination-actions\s*\{[^}]*margin-top:\s*16px;/);
   });
+
+  test("wraps the sandbox detail header status badge inside its header", () => {
+    expect(css).toMatch(
+      /\.header-meta-row \.dui-badge \{[^}]*max-inline-size:\s*100%;[^}]*padding-block:\s*4px;[^}]*line-height:\s*1\.25;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/,
+    );
+  });
 });
 
 describe("ApiKeysPage heading hierarchy", () => {
