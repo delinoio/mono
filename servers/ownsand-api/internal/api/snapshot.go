@@ -29,7 +29,7 @@ var _ ownsandv1connect.SnapshotServiceHandler = SnapshotHandler{}
 const snapshotColumns = `snapshot_id::text, organization_id::text, source_sandbox_id::text, COALESCE(device_id::text, ''), state, export_state,
 	guest_os, host_os, arch, vcpu_count, memory_mib, disk_gib, network_mode, has_memory_state, size_bytes, COALESCE(macos_hardware_model, ''::bytea),
 	COALESCE(machine_lineage::text, ''), created_by_kind, created_by_id, create_time,
-	COALESCE(export_command_id::text, ''), COALESCE(export_channel_id::text, ''), COALESCE(export_device_id::text, '')`
+	COALESCE(export_command_id::text, ''), COALESCE(export_channel_id::text, ''), COALESCE(export_device_id::text, ''), export_started_at`
 
 type snapshotRow struct {
 	pb      *ownsandv1.Snapshot
@@ -44,7 +44,8 @@ type snapshotRow struct {
 	// the device that runs the latest export attempt. It differs from the
 	// original device (pb.DeviceId) when the attempt runs on an imported
 	// copy. It is empty for rows that no attempt named an owner device for.
-	exportDeviceID string
+	exportDeviceID  string
+	exportStartedAt *time.Time
 }
 
 func scanSnapshot(row pgx.Row, extraDest ...any) (*snapshotRow, error) {
@@ -52,10 +53,11 @@ func scanSnapshot(row pgx.Row, extraDest ...any) (*snapshotRow, error) {
 	var state, export, guest, host, arch, network, kind int16
 	var createdBy, lineage, exportCommand, exportChannel, exportDevice string
 	var created time.Time
+	var started *time.Time
 	var res ownsandv1.Resources
 	dest := []any{&sn.SnapshotId, &sn.OrganizationId, &sn.SourceSandboxId, &sn.DeviceId, &state, &export, &guest, &host, &arch,
 		&res.VcpuCount, &res.MemoryMib, &res.DiskGib, &network, &sn.HasMemoryState, &sn.SizeBytes, &sn.MacosHardwareModel, &lineage,
-		&kind, &createdBy, &created, &exportCommand, &exportChannel, &exportDevice}
+		&kind, &createdBy, &created, &exportCommand, &exportChannel, &exportDevice, &started}
 	if err := row.Scan(append(dest, extraDest...)...); err != nil {
 		return nil, err
 	}
@@ -71,7 +73,7 @@ func scanSnapshot(row pgx.Row, extraDest ...any) (*snapshotRow, error) {
 	if len(sn.MacosHardwareModel) == 0 {
 		sn.MacosHardwareModel = nil
 	}
-	return &snapshotRow{pb: &sn, lineage: lineage, exportCommandID: exportCommand, exportChannelID: exportChannel, exportDeviceID: exportDevice}, nil
+	return &snapshotRow{pb: &sn, lineage: lineage, exportCommandID: exportCommand, exportChannelID: exportChannel, exportDeviceID: exportDevice, exportStartedAt: started}, nil
 }
 
 func loadSnapshot(ctx context.Context, q db.Querier, orgID, snapshotID string, lock bool) (*snapshotRow, error) {

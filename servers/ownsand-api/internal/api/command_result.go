@@ -23,6 +23,9 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 		log.WarnContext(ctx, "agent_command_result_wrong_device")
 		return
 	}
+	if outcome == takeUnknown && s.logExpiredExportResult(ctx, conn, res, log) {
+		return
+	}
 	if info.kind == cmdImportSnapshot && res.GetError() == nil && res.GetImportSnapshot() == nil {
 		// Only the import result variant confirms the import; an empty one is
 		// enough. Handle any other result without an error as a failed import,

@@ -42,6 +42,8 @@ type commandStore struct {
 	mu      sync.Mutex
 	m       map[string]pendingCommand
 	deletes map[deleteCommandKey]string
+	// Keep ambiguous expiry commits even when a late result consumes the command.
+	exportExpiries map[string]unconfirmedExportExpiry
 }
 
 // add remembers the command, or returns the ID of an outstanding delete
@@ -76,6 +78,54 @@ func (c *commandStore) remove(id string) {
 	c.releaseDelete(id, c.m[id].info)
 	delete(c.m, id)
 	c.mu.Unlock()
+}
+
+// removeExpiredExport forgets the command for the specified inactive export.
+// A missing record may already have been consumed by the result handler.
+func (c *commandStore) removeExpiredExport(id, orgID, snapshotID, channelID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, ok := c.m[id]
+	if !ok || !p.matchesExport(orgID, snapshotID, channelID) {
+		return false
+	}
+	delete(c.m, id)
+	return true
+}
+
+func (p pendingCommand) matchesExport(orgID, snapshotID, channelID string) bool {
+	return p.info.kind == cmdExportSnapshot && p.info.orgID == orgID && p.info.snapshotID == snapshotID && p.info.channelID == channelID
+}
+
+func (c *commandStore) deferExportExpiry(id, orgID, snapshotID, channelID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.exportExpiries == nil {
+		c.exportExpiries = make(map[string]unconfirmedExportExpiry)
+	}
+	c.exportExpiries[id] = unconfirmedExportExpiry{id, orgID, snapshotID, channelID}
+}
+
+type unconfirmedExportExpiry struct {
+	commandID, orgID, snapshotID, channelID string
+}
+
+func (c *commandStore) unconfirmedExportExpiries() []unconfirmedExportExpiry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	outstanding := make([]unconfirmedExportExpiry, 0, len(c.exportExpiries))
+	for _, expiry := range c.exportExpiries {
+		outstanding = append(outstanding, expiry)
+	}
+	return outstanding
+}
+
+func (c *commandStore) clearExportExpiry(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.exportExpiries[id]
+	delete(c.exportExpiries, id)
+	return ok
 }
 
 // releaseDelete frees only the active delete that belongs to id.

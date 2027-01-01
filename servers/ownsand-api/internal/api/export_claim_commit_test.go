@@ -50,7 +50,9 @@ type transactionCommitFault struct {
 	matches      func(string) bool
 	// statement, when set, fails the first matching statement itself instead
 	// of the COMMIT of its transaction.
-	statement   statementFault
+	statement statementFault
+	// dropBind can also fail a statement after the intercepted COMMIT.
+	dropBind    func(string) bool
 	triggered   atomic.Bool
 	intercepted chan struct{}
 	outcome     chan string
@@ -309,6 +311,9 @@ func (f *transactionCommitFault) serve(client net.Conn, upstream *pgconn.Config)
 			// pgx can execute a cached statement without another Parse.
 			_, rest, _ := strings.Cut(string(pkt[5:]), "\x00")
 			name, _, _ := strings.Cut(rest, "\x00")
+			if f.dropBind != nil && f.dropBind(statements[name]) {
+				return
+			}
 			switch query := statements[name]; {
 			case strings.HasPrefix(query, recoveryLockQuery):
 				if f.recoveryFires(recoveryFaultLockDrop) {

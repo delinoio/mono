@@ -421,6 +421,9 @@ const defaultURLGrantTimeout = time.Minute
 // it is distinct from the caller's own cancellation or deadline.
 var errURLGrantTimeout = errors.New("agent: no signed URL grant within a minute")
 
+// exportAttemptKey carries the command ID through the transfer to its URL requests.
+type exportAttemptKey struct{}
+
 // RequestURLs implements snapxfer.URLSource over the agent channel.
 func (a *Agent) RequestURLs(ctx context.Context, snapshotID string, op ownsandv1.SignedUrlOperation, parts []int32) ([]*ownsandv1.SignedPartUrl, error) {
 	if err := signedURLContextError(ctx); err != nil {
@@ -436,8 +439,9 @@ func (a *Agent) RequestURLs(ctx context.Context, snapshotID string, op ownsandv1
 		delete(a.urlWaiters, requestID)
 		a.mu.Unlock()
 	}()
+	attemptID, _ := ctx.Value(exportAttemptKey{}).(string)
 	if !a.send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_SignedUrlRequest{SignedUrlRequest: &ownsandv1.SignedUrlRequest{
-		RequestId: requestID, SnapshotId: snapshotID, Operation: op, PartNumbers: parts,
+		RequestId: requestID, SnapshotId: snapshotID, Operation: op, PartNumbers: parts, ExportAttemptId: attemptID,
 	}}}) {
 		// A full queue closes the channel and can end the caller's context.
 		if err := signedURLContextError(ctx); err != nil {

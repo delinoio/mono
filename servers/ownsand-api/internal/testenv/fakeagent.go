@@ -407,7 +407,7 @@ func (a *FakeAgent) OpenChannelWithoutStateReport() {
 	go a.readChannel(next)
 	a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: &ownsandv1.CapabilityReport{
 		HostOs: a.HostOS, Arch: a.Arch, AgentVersion: a.AgentVersion, Capabilities: a.Capabilities,
-		ResumeFenceSupported: a.ResumeFenceSupported, PauseFenceSupported: a.PauseFenceSupported, WarmClaimSupported: true,
+		ResumeFenceSupported: a.ResumeFenceSupported, PauseFenceSupported: a.PauseFenceSupported, WarmClaimSupported: true, ExportAttemptIdSupported: true,
 	}}})
 }
 
@@ -752,7 +752,7 @@ func (a *FakeAgent) SendCapabilityReport() {
 	a.mu.Unlock()
 	a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: &ownsandv1.CapabilityReport{
 		HostOs: a.HostOS, Arch: a.Arch, AgentVersion: a.AgentVersion, Capabilities: caps,
-		ResumeFenceSupported: a.ResumeFenceSupported, PauseFenceSupported: a.PauseFenceSupported, WarmClaimSupported: true,
+		ResumeFenceSupported: a.ResumeFenceSupported, PauseFenceSupported: a.PauseFenceSupported, WarmClaimSupported: true, ExportAttemptIdSupported: true,
 	}}})
 }
 
@@ -958,7 +958,7 @@ func (a *FakeAgent) defaultAnswerOn(ch agentStream, cmd *ownsandv1.AgentCommand)
 	case *ownsandv1.AgentCommand_ExportSnapshot:
 		reqID := cmd.GetCommandId()
 		a.sendOn(ch, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_SignedUrlRequest{SignedUrlRequest: &ownsandv1.SignedUrlRequest{
-			RequestId: reqID, SnapshotId: c.ExportSnapshot.GetSnapshotId(), Operation: ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_UPLOAD, PartNumbers: []int32{1, 2},
+			RequestId: reqID, SnapshotId: c.ExportSnapshot.GetSnapshotId(), Operation: ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_UPLOAD, PartNumbers: []int32{1, 2}, ExportAttemptId: cmd.GetCommandId(),
 		}}})
 		env, err := a.waitForEnvelope(0, "signed URL grant", func(env *ownsandv1.AgentEnvelope) bool {
 			grant := env.GetSignedUrlGrant()
