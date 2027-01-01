@@ -726,7 +726,7 @@ func TestHyperVCheckCanceledStartsNoEnumeration(t *testing.T) { //nolint:paralle
 	t.Cleanup(func() { hcsLoadFunc, enumerateSystemsFunc = origLoad, origEnum })
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	passed, detail := hyperVCheck(ctx, func() bool { return true })
+	passed, detail := hyperVCheck(ctx, func() bool { return true }, Owner)
 	if passed || enumerated != 0 || !strings.Contains(detail, "canceled") {
 		t.Fatalf("hyperVCheck = %t, %q after %d enumerations, want a canceled failure and none", passed, detail, enumerated)
 	}
@@ -743,7 +743,7 @@ func TestHyperVCheckPassesTheProbeContextToTheEnumeration(t *testing.T) { //noli
 		got = ctx.Value(key{})
 		return []systemProperties{}, nil
 	}
-	if passed, detail := hyperVCheck(ctx, func() bool { return true }); !passed || got != "probe" {
+	if passed, detail := hyperVCheck(ctx, func() bool { return true }, Owner); !passed || got != "probe" {
 		t.Fatalf("hyperVCheck = %t, %q, context value %v, want success with the probe context", passed, detail, got)
 	}
 }

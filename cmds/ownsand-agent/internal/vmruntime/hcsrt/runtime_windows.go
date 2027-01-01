@@ -109,6 +109,14 @@ func New(opts Options) (vmruntime.Runtime, error) {
 // Kind returns RuntimeKindHyperV.
 func (r *Runtime) Kind() config.RuntimeKind { return config.RuntimeKindHyperV }
 
+// owner returns the HCS owner of the compute systems of r.
+func (r *Runtime) owner() string {
+	if r.opts.Owner != "" {
+		return r.opts.Owner
+	}
+	return Owner
+}
+
 func fileExists(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && st.Mode().IsRegular()
@@ -118,7 +126,7 @@ func fileExists(p string) bool {
 // context that ended before the enumeration starts no native call, and one
 // that ends during the enumeration ends the wait within opWaitInterval; the
 // result then names the cancellation and the caller discards the sample.
-func hyperVCheck(ctx context.Context, isElevated func() bool) (bool, string) {
+func hyperVCheck(ctx context.Context, isElevated func() bool, owner string) (bool, string) {
 	if err := hcsLoadFunc(); err != nil {
 		return false, fmt.Sprintf("the Host Compute Service API (computecore.dll) is not available; enable Hyper-V: %v", err)
 	}
@@ -129,11 +137,11 @@ func hyperVCheck(ctx context.Context, isElevated func() bool) (bool, string) {
 		// Start no native enumeration for a probe that nobody waits for.
 		return false, fmt.Sprintf("the Host Compute Service check was canceled: %v", err)
 	}
-	systems, err := enumerateSystemsFunc(ctx, Owner)
+	systems, err := enumerateSystemsFunc(ctx, owner)
 	if err != nil {
 		return false, fmt.Sprintf("the Host Compute Service is not reachable: %v", err)
 	}
-	return true, fmt.Sprintf("the Host Compute Service is reachable (%d compute systems of %s)", len(systems), Owner)
+	return true, fmt.Sprintf("the Host Compute Service is reachable (%d compute systems of %s)", len(systems), owner)
 }
 
 // processElevated reports whether the agent process is elevated. Tests replace
@@ -146,7 +154,7 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	check := func(id string, passed bool, detail string) {
 		caps.Checks = append(caps.Checks, &ownsandv1.HypervisorCheck{CheckId: id, Passed: passed, Detail: detail})
 	}
-	hv, detail := hyperVCheck(ctx, processElevated)
+	hv, detail := hyperVCheck(ctx, processElevated, r.owner())
 	check(checkHyperV, hv, detail)
 	image := fileExists(r.opts.Kernel) && fileExists(r.opts.Rootfs)
 	if image {
@@ -622,6 +630,7 @@ func (r *Runtime) launchVM(ctx context.Context, v *vm, vs vmSpec, ops vmCreateOp
 		_ = cleanupErr()
 		return time.Time{}, time.Time{}, err
 	}
+	vs.Owner = r.owner()
 	vs.ConsolePipe = consolePipe(v.id)
 	r.mu.Lock()
 	if err := ctx.Err(); err != nil {
@@ -1119,9 +1128,53 @@ func (r *Runtime) stopOrphan(sandboxID string) error {
 	return r.stopOrphanByID(sandboxID, systemID(sandboxID))
 }
 
+// verifyOrphanOwner confirms that an untracked compute system with ID
+// computeID belongs to the runtime owner before the runtime opens it. HCS
+// opens a compute system by ID regardless of owner, so a scoped runtime (one
+// with an explicit Options.Owner that differs from Owner) must check the
+// owner first. A system of another owner and a failed or ambiguous owner
+// lookup leave the system and its files untouched and return an error. The
+// default owner keeps the production path without this extra query. exists
+// is false when the system is absent or stopped.
+func (r *Runtime) verifyOrphanOwner(sandboxID, computeID string) (exists bool, err error) {
+	if r.opts.Owner == "" || r.opts.Owner == Owner {
+		return true, nil
+	}
+	list, err := querySystemsFunc(map[string][]string{"Ids": {computeID}}, time.Time{})
+	if err != nil {
+		if isNotFoundOrStopped(err) {
+			return false, nil
+		}
+		r.logger.Warn("query compute system owner failed", "sandbox_id", sandboxID, "compute_system_id", computeID, "error", err)
+		return false, fmt.Errorf("hcsrt: check the owner of the compute system of sandbox %s: %w", sandboxID, err)
+	}
+	switch len(list) {
+	case 0:
+		return false, nil
+	case 1:
+		if !strings.EqualFold(list[0].ID, computeID) {
+			return false, fmt.Errorf("hcsrt: check the owner of the compute system of sandbox %s: query returned %q, not %q", sandboxID, list[0].ID, computeID)
+		}
+		if list[0].Owner != r.owner() {
+			r.logger.Warn("compute system belongs to another owner", "sandbox_id", sandboxID, "compute_system_id", computeID, "owner", list[0].Owner, "runtime_owner", r.owner())
+			return false, fmt.Errorf("hcsrt: the compute system of sandbox %s belongs to owner %q, not %q", sandboxID, list[0].Owner, r.owner())
+		}
+		return true, nil
+	default:
+		return false, fmt.Errorf("hcsrt: check the owner of the compute system of sandbox %s: query returned %d compute systems", sandboxID, len(list))
+	}
+}
+
 // stopOrphanByID is stopOrphan for a compute system with the given HCS ID.
 // sandboxID only labels the logs and errors.
 func (r *Runtime) stopOrphanByID(sandboxID, computeID string) error {
+	exists, err := r.verifyOrphanOwner(sandboxID, computeID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
 	sys, err := openSystemFunc(computeID)
 	if err != nil {
 		if isNotFoundOrStopped(err) {
@@ -1157,7 +1210,7 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 			delete(r.vms, sandboxID)
 		}
 		r.mu.Unlock()
-	} else if hcsLoad() == nil {
+	} else if hcsLoadFunc() == nil {
 		if err := r.stopOrphan(sandboxID); err != nil {
 			r.logger.Warn("delete keeps the VM directory because the compute system state is unknown", "sandbox_id", sandboxID, "error", err)
 			return err
@@ -1175,12 +1228,14 @@ var (
 	hcsLoadFunc            = hcsLoad
 	hcsLoadMemoryStateFunc = hcsLoadMemoryState
 	enumerateSystemsFunc   = enumerateSystems
+	querySystemsFunc       = querySystems
 )
 
 // Running lists the sandboxes with a running or paused VM, including
-// compute systems of an earlier agent process (owner ownsand-agent), so
-// that the agent stops them after a restart. When the HCS loads but the
-// enumeration of its compute systems fails, the inventory is incomplete:
+// compute systems of an earlier process with the runtime's HCS owner (by
+// default ownsand-agent), so that the agent stops its survivors after a
+// restart and an isolated runtime stops only its own. When the HCS loads but
+// the enumeration of its compute systems fails, the inventory is incomplete:
 // Running then returns the IDs of the tracked VMs together with an error
 // that wraps the cause, so that a caller never takes a partial list for the
 // complete one. A host without the HCS DLL runs no VM, so a load failure is
@@ -1203,7 +1258,7 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 	}
 	// The inventory stays complete or fails; it does not observe the caller
 	// context, which is outside the scope of the cancellable capability probe.
-	systems, err := enumerateSystemsFunc(context.Background(), Owner)
+	systems, err := enumerateSystemsFunc(context.Background(), r.owner())
 	if err != nil {
 		r.logger.Warn("list compute systems failed", "error", err)
 		return ids, fmt.Errorf("hcsrt: list compute systems: %w", err)
