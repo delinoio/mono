@@ -1816,6 +1816,49 @@ describe("settings", () => {
     },
   );
 
+  test("restores the saved retention days after an invalid draft and a switch to unlimited", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "UpdateOrganizationSettings") {
+          throw new ConnectError("save failed", Code.Unavailable);
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    const days = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Retention in days",
+    });
+    const retention = screen.getByRole("combobox", {
+      name: "Paused-session retention",
+    });
+    const save = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Save settings",
+    });
+    const error = "Enter a whole number of days from 1 to 365.";
+
+    await act(async () => days.focus());
+    await type(days, "1,2");
+    await act(async () => days.blur());
+    expect(days.value).toBe("1,2");
+    expect(await screen.findByText(error)).toBeTruthy();
+
+    await choose(retention, "Unlimited");
+    await choose(retention, "A number of days");
+    const restored = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Retention in days",
+    });
+    expect(restored.value).toBe("30");
+    expect(screen.queryByText(error)).toBeNull();
+    expect(save.disabled).toBe(true);
+    await click(save);
+    expect(
+      calls.filter((call) => call.method === "UpdateOrganizationSettings"),
+    ).toHaveLength(0);
+  });
+
   test("keeps a service-loaded fractional delay when saving another field", async () => {
     const base = createMockTransport();
     const service = createClient(OrganizationService, base);
