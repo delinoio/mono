@@ -22,6 +22,7 @@ import {
   type Workflow,
   type InterveneRequest,
   type SaveMemoryRequest,
+  type StartRunRequest,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
 import { afterEach, expect, rs, test } from "@rstest/core";
 import {
@@ -2011,6 +2012,67 @@ test("tells an event delivery apart from a manual start when the event has the m
     messages.eventOption.replace("{name}", messages.manual),
   ]);
 });
+
+test.each(["ko", "fr"])(
+  "keeps repeated internal spaces in the %s event option and start request",
+  async (lang) => {
+    const catalog = JSON.parse(
+      readFileSync(
+        new URL(`../i18n/messages/${lang}.json`, import.meta.url),
+        "utf8",
+      ),
+    ) as typeof messages;
+    const starts: StartRunRequest[] = [];
+    const workflows = [
+      {
+        workflowId: "east-one",
+        name: "Release east",
+        eventName: "release east",
+      },
+      {
+        workflowId: "east-double",
+        name: "Release east double",
+        eventName: "release  east",
+      },
+      { workflowId: "west", name: "Release west", eventName: "release west" },
+    ];
+    mount(
+      <Workflows organizationId="studio" />,
+      {
+        listWorkflows: () => ({ workflows }),
+        listRuns: () => ({ runs: [] }),
+        listRunnerProfiles: () => ({ profiles: [] }),
+        startRun: (request) => {
+          starts.push(request);
+          return {};
+        },
+      },
+      { lang, messages: catalog },
+    );
+    await screen.findByRole("heading", { name: "Release east" });
+    for (const workflow of workflows) {
+      fireEvent.click(screen.getByTitle(workflow.workflowId));
+      await screen.findByRole("heading", { name: workflow.name });
+      const select = screen.getByLabelText(
+        catalog.triggers,
+      ) as HTMLSelectElement;
+      fireEvent.change(select, { target: { value: "event" } });
+      const selected = select.options[select.selectedIndex];
+      expect(selected.textContent?.replaceAll("\u00a0", " ")).toBe(
+        catalog.eventOption.replace("{name}", workflow.eventName),
+      );
+      if (workflow.eventName.includes("  "))
+        expect(selected.textContent).toContain("\u00a0\u00a0");
+      fireEvent.click(screen.getByRole("button", { name: catalog.start }));
+      await waitFor(() =>
+        expect(starts.at(-1)?.eventName).toBe(workflow.eventName),
+      );
+    }
+    expect(starts.map((request) => request.eventName)).toEqual(
+      workflows.map((workflow) => workflow.eventName),
+    );
+  },
+);
 
 test("says that a runner profile is required until the draft has one", async () => {
   mount(<Workflows organizationId="studio" />, {

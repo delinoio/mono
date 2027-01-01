@@ -118,6 +118,14 @@ function runLabels(runIds: string[]): Map<string, string> {
   return labels;
 }
 
+// Native option text collapses consecutive spaces. Show repeated internal
+// spaces in the event identifier as non-breaking spaces so the selected and
+// listed option text keeps the stored spacing; the start request still sends
+// the stored event name unchanged.
+function displayedEventName(name: string) {
+  return name.replace(/ {2,}/g, (spaces) => "\u00a0".repeat(spaces.length));
+}
+
 function formatRunOption(
   item: { status: Status; createdAt?: Timestamp },
   label: string,
@@ -409,7 +417,9 @@ function Start({
               <option value="manual">{t("manual")}</option>
               {eventName && (
                 <option value="event">
-                  {t("eventOption", { name: eventName })}
+                  {t("eventOption", {
+                    name: displayedEventName(eventName),
+                  })}
                 </option>
               )}
             </select>

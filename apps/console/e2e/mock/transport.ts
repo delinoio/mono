@@ -22,6 +22,8 @@ import { MOCK_IDS as sandcrewIds } from "../../products/sandcrew/src/mock/mock-a
 import { WorkflowService } from "../../../../protos/delino/sandflow/v1/sandflow_pb.ts";
 import {
   CHAIN_KEY,
+  EVENT_SPACING_KEY,
+  eventSpacingFixture,
   fixtureFor,
   RUN_PICKER_KEY,
   runFixture,
@@ -153,12 +155,18 @@ function createBackend(baseUrl: string) {
       const picker = sessionStorage.getItem(RUN_PICKER_KEY)
         ? runPickerFixture()
         : null;
+      const spacing = sessionStorage.getItem(EVENT_SPACING_KEY)
+        ? eventSpacingFixture()
+        : null;
       const workflow = picker?.workflow ?? fixture?.workflow;
-      const runs = picker?.runs ?? (fixture ? [fixture.run] : []);
+      const workflows = spacing ?? (workflow ? [workflow] : []);
+      const runs = spacing
+        ? []
+        : (picker?.runs ?? (fixture ? [fixture.run] : []));
       return createRouterTransport((router) =>
         router.service(WorkflowService, {
           listWorkflows: () => ({
-            workflows: workflow ? [workflow] : [],
+            workflows,
           }),
           listRunnerProfiles: () => ({ profiles: [] }),
           listRuns: () => ({ runs }),
