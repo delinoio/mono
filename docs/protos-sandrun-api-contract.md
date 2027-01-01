@@ -123,6 +123,8 @@ When `CreateRunnerProfile` or `UpdateRunnerProfile` claims a former GitHub label
 
 Use `base_image` or `ownsand_template_id` to replace the source. If the mask names either member, the request profile must select a member named in the mask. A mask that includes the oneof name `source` returns `invalid_argument`. The server replaces the source once regardless of path order. If the request omits the source or selects a member outside the mask when either member path is present, the RPC returns `invalid_argument` and leaves the stored profile and its audit history unchanged.
 
+Set `UpdateRunnerProfileRequest.require_base_image` when a change to `guest_os` also changes the matching base image. If the stored source is not a base image, the RPC returns `failed_precondition` without changing the profile or audit history. Leave this flag false for an explicit switch from a template to a base image.
+
 Create and update return `invalid_argument` for a runner profile whose resulting `guest_os` is `WINDOWS`, for a `base_image` and for an `ownsand_template_id` source. OwnSand Windows guests require `NONE` networking, and SandRun requires `OUTBOUND` ([Runner profiles](servers-sandrun-api-foundation.md#runner-profiles)).
 
 Use `resources` to replace all resource values. Use `resources.vcpu_count`, `resources.memory_mib` or `resources.disk_gib` to change individual values. The server keeps the current value of each omitted resource and validates the resulting profile.
