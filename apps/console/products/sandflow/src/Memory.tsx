@@ -22,7 +22,7 @@ import {
   type Memory,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
 import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.ts";
 import {
   DateTime,
@@ -137,6 +137,8 @@ export function MemoryPanel({
   // previous document cannot replace text that the server saved.
   const [unreturnedRevision, setUnreturnedRevision] = useState<number>();
   const revisionUnavailable = unreturnedRevision !== undefined;
+  const errorArea = useRef<HTMLDivElement>(null);
+  const revealedSaveError = useRef<Error>(null);
   const latest = current.data?.pages[0]?.memories[0];
   const history =
     revisions.data?.pages
@@ -228,6 +230,21 @@ export function MemoryPanel({
       if (save.isError) save.reset();
     }
   }, [draft, latestMarkdown, save]);
+  // Save disables while its request is pending, so the browser drops focus to
+  // the body. On rejection, focus the error and scroll only as far as needed,
+  // so a scrolled editor cannot hide the failure above the viewport.
+  useEffect(() => {
+    if (
+      !visible ||
+      !save.error ||
+      revealedSaveError.current === save.error ||
+      !errorArea.current
+    )
+      return;
+    revealedSaveError.current = save.error;
+    errorArea.current.focus({ preventScroll: true });
+    errorArea.current.scrollIntoView({ block: "nearest" });
+  }, [visible, save.error]);
   function submit(markdown: string, baseRevision = revision) {
     if (!save.isPending)
       save.mutate({ workflowId, revision: baseRevision, markdown });
@@ -259,38 +276,48 @@ export function MemoryPanel({
   // A failed first read leaves the editor unavailable. Keep its error and
   // retry action in the panel, including while a search shows its own result.
   const readFailed = current.isError && !current.data;
+  const notice = save.error ?? current.error;
+  const unrefreshedNotice = readFailed || revisionUnavailable || unrefreshed;
   return (
     <div className="stack">
       <small>
         {mode === Mode.TYPESCRIPT ? t("typescriptMemoryHint") : t("memoryHint")}
       </small>
-      {readFailed || revisionUnavailable || unrefreshed ? (
-        <div className="row">
-          {readFailed ? (
-            <Problem error={current.error} />
-          ) : (
-            <p role="alert">
-              {t(
-                revisionUnavailable
-                  ? "savedRevisionUnavailable"
-                  : savedNotRefreshed
-                    ? "savedNotRefreshed"
-                    : "conflictNotRefreshed",
+      {(unrefreshedNotice || notice) && (
+        <div
+          ref={errorArea}
+          className={unrefreshedNotice ? "row" : undefined}
+          tabIndex={save.error ? -1 : undefined}
+        >
+          {unrefreshedNotice ? (
+            <>
+              {readFailed ? (
+                <Problem error={current.error} />
+              ) : (
+                <p role="alert">
+                  {t(
+                    revisionUnavailable
+                      ? "savedRevisionUnavailable"
+                      : savedNotRefreshed
+                        ? "savedNotRefreshed"
+                        : "conflictNotRefreshed",
+                  )}
+                </p>
               )}
-            </p>
+              <Button
+                variant={ButtonVariant.Secondary}
+                disabled={
+                  current.isFetching || (searchActive && matches.isFetching)
+                }
+                onClick={refreshRevisions}
+              >
+                {t("retry")}
+              </Button>
+            </>
+          ) : (
+            <Problem error={notice} />
           )}
-          <Button
-            variant={ButtonVariant.Secondary}
-            disabled={
-              current.isFetching || (searchActive && matches.isFetching)
-            }
-            onClick={refreshRevisions}
-          >
-            {t("retry")}
-          </Button>
         </div>
-      ) : (
-        <Problem error={save.error ?? current.error} />
       )}
       {current.data && (
         <>
