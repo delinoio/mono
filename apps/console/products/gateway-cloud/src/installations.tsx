@@ -808,6 +808,7 @@ function Details({ installation }: { installation: Installation }) {
     isPending,
     isRefetching,
     isFetchingNextPage,
+    isFetchNextPageError,
     fetchNextPage,
   } = useInfiniteQuery(
     CloudService.method.getInstallation,
@@ -864,7 +865,7 @@ function Details({ installation }: { installation: Installation }) {
   ];
   return (
     <div className="section-stack">
-      {error && (
+      {error && !isFetchNextPageError && (
         <p className="notice" role="alert">
           {errorMessage(error, t)}
         </p>
@@ -921,15 +922,22 @@ function Details({ installation }: { installation: Installation }) {
             </div>
           )}
           {hasNextPage && (
-            <button
-              type="button"
-              disabled={isFetchingNextPage}
-              onClick={() => void fetchNextPage()}
-            >
-              {isFetchingNextPage
-                ? t("usage.loading")
-                : t("cloud.loadOlderUsage")}
-            </button>
+            <div className="installation-usage-pagination">
+              {isFetchNextPageError && !isFetchingNextPage && (
+                <p className="notice" role="alert">
+                  {errorMessage(error, t)}
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={isFetchingNextPage}
+                onClick={() => void fetchNextPage()}
+              >
+                {isFetchingNextPage
+                  ? t("usage.loading")
+                  : t("cloud.loadOlderUsage")}
+              </button>
+            </div>
           )}
           {latest.configurationJson !== "" && (
             <details className="raw-details">
