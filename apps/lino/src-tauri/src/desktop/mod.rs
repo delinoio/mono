@@ -186,8 +186,15 @@ pub fn run() {
         }
         return;
     }
-    tauri::Builder::default()
-        .runtime(tauri_runtime_wry::Wry::default())
+    let builder = tauri::Builder::default().runtime(tauri_runtime_wry::Wry::default());
+    // A second launch must exit before the remaining plugins initialize and
+    // instead show the running window. Register this plugin first for that
+    // reason.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        reopen(app);
+    }));
+    builder
         .plugin(
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
