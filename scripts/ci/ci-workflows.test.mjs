@@ -1431,10 +1431,16 @@ test("CI workflow runs every workspace package in the workspace jobs", () => {
   const jobs = validationJobs();
   // Two tasks at a time: the test suites run several times slower when they
   // all share the runner.
+  const packages = jobs.get("workspace-packages");
   assert.match(
-    jobs.get("workspace-packages"),
+    packages,
     /^\s+run: pnpm exec turbo run build lint typecheck test --continue --concurrency=2 '--filter=!\.\/servers\/\*'$/m,
   );
+  // The oss-servers/gateway packaging and dev tests run Go, so this job
+  // restores the go-test module cache and never saves it.
+  assert.match(packages, /^\s+go env GOCACHE GOMODCACHE$/m);
+  assert.match(packages, /actions\/cache\/restore@[0-9a-f]{40} # v/);
+  assert.doesNotMatch(packages, /actions\/cache\/save@/);
   // The accounts-api launcher tests build the real server within a time limit,
   // so the build step must fill the Go build cache before the launcher tests.
   assert.match(
