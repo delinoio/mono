@@ -446,6 +446,15 @@ function RowInspector({
     focusedControl.current = null;
     const dialog = rootNode.closest("dialog");
     if (!dialog?.open) return;
+    const active = document.activeElement;
+    // Focus may have moved to a surviving control outside the inspector, such
+    // as the dialog close button, before the tracked control disappeared.
+    if (
+      active instanceof HTMLElement &&
+      active !== dialog &&
+      dialog.contains(active)
+    )
+      return;
     // The focused control disappeared after a deadline or refresh. Keep focus
     // inside the open dialog instead of letting it fall to the document body.
     const target =

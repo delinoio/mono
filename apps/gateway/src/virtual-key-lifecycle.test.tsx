@@ -309,6 +309,25 @@ test("focus stays in the open key inspector when the focused version action disa
   );
 });
 
+test("focus stays on the dialog close button when an unfocused version action disappears", () => {
+  useDeadlineTimers();
+  renderInspector(
+    key("Grace", {
+      ExpiresAt: new Date(now + 60_000).toISOString(),
+      Versions: [{ ID: "v1", RevokedAt: new Date(now + 2650).toISOString() }],
+    }),
+  );
+  const revoke = screen.getByRole("button", { name: "Revoke version" });
+  revoke.focus();
+  const close = screen.getByRole("button", { name: "Close" });
+  close.focus();
+  expect(document.activeElement).toBe(close);
+
+  act(() => rs.advanceTimersByTime(2650));
+  expect(screen.queryByRole("button", { name: "Revoke version" })).toBeNull();
+  expect(document.activeElement).toBe(close);
+});
+
 test("a named ephemeral row shows its key ID with the parent name", () => {
   renderKeys([
     key("parent-id", { Name: "Parent" }),
