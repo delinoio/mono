@@ -144,7 +144,7 @@ O Delino CLI usa uma chave de API para cada serviço:
 
 - **OwnSand:** No [console do OwnSand](https://console.delino.io/products/ownsand), abra **Chaves de API**. Crie uma [chave pessoal ou da organização](/pt-BR/guide/ownsand/organizations#api-keys) e defina-a como valor da variável `OWNSAND_API_KEY`.
 - **SandRun:** Crie uma chave pessoal em **Chaves de API** no [console do SandRun](https://console.delino.io/products/sandrun) e defina-a como valor da variável `SANDRUN_API_KEY`. Essa chave funciona apenas para sessões de desenvolvimento do SandRun e operações MCP do SandRun.
-- **SandCrew e SandFlow:** Defina `SANDCREW_API_KEY` para `delino sandcrew` e `SANDFLOW_API_KEY` para `delino sandflow` usando as chaves de API de cada serviço no Delino Console.
+- **SandCrew e SandFlow:** O Delino Console não tem uma página **Chaves de API** para esses serviços. Crie chaves pessoais pela CLI após entrar como usuário Logto com `delino login` (requer `DELINO_LOGTO_ENDPOINT` e `DELINO_LOGTO_APP_ID` de um tenant e aplicativo Logto registrados; chaves de API existentes não podem gerenciar chaves). Selecione uma organização com `--org`, `SANDCREW_ORG` ou `SANDFLOW_ORG`, execute `delino sandcrew api-key create --name <name>` ou `delino sandflow api-key create --name <name>`, e defina o segredo retornado como `SANDCREW_API_KEY` ou `SANDFLOW_API_KEY`. Use `api-key list` e `api-key revoke <api-key-id>` no mesmo grupo de comandos para gerenciar chaves. Sem um aplicativo CLI Logto registrado, use o SandCrew e o SandFlow no [Delino Console](https://console.delino.io).
 
 No Bash, este comando lê a chave sem exibi-la:
 
@@ -188,7 +188,7 @@ Para atualizar o Delino Gateway, leia primeiro o [guia do Delino Gateway](/pt-BR
    | macOS   | `~/Library/Application Support/delino` |
    | Windows | `%AppData%\delino`                     |
 
-3. No console, abra **Chaves de API** e revogue a chave que a ferramenta usava.
+3. Revogue a chave que a ferramenta usava. Para OwnSand e SandRun, abra **Chaves de API** no console. Para SandCrew e SandFlow, execute `delino sandcrew api-key revoke <api-key-id>` ou `delino sandflow api-key revoke <api-key-id>` com sessão iniciada como usuário Logto antes de excluir o arquivo executável.
 
 Antes de remover o agente de dispositivo, remova o dispositivo no console do OwnSand. Consulte o [guia do OwnSand](/pt-BR/guide/ownsand) para saber mais sobre dispositivos.
 

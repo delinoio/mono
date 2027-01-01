@@ -144,7 +144,7 @@ Delino CLI 为每项服务分别使用一个 API 密钥：
 
 - **OwnSand：**在 [OwnSand 控制台](https://console.delino.io/products/ownsand)中，打开 **API 密钥**。创建[个人或组织密钥](/zh-Hans/guide/ownsand/organizations#api-keys)，并将其设为 `OWNSAND_API_KEY` 环境变量的值。
 - **SandRun：**在 [SandRun 控制台](https://console.delino.io/products/sandrun)的 **API 密钥**页面中创建个人密钥，并将其设为 `SANDRUN_API_KEY` 环境变量的值。此密钥仅适用于 SandRun 开发会话和 SandRun MCP 操作。
-- **SandCrew 和 SandFlow：**使用 Delino Console 中各服务的 API 密钥，为 `delino sandcrew` 设置 `SANDCREW_API_KEY`，为 `delino sandflow` 设置 `SANDFLOW_API_KEY`。
+- **SandCrew 和 SandFlow：**Delino Console 不为这两项服务提供 **API 密钥**页面。请先为已注册的 Logto 租户和应用配置 `DELINO_LOGTO_ENDPOINT` 和 `DELINO_LOGTO_APP_ID`，通过 `delino login` 以 Logto 用户身份登录，再通过 CLI 创建个人密钥（现有 API 密钥无法管理密钥）。使用 `--org`、`SANDCREW_ORG` 或 `SANDFLOW_ORG` 选择组织，运行 `delino sandcrew api-key create --name <name>` 或 `delino sandflow api-key create --name <name>`，并将返回的密钥设为 `SANDCREW_API_KEY` 或 `SANDFLOW_API_KEY`。使用同一命令组中的 `api-key list` 和 `api-key revoke <api-key-id>` 管理密钥。如果没有已注册的 Logto CLI 应用，请在 [Delino Console](https://console.delino.io) 中使用 SandCrew 和 SandFlow。
 
 在 Bash 中，以下命令可在不显示密钥的情况下读取密钥：
 
@@ -188,7 +188,7 @@ sudo systemctl restart ownsand-agent
    | macOS   | `~/Library/Application Support/delino` |
    | Windows | `%AppData%\delino`                     |
 
-3. 在控制台中，打开 **API 密钥**，撤销该工具使用的密钥。
+3. 撤销该工具使用的密钥。对于 OwnSand 和 SandRun，请在控制台中打开 **API 密钥**。对于 SandCrew 和 SandFlow，请在删除可执行文件之前，以 Logto 用户身份登录并运行 `delino sandcrew api-key revoke <api-key-id>` 或 `delino sandflow api-key revoke <api-key-id>`。
 
 卸载设备代理程序之前，请先在 OwnSand 控制台中移除该设备。有关设备的更多信息，请参阅 [OwnSand 指南](/zh-Hans/guide/ownsand)。
 

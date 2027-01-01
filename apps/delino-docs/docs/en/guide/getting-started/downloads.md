@@ -144,7 +144,7 @@ The Delino CLI uses an API key for each service:
 
 - **OwnSand:** In the [OwnSand console](https://console.delino.io/products/ownsand), open **API keys**. Create a [personal or organization key](/guide/ownsand/organizations#api-keys) and set it as `OWNSAND_API_KEY`.
 - **SandRun:** Create a personal key in **API keys** in the [SandRun console](https://console.delino.io/products/sandrun), and set it as `SANDRUN_API_KEY`. This key works only for SandRun dev sessions and SandRun MCP operations.
-- **SandCrew and SandFlow:** Set `SANDCREW_API_KEY` for `delino sandcrew` and `SANDFLOW_API_KEY` for `delino sandflow` using API keys from each service in Delino Console.
+- **SandCrew and SandFlow:** Delino Console does not have an **API keys** page for these services. Create personal keys from the CLI after signing in as a Logto user with `delino login` (requires `DELINO_LOGTO_ENDPOINT` and `DELINO_LOGTO_APP_ID` for a registered Logto tenant and application; existing API keys cannot manage keys). Select an organization with `--org`, `SANDCREW_ORG` or `SANDFLOW_ORG`, run `delino sandcrew api-key create --name <name>` or `delino sandflow api-key create --name <name>`, and set the returned secret as `SANDCREW_API_KEY` or `SANDFLOW_API_KEY`. Use `api-key list` and `api-key revoke <api-key-id>` in the same command group to manage keys. Without a registered Logto CLI application, use SandCrew and SandFlow in [Delino Console](https://console.delino.io).
 
 In Bash, this command reads the key without showing it:
 
@@ -188,7 +188,7 @@ To update Delino Gateway, read the [Delino Gateway guide](/guide/gateway) first.
    | macOS   | `~/Library/Application Support/delino` |
    | Windows | `%AppData%\delino`                     |
 
-3. In the console, open **API keys** and revoke the key that the tool used.
+3. Revoke the key that the tool used. For OwnSand and SandRun, open **API keys** in the console. For SandCrew and SandFlow, run `delino sandcrew api-key revoke <api-key-id>` or `delino sandflow api-key revoke <api-key-id>` while signed in as a Logto user before deleting the executable.
 
 Before you remove the device agent, remove the device in the OwnSand console. See the [OwnSand guide](/guide/ownsand) for more about devices.
 

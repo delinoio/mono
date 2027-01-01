@@ -144,7 +144,7 @@ Delino CLI はサービスごとに API キーを使用します。
 
 - **OwnSand：** [OwnSand コンソール](https://console.delino.io/products/ownsand)で **API キー**を開きます。[個人用または組織用のキー](/ja/guide/ownsand/organizations#api-keys)を作成し、`OWNSAND_API_KEY` に設定してください。
 - **SandRun：** [SandRun コンソール](https://console.delino.io/products/sandrun)の **API キー**で個人用のキーを作成し、`SANDRUN_API_KEY` に設定してください。このキーは SandRun の開発セッションと SandRun MCP 操作でのみ使用できます。
-- **SandCrew および SandFlow：** Delino Console の各サービスで作成した API キーを使用して、`delino sandcrew` 用に `SANDCREW_API_KEY`、`delino sandflow` 用に `SANDFLOW_API_KEY` を設定してください。
+- **SandCrew および SandFlow：** Delino Console にはこれらのサービス用の **API キー**ページがありません。登録済みの Logto テナントとアプリケーション用に `DELINO_LOGTO_ENDPOINT` と `DELINO_LOGTO_APP_ID` を設定し、`delino login` で Logto ユーザーとしてログインしてから CLI で個人用キーを作成してください（既存の API キーではキーを管理できません）。`--org`、`SANDCREW_ORG`、または `SANDFLOW_ORG` で組織を選択し、`delino sandcrew api-key create --name <name>` または `delino sandflow api-key create --name <name>` を実行して、返されたシークレットを `SANDCREW_API_KEY` または `SANDFLOW_API_KEY` に設定します。キーの管理には、同じコマンドグループの `api-key list` と `api-key revoke <api-key-id>` を使用してください。登録済みの Logto CLI アプリケーションがない場合は、[Delino Console](https://console.delino.io) で SandCrew と SandFlow を使用してください。
 
 Bash では、次のコマンドでキーを画面に表示せずに入力できます。
 
@@ -188,7 +188,7 @@ Delino Gateway を更新する場合は、先に [Delino Gateway ガイド](/ja/
    | macOS    | `~/Library/Application Support/delino` |
    | Windows  | `%AppData%\delino`                     |
 
-3. コンソールで **API キー**を開き、ツールが使用していたキーを失効させます。
+3. ツールが使用していたキーを失効させます。OwnSand と SandRun の場合は、コンソールで **API キー**を開きます。SandCrew と SandFlow の場合は、実行ファイルを削除する前に、Logto ユーザーとしてログインした状態で `delino sandcrew api-key revoke <api-key-id>` または `delino sandflow api-key revoke <api-key-id>` を実行してください。
 
 デバイスエージェントを削除する前に、OwnSand コンソールでデバイスを削除してください。デバイスについて詳しくは、[OwnSand ガイド](/ja/guide/ownsand)をご覧ください。
 
