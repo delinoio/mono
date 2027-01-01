@@ -768,6 +768,43 @@ describe("pending subscription polling", () => {
     expect(screen.queryByText("Waiting for payment")).toBeNull();
   });
 
+  test("a pending checkout tells a viewer to ask an owner or admin who can continue it", async () => {
+    for (const [userId, message, hasAction] of [
+      [
+        OWNER,
+        "Waiting for Paddle to confirm the first payment. This page updates when the payment is confirmed. If you closed the checkout before paying, continue the checkout.",
+        true,
+      ],
+      [
+        VIEWER,
+        "Waiting for Paddle to confirm the first payment. This page updates when the payment is confirmed. If you closed the checkout before paying, ask an owner or admin of the billing account to continue the checkout.",
+        false,
+      ],
+    ] as const) {
+      const api = await renderPending(SubscriptionStatus.PENDING, { userId });
+      const card = screen.getByRole("region", { name: "Subscription" });
+      expect(
+        within(card).getByText(
+          "$10.00 per month. Each payment adds up to 10,000 credits, based on the amount paid after discounts and before tax. Services need an active subscription.",
+        ),
+      ).toBeTruthy();
+      expect(within(card).getByText("Waiting for payment")).toBeTruthy();
+      expect(within(card).getByRole("status").textContent).toBe(message);
+      expect(
+        within(card).queryByRole("button", { name: "Continue checkout" }) !==
+          null,
+      ).toBe(hasAction);
+
+      api.calls.length = 0;
+      await advance(POLL_MS);
+      expect(calls(api, "GetSubscription")).toHaveLength(1);
+      expect(within(card).getByRole("status").textContent).toBe(message);
+      expect(calls(api, "StartSubscription")).toEqual([]);
+      cleanup();
+      rs.useRealTimers();
+    }
+  });
+
   test("no timer is scheduled for a subscription that is not PENDING", async () => {
     for (const status of [
       SubscriptionStatus.ACTIVE,

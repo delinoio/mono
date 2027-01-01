@@ -9,7 +9,7 @@ import {
   AccountService,
   type GetProfileResponse,
 } from "@delino/accounts-protos/v1/account_pb";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutationState, useQueryClient } from "@tanstack/react-query";
 import { Avatar, AvatarSize } from "delino-ui/avatar";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
@@ -39,6 +39,7 @@ import { AccountSection, RouteId, routePath } from "../../router.tsx";
 const MAX_AVATAR_DATA_URI_BYTES = 512 * 1024;
 const ALLOWED_AVATAR_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 const USERNAME_PATTERN = /^[a-z0-9](?:[a-z0-9_-]{1,30}[a-z0-9])$/;
+const updateProfileMutationKey = ["accounts", "updateProfile"] as const;
 
 enum PhotoError {
   InvalidType,
@@ -88,6 +89,7 @@ export function ProfileSection() {
   const query = useQuery(AccountService.method.getProfile, {});
   const transport = useTransport();
   const update = useMutation(AccountService.method.updateProfile, {
+    mutationKey: updateProfileMutationKey,
     // The response holds the confirmed profile. Store it before the page drops
     // the draft, so a failed confirmation read cannot bring back the values
     // from before the save.
@@ -123,6 +125,23 @@ export function ProfileSection() {
   const [readingPhoto, setReadingPhoto] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pendingPhotoRead = useRef<Promise<string> | undefined>(undefined);
+  // The update outlives this section when the user changes sections, so its
+  // pending state is held outside component state.
+  const pendingProfileSaves = useMutationState({
+    filters: {
+      mutationKey: updateProfileMutationKey,
+      exact: true,
+      status: "pending",
+    },
+    select: (mutation) => mutation.state.status,
+  });
+  const savePending =
+    saving ||
+    pendingProfileSaves.length > 0 ||
+    queryClient.isMutating({
+      mutationKey: updateProfileMutationKey,
+      exact: true,
+    }) > 0;
 
   const displayName = draft.displayName ?? profile?.displayName ?? "";
   const username = draft.username ?? profile?.username ?? "";
@@ -199,7 +218,7 @@ export function ProfileSection() {
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
     // A submit can arrive before React renders the disabled button or the new preview.
-    if (saving || readingPhoto || pendingPhotoRead.current !== undefined)
+    if (savePending || readingPhoto || pendingPhotoRead.current !== undefined)
       return;
     setSubmitError(undefined);
     const checkedName = checkAccountName(displayName, i18n);
@@ -348,10 +367,20 @@ export function ProfileSection() {
                         value={userId}
                         label={t("account.profile.copyAccountId")}
                         aria-label={t("account.profile.copyAccountId")}
-                        copiedMessage={t("account.profile.accountIdCopied")}
-                        copyFailedMessage={t(
-                          "account.profile.accountIdCopyFailed",
-                        )}
+                        onCopied={() => {
+                          toast.success(
+                            currentI18n.current.t(
+                              "account.profile.accountIdCopied",
+                            ),
+                          );
+                        }}
+                        onCopyError={() => {
+                          toast.error(
+                            currentI18n.current.t(
+                              "account.profile.accountIdCopyFailed",
+                            ),
+                          );
+                        }}
                       />
                     ) : null}
                   </span>
@@ -368,7 +397,7 @@ export function ProfileSection() {
               ) : null}
 
               <div className="actions">
-                <Button type="submit" disabled={saving || readingPhoto}>
+                <Button type="submit" disabled={savePending || readingPhoto}>
                   {t("account.profile.save")}
                 </Button>
               </div>

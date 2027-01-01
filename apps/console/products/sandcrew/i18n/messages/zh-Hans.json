@@ -215,6 +215,8 @@
   "newSession.description": "智能体会在沙箱中的空白工作区启动。告诉它要做什么，例如要克隆哪个仓库。",
   "newSession.error.message": "请输入第一条消息。",
   "newSession.error.label": "最多可输入 {limit} 个字符，且不能包含控制字符。",
+  "newSession.error.choice": "无法发送选项“{choice}”，因为其 ID 最多只能包含 {limit} 个字符，且不能包含控制字符。请选择智能体默认值或其他选项。",
+  "newSession.error.optionSetting": "无法发送此设置，因为其 ID 不能为空，最多只能包含 {limit} 个字符，且不能包含控制字符。请选择智能体默认值。",
   "newSession.firstMessage": "首条消息",
   "newSession.firstMessageHelp": "会话的第一条提示词。",
   "newSession.agent": "智能体",

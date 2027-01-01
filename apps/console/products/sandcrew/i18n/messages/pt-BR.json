@@ -215,6 +215,8 @@
   "newSession.description": "O agente começa em um espaço de trabalho vazio dentro de um sandbox. Diga o que ele deve fazer, como qual repositório clonar.",
   "newSession.error.message": "Digite a primeira mensagem.",
   "newSession.error.label": "Digite no máximo {limit} caracteres e não inclua caracteres de controle.",
+  "newSession.error.choice": "A opção “{choice}” não pode ser enviada porque seu ID deve ter no máximo {limit} caracteres e não pode conter caracteres de controle. Selecione o padrão do agente ou outra opção.",
+  "newSession.error.optionSetting": "Esta configuração não pode ser enviada porque seu ID não pode estar vazio, deve ter no máximo {limit} caracteres e não pode conter caracteres de controle. Selecione o padrão do agente.",
   "newSession.firstMessage": "Primeira mensagem",
   "newSession.firstMessageHelp": "O prompt inicial da sessão.",
   "newSession.agent": "Agente",

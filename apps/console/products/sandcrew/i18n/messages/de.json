@@ -215,6 +215,8 @@
   "newSession.description": "Der Agent startet in einem leeren Arbeitsbereich in einer Sandbox. Sagen Sie ihm, was er tun soll, zum Beispiel welches Repository er klonen soll.",
   "newSession.error.message": "Geben Sie die erste Nachricht ein.",
   "newSession.error.label": "Geben Sie höchstens {limit} Zeichen ein und verwenden Sie keine Steuerzeichen.",
+  "newSession.error.choice": "Die Auswahl „{choice}“ kann nicht gesendet werden, weil ihre ID höchstens {limit} Zeichen haben und keine Steuerzeichen enthalten darf. Wählen Sie den Standard des Agenten oder eine andere Auswahl.",
+  "newSession.error.optionSetting": "Diese Einstellung kann nicht gesendet werden, weil ihre ID nicht leer sein darf, höchstens {limit} Zeichen haben und keine Steuerzeichen enthalten darf. Wählen Sie den Standard des Agenten.",
   "newSession.firstMessage": "Erste Nachricht",
   "newSession.firstMessageHelp": "Der erste Prompt der Sitzung.",
   "newSession.agent": "Agent",

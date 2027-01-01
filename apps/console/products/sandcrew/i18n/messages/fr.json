@@ -215,6 +215,8 @@
   "newSession.description": "L’agent démarre dans un espace de travail vide, dans un bac à sable. Indiquez-lui quoi faire, par exemple quel dépôt cloner.",
   "newSession.error.message": "Saisissez le premier message.",
   "newSession.error.label": "Saisissez au maximum {limit} caractères et n’incluez aucun caractère de contrôle.",
+  "newSession.error.choice": "Le choix « {choice} » ne peut pas être envoyé : son ID doit avoir au maximum {limit} caractères et ne doit contenir aucun caractère de contrôle. Sélectionnez la valeur par défaut de l’agent ou un autre choix.",
+  "newSession.error.optionSetting": "Ce paramètre ne peut pas être envoyé : son ID ne doit pas être vide, doit avoir au maximum {limit} caractères et ne doit contenir aucun caractère de contrôle. Sélectionnez la valeur par défaut de l’agent.",
   "newSession.firstMessage": "Premier message",
   "newSession.firstMessageHelp": "La première consigne de la session.",
   "newSession.agent": "Agent",

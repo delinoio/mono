@@ -48,6 +48,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useAnswerRetryStore } from "../answer-retry.tsx";
+import { validChoiceId } from "../agent-choice-id.ts";
 import { agentChoiceLabels } from "../agent-choice-labels.ts";
 import { invalidateServices, uuidV7 } from "../api.ts";
 import { ChatItemView } from "../components/chat-items.tsx";
@@ -1286,28 +1287,11 @@ function configOptionLabel(
 }
 
 /**
- * The limits that `SetSessionMode` and `SetSessionConfigOption` apply to the
- * IDs they accept: a nonempty ID of at most 200 characters without control
- * characters, as `sessions.ValidText` and the empty checks of
- * servers/sandcrew-api/internal/api/session.go require. The picker offers
- * only choices that the API accepts, because it rejects every other ID with
- * `invalid_argument`.
- */
-const MAX_CHOICE_ID_CHARACTERS = 200;
-
-function validChoiceId(id: string): boolean {
-  return (
-    id !== "" &&
-    !/\p{Cc}/u.test(id) &&
-    (id.length <= MAX_CHOICE_ID_CHARACTERS ||
-      Array.from(id).length <= MAX_CHOICE_ID_CHARACTERS)
-  );
-}
-
-/**
  * The configuration options and choices that SetSessionConfigOption accepts.
- * An option whose ID the API rejects is not offered. An option without an
- * accepted choice stays so the dialog shows it as unavailable.
+ * The picker offers only choices that the API accepts, because it rejects
+ * every other ID with `invalid_argument`. An option whose ID the API rejects
+ * is not offered. An option without an accepted choice stays so the dialog
+ * shows it as unavailable.
  */
 function acceptedConfigOptions(
   options: readonly ConfigOption[],

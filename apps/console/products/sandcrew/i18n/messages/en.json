@@ -218,6 +218,8 @@
   "newSession.description": "The agent starts in an empty workspace inside a sandbox. Tell it what to do, for example which repository to clone.",
   "newSession.error.message": "Enter the first message.",
   "newSession.error.label": "Enter at most {limit} characters and no control characters.",
+  "newSession.error.choice": "The choice \"{choice}\" cannot be sent because its ID must have at most {limit} characters and no control characters. Choose the agent default or another choice.",
+  "newSession.error.optionSetting": "This setting cannot be sent because its ID must be nonempty, have at most {limit} characters, and contain no control characters. Choose the agent default.",
   "newSession.firstMessage": "First message",
   "newSession.firstMessageHelp": "The session's first prompt.",
   "newSession.agent": "Agent",

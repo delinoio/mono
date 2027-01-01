@@ -496,6 +496,51 @@ describe("account management pages", () => {
       });
       expect(await screen.findByText("Account ID copied.")).toBeTruthy();
     });
+
+    test("shows the success toast in the language selected when the write settles", async () => {
+      const api = createFakeApi();
+      api.userId = "user-synthetic-account";
+      let finish: () => void = () => {};
+      const writeText = rs.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      stubClipboard({ writeText });
+      await renderAppWithI18n("/account", { api });
+      await screen.findByLabelText("Display name");
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Copy account ID" }),
+        );
+      });
+      expect(writeText).toHaveBeenCalledWith("user-synthetic-account");
+
+      fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+      fireEvent.click(await screen.findByRole("option", { name: "Deutsch" }));
+      await waitFor(() => expect(document.documentElement.lang).toBe("de"));
+      expect(screen.queryByText("Konto-ID kopiert.")).toBeNull();
+
+      const previousTitles = new Set(
+        document.querySelectorAll('[data-slot="toast-title"]'),
+      );
+      await act(async () => {
+        finish();
+      });
+      await waitFor(() =>
+        expect(
+          Array.from(
+            document.querySelectorAll('[data-slot="toast-title"]'),
+          ).some((title) => !previousTitles.has(title)),
+        ).toBe(true),
+      );
+      expect(
+        Array.from(document.querySelectorAll('[data-slot="toast-title"]'))
+          .filter((title) => !previousTitles.has(title))
+          .map((title) => title.textContent),
+      ).toEqual(["Konto-ID kopiert."]);
+    });
   });
 
   test("Profile: the Upload photo button opens the picker and the file input is not a tab stop", async () => {
@@ -557,6 +602,68 @@ describe("account management pages", () => {
     await waitFor(() => {
       expect(api.accountProfile.displayName).toBe("Later");
     });
+  });
+
+  test("Profile: keeps the pending save across section navigation and waits before the next save", async () => {
+    const api = createFakeApi();
+    let release: () => void = () => {};
+    api.gates.set(
+      "UpdateProfile",
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    renderApp("/account", { api });
+
+    const nameInput = (await screen.findByLabelText(
+      "Display name",
+    )) as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: "First" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => {
+      expect(api.calls.some((c) => c.method === "UpdateProfile")).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("link", { name: "Preferences" }));
+    await screen.findByRole("heading", { name: "Preferences", level: 1 });
+    fireEvent.click(screen.getByRole("link", { name: "Profile" }));
+    await screen.findByRole("heading", { name: "Profile", level: 1 });
+
+    const returnedNameInput = (await screen.findByLabelText(
+      "Display name",
+    )) as HTMLInputElement;
+    fireEvent.change(returnedNameInput, { target: { value: "Second" } });
+    const save = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Save changes",
+    });
+    expect(save.disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click(save);
+      fireEvent.submit(save.form!);
+    });
+    expect(
+      api.calls.filter(({ method }) => method === "UpdateProfile"),
+    ).toHaveLength(1);
+
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => {
+      expect(api.accountProfile.displayName).toBe("First");
+    });
+    await settle();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Save changes" })
+        .disabled,
+    ).toBe(false);
+
+    api.gates.delete("UpdateProfile");
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => {
+      expect(api.accountProfile.displayName).toBe("Second");
+    });
+    await settle();
+    expect(api.accountProfile.displayName).toBe("Second");
   });
 
   test("Security: renders passkeys as recommended, renames and removes a passkey, and guards last sign-in method", async () => {

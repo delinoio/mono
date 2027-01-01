@@ -620,6 +620,64 @@ test("Overview links only to the pages that the host offers", async () => {
   expect(screen.queryByRole("button", { name: /Requests/ })).toBeNull();
 });
 
+test("Overview setup failures show the request ID and unavailable guidance", async () => {
+  const setupResults: Values = {
+    "provider.list": [
+      { Name: "a", Mock: true },
+      { Name: "b", Mock: true },
+    ],
+    "credential.list": [{ ID: "c" }],
+    "alias.list": [{ Name: "m", Routes: [{ Model: "m" }] }],
+    "key.list": [{ ID: "k", Versions: [{ ID: "v1" }] }],
+    "policy.get": { Inherited: [{ Limits: { RPM: 60 } }] },
+    "status.get": [{ Provider: "a", Model: "m", Health: "healthy" }],
+  };
+  results = {
+    ...results,
+    ...setupResults,
+  };
+  open();
+  await screen.findByText("2 configured · 2 mock");
+  expect(screen.getByText("6 / 6 ready")).toBeTruthy();
+
+  results["provider.list"] = Response.json(
+    { code: "unavailable", requestId: "provider-unavailable" },
+    { status: 503 },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(
+    await screen.findByText("2 configured · 2 mock · not refreshed"),
+  ).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Could not load some setup checks. Refresh to try again. Providers: Could not verify the result. Check your connection and the current state before retrying. Request ID provider-unavailable",
+  );
+  expect(screen.getByText("1 active credential")).toBeTruthy();
+  expect(screen.getByText("1 model route")).toBeTruthy();
+  expect(screen.getByText("1 active key")).toBeTruthy();
+  expect(screen.getByText("Effective policy active")).toBeTruthy();
+  cleanup();
+
+  results = {
+    ...results,
+    ...setupResults,
+    "alias.list": Response.json(
+      { code: "internal", requestId: "alias-internal" },
+      { status: 500 },
+    ),
+  };
+  open();
+  expect(
+    await screen.findByRole("button", { name: "Aliases Status unknown" }),
+  ).toBeTruthy();
+  expect(await screen.findByText("2 configured · 2 mock")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Could not load some setup checks. Refresh to try again. Aliases: Request failed. Check its status before retrying. Request ID alias-internal",
+  );
+  expect(screen.getByText("1 active credential")).toBeTruthy();
+  expect(screen.getByText("1 active key")).toBeTruthy();
+  expect(screen.getByText("Effective policy active")).toBeTruthy();
+});
+
 test("a run trace links to a request only if the host offers Requests", async () => {
   const runs = [{ ID: "run-1", KeyID: "key-1" }];
   const event = { RunID: "run-1", At: "2026-01-02T00:00:00Z", DurationMS: 4 };
