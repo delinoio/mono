@@ -737,6 +737,7 @@ export function OperationDialog({
   const noticeAlert = useRef<HTMLParagraphElement>(null);
   const pendingStatus = useRef<HTMLParagraphElement>(null);
   const restoreFocus = useRef<{ control: HTMLElement | null } | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const [notice, setNotice] = useState<string | ManagementError>("");
   const [selectedScopeParent, setSelectedScopeParent] = useState("");
   const [pendingOperation, setPendingOperation] =
@@ -853,10 +854,23 @@ export function OperationDialog({
 
   useLayoutEffect(() => {
     const node = dialog.current!;
+    const focused = document.activeElement;
+    // Return keyboard focus to the control that opened the dialog. Native
+    // dialog restoration can miss a control that changed state while the
+    // dialog opened, so keep the reference and restore it here.
+    opener.current =
+      focused instanceof HTMLElement &&
+      focused !== document.body &&
+      !node.contains(focused)
+        ? focused
+        : null;
     node.showModal();
     return () => {
       active.current?.controller.abort();
       node.close();
+      const target = opener.current;
+      opener.current = null;
+      if (target?.isConnected) target.focus({ preventScroll: true });
     };
   }, []);
 
