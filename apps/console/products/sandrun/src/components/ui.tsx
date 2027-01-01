@@ -185,7 +185,8 @@ export function ErrorNotice({
 }: {
   title?: string;
   error: unknown;
-  onRetry?: () => void;
+  /** A returned Promise keeps the retry pending until it settles. */
+  onRetry?: () => unknown;
   /** Replaces the "Try again" label when the action is not a plain retry. */
   retryLabel?: string;
   /** Names the retried operation when several retries share a page. */
@@ -229,7 +230,7 @@ interface BoundaryQuery<T> {
   isFetchNextPageError?: boolean;
   dataUpdatedAt?: number;
   refetch: () => unknown;
-  retryNextPage?: () => void;
+  retryNextPage?: () => unknown;
 }
 
 /**
@@ -274,7 +275,7 @@ export function RefreshFailedNotice({
         variant={ButtonVariant.Secondary}
         aria-label={retryAriaLabel}
         disabled={query.isFetching}
-        onClick={() => void query.refetch()}
+        onClick={() => query.refetch()}
       >
         {t("common.tryAgain")}
       </Button>
@@ -359,7 +360,7 @@ export function QueryBoundary<T>({
         title={errorTitle}
         error={query.error}
         retryAriaLabel={retryAriaLabel}
-        onRetry={() => void query.refetch()}
+        onRetry={() => query.refetch()}
       />
     );
   }
@@ -452,7 +453,7 @@ export function ListPagination({
    * offers this action instead of retrying the same token, which can never
    * succeed. Other failures keep retrying with the same token.
    */
-  onRestart?: () => void;
+  onRestart?: () => unknown;
   /**
    * The loaded pages end with a continuation token that the chain already
    * used. The list keeps its rows and offers a restart from the first page.
@@ -524,7 +525,7 @@ export function ListPagination({
 
   const busy = isRefreshing(query);
   if (repeatedContinuation) {
-    const restart = onRestart ?? (() => void query.refetch());
+    const restart = onRestart ?? (() => query.refetch());
     return (
       <div className="list-pagination" ref={wrapperRef}>
         <div className="notice notice-error" role="alert">
@@ -559,7 +560,7 @@ export function ListPagination({
       anchor: focusable[focusable.length - 1] ?? null,
       focusOwned,
     };
-    void query.fetchNextPage({ cancelRefetch: false });
+    return query.fetchNextPage({ cancelRefetch: false });
   };
   if (query.isFetchNextPageError && !busy) {
     if (

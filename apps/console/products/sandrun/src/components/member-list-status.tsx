@@ -28,7 +28,7 @@ export function MemberListStatus({
           {query.isFetchNextPageError && !query.isFetching ? (
             <ErrorNotice
               error={query.error}
-              onRetry={() => void query.fetchNextPage({ cancelRefetch: false })}
+              onRetry={() => query.fetchNextPage({ cancelRefetch: false })}
             />
           ) : null}
           {children}

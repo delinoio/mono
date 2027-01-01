@@ -277,7 +277,7 @@ export function RunnersPage() {
     state !== ALL || effectiveProfileId !== "" || includeEnded;
   const repeatedContinuation = hasRepeatedContinuation(list.data);
   const restart = () =>
-    void queryClient.resetQueries({
+    queryClient.resetQueries({
       queryKey: listOptions.queryKey,
       exact: true,
     });
@@ -388,7 +388,7 @@ export function RunnersPage() {
         <ErrorNotice
           title={t("runners.deviceNamesLoadFailed")}
           error={devices.error}
-          onRetry={() => void devices.refetch()}
+          onRetry={() => devices.refetch()}
         />
       ) : devices.error != null ? (
         <RefreshFailedNotice query={devices} />
