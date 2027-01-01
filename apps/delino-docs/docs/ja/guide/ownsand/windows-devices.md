@@ -7,7 +7,7 @@ Windows デバイスでは、Hyper-V を使用して Linux サンドボックス
 | 項目         | 要件                                                                                                                   |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------- |
 | Windows      | Windows Server、または Windows 11 Pro、Enterprise、Education のいずれか。Windows 11 Home では Hyper-V を利用できません |
-| プロセッサー | x64。Windows on Arm では Windows サンドボックスの実行も Windows イメージのビルドもできません                           |
+| プロセッサー | x64 または Arm64（`amd64` または `arm64`）。Windows サンドボックスと Windows イメージのビルドには x64 が必要です       |
 | Hyper-V      | 有効                                                                                                                   |
 | 権限         | すべてのエージェントコマンドの実行に管理者権限のプロンプトが必要です。サービスは `SYSTEM` として実行されます           |
 | ネットワーク | [ファイアウォールの表](/ja/guide/ownsand/networking#firewall)に記載されているホストへのアウトバウンド接続              |
@@ -31,7 +31,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 すべての手順を、管理者として開いた PowerShell で実行してください。
 
 1. クイックスタートの[ステップ 1](/ja/guide/ownsand/quickstart#create-an-organization) と[ステップ 2](/ja/guide/ownsand/quickstart#link-billing) に従って、組織を選択し、請求先アカウントをリンクします。
-2. 最新の[デバイスエージェントのリリース](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)から `ownsand-agent-windows-amd64.exe` と `SHA256SUMS` をダウンロードします。
+2. 最新の[デバイスエージェントのリリース](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)から `ownsand-agent-windows-amd64.exe`（Windows on Arm では `ownsand-agent-windows-arm64.exe`）と `SHA256SUMS` をダウンロードします。
 3. ハッシュ値を `SHA256SUMS` の該当するエントリと比較します。
 
    ```powershell
@@ -68,7 +68,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 
 [Delino が提供するイメージ](/ja/guide/ownsand/base-images#download-the-linux-image)を使用するには、`.\ownsand-agent.exe image install` を実行し、必要に応じて [Windows ベースイメージ](#windows-base-image)のセクションに進んでください。
 
-シェルスクリプトで小さなイメージをビルドすることもできます。Linux、Mac、または WSL で Docker を使用し、アーキテクチャに `amd64` を指定して実行してください。
+シェルスクリプトで小さなイメージをビルドすることもできます。Linux、Mac、または WSL で Docker を使用し、アーキテクチャに `amd64`（Windows on Arm では `arm64`）を指定して実行してください。
 
 ```sh
 git clone https://github.com/delinoio/mono.git

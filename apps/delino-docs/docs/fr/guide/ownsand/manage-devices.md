@@ -106,7 +106,7 @@ La suppression d’un appareil :
 
 - révoque ses identifiants ;
 - met fin à ses bacs à sable avec le motif **Appareil retiré** ;
-- supprime ses instantanés et les modèles qui les utilisent. Les instantanés exportés sont conservés, de même que ceux dont un autre appareil possède une copie ;
+- supprime ses instantanés et les modèles qui les utilisent. Les instantanés exportés et ceux copiés sur un autre appareil sont conservés ;
 - demande à l’agent de supprimer toutes ses données locales, y compris les images de base. Si l’appareil est hors ligne, l’agent effectue cette opération si l’appareil se reconnecte dans un délai d’un an.
 
 Désinstallez ensuite l’agent sur l’appareil. Sous Linux :

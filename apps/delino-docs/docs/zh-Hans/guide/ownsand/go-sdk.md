@@ -23,7 +23,7 @@ SDK 没有版本标签。`go get` 会选择仓库中最新的提交，并以 `v0
 client, err := ownsand.New(ownsand.Options{})
 ```
 
-如果不指定选项，客户端会从 `OWNSAND_API_KEY` 读取 API 密钥，从 `OWNSAND_ORG` 读取组织 ID。如果其中一项缺失，则会收到 `ownsand.ErrNoCredential` 或 `ownsand.ErrNoOrganization` 错误。
+如果不指定选项，客户端会从 `OWNSAND_API_KEY` 读取 API 密钥，从 `OWNSAND_ORG` 读取组织 ID。缺少凭据时，`New` 会返回 `ownsand.ErrNoCredential`；需要组织的调用在缺少组织 ID 时会返回 `ownsand.ErrNoOrganization`。
 
 | 选项             | 默认值                          | 含义                                                       |
 | ---------------- | ------------------------------- | ---------------------------------------------------------- |
@@ -179,6 +179,7 @@ go run .
 | 方法                 | 资源                   | API 密钥权限     |
 | -------------------- | ---------------------- | ---------------- |
 | `client.Sandboxes()` | 沙箱                   | 支持             |
+| `client.WarmPools()` | 预热池                 | 支持             |
 | `client.Snapshots()` | 快照和模板             | 支持             |
 | `client.Devices()`   | 设备和代理程序版本策略 | 只读             |
 | `client.Billing()`   | 计费状态               | 仅限 `GetStatus` |

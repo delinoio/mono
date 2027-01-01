@@ -7,7 +7,7 @@ A Windows device runs Linux sandboxes and Windows sandboxes with Hyper-V.
 | Item        | Requirement                                                                                   |
 | ----------- | --------------------------------------------------------------------------------------------- |
 | Windows     | Windows Server, or Windows 11 Pro, Enterprise or Education. Windows 11 Home has no Hyper-V    |
-| Processor   | x64. Windows sandboxes and the Windows image build do not work on Windows on Arm              |
+| Processor   | x64 or Arm64 (`amd64` or `arm64`). Windows sandboxes and the Windows image build need x64     |
 | Hyper-V     | Enabled                                                                                       |
 | Permissions | An elevated prompt for all agent commands. The service runs as `SYSTEM`                       |
 | Network     | Outbound connections to the hosts in the [firewall table](/guide/ownsand/networking#firewall) |
@@ -31,7 +31,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 Do all steps in PowerShell as administrator.
 
 1. Do [step 1](/guide/ownsand/quickstart#create-an-organization) and [step 2](/guide/ownsand/quickstart#link-billing) of the quickstart to select your organization and link a billing account.
-2. Download `ownsand-agent-windows-amd64.exe` and `SHA256SUMS` from the newest [device agent release](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
+2. Download `ownsand-agent-windows-amd64.exe` (or `ownsand-agent-windows-arm64.exe` on Windows on Arm) and `SHA256SUMS` from the newest [device agent release](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
 3. Compare the hash with the entry in `SHA256SUMS`:
 
    ```powershell
@@ -68,7 +68,7 @@ Do all steps in PowerShell as administrator.
 
 To use the [image that Delino provides](/guide/ownsand/base-images#download-the-linux-image), run `.\ownsand-agent.exe image install`, and go to [the Windows base image](#windows-base-image) if you need it.
 
-You can also build a small image with a shell script. Run it on Linux, on a Mac, or in WSL with Docker, and use the architecture `amd64`:
+You can also build a small image with a shell script. Run it on Linux, on a Mac, or in WSL with Docker, and use the architecture `amd64` (or `arm64` on Windows on Arm):
 
 ```sh
 git clone https://github.com/delinoio/mono.git

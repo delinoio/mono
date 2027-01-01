@@ -27,7 +27,7 @@
 | `the device is not enrolled`                  | 등록 정보가 없거나 기기가 제거되었습니다. 서비스가 코드 3으로 종료됩니다. 기기를 등록하고 서비스를 시작하세요                               |
 | `open state directory failed`                 | 에이전트가 데이터 디렉터리를 사용할 수 없습니다. 디렉터리가 사용 가능한 디스크에 있는지, 루트나 관리자만 소유하고 있는지 확인하세요         |
 | `sandbox runtime unavailable`                 | 메시지의 `error` 필드를 확인하세요. `OWNSAND_AGENT_RUNTIME`을 설정했다면 해당 설정을 제거하고 서비스를 다시 설치하세요                      |
-| `config: invalid OWNSAND_AGENT_LOG_LEVEL`     | `debug`, `info`, `warn` 또는 `error`를 사용하고 서비스를 다시 설치하세요                                                                    |
+| `invalid OWNSAND_AGENT_LOG_LEVEL`             | `debug`, `info`, `warn` 또는 `error`를 사용하고 서비스를 다시 설치하세요                                                                    |
 | 연결 오류가 반복됨                            | 방화벽이 TCP 포트 443을 차단하거나 프록시가 연결 전 구간에서 HTTP/2를 지원하지 않습니다                                                     |
 | 기기의 연결과 연결 해제가 반복됨              | 디스크를 복사한 경우 등으로 두 기기의 ID가 같을 수 있습니다. 한 기기를 [초기화](/ko/guide/ownsand/manage-devices#reset)하고 다시 등록하세요 |
 | 기기가 절전 모드로 전환되는 노트북 또는 Mac임 | 절전 모드를 끄세요                                                                                                                          |
@@ -64,7 +64,6 @@
 | `the device has not built the base image`                                                                                                                           | 기기에 기본 이미지를 설치하세요                                                                        |
 | `the device does not support the guest OS`, `the device does not support macOS guests`                                                                              | [지원 기기 목록](/ko/guide/ownsand)에 있는 기기를 사용하거나 실패한 검사를 해결하세요                  |
 | `the request needs more disk than a Hyper-V Linux guest supports`, `the request needs more disk than a Hyper-V Windows guest supports`                              | 더 작은 디스크를 요청하세요. Windows 기기에서 Linux 샌드박스의 디스크는 최대 2040GiB입니다             |
-| `the device agent does not support sandboxes without max_ttl; update the agent`                                                                                     | [에이전트를 업데이트](/ko/guide/ownsand/manage-devices#updates)하거나 최대 TTL을 설정하세요            |
 | `the device cannot provide outbound networking`                                                                                                                     | `outbound-network` 검사를 해결하거나 `--network none`을 사용하세요                                     |
 | `Windows guests require NONE networking`                                                                                                                            | `--network none`을 사용하세요                                                                          |
 | `macOS guests need an Apple silicon Mac`                                                                                                                            | Mac 기기를 사용하세요                                                                                  |
@@ -79,6 +78,7 @@
 | 사유                                                                                                                                | 해결 방법                                                                                                          |
 | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `the device is offline`                                                                                                             | [기기가 오프라인 상태임](#offline)을 참조하세요                                                                    |
+| `the device paused new work`                                                                                                        | 기기에서 새 작업 수락이 일시 중지되었습니다. 샌드박스를 다시 받을 준비가 되면 재개하세요                           |
 | `running sandboxes hold the vCPU capacity` 및 메모리와 디스크에 관한 같은 형식의 메시지                                             | 기다리거나 샌드박스를 삭제하세요. 일시 중지된 샌드박스도 용량을 사용합니다                                         |
 | `the device does not have enough free disk space`                                                                                   | 스냅샷을 삭제하거나 기기의 디스크 공간을 확보하세요                                                                |
 | `the host has insufficient available memory`                                                                                        | 컴퓨터의 여유 메모리가 샌드박스에 필요한 양보다 적습니다. 기기의 프로그램을 종료하거나 메모리를 더 적게 요청하세요 |
@@ -160,11 +160,11 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 ## 결제 {#billing}
 
-| 메시지                     | 원인                                                                                                                      | 영향                                                                                        |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `billing account required` | 연결된 결제 계정이 없습니다                                                                                               | 샌드박스 생성 및 재개, 스냅샷·템플릿·토큰 생성, 스냅샷 내보내기, 기기 추가를 할 수 없습니다 |
-| `billing blocked`          | 구독이 활성 상태가 아니거나 잔액이 0 이하입니다                                                                           | 위와 동일합니다                                                                             |
-| `billing suspended`        | 위 원인 중 하나가 3일 동안 지속되었습니다. 또는 이전 연결 해제 후 30일이 지나기 전에 결제 계정 연결이 다시 해제되었습니다 | 추가로 OwnSand가 실행 중인 샌드박스를 일시 중지하고 명령과 파일 작업을 거부합니다           |
+| 메시지                     | 원인                                                                                                                      | 영향                                                                                                                |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `billing account required` | 연결된 결제 계정이 없습니다                                                                                               | 샌드박스 생성 및 재개, 웜 풀 생성 및 업데이트, 스냅샷·템플릿·토큰 생성, 스냅샷 내보내기, 기기 추가를 할 수 없습니다 |
+| `billing blocked`          | 구독이 활성 상태가 아니거나 잔액이 0 이하입니다                                                                           | 위와 동일합니다                                                                                                     |
+| `billing suspended`        | 위 원인 중 하나가 3일 동안 지속되었습니다. 또는 이전 연결 해제 후 30일이 지나기 전에 결제 계정 연결이 다시 해제되었습니다 | 추가로 OwnSand가 실행 중인 샌드박스를 일시 중지하고 명령과 파일 작업을 거부합니다                                   |
 
 [Delino Accounts](https://accounts.delino.io)에서 조직에 결제 계정을 연결하거나 구독을 갱신하고 크레딧을 충전하세요. OwnSand는 약 1분 후에 변경 사항을 인식합니다. 그런 다음 일시 중지했던 샌드박스를 재개합니다. 단, 최대 TTL에 도달한 샌드박스는 재개하지 않습니다. 읽기와 삭제는 항상 가능합니다. 결제 문제가 해결되기 전에는 거부된 요청을 다시 시도하지 마세요.
 

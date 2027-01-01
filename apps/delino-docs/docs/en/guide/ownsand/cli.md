@@ -22,7 +22,7 @@ Use `delino ownsand` to create and work with sandboxes from a terminal, a script
 
 4. Run `delino ownsand help`. It prints the list of commands.
 
-The same file contains the [SandRun commands](/guide/sandrun/cli). `delino version` prints the version. The CLI does not update itself. To update it, install the newer file.
+The same file also contains the [SandRun](/guide/sandrun/cli), [SandCrew](/guide/sandcrew) and [SandFlow](/guide/sandflow) commands. `delino version` prints the version. The CLI does not update itself. To update it, install the newer file.
 
 ## Sign in {#sign-in}
 
@@ -63,7 +63,17 @@ Each command accepts `--help`. Use the full IDs that the CLI and the console sho
 | `delino ownsand file read <sandbox-id> <path>`          | `--to` (default: standard output)                                                 |
 | `delino ownsand file write <sandbox-id> <path>`         | `--from` (default: standard input), `--mode` (default `0644`)                     |
 
-`--state` of `sandbox list` is `creating`, `running`, `paused`, `deleting`, `deleted`, `failed` or `unreachable`. [Commands and files](/guide/ownsand/commands-and-files) explains `exec` and `file`.
+`--state` of `sandbox list` is `queued`, `creating`, `running`, `paused`, `deleting`, `deleted`, `failed` or `unreachable`. [Commands and files](/guide/ownsand/commands-and-files) explains `exec` and `file`.
+
+### Warm pools
+
+| Command                                     | Flags                                                                                                                 |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `delino ownsand pool create`                | `--name` (required), `--target-count` (`0` to `50`, required), and [Create options](/guide/ownsand/sandboxes#options) |
+| `delino ownsand pool list`                  | `--page-size`, `--page-token`                                                                                         |
+| `delino ownsand pool get <warm-pool-id>`    |                                                                                                                       |
+| `delino ownsand pool update <warm-pool-id>` | `--target-count`, `--idle-ttl`, `--max-ttl`, `--clear-max-ttl`, `--label`, `--clear-labels`                           |
+| `delino ownsand pool delete <warm-pool-id>` |                                                                                                                       |
 
 ### Snapshots and templates
 

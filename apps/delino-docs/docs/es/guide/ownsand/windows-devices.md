@@ -7,7 +7,7 @@ Un dispositivo Windows ejecuta sandboxes de Linux y de Windows con Hyper-V.
 | Elemento   | Requisito                                                                                                             |
 | ---------- | --------------------------------------------------------------------------------------------------------------------- |
 | Windows    | Windows Server o Windows 11 Pro, Enterprise o Education. Windows 11 Home no incluye Hyper-V                           |
-| Procesador | x64. Los sandboxes de Windows y la creación de imágenes de Windows no funcionan en Windows para Arm                   |
+| Procesador | x64 o Arm64 (`amd64` o `arm64`). Los sandboxes de Windows y la creación de imágenes de Windows requieren x64          |
 | Hyper-V    | Habilitado                                                                                                            |
 | Permisos   | Una consola con privilegios de administrador para todos los comandos del agente. El servicio se ejecuta como `SYSTEM` |
 | Red        | Conexiones salientes a los hosts de la [tabla del firewall](/es/guide/ownsand/networking#firewall)                    |
@@ -31,7 +31,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 Realice todos los pasos en PowerShell como administrador.
 
 1. Siga el [paso 1](/es/guide/ownsand/quickstart#create-an-organization) y el [paso 2](/es/guide/ownsand/quickstart#link-billing) de la guía de inicio rápido para seleccionar su organización y vincular una cuenta de facturación.
-2. Descargue `ownsand-agent-windows-amd64.exe` y `SHA256SUMS` de la [versión más reciente del agente de dispositivo](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
+2. Descargue `ownsand-agent-windows-amd64.exe` (o `ownsand-agent-windows-arm64.exe` en Windows para Arm) y `SHA256SUMS` de la [versión más reciente del agente de dispositivo](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
 3. Compare el hash con la entrada de `SHA256SUMS`:
 
    ```powershell
@@ -68,7 +68,7 @@ Realice todos los pasos en PowerShell como administrador.
 
 Para utilizar la [imagen que proporciona Delino](/es/guide/ownsand/base-images#download-the-linux-image), ejecute `.\ownsand-agent.exe image install` y pase a la sección sobre [la imagen base de Windows](#windows-base-image) si la necesita.
 
-También puede crear una imagen pequeña con un script de shell. Ejecútelo en Linux, en un Mac o en WSL con Docker y utilice la arquitectura `amd64`:
+También puede crear una imagen pequeña con un script de shell. Ejecútelo en Linux, en un Mac o en WSL con Docker y utilice la arquitectura `amd64` (o `arm64` en Windows para Arm):
 
 ```sh
 git clone https://github.com/delinoio/mono.git

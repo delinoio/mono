@@ -7,7 +7,7 @@ Windows 设备使用 Hyper-V 运行 Linux 沙箱和 Windows 沙箱。
 | 项目    | 要求                                                                                 |
 | ------- | ------------------------------------------------------------------------------------ |
 | Windows | Windows Server 或 Windows 11 专业版、企业版或教育版。Windows 11 家庭版不支持 Hyper-V |
-| 处理器  | x64。Arm 版 Windows 不支持运行 Windows 沙箱和构建 Windows 镜像                       |
+| 处理器  | x64 或 Arm64（`amd64` 或 `arm64`）。Windows 沙箱和 Windows 镜像构建需要 x64          |
 | Hyper-V | 已启用                                                                               |
 | 权限    | 所有代理程序命令都必须在具有管理员权限的命令行中运行。服务以 `SYSTEM` 身份运行       |
 | 网络    | 允许向[防火墙表](/zh-Hans/guide/ownsand/networking#firewall)中列出的主机发起出站连接 |
@@ -31,7 +31,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 请在以管理员身份运行的 PowerShell 中完成所有步骤。
 
 1. 按照快速入门的[第 1 步](/zh-Hans/guide/ownsand/quickstart#create-an-organization)和[第 2 步](/zh-Hans/guide/ownsand/quickstart#link-billing)选择您的组织并关联结算账户。
-2. 从最新的[设备代理程序发行版](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)下载 `ownsand-agent-windows-amd64.exe` 和 `SHA256SUMS`。
+2. 从最新的[设备代理程序发行版](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)下载 `ownsand-agent-windows-amd64.exe`（Arm 版 Windows 请下载 `ownsand-agent-windows-arm64.exe`）和 `SHA256SUMS`。
 3. 将哈希值与 `SHA256SUMS` 中的对应条目进行比对：
 
    ```powershell
@@ -68,7 +68,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 
 要使用 [Delino 提供的镜像](/zh-Hans/guide/ownsand/base-images#download-the-linux-image)，请运行 `.\ownsand-agent.exe image install`。如果还需要 Windows 基础镜像，请转至 [Windows 基础镜像](#windows-base-image)一节。
 
-您也可以使用 shell 脚本构建小型镜像。请在配有 Docker 的 Linux、Mac 或 WSL 环境中运行该脚本，并将架构指定为 `amd64`：
+您也可以使用 shell 脚本构建小型镜像。请在配有 Docker 的 Linux、Mac 或 WSL 环境中运行该脚本，并将架构指定为 `amd64`（Arm 版 Windows 请指定 `arm64`）：
 
 ```sh
 git clone https://github.com/delinoio/mono.git

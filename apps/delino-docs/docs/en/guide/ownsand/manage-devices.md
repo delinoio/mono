@@ -106,7 +106,7 @@ Removing a device:
 
 - revokes its credentials,
 - ends its sandboxes with the reason **Device removed**,
-- deletes its snapshots, and the templates that use them. Exported snapshots are kept, and so are snapshots that another device has a copy of,
+- deletes its snapshots, and the templates that use them. Exported snapshots and snapshots copied to another device are kept,
 - tells the agent to delete all its local data, including the base images. If the device is offline, the agent does this if it reconnects within 1 year.
 
 Then uninstall the agent on the device. On Linux:

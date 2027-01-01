@@ -106,7 +106,7 @@ Wenn Sie ein Gerät entfernen, führt OwnSand folgende Schritte aus:
 
 - OwnSand widerruft die Zugangsdaten des Geräts.
 - OwnSand beendet die Sandboxes des Geräts mit dem Grund **Gerät entfernt**.
-- OwnSand löscht die Snapshots des Geräts und die Vorlagen, die sie verwenden. Exportierte Snapshots bleiben erhalten, ebenso wie Snapshots, von denen ein anderes Gerät eine Kopie hat.
+- OwnSand löscht die Snapshots des Geräts und die Vorlagen, die sie verwenden. Exportierte Snapshots und auf ein anderes Gerät kopierte Snapshots bleiben erhalten.
 - OwnSand weist den Agenten an, alle seine lokalen Daten einschließlich der Basis-Images zu löschen. Ist das Gerät offline, löscht der Agent die Daten, wenn er innerhalb eines Jahres wieder eine Verbindung herstellt.
 
 Deinstallieren Sie anschließend den Agenten auf dem Gerät. Unter Linux:

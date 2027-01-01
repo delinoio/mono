@@ -7,7 +7,7 @@ Windows 기기에서는 Hyper-V를 사용하여 Linux 샌드박스와 Windows �
 | 항목     | 요구 사항                                                                                                |
 | -------- | -------------------------------------------------------------------------------------------------------- |
 | Windows  | Windows Server 또는 Windows 11 Pro, Enterprise, Education. Windows 11 Home은 Hyper-V를 지원하지 않습니다 |
-| 프로세서 | x64. Arm용 Windows에서는 Windows 샌드박스를 실행하거나 Windows 이미지를 빌드할 수 없습니다               |
+| 프로세서 | x64 또는 Arm64(`amd64` 또는 `arm64`). Windows 샌드박스와 Windows 이미지 빌드에는 x64가 필요합니다        |
 | Hyper-V  | 활성화 필요                                                                                              |
 | 권한     | 모든 에이전트 명령을 관리자 권한으로 실행해야 합니다. 서비스는 `SYSTEM` 계정으로 실행됩니다              |
 | 네트워크 | [방화벽 표](/ko/guide/ownsand/networking#firewall)에 나열된 호스트로의 아웃바운드 연결                   |
@@ -31,7 +31,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 모든 단계를 관리자 권한으로 실행한 PowerShell에서 진행하세요.
 
 1. 빠른 시작 가이드의 [1단계](/ko/guide/ownsand/quickstart#create-an-organization)와 [2단계](/ko/guide/ownsand/quickstart#link-billing)에 따라 조직을 선택하고 결제 계정을 연결하세요.
-2. 최신 [기기 에이전트 릴리스](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)에서 `ownsand-agent-windows-amd64.exe`와 `SHA256SUMS`를 다운로드하세요.
+2. 최신 [기기 에이전트 릴리스](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)에서 `ownsand-agent-windows-amd64.exe`(Arm용 Windows에서는 `ownsand-agent-windows-arm64.exe`)와 `SHA256SUMS`를 다운로드하세요.
 3. 해시를 `SHA256SUMS`의 해당 항목과 비교하세요.
 
    ```powershell
@@ -68,7 +68,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 
 [Delino에서 제공하는 이미지](/ko/guide/ownsand/base-images#download-the-linux-image)를 사용하려면 `.\ownsand-agent.exe image install`을 실행하세요. Windows 기본 이미지도 필요하면 [Windows 기본 이미지](#windows-base-image) 섹션으로 이동하세요.
 
-셸 스크립트로 작은 이미지를 직접 빌드할 수도 있습니다. Docker가 설치된 Linux, Mac 또는 WSL에서 아키텍처를 `amd64`로 지정하여 스크립트를 실행하세요.
+셸 스크립트로 작은 이미지를 직접 빌드할 수도 있습니다. Docker가 설치된 Linux, Mac 또는 WSL에서 아키텍처를 `amd64`(Arm용 Windows에서는 `arm64`)로 지정하여 스크립트를 실행하세요.
 
 ```sh
 git clone https://github.com/delinoio/mono.git
@@ -84,7 +84,7 @@ New-Item -ItemType Directory -Force $images | Out-Null
 Copy-Item .\vmlinux, .\rootfs.ext4 $images
 ```
 
-기기를 등록할 때 올바른 액세스 권한이 설정된 상태 디렉터리가 생성되므로 이 폴더를 만들기 전에 기기를 등록하세요.
+기기를 등록할 때 올바른 접근 권한이 설정된 상태 디렉터리가 생성되므로 이 폴더를 만들기 전에 기기를 등록하세요.
 
 완전한 Linux 배포판을 사용하려면 [더 큰 Linux 이미지](/ko/guide/ownsand/larger-linux-image)를 만드세요.
 
@@ -127,7 +127,7 @@ Get-WindowsImage -ImagePath D:\sources\install.wim
 
 Windows 샌드박스는 `LocalSystem` 계정으로 명령을 실행합니다. Windows 클라이언트 에디션 이미지로 만든 샌드박스에는 vCPU 2개 이상과 메모리 4096 MiB 이상이 필요합니다.
 
-**경고:** 이 버전에서는 Windows 샌드박스가 네트워크에 액세스할 수 없습니다. 콘솔의 **샌드박스 만들기** 양식은 Windows 기본 이미지와 Windows 스냅샷에 대해 **네트워크 없음**을 자동으로 선택합니다. Windows 샌드박스로 만든 템플릿을 사용할 때는 **네트워크 없음**을 직접 선택하세요. CLI에서는 `--network none`을 사용하세요. OwnSand는 아웃바운드 액세스가 설정된 Windows 샌드박스를 거부합니다.
+**경고:** 이 버전에서는 Windows 샌드박스가 네트워크에 접근할 수 없습니다. 콘솔의 **샌드박스 만들기** 양식은 Windows 기본 이미지와 Windows 스냅샷에 대해 **네트워크 없음**을 자동으로 선택합니다. Windows 샌드박스로 만든 템플릿을 사용할 때는 **네트워크 없음**을 직접 선택하세요. CLI에서는 `--network none`을 사용하세요. OwnSand는 아웃바운드 접근이 설정된 Windows 샌드박스를 거부합니다.
 
 ## 서비스 {#service}
 

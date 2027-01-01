@@ -102,6 +102,7 @@ delino ownsand snapshot delete <snapshot-id>
 ```
 
 - Vous ne pouvez pas supprimer un instantané tant qu’un modèle l’utilise. Supprimez d’abord le modèle.
+- Vous ne pouvez pas supprimer un instantané ou un modèle tant qu’un pool préchauffé actif l’utilise (`an active warm pool references this source`). Supprimez d’abord le pool préchauffé.
 - Lorsque vous supprimez un modèle, son instantané est conservé.
 - Les bacs à sable que vous avez créés à partir de l’instantané continuent de fonctionner.
 - Si un appareil qui possède une copie est hors ligne, il supprime la copie lorsqu’il se reconnecte.

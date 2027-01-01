@@ -7,7 +7,7 @@ Un appareil Windows exécute des bacs à sable Linux et Windows avec Hyper-V.
 | Élément       | Configuration requise                                                                                                                   |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | Windows       | Windows Server ou Windows 11 Professionnel, Entreprise ou Éducation. Windows 11 Famille ne dispose pas d’Hyper-V                        |
-| Processeur    | x64. Les bacs à sable Windows et la création d’images Windows ne fonctionnent pas sous Windows sur Arm                                  |
+| Processeur    | x64 ou Arm64 (`amd64` ou `arm64`). Les bacs à sable Windows et la création d’images Windows nécessitent x64                             |
 | Hyper-V       | Activé                                                                                                                                  |
 | Autorisations | Une invite de commandes avec élévation de privilèges pour toutes les commandes de l’agent. Le service s’exécute sous le compte `SYSTEM` |
 | Réseau        | Connexions sortantes vers les hôtes du [tableau des règles de pare-feu](/fr/guide/ownsand/networking#firewall)                          |
@@ -31,7 +31,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 Effectuez toutes les étapes dans PowerShell en tant qu’administrateur.
 
 1. Suivez [l’étape 1](/fr/guide/ownsand/quickstart#create-an-organization) et [l’étape 2](/fr/guide/ownsand/quickstart#link-billing) du guide de démarrage rapide pour sélectionner votre organisation et associer un compte de facturation.
-2. Téléchargez `ownsand-agent-windows-amd64.exe` et `SHA256SUMS` depuis la page de la dernière [version de l’agent pour appareils](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
+2. Téléchargez `ownsand-agent-windows-amd64.exe` (ou `ownsand-agent-windows-arm64.exe` sous Windows sur Arm) et `SHA256SUMS` depuis la page de la dernière [version de l’agent pour appareils](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
 3. Comparez la valeur de hachage avec l’entrée correspondante dans `SHA256SUMS` :
 
    ```powershell
@@ -68,7 +68,7 @@ La commande `service install` copie l’agent dans `C:\Program Files\OwnSand Age
 
 Pour utiliser [l’image fournie par Delino](/fr/guide/ownsand/base-images#download-the-linux-image), exécutez `.\ownsand-agent.exe image install`, puis passez à [l’image de base Windows](#windows-base-image) si vous en avez besoin.
 
-Vous pouvez également créer une image de petite taille à l’aide d’un script shell. Exécutez-le sous Linux, sur un Mac ou dans WSL avec Docker, en utilisant l’architecture `amd64` :
+Vous pouvez également créer une image de petite taille à l’aide d’un script shell. Exécutez-le sous Linux, sur un Mac ou dans WSL avec Docker, en utilisant l’architecture `amd64` (ou `arm64` sous Windows sur Arm) :
 
 ```sh
 git clone https://github.com/delinoio/mono.git

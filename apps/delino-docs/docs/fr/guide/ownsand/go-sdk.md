@@ -23,7 +23,7 @@ Le SDK n’a pas de tags de version. `go get` sélectionne le commit le plus ré
 client, err := ownsand.New(ownsand.Options{})
 ```
 
-Sans options, le client lit la clé API dans `OWNSAND_API_KEY` et l’identifiant de l’organisation dans `OWNSAND_ORG`. Si l’un des deux manque, vous obtenez l’erreur `ownsand.ErrNoCredential` ou `ownsand.ErrNoOrganization`.
+Sans options, le client lit la clé API dans `OWNSAND_API_KEY` et l’identifiant de l’organisation dans `OWNSAND_ORG`. `New` renvoie `ownsand.ErrNoCredential` en l’absence d’identifiant d’accès, tandis que les appels nécessitant une organisation renvoient `ownsand.ErrNoOrganization`.
 
 | Option           | Valeur par défaut               | Signification                                                                           |
 | ---------------- | ------------------------------- | --------------------------------------------------------------------------------------- |
@@ -179,6 +179,7 @@ Le client donne également accès à chaque groupe d’appels d’API. Les requ�
 | Méthode              | Ressources                                   | Clé API                |
 | -------------------- | -------------------------------------------- | ---------------------- |
 | `client.Sandboxes()` | Bacs à sable                                 | Oui                    |
+| `client.WarmPools()` | Pools préchauffés                            | Oui                    |
 | `client.Snapshots()` | Instantanés et modèles                       | Oui                    |
 | `client.Devices()`   | Appareils et politique de version de l’agent | Lecture seule          |
 | `client.Billing()`   | État de la facturation                       | `GetStatus` uniquement |

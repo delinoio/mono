@@ -115,7 +115,7 @@ delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-
 ## 직접 설치한 시스템과의 차이점
 
 - `systemd`가 실행되지 않습니다. `systemctl`과 같은 명령은 실패하며, 패키지가 자체 서비스를 시작하지 않습니다. 서비스는 해당 실행 명령으로 직접 시작하세요.
-- `HOME`은 `/root`입니다. 에이전트 버전 0.4.3 이하의 게스트 도우미는 `/`로 설정합니다. 이런 도우미를 사용하는데 프로그램에 루트 사용자의 홈 디렉터리가 필요하면 `--env HOME=/root`를 사용하세요.
+- `HOME`은 `/root`입니다. 에이전트 버전 0.4.3 이하의 게스트 도우미는 `/`로 설정합니다. 이런 도우미를 사용할 때 프로그램에 루트 사용자의 홈 디렉터리가 필요하면 `--env HOME=/root`를 사용하세요.
 - 명령은 `root` 사용자로 실행됩니다. 다른 사용자로 프로그램을 실행하려면 Dockerfile에서 사용자를 만들고 `runuser`와 같은 명령을 사용하세요.
 - 커널은 이전과 같으며 모듈이 없습니다. Docker, FUSE 파일 시스템, 커널 모듈이 필요한 VPN 프로그램은 작동하지 않습니다.
 - `/tmp`는 메모리에 있으며 최대 용량은 샌드박스 메모리의 절반입니다. 대용량 임시 파일을 사용하려면 `TMPDIR`을 `/var/tmp`와 같이 디스크에 있는 디렉터리로 설정하세요.
@@ -125,7 +125,7 @@ delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-
 도구를 추가하는 방법은 두 가지입니다.
 
 - **Dockerfile 변경:** Dockerfile을 변경하고 새 이미지를 설치합니다. 모든 샌드박스에 필요한 도구에 이 방법을 사용하세요. 같은 빌드를 다시 실행할 수도 있습니다.
-- **템플릿 만들기:** 샌드박스를 만들고 `delino ownsand sandbox exec`로 도구를 설치한 다음 스냅샷을 찍어 [템플릿](/ko/guide/ownsand/snapshots-and-templates)을 만드세요. 이 방법은 기기 접근 권한이 없어도 됩니다.
+- **템플릿 만들기:** 샌드박스를 만들고 `delino ownsand sandbox exec`로 도구를 설치한 다음 스냅샷을 찍어 [템플릿](/ko/guide/ownsand/snapshots-and-templates)을 만드세요. 이 방법에는 기기 접근 권한이 필요하지 않습니다.
 
 ## 다음 단계
 

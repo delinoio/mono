@@ -4,13 +4,13 @@ Ein Windows-Gerät führt Linux-Sandboxen und Windows-Sandboxen mit Hyper-V aus.
 
 ## Voraussetzungen
 
-| Komponente     | Voraussetzung                                                                                            |
-| -------------- | -------------------------------------------------------------------------------------------------------- |
-| Windows        | Windows Server oder Windows 11 Pro, Enterprise oder Education. Windows 11 Home enthält kein Hyper-V      |
-| Prozessor      | x64. Windows-Sandboxen und das Erstellen des Windows-Images funktionieren unter Windows auf Arm nicht    |
-| Hyper-V        | Aktiviert                                                                                                |
-| Berechtigungen | Eine Eingabeaufforderung mit Administratorrechten für alle Agentenbefehle. Der Dienst läuft als `SYSTEM` |
-| Netzwerk       | Ausgehende Verbindungen zu den Hosts in der [Firewall-Tabelle](/de/guide/ownsand/networking#firewall)    |
+| Komponente     | Voraussetzung                                                                                               |
+| -------------- | ----------------------------------------------------------------------------------------------------------- |
+| Windows        | Windows Server oder Windows 11 Pro, Enterprise oder Education. Windows 11 Home enthält kein Hyper-V         |
+| Prozessor      | x64 oder Arm64 (`amd64` oder `arm64`). Windows-Sandboxes und das Erstellen des Windows-Images erfordern x64 |
+| Hyper-V        | Aktiviert                                                                                                   |
+| Berechtigungen | Eine Eingabeaufforderung mit Administratorrechten für alle Agentenbefehle. Der Dienst läuft als `SYSTEM`    |
+| Netzwerk       | Ausgehende Verbindungen zu den Hosts in der [Firewall-Tabelle](/de/guide/ownsand/networking#firewall)       |
 
 Um Hyper-V zu aktivieren, öffnen Sie PowerShell als Administrator, führen Sie den Befehl für Ihre Edition aus und starten Sie den Computer neu.
 
@@ -31,7 +31,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 Führen Sie alle Schritte in PowerShell als Administrator aus.
 
 1. Führen Sie [Schritt 1](/de/guide/ownsand/quickstart#create-an-organization) und [Schritt 2](/de/guide/ownsand/quickstart#link-billing) der Schnellstartanleitung aus, um Ihre Organisation auszuwählen und ein Abrechnungskonto zu verknüpfen.
-2. Laden Sie `ownsand-agent-windows-amd64.exe` und `SHA256SUMS` aus dem neuesten [Release des Geräteagenten](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true) herunter.
+2. Laden Sie `ownsand-agent-windows-amd64.exe` (oder `ownsand-agent-windows-arm64.exe` unter Windows auf Arm) und `SHA256SUMS` aus dem neuesten [Release des Geräteagenten](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true) herunter.
 3. Vergleichen Sie den Hashwert mit dem Eintrag in `SHA256SUMS`:
 
    ```powershell
@@ -68,7 +68,7 @@ Führen Sie alle Schritte in PowerShell als Administrator aus.
 
 Um das [von Delino bereitgestellte Image](/de/guide/ownsand/base-images#download-the-linux-image) zu verwenden, führen Sie `.\ownsand-agent.exe image install` aus und fahren Sie bei Bedarf mit dem [Windows-Basisimage](#windows-base-image) fort.
 
-Sie können auch mit einem Shellskript ein kleines Image erstellen. Führen Sie das Skript unter Linux, auf einem Mac oder in WSL mit Docker aus und verwenden Sie die Architektur `amd64`:
+Sie können auch mit einem Shellskript ein kleines Image erstellen. Führen Sie das Skript unter Linux, auf einem Mac oder in WSL mit Docker aus und verwenden Sie die Architektur `amd64` (oder `arm64` unter Windows auf Arm):
 
 ```sh
 git clone https://github.com/delinoio/mono.git

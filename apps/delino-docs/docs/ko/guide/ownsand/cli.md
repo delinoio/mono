@@ -22,7 +22,7 @@
 
 4. `delino ownsand help`를 실행합니다. 명령 목록이 출력됩니다.
 
-같은 파일에 [SandRun 명령](/ko/guide/sandrun/cli)도 포함되어 있습니다. `delino version`은 버전을 출력합니다. CLI는 자동으로 업데이트되지 않습니다. 업데이트하려면 새 버전의 파일을 설치하세요.
+같은 파일에 [SandRun](/ko/guide/sandrun/cli), [SandCrew](/ko/guide/sandcrew), [SandFlow](/ko/guide/sandflow) 명령도 포함되어 있습니다. `delino version`은 버전을 출력합니다. CLI는 자동으로 업데이트되지 않습니다. 업데이트하려면 새 버전의 파일을 설치하세요.
 
 ## 로그인 {#sign-in}
 
@@ -63,7 +63,17 @@ delino ownsand device list
 | `delino ownsand file read <sandbox-id> <path>`          | `--to`(기본값: 표준 출력)                                                      |
 | `delino ownsand file write <sandbox-id> <path>`         | `--from`(기본값: 표준 입력), `--mode`(기본값 `0644`)                           |
 
-`sandbox list`의 `--state`에 사용할 수 있는 값은 `creating`, `running`, `paused`, `deleting`, `deleted`, `failed`, `unreachable`입니다. [명령 및 파일](/ko/guide/ownsand/commands-and-files)에서 `exec`와 `file`을 설명합니다.
+`sandbox list`의 `--state`에 사용할 수 있는 값은 `queued`, `creating`, `running`, `paused`, `deleting`, `deleted`, `failed`, `unreachable`입니다. [명령 및 파일](/ko/guide/ownsand/commands-and-files)에서 `exec`와 `file`을 설명합니다.
+
+### 웜 풀
+
+| 명령                                        | 플래그                                                                                               |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `delino ownsand pool create`                | `--name`(필수), `--target-count`(`0`~`50`, 필수) 및 [생성 옵션](/ko/guide/ownsand/sandboxes#options) |
+| `delino ownsand pool list`                  | `--page-size`, `--page-token`                                                                        |
+| `delino ownsand pool get <warm-pool-id>`    |                                                                                                      |
+| `delino ownsand pool update <warm-pool-id>` | `--target-count`, `--idle-ttl`, `--max-ttl`, `--clear-max-ttl`, `--label`, `--clear-labels`          |
+| `delino ownsand pool delete <warm-pool-id>` |                                                                                                      |
 
 ### 스냅샷 및 템플릿
 
