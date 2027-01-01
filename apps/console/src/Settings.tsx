@@ -695,11 +695,23 @@ export function Settings({
   }
 
   if (isPermissions) {
+    const permissionsNotice = t(
+      isTeam
+        ? isOwner
+          ? "permissionsOwnerNotice"
+          : "permissionsReadOnlyNotice"
+        : "permissionsPersonalNotice",
+    );
+    const permissionsFooterText = t(
+      isTeam ? "permissionsFooter" : "permissionsPersonalFooter",
+      { count: String(memberList.length) },
+    );
+
     return (
       <div className="console-settings-stack">
         <PageHeader
           title={t("permissions")}
-          description={t("permissionsDescription")}
+          description={isTeam ? t("permissionsDescription") : undefined}
         />
 
         {change.isError ? (
@@ -712,9 +724,7 @@ export function Settings({
           <QueuedChangeBanner onCancel={change.cancelQueued} />
         ) : null}
 
-        <Banner variant={BannerVariant.Info}>
-          {t(isOwner ? "permissionsOwnerNotice" : "permissionsReadOnlyNotice")}
-        </Banner>
+        <Banner variant={BannerVariant.Info}>{permissionsNotice}</Banner>
 
         {isCompactTable ? (
           <div className="console-permission-cards">
@@ -854,7 +864,7 @@ export function Settings({
               );
             })}
             <p className="console-permission-cards-footer">
-              {t("permissionsFooter", { count: String(memberList.length) })}
+              {permissionsFooterText}
             </p>
           </div>
         ) : (
@@ -1003,9 +1013,7 @@ export function Settings({
                 })}
               </tbody>
             </table>
-            <div className="console-table-footer">
-              {t("permissionsFooter", { count: String(memberList.length) })}
-            </div>
+            <div className="console-table-footer">{permissionsFooterText}</div>
           </DataTableRegion>
         )}
       </div>

@@ -122,6 +122,8 @@
   "permissionsOwnerNotice": "Product roles control access inside each product. Changing a grant takes effect immediately.",
   "permissionsReadOnlyNotice": "Only organization owners can change product permissions. You are viewing current access in read-only mode.",
   "permissionsFooter": "Members: {count} · Owners manage grants for all non-owner members.",
+  "permissionsPersonalNotice": "Personal organization membership is fixed. The organization owner always has Admin access to every product.",
+  "permissionsPersonalFooter": "Members: {count}",
   "permissionUpdated": "Product permission updated.",
   "billingDescription": "Billing accounts, credit balances, and invoices are managed centrally in Delino Accounts.",
   "billingCardTitle": "Manage billing in Delino Accounts",

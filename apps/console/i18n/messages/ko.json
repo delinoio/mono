@@ -122,6 +122,8 @@
   "permissionsOwnerNotice": "제품 역할은 각 제품 내부의 접근 권한을 제어합니다. 권한 변경은 즉시 적용됩니다.",
   "permissionsReadOnlyNotice": "조직 소유자만 제품 권한을 변경할 수 있습니다. 현재 권한을 읽기 전용으로 보고 있습니다.",
   "permissionsFooter": "멤버 {count}명 · 소유자가 나머지 멤버의 제품 권한을 관리합니다.",
+  "permissionsPersonalNotice": "개인 조직의 멤버십은 고정되어 있습니다. 조직 소유자는 항상 모든 제품의 관리자 권한을 가집니다.",
+  "permissionsPersonalFooter": "멤버 {count}명",
   "permissionUpdated": "제품 권한을 업데이트했습니다.",
   "billingDescription": "결제 계정, 크레딧 잔액, 청구서는 Delino Accounts에서 통합 관리합니다.",
   "billingCardTitle": "Delino Accounts에서 결제 관리",

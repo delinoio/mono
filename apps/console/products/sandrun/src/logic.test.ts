@@ -1059,6 +1059,19 @@ describe("runner profile form", () => {
     expect(decoded.updateMask?.paths).toEqual(["resources.vcpu_count"]);
   });
 
+  test("treats an unset profile source as unknown until a source is chosen", () => {
+    const profile = profileFromForm({
+      ...emptyProfileForm(),
+      name: "linux-build",
+    });
+    profile.source = { case: undefined };
+    const form = formFromProfile(profile);
+    expect(form.sourceKind).toBe(SourceKind.Unknown);
+    expect(profileErrors(form)).toEqual({ sourceKind: "Select a source." });
+    const chosen = { ...form, sourceKind: SourceKind.BaseImage };
+    expect(profileUpdateMask(form, chosen).paths).toEqual(["base_image"]);
+  });
+
   test.each([
     ["idleTtlMinutes", 1.000001],
     ["maxTtlHours", 1.0000001],

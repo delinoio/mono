@@ -10635,11 +10635,38 @@ describe("settings", () => {
       screen.getByText("Enter a whole number of minutes from 1 to 1,440."),
     ).toBeTruthy();
     // A step out of the fraction clears the error and can be saved.
-    await click(screen.getAllByRole("button", { name: "Increase" })[0]!);
+    await click(screen.getByRole("button", { name: "Increase pause delay" }));
     expect(
       screen.queryByText("Enter a whole number of minutes from 1 to 1,440."),
     ).toBeNull();
     expect(Number.isInteger(Number(delay.value))).toBe(true);
+  });
+
+  test("names each organization duration stepper button with its duration", async () => {
+    const { transport } = recording(createMockTransport({ agentStepMs: 5 }));
+    renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    const delay = await screen.findByRole("textbox", {
+      name: "Pause delay in minutes",
+    });
+    const days = await screen.findByRole("textbox", {
+      name: "Retention in days",
+    });
+    const stepper = (field: HTMLElement) =>
+      within(field.closest(".dui-number-input-group")!);
+    expect(
+      stepper(delay).getByRole("button", { name: "Decrease pause delay" }),
+    ).toBeTruthy();
+    expect(
+      stepper(delay).getByRole("button", { name: "Increase pause delay" }),
+    ).toBeTruthy();
+    expect(
+      stepper(days).getByRole("button", { name: "Decrease retention days" }),
+    ).toBeTruthy();
+    expect(
+      stepper(days).getByRole("button", { name: "Increase retention days" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Decrease" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Increase" })).toBeNull();
   });
 
   test.each([
@@ -10648,6 +10675,7 @@ describe("settings", () => {
       "Enter a whole number of minutes from 1 to 1,440.",
       "pause_delay",
       { pauseDelay: { seconds: 120n } },
+      "Increase pause delay",
     ],
     [
       "Retention in days",
@@ -10658,10 +10686,11 @@ describe("settings", () => {
           retention: { case: "duration", value: { seconds: 172_800n } },
         },
       },
+      "Increase retention days",
     ],
   ] as const)(
     "accepts the whole duration %s after a step out of a fractional draft",
-    async (name, error, path, settings) => {
+    async (name, error, path, settings, increase) => {
       for (const control of ["ArrowUp", "Increase"] as const) {
         const { transport, calls } = recording(
           createMockTransport({ agentStepMs: 5 }),
@@ -10691,7 +10720,7 @@ describe("settings", () => {
           await click(
             within(field.closest(".dui-number-input-group")!).getByRole(
               "button",
-              { name: "Increase" },
+              { name: increase },
             ),
           );
         }

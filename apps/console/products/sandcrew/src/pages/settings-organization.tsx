@@ -487,8 +487,8 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
         <div className="field-row">
           <NumberInput
             label={t("orgSettings.pauseDelay")}
-            decrementLabel={t("common.decrease")}
-            incrementLabel={t("common.increase")}
+            decrementLabel={t("orgSettings.pauseDelayDecrease")}
+            incrementLabel={t("orgSettings.pauseDelayIncrease")}
             description={t("orgSettings.pauseDelayHelp")}
             value={draft.pauseDelayMinutes}
             // Workaround: the UI SDK reads the page language once, when the
@@ -547,8 +547,8 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
         {draft.retention === RetentionKind.Days ? (
           <NumberInput
             label={t("orgSettings.retentionDays")}
-            decrementLabel={t("common.decrease")}
-            incrementLabel={t("common.increase")}
+            decrementLabel={t("orgSettings.retentionDaysDecrease")}
+            incrementLabel={t("orgSettings.retentionDaysIncrease")}
             value={draft.retentionDays}
             // Follows a language switch; see the pause delay field.
             locale={lang}

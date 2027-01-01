@@ -210,7 +210,6 @@ test("a proposal accepted elsewhere is removed after reloading reviews", async (
   results["model.review"] = [otherReview];
   fireEvent.click(accept);
 
-  await screen.findByText(/^This model has no price change to decide\./);
   await waitFor(() => {
     expect(accept.isConnected).toBe(false);
     expect(
@@ -222,6 +221,7 @@ test("a proposal accepted elsewhere is removed after reloading reviews", async (
   expect(calls.filter((call) => call.action === "model.review")).toHaveLength(
     2,
   );
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(
     screen.queryByRole("button", { name: /current price of step-5/ }),
   ).toBeNull();
@@ -239,6 +239,9 @@ test("a resolved proposal stays out of the list when reloading fails", async () 
   fireEvent.click(accept);
 
   await screen.findByText(/^Could not check for price changes\./);
+  expect(
+    screen.queryByText(/^This model has no price change to decide\./),
+  ).toBeNull();
   expect(screen.queryAllByRole("button", { name: /price of step-5/ })).toEqual(
     [],
   );
@@ -279,6 +282,46 @@ test("an accepted proposal is removed when a refresh replaces its row", async ()
     [],
   );
   expect(screen.queryByText("Price changes to review")).toBeNull();
+});
+
+test("a failed decision error clears when a refresh removes its proposal", async () => {
+  const alpha = { ...review, Provider: "alpha", Model: "sample" };
+  const beta = {
+    ...review,
+    Provider: "beta",
+    Model: "other-model",
+    Proposal: "p2",
+  };
+  const { calls, results } = openModels({
+    "model.list": [
+      { Provider: alpha.Provider, ID: alpha.Model },
+      { Provider: beta.Provider, ID: beta.Model },
+    ],
+    "model.review": [alpha, beta],
+    "model.resolve": Response.json(
+      { code: "unavailable", requestId: "req-8473" },
+      { status: 503 },
+    ),
+  });
+  const acceptAlpha = await screen.findByRole("button", {
+    name: "Accept new price of sample from alpha",
+  });
+  fireEvent.click(acceptAlpha);
+  await screen.findByText(/Request ID req-8473$/);
+
+  results["model.review"] = [beta];
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() =>
+    expect(calls.filter((call) => call.action === "model.review").length).toBe(
+      2,
+    ),
+  );
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(
+    screen.getByRole("button", {
+      name: "Accept new price of other-model from beta",
+    }),
+  ).toHaveProperty("disabled", false);
 });
 
 test("other proposals cannot be decided while reviews reload", async () => {

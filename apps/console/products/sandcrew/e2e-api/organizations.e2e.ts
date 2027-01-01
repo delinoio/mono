@@ -330,12 +330,28 @@ describe("organization settings", () => {
     await screen.getByRole("combobox", "Language").tap();
     await screen.getByRole("option", "Français").tap();
 
-    const decrease = screen.getByRole("button", "Diminuer");
-    const increase = screen.getByRole("button", "Augmenter");
-    await expect(decrease).toHaveCount(2);
-    await expect(increase).toHaveCount(2);
-    await increase.nth(0).tap();
-    await decrease.nth(1).tap();
+    const decreasePause = screen.getByRole(
+      "button",
+      "Diminuer le délai de mise en pause",
+    );
+    const increasePause = screen.getByRole(
+      "button",
+      "Augmenter le délai de mise en pause",
+    );
+    const decreaseRetention = screen.getByRole(
+      "button",
+      "Diminuer la durée de conservation",
+    );
+    const increaseRetention = screen.getByRole(
+      "button",
+      "Augmenter la durée de conservation",
+    );
+    await expect(decreasePause).toHaveCount(1);
+    await expect(increasePause).toHaveCount(1);
+    await expect(decreaseRetention).toHaveCount(1);
+    await expect(increaseRetention).toHaveCount(1);
+    await increasePause.tap();
+    await decreaseRetention.tap();
     await expect(
       screen.getByLabel("Délai de mise en pause en minutes"),
     ).toHaveValue("11");
@@ -351,12 +367,28 @@ describe("organization settings", () => {
     const retention = screen.getByLabel("Retention in days");
     await expect(pauseDelay).toHaveValue("11");
     await expect(retention).toHaveValue("29");
-    const englishDecrease = screen.getByRole("button", "Decrease");
-    const englishIncrease = screen.getByRole("button", "Increase");
-    await expect(englishDecrease).toHaveCount(2);
-    await expect(englishIncrease).toHaveCount(2);
-    await englishDecrease.nth(0).tap();
-    await englishIncrease.nth(1).tap();
+    const englishDecreasePause = screen.getByRole(
+      "button",
+      "Decrease pause delay",
+    );
+    const englishIncreasePause = screen.getByRole(
+      "button",
+      "Increase pause delay",
+    );
+    const englishDecreaseRetention = screen.getByRole(
+      "button",
+      "Decrease retention days",
+    );
+    const englishIncreaseRetention = screen.getByRole(
+      "button",
+      "Increase retention days",
+    );
+    await expect(englishDecreasePause).toHaveCount(1);
+    await expect(englishIncreasePause).toHaveCount(1);
+    await expect(englishDecreaseRetention).toHaveCount(1);
+    await expect(englishIncreaseRetention).toHaveCount(1);
+    await englishDecreasePause.tap();
+    await englishIncreaseRetention.tap();
     await expect(pauseDelay).toHaveValue("10");
     await expect(retention).toHaveValue("30");
   });
