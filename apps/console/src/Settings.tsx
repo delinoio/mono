@@ -7,6 +7,7 @@ import {
   OrganizationRole,
   type OrganizationService,
   ProductRole,
+  type Product,
   type Organization,
   type OrganizationInvitation,
   type OrganizationMember,
@@ -83,8 +84,13 @@ type SettingsChange =
         | SettingsChangeKind.Invite
         | SettingsChangeKind.Rename
         | SettingsChangeKind.MemberRole
-        | SettingsChangeKind.ProductAccess
         | SettingsChangeKind.Confirmation;
+      run: () => Promise<unknown>;
+    }
+  | {
+      kind: SettingsChangeKind.ProductAccess;
+      membershipId: string;
+      product: Product;
       run: () => Promise<unknown>;
     };
 
@@ -92,6 +98,10 @@ function revokeInvitationId(variables: unknown) {
   const action = variables as SettingsChange | undefined;
   if (action?.kind !== SettingsChangeKind.RevokeInvitation) return undefined;
   return action.revokeInvitationId;
+}
+
+function productAccessControlKey(membershipId: string, product: Product) {
+  return `${membershipId}:${product}`;
 }
 
 // Whether the action that a pending confirmation offers is still available
@@ -316,6 +326,8 @@ export function Settings({
   const [confirmationExecuting, setConfirmationExecuting] = useState(false);
   const membersHeading = useRef<HTMLHeadingElement>(null);
   const focusMembersHeadingAfterRetry = useRef(false);
+  const permissionsRoot = useRef<HTMLDivElement>(null);
+  const focusProductAccessKey = useRef<string | null>(null);
   const membersAccessLostKey = useMemo(
     () => [
       "directory",
@@ -414,6 +426,11 @@ export function Settings({
   const pendingChangeKind = change.isPending
     ? change.variables?.kind
     : undefined;
+  const lastChange = change.variables;
+  const failedProductAccess =
+    change.isError && lastChange?.kind === SettingsChangeKind.ProductAccess
+      ? lastChange
+      : undefined;
   const invitePending = pendingChangeKind === SettingsChangeKind.Invite;
   const renamePending = pendingChangeKind === SettingsChangeKind.Rename;
   const pendingSettingsChanges = {
@@ -426,6 +443,24 @@ export function Settings({
     filters: pendingSettingsChanges,
     select: ({ state }) => revokeInvitationId(state.variables),
   });
+  useEffect(() => {
+    if (change.isPending) return;
+    const key = focusProductAccessKey.current;
+    if (key === null) return;
+    focusProductAccessKey.current = null;
+    if (
+      document.activeElement !== null &&
+      document.activeElement !== document.body
+    ) {
+      return;
+    }
+    const control = Array.from(
+      permissionsRoot.current?.querySelectorAll<HTMLElement>(
+        "[data-product-access-key]",
+      ) ?? [],
+    ).find((element) => element.dataset.productAccessKey === key);
+    control?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
+  }, [change.isPending, change.variables]);
   // A second input event can arrive before the cache subscription rerenders.
   function isRevocationPending(invitationId: string) {
     return (
@@ -683,15 +718,58 @@ export function Settings({
     }
   }
 
+  const failedProductAccessMember = failedProductAccess
+    ? memberList.find(
+        (member) => member.membershipId === failedProductAccess.membershipId,
+      )
+    : undefined;
+  const failedProductAccessShown =
+    failedProductAccess !== undefined &&
+    isOwner &&
+    failedProductAccessMember !== undefined &&
+    failedProductAccessMember.role !== OrganizationRole.OWNER &&
+    products.some((item) => item.product === failedProductAccess.product);
+
+  function assignProductAccess(
+    member: OrganizationMember,
+    product: Product,
+    nextRole: ProductRole,
+  ) {
+    focusProductAccessKey.current = productAccessControlKey(
+      member.membershipId,
+      product,
+    );
+    const target = { organizationId, membershipId: member.membershipId };
+    change.mutate(
+      {
+        kind: SettingsChangeKind.ProductAccess,
+        membershipId: member.membershipId,
+        product,
+        run: () =>
+          nextRole === ProductRole.UNSPECIFIED
+            ? api.revokeProductAccess({ ...target, product })
+            : api.setProductAccess({
+                ...target,
+                grant: { product, role: nextRole },
+              }),
+      },
+      {
+        onSuccess: () => {
+          toast({ title: t("permissionUpdated") });
+        },
+      },
+    );
+  }
+
   if (isPermissions) {
     return (
-      <div className="console-settings-stack">
+      <div className="console-settings-stack" ref={permissionsRoot}>
         <PageHeader
           title={t("permissions")}
           description={t("permissionsDescription")}
         />
 
-        {change.isError ? (
+        {change.isError && !failedProductAccessShown ? (
           <Banner variant={BannerVariant.Danger} role="alert">
             {t("failed")}
           </Banner>
@@ -708,10 +786,6 @@ export function Settings({
         {isCompactTable ? (
           <div className="console-permission-cards">
             {memberList.map((member) => {
-              const target = {
-                organizationId,
-                membershipId: member.membershipId,
-              };
               const isSelf = member.membershipId === membership.membershipId;
               const isMemberOwner = member.role === OrganizationRole.OWNER;
               const editable = isOwner && !isMemberOwner;
@@ -770,7 +844,13 @@ export function Settings({
                               <span>{item.name}</span>
                             </span>
                             {editable ? (
-                              <div className="console-inline-select">
+                              <div
+                                className="console-inline-select"
+                                data-product-access-key={productAccessControlKey(
+                                  member.membershipId,
+                                  item.product,
+                                )}
+                              >
                                 <Select
                                   label={
                                     <span className="visually-hidden">
@@ -779,36 +859,24 @@ export function Settings({
                                   }
                                   value={String(currentRole)}
                                   disabled={change.isPending}
+                                  error={
+                                    failedProductAccess?.membershipId ===
+                                      member.membershipId &&
+                                    failedProductAccess.product ===
+                                      item.product ? (
+                                      <span role="alert">{t("failed")}</span>
+                                    ) : undefined
+                                  }
                                   onValueChange={(next) => {
                                     if (next === null) return;
                                     const nextRole = Number(
                                       next,
                                     ) as ProductRole;
                                     if (nextRole === currentRole) return;
-                                    change.mutate(
-                                      {
-                                        kind: SettingsChangeKind.ProductAccess,
-                                        run: () =>
-                                          nextRole === ProductRole.UNSPECIFIED
-                                            ? api.revokeProductAccess({
-                                                ...target,
-                                                product: item.product,
-                                              })
-                                            : api.setProductAccess({
-                                                ...target,
-                                                grant: {
-                                                  product: item.product,
-                                                  role: nextRole,
-                                                },
-                                              }),
-                                      },
-                                      {
-                                        onSuccess: () => {
-                                          toast({
-                                            title: t("permissionUpdated"),
-                                          });
-                                        },
-                                      },
+                                    assignProductAccess(
+                                      member,
+                                      item.product,
+                                      nextRole,
                                     );
                                   }}
                                 >
@@ -867,10 +935,6 @@ export function Settings({
               </thead>
               <tbody>
                 {memberList.map((member) => {
-                  const target = {
-                    organizationId,
-                    membershipId: member.membershipId,
-                  };
                   const isSelf =
                     member.membershipId === membership.membershipId;
                   const isMemberOwner = member.role === OrganizationRole.OWNER;
@@ -920,7 +984,13 @@ export function Settings({
                                 <span>{t("admin")}</span>
                               </Badge>
                             ) : editable ? (
-                              <div className="console-inline-select">
+                              <div
+                                className="console-inline-select"
+                                data-product-access-key={productAccessControlKey(
+                                  member.membershipId,
+                                  item.product,
+                                )}
+                              >
                                 <Select
                                   label={
                                     <span className="visually-hidden">
@@ -929,36 +999,24 @@ export function Settings({
                                   }
                                   value={String(currentRole)}
                                   disabled={change.isPending}
+                                  error={
+                                    failedProductAccess?.membershipId ===
+                                      member.membershipId &&
+                                    failedProductAccess.product ===
+                                      item.product ? (
+                                      <span role="alert">{t("failed")}</span>
+                                    ) : undefined
+                                  }
                                   onValueChange={(next) => {
                                     if (next === null) return;
                                     const nextRole = Number(
                                       next,
                                     ) as ProductRole;
                                     if (nextRole === currentRole) return;
-                                    change.mutate(
-                                      {
-                                        kind: SettingsChangeKind.ProductAccess,
-                                        run: () =>
-                                          nextRole === ProductRole.UNSPECIFIED
-                                            ? api.revokeProductAccess({
-                                                ...target,
-                                                product: item.product,
-                                              })
-                                            : api.setProductAccess({
-                                                ...target,
-                                                grant: {
-                                                  product: item.product,
-                                                  role: nextRole,
-                                                },
-                                              }),
-                                      },
-                                      {
-                                        onSuccess: () => {
-                                          toast({
-                                            title: t("permissionUpdated"),
-                                          });
-                                        },
-                                      },
+                                    assignProductAccess(
+                                      member,
+                                      item.product,
+                                      nextRole,
                                     );
                                   }}
                                 >

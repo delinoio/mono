@@ -1460,6 +1460,89 @@ test("renders stacked member permission cards instead of a matrix table at <= 76
   });
 });
 
+test("shows a failed product permission edit at its member field and keeps focus", async () => {
+  let roster = [
+    { ...owner, grants: [] as { product: Product; role: ProductRole }[] },
+    ...Array.from({ length: 18 }, (_, index) => {
+      const id = `member-${index + 1}`;
+      return {
+        userId: id,
+        membershipId: id,
+        role: OrganizationRole.MEMBER,
+        grants: [] as { product: Product; role: ProductRole }[],
+      };
+    }),
+  ];
+  let attempts = 0;
+  mount("/orgs/studio/settings/permissions", {
+    listOrganizationMembers: () => ({ members: roster }),
+    setProductAccess: (request) => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new ConnectError("permission update rejected", Code.Internal);
+      }
+      const grant = request.grant;
+      if (!grant) {
+        throw new ConnectError("missing grant", Code.InvalidArgument);
+      }
+      roster = roster.map((member) =>
+        member.membershipId === request.membershipId
+          ? {
+              ...member,
+              grants: [{ product: grant.product, role: grant.role }],
+            }
+          : member,
+      );
+      return {};
+    },
+  });
+  const targetName = "member-18, SandRun";
+  const target = await screen.findByRole("combobox", { name: targetName });
+  expect(target.textContent).toContain(messages.none);
+  target.focus();
+  fireEvent.click(target);
+  const listbox = await screen.findByRole("listbox", { name: targetName });
+  fireEvent.click(
+    within(listbox).getByRole("option", { name: messages.admin }),
+  );
+  target.blur();
+
+  const row = target.closest("tr");
+  expect(row).not.toBeNull();
+  const failure = await within(row as HTMLElement).findByRole("alert");
+  expect(failure.textContent).toBe(messages.failed);
+  expect(
+    screen
+      .getAllByRole("alert")
+      .filter((element) => element.textContent.trim() !== ""),
+  ).toEqual([failure]);
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("combobox", { name: targetName }),
+    ),
+  );
+
+  fireEvent.click(screen.getByRole("combobox", { name: targetName }));
+  const retryListbox = await screen.findByRole("listbox", {
+    name: targetName,
+  });
+  fireEvent.click(
+    within(retryListbox).getByRole("option", { name: messages.admin }),
+  );
+  await waitFor(() => {
+    expect(
+      screen.getByRole("combobox", { name: targetName }).textContent,
+    ).toContain(messages.admin);
+  });
+  expect(screen.queryByText(messages.failed)).toBeNull();
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("combobox", { name: targetName }),
+    ),
+  );
+  expect(attempts).toBe(2);
+});
+
 test.each([
   ["Acme Labs", "acme-labs"],
   ["  --Acme Labs--  ", "acme-labs"],
