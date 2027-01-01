@@ -51,6 +51,7 @@ import {
 } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import {
+  markContinuationRejections,
   refetchUnlessRetryableOrRepeated,
   rejectedContinuationError,
   rejectedContinuationOf,
@@ -130,7 +131,7 @@ export function SandboxesPage() {
   const effectiveIncludeEnded =
     explicitState === undefined ? includeEnded : stateIsEnded;
   const transport = useTransport();
-  const listOptions = createInfiniteQueryOptions(
+  const baseListOptions = createInfiniteQueryOptions(
     SandboxService.method.listSandboxes,
     {
       organizationId,
@@ -148,6 +149,13 @@ export function SandboxesPage() {
       getNextPageParam: nextPageTokenUnlessRepeated,
     },
   );
+  const listOptions = {
+    ...baseListOptions,
+    queryFn: markContinuationRejections(
+      baseListOptions.queryFn,
+      baseListOptions.initialPageParam,
+    ),
+  };
   const list = useInfiniteQuery({
     ...listOptions,
     refetchOnWindowFocus: refetchUnlessRetryableOrRepeated,

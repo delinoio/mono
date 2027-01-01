@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
-import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import type {
+  QueryClient,
+  QueryFunction,
+  QueryKey,
+} from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { type BoundaryQuery, isTerminalError } from "./components/ui.tsx";
 import {
@@ -36,8 +40,51 @@ export const rejectedContinuationError = new Error(
   "Rejected list continuation token",
 );
 
-function isInvalidArgumentError(error: unknown): boolean {
+function isInvalidArgumentError(error: unknown): error is ConnectError {
   return error instanceof ConnectError && error.code === Code.InvalidArgument;
+}
+
+const continuationRejections = new WeakSet<object>();
+
+/**
+ * The rejected continuation tokens, by the cached data that holds the token. A
+ * restart that fails clears which request failed, so the query no longer shows
+ * the rejection. It is kept here, and not in a component, because every
+ * observer of a cached list must see it, also one that mounts after that
+ * restart. An entry goes away with its data.
+ */
+const rejections = new WeakMap<
+  object,
+  { dataUpdatedAt: number; error: Error }
+>();
+
+/**
+ * Tags `invalid_argument` failures of a continuation page so
+ * `rejectedContinuationOf` also sees a refresh that rejects a continuation.
+ * A refresh runs as one query fetch without `fetchMore`, so the query state
+ * does not say which page failed.
+ */
+export function markContinuationRejections<
+  Page,
+  Key extends QueryKey,
+  PageParam,
+>(
+  queryFn: QueryFunction<Page, Key, PageParam>,
+  initialPageParam: PageParam,
+): QueryFunction<Page, Key, PageParam> {
+  return async (context) => {
+    try {
+      return await queryFn(context);
+    } catch (error) {
+      if (
+        context.pageParam !== initialPageParam &&
+        isInvalidArgumentError(error)
+      ) {
+        continuationRejections.add(error);
+      }
+      throw error;
+    }
+  };
 }
 
 /** The part of a cached query that tells which request failed. */
@@ -45,6 +92,9 @@ interface QueryRequestState {
   state: {
     status: string;
     fetchMeta: { fetchMore?: { direction: string } } | null;
+    data: PagedData | undefined;
+    dataUpdatedAt: number;
+    error: Error | null;
   };
 }
 
@@ -53,14 +103,36 @@ interface QueryRequestState {
  *
  * This is the state that `isFetchNextPageError` of the observer reports, but
  * read from the cached query, so an automatic refetch can ask it before it
- * starts.
+ * starts. A refresh that rejects a continuation is also a later-page failure.
  */
 export function lastRequestFailedOnLaterPage(
   query: QueryRequestState,
 ): boolean {
   return (
     query.state.status === "error" &&
-    query.state.fetchMeta?.fetchMore?.direction === "forward"
+    (query.state.fetchMeta?.fetchMore?.direction === "forward" ||
+      (query.state.error !== null &&
+        isInvalidArgumentError(query.state.error) &&
+        continuationRejections.has(query.state.error)))
+  );
+}
+
+/**
+ * Whether an automatic refresh would replay cached pages and could send a
+ * rejected continuation token again. A one-page refresh reads only the first
+ * page; a multi-page refresh derives the next parameter from the new first
+ * page.
+ */
+function replaySendsRejectedContinuation(query: QueryRequestState): boolean {
+  if (isTerminalError(query.state.error)) return false;
+  const data = query.state.data;
+  if (data === undefined || data.pages.length <= 1) return false;
+  const rejection = rejections.get(data);
+  if (rejection?.dataUpdatedAt === query.state.dataUpdatedAt) return true;
+  return (
+    query.state.error !== null &&
+    isInvalidArgumentError(query.state.error) &&
+    continuationRejections.has(query.state.error)
   );
 }
 
@@ -69,10 +141,12 @@ export function lastRequestFailedOnLaterPage(
  * A refresh reloads cached pages and can clear the error without retrying the token.
  */
 function refetchUnlessRetryableLaterPageFailed(
-  query: QueryRequestState & { state: { error: Error | null } },
+  query: QueryRequestState,
 ): boolean {
+  if (isTerminalError(query.state.error)) return true;
   return (
-    !lastRequestFailedOnLaterPage(query) || isTerminalError(query.state.error)
+    !lastRequestFailedOnLaterPage(query) &&
+    !replaySendsRejectedContinuation(query)
   );
 }
 
@@ -84,9 +158,7 @@ function refetchUnlessRetryableLaterPageFailed(
  * can still retry.
  */
 export function refetchUnlessRetryableOrRepeated(
-  query: QueryRequestState & {
-    state: { data: PagedData | undefined; error: Error | null };
-  },
+  query: QueryRequestState,
 ): boolean {
   return (
     refetchUnlessRetryableLaterPageFailed(query) &&
@@ -105,13 +177,10 @@ export function refetchUnlessRetryableOrRepeated(
  * Keep the loaded pages and notice until the user retries or the list is
  * invalidated. A terminal full refresh can still retry on these triggers.
  */
-function refetchUnlessContinuationFailed(
-  query: QueryRequestState & {
-    state: { data: PagedData | undefined; error: Error | null };
-  },
-): boolean {
+function refetchUnlessContinuationFailed(query: QueryRequestState): boolean {
   return (
     !lastRequestFailedOnLaterPage(query) &&
+    !replaySendsRejectedContinuation(query) &&
     (!hasRepeatedContinuation(query.state.data) ||
       isTerminalError(query.state.error))
   );
@@ -156,18 +225,6 @@ interface ContinuationRequestState {
 }
 
 /**
- * The rejected continuation tokens, by the cached data that holds the token. A
- * restart that fails clears which request failed, so the query no longer shows
- * the rejection. It is kept here, and not in a component, because every
- * observer of a cached list must see it, also one that mounts after that
- * restart. An entry goes away with its data.
- */
-const rejections = new WeakMap<
-  object,
-  { dataUpdatedAt: number; error: Error }
->();
-
-/**
  * The `invalid_argument` error with which the server rejected the continuation
  * token of the loaded pages, or null. The same token fails the same way, so the
  * caller must not send it again and offers a restart from the first page
@@ -182,7 +239,11 @@ export function rejectedContinuationOf({
 }: ContinuationRequestState): Error | null {
   // Only a later page can fail here, so the list has data.
   if (data === undefined) return null;
-  if (isFetchNextPageError && error !== null && isInvalidArgumentError(error)) {
+  if (
+    error !== null &&
+    isInvalidArgumentError(error) &&
+    (isFetchNextPageError || continuationRejections.has(error))
+  ) {
     // Safe during render: every observer writes the same entry.
     rejections.set(data, { dataUpdatedAt, error });
     return error;
@@ -335,7 +396,9 @@ export function useFollowAllPages(
     isIncomplete:
       terminalLoadMoreError === null &&
       data !== undefined &&
-      (hasNextPage || repeatedContinuation),
+      (hasNextPage ||
+        repeatedContinuation ||
+        (!hasTerminalError && rejectedContinuation)),
     isLoadingMore: query.isFetchingNextPage,
     isContinuationRejected: !hasTerminalError && rejectedContinuation,
     loadMoreError,

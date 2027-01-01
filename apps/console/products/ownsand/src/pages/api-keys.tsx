@@ -47,6 +47,7 @@ import {
   FOLLOW_ALL_PAGES_OPTIONS,
   boundaryOf,
   cancelUncachedList,
+  markContinuationRejections,
   useFollowAllPages,
 } from "../pagination.ts";
 import { uniqueRows } from "../../../../src/shared/pagination.ts";
@@ -216,8 +217,8 @@ function KeyList({
   const refresh = () => invalidateServices(queryClient, ApiKeyService);
   // The control plane lists keys in ascending ID order, so a new key is on the
   // last page. Read every page, or it could not be revoked from here.
-  const listOptions = (listOrganizationId: string) =>
-    createInfiniteQueryOptions(
+  const listOptions = (listOrganizationId: string) => {
+    const options = createInfiniteQueryOptions(
       ApiKeyService.method.listApiKeys,
       { organizationId: listOrganizationId, pageSize: 200, pageToken: "" },
       {
@@ -225,6 +226,14 @@ function KeyList({
         ...FOLLOW_ALL_PAGES_OPTIONS,
       },
     );
+    return {
+      ...options,
+      queryFn: markContinuationRejections(
+        options.queryFn,
+        options.initialPageParam,
+      ),
+    };
+  };
   const list = useInfiniteQuery({
     ...listOptions(organizationId),
     ...FOLLOW_ALL_PAGES_OPTIONS,
