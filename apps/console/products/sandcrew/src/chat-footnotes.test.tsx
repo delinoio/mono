@@ -257,4 +257,42 @@ describe("chat footnotes across content blocks", () => {
     );
     expectResolvedHistory(transcript);
   });
+
+  test("keeps a resource link and unsupported content after an unclosed code fence", async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.activeSession);
+    const events: TranscriptEvent[] = [
+      agentText(1n, "Before fence[^note].\n\n~~~text\nconst open = true;"),
+      agentBlock(2n, {
+        case: "resourceLink",
+        value: {
+          uri: "https://example.com/after-fence",
+          name: "after-fence.txt",
+          title: "After fence",
+        },
+      }),
+      agentBlock(3n, { case: "unsupported", value: '{"kind":"image"}' }),
+      agentText(4n, "Later text.\n\n[^note]: Later note."),
+    ];
+    const { transport } = footnoteTransport(events);
+    renderConsole(path, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() => expect(agentArticles(transcript)).toHaveLength(1));
+    const [article] = agentArticles(transcript);
+    expect(article!.textContent).toContain("Before fence");
+    expect(article!.textContent).toContain("Later text.");
+    expect(article!.textContent).not.toContain("~~~text");
+    expect(
+      article!.querySelector("pre.code-block code")?.textContent,
+    ).toContain("const open = true;");
+    const link = within(article!).getByRole("link", { name: "After fence" });
+    expect(link.getAttribute("href")).toBe("https://example.com/after-fence");
+    expect(
+      within(article!).getByRole("button", {
+        name: "Content that the console cannot show",
+      }),
+    ).toBeTruthy();
+    expectResolvedFootnote(article!, "Before fence", "Later note.");
+  });
 });

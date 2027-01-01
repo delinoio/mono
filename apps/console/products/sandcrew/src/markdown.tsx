@@ -5,7 +5,6 @@ import {
   useId,
   useMemo,
   type ComponentProps,
-  type ReactNode,
 } from "react";
 import ReactMarkdown, {
   type Components,
@@ -197,10 +196,208 @@ function rehypeMessageHeadings() {
   };
 }
 
+interface Fence {
+  char: "`" | "~";
+  length: number;
+}
+
+interface HtmlBlock {
+  close: (line: string) => boolean;
+  blankEnds: boolean;
+}
+
+// Block-level HTML tags from CommonMark's HTML block type 6.
+const HTML_BLOCK_TAGS = new Set(
+  "address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td tfoot th thead title tr track ul".split(
+    " ",
+  ),
+);
+
+/** Returns the opening fence when a line opens a fenced code block. */
+function openFence(line: string): Fence | undefined {
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if (match === null) return undefined;
+  const marker = match[1]!;
+  const char = marker[0] as "`" | "~";
+  if (char === "`" && match[2]!.includes("`")) return undefined;
+  return { char, length: marker.length };
+}
+
+/** Whether a line closes the open fenced code block. */
+function closesFence(line: string, fence: Fence): boolean {
+  const match = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+  return (
+    match !== null &&
+    match[1]![0] === fence.char &&
+    match[1]!.length >= fence.length
+  );
+}
+
+/** Returns the state when a line opens a Markdown HTML block. */
+function openHtmlBlock(line: string): HtmlBlock | undefined {
+  const content = line.replace(/^ {0,3}/, "");
+  if (!content.startsWith("<")) return undefined;
+  const lower = content.toLowerCase();
+  for (const tag of ["pre", "script", "style", "textarea"]) {
+    if (lower.startsWith(`<${tag}`)) {
+      const rest = lower.slice(tag.length + 1);
+      if (rest === "" || /^[\s>]/.test(rest)) {
+        const close = `</${tag}>`;
+        return {
+          close: (candidate) => candidate.toLowerCase().includes(close),
+          blankEnds: false,
+        };
+      }
+    }
+  }
+  if (content.startsWith("<!--")) {
+    return {
+      close: (candidate) => candidate.includes("-->"),
+      blankEnds: false,
+    };
+  }
+  if (content.startsWith("<?")) {
+    return {
+      close: (candidate) => candidate.includes("?>"),
+      blankEnds: false,
+    };
+  }
+  if (content.startsWith("<![CDATA[")) {
+    return {
+      close: (candidate) => candidate.includes("]]>"),
+      blankEnds: false,
+    };
+  }
+  if (/^<![A-Za-z]/.test(content)) {
+    return {
+      close: (candidate) => candidate.includes(">"),
+      blankEnds: false,
+    };
+  }
+  const tag = /^<\/?([A-Za-z][A-Za-z0-9-]*)(?=[\s/>]|$)/.exec(content);
+  if (tag !== null && HTML_BLOCK_TAGS.has(tag[1]!.toLowerCase())) {
+    return { close: () => false, blankEnds: true };
+  }
+  // CommonMark HTML block type 7: a complete open or close tag alone on the line.
+  if (/^<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>[ \t]*$/.test(content)) {
+    return { close: () => false, blankEnds: true };
+  }
+  return undefined;
+}
+
+/** Returns the label of a top-level GFM footnote definition line. */
+function footnoteDefinitionLabel(line: string): string | undefined {
+  let index = 0;
+  while (index < 3 && line[index] === " ") index += 1;
+  if (line[index] !== "[" || line[index + 1] !== "^") return undefined;
+  index += 2;
+  let label = "";
+  let data = false;
+  while (index < line.length) {
+    const char = line[index]!;
+    if (char === "]") {
+      return data && line[index + 1] === ":" ? label : undefined;
+    }
+    if (char === "[" || char === " " || char === "\t") return undefined;
+    if (char === "\\") {
+      if (index + 1 >= line.length) return undefined;
+      label += char + line[index + 1]!;
+      index += 2;
+      data = true;
+      continue;
+    }
+    label += char;
+    index += 1;
+    data = true;
+    if (label.length > 999) return undefined;
+  }
+  return undefined;
+}
+
+/** Whether a line starts a block that ends a footnote definition's paragraph. */
+function startsBlock(line: string): boolean {
+  return (
+    footnoteDefinitionLabel(line) !== undefined ||
+    openFence(line) !== undefined ||
+    openHtmlBlock(line) !== undefined ||
+    /^ {0,3}>/.test(line) ||
+    /^ {0,3}#{1,6}(?:[ \t]|$)/.test(line) ||
+    /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/.test(line) ||
+    /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(line)
+  );
+}
+
+/**
+ * Returns the Markdown source of each top-level footnote definition in
+ * `text`, keyed by its case-insensitive label. A text block of a message
+ * reuses these definitions to resolve references in its sibling blocks.
+ * Lines inside fenced code blocks and HTML blocks are ignored.
+ */
+export function footnoteDefinitions(text: string): Map<string, string> {
+  const definitions = new Map<string, string>();
+  const lines = text.split("\n");
+  let fence: Fence | undefined;
+  let html: HtmlBlock | undefined;
+  let index = 0;
+  while (index < lines.length) {
+    const raw = lines[index]!;
+    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    if (fence !== undefined) {
+      if (closesFence(line, fence)) fence = undefined;
+      index += 1;
+      continue;
+    }
+    if (html !== undefined) {
+      if (html.close(line) || (html.blankEnds && line.trim() === "")) {
+        html = undefined;
+      }
+      index += 1;
+      continue;
+    }
+    const openedFence = openFence(line);
+    if (openedFence !== undefined) {
+      fence = openedFence;
+      index += 1;
+      continue;
+    }
+    const openedHtml = openHtmlBlock(line);
+    if (openedHtml !== undefined) {
+      if (!openedHtml.close(line)) html = openedHtml;
+      index += 1;
+      continue;
+    }
+    const label = footnoteDefinitionLabel(line);
+    if (label === undefined) {
+      index += 1;
+      continue;
+    }
+    const source = [line];
+    index += 1;
+    while (index < lines.length) {
+      const nextRaw = lines[index]!;
+      const next = nextRaw.endsWith("\r") ? nextRaw.slice(0, -1) : nextRaw;
+      if (next.trim() === "" || /^(?: {4}|\t)/.test(next)) {
+        source.push(next);
+        index += 1;
+        continue;
+      }
+      // A blank line before an unindented line ends the definition. Otherwise
+      // a lazy paragraph continuation line stays in the definition unless it
+      // starts a new block.
+      if (source.at(-1)!.trim() === "" || startsBlock(next)) {
+        break;
+      }
+      source.push(next);
+      index += 1;
+    }
+    while (source.length > 0 && source.at(-1)!.trim() === "") source.pop();
+    const key = label.toUpperCase();
+    if (!definitions.has(key)) definitions.set(key, source.join("\n"));
+  }
+  return definitions;
+}
+
 const FootnoteLabelIdContext = createContext("");
-const EmbeddedMarkdownContext = createContext<
-  ReadonlyMap<string, ReactNode> | undefined
->(undefined);
 
 const transformUrl: UrlTransform = (url, key, node) => {
   // Only the Markdown processor can add these markers. Raw HTML is disabled.
@@ -248,20 +445,10 @@ function FootnoteHeading({
   );
 }
 
-/** The text of a fenced code block, without the trailing newline. */
-function codeBlockText(node: ExtraProps["node"]): string | undefined {
-  const code = node?.children[0];
-  if (code?.type !== "element" || code.tagName !== "code") return undefined;
-  const text = code.children[0];
-  if (code.children.length !== 1 || text?.type !== "text") return undefined;
-  return text.value.endsWith("\n") ? text.value.slice(0, -1) : text.value;
-}
-
-function CodeBlock({ node, ...props }: ComponentProps<"pre"> & ExtraProps) {
-  const embedded = useContext(EmbeddedMarkdownContext);
-  const token = embedded === undefined ? undefined : codeBlockText(node);
-  const content = token === undefined ? undefined : embedded?.get(token);
-  if (content !== undefined) return <>{content}</>;
+function CodeBlock({
+  node: _node,
+  ...props
+}: ComponentProps<"pre"> & { node?: unknown }) {
   return <pre {...props} className="code-block" />;
 }
 
@@ -277,18 +464,8 @@ const COMPONENTS: Components = {
  * `react-markdown` and `remark-gfm`. Agent output is untrusted content:
  * raw HTML is dropped. Content-authored links and images keep only http,
  * https and mailto URLs. Generated footnote links stay within this message.
- *
- * A fenced code block whose only content is a key in `embedded` renders the
- * mapped element instead. Callers insert such placeholders so that one
- * message keeps a single Markdown document around non-text content blocks.
  */
-export function Markdown({
-  text,
-  embedded,
-}: {
-  text: string;
-  embedded?: ReadonlyMap<string, ReactNode>;
-}) {
+export function Markdown({ text }: { text: string }) {
   const footnotePrefix = `sandcrew-footnote-${useId()}-`;
   const { t } = useI18n();
   // `t` changes with the selected language, so rendered messages follow it.
@@ -311,23 +488,18 @@ export function Markdown({
   );
   return (
     <div className="markdown">
-      <EmbeddedMarkdownContext.Provider value={embedded}>
-        <FootnoteLabelIdContext.Provider value={`${footnotePrefix}label`}>
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm, remarkUniqueFootnoteIdentifiers]}
-            rehypePlugins={[
-              rehypeTaskListCheckboxLabels,
-              rehypeMessageHeadings,
-            ]}
-            remarkRehypeOptions={remarkRehypeOptions}
-            skipHtml
-            urlTransform={transformUrl}
-            components={COMPONENTS}
-          >
-            {text}
-          </ReactMarkdown>
-        </FootnoteLabelIdContext.Provider>
-      </EmbeddedMarkdownContext.Provider>
+      <FootnoteLabelIdContext.Provider value={`${footnotePrefix}label`}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm, remarkUniqueFootnoteIdentifiers]}
+          rehypePlugins={[rehypeTaskListCheckboxLabels, rehypeMessageHeadings]}
+          remarkRehypeOptions={remarkRehypeOptions}
+          skipHtml
+          urlTransform={transformUrl}
+          components={COMPONENTS}
+        >
+          {text}
+        </ReactMarkdown>
+      </FootnoteLabelIdContext.Provider>
     </div>
   );
 }

@@ -25,7 +25,7 @@ import type { ReactNode } from "react";
 import { diffLines, DiffLineKind } from "../diff.ts";
 import { labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
-import { Markdown, safeHref } from "../markdown.tsx";
+import { footnoteDefinitions, Markdown, safeHref } from "../markdown.tsx";
 import {
   type ChatItem,
   ChatItemKind,
@@ -127,43 +127,60 @@ export function ContentBlockView({ block }: { block: ContentBlock }) {
   }
 }
 
-const CODE_FENCE = "```";
-
 /**
- * Renders the content blocks of one message. Text blocks share one Markdown
- * document so that a footnote reference or heading resolves across a
- * non-text block such as a resource link or unsupported content. Each
- * non-text block takes the place of a fenced code block whose token cannot
- * occur in the message text.
+ * Renders the content blocks of one message. Each text block keeps its own
+ * Markdown document, so a non-text block renders independently and a
+ * preceding unclosed code fence cannot consume it. A text block that contains
+ * footnote syntax receives the definitions from the other text blocks of the
+ * message, so footnote references resolve across resource links and
+ * unsupported content.
  */
 function MessageBlocks({ blocks }: { blocks: readonly ContentBlock[] }) {
-  let prefix = "sandcrew-content-block";
-  while (
-    blocks.some(
-      (block) =>
-        block.block.case === "text" && block.block.value.includes(prefix),
-    )
-  ) {
-    prefix += "-";
-  }
-  const embedded = new Map<string, ReactNode>();
-  const parts: string[] = [];
+  const definitions = new Map<string, { blockIndex: number; source: string }>();
+  const textIndices: number[] = [];
   blocks.forEach((block, index) => {
-    if (block.block.case === "text") {
-      parts.push(block.block.value);
-      return;
-    }
-    if (block.block.case === undefined) return;
-    const token = `${prefix}-${index}`;
-    embedded.set(token, <ContentBlockView key={token} block={block} />);
-    parts.push(`${CODE_FENCE}\n${token}\n${CODE_FENCE}`);
+    if (block.block.case === "text") textIndices.push(index);
   });
-  if (parts.length === 0) return null;
-  const text = parts.join("\n\n");
-  return embedded.size === 0 ? (
-    <Markdown text={text} />
-  ) : (
-    <Markdown text={text} embedded={embedded} />
+  if (
+    textIndices.length > 1 &&
+    textIndices.some((index) => {
+      const block = blocks[index]!;
+      return block.block.case === "text" && block.block.value.includes("[^");
+    })
+  ) {
+    blocks.forEach((block, blockIndex) => {
+      if (block.block.case !== "text") return;
+      if (!block.block.value.includes("[^")) return;
+      for (const [identifier, source] of footnoteDefinitions(
+        block.block.value,
+      )) {
+        if (!definitions.has(identifier)) {
+          definitions.set(identifier, { blockIndex, source });
+        }
+      }
+    });
+  }
+  const shared = [...definitions.values()];
+  return (
+    <>
+      {blocks.map((block, index) => {
+        if (block.block.case === undefined) return null;
+        if (block.block.case !== "text") {
+          return <ContentBlockView key={index} block={block} />;
+        }
+        if (shared.length === 0 || !block.block.value.includes("[^")) {
+          return <Markdown key={index} text={block.block.value} />;
+        }
+        const external = shared
+          .filter((definition) => definition.blockIndex !== index)
+          .map((definition) => definition.source);
+        const text =
+          external.length === 0
+            ? block.block.value
+            : `${external.join("\n\n")}\n\n${block.block.value}`;
+        return <Markdown key={index} text={text} />;
+      })}
+    </>
   );
 }
 
