@@ -348,6 +348,17 @@ function Start({
   const currentChoice = staleEvent ? null : choice;
   const event = currentChoice?.kind === "event";
   const name = event ? eventName : "";
+  // The closed selector clips long option text, so expose the full label as
+  // its tooltip to keep selections that differ near the end distinguishable.
+  const eventOptionLabel = eventName
+    ? t("eventOption", { name: displayedEventName(eventName) })
+    : "";
+  const triggerLabel =
+    currentChoice === null
+      ? t("select")
+      : event
+        ? eventOptionLabel
+        : t("manual");
   const [input, setInput] = useState("{}");
   const inputErrorId = useId();
   const tooLarge = exceedsJsonLimit(input);
@@ -411,6 +422,7 @@ function Start({
             <select
               disabled={pending}
               value={currentChoice === null ? "" : event ? "event" : "manual"}
+              title={triggerLabel}
               onChange={(e) => {
                 if (e.target.value === "manual") setChoice({ kind: "manual" });
                 else if (e.target.value === "event" && eventName)
@@ -421,12 +433,12 @@ function Start({
               {currentChoice === null && (
                 <option value="">{t("select")}</option>
               )}
-              <option value="manual">{t("manual")}</option>
+              <option value="manual" title={t("manual")}>
+                {t("manual")}
+              </option>
               {eventName && (
-                <option value="event">
-                  {t("eventOption", {
-                    name: displayedEventName(eventName),
-                  })}
+                <option value="event" title={eventOptionLabel}>
+                  {eventOptionLabel}
                 </option>
               )}
             </select>

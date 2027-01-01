@@ -21,6 +21,24 @@ export const RUN_PICKER_IDS = [
 ] as const;
 
 export const EVENT_SPACING_KEY = "sandflow-e2e-event-spacing";
+export const LONG_SELECTIONS_KEY = "sandflow-e2e-long-selections";
+export const SELECTION_REVISION_KEY = "sandflow-e2e-selection-revision";
+export const SELECTION_PROFILE_KEY = "sandflow-e2e-selection-profile";
+export const SELECTION_SAVES_KEY = "sandflow-e2e-selection-saves";
+export const SELECTION_STARTS_KEY = "sandflow-e2e-selection-starts";
+export const SELECTION_WORKFLOW_ID = "0193a000-0000-7000-8000-000000004001";
+export const SELECTION_PROFILE_IDS = [
+  "0193a000-0000-7000-8000-000000004101",
+  "0193a000-0000-7000-8000-000000004102",
+] as const;
+export const SELECTION_PROFILE_NAMES = [
+  "linux-runner-profile-0000000000000000001",
+  "linux-runner-profile-0000000000000000002",
+] as const;
+export const SELECTION_EVENTS = [
+  "release-pipeline-production-payments-service-east-cluster-check.test",
+  "release-pipeline-production-payments-service-east-cluster-check.prod",
+] as const;
 export const MEMORY_KEY = "sandflow-e2e-memory";
 export const MEMORY_DOCUMENT =
   "Current notes from the loaded document.\nKeep the revision history concise.";
@@ -135,6 +153,31 @@ export function eventSpacingFixture(): MessageInitShape<
     mode: Mode.GOAL,
     organizationId: ACME,
   }));
+}
+export function longSelectionProfiles(): {
+  runnerProfileId: string;
+  name: string;
+}[] {
+  return SELECTION_PROFILE_IDS.map((runnerProfileId, index) => ({
+    runnerProfileId,
+    name: SELECTION_PROFILE_NAMES[index]!,
+  }));
+}
+
+export function longSelectionWorkflow(
+  revision: number,
+  runnerProfileId = "",
+): MessageInitShape<typeof WorkflowSchema> {
+  return {
+    workflowId: SELECTION_WORKFLOW_ID,
+    name: "Long selections",
+    revision,
+    source: "Check the release",
+    mode: Mode.GOAL,
+    organizationId: ACME,
+    runnerProfileId,
+    eventName: revision <= 1 ? SELECTION_EVENTS[0] : SELECTION_EVENTS[1],
+  };
 }
 
 export function memoryFixture(): MessageInitShape<typeof MemorySchema>[] {

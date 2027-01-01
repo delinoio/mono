@@ -25,11 +25,18 @@ import {
   EVENT_SPACING_KEY,
   eventSpacingFixture,
   fixtureFor,
+  LONG_SELECTIONS_KEY,
+  longSelectionProfiles,
+  longSelectionWorkflow,
   MEMORY_KEY,
   memoryFixture,
   RUN_PICKER_KEY,
   runFixture,
   runPickerFixture,
+  SELECTION_PROFILE_KEY,
+  SELECTION_REVISION_KEY,
+  SELECTION_SAVES_KEY,
+  SELECTION_STARTS_KEY,
 } from "../sandflow/run-fixture.ts";
 
 // The product seeds predate the shared directory. Give the fixtures the same
@@ -123,6 +130,12 @@ function directory() {
 // origin for the lifetime of the document, including its request recorders.
 const backends = new Map<string, Transport>();
 
+function recordSelectionRequest(key: string, value: string) {
+  const values = JSON.parse(sessionStorage.getItem(key) ?? "[]") as string[];
+  values.push(value);
+  sessionStorage.setItem(key, JSON.stringify(values));
+}
+
 export function createConnectTransport(
   options: Parameters<typeof realTransport>[0],
 ): Transport {
@@ -165,10 +178,21 @@ function createBackend(baseUrl: string) {
       const runs = spacing
         ? []
         : (picker?.runs ?? (fixture ? [fixture.run] : []));
+      const selection = () =>
+        sessionStorage.getItem(LONG_SELECTIONS_KEY) !== null;
       return createRouterTransport((router) =>
         router.service(WorkflowService, {
           listWorkflows: () => ({
-            workflows,
+            workflows: selection()
+              ? [
+                  longSelectionWorkflow(
+                    Number(
+                      sessionStorage.getItem(SELECTION_REVISION_KEY) ?? "1",
+                    ),
+                    sessionStorage.getItem(SELECTION_PROFILE_KEY) ?? "",
+                  ),
+                ]
+              : workflows,
           }),
           listMemory: async () => {
             if (sessionStorage.getItem(MEMORY_KEY) === "hold") {
@@ -188,7 +212,34 @@ function createBackend(baseUrl: string) {
                   : [],
             };
           },
-          listRunnerProfiles: () => ({ profiles: [] }),
+          listRunnerProfiles: () => ({
+            profiles: selection() ? longSelectionProfiles() : [],
+          }),
+          saveWorkflow: ({ workflow: next }) => {
+            if (!selection() || !next) return {};
+            recordSelectionRequest(SELECTION_SAVES_KEY, next.runnerProfileId);
+            sessionStorage.setItem(SELECTION_PROFILE_KEY, next.runnerProfileId);
+            const revision =
+              Number(sessionStorage.getItem(SELECTION_REVISION_KEY) ?? "1") + 1;
+            sessionStorage.setItem(SELECTION_REVISION_KEY, String(revision));
+            return {
+              workflow: {
+                ...longSelectionWorkflow(revision, next.runnerProfileId),
+                name: next.name,
+                source: next.source,
+                mode: next.mode,
+                constraints: next.constraints,
+                allowDelegation: next.allowDelegation,
+                intervalSeconds: next.intervalSeconds,
+              },
+            };
+          },
+          startRun: ({ eventName }) => {
+            if (selection()) {
+              recordSelectionRequest(SELECTION_STARTS_KEY, eventName);
+            }
+            return {};
+          },
           listRuns: () => ({ runs }),
           getRun: ({ runId }) => ({
             run: runs.find((run) => run.runId === runId),

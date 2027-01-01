@@ -2498,6 +2498,124 @@ test.each(["ko", "fr"])(
   },
 );
 
+test("exposes the full selected runner profile name from the closed selector", async () => {
+  const names = [
+    "linux-runner-profile-0000000000000000001",
+    "linux-runner-profile-0000000000000000002",
+  ];
+  expect(names.map((name) => name.length)).toEqual([40, 40]);
+  const ids = ["linux-one", "linux-two"];
+  const saved: string[] = [];
+  let head = create(WorkflowSchema, {
+    ...savedWorkflow("one", "Check"),
+    runnerProfileId: "",
+  });
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: () => ({
+      profiles: names.map((name, index) => ({
+        runnerProfileId: ids[index]!,
+        name,
+      })),
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow: next }) => {
+      if (!next) throw new Error("missing workflow");
+      saved.push(next.runnerProfileId);
+      head = create(WorkflowSchema, {
+        ...next,
+        revision: (head.revision ?? 0) + 1,
+      });
+      return { workflow: head };
+    },
+  });
+  await screen.findByRole("heading", { name: "Check" });
+  fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+  for (const [index, id] of ids.entries()) {
+    const select = (await screen.findByLabelText(
+      messages.profile,
+    )) as HTMLSelectElement;
+    await waitFor(() => expect(select.options.length).toBe(3));
+    for (const name of names) {
+      const option = Array.from(select.options).find(
+        (item) => item.textContent === name,
+      );
+      expect(option?.title).toBe(name);
+    }
+    fireEvent.change(select, { target: { value: id } });
+    expect(select.value).toBe(id);
+    expect(select.title).toBe(names[index]);
+    select.blur();
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    await waitFor(() => expect(saved).toHaveLength(index + 1));
+    if (index === 0) {
+      fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+    }
+  }
+  expect(saved).toEqual(ids);
+  expect(new Set(saved).size).toBe(2);
+});
+
+test("exposes the full selected event name from the closed trigger selector", async () => {
+  const prefix =
+    "release-pipeline-production-payments-service-east-cluster-check";
+  const events = [`${prefix}.test`, `${prefix}.prod`];
+  const starts: StartRunRequest[] = [];
+  let workflow = create(WorkflowSchema, {
+    ...savedWorkflow("one", "Long event"),
+    eventName: events[0],
+  });
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [workflow] }),
+    listRunnerProfiles: () => ({ profiles: [] }),
+    listRuns: () => ({ runs: [] }),
+    startRun: (request) => {
+      starts.push(request);
+      return {};
+    },
+  });
+  await screen.findByRole("heading", { name: "Long event" });
+  const trigger = () =>
+    screen.getByLabelText(messages.triggers) as HTMLSelectElement;
+  const start = () =>
+    screen.getByRole("button", { name: messages.start }) as HTMLButtonElement;
+  async function chooseEvent(eventName: string) {
+    const select = trigger();
+    fireEvent.change(select, { target: { value: "event" } });
+    const label = messages.eventOption.replace("{name}", eventName);
+    expect(select.value).toBe("event");
+    expect(select.title).toBe(label);
+    const option = Array.from(select.options).find(
+      (item) => item.value === "event",
+    );
+    expect(option?.title).toBe(label);
+    select.blur();
+    fireEvent.click(start());
+  }
+  await chooseEvent(events[0]);
+  await waitFor(() => expect(starts).toHaveLength(1));
+  workflow = create(WorkflowSchema, {
+    ...workflow,
+    eventName: events[1],
+    revision: 2,
+  });
+  const [client] = clients;
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await waitFor(() =>
+    expect(
+      [...trigger().options].map((option) => option.textContent),
+    ).toContain(messages.eventOption.replace("{name}", events[1])),
+  );
+  expect(trigger().value).toBe("");
+  expect(trigger().title).toBe(messages.select);
+  await chooseEvent(events[1]);
+  await waitFor(() => expect(starts).toHaveLength(2));
+  expect(starts.map((request) => request.eventName)).toEqual(events);
+  expect(new Set(starts.map((request) => request.eventName)).size).toBe(2);
+});
+
 test("says that a runner profile is required until the draft has one", async () => {
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({ workflows: [] }),

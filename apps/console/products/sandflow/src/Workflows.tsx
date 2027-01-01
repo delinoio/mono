@@ -1186,6 +1186,16 @@ function ProfilePicker({
   onChange(id: string): void;
 }) {
   const { t } = useI18n();
+  const placeholder = t(
+    empty ? "profileEmptyOption" : list.isLoading ? "loading" : "select",
+  );
+  const selected = unavailable
+    ? undefined
+    : value
+      ? (options.find(([id]) => id === value)?.[1] ?? value)
+      : undefined;
+  // The closed selector clips long profile names, so expose the full selected
+  // name as its tooltip to keep names that differ near the end distinguishable.
   return (
     <div className="stack compact">
       <label>
@@ -1193,26 +1203,23 @@ function ProfilePicker({
         <select
           value={unavailable ? "" : value}
           required
+          title={selected ?? placeholder}
           aria-invalid={unavailable ? true : undefined}
           aria-describedby={
             empty ? emptyId : unavailable ? unavailableId : undefined
           }
           onChange={(e) => onChange(e.target.value)}
         >
-          <option value="">
-            {t(
-              empty
-                ? "profileEmptyOption"
-                : list.isLoading
-                  ? "loading"
-                  : "select",
-            )}
+          <option value="" title={placeholder}>
+            {placeholder}
           </option>
           {value && !unavailable && !options.some(([id]) => id === value) && (
-            <option value={value}>{value}</option>
+            <option value={value} title={value}>
+              {value}
+            </option>
           )}
           {options.map(([id, name]) => (
-            <option key={id} value={id}>
+            <option key={id} value={id} title={name}>
               {name}
             </option>
           ))}
