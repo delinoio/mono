@@ -355,23 +355,41 @@ export function TopBar({
  * the restored page, or to the page heading when no link opens exactly that
  * page (a chat is listed under Sessions). Without either, nothing keeps it.
  * Any other focused element, such as an auto-focused field, keeps the focus.
+ * When leaving the previous page unmounted its focused link and the browser
+ * dropped the focus to the document body, the focus returns to the link in the
+ * restored page that opens the page the user left, such as the session row of
+ * an opened chat or metadata view.
  */
-function focusRestoredPage(route: RouteId, mount: Mount | undefined) {
+function focusRestoredPage(
+  route: RouteId,
+  mount: Mount | undefined,
+  previousPathname: string | undefined,
+) {
   const focused = document.activeElement;
-  if (!(focused instanceof HTMLAnchorElement)) return;
-  const sidebar = focused.closest(".sidenav");
-  // The sidebar footer holds an external link, which is not a section.
-  if (sidebar === null || focused.closest("li") === null) return;
-  const opensRestoredPage = (link: HTMLAnchorElement) =>
-    mountedRoute(link.pathname, mount).id === route;
-  if (opensRestoredPage(focused)) return;
-  const target =
-    [...sidebar.querySelectorAll<HTMLAnchorElement>("li a")].find(
-      opensRestoredPage,
-    ) ?? document.querySelector<HTMLElement>("main h1");
-  // The browser restores the scroll position of a history entry itself.
+  if (focused instanceof HTMLAnchorElement) {
+    const sidebar = focused.closest(".sidenav");
+    // The sidebar footer holds an external link, which is not a section.
+    if (sidebar !== null && focused.closest("li") !== null) {
+      const opensRestoredPage = (link: HTMLAnchorElement) =>
+        mountedRoute(link.pathname, mount).id === route;
+      if (opensRestoredPage(focused)) return;
+      const target =
+        [...sidebar.querySelectorAll<HTMLAnchorElement>("li a")].find(
+          opensRestoredPage,
+        ) ?? document.querySelector<HTMLElement>("main h1");
+      // The browser restores the scroll position of a history entry itself.
+      if (target) target.focus({ preventScroll: true });
+      else focused.blur();
+    }
+    return;
+  }
+  if (focused !== document.body && focused !== null) return;
+  if (previousPathname === undefined) return;
+  const target = [
+    ...document.querySelectorAll<HTMLAnchorElement>("main a[href]"),
+  ].find((link) => link.pathname === previousPathname);
+  // Keep the restored scroll position of the history entry.
   if (target) target.focus({ preventScroll: true });
-  else focused.blur();
 }
 
 /**
@@ -509,9 +527,13 @@ export function OrgShell({
 
   // A layout effect runs after the restored page mounted and focused its own
   // field, and before a key press can reach the link that left the page.
+  const previousPathname = useRef(window.location.pathname);
   useLayoutEffect(() => {
-    if (restoredVisit) focusRestoredPage(route.id, mount);
-  }, [restoredVisit, route.id, mount]);
+    const pathname = window.location.pathname;
+    const leftPathname = previousPathname.current;
+    previousPathname.current = pathname;
+    if (restoredVisit) focusRestoredPage(route.id, mount, leftPathname);
+  }, [restoredVisit, route, mount]);
 
   // An in-console navigation moves the focus to the new page's heading. The
   // first route is the page load, which keeps the browser's own focus, and a
