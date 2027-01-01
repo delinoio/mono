@@ -132,6 +132,7 @@
   "balance.topUp": "Recargar saldo",
   "balance.topUpNeedsSubscription": "Las recargas requieren una suscripción activa.",
   "topUp.title": "Recargar saldo",
+  "topUp.account": "Cuenta de facturación: {name}",
   "topUp.description": "Compre de {min} a {max} con el método de pago de la suscripción. Los créditos aparecerán cuando Paddle confirme el pago. 1 USD antes de impuestos equivale a 1.000 créditos.",
   "topUp.submit": "Recargar",
   "topUp.amount": "Importe (créditos)",

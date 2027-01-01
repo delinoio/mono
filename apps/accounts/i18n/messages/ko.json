@@ -132,6 +132,7 @@
   "balance.topUp": "충전",
   "balance.topUpNeedsSubscription": "활성 구독이 있어야 충전할 수 있습니다.",
   "topUp.title": "크레딧 충전",
+  "topUp.account": "결제 계정: {name}",
   "topUp.description": "구독 결제 수단으로 {min}부터 {max}까지 구매합니다. 세전 1 USD당 1,000크레딧입니다. Paddle에서 결제를 확인하면 크레딧이 표시됩니다.",
   "topUp.submit": "충전",
   "topUp.amount": "금액(크레딧)",
