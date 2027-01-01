@@ -18,7 +18,11 @@ import {
 import { Code, ConnectError } from "@connectrpc/connect";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import { toast } from "delino-ui/toast";
-import { changeRoleAndRefetch, click } from "./testing/billing-harness.ts";
+import {
+  changeRoleAndRefetch,
+  click,
+  openTab,
+} from "./testing/billing-harness.ts";
 import {
   ACCOUNT_ID,
   ADMIN,
@@ -70,6 +74,14 @@ function amountValue(): string {
   ).value;
 }
 
+function thresholdValue(): string {
+  return (
+    screen.getByRole("textbox", {
+      name: "Threshold (credits)",
+    }) as HTMLInputElement
+  ).value;
+}
+
 function updates(api: FakeApi) {
   return api.calls
     .filter((c) => c.method === "UpdateAutoTopUpSettings")
@@ -111,6 +123,73 @@ describe("automatic top-up save", () => {
       "Automatic top-up settings saved.",
     ]);
     expect(amountValue()).toBe("50000");
+  });
+
+  test("a pending save stays disabled after leaving Settings and cannot be overtaken", async () => {
+    const api = savedApi();
+    const { save } = await renderSettings(api);
+    const firstSave = deferrals.deferNextCall(api, "UpdateAutoTopUpSettings");
+    await type(
+      screen.getByRole("textbox", { name: "Threshold (credits)" }),
+      "20000",
+    );
+    await click(save);
+    expect(updates(api)).toEqual([
+      expect.objectContaining({
+        settings: expect.objectContaining({ thresholdUsdMicros: 20_000_000n }),
+      }),
+    ]);
+    expect(save.disabled).toBe(true);
+
+    await openTab("Invoices");
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("textbox", { name: "Threshold (credits)" }),
+      ).toBeNull(),
+    );
+    await openTab("Settings");
+    const returnedThreshold = (await screen.findByRole("textbox", {
+      name: "Threshold (credits)",
+    })) as HTMLInputElement;
+    const returnedSave = within(returnedThreshold.closest("form")!).getByRole(
+      "button",
+      { name: "Save" },
+    ) as HTMLButtonElement;
+    expect(returnedThreshold.value).toBe("10000");
+    expect(returnedSave.disabled).toBe(true);
+    await type(returnedThreshold, "30000");
+    await act(async () => {
+      fireEvent.click(returnedSave);
+      fireEvent.submit(returnedSave.form!);
+    });
+    expect(updates(api)).toHaveLength(1);
+
+    await act(async () => firstSave.release());
+    await waitFor(() => expect(returnedSave.disabled).toBe(false));
+    await waitFor(() => expect(thresholdValue()).toBe("20000"));
+    expect(api.accounts.get(ACCOUNT_ID)?.autoTopUp.thresholdUsdMicros).toBe(
+      20_000_000n,
+    );
+    expect(successToasts.mock.calls).toHaveLength(1);
+
+    const nextThreshold = screen.getByRole("textbox", {
+      name: "Threshold (credits)",
+    });
+    await type(nextThreshold, "30000");
+    await click(returnedSave);
+    await waitFor(() => expect(thresholdValue()).toBe("30000"));
+    await waitFor(() => expect(successToasts.mock.calls).toHaveLength(2));
+    expect(updates(api)).toEqual([
+      expect.objectContaining({
+        settings: expect.objectContaining({ thresholdUsdMicros: 20_000_000n }),
+      }),
+      expect.objectContaining({
+        settings: expect.objectContaining({ thresholdUsdMicros: 30_000_000n }),
+      }),
+    ]);
+    expect(api.accounts.get(ACCOUNT_ID)?.autoTopUp.thresholdUsdMicros).toBe(
+      30_000_000n,
+    );
   });
 
   test("keeps edits made during the save and its confirming read", async () => {
